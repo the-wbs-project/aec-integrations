@@ -918,6 +918,53 @@ function recordGatewayArrival(
 export type SsrRenderer = (request: Request, ctx: AeciRequestContext) => Promise<Response>;
 
 /**
+ * Seconds a client should wait before retrying a failed render (AECI-2254). Short: the
+ * failure is a burst on the API or D1, which clears in seconds, not minutes.
+ */
+export const RENDER_FAILURE_RETRY_AFTER_S = 30;
+
+/**
+ * The response for an `AngularAppEngine.handle()` that returned `null` (AECI-2254).
+ *
+ * `null` has two causes. Either Angular has no route for the URL, which with the `**`
+ * wildcard means only its well-known non-Angular URLs (`/favicon.ico`, the DevTools
+ * probe), or the navigation failed, usually a resolver rethrowing an API 5xx. The first
+ * is a real miss and stays a 404. The second is an outage: it answers 503 with
+ * `Retry-After` and `no-store`, so crawlers retry, the edge stores nothing, and a page
+ * already cached keeps serving from `stale-if-error`. Before AECI-2254 both were a 404
+ * that the edge cached for 60 s, so a D1 overload told crawlers real pages were gone.
+ */
+export function rendererNullResponse(ctx: AeciRequestContext): Response {
+  if (ctx.navigationFailed) {
+    return new Response('Service temporarily unavailable. Please retry shortly.', {
+      status: 503,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Retry-After': String(RENDER_FAILURE_RETRY_AFTER_S),
+        'Cache-Control': 'private, no-store',
+      },
+    });
+  }
+  return new Response('Page not found.', { status: 404 });
+}
+
+/**
+ * A 5xx is never stored by the shared cache (AECI-2254). Unlike `ensureNoStore`, this
+ * overwrites any `Cache-Control` the render set through `RESPONSE_INIT` and drops any
+ * `Cache-Tag`, so no path can make a failed render cacheable.
+ */
+function forceNoStore(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'private, no-store');
+  headers.delete('Cache-Tag');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+/**
  * Ensures a response carries an explicit non-cacheable directive when none is
  * already set. Cloudflare will otherwise apply default cache heuristics.
  */
@@ -952,7 +999,8 @@ function withSecurityHeaders(response: Response): Response {
 /**
  * Wraps a rendered SSR response with the cache headers for a cacheable route.
  * 404s receive `NOT_FOUND_TTL` (§9.1b); 2xx receive the route's TTL. Other
- * statuses (5xx, redirects) are returned non-cacheable.
+ * statuses (5xx, redirects) are returned non-cacheable. A 5xx is forced to
+ * `private, no-store` with no `Cache-Tag`, whatever the render set (AECI-2254).
  *
  * On 2xx, also writes `Cache-Tag` from the provided inputs (AECI-56 /
  * `docs/CACHE_STRATEGY.md` §2–3). On 404, writes the single `route:404`
@@ -1031,6 +1079,7 @@ function applyCacheHeaders(
         ),
       );
     }
+    if (response.status >= 500) return withSecurityHeaders(forceNoStore(response));
     return withSecurityHeaders(ensureNoStore(response));
   }
 
@@ -1610,7 +1659,9 @@ async function handleSsr(
     const finalResponse =
       transformed.status === 404 && !isNeverCacheablePath(stripLocalePrefix(url.pathname).path)
         ? withCacheHeaders(transformed, NOT_FOUND_TTL, null)
-        : withSecurityHeaders(ensureNoStore(transformed));
+        : withSecurityHeaders(
+            transformed.status >= 500 ? forceNoStore(transformed) : ensureNoStore(transformed),
+          );
     emitRenderCount('non_cacheable', finalResponse.status);
     return finalResponse;
   }

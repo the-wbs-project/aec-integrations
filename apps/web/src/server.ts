@@ -29,7 +29,13 @@ import { logToPosthog } from './server-posthog';
 import { shouldEmitRenderLog } from './server-render-log';
 import { injectHtmlLangDir } from './server-html-dir-inject';
 import { createCachePurgeQueueHandler } from './server/cache-purge-queue';
-import { cacheGateway, createApp, type Bindings, type SsrRenderer } from './server-runtime';
+import {
+  cacheGateway,
+  createApp,
+  rendererNullResponse,
+  type Bindings,
+  type SsrRenderer,
+} from './server-runtime';
 import { injectSupabaseBootstrap } from './supabase-bootstrap-inject';
 import { injectTurnstileBootstrap } from './turnstile-bootstrap-inject';
 
@@ -66,7 +72,8 @@ const angularApp = new AngularAppEngine();
 // on every render (AECI-1477, `server-proxy-headers.ts`).
 const angularRenderer: SsrRenderer = async (request, ctx) => {
   const res = await angularApp.handle(stripProxyHeaders(request), ctx);
-  return res ?? new Response('Page not found.', { status: 404 });
+  // `null` is a miss or a failed navigation; the flag on `ctx` says which (AECI-2254).
+  return res ?? rendererNullResponse(ctx);
 };
 
 const app = createApp({

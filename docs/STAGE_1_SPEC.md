@@ -900,6 +900,8 @@ If a Worker returns HTTP 200 with a "not found" body and a normal TTL for a miss
 
 The stack-test probe returned 200 for KV-miss with a 5-minute TTL — a gap it documented at `spikes/stack-test/README.md:215-217`. `apps/web/` closes it: 404s carry HTTP 404 and a ≤60s edge TTL via the `NOT_FOUND_TTL` constant in `apps/web/src/server-runtime.ts` (§9.1b).
 
+**A failed render is not a miss (AECI-2254).** When an SSR resolver's API call fails, the Worker answers 503 with `Retry-After` and `private, no-store`, never a 404. A 5xx writes nothing to the edge. `docs/CACHE_STRATEGY.md` §4 has the mechanism.
+
 ### 9.2 TTLs
 
 **Superseded.** See `docs/CACHE_STRATEGY.md` §4 for current TTLs per route class. The Phase 2 Spec tightened these values (detail pages dropped from 1 hr to 15 min edge; browser `max-age` went to 0 across the board). The entries previously in this section are historical.

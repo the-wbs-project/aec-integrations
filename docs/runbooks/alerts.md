@@ -384,6 +384,8 @@ API → investigate the SSR render path. Page on-call if user-facing.
 
 **What it means:** Users are hitting server errors. Highest-severity of the three.
 
+**Since AECI-2254 an API outage shows on both Workers.** A page whose resolver gets an API 5xx now answers 503 with `Retry-After`, not a cached 404. So a D1 overload raises the SSR 5xx count as well as the API's. Before, the SSR side showed a burst of 404s instead. A rise in SSR 503s with plain-text bodies points at the API, not at the render path.
+
 **First checks**
 
 1. Recent deploy? `GET /api/version` on both Workers; if a deploy lines up with the
