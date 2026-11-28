@@ -23,8 +23,9 @@
  * is nowhere to retry, so a failure is `failed` at once, as it was before.
  *
  * Privacy (AECI-1386): a privacy-signal message is minimised BEFORE it is queued. Its
- * row arrives with `PRIVACY_NULLED` already applied and it carries no envelope, so the
- * queue never holds what the Privacy Policy says we drop.
+ * row arrives with `PRIVACY_NULLED` already applied, it carries no envelope, no
+ * `ref_token`, no user id (only the two role flags) and an hour-rounded capture time,
+ * so the queue never holds what the Privacy Policy says a signalled visit does not.
  */
 import {
   HELD_REGION_COUNTRIES,
@@ -95,6 +96,9 @@ export function viewRetryDelaySeconds(attempts: number): number {
   return Math.min(300, 10 * 2 ** Math.max(0, attempts - 1));
 }
 
+/** The attempt from which a view batch inserts one message at a time. */
+export const ISOLATE_FROM_ATTEMPT = 3;
+
 /** How long an unmatched verdict waits before it looks for its row again. */
 export const UPDATE_RETRY_DELAY_SECONDS = 30;
 
@@ -130,8 +134,12 @@ export interface PageViewViewMessage {
   payload: PageViewPayload;
   concretePath: string;
   privacy: boolean;
-  /** The verified session user (`resolveVisitorUserId`), for the role read. */
+  /** The verified session user (`resolveVisitorUserId`), for the role read. Always
+   *  null on a privacy message, which carries `session` instead. */
   userId: string | null;
+  /** The role flags, read on the request path for a signed-in privacy request so its
+   *  message carries no account identifier (AECI-2260 review). Null otherwise. */
+  session: VisitorSession | null;
   dedupeKeys: { current: string; previous: string } | null;
   row: PreparedPageViewRow;
   /** The raw envelope with the request-side fields filled, or null on a privacy row. */
@@ -490,24 +498,31 @@ async function resolveViews(
     (path) => path,
   );
   const sessionOf = memo(
-    (userId: string) => visitorSessionForUser(db, userId),
+    // `throwOnError`: a D1 error here retries the batch rather than storing an
+    // operator's or owner's visit as a visitor's for good.
+    (userId: string) => visitorSessionForUser(db, userId, { throwOnError: true }),
     (userId) => userId,
   );
   const settled = await mapWithConcurrency(views, WORKER_CONNECTION_LIMIT, async (v) => {
     const [entity, session, pair] = await Promise.all([
       entityOf(v.payload),
-      v.userId === null ? Promise.resolve(ANONYMOUS_SESSION) : sessionOf(v.userId),
+      v.session ?? (v.userId === null ? Promise.resolve(ANONYMOUS_SESSION) : sessionOf(v.userId)),
       pairOf(v.concretePath),
     ]);
     // A vendor viewing its own listing (AECI-934 / §13 D26). No I/O unless the session
-    // is a verified vendor_admin's. Never throws: a failed read is "not an owner".
-    const isOwnerVisit = await resolveOwnerVisit(db, session.ownerVendorId, {
-      productId: entity.productId,
-      vendorId: entity.vendorId,
-      pairProductAId: pair[0],
-      pairProductBId: pair[1],
-      concretePath: v.concretePath,
-    });
+    // is a verified vendor_admin's. Throws on a D1 error, so the batch retries.
+    const isOwnerVisit = await resolveOwnerVisit(
+      db,
+      session.ownerVendorId,
+      {
+        productId: entity.productId,
+        vendorId: entity.vendorId,
+        pairProductAId: pair[0],
+        pairProductBId: pair[1],
+        concretePath: v.concretePath,
+      },
+      { throwOnError: true },
+    );
     return { entity, session, pair, isOwnerVisit };
   });
   return settled.map((r) => {
@@ -629,6 +644,11 @@ async function ingestViews(
   const views = items.map((i) => i.view);
   let resolved: ResolvedView[];
   let stored: Set<string>;
+  let committed: {
+    plan: Array<'deduped' | number>;
+    results: Array<Array<{ id: number }>>;
+    resolved: ResolvedView[];
+  };
   try {
     const { db } = ic.dbFor(ic.env);
     [stored, resolved] = await Promise.all([storedDedupeKeys(db, views), resolveViews(db, views)]);
@@ -660,36 +680,34 @@ async function ingestViews(
     const results = (
       stmts.length > 0 ? await db.batch(stmts as unknown as Parameters<Db['batch']>[0]) : []
     ) as Array<Array<{ id: number }>>;
-
-    // Committed. From here nothing may throw back into a retry.
-    for (let i = 0; i < items.length; i += 1) {
-      const { msg, view } = items[i]!;
-      const step = plan[i]!;
-      if (step === 'deduped') {
-        // Suppression is COUNTED, never silent (AECI-743).
-        submitCount(ic.ctx, ic.env, ic.req, 'aeci.pageviews.write', 1, ['outcome:deduped']);
-        await finishEnvelope(ic, view, 'deduped', null, null, resolved[i]!);
-      } else {
-        const id = results[step]?.[0]?.id ?? null;
-        submitCount(ic.ctx, ic.env, ic.req, 'aeci.pageviews.write', 1, [
-          'outcome:ok',
-          `bot:${view.row.isBot ?? false}`,
-          `privacy:${view.privacy}`,
-        ]);
-        // An empty RETURNING is the UNIQUE conflict: DO NOTHING fired (AECI-1384).
-        await finishEnvelope(
-          ic,
-          view,
-          id === null ? 'conflict' : 'inserted',
-          id,
-          null,
-          resolved[i]!,
-        );
-      }
-      msg.ack();
-    }
+    committed = { plan, results, resolved };
   } catch (error) {
     await failViews(ic, items, error);
+    return;
+  }
+
+  // Committed. Ack every message first (AECI-2260 review): nothing after this point may
+  // send a committed view back into a retry, because a bot or privacy row has no dedupe
+  // key and would be inserted twice. The envelopes and metrics below never throw.
+  for (const { msg } of items) msg.ack();
+  for (let i = 0; i < items.length; i += 1) {
+    const { view } = items[i]!;
+    const step = committed.plan[i]!;
+    const r = committed.resolved[i]!;
+    if (step === 'deduped') {
+      // Suppression is COUNTED, never silent (AECI-743).
+      submitCount(ic.ctx, ic.env, ic.req, 'aeci.pageviews.write', 1, ['outcome:deduped']);
+      await finishEnvelope(ic, view, 'deduped', null, null, r);
+    } else {
+      const id = committed.results[step]?.[0]?.id ?? null;
+      submitCount(ic.ctx, ic.env, ic.req, 'aeci.pageviews.write', 1, [
+        'outcome:ok',
+        `bot:${view.row.isBot ?? false}`,
+        `privacy:${view.privacy}`,
+      ]);
+      // An empty RETURNING is the UNIQUE conflict: DO NOTHING fired (AECI-1384).
+      await finishEnvelope(ic, view, id === null ? 'conflict' : 'inserted', id, null, r);
+    }
   }
 }
 
@@ -799,7 +817,14 @@ export async function ingestPageViewBatch(
       msg.ack();
     }
   }
-  await ingestViews(ic, views);
+  // From the third attempt a batch inserts one message at a time (AECI-2260 review), so
+  // one message that always fails cannot take its good neighbours to the dead-letter
+  // queue with it.
+  if (views.some((v) => v.msg.attempts >= ISOLATE_FROM_ATTEMPT)) {
+    for (const v of views) await ingestViews(ic, [v]);
+  } else {
+    await ingestViews(ic, views);
+  }
   for (const { msg, m } of updates) await ingestUpdate(ic, msg, m);
 }
 

@@ -640,6 +640,10 @@ evidence of a page-views regression; confirm against `aeci.pageviews.write{outco
 
 **Since AECI-2260 a D1 overload is not a failure.** The consumer retries a failed batch with backoff, so an overload shows as `aeci.pageviews.queue{outcome:retried}` and late rows, not as `failed`. `failed` counts only a view whose 21st attempt failed, or one whose request-side prepare threw. Those views sit on `aeci-page-view-ingest-dlq-{env}` for 4 days. To replay them, move them back onto `aeci-page-view-ingest-{env}`, for example with a one-off consumer or `wrangler queues` once the cause is fixed. A replayed view is deduped by its key, so a replay that overlaps a success writes no second human row.
 
+After a replay, the replayed rows missed the day-close jobs for their days. Re-run the traffic classification backfill for each affected day (`ops:backfill-traffic-classifications`, "Traffic classification" in this runbook), then the `metrics_daily` backfill for the same days (`ops:backfill-metrics-daily`).
+
+**Rolling the API Worker back past AECI-2260.** The page-view queue consumer stays attached to the Worker script, and a version from before AECI-2260 has no page-view branch in its `queue()` handler. Its messages would go to the scheduled-job path and fail. Before such a rollback, pause the consumer (`wrangler queues consumer` on `aeci-page-view-ingest-{env}`) and resume it after the roll-forward, or accept that the queued views go to the dead-letter queue. Once AECI-2269 drops the full dedupe index, a rollback to any version before AECI-2260 is unsafe for page views, because its `ON CONFLICT (dedupe_key)` matches no index and every insert fails.
+
 **First checks**
 
 1. Read the failure: the logs, `service:aeci-api source:page-views` —

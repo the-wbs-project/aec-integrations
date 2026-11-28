@@ -210,8 +210,12 @@ export async function resolveVisitorUserId(
 }
 
 /** The D1 half of {@link resolveVisitorSession}: the verified user's role. A D1 error is
- *  ANONYMOUS, as before. */
-export async function visitorSessionForUser(db: Db, userId: string): Promise<VisitorSession> {
+ *  ANONYMOUS, as before, unless `throwOnError` is set. */
+export async function visitorSessionForUser(
+  db: Db,
+  userId: string,
+  options: { throwOnError?: boolean } = {},
+): Promise<VisitorSession> {
   try {
     const profile = await db.query.profiles.findFirst({
       columns: { role: true, vendorId: true },
@@ -221,7 +225,8 @@ export async function visitorSessionForUser(db: Db, userId: string): Promise<Vis
       isOperator: profile?.role === 'admin',
       ownerVendorId: profile?.role === 'vendor_admin' ? (profile.vendorId ?? null) : null,
     };
-  } catch {
+  } catch (error) {
+    if (options.throwOnError) throw error;
     return ANONYMOUS;
   }
 }

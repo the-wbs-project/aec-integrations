@@ -67,7 +67,12 @@ function ctx() {
 /** POST one page view with a queue bound. Returns the queued messages. */
 async function postView(
   queue: ReturnType<typeof fakeQueue>,
-  opts: { headers?: Record<string, string>; factory?: DbFactory; now?: number } = {},
+  opts: {
+    headers?: Record<string, string>;
+    factory?: DbFactory;
+    now?: number;
+    body?: Record<string, unknown>;
+  } = {},
 ) {
   if (opts.now !== undefined) vi.spyOn(Date, 'now').mockReturnValue(opts.now);
   const app = buildAppWithHandler({
@@ -80,11 +85,9 @@ async function postView(
     '/api/page-views',
     {
       method: 'POST',
-      body: JSON.stringify({
-        route: '/products/:slug',
-        path: '/products/revit',
-        navigation: 'arrival',
-      }),
+      body: JSON.stringify(
+        opts.body ?? { route: '/products/:slug', path: '/products/revit', navigation: 'arrival' },
+      ),
       headers: {
         'content-type': 'application/json',
         'user-agent': CHROME_UA,
@@ -170,6 +173,26 @@ describe('the request path', () => {
     });
     expect(JSON.stringify(m)).not.toContain(CHROME_UA);
     expect(JSON.stringify(m)).not.toContain(RAY);
+    // AECI-2260 review: no link token, no account id, and no exact time either.
+    expect(m!.userId).toBeNull();
+    expect(m!.capturedAt).toBe(Date.parse('2026-11-27T10:00:00.000Z'));
+  });
+
+  it('a privacy message carries no ref_token even when the body sent one', async () => {
+    const q = fakeQueue();
+    await postView(q, {
+      headers: { 'sec-gpc': '1' },
+      body: {
+        route: '/products/:slug',
+        path: '/products/revit',
+        navigation: 'arrival',
+        ref_source: 'welcome',
+        ref_token: 'secret-link-token',
+      },
+    });
+    const [m] = q.sent as PageViewViewMessage[];
+    expect(JSON.stringify(m)).not.toContain('secret-link-token');
+    expect(m!.payload.ref_source).toBe('welcome');
   });
 
   it('a failed send falls back to the inline write, so the view is not lost', async () => {
@@ -263,6 +286,61 @@ describe('the consumer', () => {
     expect(m.acked).toBe(false);
     expect(writeTags()).toEqual(['outcome:failed']);
     expect(queueTags()).toEqual(['outcome:dead_letter']);
+  });
+
+  it('acks as soon as the batch commits: a failing envelope write cannot re-insert', async () => {
+    const [body] = await views(1);
+    const stream = { send: vi.fn(async () => Promise.reject(new Error('pipeline down'))) };
+    const m = msg(body);
+    const c = ctx();
+    await consumePageViewBatch(
+      { ...TEST_ENV, PAGE_VIEW_RAW: stream } as unknown as Env,
+      c.ctx,
+      { messages: [m] },
+      t.factory,
+    );
+    await Promise.all(c.promises);
+    expect(m.acked).toBe(true);
+    expect(m.retried).toBeNull();
+    expect(await t.db.select().from(pageViews)).toHaveLength(1);
+  });
+
+  it('a failed role read retries the batch instead of storing an operator as a visitor', async () => {
+    const [body] = await views(1);
+    const withUser = { ...(body as PageViewViewMessage), userId: u(99) };
+    const profileDown: DbFactory = (env, o) => {
+      const real = t.factory(env, o);
+      const db = Object.create(real.db) as typeof real.db;
+      Object.defineProperty(db, 'query', {
+        value: {
+          ...real.db.query,
+          profiles: {
+            findFirst: async () => {
+              throw new Error('D1 DB is overloaded');
+            },
+          },
+        },
+      });
+      return { ...real, db };
+    };
+    const m = msg(withUser);
+    await consume([m], profileDown);
+    expect(m.acked).toBe(false);
+    expect(m.retried).toEqual({ delaySeconds: 10 });
+    expect(await t.db.select().from(pageViews)).toHaveLength(0);
+  });
+
+  it('from the third attempt, one bad message no longer fails its neighbours', async () => {
+    const sent = await views(2);
+    const bad = {
+      ...(sent[0] as PageViewViewMessage),
+      row: { ...(sent[0] as PageViewViewMessage).row, path: null },
+    };
+    const messages = [msg(bad, 3), msg(sent[1], 3)];
+    await consume(messages as never);
+    expect(messages[0]!.acked).toBe(false);
+    expect(messages[1]!.acked).toBe(true);
+    expect(await t.db.select().from(pageViews)).toHaveLength(1);
   });
 
   it('a verdict that arrives before its row waits on the queue, then lands', async () => {

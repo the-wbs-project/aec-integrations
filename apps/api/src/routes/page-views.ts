@@ -39,7 +39,11 @@ import type { Env } from '../env';
 import { ApiError } from '../errors';
 import { noContent } from '../http';
 import type { DbFactory } from '../lib/handler-utils';
-import { resolveVisitorUserId, type OperatorSessionOptions } from '../lib/operator-session';
+import {
+  resolveVisitorUserId,
+  visitorSessionForUser,
+  type OperatorSessionOptions,
+} from '../lib/operator-session';
 import {
   BROWSER_EVIDENCE_METRIC,
   ingestInline,
@@ -54,9 +58,10 @@ import { verifyTurnstile } from '../lib/turnstile';
 /**
  * `POST /api/page-views` (AECI-177) — Drizzle/D1 (ADR 0016 / AECI-253).
  *
- * Fire-and-forget page-view capture: validate the body, return 204 immediately,
- * insert one `page_views` row via `ctx.waitUntil()` (never blocks the response).
- * Enrichment (cf_*, hashed user agent, resolved entity) happens here.
+ * Fire-and-forget page-view capture: validate the body, return 204 immediately, and
+ * in `ctx.waitUntil()` prepare one message for the page-view queue (AECI-2260). The
+ * request-side enrichment (cf_*, hashed user agent, classifications) happens here. The
+ * entity resolve and the insert run in the consumer, `lib/page-view-ingest.ts`.
  * No audit row — `page_views` is a read-analytics log, not a domain state change.
  *
  * AECI-585 (`ADMIN_PANEL_SPEC.md` §7.3) widened what a row records at write time,
@@ -352,6 +357,7 @@ async function verifySpaTurnstile(
 async function preparePageView(
   c: Context<{ Bindings: Env }>,
   payload: PageViewPayload,
+  dbFor: DbFactory,
   deps: PageViewsDeps,
   privacy: boolean,
   capturedAt: Date,
@@ -472,15 +478,26 @@ async function preparePageView(
     ...(privacy ? { ...PRIVACY_NULLED, createdAt: privacyCreatedAt(capturedAt.getTime()) } : {}),
   };
 
-  const { turnstile_token: _token, ...queuedPayload } = payload;
+  // AECI-2260 review: a privacy-signal message is minimised BEFORE it is queued, as the
+  // row is. The Privacy Policy says a signalled visit "holds no account identifier and
+  // no link token", and the queue (and its dead-letter queue, for 4 days) is a store.
+  // So it carries no `ref_token`, an hour-rounded capture time, and no user id: for the
+  // rare signed-in privacy request the role is read here and only the two flags travel.
+  const { turnstile_token: _token, ...body } = payload;
+  const queuedPayload = privacy ? { ...body, ref_token: undefined } : body;
+  let session: PageViewViewMessage['session'] = null;
+  if (privacy && userId !== null) {
+    session = await visitorSessionForUser(dbFor(c.env).db, userId);
+  }
   return {
     kind: 'view',
     v: 1,
-    capturedAt: capturedAt.getTime(),
-    payload: queuedPayload,
+    capturedAt: privacy ? Date.parse(privacyCreatedAt(capturedAt.getTime())) : capturedAt.getTime(),
+    payload: JSON.parse(JSON.stringify(queuedPayload)) as PageViewPayload,
     concretePath,
     privacy,
-    userId,
+    userId: privacy ? null : userId,
+    session,
     dedupeKeys: keys,
     row,
     raw: privacy ? null : await rawEnvelopeFor(c, payload, capturedAt, derived),
@@ -588,7 +605,7 @@ async function capturePageView(
   const privacy = hasPrivacySignal(req.headers);
   let message: PageViewViewMessage | null;
   try {
-    message = await preparePageView(c, payload, deps, privacy, capturedAt);
+    message = await preparePageView(c, payload, dbFor, deps, privacy, capturedAt);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     submitCount(c.executionCtx, c.env, req, 'aeci.pageviews.write', 1, ['outcome:failed']);

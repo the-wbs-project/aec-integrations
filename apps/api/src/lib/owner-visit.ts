@@ -63,6 +63,7 @@ export async function resolveOwnerVisit(
   db: Db,
   ownerVendorId: string | null,
   row: OwnerVisitRow,
+  options: { throwOnError?: boolean } = {},
 ): Promise<boolean> {
   if (ownerVendorId === null) return false;
   if (row.vendorId === ownerVendorId) return true;
@@ -97,7 +98,10 @@ export async function resolveOwnerVisit(
       return hit !== undefined;
     }
     return false;
-  } catch {
+  } catch (error) {
+    // AECI-2260: the queue consumer passes `throwOnError`, so a D1 error retries the
+    // batch instead of storing an owner's visit as a visitor's for good.
+    if (options.throwOnError) throw error;
     return false;
   }
 }
