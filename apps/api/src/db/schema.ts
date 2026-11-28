@@ -4338,7 +4338,9 @@ export const pageViews = sqliteTable(
   },
   (t) => [
     index('page_views_path_idx').on(t.path, t.createdAt),
-    index('page_views_country_idx').on(t.cfCountry, t.createdAt),
+    // AECI-2261: `page_views_country_idx` (cf_country, created_at) is gone. Its only
+    // readers are the GROUP BY country panels, which `page_views_bot_idx` serves at the
+    // same cost on a prod-sized table, and it cost one index write per insert.
     // Serves window-only reads (arrival coverage, traffic=all, traffic_classify cron), AECI-1482.
     index('page_views_created_at_idx').on(t.createdAt),
     index('page_views_product_idx')
@@ -4391,15 +4393,24 @@ export const pageViews = sqliteTable(
     // seek ingest uses to probe the current and previous bucket for its metric.
     // UNIQUE is the load-bearing word: `ON CONFLICT DO NOTHING` against it settles
     // the race between two concurrent `waitUntil` inserts, which no amount of
-    // read-before-write can. Not partial (unlike `page_views_operator_pair_idx`) —
-    // a partial index cannot back an upsert conflict target. That is a real write
-    // cost: a non-partial UNIQUE index stores a b-tree entry for every row, NULL
-    // keys included (SQLite treats NULLs as distinct for the uniqueness check, it
-    // does not omit them from the index), so the bot rows that dominate this table
-    // each pay for one extra index-entry write. The null-key rule only opts those
-    // rows out of the CONSTRAINT, not out of the storage; the cost is accepted
-    // because a partial index is not an option for an upsert conflict target.
+    // read-before-write can.
+    //
+    // AECI-2261: a non-partial UNIQUE index stores a b-tree entry for every row, NULL
+    // keys included, so every bot and privacy row (over half the table) paid one index
+    // write for a key it does not have. The partial index below skips them. The
+    // insert uses an untargeted `ON CONFLICT DO NOTHING` (`lib/page-view-ingest.ts`),
+    // which backs onto any unique index, partial included, verified on workerd's
+    // SQLite. A targeted clause would have to repeat the WHERE, which Drizzle cannot
+    // render for DO NOTHING.
+    //
+    // Expand/contract (`docs/migrations.md` §3.2): the AECI-2261 migration adds the partial
+    // index beside the full one, so the Worker still running the old
+    // `ON CONFLICT (dedupe_key)` keeps working while the new one deploys. The full
+    // index is dropped by a follow-up migration once this code is on production.
     uniqueIndex('page_views_dedupe_key_idx').on(t.dedupeKey),
+    uniqueIndex('page_views_dedupe_key_partial_idx')
+      .on(t.dedupeKey)
+      .where(sql`"dedupe_key" IS NOT NULL`),
     // No index on the AECI-585 columns: nothing groups or filters on them yet, and
     // `page_views` is the hottest write path in the app (D1 bills rows written,
     // indexes included). Add one with the read that needs it, not before.

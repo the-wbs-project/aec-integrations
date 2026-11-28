@@ -673,7 +673,11 @@ async function ingestViews(
         db
           .insert(pageViews)
           .values(insertValues(view, resolved[i]!))
-          .onConflictDoNothing({ target: pageViews.dedupeKey })
+          // AECI-2261: untargeted, so it backs onto the full or the partial unique
+          // index on `dedupe_key`. The only other unique key is the autoincrement id.
+          // Drizzle cannot name a partial index here: it renders the WHERE after
+          // DO NOTHING, which SQLite rejects.
+          .onConflictDoNothing()
           .returning({ id: pageViews.id }),
       );
     }
