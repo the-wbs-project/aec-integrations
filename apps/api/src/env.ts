@@ -120,6 +120,13 @@ export type Env = {
    */
   PAGE_VIEW_RAW?: Pipeline;
   /**
+   * AECI-2260: the page-view ingest queue (`aeci-page-view-ingest-{env}`). The request path
+   * puts one message here and the consumer (`lib/page-view-ingest.ts`) does the D1
+   * work in batches, retrying instead of dropping. Absent → the same code runs inline
+   * (unit tests). Declared in all four wrangler blocks.
+   */
+  PAGE_VIEW_QUEUE?: Queue<import('./lib/page-view-ingest').PageViewQueueMessage>;
+  /**
    * AECI-1228 / ADR 0050: the permanent `page_views` archive. The 03:00 retention
    * job writes one gzip NDJSON object per day per table to the per-env
    * `aeci-page-views-archive-<env>` bucket, which has no lifecycle rule

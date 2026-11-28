@@ -623,7 +623,8 @@ ratio over 10m (AECI-177 write; AECI-180 monitor). Companion signal: the `aeci.a
 log carries the `reason`.
 
 **What it means:** `POST /api/page-views` validates the body, returns **204 immediately**, and
-inserts one `page_views` row via `ctx.waitUntil()`. A failing insert is **user-invisible** (the 204
+puts one message on the page-view queue. The queue consumer inserts the `page_views` row
+(AECI-2260). A failing insert is **user-invisible** (the 204
 already went out) — but `page_views` is the **only** source for `home.trending_products` and
 `home.popular_products`, so a sustained insert regression silently **zeroes both** at the next 07:00 UTC
 daily compute (popular drains more slowly, over its 30-day window). This
@@ -636,6 +637,8 @@ An empty `home.popular_products` switches the hero's "Most viewed" row to the fi
 in a low-traffic window, so category links there look the same as a write regression. That is why this write-rate metric, not the home's appearance,
 is the alerting signal. Corollary when triaging: a short "Most viewed" row, or one that names categories, is **not** on its own
 evidence of a page-views regression; confirm against `aeci.pageviews.write{outcome:failed}`.
+
+**Since AECI-2260 a D1 overload is not a failure.** The consumer retries a failed batch with backoff, so an overload shows as `aeci.pageviews.queue{outcome:retried}` and late rows, not as `failed`. `failed` counts only a view whose 21st attempt failed, or one whose request-side prepare threw. Those views sit on `aeci-page-view-ingest-dlq-{env}` for 4 days. To replay them, move them back onto `aeci-page-view-ingest-{env}`, for example with a one-off consumer or `wrangler queues` once the cause is fixed. A replayed view is deduped by its key, so a replay that overlaps a success writes no second human row.
 
 **First checks**
 

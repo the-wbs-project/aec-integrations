@@ -989,6 +989,10 @@ jobs:
           # AECI-1418: the ownership message to the review app. Producer AND
           # consumer = API Worker.
           create_queue aeci-ownership-sync-staging
+          # AECI-2260: page-view ingest and its dead-letter queue. Producer AND
+          # consumer = API Worker.
+          create_queue aeci-page-view-ingest-staging
+          create_queue aeci-page-view-ingest-dlq-staging
           # AECI-1620: the change notice for a published legal version. Producer AND
           # consumer = API Worker.
           create_queue aeci-legal-notice-staging
