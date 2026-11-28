@@ -101,6 +101,8 @@ import {
   CLAIM_THREADS_TABLE_SQL,
   CLAIM_OWNER_ANSWERS_TABLE_SQL,
   CLAIM_AECI_CORRECTIONS_TABLE_SQL,
+  TAXONOMY_STORED_COUNTS_SQL,
+  taxonomyRecountStatements,
   AUDIT_LOG_DDL_SQL,
   PAGE_VIEWS_DDL_SQL,
   ddlHasPageViewPairColumns,
@@ -415,6 +417,9 @@ export async function main(argv: string[]): Promise<number> {
   // AECI-2139: the same for migration 0138's AECi flow-correction table.
   const claimAeciCorrectionsTable =
     (runD1<{ name: string }>(target, CLAIM_AECI_CORRECTIONS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
+  // AECI-2257: the same for migration 0143's stored taxonomy counts.
+  const taxonomyStoredCounts =
+    (runD1<{ name: string }>(target, TAXONOMY_STORED_COUNTS_SQL)[0]?.results.length ?? 0) > 0;
   // AECI-1350: the same for migration 0073's `licenses` table.
   const licensesTable =
     (runD1<{ name: string }>(target, LICENSES_TABLE_SQL)[0]?.results.length ?? 0) > 0;
@@ -558,7 +563,11 @@ export async function main(argv: string[]): Promise<number> {
       productIds: edgeScope.recountProductIds,
       recomputeSql: recomputeSql(countColumns),
     },
-  }).join('\n');
+  })
+    // AECI-2257: the product's joins and integrations are gone, so its terms' stored
+    // counts move. Same execute, after the plan.
+    .concat(taxonomyStoredCounts ? taxonomyRecountStatements() : [])
+    .join('\n');
   let results: D1ExecResult<unknown>[];
   try {
     results = runD1<unknown>(target, statements);

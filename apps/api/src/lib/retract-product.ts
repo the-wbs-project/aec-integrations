@@ -159,6 +159,8 @@
  * `retract-vendor.ts`; the operator is named in `metadata.operator`.
  */
 
+import { TAXONOMY_COUNT_RECOMPUTE_SQL } from '@aeci/shared/taxonomy-counts';
+
 import { pairCacheTag } from '../routes/promote-pair';
 import type { PortalNotificationId } from './notifications/registry';
 
@@ -394,6 +396,10 @@ export const CLAIM_OWNER_ANSWERS_TABLE_SQL = `SELECT "name" FROM "sqlite_master"
 
 /** AECI-2139: does `claim_aeci_corrections` exist on the target tier (migration 0138)? */
 export const CLAIM_AECI_CORRECTIONS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'claim_aeci_corrections';`;
+
+/** AECI-2257: do the taxonomy tables carry migration 0143's stored counts yet? One row
+ *  when they do, none before 0143 reaches the tier. */
+export const TAXONOMY_STORED_COUNTS_SQL = `SELECT "name" FROM pragma_table_info('taxonomy_categories') WHERE "name" = 'product_count';`;
 
 /** AECI-1350: does the `licenses` table exist on this tier yet? One row when it does,
  *  none when migration 0073 has not reached it. */
@@ -1685,6 +1691,16 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
     // 4. AECI-2249: the endpoints' counts, now that every edge is gone.
     ...recountStatements(args.recount),
   ];
+}
+
+/**
+ * AECI-2257: the stored taxonomy term counts, recomputed over the catalog as the delete
+ * plan leaves it. The CLI appends these after {@link buildDeleteStatements} in the same
+ * execute, when its {@link TAXONOMY_STORED_COUNTS_SQL} probe finds migration 0143. Kept
+ * out of the plan itself so the plan still ends with the product row.
+ */
+export function taxonomyRecountStatements(): string[] {
+  return TAXONOMY_COUNT_RECOMPUTE_SQL.map((q) => `${q};`);
 }
 
 /**

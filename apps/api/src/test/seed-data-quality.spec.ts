@@ -52,6 +52,9 @@ const CHAIN = [
   'long-list-fixtures.sql',
 ];
 const FIXTURE = 'connector-lists-fixtures.sql';
+/** AECI-2257: the chain's last step, the stored taxonomy count recompute. Applied after
+ *  every seed state this suite checks, as `db:seed:local` does. */
+const SETTLE = 'taxonomy-counts.sql';
 
 /** Apply one multi-statement seed file, as `applySeedFile` in d1.spec.ts does. */
 function apply(t: TestDb, file: string): void {
@@ -82,8 +85,10 @@ describe('seed chain: connector-lists-fixtures.sql adds no data-quality finding 
     const t = await makeTestDb();
     try {
       for (const file of CHAIN) apply(t, file);
+      apply(t, SETTLE);
       const before = await run(t);
       apply(t, FIXTURE);
+      apply(t, SETTLE);
       const after = await run(t);
 
       // A check that threw is not a clean zero.
@@ -121,7 +126,7 @@ describe('seed chain: a fresh seed is clean (AECI-1920)', () => {
   it('raises no error-severity finding, and only the expected warnings', async () => {
     const t = await makeTestDb();
     try {
-      for (const file of [...CHAIN, FIXTURE]) apply(t, file);
+      for (const file of [...CHAIN, FIXTURE, SETTLE]) apply(t, file);
       const results = await run(t);
       expect(results.filter((r) => r.error).map((r) => `${r.id}: ${r.error}`)).toEqual([]);
 
@@ -160,7 +165,7 @@ describe('review seeder: its rows raise no error-severity finding (AECI-1936)', 
   it('writes anonymous reviews that carry anonymized_at', async () => {
     const t = await makeTestDb();
     try {
-      for (const file of [...CHAIN, FIXTURE]) apply(t, file);
+      for (const file of [...CHAIN, FIXTURE, SETTLE]) apply(t, file);
 
       const rows = t.raw.prepare(PRODUCTS_QUERY).all() as Array<{
         id: string;
@@ -211,7 +216,7 @@ describe('seed chain: stored integration counts follow the rule', () => {
   it('leaves no product with a drifted integration_count', async () => {
     const t = await makeTestDb();
     try {
-      for (const file of [...CHAIN, FIXTURE]) apply(t, file);
+      for (const file of [...CHAIN, FIXTURE, SETTLE]) apply(t, file);
       const drift = (await findProductCountDrift(t.db)).filter(
         (d) => d.field === 'integrationCount',
       );

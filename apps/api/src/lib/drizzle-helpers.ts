@@ -41,8 +41,7 @@ import {
   storedFoundVia,
   type ListedEndpointEdge,
 } from '@aeci/shared';
-import { liveIntegrationSql } from '@aeci/shared/live-integration';
-import { endpointsVisibleSql, visibleProductSql } from '@aeci/shared/listing-visibility';
+import { visibleProductSql } from '@aeci/shared/listing-visibility';
 import { compareText } from '@aeci/shared/text-sort';
 import type {
   ConnectorKind,
@@ -1697,89 +1696,47 @@ export const vendorDetailConfig = {
   },
 } as const;
 
-/** Per-model taxonomy term config; `_count` → an `extras` subquery on the model's
- *  own join table. */
-// `_count` → an `extras` subquery on the model's own join table. The outer
-// column is table-qualified (see the vendor extras note); these join tables have
-// no `id` column so bare would also work, but qualifying keeps the pattern uniform.
-//
-// ── The integration count ──────────────────────────────────────────────────
-// Each term also carries the number of integrations reachable through the
-// products tagged with it — the figure the taxonomy index pages sort by. Built
-// as `source_product_id IN (tagged set) OR target_product_id IN (tagged set)`
-// over `integrations`, the tagged set being a subquery on the term's join table:
-//
-//   1. **It cannot double-count.** An integration whose BOTH endpoints carry the
-//      term is one `integrations` row that satisfies the OR, so it counts once.
-//      `SUM(products.integration_count)` over the tagged set — the cheap-looking
-//      alternative, since that column is already denormalized — counts it twice.
-//      That column is per-product, and integrations are shared between two
-//      products; it does not sum.
-//   2. **Direction is irrelevant here.** An integration belongs to a term if
-//      EITHER endpoint is tagged, because a term page is "software for this
-//      audience" and an integration into such a product is as much part of that
-//      story as one out of it.
-//   3. **The shape is the index plan (AECI-1483).** The earlier form put the OR
-//      inside a correlated `EXISTS` (`j.product_id = i.source_product_id OR
-//      j.product_id = i.target_product_id`). SQLite cannot drive an index off an
-//      OR across two outer columns there, so it SCANned all of `integrations` per
-//      term: 144,560 rows read on prod for `GET /api/taxonomy`. Each `IN` arm
-//      here is a MULTI-INDEX OR leg on `integrations_source_idx` /
-//      `integrations_target_idx`: 9,993 rows, identical counts. Keep the OR at
-//      the top level of the WHERE; do not fold it back into one subquery.
-//
-// Live rows only (AECI-1010): a retired integration counts toward no term. This
-// site reads `integrations` alone, so connector-evidenced pairs have never counted
-// toward a term. That is a pre-existing gap, recorded in §13.5, not changed here.
-//
-// Responses are edge-cached with the `taxonomy` tag (~30 terms per facet,
-// `docs/STAGE_1_SPEC.md` §5.5), so this is not a per-request hot path.
-/** AECI-1238: a term counts visible products only. `NOT EXISTS` a hidden product for
- *  the join row, so the count needs no join of its own. */
-const visibleTaggedProductSql = (joinAlias: string) =>
-  endpointsVisibleSql([`${joinAlias}.product_id`]);
-
-const integrationCountFor = (joinTable: string, fkColumn: string, termTable: string) => {
-  const tagged = sql.raw(
-    `SELECT j.product_id FROM ${joinTable} j WHERE j.${fkColumn} = "${termTable}"."id"`,
-  );
-  return sql<number>`(SELECT count(*) FROM integrations i WHERE (
-    i.source_product_id IN (${tagged}) OR i.target_product_id IN (${tagged})
-  ) AND ${sql.raw(liveIntegrationSql('i'))})`.as('integration_count');
-};
+/**
+ * Per-model taxonomy term configs (AECI-2257). Both counts are STORED columns,
+ * recomputed whole-table in every catalog writer's batch from the one SQL source in
+ * `@aeci/shared/taxonomy-counts` (`lib/taxonomy-counts.ts` has the writer rule).
+ *
+ * They were correlated subqueries per term, per request until AECI-2257, and the four
+ * list endpoints were then 82% of all rows read on prod D1. One `GET /api/audiences`
+ * read about 72,600 rows. A list read is now one row per term. The rule is unchanged:
+ * visible tagged products, and live integrations with either endpoint tagged, counted
+ * once, `integrations` arm only (the X3 gap, `STAGE_1_5_SPEC.md` §13.5).
+ */
+const termCountColumns = { productCount: true, integrationCount: true } as const;
 
 export const categoryTermConfig = {
-  columns: { id: true, slug: true, name: true, description: true, displayOrder: true },
-  extras: {
-    productCount:
-      sql<number>`(SELECT count(*) FROM product_categories pc WHERE pc.category_id = "taxonomyCategories"."id" AND ${sql.raw(visibleTaggedProductSql('pc'))})`.as(
-        'product_count',
-      ),
-    integrationCount: integrationCountFor(
-      'product_categories',
-      'category_id',
-      'taxonomyCategories',
-    ),
+  columns: {
+    id: true,
+    slug: true,
+    name: true,
+    description: true,
+    displayOrder: true,
+    ...termCountColumns,
   },
 } as const;
 export const audienceTermConfig = {
-  columns: { id: true, slug: true, name: true, description: true, displayOrder: true },
-  extras: {
-    productCount:
-      sql<number>`(SELECT count(*) FROM product_audiences pa WHERE pa.audience_id = "taxonomyAudiences"."id" AND ${sql.raw(visibleTaggedProductSql('pa'))})`.as(
-        'product_count',
-      ),
-    integrationCount: integrationCountFor('product_audiences', 'audience_id', 'taxonomyAudiences'),
+  columns: {
+    id: true,
+    slug: true,
+    name: true,
+    description: true,
+    displayOrder: true,
+    ...termCountColumns,
   },
 } as const;
 export const phaseTermConfig = {
-  columns: { id: true, slug: true, name: true, description: true, displayOrder: true },
-  extras: {
-    productCount:
-      sql<number>`(SELECT count(*) FROM product_phases pp WHERE pp.phase_id = "taxonomyPhases"."id" AND ${sql.raw(visibleTaggedProductSql('pp'))})`.as(
-        'product_count',
-      ),
-    integrationCount: integrationCountFor('product_phases', 'phase_id', 'taxonomyPhases'),
+  columns: {
+    id: true,
+    slug: true,
+    name: true,
+    description: true,
+    displayOrder: true,
+    ...termCountColumns,
   },
 } as const;
 /** Trades (§5.5a / AECI-541). Same shape as its three siblings — `aliases` is
@@ -1790,13 +1747,13 @@ export const phaseTermConfig = {
  *  read off `product_count`, never `integration_count` — a trade is published on
  *  how many products carry it, and swapping the basis would silently retune it. */
 export const tradeTermConfig = {
-  columns: { id: true, slug: true, name: true, description: true, displayOrder: true },
-  extras: {
-    productCount:
-      sql<number>`(SELECT count(*) FROM product_trades pt WHERE pt.trade_id = "taxonomyTrades"."id" AND ${sql.raw(visibleTaggedProductSql('pt'))})`.as(
-        'product_count',
-      ),
-    integrationCount: integrationCountFor('product_trades', 'trade_id', 'taxonomyTrades'),
+  columns: {
+    id: true,
+    slug: true,
+    name: true,
+    description: true,
+    displayOrder: true,
+    ...termCountColumns,
   },
 } as const;
 

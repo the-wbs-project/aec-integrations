@@ -83,6 +83,7 @@ import {
 import { endpointSlugs } from '../lib/integration-owner-writes';
 import { publicSiteBase } from '../lib/public-urls';
 import { integrationCountRecomputeStmt } from '../lib/recompute-counts';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { pairCacheTag } from './promote-pair';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { attestationEditRecrawl } from './vendor-recrawl';
@@ -232,6 +233,8 @@ export function createCreateVendorIntegrationHandler(
       // purge below can never race a stale count (the AECI-1010 pattern).
       integrationCountRecomputeStmt(db, sourceId),
       integrationCountRecomputeStmt(db, targetId),
+      // AECI-2257: the stored taxonomy term counts, in the same batch.
+      ...taxonomyCountRecomputeStmts(db),
     ];
     await db.batch(stmts as BatchTuple);
 

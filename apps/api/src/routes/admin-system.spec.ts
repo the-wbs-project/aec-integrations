@@ -329,6 +329,8 @@ describe('GET /api/admin/system — ?recompute=1 (§13 D8)', () => {
       'license_mirror_drift',
       // AECI-2259: cached product and pair API reads against a fresh build.
       'api_cache_drift',
+      // AECI-2257: stored taxonomy term counts against a live recompute.
+      'taxonomy_count_drift',
       // AECI-1614: the public "until {date}" mirrors.
       'plan_end_mirror_drift',
       // AECI-1623: an open suspension or a refund waiting on the operator.

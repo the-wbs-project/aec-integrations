@@ -74,6 +74,7 @@ import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { mirrorSchemaVersion, OWNERSHIP_SYNC_TIMEOUT_MS } from './ownership-sync';
 import { listPendingRetractions } from './pair-contest-retractions';
 import { checkApiCacheDrift, type ApiCacheDriftDeps } from './api-cache-drift';
+import { findTaxonomyCountDrift } from './taxonomy-counts';
 import {
   and,
   asc,
@@ -943,6 +944,26 @@ export async function checkLicenseMirrorDrift(db: Db): Promise<CheckFinding> {
       r.verified
         ? `${r.name} (${r.slug}) — verified=1, no live license`
         : `${r.name} (${r.slug}) — verified=0, ${r.live} live license(s)`,
+    ),
+  };
+}
+
+/**
+ * The stored taxonomy term counts disagree with a live recompute (AECI-2257). The list,
+ * detail and `/api/taxonomy` endpoints read the stored `product_count` and
+ * `integration_count`, and every catalog writer recomputes them in its own batch
+ * (`lib/taxonomy-counts.ts`). A finding is a write that skipped the recompute: raw D1
+ * SQL, the datatool, an ops script, or a new writer the lockstep scan missed. The fix
+ * is `recomputeTaxonomyCounts`, or the four statements in
+ * `@aeci/shared/taxonomy-counts` run by hand. Severity `warn` in `CHECKS`: a stale
+ * count is wrong but harmless, and the next catalog write heals it.
+ */
+export async function checkTaxonomyCountDrift(db: Db): Promise<CheckFinding> {
+  const drift = await findTaxonomyCountDrift(db);
+  return {
+    lines: drift.map(
+      (d) =>
+        `${d.facet} ${d.slug} — products ${d.storedProductCount} stored, ${d.liveProductCount} live; integrations ${d.storedIntegrationCount} stored, ${d.liveIntegrationCount} live`,
     ),
   };
 }
@@ -2021,6 +2042,12 @@ export const CHECKS: CheckSpec[] = [
       apiCacheDrift
         ? checkApiCacheDrift(db, apiCacheDrift)
         : { lines: [], skipped: true, note: 'no CachedReads loopback in this run' },
+  },
+  {
+    id: 'taxonomy_count_drift',
+    label: 'Taxonomy terms whose stored product or integration count is stale',
+    severity: 'warn',
+    run: ({ db }) => checkTaxonomyCountDrift(db),
   },
   {
     id: 'plan_end_mirror_drift',

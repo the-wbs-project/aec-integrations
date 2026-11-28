@@ -17,6 +17,7 @@ import {
 } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
+import { recomputeTaxonomyCounts } from '../lib/taxonomy-counts';
 import { createTaxonomyDetailHandler } from './taxonomy-detail';
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -54,8 +55,12 @@ const tradeApp = () =>
       t.factory,
     ),
   });
-const get = (app: ReturnType<typeof categoryApp>, url: string) =>
-  app.request(url, {}, TEST_ENV, fakeExecutionContext());
+// AECI-2257: the counts are stored. Every catalog writer recomputes them in its batch,
+// so a fixture written straight to the DB is recounted first, as a writer would.
+const get = async (app: ReturnType<typeof categoryApp>, url: string) => {
+  await recomputeTaxonomyCounts(t.db);
+  return app.request(url, {}, TEST_ENV, fakeExecutionContext());
+};
 
 describe('GET /api/categories/:slug', () => {
   it('hydrates the term, its product_count, and embedded products', async () => {

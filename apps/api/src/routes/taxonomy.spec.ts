@@ -18,6 +18,7 @@ import {
 import { computeTotalProducts } from '../lib/home-stats';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
+import { recomputeTaxonomyCounts } from '../lib/taxonomy-counts';
 import { createTaxonomyHandler } from './taxonomy';
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -32,7 +33,12 @@ const app = () =>
   buildAppWithHandler({
     method: 'get',
     path: '/api/taxonomy',
-    handler: createTaxonomyHandler(t.factory),
+    // AECI-2257: stored counts. A fixture written straight to the DB is recounted
+    // first, as every catalog writer does in its batch.
+    handler: async (c) => {
+      await recomputeTaxonomyCounts(t.db);
+      return createTaxonomyHandler(t.factory)(c);
+    },
   });
 
 describe('GET /api/taxonomy', () => {

@@ -80,6 +80,7 @@ import { ONE_ROW } from './integration-claims';
 import type { PortalNotificationId } from './notifications/registry';
 import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
 import { integrationCountRecomputeStmt } from './recompute-counts';
+import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
 
 /** `audit_log.entity_type` of a veto row. */
 export const VETO_ENTITY_TYPE = 'sync_service_pair_veto';
@@ -485,12 +486,17 @@ export function vetoedAtKeyRecompute(db: Db, key: PairKey, now: string): BatchSt
   ];
 }
 
-/** The three counts a veto moves: both endpoints and the connector (§12.5 option B).
+/** The counts a veto moves: both endpoints and the connector (§12.5 option B), and the
+ *  stored taxonomy term counts (AECI-2257).
  *  Every row on the key touches the same three products, so these cover them all. */
 export function vetoCountRecomputes(db: Db, key: PairKey): BatchStmt[] {
-  return [...new Set([key.productAId, key.productBId, key.connectorProductId])].map((productId) =>
-    integrationCountRecomputeStmt(db, productId),
-  );
+  return [
+    ...[...new Set([key.productAId, key.productBId, key.connectorProductId])].map((productId) =>
+      integrationCountRecomputeStmt(db, productId),
+    ),
+    // AECI-2257: a vetoed row stops counting toward its endpoints' taxonomy terms too.
+    ...taxonomyCountRecomputeStmts(db),
+  ];
 }
 
 // ─── The commit-time gate (the second review blocker on AECI-2042) ───────────

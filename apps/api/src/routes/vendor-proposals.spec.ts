@@ -434,8 +434,15 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
         (r) => r.hostProductId,
       ),
     ).toEqual([HOST]);
-    expect(await t.db.select().from(taxonomyCategories)).toEqual(termsBefore.categories);
-    expect(await t.db.select().from(taxonomyPhases)).toEqual(termsBefore.phases);
+    // No term minted or edited. Only the stored counts move (AECI-2257), in the batch.
+    const termOnly = <T extends { productCount: number; integrationCount: number }>(rows: T[]) =>
+      rows.map(({ productCount: _p, integrationCount: _i, ...term }) => term);
+    const categoriesAfter = await t.db.select().from(taxonomyCategories);
+    expect(termOnly(categoriesAfter)).toEqual(termOnly(termsBefore.categories));
+    expect(termOnly(await t.db.select().from(taxonomyPhases))).toEqual(
+      termOnly(termsBefore.phases),
+    );
+    expect(categoriesAfter.map((c) => c.productCount)).toEqual([1]);
 
     // The decision.
     expect(await proposalRow(id)).toMatchObject({

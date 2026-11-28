@@ -1467,6 +1467,12 @@ The field is **optional**, for two distinct reasons that both have to hold:
    disjunctive count under the active filters; an unscoped integration count printed beside a scoped
    product count would invite a comparison it cannot support.
 
+**Both counts are stored columns (AECI-2257).** The list, `/:slug` detail and `GET /api/taxonomy`
+responses read `product_count` and `integration_count` off the term row. Every catalog writer
+recomputes them in its own batch, so they are current when the writer's cache purge runs
+(`DATABASE_SCHEMA.md` §5, "Stored term counts"). A list request reads one row per term. The response
+shape and values are unchanged.
+
 Consumers read it through `taxonomyIntegrationCount(term)` from `@aeci/shared`, which resolves an
 absent value to `0`. Note the asymmetry with the trades publication floor: that gate is read off
 `product_count` only (`TRADES_VOCABULARY.md` §6), and swapping its basis would silently retune it.

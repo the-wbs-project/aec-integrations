@@ -72,6 +72,7 @@ import {
 } from '../lib/integration-retire';
 import { publicSiteBase } from '../lib/public-urls';
 import { integrationCountRecomputeStmt } from '../lib/recompute-counts';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { logToPosthog, submitCount, submitDistribution, submitMetricsBatch } from '../posthog';
 import { dispatchHook, type PromoteRunCtx } from './promote';
@@ -248,6 +249,8 @@ export function buildRetireBatch(db: Db, input: RetireBatchInput): RetireBatch {
   // Committed with the retire, so the purge after commit can never race a stale count.
   const productIds = [...new Set([row.sourceProductId, row.targetProductId])];
   for (const productId of productIds) stmts.push(integrationCountRecomputeStmt(db, productId));
+  // AECI-2257: and the stored taxonomy term counts, which count live integrations too.
+  stmts.push(...taxonomyCountRecomputeStmts(db));
 
   return { stmts, audits, retiredAt, retiredBy, withdrawnContestIds, productIds };
 }
@@ -514,6 +517,9 @@ export function buildPairRetireBatch(db: Db, input: PairRetireBatchInput): Retir
     ...notices.map((entry) => auditInsert(db, entry)),
     // Last: all three counts, over the pair as this batch leaves it.
     ...productIds.map((productId) => integrationCountRecomputeStmt(db, productId)),
+    // AECI-2257: a pair counts toward no term today (the X3 gap), but the recompute is
+    // whole-table and cheap, and every liveness writer carrying it keeps the rule simple.
+    ...taxonomyCountRecomputeStmts(db),
   ];
 
   return { stmts, audits, retiredAt, retiredBy, withdrawnContestIds, productIds };

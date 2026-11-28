@@ -68,6 +68,7 @@ import { safeSlugify } from '../lib/data-object-vocabulary';
 import { newProductEditStamps } from '../lib/field-captions';
 import { changedOneRowSentinel } from '../lib/license-release-requests';
 import { proposalVendorOwnedSentinel } from '../lib/product-proposals';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { productEditableData } from './promote';
 import { maintenanceTransferColumns } from './vendor-shared';
 
@@ -318,6 +319,9 @@ export function planProposalAccept(db: Db, input: ProposalAcceptInput): BatchStm
       terms: resolved,
     }),
     ...(input.hidden?.stmts ?? []),
+    // AECI-2257: the new product's joins move the stored taxonomy term counts. After the
+    // hide statements, so a product created hidden counts toward no term.
+    ...taxonomyCountRecomputeStmts(db),
   ];
 }
 

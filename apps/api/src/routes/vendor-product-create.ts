@@ -71,6 +71,7 @@ import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-u
 import { isReleaseRaceError } from '../lib/license-release-requests';
 import { listingChangedError, prepareHiddenProductInsert } from '../lib/listing-hide';
 import { openProposalsFor, proposalVendorOwnedSentinel } from '../lib/product-proposals';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { assertStoredLogo } from './logos';
 import { generateSlug, isSlugUniqueViolation } from './promote';
@@ -214,6 +215,8 @@ export function createCreateVendorProductHandler(
       }),
       ...hidden.stmts,
       auditInsert(db, vendorAuditEntry(c, audit)),
+      // AECI-2257: the new product's category joins move the stored term counts.
+      ...taxonomyCountRecomputeStmts(db),
     ];
 
     try {

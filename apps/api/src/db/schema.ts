@@ -794,6 +794,10 @@ export const taxonomyCategories = sqliteTable(
     name: text('name').notNull(),
     description: text('description'),
     displayOrder: integer('display_order'),
+    // AECI-2257: stored counts, recomputed whole-table in every catalog writer's batch
+    // (`@aeci/shared/taxonomy-counts`). Derived, so no audit row (ADR 0022).
+    productCount: integer('product_count').notNull().default(0),
+    integrationCount: integer('integration_count').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -808,6 +812,10 @@ export const taxonomyAudiences = sqliteTable(
     name: text('name').notNull(),
     description: text('description'),
     displayOrder: integer('display_order'),
+    // AECI-2257: stored counts, recomputed whole-table in every catalog writer's batch
+    // (`@aeci/shared/taxonomy-counts`). Derived, so no audit row (ADR 0022).
+    productCount: integer('product_count').notNull().default(0),
+    integrationCount: integer('integration_count').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -822,6 +830,10 @@ export const taxonomyPhases = sqliteTable(
     name: text('name').notNull(),
     description: text('description'),
     displayOrder: integer('display_order'),
+    // AECI-2257: stored counts, recomputed whole-table in every catalog writer's batch
+    // (`@aeci/shared/taxonomy-counts`). Derived, so no audit row (ADR 0022).
+    productCount: integer('product_count').notNull().default(0),
+    integrationCount: integer('integration_count').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -850,6 +862,10 @@ export const taxonomyTrades = sqliteTable(
     description: text('description').notNull(),
     displayOrder: integer('display_order'),
     aliases: text('aliases', { mode: 'json' }).$type<string[]>(),
+    // AECI-2257: stored counts, recomputed whole-table in every catalog writer's batch
+    // (`@aeci/shared/taxonomy-counts`). Derived, so no audit row (ADR 0022).
+    productCount: integer('product_count').notNull().default(0),
+    integrationCount: integer('integration_count').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

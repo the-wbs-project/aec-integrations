@@ -93,6 +93,10 @@
       "types": "./src/listing-visibility.ts",
       "default": "./src/listing-visibility.ts"
     },
+    "./taxonomy-counts": {
+      "types": "./src/taxonomy-counts.ts",
+      "default": "./src/taxonomy-counts.ts"
+    },
     "./landing-path": {
       "types": "./src/landing-path.ts",
       "default": "./src/landing-path.ts"
