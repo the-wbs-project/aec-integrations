@@ -53,6 +53,7 @@ import {
   promoteResultKey,
   type PromoteWorkflowParams,
 } from '../lib/promote-jobs';
+import { apiCachePurgerFrom, withApiCachePurge } from '../lib/api-cache';
 import {
   dispatchPromoteHooks,
   runPromoteIngest,
@@ -464,7 +465,9 @@ export class PromoteWorkflow extends WorkflowEntrypoint<Env, PromoteWorkflowPara
     step: WorkflowStep,
   ): Promise<PromoteResponse | PromoteConnectorPageResponse> {
     return runPromoteWorkflow(
-      this.env,
+      // AECI-2259 spike: the post-commit purge hooks send on this env, so the API cache
+      // is purged by the same tags before any page purge leaves.
+      withApiCachePurge(this.env, apiCachePurgerFrom(this.ctx)),
       this.ctx,
       { payload: event.payload, instanceId: event.instanceId },
       step as PromoteStepRunner,

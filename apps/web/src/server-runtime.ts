@@ -1057,6 +1057,32 @@ function applyCacheHeaders(
 }
 
 /**
+ * AECI-2259: an `/api/*` passthrough response is never stored by THIS Worker's cache.
+ * The API marks two reads `public` with a `Cache-Tag` so its own cached entrypoint can
+ * store them. This Worker's `Renderer` cache would store them too, under a key that
+ * drops the query string on `/api` paths (`cacheKeyFor`), so a pair read with
+ * `?context_version=` would be answered by the cached default. The API's cache keys on
+ * the full URL and is purged before every page purge, so it is the only layer that
+ * stores API JSON. The browser gets `private, no-store`, as before.
+ */
+export function neverEdgeCachedApi(response: Response): Response {
+  if (
+    !response.headers.has('Cache-Tag') &&
+    !/\bpublic\b|s-maxage/i.test(response.headers.get('Cache-Control') ?? '')
+  ) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'private, no-store');
+  headers.delete('Cache-Tag');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+/**
  * Subset of `ExecutionContext` the cache pipeline actually uses. Typed as the
  * minimum needed so call sites (Hono's `c.executionCtx`, tests, raw Worker
  * `fetch(req, env, ctx)`) don't fight type-narrowing differences between
@@ -1724,7 +1750,7 @@ export function createApp(options: {
   //     `LANDING_CF_HEADERS`, the lead-capture geo. UTM + referrer still ride the
   //     body; only geo is header-forwarded.
   // Every other `/api/*` request still forwards `c.req.raw` byte-for-byte.
-  app.all('/api/*', (c) => {
+  app.all('/api/*', async (c) => {
     const req = c.req.raw;
     if (req.method === 'POST') {
       const { pathname } = new URL(req.url);
@@ -1735,7 +1761,7 @@ export function createApp(options: {
         return c.env.API.fetch(withForwardedLandingCf(req));
       }
     }
-    return c.env.API.fetch(req);
+    return neverEdgeCachedApi(await c.env.API.fetch(req));
   });
 
   // POST /admin/purge: manual cache invalidation (AECI-56, WC-6). Non-cacheable; the handler

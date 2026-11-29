@@ -467,6 +467,14 @@
     "staging": {
       "name": "aeci-api-staging",
       "workers_dev": false,
+      // AECI-2259 spike (ADR 0060, proposed): Workers Cache on the `CachedReads`
+      // entrypoint, staging only. The default entrypoint stays uncached: it handles every
+      // write and forwards the two URL-only public reads (`lib/api-cache.ts`). Demo and
+      // production get this block only after the staging hit rate is measured.
+      "exports": {
+        "default": { "type": "worker", "cache": { "enabled": false } },
+        "CachedReads": { "type": "worker", "cache": { "enabled": true } },
+      },
       "vars": {
         "ENV": "staging",
         // AECI-1228: archive page_views days at 2 days old, not 371, so the archive

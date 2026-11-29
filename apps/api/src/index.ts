@@ -432,6 +432,16 @@ import {
 } from './routes/vendor-history';
 import { createVendorDetailHandler, createVendorsListHandler } from './routes/vendors';
 import { createVersionHandler } from './routes/version';
+import { WorkerEntrypoint } from 'cloudflare:workers';
+
+import {
+  apiCachePurgerFrom,
+  cacheableReadRoute,
+  cacheableResponse,
+  forCachedEntrypoint,
+  withApiCachePurge,
+} from './lib/api-cache';
+import { submitCount } from './posthog';
 import { queue, scheduled } from './scheduled';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -2359,11 +2369,56 @@ app.all('*', () => {
 // per env in `wrangler.jsonc` (staging, demo and production). The cron
 // `scheduled` handler enqueues a job or runs it inline, and the `queue` consumer
 // runs queued ones (ADR 0013, `src/scheduled.ts`).
+// AECI-2259 spike: two URL-only public reads go through the cached `CachedReads`
+// entrypoint below, with caller headers stripped (`lib/api-cache.ts`). Every entry point
+// wraps `CACHE_PURGE_QUEUE` so a page purge first purges the API cache by its tags.
 export default {
-  fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
-  scheduled,
-  queue,
+  fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
+    const purger = apiCachePurgerFrom(ctx);
+    const wrapped = withApiCachePurge(env, purger);
+    const route = cacheableReadRoute(request);
+    const cached = (ctx as { exports?: { CachedReads?: Fetcher } }).exports?.CachedReads;
+    if (route && cached) {
+      submitCount(ctx, env, request, 'aeci.api_cache.request', 1, [`route:${route}`]);
+      return cached.fetch(forCachedEntrypoint(request));
+    }
+    return app.fetch(request, wrapped, ctx);
+  },
+  scheduled: ((controller, env, ctx) =>
+    scheduled(
+      controller,
+      withApiCachePurge(env, apiCachePurgerFrom(ctx)),
+      ctx,
+    )) as typeof scheduled,
+  queue: ((batch, env, ctx) =>
+    queue(batch, withApiCachePurge(env, apiCachePurgerFrom(ctx)), ctx)) as typeof queue,
 };
+
+/**
+ * The cached read entrypoint (AECI-2259 spike, ADR 0060). Workers Cache sits in front of
+ * it on the tiers whose `exports` block enables it (staging only for the spike), so it
+ * runs only on a miss. It serves the same Hono `app`, then makes a 200 storable
+ * (`cacheableResponse`). `purgeCache` is the RPC the purge wrapper calls: the cache is
+ * entrypoint-scoped, so the purge must run here, as `Renderer.purgeCache` does on the SSR
+ * Worker. With no cache on the tier (`this.ctx.cache` absent) it returns null.
+ */
+export class CachedReads extends WorkerEntrypoint<Env> {
+  override async fetch(request: Request): Promise<Response> {
+    const route = cacheableReadRoute(request);
+    if (route) {
+      submitCount(this.ctx, this.env, request, 'aeci.api_cache.miss', 1, [`route:${route}`]);
+    }
+    const env = withApiCachePurge(this.env, apiCachePurgerFrom(this.ctx));
+    const response = await app.fetch(request, env, this.ctx);
+    return route ? cacheableResponse(response, new URL(request.url)) : response;
+  }
+
+  purgeCache(options: { tags?: string[]; purgeEverything?: boolean }): Promise<unknown> {
+    const cache = (this.ctx as { cache?: { purge(o: unknown): Promise<unknown> } }).cache;
+    if (!cache) return Promise.resolve(null);
+    return cache.purge(options);
+  }
+}
 
 // The promote ingest Workflow (AECI-563 / ADR 0021). Wrangler resolves a Workflow's
 // `class_name` off the Worker's MAIN module, so the class must be re-exported here —

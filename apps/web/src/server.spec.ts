@@ -25,6 +25,7 @@ import {
   LEGAL_UNCERTAIN_TTL,
   legalPageTtl,
   createApp,
+  neverEdgeCachedApi,
   hasSessionCookie,
   isAdminPath,
   isVendorPath,
@@ -1436,6 +1437,43 @@ describe('createApp /preview/* public-tier gate', () => {
 
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('<html>preview screen</html>');
+  });
+});
+
+describe('/api/* passthrough is never stored by the SSR cache (AECI-2259)', () => {
+  it('turns a public, tagged API read into private, no-store with no Cache-Tag', async () => {
+    const { binding, calls } = recordingApiBinding(
+      new Response('{"slug":"revit"}', {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'Cache-Control': 'public, max-age=0, s-maxage=300',
+          'Cache-Tag': 'route:api-cache,product:revit',
+        },
+      }),
+    );
+    const app = createApp({ ssrRenderer: fixedRenderer(new Response('unused')) });
+    const res = await app.fetch(
+      new Request(
+        'https://www.aecintegrations.com/api/products/revit/integrations/x?context_version=2024',
+        {
+          headers: { cookie: 'sb-x=1' },
+        },
+      ),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(res.headers.get('cache-tag')).toBeNull();
+    expect(await res.text()).toBe('{"slug":"revit"}');
+    // The passthrough still forwards the request untouched, cookies included.
+    expect(calls[0]!.headers.get('cookie')).toBe('sb-x=1');
+  });
+
+  it('leaves an ordinary private API response alone', async () => {
+    const original = new Response('{}', { headers: { 'Cache-Control': 'private, no-store' } });
+    expect(neverEdgeCachedApi(original)).toBe(original);
   });
 });
 
