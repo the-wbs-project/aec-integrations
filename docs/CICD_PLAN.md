@@ -329,7 +329,7 @@ PRs skip coverage entirely (AECI-917). There is no Codecov integration today.
 
 **Job: `build`** (~3 min)
 1. Checkout, install
-2. `pnpm --filter @aeci/web build:stats` (the Angular SSR production build plus `--stats-json`, AECI-2033)
+2. `pnpm --filter @aeci/web build:stats` (the Angular SSR production build plus `--stats-json`, AECI-2033). Both `build` and `build:stats` end with `scripts/build-third-party-notices.mjs` (AECI-2272). It joins the hand-written notices with Angular's generated `dist/3rdpartylicenses.txt` into `dist/browser/third-party-notices.txt`. It fails the build when the generated file is missing or an entry has no license name or text.
 3. Bundle size check against budget (defined in `TESTING_STRATEGY.md`)
 4. `check:zod-free-routes`: fail when a public route that needs no zod imports the zod chunk (`TESTING_STRATEGY.md` §10.2)
 5. Upload build artifact for downstream jobs
