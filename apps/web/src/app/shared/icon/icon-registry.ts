@@ -1,9 +1,9 @@
 /* Lucide notice (ISC, with Feather portions under MIT)
  *
  * Some drawings in this file are derived from Lucide (https://lucide.dev),
- * marked "// Lucide" below. Its licence, verbatim from
+ * marked "// Lucide" below. Its license, verbatim from
  * the Lucide repository (LICENSE file on main).
- * The built app serves the same text at /third-party-notices.txt, from
+ * The built app serves the same text in /third-party-notices.txt, from
  * apps/web/public/third-party-notices.txt. Keep the two in step.
  *
  * ISC License

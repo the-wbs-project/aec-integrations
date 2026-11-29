@@ -37,3 +37,21 @@ test.describe('site footer focus ring (AECI-1776)', () => {
     expect(ring.color).toBe('oklch(0.9613 0.0111 89.72)');
   });
 });
+
+/**
+ * AECI-2272: the footer's "Third-party notices" link serves the combined file.
+ * The build joins the hand-written icon and font notices with the license list
+ * of every bundled package (`scripts/build-third-party-notices.mjs`), so a
+ * bundled package name proves the second part shipped.
+ */
+test.describe('third-party notices file (AECI-2272)', () => {
+  test('serves plain text that lists the bundled packages', async ({ request }) => {
+    const res = await request.get('/third-party-notices.txt');
+    expect(res.status()).toBe(200);
+    expect(res.headers()['content-type']).toMatch(/^text\/plain/);
+    const body = await res.text();
+    expect(body).toContain('Third-party notices for AEC Integrations');
+    expect(body).toContain('ISC License');
+    expect(body).toContain('Package: @angular/core');
+  });
+});

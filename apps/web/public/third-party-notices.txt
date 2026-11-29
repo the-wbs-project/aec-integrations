@@ -1,7 +1,18 @@
 Third-party notices for AEC Integrations
 
-Some icon drawings in the app are derived from Lucide (https://lucide.dev).
-The licence below is Lucide's LICENSE file, verbatim from the Lucide
+This file lists the open-source software, icons and fonts shipped with the
+AEC Integrations website, with their licenses. The icons and fonts come
+first. The list of open-source software follows. The build writes that
+list from the packages it bundles.
+
+Questions about these licenses: support@aecintegrations.com
+
+----------------------------------------------------------------------
+
+Icons
+
+Some icon drawings in the site are derived from Lucide (https://lucide.dev).
+The license below is Lucide's LICENSE file, verbatim from the Lucide
 repository (LICENSE file on the main branch).
 
 ----------------------------------------------------------------------
@@ -52,14 +63,16 @@ SOFTWARE.
 
 ----------------------------------------------------------------------
 
+Fonts
+
 The site's two typefaces are served from this site's own /fonts/ folder:
 
 - Source Serif 4. Copyright 2014 The Source Serif 4 Project Authors
   (https://github.com/adobe-fonts/source-serif).
-  Licence: /fonts/OFL-source-serif-4.txt
+  License: /fonts/OFL-source-serif-4.txt
 - Atkinson Hyperlegible Next. Copyright 2020-2024 The Atkinson Hyperlegible
   Next Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next).
-  Licence: /fonts/OFL-atkinson-hyperlegible-next.txt
+  License: /fonts/OFL-atkinson-hyperlegible-next.txt
 
 Both are licensed under the SIL Open Font License, Version 1.1. The font
 files are the subsets Google Fonts serves, unmodified.
