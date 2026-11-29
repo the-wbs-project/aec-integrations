@@ -79,6 +79,9 @@ describe('repairEntries', () => {
       text: 'text of third-party-licenses/spartan-ng-brain.LICENSE',
     });
     expect(byName['hogan.js'].license).toBe('Apache-2.0');
+    expect(byName['hogan.js'].text).toBe(
+      'Copyright 2011 Twitter, Inc.\n\nApache License\nVersion 2.0',
+    );
     expect(byName['posthog-js'].license).toBe('Apache-2.0 AND MIT');
     expect(byName['posthog-js'].text).toBe('Copyright 2020 Posthog');
     expect(out.every((e) => e.license && e.text)).toBe(true);
@@ -103,11 +106,41 @@ describe('repairEntries', () => {
   it('warns when an override is no longer needed and keeps the upstream entry', () => {
     const warnings: string[] = [];
     const entries = parseGeneratedLicenses(
-      generated({ name: 'hogan.js', license: '"Apache-2.0"', text: 'T' }),
+      generated({ name: 'posthog-js', license: '"Apache-2.0"', text: 'T' }),
     );
     const out = repairEntries(entries, { readOverrideText: read, warn: (m) => warnings.push(m) });
-    expect(out[0]).toEqual({ name: 'hogan.js', license: 'Apache-2.0', text: 'T' });
-    expect(warnings[0]).toMatch(/hogan\.js/);
+    expect(out[0]).toEqual({ name: 'posthog-js', license: 'Apache-2.0', text: 'T' });
+    expect(warnings).toEqual([
+      'third-party-notices: the license override for posthog-js is no longer needed. Remove it.',
+    ]);
+  });
+
+  // AECI-2278: hogan.js keeps its copyright line only in source file headers.
+  it('adds the hogan.js copyright line above the license text of a complete entry', () => {
+    const warnings: string[] = [];
+    const apache = 'Apache License\nVersion 2.0, January 2004';
+    const entries = parseGeneratedLicenses(
+      generated({ name: 'hogan.js', license: '"Apache-2.0"', text: apache }),
+    );
+    const out = repairEntries(entries, { readOverrideText: read, warn: (m) => warnings.push(m) });
+    expect(out[0].text).toBe(`Copyright 2011 Twitter, Inc.\n\n${apache}`);
+    expect(out[0].text.endsWith(apache)).toBe(true);
+    expect(warnings).toEqual([
+      'third-party-notices: the license override for hogan.js is no longer needed. Remove it.',
+    ]);
+  });
+
+  it('does not add the copyright line twice when the license text already has it', () => {
+    const warnings: string[] = [];
+    const text = 'Apache License\n\nCopyright 2011\n  Twitter, Inc.\n\nLicensed under...';
+    const entries = parseGeneratedLicenses(
+      generated({ name: 'hogan.js', license: 'undefined', text }),
+    );
+    const out = repairEntries(entries, { readOverrideText: read, warn: (m) => warnings.push(m) });
+    expect(out[0]).toEqual({ name: 'hogan.js', license: 'Apache-2.0', text });
+    expect(warnings).toEqual([
+      'third-party-notices: the copyright override for hogan.js is no longer needed. Remove it.',
+    ]);
   });
 
   it('points every text override at a file that exists', () => {

@@ -21,6 +21,8 @@ export interface CompleteLicenseEntry {
 export interface LicenseOverride {
   readonly license?: string;
   readonly textFile?: string;
+  /** A copyright line put above the license text when the text lacks it. */
+  readonly copyright?: string;
 }
 
 export declare const SEPARATOR: string;

@@ -23,6 +23,12 @@
  * incomplete entry with no override fails the build, so a new gap is never shipped
  * quietly. An override that is no longer needed prints a warning.
  *
+ * Copyright lines. An entry can be complete and still name no copyright holder,
+ * when the package keeps that line only in source file headers the build strips.
+ * An override's `copyright` puts the line above the license text. It applies
+ * whether or not the entry is incomplete, and is skipped once the text already
+ * carries the line. A skipped `copyright` counts as no longer needed.
+ *
  * NOTICE files. Apache-2.0 section 4(d) says a NOTICE file must travel with
  * copies. For every Apache-2.0 entry the script looks for one in the package's
  * folder in `node_modules` and appends it. On 2026-11-29 none of rxjs, htm,
@@ -51,8 +57,9 @@ export const SEPARATOR = '-'.repeat(80);
 /**
  * Entries the Angular extractor leaves incomplete, and how each is completed.
  * `license` replaces a missing or "SEE LICENSE IN" name. `textFile` (relative to
- * this folder) supplies text when the package ships none. An override applies
- * only while the generated entry is incomplete.
+ * this folder) supplies text when the package ships none. Those two apply only
+ * while the generated entry is incomplete. `copyright` is a line placed above the
+ * license text when the text does not already contain it, complete or not.
  */
 export const LICENSE_OVERRIDES = {
   // package.json has no `license` field and the package ships no LICENSE file.
@@ -65,8 +72,10 @@ export const LICENSE_OVERRIDES = {
   },
   // package.json uses the old `licenses` array (`[{ "type": "Apache-2.0" }]`),
   // which the extractor does not read. The package's LICENSE file is the
-  // Apache-2.0 text, and the extractor already includes it.
-  'hogan.js': { license: 'Apache-2.0' },
+  // Apache-2.0 text, and the extractor already includes it. That file is the
+  // generic Apache text with no copyright holder. The line below is the header of
+  // lib/template.js in hogan.js 3.0.2, read from node_modules on 2026-11-29.
+  'hogan.js': { license: 'Apache-2.0', copyright: 'Copyright 2011 Twitter, Inc.' },
   // package.json says "SEE LICENSE IN LICENSE". That file licenses posthog-js and
   // the Mixpanel code in it under Apache-2.0, and names some files under MIT. The
   // extractor already includes the whole file as the text.
@@ -105,6 +114,12 @@ export function parseGeneratedLicenses(raw) {
   return entries;
 }
 
+/** Whitespace-insensitive, so a reflowed line still counts as present. */
+function hasLine(text, line) {
+  const squash = (s) => s.replace(/\s+/g, ' ').trim();
+  return squash(text).includes(squash(line));
+}
+
 function isIncomplete(entry) {
   return !entry.license || /^SEE LICEN[CS]E IN/i.test(entry.license) || entry.text === '';
 }
@@ -122,18 +137,29 @@ export function repairEntries(entries, opts = {}) {
   const failures = [];
   const repaired = entries.map((entry) => {
     const override = overrides[entry.name];
-    if (!isIncomplete(entry)) {
-      if (override)
-        warn(`third-party-notices: the override for ${entry.name} is no longer needed. Remove it.`);
-      return entry;
-    }
+    if (!override && !isIncomplete(entry)) return entry;
     const next = { ...entry };
-    if (override?.license && (!next.license || /^SEE LICEN[CS]E IN/i.test(next.license))) {
-      next.license = override.license;
+    const stale = [];
+    if (isIncomplete(entry)) {
+      if (override?.license && (!next.license || /^SEE LICEN[CS]E IN/i.test(next.license))) {
+        next.license = override.license;
+      }
+      if (override?.textFile && next.text === '')
+        next.text = readOverrideText(override.textFile).trim();
+      if (isIncomplete(next)) failures.push(entry.name);
+    } else {
+      if (override.license) stale.push('license');
+      if (override.textFile) stale.push('textFile');
     }
-    if (override?.textFile && next.text === '')
-      next.text = readOverrideText(override.textFile).trim();
-    if (isIncomplete(next)) failures.push(entry.name);
+    if (override?.copyright) {
+      if (hasLine(next.text, override.copyright)) stale.push('copyright');
+      else next.text = `${override.copyright}\n\n${next.text}`;
+    }
+    if (stale.length > 0) {
+      warn(
+        `third-party-notices: the ${stale.join(', ')} override for ${entry.name} is no longer needed. Remove it.`,
+      );
+    }
     return next;
   });
   if (failures.length > 0) {
