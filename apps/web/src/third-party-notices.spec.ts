@@ -5,6 +5,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -212,22 +214,71 @@ describe('the hand-written notices', () => {
 });
 
 describe('the build step', () => {
-  it('fails and writes nothing when the generated license file is missing', () => {
+  /** A copy of the web folder layout the script expects, with no build output. */
+  function fixture(): string {
     const root = mkdtempSync(join(tmpdir(), 'aeci-notices-build-'));
     mkdirSync(join(root, 'scripts'));
     mkdirSync(join(root, 'public'));
     mkdirSync(join(root, 'dist', 'browser'), { recursive: true });
     copyFileSync(SCRIPT, join(root, 'scripts', 'build-third-party-notices.mjs'));
     writeFileSync(join(root, 'public', 'third-party-notices.txt'), PUBLIC_NOTICES);
-    const run = spawnSync(
-      process.execPath,
-      [join(root, 'scripts', 'build-third-party-notices.mjs')],
-      {
-        encoding: 'utf8',
-      },
-    );
-    expect(run.status).toBe(1);
-    expect(run.stderr).toContain('3rdpartylicenses.txt does not exist');
+    return root;
+  }
+
+  function run(root: string) {
+    return spawnSync(process.execPath, [join(root, 'scripts', 'build-third-party-notices.mjs')], {
+      encoding: 'utf8',
+      cwd: root,
+    });
+  }
+
+  it('fails and writes nothing when the generated license file is missing', () => {
+    const root = fixture();
+    const out = run(root);
+    expect(out.status).toBe(1);
+    expect(out.stderr).toContain('3rdpartylicenses.txt does not exist');
     expect(existsSync(join(root, 'dist', 'browser', 'third-party-notices.txt'))).toBe(false);
+  });
+
+  // AECI-2273: Node resolves symlinks in import.meta.url but not in argv[1].
+  // Through a symlinked folder the script used to skip its work and exit 0.
+  describe('reached through a symlinked folder', () => {
+    function linked(root: string): string {
+      const link = join(mkdtempSync(join(tmpdir(), 'aeci-notices-link-')), 'web');
+      symlinkSync(root, link, 'dir');
+      expect(realpathSync(link)).not.toBe(link);
+      return link;
+    }
+
+    it('still refuses to ship without the generated license file', () => {
+      const root = fixture();
+      const out = run(linked(root));
+      expect(out.status).toBe(1);
+      expect(out.stderr).toContain('3rdpartylicenses.txt does not exist');
+      expect(existsSync(join(root, 'dist', 'browser', 'third-party-notices.txt'))).toBe(false);
+    });
+
+    it('still writes the notices when the generated license file is there', () => {
+      const root = fixture();
+      writeFileSync(
+        join(root, 'dist', '3rdpartylicenses.txt'),
+        generated({ name: '@angular/core', license: '"MIT"', text: MIT }),
+      );
+      mkdirSync(join(root, 'node_modules', 'tailwindcss'), { recursive: true });
+      writeFileSync(
+        join(root, 'node_modules', 'tailwindcss', 'package.json'),
+        JSON.stringify({ name: 'tailwindcss', license: 'MIT' }),
+      );
+      writeFileSync(join(root, 'node_modules', 'tailwindcss', 'LICENSE'), 'Tailwind MIT text');
+      const out = run(linked(root));
+      expect(out.status, out.stderr).toBe(0);
+      expect(out.stdout).toContain('third-party-notices: wrote');
+      const written = readFileSync(
+        join(root, 'dist', 'browser', 'third-party-notices.txt'),
+        'utf8',
+      );
+      expect(written).toContain(`Package: @angular/core\nLicense: MIT\n\n${MIT}\n`);
+      expect(written).toContain('Package: tailwindcss\nLicense: MIT\n\nTailwind MIT text\n');
+    });
   });
 });

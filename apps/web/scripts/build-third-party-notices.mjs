@@ -294,4 +294,15 @@ function main() {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+/**
+ * Run only when called as a script, not when the spec imports it. Node resolves
+ * symlinks in `import.meta.url` but not in `process.argv[1]`, so both sides are
+ * compared as real paths. Comparing them raw made the script do nothing and exit
+ * 0 when reached through a symlinked folder, such as macOS `/tmp` (AECI-2273).
+ */
+function isEntryPoint() {
+  if (!process.argv[1]) return false;
+  return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+}
+
+if (isEntryPoint()) main();
