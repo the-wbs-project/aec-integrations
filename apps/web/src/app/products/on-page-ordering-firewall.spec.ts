@@ -1205,7 +1205,8 @@ describe('on-page ordering firewall: a connector hero wheel', () => {
 
 /**
  * `taxonomy-term-product-count` (registry entry in the API half). Accepted by Chris on
- * 2026-11-14: "A, create a ticket to address later". The permanent rule is AECI-1836.
+ * 2026-11-14: "A, create a ticket to address later". Ruled again on 2026-11-20
+ * (ruling 63, AECI-1836): option 1, kept, with How ranking works as the disclosure.
  * Terms rank by `product_count`, which a Managed product's
  * `product.taxonomy.edit` writes move. These cases keep it narrow: `topByCount` must
  * read `product_count` and nothing else, including on a tie, where it must keep the
@@ -1260,7 +1261,7 @@ function flipTerms(terms: TaxonomyTermWithCount[], dir: Direction): TaxonomyTerm
 }
 
 describe('on-page ordering firewall: the taxonomy term-count exception', () => {
-  it('the exception capability is still Managed-only (retire the entry if AECI-1836 frees it)', () => {
+  it('the exception capability is still Managed-only (retire the entry if a later ruling frees it)', () => {
     for (const field of ['audience_slugs', 'phase_slugs', 'trade_slugs'] as const) {
       expect(MANAGED_ONLY).toContain(PRODUCT_FIELD_CAPABILITIES[field]);
     }

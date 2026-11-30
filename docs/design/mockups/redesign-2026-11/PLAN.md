@@ -608,7 +608,7 @@ The existing firewall tests would not catch it. They cover search attributes, so
 
 No plan can move these four. Two product-page groupings do sort by volume: via-lane groups by row count (`connector-lane-grouping.ts:274-281`) and powered-hub groups by partner count (`powered-hub-grouping.ts:352-353`). The pair list is integrations first, then evidenced pairs. The counts change only through promote and the seat-gated create, retire and restore, so no plan moves them (AECI-1814). Ruling R1 (AECI-1732) ruled on 2026-11-14 that existing orders stay. (Corrected 2026-11-14. This line first said "All four are clean.")
 
-AECI-1814 found one existing order that is not clean. The nav, home, `/search` facets, taxonomy index and facet sidebar order or cut audience and trade terms by product count, and only a Managed plan can tag a product with them. Chris accepted it on 2026-11-14: "A, create a ticket to address later". The Browse menu keeps that order for those columns. The permanent rule is AECI-1836 (`docs/STAGE_2_PAID_TIERS_SPEC.md` §3.2 assertion 8).
+AECI-1814 found one existing order that is not clean. The nav, home, `/search` facets, taxonomy index and facet sidebar order or cut audience and trade terms by product count, and only a Managed plan can tag a product with them. Chris accepted it on 2026-11-14: "A, create a ticket to address later". The Browse menu keeps that order for those columns. Chris ruled again on 2026-11-20 (ruling 63, AECI-1836): keep it, option 1 (`docs/STAGE_2_PAID_TIERS_SPEC.md` §3.2 assertion 8).
 
 ### 7.5 What Chris has and has not ruled
 

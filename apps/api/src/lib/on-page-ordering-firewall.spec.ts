@@ -29,8 +29,8 @@
  *     no plan check. A source scan, so a tripwire rather than a proof.
  *  4. The pair page, behaviourally, over the in-memory D1 harness.
  *  5. `related_products`, behaviourally.
- *  6. The accepted taxonomy term-count exception (Chris, 2026-11-14; permanent rule in
- *     AECI-1836), kept narrow by a source scan (a tripwire).
+ *  6. The accepted taxonomy term-count exception (Chris, 2026-11-14; ruled again
+ *     2026-11-20, ruling 63, AECI-1836), kept narrow by a source scan (a tripwire).
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -139,6 +139,8 @@ type Surface =
       readonly indexing: readonly CountSite[];
       readonly reason: string;
       readonly ruling: string;
+      /** What reopens the ruling. */
+      readonly revisit: string;
       /** The issue that holds the permanent rule. */
       readonly followUp: `AECI-${number}`;
     };
@@ -146,7 +148,7 @@ type Surface =
 /**
  * The registered ordered lists on public pages. A pending entry names the issue that
  * builds the surface: that issue moves it to `covered` and adds its case. The
- * exception is ONE entry, so the permanent rule (AECI-1836) changes one place.
+ * exception is ONE entry, so a change to its rule (AECI-1836, ruling 63) changes one place.
  */
 const SURFACES: readonly Surface[] = [
   {
@@ -311,7 +313,12 @@ const SURFACES: readonly Surface[] = [
       { file: 'taxonomy/taxonomy-browse.resolver.ts', kind: 'publish-floor', facet: 'trades' },
     ],
     reason: 'orders terms, not vendors; existing order kept under R1',
-    ruling: 'accepted by Chris 2026-11-14 (Slack): "A, create a ticket to address later"',
+    ruling:
+      'accepted by Chris 2026-11-14 (Slack): "A, create a ticket to address later"; ' +
+      'ruled again 2026-11-20 (ruling 63): option 1, kept, disclosed on How ranking works',
+    revisit:
+      "counsel objects to ruling 52's ranking wording or says it does not cover the menu; " +
+      "or a Managed vendor's tags first move a term into or out of a top list",
     followUp: 'AECI-1836',
   },
 ];
@@ -1625,9 +1632,10 @@ describe('on-page ordering firewall: the taxonomy term-count exception', () => {
         exception.capability,
       );
     }
-    // If AECI-1836 frees the capability, this fails: retire the entry.
+    // If a later ruling frees the capability, this fails: retire the entry.
     expect(MANAGED_ONLY).toContain(exception.capability);
     expect(exception.ruling).toMatch(/^accepted by Chris 2026-11-14/);
+    expect(exception.ruling).toMatch(/ruling 63\): option 1/);
     expect(exception.followUp).toBe('AECI-1836');
   });
 
