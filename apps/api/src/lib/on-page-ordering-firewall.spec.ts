@@ -317,7 +317,7 @@ const SURFACES: readonly Surface[] = [
       'accepted by Chris 2026-11-14 (Slack): "A, create a ticket to address later"; ' +
       'ruled again 2026-11-20 (ruling 63): option 1, kept, disclosed on How ranking works',
     revisit:
-      "counsel objects to ruling 52's ranking wording or says it does not cover the menu; " +
+      "counsel objects to ruling 65's ranking wording or says it does not cover the menu; " +
       "or a Managed vendor's tags first move a term into or out of a top list",
     followUp: 'AECI-1836',
   },

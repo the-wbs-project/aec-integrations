@@ -1206,7 +1206,8 @@ describe('on-page ordering firewall: a connector hero wheel', () => {
 /**
  * `taxonomy-term-product-count` (registry entry in the API half). Accepted by Chris on
  * 2026-11-14: "A, create a ticket to address later". Ruled again on 2026-11-20
- * (ruling 63, AECI-1836): option 1, kept, with How ranking works as the disclosure.
+ * (ruling 63, AECI-1836): option 1, kept, with ruling 65's wording on How ranking
+ * works as the disclosure.
  * Terms rank by `product_count`, which a Managed product's
  * `product.taxonomy.edit` writes move. These cases keep it narrow: `topByCount` must
  * read `product_count` and nothing else, including on a tie, where it must keep the
