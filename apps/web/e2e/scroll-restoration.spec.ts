@@ -327,6 +327,7 @@ async function browseListing(
   if (pages === 2) {
     const loadMore = page.locator('aec-pagination-footer a').first();
     test.skip((await loadMore.count()) === 0, 'the listing has no "Load more" here');
+    await untilHydrated(loadMore);
     await loadMore.click();
     await expect.poll(() => cards.count()).toBeGreaterThan(cardIndex);
   }
