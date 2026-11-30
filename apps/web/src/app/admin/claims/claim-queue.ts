@@ -46,7 +46,6 @@ import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
 import {
   QUEUE_BODY_CLASS,
   QUEUE_DETAIL_GRID_CLASS,
-  QUEUE_FACTS_CLASS,
   QUEUE_FAILED_CLASS,
   QUEUE_FORM_CLASS,
   QUEUE_HELP_CLASS,
@@ -164,10 +163,16 @@ export class ClaimQueue {
   protected readonly inlineLinkClass = CONSOLE_FOREST_LINK_CLASS;
   protected readonly detailGridClass = QUEUE_DETAIL_GRID_CLASS;
   protected readonly bodyClass = QUEUE_BODY_CLASS;
-  protected readonly factsClass = QUEUE_FACTS_CLASS;
   protected readonly helpClass = QUEUE_HELP_CLASS;
   protected readonly formClass = QUEUE_FORM_CLASS;
   protected readonly failedClass = QUEUE_FAILED_CLASS;
+  /** The verification signals: one list, every label in one column and every value
+   *  in the next, a hairline between rows, so nothing floats out of line. */
+  protected readonly signalListClass = 'mt-2 border-b border-(--border-default) text-t-14';
+  protected readonly signalRowClass =
+    'grid gap-1 border-t border-(--border-default) py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-4';
+  protected readonly signalTermClass = 'text-(--text-secondary)';
+  protected readonly signalValueClass = 'min-w-0 text-(--text-primary)';
   /** Disclosure, listing, submitter, email domain, submitted, status. */
   protected readonly columnCount = 6;
   protected readonly tone = adminStatusTone;

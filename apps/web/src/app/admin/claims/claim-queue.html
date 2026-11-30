@@ -141,79 +141,108 @@
           data-testid="claim-detail-row"
         >
           <td [attr.colspan]="columnCount" [class]="t.detailCell">
+            <!-- The expanded claim (redesigned 2026-11-30): the evidence on the start
+                 side as one aligned list, the decision on the end side. The row above
+                 already shows the submission time, so the detail does not repeat it.
+                 Two buttons only, Grant and Reject. Everything else is a link. -->
             <div [class]="t.detailInner">
               <div [class]="detailGridClass">
-                <!-- The claim: who sent it, the verification signals, the record -->
                 <div class="grid min-w-0 content-start gap-6">
-                  <dl [class]="factsClass">
-                    <!-- AECI-1364: the product page the claim was sent from. The claim is on
-                         the company above; this says where the claimant started. -->
-                    @if (r.context_product; as product) {
-                    <div data-testid="claim-context-product">
-                      <dt [class]="labelClass" i18n="@@admin.claims.meta.cameFrom">Came from</dt>
-                      <dd class="mt-1">
-                        <a [routerLink]="['/products', product.slug]" [class]="inlineLinkClass"
-                          >{{ product.name }}</a
+                  <!-- Who is asking -->
+                  <div>
+                    <p [class]="labelClass" i18n="@@admin.claims.claimant.heading">Claimant</p>
+                    <p class="mt-2 text-t-16 font-semibold text-(--text-primary)">
+                      {{ r.submitter_name || r.submitter_email }}@if (r.submitter_title ||
+                      r.submitter_role; as title) {
+                      <span class="font-normal text-(--text-secondary)"> · {{ title }}</span>
+                      }
+                    </p>
+                    <!--
+                      AECI-847: the claimant's OWN profile when they supplied one, otherwise
+                      the built name search. Never both — the search is a guess, and showing
+                      it beside real evidence invites reading it as corroboration.
+                    -->
+                    <p class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-t-14">
+                      @if (r.submitter_name) {
+                      <span class="text-(--text-secondary)">{{ r.submitter_email }}</span>
+                      } @if (r.submitter_linkedin_url) {
+                      <a
+                        [href]="r.submitter_linkedin_url"
+                        target="_blank"
+                        rel="noopener nofollow"
+                        [class]="inlineLinkClass"
+                        ><span i18n="@@admin.claims.linkedin.supplied"
+                          >LinkedIn profile the claimant gave</span
                         >
-                      </dd>
-                    </div>
-                    }
-                    <div>
-                      <dt [class]="labelClass" i18n="@@admin.claims.meta.submitter">Submitter</dt>
-                      <dd class="mt-1">
-                        {{ r.submitter_email }}@if (r.submitter_name) {
-                        <span> · {{ r.submitter_name }}</span>
-                        } @if (r.submitter_title || r.submitter_role; as title) {
-                        <span> · {{ title }}</span>
-                        }
-                      </dd>
-                    </div>
-                    <div>
-                      <dt [class]="labelClass" i18n="@@admin.claims.meta.submitted">Submitted</dt>
-                      <dd class="mt-1">{{ r.created_at | date: 'medium' }}</dd>
-                    </div>
-                    <!-- AECI-1063: the self-reported "How did you find us?" answer. -->
-                    <div data-testid="claim-found-via">
-                      <dt [class]="labelClass" i18n="@@admin.foundVia.label">Found us via</dt>
-                      <dd class="mt-1">
-                        {{ foundViaLabel(r.found_via) }}@if (r.found_via_detail) {
-                        <span> · {{ r.found_via_detail }}</span>
-                        }
-                      </dd>
-                    </div>
-                  </dl>
+                        <aec-new-tab-icon
+                      /></a>
+                      } @else {
+                      <a
+                        [href]="linkedInSearchUrl(r)"
+                        target="_blank"
+                        rel="noopener nofollow"
+                        [class]="inlineLinkClass"
+                        ><span i18n="@@admin.claims.linkedin">Search LinkedIn for this person</span>
+                        <aec-new-tab-icon
+                      /></a>
+                      } @if (r.source_url) {
+                      <a
+                        [href]="r.source_url"
+                        target="_blank"
+                        rel="noopener nofollow"
+                        [class]="inlineLinkClass"
+                        ><span i18n="@@admin.claims.sourceUrl">Source link</span> <aec-new-tab-icon
+                      /></a>
+                      }
+                    </p>
+                  </div>
 
-                  <!-- Verification signals -->
-                  <div class="border-t border-(--border-default) pt-4">
+                  <!-- The evidence: one aligned list, label column then value column -->
+                  <div>
                     <p [class]="labelClass" i18n="@@admin.claims.signals.heading">
                       Verification signals
                     </p>
+                    <dl [class]="signalListClass">
+                      <!-- AECI-1364: the product page the claim was sent from. The claim is on
+                           the company above; this says where the claimant started. -->
+                      @if (r.context_product; as product) {
+                      <div [class]="signalRowClass" data-testid="claim-context-product">
+                        <dt [class]="signalTermClass" i18n="@@admin.claims.meta.cameFrom">
+                          Came from
+                        </dt>
+                        <dd [class]="signalValueClass">
+                          <a [routerLink]="['/products', product.slug]" [class]="inlineLinkClass"
+                            >{{ product.name }}</a
+                          >
+                        </dd>
+                      </div>
+                      }
 
-                    <dl class="mt-3 grid gap-4 text-t-14 sm:grid-cols-2">
-                      <!-- Email-domain match -->
-                      <div>
-                        <dt [class]="labelClass">
+                      <div [class]="signalRowClass">
+                        <dt [class]="signalTermClass">
                           <span i18n="@@admin.claims.signals.domain">Email domain</span>
                         </dt>
-                        <dd class="mt-1"><aec-domain-match-signal [value]="r.domain_match" /></dd>
+                        <dd [class]="signalValueClass">
+                          <aec-domain-match-signal [value]="r.domain_match" />
+                        </dd>
                       </div>
 
                       <!-- Auth account exists (link vs provision) -->
-                      <div>
-                        <dt [class]="labelClass" i18n="@@admin.claims.signals.account">
+                      <div [class]="signalRowClass">
+                        <dt [class]="signalTermClass" i18n="@@admin.claims.signals.account">
                           Claimant account
                         </dt>
-                        <dd class="mt-1 text-(--text-primary)">
+                        <dd [class]="signalValueClass">
                           {{ accountLabel(r.status, r.has_auth_account, r.granted) }}
                         </dd>
                       </div>
 
                       <!-- Product roles: the §5.2 payer test (AECI-738) -->
-                      <div>
-                        <dt [class]="labelClass" i18n="@@admin.claims.signals.roles">
+                      <div [class]="signalRowClass">
+                        <dt [class]="signalTermClass" i18n="@@admin.claims.signals.roles">
                           Products by role
                         </dt>
-                        <dd class="mt-1 text-(--text-primary)">
+                        <dd [class]="signalValueClass">
                           @if (r.product_roles === null) {
                           <span
                             class="text-(--text-secondary)"
@@ -221,39 +250,34 @@
                             >Unavailable</span
                           >
                           } @else if (r.product_roles.total === 0) {
-                          <aec-chip density="dense" [tone]="tone('noProductsOnRecord')"
-                            ><span i18n="@@admin.claims.roles.none"
-                              >No products on record — role unknown</span
-                            ></aec-chip
+                          <span class="text-(--text-secondary)" i18n="@@admin.claims.roles.none"
+                            >No products on record — role unknown</span
                           >
-                          } @else if (r.is_pure_connector_vendor) {
-                          <aec-chip density="dense" [tone]="tone('pureConnectorVendor')"
-                            ><span i18n="@@admin.claims.roles.pureConnector"
-                              >Pure connector vendor</span
-                            ></aec-chip
-                          >
-                          <p class="mt-1 text-(--text-secondary)">
-                            {{ roleBreakdownLabel(r.product_roles) }}
-                          </p>
                           } @else {
-                          <p>
-                            {{ r.product_roles.total }}
-                            <span i18n="@@admin.claims.roles.total">product(s)</span>
-                          </p>
-                          <p class="mt-1 text-(--text-secondary)">
-                            {{ roleBreakdownLabel(r.product_roles) }}
-                          </p>
+                          <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span>{{ roleBreakdownLabel(r.product_roles) }}</span>
+                            @if (r.is_pure_connector_vendor) {
+                            <aec-chip density="dense" [tone]="tone('pureConnectorVendor')"
+                              ><span i18n="@@admin.claims.roles.pureConnector"
+                                >Pure connector vendor</span
+                              ></aec-chip
+                            >
+                            }
+                          </span>
                           }
                         </dd>
                       </div>
 
                       <!-- Integrations owned: the §5.2 step 1a owner test (AECI-1041).
                            Both delivered-tier tables, live rows only. -->
-                      <div>
-                        <dt [class]="labelClass" i18n="@@admin.claims.signals.ownedIntegrations">
+                      <div [class]="signalRowClass">
+                        <dt
+                          [class]="signalTermClass"
+                          i18n="@@admin.claims.signals.ownedIntegrations"
+                        >
                           Integrations owned
                         </dt>
-                        <dd class="mt-1 text-(--text-primary)">
+                        <dd [class]="signalValueClass">
                           @if (r.owned_integrations === null) {
                           <span
                             class="text-(--text-secondary)"
@@ -265,11 +289,11 @@
                       </div>
 
                       <!-- Existing seats -->
-                      <div>
-                        <dt [class]="labelClass" i18n="@@admin.claims.signals.seats">
+                      <div [class]="signalRowClass">
+                        <dt [class]="signalTermClass" i18n="@@admin.claims.signals.seats">
                           Existing seats
                         </dt>
-                        <dd class="mt-1 text-(--text-primary)">
+                        <dd [class]="signalValueClass">
                           @if (r.existing_seats === null) {
                           <span
                             class="text-(--text-secondary)"
@@ -277,7 +301,7 @@
                             >Unavailable</span
                           >
                           } @else if (r.existing_seats.length === 0) {
-                          <span class="text-(--text-secondary)" i18n="@@admin.claims.seats.first"
+                          <span i18n="@@admin.claims.seats.first"
                             >First claim: no existing seats</span
                           >
                           } @else {
@@ -304,11 +328,11 @@
                       </div>
 
                       <!-- Prior / duplicate requests -->
-                      <div>
-                        <dt [class]="labelClass" i18n="@@admin.claims.signals.prior">
+                      <div [class]="signalRowClass">
+                        <dt [class]="signalTermClass" i18n="@@admin.claims.signals.prior">
                           Prior requests
                         </dt>
-                        <dd class="mt-1 text-(--text-primary)">
+                        <dd [class]="signalValueClass">
                           @if (r.related_requests === null) {
                           <span
                             class="text-(--text-secondary)"
@@ -316,9 +340,7 @@
                             >Unavailable</span
                           >
                           } @else if (r.related_requests.length === 0) {
-                          <span class="text-(--text-secondary)" i18n="@@admin.claims.prior.none"
-                            >None from this email</span
-                          >
+                          <span i18n="@@admin.claims.prior.none">None from this email</span>
                           } @else {
                           <p>
                             {{ r.related_requests.length }}
@@ -341,86 +363,36 @@
                           }
                         </dd>
                       </div>
-                    </dl>
 
-                    <!--
-                      Person / LinkedIn link (opened by the reviewer; a link only).
-                      AECI-847: the claimant's OWN profile when they supplied one, otherwise
-                      the built name search. Never both — the search is a guess, and showing
-                      it beside real evidence invites reading it as corroboration.
-                    -->
-                    <p class="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-t-14">
-                      @if (r.submitter_linkedin_url) {
-                      <a
-                        [href]="r.submitter_linkedin_url"
-                        target="_blank"
-                        rel="noopener nofollow"
-                        [class]="inlineLinkClass"
-                        ><span i18n="@@admin.claims.linkedin.supplied"
-                          >LinkedIn profile the claimant gave</span
-                        >
-                        <aec-new-tab-icon
-                      /></a>
-                      } @else {
-                      <a
-                        [href]="linkedInSearchUrl(r)"
-                        target="_blank"
-                        rel="noopener nofollow"
-                        [class]="inlineLinkClass"
-                        ><span i18n="@@admin.claims.linkedin">Search LinkedIn for this person</span>
-                        <aec-new-tab-icon
-                      /></a>
-                      }
-                      <!-- Source link -->
-                      @if (r.source_url) {
-                      <a
-                        [href]="r.source_url"
-                        target="_blank"
-                        rel="noopener nofollow"
-                        [class]="inlineLinkClass"
-                        ><span i18n="@@admin.claims.sourceUrl">Source link</span> <aec-new-tab-icon
-                      /></a>
-                      }
-                    </p>
+                      <!-- AECI-1063: the self-reported "How did you find us?" answer. -->
+                      <div [class]="signalRowClass" data-testid="claim-found-via">
+                        <dt [class]="signalTermClass" i18n="@@admin.foundVia.label">
+                          Found us via
+                        </dt>
+                        <dd [class]="signalValueClass">
+                          {{ foundViaLabel(r.found_via) }}@if (r.found_via_detail) {
+                          <span> · {{ r.found_via_detail }}</span>
+                          }
+                        </dd>
+                      </div>
+                    </dl>
                   </div>
 
-                  <!--
-                    The target vendor and a link to its Billing tab (AECI-1375: licenses are
-                    the plan, so the entitlement readout is gone). Deliberately OUTSIDE the
-                    isActionable block: managing a vendor granted months ago is the ordinary
-                    case, and those rows are terminal claims. Points at the RESOLVED target
-                    vendor, so a product claim links to that product's primary vendor.
-                  -->
-                  @if (r.entitlement_vendor; as v) {
-                  <div
-                    class="flex flex-wrap items-center justify-between gap-3 border-t border-(--border-default) pt-4"
-                  >
-                    <p class="min-w-0 text-t-14 text-(--text-secondary)">
-                      <span i18n="@@admin.claims.ent.vendor2">Vendor</span>: {{ v.name }}
-                    </p>
-                    <a
-                      aecButton
-                      variant="secondary"
-                      compact
-                      [routerLink]="['/admin/vendors', v.id]"
-                      [queryParams]="{ tab: 'billing' }"
-                      class="shrink-0"
-                      i18n="@@admin.claims.ent.manage"
-                    >
-                      Manage billing
-                    </a>
+                  <!-- The claimant's comments (the claim body; "Additional comments" since AECI-1293) -->
+                  @if (r.body) {
+                  <div>
+                    <p [class]="labelClass" i18n="@@admin.claims.comments">Comments</p>
+                    <p [class]="bodyClass" class="mt-2">{{ r.body }}</p>
                   </div>
                   }
 
                   <!--
                     Operator note (AECI-739). Rendered on the ROW, not only on the detail
-                    page, because the queue is where the operator looks. It was built for the
-                    parked connector claim, which AECI-1367 retired. It stays as the record of
-                    what was said out of band. Read-only here: it is written on
-                    `/admin/claims/:id`, so the field has one home.
+                    page, because the queue is where the operator looks. Read-only here: it
+                    is written on `/admin/claims/:id`, so the field has one home.
                   -->
                   @if (r.admin_notes; as note) {
-                  <div class="border-t border-(--border-default) pt-4">
+                  <div>
                     <p [class]="labelClass" i18n="@@admin.claims.note.heading">Operator note</p>
                     <p [class]="bodyClass" class="mt-2 line-clamp-3">{{ note }}</p>
                     <a
@@ -432,31 +404,22 @@
                     >
                   </div>
                   }
-
-                  <!-- The claimant's comments (the claim body; "Additional comments" since AECI-1293) -->
-                  @if (r.body) {
-                  <div class="border-t border-(--border-default) pt-4">
-                    <p [class]="labelClass" i18n="@@admin.claims.comments">Comments</p>
-                    <p [class]="bodyClass" class="mt-2">{{ r.body }}</p>
-                  </div>
-                  }
                 </div>
 
-                <!-- The decision side: the flags an operator weighs, then Grant and Reject -->
-                <div class="grid min-w-0 content-start gap-4">
-                  <!-- AECI-739: the detail route — where the operator note is written and
-                       the duplicate chip is explained. -->
-                  <div>
-                    <a
-                      aecButton
-                      variant="secondary"
-                      compact
-                      [routerLink]="['/admin/claims', r.id]"
-                      i18n="@@admin.claims.openDetail"
-                    >
-                      Open claim
-                    </a>
-                  </div>
+                <!-- The decision: flags the operator weighs, then Grant and Reject, then
+                     the two places to go next as plain links. -->
+                <div
+                  class="grid min-w-0 content-start gap-4"
+                  role="group"
+                  [attr.aria-labelledby]="'claim-' + r.id + '-decision'"
+                >
+                  <p
+                    [id]="'claim-' + r.id + '-decision'"
+                    [class]="labelClass"
+                    i18n="@@admin.claims.decision.heading"
+                  >
+                    Decision
+                  </p>
 
                   <!-- AECI-1368: the company already has an owner seat, so its owners decide
                        first. A warning, never a gate: Grant and Reject below stay enabled. -->
@@ -513,7 +476,8 @@
                   />
                   }
 
-                  <!-- Actions (open / in-review only) -->
+                  <!-- Actions (open / in-review only). Both are openers, so both are
+                       secondary (DESIGN.md "Buttons"). The confirm they open is the primary. -->
                   @if (isActionable(r.status)) {
                   <div class="flex flex-wrap items-center gap-3">
                     <button
@@ -660,6 +624,37 @@
                     {{ failedActionMessage() }}
                   </p>
                   } }
+
+                  <!-- Where to go next. Links, not buttons: neither decides the claim.
+                       AECI-739: the detail route is where the operator note is written and
+                       the duplicate chip is explained. The billing link stays on resolved
+                       and rejected rows too (AECI-1375), and points at the RESOLVED target
+                       vendor, so a product claim links to that product's primary vendor. -->
+                  <ul class="grid gap-2 border-t border-(--border-default) pt-4 text-t-14">
+                    <li>
+                      <a
+                        [routerLink]="['/admin/claims', r.id]"
+                        [class]="inlineLinkClass"
+                        i18n="@@admin.claims.openDetail.full"
+                        >Open the full claim</a
+                      >
+                      <span class="text-(--text-secondary)" i18n="@@admin.claims.openDetail.what">
+                        · note, duplicate check, audit trail</span
+                      >
+                    </li>
+                    @if (r.entitlement_vendor; as v) {
+                    <li>
+                      <a
+                        [routerLink]="['/admin/vendors', v.id]"
+                        [queryParams]="{ tab: 'billing' }"
+                        [class]="inlineLinkClass"
+                        i18n="@@admin.claims.ent.manage"
+                        >Manage billing</a
+                      >
+                      <span class="text-(--text-secondary)"> · {{ v.name }}</span>
+                    </li>
+                    }
+                  </ul>
                 </div>
               </div>
             </div>
