@@ -1,4 +1,4 @@
-# 2026-09 retraction-feed consumer (AECI-882 / AECI-811 / AECI-878 / AECI-889 / AECI-916 / AECI-957 / AECI-1024 / AECI-1020 / AECI-928 / AECI-1018 / AECI-1170 / AECI-2095)
+# 2026-09 retraction-feed consumer (AECI-882 / AECI-811 / AECI-878 / AECI-889 / AECI-916 / AECI-957 / AECI-1024 / AECI-1020 / AECI-928 / AECI-1018 / AECI-1170 / AECI-2095 / AECI-2164)
 
 **Status: RUN — fifteen tranches, all complete.** Applied to `aeci-app-production` on
 2026-09-13 (214 rows), 2026-09-14 (the 2 held back), 2026-09-14 again (17 rows, AECI-889
@@ -1726,6 +1726,97 @@ Detail pages expire on their own TTL. A `POST /admin/purge` with those tags clea
   noindexed empty pair page (AECI-795).
 - `/products/extractus-by-smoothx` renders **Integrations (0)**. Procore still appears there
   as the product Extractus extends (`extension_of`), which is correct.
+
+## What ran — 2026-11-30, 2 rows (AECI-2164, Kroo Data Syncers)
+
+**Why.** AECI-2164 re-checked Kroo Data Syncers' connector kind and ruled it a Sync Service
+(I24). A Sync Service's rows must be pairs, so the review app re-pointed the Forma Build row
+into the pair "Autodesk Forma Build ↔ Procore Project Management", powered by Kroo Data
+Syncers. On Chris's ruling of 2026-11-30 it then deleted the two remaining endpoint rows. The
+Procore row duplicated the new pair. The Newforma row names no counterpart or direction, so
+no pair can be built from it. Both upstream records carried a `supabase_integration_id`, so
+each delete journalled an entry. This is journal mode, not ruling mode.
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count 2
+```
+
+The dry run read `feed: 2 pending entries`, `resolve: integrations 2,
+connector_evidenced_pairs 0, already gone 0`, `plan: 2 to delete, 0 held`, `cascade: 2
+claims, 2 attestations, 0 per-side vendor links`, and `affected products: 3`.
+
+| Pair | Upstream record | Journal entry | Deleted | Claims |
+|---|---|---|---|--:|
+| Kroo Data Syncers → Procore Project Management | `reclHXTusMcEGYyDB` | `recg4qWnzRWHEwtKD` | `0824cb78-0059-46b5-8f23-1490549e9d90` | 2 |
+| Kroo Data Syncers → Newforma | `recYold6oDYIOnRhi` | `recB7lkhIGp68XN56` | `1c7c56c6-7fd6-4c84-ae15-8c2fa5abd873` | 0 |
+
+The apply ran at **2026-11-30T09:23:56Z**. It wrote **2 `integration.deleted` audit rows**,
+`8cb8135f-ecd7-42bb-af8d-74f7a80f5387` (Procore) and `336934bf-9d6a-499c-b8f1-e52f80755cd2`
+(Newforma), both with `metadata.source = 'retraction-journal'`. **3 products** had
+`integration_count` repaired and `updated_at` bumped at 09:24:01Z:
+`procore-project-management` (now 60), `newforma` (now 18) and `kroo-data-syncers` (now 1).
+Verify read `integrations left 0, pairs left 0, orphan claims 0`, and the consumer confirmed
+both entries itself: `confirm: requested 2, confirmed 2`. The sentinel edge read the same
+before and after.
+
+| | integrations | pairs | claims | attestations |
+|---|--:|--:|--:|--:|
+| After | 1793 | 125 | 3453 | 3453 |
+
+The local rollback is `rollback-2026-11-30T09-23-52-532Z.sql` (gitignored). The Time Travel
+bookmark for 2026-11-30T09:23:00Z, just before the delete, is
+`00001c09-00000bb4-00005133-982909165cc6b675fef4ab7955206905`.
+
+### `MAX_CASCADE` moved to 2 / 2 by twin-count
+
+Both cascaded claims sat on the Procore row. Each has a twin on the surviving pair
+`455c10bb-53bc-486b-a39d-820da89bd2ca` in `connector_evidenced_pairs`, read from production
+before the apply. On that pair `product_a` is Procore and `product_b` is Forma Build.
+
+| Deleted row `0824cb78` claim | Surviving pair `455c10bb` claim |
+|---|---|
+| RFIs, `both` (`6aaec421`) | RFIs, `both` (`3d973ece`) |
+| Submittals, `a_to_b`, into Procore (`40af4b48`) | Submittals, `b_to_a`, Forma Build → Procore (`8ab9414c`) |
+
+The Newforma row carried no claims. All claims had `origin = 'aeci'`. This is the AECI-889 /
+AECI-1170 shape: no claim data left the catalog.
+
+### The three guards, pinned and reset
+
+| Constant | Pinned for this run | Now, in the file |
+|---|---|---|
+| `EXPECTED` | `{ total: 2, inPairs: 0, inIntegrations: 2 }` | `{ 0, 0, 0 }` |
+| `MAX_CASCADE` | `{ claims: 2, attestations: 2 }` | `{ 0, 0 }` |
+| `HOLD` | `{}` | `{}` |
+
+The pins were never committed. They were set for the run and reset in the change that added
+this section.
+
+### Algolia
+
+The dry sweep found two orphans in `production_integrations`, the two deleted ids
+(`indexed 1920`, `promoted 1918`). This run removed both:
+
+```
+pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env production --apply --allow-production
+```
+
+### Cache
+
+The consumer enqueues no purge. The tags that cover these edges are
+`product:kroo-data-syncers`, `product:procore-project-management`, `product:newforma`,
+`pair:kroo-data-syncers__procore-project-management` and `pair:kroo-data-syncers__newforma`.
+No `POST /admin/purge` was run. The cached product page aged out on its 900 s TTL.
+
+### Verification, live (2026-11-30, browser UA)
+
+- `/products/kroo-data-syncers` served a pre-delete copy until its 900 s TTL ran out. The
+  fresh render at 09:28Z (`cf-cache-status: EXPIRED`) names Newforma nowhere and carries
+  neither deleted id. The surviving pair `455c10bb` is still on the page.
+- `/products/kroo-data-syncers/integrations/newforma` and
+  `/products/kroo-data-syncers/integrations/procore-project-management` return **200 with
+  `noindex`**. Expected: a retracted pair leaves a noindexed empty pair page (AECI-795).
 
 ## The second half — `ops:retract-product` for the ACC product row (AECI-809)
 
