@@ -8,7 +8,9 @@
  * per row; the counts and the purge; an AECi-held row is left alone and listed for
  * retraction (`?retractions=true`); a row that joins the key or changes owner between
  * the read and the batch answers 409 with nothing written; the owner restore and a
- * Sync Service re-create are refused; a key already retired records 'already-retired'.
+ * Sync Service re-create are refused; a key already retired records 'already-retired';
+ * the `pair_contest_retraction_overdue` digest check reads the same retract-by date
+ * (AECI-2270).
  */
 
 import {
@@ -38,7 +40,10 @@ import {
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
+import { checkPairContestRetractionOverdue, CHECKS } from '../lib/data-quality';
 import { findSyncServicePairBlock } from '../lib/integration-twins';
+import { businessWindowEnd } from '../lib/business-days';
+import { RETRACT_WITHIN_BUSINESS_DAYS, retractByOf } from '../lib/pair-contest-retractions';
 import { pairContestWireRows } from '../lib/sync-service-pair-contests';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
@@ -490,5 +495,90 @@ describe('the key is held at commit', () => {
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('PAIR_CONTEST_NOT_OPEN');
     expect((await pairRow()).retiredAt).toBeNull();
+  });
+});
+
+describe('pair_contest_retraction_overdue (AECI-2270)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  async function acceptedWithAeciRow(): Promise<string> {
+    await addAeciRow();
+    const res = await accept(await file());
+    const { contest } = AdminPairContestResponseSchema.parse(res.body);
+    return contest.retract_by!;
+  }
+
+  it('is registered at error severity', () => {
+    expect(CHECKS.find((c) => c.id === 'pair_contest_retraction_overdue')?.severity).toBe('error');
+  });
+
+  it('reports nothing up to the retract-by instant', async () => {
+    const due = await acceptedWithAeciRow();
+    const before = new Date(Date.parse(due) - 1);
+    expect(await checkPairContestRetractionOverdue(t.db, before)).toEqual({ lines: [] });
+  });
+
+  it('reports the pair, the AECi-held listing and the days overdue, on the screen date', async () => {
+    const due = await acceptedWithAeciRow();
+    const list = await call(AUTH_ADMIN, '/api/admin/pair-contests?retractions=true', 'GET');
+    const { data } = AdminPairContestsResponseSchema.parse(list.body);
+    expect(data[0]!.retract_by).toBe(due);
+
+    const late = new Date(Date.parse(due) + 3 * DAY);
+    const { lines } = await checkPairContestRetractionOverdue(t.db, late);
+    const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('Rivets Sync between');
+    expect(lines[0]).toContain(`integration ${INT_AECI}`);
+    expect(lines[0]).not.toContain(INT_BOLT);
+    // `retract_by` is the moment the window has passed (05:00 UTC the next day), so the
+    // date shown is the last business day, as the screen's `dueDay` shows it.
+    const lastDay = nyDate.format(new Date(Date.parse(due) - 1));
+    expect(lastDay).not.toBe(nyDate.format(new Date(due)));
+    expect(lines[0]).toContain(`retract by ${lastDay},`);
+    expect(lines[0]).toMatch(/3 days overdue$/);
+
+    // Strictly past, as the screen's chip: the instant itself is not yet overdue.
+    expect(await checkPairContestRetractionOverdue(t.db, new Date(due))).toEqual({ lines: [] });
+    const justPast = await checkPairContestRetractionOverdue(t.db, new Date(Date.parse(due) + 1));
+    expect(justPast.lines[0]).toMatch(/1 day overdue$/);
+  });
+
+  it('reports nothing once the AECi-held listing is retracted', async () => {
+    const due = await acceptedWithAeciRow();
+    await t.db
+      .update(integrations)
+      .set({ retiredAt: due, retiredBy: 'aeci' })
+      .where(eq(integrations.id, INT_AECI));
+    const late = new Date(Date.parse(due) + 10 * DAY);
+    expect(await checkPairContestRetractionOverdue(t.db, late)).toEqual({ lines: [] });
+  });
+
+  it('reports nothing when the accept left no AECi-held row', async () => {
+    await accept(await file());
+    const late = new Date(Date.now() + 30 * DAY);
+    expect(await checkPairContestRetractionOverdue(t.db, late)).toEqual({ lines: [] });
+  });
+});
+
+describe('retractByOf', () => {
+  const live = { retiredAt: null, claimedAt: null, origin: 'promote' } as never;
+  const decidedAt = '2026-11-23T15:00:00.000Z';
+
+  it('is five business days after an accept with a live AECi-held row', () => {
+    expect(retractByOf({ status: 'accepted', decidedAt }, [live])).toBe(
+      businessWindowEnd(decidedAt, RETRACT_WITHIN_BUSINESS_DAYS),
+    );
+  });
+
+  it('is null when not accepted, undecided, not an existence report, or nothing AECi holds is live', () => {
+    const vendorHeld = { retiredAt: null, claimedAt: decidedAt, origin: 'promote' } as never;
+    const retired = { retiredAt: decidedAt, claimedAt: null, origin: 'promote' } as never;
+    expect(retractByOf({ status: 'accepted', decidedAt }, [vendorHeld, retired])).toBeNull();
+    expect(retractByOf({ status: 'declined', decidedAt }, [live])).toBeNull();
+    expect(retractByOf({ status: 'open', decidedAt: null }, [live])).toBeNull();
+    expect(retractByOf({ status: 'accepted', decidedAt: null }, [live])).toBeNull();
+    expect(retractByOf({ status: 'accepted', decidedAt }, null)).toBeNull();
+    expect(retractByOf({ status: 'accepted', decidedAt }, [])).toBeNull();
   });
 });

@@ -38,21 +38,24 @@ import {
   type AdminPairContest,
   type AdminPairContestResponse,
   type AdminPairContestsResponse,
-  type PairKeyRowWire,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
-import { syncServicePairContests, vendors } from '../db/schema';
+import { syncServicePairContests } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { auditActorType } from '../lib/authz';
-import { businessWindowEnd } from '../lib/business-days';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { isVendorHeld } from '../lib/integration-claims';
 import { isRetireRaceError } from '../lib/integration-retire';
+import {
+  adminPairContestWireRows,
+  isUpstreamLive,
+  listPendingRetractions,
+} from '../lib/pair-contest-retractions';
 import { locateRetireTarget, retireTargetOf, type LocatedRetireRow } from '../lib/retire-target';
 import {
   isPairContestRaceError,
@@ -65,10 +68,8 @@ import {
 } from '../lib/sync-service-pair-contests';
 import {
   pairKeyOfLocated,
-  pairKeyString,
   pairRightNotificationAudit,
   rowsOnPairKey,
-  rowsOnPairKeys,
   type PairKey,
   type PairKeyRow,
 } from '../lib/sync-service-pair-rights';
@@ -83,87 +84,12 @@ import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-sh
 export const ADMIN_PAIR_CONTEST_SOURCE = 'admin-moderation';
 const ADMIN_ORIGIN = { auditSource: ADMIN_PAIR_CONTEST_SOURCE, purgeSource: 'moderation' } as const;
 
-/** The business days AECi has to retract an AECi-held row after an accept. The Listing
- *  Accuracy Policy's "within five business days". */
-export const RETRACT_WITHIN_BUSINESS_DAYS = 5;
-
-/** How many accepted existence reports `?retractions=true` scans. */
-const RETRACTION_SCAN_LIMIT = 200;
-
-/** A row AECi holds and the site still shows: what the review app must retract. */
-function isUpstreamLive(row: PairKeyRow): boolean {
-  return row.retiredAt === null && !isVendorHeld(row);
-}
-
-/**
- * Admin wire rows (AECI-2170): the vendor shape plus every row on each existence
- * report's pair key and, on an accepted one with an AECi-held row still live, the
- * retract-by instant. Reads: the vendor shape's, then two for every key's rows and one
- * for their owners' names, never one per report.
- */
-export async function adminPairContestWireRows(
-  db: Db,
-  rows: readonly PairContestRow[],
-): Promise<AdminPairContest[]> {
-  const wire = await pairContestWireRows(db, rows);
-  const keyOf = (w: (typeof wire)[number]): PairKey | null => {
-    const { connector, product_a, product_b } = w.pair;
-    return w.kind === 'existence' && connector && product_a && product_b
-      ? { connectorProductId: connector.id, productAId: product_a.id, productBId: product_b.id }
-      : null;
-  };
-  const keys = wire.map(keyOf);
-  const byKey = await rowsOnPairKeys(
-    db,
-    keys.filter((k): k is PairKey => k !== null),
-  );
-  const ownerIds = [
-    ...new Set(
-      [...byKey.values()].flat().flatMap((r) => (r.builtByVendorId ? [r.builtByVendorId] : [])),
-    ),
-  ];
-  const owners = ownerIds.length
-    ? await db
-        .select({ id: vendors.id, name: vendors.companyName })
-        .from(vendors)
-        .where(sql`${vendors.id} IN (SELECT value FROM json_each(${JSON.stringify(ownerIds)}))`)
-    : [];
-  const ownerName = new Map(owners.map((o) => [o.id, o.name]));
-  return wire.map((w, n) => {
-    const key = keys[n];
-    const keyRows = key ? (byKey.get(pairKeyString(key)) ?? []) : null;
-    const row = rows[n]!;
-    const retractBy =
-      keyRows && row.status === 'accepted' && row.decidedAt && keyRows.some(isUpstreamLive)
-        ? businessWindowEnd(row.decidedAt, RETRACT_WITHIN_BUSINESS_DAYS)
-        : null;
-    return {
-      ...w,
-      key_rows: keyRows
-        ? keyRows.map(
-            (r): PairKeyRowWire => ({
-              id: r.id,
-              anchor: r.anchor,
-              name: r.name,
-              owner_vendor_id: r.builtByVendorId,
-              owner_name: r.builtByVendorId ? (ownerName.get(r.builtByVendorId) ?? null) : null,
-              held: isVendorHeld(r) ? 'vendor' : 'aeci',
-              retired: r.retiredAt !== null,
-            }),
-          )
-        : null,
-      retract_by: retractBy,
-    };
-  });
-}
-
 /**
  * `GET /api/admin/pair-contests`. Oldest open first, so the queue reads in filing order.
  *
  * `?retractions=true` (AECI-2170): the accepted existence reports whose pair key still
- * has a live AECi-held row, one per key, earliest deadline first. Computed in memory
- * over the newest {@link RETRACTION_SCAN_LIMIT} accepted existence reports. A key drops
- * off once promote retracts its AECi-held rows.
+ * has a live AECi-held row, one per key, earliest deadline first
+ * (`listPendingRetractions`, shared with the `pair_contest_retraction_overdue` check).
  */
 export function createAdminListPairContestsHandler(
   dbFor: DbFactory = getDb,
@@ -174,34 +100,7 @@ export function createAdminListPairContestsHandler(
     const t = syncServicePairContests;
     let data: AdminPairContest[];
     if (query.retractions) {
-      // Timestamp then id: both BINARY orderings.
-      const rows = await db
-        .select()
-        .from(t)
-        .where(and(eq(t.status, 'accepted'), eq(t.kind, 'existence')))
-        .orderBy(desc(t.decidedAt), desc(t.id))
-        .limit(RETRACTION_SCAN_LIMIT);
-      const seen = new Set<string>();
-      data = (await adminPairContestWireRows(db, rows))
-        .filter((r) => r.retract_by !== null)
-        // ISO instants, then id: BINARY.
-        .sort((a, b) =>
-          a.retract_by! < b.retract_by!
-            ? -1
-            : a.retract_by! > b.retract_by!
-              ? 1
-              : a.id < b.id
-                ? -1
-                : a.id > b.id
-                  ? 1
-                  : 0,
-        )
-        .filter((r) => {
-          const key = `${r.pair.connector?.id}|${r.pair.product_a?.id}|${r.pair.product_b?.id}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
+      data = await listPendingRetractions(db);
     } else {
       // Timestamp then id: both BINARY orderings.
       const rows = await db

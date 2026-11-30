@@ -66,6 +66,7 @@ const TABLE_ALLOWED = new Set([
   'lib/vendor-snapshot.ts', // the operator-only daily snapshot's open-contest counts (AECI-1210)
   'lib/attestation-notify.ts', // the vendor digest's open-owner-contest count, emailed to the owner's own seats (AECI-1942)
   'routes/vendor-connectors.ts', // the endpoint vendor's own open reports, authenticated (AECI-2042)
+  'lib/pair-contest-retractions.ts', // the admin "To retract" list and the operator digest check (AECI-2270)
 ]);
 
 // `protest_reply_reminder` is the AECI-1205 cron job id, not a column.
