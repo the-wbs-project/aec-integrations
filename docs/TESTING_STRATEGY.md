@@ -59,7 +59,7 @@ reproduction, and it is why the defect survived for months.
 | Integration | Vitest + Miniflare | Worker code with real Workers runtime | Medium | Every PR |
 | E2E | Playwright | Local `dev:bound` server | Slow (~30s/test) | Every PR |
 | Accessibility | axe-core via Playwright | Local `dev:bound` server | Medium | Every PR |
-| Visual | Playwright screenshots + Chromatic | Deployed environment | Medium | Every PR |
+| Visual | None. No visual-regression tool is wired (§9) | — | — | — |
 | Performance | Lighthouse CI | Local `dev:bound` | Slow (~6 min, 3 shards) | Nightly + demo promote gate (§10.4) |
 | Smoke | Playwright (subset) | Staging, production | Medium | Post-deploy |
 | Load | k6 or similar | Staging | Slow | Pre-launch, rarely |
@@ -71,7 +71,7 @@ reproduction, and it is why the defect survived for months.
 > branch, so under the ADR 0019 branch model this table over-claimed for most PRs in flight —
 > the ~13k-line AECI-513 epic merged into `stage-2` having run none of it. Two rows carry their
 > own caveats regardless of base: **Performance** (Lighthouse) never runs on PRs. It runs nightly
-> and as the demo promote gate (`lighthouse.yml`, §10.4). And **Visual** (Chromatic) is not wired at all.
+> and as the demo promote gate (`lighthouse.yml`, §10.4). And **Visual** has no tool at all (§9).
 > `CICD_PLAN.md` §3.1 has the full rationale. `main` is branch-protected on three required
 > contexts, so a red `Lint & typecheck` / `Unit tests` / `Build SSR Worker` blocks the merge (§8).
 > `main` is now the only branch. `stage-2` merged 2026-09-03 and `admin-panel` merged 2026-08-14,
@@ -839,31 +839,17 @@ never to a spec. When you change the manifest, change the manual checklist §1 w
 
 ---
 
-## 9. Visual regression — Playwright + Chromatic
+## 9. Visual regression — none
 
-### 9.1 Approach
+No visual-regression tool runs. Chromatic was the plan here and was never wired: no workflow, script or dependency names it. Percy was evaluated in Phase 7.8 (AECI-154) and not adopted.
 
-Playwright takes screenshots of key pages and components. Chromatic hosts them and shows visual diffs in PRs.
+What exists instead:
 
-### 9.2 What to snapshot
+- **First paint.** `apps/web/e2e/first-paint.spec.ts` compares a screenshot of the first screen with and without the full stylesheet (AECI-1854). It guards one defect class, not visual change in general.
+- **Failure screenshots.** Playwright saves a screenshot only when a test fails (`apps/web/playwright.config.ts`).
+- **Manual before and after.** `pnpm baseline:screenshots` and `pnpm baseline:screenshots:portal-admin` capture every public, portal and admin route from a local origin (AECI-1817). A person compares them. They are scripts, not tests.
 
-- Home page
-- Product page hero
-- All Spartan UI components in the design system (button, card, input, dialog states)
-- Empty states ("be the first to review", no search results)
-- Error states (404, validation error)
-
-### 9.3 Cost management
-
-Chromatic free tier covers ~5,000 snapshots/month. Avoid snapshotting every page in every test. Curate to a focused set.
-
-### 9.4 Approval flow
-
-Visual diffs appear as a check on the PR. Reviewers approve or reject visual changes inline in Chromatic's UI. Once approved, the new baseline is committed.
-
-### 9.5 Why not Percy
-
-Percy (BrowserStack's visual tool) overlaps Chromatic directly. **Do not run both.** Percy was evaluated in Phase 7.8 (AECI-154) and not adopted. Chromatic stays the visual-regression tool.
+Adding a visual-regression tool is a new decision. File an issue before wiring one.
 
 ---
 
@@ -889,16 +875,16 @@ Lighthouse CI runs against a local `dev:bound` server (see §10.4), nightly and 
 
 ### 10.2 Bundle size budget
 
-Separate from Lighthouse but enforced in the same pipeline.
+The Angular build enforces the budgets, not Lighthouse. `apps/web/angular.json` holds them, and `Build SSR Worker` fails when an error line is crossed.
 
-| Asset | Budget | Threshold |
+| Budget | Warning | Error |
 |---|---|---|
-| Main JS bundle (gzipped) | < 200 KB | hard fail |
-| Initial CSS (gzipped) | < 30 KB | hard fail |
-| Total page weight (gzipped, home page) | < 500 KB | hard fail |
-| Worker bundle (uncompressed) | < 5 MB warn, < 10 MB hard fail | Cloudflare's hard ceiling is **10 MB**; warn at 5 MB to give headroom for locale additions |
+| `initial` (raw bytes of the eager JS and CSS) | 500 kB | 820 kB |
+| `anyComponentStyle` | 4 kB | 8 kB |
 
-Use `size-limit` or `bundlewatch` to enforce the JS/CSS budgets in CI. For the Worker bundle, mirror the snapshot pattern in `apps/web/scripts/run-extra-tests.sh` (T7): print `dist/server/` size on every build, warn over 5 MB, fail over 10 MB. The 10 MB ceiling is enforced by Cloudflare at deploy time anyway, but failing in CI catches it earlier with a clearer error.
+AECI-2031 lowered the `initial` error line from 1.22 MB to 820 kB on 2026-11-24, after the redesign merge took the zod chunk out of the eager set. The comments above the budget in `angular.json` record every raise and the check to run before the next one.
+
+No CI step measures gzipped size or total page weight. `size-limit` and `bundlewatch` are not installed. Lighthouse's JS-transfer budgets (§10.1) are the only transfer-size check, and they warn only. Cloudflare rejects a Worker bundle over its size limit at deploy time. No CI step checks the Worker bundle size before that.
 
 **Zod-free routes (AECI-2033).** The `initial` budget in `apps/web/angular.json` cannot see a lazy chunk. So `Build SSR Worker` builds with `--stats-json` and runs `pnpm --filter @aeci/web check:zod-free-routes`. The check fails when a route on `ZOD_FREE_ROUTES` (`apps/web/scripts/check-zod-free-routes.mjs`) statically reaches any chunk that holds zod code. It prints the chunk path that brought zod in. The fix is in `packages/shared/README.md` "Zod-free modules". `apps/web/src/zod-free-routes.spec.ts` unit-tests the check itself.
 
@@ -1244,11 +1230,8 @@ Defined in `vitest.config.ts` `coverage.exclude`.
     "@testing-library/angular": "^17.0.0",
     "@playwright/test": "^1.64.1",
     "@axe-core/playwright": "^4.10.2",
-    "@chromatic-com/playwright": "latest",
     "@lhci/cli": "latest",
-    "miniflare": "^3.0.0",
-    "size-limit": "latest",
-    "@size-limit/preset-app": "latest"
+    "miniflare": "^3.0.0"
   }
 }
 ```

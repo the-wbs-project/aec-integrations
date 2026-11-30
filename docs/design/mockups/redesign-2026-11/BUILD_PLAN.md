@@ -8,7 +8,7 @@
 | Umbrella issue | AECI-1720, project Platform |
 | Plan it implements | `PLAN.md` in this folder |
 | Issues filed | 115 new, plus AECI-341 and AECI-343 re-scoped |
-| Code written | None |
+| Code written | PRs #1274 to #1434 on the hold branch, merged to `main` by #1459 (AECI-1720, 2026-11-23). `PLAN.md` §1 has the detail. |
 
 This file is the map from `PLAN.md` to Linear. `PLAN.md` stays the design record. Linear holds each issue's scope, acceptance criteria and verification steps.
 

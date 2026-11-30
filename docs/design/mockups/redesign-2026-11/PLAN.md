@@ -2,7 +2,7 @@
 
 ## 1. Status and how to use this document
 
-**Built (marked 2026-11-22, AECI-1820).** The public pages and the shared shell are built on the hold branch `redesign/on-hold-2026-11-16`. They reach `main` only after Chris has verified them. Ruling R2's follow-up says nothing ships half built. The vendor portal and admin page bodies are deferred (R2). The demand captures are deferred until after go-live (§11.1, 2026-11-18).
+**Built (marked 2026-11-22, AECI-1820).** The public pages and the shared shell are built on the hold branch `redesign/on-hold-2026-11-16`. #1459 (AECI-1720) merged them to `main` on 2026-11-23. Ruling R2's follow-up says nothing ships half built. The vendor portal and admin page bodies are deferred (R2). The demand captures are deferred until after go-live (§11.1, 2026-11-18).
 
 This document is now the design record, not the build truth. Sections 2 to 10 and 12 to 16 are the plan as written on 2026-11-13, kept for the record, with a few dated notes where a ruling changed them. The §9.5 table is ticked with the commits that made each doc current. Where the plan differs from the build, `DESIGN.md` and the specs in §9.5 describe what was built. Section 11 records every decision and ruling.
 
@@ -14,8 +14,8 @@ This document is now the design record, not the build truth. Sections 2 to 10 an
 | Work happened | 2026-11-11 to 2026-11-13. Built 2026-11-14 to 2026-11-22. |
 | Linear issue | AECI-1571 closed with no code. The build umbrella is AECI-1720. |
 | Follow-up issue | AECI-1679, the weekly interest chart, under AECI-1731 and blocked by AECI-1831 |
-| Branch | `redesign/on-hold-2026-11-16`. Main is merged into it by fast-forward syncs. |
-| Code written | PRs #1274 to #1434. The first went to `main` and `batch/redesign-shell`. `main` was reverted to its 2026-11-13 state (#1320), and the work continued on the hold branch. |
+| Branch | `redesign/on-hold-2026-11-16`, merged to `main` by #1459 on 2026-11-23. Main was merged into it by fast-forward syncs until then. |
+| Code written | PRs #1274 to #1434. The first went to `main` and `batch/redesign-shell`. `main` was reverted to its 2026-11-13 state (#1320), and the work continued on the hold branch until #1459. |
 | Linear breakdown | 117 issues under AECI-1720 and the SEO epic AECI-1731. The map is `BUILD_PLAN.md`. |
 | Spec it amended | `docs/STAGE_1_5_SPEC.md` §11, and every doc in §9.5 |
 
@@ -1092,7 +1092,14 @@ Everything is in `docs/design/mockups/redesign-2026-11/`.
 | `mockups/6-product-detail.html` | The product page, Bluebeam Revu, 14 integrations |
 | `mockups/7-product-many.html` | The product page, Procore, 58 integrations |
 | `mockups/8-product-none.html` | The product page, SiteLedger, none, unclaimed |
-| `mockups/src/` | Build sources for mock-ups 7 and 8, the Browse menu and the rulings layer |
+| `mockups/9-home.html` | The home page (AECI-1789). Ruled 2026-11-16, built by AECI-1792 |
+| `mockups/9-product-hero-wheel.html` | Mock-up 9w, the product page hero with the integrations wheel. Ruled 2026-11-23, built by AECI-2018 |
+| `mockups/10-browse.html` | The browse lists: `/products`, a term page, `/search` and `/categories` (AECI-1790). Ruled 2026-11-16 |
+| `mockups/11-vendor.html` | The vendor page (AECI-1791). Ruled 2026-11-16 |
+| `mockups/12-pair.html` | The pair page with integrations (AECI-1791). Ruled 2026-11-16 |
+| `mockups/13-vendor-portal.html` | The vendor portal shell, Overview, company Profile form and acceptance screen. Ruled 2026-11-24, built by AECI-1809 |
+| `mockups/14-admin-console.html` | The admin console shell, review queue, vendor detail and overview. Ruled 2026-11-24, built by AECI-1813 |
+| `mockups/src/` | Build sources for mock-ups 7 and 8, the Browse menu and the rulings layer. Also the sources and build scripts of mock-ups 9w (`9w-*`), 10 (`10-*`), 11 and 12 (`11-*`), 13 (`13p-*`) and 14 (`14a-*`) |
 | `screens/` | Screenshots, shot from the final files on 2026-11-13. Archived outside the repo by Chris on 2026-11-23 |
 | `records/design-clashes.md` | The 45 clashes in full, with rule quotes |
 | `records/design-rulings.md` | Chris's ruling on each |
@@ -1100,6 +1107,10 @@ Everything is in `docs/design/mockups/redesign-2026-11/`.
 | `records/legal-review-2026-11-12.md` | The legal agent's review, as received |
 | `records/impeccable-critique-pair-page.md` | Design review of mock-up 5 |
 | `records/impeccable-critique-product-pages.md` | Design review of mock-ups 6, 7 and 8 |
+| `records/9-home-notes.md` | The home mock-up's recommendations and Chris's rulings |
+| `records/10-directory-notes.md` | The browse mock-up's recommendations and Chris's rulings |
+| `records/11-vendor-and-pair-notes.md` | The vendor and pair mock-ups' recommendations and Chris's rulings |
+| `mockups/src/9w-notes.html` | The wheel mock-up's rulings. Later rulings are on AECI-2018 |
 
 The screenshots in `screens/` and the AECI-1817 "before" set in `baseline/` were archived outside the repo by Chris on 2026-11-23. Both folders hold no images now; the captions above name what each screenshot showed. These were not embedded above:
 
@@ -1166,6 +1177,8 @@ python3 docs/design/mockups/redesign-2026-11/mockups/src/build.py
 | `build.py` | Writes mock-ups 7 and 8 from mock-up 6 and the `7.*` and `8.*` sources |
 | `catmenu.py` | Inserts the Browse menu into mock-ups 5 and 6 and into the two body sources, then rebuilds |
 | `rulings.py` | Inserts the rulings layer and its Options controls |
+
+Mock-ups 9w to 14 have their own build scripts in `mockups/src/`: `9w-build.mjs` (run with `node`), `10-build.py`, `11-build.py` (writes 11 and 12), `13p-build.py` and `14a-build.py`. Each writes its mock-up from its own sources. They do not use `build.py`.
 
 The test and screenshot scripts were not kept. They depended on Playwright resolved from `apps/web` and lived in the workspace's ignored folder.
 

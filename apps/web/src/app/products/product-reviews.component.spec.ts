@@ -245,7 +245,7 @@ describe('ProductReviews', () => {
     ]);
   });
 
-  describe('row sharing (ruling 34, 2026-11-16)', () => {
+  describe('row sharing (decision item 34, 2026-11-16)', () => {
     const columns = (n: number) => {
       TestBed.resetTestingModule();
       const { el } = setup({ reviewCount: n, firstPage: makeReviews(n) });
