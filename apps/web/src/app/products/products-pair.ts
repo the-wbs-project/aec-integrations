@@ -931,33 +931,47 @@ function writePairViewCookie(mode: PairViewMode): void {
              as mechanisms). -->
         <aec-pair-empty-sections data-testid="page-canvas" [context]="context" [other]="other">
           <!-- AECI-1666: "About this listing". Every listing shows the panel, and no page
-               hides it (STAGE_2_VENDOR_PORTAL_SPEC.md 4.5.8, ruled 2026-11-17). With no
-               card to follow, both copies end the page body's last band, as on the
-               redesigned product and vendor pages. -->
+               hides it (STAGE_2_VENDOR_PORTAL_SPEC.md 4.5.8, ruled 2026-11-17). AECI-2304
+               (ruled 2026-11-30): when it holds only the record line, the panel is one
+               caption line at every width, "About this listing: AEC Integrations
+               maintained". Anything more falls back to the two copies, which end the page
+               body's last band as on the redesigned product and vendor pages. -->
           @let pv = v.provenance;
-          <aec-listing-provenance
-            class="mt-12 block"
-            data-testid="listing-provenance"
-            variant="card"
-            [maintainedBy]="v.pair.maintenance.maintained_by"
-            [reviewedAt]="null"
-            [claimed]="pv.claimed"
-            [groups]="pv.groups"
-            [corrections]="pv.corrections"
-            [underReviewCount]="pv.underReviewCount"
-            [page]="v.captionPage"
-          />
-          <aec-listing-provenance
-            class="mt-12 block"
-            variant="disclosure"
-            [maintainedBy]="v.pair.maintenance.maintained_by"
-            [reviewedAt]="null"
-            [claimed]="pv.claimed"
-            [groups]="pv.groups"
-            [corrections]="pv.corrections"
-            [underReviewCount]="pv.underReviewCount"
-            [page]="v.captionPage"
-          />
+          @if (pv.groups.length === 0 && pv.corrections.length === 0 && pv.underReviewCount === 0) {
+            <aec-listing-provenance
+              class="mt-12 block"
+              data-testid="listing-provenance"
+              variant="line"
+              [maintainedBy]="v.pair.maintenance.maintained_by"
+              [reviewedAt]="null"
+              [claimed]="pv.claimed"
+              [page]="v.captionPage"
+            />
+          } @else {
+            <aec-listing-provenance
+              class="mt-12 block"
+              data-testid="listing-provenance"
+              variant="card"
+              [maintainedBy]="v.pair.maintenance.maintained_by"
+              [reviewedAt]="null"
+              [claimed]="pv.claimed"
+              [groups]="pv.groups"
+              [corrections]="pv.corrections"
+              [underReviewCount]="pv.underReviewCount"
+              [page]="v.captionPage"
+            />
+            <aec-listing-provenance
+              class="mt-12 block"
+              variant="disclosure"
+              [maintainedBy]="v.pair.maintenance.maintained_by"
+              [reviewedAt]="null"
+              [claimed]="pv.claimed"
+              [groups]="pv.groups"
+              [corrections]="pv.corrections"
+              [underReviewCount]="pv.underReviewCount"
+              [page]="v.captionPage"
+            />
+          }
         </aec-pair-empty-sections>
       } @else {
         <section class="bg-(--surface-base) text-(--text-primary)">

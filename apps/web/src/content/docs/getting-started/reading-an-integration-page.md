@@ -3,7 +3,7 @@ title: Reading an integration page
 description: What each part of an integration page tells you, from the two products at the top to the agreement label on each type of data.
 section: getting-started
 order: 2
-last_updated: November 24, 2026
+last_updated: November 30, 2026
 ---
 
 Every pair of products that work together has one integration page. Its heading reads "How (one product) and (the other) exchange data". You reach it from the Integrations section of either product's page.
@@ -63,7 +63,7 @@ When a page has more than one card, a chip such as "3 types of data" says how ma
 
 ## About this listing
 
-After the cards, one panel says who wrote what on the page.
+After the cards, one panel says who wrote what on the page. Its first line is a summary: who maintains the page, how many values we corrected, and how many are under review. The lines below it give the detail.
 
 - **"Maintained by (company) · updated (date)"** means that company wrote the details on a card and last changed them on that date. They publish without review by us, and the line does not mean we checked them. When the page has more than one card, the line names the card.
 - **"(Field): Corrected by AEC Integrations on (date)"** names a value we corrected, with a "Source" link when we recorded one.
@@ -74,7 +74,7 @@ A card with no line in this panel has no company edit behind it.
 
 ## When there is nothing listed
 
-If no integration is recorded between two products, the page says "We have no integration between (one product) and (the other) on record." Under it: "Not on record means we have not found one. It is not proof that none exists." Below that, the page shows the data each product exchanges with its other integrations on record, in three groups: only the first product, both, only the second. Then it lists the closest matches: products that the product you keep has an integration on record with, and that share a category with the other product, A to Z by name. You can switch to the other product's integrations, search by product or vendor name, turn categories off, or pick data. The page then sets the two products side by side. It shows how many integrations each has on record. When either product has reviews, it also shows each one's review count and ratings. A product shows ratings once it has five reviews. Where we list them, it shows who each product is for. Last, it links each vendor's own integrations page and API documentation, where we have the link on record. Those pages are the vendor's words, not ours. When a product has integrations on record, the page also links that product's list here. An API is not an integration. If you know of one, choose "It does exist" under the statement and tell us where you saw it. See [Requests and corrections](/docs/reviewers/requests-and-corrections).
+If no integration is recorded between two products, the page says "We have no integration between (one product) and (the other) on record." Under it: "Not on record means we have not found one. It is not proof that none exists." Below that, the page shows the data each product exchanges with its other integrations on record, in three groups: only the first product, both, only the second. Then it lists the closest matches: products that the product you keep has an integration on record with, and that share a category with the other product, A to Z by name. You can switch to the other product's integrations, search by product or vendor name, turn categories off, or pick data. The page then sets the two products side by side. It shows how many integrations each has on record. When either product has reviews, it also shows each one's review count and ratings. A product shows ratings once it has five reviews. Where we list them, it shows who each product is for. Last, it links each vendor's own integrations page and API documentation, where we have the link on record. Those pages are the vendor's words, not ours. When a product has integrations on record, the page also links that product's list here. An API is not an integration. If you know of one, choose "It does exist" under the statement and tell us where you saw it. See [Requests and corrections](/docs/reviewers/requests-and-corrections). The page ends with one line: "About this listing: AEC Integrations maintained".
 
 ## On a product's page
 

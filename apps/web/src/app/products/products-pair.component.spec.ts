@@ -1898,16 +1898,19 @@ describe('ProductsPairPage: provenance panel (AECI-1666)', () => {
     expect(panel(el).querySelectorAll('li')).toHaveLength(1);
   });
 
-  // §4.5.8: "No page hides the panel". An empty pair has no card to follow, so both copies
-  // end its last band, after the API note.
-  it('shows the panel on an empty pair, at the end of its last band', () => {
+  // §4.5.8: "No page hides the panel". AECI-2304 (ruled 2026-11-30): an empty pair's panel
+  // holds only the record line, so it is one caption line at every width, after the API note.
+  it('shows the panel on an empty pair as one caption line, at the end of its last band', () => {
     const el = render([]);
     const lookItUp = el.querySelector('[data-testid="pair-empty-look-it-up"]')!;
     const card = lookItUp.querySelector('[data-testid="listing-provenance"]')!;
     expect(card).toBeTruthy();
     expect(card.hasAttribute('hidden')).toBe(false);
-    expect(card.querySelector('li')?.textContent?.trim()).toBe('AEC Integrations maintained');
-    expect(lookItUp.querySelectorAll('aec-listing-provenance')).toHaveLength(2);
+    expect(card.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'About this listing: AEC Integrations maintained',
+    );
+    expect(lookItUp.querySelectorAll('aec-listing-provenance')).toHaveLength(1);
+    expect(card.querySelector('details, section, li')).toBeNull();
     const note = lookItUp.querySelector('[data-testid="pair-look-api-note"]')!;
     expect(note.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
