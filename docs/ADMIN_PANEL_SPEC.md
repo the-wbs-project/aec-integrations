@@ -1233,7 +1233,14 @@ of open claims with no visible reason why any of them was parked.
 - **`/admin/claims`** — unchanged as a queue, with three additions: the operator note renders
   read-only on each claim, each claim links to its detail route, and the status filter gained
   **In review**. Since AECI-2111 the queue is a console table: the note, the link and the
-  decision sit in each row's expanded detail.
+  decision sit in each row's expanded detail. The expanded row was redesigned on 2026-11-30.
+  The start side is the claimant (name, title, email, LinkedIn and source links) over one
+  aligned list of verification signals, label column then value column, with "Came from"
+  and "Found us via" in that list. Comments and the operator note follow. The end side is
+  the Decision: the owner-routed, connector and account-conflict boxes, then the only two
+  buttons, Grant vendor account and Reject, both secondary openers. Under a hairline sit two
+  plain links, "Open the full claim" and "Manage billing" with the vendor's name. The row
+  above already shows the submission time, so the detail drops the "Submitted" fact.
 - **`/admin/claims/:id`** — six sections in one screen: the claim itself, the verification
   signals (through the same shared `productRolesLabel` §5.7 uses, so the two screens cannot
   describe one vendor differently), the operator note, the duplicate explanation, an
