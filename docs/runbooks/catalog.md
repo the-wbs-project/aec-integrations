@@ -387,7 +387,10 @@ absence of the foreign key that caused it.
 ## Retracting a product or vendor by hand
 
 `ops:retract-product` and `ops:retract-vendor` (`apps/api/scripts/`) delete from D1 and de-index
-Algolia. On `--apply` they also mark the sitemap dirty (AECI-1945). They put `sitemap:dirty` in
+Algolia. A product retract de-indexes the product and every integration and pair record it
+deletes from `<env>_integrations` (AECI-2249). The same delete batch recomputes
+`integration_count` on every other product those edges touched. On `--apply` they also mark the
+sitemap dirty (AECI-1945). They put `sitemap:dirty` in
 `TAXONOMY_KV` through `wrangler kv`, so the next `sitemap-rebuild` tick drops the URLs within
 15 minutes. A dry run writes nothing. A remote run needs a `CLOUDFLARE_API_TOKEN` with D1 Edit
 and Workers KV Storage Edit. A token with D1 Edit alone deletes the rows but cannot set the flag.
@@ -399,9 +402,13 @@ For a production product it is:
    command is the one in `docs/runbooks/alerts.md` "Sitemap is stale", step 3.
 2. Purge the edge cache with the `POST /admin/purge` body the run printed. It needs
    `ADMIN_PURGE_TOKEN`. A vendor retraction says to run it on each tier you touched.
-3. Measure Algolia drift: `db:reconcile-algolia-drift -- --env production`.
-4. Check the product counts: `RECONCILE_ENV=production db:reconcile-counts`. A vendor run has no
-   such step, because a retractable vendor owns no product.
+3. Measure Algolia drift: `db:reconcile-algolia-drift -- --env production`. This is a check. The
+   run already removed its own records. A product run says how many edge records it removed. It
+   should report no orphan. When the run says it did not de-index, the drift check finds those
+   records. Re-run it with `--apply --allow-production`.
+4. Check the product counts: `RECONCILE_ENV=production db:reconcile-counts`. This is a check too.
+   The step says how many endpoint counts the delete recomputed. It should report no drift. A
+   vendor run has no such step, because a retractable vendor owns no product.
 5. Upstream. For a product, `delete_product` in the review app, read back the 404, then
    `confirm_retractions` on the journal entry the delete opened. For a vendor, clear the record's
    `supabase_vendor_id`, then delete it.
@@ -417,6 +424,12 @@ stamp has two other visible effects. Those vendors' sitemap `<lastmod>` moves, a
 in the public "recently updated" vendor sort (`GET /api/vendors?sort=updated`). Both are
 correct, because their integration count changed. A vendor retract needs no stamp: it refuses
 a vendor that has any product, so no other vendor's count moves.
+
+**Endpoint product counts are recomputed in the delete (AECI-2249).** A product retract recounts
+`integration_count` on every other product on an edge it deletes or detaches. It uses the count
+reconciler's own `--fix` statement. It also stamps those products' `updated_at`, so the 08:00
+sync rewrites their search records. The stamp moves their sitemap `<lastmod>` and their place in
+the "recently updated" product sort. Both are correct, because their count changed.
 
 ---
 
@@ -500,13 +513,9 @@ pnpm --filter @aeci/api ops:retract-product -- --slug SLUG --env production --wi
 ```
 
 6. **Work down the printed follow-ups**, as in "Retracting a product or vendor by hand" above.
-   Until AECI-2249 lands, expect two of them to find work, and run both for real:
-   - The Algolia drift check reports each withdrawn pair as an orphan in `<env>_integrations`.
-     The withdraw de-indexes the connector's product record only. Re-run it with `--apply`.
-   - The count check reports drift on each pair's endpoints, because the delete does not
-     recompute their `integration_count`. Re-run it with `-- --fix`. The fix does not stamp
-     `updated_at`, so an endpoint's search record keeps the old count until the product is next
-     touched.
+   The run de-indexes each withdrawn pair from `<env>_integrations`. It also recomputes each
+   endpoint's `integration_count` in the delete batch. So the Algolia drift check and the count
+   check should both come back clean. If either reports work, tell Chris before you fix it.
 
    The purge needs `ADMIN_PURGE_TOKEN`. Skip it if a 15-minute lag is acceptable, because detail
    pages cache for 900 s.

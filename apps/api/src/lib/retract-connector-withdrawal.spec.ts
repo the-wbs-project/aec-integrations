@@ -10,10 +10,14 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { recomputeSql } from '../../scripts/reconcile-product-counts';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
   buildConnectorPairListingSql,
   buildDeleteStatements,
+  buildEdgeScopeSql,
+  parseEdgeScope,
+  type EdgeScopeRow,
   buildFootprintSql,
   classifyRetraction,
   formatConnectorPairListing,
@@ -269,6 +273,64 @@ describe('the withdrawal plan', () => {
     seed(t);
     expect(() => apply(t, planFor(t, {}))).toThrow(/malformed JSON/i);
     expect(count(t, 'connector_evidenced_pairs')).toBe(2);
+    t.dispose();
+  });
+});
+
+describe('the endpoints the withdrawal touches (AECI-2249)', () => {
+  const AHEAD = '2999-01-01T00:00:00.000Z';
+  const scopeOf = (t: TestDb) =>
+    parseEdgeScope(
+      t.raw.prepare(buildEdgeScopeSql(SYNC, { includePairs: true })).all() as EdgeScopeRow[],
+    );
+  const products = (t: TestDb) =>
+    Object.fromEntries(
+      (
+        t.raw.prepare(`SELECT id, integration_count, updated_at FROM products`).all() as Array<{
+          id: string;
+          integration_count: number;
+          updated_at: string;
+        }>
+      ).map((r) => [r.id, r]),
+    );
+
+  it('reads the pairs to de-index and every endpoint but the connector itself', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    expect(scopeOf(t)).toEqual({
+      integrationIds: [],
+      pairIds: ['w-free', 'w-own'],
+      recountProductIds: [A, B, B2],
+    });
+    t.dispose();
+  });
+
+  it('recomputes each endpoint count and stamps it past the products watermark', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    // The stored counts before the run: A carries both pairs, B and B2 one each.
+    sql(t, `UPDATE products SET integration_count = 2 WHERE id = '${A}'`);
+    sql(t, `UPDATE products SET integration_count = 1 WHERE id IN ('${B}', '${B2}')`);
+    t.raw
+      .prepare(`INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`)
+      .run('algolia_sync_watermark', JSON.stringify({ products: AHEAD, vendors: AHEAD }), AHEAD);
+    const scope = scopeOf(t);
+    expect(scope.recountProductIds).not.toContain(SYNC);
+    const statements = buildDeleteStatements({
+      product: product(t),
+      footprint: footprint(t),
+      auditId: 'audit-withdraw',
+      now: NOW,
+      withdrawConnector: true,
+      recount: { productIds: scope.recountProductIds, recomputeSql: recomputeSql() },
+    });
+    apply(t, statements);
+    const after = products(t);
+    expect(after[SYNC]).toBeUndefined();
+    for (const id of [A, B, B2]) {
+      expect(after[id]!.integration_count, id).toBe(0);
+      expect(after[id]!.updated_at, id).toBe('2999-01-01T00:00:00.001Z');
+    }
     t.dispose();
   });
 });

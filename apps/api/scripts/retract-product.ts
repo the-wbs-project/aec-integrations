@@ -13,9 +13,14 @@
  *      `wrangler d1 execute` batch (§26.1, AECI-687 — see the core-lib header).
  *      The same batch stamps `vendors.updated_at` on every vendor whose products sit
  *      on a deleted or detached edge, so the 08:00 Algolia sync rewrites their reach counts
- *      (AECI-2193, `vendorReachStampSql`).
- *   2. Algolia: delete the `products` object (objectID = product id) so search
- *      doesn't keep an orphan (reuses the AECI-267 orphan-purge core).
+ *      (AECI-2193, `vendorReachStampSql`). It also recomputes `integration_count` on
+ *      every other product on those edges and stamps their `products.updated_at`, so the
+ *      sync rewrites their search records too (AECI-2249). The product set and the edge
+ *      ids come from one read (`buildEdgeScopeSql`) taken just before the delete. The
+ *      recount is the count reconciler's own `recomputeSql`.
+ *   2. Algolia: delete the `products` object (objectID = product id) and every deleted
+ *      integration and pair record from `integrations` (objectID = row id), so search
+ *      keeps no orphan (reuses the AECI-267 orphan-purge core, AECI-2249).
  *   3. Sitemap: put `sitemap:dirty` in TAXONOMY_KV through `wrangler kv`, so the next
  *      `sitemap-rebuild` tick drops the product's URLs (AECI-1945, `src/lib/retract-followups.ts`).
  *   4. Print the remaining follow-ups in run order: the edge-cache purge of the
@@ -79,6 +84,9 @@ import { createOrphanPurgeClient, resolveAlgoliaCreds } from '../src/lib/algolia
 import {
   buildCacheTagsForProduct,
   buildDeleteStatements,
+  buildEdgeScopeSql,
+  parseEdgeScope,
+  type EdgeScopeRow,
   CONTESTS_DDL_SQL,
   ddlHasEvidencedContestAnchor,
   buildFootprintSql,
@@ -119,6 +127,8 @@ import {
   sitemapDirtyWranglerArgs,
   type RetractCliTarget,
 } from '../src/lib/retract-followups';
+
+import { recomputeSql, retiredColumnsOf } from './reconcile-product-counts';
 
 // ─── Args + target resolution ────────────────────────────────────────────────
 
@@ -243,35 +253,71 @@ function runD1<T>(target: Target, sql: string): D1ExecResult<T>[] {
 
 // ─── Side effects ────────────────────────────────────────────────────────────
 
-async function deindexAlgolia(target: Target, product: ProductRow): Promise<void> {
+/** One index's objects to delete. objectID = the D1 row id for every entity. */
+interface DeindexBatch {
+  entity: 'products' | 'integrations';
+  ids: readonly string[];
+}
+
+/** The `--ids` value `ops:purge-algolia-orphans` takes for the same deletes. */
+function purgeIdsFlag(batches: readonly DeindexBatch[]): string {
+  return batches.flatMap((b) => b.ids.map((id) => `${b.entity}:${id}`)).join(',');
+}
+
+/**
+ * Delete the product's `products` record and, since AECI-2249, every deleted integration
+ * and pair record in `integrations`. One batch per index, then a wait and a consistent
+ * read of each id. Returns whether every object is gone.
+ */
+async function deindexAlgolia(target: Target, batches: readonly DeindexBatch[]): Promise<boolean> {
   const algoliaEnv = target.env ? algoliaEnvFor(target.env) : undefined;
+  const manual = `ops:purge-algolia-orphans -- --env ${algoliaEnv ?? '<env>'} --ids ${purgeIdsFlag(batches)} --apply`;
   if (!algoliaEnv) {
     console.warn(
       `⚠  Algolia: no index env for "${target.label}" — skipping de-index. If this env has an ` +
-        `index, remove the object manually:  ops:purge-algolia-orphans -- --env <env> --ids products:${product.id} --apply`,
+        `index, remove the objects manually:  ${manual}`,
     );
-    return;
+    return false;
   }
   const creds = resolveAlgoliaCreds(algoliaEnv, process.env);
   if (!creds.appId || !creds.apiKey) {
     console.warn(
-      '⚠  Algolia: ALGOLIA_APP_ID / ALGOLIA_ADMIN_KEY unset — search will keep an orphan. ' +
-        `Remove it with:  ops:purge-algolia-orphans -- --env ${algoliaEnv} --ids products:${product.id} --apply`,
+      '⚠  Algolia: ALGOLIA_APP_ID / ALGOLIA_ADMIN_KEY unset — search will keep orphans. ' +
+        `Remove them with:  ${manual}`,
     );
-    return;
+    return false;
   }
   const client = createOrphanPurgeClient(creds, fetch);
-  const indexName = localizedIndexNamesFor(algoliaEnv).products;
-  const outcome = await client.deleteObjects(indexName, [product.id]);
-  if (!outcome.ok) {
-    console.error(`✗ Algolia: delete failed — ${outcome.message} (HTTP ${outcome.status}).`);
-    return;
+  const names = localizedIndexNamesFor(algoliaEnv);
+  let ok = true;
+  for (const batch of batches) {
+    if (batch.ids.length === 0) continue;
+    const indexName = names[batch.entity];
+    const outcome = await client.deleteObjects(indexName, [...batch.ids]);
+    if (!outcome.ok) {
+      console.error(
+        `✗ Algolia: delete from ${indexName} failed — ${outcome.message} (HTTP ${outcome.status}).`,
+      );
+      ok = false;
+      continue;
+    }
+    // Deletes publish asynchronously — wait, then verify on the write host.
+    if (outcome.taskID !== undefined) await client.waitTask(indexName, outcome.taskID);
+    const left: string[] = [];
+    for (const id of batch.ids) {
+      if ((await client.getObject(indexName, id, { consistent: true })).found) left.push(id);
+    }
+    if (left.length > 0) {
+      console.error(
+        `✗ Algolia: ${left.length} object(s) still in ${indexName}: ${left.join(', ')}.`,
+      );
+      ok = false;
+    } else {
+      console.log(`✓ Algolia: removed ${batch.ids.length} object(s) from ${indexName}.`);
+    }
   }
-  // Deletes publish asynchronously — wait, then verify on the write host.
-  if (outcome.taskID !== undefined) await client.waitTask(indexName, outcome.taskID);
-  const after = await client.getObject(indexName, product.id, { consistent: true });
-  if (after.found) console.error(`✗ Algolia: object ${product.id} still present after delete.`);
-  else console.log(`✓ Algolia: removed ${product.id} from ${indexName}.`);
+  if (!ok) console.error(`  Remove what is left with:  ${manual}`);
+  return ok;
 }
 
 /**
@@ -463,13 +509,28 @@ export async function main(argv: string[]): Promise<number> {
       `On --apply: delete the above from ${target.db}, de-index Algolia object ${product.id},`,
     );
     console.log(
-      `stamp the vendors whose integration count moves, mark the sitemap dirty, and purge Cache-Tags: ${tags.join(', ')}.`,
+      'recompute the endpoint counts and de-index the edge records, stamp the vendors whose',
+    );
+    console.log(
+      `integration count moves, mark the sitemap dirty, and purge Cache-Tags: ${tags.join(', ')}.`,
     );
     console.log('Re-run with --apply to perform the deletion.');
     return 0;
   }
 
-  // 5. Apply: D1 delete (one execute, ordered statements) → Algolia → sitemap → follow-ups.
+  // 5. Apply: edge scope read → D1 delete (one execute, ordered statements) → Algolia →
+  //    sitemap → follow-ups.
+  // AECI-2249: read the edges the delete removes and the other products they touch, now,
+  // after the gate. A row that enters scope in the seconds before the execute is caught
+  // by the drift and count follow-ups.
+  const edgeScope = parseEdgeScope(
+    runD1<EdgeScopeRow>(
+      target,
+      buildEdgeScopeSql(product.id, { includePairs: deleteEvidencedPairs }),
+    )[0]?.results ?? [],
+  );
+  // The reconciler's own DDL probes, so the recount matches what it checks for drift.
+  const countColumns = retiredColumnsOf(target);
   console.log('Deleting from D1…');
   const statements = buildDeleteStatements({
     product,
@@ -492,6 +553,10 @@ export async function main(argv: string[]): Promise<number> {
     claimThreadsTable,
     claimOwnerAnswersTable,
     claimAeciCorrectionsTable,
+    recount: {
+      productIds: edgeScope.recountProductIds,
+      recomputeSql: recomputeSql(countColumns),
+    },
   }).join('\n');
   let results: D1ExecResult<unknown>[];
   try {
@@ -508,9 +573,18 @@ export async function main(argv: string[]): Promise<number> {
   const changed = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
   console.log(`✓ D1: ${changed} row(s) written across ${results.length} statement(s),`);
   console.log('   tombstones included (product.deleted + one per deleted edge/review/version).');
+  console.log(
+    `   Recomputed integration_count on ${edgeScope.recountProductIds.length} endpoint product(s).`,
+  );
   console.log('');
 
-  if (!argv.includes('--skip-algolia')) await deindexAlgolia(target, product);
+  const edgeIds = [...edgeScope.integrationIds, ...edgeScope.pairIds];
+  let deindexed = false;
+  if (!argv.includes('--skip-algolia'))
+    deindexed = await deindexAlgolia(target, [
+      { entity: 'products', ids: [product.id] },
+      { entity: 'integrations', ids: edgeIds },
+    ]);
   else console.log('Algolia: skipped (--skip-algolia).');
   console.log('');
 
@@ -522,7 +596,17 @@ export async function main(argv: string[]): Promise<number> {
   console.log(`✓ Retracted "${product.name}" (${product.slug}) from ${target.db}.`);
   console.log('');
   console.log(
-    formatFollowUps(productRetractFollowUps({ target, tags, cacheSkipped, sitemapMarked })),
+    formatFollowUps(
+      productRetractFollowUps({
+        target,
+        tags,
+        cacheSkipped,
+        sitemapMarked,
+        recountedProducts: edgeScope.recountProductIds.length,
+        deindexedEdges: edgeIds.length,
+        deindexed,
+      }),
+    ),
   );
   // AECI-2047: a withdrawn pair a vendor held was listed in that vendor's ownership
   // record (§4d `deliveredPairs[]`). The record is whole state, so re-send it.

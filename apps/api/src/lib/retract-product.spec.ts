@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { LICENSE_END_REASONS, licensePlanSnapshot } from '@aeci/shared/entitlements';
 import { describe, expect, it } from 'vitest';
 
+import { recomputeSql } from '../../scripts/reconcile-product-counts';
 import { makeTestDb, type TestDb } from '../test/d1';
 
 import {
   buildCacheTagsForProduct,
   buildDeleteStatements,
+  buildEdgeScopeSql,
   buildFootprintSql,
   AUDIT_LOG_DDL_SQL,
   ddlHasAuditVendorColumns,
@@ -31,6 +33,9 @@ import {
   VENDOR_LINKS_TABLE_SQL,
   vendorReachStampSql,
   VENDOR_FRESHNESS_STAMP_SQL,
+  PRODUCT_FRESHNESS_STAMP_SQL,
+  parseEdgeScope,
+  type EdgeScopeRow,
   REVIEW_RESPONSES_TABLE_SQL,
   LICENSES_TABLE_SQL,
   LICENSE_AUDIT_ENTITY_TYPE,
@@ -1854,5 +1859,116 @@ describe('vendor reach stamp (AECI-2193)', () => {
     ];
     expect(parts).toHaveLength(1);
     expect(parts[0]![1]! + parts[0]![2]!).toBe(VENDOR_FRESHNESS_STAMP_SQL);
+  });
+});
+
+describe('edge scope and endpoint recount (AECI-2249)', () => {
+  // From `seed`: P → Q (i1), Q → R powered by P (i2), and pair ep1 Q–P via C.
+  const scopeOf = (t: TestDb, includePairs: boolean) =>
+    parseEdgeScope(t.raw.prepare(buildEdgeScopeSql(P, { includePairs })).all() as EdgeScopeRow[]);
+  const counts = (t: TestDb) =>
+    Object.fromEntries(
+      (
+        t.raw.prepare(`SELECT id, integration_count, updated_at FROM products`).all() as Array<{
+          id: string;
+          integration_count: number;
+          updated_at: string;
+        }>
+      ).map((r) => [r.id, r]),
+    );
+  const forceArgs = (t: TestDb, recount?: ProductDeleteArgs['recount']): ProductDeleteArgs => ({
+    product: { id: P, slug: 'retract-me', name: 'retract-me', promotion_status: 'promoted' },
+    footprint: footprintOf(t, P),
+    auditId: 'audit-2249',
+    now: NOW,
+    force: true,
+    deleteEvidencedPairs: true,
+    ...(recount ? { recount } : {}),
+  });
+
+  it('reads the integrations, the pairs and every other product on a deleted or detached edge', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    expect(scopeOf(t, true)).toEqual({
+      integrationIds: ['i1'],
+      pairIds: ['ep1'],
+      // Q and R from i1 and the detached i2, C as ep1's connector. Never P.
+      recountProductIds: [C, Q, R],
+    });
+    // Without pairs in scope the pair and its connector drop out.
+    expect(scopeOf(t, false)).toEqual({
+      integrationIds: ['i1'],
+      pairIds: [],
+      recountProductIds: [Q, R],
+    });
+    t.dispose();
+  });
+
+  it('recomputes each endpoint count in the batch and stamps updated_at', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    t.raw.exec(`UPDATE products SET integration_count = 9 WHERE id IN ('${Q}', '${R}', '${C}');`);
+    const before = new Date().toISOString();
+    apply(
+      t,
+      buildDeleteStatements(
+        forceArgs(t, {
+          productIds: scopeOf(t, true).recountProductIds,
+          recomputeSql: recomputeSql(),
+        }),
+      ),
+    );
+    const after = counts(t);
+    // i2 survives with its powered_by NULLed, so Q and R keep one live edge each.
+    expect(after[Q]!.integration_count).toBe(1);
+    expect(after[R]!.integration_count).toBe(1);
+    expect(after[C]!.integration_count).toBe(0);
+    for (const id of [Q, R, C]) {
+      expect(after[id]!.updated_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(after[id]!.updated_at >= before.slice(0, 19)).toBe(true);
+    }
+    t.dispose();
+  });
+
+  it('never stamps a product at or behind a products watermark ahead of the clock', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    const ahead = '2999-01-01T00:00:00.000Z';
+    t.raw
+      .prepare(`INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`)
+      .run(ALGOLIA_WATERMARK_KEY, JSON.stringify({ products: ahead }), ahead);
+    apply(
+      t,
+      buildDeleteStatements(forceArgs(t, { productIds: [Q], recomputeSql: recomputeSql() })),
+    );
+    expect(counts(t)[Q]!.updated_at).toBe('2999-01-01T00:00:00.001Z');
+    // A product outside the recount keeps its value.
+    expect(counts(t)[R]!.updated_at).toBe(TS.slice(1, -1));
+    t.dispose();
+  });
+
+  it('reads the products field of the watermark, and keeps the vendors stamp text', () => {
+    expect(PRODUCT_FRESHNESS_STAMP_SQL).toContain(`'$.products'`);
+    expect(PRODUCT_FRESHNESS_STAMP_SQL).toBe(
+      VENDOR_FRESHNESS_STAMP_SQL.replace(`'$.vendors'`, `'$.products'`),
+    );
+  });
+
+  it('adds no statement without a recount, or with an empty one', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    const plain = buildDeleteStatements(forceArgs(t));
+    expect(
+      buildDeleteStatements(forceArgs(t, { productIds: [], recomputeSql: 'X __IDS__' })),
+    ).toEqual(plain);
+    const withRecount = buildDeleteStatements(
+      forceArgs(t, { productIds: [Q, "o'dd"], recomputeSql: 'RECOUNT (__IDS__);' }),
+    );
+    expect(withRecount.slice(0, plain.length)).toEqual(plain);
+    expect(withRecount.slice(plain.length)).toEqual([
+      `RECOUNT ('${Q}', 'o''dd');`,
+      `UPDATE "products" SET "updated_at" = ${PRODUCT_FRESHNESS_STAMP_SQL} WHERE "id" IN ('${Q}', 'o''dd');`,
+    ]);
+    t.dispose();
   });
 });
