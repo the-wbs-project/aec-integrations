@@ -61,7 +61,7 @@
         density="dense"
         [tone]="tone('possibleDuplicate')"
         i18n="@@admin.claims.detail.duplicateChip"
-        >Possible duplicate — see why</aec-chip
+        >Possible duplicate: see why</aec-chip
       ></a
     >
     }
@@ -197,7 +197,7 @@
         i18n="@@admin.claims.detail.inReview.body"
       >
         A claim moves to In review when its linked Linear issue is started. It is a normal working
-        state — the claim is still open and can still be granted or rejected from the queue, under
+        state. The claim is still open and can still be granted or rejected from the queue, under
         the In review filter.
       </p>
     </div>
@@ -239,7 +239,7 @@
             >
             } @else if (c.product_roles.total === 0) {
             <span class="text-(--text-secondary)" i18n="@@admin.claims.detail.roles.none"
-              >No products on record — role unknown</span
+              >No products on record: role unknown</span
             >
             } @else {
             <p>{{ roleBreakdownLabel(c.product_roles) }}</p>
@@ -413,9 +413,9 @@
         i18n="@@admin.claims.detail.duplicate.intro"
       >
         This claim is flagged because these open claims share its target. A claim left open on
-        purpose — the handling for a connector vendor routed to the partnership track — keeps
-        flagging every later claim on the same vendor, so check these before treating the flag as a
-        reason to dismiss anything.
+        purpose keeps flagging every later claim on the same vendor. That is how a connector vendor
+        routed to the partnership track is handled. Check these before treating the flag as a reason
+        to dismiss anything.
       </p>
 
       <ul
@@ -439,7 +439,7 @@
               class="mt-1 text-t-13 font-semibold text-(--text-primary)"
               i18n="@@admin.claims.detail.duplicate.parked"
             >
-              Has an operator note — left open deliberately.
+              Has an operator note: left open deliberately.
             </p>
             } @else {
             <p

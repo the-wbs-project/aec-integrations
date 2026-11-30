@@ -387,6 +387,9 @@ const NO_INJECT_IN_CONSTRUCTOR = {
  * rendered. The companion `--` rule can't be linted: `(--token)` Tailwind
  * arbitrary-property syntax is pervasive in class strings, so a blanket `--`
  * match would be all false positives — `--` stays enforced by code review.
+ * External `.html` templates are not literals either, so their copy is checked
+ * by the `no-em-dash` rule in `apps/web/scripts/check-source-constraints.mjs`
+ * (AECI-1915).
  */
 const NO_EM_DASH_IN_COPY = [
   {

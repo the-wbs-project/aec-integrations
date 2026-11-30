@@ -4,7 +4,7 @@
   <div class="grid max-w-[42rem] gap-2">
     <p [class]="bodyClass" i18n="@@admin.vendors.provision.intro">
       Add a seat so someone at this vendor can sign in and maintain their own record. This is how a
-      connector vendor's parked claim is resolved — the partnership track, not the paid one.
+      connector vendor's parked claim is resolved: the partnership track, not the paid one.
     </p>
 
     <!-- Not decoration, and not the same sentence as the revoke's. An operator
@@ -49,7 +49,7 @@
     <p [class]="noticeClass" role="note">
       @if (noProducts()) {
       <span i18n="@@admin.vendors.provision.warn.unknown">
-        No products on record — this vendor's role is unknown, so the connector carve-out may not
+        No products on record. This vendor's role is unknown, so the connector carve-out may not
         apply. Check before adding a seat.
       </span>
       } @else {
@@ -94,7 +94,7 @@
         [attr.id]="idPrefix() + '-provision-email-hint'"
         i18n="@@admin.vendors.provision.field.emailHint"
       >
-        If no AECi account uses this address, one is created. Nothing is emailed — tell them
+        If no AECi account uses this address, one is created. Nothing is emailed. Tell them
         yourself, the way you would in any partnership conversation.
       </p>
       <input
