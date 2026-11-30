@@ -120,8 +120,9 @@ test.describe('/vendor-program — AECI-1283 to 1287', () => {
     const bar = page.getByRole('region', { name: 'Managed plan' });
     // Smooth scrolling is scoped to in-page section links (AECI-1752), so these
     // scrolls are instant today. `behavior: 'instant'` keeps them instant if the
-    // global smooth scroll in `styles.css` is ever switched back on. A smooth
-    // scroll lets an assertion pass mid-animation, before the scroll lands.
+    // global smooth scroll is ever switched back on (the AECI-1752 note in
+    // `styles.css` names the switch). A smooth scroll lets an assertion pass
+    // mid-animation, before the scroll lands.
     const scrollTo = (selector: string) =>
       page
         .locator(selector)
