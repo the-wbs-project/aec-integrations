@@ -127,6 +127,14 @@
  * DELETE is also guarded on no pair existing, so a pair that appears between the
  * check and the apply blocks the delete instead of cascading away uncounted.
  *
+ * SEARCH AND COUNTS (AECI-2193, AECI-2249). Deleting an edge moves counts on products
+ * other than the retracted one, and leaves its search record behind. The plan stamps
+ * `vendors.updated_at` on every vendor whose reach moves ({@link vendorReachStampSql}).
+ * With `recount`, it also recomputes `integration_count` on every other product on a
+ * deleted or detached edge, and stamps their `updated_at`, so the 08:00 sync rewrites
+ * those records. {@link buildEdgeScopeSql} reads that product set, and the edge ids the
+ * CLI de-indexes from `<env>_integrations`, before the delete runs.
+ *
  * D1 ENFORCES FOREIGN KEYS, and `PRAGMA foreign_keys` cannot be turned off there
  * (see `retract-vendor.ts`). `buildDeleteStatements` therefore deletes children
  * before parents and writes every SET NULL explicitly rather than leaning on the FK
@@ -890,6 +898,10 @@ export interface ProductDeleteArgs {
    *  0138). Defaults to true, the schema at HEAD. The CLI passes its
    *  {@link CLAIM_AECI_CORRECTIONS_TABLE_SQL} probe. */
   claimAeciCorrectionsTable?: boolean;
+  /** AECI-2249: the endpoint products to recount and stamp after the product DELETE
+   *  ({@link buildEdgeScopeSql}), and the reconciler's `recomputeSql(columns)` with its
+   *  `__IDS__` placeholder. Absent or empty adds no statement. */
+  recount?: { productIds: readonly string[]; recomputeSql: string };
 }
 
 /** The token the plan's first statement raises when a vendor-held row appeared in
@@ -1257,9 +1269,49 @@ function threadDetachUpdate(args: ProductDeleteArgs, claimScope: string): string
  * The retraction consumer (`scripts/ops/2026-09-retraction-consumer/consume.mjs`) cannot
  * import this module and carries the same text; `retract-product.spec.ts` pins the copy.
  */
-export const VENDOR_FRESHNESS_STAMP_SQL =
-  `max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(sc."value", '$.vendors'), '+0.001 seconds') ` +
-  `FROM "stats_cache" sc WHERE sc."key" = 'algolia_sync_watermark'), ''))`;
+export const VENDOR_FRESHNESS_STAMP_SQL = freshnessStampSql('vendors');
+
+/**
+ * The `products.updated_at` twin of {@link VENDOR_FRESHNESS_STAMP_SQL} (AECI-2249). The
+ * same two rules, against the `$.products` field of the same watermark row. The retract
+ * writes it on every product whose `integration_count` it recomputes.
+ */
+export const PRODUCT_FRESHNESS_STAMP_SQL = freshnessStampSql('products');
+
+/** The watermark-safe freshness stamp for one sync entity. Both exported constants are
+ *  built here, so the two rules cannot drift apart. */
+function freshnessStampSql(entity: 'vendors' | 'products'): string {
+  return (
+    `max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(sc."value", '$.${entity}'), '+0.001 seconds') ` +
+    `FROM "stats_cache" sc WHERE sc."key" = 'algolia_sync_watermark'), ''))`
+  );
+}
+
+/**
+ * One `${col} IN (…)` predicate per endpoint column of an edge the plan deletes or
+ * detaches: both endpoints of each endpoint integration and of each surviving
+ * `powered_by` row, and, when pairs are deleted, both endpoints and the connector of
+ * each pair. The vendor reach stamp and the edge-scope read share it, so the vendors
+ * stamped and the products recounted are the same set.
+ */
+function edgeEndpointPredicates(
+  col: string,
+  productIdLiteral: string,
+  opts: { includePairs: boolean },
+): string[] {
+  const s = scopes(productIdLiteral, opts);
+  const edgeScope = `SELECT "id" FROM "integrations" WHERE "id" IN (${s.integrations}) OR (${s.poweredOnly})`;
+  return [
+    `${col} IN (SELECT "source_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
+    `${col} IN (SELECT "target_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
+    ...(opts.includePairs
+      ? ['product_a_id', 'product_b_id', 'connector_product_id'].map(
+          (c) =>
+            `${col} IN (SELECT "${c}" FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}))`,
+        )
+      : []),
+  ];
+}
 
 /**
  * AECI-2193: stamp `vendors.updated_at` on every vendor whose search record the
@@ -1285,23 +1337,84 @@ export function vendorReachStampSql(
   productIdLiteral: string,
   opts: { includePairs: boolean },
 ): string {
-  const s = scopes(productIdLiteral, opts);
-  const edgeScope = `SELECT "id" FROM "integrations" WHERE "id" IN (${s.integrations}) OR (${s.poweredOnly})`;
   const touched = [
     `pv."product_id" = ${productIdLiteral}`,
-    `pv."product_id" IN (SELECT "source_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
-    `pv."product_id" IN (SELECT "target_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
-    ...(opts.includePairs
-      ? ['product_a_id', 'product_b_id', 'connector_product_id'].map(
-          (col) =>
-            `pv."product_id" IN (SELECT "${col}" FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}))`,
-        )
-      : []),
+    ...edgeEndpointPredicates('pv."product_id"', productIdLiteral, opts),
   ];
   return (
     `UPDATE "vendors" SET "updated_at" = ${VENDOR_FRESHNESS_STAMP_SQL} WHERE "id" IN ` +
     `(SELECT pv."vendor_id" FROM "product_vendors" pv WHERE ${touched.join(' OR ')});`
   );
+}
+
+/**
+ * AECI-2249: what the delete is about to remove from search and whose counts it moves.
+ * One row per id, with a `kind`:
+ *   - `integration`: each endpoint integration the plan deletes;
+ *   - `pair`: each connector-evidenced pair it deletes, when pairs are in scope;
+ *   - `product`: each OTHER product on an edge it deletes or detaches. The same set the
+ *     vendor reach stamp reads ({@link edgeEndpointPredicates}), less the retracted one.
+ * The CLI runs it on `--apply` only, after the safety gate and before the delete. Its
+ * integration and pair ids are de-indexed from `<env>_integrations`, and its product ids
+ * feed {@link ProductDeleteArgs.recount}. Three compound terms, under D1's cap of five.
+ */
+export function buildEdgeScopeSql(id: string, opts: { includePairs: boolean }): string {
+  const p = `'${escapeSqlLiteral(id)}'`;
+  const s = scopes(p, opts);
+  const terms = [
+    `SELECT 'integration' AS kind, "id" AS id FROM "integrations" WHERE "id" IN (${s.integrations})`,
+    ...(opts.includePairs
+      ? [
+          `SELECT 'pair' AS kind, "id" AS id FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs})`,
+        ]
+      : []),
+    `SELECT 'product' AS kind, "id" AS id FROM "products" WHERE "id" <> ${p} AND (${edgeEndpointPredicates('"id"', p, opts).join(' OR ')})`,
+  ];
+  return `${terms.join(' UNION ALL ')} ORDER BY kind, id;`;
+}
+
+/** One row of {@link buildEdgeScopeSql}. */
+export interface EdgeScopeRow {
+  kind: 'integration' | 'pair' | 'product';
+  id: string;
+}
+
+/** The edge scope, split by kind. */
+export interface EdgeScope {
+  integrationIds: string[];
+  pairIds: string[];
+  /** Products whose `integration_count` the delete recomputes and whose `updated_at` it
+   *  stamps. Never the retracted product. */
+  recountProductIds: string[];
+}
+
+export function parseEdgeScope(rows: readonly EdgeScopeRow[]): EdgeScope {
+  const of = (kind: EdgeScopeRow['kind']) => [
+    ...new Set(rows.filter((r) => r.kind === kind).map((r) => r.id)),
+  ];
+  return {
+    integrationIds: of('integration'),
+    pairIds: of('pair'),
+    recountProductIds: of('product'),
+  };
+}
+
+/**
+ * AECI-2249: recompute `integration_count` on the endpoint products and stamp their
+ * `updated_at`, after the product DELETE, so the 08:00 watermark sync rewrites each
+ * search record. `recomputeSql` is the reconciler's `--fix` statement, passed in by the
+ * CLI (lockstep sites 2 and 3, `count-lockstep.spec.ts`), so this module carries no
+ * count expression of its own. It recomputes the review aggregates too, which a retract
+ * cannot move. A derived write (ADR 0022), so no audit row. Not guarded: the edge
+ * deletes before it are not guarded either, so the counts follow what was written.
+ */
+function recountStatements(recount: ProductDeleteArgs['recount']): string[] {
+  if (!recount || recount.productIds.length === 0) return [];
+  const ids = recount.productIds.map((id) => sqlLiteral(id)).join(', ');
+  return [
+    recount.recomputeSql.replace('__IDS__', () => ids),
+    `UPDATE "products" SET "updated_at" = ${PRODUCT_FRESHNESS_STAMP_SQL} WHERE "id" IN (${ids});`,
+  ];
 }
 
 // ─── The delete plan ─────────────────────────────────────────────────────────
@@ -1312,7 +1425,8 @@ export function vendorReachStampSql(
  *   0. the vendor-held sentinel, then the vendor reach stamp ({@link vendorReachStampSql});
  *   1. per-row tombstones (INSERT … SELECT — the rows must still exist);
  *   2. deletes and SET NULLs, children before parents;
- *   3. the product's own tombstone, then the product row.
+ *   3. the product's own tombstone, then the product row;
+ *   4. with `recount`, the endpoint recount and `products.updated_at` stamp (AECI-2249).
  * Statements against empty tables are harmless no-ops, so the clean-stub case runs
  * the same list. The product DELETE and its tombstone both carry a guard that is
  * false while a connector catalogue or stub mapping still points at the product, so a
@@ -1568,6 +1682,8 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
       `EXISTS (SELECT 1 FROM "products" WHERE "id" = ${p}) AND ${refusalGuard}`,
     ),
     `DELETE FROM "products" WHERE "id" = ${p} AND ${refusalGuard};`,
+    // 4. AECI-2249: the endpoints' counts, now that every edge is gone.
+    ...recountStatements(args.recount),
   ];
 }
 

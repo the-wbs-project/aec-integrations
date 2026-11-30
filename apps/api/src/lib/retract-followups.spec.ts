@@ -48,6 +48,7 @@ describe('sitemap dirty mark (AECI-1945)', () => {
 
 describe('productRetractFollowUps', () => {
   const tags = ['product:box-2', 'index:products'];
+  const ran = { recountedProducts: 3, deindexedEdges: 5, deindexed: true };
 
   it('lists purge, drift, counts, then upstream on production, in that order', () => {
     const steps = productRetractFollowUps({
@@ -55,6 +56,7 @@ describe('productRetractFollowUps', () => {
       tags,
       cacheSkipped: false,
       sitemapMarked: true,
+      ...ran,
     });
     expect(steps).toHaveLength(4);
     expect(steps[0]).toContain('POST /admin/purge  {"tags": ["product:box-2","index:products"]}');
@@ -73,6 +75,7 @@ describe('productRetractFollowUps', () => {
       tags,
       cacheSkipped: false,
       sitemapMarked: false,
+      ...ran,
     });
     expect(steps[0]).toContain(sitemapDirtyManualCommand(prod));
   });
@@ -83,6 +86,7 @@ describe('productRetractFollowUps', () => {
       tags,
       cacheSkipped: true,
       sitemapMarked: true,
+      ...ran,
     });
     expect(steps).toHaveLength(2);
     expect(steps[0]).toContain('db:reconcile-algolia-drift -- --local');
@@ -95,9 +99,40 @@ describe('productRetractFollowUps', () => {
       tags,
       cacheSkipped: false,
       sitemapMarked: true,
+      ...ran,
     });
     expect(steps).toHaveLength(1);
     expect(steps[0]).toContain('POST /admin/purge');
+  });
+});
+
+describe('productRetractFollowUps wording (AECI-2249)', () => {
+  const base = { target: prod, tags: [], cacheSkipped: true, sitemapMarked: true };
+
+  it('says what the run de-indexed and recounted, and makes both steps checks', () => {
+    const [drift, counts] = productRetractFollowUps({
+      ...base,
+      recountedProducts: 3,
+      deindexedEdges: 5,
+      deindexed: true,
+    });
+    expect(drift).toContain('The run de-indexed the product and 5 edge record(s).');
+    expect(drift).toContain('This reports any orphan it missed');
+    expect(counts).toContain('The delete recomputed 3 endpoint count(s) in its batch.');
+    expect(counts).toContain('This reports any drift left');
+    expect(counts).toContain('Re-run with -- --fix --allow-production only if it reports drift.');
+    expect(counts).not.toContain('repaired');
+  });
+
+  it('says the de-index did not run when it was skipped or failed', () => {
+    const [drift] = productRetractFollowUps({
+      ...base,
+      recountedProducts: 0,
+      deindexedEdges: 2,
+      deindexed: false,
+    });
+    expect(drift).toContain('The run did not de-index the product or its 2 edge');
+    expect(drift).toContain('This reports each one left in search');
   });
 });
 

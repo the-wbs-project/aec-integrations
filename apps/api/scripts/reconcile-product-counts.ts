@@ -265,8 +265,12 @@ const WRANGLER_HINT =
 /** The `review_updates` definition, or no row before migration `0108`. */
 const REVIEW_UPDATES_DDL_QUERY = `SELECT "sql" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'review_updates';`;
 
+/** The slice of a target the DDL probes read. Structural, so `retract-product.ts`
+ *  can pass its own target (AECI-2249). */
+export type DdlProbeTarget = Pick<Target, 'db'> & { flags: readonly string[] };
+
 /** One table's `CREATE TABLE` text off the target. A failed read THROWS. */
-function readDdl(target: Target, query: string, table: string): unknown {
+function readDdl(target: DdlProbeTarget, query: string, table: string): unknown {
   const res = spawnSync(
     'wrangler',
     ['d1', 'execute', target.db, ...target.flags, '--json', '--command', query],
@@ -288,7 +292,7 @@ function readDdl(target: Target, query: string, table: string): unknown {
 /** Whether each table has `retired_at` yet on the target: `integrations` since
  *  AECI-1010 (`0044`), `connector_evidenced_pairs` since AECI-1091 (`0049`). An empty
  *  or failed read THROWS: "could not check" is never "no column". */
-function retiredColumnsOf(target: Target): RetiredColumns {
+export function retiredColumnsOf(target: DdlProbeTarget): RetiredColumns {
   return {
     // AECI-1613: an absent table reads as no row, so the averages use each review's
     // own rating until `0108` reaches the tier. A failed read still throws.

@@ -56,6 +56,17 @@ export interface FollowUpOptions {
   sitemapMarked: boolean;
 }
 
+/** What `retract-product --apply` did to search and counts (AECI-2249), for the wording
+ *  of its two reconciler steps. */
+export interface ProductFollowUpOptions extends FollowUpOptions {
+  /** Endpoint products whose `integration_count` the delete batch recomputed. */
+  recountedProducts: number;
+  /** Deleted integration and pair records the run removed from `<env>_integrations`. */
+  deindexedEdges: number;
+  /** The run's own Algolia de-index completed. False when skipped, unconfigured or failed. */
+  deindexed: boolean;
+}
+
 function sitemapStep(o: FollowUpOptions): string[] {
   if (o.sitemapMarked) return [];
   return [
@@ -80,18 +91,27 @@ function reconcilerReaches(target: RetractCliTarget): boolean {
   return !target.remote || target.label === 'staging' || target.label === 'production';
 }
 
-function algoliaStep(o: FollowUpOptions): string[] {
+function algoliaStep(o: FollowUpOptions, lead?: string): string[] {
   if (!reconcilerReaches(o.target)) return [];
   const where = o.target.remote ? `--env ${o.target.label}` : '--local';
   const guard = o.target.label === 'production' ? ' --allow-production' : '';
   return [
-    'Measure Algolia drift. It reports any orphan the de-index missed:\n' +
+    `${lead ?? 'Measure Algolia drift. It reports any orphan the de-index missed:'}\n` +
       `     pnpm --filter @aeci/api db:reconcile-algolia-drift -- ${where}\n` +
       `     Re-run with --apply${guard} only if it reports orphans.`,
   ];
 }
 
-function countsStep(o: FollowUpOptions): string[] {
+/** The product retract's drift lead: what its own de-index covered (AECI-2249). */
+function productAlgoliaLead(o: ProductFollowUpOptions): string {
+  return o.deindexed
+    ? `Measure Algolia drift. The run de-indexed the product and ${o.deindexedEdges} edge record(s).\n` +
+        '     This reports any orphan it missed:'
+    : `Measure Algolia drift. The run did not de-index the product or its ${o.deindexedEdges} edge\n` +
+        '     record(s). This reports each one left in search:';
+}
+
+function countsStep(o: ProductFollowUpOptions): string[] {
   if (!reconcilerReaches(o.target)) return [];
   const { label, remote } = o.target;
   const cmd = remote
@@ -99,15 +119,21 @@ function countsStep(o: FollowUpOptions): string[] {
     : 'pnpm --filter @aeci/api db:reconcile-counts -- --local';
   const guard = label === 'production' ? ' --allow-production' : '';
   return [
-    'Check the product counts the delete repaired:\n' +
+    `Check product counts. The delete recomputed ${o.recountedProducts} endpoint count(s) in its batch.\n` +
+      '     This reports any drift left:\n' +
       `     ${cmd}\n` +
       `     Re-run with -- --fix${guard} only if it reports drift.`,
   ];
 }
 
 /** Remaining follow-ups after `retract-product --apply`, in run order. */
-export function productRetractFollowUps(o: FollowUpOptions): string[] {
-  const steps = [...sitemapStep(o), ...cacheStep(o, false), ...algoliaStep(o), ...countsStep(o)];
+export function productRetractFollowUps(o: ProductFollowUpOptions): string[] {
+  const steps = [
+    ...sitemapStep(o),
+    ...cacheStep(o, false),
+    ...algoliaStep(o, productAlgoliaLead(o)),
+    ...countsStep(o),
+  ];
   if (o.target.label === 'production') {
     steps.push(
       'Upstream: delete the product in the review app (delete_product). That opens a retraction\n' +

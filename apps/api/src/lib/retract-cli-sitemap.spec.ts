@@ -74,16 +74,16 @@ const VENDOR_FOOTPRINT = Object.fromEntries(
 
 /** A fake `wrangler`. A `kv` call succeeds. A `d1 execute … --command <sql>` answers from
  *  the SQL's shape: a table probe, the identity lookup, or else the footprint row. The
- *  delete batch gets the footprint row too, which the CLI only counts. */
+ *  edge-scope read and the delete batch get the footprint row too. The CLI finds no
+ *  edge in it, and only counts the batch. */
 function fakeWrangler(footprint: object) {
   return (cmd: string, args: readonly string[]): SpawnResult => {
     expect(cmd).toBe('wrangler');
     if (args[0] === 'kv') return ok([]);
     const sql = args[args.indexOf('--command') + 1] ?? '';
-    if (sql.includes('"sqlite_master"')) {
-      return sql.startsWith('SELECT "sql"')
-        ? ok([{ sql: 'CREATE TABLE "t" ("id" text)' }])
-        : ok([]);
+    // The reconciler's probes (AECI-2249) leave the names unquoted.
+    if (/"?sqlite_master"?/.test(sql)) {
+      return /^SELECT "?sql"?/.test(sql) ? ok([{ sql: 'CREATE TABLE "t" ("id" text)' }]) : ok([]);
     }
     if (sql.startsWith('SELECT "id", "slug", "name"')) return ok([PRODUCT]);
     if (sql.startsWith('SELECT "id", "slug", "company_name"')) return ok([VENDOR]);
