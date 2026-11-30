@@ -1351,6 +1351,13 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > and record it on `/admin/dmca`. Never stamp a date to clear it. The Overview's "Copyright
 > restores" item shows the same rows live.
 
+> **`pair_contest_retraction_overdue` means a "not offered" pair AECi holds is still public past
+> its Retract-by date** (AECI-2270). Each line names the pair, the AECi-held listings by table and
+> id, the date and the days overdue. It reads the "To retract in the review app" list on
+> `/admin/contests`, so the screen shows the same entries. Retract the pair in the review app as
+> [Removal requests](./catalog.md#removal-requests) says. The Listing Accuracy Policy's five
+> business days have already run out.
+
 > **`browser_evidence_coverage` means the browser report path is broken.** It has its own entry
 > below: [Browser evidence coverage](#browser-evidence-coverage).
 

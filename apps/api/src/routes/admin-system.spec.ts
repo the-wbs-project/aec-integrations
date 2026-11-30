@@ -347,6 +347,8 @@ describe('GET /api/admin/system — ?recompute=1 (§13 D8)', () => {
       'product_live_under_hidden_vendor',
       // AECI-1238 — a value under review past its decision window, no status reply.
       'field_hide_decision_overdue',
+      // AECI-2270 — a "not offered" pair AECi holds still live past its retract-by date.
+      'pair_contest_retraction_overdue',
       // AECI-1689 — an upcoming agreement version due within 30 days with no publish.
       'legal_agreement_unpublished',
       // AECI-1689 review — a published agreement row whose date the entry no longer names.

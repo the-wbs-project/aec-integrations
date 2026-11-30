@@ -71,6 +71,7 @@ import { ACCOUNT_DELETED_ACTION, VENDOR_DELETED_ACTION } from './legal-retention
 import { liveLicenseCountSql } from './license';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { mirrorSchemaVersion, OWNERSHIP_SYNC_TIMEOUT_MS } from './ownership-sync';
+import { listPendingRetractions } from './pair-contest-retractions';
 import {
   and,
   asc,
@@ -362,6 +363,39 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
       return nowMs >= Date.parse(due)
         ? [`${r.entityType} ${r.entityId} field ${r.field}: decision was due ${due}`]
         : [];
+    }),
+  };
+}
+
+/**
+ * An accepted "not offered" report whose pair still has a live listing AECi holds, past
+ * its retract-by date (AECI-2270, `ADMIN_PANEL_SPEC.md` §5.12). The Listing Accuracy
+ * Policy promises the pair is off the public site within five business days of the
+ * accept, and promote owns an AECi-held row, so only a review-app retraction removes it.
+ * It reads `listPendingRetractions`, the list `/admin/contests` shows under "To retract
+ * in the review app", so the digest and the screen's "Overdue" chip agree. Severity
+ * `error`: a listing reported as not offered is still public and a promise is late. Not
+ * a seed obligation in practice: no seed writes `sync_service_pair_contests`.
+ */
+export async function checkPairContestRetractionOverdue(db: Db, now: Date): Promise<CheckFinding> {
+  const nowMs = now.getTime();
+  const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+  const name = (p: { name: string } | null): string => p?.name ?? '(missing product)';
+  return {
+    lines: (await listPendingRetractions(db)).flatMap((r) => {
+      const dueMs = Date.parse(r.retract_by!);
+      // Strictly past, as the screen's "Overdue" chip (`retractOverdue`).
+      if (nowMs <= dueMs) return [];
+      const days = Math.max(1, Math.ceil((nowMs - dueMs) / DAY_MS));
+      const listings = (r.key_rows ?? [])
+        .filter((k) => k.held === 'aeci' && !k.retired)
+        .map((k) => `${k.anchor} ${k.id}`)
+        .join(', ');
+      return [
+        `${name(r.pair.connector)} between ${name(r.pair.product_a)} and ${name(r.pair.product_b)}: ` +
+          `${listings}, retract by ${nyDate.format(new Date(dueMs - 1))}, ` +
+          `${days} ${days === 1 ? 'day' : 'days'} overdue`,
+      ];
     }),
   };
 }
@@ -2038,6 +2072,15 @@ export const CHECKS: CheckSpec[] = [
     // `warn`: the value stays hidden, so nothing false shows, but a promise is late.
     severity: 'warn',
     run: ({ db, now }) => checkFieldHideDecisionOverdue(db, now),
+  },
+  {
+    id: 'pair_contest_retraction_overdue',
+    label: 'Reported-not-offered listings AECi holds still live past their Retract-by date',
+    // `error`: a listing reported as not offered is still public, past the Listing
+    // Accuracy Policy's five business days (AECI-2270). No seed writes pair contests, so
+    // a seeded database is clean.
+    severity: 'error',
+    run: ({ db, now }) => checkPairContestRetractionOverdue(db, now),
   },
   {
     id: 'legal_agreement_unpublished',
