@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
+import { untilHydrated } from './hydration';
 import { chooseSort, chooseView } from './listing-toolbar';
 
 // AECI-58 / Phase 2.12 — paginated product index at /products. Redesigned in
@@ -127,6 +128,11 @@ test.describe('/products — product index (AECI-58)', () => {
 
     // The link is the de-emphasised a11y/SEO floor: a genuine ?page=2 href.
     await expect(loadMore).toHaveAttribute('href', /[?&]page=2(?:&|$)/);
+
+    // AECI-2000: a press before hydration follows the ?page=2 href as a full
+    // load (the no-JS floor working as designed), so wait for the listener
+    // before asserting the in-app append (TESTING_STRATEGY §14.3 (a)).
+    await untilHydrated(loadMore);
 
     // Clicking appends in place — the page count stays OUT of the URL (append
     // mode), unlike the removed Paginator which advanced `?page=`.
