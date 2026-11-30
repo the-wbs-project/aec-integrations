@@ -375,7 +375,7 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
  * It reads `listPendingRetractions`, the list `/admin/contests` shows under "To retract
  * in the review app", so the digest and the screen's "Overdue" chip agree. Severity
  * `error`: a listing reported as not offered is still public and a promise is late. Not
- * a seed obligation in practice: no seed writes `sync_service_pair_contests`.
+ * a seed obligation in practice: no seed writes a pair contest.
  */
 export async function checkPairContestRetractionOverdue(db: Db, now: Date): Promise<CheckFinding> {
   const nowMs = now.getTime();
