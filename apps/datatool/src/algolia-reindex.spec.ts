@@ -27,8 +27,8 @@ const CREDS = { appId: 'APP123', apiKey: 'admin-key' };
 
 describe('algolia reindex — record builders', () => {
   let h: ShimHandle;
-  beforeEach(() => {
-    h = makeShimDb();
+  beforeEach(async () => {
+    h = await makeShimDb();
     seedCatalog(h.raw);
   });
   afterEach(() => h.dispose());
@@ -286,8 +286,8 @@ describe('algolia reindex — record builders', () => {
 
 describe('reindexEnv', () => {
   let h: ShimHandle;
-  beforeEach(() => {
-    h = makeShimDb();
+  beforeEach(async () => {
+    h = await makeShimDb();
     seedCatalog(h.raw);
   });
   afterEach(() => h.dispose());
