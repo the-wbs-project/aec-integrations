@@ -75,10 +75,12 @@ export const CONSOLE_TABLE = {
   rowOpen: 'bg-(--surface-raised) [&>*]:border-b-transparent',
   /** The detail row under an expanded row. */
   detailRow: 'bg-(--surface-raised)',
-  /** The one cell of the detail row (`colspan` the whole table). */
-  detailCell: 'px-3 pb-6 md:ps-14 border-b border-(--border-strong)',
+  /** The one cell of the detail row (`colspan` the whole table). From md its start
+   *  inset is 64px, the disclosure column plus a cell pad, so the detail text starts
+   *  on the same line as the identity cell above it. */
+  detailCell: 'px-3 pb-6 md:ps-16 border-b border-(--border-strong)',
   /** The detail content: pinned to the region's start edge, never wider than it. */
-  detailInner: 'sticky start-0 w-[calc(100cqw-24px)] max-w-full md:w-[calc(100cqw-68px)]',
+  detailInner: 'sticky start-0 w-[calc(100cqw-24px)] max-w-full md:w-[calc(100cqw-76px)]',
   /** A body cell. */
   cell: `${CELL} text-start`,
   /** The identity cell, a `th scope="row"`. */
