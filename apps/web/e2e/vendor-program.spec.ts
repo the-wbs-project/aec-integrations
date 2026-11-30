@@ -118,8 +118,11 @@ test.describe('/vendor-program — AECI-1283 to 1287', () => {
     await page.goto('/vendor-program');
     await waitForHydrationSettle(page);
     const bar = page.getByRole('region', { name: 'Managed plan' });
-    // `behavior: 'instant'` overrides the page's `html { scroll-behavior: smooth }`.
-    // A smooth scroll lets an assertion pass mid-animation, before the scroll lands.
+    // Smooth scrolling is scoped to in-page section links (AECI-1752), so these
+    // scrolls are instant today. `behavior: 'instant'` keeps them instant if the
+    // global smooth scroll is ever switched back on (the AECI-1752 note in
+    // `styles.css` names the switch). A smooth scroll lets an assertion pass
+    // mid-animation, before the scroll lands.
     const scrollTo = (selector: string) =>
       page
         .locator(selector)

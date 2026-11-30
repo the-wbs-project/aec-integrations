@@ -272,7 +272,7 @@ Lint: ✅ `@angular-eslint/template/prefer-ngsrc`.
 
 ## 14a. Icons: `aec-icon`
 
-AECI-1753, ruling 34 (ADR 0059). A custom icon set at 1.75 stroke replaces "Lucide icons exclusively". New icons go through `aec-icon` (`apps/web/src/app/shared/icon/`). Do not paste an inline `<svg>` for a UI glyph. Existing inline SVGs migrate page by page under AECI-1720. Charts, brand marks and filled social glyphs are not icons and stay as they are.
+AECI-1753, design clash 34 (ADR 0059). A custom icon set at 1.75 stroke replaces "Lucide icons exclusively". New icons go through `aec-icon` (`apps/web/src/app/shared/icon/`). Do not paste an inline `<svg>` for a UI glyph. Existing inline SVGs migrate page by page under AECI-1720. Charts, brand marks and filled social glyphs are not icons and stay as they are.
 
 Every use states its intent. The selector is `aec-icon[label], aec-icon[decorative]`, so an `<aec-icon>` with neither fails to compile with NG8001.
 

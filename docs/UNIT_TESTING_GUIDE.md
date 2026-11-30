@@ -122,7 +122,7 @@ Prefer semantic queries (`querySelector('main[aria-label]')`, `getByRole` if `@t
 
 Do NOT test:
 - Pure rendering with no logic (the framework does this)
-- Tailwind class application (visual regression handles this)
+- Tailwind class application (review the rendered page instead. No visual-regression tool runs, `TESTING_STRATEGY.md` §9)
 - Spartan UI internals (the library is already tested)
 
 ### Cloudflare Worker code
@@ -199,7 +199,7 @@ Changes to the SSR consumer or `/admin/purge` must also assert the native bounda
 - Configuration files (`.config.ts`)
 - Type-only files (`.d.ts`, `types.ts`)
 - Generated migration SQL (drizzle-kit output under `apps/api/migrations/`)
-- Tailwind class names — visual regression tests cover styling
+- Tailwind class names. Styling is checked on the rendered page, not in unit tests (`TESTING_STRATEGY.md` §9)
 - Spartan UI component internals
 - Framework behavior (Angular's change detection, Vitest itself, Zod's parser)
 - Trivial getters/setters with no logic

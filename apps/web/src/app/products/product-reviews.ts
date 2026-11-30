@@ -106,7 +106,7 @@ export class ProductReviews {
   );
 
   /**
-   * The review grid's column steps (ruling 34, Chris, 2026-11-16). One or two
+   * The review grid's column steps (decision item 34, Chris, 2026-11-16). One or two
    * reviews share the row equally, so no blank column is left: one review is
    * full width, two are halves from `md`. Three or more take the grid: two
    * columns from `md`, three from `xl`. Every card in a row is the same width,
