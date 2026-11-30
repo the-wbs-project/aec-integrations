@@ -46,7 +46,7 @@ const HTML = 'apps/web/src/app/some/component.html';
 const CSS = 'apps/web/src/app/some/component.css';
 
 describe('rule table', () => {
-  it('declares the nine rules by stable id', () => {
+  it('declares the ten rules by stable id', () => {
     expect(RULES.map((r) => r.id)).toEqual([
       'logical-properties',
       'no-dark-variant',
@@ -57,6 +57,7 @@ describe('rule table', () => {
       'no-named-color-class',
       'no-color-opacity-modifier',
       'no-smooth-scroll',
+      'no-em-dash',
     ]);
   });
 
@@ -313,6 +314,41 @@ describe('no-color-opacity-modifier (AECI-1747)', () => {
       'no-color-opacity-modifier',
     );
     expect(hits(HTML, '<p [class.text-(--text-primary)]="on">x</p>')).toEqual([]);
+  });
+});
+
+describe('no-em-dash (AECI-1915)', () => {
+  const EM = '\u2014';
+
+  it('flags an em dash in template text, an attribute and an interpolation', () => {
+    expect(hits(HTML, `<p i18n>Thanks ${EM} your review will appear</p>`)).toEqual(['no-em-dash']);
+    expect(hits(HTML, `<img alt="Logo ${EM} Acme" />`)).toEqual(['no-em-dash']);
+    expect(hits(HTML, `<td>{{ row.size ?? '${EM}' }}</td>`)).toEqual(['no-em-dash']);
+  });
+
+  it('ignores an em dash inside an HTML comment, single-line or multi-line', () => {
+    expect(hits(HTML, `<!-- the detail route ${EM} where the note is written -->`)).toEqual([]);
+    const file = [`<!--`, `  Opening ${EM} still a comment`, `-->`, `<p>Body ${EM} copy</p>`].join(
+      '\n',
+    );
+    expect(scanFile(HTML, file).map((v) => [v.ruleId, v.line])).toEqual([['no-em-dash', 4]]);
+  });
+
+  it('flags copy that shares a line with a closed comment', () => {
+    expect(hits(HTML, `<!-- note --> <span>A ${EM} B</span>`)).toEqual(['no-em-dash']);
+  });
+
+  it('stays off `.ts` and `.css`, which ESLint owns or which hold no copy', () => {
+    expect(hits('apps/web/src/app/some/component.ts', `const s = 'A ${EM} B';`)).toEqual([]);
+    expect(hits(CSS, `/* A ${EM} B */`)).toEqual([]);
+  });
+
+  it('honours the escape hatch', () => {
+    const file = [
+      `<!-- constraints-guard-allow-next-line: quoted title -->`,
+      `<p>A ${EM} B</p>`,
+    ].join('\n');
+    expect(scanFile(HTML, file)).toEqual([]);
   });
 });
 

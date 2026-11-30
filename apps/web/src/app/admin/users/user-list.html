@@ -92,8 +92,8 @@
   -->
   @if (!authAvailable()) {
   <p [class]="c.note" class="mt-4" i18n="@@admin.users.authUnavailable">
-    Email and last sign-in are unavailable — the account service could not be reached. Everything
-    else on this page is accurate.
+    Email and last sign-in are unavailable because the account service could not be reached.
+    Everything else on this page is accurate.
   </p>
   } @if (sortFellBack()) {
   <p [class]="c.caption" class="mt-2" i18n="@@admin.users.sortFellBack">
@@ -113,7 +113,7 @@
   </p>
   } @else if (emailSearch() === 'no_match') {
   <p [class]="c.caption" class="mt-4" i18n="@@admin.users.emailSearchNoMatch">
-    No account owns that address. Email search needs the full address — a partial like
+    No account owns that address. Email search needs the full address. A partial like
     "&#64;acme.com" will not match.
   </p>
   } @if (loading()) {

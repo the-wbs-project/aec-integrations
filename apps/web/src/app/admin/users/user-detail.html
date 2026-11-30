@@ -54,8 +54,8 @@
 
   @if (!u.auth_available) {
   <p [class]="c.note" class="mt-4" i18n="@@admin.users.detail.authUnavailable">
-    Email, sign-in history and invites are unavailable — the account service could not be reached.
-    Everything else on this page is accurate.
+    Email, sign-in history and invites are unavailable because the account service could not be
+    reached. Everything else on this page is accurate.
   </p>
   }
 
@@ -169,7 +169,7 @@
         <p class="text-t-16 font-semibold text-(--text-primary)">
           {{ u.seat.company_name }} @if (u.seat.owner) {
           <span class="font-normal text-(--text-secondary)" i18n="@@admin.users.detail.seatOwner">
-            — account owner, can invite and remove colleagues
+            (account owner, can invite and remove colleagues)
           </span>
           }
         </p>
@@ -427,7 +427,7 @@
         </div>
       </dl>
       <p [class]="c.help" class="mt-4" i18n="@@admin.users.detail.requestsCaveat">
-        Requests are matched by email address only — submissions are anonymous and carry no account
+        Requests are matched by email address only. Submissions are anonymous and carry no account
         link, so this can miss requests sent from another address.
       </p>
     </section>

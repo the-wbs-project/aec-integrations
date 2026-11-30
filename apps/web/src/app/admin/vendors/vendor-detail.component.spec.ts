@@ -1002,7 +1002,7 @@ describe('VendorDetail', () => {
 
       buttonByText(el, 'Remove seat')!.click();
       fixture.detectChanges();
-      expect(el.textContent).toContain('there is no undo on this screen');
+      expect(el.textContent).toContain('There is no undo on this screen');
       expect(api.revokeSeat).not.toHaveBeenCalled();
 
       typeRevokeReason(el);

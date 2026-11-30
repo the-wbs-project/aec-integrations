@@ -35,10 +35,10 @@ describe('datatool routes', () => {
   let production: ShimHandle;
   let env: Record<string, unknown>;
 
-  beforeEach(() => {
-    staging = makeShimDb();
-    demo = makeShimDb();
-    production = makeShimDb();
+  beforeEach(async () => {
+    staging = await makeShimDb();
+    demo = await makeShimDb();
+    production = await makeShimDb();
     // No Algolia/CF creds → the post-write refresh gracefully skips (no network).
     env = {
       DB_STAGING: staging.db,

@@ -242,7 +242,7 @@
             } @else {
             <aec-chip density="dense" [tone]="tone('pureConnectorVendor')" class="mt-1"
               ><span i18n="@@admin.vendors.detail.roles.pureConnector"
-                >pure connector — no paid vendor access</span
+                >pure connector: no paid vendor access</span
               ></aec-chip
             >
             } } }
@@ -446,8 +446,8 @@
       </p>
       } @else { @if (v.seat_emails_available === false) {
       <p [class]="captionClass" class="mt-4" i18n="@@admin.vendors.detail.seats.emailsDown">
-        Email addresses are unavailable — the account service could not be reached. The seats below
-        are complete; only their addresses are missing.
+        Email addresses are unavailable because the account service could not be reached. The seats
+        below are complete; only their addresses are missing.
       </p>
       }
       <div
@@ -588,7 +588,7 @@
                   >
                     <p [class]="noticeClass" i18n="@@admin.vendors.detail.seats.confirmCopy">
                       Remove this seat? They lose portal access immediately and keep their AECi
-                      account. Only a fresh grant restores it — there is no undo on this screen.
+                      account. Only a fresh grant restores it. There is no undo on this screen.
                     </p>
                     <div [class]="fieldClass">
                       <label

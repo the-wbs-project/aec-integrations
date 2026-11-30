@@ -13,8 +13,10 @@
  *      expose class names as lintable string literals.
  *   2. Selectors and at-rules in `.css`. Nothing in the toolchain lints CSS —
  *      there is no stylelint in this repo.
+ *   3. Rendered copy in *external* `.html` templates. The ESLint em dash rule
+ *      reads `.ts` literals only, so template text is unchecked there (AECI-1915).
  *
- * A line scanner is the only thing that catches both. Each rule below therefore
+ * A line scanner is the only thing that catches all three. Each rule below therefore
  * declares the extensions it owns, and the dark-theme rules deliberately omit
  * `.ts` so they never double-report against the ESLint selectors in
  * `eslint.config.base.mjs`.
@@ -72,6 +74,8 @@ const COLOR_HINT =
  *   allow       OPTIONAL repo-relative paths exempt from THIS rule only
  *   joinNextLine  OPTIONAL; also test each line joined to the next, for a
  *               violation split across two lines
+ *   maskHtmlComments  OPTIONAL; test lines with every `<!-- -->` comment
+ *               blanked, so a rule about rendered copy ignores comments
  *
  * `allow` is per-rule rather than per-file on purpose: `styles.css` is exempt
  * from the colour rules because it is the token definition site, but it is still
@@ -235,6 +239,21 @@ const RULES = [
       '  global smooth scroll is a class on <html> in src/index.html.\n' +
       '  See ANGULAR_STYLE_GUIDE.md "Smooth scrolling is scoped to in-page section links".',
   },
+  {
+    id: 'no-em-dash',
+    // AECI-1915. The brand voice bans the em dash in copy (PRODUCT.md /
+    // DESIGN.md). ESLint's NO_EM_DASH_IN_COPY owns `.ts` literals, including
+    // inline templates. This is the `.html` half. HTML comments are masked,
+    // the same way the ESLint rule never sees a `.ts` comment.
+    extensions: ['.html'],
+    pattern: /\u2014/,
+    maskHtmlComments: true,
+    label: 'em dash in template copy',
+    hint:
+      '  No em dashes in copy (PRODUCT.md / DESIGN.md, AECI-1915). Use a comma,\n' +
+      '  colon, period or parentheses, or split the sentence. An em dash inside\n' +
+      '  an HTML comment is fine.',
+  },
 ];
 
 /**
@@ -320,13 +339,19 @@ function ruleApplies(rule, repoRelativePath) {
   return !(rule.allow ?? []).includes(normalized);
 }
 
+const blank = (text) => text.replace(/[^\n]/g, ' ');
+
+/** Blank out HTML comments only, keeping every newline and offset. */
+function maskHtmlComments(contents) {
+  return contents.replace(/<!--[\s\S]*?-->/g, blank);
+}
+
 /**
  * Blank out HTML comments and comment lines (`*`, `//`, `/*`), keeping every
  * newline and offset, so a tag named in prose is never read as a real tag.
  */
 function maskComments(contents) {
-  const blank = (text) => text.replace(/[^\n]/g, ' ');
-  return contents.replace(/<!--[\s\S]*?-->/g, blank).replace(/^[ \t]*(\*|\/\/|\/\*).*$/gm, blank);
+  return maskHtmlComments(contents).replace(/^[ \t]*(\*|\/\/|\/\*).*$/gm, blank);
 }
 
 /** Index just past the `>` that closes the tag starting at `start`, honouring quotes. */
@@ -373,12 +398,21 @@ export function scanFile(repoRelativePath, contents) {
   if (applicable.length === 0 && tagRules.length === 0) return [];
 
   const lines = contents.split('\n');
+  const maskedLines = applicable.some((rule) => rule.maskHtmlComments)
+    ? maskHtmlComments(contents).split('\n')
+    : lines;
   const found = [];
   for (const rule of tagRules) found.push(...scanTags(rule, repoRelativePath, contents, lines));
   lines.forEach((line, i) => {
     if (i > 0 && lines[i - 1].includes(ALLOW_MARKER)) return;
     const next = lines[i + 1];
     for (const rule of applicable) {
+      if (rule.maskHtmlComments) {
+        if (rule.pattern.test(maskedLines[i])) {
+          found.push({ ruleId: rule.id, file: repoRelativePath, line: i + 1, text: line.trim() });
+        }
+        continue;
+      }
       if (rule.pattern.test(line)) {
         found.push({ ruleId: rule.id, file: repoRelativePath, line: i + 1, text: line.trim() });
         continue;
