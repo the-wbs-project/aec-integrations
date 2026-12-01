@@ -40,7 +40,9 @@ const REASON_MAX_LENGTH = 1000;
  * ── FOCUS (AECI-1994) ───────────────────────────────────────────────────────
  * The danger form owns it: opening focuses the reason, Cancel and Escape return focus
  * to "Return records to AECi", and a refusal focuses its message. Escape does nothing
- * while the request runs.
+ * while the request runs. A return hides the form, because the records are AECi's
+ * again, so the host moves focus to the Record ownership heading, if it was lost
+ * (AECI-2001).
  */
 @Component({
   selector: 'aec-return-records-control',

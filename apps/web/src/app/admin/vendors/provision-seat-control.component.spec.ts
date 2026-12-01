@@ -4,7 +4,7 @@
  * Pinned here (AECI-1994): opening, cancelling and submitting each remove or disable
  * the button the operator pressed, so each one moves focus on purpose:
  *  1. opening focuses the email field, and Cancel returns focus to "Add a seat";
- *  2. a provision closes back to "Add a seat" (the host's reload, AECI-2001, is not here);
+ *  2. a provision closes back to "Add a seat" (the host keeps it mounted, AECI-2001);
  *  3. a refusal focuses its `role="alert"` message.
  */
 import { HttpErrorResponse } from '@angular/common/http';

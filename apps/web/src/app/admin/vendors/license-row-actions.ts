@@ -92,7 +92,9 @@ type Mode = 'extend' | 'reference' | 'revoke';
  * ── FOCUS (AECI-1994) ───────────────────────────────────────────────────────
  * Opening a form focuses its first field, and Cancel or Escape returns focus to the
  * button that opened it. Escape does nothing while the request runs (AECI-2124). A refusal focuses its message, because the confirm button was disabled
- * while the request ran and a disabled button drops focus.
+ * while the request ran and a disabled button drops focus. An extend or a reference
+ * change returns focus to its button (AECI-2001). A revoke leaves the row no action, so
+ * the host moves focus to the Subscriptions heading, if it was lost.
  *
  * ── HOST-OWNED CHROME ───────────────────────────────────────────────────────
  * No heading and no live region, like `GrantLicensesControl`: `VendorDetail` owns
@@ -187,6 +189,10 @@ export class LicenseRowActions {
     this.mode.set(null);
     this.failedMessage.set('');
     // Back to the button that opened the form.
+    if (mode) this.focusTriggerAfterRender(mode);
+  }
+
+  private focusTriggerAfterRender(mode: Mode): void {
     afterNextRender(
       () =>
         this.triggers()
@@ -246,7 +252,12 @@ export class LicenseRowActions {
     this.pending.set(true);
     try {
       const result = await this.api.updateLicense(this.license().id, input);
+      const mode = this.mode();
       this.mode.set(null);
+      // AECI-2001: an extend or a reference change leaves its button, so focus goes back
+      // to it. Registered before `changed`, so the host's heading fallback finds focus
+      // held. A revoke leaves the row no action: the host moves focus to the heading.
+      if (mode && mode !== 'revoke') this.focusTriggerAfterRender(mode);
       this.changed.emit(result);
       this.announce.emit(this.announcementFor(result));
     } catch (err) {

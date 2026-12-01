@@ -64,6 +64,8 @@ export interface LicenseBulkFailure {
  * button. Escape does nothing while a run is in flight (AECI-2124). A run
  * with a failure or a rate-limit stop focuses the list of what was not changed, because
  * the confirm button was disabled while the run went and a disabled button drops focus.
+ * A clean run closes the form and unchecks its rows, which can hide the bar, so the host
+ * moves focus to the Subscriptions heading, if it was lost (AECI-2001).
  */
 @Component({
   selector: 'aec-license-bulk-actions',

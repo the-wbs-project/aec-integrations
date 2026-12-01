@@ -91,9 +91,9 @@ const REASON_MAX_LENGTH = 500;
  * Opening the form focuses the email field, and Cancel or Escape returns focus to "Add
  * a seat". Escape does nothing while the request runs (AECI-2124).
  * A refusal focuses its message, because the confirm button was disabled while the
- * request ran and a disabled button drops focus. A provision also closes back to
- * "Add a seat", but `VendorDetail` then reloads the whole page, which loses focus
- * (AECI-2001).
+ * request ran and a disabled button drops focus. A provision closes back to "Add a
+ * seat" and focuses it. `VendorDetail` refetches the vendor without blanking the page,
+ * so the button keeps focus (AECI-2001).
  */
 @Component({
   selector: 'aec-provision-seat-control',

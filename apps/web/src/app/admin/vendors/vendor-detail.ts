@@ -540,11 +540,19 @@ export class VendorDetail {
     void this.loadAudit();
   }
 
-  /** A license was extended, re-referenced or revoked (AECI-1371). Each writes an
-   *  audit row and changes the license row, so both reload. */
-  protected onLicenseChanged(): void {
-    void this.loadBilling();
+  /** A license was extended, re-referenced or revoked (AECI-1371), a bulk run changed
+   *  some, or a grant was withdrawn (AECI-1615). Each writes an audit row and changes
+   *  the Billing view, so both reload.
+   *
+   *  AECI-2001: a success can remove the control that held focus. The form closes at
+   *  once, and the refetch can take the row's last action or the bulk bar with it. So
+   *  focus moves to `headingId`, the section's heading, after each of those renders, but
+   *  only if it fell to the page body. */
+  protected async onLicenseChanged(headingId: string): Promise<void> {
+    this.focusHeadingIfLost(headingId);
     void this.loadAudit();
+    await this.loadBilling();
+    this.focusHeadingIfLost(headingId);
   }
 
   /** AECI-1381: the billing email was set or cleared. Patch the shown value from the
@@ -611,6 +619,22 @@ export class VendorDetail {
 
   private focusAfterRender(id: string): void {
     afterNextRender(() => this.document.getElementById(id)?.focus(), { injector: this.injector });
+  }
+
+  /**
+   * AECI-2001, the AECI-1989 rule: after the next render, move focus to the element `id`
+   * names (a section heading with `tabindex="-1"`), but only when focus was lost to the
+   * page body. Never pull the operator back from somewhere they have moved on to.
+   */
+  private focusHeadingIfLost(id: string): void {
+    afterNextRender(
+      () => {
+        const active = this.document.activeElement;
+        if (active && active !== this.document.body) return;
+        this.document.getElementById(id)?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected onRevokeNoteInput(event: Event): void {
@@ -680,16 +704,40 @@ export class VendorDetail {
    *
    * The `noop` case still refetches — cheap, and the roster on screen may be
    * stale in some other way if the seat already existed without being visible.
+   *
+   * AECI-2001: a quiet refetch, not `load()`. `load()` blanks the page to "Loading",
+   * which destroyed the control and dropped focus to the page body. The control closes
+   * back to "Add a seat" and focuses it; the Seats heading is the fallback.
    */
   protected async onSeatProvisioned(): Promise<void> {
-    await this.load();
     void this.loadAudit();
+    await this.refreshVendor();
+    this.focusHeadingIfLost('admin-vendor-seats');
   }
 
-  /** The return to AECi wrote `owned_at` and audit rows (AECI-1415). */
+  /** The return to AECi wrote `owned_at` and audit rows (AECI-1415). A quiet refetch
+   *  (AECI-2001): the records are AECi's afterwards, so the return form is gone and
+   *  focus moves to the Record ownership heading, if it was lost. */
   protected async onRecordsReturned(): Promise<void> {
-    await this.load();
+    this.focusHeadingIfLost('admin-vendor-ownership');
     void this.loadAudit();
+    await this.refreshVendor();
+    this.focusHeadingIfLost('admin-vendor-ownership');
+  }
+
+  /**
+   * Refetch the vendor without blanking the page (AECI-1238, AECI-1623, AECI-2001).
+   * A reply for a vendor the route has left is dropped. A failed refetch leaves the old
+   * state on screen, because the section that triggered it already says what happened.
+   */
+  private async refreshVendor(): Promise<void> {
+    const id = this.vendorId();
+    try {
+      const vendor = await this.api.getVendor(id);
+      if (this.vendorId() === id) this.vendor.set(vendor);
+    } catch {
+      // See above.
+    }
   }
 
   /** A suspension write committed, with its audit row (AECI-1623). */
@@ -707,13 +755,7 @@ export class VendorDetail {
     void this.loadAudit();
     this.billingRequested = false;
     if (this.tab() === 'billing') void this.loadBilling();
-    const id = this.vendorId();
-    try {
-      const vendor = await this.api.getVendor(id);
-      if (this.vendorId() === id) this.vendor.set(vendor);
-    } catch {
-      // See above.
-    }
+    await this.refreshVendor();
   }
 
   /**
@@ -727,13 +769,7 @@ export class VendorDetail {
     void this.loadAudit();
     this.productsRequested = false;
     if (this.tab() === 'products') void this.loadProducts(true);
-    const id = this.vendorId();
-    try {
-      const vendor = await this.api.getVendor(id);
-      if (this.vendorId() === id) this.vendor.set(vendor);
-    } catch {
-      // See above.
-    }
+    await this.refreshVendor();
   }
 
   /** Display name, else email (AECI-1277) — the rule shared with the claim pages. */

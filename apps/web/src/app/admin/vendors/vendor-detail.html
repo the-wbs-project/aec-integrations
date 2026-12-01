@@ -764,7 +764,15 @@
          Below the roster, because the return is refused while any seat remains:
          the operator revokes the seats above first. -->
     <section [class]="panelClass" aria-labelledby="admin-vendor-ownership">
-      <h3 id="admin-vendor-ownership" i18n="@@admin.vendors.detail.ownership">Record ownership</h3>
+      <!-- tabindex="-1": a return hides the form, so focus comes here (AECI-2001). -->
+      <h3
+        id="admin-vendor-ownership"
+        tabindex="-1"
+        class="focus-visible:outline-3 focus-visible:outline-offset-3"
+        i18n="@@admin.vendors.detail.ownership"
+      >
+        Record ownership
+      </h3>
       <div class="mt-4">
         <aec-return-records-control
           [vendorId]="v.id"
@@ -789,7 +797,7 @@
     <aec-license-row-actions
       [row]="row"
       [idPrefix]="'license-' + row.license.id"
-      (changed)="onLicenseChanged()"
+      (changed)="onLicenseChanged('admin-vendor-billing-licenses')"
       (announce)="onAnnounce($event)"
     />
   </ng-template>
@@ -798,7 +806,7 @@
     <aec-license-grant-actions
       [grant]="row.grant"
       [idPrefix]="'grant-' + row.grant.id"
-      (changed)="onLicenseChanged()"
+      (changed)="onLicenseChanged('admin-vendor-billing-grants')"
       (announce)="onAnnounce($event)"
     />
   </ng-template>
@@ -808,7 +816,7 @@
       [idPrefix]="'vendor-' + v.id"
       (succeeded)="deselect($event)"
       (pendingChange)="busy($event)"
-      (changed)="onLicenseChanged()"
+      (changed)="onLicenseChanged('admin-vendor-billing-licenses')"
       (announce)="onAnnounce($event)"
     />
   </ng-template>

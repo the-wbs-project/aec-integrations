@@ -206,6 +206,8 @@ describe('LicenseRowActions', () => {
     expect(host.changes).toHaveLength(1);
     expect(host.announced()).toBe('Subscription now ends on Sep 30, 2028.');
     expect(buttons(el)).toEqual(['Extend', 'Change reference', 'Revoke']);
+    // AECI-2001: the button survives the save, so focus goes back to it.
+    expect(document.activeElement?.textContent?.trim()).toBe('Extend');
   });
 
   it('changes the reference, trimmed, and disables Save until it differs', async () => {
