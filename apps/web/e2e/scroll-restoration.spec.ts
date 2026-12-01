@@ -29,107 +29,6 @@ import { sectionNavProduct } from './section-nav-product';
 // Its user is "Back after a route change restores the position without
 // animation", which asserts the top on the way in and the restore on Back.
 
-// DIAG AECI-2016 (temporary, not for merge): a per-frame scroll/height log and a
-// network log, written out for a failed test.
-const diagLog = new WeakMap<Page, string[]>();
-test.beforeEach(async ({ page }) => {
-  const net: string[] = [];
-  diagLog.set(page, net);
-  const strip = (u: string) => u.replace(/^https?:\/\/[^/]+/, '');
-  page.on('request', (r) => {
-    if (['fetch', 'xhr', 'document'].includes(r.resourceType()))
-      net.push(`${Date.now()} REQ ${r.resourceType()} ${strip(r.url())}`);
-  });
-  page.on('requestfinished', (r) => {
-    if (['fetch', 'xhr', 'document'].includes(r.resourceType()))
-      net.push(`${Date.now()} FIN ${strip(r.url())}`);
-  });
-  page.on('framenavigated', (f) => {
-    if (f === page.mainFrame()) net.push(`${Date.now()} NAV ${strip(f.url())}`);
-  });
-  page.on('console', (m) =>
-    net.push(`${Date.now()} CONSOLE ${m.type()} ${m.text().slice(0, 300)}`),
-  );
-  await page.addInitScript(() => {
-    const w = window as unknown as { __diag: string[] };
-    w.__diag = [`${Date.now()} DOC start`];
-    let last = '';
-    const tick = () => {
-      const now = `y=${Math.round(scrollY)} h=${document.documentElement.scrollHeight} cards=${document.querySelectorAll('#main aec-product-card-grid li').length} p=${location.pathname}${location.hash}`;
-      if (now !== last) w.__diag.push(`${Date.now()} FRAME ${now}`);
-      last = now;
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-    const stack = () =>
-      (new Error().stack ?? '')
-        .split('\n')
-        .slice(2, 7)
-        .map((l) => l.trim().replace(/https?:\/\/[^/]+/, ''))
-        .join(' | ')
-        .slice(0, 600);
-    const state = () =>
-      `y=${Math.round(scrollY)} h=${document.documentElement.scrollHeight} cards=${document.querySelectorAll('#main aec-product-card-grid li').length}`;
-    for (const name of ['scrollTo', 'scroll', 'scrollBy'] as const) {
-      const orig = window[name].bind(window) as (...a: unknown[]) => void;
-      (window as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
-        w.__diag.push(
-          `${Date.now()} CALL ${name} ${JSON.stringify(args)} before ${state()} :: ${stack()}`,
-        );
-        orig(...args);
-        w.__diag.push(`${Date.now()} AFTER ${name} ${state()}`);
-      };
-    }
-    const origSiv = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function (...args: unknown[]) {
-      w.__diag.push(
-        `${Date.now()} CALL scrollIntoView ${this.tagName}#${this.id} before ${state()} :: ${stack()}`,
-      );
-      return (origSiv as (...a: unknown[]) => void).apply(this, args);
-    };
-    for (const name of ['pushState', 'replaceState'] as const) {
-      const orig = history[name].bind(history) as (...a: unknown[]) => void;
-      (history as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
-        w.__diag.push(
-          `${Date.now()} HIST ${name} ${JSON.stringify(args[0])} ${String(args[2])} ${state()}`,
-        );
-        orig(...args);
-      };
-    }
-    for (const type of ['click', 'popstate', 'scroll']) {
-      window.addEventListener(
-        type,
-        (e) => {
-          if (type === 'scroll') {
-            w.__diag.push(
-              `${Date.now()} SCROLLEVT y=${Math.round(scrollY)} h=${document.documentElement.scrollHeight} cards=${document.querySelectorAll('#main aec-product-card-grid li').length}`,
-            );
-            return;
-          }
-          const t = e.target as Element | null;
-          w.__diag.push(
-            `${Date.now()} EVT ${type} ${t?.tagName ?? ''} ${(t as HTMLAnchorElement | null)?.getAttribute?.('href') ?? ''} defaultPrevented=${e.defaultPrevented}`,
-          );
-        },
-        true,
-      );
-    }
-  });
-});
-test.afterEach(async ({ page }, testInfo) => {
-  if (testInfo.status === testInfo.expectedStatus) return;
-  const frames = await page
-    .evaluate(() => (window as unknown as { __diag?: string[] }).__diag ?? [])
-    .catch(() => [] as string[]);
-  const all = [...frames, ...(diagLog.get(page) ?? [])]
-    .map((l) => ({ t: Number(l.split(' ')[0]), l }))
-    .sort((a, b) => a.t - b.t);
-  const t0 = all[0]?.t ?? 0;
-  const text = all.map(({ t, l }) => `+${t - t0} ${l.slice(l.indexOf(' ') + 1)}`).join('\n');
-  await testInfo.attach('diag-2016', { body: text, contentType: 'text/plain' });
-  console.log(`DIAG-2016 ${testInfo.title}\n${text.split('\n').slice(-260).join('\n')}`);
-});
-
 const DOC_MARKER = '__aeciDoc';
 
 async function markDocument(page: Page): Promise<void> {
@@ -444,6 +343,26 @@ async function browseListing(
   return layoutSettled(page);
 }
 
+/**
+ * Waits until the listing, with all `count` of its rows, is the page on screen
+ * after a Back or Forward (AECI-2016).
+ *
+ * The address changes at the `popstate`, before the router has finished the
+ * navigation. A term page's resolver fetches the term again on every client
+ * navigation, so the page the reader came from stays on screen until that
+ * answer arrives: about 300ms to 450ms on a loaded CI runner. That page holds
+ * still the whole time, so `layoutSettled` saw ten still frames and read its
+ * offset. Back read the product page's 0 and Forward read `/categories`' offset,
+ * about one run in three. The router's restore had not run yet, and traces show
+ * it always landed once the listing rendered. Neither page it replaces has this
+ * many rows in the listing grid: `/categories` has none and a product page shows
+ * a handful of similar products.
+ */
+async function untilListingShown(page: Page, count: number): Promise<void> {
+  await expect(page.locator('aec-product-detail')).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator(LISTING_CARDS)).toHaveCount(count, { timeout: 15_000 });
+}
+
 async function expectRestored(page: Page, saved: number, when: string): Promise<void> {
   expect(await documentMarked(page), `${when} must stay in the same document`).toBe(true);
   const restored = await layoutSettled(page);
@@ -470,17 +389,18 @@ test.describe('Back and Forward return the reader to their place in a listing (A
 
         await page.goBack();
         await expect(page).toHaveURL(listing.path, { timeout: 15_000 });
+        // The pages added by "Load more" come back too. Waiting for them first is
+        // also what makes the position read sound (AECI-2016): see `untilListingShown`.
+        await untilListingShown(page, count);
         await expectRestored(page, saved, 'Back');
-        // The pages added by "Load more" come back too.
-        expect(await page.locator(LISTING_CARDS).count()).toBe(count);
 
         // Back once more to /categories, then Forward onto the listing.
         await page.goBack();
         await expect(page).toHaveURL(/\/categories$/, { timeout: 15_000 });
         await page.goForward();
         await expect(page).toHaveURL(listing.path, { timeout: 15_000 });
+        await untilListingShown(page, count);
         await expectRestored(page, saved, 'Forward');
-        expect(await page.locator(LISTING_CARDS).count()).toBe(count);
       });
     }
   }
@@ -1105,43 +1025,18 @@ async function openProductWithIntegrationsJump(page: Page): Promise<string> {
 }
 
 /**
- * The per-test walk, kept for the one case tracked by AECI-2016. Walks the first
- * few seeded products until one renders a section-nav with an Integrations entry
- * on a page tall enough to scroll, and leaves the page open. Skips the test when
- * none does.
+ * Clicks the section-nav's Integrations link with a DOM click (AECI-2016).
+ * Playwright's `click()` first scrolls the link into view when the nav sits below
+ * the fold, and the frame sampler records that scroll as an offset between the
+ * top and the section. The instant-jump cases assert exactly two offsets, so that
+ * extra scroll failed them in about two runs of three on CI. A DOM click
+ * dispatches the same click event without moving the page. The smooth cases keep
+ * `click()`: an extra offset cannot make "more than two" false.
  */
-async function walkToProductWithIntegrationsJump(page: Page): Promise<string> {
-  await page.goto('/products');
-  await expect(page.locator('app-root')).toBeAttached();
-  const productLinks = page.locator('#main a[href^="/products/"]');
-  await productLinks
-    .first()
-    .waitFor({ state: 'attached', timeout: 15000 })
-    .catch(() => {});
-  test.skip((await productLinks.count()) === 0, 'no products seeded in this environment');
-
-  const hrefs = (
-    await productLinks.evaluateAll((els) =>
-      els.map((el) => el.getAttribute('href')).filter((h): h is string => !!h && !h.includes('#')),
-    )
-  ).slice(0, 8);
-
-  let usable: string | null = null;
-  for (const href of hrefs) {
-    await page.goto(href);
-    await expect(page.locator('aec-product-detail')).toBeVisible();
-    const hasJump = await page.locator('aec-section-nav a[href$="#integrations"]').count();
-    if (hasJump === 0) continue;
-    const scrollable = await page.evaluate(
-      () => document.documentElement.scrollHeight > window.innerHeight + 120,
-    );
-    if (scrollable) {
-      usable = href;
-      break;
-    }
-  }
-  test.skip(!usable, 'no seeded product is tall enough to jump to #integrations');
-  return usable!;
+async function clickIntegrationsJumpInPlace(page: Page): Promise<void> {
+  await page
+    .locator('aec-section-nav a[href$="#integrations"]')
+    .evaluate((a) => (a as HTMLAnchorElement).click());
 }
 
 // AECI-1752. Smooth scrolling is scoped to in-page section links (clash 38 of
@@ -1421,14 +1316,13 @@ test.describe('smooth scrolling is scoped to in-page section links', () => {
 
   test('under reduced motion a section-nav click jumps instantly', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    // Left on the per-test walk until the flaky-test issue AECI-2016 is closed.
-    await walkToProductWithIntegrationsJump(page);
+    await openProductWithIntegrationsJump(page);
     const nav = page.locator('aec-section-nav');
     await untilHydrated(nav);
 
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await startScrollSampler(page);
-    await nav.locator('a[href$="#integrations"]').click();
+    await clickIntegrationsJumpInPlace(page);
     await expect(page).toHaveURL(/#integrations$/);
     const end = await scrollSettled(page);
     expect(end).toBeGreaterThan(0);
@@ -1748,7 +1642,7 @@ test.describe('the switch: with the class on <html>, smooth scrolling is global 
 
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await startScrollSampler(page);
-    await nav.locator('a[href$="#integrations"]').click();
+    await clickIntegrationsJumpInPlace(page);
     await expect(page).toHaveURL(/#integrations$/);
     const end = await scrollSettled(page);
     expect(end).toBeGreaterThan(0);
