@@ -36,7 +36,19 @@ describe('sitemap dirty mark (AECI-1945)', () => {
       'production',
       '--remote',
     ]);
-    expect(sitemapDirtyWranglerArgs(local, 'x').slice(-1)).toEqual(['--local']);
+  });
+
+  it('picks the binding id on --local, where wrangler refuses to guess (AECI-2300)', () => {
+    expect(sitemapDirtyWranglerArgs(local, 'x').slice(5)).toEqual([
+      '--binding',
+      'TAXONOMY_KV',
+      '--local',
+      '--preview',
+      'false',
+    ]);
+    expect(sitemapDirtyManualCommand(local)).toBe(
+      'pnpm exec wrangler kv key put sitemap:dirty "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" --binding TAXONOMY_KV --local --preview false',
+    );
   });
 
   it('gives the same command the "Sitemap is stale" runbook gives', () => {

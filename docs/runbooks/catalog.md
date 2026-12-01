@@ -399,7 +399,9 @@ Each run then prints the steps it cannot do itself, numbered in run order. Work 
 For a production product it is:
 
 1. Mark the sitemap dirty by hand. This step appears only when the CLI's own write failed. The
-   command is the one in `docs/runbooks/alerts.md` "Sitemap is stale", step 3.
+   command is the one in `docs/runbooks/alerts.md` "Sitemap is stale", step 3. A `--local` run
+   prints it with `--local --preview false`. The local binding declares both `id` and
+   `preview_id`, and wrangler refuses the put until told which (AECI-2300).
 2. Purge the edge cache with the `POST /admin/purge` body the run printed. It needs
    `ADMIN_PURGE_TOKEN`. A vendor retraction says to run it on each tier you touched.
 3. Measure Algolia drift: `db:reconcile-algolia-drift -- --env production`. This is a check. The
