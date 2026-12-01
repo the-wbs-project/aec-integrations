@@ -99,7 +99,7 @@ describe('LEGAL_AGREEMENT_EFFECTIVE_ON (AECI-1677)', () => {
   // They may never count as acceptances of a version in force, so they stay null for good:
   // the effective-date change bumps to a new version instead.
   it.each([
-    ['vendor_terms', ['1.0', '1.1', '1.2', '1.3']],
+    ['vendor_terms', ['1.0', '1.1', '1.2', '1.3', '1.4']],
     ['managed_plan', ['1.0', '1.1']],
   ] as const)('keeps the draft versions of %s undated for good', (document, drafts) => {
     const map = LEGAL_AGREEMENT_EFFECTIVE_ON[document] as Record<string, string | null>;

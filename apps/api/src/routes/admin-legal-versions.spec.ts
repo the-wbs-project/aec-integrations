@@ -1071,13 +1071,14 @@ describe('the reader documents (AECI-1637)', () => {
 describe('the two policies (AECI-1969)', () => {
   const POLICY_UPCOMING = {
     listing_accuracy: { version: '1.2', effectiveOn: FAR_DAY },
-    review_guidelines: { version: '1.1', effectiveOn: FAR_DAY },
+    review_guidelines: { version: '1.2', effectiveOn: FAR_DAY },
   } as unknown as Upcoming;
   const KEYS = {
     listing_accuracy: 'legal/listing-accuracy/v1.2.pdf',
-    review_guidelines: 'legal/review-guidelines/v1.1.pdf',
+    review_guidelines: 'legal/review-guidelines/v1.2.pdf',
   } as const;
-  // AECI-2312 made Listing Accuracy Policy 1.1 current, so its upcoming version here is 1.2.
+  // AECI-2312 made Listing Accuracy Policy 1.1 current and AECI-2319 made Review Guidelines
+  // 1.1 current, so the upcoming version of each here is 1.2.
   const VERSION = POLICY_UPCOMING as unknown as Record<string, { version: string }>;
 
   for (const document of ['listing_accuracy', 'review_guidelines'] as const) {
@@ -1142,14 +1143,14 @@ describe('the two policies (AECI-1969)', () => {
   it('applies the 30-day window, and lets an expedited policy change in sooner', async () => {
     await putPdf(PDF, KEYS.review_guidelines);
     const near = {
-      review_guidelines: { version: '1.1', effectiveOn: NEAR_DAY },
+      review_guidelines: { version: '1.2', effectiveOn: NEAR_DAY },
     } as unknown as Upcoming;
-    const refused = await post(body({ document: 'review_guidelines', version: '1.1' }), {
+    const refused = await post(body({ document: 'review_guidelines', version: '1.2' }), {
       upcoming: near,
     });
     await expectRefused(refused, 422, ApiErrorCode.LEGAL_NOTICE_WINDOW);
     const ok = await post(
-      body({ document: 'review_guidelines', version: '1.1', expedited_reason: 'error' }),
+      body({ document: 'review_guidelines', version: '1.2', expedited_reason: 'error' }),
       { upcoming: near },
     );
     expect(ok.status).toBe(201);
@@ -1163,7 +1164,7 @@ describe('the two policies (AECI-1969)', () => {
     const parsed = AdminLegalVersionsResponseSchema.parse(await res.json());
     expect(parsed.upcoming.map((e) => [e.document, e.current_version])).toEqual([
       ['listing_accuracy', '1.1'],
-      ['review_guidelines', '1.0'],
+      ['review_guidelines', '1.1'],
     ]);
   });
 });

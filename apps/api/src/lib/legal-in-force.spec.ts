@@ -54,10 +54,10 @@ const AT = new Date(MOMENT);
 const LATER = new Date(MOMENT + 90 * 86_400_000);
 const ADMIN = '00000000-0000-4000-8000-000000000900';
 
-/** Vendor Terms 1.4 announced for `DAY`; the Listing Accuracy Policy 1.1 too. */
+/** Vendor Terms 1.5 announced for `DAY`; the Listing Accuracy Policy 1.1 too. */
 const MAPS: LegalInForceMaps = {
   agreementCurrent: { vendor_terms: '1.3', managed_plan: '1.1' },
-  agreementUpcoming: { vendor_terms: { version: '1.4', effectiveOn: DAY } },
+  agreementUpcoming: { vendor_terms: { version: '1.5', effectiveOn: DAY } },
   policyCurrent: { listing_accuracy: '1.0', review_guidelines: '1.0' },
   policyUpcoming: { listing_accuracy: { version: '1.1', effectiveOn: DAY } },
 };
@@ -72,12 +72,12 @@ afterEach(() => t.dispose());
 async function publish(over: Partial<typeof legalVersions.$inferInsert> = {}) {
   await t.db.insert(legalVersions).values({
     document: 'vendor_terms',
-    version: '1.4',
+    version: '1.5',
     effectiveAt: MOMENT,
     summaryJson: '["A change."]',
     material: true,
     requiresAcceptance: false,
-    pdfKey: 'legal/vendor-terms/v1.4.pdf',
+    pdfKey: 'legal/vendor-terms/v1.5.pdf',
     pdfSha256: 'a'.repeat(64),
     pdfBytes: 10,
     publishedBy: ADMIN,
@@ -179,14 +179,14 @@ describe('a published upcoming agreement version (invariant 3)', () => {
   it('switches exactly at the moment, on the API and in what the web decides', async () => {
     expect((await loadLegalInForce(t.db, BEFORE, MAPS)).agreements.vendor_terms).toBe('1.3');
     expect(await webVendorTerms(BEFORE)).toBe('1.3');
-    expect((await loadLegalInForce(t.db, AT, MAPS)).agreements.vendor_terms).toBe('1.4');
-    expect(await webVendorTerms(AT)).toBe('1.4');
+    expect((await loadLegalInForce(t.db, AT, MAPS)).agreements.vendor_terms).toBe('1.5');
+    expect(await webVendorTerms(AT)).toBe('1.5');
   });
 
   it('the public read hides the row until its moment, then names only it', async () => {
     expect((await readPublic(BEFORE)).published).toEqual([]);
     expect((await readPublic(AT)).published).toEqual([
-      { document: 'vendor_terms', version: '1.4', effective_at: AT.toISOString() },
+      { document: 'vendor_terms', version: '1.5', effective_at: AT.toISOString() },
     ]);
   });
 
@@ -204,10 +204,10 @@ describe('a published upcoming agreement version (invariant 3)', () => {
     const before = await loadLegalInForce(t.db, BEFORE, MAPS);
     const at = await loadLegalInForce(t.db, AT, MAPS);
     expect(() => accept('1.3', before)).not.toThrow();
-    expect(() => accept('1.4', before)).toThrow(/not the current version \(1\.3\)/);
-    expect(() => accept('1.4', at)).not.toThrow();
-    expect(() => accept('1.3', at)).toThrow(/not the current version \(1\.4\)/);
-    expect(claimBoxFor('1.4', at)).not.toBeNull();
+    expect(() => accept('1.5', before)).toThrow(/not the current version \(1\.3\)/);
+    expect(() => accept('1.5', at)).not.toThrow();
+    expect(() => accept('1.3', at)).toThrow(/not the current version \(1\.5\)/);
+    expect(claimBoxFor('1.5', at)).not.toBeNull();
     expect(claimBoxFor('1.3', at)).toBeNull();
     expect(claimBoxFor('1.3', before)).not.toBeNull();
   });
@@ -249,7 +249,7 @@ describe('the acceptance screen agrees (invariant 4)', () => {
   it('a row whose moment is not the manifest moment is in force nowhere', async () => {
     const MOVED: LegalInForceMaps = {
       ...MAPS,
-      agreementUpcoming: { vendor_terms: { version: '1.4', effectiveOn: '2027-04-15' } },
+      agreementUpcoming: { vendor_terms: { version: '1.5', effectiveOn: '2027-04-15' } },
     };
     await publish({ requiresAcceptance: true });
     const rows = await readRows();
@@ -275,7 +275,7 @@ describe('the acceptance screen agrees (invariant 4)', () => {
       ).toBe('1.3');
     }
     // The same row with the manifest's moment does require acceptance.
-    expect(requiredVendorTermsVersion(rows, [], AT.getTime(), MAPS)).toBe('1.4');
+    expect(requiredVendorTermsVersion(rows, [], AT.getTime(), MAPS)).toBe('1.5');
   });
 });
 

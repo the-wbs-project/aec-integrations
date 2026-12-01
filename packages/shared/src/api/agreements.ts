@@ -42,7 +42,7 @@ export type AgreementAcceptanceSource = (typeof AGREEMENT_ACCEPTANCE_SOURCES)[nu
  * `legal-current-readers.spec.ts` fails on any other reader.
  */
 export const LEGAL_AGREEMENT_CURRENT_VERSIONS = {
-  vendor_terms: '1.3',
+  vendor_terms: '1.4',
   managed_plan: '1.1',
 } as const satisfies Record<LegalAgreementDocument, string>;
 
@@ -82,7 +82,7 @@ export const LEGAL_AGREEMENT_UPCOMING_VERSIONS: Readonly<
  * when you bump the map above.
  */
 export const LEGAL_AGREEMENT_KNOWN_VERSIONS = {
-  vendor_terms: ['1.0', '1.1', '1.2', '1.3'],
+  vendor_terms: ['1.0', '1.1', '1.2', '1.3', '1.4'],
   managed_plan: ['1.0', '1.1'],
 } as const satisfies Record<LegalAgreementDocument, readonly string[]>;
 
@@ -106,7 +106,7 @@ export const LEGAL_AGREEMENT_KNOWN_VERSIONS = {
  * shows and nothing is blocked (`apps/api/src/lib/legal-acceptance.ts`).
  */
 export const LEGAL_AGREEMENT_EFFECTIVE_ON = {
-  vendor_terms: { '1.0': null, '1.1': null, '1.2': null, '1.3': null },
+  vendor_terms: { '1.0': null, '1.1': null, '1.2': null, '1.3': null, '1.4': null },
   managed_plan: { '1.0': null, '1.1': null },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string | null>>;
 
@@ -160,6 +160,7 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
     '1.1': '9ab3fe5b38411a45e2d0c6e5134c4e44fe9b7b44ba385af669901c2e214b1ca0',
     '1.2': '5a9592f8db571b06352dede158bb442c2ebd5a7cc4ad29e8211391577dcae043',
     '1.3': '1260bad4f5329dc082c2434fb2b227483fbdb9cbb8eba204b64fe80429631adb',
+    '1.4': 'b5d87bab4a2a195f366c6a995349371da05730e4341a7448bbb5a24d368455e0',
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
@@ -209,7 +210,7 @@ export type LegalPolicyDocument = (typeof LEGAL_POLICY_DOCUMENTS)[number];
  */
 export const LEGAL_POLICY_CURRENT_VERSIONS = {
   listing_accuracy: '1.1',
-  review_guidelines: '1.0',
+  review_guidelines: '1.1',
 } as const satisfies Record<LegalPolicyDocument, string>;
 
 /**
@@ -228,7 +229,7 @@ export const LEGAL_POLICY_UPCOMING_VERSIONS: Readonly<
  *  any of them: a submit made before a bump is confirmed with the versions it showed. */
 export const LEGAL_POLICY_KNOWN_VERSIONS = {
   listing_accuracy: ['1.0', '1.1'],
-  review_guidelines: ['1.0'],
+  review_guidelines: ['1.0', '1.1'],
 } as const satisfies Record<LegalPolicyDocument, readonly string[]>;
 
 /**

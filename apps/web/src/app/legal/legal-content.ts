@@ -34,9 +34,11 @@ import vendorTermsMd from '../../content/legal/vendor-terms.md';
 import listingAccuracyV1_0Md from '../../content/legal/versions/listing-accuracy/v1.0.md';
 import managedPlanAgreementV1_0Md from '../../content/legal/versions/managed-plan-agreement/v1.0.md';
 import privacyV1_0Md from '../../content/legal/versions/privacy/v1.0.md';
+import reviewGuidelinesV1_0Md from '../../content/legal/versions/review-guidelines/v1.0.md';
 import vendorTermsV1_0Md from '../../content/legal/versions/vendor-terms/v1.0.md';
 import vendorTermsV1_1Md from '../../content/legal/versions/vendor-terms/v1.1.md';
 import vendorTermsV1_2Md from '../../content/legal/versions/vendor-terms/v1.2.md';
+import vendorTermsV1_3Md from '../../content/legal/versions/vendor-terms/v1.3.md';
 import termsV1_0Md from '../../content/legal/versions/terms/v1.0.md';
 import {
   LEGAL_ARCHIVES,
@@ -72,6 +74,8 @@ const ARCHIVE_SOURCES: Record<string, string> = {
   'versions/vendor-terms/v1.1.md': vendorTermsV1_1Md,
   'versions/vendor-terms/v1.2.md': vendorTermsV1_2Md,
   'versions/listing-accuracy/v1.0.md': listingAccuracyV1_0Md,
+  'versions/vendor-terms/v1.3.md': vendorTermsV1_3Md,
+  'versions/review-guidelines/v1.0.md': reviewGuidelinesV1_0Md,
 };
 
 const VERSIONS = buildLegalVersions({
