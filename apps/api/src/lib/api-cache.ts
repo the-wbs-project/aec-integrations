@@ -1,5 +1,6 @@
 /**
- * API response cache: the AECI-2259 spike (ADR 0060, proposed).
+ * API response cache (AECI-2259, ADR 0060, accepted 2026-12-01). Shipped as a staging
+ * spike first, then enabled on every deployed tier.
  *
  * Two public reads are served through the `CachedReads` entrypoint, which has Workers
  * Cache enabled (https://developers.cloudflare.com/workers/cache/):
@@ -21,7 +22,7 @@
  * page purge triggers then reads a fresh API response. A body whose tags exceed
  * Cloudflare's limits is served uncached.
  *
- * Measuring (the point of the spike): the default entrypoint counts every forwarded
+ * Measuring: the default entrypoint counts every forwarded
  * read (`aeci.api_cache.request`) and `CachedReads` runs only on a miss
  * (`aeci.api_cache.miss`). Hit rate = 1 − miss / request, per `route`.
  */
@@ -30,8 +31,16 @@ import { CACHE_PURGE_QUEUE_MAX_TAGS, type CachePurgeMessage } from '@aeci/shared
 import type { Env } from '../env';
 import { pairCacheTag } from '../routes/promote-pair';
 
-/** TTL of a cached API read. A backstop: the purge at the purge send keeps it fresh. */
-export const API_CACHE_TTL_SECONDS = 300;
+/**
+ * TTL of a cached API read: 24 hours (Chris, 2026-12-01). The staging spike showed about
+ * 99% hits inside the TTL and every miss coming from expiry, and a crawler burst over the
+ * long tail only hits the cache if most of the catalog is already in it. Freshness comes
+ * from the purge at the purge send. The daily `api_cache_drift` check catches a missed tag.
+ */
+export const API_CACHE_TTL_SECONDS = 86_400;
+
+/** Serve an expiring entry while one request refreshes it. */
+export const API_CACHE_SWR_SECONDS = 60;
 
 /** Bulk-purge handle for everything this cache holds. */
 export const API_CACHE_ROUTE_TAG = 'route:api-cache';
@@ -140,7 +149,10 @@ export async function cacheableResponse(response: Response, url: URL): Promise<R
   const tags = apiCacheTags(url, body);
   const headers = new Headers(response.headers);
   if (tags) {
-    headers.set('Cache-Control', `public, max-age=0, s-maxage=${API_CACHE_TTL_SECONDS}`);
+    headers.set(
+      'Cache-Control',
+      `public, max-age=0, s-maxage=${API_CACHE_TTL_SECONDS}, stale-while-revalidate=${API_CACHE_SWR_SECONDS}`,
+    );
     headers.set('Cache-Tag', tags.join(','));
   }
   return new Response(text, { status: response.status, statusText: response.statusText, headers });

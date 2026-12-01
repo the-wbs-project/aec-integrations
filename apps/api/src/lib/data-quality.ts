@@ -72,6 +72,7 @@ import { liveLicenseCountSql } from './license';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { mirrorSchemaVersion, OWNERSHIP_SYNC_TIMEOUT_MS } from './ownership-sync';
 import { listPendingRetractions } from './pair-contest-retractions';
+import { checkApiCacheDrift, type ApiCacheDriftDeps } from './api-cache-drift';
 import {
   and,
   asc,
@@ -246,6 +247,10 @@ export interface DataQualityDeps {
   /** Whether the tier captures the browser report (`browserEvidenceCaptureEnabled`,
    *  AECI-1715). Absent or false → `browser_evidence_coverage` is skipped. */
   browserEvidenceEnabled?: boolean;
+  /** The `api_cache_drift` wiring (AECI-2259): reads through the API cache and fresh.
+   *  `undefined` → that check is skipped. Only the nightly job builds it, from the
+   *  `CachedReads` loopback (`apiCacheDriftDepsFrom`). */
+  apiCacheDrift?: ApiCacheDriftDeps;
 }
 
 /**
@@ -1999,6 +2004,17 @@ export const CHECKS: CheckSpec[] = [
     // shipped at `warn` (AECI-1354) because it deployed before the back-fill.
     severity: 'error',
     run: ({ db }) => checkLicenseMirrorDrift(db),
+  },
+  {
+    id: 'api_cache_drift',
+    label: 'Cached product or pair API reads that differ from a fresh build',
+    // `warn`: a stale cached read is wrong but self-healing (the check purges it, and
+    // the 24 h TTL caps it). A finding names a writer whose purge missed a tag.
+    severity: 'warn',
+    run: async ({ db, apiCacheDrift }) =>
+      apiCacheDrift
+        ? checkApiCacheDrift(db, apiCacheDrift)
+        : { lines: [], skipped: true, note: 'no CachedReads loopback in this run' },
   },
   {
     id: 'plan_end_mirror_drift',

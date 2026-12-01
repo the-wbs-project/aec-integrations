@@ -465,7 +465,7 @@ export class PromoteWorkflow extends WorkflowEntrypoint<Env, PromoteWorkflowPara
     step: WorkflowStep,
   ): Promise<PromoteResponse | PromoteConnectorPageResponse> {
     return runPromoteWorkflow(
-      // AECI-2259 spike: the post-commit purge hooks send on this env, so the API cache
+      // AECI-2259: the post-commit purge hooks send on this env, so the API cache
       // is purged by the same tags before any page purge leaves.
       withApiCachePurge(this.env, apiCachePurgerFrom(this.ctx)),
       this.ctx,

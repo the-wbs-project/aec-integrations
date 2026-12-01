@@ -15,6 +15,7 @@ import { makeTestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import {
   API_CACHE_ROUTE_TAG,
+  API_CACHE_SWR_SECONDS,
   API_CACHE_TTL_SECONDS,
   apiCacheTags,
   cacheableReadRoute,
@@ -131,8 +132,10 @@ describe('cacheableResponse', () => {
       new URL('https://api/api/products/revit'),
     );
     expect(res.headers.get('cache-control')).toBe(
-      `public, max-age=0, s-maxage=${API_CACHE_TTL_SECONDS}`,
+      `public, max-age=0, s-maxage=${API_CACHE_TTL_SECONDS}, stale-while-revalidate=${API_CACHE_SWR_SECONDS}`,
     );
+    // Chris's ruling of 2026-12-01: 24 hours.
+    expect(API_CACHE_TTL_SECONDS).toBe(86_400);
     expect(res.headers.get('cache-tag')?.split(',')).toEqual(
       expect.arrayContaining(['product:revit', 'vendor:autodesk']),
     );
@@ -254,5 +257,23 @@ describe('the cached routes depend on the URL only', () => {
     } finally {
       t.dispose();
     }
+  });
+});
+
+describe('the cache is enabled on every deployed tier, and only on CachedReads', () => {
+  const raw = readFileSync(join(process.cwd(), 'wrangler.jsonc'), 'utf8');
+  const config = JSON.parse(
+    raw
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('//'))
+      .join('\n')
+      .replace(/,(\s*[}\]])/g, '$1'),
+  ) as { env: Record<string, { exports?: Record<string, { cache?: { enabled?: boolean } }> }> };
+
+  it.each(['staging', 'demo', 'production'])('%s', (env) => {
+    const exportsBlock = config.env[env]?.exports;
+    expect(exportsBlock?.['CachedReads']?.cache?.enabled).toBe(true);
+    // The default entrypoint handles every write: it must never be cached.
+    expect(exportsBlock?.['default']?.cache?.enabled).toBe(false);
   });
 });

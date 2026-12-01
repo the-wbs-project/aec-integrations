@@ -2369,7 +2369,7 @@ app.all('*', () => {
 // per env in `wrangler.jsonc` (staging, demo and production). The cron
 // `scheduled` handler enqueues a job or runs it inline, and the `queue` consumer
 // runs queued ones (ADR 0013, `src/scheduled.ts`).
-// AECI-2259 spike: two URL-only public reads go through the cached `CachedReads`
+// AECI-2259 (ADR 0060): two URL-only public reads go through the cached `CachedReads`
 // entrypoint below, with caller headers stripped (`lib/api-cache.ts`). Every entry point
 // wraps `CACHE_PURGE_QUEUE` so a page purge first purges the API cache by its tags.
 export default {
@@ -2395,8 +2395,8 @@ export default {
 };
 
 /**
- * The cached read entrypoint (AECI-2259 spike, ADR 0060). Workers Cache sits in front of
- * it on the tiers whose `exports` block enables it (staging only for the spike), so it
+ * The cached read entrypoint (AECI-2259, ADR 0060). Workers Cache sits in front of it on
+ * the tiers whose `exports` block enables it (staging, demo and production), so it
  * runs only on a miss. It serves the same Hono `app`, then makes a 200 storable
  * (`cacheableResponse`). `purgeCache` is the RPC the purge wrapper calls: the cache is
  * entrypoint-scoped, so the purge must run here, as `Renderer.purgeCache` does on the SSR
