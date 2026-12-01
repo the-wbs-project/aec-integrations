@@ -1,3 +1,4 @@
+import { LEGAL_POLICY_CURRENT_VERSIONS } from '@aeci/shared/api/agreements';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -134,7 +135,7 @@ describe('VendorBillingSection', () => {
     expect(checkout!.querySelector('[data-testid="acceptance-policies"]')).toBeNull();
 
     expect(claim!.querySelector('[data-testid="acceptance-policies"]')?.textContent?.trim()).toBe(
-      'Policies: Listing Accuracy Policy 1.0, Review Guidelines 1.0',
+      `Policies: Listing Accuracy Policy ${LEGAL_POLICY_CURRENT_VERSIONS.listing_accuracy}, Review Guidelines ${LEGAL_POLICY_CURRENT_VERSIONS.review_guidelines}`,
     );
     expect(claim!.querySelector('[data-testid="acceptance-plans-page"]')).toBeNull();
     // Both versions or none: a row missing one names neither.

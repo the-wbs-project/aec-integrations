@@ -31,6 +31,7 @@ import privacyMd from '../../content/legal/privacy-policy.md';
 import reviewGuidelinesMd from '../../content/legal/review-guidelines.md';
 import termsMd from '../../content/legal/terms-of-service.md';
 import vendorTermsMd from '../../content/legal/vendor-terms.md';
+import listingAccuracyV1_0Md from '../../content/legal/versions/listing-accuracy/v1.0.md';
 import managedPlanAgreementV1_0Md from '../../content/legal/versions/managed-plan-agreement/v1.0.md';
 import privacyV1_0Md from '../../content/legal/versions/privacy/v1.0.md';
 import vendorTermsV1_0Md from '../../content/legal/versions/vendor-terms/v1.0.md';
@@ -70,6 +71,7 @@ const ARCHIVE_SOURCES: Record<string, string> = {
   'versions/managed-plan-agreement/v1.0.md': managedPlanAgreementV1_0Md,
   'versions/vendor-terms/v1.1.md': vendorTermsV1_1Md,
   'versions/vendor-terms/v1.2.md': vendorTermsV1_2Md,
+  'versions/listing-accuracy/v1.0.md': listingAccuracyV1_0Md,
 };
 
 const VERSIONS = buildLegalVersions({
