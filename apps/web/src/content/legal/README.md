@@ -40,6 +40,7 @@ The mapping lives in `LEGAL_SOURCE_FILES` (`app/legal/legal-slugs.ts`, re-export
 | `/legal/managed-plan-agreement/v1.0` (archive) | `versions/managed-plan-agreement/v1.0.md` | Managed Plan Agreement |
 | `/legal/vendor-terms/v1.1` (archive) | `versions/vendor-terms/v1.1.md` | Vendor Terms |
 | `/legal/vendor-terms/v1.2` (archive) | `versions/vendor-terms/v1.2.md` | Vendor Terms |
+| `/legal/listing-accuracy/v1.0` (archive) | `versions/listing-accuracy/v1.0.md` | Listing Accuracy Policy |
 
 ## Frontmatter
 
