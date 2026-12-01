@@ -51,11 +51,23 @@
 
 import { discardResponseBody } from '@aeci/shared/response-drain';
 
+import { settleWithin } from './settle-within';
+
 export const BWT_API_BASE = 'https://ssl.bing.com/webmaster/api.svc/json';
 
 /** Waits before the 2nd and 3rd attempt on a 5xx, a dropped connection, an
  *  unreadable body or a Bing `InternalError` / `UnknownError`. */
 export const BWT_RETRY_DELAYS_MS = [2_000, 5_000] as const;
+
+/**
+ * How long one attempt, the request and its body read, may run before it is
+ * abandoned (AECI-2076). The Google lane's value. Not retried, so the Bing lane's
+ * worst case is three timeouts in a row.
+ */
+export const BWT_CALL_TIMEOUT_MS = 30_000;
+
+/** The `message` of a call the watchdog ended. Its `kind` is `transient`. */
+export const BWT_TIMEOUT_MESSAGE = 'timeout';
 
 export type BingMethod = 'GetRankAndTrafficStats' | 'GetCrawlStats' | 'GetFeeds';
 
@@ -66,7 +78,8 @@ export type BingErrorKind =
    *  401 / 403. The key is wrong, or the site is not the key owner's. */
   | 'auth'
   /** 5xx, a dropped connection, an unreadable body, or Bing's `InternalError` /
-   *  `UnknownError`, still failing after the retries. */
+   *  `UnknownError`, still failing after the retries, or an attempt that outlasted
+   *  {@link BWT_CALL_TIMEOUT_MS}. */
   | 'transient'
   /** Any other error code or 4xx, e.g. `InvalidUrl` or `Deprecated`. */
   | 'rejected';
@@ -145,6 +158,8 @@ const BY_NAME = new Map(
 interface CallOpts {
   base?: string;
   sleep?: (ms: number) => Promise<void>;
+  /** Per attempt. Defaults to {@link BWT_CALL_TIMEOUT_MS}. */
+  timeoutMs?: number;
 }
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -191,10 +206,77 @@ function classify400(body: unknown): BingFailure {
     : { ok: false, kind: 'rejected', message: `bwt_code_${code}`, errorCode: code };
 }
 
+type Attempt<T> = { final: true; result: BingResult<T> } | { final: false; result: BingFailure };
+
+/**
+ * One attempt: the request and its body read. Never throws. Every response is read
+ * or discarded here, so an attempt the watchdog abandoned still releases its
+ * connection when the response arrives late. `final: false` means the failure is
+ * retried.
+ */
+async function attemptOnce<T>(
+  fetchImpl: typeof fetch,
+  url: string,
+  signal: AbortSignal,
+): Promise<Attempt<T>> {
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      signal,
+    });
+  } catch {
+    // A fixed code, never the runtime's text: that text may quote the request URL,
+    // and the URL holds the key.
+    return { final: false, result: { ok: false, kind: 'transient', message: 'network_error' } };
+  }
+  if (res.ok) {
+    let body: unknown;
+    try {
+      body = await res.json();
+    } catch {
+      return {
+        final: false,
+        result: { ok: false, kind: 'transient', message: 'unparseable_body' },
+      };
+    }
+    const d = (body as { d?: unknown } | null)?.d;
+    // A null or absent `d` is an empty answer: zero rows, which the lane reads as
+    // `no_data`. Any other non-array is a shape we do not know.
+    if (d === null || d === undefined) return { final: true, result: { ok: true, rows: [] } };
+    if (!Array.isArray(d)) {
+      return { final: true, result: { ok: false, kind: 'rejected', message: 'unexpected_body' } };
+    }
+    return { final: true, result: { ok: true, rows: d as T[] } };
+  }
+  if (res.status === 400) {
+    // Read, not discarded: the error code is in the body. Reading it releases
+    // the connection too.
+    const body: unknown = await res.json().catch(() => null);
+    const failure = classify400(body);
+    return failure.kind === 'transient'
+      ? { final: false, result: failure }
+      : { final: true, result: failure };
+  }
+  discardResponseBody(res);
+  const message = `http_${res.status}`;
+  if (res.status === 429) return { final: true, result: { ok: false, kind: 'throttled', message } };
+  if (res.status === 401 || res.status === 403) {
+    return { final: true, result: { ok: false, kind: 'auth', message } };
+  }
+  if (res.status < 500) return { final: true, result: { ok: false, kind: 'rejected', message } };
+  return { final: false, result: { ok: false, kind: 'transient', message } };
+}
+
 /**
  * One BWT read with the Search Console transport's retry shape: retry a transient
  * failure, return anything else at once. The caller makes calls one at a time.
  * Never throws.
+ *
+ * Each attempt runs behind {@link settleWithin}. An attempt that outlasts
+ * `timeoutMs` ends the call as `transient` with the message `timeout`, and is not
+ * retried (AECI-2076).
  */
 export async function callBingWebmaster<T>(
   fetchImpl: typeof fetch,
@@ -203,50 +285,18 @@ export async function callBingWebmaster<T>(
   apiKey: string,
   opts: CallOpts = {},
 ): Promise<BingResult<T>> {
-  const { base = BWT_API_BASE, sleep = realSleep } = opts;
+  const { base = BWT_API_BASE, sleep = realSleep, timeoutMs = BWT_CALL_TIMEOUT_MS } = opts;
   const url = bingRequestUrl(base, method, siteUrl, apiKey);
   let last: BingFailure = { ok: false, kind: 'transient', message: 'not_attempted' };
   for (let attempt = 0; attempt <= BWT_RETRY_DELAYS_MS.length; attempt++) {
     if (attempt > 0) await sleep(BWT_RETRY_DELAYS_MS[attempt - 1]!);
-    let res: Response;
-    try {
-      res = await fetchImpl(url, { method: 'GET', headers: { accept: 'application/json' } });
-    } catch {
-      // A fixed code, never the runtime's text: that text may quote the request URL,
-      // and the URL holds the key.
-      last = { ok: false, kind: 'transient', message: 'network_error' };
-      continue;
-    }
-    if (res.ok) {
-      let body: unknown;
-      try {
-        body = await res.json();
-      } catch {
-        last = { ok: false, kind: 'transient', message: 'unparseable_body' };
-        continue;
-      }
-      const d = (body as { d?: unknown } | null)?.d;
-      // A null or absent `d` is an empty answer: zero rows, which the lane reads as
-      // `no_data`. Any other non-array is a shape we do not know.
-      if (d === null || d === undefined) return { ok: true, rows: [] };
-      if (!Array.isArray(d)) return { ok: false, kind: 'rejected', message: 'unexpected_body' };
-      return { ok: true, rows: d as T[] };
-    }
-    if (res.status === 400) {
-      // Read, not discarded: the error code is in the body. Reading it releases
-      // the connection too.
-      const body: unknown = await res.json().catch(() => null);
-      const failure = classify400(body);
-      if (failure.kind !== 'transient') return failure;
-      last = failure;
-      continue;
-    }
-    discardResponseBody(res);
-    const message = `http_${res.status}`;
-    if (res.status === 429) return { ok: false, kind: 'throttled', message };
-    if (res.status === 401 || res.status === 403) return { ok: false, kind: 'auth', message };
-    if (res.status < 500) return { ok: false, kind: 'rejected', message };
-    last = { ok: false, kind: 'transient', message };
+    const watched = await settleWithin(
+      (signal) => attemptOnce<T>(fetchImpl, url, signal),
+      timeoutMs,
+    );
+    if (watched.timedOut) return { ok: false, kind: 'transient', message: BWT_TIMEOUT_MESSAGE };
+    if (watched.value.final) return watched.value.result;
+    last = watched.value.result;
   }
   return last;
 }

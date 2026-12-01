@@ -122,6 +122,9 @@ export interface BingSearchIngestDeps {
   fetchImpl?: typeof fetch;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
+  /** Per-attempt timeout for every BWT request. Defaults to the transport's 30s.
+   *  Tests shorten it. */
+  callTimeoutMs?: number;
 }
 
 const TRAFFIC_KEYS = {
@@ -186,7 +189,7 @@ export function isWwwBingSite(siteUrl: string): boolean {
 export async function runBingSearchIngest(
   deps: BingSearchIngestDeps,
 ): Promise<BingSearchIngestResult> {
-  const { db, fetchImpl = fetch, now = () => new Date(), sleep } = deps;
+  const { db, fetchImpl = fetch, now = () => new Date(), sleep, callTimeoutMs } = deps;
   const empty = { calls: {}, metrics: {}, written: 0 };
   const apiKey = deps.apiKey?.trim();
   if (!apiKey) return { outcome: 'skipped', reason: 'no_creds', ...empty };
@@ -200,7 +203,10 @@ export async function runBingSearchIngest(
   const computedAt = startedAt.toISOString();
   const end = shiftDay(pacificDay(startedAt), -SEARCH_INGEST_FINAL_LAG_DAYS);
   const start = shiftDay(end, -(SEARCH_INGEST_DAILY_WINDOW_DAYS - 1));
-  const opts = sleep ? { sleep } : {};
+  const opts = {
+    ...(sleep ? { sleep } : {}),
+    ...(callTimeoutMs !== undefined ? { timeoutMs: callTimeoutMs } : {}),
+  };
 
   const calls: BingSearchIngestResult['calls'] = {};
   const metrics: BingSearchIngestResult['metrics'] = {};
