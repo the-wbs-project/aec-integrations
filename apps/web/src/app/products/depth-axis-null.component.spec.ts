@@ -30,6 +30,10 @@
  * depth-axis change: `mt-0.5` became `mt-1`, `gap-x-1.5` became `gap-x-2`, `px-5`
  * became `px-6` and `rounded-sm` became `rounded-mark`. A word diff of the recording
  * shows those class tokens and nothing else.
+ *
+ * PR #1574 (2026-12-01) re-recorded the powered hub for spacing, not a depth-axis
+ * change: the catalog-scope note under the table gained `pt-4`. That class token
+ * is the whole diff.
  */
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
