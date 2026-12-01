@@ -124,7 +124,14 @@ describe.each([
     expect(puts).toHaveLength(1);
     expect(puts[0]?.slice(0, 4)).toEqual(['kv', 'key', 'put', SITEMAP_DIRTY_KEY]);
     expect(Number.isNaN(Date.parse(puts[0]?.[4] ?? ''))).toBe(false);
-    expect(puts[0]?.slice(5)).toEqual(['--binding', 'TAXONOMY_KV', '--local']);
+    // AECI-2300: the local binding has both ids, so wrangler needs `--preview false`.
+    expect(puts[0]?.slice(5)).toEqual([
+      '--binding',
+      'TAXONOMY_KV',
+      '--local',
+      '--preview',
+      'false',
+    ]);
     const out = log.join('\n');
     expect(out).toContain('✓ D1:');
     expect(out).toContain('✓ Sitemap: marked dirty');
@@ -144,5 +151,6 @@ describe.each([
     expect(out).toContain('✗ Sitemap: could not mark sitemap:dirty (exit 1). auth error');
     expect(out).toContain('1. Mark the sitemap dirty. The CLI');
     expect(out).toContain('pnpm exec wrangler kv key put sitemap:dirty');
+    expect(out).toContain('--binding TAXONOMY_KV --local --preview false');
   });
 });

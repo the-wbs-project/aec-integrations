@@ -32,17 +32,27 @@ export interface RetractCliTarget {
   remote: boolean;
 }
 
+/** The `wrangler kv` flags that select the target's `TAXONOMY_KV` namespace (AECI-2300).
+ *  The top-level binding in `apps/api/wrangler.jsonc` declares both `id` and `preview_id`,
+ *  so on `--local` wrangler refuses a put until it is told which one. `--preview false`
+ *  picks `id`, which is the namespace local `wrangler dev` reads (the two ids are equal
+ *  today). The per-env blocks declare `id` only, so a remote target needs no flag. */
+function sitemapDirtyKvFlags(target: RetractCliTarget): string[] {
+  const flags = ['--binding', 'TAXONOMY_KV', ...target.flags];
+  return target.remote ? flags : [...flags, '--preview', 'false'];
+}
+
 /** Argv for `wrangler` that marks the sitemap dirty on the target's tier. Run from
  *  `apps/api`, so `--binding TAXONOMY_KV --env <env>` resolves through its wrangler.jsonc. */
 export function sitemapDirtyWranglerArgs(target: RetractCliTarget, now: string): string[] {
-  return ['kv', 'key', 'put', SITEMAP_DIRTY_KEY, now, '--binding', 'TAXONOMY_KV', ...target.flags];
+  return ['kv', 'key', 'put', SITEMAP_DIRTY_KEY, now, ...sitemapDirtyKvFlags(target)];
 }
 
 /** The same write as {@link sitemapDirtyWranglerArgs}, as a command an operator pastes. */
 export function sitemapDirtyManualCommand(target: RetractCliTarget): string {
   return (
     `pnpm exec wrangler kv key put ${SITEMAP_DIRTY_KEY} "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" ` +
-    `--binding TAXONOMY_KV ${target.flags.join(' ')}`
+    sitemapDirtyKvFlags(target).join(' ')
   );
 }
 
