@@ -453,7 +453,7 @@ import { AecIcon } from '../shared/icon/icon';
            much a trust failure as an overstatement on a directory that refuses
            pay-for-placement. Both sections carry the note, deliberately:
            caveating one would imply the other is complete. -->
-      <p class="text-xs text-(--text-secondary)" i18n="@@products.detail.body.powers.scope">
+      <p class="pt-4 text-xs text-(--text-secondary)" i18n="@@products.detail.body.powers.scope">
         Only integrations between products listed on AEC Integrations appear here. If one is
         missing,
         <a
