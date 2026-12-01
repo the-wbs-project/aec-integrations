@@ -372,6 +372,27 @@ describe('ReviewQueue', () => {
     expect(document.body.textContent).toContain('never auto-rejects');
   });
 
+  // AECI-2099: hover opens the legend, so the click that follows must not toggle it shut.
+  it('keeps the legend open when a badge is hovered and then clicked, and a second click closes it', async () => {
+    const { el, fixture } = await setup();
+    const badge = toxicityBadge(rowFor(el, 'Bravo'));
+    badge.dispatchEvent(new MouseEvent('mouseenter'));
+    await settle();
+    fixture.detectChanges();
+    expect(badge.getAttribute('aria-expanded')).toBe('true');
+
+    badge.click();
+    await settle();
+    fixture.detectChanges();
+    expect(badge.getAttribute('aria-expanded')).toBe('true');
+    expect(document.body.textContent).toContain('High (flagged)');
+
+    badge.click();
+    await settle();
+    fixture.detectChanges();
+    expect(badge.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('offers a shared toxicity-scale explainer beside the sort control', async () => {
     const { el } = await setup();
     const sortRow = (el.querySelector('[aria-labelledby="admin-reviews-sort-label"]')

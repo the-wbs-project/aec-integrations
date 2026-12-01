@@ -64,7 +64,7 @@
           aecButton
           variant="ghost"
           iconOnly
-          (mouseenter)="openLegend(infoOrigin)"
+          (mouseenter)="hoverLegend(infoOrigin)"
           (mouseleave)="scheduleCloseLegend()"
           (blur)="scheduleCloseLegend()"
           (click)="toggleLegend(infoOrigin)"
@@ -230,7 +230,7 @@
               variant="ghost"
               compact
               class="-me-4"
-              (mouseenter)="openLegend(toxOrigin)"
+              (mouseenter)="hoverLegend(toxOrigin)"
               (mouseleave)="scheduleCloseLegend()"
               (blur)="scheduleCloseLegend()"
               (click)="toggleLegend(toxOrigin)"
