@@ -37,9 +37,11 @@
  * skipped: 'cache_disabled' }`) so CI's post-promote purge and manual callers
  * stay green whether or not native cache is enabled on the tier.
  *
- * RATE LIMITING: `ctx.cache.purge()` shares Cloudflare's zone-purge rate
- * limiter. A rejection resolves to `{ success: false, errors: [...] }` (we
- * return 502 with those errors); the Datadog log captures the outcome.
+ * RATE LIMITING: `ctx.cache.purge()` takes at most 100 operations a call, at 5
+ * calls a minute with a bucket of 25 (AECI-2053). The handler splits the body into
+ * calls of at most 100 and stops at the first rejection, which resolves to
+ * `{ success: false, errors: [...] }` (we return 502 with those errors); the
+ * Datadog log captures the outcome.
  *
  * RESPONSE SHAPE:
  *   200 → `{ success: true, errors: [] }` (+ an echo of the requested mode),
@@ -49,7 +51,7 @@
  *   502 → purge rejected by the platform, with `errors[]` populated
  */
 
-import { timingSafeEqual } from '@aeci/shared';
+import { chunkPurgeOptions, timingSafeEqual } from '@aeci/shared';
 import type { Context } from 'hono';
 import { z } from 'zod';
 
@@ -59,12 +61,16 @@ import { logToPosthog, submitCount } from '../../server-posthog';
 /**
  * Body schema for `POST /admin/purge`. Mirrors the native `ctx.cache.purge()`
  * option shape: one or both of `tags` / `pathPrefixes`, OR `purgeEverything`
- * on its own (the platform treats `purgeEverything` as exclusive). Native
- * Workers Cache allows up to 1000 `Cache-Tag` values per response — far above
- * the retired HTTP purge-by-tag cap (30 tags/call) — so the schema caps
- * generously; the real guard is the platform's purge rate limit.
+ * on its own (the platform treats `purgeEverything` as exclusive).
+ *
+ * AECI-2053: one `ctx.cache.purge()` call takes at most 100 operations (tags plus
+ * path prefixes) and is rejected whole above that, at 5 calls a minute with a
+ * bucket of 25. The handler splits the body into calls of at most 100 with
+ * `chunkPurgeOptions`, so the body cap here is how many calls one request may
+ * spend: 500 tags is 5 calls, inside the per-minute rate. (The old 1000 was the
+ * per-response `Cache-Tag` ceiling, not the per-purge one.)
  */
-export const MAX_PURGE_TAGS = 1000;
+export const MAX_PURGE_TAGS = 500;
 export const MAX_PURGE_PATH_PREFIXES = 100;
 
 export const PurgeRequestSchema = z
@@ -155,10 +161,20 @@ export function createAdminPurgeHandler(): (c: HonoContext) => Promise<Response>
       return jsonResponse(200, { success: true, skipped: 'cache_disabled', errors: [], ...echo });
     }
 
-    const options: CachePurgeOptions = purgeEverything
-      ? { purgeEverything: true }
-      : { ...(tags ? { tags } : {}), ...(pathPrefixes ? { pathPrefixes } : {}) };
-    const result = await cache.purge(options);
+    // AECI-2053: at most 100 operations a call. Run the calls in order and stop at
+    // the first rejection, which the response reports; the caller can resend, since
+    // a purge is idempotent.
+    let result: CachePurgeResult = { success: true, errors: [] };
+    for (const call of chunkPurgeOptions({ tags, pathPrefixes, purgeEverything })) {
+      const options: CachePurgeOptions = call.purgeEverything
+        ? { purgeEverything: true }
+        : {
+            ...(call.tags ? { tags: call.tags } : {}),
+            ...(call.pathPrefixes ? { pathPrefixes: call.pathPrefixes } : {}),
+          };
+      result = await cache.purge(options);
+      if (!result.success) break;
+    }
 
     // 4. Telemetry — Datadog log + `aeci.cache.purge` count metric.
     emitPurgeTelemetry(ctx, env, request, {

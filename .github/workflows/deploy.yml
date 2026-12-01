@@ -983,6 +983,9 @@ jobs:
           # WC-5 (AECI-319): cross-Worker cache-purge queue. Producer = API Worker;
           # consumer = SSR Worker (both deploy below), so it must exist first.
           create_queue aeci-cache-purge-staging
+          # AECI-2053: the cache-purge consumer's dead-letter queue. A purge that still
+          # fails after its retries lands here. Nothing consumes it.
+          create_queue aeci-cache-purge-dlq-staging
           # AECI-1418: the ownership message to the review app. Producer AND
           # consumer = API Worker.
           create_queue aeci-ownership-sync-staging

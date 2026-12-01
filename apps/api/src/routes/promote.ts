@@ -1263,12 +1263,11 @@ export const REFUSED_VETOED_INTEGRATION =
  * Every batch goes in ONE `sendBatch()` rather than a concurrent `send()` per
  * batch (AECI-666): a Queue producer call counts against the same per-invocation
  * connection budget as `fetch`, and the promote's post-commit tail is already
- * close to it. Latent rather than active today — `CACHE_PURGE_QUEUE_MAX_TAGS` is
- * 1000, so a promote's tag set is essentially always one batch — but the shape
- * is the rule, and it stops being latent the moment that cap moves. `sendBatch`
- * itself caps at 100 messages / 256 KB; chunk here if the tag cap ever drops far
- * enough for that to bite. A failed enqueue is logged (a `warn`) and swallowed so
- * it never affects the committed promote.
+ * close to it. Active since AECI-2053 cut `CACHE_PURGE_QUEUE_MAX_TAGS` to 100 (the
+ * per-call cap on `ctx.cache.purge()`): a product with about 45 integrations or more
+ * now sends several messages, all in this one call. `sendBatch` itself caps at 100
+ * messages / 256 KB, which is 10,000 tags, far past any promote today. A failed
+ * enqueue is logged (a `warn`) and swallowed so it never affects the committed promote.
  *
  * `removedTradeSlugs` carries the trades this promote *dropped* from the product
  * (AECI-542). The response echoes only what was SET, so a re-promote that clears a
