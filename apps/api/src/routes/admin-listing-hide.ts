@@ -41,6 +41,7 @@ import {
   AdminListingHideBodySchema,
   AdminListingHideResponseSchema,
   AdminListingRestoreBodySchema,
+  CACHE_PURGE_QUEUE_MAX_TAGS,
   type AdminListingHideResponse,
   type ListingHideEntityType,
 } from '@aeci/shared';
@@ -94,8 +95,9 @@ import {
 
 const ADMIN_ORIGIN = { auditSource: 'admin-moderation', purgeSource: 'moderation' } as const;
 
-/** Tags per purge message (`CACHE_STRATEGY.md` §3). */
-export const LISTING_PURGE_TAG_CHUNK = 1000;
+/** Tags per purge message: the 100-operation cap on one `ctx.cache.purge()` call
+ *  (`CACHE_STRATEGY.md` §3, AECI-2053). */
+export const LISTING_PURGE_TAG_CHUNK = CACHE_PURGE_QUEUE_MAX_TAGS;
 
 /** Ids per by-id Algolia sync: inside D1's 100-parameter cap on each `IN (…)`. */
 const SYNC_ID_CHUNK = 80;

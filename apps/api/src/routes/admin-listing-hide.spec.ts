@@ -339,10 +339,11 @@ describe('POST /api/admin/vendors/:id/hide', () => {
     );
   });
 
-  it('chunks a large tag set at 1,000 per message, the sitemap tag in the first', () => {
-    const tags = Array.from({ length: 2500 }, (_, i) => `product:p${i}`).concat('sitemap');
+  it('chunks a large tag set at 100 per message, the sitemap tag in the first (AECI-2053)', () => {
+    const tags = Array.from({ length: 250 }, (_, i) => `product:p${i}`).concat('sitemap');
     const chunks = chunkTags(tags);
-    expect(chunks.map((c) => c.length)).toEqual([LISTING_PURGE_TAG_CHUNK, 1000, 501]);
+    expect(LISTING_PURGE_TAG_CHUNK).toBe(100);
+    expect(chunks.map((c) => c.length)).toEqual([100, 100, 51]);
     expect(chunks[0]![0]).toBe('sitemap');
   });
 

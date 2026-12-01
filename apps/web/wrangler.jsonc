@@ -210,13 +210,19 @@
       // (producer) enqueues on promote/moderation; this Worker issues `ctx.cache.purge()`
       // (ADR 0020 §3). Consumer only — no producer here. The queue is provisioned before
       // this deploy by the idempotent `create_queue` step in deploy.yml.
+      // AECI-2053: 5 retries, each delayed by the consumer's backoff (30 s to 300 s, set
+      // per message with `retry({ delaySeconds })`), so a purge that hit Cloudflare's
+      // purge rate limit waits it out. A message still failing after that moves to the
+      // dead-letter queue `aeci-cache-purge-dlq-{env}` for inspection; nothing consumes
+      // it. The same `create_queue` step provisions it before this deploy.
       "queues": {
         "consumers": [
           {
             "queue": "aeci-cache-purge-staging",
             "max_batch_size": 1,
-            "max_retries": 3,
+            "max_retries": 5,
             "max_concurrency": 1,
+            "dead_letter_queue": "aeci-cache-purge-dlq-staging",
           },
         ],
       },
@@ -280,8 +286,9 @@
           {
             "queue": "aeci-cache-purge-demo",
             "max_batch_size": 1,
-            "max_retries": 3,
+            "max_retries": 5,
             "max_concurrency": 1,
+            "dead_letter_queue": "aeci-cache-purge-dlq-demo",
           },
         ],
       },
@@ -378,8 +385,9 @@
           {
             "queue": "aeci-cache-purge-production",
             "max_batch_size": 1,
-            "max_retries": 3,
+            "max_retries": 5,
             "max_concurrency": 1,
+            "dead_letter_queue": "aeci-cache-purge-dlq-production",
           },
         ],
       },

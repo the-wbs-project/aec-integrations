@@ -4107,8 +4107,8 @@ describe('cache purge after promote (AECI-105 → WC-5 / AECI-319)', () => {
   it('enqueues every batch in ONE sendBatch call, never a send() per batch (AECI-666)', async () => {
     // A Queue producer call counts against the same per-invocation connection
     // budget as `fetch`, and the promote's post-commit tail is already close to
-    // it. Latent today (`CACHE_PURGE_QUEUE_MAX_TAGS` is 1000, so a promote is one
-    // batch) — this locks the shape so it stays fixed if that cap ever moves.
+    // it. Active since AECI-2053 cut `CACHE_PURGE_QUEUE_MAX_TAGS` to 100, so a large
+    // promote is several batches — this locks the shape to one call.
     const send = vi.fn().mockResolvedValue(undefined);
     const sendBatch = vi.fn().mockResolvedValue(undefined);
     const env: Env = {
