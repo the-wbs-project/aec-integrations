@@ -57,10 +57,10 @@ import {
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { compareText } from '@aeci/shared/text-sort';
-import { and, eq, isNotNull, or } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
-import { connectorEvidencedPairs, integrations, vendors } from '../db/schema';
+import { connectorEvidencedPairs, integrations, productVendors, vendors } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import { type BatchTuple } from '../lib/audit';
@@ -70,6 +70,7 @@ import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-u
 import { isVendorHeld } from '../lib/integration-claims';
 import { pairPathFor } from '../lib/integration-contests';
 import { vendorHeldEvidencedPairWhere, vendorHeldIntegrationWhere } from '../lib/integration-twins';
+import { liveEvidencedPairWhere, liveIntegrationWhere } from '../lib/live-integration';
 import { openThreadsOnAnchor } from '../lib/claim-thread-lifecycle';
 import { isRetireRaceError, openContestsOn } from '../lib/integration-retire';
 import {
@@ -369,8 +370,28 @@ export function afterAdminRetireMany(
 
 // ─── GET /api/admin/vendors/:id/integrations ─────────────────────────────────
 
-/** Vendor-held rows one vendor owns, across both tables, before paging. */
-async function loadVendorHeldRows(db: Db, vendorId: string): Promise<AdminVendorIntegrationRow[]> {
+/**
+ * The rows one vendor's list shows, across both tables, before paging. `held`: the
+ * vendor-held rows it owns. `hideable` (AECI-2315): those, plus every live row that
+ * touches one of its products, held or not, for the value hide's record picker.
+ */
+async function loadVendorIntegrationRows(
+  db: Db,
+  vendorId: string,
+  scope: 'held' | 'hideable',
+): Promise<AdminVendorIntegrationRow[]> {
+  const vendorProductIds = db
+    .select({ id: productVendors.productId })
+    .from(productVendors)
+    .where(eq(productVendors.vendorId, vendorId));
+  const heldIntegration = and(
+    eq(integrations.builtByVendorId, vendorId),
+    vendorHeldIntegrationWhere,
+  );
+  const heldPair = and(
+    eq(connectorEvidencedPairs.builtByVendorId, vendorId),
+    vendorHeldEvidencedPairWhere,
+  );
   const endpoint = { columns: { id: true, slug: true, name: true } } as const;
   const rowColumns = {
     id: true,
@@ -385,15 +406,36 @@ async function loadVendorHeldRows(db: Db, vendorId: string): Promise<AdminVendor
     db.query.integrations.findMany({
       columns: { ...rowColumns, poweredByProductId: true, mechanismKind: true },
       with: { sourceProduct: endpoint, targetProduct: endpoint },
-      where: and(eq(integrations.builtByVendorId, vendorId), vendorHeldIntegrationWhere),
+      where:
+        scope === 'held'
+          ? heldIntegration
+          : or(
+              heldIntegration,
+              and(
+                liveIntegrationWhere,
+                or(
+                  inArray(integrations.sourceProductId, vendorProductIds),
+                  inArray(integrations.targetProductId, vendorProductIds),
+                ),
+              ),
+            ),
     }),
     db.query.connectorEvidencedPairs.findMany({
       columns: rowColumns,
       with: { productA: endpoint, productB: endpoint, connectorProduct: endpoint },
-      where: and(
-        eq(connectorEvidencedPairs.builtByVendorId, vendorId),
-        vendorHeldEvidencedPairWhere,
-      ),
+      where:
+        scope === 'held'
+          ? heldPair
+          : or(
+              heldPair,
+              and(
+                liveEvidencedPairWhere,
+                or(
+                  inArray(connectorEvidencedPairs.productAId, vendorProductIds),
+                  inArray(connectorEvidencedPairs.productBId, vendorProductIds),
+                ),
+              ),
+            ),
     }),
   ]);
   const common = (row: (typeof rows)[number] | (typeof pairs)[number]) => ({
@@ -449,6 +491,10 @@ function sortName(row: AdminVendorIntegrationRow): string {
  * across both tables held 126 rows in production on 2026-09-23). The order is name
  * case-insensitively (`compareText`, never a bare sort), then id (BINARY), so paging
  * stays stable and case never decides it.
+ *
+ * `?scope=hideable` (AECI-2315) widens the set to every live row touching one of the
+ * vendor's products, for the value hide's record picker. That set is larger (a hub
+ * product's integrations), still read once and paged in memory.
  */
 export function createAdminVendorIntegrationsHandler(
   dbFor: DbFactory = getDb,
@@ -465,7 +511,7 @@ export function createAdminVendorIntegrationsHandler(
     });
     if (!exists) throw notFoundError('vendor', { id: vendorId });
 
-    const all = (await loadVendorHeldRows(db, vendorId)).sort(
+    const all = (await loadVendorIntegrationRows(db, vendorId, query.scope)).sort(
       (a, b) => compareText(sortName(a), sortName(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
     const start = (query.page - 1) * query.perPage;

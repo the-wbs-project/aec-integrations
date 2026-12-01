@@ -2,9 +2,9 @@
  * The single-value hide, "under review" (AECI-1238 section B, ADR 0052 amendment,
  * `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7). The ONE place its read and clear rules live.
  *
- * A `field_hides` row with `cleared_at` NULL hides one field on one vendor-held record:
- * the public read masks the value to `null` and lists the field in `under_review`. Three
- * things end it, each in its own write's batch:
+ * A `field_hides` row with `cleared_at` NULL hides one field on one record, held by a
+ * vendor or by AECi (AECI-2315): the public read masks the value to `null` and lists the
+ * field in `under_review`. Three writes end it, each in its own write's batch:
  *
  *   1. an admin restore (`POST /api/admin/field-hides/:id/restore`, `clear_kind
  *      'restored'`);
@@ -17,6 +17,19 @@
  *      the writers named in the header of `lib/field-overrides.ts`, which are the same
  *      writers the lock guards.
  *
+ * A fourth thing ends it with no write (AECI-2315): **a new value**. The hide row stores
+ * `hidden_value`, the `json_quote()` of the live value when it was set. Every reader
+ * masks only while the live value still equals it ({@link hideMasksSql}). On an AECi-held
+ * record promote writes the value, so a promote of the corrected value ends the hide on
+ * every reader, and promote never touches this table. A row with `hidden_value` NULL
+ * (set before AECI-2315) masks until it is cleared.
+ *
+ * **Both integration tables are one id space.** A cross-table move keeps the row's id
+ * and moves it between `integrations` and `connector_evidenced_pairs`, while the hide
+ * keeps its `entity_type`. So every read and clear of an integration-like hide matches
+ * either type ({@link hideEntityTypesFor}). The two tables name every hideable column
+ * alike.
+ *
  * A clear is a guarded `UPDATE … WHERE cleared_at IS NULL`. Its audit row is an
  * `INSERT … SELECT` on the same guard, placed BEFORE the UPDATE, so a hide another write
  * cleared a moment earlier gets no second row and the batch still commits.
@@ -28,7 +41,7 @@
 
 import type { FieldHideEntityType, HiddenField } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
-import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 
 import type { Db } from '../db/client';
@@ -43,6 +56,148 @@ export function fieldHideActionPrefix(
   entityType: FieldHideEntityType,
 ): 'vendor' | 'product' | 'integration' {
   return entityType === 'connector_evidenced_pair' ? 'integration' : entityType;
+}
+
+// ─── The value snapshot (AECI-2315) ──────────────────────────────────────────
+
+/** The entity types a hide on `entityType` may be stored under: both integration
+ *  tables for an integration-like record (a cross-table move keeps the id). */
+export function hideEntityTypesFor(entityType: FieldHideEntityType): FieldHideEntityType[] {
+  return entityType === 'vendor' || entityType === 'product'
+    ? [entityType]
+    : ['integration', 'connector_evidenced_pair'];
+}
+
+/**
+ * The column each hideable field reads, per table. `field-hides.spec.ts` asserts it
+ * covers `fieldHideFieldsFor` for every entity type, so a new hideable field cannot be
+ * added without its column.
+ */
+export const HIDE_COLUMNS = {
+  vendor: {
+    website: vendors.website,
+    headquarters: vendors.headquarters,
+    founded_year: vendors.foundedYear,
+    ownership_type: vendors.ownershipType,
+    parent_company: vendors.parentCompany,
+    company_size: vendors.companySize,
+    funding_stage: vendors.fundingStage,
+    contact_email: vendors.contactEmail,
+    phone_number: vendors.phoneNumber,
+    linkedin_url: vendors.linkedinUrl,
+    x_url: vendors.xUrl,
+    facebook_url: vendors.facebookUrl,
+    instagram_url: vendors.instagramUrl,
+    youtube_url: vendors.youtubeUrl,
+    crunchbase_url: vendors.crunchbaseUrl,
+    wiki_url: vendors.wikiUrl,
+    github_org: vendors.githubOrg,
+    description: vendors.description,
+  },
+  product: {
+    website: products.website,
+    tool_integrations_url: products.toolIntegrationsUrl,
+    api_docs_url: products.apiDocsUrl,
+    description: products.description,
+    summary: products.summary,
+  },
+  integration: {
+    mechanism_name: integrations.mechanismName,
+    description: integrations.description,
+    listing_url: integrations.listingUrl,
+    docs_url: integrations.docsUrl,
+    pricing_model: integrations.pricingModel,
+    maturity: integrations.maturity,
+    pricing_url: integrations.pricingUrl,
+  },
+  connector_evidenced_pair: {
+    mechanism_name: connectorEvidencedPairs.mechanismName,
+    description: connectorEvidencedPairs.description,
+    listing_url: connectorEvidencedPairs.listingUrl,
+    docs_url: connectorEvidencedPairs.docsUrl,
+    pricing_model: connectorEvidencedPairs.pricingModel,
+    maturity: connectorEvidencedPairs.maturity,
+    pricing_url: connectorEvidencedPairs.pricingUrl,
+  },
+} as const satisfies Record<FieldHideEntityType, Record<string, SQLiteColumn>>;
+
+const HIDE_TABLE_NAMES: Record<FieldHideEntityType, string> = {
+  vendor: 'vendors',
+  product: 'products',
+  integration: 'integrations',
+  connector_evidenced_pair: 'connector_evidenced_pairs',
+};
+
+/** `json_quote()` of one table's column for `field`, read by id. NULL when no row. */
+function liveJsonIn(entityType: FieldHideEntityType, field: SQLWrapper, id: SQLWrapper): SQL {
+  const t = sql.raw(`"${HIDE_TABLE_NAMES[entityType]}"`);
+  // The field names are SQL literals, not parameters: they are `HIDE_COLUMNS`' own
+  // constant keys (`[a-z_]` only), and binding them would add 37 parameters to every read
+  // that masks, past D1's 100-parameter cap on a chunked id list (AECI-2315 review).
+  const arms = Object.entries(HIDE_COLUMNS[entityType] as Record<string, SQLiteColumn>).map(
+    ([name, column]) =>
+      sql.raw(`WHEN '${name}' THEN "${HIDE_TABLE_NAMES[entityType]}"."${column.name}"`),
+  );
+  return sql`(SELECT json_quote(CASE ${field} ${sql.join(arms, sql` `)} END) FROM ${t} WHERE ${t}."id" = ${id})`;
+}
+
+/**
+ * The live value of `field` on the record, as `json_quote()` text. An integration-like
+ * record is read from whichever table holds its id now. One expression writes the
+ * snapshot and every reader compares against it, so the two agree byte for byte.
+ */
+function liveJson(entityType: SQLWrapper, field: SQLWrapper, id: SQLWrapper): SQL {
+  return sql`CASE ${entityType}
+    WHEN 'vendor' THEN ${liveJsonIn('vendor', field, id)}
+    WHEN 'product' THEN ${liveJsonIn('product', field, id)}
+    ELSE coalesce(${liveJsonIn('integration', field, id)}, ${liveJsonIn('connector_evidenced_pair', field, id)})
+  END`;
+}
+
+/**
+ * The snapshot to store as `field_hides.hidden_value` on a new hide. It is read when the
+ * batch runs, not when the admin opened the form: a promote that lands in between is the
+ * value captured, and the hide then masks that value. It still keeps the disputed value
+ * off the page, and the window is the length of one request.
+ */
+export function hiddenValueSnapshotSql(
+  entityType: FieldHideEntityType,
+  entityId: string,
+  field: string,
+): SQL {
+  return sql`(${liveJson(sql`${entityType}`, sql`${field}`, sql`${entityId}`)})`;
+}
+
+/**
+ * The hide on the `field_hides` row in scope still masks: its live value equals its
+ * snapshot, or it has no snapshot. Pair with `cleared_at IS NULL`. `alias` names the
+ * `field_hides` reference in the enclosing query.
+ */
+export function hideMasksSql(alias?: string): SQL {
+  // Without an alias the columns are Drizzle's own, so a relational query re-aliases them.
+  const columns: Record<string, SQLWrapper> = alias
+    ? Object.fromEntries(
+        ['hidden_value', 'entity_type', 'field', 'entity_id'].map((name) => [
+          name,
+          sql.raw(`"${alias}"."${name}"`),
+        ]),
+      )
+    : {
+        hidden_value: fieldHides.hiddenValue,
+        entity_type: fieldHides.entityType,
+        field: fieldHides.field,
+        entity_id: fieldHides.entityId,
+      };
+  return sql`(${columns.hidden_value} IS NULL OR ${columns.hidden_value} IS ${liveJson(
+    columns.entity_type!,
+    columns.field!,
+    columns.entity_id!,
+  )})`;
+}
+
+/** An active hide that still masks: the predicate every reader of a hide uses. */
+export function maskingHideWhere(): SQL {
+  return and(isNull(fieldHides.clearedAt), hideMasksSql())!;
 }
 
 // ─── Vendor reads ────────────────────────────────────────────────────────────
@@ -81,9 +236,9 @@ export async function hiddenFieldsByEntity(
           .from(fieldHides)
           .where(
             and(
-              eq(fieldHides.entityType, entityType),
+              inArray(fieldHides.entityType, hideEntityTypesFor(entityType)),
               inArray(fieldHides.entityId, slice),
-              isNull(fieldHides.clearedAt),
+              maskingHideWhere(),
             ),
           )
           .orderBy(desc(fieldHides.setAt)),
@@ -138,7 +293,7 @@ export async function activeHidesAmong(
     .from(fieldHides)
     .where(
       and(
-        eq(fieldHides.entityType, entityType),
+        inArray(fieldHides.entityType, hideEntityTypesFor(entityType)),
         eq(fieldHides.entityId, entityId),
         isNull(fieldHides.clearedAt),
         inArray(fieldHides.field, [...fields]),
@@ -299,7 +454,13 @@ function hidesQuery(
     .select({ entityId: fieldHides.entityId, field: fieldHides.field })
     .from(fieldHides)
     .innerJoin(table, eq(id, fieldHides.entityId))
-    .where(and(eq(fieldHides.entityType, entityType), isNull(fieldHides.clearedAt), scope));
+    .where(
+      and(
+        inArray(fieldHides.entityType, hideEntityTypesFor(entityType)),
+        maskingHideWhere(),
+        scope,
+      ),
+    );
 }
 
 /** Active hides on the vendors `scope` selects. */
@@ -378,6 +539,11 @@ export function noActiveHideSql(
   entityId: SQLiteColumn | SQL,
   field: string,
 ): SQL {
-  return sql`NOT EXISTS (SELECT 1 FROM "field_hides" fh WHERE fh."entity_type" = ${entityType}
-    AND fh."entity_id" = ${entityId} AND fh."field" = ${field} AND fh."cleared_at" IS NULL)`;
+  const types = sql.join(
+    hideEntityTypesFor(entityType).map((type) => sql`${type}`),
+    sql`, `,
+  );
+  return sql`NOT EXISTS (SELECT 1 FROM "field_hides" fh WHERE fh."entity_type" IN (${types})
+    AND fh."entity_id" = ${entityId} AND fh."field" = ${field} AND fh."cleared_at" IS NULL
+    AND ${hideMasksSql('fh')})`;
 }

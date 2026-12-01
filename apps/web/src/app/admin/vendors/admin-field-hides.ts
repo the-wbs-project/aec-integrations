@@ -80,6 +80,8 @@ export class AdminFieldHides {
   protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
   /** "Decision overdue, no status reply" is a missed policy clock: critical. */
   protected readonly overdueTone: ConsoleChipTone = adminStatusTone('overdue');
+  /** AECI-2315: a hide its new value ended. Decided, so quiet, not overdue. */
+  protected readonly endedTone: ConsoleChipTone = adminStatusTone('closed');
 
   private readonly api = inject(AdminVendorsApi);
   private readonly injector = inject(Injector);
@@ -165,7 +167,13 @@ export class AdminFieldHides {
     this.today.set(todayLocal());
     this.receivedAt.set(this.today());
     if (this.records().length === 0) {
-      const loaded = await loadCorrectableRecords(this.api, this.vendorId(), this.vendorName());
+      // AECI-2315: every integration touching the company's products, held or not.
+      const loaded = await loadCorrectableRecords(
+        this.api,
+        this.vendorId(),
+        this.vendorName(),
+        'hideable',
+      );
       this.records.set(loaded.records);
       if (loaded.failed) {
         this.formError.set(
@@ -283,8 +291,11 @@ export class AdminFieldHides {
       this.readAt.set(Date.now());
       this.formOpen.set(false);
       this.resetForm();
+      // AECI-2315: no vendor is told when AEC Integrations holds the record.
       this.announce.emit(
-        $localize`:@@admin.fieldHides.announce.hidden:Value hidden. The public page shows it as under review, and the vendor was told, with your reason.`,
+        res.hide.vendor_id
+          ? $localize`:@@admin.fieldHides.announce.hidden:Value hidden. The public page shows it as under review, and the vendor was told, with your reason.`
+          : $localize`:@@admin.fieldHides.announce.hiddenAeciHeld:Value hidden. The public page shows it as under review. No vendor holds this record, so no vendor was told.`,
       );
       afterNextRender(() => this.document.getElementById(this.id('open'))?.focus(), {
         injector: this.injector,
@@ -338,9 +349,11 @@ export class AdminFieldHides {
     if (this.pending() || !action) return;
     if (!AdminReasonSchema.safeParse(this.actionText()).success) {
       this.actionError.set(
-        action.kind === 'restore'
-          ? $localize`:@@admin.fieldHides.restore.reasonRequired:Enter a reason for the vendor. The vendor reads it in its portal messages.`
-          : $localize`:@@admin.fieldHides.reply.noteRequired:Enter what you told the requester.`,
+        action.kind === 'reply'
+          ? $localize`:@@admin.fieldHides.reply.noteRequired:Enter what you told the requester.`
+          : hide.ended_by_new_value
+            ? $localize`:@@admin.fieldHides.decision.required:Enter what we decided about the request.`
+            : $localize`:@@admin.fieldHides.restore.reasonRequired:Enter a reason for the vendor. The vendor reads it in its portal messages.`,
       );
       this.actionEl()?.nativeElement.focus();
       return;
@@ -353,9 +366,7 @@ export class AdminFieldHides {
       if (action.kind === 'restore') {
         await this.api.restoreFieldHide(hide.id, text);
         this.hides.update((list) => list.filter((h) => h.id !== hide.id));
-        this.announce.emit(
-          $localize`:@@admin.fieldHides.announce.restored:Value restored. It is back on the public page, and the vendor was told why.`,
-        );
+        this.announce.emit(restoreAnnouncement(hide));
       } else {
         const res = await this.api.recordFieldHideStatusReply(hide.id, text);
         this.hides.update((list) => list.map((h) => (h.id === hide.id ? res.hide : h)));
@@ -465,8 +476,6 @@ export function fieldHideErrorMessage(err: unknown): string {
       return $localize`:@@admin.fieldHides.error.active:This value is already hidden. It is in the list below.`;
     case 'FIELD_HIDE_CLEARED':
       return $localize`:@@admin.fieldHides.error.cleared:This hide has already ended. The list has been reloaded.`;
-    case 'FIELD_HIDE_NOT_VENDOR_HELD':
-      return $localize`:@@admin.fieldHides.error.notVendorHeld:No vendor holds this record, so the review app and promote write it. Handle the request there instead.`;
     case 'VALIDATION_FAILED':
       return $localize`:@@admin.fieldHides.error.validation:Check the field, the source, the date and the reason. The reason can be up to 1,000 characters.`;
     case 'RATE_LIMITED':
@@ -474,4 +483,20 @@ export function fieldHideErrorMessage(err: unknown): string {
     default:
       return $localize`:@@admin.fieldHides.error.generic:Could not save the change. Try again.`;
   }
+}
+
+/**
+ * What the live region says after Restore (AECI-2315). A hide its new value ended is
+ * closed as a recorded decision, and no vendor is told when AEC Integrations holds the
+ * record.
+ */
+function restoreAnnouncement(hide: AdminFieldHide): string {
+  if (hide.ended_by_new_value) {
+    return hide.vendor_id
+      ? $localize`:@@admin.fieldHides.announce.decided:Decision recorded. The page already shows the new value, and the vendor was told.`
+      : $localize`:@@admin.fieldHides.announce.decidedAeciHeld:Decision recorded. The page already shows the new value.`;
+  }
+  return hide.vendor_id
+    ? $localize`:@@admin.fieldHides.announce.restored:Value restored. It is back on the public page, and the vendor was told why.`
+    : $localize`:@@admin.fieldHides.announce.restoredAeciHeld:Value restored. It is back on the public page. No vendor holds this record, so no vendor was told.`;
 }

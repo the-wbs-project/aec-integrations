@@ -447,7 +447,15 @@ export type AdminVendorProductsResponse = z.infer<typeof AdminVendorProductsResp
  * delivered through. `source` / `target` on a pair are its canonical A / B. One
  * order across both tables: name case-insensitively, then id.
  */
-export const AdminVendorIntegrationsQuerySchema = PageQuerySchema;
+/**
+ * `scope` (AECI-2315): `held` (the default) is the vendor-held rows the vendor owns, the
+ * list the admin retire and restore act from. `hideable` adds every live row, held or
+ * not, that touches one of the vendor's products: the value hide's record picker, which
+ * reaches integrations AECi holds.
+ */
+export const AdminVendorIntegrationsQuerySchema = PageQuerySchema.extend({
+  scope: z.enum(['held', 'hideable']).default('held'),
+});
 export type AdminVendorIntegrationsQuery = z.infer<typeof AdminVendorIntegrationsQuerySchema>;
 
 const AdminIntegrationEndpointSchema = z.object({

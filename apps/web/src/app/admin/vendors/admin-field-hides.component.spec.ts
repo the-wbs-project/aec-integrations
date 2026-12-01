@@ -42,6 +42,7 @@ function makeHide(over: Partial<AdminFieldHide> = {}): AdminFieldHide {
     hide_due: '2026-11-05T05:00:00.000Z',
     decide_due: '2026-11-10T05:00:00.000Z',
     last_status_reply: null,
+    ended_by_new_value: false,
     ...over,
   };
 }
@@ -260,7 +261,7 @@ describe('AdminFieldHides (AECI-1238)', () => {
     api.setFieldHide.mockRejectedValue(
       new HttpErrorResponse({
         status: 409,
-        error: { error: { code: 'FIELD_HIDE_NOT_VENDOR_HELD', message: 'x' } },
+        error: { error: { code: 'FIELD_HIDE_ACTIVE', message: 'x' } },
       }),
     );
     const { fixture, el } = await setup();
@@ -276,7 +277,50 @@ describe('AdminFieldHides (AECI-1238)', () => {
     await render(fixture);
     button(el, 'Hide the value').click();
     await render(fixture);
-    expect(squash(el)).toContain('No vendor holds this record');
+    expect(squash(el)).toContain('This value is already hidden. It is in the list below.');
+  });
+
+  it('asks for every integration touching the company, held or not (AECI-2315)', async () => {
+    const { fixture, el } = await setup();
+    button(el, 'Hide a value').click();
+    await render(fixture);
+    expect(api.listIntegrations).toHaveBeenCalledWith(
+      VENDOR_ID,
+      expect.objectContaining({ scope: 'hideable' }),
+    );
+  });
+
+  it('shows a hide its new value ended as ended, still overdue, with "Record the decision" (AECI-2315)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-12T12:00:00.000Z'));
+    api.listFieldHides.mockResolvedValue({
+      hides: [makeHide({ ended_by_new_value: true, vendor_id: null })],
+    });
+    api.restoreFieldHide.mockResolvedValue({ hide: makeHide({ clear_kind: 'corrected' }) });
+    const { fixture, el } = await setup();
+    expect(squash(el.querySelector('[data-testid="field-hide-ended"]'))).toContain(
+      'Ended: the value changed',
+    );
+    // A new value is not a recorded decision, so the row still shows overdue.
+    expect(el.querySelector('[data-testid="field-hide-overdue"]')).not.toBeNull();
+    expect(() => button(el, 'Restore')).toThrow();
+    button(el, 'Record the decision').click();
+    await render(fixture);
+    expect(squash(el)).toContain('What we decided (required)');
+    type(el, `admin-field-hide-${HIDE_ID}-text`, 'Corrected upstream. Request closed.');
+    await render(fixture);
+    // Two buttons carry the label: the row's opener and the form's submit.
+    (
+      el.querySelector(
+        `#admin-field-hide-${HIDE_ID}-form button[type="submit"]`,
+      ) as HTMLButtonElement
+    ).click();
+    await render(fixture);
+    await flush();
+    expect(api.restoreFieldHide).toHaveBeenCalledWith(
+      HIDE_ID,
+      'Corrected upstream. Request closed.',
+    );
   });
 
   it('shows received, hide-by and decide-by, and no overdue marker before decide-by', async () => {

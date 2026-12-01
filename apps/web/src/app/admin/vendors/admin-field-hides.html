@@ -8,9 +8,11 @@
     class="max-w-prose focus-visible:outline-3 focus-visible:outline-offset-3"
     i18n="@@admin.fieldHides.intro"
   >
-    Hide one value on a record this vendor holds while you check a request about it. The public page
-    shows the field as under review. Hide it within two business days of receiving the request, and
-    decide within five. The vendor is told, with your reason, and can still edit the field.
+    Hide one value on this company, its products or their integrations while you check a request
+    about it. The public page shows the field as under review. Hide it within two business days of
+    receiving the request, and decide within five. When a vendor holds the record, it is told, with
+    your reason, and can still edit the field. When AEC Integrations holds it, no vendor is told,
+    and a promote that changes the value ends the hide.
   </p>
   @if (!formOpen()) {
   <button
@@ -325,7 +327,13 @@
           <span class="block whitespace-nowrap" i18n="@@admin.fieldHides.decideDue"
             >Decide by {{ dueDay(hide.decide_due) }}</span
           >
-          @if (overdue(hide)) {
+          @if (hide.ended_by_new_value) {
+          <aec-chip density="dense" [tone]="endedTone" class="mt-1" data-testid="field-hide-ended"
+            ><span i18n="@@admin.fieldHides.endedByNewValue"
+              >Ended: the value changed</span
+            ></aec-chip
+          >
+          } @if (overdue(hide)) {
           <aec-chip
             density="dense"
             [tone]="overdueTone"
@@ -379,9 +387,12 @@
               [attr.aria-expanded]="isOpen(hide, 'restore')"
               [attr.aria-controls]="actionFormId(hide, 'form')"
               (click)="openAction(hide, 'restore')"
-              i18n="@@admin.fieldHides.restore"
             >
-              Restore
+              @if (hide.ended_by_new_value) {
+              <span i18n="@@admin.fieldHides.recordDecision">Record the decision</span>
+              } @else {
+              <span i18n="@@admin.fieldHides.restore">Restore</span>
+              }
             </button>
           </span>
         </td>
@@ -400,7 +411,9 @@
             >
               <div [class]="c.field">
                 <label [attr.for]="actionFormId(hide, 'text')" [class]="c.label">
-                  @if (isOpen(hide, 'restore')) {
+                  @if (isOpen(hide, 'restore') && hide.ended_by_new_value) {
+                  <span i18n="@@admin.fieldHides.decision.label">What we decided (required)</span>
+                  } @else if (isOpen(hide, 'restore')) {
                   <span i18n="@@admin.fieldHides.restore.reasonLabel"
                     >Reason shown to the vendor (required)</span
                   >
@@ -411,7 +424,13 @@
                   }
                 </label>
                 <p [id]="actionFormId(hide, 'help')" [class]="c.hint">
-                  @if (isOpen(hide, 'restore')) {
+                  @if (isOpen(hide, 'restore') && hide.ended_by_new_value) {
+                  <span i18n="@@admin.fieldHides.decision.help"
+                    >The value has changed since the hide, and the page shows the new value. Record
+                    what we decided about the request. A vendor that holds the record reads
+                    it.</span
+                  >
+                  } @else if (isOpen(hide, 'restore')) {
                   <span i18n="@@admin.fieldHides.restore.help"
                     >Restoring decides the value stands. It goes back on the public page.</span
                   >
@@ -442,7 +461,9 @@
               }
               <div [class]="c.actions">
                 <button aecButton compact type="submit" [disabled]="pending()">
-                  @if (isOpen(hide, 'restore')) {
+                  @if (isOpen(hide, 'restore') && hide.ended_by_new_value) {
+                  <span i18n="@@admin.fieldHides.decision.confirm">Record the decision</span>
+                  } @else if (isOpen(hide, 'restore')) {
                   <span i18n="@@admin.fieldHides.restore.confirm">Restore the value</span>
                   } @else {
                   <span i18n="@@admin.fieldHides.reply.confirm">Record the reply</span>

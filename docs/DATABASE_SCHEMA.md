@@ -3889,9 +3889,9 @@ Indexes: `listing_hides_entity_idx` on `(entity_type, entity_id, set_at)`, and `
 - **Never public.** No public read carries any column. The portal reads `kind` and `reason` only, beside the record's `hidden_at` (`VendorListingHiddenSchema`).
 - **Retention.** Kept: no prune deletes a row. It is the record of what AECi took down and when. Its `audit_log` rows go after four years (§8.4), and this row stays.
 
-### 8.13 `field_hides` (AECI-1238 PR 2, migration 0114)
+### 8.13 `field_hides` (AECI-1238 PR 2, migration 0114; `hidden_value` AECI-2315, migration 0141)
 
-The log of AECi's single-value hides (ADR 0052 amendment 2026-11-09, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7). One row per hide of one field on a vendor-held record. A clear stamps the row and never deletes it. While `cleared_at` is NULL the public read masks the field to `null` and lists it in `under_review`.
+The log of AECi's single-value hides (ADR 0052 amendments 2026-11-09 and 2026-12-01, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7). One row per hide of one field on any record, held by a vendor or by AECi. A clear stamps the row and never deletes it. While `cleared_at` is NULL **and** the record's live value still equals `hidden_value`, every reader masks the field to `null` and the public read lists it in `under_review`.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -3903,11 +3903,12 @@ The log of AECi's single-value hides (ADR 0052 amendment 2026-11-09, `STAGE_2_VE
 | `internal_note` | text | never shown to a vendor |
 | `source_url` | text NOT NULL | the public source behind the request. Shown to the vendor, never public |
 | `received_at` | text NOT NULL | when AECi received the request. `hide_due` (2 business days) and `decide_due` (5) are computed from it, never stored |
-| `vendor_id` | text | the vendor that held the record when it was hidden. Who was told |
+| `vendor_id` | text | the vendor that held the record when it was hidden. Who was told. NULL on a record AECi held (AECI-2315): nobody was told |
 | `set_by`, `set_at` | text | the admin and when. `set_at` NOT NULL |
 | `cleared_by`, `cleared_at` | text | NULL while the hide stands. `cleared_by` is the admin, or the vendor's user on a vendor edit |
 | `clear_kind` | text | `restored`, `corrected` or `vendor_edit`. NULL while the hide stands |
 | `clear_reason` | text | the restore reason, shown to the vendor. NULL on a correction or a vendor edit |
+| `hidden_value` | text | AECI-2315. `json_quote()` of the live value when the hide was set, written in SQL from the record in the same INSERT (`hiddenValueSnapshotSql`). A reader masks only while the live value still equals it (`hideMasksSql`), so a new value, from promote on an AECi-held record, ends the hide without a write here. NULL on a hide set before AECI-2315, which masks until cleared. Migration 0141 is one plain `ADD COLUMN`, no recreate (`migrations.md` §0) |
 
 Indexes: `field_hides_active_key`, UNIQUE on `(entity_type, entity_id, field) WHERE cleared_at IS NULL` (one active hide per field), and `field_hides_vendor_idx` on `(vendor_id, set_at) WHERE vendor_id IS NOT NULL`.
 

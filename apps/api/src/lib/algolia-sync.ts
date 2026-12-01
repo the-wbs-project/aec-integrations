@@ -36,7 +36,7 @@ import {
   type AlgoliaEnv,
   type IndexEntity,
 } from '@aeci/shared/algolia';
-import { and, eq, gt, inArray, isNull, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, inArray, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { FieldCorrection } from '@aeci/shared';
 
@@ -67,6 +67,7 @@ import {
 } from './algolia-transforms';
 import { toFieldCorrections } from './field-captions';
 import { groupCorrections, vendorCorrectionsQuery } from './field-corrections';
+import { hideEntityTypesFor, maskingHideWhere } from './field-hides';
 import {
   liveEvidencedPairWhere,
   liveIntegrationWhere,
@@ -220,7 +221,9 @@ async function activeHidesFor(
   const rows = await db
     .select({ entityId: fieldHides.entityId, field: fieldHides.field })
     .from(fieldHides)
-    .where(and(eq(fieldHides.entityType, entityType), isNull(fieldHides.clearedAt)));
+    // Both integration tables share one id space, and a hide ends once its value
+    // changes (AECI-2315, `lib/field-hides.ts`).
+    .where(and(inArray(fieldHides.entityType, hideEntityTypesFor(entityType)), maskingHideWhere()));
   const out = new Map<string, string[]>();
   for (const row of rows) out.set(row.entityId, [...(out.get(row.entityId) ?? []), row.field]);
   return out;

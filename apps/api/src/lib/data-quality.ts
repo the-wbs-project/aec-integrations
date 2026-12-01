@@ -65,6 +65,7 @@ import { ARRIVAL_CF_COVERAGE_MIN, readArrivalCfCoverage } from './arrival-covera
 import { businessWindowEnd } from './business-days';
 import { readRestoresDue } from './dmca-notices';
 import { fieldHideDues } from './field-hide-dues';
+import { hideMasksSql } from './field-hides';
 import { textAsc } from './collation';
 import { HOME_STATS_WATERMARK_KEYS } from './home-stats';
 import { ACCOUNT_DELETED_ACTION, VENDOR_DELETED_ACTION } from './legal-retention-prune';
@@ -345,10 +346,14 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
       entityId: fieldHides.entityId,
       field: fieldHides.field,
       receivedAt: fieldHides.receivedAt,
+      masks: sql<number>`${hideMasksSql()}`,
     })
     .from(fieldHides)
     .where(
       and(
+        // Every uncleared hide, including one a new value ended (AECI-2315). A new value
+        // is not a recorded decision: it stays on this list until an admin records what
+        // AECi decided (Restore, which closes it as `corrected`) or a status reply.
         isNull(fieldHides.clearedAt),
         // Exact actions and the hide's own entity, so the probe rides
         // `audit_log_entity_idx` instead of scanning the log.
@@ -365,8 +370,9 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
   return {
     lines: rows.flatMap((r) => {
       const due = fieldHideDues(r.receivedAt).decideDue;
+      const ended = r.masks ? '' : ' (the value has since changed: record the decision)';
       return nowMs >= Date.parse(due)
-        ? [`${r.entityType} ${r.entityId} field ${r.field}: decision was due ${due}`]
+        ? [`${r.entityType} ${r.entityId} field ${r.field}: decision was due ${due}${ended}`]
         : [];
     }),
   };

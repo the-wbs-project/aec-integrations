@@ -3932,6 +3932,14 @@ export const fieldHides = sqliteTable(
     clearKind: text('clear_kind'),
     /** Shown to the vendor on a restore. NULL on a vendor edit. */
     clearReason: text('clear_reason'),
+    /**
+     * AECI-2315. `json_quote()` of the live value when the hide was set, written in SQL
+     * from the record in the same INSERT. The public read masks only while the live
+     * value still equals it, so a new value (a promote, on an AECi-held record) ends the
+     * hide without promote touching this table. NULL on a hide set before AECI-2315:
+     * that hide masks until it is cleared, as before.
+     */
+    hiddenValue: text('hidden_value'),
   },
   (t) => [
     uniqueIndex('field_hides_active_key')

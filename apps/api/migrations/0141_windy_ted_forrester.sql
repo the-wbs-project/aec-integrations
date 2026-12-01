@@ -1,0 +1,1 @@
+ALTER TABLE `field_hides` ADD `hidden_value` text;

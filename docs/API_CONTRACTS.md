@@ -335,7 +335,6 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `LISTING_NOT_HIDDEN` | 409 | `POST /api/admin/vendors/:id/restore` or `POST /api/admin/products/:id/restore` on a listing that is on the public site, so there is nothing to restore (AECI-1238). Nothing was written |
 | `LISTING_HIDDEN_WITH_VENDOR` | 409 | `POST /api/admin/products/:id/restore` on a product hidden with its company: its active hide is a child row, or a company joined to it is hidden (AECI-1238). Restore the company instead. Nothing was written |
 | `LISTING_CHANGED_WHILE_SAVING` | 409 | A listing hide or restore whose batch lost a race: a guarded `UPDATE` changed no row, and its sentinel aborted the batch (AECI-1238). Also `POST /api/vendor/products` and `POST /api/vendor/proposals/:id/accept` when the company's hide state changed between the read and the batch. Nothing was written. Reload and try again |
-| `FIELD_HIDE_NOT_VENDOR_HELD` | 409 | `POST /api/admin/field-hides` on a record no vendor holds, by the same held test as `FIELD_OVERRIDE_NOT_VENDOR_HELD` (AECI-1238, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7). Promote and the review app write it, so the fix belongs upstream. Nothing was written |
 | `FIELD_HIDE_ACTIVE` | 409 | `POST /api/admin/field-hides` on a field that already carries an active hide, including one set by a racing hide (the partial unique index `field_hides_active_key`). Nothing was written (AECI-1238) |
 | `FIELD_HIDE_CLEARED` | 409 | `POST /api/admin/field-hides/:id/restore` or `/status-reply` on a hide already cleared, by a restore, a correction or the vendor's own edit, including a lost race. Nothing was written (AECI-1238) |
 | `INTEGRATION_NOT_CLAIMED` | 409 | Retire, restore (AECI-1010) or `PATCH /api/vendor/integrations/:id` (AECI-1006) by the recorded owner of a row it has not claimed yet. Claim first (`POST /api/vendor/integrations/:id/claim`): ownership is taken by the claim, and until then promote still writes the row, so an edit would be overwritten. Also the answer when the claim was cleared under the owner between its read and its batch |
@@ -8235,7 +8234,7 @@ AECi corrects one factual field on a vendor-held record and locks it, so a later
 
 #### `POST /api/admin/field-hides`, `/:id/restore`, `/:id/status-reply` and `GET /api/admin/vendors/:id/field-hides` (AECI-1238 PR 2)
 
-The single-value hide: AECi hides one value on a vendor-held record while it checks it (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7, ADR 0052 amendment 2026-11-09). Zod in `packages/shared/src/api/field-hides.ts`. Handlers in `apps/api/src/routes/admin-field-hides.ts`, read and clear rules in `apps/api/src/lib/field-hides.ts`.
+The single-value hide: AECi hides one value on any record, held by a vendor or by AECi (AECI-2315), while it checks it (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7, ADR 0052 amendments 2026-11-09 and 2026-12-01). Zod in `packages/shared/src/api/field-hides.ts`. Handlers in `apps/api/src/routes/admin-field-hides.ts`, read and clear rules in `apps/api/src/lib/field-hides.ts`.
 
 | Method | Path | Gate | Success |
 |---|---|---|---|
@@ -8261,7 +8260,9 @@ export const AdminFieldHideStatusReplySchema = z.object({ note: AdminReasonSchem
 // id, entity_type, entity_id, entity_name, field, reason, internal_note, source_url,
 // received_at, vendor_id, set_by, set_at, cleared_by, cleared_at,
 // clear_kind ('restored' | 'corrected' | 'vendor_edit' | null), clear_reason,
-// hide_due, decide_due, last_status_reply ({ note, at, by } | null)
+// hide_due, decide_due, last_status_reply ({ note, at, by } | null),
+// ended_by_new_value (AECI-2315: uncleared, but the record's value changed, so it
+// masks nothing; always false on a cleared row)
 export const AdminFieldHideResponseSchema = z.object({ hide: AdminFieldHideSchema });
 export const AdminFieldHidesResponseSchema = z.object({ hides: z.array(AdminFieldHideSchema) });
 ```
@@ -8274,13 +8275,14 @@ export const AdminFieldHidesResponseSchema = z.object({ hides: z.array(AdminFiel
 
 1. `400 VALIDATION_FAILED` for the shape, a blank `reason` or `note`, a non-https `sourceUrl`, a future `receivedAt`, or a field off the list.
 2. `404` for an unknown record or hide id.
-3. `409 FIELD_HIDE_NOT_VENDOR_HELD` on a hide.
-4. `409 FIELD_HIDE_ACTIVE` on a hide.
-5. `409 FIELD_HIDE_CLEARED` on a restore or a status reply.
+3. `409 FIELD_HIDE_ACTIVE` on a hide, when an uncleared hide on the field still masks. (`FIELD_HIDE_NOT_VENDOR_HELD` was removed by AECI-2315.)
+4. `409 FIELD_HIDE_CLEARED` on a restore or a status reply.
 
-**One batch, hide.** The `field_hides` row first, so a racing hide trips the partial unique index. Then the `<entity>.field_hidden` audit row (`vendorVisibleReasonMetadata`, `receivedAt`, `sourceUrl`, `metadata.fieldHideId`) and the holder's `aeci_override` notice (`event: 'field_hidden'`). `integration.*` covers both anchor tables.
+**One batch, hide.** First the guarded clear of any uncleared hide on the field whose value has changed (`clear_kind 'corrected'`, `metadata.cause: 'value_changed'`). Then the `field_hides` row, with `hidden_value` read from the record in the same statement, so a racing hide trips the partial unique index. Then the `<entity>.field_hidden` audit row (`vendorVisibleReasonMetadata`, `receivedAt`, `sourceUrl`, `metadata.fieldHideId`) and, on a vendor-held record only, the holder's `aeci_override` notice (`event: 'field_hidden'`). `integration.*` covers both anchor tables.
 
-**One batch, restore.** The guarded audit row, the guarded `UPDATE … WHERE cleared_at IS NULL` (`clear_kind 'restored'`, `clear_reason`), and the notice (`event: 'field_hide_cleared'`, `hide_clear_kind: 'restored'`). **A status reply** writes one `<entity>.field_hide_status_reply` audit row and nothing else. Its note is internal.
+**The snapshot (AECI-2315).** A hide masks on every reader only while the record's live value equals `hidden_value`. A promote of a new value on an AECi-held record therefore ends the hide with no write to `field_hides`. The list reports it as `ended_by_new_value: true`.
+
+**One batch, restore.** The guarded audit row, the guarded `UPDATE … WHERE cleared_at IS NULL` (`clear_kind 'restored'`, `clear_reason`; `'corrected'` with `metadata.cause: 'value_changed'` when the hide no longer masks, AECI-2315: the admin is recording the decision on a value that already changed), and the notice (`event: 'field_hide_cleared'`, `hide_clear_kind: 'restored'`). **A status reply** writes one `<entity>.field_hide_status_reply` audit row and nothing else. Its note is internal.
 
 **The other clears.** `POST /api/admin/field-overrides` on a hidden field clears the hide in its own batch (`clear_kind 'corrected'`), with a `<entity>.field_hide_cleared` row and a `field_hide_cleared` notice. So does an AECi contest accept on a claimed row that writes the field. Every vendor writer of a hideable field clears it when the save changes the field (`clear_kind 'vendor_edit'`), with a guarded `UPDATE` and the audit row, and no notice (§6.14).
 
@@ -12038,7 +12040,7 @@ export const AdminRetireIntegrationBodySchema = z
 
 **On a pair (AECI-1091, ruling D).** The same two routes take a `connector_evidenced_pairs` id. Vendor-held means the same on the pair (`claimed_at IS NOT NULL OR origin = 'vendor'`), and the refusals, cross-refusal and reason rule are unchanged. The batch is the owner's pair batch above with the admin's guard (vendor-held, and `retired_by = 'aeci'` on restore); the owner and every vendor of either endpoint are told.
 
-**The list.** `GET /api/admin/vendors/:id/integrations` returns the rows with `built_by_vendor_id = :id` that are vendor-held, live and retired, in **both** tables since AECI-1091, ordered by the label the page shows, case-insensitively (`compareText`), then id. That label is the name, or `Source ↔ Target` for an unnamed row (AECI-1243; it used to sort first). Fields: `id`, `anchor` (`'integration'` or `'evidenced_pair'`), `name`, `source` / `target` (`{ id, slug, name }`; a pair's canonical A and B), `connector` (the pair's connector product, `null` on an `integrations` row), `connector_powered` (`isConnectorPoweredEdge`, always `true` on a pair; AECI-1237's field-correction picker reads it), `origin`, `claimed_at`, `retired_at`, `retired_by` (NULL on a retired row reads `'owner'`), `pair_path` and `updated_at`. Paged in memory, because the two tables share no SQL `ORDER BY` without a compound select and one vendor's vendor-held rows are few. `anchor`, `connector` and `connector_powered` default on parse (`'integration'`, `null`, `false`) for deploy skew. `404` for an unknown vendor. No audit row.
+**The list.** `GET /api/admin/vendors/:id/integrations` returns the rows with `built_by_vendor_id = :id` that are vendor-held, live and retired, in **both** tables since AECI-1091. With `?scope=hideable` (AECI-2315; default `held`) it adds every live row in either table whose endpoint product is joined to the vendor, held or not: the value hide's record picker. The rows are ordered by the label the page shows, case-insensitively (`compareText`), then id. That label is the name, or `Source ↔ Target` for an unnamed row (AECI-1243; it used to sort first). Fields: `id`, `anchor` (`'integration'` or `'evidenced_pair'`), `name`, `source` / `target` (`{ id, slug, name }`; a pair's canonical A and B), `connector` (the pair's connector product, `null` on an `integrations` row), `connector_powered` (`isConnectorPoweredEdge`, always `true` on a pair; AECI-1237's field-correction picker reads it), `origin`, `claimed_at`, `retired_at`, `retired_by` (NULL on a retired row reads `'owner'`), `pair_path` and `updated_at`. Paged in memory, because the two tables share no SQL `ORDER BY` without a compound select and one vendor's vendor-held rows are few. `anchor`, `connector` and `connector_powered` default on parse (`'integration'`, `null`, `false`) for deploy skew. `404` for an unknown vendor. No audit row.
 
 **The owner's view.** `GET /api/vendor/integrations` carries `retired_by` on each entry, and a `kind: 'integration_retire'` row on `GET /api/vendor/notifications` carries `retired_by` (`'owner'` for rows written before AECI-1046).
 
