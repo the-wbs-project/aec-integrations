@@ -16,11 +16,19 @@
 -- seeded as `admin` so one session covers all four gated pages (admin is also an
 -- authed user, so /account and the review form render too).
 --
--- Idempotent: INSERT OR REPLACE on the text PK. Applied via `pnpm db:seed:auth:local`
+-- Idempotent: an upsert on the text PK. Applied via `pnpm db:seed:auth:local`
 -- (part of `db:seed:local`, run by `dev:bound`). created_at/updated_at are NOT NULL
 -- with no DB default, so they are set explicitly; the role/flag columns use defaults.
-INSERT OR REPLACE INTO "profiles" ("id", "display_name", "role", "created_at", "updated_at") VALUES
-  ('519f1e77-6e60-440e-81a9-3354d06be0b6', 'E2E Test Admin (test@thewbsproject.com)', 'admin', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+--
+-- AECI-2068: never `INSERT OR REPLACE` here. A replace deletes the row and inserts a
+-- new one, so every `ON DELETE SET NULL` reference to the profile goes NULL on a
+-- re-seed: the seeded reviews lose their `reviewer_id` and `/account` shows none.
+-- `ON CONFLICT DO UPDATE` keeps the row, so those links survive. It resets only the
+-- columns this file names; anything else on the profile keeps its value.
+INSERT INTO "profiles" ("id", "display_name", "role", "created_at", "updated_at") VALUES
+  ('519f1e77-6e60-440e-81a9-3354d06be0b6', 'E2E Test Admin (test@thewbsproject.com)', 'admin', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ON CONFLICT("id") DO UPDATE SET
+    "display_name" = excluded."display_name", "role" = excluded."role", "updated_at" = excluded."updated_at";
 
 -- AECI-522 — the `vendor_admin` persona for `vendor-dashboard.spec.ts`. Seats a
 -- `role='vendor_admin'` profile with a NON-NULL `vendor_id` so `requireVendor()`
@@ -39,8 +47,11 @@ INSERT OR REPLACE INTO "profiles" ("id", "display_name", "role", "created_at", "
 -- until the `SUPABASE_VENDOR_TEST_USER_*` creds are present (GH secrets in CI,
 -- `apps/web/.dev.vars` locally). Single-valued role/vendor per §8.3(3): one vendor
 -- per account, distinct from the admin persona above.
-INSERT OR REPLACE INTO "profiles" ("id", "display_name", "role", "vendor_id", "created_at", "updated_at") VALUES
-  ('e1a8f812-b123-4b4a-8d3f-e1e76822a1df', 'E2E Test Vendor (vendor@thewbsproject.com)', 'vendor_admin', '00000000-0000-4000-8000-000000000061', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+INSERT INTO "profiles" ("id", "display_name", "role", "vendor_id", "created_at", "updated_at") VALUES
+  ('e1a8f812-b123-4b4a-8d3f-e1e76822a1df', 'E2E Test Vendor (vendor@thewbsproject.com)', 'vendor_admin', '00000000-0000-4000-8000-000000000061', strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  ON CONFLICT("id") DO UPDATE SET
+    "display_name" = excluded."display_name", "role" = excluded."role",
+    "vendor_id" = excluded."vendor_id", "updated_at" = excluded."updated_at";
 
 -- AECI-1415: a seated vendor is an OWNED vendor (`vendors.owned_at`, ADR 0042). The
 -- claim grant stamps it in production. Seeding the seat directly skips the grant, so
