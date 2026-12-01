@@ -337,6 +337,9 @@ describe('runPromoteWorkflow', () => {
     // waitUntil dispatch proves the `errored` outcome telemetry fired rather than the error
     // escaping the run silently — the gap the emit-then-rethrow guard closes.
     env.POSTHOG_PROJECT_KEY = 'phc_test_token';
+    // The token makes the emit a real PostHog send. Stub the transport so it never leaves
+    // the machine (AECI-2073); `vi.restoreAllMocks()` in `afterEach` puts fetch back.
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
     kv.store.set(promotePayloadKey(JOB_ID), '{ not json');
     const { promise, ctx } = run({ payload: undefined, payloadRef: 'kv' });
 

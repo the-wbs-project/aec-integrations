@@ -75,6 +75,16 @@ vi.mock('./lib/algolia-orphans', () => ({
   ),
   toOrphanSweepEntity: vi.fn(),
 }));
+// The data-quality job's unclaimed-logo check (AECI-1867) reads Algolia records with the
+// real `fetch`. Unmocked, the digest test reached `app-dsn.algolia.net` (AECI-2073 guard).
+// The reader's own behaviour is covered by `lib/algolia-unclaimed-logo.spec.ts`; here it
+// returns no records, so the check runs and finds nothing.
+vi.mock('./lib/algolia-unclaimed-logo', () => ({
+  createUnclaimedLogoReader: vi.fn(() => ({
+    indexName: (entity: string) => `test_${entity}`,
+    logos: vi.fn(() => Promise.resolve([])),
+  })),
+}));
 // Partial: the AECI-1509 watermark key constants stay real.
 vi.mock('./lib/home-stats', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/home-stats')>()),
