@@ -303,6 +303,7 @@ import {
 } from './lib/stripe-reconcile';
 import { SITEMAP_REBUILD_RUN_METRIC, runSitemapRebuild } from './lib/sitemap-rebuild';
 import { markSitemapDirty } from './lib/sitemap-store';
+import { apiCacheDriftDepsFrom } from './lib/api-cache-drift';
 
 /**
  * D1 client for cron/queue jobs (AECI-250). Background jobs have no user latency
@@ -2045,6 +2046,17 @@ async function runReconcileJob(env: Env, ctx: ExecutionContext): Promise<JobRunR
  *  `RESEND_API_KEY`/recipients logs `outcome:skipped`, and the PostHog metrics are
  *  the delivery backstop. Errors per check are captured, not thrown (the suite is
  *  best-effort), so reaching the catch is a pre-run crash. */
+/** The API's cached `CachedReads` entrypoint, when the runtime exposes the loopback. */
+function cachedReadsLoopback(ctx: ExecutionContext) {
+  return (
+    ctx as {
+      exports?: {
+        CachedReads?: Fetcher & { purgeCache(o: { tags?: string[] }): Promise<unknown> };
+      };
+    }
+  ).exports?.CachedReads;
+}
+
 async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRunReport> {
   const req = cronRequest('/cron/data-quality');
   const started = Date.now();
@@ -2064,6 +2076,10 @@ async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRu
       unclaimedLogoReader: createUnclaimedLogoReader(env),
       reviewMirror: createReviewMirrorDriftDeps(env),
       browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
+      // AECI-2259: the API-cache drift sample, through the `CachedReads` loopback.
+      ...(cachedReadsLoopback(ctx)
+        ? { apiCacheDrift: apiCacheDriftDepsFrom(cachedReadsLoopback(ctx)!) }
+        : {}),
     });
   } catch (error) {
     // The suite is itself best-effort, so a throw here is a pre-run crash (e.g. a

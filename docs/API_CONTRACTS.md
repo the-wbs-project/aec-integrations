@@ -921,6 +921,8 @@ export type ProductFacetsResponse = z.infer<typeof ProductFacetsResponseSchema>;
 
 #### `GET /api/products/:slug`
 
+**Cached in the API Worker (ADR 0060, AECI-2259).** This read and the default pair read (`GET /api/products/:slug/integrations/:otherSlug` with no query string) go through the `CachedReads` entrypoint. A 200 carries `Cache-Control: public, max-age=0, s-maxage=86400, stale-while-revalidate=60` and a `Cache-Tag`, and is purged by tag before any page purge. The response body is unchanged. The SSR `/api/*` passthrough rewrites both headers to `private, no-store`, so a browser never stores it. `CACHE_STRATEGY.md` §5, "The API response cache".
+
 Returns `vendor_facts: { company_size, ownership_type }` for the primary vendor, through the same display rule (AECI-1310).
 
 Get full product detail by slug. Hydration per §3.4, plus one derived scalar,
@@ -1499,8 +1501,10 @@ yields a valid **200 with empty defaults**, never a 500: the two single-card
 fields are `null`, the scalars are `0`, and the lists are `[]`. The same fallback
 applies per-field if a cached value has drifted from its schema.
 
-`Cache-Control: private, no-store` (per `CACHE_STRATEGY.md` §4 — API responses are
-never edge-cached; daily-freshness edge caching is owned by the SSR home route).
+`Cache-Control: private, no-store` (per `CACHE_STRATEGY.md` §4: the SSR Worker never
+edge-caches API JSON, and daily-freshness edge caching is owned by the SSR home route.
+Since ADR 0060 only `GET /api/products/:slug` and the default pair read are cached, and
+only in the API Worker's own cache).
 
 The coverage counts (`total_products` / `total_vendors` / `total_reviews` /
 `total_contributing_firms`) feed the home credibility strip (AECI-271 + AECI-284,

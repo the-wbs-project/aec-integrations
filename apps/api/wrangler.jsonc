@@ -467,10 +467,10 @@
     "staging": {
       "name": "aeci-api-staging",
       "workers_dev": false,
-      // AECI-2259 spike (ADR 0060, proposed): Workers Cache on the `CachedReads`
-      // entrypoint, staging only. The default entrypoint stays uncached: it handles every
-      // write and forwards the two URL-only public reads (`lib/api-cache.ts`). Demo and
-      // production get this block only after the staging hit rate is measured.
+      // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
+      // entrypoint. The default entrypoint stays uncached: it handles every write and
+      // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
+      // staging, demo and production envs (`api-cache.spec.ts` pins all three).
       "exports": {
         "default": { "type": "worker", "cache": { "enabled": false } },
         "CachedReads": { "type": "worker", "cache": { "enabled": true } },
@@ -788,6 +788,14 @@
     },
     "demo": {
       "name": "aeci-api-demo",
+      // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
+      // entrypoint. The default entrypoint stays uncached: it handles every write and
+      // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
+      // staging, demo and production envs (`api-cache.spec.ts` pins all three).
+      "exports": {
+        "default": { "type": "worker", "cache": { "enabled": false } },
+        "CachedReads": { "type": "worker", "cache": { "enabled": true } },
+      },
       "workers_dev": false,
       // The public showcase tier. Shares the single Supabase auth project (ADR 0017)
       // and the prod zone, but has its OWN D1, KV, queues and Algolia (`demo_*`)
@@ -1078,6 +1086,14 @@
     },
     "production": {
       "name": "aeci-api-production",
+      // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
+      // entrypoint. The default entrypoint stays uncached: it handles every write and
+      // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
+      // staging, demo and production envs (`api-cache.spec.ts` pins all three).
+      "exports": {
+        "default": { "type": "worker", "cache": { "enabled": false } },
+        "CachedReads": { "type": "worker", "cache": { "enabled": true } },
+      },
       "workers_dev": false,
       // AECI-839: run near the ENAM D1 primary, not the visitor's colo.
       "placement": { "region": "aws:us-east-1" },
