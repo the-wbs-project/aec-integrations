@@ -1,0 +1,94 @@
+# TEMPORARY (AECI-2016). Measures how often the scroll-restoration cases flake
+# with retries off and four workers. Removed before the PR merges.
+name: Flake hunt (AECI-2016)
+
+on:
+  push:
+    branches: [claude/project-thread-cfim1c]
+    paths:
+      - '.github/workflows/flake-hunt-aeci-2016.yml'
+      - 'apps/web/e2e/**'
+
+env:
+  NODE_VERSION: '24'
+  PNPM_VERSION: '10.33.0'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  hunt:
+    name: Flake hunt (${{ matrix.arm }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: whole-spec
+            grep: ''
+            repeat: 8
+          - arm: two-cases
+            grep: 'a term page: Back and Forward restore a position inside a page added|under reduced motion a section-nav click jumps instantly'
+            repeat: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @aeci/web build
+      - run: sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome.sources
+      - run: pnpm --filter @aeci/web exec playwright install --with-deps chromium
+      - run: printf 'SUPABASE_URL="https://ktuhnlypztujpsseujzx.supabase.co"\n' > apps/api/.dev.vars
+      - name: Boot dev:bound
+        run: |
+          nohup pnpm dev:bound > dev-bound.log 2>&1 &
+          for i in $(seq 1 120); do
+            if curl -fsS -o /dev/null --max-time 2 http://localhost:8788/api/health; then
+              echo "healthy after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          tail -200 dev-bound.log; exit 1
+      - name: Run
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:8788
+          PLAYWRIGHT_JSON_OUTPUT_NAME: results.json
+          GREP: ${{ matrix.grep }}
+        working-directory: apps/web
+        run: |
+          args=(e2e/scroll-restoration.spec.ts --repeat-each=${{ matrix.repeat }} --workers=4 --retries=0 --reporter=line,json)
+          if [ -n "$GREP" ]; then args+=(--grep "$GREP"); fi
+          pnpm exec playwright test "${args[@]}" || true
+      - name: Tally
+        if: ${{ !cancelled() }}
+        working-directory: apps/web
+        run: |
+          node -e '
+            const r = require("./results.json");
+            const tally = new Map();
+            const walk = (s, path) => {
+              for (const c of s.suites ?? []) walk(c, [...path, c.title]);
+              for (const sp of s.specs ?? []) for (const t of sp.tests) for (const res of t.results) {
+                const k = sp.title;
+                const e = tally.get(k) ?? { pass: 0, fail: 0, skip: 0, errors: [] };
+                if (res.status === "passed") e.pass++;
+                else if (res.status === "skipped") e.skip++;
+                else { e.fail++; e.errors.push((res.error?.message ?? res.status).replace(/\x1b\[[0-9;]*m/g, "").split("\n").slice(0, 12).join("\n")); }
+                tally.set(k, e);
+              }
+            };
+            walk(r, []);
+            for (const [k, e] of tally) console.log(`${e.fail ? "FLAKY" : "ok   "} pass=${e.pass} fail=${e.fail} skip=${e.skip}  ${k}`);
+            for (const [k, e] of tally) for (const m of e.errors) console.log(`\n--- ${k}\n${m}`);
+          '
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: flake-hunt-${{ matrix.arm }}
+          path: |
+            apps/web/test-results
+            apps/web/results.json
+          retention-days: 3
+          if-no-files-found: ignore
