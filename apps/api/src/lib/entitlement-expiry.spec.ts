@@ -774,7 +774,7 @@ describe('the 45-day notice content and recipients (AECI-1406, E6.3)', () => {
 
     expect(text).toContain('Managed is $25 a month or $250 a year per product.');
     expect(text).toContain('It covers 1 Managed subscription. It is not on a product yet.');
-    expect(text).toContain('A new version of the Managed plan agreement applies from');
+    expect(text).toContain('A new version of the Managed Plan Agreement applies from');
   });
 
   it('leaves the list price out when a license in the term is invoice-sourced (ruling B)', async () => {

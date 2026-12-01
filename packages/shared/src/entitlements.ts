@@ -207,7 +207,7 @@ export type ProductEditableField = keyof typeof PRODUCT_FIELD_CAPABILITIES;
  * AECI-614's `EXPIRY_SOON_DAYS`) that agreed by coincidence; consolidated here so
  * they cannot drift.
  *
- * 45 since AECI-1596 (counsel, 2026-11-04): the Managed plan agreement promises this
+ * 45 since AECI-1596 (counsel, 2026-11-04): the Managed Plan Agreement promises this
  * number, so it is no longer tunable on its own. A change needs the agreement text first.
  */
 export const EXPIRY_WARNING_DAYS = 45;

@@ -54,7 +54,7 @@ The `/legal/*` pages are public promises, and the two vendor agreements are acce
 - Does the change add a fact a legal page should state but does not contradict one? **MAJOR** until the text is in the PR or a linked legal issue exists under §27.2.
 - Did the plan carry a `decision` verdict, and is Chris's ruling recorded on the issue? An unruled `decision` is a **BLOCKER**: the work was not his to approve by building it.
 - Unsure whether a sentence is made false? Ask the legal agent (`docs/LEGAL_IMPACT_REVIEW.md` §6) and quote its answer in the finding. Its read does not replace Chris's ruling or counsel.
-- If the diff touches `apps/web/src/content/legal/`: `last_updated` moved; a version bump with archive and `## Change history` line when the document is in force; `LEGAL_AGREEMENT_CURRENT_VERSIONS` for the two agreements; the counsel step on the issue (`legal/README.md`). `docs/PRICING_RULES.md` and the Managed plan agreement still agree.
+- If the diff touches `apps/web/src/content/legal/`: `last_updated` moved; a version bump with archive and `## Change history` line when the document is in force; `LEGAL_AGREEMENT_CURRENT_VERSIONS` for the two agreements; the counsel step on the issue (`legal/README.md`). `docs/PRICING_RULES.md` and the Managed Plan Agreement still agree.
 
 ### Bugs and logic errors
 

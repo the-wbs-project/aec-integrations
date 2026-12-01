@@ -489,7 +489,7 @@ function parseQuantity(text: string): number | null {
               [class]="hintClass"
               i18n="@@vendor.billing.stripe.title.hint"
             >
-              We record your title with your acceptance of the Managed plan agreement.
+              We record your title with your acceptance of the Managed Plan Agreement.
             </p>
             @if (titleError(); as message) {
               <p
@@ -532,7 +532,7 @@ function parseQuantity(text: string): number | null {
           >
             <ng-container i18n="@@vendor.billing.stripe.agreement">
               On the Stripe page you accept the
-              <a [routerLink]="agreementHref" [class]="linkClass">Managed plan agreement</a>
+              <a [routerLink]="agreementHref" [class]="linkClass">Managed Plan Agreement</a>
               for these subscriptions.
             </ng-container>
             {{ ' ' }}

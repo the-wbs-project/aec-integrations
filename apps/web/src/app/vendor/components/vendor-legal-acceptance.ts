@@ -139,7 +139,7 @@ export function legalAcceptFailure(err: unknown): LegalAcceptFailure {
 export function legalDocumentTitle(document: VendorLegalPending['document']): string {
   return document === 'vendor_terms'
     ? $localize`:@@vendor.legalAccept.doc.vendorTerms:Vendor Terms`
-    : $localize`:@@vendor.legalAccept.doc.managedPlan:Managed plan agreement`;
+    : $localize`:@@vendor.legalAccept.doc.managedPlan:Managed Plan Agreement`;
 }
 
 /**
@@ -409,7 +409,7 @@ export function legalDocumentTitle(document: VendorLegalPending['document']): st
                       >
                     } @else {
                       <span i18n="@@vendor.legalAccept.label.managedPlan"
-                        >I have read and accept the Managed plan agreement, version
+                        >I have read and accept the Managed Plan Agreement, version
                         {{ it.version }}, on behalf of {{ companyName() }}.</span
                       >
                     }

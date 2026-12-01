@@ -1889,7 +1889,7 @@ function bulletBlock(items: readonly string[]): { text: string; html: string } {
 
 /**
  * `legal-terms-change` (AECI-1620, counsel Q3): the change notice for a published version
- * of the Vendor Terms or the Managed plan agreement, and since AECI-1969 (ruling 54) of the
+ * of the Vendor Terms or the Managed Plan Agreement, and since AECI-1969 (ruling 54) of the
  * Listing Accuracy Policy or the Review Guidelines, which the Vendor Terms incorporate. Both agreements' "Changes" sections
  * promise four things, so this always carries all four: the version and its effective
  * date, the summary of every material change, the absolute link to that fixed version,
@@ -2150,10 +2150,10 @@ export interface EntitlementExpirySubject {
   /** Card licenses Stripe will charge for again (AECI-1596). A card license flagged
    *  `cancel_at_term_end` ends on the date, so it does not count. */
   renewingLicenseCount: number;
-  /** A license accepted an older Managed plan agreement version (decision 9). */
+  /** A license accepted an older Managed Plan Agreement version (decision 9). */
   termsChange: boolean;
   /**
-   * The published Managed plan agreement version this renewal binds, when it differs from
+   * The published Managed Plan Agreement version this renewal binds, when it differs from
    * the version the renewing subscriptions carry (AECI-1690, the agreement's "Changes to
    * this agreement"). Absent: no published version binds, and only the `termsChange`
    * line shows.
@@ -2294,7 +2294,7 @@ export function sendEntitlementExpiringEmail(
   const newVersion = opts.newVersion ?? null;
   const terms =
     opts.termsChange && !newVersion
-      ? `A new version of the Managed plan agreement applies from ${date}.`
+      ? `A new version of the Managed Plan Agreement applies from ${date}.`
       : null;
   // AECI-1690, "Changes to this agreement": the notice names the version and its effective
   // date, summarizes every material change, links the archived text of that version, and
@@ -2304,7 +2304,7 @@ export function sendEntitlementExpiringEmail(
       ? `${site}${legalVersionPagePath('managed_plan', newVersion.version)}`
       : null;
   const versionLead = newVersion
-    ? `Version ${newVersion.version} of the Managed plan agreement ${newVersion.inForce ? 'took' : 'takes'} effect on ${formatLongDay(newVersion.effectiveDay)}. It applies to your subscriptions from the renewal on ${date}.`
+    ? `Version ${newVersion.version} of the Managed Plan Agreement ${newVersion.inForce ? 'took' : 'takes'} effect on ${formatLongDay(newVersion.effectiveDay)}. It applies to your subscriptions from the renewal on ${date}.`
     : null;
   const versionPdf = newVersion?.pdfBase64
     ? `A PDF copy of version ${newVersion.version} is attached so you can save it.`
@@ -2800,7 +2800,7 @@ export interface LicenseGrantPendingSubject {
   source: string;
   /** The grant's term end, ISO. */
   endsAt: string;
-  /** The Managed plan agreement version the accept will name. */
+  /** The Managed Plan Agreement version the accept will name. */
   termsVersion: string;
   dedupeKey: string;
 }
@@ -2826,7 +2826,7 @@ function grantPendingContent(
     opts.source === 'invoice'
       ? `${one ? 'It is' : 'They are'} covered by your invoice.`
       : `${one ? 'It is' : 'They are'} complimentary. There is nothing to pay.`;
-  const accept = `${one ? 'It does' : 'They do'} not start until an owner accepts the Managed plan agreement, version ${opts.termsVersion}, on the Billing tab of the vendor portal. Open Billing, read the agreement, tick the box and accept.`;
+  const accept = `${one ? 'It does' : 'They do'} not start until an owner accepts the Managed Plan Agreement, version ${opts.termsVersion}, on the Billing tab of the vendor portal. Open Billing, read the agreement, tick the box and accept.`;
   const lapse = `If nobody accepts by ${date}, the grant ends unused.`;
   const paragraphs = [lead, how, accept, lapse];
   const subject = reminder
@@ -4875,7 +4875,7 @@ export interface StripeReconcileChangeSummary {
   acceptanceBackfilled: boolean;
   /** The run set the empty billing email to the buyer's, as the checkout webhook would. */
   billingEmailBackfilled: boolean;
-  /** The Managed plan agreement version the monthly catch-up bound (AECI-1690). Absent or
+  /** The Managed Plan Agreement version the monthly catch-up bound (AECI-1690). Absent or
    *  `null`: none. */
   termsBound?: string | null;
 }

@@ -227,18 +227,18 @@ describe('the acceptance screen in the portal shell (AECI-1677)', () => {
       expect(squash(text(q(f, 'legal-accept')))).toBe(
         squash(
           [
-            'Managed plan agreement, version 1.1, is ready for you to accept',
-            'Version 1.1 of the Managed plan agreement takes effect on Jan 31, 2027. Because your company pays monthly, we ask an owner seat to accept it here.',
+            'Managed Plan Agreement, version 1.1, is ready for you to accept',
+            'Version 1.1 of the Managed Plan Agreement takes effect on Jan 31, 2027. Because your company pays monthly, we ask an owner seat to accept it here.',
             'What changes',
             'Refunds for an annual subscription are pro rata for unused whole months.',
-            'Read version 1.1 of the Managed plan agreement (opens in a new tab)',
+            'Read version 1.1 of the Managed Plan Agreement (opens in a new tab)',
             'Your name',
             'We have no name on file for your seat. We record it with your acceptance.',
             'Your title',
             'We record your title with your acceptance.',
             'Company legal name',
             'The registered name of the company you accept for.',
-            `I have read and accept the Managed plan agreement, version 1.1, on behalf of ${COMPANY}.`,
+            `I have read and accept the Managed Plan Agreement, version 1.1, on behalf of ${COMPANY}.`,
             'Accept version 1.1',
             'Not now',
             'You can keep using the portal. We ask again on your next visit.',

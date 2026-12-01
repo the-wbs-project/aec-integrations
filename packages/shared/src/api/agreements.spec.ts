@@ -159,7 +159,7 @@ describe('portalAcceptanceLabel (AECI-1677)', () => {
         .replace('the company named above', 'Bentley'),
     );
     expect(portalAcceptanceLabel('managed_plan', '1.2', 'Bentley')).toBe(
-      'I have read and accept the Managed plan agreement, version 1.2, on behalf of Bentley.',
+      'I have read and accept the Managed Plan Agreement, version 1.2, on behalf of Bentley.',
     );
   });
 });

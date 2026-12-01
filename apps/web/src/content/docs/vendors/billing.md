@@ -3,7 +3,7 @@ title: Billing
 description: How Managed subscriptions work on AEC Integrations. What a subscription costs, paying by card, adding subscriptions, managing billing in Stripe, renewal and cancelling, refunds, failed payments, the Billing tab, and what happens when a subscription ends.
 section: vendors
 order: 12
-last_updated: November 24, 2026
+last_updated: December 1, 2026
 ---
 
 Managed is sold as subscriptions. One subscription puts one product on Managed. Your company's subscriptions are held on its billing account. Owners see them on the **Billing** tab and put each one on a product.
@@ -27,7 +27,7 @@ Only an owner can pay. On the **Billing** tab, the **Pay by card** panel takes y
 3. Check **Your title**. The field is filled in from your claim when you made one, and you must have a title in it. We record it with your acceptance of the agreement.
 4. If the subscriptions you are buying plus the unused subscriptions already in your pool exceed the products without one, the panel warns you. It says how many subscriptions would not be on any product. Tick the box to confirm you understand. You pay for every new subscription from today, even one that is not on a product.
 5. Choose **Continue to Stripe**.
-6. On the Stripe page, enter your card and billing address. Tick the box to accept the [Managed plan agreement](/legal/managed-plan-agreement). The page repeats the renewal terms and the agreement's limit of liability above the Pay button. If you have a discount code, enter it there.
+6. On the Stripe page, enter your card and billing address. Tick the box to accept the [Managed Plan Agreement](/legal/managed-plan-agreement). The page repeats the renewal terms and the agreement's limit of liability above the Pay button. If you have a discount code, enter it there.
 7. Pay. Stripe emails you a receipt and sends you back to the Billing tab.
 
 Prices do not include tax. Stripe adds sales tax where it applies, and shows it before you pay and on the receipt. You can add your company's tax ID on the Stripe page.
@@ -84,7 +84,7 @@ If we charged you in error, we reverse it whenever you tell us, with no 14-day l
 
 A refund ends the subscriptions it paid for, and their products move to Free. The money goes back to the payment method you paid with. Your card's own dispute rights are not affected.
 
-If we end your subscriptions after suspending your company's account, a different rule applies. We refund the unused part of the term, less the fees for the period you used and our documented cost, and we send you an itemized statement. The [Managed plan agreement](/legal/managed-plan-agreement) sets out the terms.
+If we end your subscriptions after suspending your company's account, a different rule applies. We refund the unused part of the term, less the fees for the period you used and our documented cost, and we send you an itemized statement. The [Managed Plan Agreement](/legal/managed-plan-agreement) sets out the terms.
 
 ## If a payment fails
 
@@ -98,7 +98,7 @@ Owners see a **Billing** tab in the vendor portal. Members do not. It has these 
 
 - **Subscriptions waiting for you.** Shown only while we have granted your company subscriptions that no owner has accepted yet. See "Accept a subscription we grant" below.
 - **Billing email.** Subscription, payment, renewal notice and plan-end emails go to this address and to every seat. Choose **Change** to set it. Leave it empty and save to remove it. The change is recorded on your **Changes** tab. The address itself is not shown there. AEC Integrations can also set or remove it for you, and that change is recorded there too. If it is empty when you first pay by card, it is set to the email you gave Stripe.
-- **Company legal name.** Your company's full legal name. We record it when an owner accepts the Managed plan agreement. A claim fills it in when you first claim, and only while it is empty. Choose **Change** to correct it. Leave it empty and save to remove it. The change is recorded on your **Changes** tab. AEC Integrations can also set or remove it for you.
+- **Company legal name.** Your company's full legal name. We record it when an owner accepts the Managed Plan Agreement. A claim fills it in when you first claim, and only while it is empty. Choose **Change** to correct it. Leave it empty and save to remove it. The change is recorded on your **Changes** tab. AEC Integrations can also set or remove it for you.
 - **Pay by card**, or **Your Stripe plan** once you have one. It shows how many subscriptions it holds, whether it is billed yearly or monthly, and when it renews or ends. **Add subscriptions** and **Manage billing in Stripe** are here.
 - **At a glance.** A card that counts your live subscriptions: how many are on a product and how many are unassigned. It also shows how many of your products are on Free, and how many subscriptions come off at renewal, when either count is above zero.
 - **Subscriptions.** One subscription covers one product. Each row shows the source, the product, the start and end dates, the status and your reference, such as an invoice or purchase order number. A subscription with no product reads **In pool, not assigned**. A monthly subscription paid by card has no end date. The status reads **Live**, or **Ends soon** when an invoice or complimentary subscription ends within 45 days. A subscription set to end at the end of its term also shows **Cancels at term end**. Subscriptions that have ended sit below the table under **Ended subscriptions**, closed until you open it. There, the end date is the day the subscription actually ended, and the status says why, such as **Ended, released** or **Ended, lapsed**.
@@ -108,10 +108,10 @@ Owners see a **Billing** tab in the vendor portal. Members do not. It has these 
 
 When we grant your company subscriptions, at no charge or against your invoice, they wait for an owner to accept them. Nothing changes on your listings until then. Each owner gets an email, and one reminder a week later.
 
-1. Open the **Billing** tab. The **Subscriptions waiting for you** panel shows each grant: how many subscriptions, the source, the dates, and the version of the Managed plan agreement that applies to it.
+1. Open the **Billing** tab. The **Subscriptions waiting for you** panel shows each grant: how many subscriptions, the source, the dates, and the version of the Managed Plan Agreement that applies to it.
 2. Read the agreement. The link opens that version.
 3. Check **Your title**. We record it with your acceptance.
-4. Tick the box to accept the Managed plan agreement, then choose **Accept**.
+4. Tick the box to accept the Managed Plan Agreement, then choose **Accept**.
 
 The subscriptions land in your pool, unassigned, and we email you how many you have. Then put each one on a product. A grant that gives back subscriptions we ended puts each one back on its product, unless that product already has one.
 

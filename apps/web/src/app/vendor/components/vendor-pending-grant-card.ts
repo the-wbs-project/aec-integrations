@@ -301,7 +301,7 @@ export function grantAcceptFailure(err: unknown): GrantAcceptFailure {
               [class]="errorClass"
               i18n="@@vendor.billing.grantPending.acceptError"
             >
-              Tick the box to accept the Managed plan agreement.
+              Tick the box to accept the Managed Plan Agreement.
             </p>
           }
         </div>
@@ -426,7 +426,7 @@ export class VendorPendingGrantCard {
 
   protected readonly versionLabel = computed(() => {
     const version = this.grant().terms_version;
-    return $localize`:@@vendor.billing.grantPending.version:Managed plan agreement, version ${version}:VERSION:`;
+    return $localize`:@@vendor.billing.grantPending.version:Managed Plan Agreement, version ${version}:VERSION:`;
   });
 
   protected id(key: string): string {

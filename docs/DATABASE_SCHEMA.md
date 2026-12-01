@@ -142,14 +142,14 @@ Tables grouped by domain:
 - `billing_accounts` — one per vendor; the account Managed subscriptions are sold on (§8.6b, AECI-1350)
 - `licenses` — one Managed slot on a billing account, optionally assigned to a product (§8.6c, AECI-1350)
 - `license_grants` — an AECi grant of subscriptions, waiting for an owner's accept or a recorded signed deal; no license exists until it activates (§8.6h, AECI-1615)
-- `legal_versions` — one announced version of the Vendor Terms, the Managed plan agreement, the Terms of Service or the Privacy Policy: summary, the two operator answers, and the PDF fingerprint (§8.6i, AECI-1688, AECI-1637)
+- `legal_versions` — one announced version of the Vendor Terms, the Managed Plan Agreement, the Terms of Service or the Privacy Policy: summary, the two operator answers, and the PDF fingerprint (§8.6i, AECI-1688, AECI-1637)
 - `legal_notice_deliveries` — where each company's change notice for a published legal version stands: queued, delivered, no recipients, dropped or expired (§8.6j, AECI-1620)
 - `legal_notice_reader_deliveries` — where each account's change notice for a published Terms of Service or Privacy Policy version stands (§8.6l, AECI-1637)
 - `terms_acceptances` — one acceptance of one Terms of Service version, by sign-in line or, for a rights-reducing version, by a ticked box; evidence that survives account deletion, pruned six years after it (§8.6k, AECI-1637, AECI-1718)
 - `license_release_requests` — an owner's request to unassign a subscription before its term ends, decided by AECi (§8.6e, AECI-1373)
 - `product_proposals` — a new product promote found under an owned vendor, held for the owner to accept or decline (§8.6f, AECI-1416)
 - `stripe_events` — one row per Stripe webhook event handled; the idempotency ledger (§8.6g, AECI-1500)
-- `agreement_acceptances` — one acceptance of one version of the vendor terms or the Managed plan agreement; evidence that survives erasure (§8.6d, AECI-1362)
+- `agreement_acceptances` — one acceptance of one version of the vendor terms or the Managed Plan Agreement; evidence that survives erasure (§8.6d, AECI-1362)
 - `vendor_seat_invites` — pending self-serve seat invites; an INTENT, never an account — Stage 2 (AECI-664)
 - `integration_field_challenges` — a vendor's contest of one integration field; a request, never the value (§8.7, AECI-1008)
 - `integration_vendor_links` — each endpoint vendor's own listing and docs link on an integration; web links, never permissions (§8.8, AECI-1007)
@@ -3161,7 +3161,7 @@ create table license_grants (
   reference text,
   notes text,                      -- AECi's internal note; never shown to the vendor
   items_json text not null default '[]', -- ban-term items: [{ ended_license_id, product_id, ends_at }]
-  terms_version text not null,     -- the Managed plan agreement version current at create; governs the whole term
+  terms_version text not null,     -- the Managed Plan Agreement version current at create; governs the whole term
   status text not null,            -- LICENSE_GRANT_STATUSES: 'pending_acceptance' | 'accepted' | 'withdrawn' | 'expired'; NO CHECK
   granted_by text,                 -- a profiles.id; NO FK
   acceptance_id text,              -- the agreement_acceptances.id that activated it; NO FK
@@ -3210,7 +3210,7 @@ create index license_grants_account_idx on license_grants(billing_account_id);
 
 ### 8.6i `legal_versions` (AECI-1688, migration `0119_violet_warpath`)
 
-One version of the Vendor Terms, the Managed plan agreement, the Terms of Service, the Privacy
+One version of the Vendor Terms, the Managed Plan Agreement, the Terms of Service, the Privacy
 Policy or, since AECI-1969 (ruling 54), the Listing Accuracy Policy or the Review Guidelines
 that an operator published on `/admin/legal` before it takes effect (`STAGE_1_SPEC.md` §27.5, `ADMIN_PANEL_SPEC.md` §5.22,
 ADR 0054). A row is the record that the version was announced: its summary, the operator's two

@@ -351,7 +351,7 @@ export function createGrantLicensesHandler(
       if (deal.version_named !== termsVersion) {
         throw signedDealRefusal(
           'version_named',
-          `The deal must name the current Managed plan agreement, version ${termsVersion}. A substituted version needs a new acceptance.`,
+          `The deal must name the current Managed Plan Agreement, version ${termsVersion}. A substituted version needs a new acceptance.`,
         );
       }
       dealSignedAt = toIsoTimestamp(deal.signed_at);

@@ -33,7 +33,7 @@ type Load =
         <p [class]="c.caption" i18n="@@admin.legal.acceptances.lead">
           Each version that is in force, dated or published, and the companies that hold an
           acceptance of it or a later version. An acceptance of a draft never counts. Vendor Terms
-          count every company with a seat. The Managed plan agreement counts companies with a live
+          count every company with a seat. The Managed Plan Agreement counts companies with a live
           monthly card subscription.
         </p>
       </div>
@@ -129,7 +129,7 @@ export class AdminLegalAcceptanceStatus {
     const version = v.version;
     return v.document === 'vendor_terms'
       ? $localize`:@@admin.legal.acceptances.titleTerms:Vendor Terms, version ${version}:VERSION:`
-      : $localize`:@@admin.legal.acceptances.titleManaged:Managed plan agreement, version ${version}:VERSION:`;
+      : $localize`:@@admin.legal.acceptances.titleManaged:Managed Plan Agreement, version ${version}:VERSION:`;
   }
 
   protected statusOf(v: AdminLegalAcceptanceVersion): string {

@@ -436,7 +436,7 @@ function requireStripe(
 
 /**
  * The text beside Stripe's required terms box (`custom_text.terms_of_service_acceptance`,
- * Markdown links allowed). The exact words the Managed plan agreement quotes for its box
+ * Markdown links allowed). The exact words the Managed Plan Agreement quotes for its box
  * (`managed-plan-agreement.md`, "How you accept"), so the evidence matches the contract.
  */
 export function managedPlanAgreementMessage(base: string): string {
@@ -565,7 +565,7 @@ export function createStripeCheckoutHandler(
     const customerId =
       account.stripeCustomerId ?? (await linkCustomer(c, db, stripe, account, now, unused));
 
-    // AECI-1689: the Managed plan agreement version in force now. A published upcoming
+    // AECI-1689: the Managed Plan Agreement version in force now. A published upcoming
     // version is the one the Checkout page's link shows from its effective moment.
     const inForce = await loadLegalInForce(db, now);
     const metadata = {

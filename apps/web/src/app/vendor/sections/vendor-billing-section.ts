@@ -117,7 +117,7 @@ function documentLabel(document: string): string {
     case 'vendor_terms':
       return $localize`:@@vendor.billing.doc.vendorTerms:Vendor terms`;
     case 'managed_plan':
-      return $localize`:@@vendor.billing.doc.managedPlan:Managed plan agreement`;
+      return $localize`:@@vendor.billing.doc.managedPlan:Managed Plan Agreement`;
     default:
       return document;
   }
@@ -393,7 +393,7 @@ function documentLabel(document: string): string {
                   i18n="@@vendor.billing.grantPending.intro"
                 >
                   AEC Integrations granted your company these subscriptions. Each one starts only
-                  when an owner accepts the Managed plan agreement for it. Until then, nothing
+                  when an owner accepts the Managed Plan Agreement for it. Until then, nothing
                   changes on your listings.
                 </p>
                 <div

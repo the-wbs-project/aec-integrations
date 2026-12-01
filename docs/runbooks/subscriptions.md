@@ -109,7 +109,7 @@ the click. A firing therefore means a bug in the bind, or a version set by hand.
 
 Not an alert. A vendor asks for a refund by email. Ruling: a full refund within 14 days of the first
 charge or of a renewal charge, and none after, except where applicable law provides otherwise
-(Managed plan agreement, "Refunds"; `docs/PRICING_RULES.md` §5).
+(Managed Plan Agreement, "Refunds"; `docs/PRICING_RULES.md` §5).
 
 **A charge we made in error is different.** A double charge, a wrong amount, or a charge after a
 cancellation took effect is always reversed, with no 14-day limit. Refund that payment in full
@@ -166,7 +166,7 @@ month, and the same confirmation goes.
 
 Not an alert. A company gives up its claim, or loses its last seat without a termination: an owner asks us,
 the last seat is removed, or the last account is deleted. Ruling (Chris, 2026-10-28, AECI-1516; the
-Managed plan agreement, "If you give up your claim"): its subscriptions run to the end of the paid term,
+Managed Plan Agreement, "If you give up your claim"): its subscriptions run to the end of the paid term,
 do not renew, and are not refunded. Nothing does this automatically. A seat removal writes nothing
 in billing (`VENDOR_SIGNUP_PROCESS.md` decision 15). Only a termination cancels by itself, and it cancels
 at once ("Vendor suspension and termination"), which a give-up never does.
@@ -538,7 +538,7 @@ gh secret delete STRIPE_WEBHOOK_SECRET
    sits above the terms box on Stripe's page, the invoice PDF carries the renewal footer, and each
    cancel sends `renewal-cancelled`. A customer linked before AECI-1596 has no footer, and no
    backfill exists, so rehearse with a new vendor. Production had no Stripe customers at that date. Record the run in `STAGE_2_1_REHEARSAL.md` style.
-5. **Get the lawyer read** of the Managed plan agreement, including the tax line. If counsel
+5. **Get the lawyer read** of the Managed Plan Agreement, including the tax line. If counsel
    changes the text, bump the version in both registries and append `1.0` to
    `LEGAL_AGREEMENT_KNOWN_VERSIONS` (`packages/shared/src/api/agreements.ts`).
 6. **Promote to production** as usual. The promote pushes the two `_PRODUCTION` secrets and creates
@@ -634,7 +634,7 @@ taking back a grant nobody should accept. Since AECI-1615 (2026-11-10, counsel Q
 Use this only when a person with authority for the vendor has signed a deal that names the Managed plan
 agreement by version and date and says that signing accepts it.
 
-1. Have the signed deal open. Check it names the current Managed plan agreement version. The grant form
+1. Have the signed deal open. Check it names the current Managed Plan Agreement version. The grant form
    refuses any other version, because a substituted version needs a new acceptance.
 2. Open the vendor at `/admin/vendors/:id?tab=billing` and choose **Grant subscriptions**.
 3. Fill in the grant as usual: number, source, dates, reference and notes.

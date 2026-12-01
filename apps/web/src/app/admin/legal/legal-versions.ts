@@ -496,7 +496,7 @@ export class AdminLegalVersions {
       case 'vendor_terms':
         return $localize`:@@admin.legal.doc.vendorTerms:Vendor Terms`;
       case 'managed_plan':
-        return $localize`:@@admin.legal.doc.managedPlan:Managed plan agreement`;
+        return $localize`:@@admin.legal.doc.managedPlan:Managed Plan Agreement`;
       // AECI-1637: the reader documents publish here too.
       case 'terms':
         return $localize`:@@admin.legal.doc.terms:Terms of Service`;
