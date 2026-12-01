@@ -51,7 +51,9 @@ import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
  * Opening the form focuses the reason, and Cancel or Escape returns focus to Withdraw.
  * Escape does nothing while the request runs (AECI-2124). A refusal
  * focuses its message, because the confirm button was disabled while the request ran
- * and a disabled button drops focus.
+ * and a disabled button drops focus. A withdraw closes the confirm and the refetch
+ * removes Withdraw, so the host moves focus to the Grants heading, if it was lost
+ * (AECI-2001).
  */
 @Component({
   selector: 'aec-license-grant-actions',

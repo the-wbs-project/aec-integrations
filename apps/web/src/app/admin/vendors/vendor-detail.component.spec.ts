@@ -703,7 +703,7 @@ describe('VendorDetail', () => {
       );
       api.getBilling.mockClear();
       api.listAudit.mockClear();
-      fixture.componentInstance['onLicenseChanged']();
+      fixture.componentInstance['onLicenseChanged']('admin-vendor-billing-licenses');
       await settle();
       expect(api.getBilling).toHaveBeenCalledTimes(1);
       expect(api.listAudit).toHaveBeenCalledTimes(1);
@@ -1783,5 +1783,280 @@ describe('VendorDetail seat revoke focus (AECI-2112)', () => {
     buttonByText(el, 'Confirm removal')!.click();
     await rerender(fixture);
     expect(document.activeElement?.id).toBe(`seat-revoke-failed-${SEAT_ID}`);
+  });
+});
+
+describe('VendorDetail success focus (AECI-2001)', () => {
+  const LICENSE_ID = '00000000-0000-4000-8000-0000000000c1';
+  const GRANT_ID = '00000000-0000-4000-8000-0000000000a1';
+
+  async function rerender(fixture: { detectChanges(): void }) {
+    for (let i = 0; i < 3; i++) {
+      fixture.detectChanges();
+      await settle();
+    }
+    fixture.detectChanges();
+  }
+  function type(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    field.value = value;
+    field.dispatchEvent(new Event('input'));
+  }
+  function makeLicense(live = true) {
+    return {
+      id: LICENSE_ID,
+      source: 'invoice' as const,
+      starts_at: '2026-10-01T00:00:00.000Z',
+      ends_at: '2027-09-30T00:00:00.000Z',
+      ended_at: live ? null : '2026-12-01T00:00:00.000Z',
+      end_reason: live ? null : ('revoked' as const),
+      live,
+      reference: 'PO-77',
+      assigned_product: null,
+      assigned_at: null,
+      release_at_renewal: false,
+      cancel_at_term_end: false,
+      cancel_reason: null,
+      stripe_subscription_id: null,
+      terms_version: null,
+      granted_by: null,
+      created_at: '2026-10-01T00:00:00.000Z',
+    };
+  }
+  function makeGrant(status: 'pending_acceptance' | 'withdrawn') {
+    return {
+      id: GRANT_ID,
+      kind: 'grant' as const,
+      status,
+      source: 'complimentary' as const,
+      quantity: 2,
+      starts_at: null,
+      ends_at: '2027-06-30T00:00:00.000Z',
+      reference: null,
+      notes: null,
+      terms_version: '1.1',
+      items: [],
+      granted_by: 'admin-1',
+      acceptance_id: null,
+      acceptance_method: null,
+      decided_at: null,
+      decided_by: null,
+      withdraw_reason: null,
+      created_at: '2026-11-10T00:00:00.000Z',
+      updated_at: '2026-11-10T00:00:00.000Z',
+    };
+  }
+  /** The Billing tab's write client, as `setup` provided it. Methods added here are
+   *  seen by the controls, because `useValue` hands them this same object. */
+  function licensesApi(): Record<string, ReturnType<typeof vi.fn>> {
+    return TestBed.inject(AdminLicensesApi) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  }
+
+  it('a provision keeps the page on screen and focus on "Add a seat"', async () => {
+    const api = makeApiMock(makeVendor());
+    const provision = {
+      provisionSeat: vi.fn(async () => ({
+        user_id: SEAT_ID,
+        vendor_id: VENDOR_ID,
+        email: 'ops@mindcloud.example',
+        identity_outcome: 'invited' as const,
+        seat_created: true,
+        seat_owner: true,
+        banned: false,
+        noop: false,
+        entitlement_granted: false as const,
+        verified: false,
+        is_pure_connector_vendor: false,
+        product_roles: { application: 3, connector: 1, hybrid: 0, total: 4 },
+      })),
+    };
+    const { el, fixture } = await setup(api, provision);
+    const control = el.querySelector('aec-provision-seat-control')!;
+    // Hold the refetch, as a real network does, so a "Loading" swap would render.
+    let resolveVendor!: (v: AdminVendorDetail) => void;
+    api.getVendor.mockReturnValue(new Promise((r) => (resolveVendor = r)));
+    buttonByText(el, 'Add a seat')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLInputElement>('input[type="email"]')!, 'ops@mindcloud.example');
+    fixture.detectChanges();
+    buttonByText(el, 'Add the seat')!.click();
+    await rerender(fixture);
+
+    // Mid-refetch: the same control instance, so the page never blanked to "Loading".
+    expect(el.querySelector('aec-provision-seat-control')).toBe(control);
+    expect(document.activeElement?.textContent?.trim()).toBe('Add a seat');
+
+    resolveVendor(makeVendor());
+    await rerender(fixture);
+    expect(api.getVendor).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('aec-provision-seat-control')).toBe(control);
+    expect(document.activeElement?.textContent?.trim()).toBe('Add a seat');
+  });
+
+  it('a failed refetch after a provision says the roster may be stale, and retries', async () => {
+    const api = makeApiMock(makeVendor());
+    const provision = {
+      provisionSeat: vi.fn(async () => ({
+        user_id: SEAT_ID,
+        vendor_id: VENDOR_ID,
+        email: 'ops@mindcloud.example',
+        identity_outcome: 'invited' as const,
+        seat_created: true,
+        seat_owner: true,
+        banned: false,
+        noop: false,
+        entitlement_granted: false as const,
+        verified: false,
+        is_pure_connector_vendor: false,
+        product_roles: { application: 3, connector: 1, hybrid: 0, total: 4 },
+      })),
+    };
+    const { el, fixture } = await setup(api, provision);
+    api.getVendor.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
+    buttonByText(el, 'Add a seat')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLInputElement>('input[type="email"]')!, 'ops@mindcloud.example');
+    fixture.detectChanges();
+    buttonByText(el, 'Add the seat')!.click();
+    await rerender(fixture);
+
+    const notice = el.querySelector('[data-testid="seats-refresh-failed"]');
+    expect(notice?.getAttribute('role')).toBe('alert');
+    expect(notice?.textContent).toContain('It may be out of date.');
+    expect(document.activeElement?.textContent?.trim()).toBe('Add a seat');
+
+    buttonByText(el, 'Reload the seat list')!.click();
+    await rerender(fixture);
+    expect(api.getVendor).toHaveBeenCalledTimes(3);
+    expect(el.querySelector('[data-testid="seats-refresh-failed"]')).toBeNull();
+  });
+
+  it('a return applies the committed ownership even when the refetch fails', async () => {
+    const api = makeApiMock(makeVendor({ owned_at: '2026-10-01T00:00:00.000Z', seats: [] }));
+    (api as unknown as Record<string, unknown>)['returnRecords'] = vi.fn(async () => ({
+      vendor_id: VENDOR_ID,
+      owned_at: null,
+      product_ids: [],
+      integration_ids: [],
+      evidenced_pair_ids: [],
+      contests_rerouted: 0,
+      discarded_proposal_ids: [],
+    }));
+    const { el, fixture } = await setup(api);
+    api.getVendor.mockRejectedValue(new HttpErrorResponse({ status: 500 }));
+
+    buttonByText(el, 'Return records to AECi')!.click();
+    await rerender(fixture);
+    type(el.querySelector('aec-return-records-control form textarea')!, 'Approved by mistake');
+    fixture.detectChanges();
+    buttonByText(el, 'Return the records')!.click();
+    await rerender(fixture);
+
+    expect(buttonByText(el, 'Return records to AECi')).toBeUndefined();
+    expect(el.textContent).toContain("AECi owns this vendor's records");
+    expect(document.activeElement?.id).toBe('admin-vendor-ownership');
+  });
+
+  it('a return moves focus to the Record ownership heading', async () => {
+    const api = makeApiMock(makeVendor({ owned_at: '2026-10-01T00:00:00.000Z', seats: [] }));
+    const returnRecords = vi.fn(async () => ({
+      vendor_id: VENDOR_ID,
+      owned_at: null,
+      product_ids: [],
+      integration_ids: [],
+      evidenced_pair_ids: [],
+      contests_rerouted: 0,
+      discarded_proposal_ids: [],
+    }));
+    (api as unknown as Record<string, unknown>)['returnRecords'] = returnRecords;
+    const { el, fixture } = await setup(api);
+    api.getVendor.mockResolvedValue(makeVendor({ owned_at: null, seats: [] }));
+
+    buttonByText(el, 'Return records to AECi')!.click();
+    await rerender(fixture);
+    const form = el.querySelector('aec-return-records-control form')!;
+    type(form.querySelector('textarea')!, 'Approved by mistake');
+    fixture.detectChanges();
+    buttonByText(el, 'Return the records')!.click();
+    await rerender(fixture);
+
+    expect(returnRecords).toHaveBeenCalled();
+    expect(buttonByText(el, 'Return records to AECi')).toBeUndefined();
+    expect(document.activeElement?.id).toBe('admin-vendor-ownership');
+  });
+
+  it('a row revoke that leaves the row no action moves focus to the Subscriptions heading', async () => {
+    const api = makeApiMock(makeVendor());
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense()] }));
+    const { el, fixture } = await setup(api, { provisionSeat: vi.fn() }, 'billing');
+    licensesApi()['updateLicense'] = vi.fn(async () => ({ license: makeLicense(false) }));
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense(false)] }));
+
+    const row = el.querySelector<HTMLElement>('aec-license-row-actions')!;
+    buttonByText(row, 'Revoke')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLTextAreaElement>(`#license-${LICENSE_ID}-license-reason`)!, 'Unpaid');
+    fixture.detectChanges();
+    buttonByText(el, 'Confirm revoke')!.click();
+    await rerender(fixture);
+
+    expect(buttonByText(el, 'Revoke')).toBeUndefined();
+    expect(document.activeElement?.id).toBe('admin-vendor-billing-licenses');
+  });
+
+  it('a clean bulk run moves focus to the Subscriptions heading', async () => {
+    const api = makeApiMock(makeVendor());
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense()] }));
+    const { el, fixture } = await setup(api, { provisionSeat: vi.fn() }, 'billing');
+    licensesApi()['updateLicense'] = vi.fn(async () => ({ license: makeLicense(false) }));
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense(false)] }));
+
+    el.querySelector<HTMLInputElement>('[data-testid="billing-select-row"]')!.click();
+    await rerender(fixture);
+    const bar = el.querySelector<HTMLElement>('[data-testid="billing-bulk-bar"]')!;
+    buttonByText(bar, 'Revoke')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLTextAreaElement>(`#vendor-${VENDOR_ID}-bulk-reason`)!, 'Ended');
+    fixture.detectChanges();
+    buttonByText(el, 'Revoke 1 subscription')!.click();
+    await rerender(fixture);
+
+    expect(el.querySelector('[data-testid="billing-bulk-bar"]')).toBeNull();
+    expect(document.activeElement?.id).toBe('admin-vendor-billing-licenses');
+  });
+
+  it('a withdraw moves focus to the Grants heading', async () => {
+    const api = makeApiMock(makeVendor());
+    api.getBilling.mockResolvedValue(makeBilling({ grants: [makeGrant('pending_acceptance')] }));
+    const { el, fixture } = await setup(api, { provisionSeat: vi.fn() }, 'billing');
+    licensesApi()['withdrawLicenseGrant'] = vi.fn(async () => ({
+      grant: makeGrant('withdrawn'),
+    }));
+    api.getBilling.mockResolvedValue(makeBilling({ grants: [makeGrant('withdrawn')] }));
+
+    buttonByText(el, 'Withdraw')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLTextAreaElement>('[data-testid="grant-withdraw-reason"]')!, 'Typo');
+    fixture.detectChanges();
+    buttonByText(el, 'Confirm withdraw')!.click();
+    await rerender(fixture);
+
+    expect(buttonByText(el, 'Withdraw')).toBeUndefined();
+    expect(document.activeElement?.id).toBe('admin-vendor-billing-grants');
+  });
+
+  it('never pulls focus back from where the operator moved it', async () => {
+    const api = makeApiMock(makeVendor());
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense()] }));
+    const { el, fixture } = await setup(api, { provisionSeat: vi.fn() }, 'billing');
+    let resolveBilling!: (b: AdminVendorBillingResponse) => void;
+    api.getBilling.mockReturnValue(new Promise((r) => (resolveBilling = r)));
+
+    void fixture.componentInstance['onLicenseChanged']('admin-vendor-billing-licenses');
+    const elsewhere = el.querySelector<HTMLButtonElement>('aec-license-row-actions button')!;
+    elsewhere.focus();
+    resolveBilling(makeBilling({ licenses: [makeLicense()] }));
+    await rerender(fixture);
+
+    expect(document.activeElement).toBe(elsewhere);
   });
 });

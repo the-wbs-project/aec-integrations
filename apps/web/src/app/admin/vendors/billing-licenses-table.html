@@ -167,7 +167,8 @@
 <!-- ── Licenses ────────────────────────────────────────────────────────── -->
 @if (account()) {
 <section [class]="panelClass" aria-labelledby="admin-vendor-billing-licenses">
-  <!-- tabindex="-1": a ban-term grant that hides its control returns focus here (AECI-1989). -->
+  <!-- tabindex="-1": a ban-term grant that hides its control (AECI-1989), and a row or bulk
+       action that removes the control it ran from (AECI-2001), return focus here. -->
   <h3
     id="admin-vendor-billing-licenses"
     tabindex="-1"
@@ -392,7 +393,15 @@
      before any subscription exists. Grants live before AECI-1615 have no row here. -->
 @if (account()) {
 <section [class]="panelClass" aria-labelledby="admin-vendor-billing-grants">
-  <h3 id="admin-vendor-billing-grants" i18n="@@admin.vendors.billing.grants.heading">Grants</h3>
+  <!-- tabindex="-1": a withdraw removes the row's button, so focus comes here (AECI-2001). -->
+  <h3
+    id="admin-vendor-billing-grants"
+    tabindex="-1"
+    class="focus-visible:outline-3 focus-visible:outline-offset-3"
+    i18n="@@admin.vendors.billing.grants.heading"
+  >
+    Grants
+  </h3>
 
   @if (grantRows().length === 0) {
   <p [class]="t.empty" class="mt-4 max-w-prose" i18n="@@admin.vendors.billing.grants.empty">
