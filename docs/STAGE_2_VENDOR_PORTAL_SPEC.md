@@ -3054,7 +3054,7 @@ The Open Government Licence note (`DESIGN.md` "Company facts note") stays on the
 
 ### 6.24 The acceptance screen (AECI-1677, 2026-11-12)
 
-Counsel Q42, rulings 24 and 25 and counsel Q3. Vendor Terms 1.3 "Changes to these terms" says a rights-reducing change "applies to your company only after an owner seat accepts it in the portal". This screen is that acceptance. The decision is `apps/api/src/lib/legal-acceptance.ts`. The record is `VENDOR_SIGNUP_PROCESS.md` §4, the routes `API_CONTRACTS.md` §6.14 "Legal acceptance", the guard `AUTH_AND_RLS.md`, the decision ADR 0055.
+Counsel Q42, rulings 24 and 25 and counsel Q3. Vendor Terms "Changes to these terms" (since 1.3) says a rights-reducing change "applies to your company only after an owner seat accepts it in the portal". This screen is that acceptance. The decision is `apps/api/src/lib/legal-acceptance.ts`. The record is `VENDOR_SIGNUP_PROCESS.md` §4, the routes `API_CONTRACTS.md` §6.14 "Legal acceptance", the guard `AUTH_AND_RLS.md`, the decision ADR 0055.
 
 **In force, and the invariant.** A version is in force from 12:00 UTC of its effective day, read from `LEGAL_AGREEMENT_EFFECTIVE_ON` (code) or `legal_versions.effective_at` (published). While no version of an agreement is in force, nothing is pending for it, for any seat, in either mode. That is the state today. `legal-acceptance.spec.ts`, `vendor-legal-acceptance.spec.ts` and `vendor.authz-matrix.spec.ts` pin it.
 

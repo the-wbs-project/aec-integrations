@@ -34,6 +34,7 @@ const ARCHIVE_SHA256: Readonly<Record<string, string>> = {
   'terms@1.0': 'd0e1456b634d1f469e763f9e2ba22ceb7d45ac77f57527a05821724f77edb14d',
   'privacy@1.0': 'aa23bb1ef721af726d1c35bf2cd4890cf25487550774c26f54d6412b3b5d8d93',
   'listing-accuracy@1.0': '3f74f4f13166d5b607c130d967b5131fa8ecca6fb7c770b8fbdbdad179f84c54',
+  'review-guidelines@1.0': '67c3d2b7f6e5d0330ebcd10f0e8a2473374962bbe1b364c2c132b4677b701fa6',
 };
 
 /** A git conflict: a line opening with seven `<` closed by a later one with seven `>`. */

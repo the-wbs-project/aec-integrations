@@ -1,8 +1,8 @@
 ---
 title: Vendor Terms
-version: 1.3
+version: 1.4
 effective_date:
-last_updated: November 26, 2026
+last_updated: December 1, 2026
 counsel_approved_by: pending sign-off
 counsel_approved_on: pending sign-off
 linear_issue: AECI-1359
@@ -10,13 +10,13 @@ linear_issue: AECI-1359
 
 > **Draft, pending legal review.** This document is a draft and is not yet in force. The version approved by counsel takes effect on its published effective date.
 
-These vendor terms apply when you claim a company on AEC Integrations (the "service") and when you use the vendor portal for it. The service is operated by The WBS Project, Inc., a Delaware corporation with its notice address at 315 SE Saint Lucie Blvd, Stuart, FL 34996, USA ("we", "us"). These terms sit under our [Terms of Service](/legal/terms). Everything in the Terms of Service still applies to you. Where these terms say more about vendors, these terms apply. The [Managed plan agreement](/legal/managed-plan-agreement) covers buying and using Managed subscriptions.
+These vendor terms apply when you claim a company on AEC Integrations (the "service") and when you use the vendor portal for it. The service is operated by The WBS Project, Inc., a Delaware corporation with its notice address at 315 SE Saint Lucie Blvd, Stuart, FL 34996, USA ("we", "us"). These terms sit under our [Terms of Service](/legal/terms). Everything in the Terms of Service still applies to you. Where these terms say more about vendors, these terms apply. The [Managed Plan Agreement](/legal/managed-plan-agreement) covers buying and using Managed subscriptions.
 
 ## Who "you" means
 
 "You" means both the person who claims a company and the company itself. The person who ticks the box accepts these terms for themselves and on behalf of the company. If you do not have the authority to bind the company, do not claim. If you claim anyway, you are responsible for the loss your false claim causes, and we may treat the claim as void and remove the seats it created.
 
-A "company" is a vendor or connector vendor listed on the service. A connector vendor is a company whose product connects other products. An integration is a listing of how two products connect. A "seat" is one person's access to a company's vendor account. A "product" is a software product listed under a company. A plan belongs to a product, not to a company. "Free" is the plan every product starts on and costs nothing. "Managed" is the paid plan for a product, sold as subscriptions under the [Managed plan agreement](/legal/managed-plan-agreement). What each plan includes is described at [Plans](/docs/vendors/plans).
+A "company" is a vendor or connector vendor listed on the service. A connector vendor is a company whose product connects other products. An integration is a listing of how two products connect. A "seat" is one person's access to a company's vendor account. A "product" is a software product listed under a company. A plan belongs to a product, not to a company. "Free" is the plan every product starts on and costs nothing. "Managed" is the paid plan for a product, sold as subscriptions under the [Managed Plan Agreement](/legal/managed-plan-agreement). What each plan includes is described at [Plans](/docs/vendors/plans).
 
 ## Accepting these terms
 
@@ -76,7 +76,7 @@ Payment never changes the order in which products are listed or returned in sear
 
 Some fields can only be edited while a product is on Managed. When Managed ends on that product, you lose the right to edit those fields. The text you wrote stays live, exactly as you left it. The fields stay yours: we do not update them from our own research, and our catalog updates stop reaching them. A new subscription for that product gives you the edit right back. Nothing reverts and nothing is deleted. The public page marks those fields as maintained by you until the date Managed ended. For 30 days after that date, an owner seat may ask us to remove the text you wrote in those fields, and we blank them. Catalog data and reviews are not affected. The one exception to all of this is a suspension or termination under "Seats and revocation" below.
 
-The [Managed plan agreement](/legal/managed-plan-agreement) says when Managed ends.
+The [Managed Plan Agreement](/legal/managed-plan-agreement) says when Managed ends.
 
 ## Seats and revocation
 
@@ -88,11 +88,11 @@ Owners are responsible for the people they invite. When a person leaves the comp
 
 We may revoke a seat, for example for abuse or misrepresentation. Revoking a seat changes nothing in billing. The company's subscriptions, their assignments and their term dates stay as they were.
 
-If we reasonably believe a company has broken these terms or the [Terms of Service](/legal/terms), we may suspend its seats and editing at once, then write to it naming the rule and the evidence, with 7 business days from receipt to fix the breach or show us we are wrong. If it does not, we end its subscriptions and cancel its billing, with a refund of the unused term less the fees for the period used and our documented cost, as the [Managed plan agreement](/legal/managed-plan-agreement) says. We may then correct or remove the fields the company maintained. The company keeps ownership of what it wrote.
+If we reasonably believe a company has broken these terms or the [Terms of Service](/legal/terms), we may suspend its seats and editing at once, then write to it naming the rule and the evidence, with 7 business days from receipt to fix the breach or show us we are wrong. If it does not, we end its subscriptions and cancel its billing, with a refund of the unused term less the fees for the period used and our documented cost, as the [Managed Plan Agreement](/legal/managed-plan-agreement) says. We may then correct or remove the fields the company maintained. The company keeps ownership of what it wrote.
 
 ## Ending your claim
 
-You may give up a claim at any time by emailing us. We then remove the company's seats. The listing stays public. Listings are compiled from public information, and the content you published stays live under the license above. Subscriptions still running are handled under the [Managed plan agreement](/legal/managed-plan-agreement).
+You may give up a claim at any time by emailing us. We then remove the company's seats. The listing stays public. Listings are compiled from public information, and the content you published stays live under the license above. Subscriptions still running are handled under the [Managed Plan Agreement](/legal/managed-plan-agreement).
 
 We may end a company's vendor account after the notice described under Seats and revocation if you break these terms or the [Terms of Service](/legal/terms), or if we find the claim was not genuine. In that case we give you a further 7 business days to prove your identity and authority first. We may also end every vendor account if we stop operating the vendor portal.
 
@@ -106,7 +106,7 @@ Information we show you in the portal about how your listings perform is for you
 
 ## Disclaimers and liability
 
-**THE PORTAL AND THE SERVICE ARE PROVIDED "AS IS", WITHOUT WARRANTIES OF ANY KIND.** The disclaimers and limits on liability in our [Terms of Service](/legal/terms) apply to your use of the portal. **Our total liability to you under these terms, other than under the [Managed plan agreement](/legal/managed-plan-agreement), is limited to one hundred US dollars. We are not liable to you for lost profits, lost business, or any indirect or consequential loss, even if we were told it was possible. Neither the cap nor the exclusion of lost profits or indirect or consequential loss in this section applies to our infringement of your intellectual property, our breach of a confidentiality duty we owe you in writing, our gross negligence or willful misconduct, or any liability that cannot be excluded under applicable law. This section limits what we can owe you. It does not limit what you owe us.**
+**THE PORTAL AND THE SERVICE ARE PROVIDED "AS IS", WITHOUT WARRANTIES OF ANY KIND.** The disclaimers and limits on liability in our [Terms of Service](/legal/terms) apply to your use of the portal. **Our total liability to you under these terms, other than under the [Managed Plan Agreement](/legal/managed-plan-agreement), is limited to one hundred US dollars. We are not liable to you for lost profits, lost business, or any indirect or consequential loss, even if we were told it was possible. Neither the cap nor the exclusion of lost profits or indirect or consequential loss in this section applies to our infringement of your intellectual property, our breach of a confidentiality duty we owe you in writing, our gross negligence or willful misconduct, or any liability that cannot be excluded under applicable law. This section limits what we can owe you. It does not limit what you owe us.**
 
 ## Indemnity
 
@@ -128,7 +128,7 @@ When we change these terms, we email every seat at the company and the billing e
 
 ## General terms
 
-These terms, the [Terms of Service](/legal/terms) and, where you hold subscriptions, the [Managed plan agreement](/legal/managed-plan-agreement) are the whole agreement between you and us about the vendor portal. We read them together first. Only where they directly conflict on the same subject does the Managed plan agreement win for subscriptions and billing, then these terms, then the Terms of Service. The Managed plan agreement's own refund, suspension, limit of liability and disputes sections govern claims under that agreement. For everything else, nothing in the Managed plan agreement overrides the content license, intellectual property, disclaimers, liability limits, indemnity, governing law or disputes sections of these terms or the Terms of Service. The Listing Accuracy Policy and the Review Guidelines rank below these terms.
+These terms, the [Terms of Service](/legal/terms) and, where you hold subscriptions, the [Managed Plan Agreement](/legal/managed-plan-agreement) are the whole agreement between you and us about the vendor portal. We read them together first. Only where they directly conflict on the same subject does the Managed Plan Agreement win for subscriptions and billing, then these terms, then the Terms of Service. The Managed Plan Agreement's own refund, suspension, limit of liability and disputes sections govern claims under that agreement. For everything else, nothing in the Managed Plan Agreement overrides the content license, intellectual property, disclaimers, liability limits, indemnity, governing law or disputes sections of these terms or the Terms of Service. The Listing Accuracy Policy and the Review Guidelines rank below these terms.
 
 We send notices to the email address on your seat and, for billing, to the company's billing email. A notice counts as received when we send it to that address. Keep it current. You send notices to us at the address under Contact.
 
@@ -144,7 +144,8 @@ Written notices to us go to The WBS Project, Inc., 315 SE Saint Lucie Blvd, Stua
 
 ## Change history
 
-- **Version 1.3** (this version): draft, not yet in force. After counsel's later answers: the acceptance record keeps your name, your title and the company's legal name after account deletion, the liability section says it limits only what we can owe you, the jury trial waiver is labelled, the Managed plan agreement's own refund, suspension, liability and disputes sections govern claims under it, and a change that reduces your rights in named sections applies to your company only after an owner seat accepts it in the portal. After counsel's batch 4 answers: you confirm you have every consent needed for third-party material you submit and remove what you may not share, the indemnity and its uncapped list name privacy, name and likeness, data-protection and confidentiality claims, your confidentiality duty covers a duty owed to anyone, and our service providers may act for us under the content license. After counsel's answer on the ranking promise: the section on plans is now "Plans, listing order and reviews", and says payment never changes the order in which products are listed or returned in search, and that a paid plan lets a vendor edit more of its own listing, which can put a product on more category pages.
-- [Version 1.2](/legal/vendor-terms/v1.2): draft, never in force. Two claims were accepted under it on November 11, 2026. Superseded November 12, 2026. After counsel's follow-up answers: cure and identity windows are 7 business days, uploaded logos and screenshots are removed as soon as we can and within 14 days, including from caches and copies, a logo we sourced comes down at once on objection, the liability section excludes lost profits and indirect or consequential loss and states that neither the cap nor that exclusion applies to the listed claims, the IP address and browser recorded with a claim are deleted 90 days after acceptance, the named Florida courts are exclusive, and each of us waives a jury trial. An owner seat may change the company's legal name, and the claim form no longer asks for your role. After a second drafting pass: written notices go to our postal address or support email, and the confidentiality carve-out names a written duty we owe you.
-- [Version 1.1](/legal/vendor-terms/v1.1): draft, never in force. One claim was accepted under it on November 5, 2026. Superseded November 7, 2026. When Managed ends, the fields stay the vendor's and we no longer update them. Names our legal entity. Covers private threads with another company. After counsel's read: the claim box states authority, an unauthorized claimant answers for the loss and not the whole contract, the content license is irrevocable and names what we do with content, the logo permission ends with the claim, the indemnity is capped with named exceptions, the liability limit and disclaimer are set in bold, a suspension precedes termination, and the two policies are incorporated by version.
+- **Version 1.4** (this version): draft, not yet in force.
+- [Version 1.3](/legal/vendor-terms/v1.3): draft, never in force. Superseded December 1, 2026.
+- [Version 1.2](/legal/vendor-terms/v1.2): draft, never in force. Superseded November 12, 2026.
+- [Version 1.1](/legal/vendor-terms/v1.1): draft, never in force. Superseded November 7, 2026.
 - [Version 1.0](/legal/vendor-terms/v1.0): draft, never in force. Superseded October 28, 2026.

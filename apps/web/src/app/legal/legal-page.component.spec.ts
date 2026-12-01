@@ -929,7 +929,8 @@ describe('LegalPage', () => {
 
     it('currentLegalVersion reads the frontmatter', () => {
       expect(currentLegalVersion('terms')).toBe('1.1');
-      expect(currentLegalVersion('vendor-terms')).toBe('1.3');
+      expect(currentLegalVersion('vendor-terms')).toBe('1.4');
+      expect(currentLegalVersion('review-guidelines')).toBe('1.1');
       expect(currentLegalVersion('managed-plan-agreement')).toBe('1.1');
     });
   });

@@ -1182,19 +1182,19 @@ describe('/api/vendor/* — a suspended vendor (AECI-1623)', () => {
 
 // AECI-1677 (ruling 24): the Vendor Terms are in force and a company holds no acceptance of
 // a version in force. The portal opens only the acceptance screen, and the guard refuses
-// every other vendor write. Version 1.4 is put in force by a `legal_versions` row: every
+// every other vendor write. Version 1.5 is put in force by a `legal_versions` row: every
 // version in code is a draft today.
 describe('/api/vendor/* — a company that must accept the Vendor Terms (AECI-1677)', () => {
   const PASSES = new Set(['/api/vendor/legal-acceptance', '/api/vendor/billing/portal']);
   const inForce = () =>
     t.db.insert(legalVersions).values({
       document: 'vendor_terms',
-      version: '1.4',
+      version: '1.5',
       effectiveAt: Date.parse('2026-01-15T12:00:00.000Z'),
       summaryJson: '["A change."]',
       material: true,
       requiresAcceptance: false,
-      pdfKey: 'legal/vendor-terms/v1.4.pdf',
+      pdfKey: 'legal/vendor-terms/v1.5.pdf',
       pdfSha256: 'a'.repeat(64),
       pdfBytes: 10,
       publishedBy: ADMIN,
@@ -1210,7 +1210,7 @@ describe('/api/vendor/* — a company that must accept the Vendor Terms (AECI-16
       const { status, body: res } = await call(path, method, SEAT_A, body);
       expect(status).toBe(403);
       expect(res.error.code).toBe(ApiErrorCode.LEGAL_ACCEPTANCE_REQUIRED);
-      expect(res.error.details).toEqual({ document: 'vendor_terms', version: '1.4' });
+      expect(res.error.details).toEqual({ document: 'vendor_terms', version: '1.5' });
     },
   );
 
@@ -1226,7 +1226,7 @@ describe('/api/vendor/* — a company that must accept the Vendor Terms (AECI-16
     expect((await patch()).status).toBe(403);
     const accepted = await call('/api/vendor/legal-acceptance', 'POST', SEAT_A, {
       document: 'vendor_terms',
-      version: '1.4',
+      version: '1.5',
       accepted: true,
       signer_title: 'CEO',
       company_legal_name: 'Autodesk, Inc.',
@@ -1246,7 +1246,7 @@ describe('/api/vendor/* — a company that must accept the Vendor Terms (AECI-16
     await t.db.update(profiles).set({ seatOwner: false }).where(eq(profiles.id, SEAT_A));
     const body = {
       document: 'vendor_terms',
-      version: '1.4',
+      version: '1.5',
       accepted: true,
       signer_title: 'CEO',
       company_legal_name: 'Autodesk, Inc.',

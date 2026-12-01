@@ -104,12 +104,12 @@ afterEach(() => t.dispose());
 async function publish(over: Partial<typeof legalVersions.$inferInsert> = {}) {
   await t.db.insert(legalVersions).values({
     document: 'vendor_terms',
-    version: '1.4',
+    version: '1.5',
     effectiveAt: PAST,
     summaryJson: JSON.stringify(['The liability cap names the fees paid.']),
     material: true,
     requiresAcceptance: false,
-    pdfKey: 'legal/vendor-terms/v1.4.pdf',
+    pdfKey: 'legal/vendor-terms/v1.5.pdf',
     pdfSha256: 'a'.repeat(64),
     pdfBytes: 1000,
     publishedBy: u(900),
@@ -169,7 +169,7 @@ async function read(auth = seat(OWNER)) {
 
 const acceptBody = (over: Record<string, unknown> = {}) => ({
   document: 'vendor_terms',
-  version: '1.4',
+  version: '1.5',
   accepted: true,
   signer_title: 'Head of Partnerships',
   company_legal_name: 'Bentley Systems, Inc.',
@@ -240,12 +240,12 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
     expect(body.pending).toEqual([
       {
         document: 'vendor_terms',
-        version: '1.4',
+        version: '1.5',
         mode: 'required',
         effective_at: '2027-03-31T12:00:00.000Z',
         in_force: true,
         summary: ['The liability cap names the fees paid.'],
-        page_path: '/legal/vendor-terms/v1.4',
+        page_path: '/legal/vendor-terms/v1.5',
       },
     ]);
   });
@@ -258,7 +258,7 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
   });
 
   it('another vendor is not blocked by this one', async () => {
-    await acceptanceOf('1.4', 'vendor_terms', OTHER);
+    await acceptanceOf('1.5', 'vendor_terms', OTHER);
     expect((await read(seat(OTHER_OWNER, OTHER))).body).toMatchObject({ blocked: false });
   });
 
@@ -266,14 +266,14 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
     const { status, body } = await accept();
     expect(status).toBe(201);
     AcceptLegalVersionResponseSchema.parse(body);
-    expect(body).toMatchObject({ document: 'vendor_terms', version: '1.4' });
+    expect(body).toMatchObject({ document: 'vendor_terms', version: '1.5' });
     expect(body.state).toMatchObject({ blocked: false, pending: [] });
 
     const [row] = await portalRows();
-    const label = portalAcceptanceLabel('vendor_terms', '1.4', 'Bentley');
+    const label = portalAcceptanceLabel('vendor_terms', '1.5', 'Bentley');
     expect(row).toMatchObject({
       document: 'vendor_terms',
-      version: '1.4',
+      version: '1.5',
       source: 'portal',
       email: '100@bentley.example',
       profileId: OWNER,
@@ -290,7 +290,7 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
       plansPageVersion: null,
     });
     expect(label).toBe(
-      'I have read and accept the Vendor Terms, version 1.4, on behalf of Bentley, and I am authorized to bind that company.',
+      'I have read and accept the Vendor Terms, version 1.5, on behalf of Bentley, and I am authorized to bind that company.',
     );
     // Not until the Privacy Policy names this acceptance (`PORTAL_RECORDS_EVIDENCE`).
     expect(PORTAL_RECORDS_EVIDENCE).toBe(false);
@@ -374,15 +374,15 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
 describe('optional mode', () => {
   it('prompts a covered owner for a newer Vendor Terms version that needs acceptance', async () => {
     await publish();
-    await publish({ version: '1.5', effectiveAt: FUTURE, requiresAcceptance: true });
-    await acceptanceOf('1.4');
+    await publish({ version: '1.6', effectiveAt: FUTURE, requiresAcceptance: true });
+    await acceptanceOf('1.5');
     expect((await read()).body).toMatchObject({
       blocked: false,
-      pending: [expect.objectContaining({ version: '1.5', mode: 'optional', in_force: false })],
+      pending: [expect.objectContaining({ version: '1.6', mode: 'optional', in_force: false })],
     });
     // A member seat is not prompted.
     expect((await read(seat(MEMBER))).body).toMatchObject({ blocked: false, pending: [] });
-    const { status, body } = await accept(acceptBody({ version: '1.5' }));
+    const { status, body } = await accept(acceptBody({ version: '1.6' }));
     expect(status).toBe(201);
     expect(body.state.pending).toEqual([]);
   });
