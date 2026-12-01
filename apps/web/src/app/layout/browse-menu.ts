@@ -46,7 +46,8 @@ export function isBrowseSection(url: string): boolean {
  * closes and returns focus to "Browse", focus leaving closes, and the Safari press
  * guard keeps a click inside the panel from closing it before it lands. The down
  * arrow opens it and moves focus to "All products". Escape also closes a
- * hover-opened panel while focus is elsewhere on the page.
+ * hover-opened panel while focus is elsewhere on the page, and a press dragged
+ * off "Browse" and dropped elsewhere closes it as leaving does (both in the base).
  *
  * Positioning: the host is static, so the panel's containing block is the
  * header (`relative` in `site-header.ts`) and the panel spans the full header
@@ -74,7 +75,6 @@ export function isBrowseSection(url: string): boolean {
   imports: [RouterLink, BrowsePanel],
   host: {
     class: 'inline-flex items-center',
-    '(document:keydown.escape)': 'onDocumentEscape($event)',
     // The panel's links are plain hrefs, so the eager host routes them.
     '(click)': 'onPanelClick($event)',
   },
@@ -183,15 +183,5 @@ export class BrowseMenu extends NavDisclosure {
     event.preventDefault();
     this.close();
     void this.router.navigateByUrl(href);
-  }
-
-  /**
-   * Escape anywhere closes a hover-opened panel (WCAG 1.4.13 "dismissible"). An
-   * Escape inside the host is the base's: it closes and returns focus to "Browse".
-   */
-  protected onDocumentEscape(event: Event): void {
-    if (!this.isOpen()) return;
-    if (this.host.nativeElement.contains(event.target as Node | null)) return;
-    this.close();
   }
 }

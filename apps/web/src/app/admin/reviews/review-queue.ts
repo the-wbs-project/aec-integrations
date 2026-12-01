@@ -356,6 +356,8 @@ export class ReviewQueue {
   /** Grace timer so the pointer can travel from a trigger onto the panel without the
    *  legend flickering shut; cleared on destroy. */
   private legendCloseTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True while the open legend is one that hover opened and no click has claimed. */
+  private legendHoverOpened = false;
   private readonly destroyRef = inject(DestroyRef);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
@@ -513,7 +515,20 @@ export class ReviewQueue {
    *  trigger just repositions the single overlay (only one legend open at a time). */
   protected openLegend(origin: HTMLElement): void {
     this.cancelLegendClose();
+    this.legendHoverOpened = false;
     this.legendOrigin.set(origin);
+  }
+
+  /** The pointer entered a trigger. A pointer coming back within the close grace
+   *  keeps the legend as it was opened; otherwise hover opens it, and the click that
+   *  usually follows claims it rather than toggling it shut (AECI-2099). */
+  protected hoverLegend(origin: HTMLElement): void {
+    if (this.legendOrigin() === origin) {
+      this.cancelLegendClose();
+      return;
+    }
+    this.openLegend(origin);
+    this.legendHoverOpened = true;
   }
 
   /** Keep the legend open while the pointer is over the panel. */
@@ -521,9 +536,14 @@ export class ReviewQueue {
     this.cancelLegendClose();
   }
 
-  /** Toggle the legend for a trigger (click / Enter / Space). */
+  /** Toggle the legend for a trigger (click / Enter / Space). A legend that hover
+   *  opened on this trigger stays open: the click claims it, and the next click
+   *  closes it (AECI-2099). */
   protected toggleLegend(origin: HTMLElement): void {
-    if (this.legendOrigin() === origin) this.closeLegend();
+    if (this.legendOrigin() === origin && this.legendHoverOpened) {
+      this.cancelLegendClose();
+      this.legendHoverOpened = false;
+    } else if (this.legendOrigin() === origin) this.closeLegend();
     else this.openLegend(origin);
   }
 
@@ -532,6 +552,7 @@ export class ReviewQueue {
   protected scheduleCloseLegend(): void {
     this.cancelLegendClose();
     this.legendCloseTimer = setTimeout(() => {
+      this.legendHoverOpened = false;
       this.legendOrigin.set(null);
       this.legendCloseTimer = null;
     }, 120);
@@ -540,6 +561,7 @@ export class ReviewQueue {
   /** Close the legend immediately (re-click, blur, or Escape). */
   protected closeLegend(): void {
     this.cancelLegendClose();
+    this.legendHoverOpened = false;
     this.legendOrigin.set(null);
   }
 

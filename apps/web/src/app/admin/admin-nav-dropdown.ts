@@ -53,8 +53,10 @@ export class AdminNavOpenMenu {
  * dropdown opens on hover and another only on click reads as a bug.
  *
  * Behaviour therefore comes free from the base: hovering the host opens, leaving
- * closes, the button toggles for keyboard, Escape closes and returns focus to
- * it, and focus leaving the host closes. The panel is `[hidden]` when closed so
+ * closes, the button toggles, Escape closes and returns focus to it, and focus
+ * leaving the host closes. A click on a panel that hover just opened keeps it
+ * open rather than toggling it shut (AECI-2099), and Escape anywhere on the page
+ * closes a hover-opened panel without moving focus (AECI-2119). The panel is `[hidden]` when closed so
  * its links are never silently tabbable, and it is in flow rather than in an
  * overlay because the nav row deliberately does not scroll (see `admin-shell`).
  *

@@ -222,6 +222,68 @@ describe('BrowseMenu', () => {
     expect(panel().hidden).toBe(true);
   });
 
+  // AECI-2120 (WCAG 2.5.2): a press cancelled by moving off must change nothing. "Browse" is a
+  // link, so moving off with the button down starts a native drag, and the browser sends no
+  // `mouseleave` until the drop. The drop outside the host must close the panel as leaving does.
+  describe('a press dragged off and released (AECI-2120)', () => {
+    async function hoverOpen() {
+      const r = await render();
+      vi.useFakeTimers();
+      r.host.dispatchEvent(new MouseEvent('mouseenter'));
+      vi.advanceTimersByTime(70);
+      await r.settle();
+      expect(r.panel().hidden).toBe(false);
+      return r;
+    }
+
+    it('closes after the grace when the drop lands outside, as hover alone does', async () => {
+      const { trigger, panel, settle } = await hoverOpen();
+      trigger.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      // Chromium cancels the pointer when the drag starts. No mouseleave follows.
+      document.dispatchEvent(new Event('pointercancel'));
+      trigger.dispatchEvent(
+        new MouseEvent('dragend', { bubbles: true, clientX: 600, clientY: 500 }),
+      );
+      vi.advanceTimersByTime(259);
+      await settle();
+      expect(panel().hidden).toBe(false);
+      vi.advanceTimersByTime(1);
+      await settle();
+      expect(panel().hidden).toBe(true);
+    });
+
+    it('keeps the panel when the drop lands back inside it', async () => {
+      const { trigger, panel, settle } = await hoverOpen();
+      const inside = panel().querySelector<HTMLAnchorElement>('a[href="/products"]')!;
+      // jsdom has no hit testing, so stand in for it.
+      const doc = document as unknown as { elementFromPoint?: (x: number, y: number) => Element };
+      const original = doc.elementFromPoint;
+      doc.elementFromPoint = () => inside;
+      try {
+        trigger.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        trigger.dispatchEvent(
+          new MouseEvent('dragend', { bubbles: true, clientX: 40, clientY: 80 }),
+        );
+        vi.advanceTimersByTime(1000);
+        await settle();
+        expect(panel().hidden).toBe(false);
+      } finally {
+        if (original) doc.elementFromPoint = original;
+        else delete doc.elementFromPoint;
+      }
+    });
+
+    it('ends the press on a release anywhere, so a later blur to nowhere closes', async () => {
+      const { trigger, panel, settle } = await hoverOpen();
+      trigger.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      // Released outside the host: the host's own pointerup never fires.
+      document.body.dispatchEvent(new Event('pointerup', { bubbles: true }));
+      trigger.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+      await settle();
+      expect(panel().hidden).toBe(true);
+    });
+  });
+
   it('closes after a destination is chosen', async () => {
     const { trigger, panel, settle } = await render();
     trigger.dispatchEvent(

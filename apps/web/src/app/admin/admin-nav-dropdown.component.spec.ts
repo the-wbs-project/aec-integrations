@@ -92,3 +92,93 @@ describe('AdminNavDropdown: a pressed link closes the panel (AECI-1855)', () => 
     (fixture.nativeElement as HTMLElement).remove();
   });
 });
+
+describe('AdminNavDropdown: hover, click and Escape (AECI-2099, AECI-2119)', () => {
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([{ path: '**', component: Blank }]),
+        { provide: AdminSummaryStore, useValue: { count: () => signal(null) } },
+      ],
+    });
+  });
+
+  async function render() {
+    const fixture = TestBed.createComponent(Host);
+    const root = fixture.nativeElement as HTMLElement;
+    document.body.appendChild(root);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const host = root.querySelector<HTMLElement>('aec-admin-nav-dropdown')!;
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    const panel = host.querySelector<HTMLElement>(`#${GROUP.id}-panel`)!;
+    const settle = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+    };
+    return { root, host, trigger, panel, settle };
+  }
+
+  it('keeps a hover-opened panel open on the click that follows, and closes on the next', async () => {
+    const { root, host, trigger, panel, settle } = await render();
+    host.dispatchEvent(new MouseEvent('mouseenter'));
+    await settle();
+    expect(panel.hidden).toBe(false);
+
+    trigger.click();
+    await settle();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.hidden).toBe(false);
+
+    trigger.click();
+    await settle();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(panel.hidden).toBe(true);
+    root.remove();
+  });
+
+  it('still toggles on clicks when hover did not open it', async () => {
+    const { root, trigger, panel, settle } = await render();
+    trigger.click();
+    await settle();
+    expect(panel.hidden).toBe(false);
+    trigger.click();
+    await settle();
+    expect(panel.hidden).toBe(true);
+    root.remove();
+  });
+
+  it('closes a hover-opened panel on Escape elsewhere on the page, and leaves focus where it was', async () => {
+    const { root, host, panel, settle } = await render();
+    const outside = document.createElement('button');
+    outside.type = 'button';
+    document.body.appendChild(outside);
+    outside.focus();
+
+    host.dispatchEvent(new MouseEvent('mouseenter'));
+    await settle();
+    expect(panel.hidden).toBe(false);
+
+    outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(panel.hidden).toBe(true);
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+    root.remove();
+  });
+
+  it('Escape inside still closes and returns focus to the trigger', async () => {
+    const { root, trigger, panel, settle } = await render();
+    trigger.click();
+    await settle();
+    const link = panel.querySelector<HTMLAnchorElement>('a')!;
+    link.focus();
+    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(panel.hidden).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+    root.remove();
+  });
+});
