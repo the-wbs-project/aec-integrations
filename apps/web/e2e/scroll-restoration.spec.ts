@@ -47,7 +47,9 @@ test.beforeEach(async ({ page }) => {
   page.on('framenavigated', (f) => {
     if (f === page.mainFrame()) net.push(`${Date.now()} NAV ${strip(f.url())}`);
   });
-  page.on('console', (m) => net.push(`${Date.now()} CONSOLE ${m.type()} ${m.text().slice(0, 300)}`));
+  page.on('console', (m) =>
+    net.push(`${Date.now()} CONSOLE ${m.type()} ${m.text().slice(0, 300)}`),
+  );
   await page.addInitScript(() => {
     const w = window as unknown as { __diag: string[] };
     w.__diag = [`${Date.now()} DOC start`];
@@ -65,7 +67,9 @@ test.beforeEach(async ({ page }) => {
         (e) => {
           if (type === 'scroll') return;
           const t = e.target as Element | null;
-          w.__diag.push(`${Date.now()} EVT ${type} ${t?.tagName ?? ''} ${(t as HTMLAnchorElement | null)?.getAttribute?.('href') ?? ''} defaultPrevented=${e.defaultPrevented}`);
+          w.__diag.push(
+            `${Date.now()} EVT ${type} ${t?.tagName ?? ''} ${(t as HTMLAnchorElement | null)?.getAttribute?.('href') ?? ''} defaultPrevented=${e.defaultPrevented}`,
+          );
         },
         true,
       );
