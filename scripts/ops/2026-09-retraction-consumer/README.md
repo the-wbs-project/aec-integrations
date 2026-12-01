@@ -1,6 +1,6 @@
-# 2026-09 retraction-feed consumer (AECI-882 / AECI-811 / AECI-878 / AECI-889 / AECI-916 / AECI-957 / AECI-1024 / AECI-1020 / AECI-928 / AECI-1018 / AECI-1170 / AECI-2095 / AECI-2164)
+# 2026-09 retraction-feed consumer (AECI-882 / AECI-811 / AECI-878 / AECI-889 / AECI-916 / AECI-957 / AECI-1024 / AECI-1020 / AECI-928 / AECI-1018 / AECI-1170 / AECI-2095 / AECI-2164 / AECI-2147)
 
-**Status: RUN — fifteen tranches, all complete.** Applied to `aeci-app-production` on
+**Status: RUN — sixteen tranches, all complete.** Applied to `aeci-app-production` on
 2026-09-13 (214 rows), 2026-09-14 (the 2 held back), 2026-09-14 again (17 rows, AECI-889
 batch 1), 2026-09-14 a third time (21 rows, AECI-889 batches 2 + 3), 2026-09-14 a
 fourth time (2 rows, **AECI-916 — the first operator-ruling run**), 2026-09-15
@@ -14,7 +14,9 @@ window, ruled withdrawn**), and 2026-09-24 (16 rows, **AECI-928 — Zapier's I24
 and 2026-09-24 again (1 row, **AECI-1018 — the AutoCAD Map 3D ↔ Civil 3D row that AECI-928
 held**), and 2026-10-01 (3 rows, **AECI-1170 — the first ruling run against promote
 double-create residue**), and 2026-11-26 (1 row, **AECI-2095 — the Procore → Extractus
-by Smoothx edge, ruled out with its 5 AECi-seeded claims**). **The feed is empty.** No hold is active in the file. The AECI-1024 vendor half ran the same
+by Smoothx edge, ruled out with its 5 AECi-seeded claims**), 2026-11-30 (2 rows, **AECI-2164 —
+Kroo Data Syncers**), and 2026-12-01 (2 rows, **AECI-2147 — CDE Sync's two pairs, retired as
+reach**). **The feed is empty.** No hold is active in the file. The AECI-1024 vendor half ran the same
 day through the new `ops:retract-vendor` lane (8 vendor rows), and Nemetschek Group followed on
 the same lane in the AECI-1020 window (1 vendor row). The daily audit is green.
 
@@ -1817,6 +1819,91 @@ No `POST /admin/purge` was run. The cached product page aged out on its 900 s TT
 - `/products/kroo-data-syncers/integrations/newforma` and
   `/products/kroo-data-syncers/integrations/procore-project-management` return **200 with
   `noindex`**. Expected: a retracted pair leaves a noindexed empty pair page (AECI-795).
+
+## What ran — 2026-12-01, 2 rows (AECI-2147, CDE Sync)
+
+**Why.** AECI-2147 re-checked CDE Sync's connector kind and ruled it an Integration platform.
+The vendor publishes 15 connectors and lets the customer join any two, so its pairs are reach,
+not integrations (I24). The two rows it powered were retired once AECI-2321 had built CDE
+Sync's catalogue, so the reach is held there and I25 is met. On Chris's ruling of 2026-12-01
+the InEight row went too. The vendor marks that connector "Coming soon", which is the
+2026-09-15 Aconex precedent. Both upstream records carried a `supabase_integration_id`, so
+each delete journalled an entry. This is journal mode, not ruling mode.
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count 2
+```
+
+The dry run read `feed: 2 pending entries`, `resolve: integrations 0,
+connector_evidenced_pairs 2, already gone 0`, `plan: 2 to delete, 0 held`, `cascade: 0
+claims, 0 attestations, 0 per-side vendor links`, and `affected products: 4`.
+
+| Pair | Upstream record | Deleted | Claims |
+|---|---|---|--:|
+| Autodesk Forma → ProjectWise, via CDE Sync | `recYMeLoN3COlvLMv` | `7befba8f-06f7-4737-a095-8a1a55c8b59f` | 0 |
+| Autodesk Forma → InEight, via CDE Sync | `recL6RkiQhKTk2d9c` | `fbb74033-4497-41dd-84d8-e08a24e1f7a1` | 0 |
+
+The apply ran at **2026-12-01T08:12:41Z**. It wrote **2 `integration.deleted` audit rows**,
+`a7ef1712-7880-429b-9bca-ae577b4686c0` (ProjectWise) and
+`f98fb3f1-89d4-42ff-b496-afb530ee75a0` (InEight), both with `metadata.source =
+'retraction-journal'`. **4 products** had `integration_count` repaired and `updated_at` bumped
+at 08:12:49Z:
+
+| Product | `integration_count` after |
+|---|--:|
+| `autodesk-forma` | 54 |
+| `projectwise` | 8 |
+| `ineight` | 10 |
+| `cde-sync` | 0 |
+
+Verify read `integrations left 0, pairs left 0, orphan claims 0`, and the consumer confirmed
+both entries itself: `confirm: requested 2, confirmed 2`. The sentinel edge read the same
+before and after.
+
+| | integrations | pairs | claims | attestations |
+|---|--:|--:|--:|--:|
+| After | 1850 | 123 | 3546 | 3546 |
+
+The local rollback is `rollback-2026-12-01T08-12-41-484Z.sql` (gitignored). The Time Travel
+bookmark for 2026-12-01T08:12:00Z, just before the delete, is
+`00001c0c-000069d6-00005134-6b016b8aeb06359624d79a7dc9206dda`.
+
+### The three guards, pinned and reset
+
+| Constant | Pinned for this run | Now, in the file |
+|---|---|---|
+| `EXPECTED` | `{ total: 2, inPairs: 2, inIntegrations: 0 }` | `{ 0, 0, 0 }` |
+| `MAX_CASCADE` | not moved | `{ 0, 0 }` |
+| `HOLD` | `{}` | `{}` |
+
+**The file read `1 / 0 / 1` before this run, not zero.** AECI-2312's squash merge
+(`af6400682`) carried a commit titled "Retraction consumer: pin EXPECTED to 1 / 0 / 1". That
+pin belongs to no recorded run. The first dry run refused on it with `SHAPE MISMATCH`, which
+is the guard doing its job. This change resets it to zero.
+
+### Algolia
+
+The dry sweep found exactly the two deleted ids in `production_integrations` (`indexed 1975`,
+`promoted 1973`). This run removed both:
+
+```
+pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env production --apply --allow-production
+```
+
+### Cache
+
+No `POST /admin/purge` was run. The tags that cover these edges are `product:cde-sync`,
+`product:autodesk-forma`, `product:projectwise`, `product:ineight`,
+`pair:autodesk-forma__projectwise` and `pair:autodesk-forma__ineight`.
+
+### Verification, live (2026-12-01, browser UA)
+
+- `/products/autodesk-forma/integrations/projectwise` and
+  `/products/autodesk-forma/integrations/ineight` return **200 with `noindex`**
+  (`cf-cache-status: MISS`). Neither deleted id is on either page. Expected: a retracted
+  pair leaves a noindexed empty pair page (AECI-795).
+- `/products/cde-sync` returns 200 and carries neither deleted id.
 
 ## The second half — `ops:retract-product` for the ACC product row (AECI-809)
 
