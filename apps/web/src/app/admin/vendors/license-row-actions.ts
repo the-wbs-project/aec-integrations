@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
@@ -93,7 +94,8 @@ type Mode = 'extend' | 'reference' | 'revoke';
  * Opening a form focuses its first field, and Cancel or Escape returns focus to the
  * button that opened it. Escape does nothing while the request runs (AECI-2124). A refusal focuses its message, because the confirm button was disabled
  * while the request ran and a disabled button drops focus. An extend or a reference
- * change returns focus to its button (AECI-2001). A revoke leaves the row no action, so
+ * change returns focus to its button (AECI-2001), unless the operator moved focus out of
+ * the cell while the request ran. A revoke leaves the row no action, so
  * the host moves focus to the Subscriptions heading, if it was lost.
  *
  * ── HOST-OWNED CHROME ───────────────────────────────────────────────────────
@@ -150,6 +152,8 @@ export class LicenseRowActions {
   protected readonly failedMessage = signal('');
 
   private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly reasonInput = viewChild<ElementRef<HTMLTextAreaElement>>('reasonInput');
   private readonly firstField = viewChild<ElementRef<HTMLElement>>('firstField');
   private readonly triggers = viewChild<ElementRef<HTMLElement>>('triggers');
@@ -189,15 +193,23 @@ export class LicenseRowActions {
     this.mode.set(null);
     this.failedMessage.set('');
     // Back to the button that opened the form.
-    if (mode) this.focusTriggerAfterRender(mode);
+    if (mode) this.focusTriggerAfterRender(mode, false);
   }
 
-  private focusTriggerAfterRender(mode: Mode): void {
+  /** `onlyIfHeld`: a request's answer arrives late, so the operator may have moved on.
+   *  Then focus moves only if it was lost to the page body or is still in this cell. */
+  private focusTriggerAfterRender(mode: Mode, onlyIfHeld: boolean): void {
     afterNextRender(
-      () =>
+      () => {
+        if (onlyIfHeld) {
+          const active = this.document.activeElement;
+          const lost = !active || active === this.document.body;
+          if (!lost && !this.host.nativeElement.contains(active)) return;
+        }
         this.triggers()
           ?.nativeElement.querySelector<HTMLButtonElement>(`[data-mode="${mode}"]`)
-          ?.focus(),
+          ?.focus();
+      },
       { injector: this.injector },
     );
   }
@@ -255,9 +267,10 @@ export class LicenseRowActions {
       const mode = this.mode();
       this.mode.set(null);
       // AECI-2001: an extend or a reference change leaves its button, so focus goes back
-      // to it. Registered before `changed`, so the host's heading fallback finds focus
-      // held. A revoke leaves the row no action: the host moves focus to the heading.
-      if (mode && mode !== 'revoke') this.focusTriggerAfterRender(mode);
+      // to it, unless the operator moved elsewhere while the request ran. Registered
+      // before `changed`, so the host's heading fallback finds focus held. A revoke
+      // leaves the row no action: the host moves focus to the heading.
+      if (mode && mode !== 'revoke') this.focusTriggerAfterRender(mode, true);
       this.changed.emit(result);
       this.announce.emit(this.announcementFor(result));
     } catch (err) {

@@ -436,7 +436,23 @@
         />
       </div>
 
-      @if (seatsUnavailable()) {
+      <!-- AECI-2001: the quiet refetch after a provision failed. -->
+      @if (vendorRefreshFailed()) {
+      <div role="alert" [class]="loadFailedClass" class="mt-4" data-testid="seats-refresh-failed">
+        <p [class]="failedTextClass" i18n="@@admin.vendors.detail.seats.refreshFailed">
+          The seat was added, but we couldn't reload the list. It may be out of date.
+        </p>
+        <button
+          aecButton
+          variant="secondary"
+          type="button"
+          (click)="retrySeatsRefresh()"
+          i18n="@@admin.vendors.detail.seats.refreshRetry"
+        >
+          Reload the seat list
+        </button>
+      </div>
+      } @if (seatsUnavailable()) {
       <p [class]="statusLineClass" class="mt-4" i18n="@@admin.vendors.detail.seats.unavailable">
         The seat roster is unavailable right now.
       </p>
@@ -780,7 +796,7 @@
           [hasSeats]="hasAnySeat()"
           [openProposalCount]="v.open_proposal_count"
           idPrefix="detail"
-          (returned)="onRecordsReturned()"
+          (returned)="onRecordsReturned($event)"
           (announce)="onAnnounce($event)"
         />
       </div>

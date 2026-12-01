@@ -1892,6 +1892,70 @@ describe('VendorDetail success focus (AECI-2001)', () => {
     expect(document.activeElement?.textContent?.trim()).toBe('Add a seat');
   });
 
+  it('a failed refetch after a provision says the roster may be stale, and retries', async () => {
+    const api = makeApiMock(makeVendor());
+    const provision = {
+      provisionSeat: vi.fn(async () => ({
+        user_id: SEAT_ID,
+        vendor_id: VENDOR_ID,
+        email: 'ops@mindcloud.example',
+        identity_outcome: 'invited' as const,
+        seat_created: true,
+        seat_owner: true,
+        banned: false,
+        noop: false,
+        entitlement_granted: false as const,
+        verified: false,
+        is_pure_connector_vendor: false,
+        product_roles: { application: 3, connector: 1, hybrid: 0, total: 4 },
+      })),
+    };
+    const { el, fixture } = await setup(api, provision);
+    api.getVendor.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
+    buttonByText(el, 'Add a seat')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLInputElement>('input[type="email"]')!, 'ops@mindcloud.example');
+    fixture.detectChanges();
+    buttonByText(el, 'Add the seat')!.click();
+    await rerender(fixture);
+
+    const notice = el.querySelector('[data-testid="seats-refresh-failed"]');
+    expect(notice?.getAttribute('role')).toBe('alert');
+    expect(notice?.textContent).toContain('It may be out of date.');
+    expect(document.activeElement?.textContent?.trim()).toBe('Add a seat');
+
+    buttonByText(el, 'Reload the seat list')!.click();
+    await rerender(fixture);
+    expect(api.getVendor).toHaveBeenCalledTimes(3);
+    expect(el.querySelector('[data-testid="seats-refresh-failed"]')).toBeNull();
+  });
+
+  it('a return applies the committed ownership even when the refetch fails', async () => {
+    const api = makeApiMock(makeVendor({ owned_at: '2026-10-01T00:00:00.000Z', seats: [] }));
+    (api as unknown as Record<string, unknown>)['returnRecords'] = vi.fn(async () => ({
+      vendor_id: VENDOR_ID,
+      owned_at: null,
+      product_ids: [],
+      integration_ids: [],
+      evidenced_pair_ids: [],
+      contests_rerouted: 0,
+      discarded_proposal_ids: [],
+    }));
+    const { el, fixture } = await setup(api);
+    api.getVendor.mockRejectedValue(new HttpErrorResponse({ status: 500 }));
+
+    buttonByText(el, 'Return records to AECi')!.click();
+    await rerender(fixture);
+    type(el.querySelector('aec-return-records-control form textarea')!, 'Approved by mistake');
+    fixture.detectChanges();
+    buttonByText(el, 'Return the records')!.click();
+    await rerender(fixture);
+
+    expect(buttonByText(el, 'Return records to AECi')).toBeUndefined();
+    expect(el.textContent).toContain("AECi owns this vendor's records");
+    expect(document.activeElement?.id).toBe('admin-vendor-ownership');
+  });
+
   it('a return moves focus to the Record ownership heading', async () => {
     const api = makeApiMock(makeVendor({ owned_at: '2026-10-01T00:00:00.000Z', seats: [] }));
     const returnRecords = vi.fn(async () => ({

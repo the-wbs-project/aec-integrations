@@ -77,6 +77,7 @@ function responseFor(input: UpdateLicenseBody, changed = true): UpdateLicenseRes
       (changed)="changes.push($event)"
       (announce)="announced.set($event)"
     />
+    <button type="button" data-testid="elsewhere">Elsewhere</button>
   `,
 })
 class TestHost {
@@ -208,6 +209,26 @@ describe('LicenseRowActions', () => {
     expect(buttons(el)).toEqual(['Extend', 'Change reference', 'Revoke']);
     // AECI-2001: the button survives the save, so focus goes back to it.
     expect(document.activeElement?.textContent?.trim()).toBe('Extend');
+  });
+
+  it('does not pull focus back when the operator moved on while the save ran (AECI-2001)', async () => {
+    let resolve!: (r: UpdateLicenseResponse) => void;
+    const updateLicense = vi.fn(() => new Promise<UpdateLicenseResponse>((r) => (resolve = r)));
+    const { el, refresh } = await setup(makeLicense(), updateLicense);
+    button(el, 'Extend').click();
+    await refresh();
+    type(el.querySelector<HTMLInputElement>('#host-1-license-end')!, '2028-09-30');
+    await refresh();
+    button(el, 'Save end date').click();
+    await refresh();
+
+    const elsewhere = el.querySelector<HTMLButtonElement>('[data-testid="elsewhere"]')!;
+    elsewhere.focus();
+    resolve(responseFor({ action: 'extend', ends_at: '2028-09-30' }));
+    await refresh();
+
+    expect(buttons(el)).toContain('Extend');
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it('changes the reference, trimmed, and disables Save until it differs', async () => {

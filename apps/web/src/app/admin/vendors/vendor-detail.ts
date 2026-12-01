@@ -27,6 +27,7 @@ import { map } from 'rxjs';
 
 import type {
   AdminAuditRow,
+  AdminReturnRecordsResponse,
   AdminVendorAuditScope,
   AdminVendorBillingResponse,
   AdminVendorDetail,
@@ -333,6 +334,9 @@ export class VendorDetail {
   protected readonly vendor = signal<AdminVendorDetail | null>(null);
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
+  /** AECI-2001: the quiet refetch after a provision failed, so the seat roster on
+   *  screen may be missing the new seat. The Seats section says so, with a retry. */
+  protected readonly vendorRefreshFailed = signal(false);
   protected readonly notFound = signal(false);
   protected readonly liveMessage = signal('');
 
@@ -473,6 +477,7 @@ export class VendorDetail {
     this.vendor.set(null);
     this.notFound.set(false);
     this.loadFailed.set(false);
+    this.vendorRefreshFailed.set(false);
     this.liveMessage.set('');
 
     this.revokePendingId.set(null);
@@ -707,18 +712,39 @@ export class VendorDetail {
    *
    * AECI-2001: a quiet refetch, not `load()`. `load()` blanks the page to "Loading",
    * which destroyed the control and dropped focus to the page body. The control closes
-   * back to "Add a seat" and focuses it; the Seats heading is the fallback.
+   * back to "Add a seat" and focuses it; the Seats heading is the fallback. A failed
+   * refetch leaves the roster without the new seat, so the Seats section says the list
+   * may be out of date and offers a retry.
    */
   protected async onSeatProvisioned(): Promise<void> {
     void this.loadAudit();
-    await this.refreshVendor();
+    await this.refreshSeats();
     this.focusHeadingIfLost('admin-vendor-seats');
   }
 
-  /** The return to AECi wrote `owned_at` and audit rows (AECI-1415). A quiet refetch
-   *  (AECI-2001): the records are AECi's afterwards, so the return form is gone and
-   *  focus moves to the Record ownership heading, if it was lost. */
-  protected async onRecordsReturned(): Promise<void> {
+  /** The stale-roster notice's retry (AECI-2001). */
+  protected retrySeatsRefresh(): void {
+    void this.refreshSeats();
+  }
+
+  private async refreshSeats(): Promise<void> {
+    const id = this.vendorId();
+    const ok = await this.refreshVendor();
+    if (this.vendorId() === id) this.vendorRefreshFailed.set(!ok);
+  }
+
+  /** The return to AECi wrote `owned_at` and audit rows (AECI-1415). The committed
+   *  `owned_at` is applied at once, so the section is right even if the refetch fails
+   *  (AECI-2001). The return form is then gone, so focus moves to the Record ownership
+   *  heading, if it was lost. The return needs no seats and changes none, so a failed
+   *  refetch leaves nothing on screen out of date. */
+  protected async onRecordsReturned(result: AdminReturnRecordsResponse): Promise<void> {
+    const id = this.vendorId();
+    if (result.vendor_id === id) {
+      this.vendor.update((v) =>
+        v ? { ...v, owned_at: result.owned_at, open_proposal_count: 0 } : v,
+      );
+    }
     this.focusHeadingIfLost('admin-vendor-ownership');
     void this.loadAudit();
     await this.refreshVendor();
@@ -727,16 +753,17 @@ export class VendorDetail {
 
   /**
    * Refetch the vendor without blanking the page (AECI-1238, AECI-1623, AECI-2001).
-   * A reply for a vendor the route has left is dropped. A failed refetch leaves the old
-   * state on screen, because the section that triggered it already says what happened.
+   * A reply for a vendor the route has left is dropped. A failure leaves the old state
+   * on screen and resolves `false`; a caller whose section can be out of date says so.
    */
-  private async refreshVendor(): Promise<void> {
+  private async refreshVendor(): Promise<boolean> {
     const id = this.vendorId();
     try {
       const vendor = await this.api.getVendor(id);
       if (this.vendorId() === id) this.vendor.set(vendor);
+      return true;
     } catch {
-      // See above.
+      return false;
     }
   }
 
