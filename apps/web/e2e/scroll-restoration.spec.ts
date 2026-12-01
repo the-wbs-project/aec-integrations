@@ -61,11 +61,51 @@ test.beforeEach(async ({ page }) => {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
+    const stack = () =>
+      (new Error().stack ?? '')
+        .split('\n')
+        .slice(2, 7)
+        .map((l) => l.trim().replace(/https?:\/\/[^/]+/, ''))
+        .join(' | ')
+        .slice(0, 600);
+    const state = () =>
+      `y=${Math.round(scrollY)} h=${document.documentElement.scrollHeight} cards=${document.querySelectorAll('#main aec-product-card-grid li').length}`;
+    for (const name of ['scrollTo', 'scroll', 'scrollBy'] as const) {
+      const orig = window[name].bind(window) as (...a: unknown[]) => void;
+      (window as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
+        w.__diag.push(
+          `${Date.now()} CALL ${name} ${JSON.stringify(args)} before ${state()} :: ${stack()}`,
+        );
+        orig(...args);
+        w.__diag.push(`${Date.now()} AFTER ${name} ${state()}`);
+      };
+    }
+    const origSiv = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (...args: unknown[]) {
+      w.__diag.push(
+        `${Date.now()} CALL scrollIntoView ${this.tagName}#${this.id} before ${state()} :: ${stack()}`,
+      );
+      return (origSiv as (...a: unknown[]) => void).apply(this, args);
+    };
+    for (const name of ['pushState', 'replaceState'] as const) {
+      const orig = history[name].bind(history) as (...a: unknown[]) => void;
+      (history as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
+        w.__diag.push(
+          `${Date.now()} HIST ${name} ${JSON.stringify(args[0])} ${String(args[2])} ${state()}`,
+        );
+        orig(...args);
+      };
+    }
     for (const type of ['click', 'popstate', 'scroll']) {
       window.addEventListener(
         type,
         (e) => {
-          if (type === 'scroll') return;
+          if (type === 'scroll') {
+            w.__diag.push(
+              `${Date.now()} SCROLLEVT y=${Math.round(scrollY)} h=${document.documentElement.scrollHeight} cards=${document.querySelectorAll('#main aec-product-card-grid li').length}`,
+            );
+            return;
+          }
           const t = e.target as Element | null;
           w.__diag.push(
             `${Date.now()} EVT ${type} ${t?.tagName ?? ''} ${(t as HTMLAnchorElement | null)?.getAttribute?.('href') ?? ''} defaultPrevented=${e.defaultPrevented}`,
@@ -87,7 +127,7 @@ test.afterEach(async ({ page }, testInfo) => {
   const t0 = all[0]?.t ?? 0;
   const text = all.map(({ t, l }) => `+${t - t0} ${l.slice(l.indexOf(' ') + 1)}`).join('\n');
   await testInfo.attach('diag-2016', { body: text, contentType: 'text/plain' });
-  console.log(`DIAG-2016 ${testInfo.title}\n${text.split('\n').slice(-150).join('\n')}`);
+  console.log(`DIAG-2016 ${testInfo.title}\n${text.split('\n').slice(-260).join('\n')}`);
 });
 
 const DOC_MARKER = '__aeciDoc';
