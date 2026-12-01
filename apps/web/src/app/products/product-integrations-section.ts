@@ -850,9 +850,12 @@ import { ProductIntegrationsTable } from './product-integrations-table';
         </p>
       }
 
-      <ng-container [ngTemplateOutlet]="reachLine" />
+      <!-- The table's footnotes. pt-4 doubles the section's 16px rhythm here, so
+           the notes read as a footer to the table, not as its last row. -->
+      <div class="space-y-4 pt-4">
+        <ng-container [ngTemplateOutlet]="reachLine" />
 
-      <!-- Catalog-scope note. An integration row only exists once BOTH
+        <!-- Catalog-scope note. An integration row only exists once BOTH
              endpoints are promoted products, so this table is bounded by the
              directory, not by the vendor's real partner list: a product with
              hundreds of marketplace partners can render a dozen. The empty state
@@ -860,18 +863,19 @@ import { ProductIntegrationsTable } from './product-integrations-table';
              POPULATED state makes a bare confident count, which is the one
              people screenshot. Scope, not apology: it states the boundary and
              offers the fix. Once per section, never once per group (§13.3). -->
-      <p class="text-xs text-(--text-secondary)" i18n="@@products.detail.body.integrations.scope">
-        Only partners listed on AEC Integrations appear here. If one is missing,
-        <a
-          aecRequestTrigger
-          [entity]="'product'"
-          [kind]="'correction'"
-          [slug]="slug()"
-          [href]="'/products/' + slug() + '/correction'"
-          class="text-(--accent-primary) underline underline-offset-2"
-          >suggest a correction</a
-        >.
-      </p>
+        <p class="text-xs text-(--text-secondary)" i18n="@@products.detail.body.integrations.scope">
+          Only partners listed on AEC Integrations appear here. If one is missing,
+          <a
+            aecRequestTrigger
+            [entity]="'product'"
+            [kind]="'correction'"
+            [slug]="slug()"
+            [href]="'/products/' + slug() + '/correction'"
+            class="text-(--accent-primary) underline underline-offset-2"
+            >suggest a correction</a
+          >.
+        </p>
+      </div>
     }
 
     <!-- §13.7's summary line for the REACHABLE tier. Rendered through an
