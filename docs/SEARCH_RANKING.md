@@ -93,8 +93,14 @@ Five things to know before using it.
   stamping it would report a sync that never happened.
 - **No audit row is owed.** `stats_cache` is derived state (ADR 0022). Do not add one.
 - **It only fixes MISSING records.** Records that are in the index and should not be are
-  orphans, and they are the drift reconciler's job
-  (`pnpm --filter @aeci/api db:reconcile-algolia-drift`), not this one.
+  orphans, and they are the drift reconciler's job, not this one. Run the reconciler against
+  the same environment after the 08:00 sweep to confirm the drift is gone. It takes
+  `--env staging`, `--env demo` or `--env production` (demo since AECI-2023). It is a dry run
+  unless you pass `--apply`, and `--apply` on production also needs `--allow-production`:
+
+  ```
+  pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env demo
+  ```
 
 **The worked case.** Migration `0027` moved the connector-evidenced-pair population between
 tables with their ids *and* their `updated_at` verbatim. Every one of those rows landed behind

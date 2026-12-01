@@ -454,7 +454,7 @@ runs.** Repairing that needs a full index rebuild, or a write that bumps the row
 
   ```bash
   CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=… \
-    pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|production> --apply --force
+    pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|demo|production> --apply --force
   ```
 
   (production also requires `--allow-production`.)
@@ -464,8 +464,7 @@ runs.** Repairing that needs a full index rebuild, or a write that bumps the row
   another sync is not a repair for anything older than the watermark.**
 
   The real repair is a full index rebuild via the Access-gated `apps/datatool` Worker, which
-  rebuilds from D1 and purges edge cache afterwards. It covers all four tiers, `demo` included —
-  the drift CLI above does not (`--env` accepts `staging|production` only):
+  rebuilds from D1 and purges edge cache afterwards. It covers all four tiers, `demo` included:
 
   ```
   POST /api/reindex   { "target": "demo", "entities": ["integrations"] }
@@ -486,7 +485,7 @@ cron:
 
 ```bash
 CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=… \
-  pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|production>
+  pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env <staging|demo|production>
 ```
 
 **Escalation:** if the cap keeps refusing, or orphans reappear every day, that points at a

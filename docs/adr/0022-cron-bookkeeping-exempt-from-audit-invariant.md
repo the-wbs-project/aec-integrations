@@ -413,7 +413,7 @@ never exempt.
 
 Exempt (derived, log-class, ledger and service-log writes):
 
-`acceptance_chain_exports` · `acceptance_chain_rows` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
+`acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
 `notification_sends` · `ownership_sync_deliveries` · `page_view_classifications` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
 `recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · the `recompute-counts` job's
@@ -421,6 +421,10 @@ count columns · the Algolia sync watermark · the `sitemap:*` KV keys.
 
 `vendor_activity_daily` (AECI-1211, the per-vendor roll-up beside `user_activity_daily`) and the
 `sitemap:*` KV keys were listed in `CLAUDE.md` but had no amendment here; this entry records them.
+
+`asn_registry` (AECI-624, `DATABASE_SCHEMA.md` §9.5) was added on 2026-12-01 (AECI-2065). It is
+derived, log-class, cron-written bookkeeping, the same class as `metrics_daily` and `job_runs`. The
+weekly refresh only upserts, so no scheduled `DELETE` touches it. Its run is recorded in `job_runs`.
 
 ## Amendment 2026-10-29 — the page_views archive ledger (AECI-1228)
 

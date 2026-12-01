@@ -38,7 +38,7 @@
 --   Reviews d0000000-0000-4000-8000-0000000011{10,11,12}; updates
 --   d0000000-0000-4000-8000-0000000011{60,61,62,63}.
 --
--- ORDER: after review-response-fixtures.sql in db:seed:local. Idempotent; …1162 and …1163 are reset to pending each run
+-- ORDER: after review-response-fixtures.sql in db:seed:local. Idempotent; …1110 is re-linked to the test admin and …1162 and …1163 are reset to pending each run
 -- (INSERT OR IGNORE on the text PKs). Nothing references `review_updates`.
 -- =============================================================================
 
@@ -72,6 +72,16 @@ Our graphs came through the last two Revit releases with no rework.',4,4,'approv
   ('d0000000-0000-4000-8000-000000001163','d0000000-0000-4000-8000-000000001112',
     'The package manager now pins versions, and the conflicts are gone.',4,3,'pending',NULL,NULL,NULL,NULL,NULL,
     '2026-10-02T09:00:00.000Z','2026-10-02T09:00:00.000Z');
+
+-- AECI-2068: give …1110 back to the test admin on every run. auth-fixtures.sql once
+-- replaced that profile on each seed, which set reviewer_id to NULL, and the stamp
+-- below then marked the review anonymized. It upserts now, but a local DB seeded
+-- before the fix still holds the detached row. Only while the profile exists.
+UPDATE "reviews" SET
+  "reviewer_id" = '519f1e77-6e60-440e-81a9-3354d06be0b6', "anonymized_at" = NULL
+WHERE "id" = 'd0000000-0000-4000-8000-000000001110'
+  AND "reviewer_id" IS NULL
+  AND EXISTS (SELECT 1 FROM "profiles" WHERE "id" = '519f1e77-6e60-440e-81a9-3354d06be0b6');
 
 -- AECI-1920: a local DB seeded before the stamp keeps its rows (INSERT OR IGNORE),
 -- so stamp them here too. Only these fixture ids, and only while still unstamped.

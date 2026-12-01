@@ -153,8 +153,8 @@ export const SITEMAP_REBUILD_CRON = '7-59/15 * * * *';
  *  **Why its own expression.** Two switch cases can never share one (`scheduled.ts`
  *  switches on the raw `controller.cron`), and minute 11 is clear of the `*` `/15`, `7-59/15` and
  *  minute-0 slots. The account cap is 250 cron triggers on Workers Paid, and this Worker
- *  declares 28 per tier, 84 across its three tiers. Queue-backed on `RECONCILE_QUEUE`,
- *  which already dispatches on `message.job`. A retry is safe: a written row is no
+ *  declares 29 per tier, 87 across its three tiers (counted 2026-12-01, AECI-2065).
+ *  Queue-backed on `RECONCILE_QUEUE`, which already dispatches on `message.job`. A retry is safe: a written row is no
  *  longer due, and an object already in R2 is adopted, never overwritten. */
 export const PLAN_SNAPSHOT_CRON = '11-59/15 * * * *';
 

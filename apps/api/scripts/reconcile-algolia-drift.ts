@@ -33,6 +33,8 @@
  *   # report-only (dry-run) against a deployed env — needs CLOUDFLARE_API_TOKEN + ALGOLIA_*:
  *   ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=<per-env management key> CLOUDFLARE_API_TOKEN=… \
  *     pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env staging
+ *   # demo has its own D1 and demo_* indexes (AECI-2023); no extra guard flag:
+ *   … pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env demo
  *   # remove the orphans (deliberate):
  *   … pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env staging --apply
  *   # large/intended purge that exceeds the safety cap:
@@ -153,7 +155,7 @@ function readValueFlag(argv: string[], name: string): string | undefined {
   return undefined;
 }
 
-interface Target {
+export interface Target {
   /** Telemetry `env` dimension + display label. */
   label: string;
   /** D1 database name (`wrangler.jsonc` `d1_databases[].database_name`). */
@@ -165,7 +167,7 @@ interface Target {
   algoliaEnv: AlgoliaEnv;
 }
 
-function resolveTarget(argv: string[]): Target {
+export function resolveTarget(argv: string[]): Target {
   if (argv.includes('--local')) {
     // The local D1 keeps its local-only name. `development` folds onto staging_*
     // since the preview tier retired (AECI-1268), so `--local --apply` would delete
@@ -179,9 +181,11 @@ function resolveTarget(argv: string[]): Target {
     };
   }
   const env = (readValueFlag(argv, '--env') ?? process.env.RECONCILE_ENV ?? '').trim();
-  if (env !== 'staging' && env !== 'production') {
+  // AECI-2023: demo has its own D1 (`aeci-app-demo`) and its own `demo_*` indexes.
+  // Only production needs `--allow-production` to apply (see `main`).
+  if (env !== 'staging' && env !== 'demo' && env !== 'production') {
     throw new Error(
-      `Set --env staging|production (or RECONCILE_ENV), or pass --local for the seeded local D1. Got: ${env || '(unset)'}.`,
+      `Set --env staging|demo|production (or RECONCILE_ENV), or pass --local for the seeded local D1. Got: ${env || '(unset)'}.`,
     );
   }
   return {
