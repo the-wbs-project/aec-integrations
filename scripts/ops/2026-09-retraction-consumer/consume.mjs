@@ -276,7 +276,8 @@ const HOLD_REASON =
 // reset in the change that recorded the run. What ran is in the README.
 // 2026-11-26 (AECI-2095): pinned to `1 / 0 / 1` for the Procore -> Extractus by Smoothx row,
 // reset in the change that recorded the run. What ran is in the README.
-const EXPECTED = { total: 1, inPairs: 0, inIntegrations: 1 };
+const EXPECTED = { total: 0, inPairs: 0, inIntegrations: 0 };
+
 /**
  * The cascade ceiling: the most curation data a single run is authorised to let go. ZERO,
  * so any plan that would cascade even one claim refuses until an operator raises it
