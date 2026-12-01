@@ -2,7 +2,7 @@
 title: Managed Plan Agreement
 version: 1.1
 effective_date:
-last_updated: November 26, 2026
+last_updated: December 1, 2026
 counsel_approved_by: pending sign-off
 counsel_approved_on: pending sign-off
 linear_issue: AECI-1360
@@ -156,5 +156,5 @@ Written notices to us go to The WBS Project, Inc., 315 SE Saint Lucie Blvd, Stua
 
 ## Change history
 
-- **Version 1.1** (this version): draft, not yet in force. When Managed ends, the fields stay the vendor's and we no longer update them. Annual renewal can be opted out of from the Stripe customer portal. Says what happens to subscriptions when a claim is given up, and how sales tax is worked out. Names the operator's legal entity. A charge we made in error is always reversed. After counsel's read: the liability cap has a floor and named carve-outs, a suspension precedes termination and the unused term is refunded less documented cost, the renewal notice goes out 45 days ahead, the 14-day refund covers renewals, a grant starts only on acceptance, and the vendor may have its own text removed for 30 days after Managed ends. After counsel's follow-up: a signed deal can accept it, the cure periods are business days in two stages, and disputes go only to the named courts with no jury. After a second drafting pass: this agreement's own liability and disputes sections govern claims under it, a false-claim finding is defined, written notices go to our postal address or support email, and the confidentiality carve-out names a written duty we owe you. After counsel's later answers: the liability section limits only what we can owe you, with fees and the vendor indemnity outside it, the jury trial waiver is labelled, a deduction from a refund is credited against what you owe for the same breach, and this agreement's own refund and suspension sections also govern claims under it. It lists what Managed includes at a minimum, and since November 24, 2026 confirming data flows is listed with what every plan includes, not with Managed. Since November 24, 2026 it also says which products can hold a subscription: a Sync Service can, an integration platform cannot. Since November 25, 2026 it says that a subscription already on a product keeps renewing there until it is released or ends. After the renewal build: a subscription added to an existing plan takes the version that plan's subscriptions carry, and monthly subscriptions keep renewing on their version until an owner seat accepts a new one. After counsel's answer on the ranking promise: the section on plans is now "Plans, listing order and reviews", and says payment never changes the order in which products are listed or returned in search, and that a paid plan lets a vendor edit more of its own listing, which can put a product on more category pages.
+- **Version 1.1** (this version): draft, not yet in force.
 - [Version 1.0](/legal/managed-plan-agreement/v1.0): draft, never in force. Superseded October 28, 2026.

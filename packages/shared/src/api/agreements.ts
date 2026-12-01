@@ -163,7 +163,7 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
-    '1.1': 'ed83b28562faa8de2ead93743bbc282b13024b4e53adc1c6eae0ecc45ae41231',
+    '1.1': '52fded6823eff0d82910ce3141d38213c2d3dce0d55665212a14bfb29a22600c',
   },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string>>;
 

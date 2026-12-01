@@ -137,6 +137,59 @@ describe('the real legal sources (AECI-1361)', () => {
     }
   });
 
+  // AECI-2313 (ruling 71): a change history line gives the version, its status, and for a
+  // superseded version its archive link and superseded date. Nothing about drafting or
+  // counsel. The word cap is generous for a status line and far below a narrative.
+  // Two current files still carry the old narrative because production holds acceptances
+  // of their current versions, so `docs/LEGAL_IMPACT_REVIEW.md` §2 forbids an in-place
+  // edit. Each exemption ends by itself when that document's version changes. An upcoming
+  // file is public at its own address before it is current, and it moves into the current
+  // file byte for byte, so it is checked too, with no exemption.
+  const CHANGE_HISTORY_LINE_MAX_WORDS = 25;
+  const NARRATIVE_EXEMPT: Readonly<Record<string, string>> = {
+    'vendor-terms': '1.3',
+    'review-guidelines': '1.0',
+  };
+
+  /** Each change history line of `body` that is too long or narrates drafting. */
+  function narrativeLines(body: string): string[] {
+    return (changeHistoryItems(body) ?? []).filter(
+      (item) =>
+        item.split(/\s+/).length > CHANGE_HISTORY_LINE_MAX_WORDS ||
+        /counsel|drafting pass|plain-language pass/i.test(item),
+    );
+  }
+
+  it('every current change history line is a short status line, with no drafting narrative', () => {
+    const map = buildLegalVersions(realSources());
+    for (const slug of LEGAL_SLUGS) {
+      if (NARRATIVE_EXEMPT[slug] === map.get(slug)!.current.version) continue;
+      expect(narrativeLines(read(LEGAL_SOURCE_FILES[slug])), slug).toEqual([]);
+    }
+  });
+
+  it('every upcoming file holds the same rule, with no exemption', () => {
+    for (const { slug, version } of LEGAL_UPCOMING) {
+      expect(narrativeLines(read(legalArchiveFile(slug, version))), `${slug} ${version}`).toEqual(
+        [],
+      );
+    }
+  });
+
+  it('the line rule flags a narrative and passes a status line', () => {
+    const body = (line: string) =>
+      `Body.\n\n## Change history\n\n${line}\n- [Version 1.0](/legal/terms/v1.0): draft, never in force. Superseded October 14, 2026.\n`;
+    expect(
+      narrativeLines(body('- **Version 1.1** (this version): draft, not yet in force.')),
+    ).toEqual([]);
+    expect(
+      narrativeLines(body("- **Version 1.1** (this version): draft. After counsel's read: more.")),
+    ).toHaveLength(1);
+    expect(
+      narrativeLines(body(`- **Version 1.1** (this version): ${'word '.repeat(30)}`)),
+    ).toHaveLength(1);
+  });
+
   it('archive URLs are /legal/<slug>/v<version>', () => {
     expect(LEGAL_ARCHIVE_PATHS).toEqual([
       '/legal/terms/v1.0',
