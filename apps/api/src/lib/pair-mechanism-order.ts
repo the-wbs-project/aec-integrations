@@ -32,7 +32,7 @@ export function isSyncServiceMechanism(m: Pick<ProductPairMechanism, 'connector_
  * Two Sync Service cards: A to Z by the offering vendor's name, case folded, an unknown
  * vendor last, then the id. Both names are lowercased before `compareText`, so a name
  * that differs only in case is a tie and the id decides, as `textAsc` (`COLLATE
- * NOCASE`) does in D1. `compareText` alone would let lowercase win that tie. A plain
+ * NOCASE`) does in D1. `compareText` also treats case-only names as a tie. A plain
  * `<` on the id: ids are UUIDs, so the BINARY order is the one `asc(id)` gives in D1.
  */
 export function compareSyncServiceMechanisms(a: OrderedMechanism, b: OrderedMechanism): number {

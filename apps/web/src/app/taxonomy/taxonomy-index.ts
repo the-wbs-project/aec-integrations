@@ -246,8 +246,8 @@ export class TaxonomyIndexPage {
    * moves on a click, so there is no hydration divergence to have. Both defaults
    * are deterministic on either runtime, which is what makes that safe.
    *
-   * Every comparator is a **total order** — each falls through to `name`, and
-   * `name` is unique per facet — so a re-sort can never depend on the incoming
+   * Every comparator is a **total order** — each falls through to `name` and
+   * then `id` — so a re-sort can never depend on the incoming
    * array order and repeated sorts are idempotent. Ordering goes through the
    * shared `compareText` collator (`@aeci/shared/text-sort`), which pins the
    * locale to `'en'` rather than taking the ambient one: the app is en-US only at
@@ -260,7 +260,7 @@ export class TaxonomyIndexPage {
     terms: ReadonlyArray<TaxonomyTermWithCount>,
   ): ReadonlyArray<TaxonomyTermWithCount> {
     const byName = (a: TaxonomyTermWithCount, b: TaxonomyTermWithCount) =>
-      compareText(a.name, b.name);
+      compareText(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
     switch (this.sort()) {
       case 'sequence':

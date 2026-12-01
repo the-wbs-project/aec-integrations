@@ -206,6 +206,12 @@ describe('connected_product_names', () => {
     );
   });
 
+  it('orders case-only ties independently of input order', () => {
+    expect(connectedProductNamesField(['mid bridge', 'Mid bridge'])).toEqual(
+      connectedProductNamesField(['Mid bridge', 'mid bridge']),
+    );
+  });
+
   it('cuts at the byte budget, keeps the A to Z prefix, and warns', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const names = Array.from(
