@@ -343,6 +343,26 @@ async function browseListing(
   return layoutSettled(page);
 }
 
+/**
+ * Waits until the listing, with all `count` of its rows, is the page on screen
+ * after a Back or Forward (AECI-2016).
+ *
+ * The address changes at the `popstate`, before the router has finished the
+ * navigation. A term page's resolver fetches the term again on every client
+ * navigation, so the page the reader came from stays on screen until that
+ * answer arrives: about 300ms to 450ms on a loaded CI runner. That page holds
+ * still the whole time, so `layoutSettled` saw ten still frames and read its
+ * offset. Back read the product page's 0 and Forward read `/categories`' offset,
+ * about one run in three. The router's restore had not run yet, and traces show
+ * it always landed once the listing rendered. Neither page it replaces has this
+ * many rows in the listing grid: `/categories` has none and a product page shows
+ * a handful of similar products.
+ */
+async function untilListingShown(page: Page, count: number): Promise<void> {
+  await expect(page.locator('aec-product-detail')).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator(LISTING_CARDS)).toHaveCount(count, { timeout: 15_000 });
+}
+
 async function expectRestored(page: Page, saved: number, when: string): Promise<void> {
   expect(await documentMarked(page), `${when} must stay in the same document`).toBe(true);
   const restored = await layoutSettled(page);
@@ -369,17 +389,18 @@ test.describe('Back and Forward return the reader to their place in a listing (A
 
         await page.goBack();
         await expect(page).toHaveURL(listing.path, { timeout: 15_000 });
+        // The pages added by "Load more" come back too. Waiting for them first is
+        // also what makes the position read sound (AECI-2016): see `untilListingShown`.
+        await untilListingShown(page, count);
         await expectRestored(page, saved, 'Back');
-        // The pages added by "Load more" come back too.
-        expect(await page.locator(LISTING_CARDS).count()).toBe(count);
 
         // Back once more to /categories, then Forward onto the listing.
         await page.goBack();
         await expect(page).toHaveURL(/\/categories$/, { timeout: 15_000 });
         await page.goForward();
         await expect(page).toHaveURL(listing.path, { timeout: 15_000 });
+        await untilListingShown(page, count);
         await expectRestored(page, saved, 'Forward');
-        expect(await page.locator(LISTING_CARDS).count()).toBe(count);
       });
     }
   }
@@ -1004,43 +1025,18 @@ async function openProductWithIntegrationsJump(page: Page): Promise<string> {
 }
 
 /**
- * The per-test walk, kept for the one case tracked by AECI-2016. Walks the first
- * few seeded products until one renders a section-nav with an Integrations entry
- * on a page tall enough to scroll, and leaves the page open. Skips the test when
- * none does.
+ * Clicks the section-nav's Integrations link with a DOM click (AECI-2016).
+ * Playwright's `click()` first scrolls the link into view when the nav sits below
+ * the fold, and the frame sampler records that scroll as an offset between the
+ * top and the section. The instant-jump cases assert exactly two offsets, so that
+ * extra scroll failed them in about two runs of three on CI. A DOM click
+ * dispatches the same click event without moving the page. The smooth cases keep
+ * `click()`: an extra offset cannot make "more than two" false.
  */
-async function walkToProductWithIntegrationsJump(page: Page): Promise<string> {
-  await page.goto('/products');
-  await expect(page.locator('app-root')).toBeAttached();
-  const productLinks = page.locator('#main a[href^="/products/"]');
-  await productLinks
-    .first()
-    .waitFor({ state: 'attached', timeout: 15000 })
-    .catch(() => {});
-  test.skip((await productLinks.count()) === 0, 'no products seeded in this environment');
-
-  const hrefs = (
-    await productLinks.evaluateAll((els) =>
-      els.map((el) => el.getAttribute('href')).filter((h): h is string => !!h && !h.includes('#')),
-    )
-  ).slice(0, 8);
-
-  let usable: string | null = null;
-  for (const href of hrefs) {
-    await page.goto(href);
-    await expect(page.locator('aec-product-detail')).toBeVisible();
-    const hasJump = await page.locator('aec-section-nav a[href$="#integrations"]').count();
-    if (hasJump === 0) continue;
-    const scrollable = await page.evaluate(
-      () => document.documentElement.scrollHeight > window.innerHeight + 120,
-    );
-    if (scrollable) {
-      usable = href;
-      break;
-    }
-  }
-  test.skip(!usable, 'no seeded product is tall enough to jump to #integrations');
-  return usable!;
+async function clickIntegrationsJumpInPlace(page: Page): Promise<void> {
+  await page
+    .locator('aec-section-nav a[href$="#integrations"]')
+    .evaluate((a) => (a as HTMLAnchorElement).click());
 }
 
 // AECI-1752. Smooth scrolling is scoped to in-page section links (clash 38 of
@@ -1320,14 +1316,13 @@ test.describe('smooth scrolling is scoped to in-page section links', () => {
 
   test('under reduced motion a section-nav click jumps instantly', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    // Left on the per-test walk until the flaky-test issue AECI-2016 is closed.
-    await walkToProductWithIntegrationsJump(page);
+    await openProductWithIntegrationsJump(page);
     const nav = page.locator('aec-section-nav');
     await untilHydrated(nav);
 
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await startScrollSampler(page);
-    await nav.locator('a[href$="#integrations"]').click();
+    await clickIntegrationsJumpInPlace(page);
     await expect(page).toHaveURL(/#integrations$/);
     const end = await scrollSettled(page);
     expect(end).toBeGreaterThan(0);
@@ -1647,7 +1642,7 @@ test.describe('the switch: with the class on <html>, smooth scrolling is global 
 
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await startScrollSampler(page);
-    await nav.locator('a[href$="#integrations"]').click();
+    await clickIntegrationsJumpInPlace(page);
     await expect(page).toHaveURL(/#integrations$/);
     const end = await scrollSettled(page);
     expect(end).toBeGreaterThan(0);
