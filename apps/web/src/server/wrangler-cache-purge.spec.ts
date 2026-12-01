@@ -27,9 +27,10 @@ type Consumer = {
   dead_letter_queue?: string;
 };
 
-/** Whole-line comments and trailing commas only, as `wrangler-ownership-sync.spec.ts`. */
+/** Strips comments and trailing commas, as `browser-evidence-enabled.spec.ts` does. */
 const config = JSON.parse(
-  RAW.split('\n')
+  RAW.replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
     .filter((line) => !line.trim().startsWith('//'))
     .join('\n')
     .replace(/,(\s*[}\]])/g, '$1'),
