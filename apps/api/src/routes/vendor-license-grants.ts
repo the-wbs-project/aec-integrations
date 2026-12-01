@@ -5,7 +5,7 @@
  *   POST /api/vendor/license-grants/:id/accept
  *     `{ accepted: true, version, signer_title }` → 200 `AcceptLicenseGrantResponse`
  *
- * The Managed plan agreement v1.1 says a granted subscription "does not start until an
+ * The Managed Plan Agreement v1.1 says a granted subscription "does not start until an
  * owner seat accepts it in the portal, by ticking the same box". This is that accept.
  *
  * ── GATES, IN ORDER ──────────────────────────────────────────────────────────
@@ -159,7 +159,7 @@ export function createAcceptLicenseGrantHandler(
       throw new ApiError(
         409,
         ApiErrorCode.LICENSE_GRANT_VERSION_CHANGED,
-        `This grant is under version ${grant.termsVersion} of the Managed plan agreement. Reload the page and read that version.`,
+        `This grant is under version ${grant.termsVersion} of the Managed Plan Agreement. Reload the page and read that version.`,
         { details: { terms_version: grant.termsVersion } },
       );
     }

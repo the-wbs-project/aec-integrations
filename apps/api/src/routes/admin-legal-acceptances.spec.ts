@@ -129,7 +129,7 @@ describe('GET /api/admin/legal-acceptances', () => {
     );
   });
 
-  it('counts the Managed plan agreement over live monthly card subscriptions only', async () => {
+  it('counts the Managed Plan Agreement over live monthly card subscriptions only', async () => {
     await publish({ document: 'managed_plan', version: '1.2', requiresAcceptance: true });
     const card = await seedLicense(t.db, u(2), { source: 'stripe' });
     await t.db.update(licenses).set({ stripeSubscriptionId: 'sub_1' }).where(eq(licenses.id, card));

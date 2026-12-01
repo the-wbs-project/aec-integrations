@@ -9,7 +9,7 @@
 
 Counsel's Q3 answer says a change notice counts only if it names the version and its effective
 date, summarises every material change, links a fixed copy of that version and attaches a copy
-the customer can save. The Vendor Terms and the Managed plan agreement promise that. Three later
+the customer can save. The Vendor Terms and the Managed Plan Agreement promise that. Three later
 issues need one place that says a version was announced: the notice email (AECI-1620), the
 acceptance screen (AECI-1677) and reader accounts (AECI-1637).
 
@@ -35,7 +35,7 @@ for customers, or what file they would be sent.
 3. **The two flags are the operator's call, asked with no default.** `material` (the change is
    summarised and noticed) and `requires_acceptance` (an owner seat must accept before it applies:
    for the Vendor Terms a change to liability, indemnity, disputes or the content license; for the
-   Managed plan agreement a material change monthly customers click to accept). Acceptance implies
+   Managed Plan Agreement a material change monthly customers click to accept). Acceptance implies
    material. The page asks both as Yes/No radio groups with nothing chosen, and the confirmation
    says what each answer causes.
 4. **The effective moment is 12:00 UTC on the manifest's day.** One shared helper,
@@ -184,9 +184,9 @@ send the email rather than narrow the clause.
 
 ## Amendment 2026-11-20 — every agreement version is material (AECI-1977, ruling 62)
 
-Decision 2's "material" answer no longer applies to the Vendor Terms or the Managed plan
-agreement. The Vendor Terms promise the email "when we change these terms", and the Managed plan
-agreement promises it to monthly subscriptions "before a new version binds". Neither names a
+Decision 2's "material" answer no longer applies to the Vendor Terms or the Managed Plan
+Agreement. The Vendor Terms promise the email "when we change these terms", and the Managed Plan
+Agreement promises it to monthly subscriptions "before a new version binds". Neither names a
 material threshold, and the Vendor Terms' law-or-error exception changes only the timing. So the
 publish refuses `material: false` for both, the two cards ask only whether the version needs
 acceptance, and every version emails. Annual subscriptions were already told by the 45-day

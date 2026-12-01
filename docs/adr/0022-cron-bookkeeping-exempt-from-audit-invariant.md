@@ -393,7 +393,7 @@ Stripe subscription it named. The primary key is the replay guard, as `promote_j
 
 **Why it is exempt.** The row records only that Stripe told us something. Every domain write the
 event causes rides the same batch and carries its own `audit_log` row: the subscription grants, ends,
-terms and flags (`lib/license.ts`), the Managed plan agreement acceptance, the customer link and the
+terms and flags (`lib/license.ts`), the Managed Plan Agreement acceptance, the customer link and the
 billing email. An `audit_log` row per event would audit the transport, not a decision. It is
 invisible on every public surface and nothing ranks on it.
 

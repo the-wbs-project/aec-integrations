@@ -560,7 +560,7 @@ export class BillingLicensesTable {
       case 'vendor_terms':
         return $localize`:@@admin.vendors.billing.doc.vendorTerms:Vendor terms`;
       case 'managed_plan':
-        return $localize`:@@admin.vendors.billing.doc.managedPlan:Managed plan agreement`;
+        return $localize`:@@admin.vendors.billing.doc.managedPlan:Managed Plan Agreement`;
       default:
         return document;
     }

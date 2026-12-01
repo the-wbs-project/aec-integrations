@@ -49,7 +49,7 @@ export function legalPdfKey(document: LegalPublishableDocument, version: string)
 /** document → its title, as the change-notice email names it (AECI-1620). */
 export const LEGAL_DOCUMENT_TITLES = {
   vendor_terms: 'Vendor Terms',
-  managed_plan: 'Managed plan agreement',
+  managed_plan: 'Managed Plan Agreement',
   terms: 'Terms of Service',
   privacy: 'Privacy Policy',
   listing_accuracy: 'Listing Accuracy Policy',
@@ -92,7 +92,7 @@ export type LegalNoticeWindowReason = (typeof LEGAL_NOTICE_WINDOW_REASONS)[numbe
 export const LEGAL_EXPEDITED_REASONS = ['law', 'error'] as const;
 /**
  * Whether every version of `document` is material, so its publish always emails (AECI-1977,
- * ruling 62). The Vendor Terms and the Managed plan agreement promise the change email for
+ * ruling 62). The Vendor Terms and the Managed Plan Agreement promise the change email for
  * every new version, with no material threshold, and the two policies are part of the Vendor
  * Terms (AECI-1969). Only the Terms of Service and the Privacy Policy, which promise the
  * email for a material change only, ask the question.
@@ -148,7 +148,7 @@ export const LegalSummarySchema = z
  *
  * `material`: the change is summarised and noticed. `requires_acceptance`: an owner seat
  * must accept before the version applies to its company (Vendor Terms: a change to
- * liability, indemnity, disputes or the content license; Managed plan agreement: a
+ * liability, indemnity, disputes or the content license; Managed Plan Agreement: a
  * material change monthly customers click to accept), or for the Terms of Service, the
  * version applies to an account only once its holder ticks the box shown at their next
  * sign-in, never on continued use (a change that reduces a reader's rights, AECI-1637,
@@ -158,7 +158,7 @@ export const LegalSummarySchema = z
  * be expedited. Since AECI-1969 (ruling 54) a Listing Accuracy Policy or Review Guidelines
  * version publishes too: always `material`, never `requires_acceptance`, and it may be
  * expedited as a Vendor Terms version may, because the Vendor Terms incorporate it. Since
- * AECI-1977 (ruling 62) a Vendor Terms or Managed plan agreement version is always
+ * AECI-1977 (ruling 62) a Vendor Terms or Managed Plan Agreement version is always
  * `material` as well: both change clauses promise the email for every version.
  */
 export const PublishLegalVersionRequestSchema = z

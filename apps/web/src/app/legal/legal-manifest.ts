@@ -124,7 +124,7 @@ export interface LegalUpcomingEntry {
 
 /**
  * Every version not yet in force. Empty until a change is announced. The vendor
- * terms and Managed plan agreement entries are mirrored in
+ * terms and Managed Plan Agreement entries are mirrored in
  * `LEGAL_AGREEMENT_UPCOMING_VERSIONS` (`@aeci/shared/api/agreements`), and
  * `legal-page.component.spec.ts` pins the two equal.
  */

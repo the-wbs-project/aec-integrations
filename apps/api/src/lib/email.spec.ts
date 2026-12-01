@@ -2777,7 +2777,7 @@ describe('entitlement expiry templates', () => {
     expect(text).toContain('The others end unless renewed');
   });
 
-  it('announces a new Managed plan agreement version with a link (decision 9)', async () => {
+  it('announces a new Managed Plan Agreement version with a link (decision 9)', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
 
     await sendEntitlementExpiringEmail(
@@ -2788,7 +2788,7 @@ describe('entitlement expiry templates', () => {
     const body = lastBody(fetchSpy);
     const text = String(body.text);
     expect(text).toContain(
-      'A new version of the Managed plan agreement applies from September 18, 2026.',
+      'A new version of the Managed Plan Agreement applies from September 18, 2026.',
     );
     expect(text).toContain('https://www.aecintegrations.com/legal/managed-plan-agreement');
     expect(String(body.html)).toContain('Read the agreement');
@@ -2803,7 +2803,7 @@ describe('entitlement expiry templates', () => {
     );
 
     const text = String(lastBody(fetchSpy).text);
-    expect(text).not.toContain('Managed plan agreement');
+    expect(text).not.toContain('Managed Plan Agreement');
     expect(text).not.toContain('/legal/');
   });
 
@@ -4835,7 +4835,7 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
   it('Managed plan: no acceptance binds at the next renewal or purchase', async () => {
     const { body, text } = await render({ document: 'managed_plan', closing: 'managed-binds' });
     expect(body.subject).toBe(
-      'Version 1.4 of the Managed plan agreement takes effect on January 15, 2027',
+      'Version 1.4 of the Managed Plan Agreement takes effect on January 15, 2027',
     );
     expect(text).toContain(
       'It applies from your next renewal or your next purchase, whichever comes first.',
@@ -4900,8 +4900,8 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
     ['vendor_terms', 'vendor-terms', 'Vendor Terms'],
     ['vendor_terms', 'vendor-terms-accept', 'Vendor Terms'],
     ['listing_accuracy', 'vendor-policy', 'Listing Accuracy Policy'],
-    ['managed_plan', 'managed-binds', 'Managed plan agreement'],
-    ['managed_plan', 'managed-monthly-accept', 'Managed plan agreement'],
+    ['managed_plan', 'managed-binds', 'Managed Plan Agreement'],
+    ['managed_plan', 'managed-monthly-accept', 'Managed Plan Agreement'],
     ['terms', 'reader-terms', 'Terms of Service'],
     ['terms', 'reader-terms-accept', 'Terms of Service'],
     ['privacy', 'reader-privacy', 'Privacy Policy'],
@@ -4982,7 +4982,7 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
 
 // ─── AECI-1690: a new agreement version in the 45-day renewal notice ─────────
 
-describe('entitlement-expiring with a new Managed plan agreement version (AECI-1690)', () => {
+describe('entitlement-expiring with a new Managed Plan Agreement version (AECI-1690)', () => {
   const PDF_B64 = bytesToBase64(new TextEncoder().encode('%PDF-1.7\nx\n%%EOF\n'));
   const SITE = { PUBLIC_SITE_URL: 'https://www.aecintegrations.com' };
   const SUBJECT = {
@@ -5014,7 +5014,7 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     const html = String(body.html);
     const lead = 'Your Autodesk plan on AEC Integrations runs until March 15, 2027.';
     const block =
-      'Version 1.2 of the Managed plan agreement takes effect on February 1, 2027. It applies to your subscriptions from the renewal on March 15, 2027.';
+      'Version 1.2 of the Managed Plan Agreement takes effect on February 1, 2027. It applies to your subscriptions from the renewal on March 15, 2027.';
     // Straight after the lead, before the price paragraphs.
     expect(text.indexOf(block)).toBeGreaterThan(text.indexOf(lead));
     expect(text.indexOf(block)).toBeLessThan(text.indexOf('It covers 1 Managed subscription'));
@@ -5025,7 +5025,7 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     );
     expect(text).toContain('A PDF copy of version 1.2 is attached so you can save it.');
     // The one-line form gives way to the block: the living page is not the link.
-    expect(text).not.toContain('A new version of the Managed plan agreement applies from');
+    expect(text).not.toContain('A new version of the Managed Plan Agreement applies from');
     expect(text).not.toMatch(/\/legal\/managed-plan-agreement\?/);
     // Escaped in HTML.
     expect(html).toContain('The refund window is &lt;30&gt; days &amp; more.');
@@ -5057,7 +5057,7 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     const copy = bodies[1]!;
     expect(String(copy.subject).startsWith('COPY: ')).toBe(true);
     expect(copy).not.toHaveProperty('attachments');
-    expect(String(copy.text)).toContain('Version 1.2 of the Managed plan agreement');
+    expect(String(copy.text)).toContain('Version 1.2 of the Managed Plan Agreement');
   });
 
   it('a refused PDF sends the block without the attachment or its sentence', async () => {
@@ -5073,7 +5073,7 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     expect(body.bcc).toEqual(['ops@aecintegrations.com']);
     const text = String(body.text);
     expect(text).toContain(
-      'Version 1.2 of the Managed plan agreement took effect on February 1, 2027.',
+      'Version 1.2 of the Managed Plan Agreement took effect on February 1, 2027.',
     );
     expect(text).not.toContain('attached');
   });
@@ -5085,7 +5085,7 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     const text = String(body.text);
     expect(body).not.toHaveProperty('attachments');
     expect(text).toContain(
-      'A new version of the Managed plan agreement applies from March 15, 2027.',
+      'A new version of the Managed Plan Agreement applies from March 15, 2027.',
     );
     expect(text).toMatch(/\/legal\/managed-plan-agreement\?/);
     expect(text).not.toContain('What changes:');
@@ -5142,7 +5142,7 @@ describe('sendLegalFirstEffectiveEmail (AECI-1870, ruling 69)', () => {
       '- Terms of Service, version 1.2, in force from January 15, 2027.',
       '- Privacy Policy, version 1.2, in force from January 15, 2027.',
       '- Vendor Terms, version 1.4, in force from January 15, 2027.',
-      '- Managed plan agreement, version 1.2, in force from January 15, 2027.',
+      '- Managed Plan Agreement, version 1.2, in force from January 15, 2027.',
       '- Listing Accuracy Policy, version 1.1, in force from January 15, 2027.',
       '- Review Guidelines, version 1.1, in force from January 15, 2027.',
     ]);

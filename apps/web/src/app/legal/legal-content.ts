@@ -2,7 +2,7 @@
  * Legal-page content registry (AECI-237, Phase 7.2).
  *
  * The legal documents (the four launch-required ones from `STAGE_1_SPEC.md`
- * §13/§27, plus the vendor terms and the Managed plan agreement from
+ * §13/§27, plus the vendor terms and the Managed Plan Agreement from
  * `docs/VENDOR_SIGNUP_PROCESS.md` §4, AECI-1359/1360) live as Markdown source
  * in `apps/web/src/content/legal/`. They are inlined into the bundle at build time via the esbuild `text` loader (`"loader": { ".md":
  * "text" }` in `angular.json`; see the `declare module '*.md'` in

@@ -96,7 +96,7 @@ export const AdminLicenseGrantSchema = z.object({
   reference: z.string().nullable(),
   /** AECi's internal note. Never shown to the vendor. */
   notes: z.string().nullable(),
-  /** The Managed plan agreement version pinned at grant. It governs for the whole term. */
+  /** The Managed Plan Agreement version pinned at grant. It governs for the whole term. */
   terms_version: z.string(),
   /** Ban-term items; empty on a `grant`. */
   items: z.array(LicenseGrantItemSchema),

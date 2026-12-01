@@ -251,7 +251,7 @@ describe('AdminLegalVersions', () => {
     const intro = text(el.querySelector('#admin-legal-heading + p'));
     for (const doc of [
       'Vendor Terms',
-      'Managed plan agreement',
+      'Managed Plan Agreement',
       'Listing Accuracy Policy',
       'Review Guidelines',
       'Terms of Service',
@@ -384,11 +384,11 @@ describe('AdminLegalVersions', () => {
     );
   });
 
-  it('says what acceptance means for the Managed plan agreement', async () => {
+  it('says what acceptance means for the Managed Plan Agreement', async () => {
     const ctx = await setup();
     await openDialog(ctx, { material: 'yes', acceptance: 'yes', doc: 'managed_plan' });
     const d = dialogEl()!;
-    expect(text(d.querySelector('h2'))).toBe('Publish version 1.2 of the Managed plan agreement?');
+    expect(text(d.querySelector('h2'))).toBe('Publish version 1.2 of the Managed Plan Agreement?');
     expect(text(d.querySelector('[data-testid="legal-dialog-acceptance"]'))).toBe(
       'You said it needs acceptance. Customers who pay monthly will have to click to accept version 1.2 before it applies to them.',
     );

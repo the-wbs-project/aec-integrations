@@ -132,7 +132,7 @@ export function portalAcceptanceLabel(
 ): string {
   return document === 'vendor_terms'
     ? `I have read and accept the Vendor Terms, version ${version}, on behalf of ${companyName}, and I am authorized to bind that company.`
-    : `I have read and accept the Managed plan agreement, version ${version}, on behalf of ${companyName}.`;
+    : `I have read and accept the Managed Plan Agreement, version ${version}, on behalf of ${companyName}.`;
 }
 
 /**

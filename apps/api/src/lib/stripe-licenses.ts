@@ -228,7 +228,7 @@ export interface SubscriptionSyncContext {
   /** `metadata.source` on every audit row. */
   source: string;
   /**
-   * Set on a renewal charge: per license id, the Managed plan agreement version it binds,
+   * Set on a renewal charge: per license id, the Managed Plan Agreement version it binds,
    * as {@link loadTermsBinding} decided it from that license's own version (AECI-1690,
    * {@link renewalVersionsFor}). A license not in the map keeps its version. The caller
    * decides what is a renewal: `invoice.paid` with `subscription_cycle`, an annual period

@@ -72,8 +72,8 @@ import { CloseOnEscape } from '../shared/close-on-escape';
         id="billing-legal-name-hint"
         i18n="@@vendor.billing.legalName.hint"
       >
-        Your company's full legal name. We record it when an owner accepts the Managed plan
-        agreement.
+        Your company's full legal name. We record it when an owner accepts the Managed Plan
+        Agreement.
       </p>
     </div>
 
