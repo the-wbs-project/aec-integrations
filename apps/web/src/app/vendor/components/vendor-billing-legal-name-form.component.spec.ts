@@ -79,7 +79,7 @@ describe('VendorBillingLegalNameForm', () => {
     const unset = el(render(null)).textContent;
     expect(unset).toContain('Not set');
     expect(unset).toContain(
-      "Your company's full legal name. We record it when an owner accepts the Managed plan agreement.",
+      "Your company's full legal name. We record it when an owner accepts the Managed Plan Agreement.",
     );
   });
 

@@ -2,7 +2,7 @@
  * License grants that wait for an acceptance (AECI-1615, counsel Q5;
  * `docs/VENDOR_SIGNUP_PROCESS.md` §3 step 5; `DATABASE_SCHEMA.md` §8.6h).
  *
- * The Managed plan agreement v1.1 says a granted subscription "does not start until an
+ * The Managed Plan Agreement v1.1 says a granted subscription "does not start until an
  * owner seat accepts it in the portal ... or until a person with authority for your
  * company signs a deal that names this agreement by version and date". So an AECi grant
  * writes one `license_grants` row, `pending_acceptance`, and NO license. This module

@@ -396,7 +396,7 @@ describe('BillingLicensesTable', () => {
     const section = el.querySelector(
       'section[aria-labelledby="admin-vendor-billing-acceptances"]',
     )!;
-    expect(section.textContent).toContain('Managed plan agreement');
+    expect(section.textContent).toContain('Managed Plan Agreement');
     expect(section.textContent).toContain('Stripe checkout');
     // AECI-1617: the signer column.
     const signer = section.querySelector('[data-testid="acceptance-signer"]')!;

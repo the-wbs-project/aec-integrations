@@ -8,7 +8,7 @@ document, help page, email, screen and marketing asset links here instead of res
 terms. If one disagrees with this file, this file wins and the other is a defect.
 
 How a vendor claims, buys, assigns and loses a subscription is the process, and it lives in
-`docs/VENDOR_SIGNUP_PROCESS.md`. The binding contract with a vendor is the Managed plan agreement
+`docs/VENDOR_SIGNUP_PROCESS.md`. The binding contract with a vendor is the Managed Plan Agreement
 (`apps/web/src/content/legal/managed-plan-agreement.md`). It is a draft awaiting counsel, so quote
 this file internally and the agreement to vendors.
 

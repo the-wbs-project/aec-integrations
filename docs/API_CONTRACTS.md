@@ -317,7 +317,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | ~~`ENTITLEMENT_CHANGED`~~ | 409 | **Retired 2026-10-17 (AECI-1358).** Removed from `ApiErrorCode` with its only raiser, the entitlement activate. Subscriptions replaced it, and no route raises a race code of this kind. |
 | `LICENSE_SOURCE_STRIPE` | 409 | `PATCH /api/admin/licenses/:id` (AECI-1371) `extend` or `reference` on a subscription whose `source` is `stripe`. Stripe owns that subscription's term and its invoice; change them in Stripe. Nothing was written. A `revoke` of a paid subscription (by card) is allowed |
 | `LICENSE_GRANT_CONFLICT` | 409 | `POST /api/admin/vendors/:id/licenses` (AECI-1370) with a `grant_id` whose subscriptions already exist but do not match this request: another quantity, source, end date, reference, start or billing account. Also the loser of two identical grants racing past the pre-read, whose batch trips the `licenses` primary key. Nothing was written. An exact repeat is a 200 replay, never this. Reopen the form, which mints a new `grant_id`. *Since AECI-1615 (2026-11-10)* the stored grant is the `license_grants` row, and a race trips its primary key. A `grant_id` whose subscriptions were written before AECI-1615 also answers this. Same for `POST /api/admin/vendors/:id/licenses/ban-term` |
-| `LICENSE_GRANT_VERSION_CHANGED` | 409 | `POST /api/vendor/license-grants/:id/accept` (AECI-1615) naming a Managed plan agreement `version` that is not the one the grant pinned at create. The page is stale. Reload and read that version. `details.terms_version` names it. Nothing was written |
+| `LICENSE_GRANT_VERSION_CHANGED` | 409 | `POST /api/vendor/license-grants/:id/accept` (AECI-1615) naming a Managed Plan Agreement `version` that is not the one the grant pinned at create. The page is stale. Reload and read that version. `details.terms_version` names it. Nothing was written |
 | `LICENSE_GRANT_NOT_PENDING` | 422 | `POST /api/vendor/license-grants/:id/accept` (AECI-1615) on a grant that is no longer waiting: accepted, withdrawn, expired, or past its `ends_at` before the sweep marked it. Also the loser of a race with a second accept or a withdraw. `details.state` names which. Nothing was written. The admin withdraw answers `INVALID_STATE_TRANSITION` instead |
 | `LICENSE_GRANT_PRODUCTS_CHANGED` | 409 | `POST /api/vendor/license-grants/:id/accept` (AECI-1615) when a ban-term product left the vendor (its `product_vendors` row went) between the read and the batch (`productsStillJoinedSentinel`). Nothing was written. A retry lands that subscription in the pool with a `product_not_owned` warning |
 | `VENDOR_STILL_BANNED` | 409 | `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589). The vendor has no unbanned `vendor_admin` seat, so subscriptions for the ban term would land on a banned vendor. Unban a seat first. Nothing was written. Also `POST /api/admin/vendors/:id/licenses` (AECI-1589, ruled 2026-11-03) when the vendor has `vendor_admin` seats and every one is banned. A vendor that has never been claimed has no billing account, so the grant answers `404` and is not grantable (ruled 2026-11-20, AECI-1975). A replay of a grant made before the ban is still `200` |
@@ -4371,7 +4371,7 @@ Behind `requireAdmin()` and `rateLimit('write')`.
 
 *As built 2026-11-10 (AECI-1615, counsel Q5).* The grant no longer writes subscriptions. It
 writes one `license_grants` row (`DATABASE_SCHEMA.md` §8.6h), `pending_acceptance`, pinned to
-the current Managed plan agreement version, with a `license_grant.created` audit row. The
+the current Managed Plan Agreement version, with a `license_grant.created` audit row. The
 subscriptions are written only when the grant activates: an owner's
 `POST /api/vendor/license-grants/:id/accept` (§6.14), or a valid `signed_deal` block on this
 request, which activates it in the same batch. The "Writes", "Idempotent" and "Email" text
@@ -7872,7 +7872,7 @@ Errors: `VALIDATION_FAILED` (400) for a non-boolean `enabled`, an extra field or
 
 #### Legal versions: `GET /api/admin/legal-versions`, `POST /api/admin/legal-versions` (AECI-1688), `POST /api/admin/legal-versions/:id/notice` (AECI-1620)
 
-Record an upcoming version of the Vendor Terms, the Managed plan agreement, the Terms of Service,
+Record an upcoming version of the Vendor Terms, the Managed Plan Agreement, the Terms of Service,
 the Privacy Policy or, since AECI-1969 (ruling 54), the Listing Accuracy Policy or the Review
 Guidelines before it takes effect (`ADMIN_PANEL_SPEC.md` §5.22, `STAGE_1_SPEC.md` §27.5, ADR 0054). Table `legal_versions`
 (`DATABASE_SCHEMA.md` §8.6i). `requireAdmin()` on both; the POST adds `rateLimit('write')` after
@@ -8203,7 +8203,7 @@ entry per FINAL version of each agreement (dated in `LEGAL_AGREEMENT_EFFECTIVE_O
 `legal_versions` row), newest first per document: `effective_at`, `in_force`, `published`,
 `requires_acceptance` (null without a row), `audience`, `accepted_count`, `not_yet_count`,
 and `not_yet[]` (`vendor_id`, `slug`, `company_name`, by name with `compareText`). Vendor
-Terms count every vendor with a seat (`claimed`). The Managed plan agreement counts vendors
+Terms count every vendor with a seat (`claimed`). The Managed Plan Agreement counts vendors
 with a live monthly card subscription (`monthly_card`). A company counts as accepted when it
 holds an acceptance of a final version at or after this one, from any source. A draft
 acceptance never counts. `versions` is empty while no version is final, which is today. One
@@ -8461,7 +8461,7 @@ subscription-bearing event re-reads the Stripe subscription from Stripe and runs
 
 | Event | What it does |
 |---|---|
-| `checkout.session.completed` | Records the Managed plan agreement acceptance (`source='checkout'`, the session's `terms_version` even if superseded since, ruling R1; `profile_id` from metadata; the session's `plans_version` when it is a known Plans version, else NULL, AECI-1619), fills `stripe_customer_id` and `billing_email` when empty (audited), then syncs. A session that already has its acceptance (the reconcile backfilled it) records none. A backfill that lands mid-flight trips the session's unique key, and the sync re-plans instead of answering `500`. A new subscription sends `licenses-granted` |
+| `checkout.session.completed` | Records the Managed Plan Agreement acceptance (`source='checkout'`, the session's `terms_version` even if superseded since, ruling R1; `profile_id` from metadata; the session's `plans_version` when it is a known Plans version, else NULL, AECI-1619), fills `stripe_customer_id` and `billing_email` when empty (audited), then syncs. A session that already has its acceptance (the reconcile backfilled it) records none. A backfill that lands mid-flight trips the session's unique key, and the sync re-plans instead of answering `500`. A new subscription sends `licenses-granted` |
 | `invoice.paid` | Syncs. `billing_reason = subscription_cycle` is a renewal: `ends_at` moves and `terms_version` binds the version `loadTermsBinding` decides at the period start (ADR 0047 decision 9, AECI-1690) |
 | `invoice.payment_failed` | No subscription change (decision 13). Sends `payment-failed` to the billing email and every unbanned seat, keyed on the invoice id |
 | `customer.subscription.updated` | Syncs: quantity, period end, `cancel_at_period_end` → `vendor-cancelled` |
@@ -9805,7 +9805,7 @@ and the reconcile job (E9.5) closes their gap.
    the count too. No other audit row is written on these routes.
    `consent_collection[terms_of_service]=required` with
    `custom_text[terms_of_service_acceptance][message]` = "I have read and accept the
-   Managed plan agreement." (the agreement's own box text) linking `<PUBLIC_SITE_URL>/legal/managed-plan-agreement`,
+   Managed Plan Agreement." (the agreement's own box text) linking `<PUBLIC_SITE_URL>/legal/managed-plan-agreement`,
    `custom_text[submit][message]` = `checkoutSubmitMessage`, which ends with the agreement's cap and damages exclusion (`MANAGED_PLAN_CAP_SHORT_FORM`, AECI-1617) after the renewal disclosure (`renewalDisclosureMessage`: today's
    charge, the recurring charge from the price's `unit_amount`, the date from `nextRenewalDay`,
    renewal until cancelled and how to cancel; a price with no `unit_amount` is `503 STRIPE_UNAVAILABLE`, AECI-1596),
@@ -9879,7 +9879,7 @@ paid) · `RATE_LIMITED` (429) · `STRIPE_UNAVAILABLE`, `DEPENDENCY_FAILURE` (503
 #### `POST /api/vendor/license-grants/:id/accept` (AECI-1615)
 
 An owner seat accepts a subscription AECi granted (counsel Q5; `VENDOR_SIGNUP_PROCESS.md` §3
-step 5). The Managed plan agreement says such a grant "does not start until an owner seat accepts
+step 5). The Managed Plan Agreement says such a grant "does not start until an owner seat accepts
 it in the portal, by ticking the same box". This is that accept. Source of truth:
 `packages/shared/src/api/license-grants.ts`, handler
 `apps/api/src/routes/vendor-license-grants.ts`.
@@ -11925,7 +11925,7 @@ A version is in force from 12:00 UTC of its effective day (`LEGAL_AGREEMENT_EFFE
 every seat. `required`: Vendor Terms only, the company holds no acceptance of a final version
 at or after the oldest in force; the item names the newest in force. `optional`: a covered
 company and the newest published version with `requires_acceptance`, for owner seats; the
-Managed plan agreement only with a live monthly card subscription. Owner seats get the
+Managed Plan Agreement only with a live monthly card subscription. Owner seats get the
 `required` item first, then any `optional` ones. Member seats get only the `required` item.
 
 The POST checks, in order: the owner seat (`403 FORBIDDEN`), the body (`400`), the item must

@@ -123,7 +123,7 @@ export const VendorPendingGrantSchema = z.object({
   ends_at: z.string(),
   /** The invoice number or PO; the ban-term note. */
   reference: z.string().nullable(),
-  /** The Managed plan agreement version the accept must name. It governs for the whole
+  /** The Managed Plan Agreement version the accept must name. It governs for the whole
    *  term, even after a later version is published. */
   terms_version: z.string(),
   /** `false` when a later version is current: link the archived text of this one. */

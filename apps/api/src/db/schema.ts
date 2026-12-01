@@ -2381,7 +2381,7 @@ export const licenseGrants = sqliteTable(
     reference: text('reference'),
     notes: text('notes'),
     itemsJson: text('items_json').notNull().default('[]'),
-    /** The Managed plan agreement version current at create. It governs the whole term. */
+    /** The Managed Plan Agreement version current at create. It governs the whole term. */
     termsVersion: text('terms_version').notNull(),
     /** `pending_acceptance` | `accepted` | `withdrawn` | `expired`. No CHECK. */
     status: text('status').notNull(),
@@ -2669,7 +2669,7 @@ export const productProposals = sqliteTable(
 /**
  * Agreement acceptances (AECI-1362, E2.4; `VENDOR_SIGNUP_PROCESS.md` §4, decisions 3, 9
  * and 17). One row is one acceptance of one version of one legal agreement: the vendor
- * terms at claim (`source = 'claim'`) or the Managed plan agreement at Stripe checkout
+ * terms at claim (`source = 'claim'`) or the Managed Plan Agreement at Stripe checkout
  * (`source = 'checkout'`). This table IS the acceptance record. `licenses.terms_version`
  * is only a pointer to the version a license was sold under.
  *

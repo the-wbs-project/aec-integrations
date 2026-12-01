@@ -387,7 +387,7 @@ describe('optional mode', () => {
     expect(body.state.pending).toEqual([]);
   });
 
-  describe('the Managed plan agreement', () => {
+  describe('the Managed Plan Agreement', () => {
     beforeEach(async () => {
       await publish({ document: 'managed_plan', version: '1.2', pdfKey: 'legal/m/v1.2.pdf' });
       await publish({

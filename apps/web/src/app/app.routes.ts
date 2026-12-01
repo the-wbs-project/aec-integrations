@@ -401,7 +401,7 @@ export const routes: Routes = [
         loadComponent: () => import('./admin/email/email-activity').then((m) => m.EmailActivity),
       },
       // AECI-1688 — the legal publish page (`ADMIN_PANEL_SPEC.md` §5.22): record an
-      // upcoming Vendor Terms or Managed plan agreement version. Lazy, one flat child,
+      // upcoming Vendor Terms or Managed Plan Agreement version. Lazy, one flat child,
       // no resolver; the parent's `adminSummaryResolver` is the gate.
       {
         path: 'legal',

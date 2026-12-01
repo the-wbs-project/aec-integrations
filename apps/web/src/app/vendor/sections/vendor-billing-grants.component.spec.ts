@@ -187,7 +187,7 @@ describe('VendorBillingSection: subscriptions waiting for you (AECI-1615)', () =
     expect(box.getAttribute('aria-invalid')).toBe('true');
     const errorId = box.getAttribute('aria-describedby')!;
     expect(document.getElementById(errorId)?.textContent).toContain(
-      'Tick the box to accept the Managed plan agreement.',
+      'Tick the box to accept the Managed Plan Agreement.',
     );
     expect(acceptLicenseGrant).not.toHaveBeenCalled();
   });

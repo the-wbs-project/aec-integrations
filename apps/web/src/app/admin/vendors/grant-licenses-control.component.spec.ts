@@ -163,7 +163,7 @@ describe('GrantLicensesControl', () => {
   it('says a grant starts nothing until accepted, and has no heading or live region of its own', async () => {
     const { el } = await setup(makeApiMock());
     expect(el.textContent).toContain('A grant starts nothing on its own.');
-    expect(el.textContent).toContain('until an owner seat accepts the Managed plan agreement');
+    expect(el.textContent).toContain('until an owner seat accepts the Managed Plan Agreement');
     expect(el.textContent).toContain('the vendor chooses which products they go on');
     const control = el.querySelector('aec-grant-licenses-control')!;
     expect(control.querySelector('h1, h2, h3, h4, [role="status"]')).toBeNull();

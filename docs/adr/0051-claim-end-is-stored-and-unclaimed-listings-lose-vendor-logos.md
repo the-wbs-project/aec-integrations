@@ -8,7 +8,7 @@
 
 ## Context
 
-The Vendor Terms and the Managed plan agreement promise three things. We remove the claimed label at once when a claim ends. We remove uploaded logos within 14 days. For 30 days after Managed ends, an owner seat may ask us to remove the text it wrote. The text was merged before any of it existed in code.
+The Vendor Terms and the Managed Plan Agreement promise three things. We remove the claimed label at once when a claim ends. We remove uploaded logos within 14 days. For 30 days after Managed ends, an owner seat may ask us to remove the text it wrote. The text was merged before any of it existed in code.
 
 Three facts in the code made this more than a cron job.
 

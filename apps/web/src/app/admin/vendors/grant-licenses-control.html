@@ -11,8 +11,8 @@
        changes on any product page when the grant is recorded. AECI-1615: nothing starts
        until an owner accepts, or until a signed deal is recorded. -->
     <p [class]="captionClass" i18n="@@admin.vendors.billing.grants.waits">
-      A grant starts nothing on its own. It waits until an owner seat accepts the Managed plan
-      agreement on the vendor's Billing tab, and owner seats get an email asking them to. If the
+      A grant starts nothing on its own. It waits until an owner seat accepts the Managed Plan
+      Agreement on the vendor's Billing tab, and owner seats get an email asking them to. If the
       vendor signed a deal that accepts the agreement, record it below and the grant is active at
       once. Then the subscriptions wait unassigned on the billing account, and the vendor chooses
       which products they go on.
@@ -246,7 +246,7 @@
       </div>
       <p [class]="hintClass" class="max-w-prose" i18n="@@admin.vendors.billing.grants.deal.hint">
         Only for a deal signed by a person with authority for the vendor. It must name the Managed
-        plan agreement by version and date, and say that signing accepts it.
+        Plan Agreement by version and date, and say that signing accepts it.
       </p>
       @if (dealOpen()) {
       <fieldset
@@ -457,7 +457,7 @@
             data-testid="grant-deal-accepts"
           />
           <span i18n="@@admin.vendors.billing.grants.deal.accepts"
-            >The deal says signing accepts this version of the Managed plan agreement.</span
+            >The deal says signing accepts this version of the Managed Plan Agreement.</span
           >
         </label>
       </fieldset>

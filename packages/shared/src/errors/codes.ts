@@ -156,7 +156,7 @@ export const ApiErrorCode = {
   // Nothing was written. An exact repeat is a 200 replay, never this.
   LICENSE_GRANT_CONFLICT: 'LICENSE_GRANT_CONFLICT',
   // AECI-1615: `POST /api/vendor/license-grants/:id/accept` naming a version that is not
-  // the grant's pinned Managed plan agreement version (409). The page is stale: reload
+  // the grant's pinned Managed Plan Agreement version (409). The page is stale: reload
   // and read the version the grant pins. Nothing was written.
   LICENSE_GRANT_VERSION_CHANGED: 'LICENSE_GRANT_VERSION_CHANGED',
   // AECI-1615: `POST /api/vendor/license-grants/:id/accept` on a grant that is no longer

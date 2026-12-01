@@ -148,7 +148,7 @@ describe('optional mode (ruling 25, counsel Q3)', () => {
     expect(pending.map((p) => [p.version, p.mode])).toEqual([['1.4', 'required']]);
   });
 
-  describe('the Managed plan agreement', () => {
+  describe('the Managed Plan Agreement', () => {
     const published = [
       row({ document: 'managed_plan', version: '1.2' }),
       row({
@@ -167,7 +167,7 @@ describe('optional mode (ruling 25, counsel Q3)', () => {
       ]);
     });
 
-    it('never blocks: the Managed plan agreement has no required mode', () => {
+    it('never blocks: the Managed Plan Agreement has no required mode', () => {
       const pending = pendingAcceptances({ published, accepted: [], monthlyCard: true }, NOW);
       expect(pending.every((p) => p.mode === 'optional')).toBe(true);
     });

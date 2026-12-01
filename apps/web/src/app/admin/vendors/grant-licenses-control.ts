@@ -69,7 +69,7 @@ function todayLocal(): string {
  *
  * ── IT WAITS FOR AN ACCEPTANCE (AECI-1615) ──────────────────────────────────
  * A grant writes a pending `license_grants` row and no licenses. They exist once an
- * owner seat accepts the Managed plan agreement on the vendor's Billing tab (counsel
+ * owner seat accepts the Managed Plan Agreement on the vendor's Billing tab (counsel
  * Q5). The "Recorded signed deal" section, collapsed by default, records a deal signed
  * by a person with authority that names the agreement by version and date and says
  * signing accepts it (ruling R5). With it open, every field is required, and the grant
@@ -136,7 +136,7 @@ export class GrantLicensesControl {
   protected readonly notesMax = LICENSE_GRANT_NOTES_MAX;
   protected readonly dealTextMax = SIGNED_DEAL_TEXT_MAX;
   protected readonly dealRoleMax = SIGNED_DEAL_ROLE_MAX;
-  /** The Managed plan agreement versions in force, as the API pins them (AECI-1689). */
+  /** The Managed Plan Agreement versions in force, as the API pins them (AECI-1689). */
   private readonly inForce = inject(LegalInForceClient);
   /** The version a grant pins today: the one in force. A signed deal must name it. */
   protected readonly currentVersion = computed(
@@ -398,7 +398,7 @@ function messageForError(err: unknown, version: string): string {
     const code = (err.error as { error?: { code?: string } } | null)?.error?.code;
     const field = (err.error as { error?: { field?: string } } | null)?.error?.field;
     if (err.status === 400 && field?.startsWith('signed_deal')) {
-      return $localize`:@@admin.vendors.billing.grants.error.deal:Check the signed deal: it must name version ${version}:VERSION: of the Managed plan agreement, and it cannot be signed in the future. Nothing was granted.`;
+      return $localize`:@@admin.vendors.billing.grants.error.deal:Check the signed deal: it must name version ${version}:VERSION: of the Managed Plan Agreement, and it cannot be signed in the future. Nothing was granted.`;
     }
     if (err.status === 400) {
       return $localize`:@@admin.vendors.licenses.error.invalid:Check the form: the end date must be after the start, and an invoice grant needs a reference.`;

@@ -97,7 +97,7 @@ export async function staticSitemapEntries(
     { loc: `${base}/legal/privacy`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/legal/review-guidelines`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/legal/listing-accuracy`, changefreq: 'yearly', priority: 0.3 },
-    // AECI-1359 / AECI-1360: the vendor terms and the Managed plan agreement.
+    // AECI-1359 / AECI-1360: the vendor terms and the Managed Plan Agreement.
     { loc: `${base}/legal/vendor-terms`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/legal/managed-plan-agreement`, changefreq: 'yearly', priority: 0.3 },
     // AECI-1673 — the accessibility statement. Not a `/legal/*` page (no version
