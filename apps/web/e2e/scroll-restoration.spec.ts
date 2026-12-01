@@ -29,6 +29,63 @@ import { sectionNavProduct } from './section-nav-product';
 // Its user is "Back after a route change restores the position without
 // animation", which asserts the top on the way in and the restore on Back.
 
+// DIAG AECI-2016 (temporary, not for merge): a per-frame scroll/height log and a
+// network log, written out for a failed test.
+const diagLog = new WeakMap<Page, string[]>();
+test.beforeEach(async ({ page }) => {
+  const net: string[] = [];
+  diagLog.set(page, net);
+  const strip = (u: string) => u.replace(/^https?:\/\/[^/]+/, '');
+  page.on('request', (r) => {
+    if (['fetch', 'xhr', 'document'].includes(r.resourceType()))
+      net.push(`${Date.now()} REQ ${r.resourceType()} ${strip(r.url())}`);
+  });
+  page.on('requestfinished', (r) => {
+    if (['fetch', 'xhr', 'document'].includes(r.resourceType()))
+      net.push(`${Date.now()} FIN ${strip(r.url())}`);
+  });
+  page.on('framenavigated', (f) => {
+    if (f === page.mainFrame()) net.push(`${Date.now()} NAV ${strip(f.url())}`);
+  });
+  page.on('console', (m) => net.push(`${Date.now()} CONSOLE ${m.type()} ${m.text().slice(0, 300)}`));
+  await page.addInitScript(() => {
+    const w = window as unknown as { __diag: string[] };
+    w.__diag = [`${Date.now()} DOC start`];
+    let last = '';
+    const tick = () => {
+      const now = `y=${Math.round(scrollY)} h=${document.documentElement.scrollHeight} cards=${document.querySelectorAll('#main aec-product-card-grid li').length} p=${location.pathname}${location.hash}`;
+      if (now !== last) w.__diag.push(`${Date.now()} FRAME ${now}`);
+      last = now;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    for (const type of ['click', 'popstate', 'scroll']) {
+      window.addEventListener(
+        type,
+        (e) => {
+          if (type === 'scroll') return;
+          const t = e.target as Element | null;
+          w.__diag.push(`${Date.now()} EVT ${type} ${t?.tagName ?? ''} ${(t as HTMLAnchorElement | null)?.getAttribute?.('href') ?? ''} defaultPrevented=${e.defaultPrevented}`);
+        },
+        true,
+      );
+    }
+  });
+});
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return;
+  const frames = await page
+    .evaluate(() => (window as unknown as { __diag?: string[] }).__diag ?? [])
+    .catch(() => [] as string[]);
+  const all = [...frames, ...(diagLog.get(page) ?? [])]
+    .map((l) => ({ t: Number(l.split(' ')[0]), l }))
+    .sort((a, b) => a.t - b.t);
+  const t0 = all[0]?.t ?? 0;
+  const text = all.map(({ t, l }) => `+${t - t0} ${l.slice(l.indexOf(' ') + 1)}`).join('\n');
+  await testInfo.attach('diag-2016', { body: text, contentType: 'text/plain' });
+  console.log(`DIAG-2016 ${testInfo.title}\n${text.split('\n').slice(-150).join('\n')}`);
+});
+
 const DOC_MARKER = '__aeciDoc';
 
 async function markDocument(page: Page): Promise<void> {

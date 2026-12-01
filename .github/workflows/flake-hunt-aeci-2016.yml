@@ -23,12 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: whole-spec
-            grep: ''
-            repeat: 8
           - arm: two-cases
-            grep: 'a term page: Back and Forward restore a position inside a page added|under reduced motion a section-nav click jumps instantly'
-            repeat: 30
+            grep: 'a term page: Back and Forward restore|reduced motion a section-nav click jumps instantly|reduced motion still jumps instantly'
+            repeat: 20
     steps:
       - uses: actions/checkout@v5
       - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
