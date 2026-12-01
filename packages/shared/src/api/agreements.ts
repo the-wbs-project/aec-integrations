@@ -208,7 +208,7 @@ export type LegalPolicyDocument = (typeof LEGAL_POLICY_DOCUMENTS)[number];
  * `legalPolicyVersionInForce` (AECI-1689).
  */
 export const LEGAL_POLICY_CURRENT_VERSIONS = {
-  listing_accuracy: '1.0',
+  listing_accuracy: '1.1',
   review_guidelines: '1.0',
 } as const satisfies Record<LegalPolicyDocument, string>;
 
@@ -227,7 +227,7 @@ export const LEGAL_POLICY_UPCOMING_VERSIONS: Readonly<
 /** Every version of each policy that was ever current, oldest first. A claim may record
  *  any of them: a submit made before a bump is confirmed with the versions it showed. */
 export const LEGAL_POLICY_KNOWN_VERSIONS = {
-  listing_accuracy: ['1.0'],
+  listing_accuracy: ['1.0', '1.1'],
   review_guidelines: ['1.0'],
 } as const satisfies Record<LegalPolicyDocument, readonly string[]>;
 

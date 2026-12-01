@@ -66,6 +66,9 @@ export const LEGAL_ARCHIVES: readonly LegalArchiveEntry[] = [
   // AECI-1363 bumped the Vendor Terms to 1.3 for legal branch 5: production held two
   // 1.2 acceptances (November 11, 2026), so 1.2 could not change in place.
   { slug: 'vendor-terms', version: '1.2', supersededOn: 'November 12, 2026' },
+  // AECI-2312 bumped the Listing Accuracy Policy to 1.1: three Vendor Terms 1.3 claims of
+  // November 30, 2026 recorded policy 1.0, so 1.0 could not change in place.
+  { slug: 'listing-accuracy', version: '1.0', supersededOn: 'December 1, 2026' },
 ];
 
 /** Every archive URL. Held out of the index and the sitemap. */
@@ -87,7 +90,7 @@ export const LEGAL_CURRENT_VERSIONS: Readonly<Record<LegalSlug, string>> = {
   terms: '1.1',
   privacy: '1.1',
   'review-guidelines': '1.0',
-  'listing-accuracy': '1.0',
+  'listing-accuracy': '1.1',
   'vendor-terms': '1.3',
   'managed-plan-agreement': '1.1',
 };

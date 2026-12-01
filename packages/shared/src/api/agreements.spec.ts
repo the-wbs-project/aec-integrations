@@ -177,10 +177,12 @@ describe('compareLegalVersions (AECI-1677)', () => {
 // list, so a claim made then must be able to record it.
 describe('isKnownLegalPolicyVersion', () => {
   it('accepts a known version and the upcoming one, and nothing else', () => {
-    const upcoming = { listing_accuracy: { version: '1.1', effectiveOn: '2027-03-31' } };
+    const upcoming = { listing_accuracy: { version: '1.2', effectiveOn: '2027-03-31' } };
     expect(isKnownLegalPolicyVersion('listing_accuracy', '1.0', upcoming)).toBe(true);
-    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.1', upcoming)).toBe(true);
-    expect(isKnownLegalPolicyVersion('review_guidelines', '1.1', upcoming)).toBe(false);
-    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.1')).toBe(false);
+    // AECI-2312 made 1.1 current, so a claim may record it with or without an upcoming one.
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.1')).toBe(true);
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.2', upcoming)).toBe(true);
+    expect(isKnownLegalPolicyVersion('review_guidelines', '1.2', upcoming)).toBe(false);
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.2')).toBe(false);
   });
 });

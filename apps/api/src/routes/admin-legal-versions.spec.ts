@@ -1070,26 +1070,29 @@ describe('the reader documents (AECI-1637)', () => {
 
 describe('the two policies (AECI-1969)', () => {
   const POLICY_UPCOMING = {
-    listing_accuracy: { version: '1.1', effectiveOn: FAR_DAY },
+    listing_accuracy: { version: '1.2', effectiveOn: FAR_DAY },
     review_guidelines: { version: '1.1', effectiveOn: FAR_DAY },
   } as unknown as Upcoming;
   const KEYS = {
-    listing_accuracy: 'legal/listing-accuracy/v1.1.pdf',
+    listing_accuracy: 'legal/listing-accuracy/v1.2.pdf',
     review_guidelines: 'legal/review-guidelines/v1.1.pdf',
   } as const;
+  // AECI-2312 made Listing Accuracy Policy 1.1 current, so its upcoming version here is 1.2.
+  const VERSION = POLICY_UPCOMING as unknown as Record<string, { version: string }>;
 
   for (const document of ['listing_accuracy', 'review_guidelines'] as const) {
     it(`publishing ${document} queues the change notice once per claimed company, and a second run sends nothing`, async () => {
       await putPdf(PDF, KEYS[document]);
       await seedCompanies();
-      const res = await post(body({ document, version: '1.1' }), { upcoming: POLICY_UPCOMING });
+      const version = VERSION[document]!.version;
+      const res = await post(body({ document, version }), { upcoming: POLICY_UPCOMING });
       expect(res.status).toBe(201);
       // The Vendor Terms audience: every company with an unbanned seat (V3's is banned).
       expect(queuedVendorIds(res.legalQueue)).toEqual([V1, V2]);
       const [row] = await t.db.select().from(legalVersions);
       expect(row).toMatchObject({
         document,
-        version: '1.1',
+        version,
         material: true,
         requiresAcceptance: false,
         pdfKey: KEYS[document],
@@ -1103,7 +1106,7 @@ describe('the two policies (AECI-1969)', () => {
       ]);
 
       // A second publish of the same version is refused and queues nothing.
-      const again = await post(body({ document, version: '1.1' }), { upcoming: POLICY_UPCOMING });
+      const again = await post(body({ document, version }), { upcoming: POLICY_UPCOMING });
       expect(again.status).toBe(409);
       expect(await codeOf(again)).toBe(ApiErrorCode.LEGAL_VERSION_EXISTS);
       expect(again.legalQueue.sendBatch).not.toHaveBeenCalled();
@@ -1125,12 +1128,12 @@ describe('the two policies (AECI-1969)', () => {
   it('refuses a non-material or acceptance-needing policy version (400), writing nothing', async () => {
     await putPdf(PDF, KEYS.listing_accuracy);
     const notMaterial = await post(
-      body({ document: 'listing_accuracy', version: '1.1', material: false }),
+      body({ document: 'listing_accuracy', version: '1.2', material: false }),
       { upcoming: POLICY_UPCOMING },
     );
     await expectRefused(notMaterial, 400, ApiErrorCode.VALIDATION_FAILED);
     const accept = await post(
-      body({ document: 'listing_accuracy', version: '1.1', requires_acceptance: true }),
+      body({ document: 'listing_accuracy', version: '1.2', requires_acceptance: true }),
       { upcoming: POLICY_UPCOMING },
     );
     await expectRefused(accept, 400, ApiErrorCode.VALIDATION_FAILED);
@@ -1159,7 +1162,7 @@ describe('the two policies (AECI-1969)', () => {
     const res = await app(POLICY_UPCOMING).request('/api/admin/legal-versions', {}, env);
     const parsed = AdminLegalVersionsResponseSchema.parse(await res.json());
     expect(parsed.upcoming.map((e) => [e.document, e.current_version])).toEqual([
-      ['listing_accuracy', '1.0'],
+      ['listing_accuracy', '1.1'],
       ['review_guidelines', '1.0'],
     ]);
   });

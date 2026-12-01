@@ -85,7 +85,7 @@ describe('the real legal sources (AECI-1361)', () => {
     }
   });
 
-  it('builds: the four versioned documents carry their archives; the two policies have no archive', () => {
+  it('builds: the versioned documents carry their archives; the Review Guidelines have none', () => {
     const map = buildLegalVersions(realSources());
     expect(map.get('terms')!.current.version).toBe('1.1');
     expect(map.get('terms')!.versions.get('1.0')!.supersededOn).toBe('October 14, 2026');
@@ -102,9 +102,11 @@ describe('the real legal sources (AECI-1361)', () => {
     expect(map.get('managed-plan-agreement')!.versions.get('1.0')!.supersededOn).toBe(
       'October 28, 2026',
     );
-    for (const slug of ['review-guidelines', 'listing-accuracy'] as const) {
-      expect(map.get(slug)!.versions.size, slug).toBe(1);
-    }
+    // AECI-2312: three Vendor Terms 1.3 claims of November 30, 2026 recorded policy 1.0,
+    // so ruling 70's wording bumped the Listing Accuracy Policy to 1.1.
+    expect(map.get('listing-accuracy')!.current.version).toBe('1.1');
+    expect(map.get('listing-accuracy')!.versions.get('1.0')!.supersededOn).toBe('December 1, 2026');
+    expect(map.get('review-guidelines')!.versions.size).toBe(1);
   });
 
   it('the archived vendor documents 1.0 still say the fields are handed back; 1.1 does not', () => {
@@ -143,6 +145,7 @@ describe('the real legal sources (AECI-1361)', () => {
       '/legal/managed-plan-agreement/v1.0',
       '/legal/vendor-terms/v1.1',
       '/legal/vendor-terms/v1.2',
+      '/legal/listing-accuracy/v1.0',
     ]);
   });
 });

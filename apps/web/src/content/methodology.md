@@ -1,13 +1,13 @@
 ---
 title: How we research listings
-last_updated: November 26, 2026
+last_updated: December 1, 2026
 ---
 
 AEC Integrations is an independent directory of the software integrations that architecture, engineering, and construction teams depend on. This page sets out how the catalog is built: what we list, where the data comes from, what confirmation does and does not mean here, and how to challenge anything on the site. It describes how the site works today, and the standards we hold ourselves to.
 
 ## What we list, and why
 
-We catalog software products used in AEC work, the vendors behind them, and the integrations between them. A product is listed when it is relevant to the industry and we can describe it from public sources. Inclusion is an editorial decision. It is never bought, and it does not imply any relationship with the vendor.
+We catalog software products used in AEC work, the vendors behind them, and the integrations between them. A product is listed when it is relevant to the industry and we can describe it from public sources. Inclusion is an editorial decision, and it is never bought. A listing is not an endorsement of the product by us, or of us by the vendor. Some vendors have claimed their listing or pay for a plan. The [Plans](/docs/vendors/plans) page says what a plan includes.
 
 We classify every product four ways: what the software does, who uses it, which project phases it supports, and which specialty trades it serves. Each of the four draws on a fixed set of terms we maintain rather than free-form tags, so similar products can be compared consistently. [How listings are classified](/docs/getting-started/taxonomy) shows the terms in use.
 
