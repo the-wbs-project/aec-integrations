@@ -32,7 +32,7 @@
  *
  * `category.created` / `audience.created` / `phase.created` were templated in
  * promote.ts too. Promote stopped minting terms in AECI-1048, so nothing writes
- * them now. They stay mapped because `audit_log` is never pruned and production
+ * them now. They stay mapped because `audit_log` rows are kept four years and production
  * holds rows with them.
  */
 
@@ -103,6 +103,10 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'claim.converted': $localize`:@@admin.audit.action.claimConverted:Claim reassigned to the vendor`,
   'attestation.created': $localize`:@@admin.audit.action.attestationCreated:Vendor position added`,
   'attestation.retracted': $localize`:@@admin.audit.action.attestationRetracted:Vendor position withdrawn`,
+  'claim_owner_answer.created': $localize`:@@admin.audit.action.ownerFlowAnswered:Owner answered a data flow`,
+  'claim_owner_answer.retracted': $localize`:@@admin.audit.action.ownerFlowAnswerCleared:Owner answer on a data flow withdrawn`,
+  'claim_aeci_correction.created': $localize`:@@admin.audit.action.flowCorrected:AECi corrected a data flow`,
+  'claim_aeci_correction.retracted': $localize`:@@admin.audit.action.flowCorrectionLifted:AECi lifted a data flow correction`,
 
   // ── Product versions, written from the vendor portal ──────────────────────
   'product_version.created': $localize`:@@admin.audit.action.versionCreated:Product version added`,
@@ -247,6 +251,14 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
 
   // ── Email (AECI-1224) ─────────────────────────────────────────────────────
   'notification_settings.updated': $localize`:@@admin.audit.action.notificationSwitchUpdated:Sending switch changed`,
+
+  // ── Copyright notices (AECI-1665) ─────────────────────────────────────────
+  'dmca_notice.created': $localize`:@@admin.audit.action.dmcaNoticeCreated:Copyright notice logged`,
+  'dmca_notice.updated': $localize`:@@admin.audit.action.dmcaNoticeUpdated:Copyright notice edited`,
+
+  // ── Litigation holds (AECI-1638) ──────────────────────────────────────────
+  'litigation_hold.placed': $localize`:@@admin.audit.action.litigationHoldPlaced:Litigation hold placed`,
+  'litigation_hold.released': $localize`:@@admin.audit.action.litigationHoldReleased:Litigation hold released`,
 
   // ── System ────────────────────────────────────────────────────────────────
   'notification.sent': $localize`:@@admin.audit.action.notificationSent:Notification sent`,

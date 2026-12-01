@@ -22,8 +22,10 @@
 # `deploy-staging` is gated on `vars.STAGING_ENABLED == 'true'` (set). Unset, the
 # job is skipped rather than failing, so merges to main stay green.
 #
-# `e2e-and-integration` runs Playwright + axe AND apps/web/scripts/run-extra-tests.sh
-# against one `pnpm dev:bound`, which seeds a LOCAL D1 via db:setup:local.
+# `e2e-shard` runs Playwright + axe as four shards (AECI-2026). Each shard boots its
+# own `pnpm dev:bound`, which seeds a LOCAL D1 via db:setup:local; shard 1 also runs
+# apps/web/scripts/run-extra-tests.sh. `e2e-and-integration` is the gate over the
+# shards that `deploy-staging` needs; `e2e-report` merges their HTML report.
 #
 # The Supabase-Auth JWKS integration spec lives in
 # `.github/workflows/integration-db-tests.yml`: path-gated, nightly backstop,
@@ -33,8 +35,9 @@
 # Each unit job runs its suite ONCE with coverage on and the thresholds zeroed
 # (`COVERAGE_ARGS`); scripts/ci/coverage-advisory.mjs warns on a miss.
 #
-# Unit tests are split into `unit-api` and `unit-web`. The REQUIRED `Unit tests`
-# check is the `unit-tests` aggregator, which fails unless both jobs succeeded.
+# Unit tests are split into `unit-api` (two shards, AECI-1709), `unit-api-coverage`
+# (merges the shards' coverage on push) and `unit-web`. The REQUIRED `Unit tests`
+# check is the `unit-tests` aggregator, which fails unless all of them succeeded.
 #
 # THE RULE (do not deploy if required secrets are missing): deploy-staging runs
 # `scripts/require-secrets.sh` before any deploy and `scripts/verify-worker-secrets.sh`
@@ -263,8 +266,9 @@ jobs:
         run: node scripts/ci/lane-plan.mjs
       - run: pnpm install --frozen-lockfile
       # The lite branch is root `pnpm run lint` with only the per-package ESLint
-      # pass narrowed. The CLAUDE.md size gate, the NOTIFICATIONS.md drift check
-      # and the whole-repo Prettier check stay unconditional because they are cheap.
+      # pass narrowed. The CLAUDE.md size gate, the NOTIFICATIONS.md drift check, the
+      # alerts.json runbook-pointer gate and the whole-repo Prettier check stay
+      # unconditional because they are cheap.
       - name: Lint
         env:
           LANE: ${{ steps.plan.outputs.lane }}
@@ -276,6 +280,7 @@ jobs:
           fi
           node scripts/check-claude-md-size.mjs
           pnpm run docs:notifications:check
+          node scripts/check-alert-runbook-pointers.mjs
           if [ -n "$LINT_FILTER" ]; then
             read -ra FILTER <<< "$LINT_FILTER"
             pnpm "${FILTER[@]}" run lint
@@ -306,17 +311,30 @@ jobs:
           fi
 
   # apps/api's vitest suite is the floor of the unit lane, so it gets its own
-  # runner rather than sharing one with apps/web's vitest + `ng test`.
+  # runners rather than sharing one with apps/web's vitest + `ng test`.
   #
-  # On push the suite runs ONCE with coverage on (no second coverage pass). The
-  # vitest thresholds are zeroed on the command line (`COVERAGE_ARGS`) so the
-  # exit code reflects test failures only. Coverage stays ADVISORY
-  # (docs/TESTING_STRATEGY.md §3.3): `coverage-advisory.mjs` compares the totals
-  # with each config's `thresholds` and turns a miss into a warning annotation.
-  # PRs still skip coverage entirely (AECI-917).
+  # AECI-1709: the suite runs as TWO SHARDS (`--shard=N/2`) on PR and push. On
+  # one runner the push run took ~920 s with coverage on, and the vitest main
+  # process got so starved for CPU that a worker's `onTaskUpdate` RPC timed out
+  # after 60 s. Vitest counts that unhandled error as a failure even when every
+  # test passes, so staging stopped deploying. Do NOT "fix" a recurrence with
+  # `dangerouslyIgnoreUnhandledErrors`: it hides real unhandled errors. The
+  # next step is a CI `maxWorkers` cap in apps/api/vitest.config.ts
+  # (docs/CICD_PLAN.md §3.1, unit lane).
+  #
+  # On push each shard runs ONCE with coverage on and writes a blob report
+  # (`--reporter=blob`, which carries the coverage data). `unit-api-coverage`
+  # merges the blobs into the one coverage report. The vitest thresholds are
+  # zeroed on the command line (`COVERAGE_ARGS`) so the exit code reflects test
+  # failures only. PRs skip coverage entirely (AECI-917).
   unit-api:
-    name: Unit tests (api)
+    name: Unit tests (api ${{ matrix.shard }}/2)
     runs-on: ubuntu-26.04
+    strategy:
+      # A red shard must not cancel its sibling: the merge job wants both blobs.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -335,14 +353,72 @@ jobs:
         run: node scripts/ci/lane-plan.mjs
       - if: steps.plan.outputs.api == 'true'
         run: pnpm install --frozen-lockfile
-      - name: apps/api unit tests
+      - name: apps/api unit tests (shard ${{ matrix.shard }}/2)
         if: steps.plan.outputs.api == 'true' && github.event_name != 'push'
-        run: pnpm --filter @aeci/api run test:unit
-      - name: apps/api unit tests with coverage
+        run: pnpm --filter @aeci/api run test:unit --shard=${{ matrix.shard }}/2
+      - name: apps/api unit tests with coverage (shard ${{ matrix.shard }}/2)
         if: steps.plan.outputs.api == 'true' && github.event_name == 'push'
         run: |
           read -ra COV <<< "$COVERAGE_ARGS"
-          pnpm --filter @aeci/api run test:coverage "${COV[@]}"
+          pnpm --filter @aeci/api run test:coverage "${COV[@]}" \
+            --shard=${{ matrix.shard }}/2 --reporter=blob
+      - name: Upload blob report
+        # `always()` so a red shard still hands its results to the merge job.
+        # `include-hidden-files` is load-bearing: upload-artifact skips dot
+        # directories by default, and `.vitest-reports/` is one, so without it
+        # the merge job would silently find nothing.
+        if: ${{ always() && github.event_name == 'push' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: blob-api-${{ matrix.shard }}
+          path: apps/api/.vitest-reports
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: ignore
+
+  # Merges the two `unit-api` shard blobs into apps/api's one coverage report
+  # (push only; on PRs only setup and lane planning run). Coverage stays ADVISORY
+  # (docs/TESTING_STRATEGY.md §3.3): `coverage-advisory.mjs` compares the totals
+  # with the config's `thresholds` and turns a miss into a warning annotation.
+  # The merge re-reports the shards' test results, so a red shard turns this
+  # job red too. `!cancelled()` keeps it from skipping when a shard fails, so
+  # the gate sees a real result and the coverage still uploads.
+  unit-api-coverage:
+    name: Unit tests (api coverage)
+    runs-on: ubuntu-26.04
+    needs: [unit-api]
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Install pnpm
+        run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+      - name: Plan lane
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/ci/lane-plan.mjs
+      - if: steps.plan.outputs.api == 'true' && github.event_name == 'push'
+        run: pnpm install --frozen-lockfile
+      - name: Download shard blob reports
+        if: steps.plan.outputs.api == 'true' && github.event_name == 'push'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: blob-api-*
+          merge-multiple: true
+          path: apps/api/.vitest-reports
+      - name: Merge shard reports and coverage
+        if: steps.plan.outputs.api == 'true' && github.event_name == 'push'
+        working-directory: apps/api
+        run: |
+          read -ra COV <<< "$COVERAGE_ARGS"
+          pnpm exec vitest run --merge-reports --coverage "${COV[@]}"
       - name: Coverage advisory (non-blocking)
         if: ${{ !cancelled() && github.event_name == 'push' }}
         run: node scripts/ci/coverage-advisory.mjs apps/api
@@ -423,7 +499,8 @@ jobs:
           if-no-files-found: ignore
 
   # The REQUIRED `Unit tests` check. Do not rename it: branch protection on
-  # `main` matches this exact name. It passes only when BOTH unit jobs passed.
+  # `main` matches this exact name. It passes only when EVERY unit job passed:
+  # both `unit-api` shards (one matrix result), `unit-api-coverage`, `unit-web`.
   #
   # `if: always()` is load-bearing. Without it a failed unit job would SKIP this
   # job, and a skipped required check counts as passing. The step then checks
@@ -433,17 +510,20 @@ jobs:
   unit-tests:
     name: Unit tests
     runs-on: ubuntu-26.04
-    needs: [unit-api, unit-web]
+    needs: [unit-api, unit-api-coverage, unit-web]
     if: always()
     steps:
       - name: Require every unit job to pass
         env:
           API_RESULT: ${{ needs.unit-api.result }}
+          API_COVERAGE_RESULT: ${{ needs.unit-api-coverage.result }}
           WEB_RESULT: ${{ needs.unit-web.result }}
         run: |
-          echo "Unit tests (api): $API_RESULT"
+          echo "Unit tests (api shards): $API_RESULT"
+          echo "Unit tests (api coverage): $API_COVERAGE_RESULT"
           echo "Unit tests (web + shared): $WEB_RESULT"
-          if [ "$API_RESULT" != "success" ] || [ "$WEB_RESULT" != "success" ]; then
+          if [ "$API_RESULT" != "success" ] || [ "$API_COVERAGE_RESULT" != "success" ] \
+            || [ "$WEB_RESULT" != "success" ]; then
             echo "::error::A unit job did not succeed. See the jobs above."
             exit 1
           fi
@@ -481,8 +561,17 @@ jobs:
         run: node scripts/ci/lane-plan.mjs
       - if: steps.plan.outputs.web == 'true'
         run: pnpm install --frozen-lockfile
+      # AECI-2033: `build:stats` is the same production build plus
+      # `--stats-json`, which writes `dist/browser-stats.json` (the esbuild
+      # metafile) beside `dist/browser`, never inside it, so it is not served as
+      # an asset. The next step reads it: a public route that needs no zod must
+      # not import the zod chunk. The bundle budget cannot catch that, because
+      # the zod chunk is lazy (`apps/web/scripts/check-zod-free-routes.mjs`).
       - if: steps.plan.outputs.web == 'true'
-        run: pnpm --filter @aeci/web build
+        run: pnpm --filter @aeci/web build:stats
+      - if: steps.plan.outputs.web == 'true'
+        name: Check zod-free routes
+        run: pnpm --filter @aeci/web check:zod-free-routes
       # AECI-646 note: the production build emits HIDDEN source maps, so this
       # artifact carries `.map` files. That is deliberate: the deploy job
       # downloads this artifact and `scripts/ci/posthog-sourcemaps.sh` needs the
@@ -500,11 +589,17 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  e2e-and-integration:
-    name: E2E + axe + edge-cache (local)
+  # AECI-2026: E2E runs as FOUR Playwright shards (`--shard=N/4`). The redesign
+  # (AECI-1720) doubled the suite to about 1,080 tests, and one runner took 21
+  # minutes of Playwright, which held the staging deploy to 25-30 minutes. Each
+  # shard boots its OWN `dev:bound` and local D1, so no two shards share a server
+  # or a database. `e2e-and-integration` below is the gate that keeps the old job
+  # name; `deploy-staging` needs the gate, not the shards.
+  e2e-shard:
+    name: E2E (shard ${{ matrix.shard }}/4)
     # Downloads build-web's `web-dist` artifact rather than rebuilding, boots
-    # dev:bound ONCE, then runs Playwright e2e + the edge-cache extras script
-    # against the same server.
+    # dev:bound ONCE per shard, then runs that shard's Playwright e2e + axe tests
+    # (and, on shard 1, the edge-cache extras script) against the same server.
     runs-on: ubuntu-26.04
     # NON-required job — safe to skip on docs-only PRs. It is gated on the
     # `changes` filter (not a workflow-level `paths-ignore`) so the REQUIRED
@@ -512,19 +607,29 @@ jobs:
     # docs-only PRs' `push` runs via the push `paths` filter; on PRs it
     # always runs, so this job only needs its own `code` guard.
     #
-    # The guard FAILS OPEN (`!= 'false'`, not `== 'true'`) — deliberate. This job
-    # is the last `needs:` between a push to main and `deploy-staging`, so a
-    # `changes` job that errors rather than answering must NOT be able to skip
-    # the staging deploy. Only an explicit `code == 'false'` (a real docs-only
-    # verdict) skips; an empty output from a failed/skipped filter runs the lane.
+    # The guard FAILS OPEN (`!= 'false'`, not `== 'true'`) — deliberate. These
+    # shards and their gate are the last `needs:` between a push to main and
+    # `deploy-staging`, so a `changes` job that errors rather than answering must
+    # NOT be able to skip the staging deploy. Only an explicit `code == 'false'`
+    # (a real docs-only verdict) skips; an empty output from a failed/skipped
+    # filter runs the lane.
     #
     # The lite lane (a PR into `batch/**`, docs/CICD_PLAN.md §10a) skips E2E.
     # The batch → main PR runs it once for the whole batch. The lane comes from
     # `build-web`'s output, which is always set when that job succeeded, and the
     # guard fails open the same way: only an explicit `lite` skips.
+    #
+    # KEEP THIS `if:` IN STEP WITH THE GATE'S `if:` (`e2e-and-integration`).
     needs: [changes, build-web]
     if: ${{ !cancelled() && needs.build-web.result == 'success' && needs.changes.outputs.code != 'false' && needs.build-web.outputs.lane != 'lite' }}
-    timeout-minutes: 20
+    strategy:
+      # A red shard must not cancel its siblings: every shard's failures land.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    # A shard is about 2 minutes of setup plus 5-6 minutes of tests. One that
+    # runs past 15 minutes is stuck, not slow.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - name: Install pnpm
@@ -627,35 +732,99 @@ jobs:
           if [ -z "$SUPABASE_VENDOR_TEST_USER_EMAIL" ] || [ -z "$SUPABASE_VENDOR_TEST_USER_PASSWORD" ]; then
             echo "::warning::SUPABASE_VENDOR_TEST_USER_EMAIL/PASSWORD not set — vendor-dashboard.spec.ts (AECI-522) will skip its authed vendor-portal checks."
           fi
-          pnpm --filter @aeci/web run test:e2e
-      # Edge-cache assertions against the same server. `!cancelled()` so it still
-      # runs (and reports) even if the e2e step above failed — both signals land.
+          # `--reporter` replaces the config's CI reporters: `github` for the
+          # annotations, `blob` for `e2e-report` to merge into one HTML report.
+          pnpm --filter @aeci/web exec playwright test --shard=${{ matrix.shard }}/4 --reporter=github,blob
+      # Edge-cache assertions against the same server. It needs a running server
+      # and takes about 2 seconds, so it runs on shard 1 only. `!cancelled()` so it
+      # still runs (and reports) even if the e2e step above failed.
       - name: Edge-cache integration runner
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: HOST=http://localhost:8788 ./apps/web/scripts/run-extra-tests.sh
-      - name: Upload Playwright report
+      - name: Upload blob report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: blob-e2e-${{ matrix.shard }}
+          path: apps/web/blob-report
+          retention-days: 7
+          if-no-files-found: warn
+      # AECI-64 — the internal-link-graph crawler writes its reachability
+      # snapshot every run (in `beforeAll`, before assertions). Upload it
+      # whenever the job isn't cancelled — the snapshot is most useful exactly
+      # when the crawler fails (a page type went unreachable / a link 404'd).
+      # The spec is serial, so it lands whole on ONE shard, but Playwright picks
+      # which. Every shard tries; only the one that ran it has a file.
+      - name: Upload internal-link-graph report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: internal-link-graph-report-${{ matrix.shard }}
+          path: apps/web/e2e/internal-link-graph-report.md
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: dev:bound logs on failure
         if: failure()
+        run: tail -200 dev-bound.log || true
+
+  # The E2E gate. It keeps the pre-AECI-2026 job name, which `deploy-staging`
+  # needs and `docs/LEGAL_IMPACT_REVIEW.md` §3 relies on: the accessibility
+  # statement says axe runs on each release, and this job is what blocks
+  # staging on a red axe run.
+  #
+  # Its `if:` repeats the shards' guard, so it SKIPS exactly when they skip
+  # (docs-only, lite lane), and a skipped gate skips `deploy-staging` as before.
+  # `!cancelled()` (not the default `success()`) lets it run after a red shard,
+  # so the step can turn that red into a failed gate. It does not wait for
+  # `e2e-report`: the merged report is for reading, not for passing.
+  e2e-and-integration:
+    name: E2E + axe + edge-cache (local)
+    runs-on: ubuntu-26.04
+    needs: [changes, build-web, e2e-shard]
+    if: ${{ !cancelled() && needs.build-web.result == 'success' && needs.changes.outputs.code != 'false' && needs.build-web.outputs.lane != 'lite' }}
+    steps:
+      - name: Require every E2E shard to pass
+        env:
+          SHARDS_RESULT: ${{ needs.e2e-shard.result }}
+        run: |
+          echo "E2E shards: $SHARDS_RESULT"
+          if [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::An E2E shard did not succeed. See the E2E (shard N/4) jobs, and the e2e-report artifact."
+            exit 1
+          fi
+
+  # Merges the four shards' blob reports into one HTML report (`playwright-report`
+  # artifact). On a red run it is where to read the failure. On a green run it
+  # lists every test's duration. Nothing needs this job.
+  e2e-report:
+    name: E2E report (merge shards)
+    runs-on: ubuntu-26.04
+    needs: [e2e-shard]
+    if: ${{ !cancelled() && needs.e2e-shard.result != 'skipped' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install pnpm
+        run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: blob-e2e-*
+          path: apps/web/all-blob-reports
+          merge-multiple: true
+      - name: Merge the shard reports into one HTML report
+        run: pnpm --filter @aeci/web exec playwright merge-reports --reporter html ./all-blob-reports
+      - name: Upload Playwright report
         uses: actions/upload-artifact@v6
         with:
           name: playwright-report
           path: apps/web/playwright-report
           retention-days: 7
-          if-no-files-found: ignore
-      # AECI-64 — the internal-link-graph crawler writes its reachability
-      # snapshot every run (in `beforeAll`, before assertions). Upload it
-      # whenever the job isn't cancelled — the snapshot is most useful exactly
-      # when the crawler fails (a page type went unreachable / a link 404'd).
-      - name: Upload internal-link-graph report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v6
-        with:
-          name: internal-link-graph-report
-          path: apps/web/e2e/internal-link-graph-report.md
-          retention-days: 30
           if-no-files-found: warn
-      - name: dev:bound logs on failure
-        if: failure()
-        run: tail -200 dev-bound.log || true
 
   deploy-staging:
     name: Deploy staging
@@ -665,8 +834,8 @@ jobs:
     runs-on: ubuntu-26.04
     # `lint-and-types` / `unit-tests` are listed EXPLICITLY since AECI-917:
     # `build-web` no longer needs `unit-tests`, and the staging deploy must never
-    # run on a red suite. `unit-tests` is the aggregator over `unit-api` and
-    # `unit-web`, so this waits on all unit work.
+    # run on a red suite. `unit-tests` is the aggregator over `unit-api`,
+    # `unit-api-coverage` and `unit-web`, so this waits on all unit work.
     needs: [lint-and-types, unit-tests, build-web, e2e-and-integration]
     environment:
       name: staging
@@ -814,6 +983,9 @@ jobs:
           # WC-5 (AECI-319): cross-Worker cache-purge queue. Producer = API Worker;
           # consumer = SSR Worker (both deploy below), so it must exist first.
           create_queue aeci-cache-purge-staging
+          # AECI-2053: the cache-purge consumer's dead-letter queue. A purge that still
+          # fails after its retries lands here. Nothing consumes it.
+          create_queue aeci-cache-purge-dlq-staging
           # AECI-1418: the ownership message to the review app. Producer AND
           # consumer = API Worker.
           create_queue aeci-ownership-sync-staging

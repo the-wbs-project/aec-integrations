@@ -13,7 +13,7 @@
  * carries no job queues; the AECI-1418 ownership-sync and AECI-1620 legal-notice
  * queues are the local ones, and `queue()` routes each by name before the job path).
  * Not every job has a queue:
- * `queueForJob` marks twelve as queue-less by design, each with its reason, and
+ * `queueForJob` marks thirteen as queue-less by design, each with its reason, and
  * those always run inline on every tier. A queue-backed job runs inline only when
  * its binding is absent. That is expected on local `wrangler dev`, where it keeps a
  * `--test-scheduled` tick from being silently dropped, and an error on a deployed
@@ -104,6 +104,7 @@ import {
   CLAIM_OWNER_FALLBACK_CRON,
   CLAIM_STALE_CRON,
   GSC_INSPECT_CRON,
+  SEARCH_INGEST_CRON,
   INDEXNOW_DRAIN_CRON,
   PROTEST_REMINDER_CRON,
   MODERATION_CRON,
@@ -117,6 +118,8 @@ import {
   STRIPE_RECONCILE_CRON,
   TRAFFIC_CLASSIFY_CRON,
   SITEMAP_REBUILD_CRON,
+  PLAN_SNAPSHOT_CRON,
+  ACCEPTANCE_CHAIN_CRON,
   VENDOR_CLAIM_NUDGE_CRON,
   VENDOR_SNAPSHOT_CRON,
   WAF_CRON,
@@ -149,6 +152,13 @@ import {
 } from './lib/gsc-inspect-job';
 import { runEntitlementExpirySweep } from './lib/entitlement-expiry';
 import {
+  runGoogleSearchIngest,
+  SEARCH_INGEST_RUN_METRIC,
+  searchIngestFailedKeys,
+  searchIngestHadFailures,
+} from './lib/search-ingest';
+import { bingHeartbeatOutcome, runBingSearchIngest } from './lib/search-ingest-bing';
+import {
   runLicenseUnassignedReminderSweep,
   type UnassignedReminderResult,
 } from './lib/license-unassigned-reminder';
@@ -165,9 +175,15 @@ import {
   EXPIRY_JOB_METRIC,
   type EntitlementExpiryMetricSink,
 } from './lib/entitlement-expiry-metrics';
-import { hasErrors, runDataQualityChecks, type DataQualityCheckResult } from './lib/data-quality';
+import {
+  browserEvidenceCaptureEnabled,
+  hasErrors,
+  runDataQualityChecks,
+  type DataQualityCheckResult,
+} from './lib/data-quality';
 import { buildDataQualityDigest, shouldSendDataQualityDigest } from './lib/data-quality-email';
 import { createReviewMirrorDriftDeps } from './lib/review-mirror-drift-deps';
+import { createUnclaimedLogoReader } from './lib/algolia-unclaimed-logo';
 import {
   parseRecipients,
   recordEmailSend,
@@ -221,9 +237,17 @@ import {
   emitRetentionPruneMetrics,
   resolveRetentionWindows,
   runRetentionPrune,
+  runRetentionPruneWithReplan,
   RETENTION_RUN_METRIC,
   type RetentionMetricSink,
 } from './lib/retention-prune';
+import {
+  emitLegalRetentionPruneMetrics,
+  LEGAL_RETENTION_RUN_METRIC,
+  LEGAL_RETENTION_SOURCE,
+  runLegalRetentionPruneWithReplan,
+} from './lib/legal-retention-prune';
+import { runLitigationHoldReminders } from './lib/litigation-hold-reminder';
 import { emitWafEventMetrics, previousHourWindow } from './lib/waf-metrics';
 import { deliverOwnershipSync, isOwnershipSyncQueue } from './lib/ownership-sync';
 import {
@@ -231,6 +255,11 @@ import {
   isLegalNoticeQueue,
   type LegalNoticeQueueMessage,
 } from './lib/legal-notice';
+import {
+  deliverLegalFirstEffectiveNotice,
+  isLegalFirstEffectiveMessage,
+  runLegalFirstEffectiveNotice,
+} from './lib/legal-first-effective-notice';
 import {
   runVendorSnapshot,
   snapshotDayFor,
@@ -254,6 +283,17 @@ import {
   ACCEPTANCE_EVIDENCE_REMOVAL_SOURCE,
   runAcceptanceEvidenceRemoval,
 } from './lib/acceptance-evidence-removal';
+import {
+  PLAN_SNAPSHOT_RUN_METRIC,
+  PLAN_SNAPSHOT_SOURCE,
+  runPlanSnapshotSweep,
+} from './lib/plan-snapshot-sweep';
+import {
+  ACCEPTANCE_CHAIN_RUN_METRIC,
+  ACCEPTANCE_CHAIN_SOURCE,
+  ACCEPTANCE_CHAIN_TSA_FAILED,
+  runAcceptanceChainExport,
+} from './lib/acceptance-chain-export';
 import { auditVendorLogFields } from './lib/moderation-forward';
 import { enqueueOwnershipSync } from './lib/ownership-sync';
 import {
@@ -263,6 +303,7 @@ import {
 } from './lib/stripe-reconcile';
 import { SITEMAP_REBUILD_RUN_METRIC, runSitemapRebuild } from './lib/sitemap-rebuild';
 import { markSitemapDirty } from './lib/sitemap-store';
+import { apiCacheDriftDepsFrom } from './lib/api-cache-drift';
 
 /**
  * D1 client for cron/queue jobs (AECI-250). Background jobs have no user latency
@@ -369,6 +410,11 @@ const CLAIM_STALE_DURATION_METRIC = 'aeci.linear.claim_stale.job.duration_ms';
 const PROTEST_REMINDER_JOB_METRIC = 'aeci.contest.protest_reminder.job';
 const PROTEST_REMINDER_DURATION_METRIC = 'aeci.contest.protest_reminder.job.duration_ms';
 const PROTEST_REMINDER_DUE_METRIC = 'aeci.contest.protest_reminder.due';
+
+/** AECI-1870 day-of legal notice. The run heartbeat, emitted on every run
+ *  (`outcome:ok|failed`). A run with nothing to send is `ok`, the normal value. */
+const LEGAL_FIRST_EFFECTIVE_RUN_METRIC = 'aeci.legal_first_effective.run';
+const LEGAL_FIRST_EFFECTIVE_SOURCE = 'legal-first-effective-notice-cron';
 
 /** AECI-1368 claim owner fallback. `…job` is the run heartbeat, emitted on every run
  *  (`outcome:ok|failed`). `…moved` is the claims handed to AECi this run, emitted on
@@ -1430,6 +1476,124 @@ async function runAcceptanceEvidenceRemovalJob(
 }
 
 /**
+ * The 15-minute plan-change snapshot sweep (AECI-1621, ADR 0056). The logic lives in
+ * `./lib/plan-snapshot-sweep`; this shell supplies the DB, the `UPLOADS` bucket, the
+ * commit SHA and the PostHog sink. `aeci.plan_snapshot.run` fires on every run, so it
+ * doubles as the liveness heartbeat. A row that fails is recorded on the row and
+ * retried next run, so the run stays `ok`. A crash rethrows so the queue retries. No
+ * `UPLOADS` binding is `skipped`: every deployed tier binds it.
+ */
+async function runPlanSnapshotJob(
+  env: Env,
+  ctx: ExecutionContext,
+  message?: ScheduledJobMessage,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/plan-snapshot');
+  const tags = [`trigger:${message?.trigger ?? 'cron'}`];
+  const started = Date.now();
+  if (!env.UPLOADS) {
+    submitCount(ctx, env, req, PLAN_SNAPSHOT_RUN_METRIC, 1, [...tags, 'outcome:skipped']);
+    return { outcome: 'skipped', detail: { job: 'plan-snapshot', reason: 'no_bucket' } };
+  }
+  try {
+    const { db } = cronDb(env);
+    const result = await runPlanSnapshotSweep(db, env.UPLOADS, {
+      now: new Date(),
+      commitSha: env.COMMIT_SHA ?? 'unknown',
+    });
+    submitCount(ctx, env, req, PLAN_SNAPSHOT_RUN_METRIC, 1, [...tags, 'outcome:ok']);
+    if (result.due > 0) {
+      logToPosthog(ctx, env, req, {
+        level: result.failed > 0 ? 'warn' : 'info',
+        message: `aeci.plan_snapshot due=${result.due} written=${result.written} adopted=${result.adopted} failed=${result.failed}`,
+        source: PLAN_SNAPSHOT_SOURCE,
+      });
+    }
+    return {
+      outcome: 'ok',
+      detail: { job: 'plan-snapshot', durationMs: Date.now() - started, ...result },
+    };
+  } catch (error) {
+    submitCount(ctx, env, req, PLAN_SNAPSHOT_RUN_METRIC, 1, [...tags, 'outcome:failed']);
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.plan_snapshot.crashed',
+      source: PLAN_SNAPSHOT_SOURCE,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    // Rethrow so the queue consumer retries. Each row's stamp is guarded, so a retry
+    // redoes only the rows still due.
+    throw error;
+  }
+}
+
+/**
+ * The nightly acceptance chain export (AECI-1680, ADR 0057). The logic lives in
+ * `./lib/acceptance-chain-export`; this shell supplies the DB, the `UPLOADS` bucket and
+ * the PostHog sink. `aeci.acceptance_chain.run` fires on every run, so it doubles as the
+ * liveness heartbeat. A failed DigiCert timestamp never fails the run (ruling 2A): each
+ * one is logged as `aeci.acceptance_chain.timestamp_failed` and the run stays `ok`. A
+ * crash rethrows so the queue retries; a retry adopts a file already in R2. No `UPLOADS`
+ * binding is `skipped`: every deployed tier binds it.
+ */
+async function runAcceptanceChainJob(
+  env: Env,
+  ctx: ExecutionContext,
+  message?: ScheduledJobMessage,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/acceptance-chain');
+  const tags = [`trigger:${message?.trigger ?? 'cron'}`];
+  const started = Date.now();
+  if (!env.UPLOADS) {
+    submitCount(ctx, env, req, ACCEPTANCE_CHAIN_RUN_METRIC, 1, [...tags, 'outcome:skipped']);
+    return { outcome: 'skipped', detail: { job: 'acceptance-chain', reason: 'no_bucket' } };
+  }
+  try {
+    const { db } = cronDb(env);
+    const result = await runAcceptanceChainExport(db, env.UPLOADS, { now: new Date() });
+    // ONE warning per run, however many seqs failed. A DigiCert outage fails the night's
+    // file and every backfilled one together; a log per seq would fan out up to ten
+    // concurrent PostHog requests against the Worker's connection limit (CLAUDE.md
+    // "Release every fetch body… and batch fan-out").
+    if (result.tsaFailures.length > 0) {
+      logToPosthog(ctx, env, req, {
+        level: 'warn',
+        message: ACCEPTANCE_CHAIN_TSA_FAILED,
+        source: ACCEPTANCE_CHAIN_SOURCE,
+        reason: result.tsaFailures.map((f) => `seq=${f.seq} ${f.reason}`).join('; '),
+      });
+    }
+    submitCount(ctx, env, req, ACCEPTANCE_CHAIN_RUN_METRIC, 1, [...tags, 'outcome:ok']);
+    logToPosthog(ctx, env, req, {
+      level: 'info',
+      message: `aeci.acceptance_chain seq=${result.seq} entries=${result.entries} rows=${result.rows} adopted=${result.adopted} tsa=${result.tsa} backfilled=${result.backfilled}`,
+      source: ACCEPTANCE_CHAIN_SOURCE,
+    });
+    const { tsaFailures, ...counts } = result;
+    return {
+      outcome: 'ok',
+      detail: {
+        job: 'acceptance-chain',
+        durationMs: Date.now() - started,
+        ...counts,
+        tsaFailed: tsaFailures.length,
+      },
+    };
+  } catch (error) {
+    submitCount(ctx, env, req, ACCEPTANCE_CHAIN_RUN_METRIC, 1, [...tags, 'outcome:failed']);
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.acceptance_chain.crashed',
+      source: ACCEPTANCE_CHAIN_SOURCE,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    // Rethrow so the queue consumer retries. A file already in R2 is adopted, and the
+    // ledger's seq primary key refuses a second row for one file.
+    throw error;
+  }
+}
+
+/**
  * The §7.4 retention prune (AECI-584 / Phase 8.3 P3.2).
  *
  * Everything load-bearing lives in `./lib/retention-prune`; this is the shell
@@ -1453,6 +1617,10 @@ async function runAcceptanceEvidenceRemovalJob(
  *     stops the prune from running: the gate is what protects the data. The gate
  *     is on when the bucket is bound, and in production always, so a production
  *     deploy that lost the binding refuses to prune instead of pruning unarchived.
+ *   - **A lost race replans, never fails** (AECI-1917). Count sentinels abort the batch
+ *     when an overlapping run deleted the planned rows first. The library replans once
+ *     (`runRetentionPruneWithReplan`), and a second loss is `skipped` with
+ *     `reason: concurrent_run`, logged at warn.
  */
 async function runRetentionPruneJob(env: Env, ctx: ExecutionContext): Promise<JobRunReport> {
   const req = cronRequest('/cron/retention-prune');
@@ -1485,7 +1653,8 @@ async function runRetentionPruneJob(env: Env, ctx: ExecutionContext): Promise<Jo
   const started = Date.now();
   let result: Awaited<ReturnType<typeof runRetentionPrune>>;
   try {
-    result = await runRetentionPrune(db, now, windows, { archiveRequired });
+    // AECI-1917: a plan that loses a race is replanned once; a second loss is `concurrent_run`.
+    result = await runRetentionPruneWithReplan(db, now, windows, { archiveRequired });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     submitCount(ctx, env, req, RETENTION_RUN_METRIC, 1, ['trigger:cron', 'outcome:failed']);
@@ -1500,6 +1669,26 @@ async function runRetentionPruneJob(env: Env, ctx: ExecutionContext): Promise<Jo
 
   const durationMs = Date.now() - started;
   emitRetentionPruneMetrics(metricSink(ctx, env, req), result, durationMs);
+
+  if (result.status === 'skipped' && result.reason === 'concurrent_run') {
+    // Another run deleted the planned rows first. Nothing is wrong with the data, so a
+    // warning, not the gate skip's error.
+    logToPosthog(ctx, env, req, {
+      level: 'warn',
+      message: 'aeci.retention.skipped reason=concurrent_run',
+      source: 'retention-prune-cron',
+      reason: result.reason,
+    });
+    return {
+      outcome: 'skipped',
+      detail: {
+        job: 'retention-prune',
+        reason: result.reason,
+        tables: result.tables,
+        archive: archiveDetail,
+      },
+    };
+  }
 
   if (result.status === 'skipped') {
     logToPosthog(ctx, env, req, {
@@ -1556,6 +1745,130 @@ async function runRetentionPruneJob(env: Env, ctx: ExecutionContext): Promise<Jo
       rowsDeleted: result.rowsDeleted,
       tables: result.tables,
       archive: archiveDetail,
+      ...(result.replanned ? { replanned: true } : {}),
+    },
+  };
+}
+
+/**
+ * The legal retention prune (AECI-1638, ADR 0058). The logic lives in
+ * `./lib/legal-retention-prune`; this shell supplies the DB, the clock, the PostHog sink
+ * and the §26.5 forward, in the shape of {@link runRetentionPruneJob}.
+ *
+ *   - **Queued, unlike the 400-day prune.** The 03:00 tick enqueues it on
+ *     `RECONCILE_QUEUE`. A retry is safe: each run is one atomic batch bounded by its
+ *     cutoff, and its sentinels abort the batch when the state moved after planning.
+ *   - **A lost race replans, never fails.** A sentinel abort means the state moved after
+ *     planning: a concurrent run of this job (the queued run beside an inline fallback after
+ *     an accepted but failed `queue.send`), or a hold, a reclaim or a license. The library
+ *     replans once at once (`runLegalRetentionPruneWithReplan`), and a second loss is
+ *     `skipped` with `reason: concurrent_run`. Neither throws, so a lost race never fails the
+ *     `job_runs` row or sends `cron-job-failed-alert`.
+ *   - **A crash rethrows** so the queue retries with a fresh plan.
+ *   - **A global hold is a skip**, logged at warn. It is the operator's choice, not a fault.
+ *   - **The hold reminder runs first** (`./lib/litigation-hold-reminder`): one email per
+ *     hold open more than 90 days, at most every 30 days. It never throws, so it cannot
+ *     stop the prune, and a queue retry the same day is a ledger `duplicate`.
+ */
+async function runLegalRetentionPruneJob(
+  env: Env,
+  ctx: ExecutionContext,
+  message?: ScheduledJobMessage,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/legal-retention-prune');
+  const trigger = message?.trigger ?? 'cron';
+  const started = Date.now();
+  const now = new Date();
+  let result: Awaited<ReturnType<typeof runLegalRetentionPruneWithReplan>>;
+  let reminders: Awaited<ReturnType<typeof runLitigationHoldReminders>>;
+  try {
+    const { db } = cronDb(env);
+    reminders = await runLitigationHoldReminders(
+      { env, executionCtx: ctx, req: { raw: req } },
+      db,
+      now,
+    );
+    if (reminders.error) {
+      logToPosthog(ctx, env, req, {
+        level: 'warn',
+        message: 'aeci.legal_retention.hold_reminder_failed',
+        source: LEGAL_RETENTION_SOURCE,
+        reason: reminders.error,
+      });
+    }
+    // A plan that loses a race is replanned once; a second loss is `concurrent_run`.
+    result = await runLegalRetentionPruneWithReplan(db, now);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    submitCount(ctx, env, req, LEGAL_RETENTION_RUN_METRIC, 1, [
+      `trigger:${trigger}`,
+      'outcome:failed',
+    ]);
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.legal_retention.crashed',
+      source: LEGAL_RETENTION_SOURCE,
+      reason,
+    });
+    // Rethrow so the queue consumer retries. The batch is atomic, so nothing was deleted.
+    throw error;
+  }
+
+  const durationMs = Date.now() - started;
+  emitLegalRetentionPruneMetrics(metricSink(ctx, env, req), result, durationMs, trigger);
+
+  if (result.status === 'skipped') {
+    logToPosthog(ctx, env, req, {
+      level: 'warn',
+      message: `aeci.legal_retention.skipped reason=${result.reason}`,
+      source: LEGAL_RETENTION_SOURCE,
+      reason: result.reason,
+    });
+    return {
+      outcome: 'skipped',
+      detail: {
+        job: 'legal-retention-prune',
+        reason: result.reason,
+        vendorHolds: result.vendorHolds,
+        tables: result.tables,
+        reminders,
+      },
+    };
+  }
+
+  const truncated = result.tables.filter((t) => t.truncated);
+  logToPosthog(ctx, env, req, {
+    level: truncated.length > 0 ? 'warn' : 'info',
+    message: `aeci.legal_retention.pruned rows_deleted=${result.rowsDeleted}`,
+    source: LEGAL_RETENTION_SOURCE,
+    rows_deleted: result.rowsDeleted,
+    tables: result.tables.map((t) => `${t.table}=${t.rowsDeleted}`).join(','),
+    truncated: truncated.map((t) => t.table).join(','),
+    vendor_holds: result.vendorHolds,
+  });
+
+  if (result.auditEntry) {
+    const forward: AuditLogForwarder = (e) => {
+      logToPosthog(ctx, env, req, {
+        level: 'info',
+        message: `audit ${e.action}`,
+        source: 'audit_log',
+        audit: e,
+      });
+    };
+    ctx.waitUntil(forwardAuditLog(result.auditEntry, forward));
+  }
+
+  return {
+    outcome: 'ok',
+    detail: {
+      job: 'legal-retention-prune',
+      durationMs,
+      rowsDeleted: result.rowsDeleted,
+      vendorHolds: result.vendorHolds,
+      tables: result.tables,
+      reminders,
+      ...(result.replanned ? { replanned: true } : {}),
     },
   };
 }
@@ -1733,6 +2046,17 @@ async function runReconcileJob(env: Env, ctx: ExecutionContext): Promise<JobRunR
  *  `RESEND_API_KEY`/recipients logs `outcome:skipped`, and the PostHog metrics are
  *  the delivery backstop. Errors per check are captured, not thrown (the suite is
  *  best-effort), so reaching the catch is a pre-run crash. */
+/** The API's cached `CachedReads` entrypoint, when the runtime exposes the loopback. */
+function cachedReadsLoopback(ctx: ExecutionContext) {
+  return (
+    ctx as {
+      exports?: {
+        CachedReads?: Fetcher & { purgeCache(o: { tags?: string[] }): Promise<unknown> };
+      };
+    }
+  ).exports?.CachedReads;
+}
+
 async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRunReport> {
   const req = cronRequest('/cron/data-quality');
   const started = Date.now();
@@ -1749,7 +2073,13 @@ async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRu
       db,
       now: new Date(),
       runDrift,
+      unclaimedLogoReader: createUnclaimedLogoReader(env),
       reviewMirror: createReviewMirrorDriftDeps(env),
+      browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
+      // AECI-2259: the API-cache drift sample, through the `CachedReads` loopback.
+      ...(cachedReadsLoopback(ctx)
+        ? { apiCacheDrift: apiCacheDriftDepsFrom(cachedReadsLoopback(ctx)!) }
+        : {}),
     });
   } catch (error) {
     // The suite is itself best-effort, so a throw here is a pre-run crash (e.g. a
@@ -2359,6 +2689,63 @@ async function runClaimStaleCheckJob(env: Env, ctx: ExecutionContext): Promise<J
       outcome: 'failed',
       detail: {
         job: 'claim-stale-check',
+        reason: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+}
+
+/**
+ * Daily day-of legal notice (AECI-1870, `STAGE_1_SPEC.md` §27.4). Everything
+ * load-bearing is in `./lib/legal-first-effective-notice`; this shell supplies the DB and
+ * the PostHog sink. It only queues: the legal notice queue's consumer sends.
+ *
+ * A fan-out that did not finish is a `failed` run, so the failure alert reaches the
+ * operator, and its marker stays unset, so the next 12:00 run queues it again inside the
+ * 7-day window. A run with nothing to send is `ok`.
+ */
+async function runLegalFirstEffectiveNoticeJob(
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/legal-first-effective-notice');
+  try {
+    const { db } = cronDb(env);
+    const result = await runLegalFirstEffectiveNotice({ env, ctx, request: req }, db);
+    const failed = result.moments.filter((m) => m.outcome === 'failed');
+    const outcome = failed.length > 0 ? 'failed' : 'ok';
+    submitCount(ctx, env, req, LEGAL_FIRST_EFFECTIVE_RUN_METRIC, 1, [
+      'trigger:cron',
+      `outcome:${outcome}`,
+    ]);
+    logToPosthog(ctx, env, req, {
+      level: failed.length > 0 ? 'error' : 'info',
+      message: `aeci.legal_first_effective moments=${result.moments.length} failed=${failed.length} stale=${result.stale}`,
+      source: LEGAL_FIRST_EFFECTIVE_SOURCE,
+    });
+    return {
+      outcome,
+      detail: {
+        job: 'legal-first-effective-notice',
+        moments: result.moments,
+        stale: result.stale,
+      },
+    };
+  } catch (error) {
+    submitCount(ctx, env, req, LEGAL_FIRST_EFFECTIVE_RUN_METRIC, 1, [
+      'trigger:cron',
+      'outcome:failed',
+    ]);
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.legal_first_effective.crashed',
+      source: LEGAL_FIRST_EFFECTIVE_SOURCE,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return {
+      outcome: 'failed',
+      detail: {
+        job: 'legal-first-effective-notice',
         reason: error instanceof Error ? error.message : String(error),
       },
     };
@@ -2997,6 +3384,20 @@ function queueForJob(
       // AECI-1505: rides the reconcile queue. The consumer dispatches on
       // `message.job`, so the two never mix, and nothing new is provisioned.
       return env.RECONCILE_QUEUE;
+    case 'plan_snapshot':
+      // AECI-1621: rides the reconcile queue, the `sitemap_rebuild` precedent. A retry is
+      // safe: a written row is no longer due, and an object already in R2 is adopted.
+      return env.RECONCILE_QUEUE;
+    case 'acceptance_chain':
+      // AECI-1680: rides the reconcile queue, the `plan_snapshot` precedent. A retry is
+      // safe: a file already in R2 is adopted, never overwritten.
+      return env.RECONCILE_QUEUE;
+    case 'legal_retention':
+      // AECI-1638: rides the reconcile queue, the `acceptance_chain` precedent. Destructive,
+      // yet queued, unlike `retention` below: each run is one atomic batch bounded by its
+      // cutoff, and its sentinels abort the batch when the state moved after planning. A
+      // retry re-plans against the current state, so it cannot over-delete (ADR 0058).
+      return env.RECONCILE_QUEUE;
     case 'vendor_claim_nudge':
       // AECI-1305: rides the attestation queue, the `sitemap_rebuild` precedent. The
       // consumer dispatches on `message.job`, and nothing new is provisioned.
@@ -3021,7 +3422,8 @@ function queueForJob(
       // it must not have. A run that was skipped, truncated, or died mid-batch is
       // re-attempted tomorrow by the cron, from a re-probed cutoff — never
       // replayed against state it may already have changed. No `RETENTION_QUEUE`
-      // binding exists.
+      // binding exists. A run that overlaps another anyway (a duplicate fire, a
+      // pushed message) is caught by the prune's count sentinels (AECI-1917).
       return QUEUE_LESS;
     case 'entitlement_expiry':
       // Queue-less like `moderation`/`waf`/`analytics` (AECI-613 / §7.1): one
@@ -3078,6 +3480,13 @@ function queueForJob(
       // 3-day window, and the ledger key stops a re-send. No
       // `PROTEST_REMINDER_QUEUE` binding exists.
       return QUEUE_LESS;
+    case 'legal_first_effective_notice':
+      // Queue-less like `protest_reply_reminder`, whose tick runs it (AECI-1870). The job
+      // only reads `legal_versions` and queues the notice on LEGAL_NOTICE_QUEUE, whose
+      // consumer sends, so the cron still only enqueues. A failed fan-out leaves the
+      // marker unset and the next day's run queues it again inside the 7-day window; the
+      // ledger key stops a second email. No queue binding of its own exists.
+      return QUEUE_LESS;
     case 'claim_owner_fallback':
       // Queue-less like `protest_reply_reminder` (AECI-1368): one indexed read, one
       // batch and one fail-open digest. The guarded UPDATE is the fence, so a missed
@@ -3093,7 +3502,153 @@ function queueForJob(
       // Google calls and a consumer invocation is capped at 15 minutes, so each
       // message handles one chunk and re-sends the next one here.
       return env.GSC_INSPECT_QUEUE;
+    case 'search_ingest':
+      // AECI-820: rides the reconcile queue, the `sitemap_rebuild` precedent. The
+      // consumer dispatches on `message.job`, so nothing new is provisioned. A retry
+      // re-pulls and re-upserts, which is safe.
+      return env.RECONCILE_QUEUE;
   }
+}
+
+/**
+ * The weekly search ingest (AECI-820, AECI-821, `ADMIN_PANEL_SPEC.md` §5.24.10).
+ * Two lanes in one run: Google (`lib/search-ingest.ts`), then Bing
+ * (`lib/search-ingest-bing.ts`).
+ *
+ * The lanes are independent. Neither reads the other's result, each has its own
+ * heartbeat point (`engine:google`, `engine:bing`) and its own outcome in `detail`,
+ * and each runs whatever the other did. Neither throws on an engine failure. A D1
+ * failure is the one throw: the other lane still runs, both heartbeats fire, and
+ * then the first error propagates, so the queue retries. The retry is safe because
+ * every write is an upsert.
+ *
+ * Heartbeat outcomes on `aeci.search_ingest.run`: `ok`, `partial` (at least one
+ * call failed and the rest wrote), `skipped`, and `failed` (the engine refused the
+ * credential, or a D1 write threw). The Bing lane adds `throttled`: every failed
+ * call was a `ThrottleUser` or `ThrottleHost`, which is routine. Google skips with
+ * no `GSC_SA_KEY_JSON` or off a public env. Bing skips with no `BWT_API_KEY`, no
+ * `BWT_SITE_URL`, or a site URL that is not the `www.` site.
+ *
+ * The run's `job_runs` outcome is `failed` when either lane failed, and
+ * `detail.reason` names the lane, so the cron-failure email says which. It is
+ * `skipped` only when both lanes skipped, and `ok` otherwise.
+ */
+async function runSearchIngestJob(
+  env: Env,
+  ctx: ExecutionContext,
+  message?: ScheduledJobMessage,
+): Promise<JobRunReport> {
+  const req = cronRequest('/cron/search-ingest');
+  const trigger = message?.trigger ?? 'cron';
+  const db = cronDb(env).db;
+  const heartbeat = (engine: 'google' | 'bing', outcome: string) =>
+    submitCount(ctx, env, req, SEARCH_INGEST_RUN_METRIC, 1, [
+      `trigger:${trigger}`,
+      `engine:${engine}`,
+      `outcome:${outcome}`,
+    ]);
+  const crashed = (engine: 'google' | 'bing', error: unknown) => {
+    // A D1 failure. The heartbeat still fires, so the liveness sweep sees the run.
+    heartbeat(engine, 'failed');
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.search_ingest.crashed',
+      source: 'search-ingest-cron',
+      reason: `${engine}: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  };
+  let thrown: unknown;
+
+  // Google lane.
+  let google: Awaited<ReturnType<typeof runGoogleSearchIngest>> | undefined;
+  try {
+    google = await runGoogleSearchIngest({
+      db,
+      serviceAccountJson: env.GSC_SA_KEY_JSON,
+      indexNowKey: env.INDEXNOW_KEY,
+      publicSiteUrl: env.PUBLIC_SITE_URL,
+    });
+  } catch (error) {
+    crashed('google', error);
+    thrown = error;
+  }
+  if (google) {
+    const metricOutcome =
+      google.outcome === 'ok' && searchIngestHadFailures(google) ? 'partial' : google.outcome;
+    heartbeat('google', metricOutcome);
+    if (metricOutcome !== 'ok') {
+      const failedCalls = Object.entries(google.calls)
+        .filter(([, c]) => c.outcome !== 'ok')
+        .map(([name, c]) => `${name}=${c.outcome}`)
+        .join(' ');
+      // A key can fail under a call that succeeded (the catalog URL read), so the
+      // failed keys are named too.
+      const failedKeys = searchIngestFailedKeys(google);
+      logToPosthog(ctx, env, req, {
+        level: metricOutcome === 'failed' ? 'error' : 'warn',
+        message: `aeci.search_ingest.${metricOutcome}`,
+        source: 'search-ingest-cron',
+        reason: [
+          google.reason,
+          failedCalls,
+          failedKeys.length > 0 ? `failed_keys=${failedKeys.join(',')}` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      });
+    }
+  }
+
+  // Bing lane. Runs whatever the Google lane did.
+  let bing: Awaited<ReturnType<typeof runBingSearchIngest>> | undefined;
+  try {
+    bing = await runBingSearchIngest({
+      db,
+      apiKey: env.BWT_API_KEY,
+      siteUrl: env.BWT_SITE_URL,
+    });
+  } catch (error) {
+    crashed('bing', error);
+    thrown ??= error;
+  }
+  if (bing) {
+    const metricOutcome = bingHeartbeatOutcome(bing);
+    heartbeat('bing', metricOutcome);
+    if (metricOutcome !== 'ok') {
+      // The messages are the transport's own vocabulary. None holds the key.
+      const failedCalls = Object.entries(bing.calls)
+        .filter(([, c]) => c.outcome !== 'ok')
+        .map(([name, c]) => `${name}=${c.message ?? c.outcome}`)
+        .join(' ');
+      logToPosthog(ctx, env, req, {
+        level: metricOutcome === 'failed' ? 'error' : metricOutcome === 'partial' ? 'warn' : 'info',
+        message: `aeci.search_ingest.bing.${metricOutcome}`,
+        source: 'search-ingest-cron',
+        reason: [bing.reason, failedCalls].filter(Boolean).join(' '),
+      });
+    }
+  }
+
+  if (thrown !== undefined || !google || !bing) throw thrown;
+  const failedLanes = [
+    google.outcome === 'failed' ? `google: ${google.reason ?? 'failed'}` : null,
+    bing.outcome === 'failed' ? `bing: ${bing.reason ?? 'failed'}` : null,
+  ].filter((r): r is string => r !== null);
+  const outcome =
+    failedLanes.length > 0
+      ? 'failed'
+      : google.outcome === 'skipped' && bing.outcome === 'skipped'
+        ? 'skipped'
+        : 'ok';
+  return {
+    outcome,
+    detail: {
+      job: 'search-ingest',
+      ...(failedLanes.length > 0 ? { reason: failedLanes.join('; ') } : {}),
+      google,
+      bing,
+    },
+  };
 }
 
 /** Cron path + log identifiers for a job's enqueue-failure log. `sync`/`drift`
@@ -3239,6 +3794,34 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
       source: ACCEPTANCE_EVIDENCE_REMOVAL_SOURCE,
     };
   }
+  if (job === 'plan_snapshot') {
+    return {
+      path: '/cron/plan-snapshot',
+      message: 'aeci.plan_snapshot.enqueue_failed',
+      source: PLAN_SNAPSHOT_SOURCE,
+    };
+  }
+  if (job === 'acceptance_chain') {
+    return {
+      path: '/cron/acceptance-chain',
+      message: 'aeci.acceptance_chain.enqueue_failed',
+      source: ACCEPTANCE_CHAIN_SOURCE,
+    };
+  }
+  if (job === 'legal_retention') {
+    return {
+      path: '/cron/legal-retention-prune',
+      message: 'aeci.legal_retention.enqueue_failed',
+      source: LEGAL_RETENTION_SOURCE,
+    };
+  }
+  if (job === 'search_ingest') {
+    return {
+      path: '/cron/search-ingest',
+      message: 'aeci.search_ingest.enqueue_failed',
+      source: 'search-ingest-cron',
+    };
+  }
   if (job === 'sitemap_rebuild') {
     return {
       path: '/cron/sitemap-rebuild',
@@ -3260,6 +3843,14 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
       path: '/cron/protest-reply-reminder',
       message: 'aeci.contest.protest_reminder.enqueue_failed',
       source: 'protest-reply-reminder-cron',
+    };
+  }
+  if (job === 'legal_first_effective_notice') {
+    // Unreachable for the same reason as `protest_reply_reminder` above: queue-less.
+    return {
+      path: '/cron/legal-first-effective-notice',
+      message: 'aeci.legal_first_effective.enqueue_failed',
+      source: LEGAL_FIRST_EFFECTIVE_SOURCE,
     };
   }
   if (job === 'request_confirmation_expiry') {
@@ -3380,6 +3971,8 @@ async function dispatchScheduledJob(
       return runClaimStaleCheckJob(env, ctx);
     case 'protest_reply_reminder':
       return runProtestReplyReminderJob(env, ctx);
+    case 'legal_first_effective_notice':
+      return runLegalFirstEffectiveNoticeJob(env, ctx);
     case 'claim_owner_fallback':
       return runClaimOwnerFallbackJob(env, ctx);
     case 'request_confirmation_expiry':
@@ -3396,8 +3989,16 @@ async function dispatchScheduledJob(
       return runAcceptanceEvidenceRemovalJob(env, ctx, message);
     case 'gsc_inspect':
       return runGscInspectJob(env, ctx, message);
+    case 'search_ingest':
+      return runSearchIngestJob(env, ctx, message);
     case 'sitemap_rebuild':
       return runSitemapRebuildJob(env, ctx);
+    case 'plan_snapshot':
+      return runPlanSnapshotJob(env, ctx, message);
+    case 'acceptance_chain':
+      return runAcceptanceChainJob(env, ctx, message);
+    case 'legal_retention':
+      return runLegalRetentionPruneJob(env, ctx, message);
     case 'vendor_claim_nudge':
       return runVendorClaimNudgeJob(env, ctx);
   }
@@ -3461,7 +4062,13 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
       await enqueueOrRun(env, ctx, 'asn_registry');
       return;
     case RETENTION_CRON:
-      await enqueueOrRun(env, ctx, 'retention');
+      try {
+        await enqueueOrRun(env, ctx, 'retention');
+      } finally {
+        // AECI-1638: the same tick queues the legal prune (`lib/cron-schedules.ts`), even
+        // when the 400-day prune throws, so one job's fault never drops the other's run.
+        await enqueueOrRun(env, ctx, 'legal_retention');
+      }
       return;
     case ALGOLIA_SYNC_CRON:
       await enqueueOrRun(env, ctx, 'sync');
@@ -3501,7 +4108,13 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
       await enqueueOrRun(env, ctx, 'claim_stale_check');
       return;
     case PROTEST_REMINDER_CRON:
-      await enqueueOrRun(env, ctx, 'protest_reply_reminder');
+      try {
+        await enqueueOrRun(env, ctx, 'protest_reply_reminder');
+      } finally {
+        // AECI-1870: the same tick runs the day-of legal notice (`lib/cron-schedules.ts`),
+        // even when the reminder throws, so one job's fault never drops the other's run.
+        await enqueueOrRun(env, ctx, 'legal_first_effective_notice');
+      }
       return;
     case VENDOR_SNAPSHOT_CRON:
       await enqueueOrRun(env, ctx, 'vendor_snapshot');
@@ -3521,8 +4134,17 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
     case SITEMAP_REBUILD_CRON:
       await enqueueOrRun(env, ctx, 'sitemap_rebuild');
       return;
+    case PLAN_SNAPSHOT_CRON:
+      await enqueueOrRun(env, ctx, 'plan_snapshot');
+      return;
+    case ACCEPTANCE_CHAIN_CRON:
+      await enqueueOrRun(env, ctx, 'acceptance_chain');
+      return;
     case GSC_INSPECT_CRON:
       await enqueueOrRun(env, ctx, 'gsc_inspect');
+      return;
+    case SEARCH_INGEST_CRON:
+      await enqueueOrRun(env, ctx, 'search_ingest');
       return;
     case CLAIM_OWNER_FALLBACK_CRON:
       await enqueueOrRun(env, ctx, 'claim_owner_fallback');
@@ -3611,7 +4233,12 @@ export const queue: ExportedHandlerQueueHandler<
   // `deliverLegalNotice` acks or retries each message itself and does not throw.
   if (isLegalNoticeQueue(batch.queue)) {
     for (const message of batch.messages) {
-      await deliverLegalNotice(env, ctx, message);
+      // AECI-1870: the day-of notice rides the same queue under its own `kind`.
+      if (isLegalFirstEffectiveMessage(message.body)) {
+        await deliverLegalFirstEffectiveNotice(env, ctx, message);
+      } else {
+        await deliverLegalNotice(env, ctx, message);
+      }
     }
     return;
   }

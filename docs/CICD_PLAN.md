@@ -176,8 +176,8 @@ Runs in parallel where possible to minimize wall time. Goal: under 10 minutes to
 > `lint-and-types` / `unit-tests` / `build-web` / `e2e-and-integration` and **deploys nothing**.
 > The `pull_request` trigger carries **no `paths-ignore`** (removed — a docs-only skip starved the
 > required checks and deadlocked the merge; see the §8 resolution note): the three required jobs run
-> on every PR, and the docs-only cost control now lives on the non-required `e2e-and-integration`
-> job via the `changes` job. The `push` docs-only filter is an ordered `paths` list since AECI-1270:
+> on every PR, and the docs-only cost control lives on the non-required `e2e-shard` jobs and their
+> `e2e-and-integration` gate via the `changes` job. The `push` docs-only filter is an ordered `paths` list since AECI-1270:
 > `'**'`, `'!**/*.md'`, `'!docs/**'`, then `'apps/web/src/content/**'` back in, so a Markdown-only
 > help-center edit deploys staging and re-pushes the docs search index. Later patterns override
 > earlier ones, so the order is load-bearing. The `paths` (auth/JWKS input set) filter is unchanged.
@@ -245,39 +245,44 @@ Runs in parallel where possible to minimize wall time. Goal: under 10 minutes to
 > always `'true'`. Docs-only PRs ran the full E2E lane. `every` fixes that but cannot re-include a
 > path, which is why `content` is a second filter rather than a fourth pattern.
 
-> Only `e2e-and-integration` reads this output, and it **fails open** (`!= 'false'`, not
+> Only the E2E jobs read this output (`e2e-shard` and its `e2e-and-integration` gate, AECI-2026), and both **fail open** (`!= 'false'`, not
 > `== 'true'`) — see §10. The three required jobs never `needs:` it.
 
 **Job: `lint-and-types`** (~2 min)
 1. Checkout
 2. Setup Node 24 with cache
 3. `pnpm install --frozen-lockfile`
-4. `pnpm run lint` (ESLint ×4 packages + `apps/web/scripts/check-source-constraints.mjs` + Prettier)
+4. `pnpm run lint` (CLAUDE.md size gate + NOTIFICATIONS.md drift check + alerts.json runbook-pointer gate + ESLint ×4 packages + `apps/web/scripts/check-source-constraints.mjs` + Prettier)
 5. `pnpm run typecheck` (`tsc --noEmit` across the monorepo)
 
 In the lite lane, step 4 narrows only the per-package ESLint pass to the affected packages. The
-CLAUDE.md size gate, the NOTIFICATIONS.md drift check and the whole-repo Prettier check still run.
+CLAUDE.md size gate, the NOTIFICATIONS.md drift check, the alerts.json runbook-pointer gate
+(`scripts/check-alert-runbook-pointers.mjs`) and the whole-repo Prettier check still run.
 Step 5 runs `typecheck` for the affected packages. apps/web has had a `typecheck` script since
 AECI-1652 (`tsc -p tsconfig.spec.json --noEmit`, the spec + e2e graph), so both lanes check it.
 Its app code is still covered by `ng build` in the Build SSR Worker lane.
 
 This job is where the non-negotiable constraints are enforced (AECI-549), not just style: the Drizzle/D1 data-layer ban, zoneless, light-theme-only, and the `Vary` discipline all fail here. Because `lint-and-types` is a required check on `main`, a PR cannot merge while violating one. See `ANGULAR_STYLE_GUIDE.md` §24 for the rule-to-constraint map.
 
-**Jobs: `unit-api`, `unit-web`, and the `unit-tests` gate** (split 2026-10)
+**Jobs: `unit-api` (two shards), `unit-api-coverage`, `unit-web`, and the `unit-tests` gate** (split 2026-10, sharded AECI-1709)
 
-The unit lane is three jobs. Measured 2026-10-03 to 10-06, the single job took 7.4 min median on a
+The unit lane is five runners in four jobs. Measured 2026-10-03 to 10-06, the single job took 7.4 min median on a
 PR. apps/api's vitest suite (368 s) was the floor, and it shared a 4-vCPU runner with apps/web's
 vitest and `ng test` (207 s) under one `pnpm -r`. Each now has its own runner.
 
 | Job | Check name | Runs |
 |---|---|---|
-| `unit-api` | `Unit tests (api)` | apps/api vitest |
+| `unit-api` (matrix `shard: [1, 2]`) | `Unit tests (api 1/2)`, `Unit tests (api 2/2)` | apps/api vitest, `--shard=N/2`. On push, with coverage and `--reporter=blob`; each shard uploads `apps/api/.vitest-reports` as `blob-api-N` |
+| `unit-api-coverage` | `Unit tests (api coverage)` | Sets up and plans on PRs; coverage steps run only on push. Downloads both blobs and runs `vitest run --merge-reports --coverage`, then the coverage advisory. Re-reports the shards' results, so a red shard turns it red too |
 | `unit-web` | `Unit tests (web + shared)` | root `scripts/*.test.mjs`, apps/web vitest + `ng test`, packages/shared, apps/agent, apps/datatool |
-| `unit-tests` | `Unit tests` (**required**) | Nothing. Passes only when both jobs above report `success` |
+| `unit-tests` | `Unit tests` (**required**) | Nothing. Passes only when `unit-api`, `unit-api-coverage` and `unit-web` all report `success` |
 
 The gate has `if: always()` and checks each `needs.<job>.result` explicitly. Without that, a red
 unit job would skip the gate, and a skipped required check counts as passing. Every job that waits
-on unit work (`deploy-staging`) still `needs: [unit-tests]`, so it waits on both.
+on unit work (`deploy-staging`) still `needs: [unit-tests]`, so it waits on all of them. A matrix
+job reports one result, `failure` if either shard failed. `fail-fast: false` keeps a red shard from
+cancelling its sibling. `unit-api-coverage` runs even if a shard fails, unless the workflow is
+cancelled.
 `unit-web` excludes the workspace root by name. The root's own `test:unit` script recurses into
 every package, apps/api included.
 
@@ -287,8 +292,19 @@ The vitest thresholds are zeroed on the command line (`COVERAGE_ARGS` in `deploy
 code reflects test failures only. `scripts/ci/coverage-advisory.mjs` then compares each package's
 totals with the `thresholds` block in its `vitest.config.ts`. A miss becomes a warning annotation
 and a row in the job summary. Coverage stays **reported, not gated** (`TESTING_STRATEGY.md` §3.3).
-The artifacts are `coverage-api` and `coverage-web`. PRs skip coverage entirely (AECI-917). There
-is no Codecov integration today.
+The artifacts are `coverage-api` and `coverage-web`. apps/api's coverage is one report merged from
+the two shard blobs by `unit-api-coverage`. The blob upload sets `include-hidden-files: true`,
+because upload-artifact skips dot directories by default and the merge would then find nothing.
+PRs skip coverage entirely (AECI-917). There is no Codecov integration today.
+
+> **AECI-1709 (2026-11):** apps/api's suite runs as two shards on PR and push. Before, one runner
+> ran it with coverage on push in about 920 s on slow runs. The vitest main process was starved for
+> CPU, a worker's `onTaskUpdate` RPC timed out after 60 s, and vitest counted that unhandled error
+> as a failure with every test green. It failed 2 of 3 `main` runs and blocked staging. Sharding
+> halves the files, collect time and coverage work on each runner. If the timeout comes back on a
+> shard, the next step is a `maxWorkers` cap in `apps/api/vitest.config.ts` when `CI` is set, so the
+> main process keeps a core. Do not set `dangerouslyIgnoreUnhandledErrors`: it would hide real
+> unhandled errors.
 
 **Job: `integration-db-tests`** (~3 min, AECI-90; its own workflow `integration-db-tests.yml`, extracted from `deploy.yml`) — *non-blocking*
 1. Checkout, install
@@ -313,14 +329,15 @@ is no Codecov integration today.
 
 **Job: `build`** (~3 min)
 1. Checkout, install
-2. `pnpm run build` (Angular SSR build for Cloudflare Workers)
+2. `pnpm --filter @aeci/web build:stats` (the Angular SSR production build plus `--stats-json`, AECI-2033). Both `build` and `build:stats` end with `scripts/build-third-party-notices.mjs` (AECI-2272). It joins the hand-written notices with Angular's generated `dist/3rdpartylicenses.txt` into `dist/browser/third-party-notices.txt`. It fails the build when the generated file is missing or an entry has no license name or text.
 3. Bundle size check against budget (defined in `TESTING_STRATEGY.md`)
-4. Upload build artifact for downstream jobs
+4. `check:zod-free-routes`: fail when a public route that needs no zod imports the zod chunk (`TESTING_STRATEGY.md` §10.2)
+5. Upload build artifact for downstream jobs
 
 The real job is `build-web` (check `Build SSR Worker`). In the lite lane it builds only when
 apps/web is in scope. It stays in that lane because it is cheap and catches template and build
-breaks that lint and unit tests miss. It exposes `outputs.lane`, which `e2e-and-integration` reads
-to skip itself in the lite lane.
+breaks that lint and unit tests miss. It exposes `outputs.lane`, which `e2e-shard` and its `e2e-and-integration` gate read
+to skip themselves in the lite lane.
 
 **Per-PR preview deploy** — retired 2026-10-10 (AECI-1268). `pr-preview.yml` is deleted and no PR deploys a Worker. A PR runs lint, typecheck, unit tests, build, and E2E plus axe against a local `dev:bound` server. Migration safety on a PR is the D1 schema drift check (`drift-check.yml`). Review happens on staging after merge.
 
@@ -329,8 +346,30 @@ to skip itself in the lite lane.
 3. Capture screenshots and traces on failure
 4. Upload Playwright report as artifact
 
-> The E2E suite that actually gates PRs is the local **`e2e-and-integration`** job
-> (against `dev:bound`). The parked preview-URL job was deleted in AECI-1268. Its Playwright step also
+> The local E2E suite runs against `dev:bound` on code PRs and gates the staging deploy,
+> but is not a required merge check. The parked preview-URL job was deleted in AECI-1268.
+>
+> **AECI-2026 (2026-11): E2E runs as four shards.** The redesign (AECI-1720) doubled the suite
+> from 582 to 1,081 tests. On one runner and one worker, Playwright took 21.3 min and the push
+> lane took 25 to 30 min to reach staging. The work now splits into three jobs:
+>
+> | Job | Check name | What it does |
+> |---|---|---|
+> | `e2e-shard` (matrix `shard: [1, 2, 3, 4]`) | `E2E (shard N/4)` | Boots its own `dev:bound` and local D1, runs `playwright test --shard=N/4 --reporter=github,blob`, uploads `blob-e2e-N`. Shard 1 also runs the edge-cache script. `fail-fast: false`, `timeout-minutes: 15` |
+> | `e2e-and-integration` | `E2E + axe + edge-cache (local)` | The gate. Same `if:` as the shards, plus `!cancelled()`. Fails unless the shards' result is `success`. `deploy-staging` needs this job |
+> | `e2e-report` | `E2E report (merge shards)` | Merges the blobs into one HTML report, uploaded as `playwright-report`. Nothing needs it, and the gate does not wait for it |
+>
+> **AECI-2027 (2026-11): the suite itself got smaller.** An audit cut redundant and misplaced
+> tests, from 1,083 tests to 838. The first sharded run on `main` (run `45148898743`) spent
+> 1,052 s of test time across the four shards. That run is the baseline to compare against.
+> The rules that keep the suite small are in `TESTING_STRATEGY.md` §7.3.
+>
+> Playwright deals out single tests by count (`fullyParallel`), not by time, so one shard can run
+> longer than the rest. The crawl assertions in `internal-link-graph.spec.ts` run as a serial
+> group on one shard, but Playwright picks which. Only that shard uploads its
+> `internal-link-graph-report-N` file. Each shard keeps CI's single worker. `workers: 2` inside a shard is the next step if the
+> lane is still too slow. Expected push lane: about 3.5 min to `build-web`, about 7.5 min per
+> shard, about 3 min of deploy. Its Playwright step also
 > passes `SUPABASE_URL` / `SUPABASE_ANON_KEY` / `SUPABASE_TEST_USER_EMAIL` /
 > `SUPABASE_TEST_USER_PASSWORD` (AECI-235) so `authed-console.spec.ts` can mint a real
 > admin session and console-check the auth-gated Phase 5 pages — warn-and-skip when the
@@ -372,7 +411,7 @@ Re-runs all PR checks against the merged code (in case of merge conflicts), then
 **Job: `deploy-staging`** — the actual step order in `deploy.yml`, verified 2026-08-14:
 1. All PR checks repeat (lint, types, tests, build) — via `needs:` (explicit `needs: [lint-and-types, unit-tests, build-web, e2e-and-integration]` since AECI-917; previously lint/unit were inherited through `build-web`)
 2. `scripts/require-secrets.sh` preflight — refuse to deploy a half-provisioned staging
-3. Provision the staging queues — the scheduled-job set (`aeci-algolia-sync-staging`, `aeci-algolia-drift-staging`, `aeci-stats-staging`, `aeci-reconcile-staging`, `aeci-data-quality-staging`, the AECI-302 `aeci-attestation-notify-staging`, the AECI-1210 `aeci-vendor-snapshot-staging`, the AECI-1236 `aeci-gsc-inspect-staging`, the AECI-1345 `aeci-traffic-classify-staging`, the AECI-1503 `aeci-stripe-reconcile-staging`, and the AECI-1618 `aeci-brand-assets-staging`) plus the WC-5 `aeci-cache-purge-staging` purge queue, the AECI-1418 `aeci-ownership-sync-staging` queue and the AECI-1620 `aeci-legal-notice-staging` queue; idempotent
+3. Provision the staging queues — the scheduled-job set (`aeci-algolia-sync-staging`, `aeci-algolia-drift-staging`, `aeci-stats-staging`, `aeci-reconcile-staging`, `aeci-data-quality-staging`, the AECI-302 `aeci-attestation-notify-staging`, the AECI-1210 `aeci-vendor-snapshot-staging`, the AECI-1236 `aeci-gsc-inspect-staging`, the AECI-1345 `aeci-traffic-classify-staging`, the AECI-1503 `aeci-stripe-reconcile-staging`, and the AECI-1618 `aeci-brand-assets-staging`) plus the WC-5 `aeci-cache-purge-staging` purge queue and its AECI-2053 dead-letter queue `aeci-cache-purge-dlq-staging`, the AECI-1418 `aeci-ownership-sync-staging` queue and the AECI-1620 `aeci-legal-notice-staging` queue; idempotent
 4. Apply **Cloudflare D1** migrations — `scripts/d1-apply-migrations.sh aeci-app-staging staging`. *(Not Supabase: the app DB is D1 per ADR 0016 and the `supabase db push` path was decommissioned in AECI-278 — see §5.)*
 
 The former independent `migrate-preview` job (AECI-828) was deleted on 2026-10-10 (AECI-1268) with the preview tier.
@@ -413,17 +452,19 @@ Triggered by Chris (workflow_dispatch with an optional `commit_sha` input). The 
 5. Write the approver's summary: production's current SHA, the chosen SHA, and a compare link
 
 **Job: `deploy-prod-workers`** (targets GH Environment `production`, the approval gate; Chris is the required reviewer, AECI-1239)
-1. Provision the prod scheduled-job queues — six as of AECI-302 (`aeci-{algolia-sync,algolia-drift,stats,reconcile,data-quality,attestation-notify}-production`), plus `aeci-gsc-inspect-production` since AECI-1236 `aeci-traffic-classify-production` since AECI-1345 `aeci-stripe-reconcile-production` since AECI-1503 and `aeci-brand-assets-production` since AECI-1618 — **and the WC-5 cross-Worker `aeci-cache-purge-production` queue**, plus the AECI-1418 `aeci-ownership-sync-production` and AECI-1620 `aeci-legal-notice-production` queues (idempotent; before both Worker deploys, because the cache-purge consumer is on the SSR Worker; the ownership-sync and legal-notice consumers are on the API Worker)
+1. Provision the prod scheduled-job queues — six as of AECI-302 (`aeci-{algolia-sync,algolia-drift,stats,reconcile,data-quality,attestation-notify}-production`), plus `aeci-gsc-inspect-production` since AECI-1236 `aeci-traffic-classify-production` since AECI-1345 `aeci-stripe-reconcile-production` since AECI-1503 and `aeci-brand-assets-production` since AECI-1618 — **and the WC-5 cross-Worker `aeci-cache-purge-production` queue** with its AECI-2053 dead-letter queue `aeci-cache-purge-dlq-production`, plus the AECI-1418 `aeci-ownership-sync-production` and AECI-1620 `aeci-legal-notice-production` queues (idempotent; before both Worker deploys, because the cache-purge consumer is on the SSR Worker; the ownership-sync and legal-notice consumers are on the API Worker)
 2. Apply the app DB migrations to **Cloudflare D1** + reconcile the D1 taxonomy seed via `scripts/d1-apply-migrations.sh aeci-app-production production` (wraps `wrangler d1 migrations apply … --remote` + the two `wrangler d1 execute … --file=seed/*.sql` reconciles, **retrying each on a transient Cloudflare D1 `[code: 7500]` internal error** — safe because all three are idempotent), then purge the taxonomy cache tags. This is the **only** data migration — the app DB is D1 (ADR 0016); the promote touches no Supabase Postgres (auth is the single shared project, ADR 0017, whose auth-only baseline is maintained out of band). No pg_dump → R2 snapshot, no `supabase db push`, no drift/RLS gate (mirrors `promote-to-demo.yml` — AECI-256/278)
 3. Deploy `apps/api` with `--env production --var COMMIT_SHA --var DEPLOYED_AT`, then push the Worker runtime secrets
 4. **Inject + upload the PostHog source maps** (`scripts/ci/posthog-sourcemaps.sh`, prod project `354071`) and then **assert `apps/web/dist/browser` holds no `.map` file** — the one source-map step that fails the promote rather than warn-skipping (§9.1a). Then deploy `apps/web` with `--env production --var COMMIT_SHA --var DEPLOYED_AT` and push the Worker runtime secrets
 5. Post the deployment marker — the PostHog annotation + `deployment` event (§9.1). (A Datadog `/api/v1/events` marker ran alongside it until AECI-651.)
 6. Poll both `www.aecintegrations.com/api/version` (API Worker) and `/_version` (SSR Worker, AECI-92) until **both** return the promoted SHA **and** `/api/health` is `db:ok` (60s budget) via `scripts/verify-version.sh` + `scripts/verify-health.sh`; a smoke failure auto-rolls-back both Workers
-7. Write summary (commit, DEPLOYED_AT, actor)
+7. Apply the Algolia production index settings and push the docs search index
+8. **Crawler check** (AECI-840): `scripts/check-ssr-listings.sh https://www.aecintegrations.com` asks whether five listing pages ship product links in the raw HTML. Blocking, and not a rollback trigger (§9.2)
+9. Write summary (commit, DEPLOYED_AT, actor)
 
 **After the job: operator steps the release may need.** A release that changes the ownership record's shape needs a full ownership re-send before the next 04:00 UTC run, or `review_mirror_drift` pages. The workflow does not run it. The checklist is `environments.md` "Promote runbook" → "After the promote" (AECI-1650).
 
-The **demo** tier is deployed by the light sibling [`promote-to-demo.yml`](../.github/workflows/promote-to-demo.yml): pick the commit (blank `commit_sha` → staging's SHA, else it must match `^[0-9a-f]{40}$`) and check that a Lighthouse override carries a reason → assert **staging** is at the SHA → Lighthouse gate (reuse a `lighthouse: success` status on the SHA, else measure it now through `lighthouse.yml`; §11c) → (GH Environment `demo`) provision `aeci-*-demo` queues (the ten-queue scheduled-job set, incl. the AECI-302 `aeci-attestation-notify-demo`, the AECI-1210 `aeci-vendor-snapshot-demo`, the AECI-1236 `aeci-gsc-inspect-demo`, the AECI-1345 `aeci-traffic-classify-demo` and the AECI-1503 `aeci-stripe-reconcile-demo`, + the WC-5 `aeci-cache-purge-demo` queue the AECI-1418 `aeci-ownership-sync-demo` queue and the AECI-1620 `aeci-legal-notice-demo` queue) → apply `aeci-app-demo` D1 migrations (`scripts/d1-apply-migrations.sh`, which retries a transient D1 `[code: 7500]` internal error) → deploy `aeci-{api,web}-demo` → push demo Worker secrets → smoke `demo.aecintegrations.com` → auto-rollback on smoke failure. The `demo` GH Environment has no required reviewer by default (add one to gate it). It touches no Postgres (demo shares the prod Supabase project, which production owns).
+The **demo** tier is deployed by the light sibling [`promote-to-demo.yml`](../.github/workflows/promote-to-demo.yml): pick the commit (blank `commit_sha` → staging's SHA, else it must match `^[0-9a-f]{40}$`) and check that a Lighthouse override carries a reason → assert **staging** is at the SHA → Lighthouse gate (reuse a `lighthouse: success` status on the SHA, else measure it now through `lighthouse.yml`; §11c) → (GH Environment `demo`) provision `aeci-*-demo` queues (the ten-queue scheduled-job set, incl. the AECI-302 `aeci-attestation-notify-demo`, the AECI-1210 `aeci-vendor-snapshot-demo`, the AECI-1236 `aeci-gsc-inspect-demo`, the AECI-1345 `aeci-traffic-classify-demo` and the AECI-1503 `aeci-stripe-reconcile-demo`, + the WC-5 `aeci-cache-purge-demo` queue and its AECI-2053 dead-letter queue `aeci-cache-purge-dlq-demo`, the AECI-1418 `aeci-ownership-sync-demo` queue and the AECI-1620 `aeci-legal-notice-demo` queue) → apply `aeci-app-demo` D1 migrations (`scripts/d1-apply-migrations.sh`, which retries a transient D1 `[code: 7500]` internal error) → deploy `aeci-{api,web}-demo` → push demo Worker secrets → smoke `demo.aecintegrations.com` → auto-rollback on smoke failure → Algolia demo index settings → the blocking crawler check (`scripts/check-ssr-listings.sh` with the Access service token, AECI-840, §9.2). The `demo` GH Environment has no required reviewer by default (add one to gate it). It touches no Postgres (demo shares the prod Supabase project, which production owns).
 
 Algolia index updates **are** wired (step 9 of `deploy-staging` above, and the equivalent in both promote workflows). **Slack was dropped from the project entirely**, not deferred — there is no Slack integration anywhere in `.github/workflows/` or `scripts/` (the only mention was a comment recording that an alert-grade Datadog *event* replaced it on rollback — removed with the Datadog leg at AECI-651). Release-tag automation remains unbuilt — see §3.4.
 
@@ -537,7 +578,7 @@ The application database is **Cloudflare D1**, with migrations generated by **dr
 
 ### 5.1 Migration source
 
-The schema source of truth is the Drizzle schema `apps/api/src/db/schema.ts`. Migration SQL is generated by `pnpm --filter @aeci/api db:generate` (drizzle-kit) into `apps/api/migrations/`, committed alongside the schema change. Applied with `wrangler d1 migrations apply <db> [--remote]` — locally via `pnpm db:migrate:local`, in CI via `deploy.yml` (**staging**) / `promote-to-demo.yml` (**demo**) / `promote-to-prod.yml` (**production**). All three deployed tiers go through `scripts/d1-apply-migrations.sh`. There is no `DATABASE_URL` / `DIRECT_URL` / `supabase db push` — Prisma was removed entirely (AECI-278) and the API Worker reaches D1 through its native `DB` binding.
+The schema source of truth is the Drizzle schema `apps/api/src/db/schema.ts`. Migration SQL is generated by `pnpm --filter @aeci/api db:generate` (drizzle-kit) into `apps/api/migrations/`, committed alongside the schema change. Applied with `wrangler d1 migrations apply <db> [--remote]` — locally via `pnpm db:migrate:local`, in CI via `deploy.yml` and `refresh-staging.yml` (**staging**) / `promote-to-demo.yml` (**demo**) / `promote-to-prod.yml` (**production**). All three deployed tiers go through `scripts/d1-apply-migrations.sh`, and so do the manual `apps/api` `deploy:<env>` scripts, through `scripts/api-manual-deploy.sh` (merged-revision guard, then a no-pending-migrations check before deploy). Every path that deploys the API Worker, and whether it migrates first, is listed in `docs/migrations.md` §0 "Every path that deploys the API Worker" (AECI-2069). There is no `DATABASE_URL` / `DIRECT_URL` / `supabase db push` — Prisma was removed entirely (AECI-278) and the API Worker reaches D1 through its native `DB` binding.
 
 ### 5.2 Forward-only
 
@@ -549,10 +590,10 @@ Migrations are forward-only. No automated rollback. If a migration is bad:
 
 ### 5.3 Migration ordering
 
-- Migrations apply to **staging** at merge-to-main (`deploy.yml` `deploy-staging`). The separate preview apply (`migrate-preview`) was retired in AECI-1268
+- Migrations apply to **staging** at merge-to-main (`deploy.yml` `deploy-staging`) and on every `refresh-staging` dispatch. The separate preview apply (`migrate-preview`) was retired in AECI-1268
 - Migrations apply to demo at the demo promote
 - Migrations apply to production at production approval
-- Migrations are typically applied **before** the new Worker code is deployed, to ensure the database is ready for the new code
+- Migrations are always applied **before** the new API Worker code is deployed, on every path. The manual scripts refuse to deploy while any migration is still pending, including after a declined Wrangler prompt. Code that pins an index with `INDEXED BY` fails every query until its migration runs (AECI-2069)
 - Migrations that can't be safely run with old code still deployed require feature flags or a two-phase migration:
   1. Phase 1: Migration adds new column (nullable), code reads old + new
   2. Phase 2: Code writes only to new column; backfill old data
@@ -628,7 +669,7 @@ Stored in GitHub Settings → Secrets and Variables → Actions. Scoped per envi
 | ~~`DATADOG_API_KEY`~~ | **Retired at AECI-651** — no longer read by any workflow. Delete from GH secrets (manual, WC-10 precedent). | — |
 | ~~`DATADOG_APP_KEY`~~ | **Retired at AECI-651.** Same. | — |
 | `RESEND_API_KEY` | Resend key for transactional email (AECI-240, §11.1). **Single shared, un-suffixed key** — one Resend account/key spans every env (like `SUPABASE_ANON_KEY`); pushed to the API Worker as `RESEND_API_KEY` by `deploy.yml` (staging), `promote-to-demo.yml` (demo), and `promote-to-prod.yml` (production). **Optional + fail-open on every env** (warn-and-skip): a missing key makes every send a silent `'skipped'` and the triggering action still succeeds. Pairs with the `EMAIL_FROM` var (sender). See `docs/email.md`. Also read directly by the nightly Lighthouse alert job in `lighthouse.yml` (§11c), which emails support@ when it files a new regression issue. | staging, demo, production |
-| `LINEAR_API_KEY` | Linear personal API key for the form→Linear pipeline (AECI-211, §6.4); pushed to the API Worker as `LINEAR_API_KEY` by `promote-to-prod.yml` **only** (AECI-851). **Single shared, un-suffixed key.** **REQUIRED + fail-closed on production** — the one runtime-fail-open key that still blocks a promote, because the absent-key path emits **no metric and no log**: `createLinearIssueForRequest()` returns before its first emission, so a vendor claim routes to nobody and the only signal is the 60-minute reconciliation-sweep email. Preflighted in `REQUIRED_SECRETS`, then re-asserted on the live Worker in `REQUIRED_WORKER_SECRETS`. **Production only, deliberately** — the board constants in `apps/api/src/lib/linear.ts` are hardcoded to the one live "Vendor Requests" project, so a staging/demo/preview Worker files fixture claims as real issues (`AECI-638` "Claim: Fixture Procore" is what that looks like). `apps/api/src/linear-secrets-ci.spec.ts` asserts both halves. The nightly Lighthouse alert job in `lighthouse.yml` (§11c) also reads the GH secret directly to file and comment on `lighthouse-regression` issues. It never pushes it to a Worker. ⚠️ **This row previously read `LINEAR_API_TOKEN` / "All", a name that exists nowhere in the code** — which is part of why prod ran with no key from the 2026-07 apex cutover to 2026-09-10. | production |
+| `LINEAR_API_KEY` | Linear personal API key for the form→Linear pipeline (AECI-211, §6.4); pushed to the API Worker as `LINEAR_API_KEY` by `promote-to-prod.yml` **only** (AECI-851). **Single shared, un-suffixed key.** **REQUIRED + fail-closed on production** — the one runtime-fail-open key that still blocks a promote, because the absent-key path emits **no metric and no log**: `createLinearIssueForRequest()` returns before its first emission, so a vendor claim routes to nobody and the only signal is the 60-minute reconciliation-sweep email. Preflighted in `REQUIRED_SECRETS`, then re-asserted on the live Worker in `REQUIRED_WORKER_SECRETS`. **Production only, deliberately** — the board constants in `apps/api/src/lib/linear.ts` are hardcoded to the one live "Vendor Requests" project, so a staging/demo/preview Worker files fixture claims as real issues (`AECI-638` "Claim: Fixture Procore" is what that looks like). `apps/api/src/linear-secrets-ci.spec.ts` asserts both halves. The nightly Lighthouse alert job in `lighthouse.yml` (§11c) also reads the GH secret directly to file and comment on `lighthouse-regression` issues. So does the accessibility nightly's alert job in `a11y-nightly.yml` (§11a-quater), for `a11y-nightly-regression` issues. Neither pushes it to a Worker. ⚠️ **This row previously read `LINEAR_API_TOKEN` / "All", a name that exists nowhere in the code** — which is part of why prod ran with no key from the 2026-07 apex cutover to 2026-09-10. | production |
 | `LINEAR_WEBHOOK_SIGNING_SECRET` | HMAC-SHA256 signing secret for the inbound Linear webhook (AECI-212, §6.5, `POST /api/webhooks/linear`); pushed to the API Worker by `promote-to-prod.yml` **only** (AECI-851). **Single shared, un-suffixed.** **Recommended + warn-and-skip**, the opposite call from the row above: this one **fails closed** (every delivery rejected 401 before any write) and emits `aeci.webhooks.linear.hmac_failure`, which has its own alert — so its absence is loud, not silent. A prod webhook may not be registered in Linear at all, in which case the secret is moot and must not block a promote. Previously named `LINEAR_WEBHOOK_SECRET` here, which matches nothing in the code. | production |
 | `RESEND_WEBHOOK_SECRET_STAGING` / `_DEMO` / `_PRODUCTION` | Svix signing secret of that tier's Resend delivery-webhook endpoint (AECI-1222, `POST /api/webhooks/resend`), pushed to the API Worker as `RESEND_WEBHOOK_SECRET` by `deploy.yml` / `promote-to-demo.yml` / `promote-to-prod.yml`. **Suffixed per tier**, because each Resend endpoint has its own secret. **Required on production since AECI-1438** (`REQUIRED_SECRETS` and `REQUIRED_WORKER_SECRETS`, and the push step fails rather than skips), because the warn-and-skip hid a secret that was never created. `apps/api/src/resend-webhook-secrets-ci.spec.ts` gates it. **Recommended + warn-and-skip on staging and demo**, whose endpoints are not registered. Not on PR previews. | staging / demo / production (required) |
 | `TURNSTILE_SECRET_KEY_STAGING` / `_DEMO` / `_PRODUCTION` | Secret of that tier's Invisible Turnstile widget (AECI-1457, ADR 0049), pushed to the API Worker as `TURNSTILE_SECRET_KEY` by `deploy.yml` / `promote-to-demo.yml` / `promote-to-prod.yml`. **Suffixed per tier**, because each tier has its own widget. **REQUIRED + fail-closed on every tier (ruling 2026-10-29)**: in each workflow's `REQUIRED_SECRETS`, and the push step fails rather than skips. Staging and production also re-assert it in `REQUIRED_WORKER_SECRETS`; demo has no postflight secret check. `apps/api/src/turnstile-secrets-ci.spec.ts` gates all three. Whether Turnstile runs is the web Worker's committed `TURNSTILE_SITE_KEY` (required on staging, demo and production, `apps/web/src/turnstile-site-key.spec.ts`). EU, EEA, UK and Swiss visitors skip it until the AECI-1458 ruling (AECI-1581). Not on PR previews. | staging / demo / production (required) |
@@ -697,13 +738,16 @@ gh run watch --repo the-wbs-project/aec-integrations
 
 4. Open each Linear Document. Check that the header names a commit, and that the tables render as tables. Then record the key's identity and scope in the `LINEAR_DOCS_MIRROR_API_KEY` row above.
 
-**The `GITHUB_TOKEN` scope.** `deploy.yml` and `lighthouse.yml` set a top-level `permissions: contents: read`. A job that needs more grants it in its own block:
+**The `GITHUB_TOKEN` scope.** `deploy.yml`, `lighthouse.yml` and `a11y-nightly.yml` set a top-level `permissions: contents: read`. A job that needs more grants it in its own block:
 
 | Workflow | Job | Extra scope | Why |
 |---|---|---|---|
 | `deploy.yml` | `changes` | `pull-requests: read` | `dorny/paths-filter` lists the PR's files through the pulls API |
 | `lighthouse.yml` | `resolve` | `statuses: read` | Reads the existing `lighthouse` status |
 | `lighthouse.yml` | `lighthouse` | `statuses: write` | Posts the `lighthouse` status |
+| `a11y-nightly.yml` | `resolve` | `statuses: read` | Reads the existing `a11y-nightly` status |
+| `a11y-nightly.yml` | `suite` | `statuses: write` | Posts the `a11y-nightly` status |
+| `a11y-nightly.yml` | `confirm-alert` | `statuses: write` only | Rewrites a nightly failure to `(nightly)` after the alert lands. It has no `contents: read` and no Linear key |
 | `promote-to-demo.yml` | `lighthouse-lookup` | `statuses: read`, `actions: read` | Reads the status, then the run it links to |
 | `promote-to-demo.yml` | `lighthouse-measure` | `statuses: write` | Ceiling for the called `lighthouse.yml` jobs, which post the status |
 
@@ -827,7 +871,7 @@ Two checks run **advisory / non-blocking** rather than as merge gates: coverage 
 
 **axe + Lighthouse wiring (AECI-65 / Phase 2.19).** Both harnesses (scaffolded in AECI-33) run against **every Phase 2 page type** on a local `dev:bound` server, using committed seed fixtures (`apps/api/seed/phase2-fixtures.sql`, seeded into the local D1 by `dev:bound`'s `db:setup:local` → `db:seed:fixtures:local`):
 
-- **axe** runs in the `e2e-and-integration` job of `deploy.yml` (`apps/web/e2e/phase2-a11y.spec.ts`) across all **14 page types** — the 13 originals plus the product-PAIR page added by AECI-303 — plus the open taxonomy-flyout state, for **15 axe assertions**. One pass per URL in the **sole light theme**: AECI-226 removed the dark theme, so there is no second pass and no `emulateMedia` (`CLAUDE.md` §"Light only (Stage 1)"). **Zero AA violations**, with **no carve-outs** — header and footer are both fully in scope, the footer's former `.exclude('aec-site-footer')` went away with the dark theme it existed for, and AECI-166 removed the contrast-debt foreground allowlist by fixing the tokens. On **gating**: a red run fails the job and `deploy-staging` needs it, so it **blocks the staging deploy** — but it is **not a required merge check** (see the branch-protection table below, which lists only `Lint & typecheck` / `Unit tests` / `Build SSR Worker`), and the job is **skipped on docs-only PRs** by the `changes` paths filter. So "runs on every code PR", not every PR. The accessibility statement (`/accessibility`, AECI-1673, hidden until AECI-1687) says "we test each release with automated accessibility checks (axe)" on the strength of this job and its staging block. Removing or weakening either is a legal-impact change (`docs/LEGAL_IMPACT_REVIEW.md` §3).
+- **axe** runs in the `e2e-shard` jobs of `deploy.yml`, behind the `e2e-and-integration` gate (AECI-2026) (`apps/web/e2e/phase2-a11y.spec.ts`) across all **14 page types** — the 13 originals plus the product-PAIR page added by AECI-303 — plus the open taxonomy-flyout state, for **15 axe assertions**. One pass per URL in the **sole light theme**: AECI-226 removed the dark theme, so there is no second pass and no `emulateMedia` (`CLAUDE.md` §"Light only (Stage 1)"). **Zero AA violations**, with **no carve-outs** — header and footer are both fully in scope, the footer's former `.exclude('aec-site-footer')` went away with the dark theme it existed for, and AECI-166 removed the contrast-debt foreground allowlist by fixing the tokens. On **gating**: a red run fails the job and `deploy-staging` needs it, so it **blocks the staging deploy** — but it is **not a required merge check** (see the branch-protection table below, which lists only `Lint & typecheck` / `Unit tests` / `Build SSR Worker`), and the job is **skipped on docs-only PRs** by the `changes` paths filter. So "runs on every code PR", not every PR. The accessibility statement (`/accessibility`, AECI-1673, hidden until AECI-1687) says "we test each release with automated accessibility checks (axe)" on the strength of this job and its staging block. Removing or weakening either is a legal-impact change (`docs/LEGAL_IMPACT_REVIEW.md` §3).
 - **Lighthouse** (mobile, simulated throttle, median of 3 runs) runs in its own [`lighthouse.yml`](../.github/workflows/lighthouse.yml) workflow. It runs nightly at 09:00 UTC and as the promote-to-demo gate. It never runs on PRs or merges. §11c has the triggers, the `lighthouse` commit status, and the alert. Budgets (§12 of `STAGE_1_PHASE_2_SPEC.md`: scores ≥ 90, LCP ≤ 2.5s, CLS ≤ 0.1, detail-page JS ≤ 200 KB) are **partially enforced**. Accessibility, Best-Practices, SEO and the `/search` TTFB assert at `'error'`. Performance, LCP, CLS, TBT and the JS budgets stay `'warn'` (`.lighthouserc.cjs`). Budgets must not be lowered to pass, per the AECI-65 note. A red nightly means `main` regressed. Fix forward or revert.
 
 **Search wiring (AECI-145 / Phase 3.12).** The same jobs extend to the search/listing surfaces without any workflow change (both already run every `e2e/*.spec.ts` and `lhci autorun`): `/search` is in the Lighthouse collection as a `noindex`, SEO-exempt page (AECI-146), and AECI-145 adds its **MISS-only TTFB budget** (`server-response-time`, since it's `private, no-store`, now error-level); the AECI-143 facet sidebar gets interaction E2E (`apps/web/e2e/facets.spec.ts`) plus a cache-key unit test (originally `cacheKeyUrl()`, removed in WC-3 / AECI-317 with the manual `caches.default` pipeline; **restored in WC-4 / AECI-318 as `cacheKeyFor()` in `cache-key-url.spec.ts`**, now behind the gateway entrypoint) that proves distinct facets → distinct cache entries. The **Lighthouse run measures `/search` with the real InstantSearch SDK** — `lighthouse.yml` provisions the shared `ALGOLIA_SEARCH_KEY` into `apps/web/.dev.vars` (AECI-188; the key must cover the `staging_*` indexes, which local runs read since AECI-1268) so the `/search` JS-transfer budget and a11y numbers reflect the production page, not the degraded shell. The Playwright live-results flow still self-skips in `deploy.yml` (no Algolia there); see `TESTING_STRATEGY.md` §7.2/§8/§10.5.
@@ -1047,6 +1091,14 @@ If the smoke check fails, the deployment is marked failed and:
 - **Staging:** the red CI run is the signal. No Slack notification and no auto-rollback — a developer investigates and re-runs.
 - **Production:** the `deploy-prod-workers` job auto-rolls-back **both** Workers to the previous deployment (`wrangler rollback --env production` for `apps/web` then `apps/api`, the reverse of deploy order, so API stays ahead of SSR on the way down), emits an alert-grade **Datadog event** (`alert_type: error`, `event:auto_rollback`) **and a PostHog marker with `deploy_kind: auto_rollback`** (AECI-640, so a HogQL query can separate releases from rollbacks), and writes an operator runbook to the run summary. The runbook carries the manual `wrangler rollback` commands and the **Cloudflare D1 time-travel** restore block (`wrangler d1 time-travel info|restore aeci-app-production`) — the app DB is D1 with 30-day time-travel (AECI-256), so a bad migration is reverted to a point just before the promote without any pre-promote dump. The **database is not auto-restored** — migrations are forward-only (§6.2), so restoring is an operator decision made with the surfaced commands in hand. (Auth lives in the single shared Supabase project, ADR 0017, and is not touched by the promote.)
 
+**The crawler check (AECI-840).** Both promote workflows then run `scripts/check-ssr-listings.sh` against the host just deployed. It asks the AECI-746 question: do five listing pages ship product links in the raw HTML a crawler reads? Local `wrangler dev` cannot reproduce that bug, so this is the only automated check that can. The edge cache key includes the Worker version, so the check reads freshly rendered HTML.
+
+- **Blocking.** Exit 1 is a finding and fails the promote at once. Exit 2 means a page never answered, so the step retries 3 times, 10 s apart, before it fails. There is no `continue-on-error`.
+- **Not a rollback trigger.** The rollback step keys on the smoke step, so a red crawler check leaves the new Workers live. The likeliest red is a Cloudflare zone setting that 403s the runner (`waf-rate-limits.md` §3b), and a Worker rollback cannot fix that. The failure runbook in the run summary says which message means what.
+- **The probe comes from the workflow's revision, not the promoted SHA.** A sparse checkout loads `scripts/check-ssr-listings.sh` from the dispatched ref (`main`), the same way `resolve-promote-sha.sh` is loaded. A release cut before AECI-840 carries the old probe, which sends no Access token and would fail every demo page.
+- **Demo needs the Access service token.** Without it the pages redirect to the Access login host, and the script reports `redirected off-host`.
+- **Trial 2026-11-18:** 45 of 45 pages answered 200 from a GitHub runner on staging, demo and production.
+
 > Slack alerting was intentionally dropped from Phase 1; **Datadog events are the prod alert channel today**, and remain so for the whole ADR 0024 dual-run — PostHog alerts (hourly cadence) take over at AECI-647, and the Datadog side is deleted at AECI-651. A Playwright smoke suite (home / product / vendor / search / auth-login page renders) is **deferred to a later phase** — until then the dual-Worker version verification above is the smoke gate.
 
 ### Operating notes (moved from CLAUDE.md, 2026-09-23)
@@ -1254,6 +1306,12 @@ merge. Merge `main` into the batch only when the batch → `main` PR shows a con
 is fine on a batch branch. The final squash flattens it. If `main` gained a migration meanwhile,
 `main` keeps its numbers and the batch renumbers (`docs/migrations.md` §0).
 
+**After any merge of `main` into a long-lived branch** (a batch, or a hold branch such as
+`redesign/on-hold-2026-11-16`), run `pnpm lint` before pushing. `scripts/check-conflict-markers.mjs`
+fails on a conflict left in any tracked file, archives and Markdown included (AECI-1720). Then check
+`git diff origin/main HEAD -- apps/web/src/content/legal/` is empty unless the branch changes legal
+text on purpose.
+
 **What we have not verified.** Linear's GitHub integration also links a PR to an issue by branch
 name, such as `aeci-1234-...`. It may move a sub-issue to Done when its sub-PR merges into the batch
 branch, even without a `Closes` line. If it does, move the issue back to In Review. The fix is a
@@ -1277,14 +1335,16 @@ Independent jobs run in parallel. The real `deploy.yml` dependency graph is:
 
 ```
 lint-and-types ──→ build-web ──┐
-                               ├─→ e2e-and-integration ──┐
-changes  ──────────────────────┘                         │
- (advisory)                                              ├─→ deploy-staging
-unit-api ──┐                                             │   (push + refs/heads/main
-           ├─→ unit-tests (gate, if: always()) ──────────┤    + STAGING_ENABLED)
-unit-web ──┘                                             │
-lint-and-types ──────────────────────────────────────────┘
+                               ├─→ e2e-shard (1/4 … 4/4) ─┬─→ e2e-and-integration ─┐
+changes  ──────────────────────┘                          │   (gate)               │
+ (advisory)                                               └─→ e2e-report (HTML)    │
+unit-api (1/2, 2/2) ─┬─→ unit-api-coverage ─┐                                      ├─→ deploy-staging
+                     └──────────────────────┼─→ unit-tests ────────────────────────┤   (push + refs/heads/main
+unit-web ───────────────────────────────────┘   (gate, if: always())               │    + STAGING_ENABLED)
+lint-and-types ────────────────────────────────────────────────────────────────────┘
 ```
+
+The report job runs independently; `deploy-staging` does not wait for it.
 
 > **2026-10:** the single `unit-tests` job became `unit-api` + `unit-web` behind a `unit-tests`
 > gate that keeps the required `Unit tests` name (§3.1). We have not measured the split yet. The
@@ -1313,7 +1373,7 @@ lint-and-types ─────────────────────�
 > projection on runner variance rather than structure, with lint at 1:14 against 1:02, build at 1:22
 > against 1:05, and E2E at 6:55 against 6:43.
 
-`changes` has no `needs:` and nothing gates on it except `e2e-and-integration`, which reads it
+`changes` has no `needs:` and nothing gates on it except `e2e-shard` and its `e2e-and-integration` gate, which read it
 **fail-open** (§3.1 / §11.3). The three **required** contexts are `lint-and-types` / `unit-tests` /
 `build-web` — none of them `needs:` `changes`, so the filter can never block a merge. `unit-tests`
 does `needs:` the two unit jobs, which is why it runs under `if: always()` and checks each result.
@@ -1333,7 +1393,7 @@ required jobs still run and report there. They skip steps, never the job.
 > passing — so a docs-only PR blocks on checks that will never run and needs the
 > `enforce_admins: false` bypass to merge (this was the §8 quirk; see its resolution note). The
 > implemented pattern: the three required jobs run on every PR (no `pull_request` `paths-ignore`),
-> and the docs-skip lives on the expensive non-required jobs (`e2e-and-integration`), gated by the
+> and the docs-skip lives on the expensive non-required jobs (`e2e-shard` and its `e2e-and-integration` gate), gated by the
 > `changes` job's `code` output. The `push` docs-only filter stays (an ordered `paths` list since
 > AECI-1270) — post-merge runs are not merge-gating.
 
@@ -1353,6 +1413,9 @@ Two workflows run on a cron rather than on a PR, because the drift they catch is
 created by **operator actions against live data**, not by merging code. Both are
 strictly read-only against production and never repair anything — repair is a
 deliberate, reviewed human action.
+
+The accessibility nightly is a scheduled test lane, not a data guard. It has its own section,
+§11a-quater.
 
 | Workflow | Cron (UTC) | What it checks | On red |
 |---|---|---|---|
@@ -1390,6 +1453,22 @@ records its sha256 and size. The operator steps, in run order, are in
 
 ---
 
+## 11a-quater. The accessibility nightly (AECI-1875)
+
+| Workflow | Trigger | What it does | Skips when | On red |
+|---|---|---|---|---|
+| [`a11y-nightly.yml`](../.github/workflows/a11y-nightly.yml) | `40 5 * * *` (05:40 UTC) + `workflow_dispatch` | Builds the SSR Worker, boots `dev:bound` and runs `pnpm test:a11y:nightly`: the Playwright suite in `apps/web/e2e-a11y/`, over every surface in `apps/web/e2e-a11y/surfaces.ts`. Uploads `a11y-nightly-summary.json` and the HTML report for 30 days. Posts commit status `a11y-nightly` on the SHA, `pending` then `success`, `failure` or `error`, with `(nightly)` or `(manual)` at the end of the description. Concurrency group per SHA, no cancel-in-progress | A scheduled run skips when `main` HEAD already has a bot-posted `success`, or a `failure` whose description ends `(nightly)`. A nightly failure is first posted as `(nightly, alert pending)`. The `confirm-alert` job rewrites it to `(nightly)` only after the Linear alert succeeds, so a failed alert is retried the next night. The status lookup fails open. A dispatch never skips and runs the dispatched ref | A scheduled red files or comments on a Linear issue labelled `a11y-nightly-regression` (`scripts/a11y-nightly-alert.mjs`, `LINEAR_API_KEY`, §7.1). A green night comments "Recovered" on an open issue. No email. `docs/OBSERVABILITY.md` describes the alert |
+
+**Separate from the PR suite.** The lane has its own config, `apps/web/playwright.a11y-nightly.config.ts`.
+The PR e2e job in `deploy.yml` runs the default config, whose `testDir` is `./e2e`, so it never sees
+`e2e-a11y/`. What the suite holds and how to add a check is `docs/TESTING_STRATEGY.md` §8.4.
+
+**Token scope.** As in §11c: the `suite` job's checkout sets `persist-credentials: false`, and only the
+two status steps receive the `statuses: write` token, as `GH_TOKEN`. Every action in the `alert` job is
+pinned to a full commit SHA, the same ones `lighthouse.yml` uses.
+
+---
+
 ## 11b. Post-merge doc mirror
 
 | Workflow | Trigger | What it does | On red |
@@ -1423,7 +1502,22 @@ Lighthouse does not run on PRs or on merges to `main`. It measures a commit in t
 
 **Both promote workflows must be dispatched from `main`.** GitHub runs the copy of the workflow file at the dispatched ref. A run from another branch could carry an old or edited gate. The first step of `pre-promotion-checks` fails unless `github.ref` is `refs/heads/main`. `commit_sha` (or the upstream tier, when blank) still chooses the commit. This catches a wrong-branch dispatch. It cannot stop a branch that deletes the check. The `demo` and `production` environments carry a deployment-branch rule that allows `main` only, set 2026-10-07. That rule does stop it: the deploy job cannot start from any other ref. Check it with `gh api repos/the-wbs-project/aec-integrations/environments/demo/deployment-branch-policies`.
 
-**Token scope.** The `lighthouse` job holds a `statuses: write` token. Its checkout sets `persist-credentials: false`, so the token is not written to `.git/config` where `pnpm install` scripts could read it. Only the two status steps receive it, as `GH_TOKEN`.
+**Shards (AECI-2030).** The 15 URLs in `.lighthouserc.cjs` run as three parallel `lighthouse-shard` jobs, five URLs each. Each shard builds the SSR Worker, boots its own `dev:bound`, and runs `lhci autorun` with `AECI_LHCI_SHARD=N/3`. That variable keeps every third URL starting at the N-th. Unset, it keeps all 15, so a local `pnpm lighthouse` is unchanged. Every assertion is per URL, so the split changes no result. One runner took about 12.5 minutes, 10 of them collecting. Three shards take about 6.
+
+The workflow checks out the measured SHA, including its Lighthouse config. A promote can measure a commit from before AECI-2030, whose config ignores `AECI_LHCI_SHARD`. Each shard first asks the config whether a shard spec shrinks the URL list. If it does not, shard 1 measures all 15 URLs unsharded and shards 2 and 3 stand down. That run takes about 12.5 minutes, so the shard timeout is 20 minutes.
+
+| Job | Does |
+|---|---|
+| `resolve` | Picks the SHA, applies the nightly skip, posts `pending` |
+| `lighthouse-shard` (×3) | Measures and asserts its five URLs. Uploads `lighthouse-assertions-shard-N` |
+| `lighthouse` | Waits for every shard. Posts the one `lighthouse` status. Merges the shard files into the `lighthouse-assertions` artifact. Fails unless every shard passed |
+| `alert` | Nightly only. Reads the `lighthouse` job's `outcome` and `posted` outputs and the merged artifact. A red result alerts even if its status post failed. A green one comments "recovered" only when `posted` is `success` |
+
+The status is `success` only when all three shards pass. If the status post fails, the job fails and the earlier `pending` status remains when it was posted successfully. Downloading, merging, and uploading assertion files are best-effort and do not change the measurement outcome. A failed shard makes the status `failure`. A cancelled or skipped shard makes it `error`, and the alert does not fire. The promote gate reads the reusable workflow's result, which fails when the `lighthouse` job fails. The matrix and `LHCI_SHARD_TOTAL` in `lighthouse.yml` must agree.
+
+`scripts/lighthouse-shard.test.mjs` (`pnpm test:scripts`) guards the split. It checks that the shards cover every URL exactly once, that the matrix matches `LHCI_SHARD_TOTAL`, and that the workflow's fallback step runs only shard 1 against an unsharded config.
+
+**Token scope.** Only `resolve` and `lighthouse` hold a `statuses: write` token. Neither checks out code or runs `pnpm install`, so no package script can read it. The shards hold a read-only token, and their checkout sets `persist-credentials: false`.
 
 **The nightly alert.** On a red scheduled run, `scripts/lighthouse-alert.mjs` files or updates a Linear issue and may email support@. `docs/OBSERVABILITY.md` describes the alert. It reads `LINEAR_API_KEY` and `RESEND_API_KEY` (§7.1). The script's tests are `scripts/lighthouse-alert.test.mjs`, run by `pnpm test:scripts`.
 

@@ -62,18 +62,19 @@ If your work touches a topic below, that document is the truth, not your prior k
 | Integration ownership: vendor-owned, AECi seeds; claim, retire/restore, vendor create, promote fence, twin guard | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5–§4.7, ADR 0035; `REVIEW_APP_PROMOTE_API.md` §4b–§4c |
 | Record ownership (`owned_at`, promote refuses them, product proposals, return to AECi); claim end, Unclaimed pages, logo removal | ADR 0042, ADR 0051; `REVIEW_APP_PROMOTE_API.md` §4a |
 | Ownership record and review-app mirror | ADR 0044; `REVIEW_APP_PROMOTE_API.md` §4d |
-| Integration field contests and the protest to AECi | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §11b (protest §11b.12); queue `docs/ADMIN_PANEL_SPEC.md` §5.12 |
+| Integration field contests and the protest to AECi | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §11b (protest §11b.12); Sync Service pair veto and reports §11e; queue `docs/ADMIN_PANEL_SPEC.md` §5.12 |
 | Free plan, product checklists, "Looks right" | `docs/STAGE_2_PAID_TIERS_SPEC.md` §13, `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §6.18, ADR 0048 |
 | Company facts: size, ownership, funding, per-fact source, public display rule | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §6.23 |
 | Public field captions ("Maintained by", "Corrected by", edit stamps, plan-end mirrors) | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8, ADR 0051 |
 | Vendor replies to reviews (pre-moderated, `review.reply`) | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §11c |
 | Account onboarding ("About you", `/welcome`, review pre-fill) | `docs/ACCOUNT_ONBOARDING_SPEC.md` |
-| Stage 2 scope outline (kickoff draft, not a build contract) | `docs/STAGE_2_SPEC.md` |
-| Full site redesign: design language, product and pair pages (plan and mock-ups, not a build contract; AECI-1720) | `docs/design/mockups/redesign-2026-11/PLAN.md`; issue map `BUILD_PLAN.md` |
+| Saved software list ("My stack") | `docs/MY_STACK_SPEC.md` |
+| Stage 2 scope outline (kickoff draft, not a contract) | `docs/STAGE_2_SPEC.md` |
+| Site redesign record: rulings, mock-ups, issue map (built; result in `DESIGN.md`) | `docs/design/mockups/redesign-2026-11/PLAN.md`; `BUILD_PLAN.md` |
 | Stage 2 Vendor Portal build spec (claims, vendor authz seam, portal, account status) | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` |
 | Stage 2 Paid Tiers & Entitlements (`licenses` since AECI-1355, capability registry, ranking firewall) | `docs/STAGE_2_PAID_TIERS_SPEC.md` |
 | Stage 2 Integration Attestations (authority, agreement, versions, §13.9 maintenance, §15 row threads) | `docs/STAGE_2_ATTESTATIONS_SPEC.md` |
-| Stage 2 Real-Time / Live Portal: client revalidation, not sockets (ADR 0023); `/api/vendor/updates` cursor | `docs/STAGE_2_REALTIME_SPEC.md` |
+| Stage 2 Real-Time: client revalidation, not sockets (ADR 0023); `/api/vendor/updates` cursor | `docs/STAGE_2_REALTIME_SPEC.md` |
 | Vendor Performance reporting (`/vendor/:slug/performance` behind `analytics.view`) | `docs/VENDOR_PERFORMANCE_SPEC.md`; rationale `docs/design/vendor-performance-direction.md` |
 | Public vendor landing page (`/vendor-program`) and the claim dialog it shares with `/docs/vendors/plans` (§15, `listing_requests`) | `docs/VENDOR_PROGRAM_PAGE_SPEC.md` |
 | Product Docs / Help Center (`/docs` inside `apps/web`; help center and vendor guide shipped and indexable) | `docs/STAGE_2_PRODUCT_DOCS_SPEC.md`; ADR 0040 |
@@ -82,11 +83,11 @@ If your work touches a topic below, that document is the truth, not your prior k
 | Legal impact of a change: trigger map, the `none` / `text` / `decision` verdict, where it is stated | `docs/LEGAL_IMPACT_REVIEW.md` |
 | Counsel questions and answers (November 2026 review), Chris's rulings on them | `docs/LEGAL_COUNSEL_RECORD.md` |
 | Projects (Pilot, Managed, SEO, Insights, Enhanced, Platform): admission tests, plan versions, retired-section map | `docs/ROADMAP.md` |
-| R2 page-view stores: raw, edge log, archive | ADR 0041/0045/0050; `docs/ANALYTICS.md` §11–§11c |
+| R2 stores: page-view raw, edge log, archive; plan-change ranking evidence (`evidence/`, 4-year lock); acceptance chain (fingerprints, DigiCert timestamp) | ADR 0041/0045/0050/0056/0057; `docs/ANALYTICS.md` §11–§11e |
 | Vendor claim, subscriptions, billing process; pricing, discounts, refunds; operator steps | `docs/VENDOR_SIGNUP_PROCESS.md`; `docs/PRICING_RULES.md`; `docs/runbooks/subscriptions.md` |
 | Stripe billing: card checkout, webhook-owned subscriptions, daily reconcile | `docs/VENDOR_SIGNUP_PROCESS.md` §5; ADR 0047 |
 | Inbound listing submissions: who lists what, identity proof, reply templates | `docs/runbooks/listing-submissions.md`; `/docs/trust/listing-submissions` |
-| Retired stages 2.1 (vendor activation, dress rehearsal), 2.5 and 3 (trust ladder, pSEO): cited sections still govern | `docs/STAGE_2_1_SPEC.md`, `docs/STAGE_2_1_REHEARSAL.md`, `docs/STAGE_2_5_SPEC.md`, `docs/STAGE_3_SPEC.md` |
+| Retired stages 2.1 (activation), 2.5, 3 (trust ladder): cited sections govern | `docs/STAGE_2_1_SPEC.md`, `docs/STAGE_2_1_REHEARSAL.md`, `docs/STAGE_2_5_SPEC.md`, `docs/STAGE_3_SPEC.md` |
 | `data_object` controlled vocabulary | `docs/DATA_OBJECT_VOCABULARY.md` (+ generated JSON mirror) |
 | `trade` controlled vocabulary (fourth taxonomy facet) | `docs/TRADES_VOCABULARY.md`; facet behaviour `docs/STAGE_1_SPEC.md` §5.5a |
 | API endpoint shapes, validation, errors, sort collation | `docs/API_CONTRACTS.md` |
@@ -99,7 +100,7 @@ If your work touches a topic below, that document is the truth, not your prior k
 | CI/CD, environments, deployment, branch model | `docs/CICD_PLAN.md`; topology + runbook `docs/environments.md` |
 | Cloudflare Access for non-prod | `docs/access.md` |
 | Rate limiting, both layers (zone WAF + bot settings §0–§5; in-Worker limiter §6; which layer stopped a caller §6.4) | `docs/waf-rate-limits.md`; ADR 0026 |
-| Testing tools, coverage, patterns; writing unit tests | `docs/TESTING_STRATEGY.md`; `docs/UNIT_TESTING_GUIDE.md` |
+| Testing tools, coverage, patterns; unit tests | `docs/TESTING_STRATEGY.md`; `docs/UNIT_TESTING_GUIDE.md` |
 | Manual accessibility testing; audit results | `docs/a11y-manual-testing-checklist.md`; `docs/ACCESSIBILITY_AUDIT.md` |
 | Reviewing code; accepted exemptions | `docs/CODE_REVIEW_CHECKLIST.md`; `docs/CODE_REVIEW_EXEMPTIONS.md` |
 | Edge caching: tags, TTLs, invalidation, native Workers Cache, SEO headers | `docs/CACHE_STRATEGY.md`; ADR 0020 |
@@ -113,6 +114,7 @@ If your work touches a topic below, that document is the truth, not your prior k
 | Incident runbooks; post-launch monitoring and health log | `docs/runbooks/alerts.md`; `docs/POST_LAUNCH_MONITORING.md`; `docs/POST_LAUNCH_HEALTH_REPORT.md` |
 | Legal events with a deadline: data breach, accessibility barrier report and demand letter, subpoena, litigation hold | `docs/runbooks/legal.md` |
 | Admin panel / operator console | `docs/ADMIN_PANEL_SPEC.md` |
+| SEO console `/admin/seo` (three panels; no SEO email) | `docs/ADMIN_PANEL_SPEC.md` §5.24 |
 | Launch / DNS cutover runbook | `docs/runbooks/launch-cutover.md` |
 | Phase completion checkpoints | `docs/PHASE_{2..8}_COMPLETION.md` |
 | Auth model and authorization (the Worker guard is the only layer) | `docs/AUTH_AND_RLS.md` |

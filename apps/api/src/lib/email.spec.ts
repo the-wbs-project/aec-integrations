@@ -53,6 +53,8 @@ import {
   sendEntitlementExpiringEmail,
   sendRenewalCancelledEmail,
   sendLegalTermsChangeEmail,
+  sendLegalFirstEffectiveEmail,
+  type LegalFirstEffectiveSubject,
   bytesToBase64,
   legalNoticeAttachmentName,
   type LegalTermsChangeSubject,
@@ -61,6 +63,7 @@ import {
   sendMailingListWelcomeEmail,
   sendReviewApprovedEmail,
   sendReviewRejectedEmail,
+  sendReviewUpdateRejectedEmail,
   sendProductRequestDecidedEmail,
   sendLicenseReleaseRequestAlert,
   sendLicensesGrantedEmail,
@@ -541,6 +544,38 @@ describe('sendReviewRejectedEmail', () => {
   });
 });
 
+// AECI-1949: a ban-reject must not point a banned person at a page they cannot open.
+describe('sendReviewUpdateRejectedEmail', () => {
+  it('invites a new update from the account page on a normal reject', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendReviewUpdateRejectedEmail(fakeContext(), {
+      to: 'rev@example.com',
+      productName: 'Revit',
+      reason: 'Offers an incentive.',
+    });
+
+    const body = lastBody(fetchSpy);
+    expect(String(body.text)).toContain('Offers an incentive.');
+    expect(String(body.text)).toContain('You can add a new update from your account page.');
+  });
+
+  it('drops the account-page line when the update was rejected by a ban', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendReviewUpdateRejectedEmail(fakeContext(), {
+      to: 'rev@example.com',
+      productName: 'Revit',
+      reason: 'Declined.',
+      afterBan: true,
+    });
+
+    const body = lastBody(fetchSpy);
+    for (const part of [String(body.text), String(body.html)]) {
+      expect(part).toContain('Your original review is still published, unchanged.');
+      expect(part).not.toMatch(/account page|add a new update/i);
+    }
+  });
+});
+
 // AECI-1367: one variant, because every approval lands on Free. Three blocks: sign in,
 // what Free includes, how Managed works.
 describe('sendClaimApprovedEmail', () => {
@@ -576,7 +611,10 @@ describe('sendClaimApprovedEmail', () => {
     // No Managed-only promise, and no AECI-1215 Managed variant.
     expect(text).not.toContain('attestation');
     // Account-state framing, not a product endorsement (no pay-for-placement).
-    expect(text).toContain('no plan changes where you rank or appear');
+    expect(text).toContain(
+      'payment never changes the order in which products are listed or returned in search',
+    );
+    expect(text).not.toContain('where you rank or appear');
     expect(sendTags()).toEqual([['outcome:sent', 'template:claim-approved']]);
     expect(text).not.toContain('—');
     expect(text).not.toContain('The AEC Integrations team');
@@ -691,7 +729,7 @@ describe('sendClaimApprovedEmail', () => {
       const text = String(body.text);
       const html = String(body.html);
       expect(text).toContain(
-        'Later, open your vendor portal from the account menu at the top right of any page. On a phone, it is in the menu at the top left. You can also go to https://aecintegrations.com/vendor?utm_source=email&utm_campaign=claim-approved',
+        'Later, open your vendor portal from the account menu at the top right of any page. On a phone, it is in the menu at the top right. You can also go to https://aecintegrations.com/vendor?utm_source=email&utm_campaign=claim-approved',
       );
       expect(html).toContain(
         'href="https://aecintegrations.com/vendor?utm_source=email&amp;utm_campaign=claim-approved"',
@@ -711,7 +749,7 @@ describe('sendClaimApprovedEmail', () => {
     });
     const text = String(lastBody(fetchSpy).text);
     expect(text).toContain(
-      'Later, open your vendor portal from the account menu at the top right of any page. On a phone, it is in the menu at the top left.',
+      'Later, open your vendor portal from the account menu at the top right of any page. On a phone, it is in the menu at the top right.',
     );
     expect(text).not.toContain('You can also go to');
   });
@@ -2739,7 +2777,7 @@ describe('entitlement expiry templates', () => {
     expect(text).toContain('The others end unless renewed');
   });
 
-  it('announces a new Managed plan agreement version with a link (decision 9)', async () => {
+  it('announces a new Managed Plan Agreement version with a link (decision 9)', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
 
     await sendEntitlementExpiringEmail(
@@ -2750,7 +2788,7 @@ describe('entitlement expiry templates', () => {
     const body = lastBody(fetchSpy);
     const text = String(body.text);
     expect(text).toContain(
-      'A new version of the Managed plan agreement applies from September 18, 2026.',
+      'A new version of the Managed Plan Agreement applies from September 18, 2026.',
     );
     expect(text).toContain('https://www.aecintegrations.com/legal/managed-plan-agreement');
     expect(String(body.html)).toContain('Read the agreement');
@@ -2765,7 +2803,7 @@ describe('entitlement expiry templates', () => {
     );
 
     const text = String(lastBody(fetchSpy).text);
-    expect(text).not.toContain('Managed plan agreement');
+    expect(text).not.toContain('Managed Plan Agreement');
     expect(text).not.toContain('/legal/');
   });
 
@@ -4645,10 +4683,12 @@ describe('attachments on the transactional send (AECI-1620)', () => {
     subject: 'S',
     template: 'legal-terms-change' as const,
     text: 'Body',
-    attachments: [{ filename: 'aeci-vendor-terms-v1.4.pdf', content: PDF_B64 }],
+    attachments: [
+      { filename: 'aeci-vendor-terms-v1.4.pdf', content: PDF_B64, contentType: 'application/pdf' },
+    ],
   };
 
-  it('passes the file to Resend as base64 that decodes to a PDF, with no bcc', async () => {
+  it('passes the file to Resend as base64 that decodes to a PDF, typed as a PDF, with no bcc', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
     const outcome = await sendTransactionalEmail(
       fakeContext({ EMAIL_BCC: 'ops@aecintegrations.com' }),
@@ -4658,11 +4698,13 @@ describe('attachments on the transactional send (AECI-1620)', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const body = lastBody(fetchSpy) as {
       bcc?: unknown;
-      attachments: { filename: string; content: string }[];
+      attachments: { filename: string; content: string; content_type: string }[];
     };
     expect(body.bcc).toBeUndefined();
+    // AECI-1992: Resend's REST field is `content_type`; without it the PDF arrived as
+    // application/octet-stream.
     expect(body.attachments).toEqual([
-      { filename: 'aeci-vendor-terms-v1.4.pdf', content: PDF_B64 },
+      { filename: 'aeci-vendor-terms-v1.4.pdf', content: PDF_B64, content_type: 'application/pdf' },
     ]);
     expect(atob(body.attachments[0]!.content).startsWith('%PDF-')).toBe(true);
   });
@@ -4689,7 +4731,7 @@ describe('attachments on the transactional send (AECI-1620)', () => {
       fetchSpy.mockClear();
       await sendTransactionalEmail(fakeContext(), {
         ...ATTACHED,
-        attachments: [{ filename: 'a.pdf', content }],
+        attachments: [{ filename: 'a.pdf', content, contentType: 'application/pdf' }],
         dedupeKey: 'legal-terms-change:vendor_terms:1.4:v1:h',
       });
       return new Headers((fetchSpy.mock.calls[0]![1] as RequestInit).headers).get(
@@ -4737,7 +4779,7 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
       { ...base, ...over },
     );
     const body = lastBody(fetchSpy) as Record<string, unknown> & {
-      attachments: { filename: string }[];
+      attachments: { filename: string; content_type: string }[];
     };
     return { outcome, body, text: String(body.text), html: String(body.html) };
   };
@@ -4760,6 +4802,7 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
     );
     expect(text).toContain('It is a legal notice, so it has no unsubscribe link.');
     expect(body.attachments[0]!.filename).toBe('aeci-vendor-terms-v1.4.pdf');
+    expect(body.attachments[0]!.content_type).toBe('application/pdf');
     expect(body.reply_to).toBe('support@aecintegrations.com');
     expect(body.headers).toBeUndefined();
     // Escaped in HTML.
@@ -4792,7 +4835,7 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
   it('Managed plan: no acceptance binds at the next renewal or purchase', async () => {
     const { body, text } = await render({ document: 'managed_plan', closing: 'managed-binds' });
     expect(body.subject).toBe(
-      'Version 1.4 of the Managed plan agreement takes effect on January 15, 2027',
+      'Version 1.4 of the Managed Plan Agreement takes effect on January 15, 2027',
     );
     expect(text).toContain(
       'It applies from your next renewal or your next purchase, whichever comes first.',
@@ -4852,6 +4895,44 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  // AECI-2234: a first version in force has no current or earlier version to name.
+  it.each([
+    ['vendor_terms', 'vendor-terms', 'Vendor Terms'],
+    ['vendor_terms', 'vendor-terms-accept', 'Vendor Terms'],
+    ['listing_accuracy', 'vendor-policy', 'Listing Accuracy Policy'],
+    ['managed_plan', 'managed-binds', 'Managed Plan Agreement'],
+    ['managed_plan', 'managed-monthly-accept', 'Managed Plan Agreement'],
+    ['terms', 'reader-terms', 'Terms of Service'],
+    ['terms', 'reader-terms-accept', 'Terms of Service'],
+    ['privacy', 'reader-privacy', 'Privacy Policy'],
+  ] as const)(
+    'a first version (%s, %s) says it is the first and names no current or earlier version',
+    async (document, closing, title) => {
+      const { text, html } = await render({ document, closing, firstInForce: true });
+      const lead = `Version 1.4 of the AEC Integrations ${title} takes effect on January 15, 2027. It is the first version of the ${title} to take effect.`;
+      expect(text).toContain(lead);
+      expect(html).toContain(lead);
+      expect(`${text}${html}`).not.toMatch(/current version|earlier version/i);
+    },
+  );
+
+  it('a first version keeps the rest of each accept closing', async () => {
+    const vendor = await render({ closing: 'vendor-terms-accept', firstInForce: true });
+    expect(vendor.text).toContain(
+      'This change needs your acceptance. An owner seat at your company will be asked to accept version 1.4 in the vendor portal.\n',
+    );
+    expect(vendor.text).toMatch(/Open the vendor portal: /);
+    const reader = await render({
+      document: 'terms',
+      closing: 'reader-terms-accept',
+      vendorSlug: null,
+      firstInForce: true,
+    });
+    expect(reader.text).toContain(
+      'Because this change reduces your rights, it applies to your account only after you accept it. The next time you sign in, we will ask you to tick a box to accept it. It never applies to a claim that arose before January 15, 2027.',
+    );
+  });
+
   it('names the attachment from the document slug', () => {
     expect(legalNoticeAttachmentName('vendor_terms', '1.4')).toBe('aeci-vendor-terms-v1.4.pdf');
     expect(legalNoticeAttachmentName('terms', '1.2')).toBe('aeci-terms-v1.2.pdf');
@@ -4867,7 +4948,7 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
     [
       'terms',
       'reader-terms-accept',
-      'Because this change reduces your rights, it applies to your account only from the next time you sign in. Until then the earlier version applies. It never applies to a claim that arose before January 15, 2027.',
+      'Because this change reduces your rights, it applies to your account only after you accept it. The next time you sign in, we will ask you to tick a box to accept it. Until you do, the earlier version applies. It never applies to a claim that arose before January 15, 2027.',
     ],
     ['privacy', 'reader-privacy', 'The new version applies from January 15, 2027.'],
   ] as const)(
@@ -4901,7 +4982,7 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
 
 // ─── AECI-1690: a new agreement version in the 45-day renewal notice ─────────
 
-describe('entitlement-expiring with a new Managed plan agreement version (AECI-1690)', () => {
+describe('entitlement-expiring with a new Managed Plan Agreement version (AECI-1690)', () => {
   const PDF_B64 = bytesToBase64(new TextEncoder().encode('%PDF-1.7\nx\n%%EOF\n'));
   const SITE = { PUBLIC_SITE_URL: 'https://www.aecintegrations.com' };
   const SUBJECT = {
@@ -4933,7 +5014,7 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     const html = String(body.html);
     const lead = 'Your Autodesk plan on AEC Integrations runs until March 15, 2027.';
     const block =
-      'Version 1.2 of the Managed plan agreement takes effect on February 1, 2027. It applies to your subscriptions from the renewal on March 15, 2027.';
+      'Version 1.2 of the Managed Plan Agreement takes effect on February 1, 2027. It applies to your subscriptions from the renewal on March 15, 2027.';
     // Straight after the lead, before the price paragraphs.
     expect(text.indexOf(block)).toBeGreaterThan(text.indexOf(lead));
     expect(text.indexOf(block)).toBeLessThan(text.indexOf('It covers 1 Managed subscription'));
@@ -4944,14 +5025,18 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     );
     expect(text).toContain('A PDF copy of version 1.2 is attached so you can save it.');
     // The one-line form gives way to the block: the living page is not the link.
-    expect(text).not.toContain('A new version of the Managed plan agreement applies from');
+    expect(text).not.toContain('A new version of the Managed Plan Agreement applies from');
     expect(text).not.toMatch(/\/legal\/managed-plan-agreement\?/);
     // Escaped in HTML.
     expect(html).toContain('The refund window is &lt;30&gt; days &amp; more.');
     expect(html).not.toContain('<30>');
     expect(html).toContain('/legal/managed-plan-agreement/v1.2?');
     expect(body.attachments).toEqual([
-      { filename: 'aeci-managed-plan-agreement-v1.2.pdf', content: PDF_B64 },
+      {
+        filename: 'aeci-managed-plan-agreement-v1.2.pdf',
+        content: PDF_B64,
+        content_type: 'application/pdf',
+      },
     ]);
     expect(atob(body.attachments[0]!.content).startsWith('%PDF-')).toBe(true);
     expect(`${text}${html}`).not.toMatch(/—/);
@@ -4972,7 +5057,7 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     const copy = bodies[1]!;
     expect(String(copy.subject).startsWith('COPY: ')).toBe(true);
     expect(copy).not.toHaveProperty('attachments');
-    expect(String(copy.text)).toContain('Version 1.2 of the Managed plan agreement');
+    expect(String(copy.text)).toContain('Version 1.2 of the Managed Plan Agreement');
   });
 
   it('a refused PDF sends the block without the attachment or its sentence', async () => {
@@ -4988,7 +5073,7 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     expect(body.bcc).toEqual(['ops@aecintegrations.com']);
     const text = String(body.text);
     expect(text).toContain(
-      'Version 1.2 of the Managed plan agreement took effect on February 1, 2027.',
+      'Version 1.2 of the Managed Plan Agreement took effect on February 1, 2027.',
     );
     expect(text).not.toContain('attached');
   });
@@ -5000,9 +5085,100 @@ describe('entitlement-expiring with a new Managed plan agreement version (AECI-1
     const text = String(body.text);
     expect(body).not.toHaveProperty('attachments');
     expect(text).toContain(
-      'A new version of the Managed plan agreement applies from March 15, 2027.',
+      'A new version of the Managed Plan Agreement applies from March 15, 2027.',
     );
     expect(text).toMatch(/\/legal\/managed-plan-agreement\?/);
     expect(text).not.toContain('What changes:');
+  });
+});
+
+// ─── AECI-1870: the day the first versions take effect ───────────────────────
+
+describe('sendLegalFirstEffectiveEmail (AECI-1870, ruling 69)', () => {
+  const SITE = { PUBLIC_SITE_URL: 'https://www.aecintegrations.com' };
+  const ALL: LegalFirstEffectiveSubject['documents'] = [
+    { document: 'review_guidelines', version: '1.1' },
+    { document: 'vendor_terms', version: '1.4' },
+    { document: 'terms', version: '1.2' },
+    { document: 'privacy', version: '1.2' },
+    { document: 'managed_plan', version: '1.2' },
+    { document: 'listing_accuracy', version: '1.1' },
+  ];
+  const base: LegalFirstEffectiveSubject = {
+    to: 'reader@example.com',
+    effectiveDay: '2027-01-15',
+    documents: ALL,
+    ownerSeat: false,
+    dedupeKey: 'legal-first-effective:2027-01-15:u1',
+    entity: { type: 'legal_effective_day', id: '2027-01-15' },
+  };
+  const render = async (over: Partial<LegalFirstEffectiveSubject> = {}) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    const outcome = await sendLegalFirstEffectiveEmail(
+      fakeContext({ ...SITE, SUPPORT_EMAIL: 'support@aecintegrations.com' }),
+      { ...base, ...over },
+    );
+    const body = lastBody(fetchSpy) as Record<string, unknown>;
+    return { outcome, body, text: String(body.text), html: String(body.html) };
+  };
+  const OWNER_LINE =
+    'The next time you sign in to the vendor portal, it will ask an owner seat to accept the Vendor Terms. Your listing stays claimed while it waits.';
+  const APART =
+    'Apart from that, there is nothing you need to do. If a later version reduces your rights, we will ask you to accept it the next time you sign in.';
+  const NOTHING =
+    'There is nothing you need to do. If a later version reduces your rights, we will ask you to accept it the next time you sign in.';
+
+  it('carries the approved subject, heading, lead and list, in order, with no em dash', async () => {
+    const { outcome, body, text, html } = await render();
+    expect(outcome).toBe('sent');
+    expect(body.subject).toBe('Our legal documents are now in force');
+    expect(text.startsWith('Our legal documents are now in force\n')).toBe(true);
+    expect(html).toContain('Our legal documents took effect on January 15, 2027.');
+    expect(text).toContain(
+      'At 12:00 UTC on January 15, 2027, the first in-force versions of our legal documents took effect. Before today each was published as a draft.',
+    );
+    const lines = text.split('\n').filter((l) => l.startsWith('- '));
+    expect(lines.map((l) => l.replace(/ https:\S+$/, ''))).toEqual([
+      '- Terms of Service, version 1.2, in force from January 15, 2027.',
+      '- Privacy Policy, version 1.2, in force from January 15, 2027.',
+      '- Vendor Terms, version 1.4, in force from January 15, 2027.',
+      '- Managed Plan Agreement, version 1.2, in force from January 15, 2027.',
+      '- Listing Accuracy Policy, version 1.1, in force from January 15, 2027.',
+      '- Review Guidelines, version 1.1, in force from January 15, 2027.',
+    ]);
+    expect(lines[0]).toMatch(/ https:\/\/www\.aecintegrations\.com\/legal\/terms\?/);
+    expect(html).toMatch(
+      /<a href="https:\/\/www\.aecintegrations\.com\/legal\/vendor-terms\?[^"]*"[^>]*>Vendor Terms<\/a>, version 1\.4/,
+    );
+    expect(body.reply_to).toBe('support@aecintegrations.com');
+    expect(body.headers).toBeUndefined();
+    expect(body.attachments).toBeUndefined();
+    const all = `${text}${html}${String(body.subject)}`;
+    expect(all).not.toMatch(/—/);
+    expect(all).not.toMatch(/has changed/i);
+    expect(text).toContain(OPERATOR_POSTAL_ADDRESS.split('\n')[0]!);
+  });
+
+  it('everyone else reads that there is nothing to do', async () => {
+    const { text } = await render();
+    expect(text).toContain(NOTHING);
+    expect(text).not.toContain(OWNER_LINE);
+  });
+
+  it('an owner seat reads the acceptance line when the Vendor Terms are in the list', async () => {
+    const { text } = await render({ ownerSeat: true });
+    expect(text).toContain(OWNER_LINE);
+    expect(text).toContain(APART);
+    expect(text.indexOf(OWNER_LINE)).toBeLessThan(text.indexOf(APART));
+    expect(text).not.toContain(`\n\n${NOTHING}`);
+  });
+
+  it('an owner seat reads no acceptance line when the Vendor Terms are not in the list', async () => {
+    const { text } = await render({
+      ownerSeat: true,
+      documents: [{ document: 'terms', version: '1.2' }],
+    });
+    expect(text).not.toContain(OWNER_LINE);
+    expect(text).toContain(NOTHING);
   });
 });

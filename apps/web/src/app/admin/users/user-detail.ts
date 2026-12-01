@@ -1,23 +1,40 @@
 import { DatePipe, formatDate } from '@angular/common';
 import {
   Component,
+  ElementRef,
+  Injector,
   LOCALE_ID,
   afterNextRender,
   computed,
   effect,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
-import type { AdminUserDetail, AdminUserPendingInvite } from '@aeci/shared';
+import type {
+  AdminAuditRow,
+  AdminUserAuditScope,
+  AdminUserDetail,
+  AdminUserPendingInvite,
+} from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 
 import { AdminBreadcrumbStore } from '../admin-breadcrumb.store';
+import { AuditTrail } from '../audit/audit-trail';
 import { ADMIN_DETAIL_FALLBACK_LABELS } from '../admin-nav';
 import { isStatus } from '../http-status';
 import { lastSeatRefusalVendorId } from '../last-seat-refusal';
+import {
+  BanPendingChoice,
+  banPendingCounts,
+  banPendingTotal,
+  isBanPendingChanged,
+  isBanRejectTooMany,
+} from '../reviewers/ban-pending-choice';
 import { ReviewerBansApi } from '../reviewers/reviewer-bans-api';
+import { foundViaLabel } from '../../shared/found-via/found-via-labels';
 import { SortHeader } from '../../shared/sort-header/sort-header';
 import { AdminUsersApi } from './admin-users-api';
 import {
@@ -26,6 +43,19 @@ import {
   COMPANY_TYPE_OPTIONS,
   labelFor,
 } from '../../account/profile-details/profile-details-model';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
+import { AecButton } from '../../shared/button/button';
+import { Chip, type ConsoleChipTone } from '../../shared/chip/chip';
+import {
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import { AecIcon } from '../../shared/icon/icon';
+import { CONSOLE_FILTER } from '../console/console-filter';
+import { CONSOLE_TABLE } from '../console/console-table';
+import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
+import { USER_CLASSES } from './user-console-classes';
 
 /**
  * `/admin/users/:id` — the operator's user page (AECI-692 /
@@ -62,6 +92,13 @@ import {
  * `docs/environments.md` §10.7. Admin-triggered GDPR erasure waits on AECI-531's
  * silent-skip telemetry.
  *
+ * ── AUDIT TRAIL (AECI-693) ───────────────────────────────────────────────────
+ * The last section is the person's audit trail, through the shared
+ * `<aec-audit-trail>`. Its scope toggle is the vendor page's control, with the
+ * same three scopes, so the two pages behave alike. The trail loads once the
+ * detail resolves, and reloads at page 1 after a ban or reinstate, because both
+ * write a profile row. It does not update live.
+ *
  * **Show what this person browsed.** Impossible by design: AECI-585 dropped
  * `page_views.user_id` / `session_id` / `profile_role` and `ADMIN_PANEL_SPEC.md`
  * §9 item 7 forbids visitor↔account correlation. There is no join column to
@@ -69,10 +106,28 @@ import {
  */
 @Component({
   selector: 'aec-user-detail',
-  imports: [RouterLink, DatePipe, SortHeader],
+  imports: [
+    AecButton,
+    AecFormSubmit,
+    AecIcon,
+    AuditTrail,
+    BanPendingChoice,
+    Chip,
+    RouterLink,
+    DatePipe,
+    SortHeader,
+  ],
   templateUrl: './user-detail.html',
 })
 export class UserDetail {
+  protected readonly t = CONSOLE_TABLE;
+  protected readonly f = CONSOLE_FILTER;
+  protected readonly c = USER_CLASSES;
+  protected readonly fieldLabelClass = FIELD_LABEL_CLASS;
+  protected readonly fieldHintClass = FIELD_HINT_CLASS;
+  protected readonly inputClass = FIELD_INPUT_CLASS;
+  protected readonly tone = (key: AdminStatusKey): ConsoleChipTone => adminStatusTone(key);
+
   private readonly api = inject(AdminUsersApi);
   /** The ban writer's client — reused, not re-implemented. */
   private readonly bans = inject(ReviewerBansApi);
@@ -105,6 +160,10 @@ export class UserDetail {
       linkedinUrl: about.linkedin_url,
       audiences: about.audiences.map((a) => a.name).join(', '),
       onboarding: about.onboarding,
+      // AECI-2208: the About you "How did you find us?" answer, labelled as the
+      // claim detail labels it. An older API omits both keys and reads as unanswered.
+      foundVia: foundViaLabel(about.found_via),
+      foundViaDetail: about.found_via_detail ?? null,
     };
   });
   protected readonly loading = signal(true);
@@ -148,8 +207,42 @@ export class UserDetail {
   protected readonly banReason = signal('');
   protected readonly actionPending = signal(false);
   protected readonly actionFailed = signal('');
+  /** AECI-1949: "Also reject N pending items", checked by default each time the form
+   *  opens. Sent as `reject_pending` only when there is something to reject. */
+  protected readonly rejectPending = signal(true);
+  protected readonly pendingCounts = computed(() => {
+    const u = this.user();
+    return u ? banPendingCounts(u) : null;
+  });
   /** `409 VENDOR_LAST_SEAT_USE_SUSPEND` names the vendor, so the refusal can link to it. */
   protected readonly lastSeatVendorId = signal<string | null>(null);
+
+  // AECI-1989: where focus goes after each ban step. Every step removes or disables
+  // the button the operator pressed, and without a target focus falls to the body.
+  private readonly injector = inject(Injector);
+  private readonly banButton = viewChild<ElementRef<HTMLButtonElement>>('banButton');
+  private readonly banReasonInput = viewChild<ElementRef<HTMLTextAreaElement>>('banReasonInput');
+  private readonly bannedStatus = viewChild<ElementRef<HTMLElement>>('bannedStatus');
+  private readonly lastSeatAlert = viewChild<ElementRef<HTMLElement>>('lastSeatAlert');
+  private readonly failedAlert = viewChild<ElementRef<HTMLElement>>('failedAlert');
+
+  // ── Audit trail (AECI-693) ─────────────────────────────────────────────────
+  // Page-owned state, the same set the claim and vendor pages keep. The trail
+  // component is display-only.
+  protected readonly auditRows = signal<readonly AdminAuditRow[]>([]);
+  protected readonly auditTotal = signal(0);
+  protected readonly auditPage = signal(1);
+  protected readonly auditPerPage = AUDIT_PAGE_SIZE;
+  protected readonly auditScope = signal<AdminUserAuditScope>('all');
+  protected readonly auditLoading = signal(true);
+  protected readonly auditFailed = signal(false);
+  protected readonly auditEmailsAvailable = signal(true);
+
+  protected readonly scopeOptions: ReadonlyArray<{ key: AdminUserAuditScope; label: string }> = [
+    { key: 'all', label: $localize`:@@admin.users.audit.scope.all:Everything` },
+    { key: 'entity', label: $localize`:@@admin.users.audit.scope.entity:Done to this person` },
+    { key: 'actor', label: $localize`:@@admin.users.audit.scope.actor:Done by this person` },
+  ];
 
   constructor() {
     afterNextRender(() => {
@@ -180,6 +273,9 @@ export class UserDetail {
     this.notFound.set(false);
     try {
       this.user.set(await this.api.getUser(id));
+      // Only once the account is known to exist. A 404 has no trail to show,
+      // and the trail's own failure never touches the flags above.
+      void this.loadAudit();
     } catch (err) {
       // Structural, not `instanceof` — the admin bundle is lazily chunked.
       if (isStatus(err, 404)) this.notFound.set(true);
@@ -194,11 +290,31 @@ export class UserDetail {
     this.actionFailed.set('');
     this.lastSeatVendorId.set(null);
     this.banReason.set('');
+    this.rejectPending.set(true);
     this.banFormOpen.set(true);
+    this.focusAfterRender(() => this.banReasonInput()?.nativeElement);
   }
 
   protected closeBanForm(): void {
     this.banFormOpen.set(false);
+    this.focusAfterRender(() => this.banButton()?.nativeElement);
+  }
+
+  /** Escape closes the ban form, as Cancel does, except while the ban is in flight
+   *  (AECI-2128, the console's inline-form rule). */
+  protected onBanFormEscape(): void {
+    if (!this.actionPending()) this.closeBanForm();
+  }
+
+  private focusAfterRender(target: () => HTMLElement | undefined): void {
+    afterNextRender(() => target()?.focus(), { injector: this.injector });
+  }
+
+  /** A refusal's message: the last-seat one when it rendered, else the generic alert. */
+  private focusRefusal(): void {
+    this.focusAfterRender(
+      () => this.lastSeatAlert()?.nativeElement ?? this.failedAlert()?.nativeElement,
+    );
   }
 
   protected onReasonInput(event: Event): void {
@@ -218,12 +334,25 @@ export class UserDetail {
       this.actionFailed.set(
         $localize`:@@admin.users.ban.error.reasonRequired:A reason is required to ban someone. It is recorded in the audit trail.`,
       );
+      this.focusAfterRender(() => this.banReasonInput()?.nativeElement);
       return;
     }
+    const rejectPending = banPendingTotal(this.pendingCounts()) > 0 && this.rejectPending();
     await this.runBanAction(
-      { action: 'ban', reason },
+      { action: 'ban', reason, ...(rejectPending ? { reject_pending: true } : {}) },
       $localize`:@@admin.users.ban.announce.banned:Account banned. They are locked out on their next request.`,
     );
+  }
+
+  /** AECI-1949: re-read the counts without the page's loading state, so the open ban
+   *  form survives. A failed read keeps the counts the page already shows. */
+  private async refreshCounts(): Promise<void> {
+    try {
+      const fresh = await this.api.getUser(this.userId());
+      this.user.update((u) => (u ? { ...u, counts: fresh.counts } : u));
+    } catch {
+      // The page already shows counts. The next load corrects them.
+    }
   }
 
   /** Reinstate. No reason, no confirm step — `reviewer-bans.ts` records why:
@@ -244,7 +373,7 @@ export class UserDetail {
    * and no window where the screen shows the pre-write state.
    */
   private async runBanAction(
-    input: { action: 'ban'; reason: string } | { action: 'unban' },
+    input: { action: 'ban'; reason: string; reject_pending?: true } | { action: 'unban' },
     announcement: string,
   ): Promise<void> {
     this.actionPending.set(true);
@@ -256,11 +385,50 @@ export class UserDetail {
         u ? { ...u, banned_at: result.banned_at, ban_reason: result.ban_reason } : u,
       );
       this.banFormOpen.set(false);
-      this.liveMessage.set(announcement);
+      const rejected = banPendingTotal(result.rejected ?? null);
+      // One message per outcome, so a translation never stitches two together.
+      this.liveMessage.set(
+        rejected > 0
+          ? $localize`:@@admin.users.ban.announce.bannedRejected:Account banned. They are locked out on their next request. ${rejected}:COUNT: pending items rejected.`
+          : announcement,
+      );
+      // The pending counts moved with the rejects.
+      if (rejected > 0) void this.refreshCounts();
+      // A ban swaps the form for the "Banned since" status; a reinstate swaps it back
+      // for the ban button.
+      this.focusAfterRender(() =>
+        input.action === 'ban'
+          ? this.bannedStatus()?.nativeElement
+          : this.banButton()?.nativeElement,
+      );
+      // Both actions write a profile row, so the trail now has a new first row.
+      this.auditPage.set(1);
+      void this.loadAudit();
     } catch (err) {
       const lastSeatVendorId = lastSeatRefusalVendorId(err);
-      if (lastSeatVendorId) this.lastSeatVendorId.set(lastSeatVendorId);
-      else this.actionFailed.set(this.banErrorMessage(err, input.action));
+      if (lastSeatVendorId) {
+        this.lastSeatVendorId.set(lastSeatVendorId);
+      } else if (isBanPendingChanged(err)) {
+        // AECI-1949: nothing was saved. Show the new counts and keep the form open,
+        // so the operator confirms against what is pending now.
+        await this.refreshCounts();
+        this.rejectPending.set(true);
+        this.actionFailed.set(
+          $localize`:@@admin.users.ban.error.pendingChanged:Their pending items changed while you were banning, so nothing was saved. The counts are updated. Check them and confirm again.`,
+        );
+      } else if (isBanRejectTooMany(err)) {
+        this.actionFailed.set(
+          $localize`:@@admin.users.ban.error.tooMany:This person has more pending items than one ban can reject. Nothing was saved. Reject some from the filtered queues first, or untick the box to ban without rejecting.`,
+        );
+      } else if (isStatus(err, 422)) {
+        // Already in that state: the page reloads to show the truth. The reload
+        // re-renders the whole page, so focus the message once it has landed.
+        this.actionFailed.set(this.alreadyInStateMessage(input.action));
+        await this.load();
+      } else {
+        this.actionFailed.set(this.banErrorMessage(err));
+      }
+      this.focusRefusal();
     } finally {
       this.actionPending.set(false);
     }
@@ -276,25 +444,79 @@ export class UserDetail {
    *
    * **422 is not an error to the operator.** It means the account was already in
    * the state being asked for, which is the outcome they wanted — so the page
-   * refetches to show the truth rather than showing a failure.
+   * refetches to show the truth rather than showing a failure
+   * ({@link alreadyInStateMessage}).
    *
    * **409 on the last seat** never reaches here when it names its vendor: it renders with a
    * link instead (AECI-1623). The generic line below covers a response that names none.
    */
-  private banErrorMessage(err: unknown, action: 'ban' | 'unban'): string {
+  private banErrorMessage(err: unknown): string {
     if (isStatus(err, 403)) {
       return $localize`:@@admin.users.ban.error.forbidden:You can't ban this account. Admin accounts can't be banned, and you can't ban yourself.`;
-    }
-    if (isStatus(err, 422)) {
-      void this.load();
-      return action === 'ban'
-        ? $localize`:@@admin.users.ban.error.alreadyBanned:This account was already banned. Showing the current state.`
-        : $localize`:@@admin.users.ban.error.alreadyActive:This account was not banned. Showing the current state.`;
     }
     if (isStatus(err, 404)) {
       return $localize`:@@admin.users.ban.error.gone:That account no longer exists. Reload the list.`;
     }
     return $localize`:@@admin.users.ban.error.failed:Something went wrong. Please try again.`;
+  }
+
+  private alreadyInStateMessage(action: 'ban' | 'unban'): string {
+    return action === 'ban'
+      ? $localize`:@@admin.users.ban.error.alreadyBanned:This account was already banned. Showing the current state.`
+      : $localize`:@@admin.users.ban.error.alreadyActive:This account was not banned. Showing the current state.`;
+  }
+
+  // ── Audit trail (AECI-693) ─────────────────────────────────────────────────
+
+  protected setScope(scope: AdminUserAuditScope): void {
+    if (this.auditScope() === scope) return;
+    this.auditScope.set(scope);
+    // A scope change resets to page 1. Page 4 of a narrower set is an empty
+    // page that reads as "nothing happened".
+    this.auditPage.set(1);
+    void this.loadAudit();
+  }
+
+  protected goToAuditPage(page: number): void {
+    this.auditPage.set(page);
+    void this.loadAudit();
+  }
+
+  protected retryAudit(): void {
+    void this.loadAudit();
+  }
+
+  /**
+   * The newest audit request's number. Every write after the await checks it,
+   * so a superseded response (an earlier scope or page that resolves last) is
+   * dropped and cannot overwrite the rows the pressed button asked for.
+   */
+  private auditRequestSeq = 0;
+
+  private async loadAudit(): Promise<void> {
+    const id = this.userId();
+    if (!id) return;
+    const seq = ++this.auditRequestSeq;
+    this.auditLoading.set(true);
+    this.auditFailed.set(false);
+    try {
+      const response = await this.api.listAudit(id, {
+        page: this.auditPage(),
+        perPage: this.auditPerPage,
+        scope: this.auditScope(),
+      });
+      if (seq !== this.auditRequestSeq) return;
+      this.auditRows.set(response.data);
+      this.auditTotal.set(response.total);
+      this.auditEmailsAvailable.set(response.actor_emails_available);
+    } catch {
+      if (seq !== this.auditRequestSeq) return;
+      this.auditFailed.set(true);
+      this.auditRows.set([]);
+      this.auditTotal.set(0);
+    } finally {
+      if (seq === this.auditRequestSeq) this.auditLoading.set(false);
+    }
   }
 
   // ── Read-only renderers ────────────────────────────────────────────────────
@@ -353,6 +575,9 @@ export class UserDetail {
     }
   }
 }
+
+/** Rows per audit page, the size the claim and vendor trails use. */
+const AUDIT_PAGE_SIZE = 25;
 
 /** The sortable columns of the pending-invites table. */
 export type InviteSortKey = 'vendor' | 'invited_by' | 'created' | 'expires';

@@ -17,6 +17,8 @@ import {
 
 import {
   BillingLicensesTable,
+  licenseGrantStatusKey,
+  licenseReleaseStatusKey,
   toBillingLicenseRow,
   type BillingLicenseRowContext,
 } from './billing-licenses-table';
@@ -69,6 +71,7 @@ function makeBilling(over: Partial<AdminVendorBillingResponse> = {}): AdminVendo
     release_requests: [],
     grants: [],
     grants_truncated: false,
+    policy_versions: [],
     ...over,
   };
 }
@@ -202,12 +205,12 @@ describe('BillingLicensesTable', () => {
     expect(el.textContent).toContain('Ended Oct 10, 2026, lapsed');
   });
 
-  it('says the vendor has no billing account, that it is a bug to file, and lists no licenses', () => {
+  it('says the vendor has no billing account yet, how one is created, and lists no licenses', () => {
     const { el } = mount(makeBilling({ billing_account: null, licenses: [] }));
     const note = el.querySelector('[data-testid="billing-no-account"]')?.textContent ?? '';
-    expect(note).toContain('This vendor has no billing account.');
-    expect(note).toContain('The E1.5 back-fill should have created one');
-    expect(note).toContain('this is a bug: file it in Linear');
+    expect(note).toContain('This vendor has no billing account yet.');
+    expect(note).toContain('when a claim is approved or a seat is');
+    expect(note).not.toContain('bug');
     expect(note).not.toContain('Report it to the team');
     expect(el.querySelector('section[aria-labelledby="admin-vendor-billing-licenses"]')).toBeNull();
   });
@@ -393,7 +396,7 @@ describe('BillingLicensesTable', () => {
     const section = el.querySelector(
       'section[aria-labelledby="admin-vendor-billing-acceptances"]',
     )!;
-    expect(section.textContent).toContain('Managed plan agreement');
+    expect(section.textContent).toContain('Managed Plan Agreement');
     expect(section.textContent).toContain('Stripe checkout');
     // AECI-1617: the signer column.
     const signer = section.querySelector('[data-testid="acceptance-signer"]')!;
@@ -649,6 +652,75 @@ describe('BillingLicensesTable', () => {
   });
 });
 
+// AECI-1969 (counsel Q68, ruling 54): which policy version the company is on.
+describe('BillingLicensesTable: policy versions', () => {
+  const base = {
+    notice_delivered_at: null,
+    missed_versions: [],
+    upcoming: null,
+  };
+
+  it('says nothing when the API sends no policy record', () => {
+    const { el } = mount(makeBilling());
+    expect(el.querySelector('[data-testid="billing-policy-version"]')).toBeNull();
+  });
+
+  it('names the version, why the company is on it, a missed version and the next one', () => {
+    const { el } = mount(
+      makeBilling({
+        policy_versions: [
+          {
+            ...base,
+            policy: 'listing_accuracy',
+            version: '1.1',
+            basis: 'notice',
+            since: '2027-01-15T12:00:00.000Z',
+            notice_delivered_at: '2026-12-02T09:00:00.000Z',
+          },
+          {
+            ...base,
+            policy: 'review_guidelines',
+            version: '1.0',
+            basis: 'acceptance',
+            since: '2026-11-20T00:00:00.000Z',
+            missed_versions: ['1.1'],
+            upcoming: {
+              version: '1.2',
+              effective_at: '2027-06-30T12:00:00.000Z',
+              delivered: false,
+            },
+          },
+        ],
+      }),
+    );
+    // Each line is its own block span, so join them with a space to read the item.
+    const items = [...el.querySelectorAll('[data-testid="billing-policy-version"]')].map((n) =>
+      [...n.querySelectorAll('span')]
+        .map((span) => span.textContent?.replace(/\s+/g, ' ').trim())
+        .join(' '),
+    );
+    expect(items[0]).toBe(
+      'Listing Accuracy Policy Version 1.1, in effect since Jan 15, 2027. Its change email reached the company on Dec 2, 2026.',
+    );
+    expect(items[1]).toBe(
+      'Review Guidelines Version 1.0, recorded when the company accepted the Vendor Terms on Nov 20, 2026. Not bound by version 1.1: its change email did not reach the company before it took effect. Version 1.2 takes effect on Jun 30, 2027. Its change email has not reached the company yet. Send it again from the Legal page.',
+    );
+  });
+
+  it('says when no version is recorded', () => {
+    const { el } = mount(
+      makeBilling({
+        policy_versions: [
+          { ...base, policy: 'listing_accuracy', version: null, basis: 'none', since: null },
+        ],
+      }),
+    );
+    expect(el.querySelector('[data-testid="billing-policy-version"]')?.textContent).toContain(
+      'No version recorded.',
+    );
+  });
+});
+
 describe('toBillingLicenseRow', () => {
   it('formats a date-only end without shifting it a day', () => {
     const row = toBillingLicenseRow(makeLicense({ ends_at: '2027-09-01' }), 'en-US');
@@ -667,9 +739,97 @@ describe('toBillingLicenseRow', () => {
     }
   });
 
+  it('shows the day an ended license ended, not its term end (AECI-1866)', () => {
+    const row = toBillingLicenseRow(
+      makeLicense({
+        live: false,
+        ends_at: '2027-11-16',
+        ended_at: '2026-11-16T10:00:00.000Z',
+        end_reason: 'released',
+      }),
+      'en-US',
+    );
+    expect(row.endsLabel).toBe('Nov 16, 2026');
+  });
+
   it('shows an unknown source token as is', () => {
     expect(toBillingLicenseRow(makeLicense({ source: 'barter' }), 'en-US').sourceLabel).toBe(
       'barter',
     );
+  });
+});
+
+describe('BillingLicensesTable on the console recipe (AECI-2124)', () => {
+  it('puts each section on a flat console panel under the host stack', () => {
+    const { el } = mount(makeBilling());
+    expect(el.className).toContain('grid');
+    const panels = el.querySelectorAll('section');
+    expect(panels.length).toBeGreaterThan(0);
+    for (const panel of panels) {
+      expect(panel.className).toContain('rounded-panel');
+      expect(panel.className).toContain('border');
+      expect(panel.className).not.toContain('shadow');
+      // A panel heading is a bare h3: the global heading size, no utilities.
+      const heading = panel.querySelector('h3')!;
+      expect(heading.className).not.toMatch(/text-|font-|uppercase|tracking/);
+    }
+  });
+
+  it('draws every table in a labelled scroll region named by its caption', () => {
+    const { el } = mount(makeBilling());
+    const regions = el.querySelectorAll('[role="region"]');
+    expect(regions.length).toBeGreaterThan(0);
+    for (const region of regions) {
+      expect(region.getAttribute('tabindex')).toBe('0');
+      const caption = el.querySelector(`[id="${region.getAttribute('aria-labelledby')}"]`)!;
+      expect(caption.tagName).toBe('CAPTION');
+    }
+  });
+
+  it('shows the status as dense chips: live, ended and cancels at term end', () => {
+    const { el } = mount(
+      makeBilling({
+        licenses: [
+          makeLicense({ cancel_at_term_end: true, cancel_reason: 'vendor-banned' }),
+          makeLicense({
+            id: '00000000-0000-4000-8000-000000000002',
+            live: false,
+            ended_at: '2026-10-30T00:00:00.000Z',
+            end_reason: 'lapsed',
+          }),
+        ],
+      }),
+    );
+    const rows = el.querySelectorAll('[data-testid="billing-license-row"]');
+    const live = rows[0]!.querySelector('[data-testid="billing-license-status"]')!;
+    expect(live.tagName).toBe('AEC-CHIP');
+    expect(live.textContent?.trim()).toBe('Live');
+    expect(rows[0]!.querySelector('[data-testid="billing-license-cancel"]')!.tagName).toBe(
+      'AEC-CHIP',
+    );
+    expect(
+      rows[1]!.querySelector('[data-testid="billing-license-status"]')!.textContent?.trim(),
+    ).toContain('Ended');
+  });
+
+  it('marks a banned owner seat with a chip', () => {
+    const { el } = mount(makeBilling());
+    const chip = el.querySelector(
+      'section[aria-labelledby="admin-vendor-billing-account"] aec-chip',
+    );
+    expect(chip?.textContent?.trim()).toBe('Banned');
+  });
+});
+
+describe('the Billing status keys (AECI-2124)', () => {
+  it('maps every grant and release status to a console key', () => {
+    expect(licenseGrantStatusKey('pending_acceptance')).toBe('waitingForAcceptance');
+    expect(licenseGrantStatusKey('accepted')).toBe('accepted');
+    expect(licenseGrantStatusKey('withdrawn')).toBe('withdrawn');
+    expect(licenseGrantStatusKey('expired')).toBe('expiredNeverAccepted');
+    expect(licenseGrantStatusKey('something_new')).toBe('unknown');
+    expect(licenseReleaseStatusKey('open')).toBe('open');
+    expect(licenseReleaseStatusKey('approved')).toBe('approved');
+    expect(licenseReleaseStatusKey('declined')).toBe('declined');
   });
 });

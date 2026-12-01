@@ -31,6 +31,7 @@ import {
   type FoundVia,
 } from '@aeci/shared';
 
+import { AecButton } from '../button/button';
 import { Analytics, type ClaimDialogStep } from '../../analytics/analytics';
 import { SessionStatus } from '../../auth/session-status';
 import { ClaimRoutedNotice } from '../../requests/claim-routed-notice';
@@ -41,8 +42,7 @@ import { VendorTermsBox, isAcceptedTermsRejection } from '../../requests/vendor-
 import type { AutocompleteSuggestion } from '../../search/autocomplete-mapping';
 import { SearchAutocomplete } from '../../search/search-autocomplete';
 import {
-  BUTTON_PRIMARY_CLASS,
-  BUTTON_SECONDARY_CLASS,
+  FIELD_ERROR_CLASS,
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from '../form-field/form-field-classes';
@@ -53,6 +53,8 @@ import {
   type ClaimDialogOpening,
   type ClaimListing,
 } from './claim-dialog.service';
+import { AecFormSubmit } from '../form-field/form-submit';
+import { AecEarlyInput } from '../form-field/early-input';
 
 /** The three numbered steps, in order. `done` is the receipt, outside the count. The
  *  plan step was removed by AECI-1365. */
@@ -129,6 +131,8 @@ interface ClaimDialogModel {
  * title and description say so (`ClaimDialogService.typed`). A found listing also looks up whether the company
  * already has an owner seat (`RequestsApi.getClaimTarget`) and, if so, shows the routed
  * notice and the routed receipt. The lookup fails quiet and never blocks the submit.
+ * The claim carries `routed_notice_shown`, true only when that notice was on screen
+ * (AECI-1972, ruling 61): the API routes to the company's owners only then.
  *
  * Signed-in visitors get the email prefill `RequestFormBody` gives them, one-shot and
  * browser-only. Every string is `i18n` / `$localize`. Light only.
@@ -136,10 +140,13 @@ interface ClaimDialogModel {
 @Component({
   selector: 'aec-claim-dialog-flow',
   imports: [
+    AecFormSubmit,
+    AecButton,
     ClaimantFields,
     ClaimRoutedNotice,
     CompanyCountryField,
     FormField,
+    AecEarlyInput,
     FoundViaField,
     SearchAutocomplete,
     VendorTermsBox,
@@ -171,7 +178,7 @@ interface ClaimDialogModel {
           <p class="mt-1 text-sm text-(--text-secondary)" i18n="@@claimDialog.find.lede">
             Your product or company may already be listed, under a different name.
           </p>
-          <div class="mt-5">
+          <div class="mt-6">
             <aec-search-autocomplete
               inputId="claim-dialog-search"
               [label]="searchLabel"
@@ -307,7 +314,7 @@ interface ClaimDialogModel {
             >
               Claim sent
             </h3>
-            @if (routed()) {
+            @if (sentAsRouted()) {
               <p
                 class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
                 i18n="@@requests.sent.claim.subtitle.routed"
@@ -327,7 +334,7 @@ interface ClaimDialogModel {
               </p>
             }
             <div
-              class="mt-5 rounded-(--radius-md) border border-(--border-default) bg-(--surface-raised) p-4"
+              class="mt-6 rounded-panel border border-(--border-default) bg-(--surface-raised) p-4"
             >
               <p
                 class="text-sm font-bold text-(--text-primary)"
@@ -336,9 +343,9 @@ interface ClaimDialogModel {
                 What happens next
               </p>
               <ol
-                class="mt-2 list-decimal space-y-1 ps-5 text-sm leading-relaxed text-(--text-secondary)"
+                class="mt-2 list-decimal space-y-1 ps-6 text-sm leading-relaxed text-(--text-secondary)"
               >
-                @if (routed()) {
+                @if (sentAsRouted()) {
                   <!-- AECI-1366: the company's team decides first (AECI-1368). -->
                   <li data-testid="claim-dialog-sent-routed">
                     @if (routedCompany(); as name) {
@@ -376,7 +383,7 @@ interface ClaimDialogModel {
           }
         }
         @default {
-          <form id="claim-dialog-form" novalidate (submit)="$event.preventDefault(); primary()">
+          <form method="dialog" id="claim-dialog-form" novalidate (aecSubmit)="primary()">
             @switch (step()) {
               @case ('you') {
                 <h3
@@ -389,7 +396,7 @@ interface ClaimDialogModel {
                 </h3>
                 @if (path() === 'found') {
                   <p
-                    class="mt-3 flex flex-wrap items-baseline gap-x-2 rounded-(--radius-md) bg-(--surface-raised) px-3 py-2 text-sm text-(--text-primary)"
+                    class="mt-3 flex flex-wrap items-baseline gap-x-2 rounded-panel bg-(--surface-raised) px-3 py-2 text-sm text-(--text-primary)"
                     data-testid="claim-dialog-listing"
                   >
                     <!-- AECI-1364: the claim is on the company. A product hit names
@@ -434,8 +441,8 @@ interface ClaimDialogModel {
                       >Tell us the product or company to add.</span
                     >
                   </p>
-                  <div class="mt-5 space-y-6">
-                    <div class="space-y-1.5">
+                  <div class="mt-6 space-y-6">
+                    <div class="space-y-2">
                       <label
                         for="claim-dialog-listing-name"
                         [class]="labelClass"
@@ -457,7 +464,7 @@ interface ClaimDialogModel {
                       @if (invalid(form.listing_name)) {
                         <p
                           id="claim-dialog-listing-name-error"
-                          class="text-xs font-medium text-(--text-primary)"
+                          [class]="errorClass"
                           role="alert"
                           i18n="@@claimDialog.you.listingName.error"
                         >
@@ -465,7 +472,7 @@ interface ClaimDialogModel {
                         </p>
                       }
                     </div>
-                    <div class="space-y-1.5">
+                    <div class="space-y-2">
                       <label
                         for="claim-dialog-website"
                         [class]="labelClass"
@@ -489,7 +496,7 @@ interface ClaimDialogModel {
                       @if (invalid(form.website)) {
                         <p
                           id="claim-dialog-website-error"
-                          class="text-xs font-medium text-(--text-primary)"
+                          [class]="errorClass"
                           role="alert"
                           i18n="@@claimDialog.you.website.error"
                         >
@@ -534,7 +541,7 @@ interface ClaimDialogModel {
                 >
                   Anything to add?
                 </h3>
-                <div class="mt-4 space-y-1.5">
+                <div class="mt-4 space-y-2">
                   <label
                     for="claim-dialog-comments"
                     [class]="labelClass"
@@ -566,7 +573,7 @@ interface ClaimDialogModel {
                   @if (invalid(form.body)) {
                     <p
                       id="claim-dialog-comments-error"
-                      class="text-xs font-medium text-(--text-primary)"
+                      [class]="errorClass"
                       role="alert"
                       i18n="@@requests.claim.body.error"
                     >
@@ -584,7 +591,7 @@ interface ClaimDialogModel {
                   (detailChange)="form.found_via_detail().value.set($event)"
                 />
                 @if (submitError() === 'gone') {
-                  <p class="mt-4 text-sm font-medium text-(--text-primary)" role="alert">
+                  <p class="mt-4 text-sm font-semibold text-(--text-primary)" role="alert">
                     <span i18n="@@claimDialog.error.gone"
                       >That listing is no longer available.</span
                     >
@@ -600,7 +607,7 @@ interface ClaimDialogModel {
                   </p>
                 } @else if (submitError() === 'failed') {
                   <p
-                    class="mt-4 text-sm font-medium text-(--text-primary)"
+                    class="mt-4 text-sm font-semibold text-(--text-primary)"
                     role="alert"
                     i18n="@@requests.submitFailed"
                   >
@@ -620,20 +627,17 @@ interface ClaimDialogModel {
         data-testid="claim-dialog-footer"
       >
         @if (step() === 'done') {
-          <button
-            type="button"
-            (click)="done.emit()"
-            [class]="primaryClass"
-            i18n="@@requests.sent.done"
-          >
+          <button aecButton type="button" (click)="done.emit()" i18n="@@requests.sent.done">
             Done
           </button>
         } @else {
           @if (canGoBack()) {
             <button
+              aecButton
+              variant="secondary"
               type="button"
               (click)="back()"
-              [class]="secondaryClass + ' me-auto'"
+              class="me-auto"
               data-testid="claim-dialog-back"
               i18n="@@claimDialog.back"
             >
@@ -641,10 +645,10 @@ interface ClaimDialogModel {
             </button>
           }
           <button
+            aecButton
             type="submit"
             form="claim-dialog-form"
             [disabled]="primaryDisabled()"
-            [class]="primaryClass"
             data-testid="claim-dialog-primary"
           >
             @if (step() !== 'comments') {
@@ -663,6 +667,8 @@ interface ClaimDialogModel {
   `,
 })
 export class ClaimDialogFlow implements OnInit {
+  /** A field's inline error: the shared recipe (AECI-1984). */
+  protected readonly errorClass = FIELD_ERROR_CLASS;
   private readonly api = inject(RequestsApi);
   private readonly analytics = inject(Analytics);
   private readonly session = inject(SessionStatus);
@@ -699,6 +705,16 @@ export class ClaimDialogFlow implements OnInit {
 
   /** AECI-1366: the chosen company has an owner seat, so its team confirms first. */
   protected readonly routed = signal(false);
+  /**
+   * AECI-1972 (ruling 61): the routed notice was on screen for the chosen listing. The
+   * notice sits on the You step, so a lookup that lands after the visitor moved on to
+   * Comments does not count until they come back to it. Sent as `routed_notice_shown`.
+   * The API routes the claim to the company's owners only when it is true.
+   */
+  private readonly noticeShown = signal(false);
+  /** AECI-1972: the claim was sent with `routed_notice_shown: true`. Drives the routed
+   *  receipt, so the receipt matches what the API was told, not the live lookup. */
+  protected readonly sentAsRouted = signal(false);
   /** AECI-1366: the server refused the submit on `accepted_terms` (a stale bundle). */
   protected readonly termsRejected = signal(false);
   protected readonly reviewDays = CLAIM_OWNER_REVIEW_DAYS;
@@ -777,14 +793,11 @@ export class ClaimDialogFlow implements OnInit {
   protected readonly searchLabel = $localize`:@@vendorProgram.find.label:Your product or company`;
   protected readonly searchPlaceholder = $localize`:@@vendorProgram.find.placeholder:Search for your product or company`;
 
-  protected readonly headingClass =
-    'font-display text-xl font-normal text-(--text-primary) focus:outline-none';
+  protected readonly headingClass = 'font-display text-(--text-primary) focus:outline-none';
   protected readonly labelClass = FIELD_LABEL_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;
   protected readonly textButtonClass =
     'font-semibold text-(--accent-primary) underline underline-offset-2 hover:text-(--accent-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
-  protected readonly primaryClass = BUTTON_PRIMARY_CLASS;
-  protected readonly secondaryClass = BUTTON_SECONDARY_CLASS;
 
   private prefilledEmail = false;
 
@@ -809,9 +822,15 @@ export class ClaimDialogFlow implements OnInit {
       // form, so the focused field can start below the fold (§2.5, ruling 2026-10-24).
       this.path.set('typed');
       this.show('you', false);
+      // AECI-1720: the page is server-rendered, so the visitor may already be typing in
+      // the form when the app takes over. Focus stays where they put it: moving it would
+      // send their next keys to the first field.
       afterNextRender(
-        () =>
-          this.document.getElementById('claim-dialog-listing-name')?.focus({ preventScroll: true }),
+        () => {
+          const form = this.document.getElementById('claim-dialog-form');
+          if (form?.contains(this.document.activeElement)) return;
+          this.document.getElementById('claim-dialog-listing-name')?.focus({ preventScroll: true });
+        },
         { injector: this.injector },
       );
       return;
@@ -865,6 +884,7 @@ export class ClaimDialogFlow implements OnInit {
     this.path.set('found');
     this.submitError.set(null);
     this.routed.set(false);
+    this.noticeShown.set(false);
     void this.loadClaimTarget(listing);
     this.show('you');
   }
@@ -880,9 +900,19 @@ export class ClaimDialogFlow implements OnInit {
         targetType: listing.targetType,
         slug: listing.slug,
       });
-      if (this.listing() === listing) this.routed.set(target.has_seats);
+      if (this.listing() !== listing) return;
+      this.routed.set(target.has_seats);
+      this.markNoticeShown();
     } catch {
-      // No disclosure. Never block the submit.
+      // No disclosure. Never block the submit. The claim goes to AECi, not the owners.
+    }
+  }
+
+  /** AECI-1972: record that the routed notice is on screen. It renders on the You step
+   *  of a found listing whenever `routed()` is true. */
+  private markNoticeShown(): void {
+    if (this.step() === 'you' && this.path() === 'found' && this.routed()) {
+      this.noticeShown.set(true);
     }
   }
 
@@ -890,6 +920,7 @@ export class ClaimDialogFlow implements OnInit {
     this.path.set('typed');
     this.submitError.set(null);
     this.routed.set(false);
+    this.noticeShown.set(false);
     this.seedLegalName('');
     this.show('you');
   }
@@ -994,10 +1025,13 @@ export class ClaimDialogFlow implements OnInit {
         if (this.path() === 'found' && listing) {
           // The schema already refused an unchecked box; this narrows the type.
           if (!v.accepted_terms) return undefined;
+          // AECI-1972: read once, before the request, so the receipt matches it.
+          const noticeShown = this.noticeShown();
           const res = await this.api.submitClaim(
             { targetType: listing.targetType, slug: listing.slug },
-            { ...identity, accepted_terms: true },
+            { ...identity, accepted_terms: true, routed_notice_shown: noticeShown },
           );
+          this.sentAsRouted.set(noticeShown);
           this.confirmationRequired.set(res.confirmation_required);
           this.analytics.claimRequested({
             target_type: listing.targetType,
@@ -1049,6 +1083,7 @@ export class ClaimDialogFlow implements OnInit {
   /** Show a step, report it, and move focus to its heading. */
   private show(step: ClaimDialogStep, focus = true): void {
     this.step.set(step);
+    this.markNoticeShown();
     const opening = this.opening();
     const path = this.path();
     // AECI-1364: "Claim <Company>" once a found listing names it. The Find step reads

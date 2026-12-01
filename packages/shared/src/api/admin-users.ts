@@ -7,6 +7,8 @@ import {
   paginatedResponseSchema,
   type SortOrder,
 } from './common';
+import { AdminAuditRowSchema } from './admin-vendors';
+import { StoredFoundViaSchema } from './found-via';
 import { OnboardingStateSchema } from './profile-details';
 import { VendorSeatInviteSchema } from './vendor';
 
@@ -16,6 +18,7 @@ import { VendorSeatInviteSchema } from './vendor';
  *
  *   GET /api/admin/users      — paginated list, filters + name/email search
  *   GET /api/admin/users/:id  — profile, auth account, seat, pending invites, counts
+ *   GET /api/admin/users/:id/audit — the person's audit trail (AECI-693)
  *
  * Before this there was no user list at all. `GET /api/admin/reviewers` selects
  * `WHERE banned_at IS NOT NULL`, so the only person-shaped surface in the console
@@ -306,6 +309,27 @@ export const AdminUserCountsSchema = z.object({
    * attempted — never `0`, which would assert "this person filed none".
    */
   requests_by_email: z.number().int().min(0).nullable(),
+  /**
+   * AECI-1665 (`ADMIN_PANEL_SPEC.md` §5.8, §5.23). Copyright notices against this account
+   * whose material we removed or disabled, less any restored after a counter-notice. The
+   * repeat-infringer review reads it. Computed by the predicate the
+   * `/admin/dmca?account=` list uses, so the two never disagree.
+   */
+  dmca_takedowns: z.number().int().min(0),
+  /** AECI-1665. Counter-notices this account filed. */
+  dmca_counter_notices: z.number().int().min(0),
+  /**
+   * AECI-1949. What a ban with `reject_pending` would reject besides
+   * `reviews.pending`: the person's pending updates to their own reviews, and the
+   * pending vendor replies they wrote (`author_profile_id`). Defaults to zeros for
+   * deploy skew.
+   */
+  pending_moderation: z
+    .object({
+      review_updates: z.number().int().min(0),
+      review_responses: z.number().int().min(0),
+    })
+    .default({ review_updates: 0, review_responses: 0 }),
 });
 export type AdminUserCounts = z.infer<typeof AdminUserCountsSchema>;
 
@@ -339,6 +363,11 @@ export const AdminUserAboutSchema = z.object({
   /** Picked audience terms, A to Z by name. */
   audiences: LinkRefSchema.array(),
   onboarding: OnboardingStateSchema,
+  /** AECI-2208: the "How did you find AEC Integrations?" answer from About you,
+   *  shown as "Found us via". `null` when not answered. */
+  found_via: StoredFoundViaSchema,
+  /** AECI-2208: the follow-up answer, or `null`. */
+  found_via_detail: z.string().nullable(),
 });
 export type AdminUserAbout = z.infer<typeof AdminUserAboutSchema>;
 
@@ -381,3 +410,37 @@ export const AdminUserDetailSchema = z.object({
   about: AdminUserAboutSchema,
 });
 export type AdminUserDetail = z.infer<typeof AdminUserDetailSchema>;
+
+// ─── GET /api/admin/users/:id/audit (AECI-693) ───────────────────────────────
+
+/**
+ * Which rows the user trail shows. The same three scopes as the vendor trail,
+ * so the two pages behave alike (`DESIGN.md` "The Same-Behavior Rule"):
+ *
+ *  - `entity` — rows ABOUT this person: `entity_type = 'profile'` with their id,
+ *    plus the two actions that name them only in `metadata.seat_user_id`
+ *    (`vendor_claim.granted`, `license.cancel_at_term_end_cleared`).
+ *  - `actor`  — rows this person WROTE (`actor_id`).
+ *  - `all`    — both. The default.
+ *
+ * `agreement.linked` names the person only in `after_state.profile_id`, which no
+ * index reaches. It is left out on purpose and stays on the claim trail
+ * (`ADMIN_PANEL_SPEC.md` §5.8).
+ */
+export const AdminUserAuditScopeSchema = z.enum(['all', 'entity', 'actor']);
+export type AdminUserAuditScope = z.infer<typeof AdminUserAuditScopeSchema>;
+
+export const AdminUserAuditQuerySchema = PageQuerySchema.extend({
+  scope: AdminUserAuditScopeSchema.default('all'),
+});
+export type AdminUserAuditQuery = z.infer<typeof AdminUserAuditQuerySchema>;
+
+/**
+ * One page of the user trail, the same envelope as the claim trail.
+ * `actor_emails_available` is `false` when the email seam failed, so an absent
+ * email reads as "unknown", not as "no address".
+ */
+export const AdminUserAuditResponseSchema = paginatedResponseSchema(AdminAuditRowSchema).extend({
+  actor_emails_available: z.boolean(),
+});
+export type AdminUserAuditResponse = z.infer<typeof AdminUserAuditResponseSchema>;

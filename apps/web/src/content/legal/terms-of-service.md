@@ -2,7 +2,7 @@
 title: Terms of Service
 version: 1.1
 effective_date:
-last_updated: November 12, 2026
+last_updated: December 1, 2026
 counsel_approved_by: pending sign-off
 counsel_approved_on: pending sign-off
 linear_issue: AECI-308
@@ -10,11 +10,11 @@ linear_issue: AECI-308
 
 > **Draft, pending legal review.** This document is a draft and is not yet in force. The version approved by counsel takes effect on its published effective date.
 
-These terms govern your use of AEC Integrations (the "service"), an independent directory and review platform for software integrations used in the architecture, engineering, and construction (AEC) industry. The service is operated by The WBS Project, Inc., a Delaware corporation with its notice address at 315 SE Saint Lucie Blvd, Stuart, FL 34996, USA (the "operator", "we", "us"). By accessing or using the service you agree to these terms. If you do not agree, do not use the service. The service is for professional use. You must be at least 18 years old to create an account or submit content. If you claim a company, the [Vendor Terms](/legal/vendor-terms) also apply, and the [Managed plan agreement](/legal/managed-plan-agreement) where you hold subscriptions. Where those documents and these terms directly conflict on the same subject, they take precedence for vendor matters, as the General terms section of each of those documents says. The [Listing Accuracy Policy](/legal/listing-accuracy) and the [Review Guidelines](/legal/review-guidelines) are part of these terms. These terms, and the two policies, apply only to people who use the service and to companies that have claimed a listing. Nothing in them imposes any obligation on, or limits the rights of, anyone who has not accepted them.
+These terms govern your use of AEC Integrations (the "service"), an independent directory and review platform for software integrations used in the architecture, engineering, and construction (AEC) industry. The service is operated by The WBS Project, Inc., a Delaware corporation with its notice address at 315 SE Saint Lucie Blvd, Stuart, FL 34996, USA (the "operator", "we", "us"). By accessing or using the service you agree to these terms. If you do not agree, do not use the service. The service is for professional use. You must be at least 18 years old to create an account or submit content. If you claim a company, the [Vendor Terms](/legal/vendor-terms) also apply, and the [Managed Plan Agreement](/legal/managed-plan-agreement) where you hold subscriptions. Where those documents and these terms directly conflict on the same subject, they take precedence for vendor matters, as the General terms section of each of those documents says. The [Listing Accuracy Policy](/legal/listing-accuracy) and the [Review Guidelines](/legal/review-guidelines) are part of these terms. These terms, and the two policies, apply only to people who use the service and to companies that have claimed a listing. Nothing in them imposes any obligation on, or limits the rights of, anyone who has not accepted them.
 
 ## What the service is
 
-AEC Integrations catalogs software products, the vendors that make them, and the integrations between them, alongside community reviews. We are an **independent** directory: we are not affiliated with, endorsed by, or acting on behalf of the vendors we list, and we do not sell ranking position. Our editorial judgment and search ranking are algorithmic and are never influenced by payment. [How ranking works](/docs/trust/how-ranking-works) describes the factors we use. If that page and these terms conflict, these terms control.
+AEC Integrations catalogs software products, the vendors that make them, and the integrations between them, alongside community reviews. We are an **independent** directory: we are not affiliated with, endorsed by, or acting on behalf of the vendors we list. Search ranking is algorithmic. Payment never changes the order in which products are listed or returned in search. A paid plan lets a vendor edit more of its own listing, such as the trades, audiences and phases tagged on its product, which can help it match more searches and appear on more category pages. [How ranking works](/docs/trust/how-ranking-works) describes the factors we use. If that page and these terms conflict, these terms control.
 
 The service is provided for general informational purposes to help AEC teams evaluate software. It is not professional, legal, procurement, or engineering advice, and it is not a substitute for your own evaluation and due diligence.
 
@@ -41,7 +41,7 @@ When you use the service, including submitting a review, request or correction, 
 - attempt to disrupt, overload, scrape, crawl or extract data in bulk by automated means without our written permission, reverse-engineer, or gain unauthorized access to the service; or
 - use the service in violation of any applicable law.
 
-You retain ownership of content you submit, but you grant the operator a non-exclusive, worldwide, royalty-free, irrevocable license to host, store, reproduce, format, excerpt, resize, crop, compress, index, make accessible and display that content in connection with operating the service, and to moderate it under our policies. The license does not let us reword what you wrote. Content a vendor publishes through its vendor account, including product and integration details it edits or adds, is content it submits for the purposes of these terms, and the vendor is responsible for it.
+You retain ownership of content you submit, but you grant the operator a non-exclusive, worldwide, royalty-free, irrevocable license to host, store, reproduce, format, excerpt, resize, crop, compress, index, make accessible and display that content in connection with operating the service, and to moderate it under our policies. You also authorize our service providers to do these things on our behalf. The license does not let us reword what you wrote. Content a vendor publishes through its vendor account, including product and integration details it edits or adds, is content it submits for the purposes of these terms, and the vendor is responsible for it.
 
 ## Intellectual property
 
@@ -83,5 +83,5 @@ Questions about these terms: [support@aecintegrations.com](mailto:support@aecint
 
 ## Change history
 
-- **Version 1.1** (this version): draft, not yet in force. Covers messages to other companies. A plain-language pass named the vendor documents that also apply. After counsel's read: states who these terms bind, links the ranking page, marks vendor-maintained and operator-written text, makes the content license irrevocable and narrower, sets the disclaimer in capitals, and says identity is disclosed only under legal process. After counsel's second read: emails account holders before a material change and asks for acceptance of one that reduces rights, adds 30 days' notice before a court action, and makes the named courts exclusive. After a second drafting pass: bulk automated extraction needs our written permission, urgent court relief is not held up by the notice period, and the confidentiality carve-out names a written duty we owe you. After counsel's later answers: we promptly notify the person whose content we remove on a copyright notice, a counter-notice consents to the federal court for your own district, we restore content 10 to 14 business days after a counter-notice unless a court action is filed, we terminate repeat infringers and log every notice, and the liability section says it limits only what we can owe you.
+- **Version 1.1** (this version): draft, not yet in force.
 - [Version 1.0](/legal/terms/v1.0): draft, never in force. Superseded October 14, 2026.

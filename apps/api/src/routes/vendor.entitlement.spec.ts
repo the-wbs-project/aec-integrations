@@ -566,10 +566,10 @@ describe('a Managed seat edits every field', () => {
       description: 'x',
     });
     // The ONLY thing that can reject this is the ban — and it must be the plain
-    // FORBIDDEN with the ban reason, not an ENTITLEMENT_REQUIRED.
+    // FORBIDDEN with the ban message, not an ENTITLEMENT_REQUIRED.
     expect(status).toBe(403);
     expect(body.error.code).toBe(ApiErrorCode.FORBIDDEN);
-    expect(body.error.message).toBe('Portal abuse');
+    expect(body.error.message).toBe('Account suspended');
   });
 });
 
@@ -736,6 +736,7 @@ const UNKNOWN_TIER = 'enterprise' as EntitlementTier;
  */
 const SPEC_PRODUCT_FIELDS: Readonly<Record<string, Capability>> = {
   description: 'product.listing.edit',
+  summary: 'product.listing.edit',
   website: 'product.listing.edit',
   logo_url: 'product.listing.edit',
   tool_integrations_url: 'product.edit',
@@ -907,6 +908,7 @@ describe('the two allow-list axes agree', () => {
       'profile.edit',
       'product.listing.edit',
       'product.categories.edit',
+      'attestation.author',
       'review.reply',
     ]);
   });

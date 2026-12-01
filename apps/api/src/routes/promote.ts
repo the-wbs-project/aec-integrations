@@ -65,6 +65,7 @@
 
 import {
   CACHE_PURGE_QUEUE_MAX_TAGS,
+  isSyncService,
   type PromotePayload,
   type EntityRef,
   type PromoteEntityResult,
@@ -118,14 +119,16 @@ import {
 } from '../posthog';
 import type { Env } from '../env';
 import { ApiError } from '../errors';
-import { syncPromoteTargets } from '../lib/algolia-sync';
+import { CONNECTOR_MOVED_AUDIT_ACTION, syncPromoteTargets } from '../lib/algolia-sync';
 import { emitAlgoliaSyncMetrics, type SyncMetricSink } from '../lib/algolia-sync-metrics';
 import { guardAlgoliaWrite } from '../lib/algolia-write-guard';
 import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import {
   loadOwnedProductIds,
   loadOwnedVendorIds,
+  loadSyncServiceProductIds,
   promoteOwnershipSentinels,
+  promoteSyncServiceSentinels,
 } from '../lib/claimed-vendors';
 import { loadHiddenVendorIds } from '../lib/listing-hide';
 import { PROPOSAL_REF_RE, proposalVendorOwnedSentinel } from '../lib/product-proposals';
@@ -141,7 +144,9 @@ import {
   anyVendorOwnedEvidencedTwin,
   anyVendorOwnedTwin,
   findStrongMatches,
+  findOpenVetoOnPairKey,
   findVendorHeldEvidencedTwin,
+  openVetoOnPairKeySentinel,
   VENDOR_OWNED_TWIN,
   vendorOwnedEvidencedTwinSentinel,
   vendorOwnedTwinSentinel,
@@ -173,7 +178,7 @@ import { extensionHostSlugs } from '../lib/product-extensions';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { recomputeProductCounts } from '../lib/recompute-counts';
 import { markSitemapDirty, splitSitemapTag } from '../lib/sitemap-store';
-import { cacheTagsForPromote, touchedTradeSlugs } from './promote-cache-tags';
+import { cacheTagsForPromote, edgeProductSlugs, touchedTradeSlugs } from './promote-cache-tags';
 import { gscRecrawlEntriesForPromote } from './promote-gsc-recrawl-entries';
 import { affectedUrlsForPromote, type AffectedUrlOptions } from './promote-indexnow-urls';
 import { resolvePublishedTradeSlugs } from './promote-trade-publication';
@@ -456,6 +461,8 @@ function vendorEditableData(v: PromoteVendor): Record<string, unknown> {
 export function productEditableData(p: PromoteProduct): Record<string, unknown> {
   return compact({
     description: p.description,
+    // AECI-2198. Absent → untouched; `null` clears. Zod already normalized it.
+    summary: p.summary,
     website: p.website,
     toolIntegrationsUrl: p.toolIntegrationsUrl,
     apiDocsUrl: p.apiDocsUrl,
@@ -755,6 +762,8 @@ type LocatedIntegrationRow = LocatedMaintenance & {
   poweredByProductId: string | null;
   /** The AECI-1005 ownership fence's input — see {@link claimFenceRefuses}. */
   claimedAt: string | null;
+  /** AECI-2042: an endpoint vendor's veto fences the row too. */
+  vetoedAt: string | null;
   /** AECI-1011: `'vendor'` fences the row too — see {@link claimFenceRefuses}. */
   origin: string;
   /** AECI-1011: the stored owner and kind, for the UPDATE twin guard. */
@@ -778,6 +787,8 @@ type LocatedEvidencedRow = LocatedMaintenance & {
    *  {@link claimFenceRefuses}. */
   claimedAt: string | null;
   origin: string;
+  /** AECI-2042: an endpoint veto fences the pair. */
+  vetoedAt: string | null;
 };
 
 /**
@@ -823,23 +834,26 @@ async function locateEdge(
       createdAt: integrations.createdAt,
       claimedAt: integrations.claimedAt,
       origin: integrations.origin,
+      vetoedAt: integrations.vetoedAt,
       builtByVendorId: integrations.builtByVendorId,
       mechanismKind: integrations.mechanismKind,
       pairClaimedAt: connectorEvidencedPairs.claimedAt,
       pairOrigin: connectorEvidencedPairs.origin,
+      pairVetoedAt: connectorEvidencedPairs.vetoedAt,
     })
     .from(integrations)
     .leftJoin(connectorEvidencedPairs, eq(connectorEvidencedPairs.id, integrations.id))
     .where(eq(integrations.id, supabaseId))
     .limit(1);
   if (intg) {
-    const { pairClaimedAt, pairOrigin, ...row } = intg;
+    const { pairClaimedAt, pairOrigin, pairVetoedAt, ...row } = intg;
     return {
       id: supabaseId,
       table: 'integrations',
       row: {
         ...row,
-        evidencedTwinVendorHeld: pairClaimedAt !== null || pairOrigin === 'vendor',
+        evidencedTwinVendorHeld:
+          pairClaimedAt !== null || pairOrigin === 'vendor' || (pairVetoedAt ?? null) !== null,
       },
     };
   }
@@ -855,6 +869,7 @@ async function locateEdge(
       createdAt: true,
       claimedAt: true,
       origin: true,
+      vetoedAt: true,
     },
     where: eq(connectorEvidencedPairs.id, supabaseId),
   });
@@ -1224,6 +1239,13 @@ const REFUSED_REVIEW_SIGNAL_INTEGRATION =
 export const REFUSED_CLAIMED_INTEGRATION =
   'integration is claimed by its owner; promote writes nothing to a vendor-owned integration';
 
+// ─── Endpoint-veto fence (AECI-2042) ─────────────────────────────────────────
+// A row an endpoint vendor vetoed is fenced like a vendor-held one: promote writes
+// nothing to it (no content, no re-point, no move, no claims), so it can never revive
+// or overwrite it. Its own reason, so the review app can tell the two apart.
+export const REFUSED_VETOED_INTEGRATION =
+  'integration was removed from the site by an endpoint vendor; promote writes nothing to a vetoed integration';
+
 // ─── Cache purge (AECI-105) ──────────────────────────────────────────────────
 
 /**
@@ -1241,12 +1263,11 @@ export const REFUSED_CLAIMED_INTEGRATION =
  * Every batch goes in ONE `sendBatch()` rather than a concurrent `send()` per
  * batch (AECI-666): a Queue producer call counts against the same per-invocation
  * connection budget as `fetch`, and the promote's post-commit tail is already
- * close to it. Latent rather than active today — `CACHE_PURGE_QUEUE_MAX_TAGS` is
- * 1000, so a promote's tag set is essentially always one batch — but the shape
- * is the rule, and it stops being latent the moment that cap moves. `sendBatch`
- * itself caps at 100 messages / 256 KB; chunk here if the tag cap ever drops far
- * enough for that to bite. A failed enqueue is logged (a `warn`) and swallowed so
- * it never affects the committed promote.
+ * close to it. Active since AECI-2053 cut `CACHE_PURGE_QUEUE_MAX_TAGS` to 100 (the
+ * per-call cap on `ctx.cache.purge()`): a product with about 45 integrations or more
+ * now sends several messages, all in this one call. `sendBatch` itself caps at 100
+ * messages / 256 KB, which is 10,000 tags, far past any promote today. A failed
+ * enqueue is logged (a `warn`) and swallowed so it never affects the committed promote.
  *
  * `removedTradeSlugs` carries the trades this promote *dropped* from the product
  * (AECI-542). The response echoes only what was SET, so a re-promote that clears a
@@ -1322,21 +1343,33 @@ export function logPurgeEnqueueFailure(rc: PromoteRunCtx, batch: string[], reaso
  * pushes them to the env's indexes via the Drizzle `algolia-sync` core, gated on
  * the Algolia secrets. Injected for tests. Never throws.
  */
-export type PromoteAlgoliaSync = (rc: PromoteRunCtx, response: PromoteResponse) => Promise<void>;
+export type PromoteAlgoliaSync = (
+  rc: PromoteRunCtx,
+  response: PromoteResponse,
+  extra?: PromoteAlgoliaExtra,
+) => Promise<void>;
 
-const defaultAlgoliaSync: PromoteAlgoliaSync = (rc, response) =>
+/** Hook inputs the response cannot carry (AECI-1897). */
+export type PromoteAlgoliaExtra = {
+  /** Vendors this promote REMOVED from the product. Their reach count moved, but they
+   *  are not on `response.vendors` and the post-commit lookup sees only the new joins. */
+  removedVendorIds?: readonly string[];
+};
+
+const defaultAlgoliaSync: PromoteAlgoliaSync = (rc, response, extra) =>
   // Post-commit best-effort re-read for indexing. It re-queries the just-promoted
   // rows by id, so it MUST see its own write: resume the write session via its
   // bookmark (`rc.bookmark()`, filled in from the commit step's result) rather than
   // starting a fresh `'first-unconstrained'` session, or a lagging replica could index
   // stale or missing rows. Falls back to the read
   // default when no bookmark exists (single-DB local/test). (AECI-250)
-  syncAlgoliaAfterPromote(rc, response, getDb(rc.env, { bookmark: rc.bookmark() }).db);
+  syncAlgoliaAfterPromote(rc, response, getDb(rc.env, { bookmark: rc.bookmark() }).db, extra);
 
 async function syncAlgoliaAfterPromote(
   rc: PromoteRunCtx,
   response: PromoteResponse,
   db: Db,
+  extra: PromoteAlgoliaExtra = {},
 ): Promise<void> {
   const creds = { appId: rc.env.ALGOLIA_APP_ID, apiKey: rc.env.ALGOLIA_ADMIN_KEY };
   const env: AlgoliaEnv = rc.env.ENV ?? 'development';
@@ -1344,8 +1377,12 @@ async function syncAlgoliaAfterPromote(
   try {
     const results = await syncPromoteTargets(db, fetch, creds, env, {
       product: response.product ? { id: response.product.id } : null,
-      vendors: response.vendors.map((v) => ({ id: v.id })),
+      vendors: [
+        ...response.vendors.map((v) => ({ id: v.id })),
+        ...(extra.removedVendorIds ?? []).map((id) => ({ id })),
+      ],
       integrations: response.integrations.map((i) => ({ id: i.id })),
+      vendorsOfProductSlugs: edgeProductSlugs(response),
     });
     const sink: SyncMetricSink = {
       count: (metric, value, tags) => submitCount(rc, rc.env, rc.request, metric, value, tags),
@@ -1838,6 +1875,10 @@ export type PromoteIngestResult = {
   /** Trades this promote DROPPED from the product; the response echoes only what was
    *  SET, and a removal can still un-publish a trade page (AECI-542/546). */
   removedTradeSlugs: string[];
+  /** Vendors this promote REMOVED from the product (AECI-1897). The response lists
+   *  only the joins it set, and a removed vendor's reach count moved too. Optional so
+   *  an older ledger row and a hand-built result still read. */
+  removedVendorIds?: string[];
   /** False for an all-skipped promote, which wrote nothing and so needs no stats refresh.
    *  Computed from the entity statements BEFORE the AECI-571 ledger row joins the batch —
    *  the ledger is bookkeeping, not a change. */
@@ -1912,6 +1953,10 @@ export type PromoteJobLedger = {
   /** Hook input: trades this promote DROPPED (purge + trade-URL derivation). Not
    *  recoverable after the fact — it is a diff against pre-commit state. */
   removedTradeSlugs: string[];
+  /** Hook input: vendors this promote REMOVED from the product (AECI-1897). Absent on
+   *  rows written before it, which read as none. A diff against pre-commit state, so
+   *  not recoverable after the fact. */
+  removedVendorIds?: string[];
   /** Hook input: gates the home-stats refresh. Computed BEFORE the ledger statement
    *  joins the batch — see the `wrote` note in {@link runPromoteIngest}. */
   wrote: boolean;
@@ -1955,6 +2000,7 @@ function jsonByteLength(value: unknown): number {
 function buildPromoteJobLedger(input: {
   response: PromoteResponse;
   removedTradeSlugs: string[];
+  removedVendorIds: string[];
   wrote: boolean;
   auditEntries: AuditLogEntry[];
   staleSupabaseIds: PromoteStaleId[];
@@ -1964,6 +2010,7 @@ function buildPromoteJobLedger(input: {
     v: 1,
     response: input.response,
     removedTradeSlugs: input.removedTradeSlugs,
+    removedVendorIds: input.removedVendorIds,
     wrote: input.wrote,
     auditEntries: input.auditEntries.map(({ metadata: _metadata, ...rest }) => rest),
     staleSupabaseIds: input.staleSupabaseIds,
@@ -2013,6 +2060,7 @@ function parsePromoteJobLedger(stored: unknown): PromoteJobLedger | null {
     v: 1,
     response: candidate.response,
     removedTradeSlugs: candidate.removedTradeSlugs ?? [],
+    removedVendorIds: candidate.removedVendorIds ?? [],
     wrote: candidate.wrote ?? false,
     auditEntries: candidate.auditEntries ?? [],
     staleSupabaseIds: candidate.staleSupabaseIds ?? [],
@@ -2062,6 +2110,7 @@ async function replayPromoteJob(
   return {
     response: ledger.response,
     removedTradeSlugs: ledger.removedTradeSlugs,
+    removedVendorIds: ledger.removedVendorIds ?? [],
     wrote: ledger.wrote,
     // This session's bookmark, not the original's: having just read the ledger row off
     // the `'first-primary'` anchor, it is already at or past the commit — which is all
@@ -2567,6 +2616,8 @@ export async function runPromoteIngest(
   // sidebar, and the sitemap (`CACHE_STRATEGY.md` §2). Only an UPDATE can have
   // prior join rows, so a create skips the read.
   let removedTradeSlugs: string[] = [];
+  // AECI-1897: the vendors the product join replace below drops. Filled in there.
+  let removedVendorIds: string[] = [];
   if (writesProduct && p?.supabaseId) {
     const prior = await db
       .select({ slug: taxonomyTrades.slug })
@@ -2794,6 +2845,11 @@ export async function runPromoteIngest(
     // for a fresh product; on update they clear the prior joins.
     const pid = productId;
     stmts.push(db.delete(productVendors).where(eq(productVendors.productId, pid)));
+    // AECI-1897: a vendor this replace drops is not on `response.vendors`, but its
+    // reach count moved, so the Algolia hook must re-index it. The pre-read above
+    // holds the prior joins.
+    const keptVendorIds = new Set(payload.vendors.map((v) => vendorIdByRef.get(v.ref)));
+    removedVendorIds = existingProductVendorIds.filter((id) => !keptVendorIds.has(id));
     stmts.push(db.delete(productCategories).where(eq(productCategories.productId, pid)));
     stmts.push(db.delete(productAudiences).where(eq(productAudiences.productId, pid)));
     stmts.push(db.delete(productPhases).where(eq(productPhases.productId, pid)));
@@ -3011,6 +3067,21 @@ export async function runPromoteIngest(
      * content just vanished, and the one no other rule reaches.
      */
     movedFromIds: readonly [string, string] | null;
+    /**
+     * The connector this edge moved AWAY from, when this promote re-pointed it to a
+     * different product (AECI-1897), else `null`. Resolved to a slug below and echoed
+     * as `movedFromConnectorSlug`: the old connector's page still lists the edge, and
+     * its vendor's reach count moved.
+     */
+    movedFromConnectorId: string | null;
+    /**
+     * The connector this row belonged to before the write, when the write leaves it
+     * with a different connector or none (AECI-2090), else `null`. Unlike
+     * `movedFromConnectorId` it covers a de-route too. It becomes the
+     * `integration.connector_moved` audit row below, which is how the nightly Algolia
+     * window finds the old connector: no row points at it any more.
+     */
+    connectorLeftId: string | null;
   }> = [];
   const affectedProducts = new Set<string>();
   if (productId) affectedProducts.add(productId);
@@ -3078,6 +3149,11 @@ export async function runPromoteIngest(
   // product is only the `poweredByProduct` connector still writes: the connector
   // vendor does not own the pair it delivers. The AECI-1005 claim fence below still
   // applies to every edge this one lets through.
+  //
+  // One exception (AECI-2041, ruling 7 on AECI-2035, `syncServiceExceptionApplies`
+  // below): a pair a Sync Service delivers between two other products writes even when
+  // an endpoint is owned. It goes to `connector_evidenced_pairs` and writes nothing to
+  // the owned product's own record.
   const ownedEndpointIds = await loadOwnedProductIds(
     db,
     payload.integrations.flatMap((intg) =>
@@ -3105,6 +3181,66 @@ export async function runPromoteIngest(
       if ((await loadOwnedProductIds(db, [id])).has(id)) ownedEndpointIds.add(id);
     }
     return ownedEndpointIds.has(id);
+  };
+
+  // ── The Sync Service exception (AECI-2041, ruling 7 on AECI-2035) ──────────
+  // Every connector this promote let past the owned-endpoint fence as a Sync Service.
+  // `promoteSyncServiceSentinels` re-checks them at commit.
+  const syncServiceConnectorIds = new Set<string>();
+  // The ids of the edges written under the exception. Their endpoints are owned by
+  // design, so they stay out of the commit-time ownership guard below.
+  const syncServiceEdgeIds = new Set<string>();
+  const syncServiceByProduct = new Map<string, boolean>();
+  /**
+   * Is this product a Sync Service as the batch will leave it? The kind is AECi's,
+   * set by an admin and never by promote (AECI-2036), so it is read from D1. The role
+   * is promote's: when the product is this payload's own written product, the role it
+   * is about to receive counts, because the commit-time sentinel reads it after that
+   * write.
+   */
+  const isSyncServiceConnector = async (id: string): Promise<boolean> => {
+    const cached = syncServiceByProduct.get(id);
+    if (cached !== undefined) return cached;
+    const row = await db.query.products.findFirst({
+      columns: { productRole: true, connectorKind: true },
+      where: eq(products.id, id),
+    });
+    const role =
+      p && productId !== undefined && id === productId ? p.productRole : row?.productRole;
+    const answer = row !== undefined && isSyncService(role, row.connectorKind);
+    syncServiceByProduct.set(id, answer);
+    return answer;
+  };
+  /**
+   * May an edge with an owned endpoint be written anyway, because a Sync Service
+   * delivers it (`REVIEW_APP_PROMOTE_API.md` §4a)? Yes only when ALL hold:
+   *
+   * 1. It routes to `connector_evidenced_pairs`: a resolved (or inherited) connector
+   *    that is neither endpoint. A direct edge, a Convention-A self-reference and an
+   *    edge whose connector did not resolve all land in `integrations`, and stay fenced.
+   * 2. It does not move an `integrations` row into the pair tier. That row is a direct
+   *    edge of the owned product, and a move deletes it.
+   * 3. The connector is a Sync Service: role `connector` or `hybrid`, kind
+   *    `sync_service`. An Integration platform or an unclassified connector stays fenced.
+   * 4. On an update of a stored pair, the stored connector is a Sync Service too. A pair
+   *    an Integration platform delivered is not opened by re-pointing it.
+   *
+   * The caller has already found an owned endpoint. The §4b claim fence runs after this.
+   */
+  const syncServiceExceptionApplies = async (edge: {
+    routesToEvidencedPair: boolean;
+    connectorId: string | null;
+    locatedTable: 'integrations' | 'evidenced' | null;
+    storedConnectorId: string | null;
+  }): Promise<boolean> => {
+    if (!edge.routesToEvidencedPair || edge.connectorId === null) return false;
+    if (edge.locatedTable === 'integrations') return false;
+    if (!(await isSyncServiceConnector(edge.connectorId))) return false;
+    if (edge.locatedTable === 'evidenced') {
+      if (edge.storedConnectorId === null) return false;
+      if (!(await isSyncServiceConnector(edge.storedConnectorId))) return false;
+    }
+    return true;
   };
 
   for (const intg of payload.integrations) {
@@ -3197,6 +3333,35 @@ export async function runPromoteIngest(
     // migration `0027` preserves ids verbatim across the move, so an id living on the
     // other side is not a dead pointer and must not take the create branch.
     const located = await locateEdge(db, intg.supabaseId);
+
+    // ── Which table does this edge belong in, given BOTH inputs? ─────────────
+    //
+    // The payload alone cannot answer it. §3.6's absent-means-untouched rule says an
+    // OMITTED `poweredByProduct` is "no opinion", and AECI-730 says an UNRESOLVABLE one
+    // leaves the stored value alone — so in both cases the edge stays wherever it already
+    // is, which for a migrated edge is `connector_evidenced_pairs`. Routing those to
+    // `integrations` on the strength of a key nobody stated is inference from absence,
+    // which is exactly what ADR 0030 refuses.
+    //
+    // So: a RESOLVED third-party connector routes to the evidenced tier, as before. An
+    // unstated one routes by WHERE THE ROW LIVES. Only an EXPLICIT `null` moves an edge
+    // back out of the evidenced tier, because only an explicit null is a statement.
+    //
+    // Computed here, before any fence, because the AECI-2041 exception below needs it.
+    // It reads nothing and writes nothing.
+    const connectorStated = poweredBy.value !== undefined;
+    const storedConnectorId =
+      located?.table === 'evidenced' ? located.row.connectorProductId : null;
+    // An unstated key inherits the stored connector. Convention A (§13.2a) still applies
+    // to the inherited value: if an endpoint has since MOVED onto the connector, the
+    // destination's `connector_evidenced_pairs_distinct_connector` CHECK would reject the
+    // row and fail the whole batch — an outage on a routine re-promote. That edge belongs
+    // in `integrations` by the same rule that keeps ~60 production self-references there,
+    // so let it fall through and carry the connector in `powered_by_product_id` instead.
+    const connectorId = connectorStated ? payloadConnectorId : storedConnectorId;
+    const routesToEvidencedPair =
+      connectorId !== null && connectorId !== sourceId && connectorId !== targetId;
+
     // ── AECI-1415: the owned-endpoint fence (see `isOwnedEndpoint` above). ─────
     const storedEndpoints =
       located === null
@@ -3211,7 +3376,21 @@ export async function runPromoteIngest(
         break;
       }
     }
-    if (ownedEndpoint) {
+    // ── AECI-2041: the Sync Service exception (ruling 7 on AECI-2035). ─────────
+    // A pair a Sync Service delivers between two other companies' products is not the
+    // endpoint vendor's record, so an owned endpoint does not fence it. The exception
+    // is exactly the cases `syncServiceException` allows; every other edge with an
+    // owned endpoint is still skipped below. The §4b claim fence still runs after it,
+    // so a pair the Sync Service claimed, or created, is never written.
+    const syncServiceException =
+      ownedEndpoint &&
+      (await syncServiceExceptionApplies({
+        routesToEvidencedPair,
+        connectorId,
+        locatedTable: located?.table ?? null,
+        storedConnectorId,
+      }));
+    if (ownedEndpoint && !syncServiceException) {
       skipped.push({ ref: intg.ref, kind: 'integration', reason: BLOCKED_OWNED_ENDPOINT_REASON });
       audit({
         actorType: 'system',
@@ -3229,6 +3408,19 @@ export async function runPromoteIngest(
     // `promote.blocked` row is the same audit trail AECI-520 leaves for a blocked
     // vendor or product, and `catalogWrites` excludes it, so an all-fenced promote
     // still reports `wrote: false`.
+    // AECI-2042: a vetoed row, in either table, before the ownership fence, so the
+    // receipt names the veto even when the row is also claimed.
+    if (located && located.row.vetoedAt !== null) {
+      skipped.push({ ref: intg.ref, kind: 'integration', reason: REFUSED_VETOED_INTEGRATION });
+      audit({
+        actorType: 'system',
+        action: 'promote.blocked',
+        entityType: located.table === 'integrations' ? 'integration' : 'connector_evidenced_pair',
+        entityId: located.id,
+        metadata: { reason: REFUSED_VETOED_INTEGRATION },
+      });
+      continue;
+    }
     if (claimFenceRefuses(located)) {
       skipped.push({ ref: intg.ref, kind: 'integration', reason: REFUSED_CLAIMED_INTEGRATION });
       // AECI-1088: name the table the vendor-held row actually sits in. A fenced pair,
@@ -3285,30 +3477,7 @@ export async function runPromoteIngest(
     // table with the column.
     const existing = located?.table === 'integrations' ? located.row : undefined;
 
-    // ── Which table does this edge belong in, given BOTH inputs? ─────────────
-    //
-    // The payload alone cannot answer it. §3.6's absent-means-untouched rule says an
-    // OMITTED `poweredByProduct` is "no opinion", and AECI-730 says an UNRESOLVABLE one
-    // leaves the stored value alone — so in both cases the edge stays wherever it already
-    // is, which for a migrated edge is `connector_evidenced_pairs`. Routing those to
-    // `integrations` on the strength of a key nobody stated is inference from absence,
-    // which is exactly what ADR 0030 refuses.
-    //
-    // So: a RESOLVED third-party connector routes to the evidenced tier, as before. An
-    // unstated one routes by WHERE THE ROW LIVES. Only an EXPLICIT `null` moves an edge
-    // back out of the evidenced tier, because only an explicit null is a statement.
-    const connectorStated = poweredBy.value !== undefined;
-    const storedConnectorId =
-      located?.table === 'evidenced' ? located.row.connectorProductId : null;
-    // An unstated key inherits the stored connector. Convention A (§13.2a) still applies
-    // to the inherited value: if an endpoint has since MOVED onto the connector, the
-    // destination's `connector_evidenced_pairs_distinct_connector` CHECK would reject the
-    // row and fail the whole batch — an outage on a routine re-promote. That edge belongs
-    // in `integrations` by the same rule that keeps ~60 production self-references there,
-    // so let it fall through and carry the connector in `powered_by_product_id` instead.
-    const connectorId = connectorStated ? payloadConnectorId : storedConnectorId;
-    const routesToEvidencedPair =
-      connectorId !== null && connectorId !== sourceId && connectorId !== targetId;
+    // Routing (`connectorId`, `routesToEvidencedPair`) is computed above the fences.
 
     // An unstated key that inherits its connector must not CLEAR the stored column on the
     // way past. `compact()` already drops `poweredByProductId` when it is `undefined`, so
@@ -3381,6 +3550,22 @@ export async function runPromoteIngest(
           });
           continue;
         }
+        // AECI-2042: an endpoint veto in force on the key whose vetoed row is gone. A
+        // vetoed row still on the key is caught by the twin guard just above (it is
+        // fenced), so this is the deleted-row case. Skip, never revive.
+        const veto = await findOpenVetoOnPairKey(db, evidencedTwinCandidate);
+        if (veto) {
+          skipped.push({ ref: intg.ref, kind: 'integration', reason: REFUSED_VETOED_INTEGRATION });
+          audit({
+            actorType: 'system',
+            action: 'promote.blocked',
+            entityType: 'connector_evidenced_pair',
+            entityId: located?.id ?? veto.id,
+            metadata: { reason: REFUSED_VETOED_INTEGRATION, ref: intg.ref, vetoId: veto.id },
+          });
+          continue;
+        }
+        stmts.push(openVetoOnPairKeySentinel(db, evidencedTwinCandidate));
         // The commit-time half: a claim that lands on the key's holder between this
         // read and the batch aborts the whole promote with the twin race code, rather
         // than letting the write fail on the unique index.
@@ -3452,6 +3637,14 @@ export async function runPromoteIngest(
         to: [sourceId, targetId],
       });
       result = { ref: intg.ref, id: evidenced.id, operation: evidenced.operation };
+      // AECI-2041: the write went past an owned endpoint as a Sync Service pair. Its
+      // connector (and the stored one) are re-checked at commit, and its endpoints stay
+      // out of the ownership guard, because they are owned by design.
+      if (syncServiceException) {
+        syncServiceConnectorIds.add(connectorId);
+        if (storedConnectorId !== null) syncServiceConnectorIds.add(storedConnectorId);
+        syncServiceEdgeIds.add(evidenced.id);
+      }
       audit({
         actorType: 'system',
         action:
@@ -3465,6 +3658,11 @@ export async function runPromoteIngest(
         // without this the move leaves no trace anyone can search for.
         ...(located?.table === 'integrations'
           ? { metadata: { movedFrom: 'integrations' as const } }
+          : {}),
+        // AECI-2041: searchable trace of every write the exception allowed. The two
+        // never meet: the exception refuses a move in from `integrations`.
+        ...(syncServiceException
+          ? { metadata: { ownedEndpointException: 'sync_service' as const } }
           : {}),
       });
       // Recompute the OLD endpoints too when this edge already existed — its
@@ -3505,12 +3703,20 @@ export async function runPromoteIngest(
       integrationResults.push(result);
       // Endpoints AND the connector: §12.5 option B counts the edge for the
       // connector's own `integration_count` too, so it has to be recomputed.
+      // The connector before this write: the pair's own, or the `powered_by` of the
+      // `integrations` row it moved in from.
+      const priorConnectorId =
+        existingEvidenced?.connectorProductId ?? existing?.poweredByProductId ?? null;
       integrationEndpoints.push({
         result,
         sourceId,
         targetId,
         poweredById: connectorId,
         movedFromIds: evidencedMove,
+        movedFromConnectorId:
+          priorConnectorId && priorConnectorId !== connectorId ? priorConnectorId : null,
+        connectorLeftId:
+          priorConnectorId && priorConnectorId !== connectorId ? priorConnectorId : null,
       });
       affectedProducts.add(sourceId);
       affectedProducts.add(targetId);
@@ -3653,6 +3859,30 @@ export async function runPromoteIngest(
           },
         });
         continue;
+      }
+      // AECI-2042: an endpoint veto in force on the pair key, through this connector.
+      // A vetoed row is fenced above. This covers a key whose vetoed row is gone, so a
+      // new upstream id cannot bring the pair back. Never deletes or revives anything.
+      if (finalConnectorId !== null) {
+        const [vetoA, vetoB] = sourceId < targetId ? [sourceId, targetId] : [targetId, sourceId];
+        const vetoKey = {
+          connectorProductId: finalConnectorId,
+          productAId: vetoA,
+          productBId: vetoB,
+        };
+        const veto = await findOpenVetoOnPairKey(db, vetoKey);
+        if (veto) {
+          skipped.push({ ref: intg.ref, kind: 'integration', reason: REFUSED_VETOED_INTEGRATION });
+          audit({
+            actorType: 'system',
+            action: 'promote.blocked',
+            entityType: 'integration',
+            entityId: located?.id ?? veto.id,
+            metadata: { reason: REFUSED_VETOED_INTEGRATION, ref: intg.ref, vetoId: veto.id },
+          });
+          continue;
+        }
+        stmts.push(openVetoOnPairKeySentinel(db, vetoKey));
       }
       // The commit-time half: a vendor create (or claim) that lands between this
       // read and the batch aborts the whole promote, as the AECI-1005 fence does.
@@ -3801,12 +4031,27 @@ export async function runPromoteIngest(
     const poweredById =
       movedFromEvidenced?.connectorProductId ??
       (poweredBy.value === undefined ? (existing?.poweredByProductId ?? null) : poweredBy.value);
+    // A re-point from one connector to another. A de-route already names the old
+    // connector in `poweredById`, so it needs nothing here.
+    const priorPoweredById = existing?.poweredByProductId ?? null;
+    // AECI-2090 — the connector before and after this write, as stored. A de-route's
+    // prior connector is the pair's. The written value is the inherited connector on
+    // an unstated de-route, else the stated value, else the stored one.
+    const connectorBefore =
+      movedFromEvidenced?.connectorProductId ?? storedIntegration?.poweredByProductId ?? null;
+    const connectorAfter =
+      inheritedConnectorId ??
+      (connectorStated ? poweredBy.value : (storedIntegration?.poweredByProductId ?? null));
     integrationEndpoints.push({
       result,
       sourceId,
       targetId,
       poweredById,
       movedFromIds: endpointMove,
+      movedFromConnectorId:
+        priorPoweredById && priorPoweredById !== poweredById ? priorPoweredById : null,
+      connectorLeftId:
+        connectorBefore && connectorBefore !== connectorAfter ? connectorBefore : null,
     });
 
     // ── Claims (replace-by-ORIGIN — §6.2, reworked by AECI-604) ─────────────
@@ -3863,10 +4108,19 @@ export async function runPromoteIngest(
     const slugByProductId = new Map<string, string>();
     if (productId && productResult) slugByProductId.set(productId, productResult.slug);
     const needSlugs = new Set<string>();
-    for (const { sourceId, targetId, poweredById, movedFromIds } of integrationEndpoints) {
+    for (const {
+      sourceId,
+      targetId,
+      poweredById,
+      movedFromIds,
+      movedFromConnectorId,
+    } of integrationEndpoints) {
       if (!slugByProductId.has(sourceId)) needSlugs.add(sourceId);
       if (!slugByProductId.has(targetId)) needSlugs.add(targetId);
       if (poweredById && !slugByProductId.has(poweredById)) needSlugs.add(poweredById);
+      if (movedFromConnectorId && !slugByProductId.has(movedFromConnectorId)) {
+        needSlugs.add(movedFromConnectorId);
+      }
       // AECI-953 — the OLD endpoints. One of the two is usually still an endpoint and
       // already in the set; the one the edge moved away from is not, and it is the page
       // that just went stale.
@@ -3881,10 +4135,21 @@ export async function runPromoteIngest(
       });
       for (const row of rows) slugByProductId.set(row.id, row.slug);
     }
-    for (const { result, sourceId, targetId, poweredById, movedFromIds } of integrationEndpoints) {
+    for (const {
+      result,
+      sourceId,
+      targetId,
+      poweredById,
+      movedFromIds,
+      movedFromConnectorId,
+    } of integrationEndpoints) {
       result.sourceSlug = slugByProductId.get(sourceId);
       result.targetSlug = slugByProductId.get(targetId);
       if (poweredById) result.poweredBySlug = slugByProductId.get(poweredById);
+      if (movedFromConnectorId) {
+        const slug = slugByProductId.get(movedFromConnectorId);
+        if (slug) result.movedFromConnectorSlug = slug;
+      }
       if (movedFromIds) {
         const [a, b] = movedFromIds;
         const fromA = slugByProductId.get(a);
@@ -3938,6 +4203,22 @@ export async function runPromoteIngest(
     }
   }
 
+  // AECI-2090 — one row per edge that left a connector. Nothing else ties the old
+  // connector to the edge after the write, so without this its Algolia record would
+  // keep naming the edge's endpoints. `product_id` is the connector the edge left:
+  // the nightly window reads it through `audit_log_product_idx`.
+  for (const { result, connectorLeftId } of integrationEndpoints) {
+    if (!connectorLeftId) continue;
+    audit({
+      actorType: 'system',
+      action: CONNECTOR_MOVED_AUDIT_ACTION,
+      entityType: 'integration',
+      entityId: result.id,
+      productId: connectorLeftId,
+      beforeState: { connectorProductId: connectorLeftId },
+    });
+  }
+
   // Snapshot BEFORE the audit rows are appended: this is "did catalog state
   // actually change?", which is what the home-stats refresh gates on. A
   // fully-blocked promote (AECI-520) writes only `promote.blocked` audit rows, so
@@ -3951,6 +4232,14 @@ export async function runPromoteIngest(
   // ── Audit rows (appended last; same atomic batch as the writes above) ─────
   for (const entry of auditEntries) stmts.push(auditInsert(db, entry));
 
+  // ── AECI-2041: the commit-time half of the Sync Service exception ──────────
+  // At the very END, after the product write, so a role this batch sets is the one
+  // read. After `catalogWrites`, so `wrote` does not count it. The ledger row is
+  // unshifted below, so it stays the first statement.
+  if (syncServiceConnectorIds.size > 0) {
+    stmts.push(...promoteSyncServiceSentinels(db, [...syncServiceConnectorIds]));
+  }
+
   // ── AECI-1415: the commit-time half of the ownership fence ─────────────────
   // Every vendor and endpoint product the plan treated as unowned and writes. A claim
   // approval that commits between the plan reads and this batch aborts it whole, and
@@ -3962,9 +4251,14 @@ export async function runPromoteIngest(
     ...vendorResults.filter((r) => r.operation === 'updated').map((r) => r.id),
     ...(productResult?.operation === 'updated' ? existingProductVendorIds : []),
   ];
-  const ownershipGuardProductIds = integrationEndpoints.flatMap((e) =>
-    [e.sourceId, e.targetId, ...(e.movedFromIds ?? [])].filter((id) => id !== productId),
-  );
+  // AECI-2041: a Sync Service pair written past an owned endpoint is not guarded on
+  // ownership, because its endpoints are owned by design. Its connector kind is
+  // guarded instead (`promoteSyncServiceSentinels`, at the end of the batch).
+  const ownershipGuardProductIds = integrationEndpoints
+    .filter((e) => !syncServiceEdgeIds.has(e.result.id))
+    .flatMap((e) =>
+      [e.sourceId, e.targetId, ...(e.movedFromIds ?? [])].filter((id) => id !== productId),
+    );
   if (catalogWrites > 0) {
     stmts.unshift(
       ...promoteOwnershipSentinels(db, ownershipGuardVendorIds, ownershipGuardProductIds),
@@ -4008,6 +4302,7 @@ export async function runPromoteIngest(
         result: buildPromoteJobLedger({
           response,
           removedTradeSlugs,
+          removedVendorIds,
           wrote,
           auditEntries,
           staleSupabaseIds,
@@ -4070,9 +4365,15 @@ export async function runPromoteIngest(
         // AECI-1415: the ownership sentinel raises the same SQLite error. The batch
         // rolled back, so a re-read that finds a guarded vendor or endpoint owned now
         // is the one that fired.
+        // AECI-2041: so does the Sync Service sentinel, with the same remedy. A connector
+        // the plan let past an owned endpoint as a Sync Service that is no longer one
+        // means the owned endpoint fences the edge now, so the re-push skips it.
         if (
           (await loadOwnedVendorIds(db, ownershipGuardVendorIds)).size > 0 ||
-          (await loadOwnedProductIds(db, ownershipGuardProductIds)).size > 0
+          (await loadOwnedProductIds(db, ownershipGuardProductIds)).size > 0 ||
+          (syncServiceConnectorIds.size > 0 &&
+            (await loadSyncServiceProductIds(db, [...syncServiceConnectorIds])).size <
+              syncServiceConnectorIds.size)
         ) {
           throw new ApiError(
             409,
@@ -4141,6 +4442,7 @@ export async function runPromoteIngest(
   return {
     response,
     removedTradeSlugs,
+    removedVendorIds,
     wrote,
     bookmark: dbCtx.getBookmark(),
     auditEntries,
@@ -4225,7 +4527,11 @@ export function dispatchPromoteHooks(
     rc.env.ALGOLIA_ADMIN_KEY &&
     guardAlgoliaWrite(rc.env, 'promote algolia-sync hook')
   ) {
-    dispatchHook(rc, 'algolia-sync', syncAlgolia(rc, response));
+    dispatchHook(
+      rc,
+      'algolia-sync',
+      syncAlgolia(rc, response, { removedVendorIds: result.removedVendorIds ?? [] }),
+    );
   }
 
   // AECI-546: resolve the publication floor for any touched trade ONCE, for the

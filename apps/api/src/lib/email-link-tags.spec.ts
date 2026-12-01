@@ -43,8 +43,11 @@ import {
   sendContestDeclinedProtestWindowEmail,
   sendContestProtestOpenedEmail,
   sendContestProtestReplyReminderEmail,
+  sendContestSubmittedOwnerEmail,
+  sendPairReportSubmittedOwnerEmail,
   sendClaimOwnerFallbackAlert,
   sendCronJobFailedAlert,
+  sendLitigationHoldReminder,
   sendStripeReconcileAlert,
   sendClaimOwnerReviewEmail,
   sendClaimOwnerReviewReminderEmail,
@@ -66,6 +69,7 @@ import {
   sendVendorTerminatedEmail,
   sendPaymentFailedEmail,
   sendRenewalCancelledEmail,
+  sendLegalFirstEffectiveEmail,
   sendLegalTermsChangeEmail,
   sendListingRequestAlert,
   sendProductRequestAlert,
@@ -460,6 +464,37 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         dedupeKey: 'contest-protest-opened:ct-1:t:p',
       }),
   },
+  'contest-submitted-owner': {
+    links: true,
+    send: (c) =>
+      sendContestSubmittedOwnerEmail(c, {
+        ...CONTEST,
+        ...SEAT,
+        submitterVendorName: 'Autodesk',
+        contestReason: 'It is one-way',
+        answerBy: '2026-10-16T14:30:00.000Z',
+        dedupeKey: 'contest-submitted-owner:ct-1:p',
+      }),
+  },
+  'pair-report-submitted-owner': {
+    links: true,
+    send: (c) =>
+      sendPairReportSubmittedOwnerEmail(c, {
+        ...SEAT,
+        reportId: 'pc-1',
+        integrationName: 'Revit and MicroStation',
+        flowName: 'Models',
+        currentDirection: 'a_to_b',
+        proposedDirection: 'both',
+        productAName: 'Revit',
+        productBName: 'MicroStation',
+        submitterVendorName: 'Autodesk',
+        reason: 'It syncs both ways',
+        answerBy: '2026-10-16T14:30:00.000Z',
+        pairSlugs: ['revit', 'microstation'],
+        dedupeKey: 'pair-report-submitted-owner:pc-1:p',
+      }),
+  },
   'contest-protest-reply-reminder': {
     links: true,
     send: (c) =>
@@ -671,6 +706,22 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         attempts: 4,
       }),
   },
+  'litigation-hold-reminder': {
+    links: true,
+    send: (c) =>
+      sendLitigationHoldReminder(c, {
+        to: 'support@aecintegrations.com',
+        holdId: 'h-1',
+        scope: 'vendor',
+        vendorId: 'v-1',
+        vendorName: 'Bentley',
+        reason: 'Demand letter received',
+        matterReference: 'AECI-9999',
+        placedAt: '2026-08-01T10:00:00.000Z',
+        ageDays: 91,
+        dedupeKey: 'litigation-hold-reminder:h-1:2026-10-31',
+      }),
+  },
   'stripe-reconcile-alert': {
     links: true,
     send: (c) =>
@@ -849,6 +900,21 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         pdfBase64: 'JVBERi0=',
         dedupeKey: 'legal-account-change:terms:1.2:u1',
         entity: { type: 'legal_version', id: 'lv2' },
+      }),
+  },
+  'legal-first-effective': {
+    links: true,
+    send: (c) =>
+      sendLegalFirstEffectiveEmail(c, {
+        to: 'reader@example.com',
+        effectiveDay: '2027-01-15',
+        documents: [
+          { document: 'terms', version: '1.2' },
+          { document: 'vendor_terms', version: '1.4' },
+        ],
+        ownerSeat: true,
+        dedupeKey: 'legal-first-effective:2027-01-15:u1',
+        entity: { type: 'legal_effective_day', id: '2027-01-15' },
       }),
   },
   'payment-failed': {

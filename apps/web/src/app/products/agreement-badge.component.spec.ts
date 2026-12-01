@@ -14,6 +14,7 @@ function render(
   agreement: AgreementState,
   attributedTo: string | null = null,
   refuted = false,
+  syncService = false,
 ): HTMLElement {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
@@ -21,13 +22,16 @@ function render(
   fixture.componentRef.setInput('agreement', agreement);
   fixture.componentRef.setInput('attributedTo', attributedTo);
   fixture.componentRef.setInput('refuted', refuted);
+  fixture.componentRef.setInput('syncService', syncService);
   fixture.detectChanges();
   return fixture.nativeElement as HTMLElement;
 }
 
+// The full meaning is visually hidden text (AECI-1720 restore C), not an aria-label.
 const ariaOf = (el: HTMLElement) =>
-  el.querySelector('span[aria-label]')?.getAttribute('aria-label');
-const chipOf = (el: HTMLElement) => el.querySelector('span[aria-label]')!;
+  el.querySelector('[data-testid="agreement-badge-meaning"]')?.textContent?.trim();
+const chipOf = (el: HTMLElement) => el.querySelector('.aec-chip')!;
+const toneOf = (el: HTMLElement) => chipOf(el).getAttribute('data-tone');
 
 describe('AgreementBadge', () => {
   beforeEach(() => TestBed.resetTestingModule());
@@ -52,9 +56,7 @@ describe('AgreementBadge', () => {
 
   it('keeps a refuted claim neutral, with the stronger spoken-vendor dot', () => {
     const el = render('unverified', null, true);
-    const className = chipOf(el).className;
-    expect(className).not.toContain('status-error');
-    expect(className).not.toContain('accent-primary-soft');
+    expect(toneOf(el)).toBe('quiet');
     expect(el.querySelector('span[aria-hidden="true"]')!.className).toContain(
       'bg-(--text-secondary)',
     );
@@ -108,16 +110,16 @@ describe('AgreementBadge', () => {
   // The §4.3 render contract, asserted structurally rather than by eyeballing
   // the classes: only `confirmed` earns the Forest wash, only `conflict` is red.
   it('gives the affirmative treatment to confirmed alone', () => {
-    expect(chipOf(render('confirmed')).className).toContain('bg-(--accent-primary-soft)');
+    expect(toneOf(render('confirmed'))).toBe('wash');
     for (const state of ['unverified', 'single_source', 'conflict'] as const) {
-      expect(chipOf(render(state)).className).not.toContain('accent-primary-soft');
+      expect(toneOf(render(state))).not.toBe('wash');
     }
   });
 
   it('is red for conflict alone', () => {
-    expect(chipOf(render('conflict')).className).toContain('text-(--status-error)');
+    expect(toneOf(render('conflict'))).toBe('error');
     for (const state of ['unverified', 'single_source', 'confirmed'] as const) {
-      expect(chipOf(render(state)).className).not.toContain('status-error');
+      expect(toneOf(render(state))).not.toBe('error');
     }
   });
 
@@ -143,11 +145,53 @@ describe('AgreementBadge', () => {
   });
 
   // Account status and claim agreement remain distinct through wording and tone.
-  it('stays a rounded.sm claim-state chip', () => {
+  it('is one aec-chip in the 500-weight label face, never a link or a button', () => {
     for (const state of AGREEMENT_STATES) {
-      const className = chipOf(render(state)).className;
-      expect(className).toContain('rounded-(--radius-sm)');
-      expect(className).not.toContain('rounded-full');
+      const chip = chipOf(render(state));
+      expect(chip.tagName).toBe('SPAN');
+      expect(chip.getAttribute('data-face')).toBe('label');
     }
+  });
+
+  // records/10 §2 and records/11 §8: an aria-label on a plain span is not reliably read.
+  it('carries its full meaning as visually hidden text, read once, with no aria-label', () => {
+    for (const state of AGREEMENT_STATES) {
+      const el = render(state, 'Acme Software');
+      const chip = chipOf(el);
+      expect(chip.hasAttribute('aria-label')).toBe(false);
+      const meaning = chip.querySelector('[data-testid="agreement-badge-meaning"]')!;
+      expect(meaning.className).toContain('sr-only');
+      expect(meaning.textContent!.trim().length).toBeGreaterThan(0);
+      // Every other text node in the chip is hidden, so the label is not heard twice.
+      const heard = [...chip.querySelectorAll('span')].filter(
+        (span) => span !== meaning && !span.closest('[aria-hidden="true"]'),
+      );
+      expect(heard.every((span) => span.contains(meaning))).toBe(true);
+    }
+    expect(ariaOf(render('confirmed'))).toBe('Confirmed by both companies.');
+  });
+
+  // AECI-2039, ruling 4 on AECI-2035: a Sync Service confirms its own flows.
+  it('names the company that offers a Sync Service pair, and never says "both companies"', () => {
+    const el = render('owner_confirmed', 'Rivets');
+    expect(el.textContent).toContain('Confirmed by Rivets, which offers this integration');
+    expect(el.textContent).not.toContain('both companies');
+    expect(ariaOf(el)).toBe('Confirmed by Rivets, which offers this integration.');
+    // One company's word: the neutral chip, never the bilateral Forest wash.
+    expect(toneOf(el)).toBe('quiet');
+  });
+
+  it('falls back to an unattributed owner line when no company is on file', () => {
+    const el = render('owner_confirmed');
+    expect(el.textContent).toContain('Confirmed by the company that offers this integration');
+  });
+
+  it('on a Sync Service pair an unanswered flow no longer says "Neither company"', () => {
+    const el = render('unverified', 'Rivets', false, true);
+    expect(el.textContent).toContain('Listed by AEC Integrations');
+    expect(ariaOf(el)).not.toContain('Neither company');
+    expect(ariaOf(el)).toBe(
+      'Listed by AEC Integrations from public sources. Rivets, which offers this integration, has not confirmed it yet.',
+    );
   });
 });

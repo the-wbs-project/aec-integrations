@@ -257,6 +257,15 @@ export const products = sqliteTable(
     name: text('name').notNull(),
 
     description: text('description'),
+    /**
+     * The one-line summary the product hero shows (AECI-2198, `DATABASE_SCHEMA.md` §4.2).
+     * NULL falls back to the clamped first paragraph of {@link description}. Single line,
+     * at most 155 characters: the cap lives in Zod only (`PRODUCT_SUMMARY_MAX`),
+     * never a CHECK, because a CHECK recreates `products` (`docs/migrations.md` §0). It
+     * joins the description edit group and shares `description_edited_at`. Promote writes
+     * it when the key is present. Plain `ADD COLUMN`.
+     */
+    summary: text('summary'),
     website: text('website'),
     toolIntegrationsUrl: text('tool_integrations_url'),
     apiDocsUrl: text('api_docs_url'),
@@ -273,6 +282,40 @@ export const products = sqliteTable(
     usefulnessSource: text('usefulness_source', { enum: ['vendor', 'admin'] }),
 
     productRole: text('product_role').notNull().default('application'),
+    /**
+     * The connector kind (AECI-2036, `STAGE_1_5_SPEC.md` §13.13). It tells a Sync
+     * Service from an Integration platform, the two public kinds under the one
+     * `connector` role (AECI-2035 ruling 1). NULL is unclassified and reads as
+     * "Connector". Only an AECi admin sets it, through
+     * `PATCH /api/admin/products/:id/connector-kind`, and only on a `connector` or
+     * `hybrid` product (ruling 3). Promote never writes or clears it, and the review
+     * app does not carry it. Drizzle's `enum` option emits no SQL CHECK: the column is
+     * a plain `ADD COLUMN`, as `usefulness_source` was, and must never gain a
+     * table-level CHECK (a CHECK recreates `products`, `docs/migrations.md` §0). Zod
+     * validates the value instead (`ConnectorKindSchema`).
+     */
+    connectorKind: text('connector_kind', { enum: ['integration_platform', 'sync_service'] }),
+    /**
+     * A Sync Service's three curated facts (AECI-2046, ruling 15 on AECI-2035,
+     * `STAGE_1_5_SPEC.md` §13.13): how often it syncs, who supports it, and how setup
+     * works. Short free text, AECi-curated: only an AECi admin writes them, through
+     * `PATCH /api/admin/products/:id/sync-facts`, and only while the product is a Sync
+     * Service. The vendor does not edit them (a vendor-editable version is a legal
+     * `decision`). Promote never writes or clears them. A kind change keeps them stored,
+     * and readers show them only while the product is a Sync Service. Zod caps the
+     * length (`SYNC_FACT_MAX_LENGTH`). Plain `ADD COLUMN`s, never a table-level CHECK
+     * (a CHECK recreates `products`, `docs/migrations.md` §0).
+     *
+     * The source and the date go with them because the Terms promise that text we write
+     * on a listing a vendor maintains "is marked as ours, with its source and date": the
+     * https link the facts came from (required while any fact is set), and when the
+     * write last changed them. Both clear with the last fact.
+     */
+    syncFrequency: text('sync_frequency'),
+    syncSupport: text('sync_support'),
+    syncSetup: text('sync_setup'),
+    syncFactsSourceUrl: text('sync_facts_source_url'),
+    syncFactsRecordedAt: text('sync_facts_recorded_at'),
     logoUrl: text('logo_url'),
     logoSource: text('logo_source', { enum: ['vendor', 'admin'] }),
     /** The AECi logo, kept when a local save first overwrites it (AECI-1618). Promote
@@ -501,6 +544,17 @@ export const integrations = sqliteTable(
      * CHECK here would make drizzle-kit recreate the table).
      */
     retiredBy: text('retired_by'),
+    /**
+     * When an endpoint vendor's veto took this row off the public site (AECI-2042,
+     * ruling 8 on AECI-2035), or NULL while no veto is in force. Only on a row whose
+     * connector (`powered_by_product_id`) is a Sync Service. Denormalised from
+     * `sync_service_pair_vetoes`: the veto, withdraw and lift batches set it to the
+     * earliest open veto's `filed_at`, or NULL when none is open, in the same batch.
+     * Every public read filters it through `lib/live-integration.ts`, beside
+     * `retired_at`. Promote treats a vetoed row as vendor-held: it never writes it.
+     * A plain ADD COLUMN with no CHECK, so `integrations` is not recreated.
+     */
+    vetoedAt: text('vetoed_at'),
 
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -1086,6 +1140,348 @@ export const attestations = sqliteTable(
   ],
 );
 
+// The OWNER's answer on a data flow of a Sync Service pair (AECI-2039, ruling 4 on
+// AECI-2035, `STAGE_2_ATTESTATIONS_SPEC.md` §14.10). A Sync Service runs both sides of
+// its pairs, so the pair's owner confirms or removes the flows on it.
+//
+// ── WHY A TABLE OF ITS OWN, NOT A FOURTH `attestations.source` ─────────────────
+// `attestations_source_check` is a CHECK, and changing a CHECK on D1 recreates the
+// table, which fires `ON DELETE CASCADE` from its children (`docs/migrations.md` §0).
+// Writing the owner's answer into the `aeci` slot would say AEC Integrations said it,
+// and `vendor_a` / `vendor_b` speak for an endpoint vendor. So the answer lives here.
+// Every reader that does not know this table keeps reading `attestations` exactly as
+// before, and fails safe: a flow the owner confirmed reads "Listed by AEC
+// Integrations", and a flow the owner added is withheld (`isClaimPubliclyBacked`).
+//
+// One LIVE row per claim (`claim_owner_answers_live_key`). Supersession is
+// retract-then-insert, never UPDATE, as on `attestations`. An answer counts only while
+// `vendor_id` is the anchor row's `built_by_vendor_id`, the row is claimed, and the
+// connector product is a Sync Service (`lib/owner-flows.ts`). An answer from an old
+// owner therefore never speaks for a new one.
+export const claimOwnerAnswers = sqliteTable(
+  'claim_owner_answers',
+  {
+    id: uuidPk(),
+    claimId: text('claim_id')
+      .notNull()
+      .references(() => claims.id, { onDelete: 'cascade' }),
+    // SET NULL, as on `attestations.attested_by_vendor_id`: losing the vendor row must
+    // not delete the history. A NULL vendor matches no owner, so the answer stops counting.
+    vendorId: text('vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+    /** `true` confirms the flow. `false` removes it from public reads. */
+    asserted: integer('asserted', { mode: 'boolean' }).notNull(),
+    retractedAt: text('retracted_at'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('claim_owner_answers_live_key')
+      .on(t.claimId)
+      .where(sql`"retracted_at" IS NULL`),
+    index('claim_owner_answers_claim_idx').on(t.claimId, t.updatedAt),
+  ],
+);
+
+// AECi's correction of ONE data flow on a claimed Sync Service pair (AECI-2139,
+// `STAGE_2_ATTESTATIONS_SPEC.md` §14.10). The owner maintains those flows, but AECi
+// still corrects one that a verifiable public source shows is wrong. The rest of the
+// integration stays listed.
+//
+// ── WHY A TABLE OF ITS OWN ──────────────────────────────────────────────────
+// `claim_owner_answers` cannot hold it: an answer counts only while its vendor is the
+// row's owner (`lib/owner-flows.ts`), and this is AECi's finding, not the owner's. A
+// new `claims.origin` or `attestations.source` value would be a CHECK change on a
+// cascade parent (`docs/migrations.md` §0). So the correction lives here, with no CHECK.
+//
+// A live row (`retracted_at IS NULL`) withholds `claim_id` from every public read,
+// whoever owns the row and whatever the owner answered. The read paths append one
+// in-memory entry, `source = AECI_CORRECTION_SOURCE`, to the claim's attestations
+// (`withOwnerVote`), and `isClaimPubliclyBacked` returns false on it. A direction
+// correction also names the right-direction claim in `replacement_claim_id`. That claim
+// is an ordinary public claim, so the owner may still answer it. One LIVE row per claim
+// (`claim_aeci_corrections_live_key`). An admin lift stamps `retracted_*`, never DELETE.
+export const claimAeciCorrections = sqliteTable(
+  'claim_aeci_corrections',
+  {
+    id: uuidPk(),
+    claimId: text('claim_id')
+      .notNull()
+      .references(() => claims.id, { onDelete: 'cascade' }),
+    /** The corrected-direction claim, or NULL for a removal. */
+    replacementClaimId: text('replacement_claim_id').references(() => claims.id, {
+      onDelete: 'set null',
+    }),
+    /** Shown to the owner (`reasonVisibility: 'vendor'`). */
+    reason: text('reason').notNull(),
+    /** Never shown to a vendor. */
+    internalNote: text('internal_note'),
+    /** The verifiable public source. Required by `AdminCorrectFlowSchema`. No CHECK. */
+    sourceUrl: text('source_url').notNull(),
+    createdBy: text('created_by').references(() => profiles.id, { onDelete: 'set null' }),
+    retractedAt: text('retracted_at'),
+    retractedBy: text('retracted_by').references(() => profiles.id, { onDelete: 'set null' }),
+    /** Shown to the owner, like `reason`. */
+    retractedReason: text('retracted_reason'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('claim_aeci_corrections_live_key')
+      .on(t.claimId)
+      .where(sql`"retracted_at" IS NULL`),
+    index('claim_aeci_corrections_claim_idx').on(t.claimId, t.updatedAt),
+  ],
+);
+
+// ===========================================================================
+// Endpoint rights on a Sync Service pair (AECI-2042, rulings 8 to 10 on AECI-2035,
+// `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e)
+// ===========================================================================
+
+// One row per veto an endpoint vendor files on a pair a Sync Service delivers. The pair
+// key (connector, A, B) is stored with it, so the veto keeps blocking a re-create of
+// the same pair even if the row it was filed on is later deleted: the anchor FKs are
+// SET NULL, not CASCADE. An open veto (`ended_at IS NULL`) hides the row through the
+// denormalised `vetoed_at` on the anchor. One open veto per vendor per pair key.
+export const syncServicePairVetoes = sqliteTable(
+  'sync_service_pair_vetoes',
+  {
+    id: uuidPk(),
+    integrationId: text('integration_id').references(() => integrations.id, {
+      onDelete: 'set null',
+    }),
+    evidencedPairId: text('evidenced_pair_id').references(() => connectorEvidencedPairs.id, {
+      onDelete: 'set null',
+    }),
+    connectorProductId: text('connector_product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    /** The pair key in canonical order: `product_a_id < product_b_id`. */
+    productAId: text('product_a_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    productBId: text('product_b_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    /** The vetoing endpoint vendor. SET NULL keeps the veto in force: only a withdraw
+     *  or an AECi lift ends one. */
+    vendorId: text('vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+    /** The vendor's name at filing, so the owner's notice survives a vendor delete. */
+    vendorName: text('vendor_name'),
+    /** The text on record. Since AECI-2192 (0135) it is the English label of
+     *  `reason_code`; on an older row it is the vendor's own words. */
+    reason: text('reason').notNull(),
+    /** AECI-2192 (ruling 66): the fixed reason, one of `REMOVAL_REASON_CODES`. NULL on a
+     *  row filed before the fixed list. A plain ADD COLUMN with no CHECK: Zod validates. */
+    reasonCode: text('reason_code', {
+      enum: ['not_supported', 'not_authorised', 'no_longer_work_with'],
+    }),
+    filedBy: text('filed_by').references(() => profiles.id, { onDelete: 'set null' }),
+    filedAt: text('filed_at').notNull(),
+    /** NULL while in force. */
+    endedAt: text('ended_at'),
+    /** `withdrawn` (the vetoing vendor) or `lifted` (an AECi admin). */
+    endedHow: text('ended_how'),
+    endedBy: text('ended_by').references(() => profiles.id, { onDelete: 'set null' }),
+    /** The admin's required note on a lift. */
+    endNote: text('end_note'),
+    /** AECI-2192: why AECi ended it, one of `REMOVAL_END_REASONS`. NULL on a withdraw and
+     *  on a lift before 0135. A plain ADD COLUMN with no CHECK. */
+    endReason: text('end_reason', {
+      enum: [
+        'unauthorised_account',
+        'wrong_product',
+        'reason_plainly_false',
+        'claim_ended_or_suspended',
+        'law_requires',
+      ],
+    }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check(
+      'sync_service_pair_vetoes_anchor_check',
+      sql`("integration_id" IS NULL) OR ("evidenced_pair_id" IS NULL)`,
+    ),
+    check('sync_service_pair_vetoes_order_check', sql`"product_a_id" < "product_b_id"`),
+    check(
+      'sync_service_pair_vetoes_ended_how_check',
+      sql`"ended_how" IS NULL OR "ended_how" IN ('withdrawn', 'lifted')`,
+    ),
+    uniqueIndex('sync_service_pair_vetoes_open_key')
+      .on(t.connectorProductId, t.productAId, t.productBId, t.vendorId)
+      .where(sql`"ended_at" IS NULL`),
+    index('sync_service_pair_vetoes_key_idx').on(t.connectorProductId, t.productAId, t.productBId),
+    index('sync_service_pair_vetoes_integration_idx').on(t.integrationId),
+    index('sync_service_pair_vetoes_pair_idx').on(t.evidencedPairId),
+    index('sync_service_pair_vetoes_vendor_idx').on(t.vendorId, t.updatedAt),
+  ],
+);
+
+// AECI-2192 (ruling 66 on AECI-2035, after counsel's Q73 and Q74): the Sync Service's
+// objection to a removal. One ground of three, an explanation, and for
+// `reason_plainly_false` a link to the removing vendor's own public material. AECi
+// decides it: an accept ends the removal (the veto's `end_reason` is the ground), a
+// decline leaves it standing. A removal that ends another way closes an open objection
+// in the same batch (`closed`). One open objection per removal, by the partial unique
+// index. A new table, so its CHECKs are safe (`docs/migrations.md` §0). Nothing public
+// reads it.
+export const syncServiceVetoObjections = sqliteTable(
+  'sync_service_veto_objections',
+  {
+    id: uuidPk(),
+    vetoId: text('veto_id')
+      .notNull()
+      .references(() => syncServicePairVetoes.id, { onDelete: 'cascade' }),
+    /** The objecting vendor (an owner of a row on the key, or the Sync Service's vendor).
+     *  SET NULL keeps the record when the vendor is deleted. */
+    vendorId: text('vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+    vendorName: text('vendor_name'),
+    ground: text('ground', {
+      enum: ['unauthorised_account', 'wrong_product', 'reason_plainly_false'],
+    }).notNull(),
+    explanation: text('explanation').notNull(),
+    sourceUrl: text('source_url'),
+    filedBy: text('filed_by').references(() => profiles.id, { onDelete: 'set null' }),
+    status: text('status', { enum: ['open', 'accepted', 'declined', 'closed'] })
+      .notNull()
+      .default('open'),
+    decisionNote: text('decision_note'),
+    decidedBy: text('decided_by').references(() => profiles.id, { onDelete: 'set null' }),
+    decidedAt: text('decided_at'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check(
+      'sync_service_veto_objections_ground_check',
+      sql`"ground" IN ('unauthorised_account', 'wrong_product', 'reason_plainly_false')`,
+    ),
+    check(
+      'sync_service_veto_objections_status_check',
+      sql`"status" IN ('open', 'accepted', 'declined', 'closed')`,
+    ),
+    check(
+      'sync_service_veto_objections_source_check',
+      sql`"ground" <> 'reason_plainly_false' OR "source_url" IS NOT NULL`,
+    ),
+    uniqueIndex('sync_service_veto_objections_open_key')
+      .on(t.vetoId)
+      .where(sql`"status" = 'open'`),
+    index('sync_service_veto_objections_veto_idx').on(t.vetoId, t.createdAt),
+    index('sync_service_veto_objections_status_idx').on(t.status, t.createdAt),
+  ],
+);
+
+// The two contests an endpoint vendor files on a Sync Service pair that the field
+// contest table cannot hold without changing its `field` CHECK (a recreate):
+// `existence` ("this does not exist or is no longer offered", always decided by AECi,
+// ruling 9) and `data_flow` (one flow is wrong, decided by the owner of a claimed pair,
+// ruling 10). The decision and protest columns follow `integration_field_challenges`.
+// Nothing public reads this table.
+export const syncServicePairContests = sqliteTable(
+  'sync_service_pair_contests',
+  {
+    id: uuidPk(),
+    kind: text('kind').notNull(),
+    integrationId: text('integration_id').references(() => integrations.id, {
+      onDelete: 'cascade',
+    }),
+    evidencedPairId: text('evidenced_pair_id').references(() => connectorEvidencedPairs.id, {
+      onDelete: 'cascade',
+    }),
+    /** The flow a `data_flow` contest names. NULL on `existence`. */
+    claimId: text('claim_id').references(() => claims.id, { onDelete: 'cascade' }),
+    /** The flow's stored direction at submit (`a_to_b` | `b_to_a` | `both`). */
+    currentDirection: text('current_direction'),
+    /** The stored direction the submitter proposes, or NULL for "remove this flow". */
+    proposedDirection: text('proposed_direction'),
+    reason: text('reason').notNull(),
+    submitterVendorId: text('submitter_vendor_id')
+      .notNull()
+      .references(() => vendors.id, { onDelete: 'cascade' }),
+    submittedBy: text('submitted_by').references(() => profiles.id, { onDelete: 'set null' }),
+    /** Frozen at submit: `owner` or `aeci`. */
+    routedTo: text('routed_to').notNull(),
+    ownerVendorId: text('owner_vendor_id').references(() => vendors.id, { onDelete: 'set null' }),
+    status: text('status').notNull().default('open'),
+    decisionNote: text('decision_note'),
+    decidedBy: text('decided_by').references(() => profiles.id, { onDelete: 'set null' }),
+    decidedAt: text('decided_at'),
+    /** What an accept did: `retired`, `upstream-only`, `flow-removed`, `flow-redirected`. */
+    acceptMode: text('accept_mode'),
+    protestStatus: text('protest_status'),
+    protestBasis: text('protest_basis'),
+    protestReason: text('protest_reason'),
+    protestedBy: text('protested_by').references(() => profiles.id, { onDelete: 'set null' }),
+    protestedAt: text('protested_at'),
+    protestDecisionNote: text('protest_decision_note'),
+    protestDecidedBy: text('protest_decided_by').references(() => profiles.id, {
+      onDelete: 'set null',
+    }),
+    protestDecidedAt: text('protest_decided_at'),
+    /** A JSON array of up to three `http(s)` URLs (AECI-2110, §11b.12.5's rule). */
+    protestEvidence: text('protest_evidence'),
+    /** `protested_at + 14 days`, stored so a later constant change moves no deadline. */
+    protestReplyDueAt: text('protest_reply_due_at'),
+    /** The owner's one reply (AECI-2110). */
+    protestReply: text('protest_reply'),
+    protestReplyEvidence: text('protest_reply_evidence'),
+    protestRepliedBy: text('protest_replied_by').references(() => profiles.id, {
+      onDelete: 'set null',
+    }),
+    protestRepliedAt: text('protest_replied_at'),
+    /** The report's `correction_request` workflow instance (AECI-2110). */
+    workflowId: text('workflow_id').references(() => workflowInstances.id, {
+      onDelete: 'set null',
+    }),
+    /** The protest's own `correction_request` instance, as §11b.12.7. */
+    protestWorkflowId: text('protest_workflow_id').references(() => workflowInstances.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check(
+      'sync_service_pair_contests_anchor_check',
+      sql`(("integration_id" IS NOT NULL) + ("evidenced_pair_id" IS NOT NULL)) = 1`,
+    ),
+    check('sync_service_pair_contests_kind_check', sql`"kind" IN ('existence', 'data_flow')`),
+    check(
+      'sync_service_pair_contests_claim_check',
+      sql`("kind" = 'data_flow') = ("claim_id" IS NOT NULL)`,
+    ),
+    check(
+      'sync_service_pair_contests_direction_check',
+      sql`"proposed_direction" IS NULL OR "proposed_direction" IN ('a_to_b', 'b_to_a', 'both')`,
+    ),
+    check('sync_service_pair_contests_routed_check', sql`"routed_to" IN ('owner', 'aeci')`),
+    check(
+      'sync_service_pair_contests_status_check',
+      sql`"status" IN ('open', 'accepted', 'declined', 'withdrawn')`,
+    ),
+    check(
+      'sync_service_pair_contests_protest_status_check',
+      sql`"protest_status" IS NULL OR "protest_status" IN ('open', 'upheld', 'rejected', 'withdrawn')`,
+    ),
+    check(
+      'sync_service_pair_contests_protest_basis_check',
+      sql`"protest_basis" IS NULL OR "protest_basis" IN ('declined', 'silence')`,
+    ),
+    // No partial unique index for "one open contest per submitter, kind and target":
+    // two of its columns are NULL on most rows, and SQLite treats NULLs as distinct.
+    // The submit batch's `pairContestDuplicateSentinel` holds the rule instead.
+    index('sync_service_pair_contests_integration_idx').on(t.integrationId),
+    index('sync_service_pair_contests_pair_idx').on(t.evidencedPairId),
+    index('sync_service_pair_contests_claim_idx').on(t.claimId),
+    index('sync_service_pair_contests_submitter_idx').on(t.submitterVendorId, t.updatedAt),
+    index('sync_service_pair_contests_owner_idx').on(t.ownerVendorId, t.updatedAt),
+    index('sync_service_pair_contests_status_idx').on(t.status, t.routedTo, t.createdAt),
+  ],
+);
+
 // ===========================================================================
 // Join tables (§6) — composite PKs
 // ===========================================================================
@@ -1602,6 +1998,12 @@ export const vendorRequests = sqliteTable(
     index('vendor_requests_status_idx').on(t.status),
     index('vendor_requests_target_idx').on(t.targetType, t.targetId),
     index('vendor_requests_created_at_idx').on(t.createdAt),
+    /** The Linear webhook's fallback lookup when the workflow instance is gone (AECI-1913:
+     *  the legal retention prune deletes it four years after its last action). PARTIAL,
+     *  so unlinked requests never widen it. */
+    index('vendor_requests_linear_issue_idx')
+      .on(t.linearIssueId)
+      .where(sql`"linear_issue_id" IS NOT NULL`),
     check('vendor_requests_kind_check', sql`"kind" IN ('claim', 'correction')`),
     check('vendor_requests_target_type_check', sql`"target_type" IN ('product', 'vendor')`),
     check(
@@ -1955,7 +2357,9 @@ export const licenses = sqliteTable(
  * `items_json` holds the ban-term items (`LicenseGrantItem[]`), `[]` on a `grant`.
  *
  * Domain state: every write carries its `license_grant.*` audit row in the same
- * `db.batch` (ADR 0022). Never pruned (`NEVER_PRUNED` in `lib/retention-prune.ts`).
+ * `db.batch` (ADR 0022). Deleted only by the legal retention prune (AECI-1638,
+ * `lib/legal-retention-prune.ts`): five years after the grant ends and six after the vendor
+ * account ends, with its ids in the run's `retention.pruned` audit row.
  */
 export const licenseGrants = sqliteTable(
   'license_grants',
@@ -1977,7 +2381,7 @@ export const licenseGrants = sqliteTable(
     reference: text('reference'),
     notes: text('notes'),
     itemsJson: text('items_json').notNull().default('[]'),
-    /** The Managed plan agreement version current at create. It governs the whole term. */
+    /** The Managed Plan Agreement version current at create. It governs the whole term. */
     termsVersion: text('terms_version').notNull(),
     /** `pending_acceptance` | `accepted` | `withdrawn` | `expired`. No CHECK. */
     status: text('status').notNull(),
@@ -2265,7 +2669,7 @@ export const productProposals = sqliteTable(
 /**
  * Agreement acceptances (AECI-1362, E2.4; `VENDOR_SIGNUP_PROCESS.md` §4, decisions 3, 9
  * and 17). One row is one acceptance of one version of one legal agreement: the vendor
- * terms at claim (`source = 'claim'`) or the Managed plan agreement at Stripe checkout
+ * terms at claim (`source = 'claim'`) or the Managed Plan Agreement at Stripe checkout
  * (`source = 'checkout'`). This table IS the acceptance record. `licenses.terms_version`
  * is only a pointer to the version a license was sold under.
  *
@@ -2289,7 +2693,12 @@ export const productProposals = sqliteTable(
  * replayed checkout webhook fail its batch instead of writing a second acceptance.
  *
  * Domain state: every insert carries its `agreement.accepted` audit row in the same
- * `db.batch`. Append-only: nothing updates or deletes a row. No `relations()` entry.
+ * `db.batch`. Append-only but for the 90-day evidence sweep (AECI-1636) and the legal
+ * retention prune (AECI-1638, `lib/legal-retention-prune.ts`), which deletes a row six
+ * years after the vendor account ends, or five after its grant ends if later. AECI-1914: no
+ * row is kept forever. A claim never approved goes six years after its rejection, a row with
+ * no vendor and no claim six years after acceptance, and a row whose vendor row is gone six
+ * years after its `vendor.deleted` audit row. No `relations()` entry.
  */
 export const agreementAcceptances = sqliteTable(
   'agreement_acceptances',
@@ -2400,9 +2809,11 @@ export const agreementAcceptances = sqliteTable(
  * No CHECK on `document` or `expedited_reason`, the house rule for enum-like text
  * (`agreement_acceptances.document` above): Zod owns the vocabulary, and a CHECK change
  * on D1 is a table recreate (`docs/migrations.md` §0). No FK: `published_by` is a
- * `profiles.id`, as `listing_requests.resolved_by`. The one writer is
- * `routes/admin-legal-versions.ts`, whose insert carries its `legal_version.published`
- * audit row in the same `db.batch`. Nothing updates or deletes a row yet.
+ * `profiles.id`, as `listing_requests.resolved_by`. The insert is
+ * `routes/admin-legal-versions.ts`, which carries its `legal_version.published` audit row
+ * in the same `db.batch`. Since AECI-1870 the daily `legal_first_effective_notice` job
+ * also stamps `first_effective_notice_enqueued_at`, with its own audit row in its batch.
+ * Nothing deletes a row.
  */
 export const legalVersions = sqliteTable(
   'legal_versions',
@@ -2419,7 +2830,7 @@ export const legalVersions = sqliteTable(
     summaryJson: text('summary_json').notNull(),
     material: integer('material', { mode: 'boolean' }).notNull(),
     requiresAcceptance: integer('requires_acceptance', { mode: 'boolean' }).notNull(),
-    /** `LEGAL_EXPEDITED_REASONS`: `law` | `error`. Vendor Terms only. No CHECK. */
+    /** `LEGAL_EXPEDITED_REASONS`: `law` | `error`. Vendor Terms or (AECI-1969) a policy only. No CHECK. */
     expeditedReason: text('expedited_reason'),
     pdfKey: text('pdf_key').notNull(),
     /** 64 lowercase hex characters. */
@@ -2434,8 +2845,144 @@ export const legalVersions = sqliteTable(
     /** AECI-1620 fills it with the number of vendors queued. For a `terms` or `privacy`
      *  row (AECI-1637) it is the number of ACCOUNTS queued: the column keeps its name. */
     noticeVendorCount: integer('notice_vendor_count'),
+    /** ISO-8601. AECI-1870: when the daily `legal_first_effective_notice` job queued the
+     *  day-of notice for this row's moment (`legal-first-effective`). NULL until then, and
+     *  for good on a row that is not a first in-force version. Set with its
+     *  `legal_version.first_effective_notice_enqueued` audit row in one `db.batch`. */
+    firstEffectiveNoticeEnqueuedAt: text('first_effective_notice_enqueued_at'),
   },
   (t) => [uniqueIndex('legal_versions_document_version_key').on(t.document, t.version)],
+);
+
+/**
+ * The copyright notice log (AECI-1665, counsel Q38, `DATABASE_SCHEMA.md` §8.14,
+ * `ADMIN_PANEL_SPEC.md` §5.23). One row is one DMCA notice or one counter-notice we
+ * received. The Terms "Copyright complaints" section promises this log exists, and the
+ * repeat-infringer count on `/admin/users/:id` reads it (`lib/dmca-notices.ts`).
+ *
+ * `kind` is `notice` or `counter_notice`. A counter-notice names the notice it answers in
+ * `notice_id`. A notice has none. `action` is `pending`, `removed`, `disabled` or
+ * `no_action`. The restore clock of a counter-notice is computed by the API from
+ * `received_at`, never stored. `closed_at` starts the three-year retention, whose sweep is
+ * the named follow-up AECI-1905.
+ *
+ * No CHECK on `kind`, `action` or `restore_outcome`, the house rule for enum-like text
+ * (`legal_versions.document` above): Zod owns the vocabulary, and a CHECK change on D1 is a
+ * table recreate (`docs/migrations.md` §0). No FK. `account_id` is a `profiles.id` that the
+ * account-deletion batch nulls and the row stays (`AUTH_AND_RLS.md` §8, ruling 1A of
+ * 2026-11-17). `vendor_id`, `notice_id`, `created_by` and `updated_by` are plain ids too.
+ * The one writer is `routes/admin-dmca-notices.ts`: each insert and update carries its
+ * `dmca_notice.*` audit row in the same `db.batch`. Nothing deletes a row yet. Never public.
+ */
+export const dmcaNotices = sqliteTable(
+  'dmca_notices',
+  {
+    id: uuidPk(),
+    /** `DMCA_NOTICE_KINDS`: `notice` | `counter_notice`. No CHECK. */
+    kind: text('kind').notNull(),
+    /** On a counter-notice: the `dmca_notices.id` of the notice it answers. NULL on a notice. */
+    noticeId: text('notice_id'),
+    /** ISO-8601. The restore clock of a counter-notice counts from it. */
+    receivedAt: text('received_at').notNull(),
+    /** NULL when the notice did not give it: every notice is logged on receipt. */
+    submitterName: text('submitter_name'),
+    /** Email, postal address and phone, as given. NULL when the notice did not give it. */
+    submitterContact: text('submitter_contact'),
+    /** URLs or a description of the material. NULL when the notice did not identify it.
+     *  Required when `action` is `removed` or `disabled` (Zod and the route, no CHECK). */
+    contentIdentified: text('content_identified'),
+    /** On a notice: the copyrighted work claimed. */
+    workClaimed: text('work_claimed'),
+    /** A `profiles.id`, NO FK. Nulled by account deletion; the row stays. */
+    accountId: text('account_id'),
+    /** A `vendors.id`, NO FK. Set when the material is a vendor's logo or screenshot. */
+    vendorId: text('vendor_id'),
+    /** `DMCA_ACTIONS`: `pending` | `removed` | `disabled` | `no_action`. No CHECK. */
+    action: text('action').notNull().default('pending'),
+    /** ISO-8601. When the action was taken. */
+    actionAt: text('action_at'),
+    /** ISO-8601. Notice: the uploader was told. Counter-notice: sent on to the complainant. */
+    forwardedAt: text('forwarded_at'),
+    /** ISO-8601. Counter-notice: the complainant reported a court action. */
+    courtActionAt: text('court_action_at'),
+    /** `DMCA_RESTORE_OUTCOMES`: `restored` | `not_restored`. Counter-notice only. No CHECK. */
+    restoreOutcome: text('restore_outcome'),
+    /** ISO-8601. */
+    restoreOutcomeAt: text('restore_outcome_at'),
+    /** ISO-8601. Nothing more will happen. Retention counts three years from it. */
+    closedAt: text('closed_at'),
+    /** Operator notes. Never public. */
+    notes: text('notes'),
+    /** A `profiles.id`, NO FK. */
+    createdBy: text('created_by').notNull(),
+    createdAt: createdAt(),
+    /** A `profiles.id`, NO FK. */
+    updatedBy: text('updated_by').notNull(),
+    /** The race sentinel of the PATCH (`expected_updated_at`). */
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('dmca_notices_account_kind_idx')
+      .on(t.accountId, t.kind)
+      .where(sql`"account_id" IS NOT NULL`),
+    index('dmca_notices_notice_id_idx').on(t.noticeId),
+    index('dmca_notices_received_at_idx').on(t.receivedAt),
+  ],
+);
+
+/**
+ * Litigation holds (AECI-1638, counsel Q23a, `DATABASE_SCHEMA.md` §8.15, ADR 0058). One row
+ * is one hold an admin placed on `/admin/legal`. An open row (`released_at IS NULL`) stops
+ * the legal retention prune (`lib/legal-retention-prune.ts`):
+ *
+ *   - a `vendor` hold keeps that vendor's `audit_log` rows (`auditRowOfVendor`), its
+ *     `agreement_acceptances` and `license_grants`. Other rows go on schedule (ruling 55,
+ *     AECI-1970).
+ *   - a `global` hold keeps everything: the run deletes nothing.
+ *
+ * `scope` is `global` or `vendor`, with no CHECK (the house rule for enum-like text, a CHECK
+ * change on D1 is a table recreate, `docs/migrations.md` §0). `vendor_id` is a `vendors.id`,
+ * NULL on a global hold, with NO FK, so a vendor retraction never cascades into a legal
+ * record. The partial unique indexes hold the table to one open global hold and one open
+ * hold per vendor. A release stamps the three `released_*` columns. The legal prune deletes a
+ * row four years after its release, with its audit rows, because `reason` can name a person.
+ *
+ * Domain state: the one writer is `routes/admin-litigation-holds.ts`, and each insert and
+ * release carries its `litigation_hold.*` audit row in the same `db.batch` (ADR 0022). Those
+ * audit rows go only with their hold, four years after release. Never public.
+ */
+export const litigationHolds = sqliteTable(
+  'litigation_holds',
+  {
+    id: uuidPk(),
+    /** `LITIGATION_HOLD_SCOPES`: `global` | `vendor`. No CHECK. */
+    scope: text('scope').notNull(),
+    /** A `vendors.id`, NO FK. NULL on a global hold. */
+    vendorId: text('vendor_id'),
+    /** Why the hold was placed. Internal, never sent. */
+    reason: text('reason').notNull(),
+    /** The matter it serves, e.g. a Linear issue id or a case number. */
+    matterReference: text('matter_reference'),
+    /** A `profiles.id`, NO FK. */
+    placedBy: text('placed_by').notNull(),
+    /** ISO-8601. */
+    placedAt: text('placed_at').notNull(),
+    /** ISO-8601. NULL while the hold is open. */
+    releasedAt: text('released_at'),
+    /** A `profiles.id`, NO FK. */
+    releasedBy: text('released_by'),
+    releaseReason: text('release_reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('litigation_holds_open_global_idx')
+      .on(t.scope)
+      .where(sql`"released_at" IS NULL AND "scope" = 'global'`),
+    uniqueIndex('litigation_holds_open_vendor_idx')
+      .on(t.vendorId)
+      .where(sql`"released_at" IS NULL AND "vendor_id" IS NOT NULL`),
+    index('litigation_holds_placed_at_idx').on(t.placedAt),
+  ],
 );
 
 /**
@@ -2514,9 +3061,11 @@ export const legalNoticeReaderDeliveries = sqliteTable(
  * Sign-in acceptances of a Terms of Service version (AECI-1637, counsel Q34, ruling 12;
  * `DATABASE_SCHEMA.md` §8.6k). Signing in is the acceptance (ruling of 2026-11-13): the
  * login page shows one line beside the sign-in buttons, and one row is one account holder
- * signing in while one Terms version was in force. Written for every Terms version in
- * force, whatever its `requires_acceptance` flag. For a version published with the flag,
- * this row is the moment it starts to apply to that account.
+ * signing in while one Terms version was in force. A version published with
+ * `requires_acceptance` reduces rights: at the first sign-in after it an existing account
+ * gets no line row and ticks a box instead (counsel Q63, ruling 53), and the tick writes the
+ * row with the box label and `checkbox_default_unticked = 1`. That row is the moment the
+ * version starts to apply to that account.
  *
  * EVIDENCE, NOT AN ACCOUNT LINK (ruling 1 of 2026-11-13, the vendor rule). `profile_id` has
  * NO FK to `profiles`, so the row survives the account's deletion, and keeps the user, the
@@ -2530,9 +3079,11 @@ export const legalNoticeReaderDeliveries = sqliteTable(
  * the account holder could read. The unique `(profile_id, document, version)` index keeps
  * it once per account per version: a racing second sign-in fails its batch whole.
  *
- * Domain state: the one writer, `lib/reader-legal-acceptance.ts` (called from
- * `POST /api/auth/profile/ensure`), inserts with its `terms.accepted` audit row in one
- * `db.batch`. Append-only but for the evidence sweep. Never pruned (`NEVER_PRUNED`).
+ * Domain state: one module writes it, `lib/reader-legal-acceptance.ts`, called from
+ * `POST /api/auth/profile/ensure` (the line row) and `POST /api/auth/terms/accept` (the
+ * tick-box row). Each inserts with its `terms.accepted` audit row in one `db.batch`. Append-only but for the evidence sweep. The legal retention prune
+ * (`lib/legal-retention-prune.ts`, AECI-1718) deletes a row six years after the account's
+ * `account.deleted` audit row, once the profile is gone.
  */
 export const termsAcceptances = sqliteTable(
   'terms_acceptances',
@@ -2554,13 +3105,15 @@ export const termsAcceptances = sqliteTable(
     ip: text('ip'),
     /** Truncated to 512 characters. Nulled 90 days after `accepted_at`. */
     userAgent: text('user_agent'),
-    /** The exact line shown beside the sign-in buttons (`SIGN_IN_TERMS_LINE`). The name
-     *  is the vendor table's: there is no box. */
+    /** The exact text the reader agreed to: the line beside the sign-in buttons
+     *  (`SIGN_IN_TERMS_LINE`), or on a tick-box row the box label (`TERMS_CHANGE_BOX_LABEL`,
+     *  ruling 53). The name is the vendor table's. */
     checkboxLabel: text('checkbox_label').notNull(),
     /** SHA-256 (lowercase hex, UTF-8) of `checkbox_label`. */
     checkboxLabelSha256: text('checkbox_label_sha256').notNull(),
-    /** Always 0: there is no box (the sign-in is the act). 1 would mean an unticked box was
-     *  shown, kept for the counsel fallback (`LEGAL_COUNSEL_RECORD.md`, Q34). */
+    /** 0 on a line row: no box, the sign-in is the act. 1 on a tick-box row: the reader
+     *  ticked a box that started unticked, at the first sign-in after a version that reduces
+     *  their rights (counsel Q63, ruling 53, `POST /api/auth/terms/accept`). */
     checkboxDefaultUnticked: integer('checkbox_default_unticked', { mode: 'boolean' }).notNull(),
     /** The published version's `legal_versions.pdf_sha256`. NULL with `legal_version_id`. */
     pdfSha256: text('pdf_sha256'),
@@ -3128,11 +3681,13 @@ export const claimThreadReads = sqliteTable(
 /**
  * First-use acknowledgments of the private-thread rules (AECI-1616, counsel Q9,
  * `STAGE_2_ATTESTATIONS_SPEC.md` §15.17). One row per company, per integration,
- * per other company: the acknowledgment names the company the messages go to, and
- * a co-owned endpoint can give two rows on one integration different counterparties
- * (ruled 2026-11-06). Written in the batch of the company's first post to that
- * company on that integration, with one `thread.acknowledged` audit row. A post
- * with no row and no acknowledgment answers `409 THREAD_ACK_REQUIRED`.
+ * per other company, per accepted text version: the acknowledgment names the
+ * company the messages go to, and a co-owned endpoint can give two rows on one
+ * integration different counterparties (ruled 2026-11-06). Written in the batch of
+ * the company's first post to that company on that integration, with one
+ * `thread.acknowledged` audit row. A row older than `THREAD_ACK_MATERIAL_SINCE` no
+ * longer counts, so the next first post writes a new row (AECI-1641). A post with
+ * no counting row and no acknowledgment answers `409 THREAD_ACK_REQUIRED`.
  *
  * **No FK on `vendor_id`, `other_vendor_id` or `integration_id`.** The row is the
  * record that a company accepted the rules. It must outlive a deleted integration
@@ -3153,10 +3708,13 @@ export const claimThreadAcknowledgments = sqliteTable(
     acknowledgedAt: text('acknowledged_at').notNull(),
   },
   (t) => [
+    // AECI-1641: the version is in the key, so a material bump adds a new row and
+    // keeps the older acceptance on record.
     uniqueIndex('claim_thread_acknowledgments_key').on(
       t.vendorId,
       t.integrationId,
       t.otherVendorId,
+      t.textVersion,
     ),
     // The account-erasure null.
     index('claim_thread_acknowledgments_profile_idx').on(t.profileId),
@@ -3374,6 +3932,14 @@ export const fieldHides = sqliteTable(
     clearKind: text('clear_kind'),
     /** Shown to the vendor on a restore. NULL on a vendor edit. */
     clearReason: text('clear_reason'),
+    /**
+     * AECI-2315. `json_quote()` of the live value when the hide was set, written in SQL
+     * from the record in the same INSERT. The public read masks only while the live
+     * value still equals it, so a new value (a promote, on an AECi-held record) ends the
+     * hide without promote touching this table. NULL on a hide set before AECI-2315:
+     * that hide masks until it is cleared, as before.
+     */
+    hiddenValue: text('hidden_value'),
   },
   (t) => [
     uniqueIndex('field_hides_active_key')
@@ -3713,6 +4279,29 @@ export const pageViews = sqliteTable(
     // arrival UPDATE narrows by `created_at` instead of indexing this column.
     turnstileVerdict: text('turnstile_verdict'),
 
+    // AECI-1713 (epic AECI-1711). What the browser reported about this page load:
+    // `ran` (our page script ran) or `interacted` (a person then touched the page),
+    // `BROWSER_EVIDENCE_VALUES` in `@aeci/shared`. Only `interacted` is the planned
+    // human floor. `ran` is not human evidence (AECI-1710 Phase 0: crawlers run our
+    // bundle). A `browser-spa` row is written with `ran`, because the insert is itself
+    // proof the script ran. An `ssr-arrival` row starts NULL and is upgraded by
+    // `POST /api/page-views/browser-evidence`, matched on `cf_ray`. Upgrade only:
+    // NULL -> `ran` -> `interacted`, never back.
+    //
+    // NULL = no report arrived, or none was collected: a privacy-signal row (the
+    // column is in `PRIVACY_NULLED`), a held region, or any row written before
+    // migration 0127. Never backfilled.
+    //
+    // No CHECK constraint and no index, for the reasons `client_verdict` above
+    // records. A CHECK here made drizzle-kit emit a full `__new_page_views` recreate
+    // (tried and discarded in AECI-1713), whose DROP fires ON DELETE CASCADE
+    // (`docs/migrations.md` §0). The two words are enforced by
+    // `BrowserEvidencePostSchema` and by the handler, which writes only them.
+    browserEvidence: text('browser_evidence'),
+    // ISO server time of the last accepted report: the insert time on a `browser-spa`
+    // row, the UPDATE time on an upgrade. Never the browser's clock.
+    browserEvidenceAt: text('browser_evidence_at'),
+
     // NOTE: `user_id`, `session_id` and `profile_role` were dropped by AECI-585
     // (§13 D7). All three were declared at init and never written by any code path,
     // and the decision was to drop rather than fill: there is no client-side session
@@ -3786,6 +4375,18 @@ export const pageViews = sqliteTable(
     index('page_views_operator_pair_idx')
       .on(t.userAgentHash, t.cfAsn, t.createdAt)
       .where(sql`"is_operator" = 1`),
+    // AECI-818 — the search console's crawled-path read (`readLastFetchByPath` in
+    // `lib/seo-queue.ts`), run on every `/api/admin/seo/queue` request and by the
+    // 00:15 snapshot. It groups crawler rows by `(bot_name, concrete_path)` back to
+    // `CONCRETE_PATH_SINCE`. Without this index the only seek is
+    // `page_views_bot_idx`, and `is_bot = 1` is most of the table, so the read
+    // range-scanned nearly every bot row. COVERING (every column the read touches)
+    // and PARTIAL, so the write cost lands only on bot rows that carry a concrete
+    // path. The read spells `is_bot = 1` as a literal: a bound `?` would not let
+    // SQLite prove the index's WHERE.
+    index('page_views_crawl_path_idx')
+      .on(t.botName, t.concretePath, t.createdAt, t.cfVerifiedBotCategory)
+      .where(sql`"is_bot" = 1 AND "concrete_path" IS NOT NULL`),
     // AECI-743 — the constraint that makes the de-duplication atomic, plus the
     // seek ingest uses to probe the current and previous bucket for its metric.
     // UNIQUE is the load-bearing word: `ON CONFLICT DO NOTHING` against it settles
@@ -3891,6 +4492,129 @@ export const pageViewsArchiveDays = sqliteTable('page_views_archive_days', {
   archivedAt: text('archived_at').notNull(),
 });
 
+// ===========================================================================
+// Plan-change ranking evidence (AECI-1621, ADR 0056, DATABASE_SCHEMA.md §9.16)
+//
+// Log-class and exempt from the §26.1 audit-in-batch invariant under ADR 0022: the
+// license write's own `audit_log` row records the event, and this row only schedules
+// the evidence snapshot. Inserted by `assemble()` in `lib/license.ts`, in the SAME
+// batch as the license change, so no plan start or end can miss its row. The sweep
+// (`lib/plan-snapshot-sweep.ts`) writes each snapshot to R2 under `evidence/` and
+// stamps `r2_key`. Rows are never deleted: the R2 objects sit under a 4-year bucket
+// lock, and this ledger is how an operator finds them.
+// ===========================================================================
+
+/**
+ * One scheduled ranking snapshot of one product, taken because a live license reached
+ * it (`kind = 'start'`) or left it (`kind = 'end'`). Each move inserts two rows: the
+ * `event` row, due at once, and the `followup` row, due 30 days later. No FK: a
+ * product can be retracted, and its evidence must outlive it.
+ *
+ * No CHECK on `kind` or `phase`: SQLite cannot ALTER a CHECK, so a new value would need
+ * a table recreate (`docs/migrations.md` §0). The TypeScript unions are the guard.
+ */
+export const planChangeSnapshots = sqliteTable(
+  'plan_change_snapshots',
+  {
+    id: uuidPk(),
+    /** A `products.id`, NO FK. */
+    productId: text('product_id').notNull(),
+    kind: text('kind').notNull().$type<'start' | 'end'>(),
+    /** The license that reached or left the product. A `licenses.id`, NO FK. */
+    licenseId: text('license_id').notNull(),
+    /** The license write's audit action, e.g. `license.lapsed`. */
+    cause: text('cause').notNull(),
+    /** ISO-8601. The license write's `now`. */
+    eventAt: text('event_at').notNull(),
+    phase: text('phase').notNull().$type<'event' | 'followup'>(),
+    /** ISO-8601. `event_at` for the event row, `event_at` + 30 days for the follow-up. */
+    dueAt: text('due_at').notNull(),
+    /** The snapshot's R2 key in `UPLOADS`. NULL until the sweep writes it. */
+    r2Key: text('r2_key'),
+    /** ISO-8601. When the sweep confirmed the object. */
+    writtenAt: text('written_at'),
+    /** Failed sweep attempts. */
+    attempts: integer('attempts').notNull().default(0),
+    /** The last failure's message, truncated. Cleared on success. */
+    lastError: text('last_error'),
+  },
+  (t) => [
+    // The sweep: `r2_key IS NULL AND due_at <= now ORDER BY due_at`.
+    index('plan_change_snapshots_r2_key_due_at_idx').on(t.r2Key, t.dueAt),
+    // The runbook read: one product's snapshots by date.
+    index('plan_change_snapshots_product_event_at_idx').on(t.productId, t.eventAt),
+  ],
+);
+
+// ===========================================================================
+// The acceptance chain (AECI-1680, ADR 0057, DATABASE_SCHEMA.md §9.17)
+//
+// Log-class and exempt from the §26.1 audit-in-batch invariant under ADR 0022: they
+// record what the nightly export wrote to R2, and the acceptance and grant writes
+// carry their own `audit_log` rows. Written only by `lib/acceptance-chain-export.ts`,
+// after R2 confirmed the night's file. Never pruned. The R2 files are the evidence:
+// the verify command (`ops:verify-acceptance-chain`) walks R2 and never trusts these
+// tables, so editing them only causes a re-export.
+// ===========================================================================
+
+/**
+ * One row per nightly chain file under `evidence/acceptance-chain/` in `UPLOADS`. `seq`
+ * is the primary key, so a second run for the same file trips it.
+ *
+ * `tsa_status` is the DigiCert RFC 3161 timestamp's state: `granted` (the token is in R2
+ * at `tsa_key`), `failed` (the request failed, and a later run retries it) or `pending`
+ * (not asked yet). No CHECK: a CHECK change on D1 is a table recreate
+ * (`docs/migrations.md` §0). The TypeScript union is the guard.
+ */
+export const acceptanceChainExports = sqliteTable(
+  'acceptance_chain_exports',
+  {
+    /** 1, 2, 3, … The file's place in the chain. */
+    seq: integer('seq').primaryKey(),
+    /** `YYYY-MM-DD`, UTC. The night the file was written. */
+    day: text('day').notNull(),
+    /** The file's R2 key in `UPLOADS`. */
+    objectKey: text('object_key').notNull(),
+    /** Lowercase hex SHA-256 of the file bytes. The next file's `prev_sha256`. */
+    sha256: text('sha256').notNull(),
+    /** The previous file's SHA-256. NULL at seq 1. */
+    prevSha256: text('prev_sha256'),
+    /** SHA-256 over every live row's `table:id:fingerprint` line, sorted. */
+    stateSha256: text('state_sha256').notNull(),
+    /** Entries in the file: changed rows plus tombstones. 0 on a quiet night. */
+    entries: integer('entries').notNull(),
+    tsaStatus: text('tsa_status').notNull().$type<'pending' | 'granted' | 'failed'>(),
+    /** The timestamp token's R2 key. NULL until DigiCert granted one. */
+    tsaKey: text('tsa_key'),
+    /** ISO-8601. When R2 confirmed the file. */
+    exportedAt: text('exported_at').notNull(),
+  },
+  (t) => [
+    // The backfill read: the latest files whose timestamp is not granted.
+    index('acceptance_chain_exports_tsa_status_idx').on(t.tsaStatus, t.seq),
+  ],
+);
+
+/**
+ * The last fingerprint exported for each acceptance and grant row. It drives the
+ * nightly diff and nothing else: the verify command reads the fingerprints from R2.
+ * `deleted` is 1 once a tombstone was written for the row.
+ */
+export const acceptanceChainRows = sqliteTable(
+  'acceptance_chain_rows',
+  {
+    /** `agreement_acceptances` | `license_grants`. */
+    tableName: text('table_name').notNull(),
+    rowId: text('row_id').notNull(),
+    /** Lowercase hex SHA-256 of the row's hashed columns (`lib/acceptance-chain.ts`). */
+    fingerprint: text('fingerprint').notNull(),
+    /** The chain file that last carried this row. */
+    seq: integer('seq').notNull(),
+    deleted: integer('deleted', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.tableName, t.rowId] })],
+);
+
 export const statsCache = sqliteTable('stats_cache', {
   key: text('key').primaryKey(),
   value: text('value', { mode: 'json' }).$type<unknown>().notNull(),
@@ -3929,9 +4653,12 @@ export const metricsDaily = sqliteTable(
   'metrics_daily',
   {
     /** `YYYY-MM-DD`, UTC. Text, so it sorts lexically = chronologically and can be
-     *  compared directly against `substr(created_at, 1, 10)` elsewhere. */
+     *  compared directly against `substr(created_at, 1, 10)` elsewhere. The search
+     *  ingest's daily and 28-day keys are the exception: their day is Google's or
+     *  Bing's Pacific date (AECI-820, AECI-821, `SEARCH_INGEST_METRIC_KEYS`). */
     day: text('day').notNull(),
-    /** One of `ADMIN_SNAPSHOT_METRIC_KEYS` (`@aeci/shared`). Deliberately NOT a
+    /** One of `ADMIN_SNAPSHOT_METRIC_KEYS` or, since AECI-820,
+     *  `SEARCH_INGEST_METRIC_KEYS` (`@aeci/shared`). Deliberately NOT a
      *  CHECK constraint: the whole point of the key-value shape is that a new
      *  metric costs no migration, and a SQLite CHECK change forces a table rebuild. */
     metric: text('metric').notNull(),
@@ -4346,6 +5073,7 @@ export const notificationPreferences = sqliteTable(
 //
 // DOMAIN state: the person told us these facts, so every change writes its
 // `audit_log` row in the same `db.batch` (`routes/account.ts`, `profile.updated`).
+// That row names the touched answers and never holds their values (AECI-1869).
 // Side tables rather than columns on `profiles`, for the same reason as
 // `notification_preferences` above: a later change to `profiles` must not force
 // a drizzle-kit recreate (`docs/migrations.md` §0). The reverse hazard holds too.
@@ -4384,6 +5112,13 @@ export const profileDetails = sqliteTable('profile_details', {
   onboardingCompletedAt: text('onboarding_completed_at'),
   /** Set when the user chose "Skip for now". */
   onboardingSkippedAt: text('onboarding_skipped_at'),
+  /** AECI-2208: the "How did you find AEC Integrations?" channel from About you
+   *  (`FoundViaSchema`, no CHECK), or null when not answered (`docs/ANALYTICS.md`
+   *  §11b). Audited by value in `profile.updated` (AECI-2208 ruling 1). */
+  foundVia: text('found_via'),
+  /** AECI-2208: the follow-up answer, at most 200 characters, only for a channel
+   *  that takes one. Never in an event, audit metadata or the PostHog Logs forward. */
+  foundViaDetail: text('found_via_detail'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -5555,11 +6290,13 @@ export const connectorEvidencedPairs = sqliteTable(
      *  (`routes/vendor-integration-claims.ts`, AECI-1089) for the owner, on any plan
      *  since AECI-1663. */
     claimedAt: text('claimed_at'),
-    /** Who created the row. Always `'aeci'` today, because vendor create stays
-     *  closed on connector-powered rows (`STAGE_2_SPEC.md` §8.10(8), ruling 1).
-     *  It exists so the vendor-held predicate reads identically on both tables,
-     *  and because the ops lanes' `notVendorHeldSql` switches on only when
-     *  both `claimed_at` and `origin` exist. Enforced by the hand-written CHECK. */
+    /** Who created the row: `'aeci'` from promote, or `'vendor'` when a Sync Service
+     *  added its own pair (AECI-2040, `routes/vendor-sync-service-pair-create.ts`).
+     *  Every other vendor create stays closed on connector-powered rows
+     *  (`STAGE_2_SPEC.md` §8.10(8), ruling 1, reopened for Sync Services only). The
+     *  vendor-held predicate reads it identically on both tables, and the ops lanes'
+     *  `notVendorHeldSql` switches on only when both `claimed_at` and `origin` exist.
+     *  Enforced by the hand-written CHECK. */
     origin: text('origin').notNull().default('aeci'),
     /** When the pair was retired, or NULL while it is live. Written only by the
      *  retire routes (AECI-1091); promote never writes it. Every count, id set and
@@ -5570,6 +6307,11 @@ export const connectorEvidencedPairs = sqliteTable(
     /** Who retired the pair: `'owner'` or `'aeci'`. NULL while live. Enforced by
      *  the hand-written column CHECK in 0049. */
     retiredBy: text('retired_by'),
+    /** When an endpoint vendor's veto took the pair off the public site (AECI-2042),
+     *  or NULL. Same rule as `integrations.vetoed_at`: denormalised from
+     *  `sync_service_pair_vetoes`, filtered by `liveEvidencedPairWhere`, and a promote
+     *  fence. Plain ADD COLUMN, no CHECK. */
+    vetoedAt: text('vetoed_at'),
 
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -5895,6 +6637,22 @@ export const claimsRelations = relations(claims, ({ one, many }) => ({
     relationName: 'ClaimCreatedByVendor',
   }),
   attestations: many(attestations),
+  // AECI-2039: the owner's answer on a Sync Service pair's flow.
+  ownerAnswers: many(claimOwnerAnswers),
+  // AECI-2139: AECi's correction of this flow. Named, because the table holds a second
+  // FK into `claims` (`replacement_claim_id`) that no read joins.
+  aeciCorrections: many(claimAeciCorrections, { relationName: 'ClaimAeciCorrection' }),
+}));
+export const claimOwnerAnswersRelations = relations(claimOwnerAnswers, ({ one }) => ({
+  claim: one(claims, { fields: [claimOwnerAnswers.claimId], references: [claims.id] }),
+  vendor: one(vendors, { fields: [claimOwnerAnswers.vendorId], references: [vendors.id] }),
+}));
+export const claimAeciCorrectionsRelations = relations(claimAeciCorrections, ({ one }) => ({
+  claim: one(claims, {
+    fields: [claimAeciCorrections.claimId],
+    references: [claims.id],
+    relationName: 'ClaimAeciCorrection',
+  }),
 }));
 export const attestationsRelations = relations(attestations, ({ one }) => ({
   claim: one(claims, { fields: [attestations.claimId], references: [claims.id] }),
@@ -6068,6 +6826,11 @@ export const connectorPairsRelations = relations(connectorPairs, ({ one, many })
 
 export const schema = {
   healthCheck,
+  // AECI-2042. No relations entries: every read joins explicitly.
+  syncServicePairVetoes,
+  syncServicePairContests,
+  // AECI-2192.
+  syncServiceVetoObjections,
   vendorSuspensions,
   vendorAbuseCostEntries,
   vendorTerminationRefunds,
@@ -6084,6 +6847,8 @@ export const schema = {
   productVersions,
   claims,
   attestations,
+  claimOwnerAnswers,
+  claimAeciCorrections,
   productCategories,
   productAudiences,
   productPhases,
@@ -6101,6 +6866,8 @@ export const schema = {
   licenseGrants,
   agreementAcceptances,
   legalVersions,
+  dmcaNotices,
+  litigationHolds,
   legalNoticeDeliveries,
   vendorSeatInvites,
   workflowInstances,
@@ -6150,6 +6917,8 @@ export const schema = {
   taxonomyDataObjectsRelations,
   claimsRelations,
   attestationsRelations,
+  claimOwnerAnswersRelations,
+  claimAeciCorrectionsRelations,
   productVersionsRelations,
   productCategoriesRelations,
   productAudiencesRelations,

@@ -1,5 +1,7 @@
 /**
- * The twenty-five cron expressions the API Worker is triggered on, in one place.
+ * The twenty-nine cron expressions the API Worker is triggered on, in one place. Since
+ * AECI-1870 they drive thirty-one jobs: `RETENTION_CRON` starts two, and so does
+ * `PROTEST_REMINDER_CRON`.
  *
  * They used to live as module-private constants in `scheduled.ts`, which was fine
  * while `scheduled.ts` was the only reader. `GET /api/admin/system` (AECI-580 /
@@ -11,7 +13,7 @@
  *
  * **Every value MUST stay byte-equal to the matching `triggers.crons` entry in
  * `apps/api/wrangler.jsonc`** (staging, demo and production each declare the same
- * twenty-five, and `cron-schedules.spec.ts` asserts it). `scheduled.ts` `switch`es on
+ * twenty-nine, and `cron-schedules.spec.ts` asserts it). `scheduled.ts` `switch`es on
  * `controller.cron`, so a mismatch silently stops dispatching the job — the
  * failure mode these comments have always warned about.
  *
@@ -82,7 +84,14 @@ export const SNAPSHOT_CRON = '15 0 * * *';
  *  landed rather than trusting the schedule), and it keeps the prune an hour
  *  clear of the 04:00 data-quality suite. Queue-less: a skipped or truncated run
  *  is simply re-attempted tomorrow, and automatic retries are the last thing a
- *  destructive job should have. */
+ *  destructive job should have.
+ *
+ *  **Two jobs, one expression (AECI-1638).** The same tick then enqueues the legal
+ *  retention prune (`legal-retention-prune`, `lib/legal-retention-prune.ts`) on
+ *  `RECONCILE_QUEUE`. `scheduled.ts` matches this string once and its case starts both
+ *  jobs, so they cannot drift apart. The legal prune is queued, unlike the 400-day one,
+ *  because each run is one atomic batch bounded by its cutoff and guarded by sentinels:
+ *  a retry re-plans against the current state and cannot over-delete (ADR 0058). */
 export const RETENTION_CRON = '0 3 * * *';
 
 /** Daily §23.1 data-quality suite (AECI-241 / Phase 7.6). 04:00 UTC — the §23.1
@@ -130,11 +139,24 @@ export const RECONCILE_CRON = '*/15 * * * *';
  *  then purges the `sitemap` edge tag once. A clean tick costs two KV reads.
  *
  *  **Why its own expression.** The issue asked for the existing `*` `/15` slot, but
- *  two jobs can never share an expression: `scheduled.ts` switches on the raw
- *  `controller.cron` string. The 7-minute offset also keeps it out of the minute-0
+ *  two switch cases can never share an expression: `scheduled.ts` switches on the raw
+ *  `controller.cron` string. (One case may start two jobs, as `RETENTION_CRON` does.) The 7-minute offset also keeps it out of the minute-0
  *  daily slots, so the 05:00 backstop that marks it dirty is rebuilt at 05:07.
  *  Queue-backed on `RECONCILE_QUEUE`, which already dispatches on `message.job`. */
 export const SITEMAP_REBUILD_CRON = '7-59/15 * * * *';
+
+/** The plan-change snapshot sweep (AECI-1621, ADR 0056). **Every 15 minutes, at
+ *  minute 11, 26, 41 and 56.** It writes the due ranking-evidence snapshots of
+ *  `plan_change_snapshots` to R2 under `evidence/plan-snapshots/`, so a plan start or
+ *  end is snapshotted within about 15 minutes, and its follow-up 30 days later.
+ *
+ *  **Why its own expression.** Two switch cases can never share one (`scheduled.ts`
+ *  switches on the raw `controller.cron`), and minute 11 is clear of the `*` `/15`, `7-59/15` and
+ *  minute-0 slots. The account cap is 250 cron triggers on Workers Paid, and this Worker
+ *  declares 29 per tier, 87 across its three tiers (counted 2026-12-01, AECI-2065).
+ *  Queue-backed on `RECONCILE_QUEUE`, which already dispatches on `message.job`. A retry is safe: a written row is no
+ *  longer due, and an object already in R2 is adopted, never overwritten. */
+export const PLAN_SNAPSHOT_CRON = '11-59/15 * * * *';
 
 /** WAF firewall-event poll (AECI-262 / §15.1). **Every hour** at minute 0 — it
  *  reads the *previous clock hour* of `firewallEventsAdaptiveGroups` from
@@ -264,6 +286,10 @@ export const CLAIM_STALE_CRON = '25 */6 * * *';
  * read over `integration_field_challenges_protest_idx` and a handful of fail-open
  * emails. A missed day costs one day of lead time, and the next run inside the window
  * sends what this one missed.
+ *
+ * AECI-1870: the same tick runs `legal_first_effective_notice`. 12:00 UTC is the moment a
+ * legal version takes effect (`LEGAL_EFFECTIVE_HOUR_UTC`), so the day-of notice queues
+ * within seconds of it. It adds a job but no trigger.
  */
 export const PROTEST_REMINDER_CRON = '0 12 * * *';
 
@@ -409,6 +435,45 @@ export const BRAND_ASSET_REMOVAL_CRON = '0 16 * * *';
 export const ACCEPTANCE_EVIDENCE_REMOVAL_CRON = '0 17 * * *';
 
 /**
+ * Daily acceptance chain export (AECI-1680, ADR 0057; `DATABASE_SCHEMA.md` §9.17).
+ * **18:00 UTC**, the next free daily slot after the 17:00 acceptance evidence removal, so
+ * a night's file already carries that day's removals. It writes the SHA-256 fingerprints
+ * of every `agreement_acceptances` and `license_grants` row that changed to the `UPLOADS`
+ * bucket under `evidence/acceptance-chain/`, hash-chained to the previous night's file,
+ * and asks DigiCert for an RFC 3161 timestamp of the file.
+ *
+ * Queue-backed on `RECONCILE_QUEUE`, the `plan_snapshot` precedent: the consumer
+ * dispatches on `message.job`, so nothing new is provisioned. A retry is safe: a file
+ * already in R2 is adopted, never overwritten, and the ledger's `seq` primary key refuses
+ * a second row for one night.
+ */
+export const ACCEPTANCE_CHAIN_CRON = '0 18 * * *';
+
+/**
+ * Weekly search ingest (AECI-820 / `ADMIN_PANEL_SPEC.md` §5.24.10). **Sundays at
+ * 22:00 UTC: `0 22 * * 1`.**
+ *
+ * ⚠️ Cloudflare's day-of-week is 1 = Sunday (see {@link ASN_REGISTRY_CRON}), so `1`
+ * here IS Sunday. Written numerically for the same round-trip reason.
+ *
+ * Why Sunday 22:00. The figures do not depend on the hour: Google finalises a day
+ * two to three days late, so the run's windows end three Pacific days back
+ * whenever it fires. 22:00 UTC is 14:00 or 15:00 in California, well after
+ * Google's Pacific midnight. Nothing reads the keys at a fixed hour after the
+ * run: `/admin/seo` reads them on request. The weekly SEO email the hour was once
+ * chosen for was dropped on 2026-11-24 (AECI-819, `ADMIN_PANEL_SPEC.md` §5.24.9).
+ * The hourly WAF poll also fires at 22:00, under its own expression, so the two
+ * never share a `switch` case.
+ *
+ * Queue-backed on `RECONCILE_QUEUE`, the `sitemap_rebuild` precedent: the consumer
+ * dispatches on `message.job`, so nothing new is provisioned. A retry is safe: every
+ * write is an upsert on `(day, metric)`, and a re-pull writes Google's current
+ * figure. One run is six requests, more only on a retry or a full page
+ * (`lib/search-ingest.ts`), far inside Google's 1,200 a minute.
+ */
+export const SEARCH_INGEST_CRON = '0 22 * * 1';
+
+/**
  * Every cron, in schedule order, keyed by the `AdminCronJob` id. `Record<…>` so
  * adding a member to the shared enum without adding a schedule here is a type
  * error rather than a row that quietly vanishes from the System screen.
@@ -440,6 +505,15 @@ export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
   'vendor-claim-nudge': VENDOR_CLAIM_NUDGE_CRON,
   'brand-asset-removal': BRAND_ASSET_REMOVAL_CRON,
   'acceptance-evidence-removal': ACCEPTANCE_EVIDENCE_REMOVAL_CRON,
+  'plan-snapshot': PLAN_SNAPSHOT_CRON,
+  'acceptance-chain': ACCEPTANCE_CHAIN_CRON,
+  // AECI-1638: no trigger of its own. The 03:00 `RETENTION_CRON` case enqueues it after
+  // the 400-day prune, so it shares that expression (`scheduled.ts`).
+  'legal-retention-prune': RETENTION_CRON,
+  'search-ingest': SEARCH_INGEST_CRON,
+  // AECI-1870: no trigger of its own. The 12:00 `PROTEST_REMINDER_CRON` case runs it after
+  // the protest reminder, so it shares that expression (`scheduled.ts`).
+  'legal-first-effective-notice': PROTEST_REMINDER_CRON,
 };
 
 /**
@@ -479,6 +553,11 @@ export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
   vendor_claim_nudge: 'vendor-claim-nudge',
   brand_asset_removal: 'brand-asset-removal',
   acceptance_evidence_removal: 'acceptance-evidence-removal',
+  plan_snapshot: 'plan-snapshot',
+  acceptance_chain: 'acceptance-chain',
+  legal_retention: 'legal-retention-prune',
+  search_ingest: 'search-ingest',
+  legal_first_effective_notice: 'legal-first-effective-notice',
 };
 
 /** Display/iteration order for the System screen — chronological through the UTC
@@ -488,7 +567,9 @@ export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
  *  AECI-1136 but keeps its old slot among the sub-daily jobs, so the screen's
  *  order did not move. The weekly `asn-registry` sits at its 02:00
  *  slot in that same day-ordering rather than in a section of its own; its row
- *  carries the schedule, so "Mondays" is already visible beside it. Matches
+ *  carries the schedule, so "Mondays" is already visible beside it. The weekly
+ *  `search-ingest` (Sundays 22:00) sits after the 18:00 `acceptance-chain` for the
+ *  same reason. Matches
  *  `POST_LAUNCH_MONITORING.md` §1a. */
 export const CRON_JOBS: readonly AdminCronJob[] = [
   'metrics-snapshot',
@@ -497,6 +578,7 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'stripe-reconcile',
   'asn-registry',
   'retention-prune',
+  'legal-retention-prune',
   'data-quality',
   'analytics-digest',
   'moderation-snapshot',
@@ -506,14 +588,18 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'attestation-notify',
   'entitlement-expiry',
   'protest-reply-reminder',
+  'legal-first-effective-notice',
   'gsc-inspect',
   'claim-owner-fallback',
   'request-confirmation-expiry',
   'vendor-claim-nudge',
   'brand-asset-removal',
   'acceptance-evidence-removal',
+  'acceptance-chain',
+  'search-ingest',
   'request-reconcile',
   'sitemap-rebuild',
+  'plan-snapshot',
   'waf-poll',
   'indexnow-drain',
   'claim-stale-check',

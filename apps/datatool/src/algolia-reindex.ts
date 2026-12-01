@@ -30,6 +30,7 @@ import {
   mechanismRank,
   type AlgoliaEnv,
 } from '@aeci/shared/algolia';
+import { connectorKindFor } from '@aeci/shared/api/connector-kind';
 import { discardResponseBody } from '@aeci/shared/response-drain';
 import {
   ALGOLIA_BATCH_MAX,
@@ -38,6 +39,7 @@ import {
 } from '@aeci/shared/algolia-batch';
 import {
   algoliaSortKey,
+  connectedProductNamesField,
   flattenTradeAliases,
   productSortFields,
 } from '@aeci/shared/algolia-records';
@@ -49,6 +51,7 @@ import {
 import { listingTierField, productListingTier, vendorListingTier } from '@aeci/shared/listing-tier';
 import {
   ddlHasRetiredColumn,
+  ddlHasVetoedColumn,
   EVIDENCED_PAIRS_DDL_QUERY,
   evidencedPairsDdlOrThrow,
   INTEGRATIONS_DDL_QUERY,
@@ -84,6 +87,16 @@ async function hasEvidencedRetiredColumn(db: D1Database): Promise<boolean> {
 async function hasRetiredColumn(db: D1Database): Promise<boolean> {
   const row = await db.prepare(INTEGRATIONS_DDL_QUERY).first<{ sql: string }>();
   return ddlHasRetiredColumn(integrationsDdlOrThrow(row?.sql));
+}
+
+/**
+ * Whether this tier has migration 0132's `vetoed_at` yet (AECI-2042). One migration
+ * adds it to both tables, so one probe of `integrations` answers for both. Without it
+ * no row is vetoed, so the veto clause degrades to always-true.
+ */
+async function hasVetoedColumn(db: D1Database): Promise<boolean> {
+  const row = await db.prepare(INTEGRATIONS_DDL_QUERY).first<{ sql: string }>();
+  return ddlHasVetoedColumn(integrationsDdlOrThrow(row?.sql));
 }
 
 /**
@@ -218,13 +231,16 @@ function parseAliasGroups(value: unknown): (string[] | null)[] {
 
 export async function buildProductRecords(db: D1Database): Promise<Record<string, unknown>[]> {
   const productsHidden = await hasHiddenColumn(db, 'products');
+  const retiredColumn = await hasRetiredColumn(db);
+  const pairsRetiredColumn = await hasEvidencedRetiredColumn(db);
+  const vetoedColumn = await hasVetoedColumn(db);
   const hides = await activeFieldHides(db, 'product');
   const { results } = await db
     .prepare(
       `SELECT
          p.id AS objectID, p.name, p.slug, p.description, p.logo_url, p.website,
          p.integration_count, p.review_count, p.rating_overall_avg,
-         p.created_at, p.updated_at, p.product_role,
+         p.created_at, p.updated_at, p.product_role, p.connector_kind,
          -- AECI-1618: the claimed test, the same as lib/claimed-vendors.ts.
          EXISTS (SELECT 1 FROM product_vendors cpv JOIN vendors cv ON cv.id = cpv.vendor_id
             WHERE cpv.product_id = p.id AND cv.owned_at IS NOT NULL
@@ -242,7 +258,23 @@ export async function buildProductRecords(db: D1Database): Promise<Record<string
          (SELECT group_concat(tt.name, '${SEP}') FROM product_trades pt
             JOIN taxonomy_trades tt ON tt.id = pt.trade_id WHERE pt.product_id = p.id) AS trades,
          (SELECT group_concat(tt.aliases, '${SEP}') FROM product_trades pt
-            JOIN taxonomy_trades tt ON tt.id = pt.trade_id WHERE pt.product_id = p.id) AS trade_aliases
+            JOIN taxonomy_trades tt ON tt.id = pt.trade_id WHERE pt.product_id = p.id) AS trade_aliases,
+         -- AECI-2090: the promoted endpoints of the live rows this product delivers,
+         -- one column per arm, minus the product itself. The same rule as
+         -- toAlgoliaProduct; the shared helper sorts and dedupes, so group_concat's
+         -- unspecified order does not matter.
+         (SELECT group_concat(ce.name, '${SEP}') FROM integrations ci
+            JOIN products ce ON ce.id IN (ci.source_product_id, ci.target_product_id)
+            WHERE ci.powered_by_product_id = p.id AND ce.id <> p.id
+              AND ce.promotion_status = 'promoted'
+              AND ${liveIntegrationSqlIf('ci', retiredColumn, productsHidden, vetoedColumn)})
+           AS connected_via_integrations,
+         (SELECT group_concat(pe.name, '${SEP}') FROM connector_evidenced_pairs cp
+            JOIN products pe ON pe.id IN (cp.product_a_id, cp.product_b_id)
+            WHERE cp.connector_product_id = p.id AND pe.id <> p.id
+              AND pe.promotion_status = 'promoted'
+              AND ${liveEvidencedPairSqlIf('cp', pairsRetiredColumn, productsHidden, vetoedColumn)})
+           AS connected_via_pairs
        -- AECI-1238: a hidden product is not a member, so a rebuild must not re-add it.
        FROM products p WHERE p.promotion_status = 'promoted'
          AND ${visibleProductSqlIf('p', productsHidden)}`,
@@ -260,6 +292,7 @@ export async function buildProductRecords(db: D1Database): Promise<Record<string
       created_at: string;
       updated_at: string;
       product_role: string;
+      connector_kind: string | null;
       claimed: number;
       vendor_name: string | null;
       vendor_slug: string | null;
@@ -268,6 +301,8 @@ export async function buildProductRecords(db: D1Database): Promise<Record<string
       phases: string | null;
       trades: string | null;
       trade_aliases: string | null;
+      connected_via_integrations: string | null;
+      connected_via_pairs: string | null;
     }>();
   return results.map((r) => {
     const trades = splitNames(r.trades);
@@ -313,6 +348,16 @@ export async function buildProductRecords(db: D1Database): Promise<Record<string
       // AECI-1086 — display only, never ranked. Identical to `toAlgoliaProduct`;
       // the column is NOT NULL with a CHECK, so the raw value is always a role.
       product_role: r.product_role,
+      // AECI-1662 — identical to `toAlgoliaProduct` through the shared reader, so an
+      // application never carries a kind. The record schema makes the key required, so
+      // a rebuild that dropped it would fail the parse rather than reset every kind.
+      connector_kind: connectorKindFor(r.product_role, r.connector_kind),
+      // AECI-2090 — identical to `toAlgoliaProduct` through the shared helper. The
+      // record schema makes the key required, so a rebuild that dropped it fails.
+      connected_product_names: connectedProductNamesField(
+        [...splitNames(r.connected_via_integrations), ...splitNames(r.connected_via_pairs)],
+        r.objectID,
+      ),
     };
   });
 }
@@ -320,10 +365,15 @@ export async function buildProductRecords(db: D1Database): Promise<Record<string
 export async function buildVendorRecords(db: D1Database): Promise<Record<string, unknown>[]> {
   const retiredColumn = await hasRetiredColumn(db);
   const pairsRetiredColumn = await hasEvidencedRetiredColumn(db);
+  const vetoedColumn = await hasVetoedColumn(db);
   const productsHidden = await hasHiddenColumn(db, 'products');
   const vendorsHidden = await hasHiddenColumn(db, 'vendors');
   const hides = await activeFieldHides(db, 'vendor');
   const corrections = await vendorFactCorrections(db);
+  // The vendor's visible products: the reach rule's owned set, and the same test
+  // product_count uses.
+  const owned = `SELECT pv.product_id FROM product_vendors pv JOIN products vp ON vp.id = pv.product_id
+              WHERE pv.vendor_id = v.id AND ${visibleProductSqlIf('vp', productsHidden)}`;
   const { results } = await db
     .prepare(
       `SELECT
@@ -337,16 +387,18 @@ export async function buildVendorRecords(db: D1Database): Promise<Record<string,
          -- AECI-1238: visible products only, as the Worker's vendor rule counts them.
          (SELECT count(*) FROM product_vendors pv JOIN products vp ON vp.id = pv.product_id
             WHERE pv.vendor_id = v.id AND ${visibleProductSqlIf('vp', productsHidden)}) AS product_count,
-         -- AECI-721 / §13.5 item 6: datatool's independent copy of the VENDOR rule,
-         -- which counts what the vendor BUILT rather than reading the denormalized
-         -- product column. Both tables, or connector vendors' counts collapse.
-         -- Live rows only, in both tables (AECI-1010, AECI-1091).
-         ((SELECT count(*) FROM integrations i
-             WHERE i.built_by_vendor_id = v.id
-               AND ${liveIntegrationSqlIf('i', retiredColumn, productsHidden)})
-          + (SELECT count(*) FROM connector_evidenced_pairs cep
-             WHERE cep.built_by_vendor_id = v.id
-               AND ${liveEvidencedPairSqlIf('cep', pairsRetiredColumn, productsHidden)}))
+         -- AECI-1897 / §13.5: datatool's copy of the VENDOR REACH rule
+         -- (vendorReachCountSql in apps/api/src/lib/live-integration.ts, same text).
+         -- Distinct live delivered edges touching any of the vendor's visible
+         -- products, on both arms; the connector disjunct is option B. Top-level OR
+         -- over IN, so each leg uses its column's index (AECI-1483).
+         ((SELECT count(*) FROM integrations ri
+             WHERE (ri.source_product_id IN (${owned}) OR ri.target_product_id IN (${owned}))
+               AND ${liveIntegrationSqlIf('ri', retiredColumn, productsHidden, vetoedColumn)})
+          + (SELECT count(*) FROM connector_evidenced_pairs rep
+             WHERE (rep.product_a_id IN (${owned}) OR rep.product_b_id IN (${owned})
+                    OR rep.connector_product_id IN (${owned}))
+               AND ${liveEvidencedPairSqlIf('rep', pairsRetiredColumn, productsHidden, vetoedColumn)}))
            AS integration_count
        FROM vendors v WHERE v.promotion_status = 'promoted'
          AND ${visibleVendorSqlIf('v', vendorsHidden)}`,
@@ -434,17 +486,22 @@ export async function buildVendorRecords(db: D1Database): Promise<Record<string,
  *
  * datatool keeps its own copy of the rule the API applies in `algolia-sync.ts` —
  * one `UNION ALL` here against two builder arms there, but the same membership
- * (both endpoints promoted) and the same records. The evidenced arm re-orients
- * the canonical pair and pins `mechanism_rank` to the connector-delivered weight;
- * see `toAlgoliaEvidencedPair` for why that is not `mechanismRank(null)`.
+ * (both endpoints promoted) and the same records. BOTH arms orient the pair by
+ * the stored direction, so `source` is the sender on every one-way record
+ * (AECI-1939): the integrations arm swaps a `b_to_a` row, the evidenced arm
+ * re-orients the canonical pair the same way. The evidenced arm also pins
+ * `mechanism_rank` to the connector-delivered weight; see `toAlgoliaEvidencedPair`
+ * for why that is not `mechanismRank(null)`. `algolia-builder-parity.spec.ts`
+ * (in `apps/api`) holds the two writers equal.
  *
  * A bulk reindex that emitted only `integrations` would DELETE nothing but would
- * leave the 19 migrated edges as orphan records the drift guard then reports
- * forever — this is a full-index rebuild, so a missing arm is a missing record.
+ * leave the 19 migrated edges out of the rebuilt index — this is a full-index
+ * rebuild, so a missing arm is a missing record.
  */
 export async function buildIntegrationRecords(db: D1Database): Promise<Record<string, unknown>[]> {
   const retiredColumn = await hasRetiredColumn(db);
   const pairsRetiredColumn = await hasEvidencedRetiredColumn(db);
+  const vetoedColumn = await hasVetoedColumn(db);
   const productsHidden = await hasHiddenColumn(db, 'products');
   const [integrationHides, pairHides] = await Promise.all([
     activeFieldHides(db, 'integration'),
@@ -457,16 +514,19 @@ export async function buildIntegrationRecords(db: D1Database): Promise<Record<st
          -- AECI-921: collapsed to the CONTEXT-FREE spelling the index facets on,
          -- exactly as the Worker's \`toAlgoliaIntegration\` does. The column now
          -- stores \`a_to_b\`/\`b_to_a\`/\`both\`; selecting it raw here would make the
-         -- two writers of this index disagree about the same attribute, which the
-         -- drift guard reports as every integration record being stale, forever.
+         -- two writers of this index disagree; \`algolia-builder-parity.spec.ts\` guards it.
          CASE i.direction
            WHEN 'a_to_b' THEN 'one-way'
            WHEN 'b_to_a' THEN 'one-way'
            WHEN 'both' THEN 'bidirectional'
          END AS direction,
          i.description,
-         sp.name AS source_product_name, sp.slug AS source_product_slug,
-         tp.name AS target_product_name, tp.slug AS target_product_slug,
+         -- AECI-1939: source = sender on a one-way record, as the evidenced arm and
+         -- \`toAlgoliaIntegration\` do. A stored \`b_to_a\` row swaps its endpoints.
+         CASE WHEN i.direction = 'b_to_a' THEN tp.name ELSE sp.name END AS source_product_name,
+         CASE WHEN i.direction = 'b_to_a' THEN tp.slug ELSE sp.slug END AS source_product_slug,
+         CASE WHEN i.direction = 'b_to_a' THEN sp.name ELSE tp.name END AS target_product_name,
+         CASE WHEN i.direction = 'b_to_a' THEN sp.slug ELSE tp.slug END AS target_product_slug,
          0 AS is_evidenced
        FROM integrations i
        JOIN products sp ON sp.id = i.source_product_id
@@ -474,7 +534,7 @@ export async function buildIntegrationRecords(db: D1Database): Promise<Record<st
        -- AECI-1010: a retired row is not a member, so a full rebuild must not
        -- re-add it. Same predicate as the Worker sync's upsert arm.
        WHERE sp.promotion_status = 'promoted' AND tp.promotion_status = 'promoted'
-         AND ${liveIntegrationSqlIf('i', retiredColumn, productsHidden)}
+         AND ${liveIntegrationSqlIf('i', retiredColumn, productsHidden, vetoedColumn)}
        UNION ALL
        SELECT
          cep.id AS objectID,
@@ -496,7 +556,7 @@ export async function buildIntegrationRecords(db: D1Database): Promise<Record<st
        JOIN products pb ON pb.id = cep.product_b_id
        -- AECI-1091: the same rule on the evidenced arm. A retired pair is not re-added.
        WHERE pa.promotion_status = 'promoted' AND pb.promotion_status = 'promoted'
-         AND ${liveEvidencedPairSqlIf('cep', pairsRetiredColumn, productsHidden)}`,
+         AND ${liveEvidencedPairSqlIf('cep', pairsRetiredColumn, productsHidden, vetoedColumn)}`,
     )
     .all<{
       objectID: string;

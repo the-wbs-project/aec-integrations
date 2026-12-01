@@ -28,6 +28,12 @@
  * writes them in the same `db.batch` as the `profiles` update and the one
  * `profile.updated` audit row. `ensureProfileRow` never writes them.
  *
+ * That audit row names the About-you answers a request touched
+ * (`metadata.about_you_fields`) and never holds their values (AECI-1869). Erasure
+ * keeps audit rows, and the Privacy Policy promises the answers go with the
+ * account. Rows written before the fix require the per-environment scrub in
+ * `scripts/ops/2026-11-about-you-audit-scrub/`; its README tracks completion.
+ *
  * ── Erasure (DELETE), split across the identity seam ────────────────────────────
  * `profiles(id)` has seventeen inbound FKs (`AUTH_AND_RLS.md` §8); five are NO ACTION,
  * so they must be nulled before the profile delete. Three (`notification_preferences`,
@@ -62,6 +68,8 @@ import {
   CompanyTypeSchema,
   ProfilePrimaryRoleSchema,
   UpdateAccountSchema,
+  normalizeFoundVia,
+  storedFoundVia,
 } from '@aeci/shared';
 import type {
   AccountProfileDetails,
@@ -81,9 +89,14 @@ import {
   auditLog,
   billingAccounts,
   claimThreadAcknowledgments,
+  claimAeciCorrections,
   claimThreadMessages,
+  dmcaNotices,
   feedback,
   integrationFieldChallenges,
+  syncServicePairContests,
+  syncServicePairVetoes,
+  syncServiceVetoObjections,
   licenseReleaseRequests,
   licenses,
   listingRequests,
@@ -172,6 +185,8 @@ async function readAccountState(db: DbContext['db'], userId: string): Promise<Ac
         linkedinUrl: profileDetails.linkedinUrl,
         onboardingCompletedAt: profileDetails.onboardingCompletedAt,
         onboardingSkippedAt: profileDetails.onboardingSkippedAt,
+        foundVia: profileDetails.foundVia,
+        foundViaDetail: profileDetails.foundViaDetail,
       })
       .from(profiles)
       .leftJoin(profileDetails, eq(profileDetails.profileId, profiles.id))
@@ -195,6 +210,9 @@ async function readAccountState(db: DbContext['db'], userId: string): Promise<Ac
       firm_name: row?.firmName ?? null,
       linkedin_url: row?.linkedinUrl ?? null,
       audience_ids: audienceRows.map((a) => a.audienceId),
+      // AECI-2208. An off-vocabulary channel reads as `null`, and so does its detail.
+      found_via: storedFoundVia(row?.foundVia),
+      found_via_detail: storedFoundVia(row?.foundVia) ? (row?.foundViaDetail ?? null) : null,
     },
     onboarding: row?.onboardingCompletedAt
       ? 'completed'
@@ -276,6 +294,32 @@ async function queueCountsForSession(
 
 // ─── PATCH /api/account ────────────────────────────────────────────────────────
 
+/**
+ * The "About you" answers (AECI-1296) whose VALUES never enter an audit row
+ * (AECI-1869). The `profile.updated` row lists which of them a request touched in
+ * `metadata.about_you_fields`. The ops scrub
+ * (`scripts/ops/2026-11-about-you-audit-scrub/apply.sql`) removes the first six
+ * keys from rows written before the fix, so those six must stay equal to its list.
+ * `found_via_detail` (AECI-2208) came after the fix, so no row ever held its value
+ * and the scrub does not need it.
+ *
+ * `found_via` is deliberately NOT in this list (AECI-2208, Chris's ruling 1 of
+ * 2026-11-26). It is the one About-you answer whose value the audit row keeps: the
+ * channel enum, or `null`, goes in the before/after state. Its follow-up text
+ * never does, because audit rows are forwarded to PostHog Logs (`ANALYTICS.md`
+ * §11b). The Privacy Policy's Retention list says the audit record keeps the
+ * channel.
+ */
+export const ABOUT_YOU_AUDIT_KEYS = [
+  'company_type',
+  'company_size',
+  'primary_role',
+  'firm_name',
+  'linkedin_url',
+  'audience_ids',
+  'found_via_detail',
+] as const;
+
 /** The `profile_details` columns a PATCH may carry, wire key → Drizzle key. */
 const DETAIL_FIELDS = [
   ['company_type', 'companyType'],
@@ -356,13 +400,15 @@ export function createUpdateAccountHandler(
     }
 
     // "About you" (AECI-1296): the `profile_details` upsert, same present-key rule.
+    // The audit names each touched answer but never holds its value (AECI-1869):
+    // erasure keeps audit rows, and the answers must go with the account.
     const detailUpdates: Partial<typeof profileDetails.$inferInsert> = {};
+    const aboutYouFields: (typeof ABOUT_YOU_AUDIT_KEYS)[number][] = [];
     for (const [wire, column] of DETAIL_FIELDS) {
       const value = payload[wire];
       if (value === undefined) continue;
       detailUpdates[column] = value;
-      beforeState[wire] = before.details[wire];
-      afterState[wire] = value;
+      aboutYouFields.push(wire);
     }
     if (payload.onboarding !== undefined) {
       if (payload.onboarding === 'completed') detailUpdates.onboardingCompletedAt = now;
@@ -370,20 +416,35 @@ export function createUpdateAccountHandler(
       beforeState.onboarding = before.onboarding;
       afterState.onboarding = payload.onboarding;
     }
-    if (audienceIds !== undefined) {
-      beforeState.audience_ids = before.details.audience_ids;
-      afterState.audience_ids = audienceIds;
+    if (audienceIds !== undefined) aboutYouFields.push('audience_ids');
+    // "How did you find us?" (AECI-2208, `docs/ANALYTICS.md` §11b). The pair moves
+    // together: normalised, then both columns written, so a stale detail never
+    // outlives its channel. The AECI-1869 carve-out (ruling 1, see
+    // `ABOUT_YOU_AUDIT_KEYS`): the CHANNEL is audited by value. The detail column is
+    // only named, never valued, like every other answer here.
+    if (payload.found_via !== undefined) {
+      const answer = normalizeFoundVia(payload);
+      detailUpdates.foundVia = answer.foundVia;
+      detailUpdates.foundViaDetail = answer.foundViaDetail;
+      beforeState.found_via = before.details.found_via;
+      afterState.found_via = answer.foundVia;
+      aboutYouFields.push('found_via_detail');
     }
 
+    const hasState = Object.keys(beforeState).length > 0;
     const auditEntry: AuditLogEntry = {
       actorId: userId,
       actorType: auditActorType(session),
       action: 'profile.updated',
       entityType: 'profile',
       entityId: userId,
-      beforeState,
-      afterState,
-      metadata: { source: 'account' },
+      // Only About-you answers touched: nothing to record but their names.
+      beforeState: hasState ? beforeState : undefined,
+      afterState: hasState ? afterState : undefined,
+      metadata:
+        aboutYouFields.length > 0
+          ? { source: 'account', about_you_fields: aboutYouFields }
+          : { source: 'account' },
     };
 
     const stmts: BatchStmt[] = [];
@@ -700,6 +761,58 @@ export function createDeleteAccountHandler(
         .update(integrationFieldChallenges)
         .set({ protestDecidedBy: null })
         .where(eq(integrationFieldChallenges.protestDecidedBy, userId)),
+      // AECI-2042: the Sync Service pair reports and vetoes, under the same rule. Each
+      // column is `ON DELETE SET NULL` and nulled here too. The report and the veto
+      // survive: they are the vendor's record. A veto stays in force, because a seat
+      // leaving does not withdraw its company's decision.
+      db
+        .update(syncServicePairContests)
+        .set({ submittedBy: null })
+        .where(eq(syncServicePairContests.submittedBy, userId)),
+      db
+        .update(syncServicePairContests)
+        .set({ decidedBy: null })
+        .where(eq(syncServicePairContests.decidedBy, userId)),
+      db
+        .update(syncServicePairContests)
+        .set({ protestedBy: null })
+        .where(eq(syncServicePairContests.protestedBy, userId)),
+      db
+        .update(syncServicePairContests)
+        .set({ protestDecidedBy: null })
+        .where(eq(syncServicePairContests.protestDecidedBy, userId)),
+      db
+        .update(syncServicePairContests)
+        .set({ protestRepliedBy: null })
+        .where(eq(syncServicePairContests.protestRepliedBy, userId)),
+      db
+        .update(syncServicePairVetoes)
+        .set({ filedBy: null })
+        .where(eq(syncServicePairVetoes.filedBy, userId)),
+      db
+        .update(syncServicePairVetoes)
+        .set({ endedBy: null })
+        .where(eq(syncServicePairVetoes.endedBy, userId)),
+      // AECI-2192: an objection to a removal, under the same rule. The objection
+      // survives as the Sync Service's record.
+      db
+        .update(syncServiceVetoObjections)
+        .set({ filedBy: null })
+        .where(eq(syncServiceVetoObjections.filedBy, userId)),
+      db
+        .update(syncServiceVetoObjections)
+        .set({ decidedBy: null })
+        .where(eq(syncServiceVetoObjections.decidedBy, userId)),
+      // AECI-2139: AECi's flow corrections, under the same rule. The correction
+      // survives: it is AECi's record of a public source, not the person's.
+      db
+        .update(claimAeciCorrections)
+        .set({ createdBy: null })
+        .where(eq(claimAeciCorrections.createdBy, userId)),
+      db
+        .update(claimAeciCorrections)
+        .set({ retractedBy: null })
+        .where(eq(claimAeciCorrections.retractedBy, userId)),
       // AECI-1175: two more, `ON DELETE SET NULL` and nulled explicitly under the
       // same rule. The REPLY survives: it is the vendor's record, not the person's
       // (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.11). `updated_at` is pinned to itself
@@ -743,6 +856,12 @@ export function createDeleteAccountHandler(
       // activity middleware never writes on this request, and both of its writers
       // gate on the profile existing, so a racing request cannot bring a row back.
       db.delete(userActivityDaily).where(eq(userActivityDaily.userId, userId)),
+      // AECI-1665 (ruling 1A of 2026-11-17, `AUTH_AND_RLS.md` §8): a copyright notice or
+      // counter-notice that names the account keeps its row, with the account cleared. It
+      // is evidence for a copyright claim and is kept three years after it closes
+      // (`DATABASE_SCHEMA.md` §8.14). No FK, so it is nulled explicitly. `updated_at`
+      // moves, so an edit form opened before the erasure gets a 409 and reloads.
+      db.update(dmcaNotices).set({ accountId: null }).where(eq(dmcaNotices.accountId, userId)),
       auditInsert(db, auditEntry),
       db.delete(profiles).where(eq(profiles.id, userId)),
     ];

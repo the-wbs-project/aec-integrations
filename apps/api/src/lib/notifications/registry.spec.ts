@@ -53,8 +53,16 @@ const ENTRIES = Object.entries(NOTIFICATIONS) as Array<[string, NotificationEntr
  * AECI-1620 added `legal-terms-change`: 95.
  * AECI-1690 added `entitlement-expiring-operator-copy`: 96.
  * AECI-1637 added `legal-account-change`: 97.
+ * AECI-1638 added `litigation-hold-reminder`: 98.
+ * AECI-2040 added `portal-sync-service-pair-create`: 99.
+ * AECI-2042 added `portal-sync-service-veto` and `portal-sync-service-pair-report`: 101.
+ * AECI-1942 added `contest-submitted-owner`: 102.
+ * AECI-2139 added `portal-flow-corrected-by-aeci` and `portal-flow-correction-lifted-by-aeci`: 104.
+ * AECI-1870 added `legal-first-effective`: 105.
+ * AECI-2229 added `pair-report-submitted-owner`: 106.
+ * AECI-2110 added `linear-owner-write-issue`: 107.
  */
-const EXPECTED_COUNT = 97;
+const EXPECTED_COUNT = 107;
 
 const sendsEmail = (e: NotificationEntry) => e.channel === 'email' || e.channel === 'email+portal';
 
@@ -108,12 +116,19 @@ describe('notification registry shape', () => {
       // `portal-listing-hidden-by-aeci` and `portal-listing-restored-by-aeci`, then
       // `portal-field-hidden-by-aeci` and `portal-field-hide-cleared-by-aeci`. AECI-1615
       // added `license-grant-pending` and `license-grant-pending-reminder`. AECI-1620 added
-      // `legal-terms-change`. AECI-1637 added `legal-account-change`.
-      email: 58,
+      // `legal-terms-change`. AECI-1637 added `legal-account-change`. AECI-1638 added
+      // `litigation-hold-reminder`. AECI-2040 added `portal-sync-service-pair-create`.
+      // AECI-2042 added `portal-sync-service-veto` and `portal-sync-service-pair-report`.
+      // AECI-1942 added `contest-submitted-owner`.
+      // AECI-2139 added `portal-flow-corrected-by-aeci` and
+      // `portal-flow-correction-lifted-by-aeci`.
+      // AECI-1870 added `legal-first-effective`. AECI-2229 added
+      // `pair-report-submitted-owner`.
+      email: 62,
       'email+portal': 1,
       'supabase-email': 1,
-      portal: 33,
-      linear: 4,
+      portal: 38,
+      linear: 5,
     });
   });
 
@@ -239,12 +254,20 @@ const ALWAYS_ON = [
   'contest-declined-protest-window',
   'contest-protest-opened',
   'contest-protest-reply-reminder',
+  // AECI-1942: carries the 30-day answer date.
+  'contest-submitted-owner',
   'entitlement-expiring',
   'legal-account-change',
+  // AECI-1870: a service notice the day the first versions take effect (ruling 69).
+  'legal-first-effective',
   'legal-terms-change',
+  // AECI-1638: a forgotten hold keeps personal data past its period.
+  'litigation-hold-reminder',
   // AECI-1705: the only record of a listing request.
   'listing-request-alert',
   'mailing-list-welcome-operator-copy',
+  // AECI-2229: carries the 30-day answer date.
+  'pair-report-submitted-owner',
   'product-request-decided',
   'review-approved',
   'review-rejected',
@@ -299,6 +322,27 @@ describe('pausable (AECI-1224)', () => {
 
   it('never uses the reserved support-copy key as an id', () => {
     expect(Object.keys(NOTIFICATIONS)).not.toContain(SUPPORT_COPY_KEY);
+  });
+});
+
+// AECI-1870 (ruling 69): the day-of notice goes to accounts, once per moment.
+describe('legal-first-effective (AECI-1870)', () => {
+  const entry = getNotification('legal-first-effective');
+
+  it('goes to every unbanned account, vendor seats included, never to a bare billing email', () => {
+    expect(entry.audience).toBe('external');
+    expect(entry.summary).toContain('every unbanned account on the tier, vendor seats included');
+    expect(entry.summary).toContain('A billing email that belongs to no account is not sent it.');
+  });
+
+  it('is a service email: no opt-out, not pausable, one per account per moment', () => {
+    expect(entry.optOut).toBe('none');
+    expect(entry.pausable).toBe(false);
+    expect(entry.dedupe).toMatch(
+      /^One email per account per effective moment: key legal-first-effective:\{YYYY-MM-DD\}:\{profileId\}\./,
+    );
+    expect(entry.dedupe).toContain('a second run sends nothing');
+    expect(entry.ledger).toEqual(['notification_sends', 'fence-column']);
   });
 });
 

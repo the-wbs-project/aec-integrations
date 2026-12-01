@@ -55,8 +55,13 @@ export const FIELD_HIDE_DECIDE_BUSINESS_DAYS = 5;
 export const VENDOR_HIDE_FIELDS = [...VENDOR_OVERRIDE_FIELDS, 'description'] as const;
 export type VendorHideField = (typeof VENDOR_HIDE_FIELDS)[number];
 
-/** The product fields AECi may hide: the three links, plus the description. */
-export const PRODUCT_HIDE_FIELDS = [...PRODUCT_COLUMN_OVERRIDE_FIELDS, 'description'] as const;
+/** The product fields AECi may hide: the three links, plus the description and the
+ *  one-line summary (AECI-2198). */
+export const PRODUCT_HIDE_FIELDS = [
+  ...PRODUCT_COLUMN_OVERRIDE_FIELDS,
+  'description',
+  'summary',
+] as const;
 export type ProductHideField = (typeof PRODUCT_HIDE_FIELDS)[number];
 
 /** The integration fields AECi may hide: the owner-edit set minus the required three. */
@@ -159,6 +164,13 @@ export const AdminFieldHideSchema = z.object({
   decide_due: z.string(),
   /** The latest recorded status reply, or `null`. */
   last_status_reply: AdminFieldHideStatusReplyEntrySchema.nullable(),
+  /**
+   * AECI-2315. `true` when the record's value changed after the hide was set, so the
+   * hide no longer masks anything: the corrected value arrived (on an AECi-held record,
+   * by promote). The row is still uncleared. The list shows it as ended, and the
+   * overdue check skips it. Always `false` on a cleared row.
+   */
+  ended_by_new_value: z.boolean(),
 });
 export type AdminFieldHide = z.infer<typeof AdminFieldHideSchema>;
 

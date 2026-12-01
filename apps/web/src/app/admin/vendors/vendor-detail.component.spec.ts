@@ -17,7 +17,13 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
+import {
+  ActivatedRoute,
+  convertToParamMap,
+  type ParamMap,
+  provideRouter,
+  Router,
+} from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,8 +36,9 @@ import type {
   AdminVendorProductsResponse,
   AdminVendorSeatRow,
 } from '@aeci/shared';
-import { of } from 'rxjs';
+import { BehaviorSubject, of } from 'rxjs';
 
+import { expectTitleFirstDialog } from '../../core/testing/title-first-dialog.harness';
 import type { AdminVendorTab } from './vendor-detail';
 
 import { AdminLicensesApi } from './admin-licenses-api';
@@ -42,6 +49,8 @@ import { VendorDetail } from './vendor-detail';
 
 const VENDOR_ID = '00000000-0000-4000-8000-000000000010';
 const SEAT_ID = '00000000-0000-4000-8000-000000000020';
+/** A second vendor, for the in-place route move (AECI-2131). */
+const OTHER_VENDOR_ID = '00000000-0000-4000-8000-000000000011';
 
 function makeSeat(over: Partial<AdminVendorSeatRow> = {}): AdminVendorSeatRow {
   return {
@@ -139,6 +148,7 @@ function makeBilling(over: Partial<AdminVendorBillingResponse> = {}): AdminVendo
     release_requests: [],
     grants: [],
     grants_truncated: false,
+    policy_versions: [],
     ...over,
   };
 }
@@ -150,6 +160,7 @@ function makeProductRow(over: Partial<AdminVendorProductRow> = {}): AdminVendorP
     slug: 'revit',
     name: 'Revit',
     product_role: 'application',
+    connector_kind: null,
     is_primary: true,
     promotion_status: 'promoted',
     integration_count: 12,
@@ -215,6 +226,8 @@ async function setup(
   api: ApiMock,
   provisionApi: ProvisionMock = { provisionSeat: vi.fn() },
   tab: AdminVendorTab = 'vendor',
+  /** AECI-2131: emit on this to move the reused instance to another vendor. */
+  paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: VENDOR_ID })),
 ) {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
@@ -241,9 +254,10 @@ async function setup(
         provide: ActivatedRoute,
         useValue: {
           snapshot: {
-            paramMap: new Map([['id', VENDOR_ID]]),
+            paramMap: paramMap$.value,
             queryParamMap: convertToParamMap(tab === 'vendor' ? {} : { tab }),
           },
+          paramMap: paramMap$,
           queryParamMap: of(convertToParamMap(tab === 'vendor' ? {} : { tab })),
         },
       },
@@ -257,7 +271,7 @@ async function setup(
   return { fixture, api, provisionApi, el: fixture.nativeElement as HTMLElement };
 }
 
-/** The page on its Audit Trail tab. The trail is no longer on the landing tab,
+/** The page on its Audit trail tab. The trail is no longer on the landing tab,
  *  so every spec that asserts on it has to open the one it lives on. */
 function setupAudit(api: ApiMock) {
   return setup(api, { provisionSeat: vi.fn() }, 'audit');
@@ -300,7 +314,109 @@ function diffTable(el: HTMLElement): HTMLTableElement | null {
   return el.querySelector('[id^="audit-diff-"] table');
 }
 
+/** Press "Show changes" and assert it really opened its row (AECI-2128): the diff
+ *  table is built only when open, so a broken toggle leaves no text to read. */
+function openDiff(el: HTMLElement, fixture: { detectChanges: () => void }): void {
+  const toggle = buttonByText(el, 'Show changes')!;
+  expect(diffTable(el)).toBeNull();
+  toggle.click();
+  fixture.detectChanges();
+  const row = el.querySelector<HTMLElement>(`#${toggle.getAttribute('aria-controls')}`)!;
+  expect(row.hidden).toBe(false);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+}
+
 describe('VendorDetail', () => {
+  describe('a move to another vendor re-uses the page (AECI-2131)', () => {
+    const otherVendor = makeVendor({
+      id: OTHER_VENDOR_ID,
+      slug: 'bentley',
+      company_name: 'Bentley Systems',
+    });
+
+    /** Answers by id, the way the API does. */
+    function twoVendorApi(): ApiMock {
+      const api = makeApiMock(makeVendor(), [], [makeProductRow()]);
+      api.getVendor = vi.fn(async (id: string) =>
+        structuredClone(id === OTHER_VENDOR_ID ? otherVendor : makeVendor()),
+      );
+      api.listProducts = vi.fn(async (id: string) => ({
+        data: [
+          makeProductRow(id === OTHER_VENDOR_ID ? { name: 'OpenRoads', slug: 'openroads' } : {}),
+        ],
+        page: 1,
+        perPage: 25,
+        total: 1,
+      }));
+      return api;
+    }
+
+    async function moveTo(
+      fixture: { detectChanges(): void; whenStable(): Promise<unknown> },
+      paramMap$: BehaviorSubject<ParamMap>,
+      id: string,
+    ) {
+      paramMap$.next(convertToParamMap({ id }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await settle();
+      fixture.detectChanges();
+    }
+
+    it('loads and names the new vendor, with its own audit trail', async () => {
+      const paramMap$ = new BehaviorSubject(convertToParamMap({ id: VENDOR_ID }));
+      const { fixture, el, api } = await setup(twoVendorApi(), undefined, 'vendor', paramMap$);
+      expect(el.querySelector('#admin-vendor-heading')?.textContent?.trim()).toBe('Autodesk, Inc.');
+
+      await moveTo(fixture, paramMap$, OTHER_VENDOR_ID);
+      expect(api.getVendor).toHaveBeenLastCalledWith(OTHER_VENDOR_ID);
+      expect(api.listAudit).toHaveBeenLastCalledWith(OTHER_VENDOR_ID, expect.anything());
+      expect(el.querySelector('#admin-vendor-heading')?.textContent?.trim()).toBe(
+        'Bentley Systems',
+      );
+    });
+
+    it('reloads the open Products tab for the new vendor', async () => {
+      const paramMap$ = new BehaviorSubject(convertToParamMap({ id: VENDOR_ID }));
+      const { fixture, el, api } = await setup(twoVendorApi(), undefined, 'products', paramMap$);
+      expect(el.textContent).toContain('Revit');
+
+      await moveTo(fixture, paramMap$, OTHER_VENDOR_ID);
+      expect(api.listProducts).toHaveBeenLastCalledWith(OTHER_VENDOR_ID, expect.anything());
+      expect(el.textContent).toContain('OpenRoads');
+      expect(el.textContent).not.toContain('Revit');
+    });
+
+    it('reloads the open Billing tab for the new vendor', async () => {
+      const paramMap$ = new BehaviorSubject(convertToParamMap({ id: VENDOR_ID }));
+      const { fixture, api } = await setup(twoVendorApi(), undefined, 'billing', paramMap$);
+      expect(api.getBilling).toHaveBeenCalledWith(VENDOR_ID);
+
+      await moveTo(fixture, paramMap$, OTHER_VENDOR_ID);
+      expect(api.getBilling).toHaveBeenLastCalledWith(OTHER_VENDOR_ID);
+    });
+
+    it('drops a late reply for the vendor it moved away from', async () => {
+      const paramMap$ = new BehaviorSubject(convertToParamMap({ id: VENDOR_ID }));
+      const api = twoVendorApi();
+      let resolveFirst: (v: AdminVendorDetail) => void = () => {};
+      api.getVendor = vi.fn((id: string) =>
+        id === VENDOR_ID
+          ? new Promise<AdminVendorDetail>((resolve) => (resolveFirst = resolve))
+          : Promise.resolve(structuredClone(otherVendor)),
+      );
+      const { fixture, el } = await setup(api, undefined, 'vendor', paramMap$);
+
+      await moveTo(fixture, paramMap$, OTHER_VENDOR_ID);
+      resolveFirst(makeVendor());
+      await settle();
+      fixture.detectChanges();
+      expect(el.querySelector('#admin-vendor-heading')?.textContent?.trim()).toBe(
+        'Bentley Systems',
+      );
+    });
+  });
+
   describe('the heading names the entity (AECI-777)', () => {
     it('shows the vendor name once loaded, not the word "Vendor"', async () => {
       const { el } = await setup(makeApiMock(makeVendor()));
@@ -338,6 +454,8 @@ describe('VendorDetail', () => {
       'Suspension',
       'Listing visibility',
       'Field corrections',
+      // AECI-2139.
+      'Data flow corrections',
       'Values under review',
       'Seats',
       'Record ownership',
@@ -362,7 +480,7 @@ describe('VendorDetail', () => {
   describe('vendor logo', () => {
     /** The open logo dialog, mounted in the CDK overlay container on `document.body`. */
     function logoDialog(): HTMLElement | null {
-      const open = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')].filter(
+      const open = [...document.body.querySelectorAll<HTMLElement>('[role="alertdialog"]')].filter(
         (d) => d.querySelector('h2')?.textContent?.trim() === 'Vendor logo',
       );
       return open.at(-1) ?? null;
@@ -387,6 +505,15 @@ describe('VendorDetail', () => {
       const dialog = logoDialog();
       expect(dialog).not.toBeNull();
       expect(dialog!.querySelector('aec-admin-logo-editor')).not.toBeNull();
+    });
+
+    it('opens the logo editor on its title, as an alert dialog (AECI-1861)', async () => {
+      const { el, fixture } = await setup(makeApiMock(makeVendor()));
+      el.querySelector<HTMLButtonElement>('button[aria-label="Edit vendor logo"]')!.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await new Promise((r) => setTimeout(r));
+      expectTitleFirstDialog('Vendor logo', { described: false });
     });
 
     it('announces upload status inside the dialog and the save on the page after close', async () => {
@@ -416,21 +543,25 @@ describe('VendorDetail', () => {
   });
 
   describe('tabs', () => {
+    // AECI-2112: each tab reserves its weight-600 width with an aria-hidden bold copy of
+    // its label (mock-up 14), so a tab's name is its visible span, not its textContent.
+    const tabName = (a: Element) => a.querySelector('span:not([aria-hidden])')?.textContent?.trim();
+
     it('offers the five sections as links, with the open one marked current', async () => {
       // Links, not buttons: the tab is `?tab=` state, so it has to be
       // bookmarkable and reachable with Back.
       const { el } = await setup(makeApiMock(makeVendor()));
       const links = [...el.querySelectorAll('nav[aria-label="Vendor sections"] a')];
-      expect(links.map((a) => a.textContent?.trim())).toEqual([
+      expect(links.map(tabName)).toEqual([
         'Vendor',
         'Billing',
         'Products',
         'Integrations',
-        'Audit Trail',
+        'Audit trail',
       ]);
       const current = links.filter((a) => a.getAttribute('aria-current') === 'page');
       expect(current).toHaveLength(1);
-      expect(current[0].textContent?.trim()).toBe('Vendor');
+      expect(tabName(current[0])).toBe('Vendor');
     });
 
     it('does not fetch the products until the Products tab is opened', async () => {
@@ -459,7 +590,7 @@ describe('VendorDetail', () => {
       const current = [...el.querySelectorAll('nav[aria-label="Vendor sections"] a')].filter(
         (a) => a.getAttribute('aria-current') === 'page',
       );
-      expect(current.map((a) => a.textContent?.trim())).toEqual(['Billing']);
+      expect(current.map(tabName)).toEqual(['Billing']);
       expect(api.getBilling).toHaveBeenCalledWith(VENDOR_ID);
       expect(el.textContent).not.toContain('Basics');
     });
@@ -572,7 +703,7 @@ describe('VendorDetail', () => {
       );
       api.getBilling.mockClear();
       api.listAudit.mockClear();
-      fixture.componentInstance['onLicenseChanged']();
+      fixture.componentInstance['onLicenseChanged']('admin-vendor-billing-licenses');
       await settle();
       expect(api.getBilling).toHaveBeenCalledTimes(1);
       expect(api.listAudit).toHaveBeenCalledTimes(1);
@@ -621,7 +752,7 @@ describe('VendorDetail', () => {
       const api = makeApiMock(makeVendor());
       api.getBilling.mockResolvedValue(makeBilling({ billing_account: null }));
       const { el } = await setup(api, { provisionSeat: vi.fn() }, 'billing');
-      expect(el.textContent).toContain('This vendor has no billing account.');
+      expect(el.textContent).toContain('This vendor has no billing account yet.');
       expect(
         el.querySelector('section[aria-labelledby="admin-vendor-billing-licenses"]'),
       ).toBeNull();
@@ -687,14 +818,20 @@ describe('VendorDetail', () => {
       expect(el.textContent).toContain('Revit');
     });
 
-    it('opens the public product page in a new tab, and says so', async () => {
-      const { el } = await setupProducts(makeApiMock(makeVendor(), [], [makeProductRow()]));
-      const link = [...el.querySelectorAll('a')].find(
-        (a) => a.getAttribute('href') === '/products/revit',
+    it('opens the public product page in a new tab from the row menu, and says so', async () => {
+      const { el, fixture } = await setupProducts(
+        makeApiMock(makeVendor(), [], [makeProductRow()]),
       );
+      (el.querySelector('[data-testid="product-actions-trigger"]') as HTMLButtonElement).click();
+      await settle();
+      fixture.detectChanges();
+      const link = document.querySelector(
+        '[data-testid="product-action-view"]',
+      ) as HTMLAnchorElement | null;
+      expect(link?.getAttribute('href')).toBe('/products/revit');
       expect(link?.getAttribute('target')).toBe('_blank');
       expect(link?.getAttribute('rel')).toBe('noopener');
-      expect(el.textContent).toContain('opens in a new tab');
+      expect(link?.textContent).toContain('opens in a new tab');
     });
   });
 
@@ -739,7 +876,7 @@ describe('VendorDetail', () => {
       // it is an href rather than a `routerLink`: an in-app navigation cannot
       // meaningfully open a second tab.
       const { el } = await setup(makeApiMock(makeVendor()));
-      const link = [...el.querySelectorAll('a')].find((a) => a.textContent?.includes('View Page'));
+      const link = [...el.querySelectorAll('a')].find((a) => a.textContent?.includes('View page'));
       expect(link?.getAttribute('href')).toBe('/vendors/autodesk');
       expect(link?.getAttribute('target')).toBe('_blank');
       // Without `noopener` the new browsing context gets a handle on this one.
@@ -865,7 +1002,7 @@ describe('VendorDetail', () => {
 
       buttonByText(el, 'Remove seat')!.click();
       fixture.detectChanges();
-      expect(el.textContent).toContain('there is no undo on this screen');
+      expect(el.textContent).toContain('There is no undo on this screen');
       expect(api.revokeSeat).not.toHaveBeenCalled();
 
       typeRevokeReason(el);
@@ -1041,8 +1178,7 @@ describe('VendorDetail', () => {
           }),
         ]),
       );
-      buttonByText(el, 'Show changes')!.click();
-      fixture.detectChanges();
+      openDiff(el, fixture);
 
       const text = diffTable(el)?.textContent ?? '';
       expect(text).toContain('status');
@@ -1061,8 +1197,7 @@ describe('VendorDetail', () => {
           makeAuditRow({ before_state: { a: 1 }, after_state: { a: 2 } }),
         ]),
       );
-      buttonByText(el, 'Show changes')!.click();
-      fixture.detectChanges();
+      openDiff(el, fixture);
       expect(diffTable(el)?.textContent).toContain('changed');
     });
 
@@ -1074,8 +1209,7 @@ describe('VendorDetail', () => {
           makeAuditRow({ before_state: 'a bare string', after_state: 42 }),
         ]),
       );
-      buttonByText(el, 'Show changes')!.click();
-      fixture.detectChanges();
+      openDiff(el, fixture);
       const text = diffTable(el)?.textContent ?? '';
       expect(text).toContain('value');
       expect(text).toContain('a bare string');
@@ -1207,8 +1341,8 @@ describe('VendorDetail — products by role', () => {
     expect(el.textContent).toContain('no paid vendor access');
   });
 
-  it('reads a pure connector vendor that owns integrations as a paying owner (AECI-1041)', async () => {
-    // §8.10: the third-party owner. "No paid vendor access" would be wrong advice.
+  it('reads a pure connector vendor that owns integrations as an owner, not a payer (AECI-1041, AECI-2250)', async () => {
+    // The third-party owner. Ruling 14 (AECI-1663): managing owned rows needs no payment.
     const { el } = await setup(
       makeApiMock(
         makeVendor({
@@ -1223,6 +1357,7 @@ describe('VendorDetail — products by role', () => {
     expect(el.textContent).toContain('Integrations owned');
     expect(el.textContent).toContain('5 (via a connector)');
     expect(el.textContent).toContain('pure connector that owns integrations');
+    expect(el.textContent).not.toContain('pays if it manages them');
     expect(el.textContent).not.toContain('no paid vendor access');
   });
 
@@ -1304,7 +1439,9 @@ describe('VendorDetail — products by role', () => {
       const current = [...el.querySelectorAll('nav[aria-label="Vendor sections"] a')].filter(
         (a) => a.getAttribute('aria-current') === 'page',
       );
-      expect(current.map((a) => a.textContent?.trim())).toEqual(['Products']);
+      expect(
+        current.map((a) => a.querySelector('span:not([aria-hidden])')?.textContent?.trim()),
+      ).toEqual(['Products']);
       expect(api.listProducts).toHaveBeenCalledTimes(1);
       expect(el.textContent).not.toContain('Basics');
     });
@@ -1408,7 +1545,8 @@ describe('VendorDetail — provisioning a seat (AECI-740)', () => {
   });
 
   it('warns on a pure connector vendor that OWNS integrations, WITHOUT disabling the action', async () => {
-    // AECI-1041 / §8.10: a paying owner should not get the free §8.9 seat by accident.
+    // AECI-1041: the owner note. AECI-2250: it says what a seat can do on Free, and
+    // never that the vendor must pay to manage its integrations (ruling 14, AECI-1663).
     const vendor = makeVendor({
       product_roles: { application: 0, connector: 1, hybrid: 0, total: 1 },
       is_pure_connector_vendor: true,
@@ -1421,10 +1559,11 @@ describe('VendorDetail — provisioning a seat (AECI-740)', () => {
 
     expect(el.textContent).toContain('This vendor owns integrations');
     expect(el.textContent).toContain('3 (1 direct, 2 via a connector)');
-    expect(el.textContent).toContain('a paying owner');
-    // The catalogue-only alternative and the v1 caveat (AECI-1040).
-    expect(el.textContent).toContain('connector catalogue maintained');
-    expect(el.textContent).toContain('cannot yet claim, edit or retire');
+    expect(el.textContent).toContain('A seat can claim, edit and retire them on the Free plan');
+    expect(el.textContent).toContain('Managing them needs no payment');
+    expect(el.textContent).toContain("maintains this vendor's connector catalogue");
+    expect(el.textContent).not.toContain('a paying owner');
+    expect(el.textContent).not.toContain('cannot yet claim');
     expect(buttonByText(el, 'Add the seat')!.disabled).toBe(false);
   });
 
@@ -1434,8 +1573,8 @@ describe('VendorDetail — provisioning a seat (AECI-740)', () => {
     await openForm(el, fixture);
 
     expect(el.textContent).toContain('This vendor owns integrations');
-    expect(el.textContent).not.toContain('connector catalogue maintained');
-    expect(el.textContent).not.toContain('cannot yet claim, edit or retire');
+    expect(el.textContent).toContain('A seat can claim, edit and retire them on the Free plan');
+    expect(el.textContent).not.toContain("maintains this vendor's connector catalogue");
   });
 
   it('treats a vendor with NO products as unknown, not exempt', async () => {
@@ -1565,5 +1704,359 @@ describe('VendorDetail — provisioning a seat (AECI-740)', () => {
     const control = el.querySelector('aec-provision-seat-control')!;
     expect(buttonByText(control as HTMLElement, 'Ban')).toBeUndefined();
     expect(buttonByText(control as HTMLElement, 'Set entitlement')).toBeUndefined();
+  });
+});
+
+describe('VendorDetail seat revoke focus (AECI-2112)', () => {
+  const OTHER_SEAT = '00000000-0000-4000-8000-000000000021';
+  const escape = (target: EventTarget) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  async function rerender(fixture: { detectChanges(): void }) {
+    fixture.detectChanges();
+    await settle();
+    fixture.detectChanges();
+  }
+  const reasonBox = (el: HTMLElement) =>
+    el.querySelector('textarea[id^="seat-revoke-reason-"]') as HTMLTextAreaElement;
+
+  it('Escape closes the confirm and returns focus to Remove seat', async () => {
+    const { el, fixture } = await setup(makeApiMock(makeVendor()));
+    buttonByText(el, 'Remove seat')!.click();
+    await rerender(fixture);
+    escape(reasonBox(el));
+    await rerender(fixture);
+    expect(reasonBox(el)).toBeNull();
+    expect(document.activeElement?.id).toBe(`seat-revoke-open-${SEAT_ID}`);
+  });
+
+  it('Escape does nothing while the revoke is in flight', async () => {
+    let resolve!: () => void;
+    const api = makeApiMock(makeVendor());
+    api.revokeSeat.mockReturnValue(new Promise<void>((r) => (resolve = r)));
+    const { el, fixture } = await setup(api);
+    buttonByText(el, 'Remove seat')!.click();
+    await rerender(fixture);
+    typeRevokeReason(el);
+    fixture.detectChanges();
+    buttonByText(el, 'Confirm removal')!.click();
+    await rerender(fixture);
+    escape(reasonBox(el));
+    await rerender(fixture);
+    expect(reasonBox(el)).not.toBeNull();
+    resolve();
+    await rerender(fixture);
+  });
+
+  it('after a removal, focus goes to the next seat, then to the Seats heading', async () => {
+    const { el, fixture } = await setup(
+      makeApiMock(
+        makeVendor({
+          seats: [makeSeat(), makeSeat({ user_id: OTHER_SEAT, display_name: 'Grace Hopper' })],
+        }),
+      ),
+    );
+    el.querySelector<HTMLButtonElement>(`#seat-revoke-open-${SEAT_ID}`)!.click();
+    await rerender(fixture);
+    typeRevokeReason(el);
+    fixture.detectChanges();
+    buttonByText(el, 'Confirm removal')!.click();
+    await rerender(fixture);
+    expect(document.activeElement?.id).toBe(`seat-revoke-open-${OTHER_SEAT}`);
+
+    el.querySelector<HTMLButtonElement>(`#seat-revoke-open-${OTHER_SEAT}`)!.click();
+    await rerender(fixture);
+    typeRevokeReason(el);
+    fixture.detectChanges();
+    buttonByText(el, 'Confirm removal')!.click();
+    await rerender(fixture);
+    expect(document.activeElement?.id).toBe('admin-vendor-seats');
+  });
+
+  it('a refused revoke moves focus to its message', async () => {
+    const api = makeApiMock(makeVendor());
+    api.revokeSeat.mockRejectedValueOnce({ status: 500 });
+    const { el, fixture } = await setup(api);
+    buttonByText(el, 'Remove seat')!.click();
+    await rerender(fixture);
+    typeRevokeReason(el);
+    fixture.detectChanges();
+    buttonByText(el, 'Confirm removal')!.click();
+    await rerender(fixture);
+    expect(document.activeElement?.id).toBe(`seat-revoke-failed-${SEAT_ID}`);
+  });
+});
+
+describe('VendorDetail success focus (AECI-2001)', () => {
+  const LICENSE_ID = '00000000-0000-4000-8000-0000000000c1';
+  const GRANT_ID = '00000000-0000-4000-8000-0000000000a1';
+
+  async function rerender(fixture: { detectChanges(): void }) {
+    for (let i = 0; i < 3; i++) {
+      fixture.detectChanges();
+      await settle();
+    }
+    fixture.detectChanges();
+  }
+  function type(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    field.value = value;
+    field.dispatchEvent(new Event('input'));
+  }
+  function makeLicense(live = true) {
+    return {
+      id: LICENSE_ID,
+      source: 'invoice' as const,
+      starts_at: '2026-10-01T00:00:00.000Z',
+      ends_at: '2027-09-30T00:00:00.000Z',
+      ended_at: live ? null : '2026-12-01T00:00:00.000Z',
+      end_reason: live ? null : ('revoked' as const),
+      live,
+      reference: 'PO-77',
+      assigned_product: null,
+      assigned_at: null,
+      release_at_renewal: false,
+      cancel_at_term_end: false,
+      cancel_reason: null,
+      stripe_subscription_id: null,
+      terms_version: null,
+      granted_by: null,
+      created_at: '2026-10-01T00:00:00.000Z',
+    };
+  }
+  function makeGrant(status: 'pending_acceptance' | 'withdrawn') {
+    return {
+      id: GRANT_ID,
+      kind: 'grant' as const,
+      status,
+      source: 'complimentary' as const,
+      quantity: 2,
+      starts_at: null,
+      ends_at: '2027-06-30T00:00:00.000Z',
+      reference: null,
+      notes: null,
+      terms_version: '1.1',
+      items: [],
+      granted_by: 'admin-1',
+      acceptance_id: null,
+      acceptance_method: null,
+      decided_at: null,
+      decided_by: null,
+      withdraw_reason: null,
+      created_at: '2026-11-10T00:00:00.000Z',
+      updated_at: '2026-11-10T00:00:00.000Z',
+    };
+  }
+  /** The Billing tab's write client, as `setup` provided it. Methods added here are
+   *  seen by the controls, because `useValue` hands them this same object. */
+  function licensesApi(): Record<string, ReturnType<typeof vi.fn>> {
+    return TestBed.inject(AdminLicensesApi) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  }
+
+  it('a provision keeps the page on screen and focus on "Add a seat"', async () => {
+    const api = makeApiMock(makeVendor());
+    const provision = {
+      provisionSeat: vi.fn(async () => ({
+        user_id: SEAT_ID,
+        vendor_id: VENDOR_ID,
+        email: 'ops@mindcloud.example',
+        identity_outcome: 'invited' as const,
+        seat_created: true,
+        seat_owner: true,
+        banned: false,
+        noop: false,
+        entitlement_granted: false as const,
+        verified: false,
+        is_pure_connector_vendor: false,
+        product_roles: { application: 3, connector: 1, hybrid: 0, total: 4 },
+      })),
+    };
+    const { el, fixture } = await setup(api, provision);
+    const control = el.querySelector('aec-provision-seat-control')!;
+    // Hold the refetch, as a real network does, so a "Loading" swap would render.
+    let resolveVendor!: (v: AdminVendorDetail) => void;
+    api.getVendor.mockReturnValue(new Promise((r) => (resolveVendor = r)));
+    buttonByText(el, 'Add a seat')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLInputElement>('input[type="email"]')!, 'ops@mindcloud.example');
+    fixture.detectChanges();
+    buttonByText(el, 'Add the seat')!.click();
+    await rerender(fixture);
+
+    // Mid-refetch: the same control instance, so the page never blanked to "Loading".
+    expect(el.querySelector('aec-provision-seat-control')).toBe(control);
+    expect(document.activeElement?.textContent?.trim()).toBe('Add a seat');
+
+    resolveVendor(makeVendor());
+    await rerender(fixture);
+    expect(api.getVendor).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('aec-provision-seat-control')).toBe(control);
+    expect(document.activeElement?.textContent?.trim()).toBe('Add a seat');
+  });
+
+  it('a failed refetch after a provision says the roster may be stale, and retries', async () => {
+    const api = makeApiMock(makeVendor());
+    const provision = {
+      provisionSeat: vi.fn(async () => ({
+        user_id: SEAT_ID,
+        vendor_id: VENDOR_ID,
+        email: 'ops@mindcloud.example',
+        identity_outcome: 'invited' as const,
+        seat_created: true,
+        seat_owner: true,
+        banned: false,
+        noop: false,
+        entitlement_granted: false as const,
+        verified: false,
+        is_pure_connector_vendor: false,
+        product_roles: { application: 3, connector: 1, hybrid: 0, total: 4 },
+      })),
+    };
+    const { el, fixture } = await setup(api, provision);
+    api.getVendor.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
+    buttonByText(el, 'Add a seat')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLInputElement>('input[type="email"]')!, 'ops@mindcloud.example');
+    fixture.detectChanges();
+    buttonByText(el, 'Add the seat')!.click();
+    await rerender(fixture);
+
+    const notice = el.querySelector('[data-testid="seats-refresh-failed"]');
+    expect(notice?.getAttribute('role')).toBe('alert');
+    expect(notice?.textContent).toContain('It may be out of date.');
+    expect(document.activeElement?.textContent?.trim()).toBe('Add a seat');
+
+    buttonByText(el, 'Reload the seat list')!.click();
+    await rerender(fixture);
+    expect(api.getVendor).toHaveBeenCalledTimes(3);
+    expect(el.querySelector('[data-testid="seats-refresh-failed"]')).toBeNull();
+  });
+
+  it('a return applies the committed ownership even when the refetch fails', async () => {
+    const api = makeApiMock(makeVendor({ owned_at: '2026-10-01T00:00:00.000Z', seats: [] }));
+    (api as unknown as Record<string, unknown>)['returnRecords'] = vi.fn(async () => ({
+      vendor_id: VENDOR_ID,
+      owned_at: null,
+      product_ids: [],
+      integration_ids: [],
+      evidenced_pair_ids: [],
+      contests_rerouted: 0,
+      discarded_proposal_ids: [],
+    }));
+    const { el, fixture } = await setup(api);
+    api.getVendor.mockRejectedValue(new HttpErrorResponse({ status: 500 }));
+
+    buttonByText(el, 'Return records to AECi')!.click();
+    await rerender(fixture);
+    type(el.querySelector('aec-return-records-control form textarea')!, 'Approved by mistake');
+    fixture.detectChanges();
+    buttonByText(el, 'Return the records')!.click();
+    await rerender(fixture);
+
+    expect(buttonByText(el, 'Return records to AECi')).toBeUndefined();
+    expect(el.textContent).toContain("AECi owns this vendor's records");
+    expect(document.activeElement?.id).toBe('admin-vendor-ownership');
+  });
+
+  it('a return moves focus to the Record ownership heading', async () => {
+    const api = makeApiMock(makeVendor({ owned_at: '2026-10-01T00:00:00.000Z', seats: [] }));
+    const returnRecords = vi.fn(async () => ({
+      vendor_id: VENDOR_ID,
+      owned_at: null,
+      product_ids: [],
+      integration_ids: [],
+      evidenced_pair_ids: [],
+      contests_rerouted: 0,
+      discarded_proposal_ids: [],
+    }));
+    (api as unknown as Record<string, unknown>)['returnRecords'] = returnRecords;
+    const { el, fixture } = await setup(api);
+    api.getVendor.mockResolvedValue(makeVendor({ owned_at: null, seats: [] }));
+
+    buttonByText(el, 'Return records to AECi')!.click();
+    await rerender(fixture);
+    const form = el.querySelector('aec-return-records-control form')!;
+    type(form.querySelector('textarea')!, 'Approved by mistake');
+    fixture.detectChanges();
+    buttonByText(el, 'Return the records')!.click();
+    await rerender(fixture);
+
+    expect(returnRecords).toHaveBeenCalled();
+    expect(buttonByText(el, 'Return records to AECi')).toBeUndefined();
+    expect(document.activeElement?.id).toBe('admin-vendor-ownership');
+  });
+
+  it('a row revoke that leaves the row no action moves focus to the Subscriptions heading', async () => {
+    const api = makeApiMock(makeVendor());
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense()] }));
+    const { el, fixture } = await setup(api, { provisionSeat: vi.fn() }, 'billing');
+    licensesApi()['updateLicense'] = vi.fn(async () => ({ license: makeLicense(false) }));
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense(false)] }));
+
+    const row = el.querySelector<HTMLElement>('aec-license-row-actions')!;
+    buttonByText(row, 'Revoke')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLTextAreaElement>(`#license-${LICENSE_ID}-license-reason`)!, 'Unpaid');
+    fixture.detectChanges();
+    buttonByText(el, 'Confirm revoke')!.click();
+    await rerender(fixture);
+
+    expect(buttonByText(el, 'Revoke')).toBeUndefined();
+    expect(document.activeElement?.id).toBe('admin-vendor-billing-licenses');
+  });
+
+  it('a clean bulk run moves focus to the Subscriptions heading', async () => {
+    const api = makeApiMock(makeVendor());
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense()] }));
+    const { el, fixture } = await setup(api, { provisionSeat: vi.fn() }, 'billing');
+    licensesApi()['updateLicense'] = vi.fn(async () => ({ license: makeLicense(false) }));
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense(false)] }));
+
+    el.querySelector<HTMLInputElement>('[data-testid="billing-select-row"]')!.click();
+    await rerender(fixture);
+    const bar = el.querySelector<HTMLElement>('[data-testid="billing-bulk-bar"]')!;
+    buttonByText(bar, 'Revoke')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLTextAreaElement>(`#vendor-${VENDOR_ID}-bulk-reason`)!, 'Ended');
+    fixture.detectChanges();
+    buttonByText(el, 'Revoke 1 subscription')!.click();
+    await rerender(fixture);
+
+    expect(el.querySelector('[data-testid="billing-bulk-bar"]')).toBeNull();
+    expect(document.activeElement?.id).toBe('admin-vendor-billing-licenses');
+  });
+
+  it('a withdraw moves focus to the Grants heading', async () => {
+    const api = makeApiMock(makeVendor());
+    api.getBilling.mockResolvedValue(makeBilling({ grants: [makeGrant('pending_acceptance')] }));
+    const { el, fixture } = await setup(api, { provisionSeat: vi.fn() }, 'billing');
+    licensesApi()['withdrawLicenseGrant'] = vi.fn(async () => ({
+      grant: makeGrant('withdrawn'),
+    }));
+    api.getBilling.mockResolvedValue(makeBilling({ grants: [makeGrant('withdrawn')] }));
+
+    buttonByText(el, 'Withdraw')!.click();
+    await rerender(fixture);
+    type(el.querySelector<HTMLTextAreaElement>('[data-testid="grant-withdraw-reason"]')!, 'Typo');
+    fixture.detectChanges();
+    buttonByText(el, 'Confirm withdraw')!.click();
+    await rerender(fixture);
+
+    expect(buttonByText(el, 'Withdraw')).toBeUndefined();
+    expect(document.activeElement?.id).toBe('admin-vendor-billing-grants');
+  });
+
+  it('never pulls focus back from where the operator moved it', async () => {
+    const api = makeApiMock(makeVendor());
+    api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense()] }));
+    const { el, fixture } = await setup(api, { provisionSeat: vi.fn() }, 'billing');
+    let resolveBilling!: (b: AdminVendorBillingResponse) => void;
+    api.getBilling.mockReturnValue(new Promise((r) => (resolveBilling = r)));
+
+    void fixture.componentInstance['onLicenseChanged']('admin-vendor-billing-licenses');
+    const elsewhere = el.querySelector<HTMLButtonElement>('aec-license-row-actions button')!;
+    elsewhere.focus();
+    resolveBilling(makeBilling({ licenses: [makeLicense()] }));
+    await rerender(fixture);
+
+    expect(document.activeElement).toBe(elsewhere);
   });
 });

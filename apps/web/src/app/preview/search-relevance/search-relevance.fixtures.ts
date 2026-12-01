@@ -30,8 +30,15 @@ function product(
     | 'created_at_ts'
     | 'updated_at_ts'
     | 'product_role'
+    | 'connector_kind'
+    | 'connected_product_names'
   > &
-    Partial<Pick<AlgoliaProductRecord, 'trades' | 'trade_aliases' | 'product_role'>>,
+    Partial<
+      Pick<
+        AlgoliaProductRecord,
+        'trades' | 'trade_aliases' | 'product_role' | 'connector_kind' | 'connected_product_names'
+      >
+    >,
 ): AlgoliaProductRecord {
   return {
     objectID: `aec00000-0000-4000-8000-${String(n).padStart(12, '0')}`,
@@ -50,6 +57,10 @@ function product(
     updated_at_ts: 1767225600,
     // AECI-1086: every fixture here is an application; display-only, never ranked.
     product_role: 'application',
+    // AECI-1662: so an application carries no kind. Faceted only, never ranked.
+    connector_kind: null,
+    // AECI-2090: an application delivers no pairs, so it connects nothing.
+    connected_product_names: [],
     ...fields,
   };
 }

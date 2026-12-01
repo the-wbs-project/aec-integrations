@@ -65,8 +65,9 @@
  *
  * 404s on a non-cacheable path are the one exception (AECI-62): they get
  * `NOT_FOUND_TTL` + `route:404`. That exception skips `/auth`, `/account`,
- * `/welcome`, `/admin`, `/vendor` and `/search` (`isNeverCacheablePath`,
- * AECI-1442): a 404 there stays `private, no-store`.
+ * `/welcome`, `/admin`, `/vendor`, `/search` and the email token pages
+ * (`isNeverCacheablePath`, AECI-1442, AECI-1848): a 404 there stays
+ * `private, no-store`.
  *
  * Locale prefixes from `LOCALES` are stripped before classification so the
  * matcher table stays single-source as locales are added. The `LOCALES`
@@ -102,6 +103,7 @@ import {
   PRIVACY_SIGNAL_HEADERS,
   SITEMAP_FRAGMENT_HEADERS,
 } from '@aeci/shared';
+import { isHeldRegionCountry } from '@aeci/shared/api/held-region';
 import type { IntegrationDetailResponse, PageViewPayload } from '@aeci/shared';
 import { isPublicSite } from '@aeci/shared/deploy-env';
 import { discardResponseBody } from '@aeci/shared/response-drain';
@@ -126,15 +128,25 @@ import { nextLegalEffectiveMomentMs } from './app/legal/legal-in-force-state';
 import { LEGAL_UPCOMING, type LegalUpcomingEntry } from './app/legal/legal-manifest';
 import { LEGAL_NOTICES, nextLegalNoticeBoundaryMs } from './app/legal/legal-notices';
 import type { WebEnv } from './env';
-import { submitCount, submitDistribution } from './server-posthog';
+import { logToPosthog, submitCount, submitDistribution } from './server-posthog';
 import { createServerApiClient, isServerApiError } from './server-api-client';
-import { buildCacheTags, cacheTagInputsForPath, type CacheTagInputs } from './server/cache-tags';
+import {
+  cacheTagInputsForPath,
+  composeCacheTags,
+  type CacheTagComposition,
+  type CacheTagEntity,
+  type CacheTagInputs,
+} from './server/cache-tags';
 import { createRequestContext, type AeciRequestContext } from './server/request-context';
 import { buildRobotsTxt } from './server/robots';
 import { NOINDEX_DIRECTIVE, indexingAllowed, pathForcesNoindex } from './server/robots-policy';
 import { applySecurityHeaders, applySeoHeaders } from './server/seo-headers';
 import { createAdminPurgeHandler } from './server/routes/admin-purge';
-import { createAuthCallbackHandler, signInReturnPath } from './server/routes/auth-callback';
+import {
+  createAuthCallbackHandler,
+  signInReturnPath,
+  termsAcceptSignInReturnPath,
+} from './server/routes/auth-callback';
 import { refreshSessionCookies, withRefreshedCookies } from './server/auth/session-refresh';
 import { createAuthWhoamiHandler } from './server/routes/auth-whoami';
 import { createIndexNowKeyHandler } from './server/routes/indexnow-key';
@@ -250,6 +262,18 @@ export function isAccountPath(localePath: string): boolean {
  */
 export function isWelcomePath(localePath: string): boolean {
   return /^\/welcome\/?$/.test(localePath);
+}
+
+/**
+ * Matches the Terms tick-box page `/auth/terms` (AECI-1637, ruling 53, locale prefix
+ * already stripped). `/auth/callback` sends a reader here at the first sign-in after a
+ * Terms version that reduces their rights. Gated exactly like `/welcome`: a signed-out
+ * visitor bounces to login, a signed-in one gets the session refresh, so the tick's
+ * `POST /api/auth/terms/accept` authenticates on the first try. Non-cacheable by the
+ * `/auth/*` rule.
+ */
+export function isTermsAcceptPath(localePath: string): boolean {
+  return /^\/auth\/terms\/?$/.test(localePath);
 }
 
 /**
@@ -455,6 +479,31 @@ export function legalPageTtl(
   };
 }
 
+/**
+ * AECI-2025 — the TTL of a page whose `Cache-Tag` list was cut to fit Cloudflare's limits,
+ * when only tags no "at once" promise depends on were left out (Tier A). A purge on a
+ * left-out tag cannot reach the page, so it lives a minute at the edge and never in the
+ * browser. `CACHE_STRATEGY.md` §3 "A page never fails on its tag list".
+ */
+export const TAG_OVERFLOW_TTL: CacheTtl = { edge: 60, browser: 0 };
+
+/**
+ * The smaller of `ttl` and {@link TAG_OVERFLOW_TTL}, applied after the legal caps the way
+ * {@link LEGAL_UNCERTAIN_TTL} is. `stale-while-revalidate` keeps the route's value, never
+ * over 60 s. `stale-if-error` is the route's: it serves a stale copy only while the origin
+ * is failing, the same accepted lag as for the legal notice band.
+ */
+export function tagOverflowTtl(ttl: CacheTtl): CacheTtl {
+  return {
+    ...ttl,
+    edge: Math.min(ttl.edge, TAG_OVERFLOW_TTL.edge),
+    browser: Math.min(ttl.browser, TAG_OVERFLOW_TTL.browser),
+    ...(ttl.staleWhileRevalidate != null
+      ? { staleWhileRevalidate: Math.min(ttl.staleWhileRevalidate, TAG_OVERFLOW_TTL.edge) }
+      : {}),
+  };
+}
+
 type RoutePattern = {
   match: (path: string) => boolean;
   ttl: CacheTtl;
@@ -620,8 +669,9 @@ export function isCacheableRoute(url: URL): boolean {
 /**
  * AECI-1442 — paths whose responses must never enter the shared edge cache, at
  * any status. Input is the locale-stripped path (`stripLocalePrefix`). True for
- * `/auth`, `/account`, `/welcome`, `/admin`, `/vendor` and `/search`, each as an
- * exact match or a `prefix/` match. `/vendor` is SINGULAR: the public
+ * `/auth`, `/account`, `/welcome`, `/admin`, `/vendor`, `/search` and the email
+ * token pages `/unsubscribe`, `/claims/confirm` and `/notifications/mute`
+ * (AECI-1848), each as an exact match or a `prefix/` match. `/vendor` is SINGULAR: the public
  * `/vendors/:slug` page and `/vendor-program` are not matched (`isVendorPath`).
  *
  * The non-cacheable branch of `handleSsr` reads this to keep the AECI-62 404
@@ -789,11 +839,16 @@ const STAMPABLE_RAY = /^[0-9A-Za-z-]{1,64}$/;
  * copy goes through `new Response(body, response)` because a response from the
  * cache loopback can carry immutable headers.
  *
- * AECI-1581 adds `Server-Timing: geo;desc="eu"` for a visitor Turnstile must skip
- * until counsel rules on AECI-1458 (`isTurnstileExcludedRegion`). It is stamped
- * here for the same reason as the ray: a cached body stays visitor-neutral. The
- * browser reads it in `turnstile-config.ts`. Unlike the ray it does not depend on
- * `cf-ray`, and its value is a fixed literal.
+ * AECI-1581 adds `Server-Timing: geo;desc="eu"` for a held-region visitor
+ * (`isTurnstileExcludedRegion`, ruling 21). It serves two holds: Turnstile's and the
+ * browser report's (AECI-1713). The browser reads it in `turnstile-config.ts`
+ * (`regionAllowsCollection`), which both gates call. The stamp is permanent while
+ * ruling 21 stands. AECI-1529 removes only the Turnstile uses, never this append:
+ * without it the browser would post the report from the EEA, and the server's
+ * refusal would come after the device access counsel called an Article 5(3) event.
+ * Lift list: `docs/environments.md`, "Lifting the exclusion after AECI-1458". It is
+ * stamped here for the same reason as the ray: a cached body stays visitor-neutral.
+ * Unlike the ray it does not depend on `cf-ray`, and its value is a fixed literal.
  */
 function withGatewayServerTiming(response: Response, request: Request): Response {
   const ray = request.headers.get('cf-ray');
@@ -807,37 +862,18 @@ function withGatewayServerTiming(response: Response, request: Request): Response
 }
 
 /**
- * Countries outside `cf.isEUCountry` that Turnstile skips until the AECI-1458
- * ruling: the UK, Switzerland and the non-EU EEA states; the codes that give no
- * location (`XX` unknown, `T1` Tor); and EU territory with its own ISO code, which
- * Cloudflare's docs do not say `isEUCountry` covers. AECI-1529 removes this.
- */
-const TURNSTILE_EXCLUDED_COUNTRIES: ReadonlySet<string> = new Set([
-  'GB',
-  'CH',
-  'IS',
-  'LI',
-  'NO',
-  'XX',
-  'T1',
-  'AX',
-  'GF',
-  'GP',
-  'MF',
-  'MQ',
-  'RE',
-  'YT',
-]);
-
-/**
- * Whether this visitor's region excludes Turnstile (AECI-1581). A `cf` with no
- * country fails closed, because the privacy policy says the check does not run in
- * these regions. No `cf` at all is a Node test, never a deployed request.
+ * Whether this visitor's region excludes Turnstile and the browser report
+ * (AECI-1581, ruling 21). `cf.isEUCountry` is trusted when Cloudflare sets it. The
+ * country list itself lives in `@aeci/shared` (`isHeldRegionCountry`,
+ * `HELD_REGION_COUNTRIES`) since AECI-1713, so the API applies the same hold to the
+ * rows it writes. A `cf` with no country fails closed, because the privacy policy
+ * says the check does not run in these regions. No `cf` at all is a Node test,
+ * never a deployed request.
  */
 function isTurnstileExcludedRegion(cf: CfLike | undefined): boolean {
   if (!cf) return false;
   if (cf.isEUCountry === '1') return true;
-  return !cf.country || TURNSTILE_EXCLUDED_COUNTRIES.has(cf.country);
+  return isHeldRegionCountry(cf.country);
 }
 
 /**
@@ -930,6 +966,50 @@ function withCacheHeaders(
   routeTtl: CacheTtl,
   tagInputs: CacheTagInputs | null,
 ): Response {
+  return withCacheHeadersAndTags(response, routeTtl, tagInputs).response;
+}
+
+/**
+ * {@link withCacheHeaders}, plus the tag composition it used on a 2xx (`null` otherwise),
+ * so the caller can report a cut tag list (AECI-2025). Three outcomes on a 2xx:
+ *
+ * - The tags fit: the route TTL and the full list, exactly as before.
+ * - Tier A, some tags left out but none an "at once" purge needs: the kept list and
+ *   {@link tagOverflowTtl}.
+ * - Tier B, a mandatory, `pair:`, `product:` or lead `vendor:` tag left out: `private,
+ *   no-store` and no `Cache-Tag`, so the shared cache never stores the page. It still
+ *   returns 200 with the SEO and security headers.
+ */
+function withCacheHeadersAndTags(
+  response: Response,
+  routeTtl: CacheTtl,
+  tagInputs: CacheTagInputs | null,
+): { response: Response; tags: CacheTagComposition | null } {
+  const isOk = response.status >= 200 && response.status < 300;
+  const tags = isOk && tagInputs ? composeCacheTags(tagInputs) : null;
+  if (tags && !tags.cacheable) {
+    const headers = new Headers(response.headers);
+    headers.set('Cache-Control', 'private, no-store');
+    headers.delete('Cache-Tag');
+    applySeoHeaders(headers);
+    return {
+      response: new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      }),
+      tags,
+    };
+  }
+  const ttl = tags?.truncated ? tagOverflowTtl(routeTtl) : routeTtl;
+  return { response: applyCacheHeaders(response, ttl, tags), tags };
+}
+
+function applyCacheHeaders(
+  response: Response,
+  routeTtl: CacheTtl,
+  tags: CacheTagComposition | null,
+): Response {
   const isOk = response.status >= 200 && response.status < 300;
   const is404 = response.status === 404;
 
@@ -957,8 +1037,8 @@ function withCacheHeaders(
   const ttl = is404 ? NOT_FOUND_TTL : routeTtl;
   const headers = new Headers(response.headers);
   headers.set('Cache-Control', buildCacheControl(ttl));
-  if (isOk && tagInputs) {
-    headers.set('Cache-Tag', buildCacheTags(tagInputs));
+  if (isOk && tags) {
+    headers.set('Cache-Tag', tags.value);
   }
   if (is404) {
     headers.set('Cache-Tag', CACHE_TAG_NOT_FOUND);
@@ -969,6 +1049,32 @@ function withCacheHeaders(
   // `Cookie`/`User-Agent` Vary is stripped (those fragment the edge cache with no
   // purge handle) while the URL-segmented locale dimension is advertised.
   applySeoHeaders(headers);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+/**
+ * AECI-2259: an `/api/*` passthrough response is never stored by THIS Worker's cache.
+ * The API marks two reads `public` with a `Cache-Tag` so its own cached entrypoint can
+ * store them. This Worker's `Renderer` cache would store them too, under a key that
+ * drops the query string on `/api` paths (`cacheKeyFor`), so a pair read with
+ * `?context_version=` would be answered by the cached default. The API's cache keys on
+ * the full URL and is purged before every page purge, so it is the only layer that
+ * stores API JSON. The browser gets `private, no-store`, as before.
+ */
+export function neverEdgeCachedApi(response: Response): Response {
+  if (
+    !response.headers.has('Cache-Tag') &&
+    !/\bpublic\b|s-maxage/i.test(response.headers.get('Cache-Control') ?? '')
+  ) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'private, no-store');
+  headers.delete('Cache-Tag');
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -1345,7 +1451,7 @@ function firePageView(
  */
 function mergeEmbeddedTags(
   base: CacheTagInputs | null,
-  embedded: readonly { type: string; slug?: string; id?: string }[],
+  embedded: readonly CacheTagEntity[],
 ): CacheTagInputs | null {
   if (!base) return null;
   if (embedded.length === 0) return base;
@@ -1353,6 +1459,97 @@ function mergeEmbeddedTags(
     ...base,
     embedded: base.embedded ? [...base.embedded, ...embedded] : [...embedded],
   };
+}
+
+/** The metric a cut `Cache-Tag` list emits (AECI-2025, `docs/OBSERVABILITY.md`). */
+export const CACHE_TAGS_TRUNCATED_METRIC = 'aeci.cache.tags.truncated';
+
+/** A Tier B path logs at most once per isolate in this window (AECI-2025). */
+export const TIER_B_LOG_INTERVAL_MS = 10 * 60 * 1000;
+
+/** Paths an isolate holds a Tier B sample for. Past this, the oldest entry goes. */
+const TIER_B_LOG_MAX_PATHS = 500;
+
+/**
+ * Per-isolate Tier B log sample: path → when it last logged and how many it skipped
+ * since. Module state is deliberate: it is a rate limit on a log line, lost on isolate
+ * restart at the cost of one extra line, and never read by a response.
+ */
+const tierBLogState = new Map<string, { loggedAtMs: number; skipped: number }>();
+
+/**
+ * Whether a Tier B render of `path` logs now. Returns the count of renders skipped since
+ * the last line, or `null` to skip this one.
+ */
+function tierBLogSample(path: string, nowMs: number): number | null {
+  const entry = tierBLogState.get(path);
+  if (entry && nowMs - entry.loggedAtMs < TIER_B_LOG_INTERVAL_MS) {
+    entry.skipped += 1;
+    return null;
+  }
+  const skipped = entry?.skipped ?? 0;
+  tierBLogState.delete(path);
+  if (tierBLogState.size >= TIER_B_LOG_MAX_PATHS) {
+    const oldest = tierBLogState.keys().next().value;
+    if (oldest !== undefined) tierBLogState.delete(oldest);
+  }
+  tierBLogState.set(path, { loggedAtMs: nowMs, skipped: 0 });
+  return skipped;
+}
+
+/** Test seam: forget every Tier B log sample. */
+export function resetTierBLogSampling(): void {
+  tierBLogState.clear();
+}
+
+/**
+ * Counts and logs a render whose `Cache-Tag` list did not fit (AECI-2025). `reason` is
+ * `degraded_ttl` for Tier A (cached on {@link TAG_OVERFLOW_TTL}) and
+ * `uncacheable_product_tags_dropped` for Tier B (not stored). The metric carries only
+ * `route_class` and `reason`: 3 × 2 series. Path and counts go on the warn log.
+ *
+ * The metric counts every occurrence. The Tier B log is sampled: a Tier B page is never
+ * stored, so a busy one renders on every visit. It logs at most once per path per isolate
+ * per {@link TIER_B_LOG_INTERVAL_MS}, and the line carries how many it skipped. Tier A
+ * logs every time: its page is cached, so a MISS comes at most once a minute per key.
+ */
+function reportTruncatedTags(
+  execCtx: WaitUntilContext,
+  env: Bindings,
+  request: Request,
+  routeClass: string | undefined,
+  path: string,
+  tags: CacheTagComposition,
+  nowMs: number = Date.now(),
+): void {
+  const reason = tags.cacheable ? 'degraded_ttl' : 'uncacheable_product_tags_dropped';
+  const route = routeClass ?? 'unknown';
+  submitCount(execCtx, env, request, CACHE_TAGS_TRUNCATED_METRIC, 1, [
+    `route_class:${route}`,
+    `reason:${reason}`,
+  ]);
+  let skipped = 0;
+  if (!tags.cacheable) {
+    const sample = tierBLogSample(path, nowMs);
+    if (sample === null) return;
+    skipped = sample;
+  }
+  logToPosthog(execCtx, env, request, {
+    level: 'warn',
+    message: CACHE_TAGS_TRUNCATED_METRIC,
+    source: 'ssr-cache-tags',
+    path,
+    route_class: route,
+    reason,
+    ...(tags.cacheable ? {} : { skipped_since_last_log: skipped }),
+    tags_total: tags.total,
+    tags_kept: tags.kept,
+    tags_bytes: tags.bytes,
+    tags_invalid: tags.invalid,
+    dropped_by_type: Object.entries(tags.droppedByType)
+      .map(([type, count]) => `${type}:${count}`)
+      .join(','),
+  });
 }
 
 async function handleSsr(
@@ -1392,7 +1589,12 @@ async function handleSsr(
     // authenticated resolver (e.g. the `/admin` gate) can read the session
     // cookie. Safe here precisely because this branch never writes the response
     // to the shared edge cache.
-    const reqCtx = createRequestContext(createServerApiClient(env, { forwardCookieFrom: request }));
+    // `edgeCacheable: false` lets the skip link keep the whole query on a non-404
+    // render here, since nothing on this branch but a 404 is stored (AECI-1848).
+    const reqCtx = createRequestContext(
+      createServerApiClient(env, { forwardCookieFrom: request }),
+      { edgeCacheable: false },
+    );
     const rendered = await renderer(request, reqCtx);
     const transformed = transformResponse
       ? await transformResponse(rendered, env, request, execCtx)
@@ -1461,11 +1663,14 @@ async function handleSsr(
   // `start` was read before the render. A clock read after it could put a page
   // rendered just before a boundary on a full TTL past that boundary. Every page also
   // ends at the next legal effective moment (AECI-1689).
-  const response = withCacheHeaders(
+  const { response, tags } = withCacheHeadersAndTags(
     transformed,
     legalPageTtl(ttl, localePath, start, reqCtx.legalStateUncertain),
     tagInputs,
   );
+  // AECI-2025: this branch runs only on a native-cache MISS, so a cut tag list is
+  // reported once per render that could have been stored, never on a HIT.
+  if (tags?.truncated) reportTruncatedTags(execCtx, env, request, routeClass, url.pathname, tags);
   emitRenderMetric(response.status);
   emitRenderCount('miss', response.status);
 
@@ -1545,7 +1750,7 @@ export function createApp(options: {
   //     `LANDING_CF_HEADERS`, the lead-capture geo. UTM + referrer still ride the
   //     body; only geo is header-forwarded.
   // Every other `/api/*` request still forwards `c.req.raw` byte-for-byte.
-  app.all('/api/*', (c) => {
+  app.all('/api/*', async (c) => {
     const req = c.req.raw;
     if (req.method === 'POST') {
       const { pathname } = new URL(req.url);
@@ -1556,7 +1761,7 @@ export function createApp(options: {
         return c.env.API.fetch(withForwardedLandingCf(req));
       }
     }
-    return c.env.API.fetch(req);
+    return neverEdgeCachedApi(await c.env.API.fetch(req));
   });
 
   // POST /admin/purge: manual cache invalidation (AECI-56, WC-6). Non-cacheable; the handler
@@ -1850,10 +2055,17 @@ export function createApp(options: {
       const url = new URL(c.req.url);
       const { path } = stripLocalePrefix(url.pathname);
       if (
-        (isReviewPath(path) || isAccountPath(path) || isWelcomePath(path)) &&
+        (isReviewPath(path) ||
+          isAccountPath(path) ||
+          isWelcomePath(path) ||
+          isTermsAcceptPath(path)) &&
         !hasSessionCookie(c.req.raw)
       ) {
-        const returnPath = signInReturnPath(url);
+        // `/auth/terms` returns to the destination it carried, not to itself: its own
+        // query would be dropped here and the seat invite or page lost (AECI-1637).
+        const returnPath = isTermsAcceptPath(path)
+          ? termsAcceptSignInReturnPath(url)
+          : signInReturnPath(url);
         const query = returnPath === '/' ? '' : `?return=${encodeURIComponent(returnPath)}`;
         return new Response(null, {
           status: 303,
@@ -1904,12 +2116,16 @@ export function createApp(options: {
       // beside a live refresh token (the ordinary "back after an hour" state).
       // Trading it here lets the resolver's forwarded cookie authenticate on the
       // first try, instead of a 401 → `/auth/login` → "Restoring your session"
-      // → client navigation back. A fresh token costs no network. All four
+      // → client navigation back. A fresh token costs no network. All five
       // paths are non-cacheable, which is what makes the `Set-Cookie` safe —
       // see `server/auth/session-refresh.ts` for why this does not reopen
       // ADMIN_PANEL_SPEC.md §13 D22.
       if (
-        (isAdminPath(path) || isVendorPath(path) || isAccountPath(path) || isWelcomePath(path)) &&
+        (isAdminPath(path) ||
+          isVendorPath(path) ||
+          isAccountPath(path) ||
+          isWelcomePath(path) ||
+          isTermsAcceptPath(path)) &&
         hasSessionCookie(c.req.raw)
       ) {
         const refreshed = await refreshSessionCookies(c.req.raw, c.env);

@@ -71,7 +71,8 @@ constant (`LOCKSTEP_SITES` in `apps/api/src/lib/count-lockstep.spec.ts`). A drif
 and user-visible.
 - [ ] **Retire a claimed integration in the portal, then restore it** (AECI-1010). After the retire:
       the pair page drops the mechanism (and goes `noindex` if it was the only one), both product
-      counts fall by one, the owner's vendor count falls by one, the search record is gone, and the
+      counts fall by one, each endpoint vendor's count falls by one (the count is reach since
+      AECI-1897), the search record is gone, and the
       other endpoint vendor's portal shows the row marked retired. After the restore, all of it
       comes back.
 - [ ] Product card count == product detail count == taxonomy index count == search facet count, for the same product.
@@ -153,6 +154,6 @@ Expected state on demo: **reachable but empty**, because no seats are granted. C
 
 - Account label appears nowhere: it was removed on 2026-10-09 (AECI-1264). Production and demo also have **zero** `verified = 1` vendors. The entitlement backfill is a confirmed no-op.
 - Connector coverage surfaces (AECI-715 / 716) are **unbuilt** — public "reaches N of M" pages do not exist yet. The one exception since AECI-892 is the product page's unlinked *"N more pairs reachable via connectors"* line; it renders only where connector data exists.
-- Connector mapping authoring (AECI-724) works only on a **vendor-managed** catalogue. On a review-managed one there is no Edit control, and the API answers 409 `CATALOG_REVIEW_MANAGED`. That is the design, not a defect. The seat holder edits from the portal's Catalogue tab on its connector product (AECI-1083), which is read-only on a review-managed catalogue for the same reason. A listing with no match has no Add control: there is no create endpoint (AECI-1126).
+- Connector mapping authoring (AECI-724) works only on a **vendor-managed** catalogue. On a review-managed one there is no Edit control, and the API answers 409 `CATALOG_REVIEW_MANAGED`. That is the design, not a defect. The seat holder edits from the portal's Catalogue tab on its connector product (AECI-1083), which is read-only on a review-managed catalogue for the same reason. Since AECI-2206 (2026-11-26) that tab shows only on a vendor-managed catalogue: on a review-managed one the product has no Catalog tab. A listing with no match has no Add control: there is no create endpoint (AECI-1126).
 - Datadog dashboards going quiet is the intended AECI-651 outcome.
 - `/vendor` returning 404 on `www` is the dark launch, not the WAF.

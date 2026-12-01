@@ -66,6 +66,7 @@ import {
   type AdminReturnRecordsResponse,
   type ProvisionVendorSeatResponse,
   type VendorSeatInvite,
+  connectorKindFor,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
@@ -234,6 +235,12 @@ export function createAdminVendorsListHandler(
       search
         ? or(likeContains(vendors.companyName, search), likeContains(vendors.slug, search))
         : undefined,
+      // AECI-1934: "claimed" is record ownership (`owned_at`, ADR 0042), as ruled.
+      query.claimed === undefined
+        ? undefined
+        : query.claimed
+          ? isNotNull(vendors.ownedAt)
+          : isNull(vendors.ownedAt),
     );
 
     const [rows, totals] = await db.batch([
@@ -244,6 +251,7 @@ export function createAdminVendorsListHandler(
           companyName: vendors.companyName,
           verified: vendors.verified,
           updatedAt: vendors.updatedAt,
+          ownedAt: vendors.ownedAt,
           productCount: vendorListConfig.extras.productCount,
           // Aliased so `resolveAdminVendorOrderBy` orders by the alias, not a
           // second copy of the subquery.
@@ -267,6 +275,7 @@ export function createAdminVendorsListHandler(
           live_license_count: Number(row.liveLicenseCount ?? 0),
           product_count: Number(row.productCount ?? 0),
           updated_at: row.updatedAt,
+          owned_at: row.ownedAt,
         }),
       ),
       page: query.page,
@@ -535,6 +544,12 @@ export function createAdminVendorProductsHandler(
           name: products.name,
           logoUrl: products.logoUrl,
           productRole: products.productRole,
+          connectorKind: products.connectorKind,
+          syncFrequency: products.syncFrequency,
+          syncSupport: products.syncSupport,
+          syncSetup: products.syncSetup,
+          syncFactsSourceUrl: products.syncFactsSourceUrl,
+          syncFactsRecordedAt: products.syncFactsRecordedAt,
           isPrimary: productVendors.isPrimary,
           promotionStatus: products.promotionStatus,
           integrationCount: products.integrationCount,
@@ -580,6 +595,16 @@ export function createAdminVendorProductsHandler(
           // the public product card uses, so a data defect surfaces identically
           // in the console rather than rendering as if it were understood.
           product_role: toProductRole(row.productRole, row.id),
+          // AECI-2036: what the roster's kind control edits.
+          connector_kind: connectorKindFor(row.productRole, row.connectorKind),
+          // AECI-2046: what the roster's Sync Service facts form edits.
+          sync_facts: {
+            sync_frequency: row.syncFrequency ?? null,
+            sync_support: row.syncSupport ?? null,
+            sync_setup: row.syncSetup ?? null,
+            source_url: row.syncFactsSourceUrl ?? null,
+            recorded_at: row.syncFactsRecordedAt ?? null,
+          },
           is_primary: row.isPrimary,
           promotion_status: row.promotionStatus,
           integration_count: row.integrationCount,

@@ -17,6 +17,8 @@
  *    copy has to cover both — naming the wrong one is worse than naming neither.
  *  - **`null` ≠ `[]` ≠ `0`.** Pending invites and request counts are keyed by an
  *    address the GoTrue seam supplies; without it they are unknowable.
+ *  - **The audit trail (AECI-693).** Headed "Audit trail", never "Activity". Its
+ *    scope toggle refetches at page 1, and a ban or reinstate reloads it.
  */
 
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -24,7 +26,7 @@ import { ActivatedRoute, provideRouter } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AdminUserDetail } from '@aeci/shared';
+import type { AdminAuditRow, AdminUserAuditResponse, AdminUserDetail } from '@aeci/shared';
 
 import { ReviewerBansApi } from '../reviewers/reviewer-bans-api';
 import { AdminUsersApi } from './admin-users-api';
@@ -59,6 +61,9 @@ function makeUser(over: Partial<AdminUserDetail> = {}): AdminUserDetail {
       seat_invites_sent: 0,
       licenses_granted: 0,
       requests_by_email: 2,
+      dmca_takedowns: 0,
+      dmca_counter_notices: 0,
+      pending_moderation: { review_updates: 0, review_responses: 0 },
     },
     repeat_offender: false,
     about: {
@@ -69,6 +74,8 @@ function makeUser(over: Partial<AdminUserDetail> = {}): AdminUserDetail {
       linkedin_url: null,
       audiences: [],
       onboarding: 'pending',
+      found_via: null,
+      found_via_detail: null,
     },
     ...over,
   };
@@ -76,14 +83,52 @@ function makeUser(over: Partial<AdminUserDetail> = {}): AdminUserDetail {
 
 interface ApiMock {
   getUser: ReturnType<typeof vi.fn>;
+  listAudit: ReturnType<typeof vi.fn>;
 }
 interface BansMock {
   listBanned: ReturnType<typeof vi.fn>;
   ban: ReturnType<typeof vi.fn>;
 }
 
-function makeApiMock(user: AdminUserDetail = makeUser()): ApiMock {
-  return { getUser: vi.fn(async () => structuredClone(user)) };
+const ADMIN_ID = '00000000-0000-4000-8000-0000000000aa';
+
+function makeAuditRow(over: Partial<AdminAuditRow> = {}): AdminAuditRow {
+  return {
+    id: '00000000-0000-4000-8000-0000000000a1',
+    action: 'profile.updated',
+    actor: { id: ADMIN_ID, display_name: 'Ops Admin', email: null },
+    actor_type: 'admin',
+    entity_type: 'profile',
+    entity_id: USER_ID,
+    created_at: '2026-06-01T00:00:00.000Z',
+    before_state: { display_name: 'Rita' },
+    after_state: { display_name: 'Rita Reviewer' },
+    ...over,
+  };
+}
+
+function makeAudit(
+  rows: AdminAuditRow[] = [makeAuditRow()],
+  over: Partial<AdminUserAuditResponse> = {},
+): AdminUserAuditResponse {
+  return {
+    data: rows,
+    page: 1,
+    perPage: 25,
+    total: rows.length,
+    actor_emails_available: true,
+    ...over,
+  };
+}
+
+function makeApiMock(
+  user: AdminUserDetail = makeUser(),
+  audit: AdminUserAuditResponse = makeAudit(),
+): ApiMock {
+  return {
+    getUser: vi.fn(async () => structuredClone(user)),
+    listAudit: vi.fn(async () => structuredClone(audit)),
+  };
 }
 
 function makeBansMock(): BansMock {
@@ -155,6 +200,24 @@ describe('UserDetail', () => {
     expect(el.textContent).toContain('Rita Reviewer');
     expect(el.textContent).toContain('rita@acme.com');
     expect(el.textContent).toContain('This account holds no vendor seat');
+  });
+
+  it('shows the copyright takedown count, linked to the account on the log (AECI-1665)', async () => {
+    const { el } = await setup(
+      makeApiMock(
+        makeUser({ counts: { ...makeUser().counts, dmca_takedowns: 2, dmca_counter_notices: 1 } }),
+      ),
+    );
+    const block = el.querySelector('[data-testid="user-dmca-count"]')!;
+    const text = block.textContent?.replace(/\s+/g, ' ');
+    expect(text).toContain('Copyright takedowns');
+    expect(text).toContain('2 takedowns. Open the copyright notice log.');
+    expect(text).toContain('(1 counter-notice)');
+    const link = block.querySelector('a')!;
+    // AECI-2130: a space separates the count from "(1 counter-notice)". The check reads
+    // the raw node, since whitespace normalisation above would hide a missing space.
+    expect(link.nextSibling?.textContent).toBe(' ');
+    expect(link.getAttribute('href')).toBe(`/admin/dmca?account=${USER_ID}`);
   });
 
   it('404s into a "we couldn\'t find that account" message, not a generic error', async () => {
@@ -300,10 +363,13 @@ describe('UserDetail', () => {
       invite(3, 'Zeta', 'ann', '2026-07-01T00:00:00.000Z', '2026-10-15T00:00:00.000Z'),
     ];
 
+    // The audit trail (AECI-693) is a second table on the page, so skip its cells.
+    const inviteCells = <T extends Element>(el: HTMLElement, selector: string) =>
+      [...el.querySelectorAll<T>(selector)].filter((cell) => !cell.closest('aec-audit-trail'));
     const vendorColumn = (el: HTMLElement) =>
-      [...el.querySelectorAll('tbody th[scope="row"]')].map((th) => th.textContent?.trim());
+      inviteCells(el, 'tbody th[scope="row"]').map((th) => th.textContent?.trim());
     const inviteHeader = (el: HTMLElement, label: string) =>
-      [...el.querySelectorAll<HTMLTableCellElement>('thead th')].find((th) =>
+      inviteCells<HTMLTableCellElement>(el, 'thead th').find((th) =>
         th.textContent?.trim().startsWith(label),
       );
 
@@ -440,6 +506,236 @@ describe('UserDetail', () => {
     });
   });
 
+  // AECI-1949: the ban can reject the person's pending items.
+  describe('reject pending items on a ban (AECI-1949)', () => {
+    const withPending = () =>
+      makeUser({
+        counts: {
+          ...makeUser().counts,
+          reviews: { pending: 2, approved: 3, rejected: 1, archived: 0, removed: 0 },
+          pending_moderation: { review_updates: 1, review_responses: 0 },
+        },
+      });
+
+    async function openAndType(fixture: { detectChanges: () => void }, el: HTMLElement) {
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      const textarea = el.querySelector<HTMLTextAreaElement>('#admin-user-ban-reason')!;
+      textarea.value = 'Spam';
+      textarea.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    }
+
+    it('links each pending count to its queue filtered to this person', async () => {
+      const { el } = await setup(makeApiMock(withPending()));
+      const href = (id: string) =>
+        el.querySelector(`[data-testid="${id}"] a`)?.getAttribute('href');
+      expect(href('user-pending-reviews')).toBe(`/admin/reviews?account=${USER_ID}`);
+      expect(href('user-pending-updates')).toBe(`/admin/review-updates?account=${USER_ID}`);
+      expect(href('user-pending-replies')).toBe(`/admin/review-responses?account=${USER_ID}`);
+      expect(el.querySelector('[data-testid="user-pending-updates"] a')?.textContent).toContain(
+        '1',
+      );
+    });
+
+    it('offers the checkbox, checked, with the total, and sends reject_pending', async () => {
+      const { el, fixture, bans } = await setup(makeApiMock(withPending()));
+      await openAndType(fixture, el);
+      const box = el.querySelector<HTMLInputElement>('[data-testid="ban-reject-pending"]')!;
+      expect(box.checked).toBe(true);
+      expect(el.querySelector('[data-testid="ban-pending-choice"]')?.textContent).toContain(
+        'Also reject 3 pending items',
+      );
+      await click(fixture, buttonByText(el, 'Confirm ban')!);
+      expect(bans.ban).toHaveBeenCalledWith(USER_ID, {
+        action: 'ban',
+        reason: 'Spam',
+        reject_pending: true,
+      });
+    });
+
+    it('an unticked box bans without rejecting', async () => {
+      const { el, fixture, bans } = await setup(makeApiMock(withPending()));
+      await openAndType(fixture, el);
+      const box = el.querySelector<HTMLInputElement>('[data-testid="ban-reject-pending"]')!;
+      box.click();
+      fixture.detectChanges();
+      await click(fixture, buttonByText(el, 'Confirm ban')!);
+      expect(bans.ban).toHaveBeenCalledWith(USER_ID, { action: 'ban', reason: 'Spam' });
+    });
+
+    it('shows no checkbox when nothing is pending', async () => {
+      const { el, fixture } = await setup();
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      expect(el.querySelector('[data-testid="ban-reject-pending"]')).toBeNull();
+    });
+
+    it('on BAN_PENDING_CHANGED refetches the counts and keeps the form open', async () => {
+      const api = makeApiMock(withPending());
+      const bans = makeBansMock();
+      bans.ban.mockRejectedValueOnce({
+        status: 409,
+        error: { error: { code: 'BAN_PENDING_CHANGED' } },
+      });
+      const { el, fixture } = await setup(api, bans);
+      await openAndType(fixture, el);
+      const fresh = withPending();
+      fresh.counts.reviews.pending = 5;
+      api.getUser.mockResolvedValueOnce(fresh);
+      await click(fixture, buttonByText(el, 'Confirm ban')!);
+      await settle();
+      fixture.detectChanges();
+
+      expect(api.getUser).toHaveBeenCalledTimes(2);
+      expect(el.querySelector('[role="alert"]')?.textContent).toContain(
+        'Their pending items changed',
+      );
+      expect(el.querySelector('#admin-user-ban-reason')).not.toBeNull();
+      expect(el.querySelector('[data-testid="ban-pending-choice"]')?.textContent).toContain(
+        'Also reject 6 pending items',
+      );
+    });
+
+    it('says how many were rejected', async () => {
+      const bans = makeBansMock();
+      bans.ban.mockResolvedValueOnce({
+        reviewer_id: USER_ID,
+        banned_at: '2026-08-28T00:00:00.000Z',
+        ban_reason: 'Spam',
+        rejected: { reviews: 2, review_updates: 1, review_responses: 0 },
+      });
+      const { el, fixture } = await setup(makeApiMock(withPending()), bans);
+      await openAndType(fixture, el);
+      await click(fixture, buttonByText(el, 'Confirm ban')!);
+      expect(el.querySelector('[role="status"]')?.textContent).toContain(
+        '3 pending items rejected',
+      );
+    });
+  });
+
+  // AECI-1989: every ban step removes or disables the button the operator
+  // pressed. Each test asserts where focus lands, so it never falls to <body>.
+  describe('focus after each ban step (AECI-1989)', () => {
+    const active = () => document.activeElement as HTMLElement | null;
+
+    async function typeReason(fixture: { detectChanges: () => void }, el: HTMLElement) {
+      const textarea = el.querySelector<HTMLTextAreaElement>('#admin-user-ban-reason')!;
+      textarea.value = 'Coordinated spam.';
+      textarea.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    }
+
+    it('opening the form focuses the reason, and Cancel returns to the ban button', async () => {
+      const { el, fixture } = await setup();
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      expect(active()?.id).toBe('admin-user-ban-reason');
+
+      await click(fixture, buttonByText(el, 'Cancel')!);
+      expect(active()).toBe(buttonByText(el, 'Ban this account'));
+    });
+
+    // AECI-2128: the console's inline-form rule.
+    const escape = (target: EventTarget) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    it('Escape closes the ban form and returns focus to the ban button', async () => {
+      const { el, fixture, bans } = await setup();
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      escape(el.querySelector('#admin-user-ban-reason')!);
+      fixture.detectChanges();
+      await settle();
+      fixture.detectChanges();
+      expect(el.querySelector('#admin-user-ban-reason')).toBeNull();
+      expect(active()).toBe(buttonByText(el, 'Ban this account'));
+      expect(bans.ban).not.toHaveBeenCalled();
+    });
+
+    it('Escape does nothing while the ban is in flight', async () => {
+      const bans = makeBansMock();
+      let resolve!: (v: { banned_at: string; ban_reason: string }) => void;
+      bans.ban.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+      const { el, fixture } = await setup(makeApiMock(), bans);
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      await typeReason(fixture, el);
+      buttonByText(el, 'Confirm ban')!.click();
+      fixture.detectChanges();
+      escape(el.querySelector('#admin-user-ban-reason')!);
+      fixture.detectChanges();
+      expect(el.querySelector('#admin-user-ban-reason')).not.toBeNull();
+      expect(el.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
+      resolve({ banned_at: '2026-11-20T00:00:00.000Z', ban_reason: 'Coordinated spam.' });
+      await settle();
+      fixture.detectChanges();
+    });
+
+    it('the ban confirm is the danger button and its opener is secondary', async () => {
+      const { el, fixture } = await setup();
+      const opener = buttonByText(el, 'Ban this account')!;
+      expect(opener.classList).toContain('aec-btn-secondary');
+      await click(fixture, opener);
+      expect(buttonByText(el, 'Confirm ban')!.classList).toContain('bg-(--status-error)');
+    });
+
+    it('an empty reason keeps focus on the reason', async () => {
+      const { el, fixture } = await setup();
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      await click(fixture, buttonByText(el, 'Confirm ban')!);
+      expect(active()?.id).toBe('admin-user-ban-reason');
+    });
+
+    it('a last-seat refusal focuses its message', async () => {
+      const bans = makeBansMock();
+      bans.ban.mockRejectedValueOnce({
+        status: 409,
+        error: {
+          error: { code: 'VENDOR_LAST_SEAT_USE_SUSPEND', details: { vendor_id: VENDOR_ID } },
+        },
+      });
+      const { el, fixture } = await setup(makeApiMock(), bans);
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      await typeReason(fixture, el);
+      await click(fixture, buttonByText(el, 'Confirm ban')!);
+
+      expect(active()?.getAttribute('role')).toBe('alert');
+      expect(active()?.textContent).toContain("This is the vendor's last unbanned seat");
+    });
+
+    it('a generic refusal focuses its message', async () => {
+      const bans = makeBansMock();
+      bans.ban.mockRejectedValueOnce({ status: 403 });
+      const { el, fixture } = await setup(makeApiMock(), bans);
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      await typeReason(fixture, el);
+      await click(fixture, buttonByText(el, 'Confirm ban')!);
+
+      expect(active()?.getAttribute('role')).toBe('alert');
+      expect(active()?.textContent).toContain("Admin accounts can't be banned");
+    });
+
+    it('a ban focuses the "Banned since" status, and a reinstate returns to the ban button', async () => {
+      const { el, fixture } = await setup();
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      await typeReason(fixture, el);
+      await click(fixture, buttonByText(el, 'Confirm ban')!);
+      expect(active()?.textContent).toContain('Banned since');
+
+      await click(fixture, buttonByText(el, 'Reinstate')!);
+      expect(active()).toBe(buttonByText(el, 'Ban this account'));
+    });
+
+    it('a 422 focuses its message once the page has reloaded', async () => {
+      const bans = makeBansMock();
+      bans.ban.mockRejectedValueOnce({ status: 422 });
+      const banned = makeUser({ banned_at: '2026-08-01T00:00:00.000Z', ban_reason: 'Spam.' });
+      const { el, fixture } = await setup(makeApiMock(banned), bans);
+      await click(fixture, buttonByText(el, 'Reinstate')!);
+      await settle();
+      fixture.detectChanges();
+
+      expect(active()?.getAttribute('role')).toBe('alert');
+      expect(active()?.textContent).toContain('was not banned');
+    });
+  });
+
   describe('reinstate (carried over from the folded /admin/reviewers spec)', () => {
     const banned = () =>
       makeUser({ banned_at: '2026-08-01T00:00:00.000Z', ban_reason: 'Coordinated spam.' });
@@ -511,6 +807,8 @@ describe('UserDetail', () => {
             linkedin_url: 'https://www.linkedin.com/in/rita',
             audiences: [{ id: USER_ID, name: 'Estimator', slug: 'estimator' }],
             onboarding: 'completed',
+            found_via: 'ai_tool',
+            found_via_detail: 'best estimating integrations',
           },
         }),
       ),
@@ -522,8 +820,192 @@ describe('UserDetail', () => {
     expect(about.textContent).toContain('Turner Build');
     expect(about.textContent).toContain('Estimator');
     expect(about.textContent).toContain('Answered');
+    // AECI-2208: the About you answer, labelled as the claim detail labels it.
+    const found = about.querySelector('[data-testid="admin-user-found-via"]') as HTMLElement;
+    expect(found.textContent).toContain('Found us via');
+    expect(found.textContent).toContain('ChatGPT, Claude, Perplexity or another AI tool');
+    expect(found.textContent).toContain('best estimating integrations');
     const link = about.querySelector('a') as HTMLAnchorElement;
     expect(link.getAttribute('href')).toBe('https://www.linkedin.com/in/rita');
     expect(link.getAttribute('rel')).toBe('noopener nofollow');
+  });
+
+  it('shows "Not answered" for a user who left the found-via question blank', async () => {
+    const { el } = await setup();
+    const found = el.querySelector('[data-testid="admin-user-found-via"]') as HTMLElement;
+    expect(found.textContent).toContain('Not answered');
+    expect(found.textContent).not.toContain('·');
+  });
+
+  describe('audit trail (AECI-693)', () => {
+    const section = (el: HTMLElement) =>
+      el.querySelector('section[aria-labelledby="admin-user-audit"]') as HTMLElement;
+    const scopeButton = (el: HTMLElement, label: string) =>
+      buttonByText(section(el).querySelector('[role="group"]') as HTMLElement, label)!;
+
+    it('is headed "Audit trail" and never says "Activity"', async () => {
+      const { el } = await setup();
+      const heading = el.querySelector('#admin-user-audit');
+      expect(heading?.tagName).toBe('H3');
+      expect(heading?.textContent?.trim()).toBe('Audit trail');
+      expect(el.textContent).not.toMatch(/activity/i);
+    });
+
+    it('loads page 1 of everything once the account resolves, and renders the rows', async () => {
+      const { el, api } = await setup();
+      expect(api.listAudit).toHaveBeenCalledTimes(1);
+      expect(api.listAudit).toHaveBeenCalledWith(USER_ID, { page: 1, perPage: 25, scope: 'all' });
+      const trail = el.querySelector('aec-audit-trail') as HTMLElement;
+      expect(trail.querySelectorAll('tbody tr').length).toBeGreaterThan(0);
+      expect(trail.textContent).toContain('Ops Admin');
+    });
+
+    it('does not fetch a trail for an unknown account', async () => {
+      const api = makeApiMock();
+      api.getUser.mockRejectedValueOnce({ status: 404 });
+      await setup(api);
+      expect(api.listAudit).not.toHaveBeenCalled();
+    });
+
+    it('marks the selected scope with aria-pressed, refetches, and resets to page 1', async () => {
+      const api = makeApiMock(makeUser(), makeAudit([makeAuditRow()], { total: 60 }));
+      const { el, fixture } = await setup(api);
+      expect(scopeButton(el, 'Everything').getAttribute('aria-pressed')).toBe('true');
+      expect(scopeButton(el, 'Done to this person').getAttribute('aria-pressed')).toBe('false');
+
+      await click(
+        fixture,
+        buttonByText(el.querySelector('aec-audit-trail') as HTMLElement, 'Next')!,
+      );
+      expect(api.listAudit).toHaveBeenLastCalledWith(USER_ID, {
+        page: 2,
+        perPage: 25,
+        scope: 'all',
+      });
+
+      await click(fixture, scopeButton(el, 'Done by this person'));
+      expect(api.listAudit).toHaveBeenLastCalledWith(USER_ID, {
+        page: 1,
+        perPage: 25,
+        scope: 'actor',
+      });
+      expect(scopeButton(el, 'Done by this person').getAttribute('aria-pressed')).toBe('true');
+      expect(scopeButton(el, 'Everything').getAttribute('aria-pressed')).toBe('false');
+
+      await click(fixture, scopeButton(el, 'Done to this person'));
+      expect(api.listAudit).toHaveBeenLastCalledWith(USER_ID, {
+        page: 1,
+        perPage: 25,
+        scope: 'entity',
+      });
+
+      // Pressing the selected scope again does not refetch.
+      const calls = api.listAudit.mock.calls.length;
+      await click(fixture, scopeButton(el, 'Done to this person'));
+      expect(api.listAudit).toHaveBeenCalledTimes(calls);
+    });
+
+    it('drops a superseded response that resolves after the newer one', async () => {
+      const api = makeApiMock();
+      const { el, fixture } = await setup(api);
+
+      // Two quick scope presses. The first request (actor) resolves LAST.
+      let resolveActor!: (r: AdminUserAuditResponse) => void;
+      let resolveEntity!: (r: AdminUserAuditResponse) => void;
+      api.listAudit
+        .mockImplementationOnce(() => new Promise((r) => (resolveActor = r)))
+        .mockImplementationOnce(() => new Promise((r) => (resolveEntity = r)));
+      scopeButton(el, 'Done by this person').click();
+      scopeButton(el, 'Done to this person').click();
+
+      resolveEntity(
+        makeAudit([
+          makeAuditRow({ actor: { id: ADMIN_ID, display_name: 'Entity Row', email: null } }),
+        ]),
+      );
+      await settle();
+      resolveActor(
+        makeAudit([
+          makeAuditRow({ actor: { id: ADMIN_ID, display_name: 'Stale Row', email: null } }),
+        ]),
+      );
+      await settle();
+      fixture.detectChanges();
+
+      const trail = el.querySelector('aec-audit-trail') as HTMLElement;
+      expect(scopeButton(el, 'Done to this person').getAttribute('aria-pressed')).toBe('true');
+      expect(trail.textContent).toContain('Entity Row');
+      expect(trail.textContent).not.toContain('Stale Row');
+      expect(trail.getAttribute('aria-busy')).not.toBe('true');
+    });
+
+    it('fails soft with a retry that refetches the trail alone', async () => {
+      const api = makeApiMock();
+      api.listAudit.mockRejectedValueOnce({ status: 500 });
+      const { el, fixture } = await setup(api);
+      expect(el.textContent).toContain('Rita Reviewer');
+      const trail = el.querySelector('aec-audit-trail') as HTMLElement;
+      expect(trail.querySelector('[role="alert"]')).not.toBeNull();
+
+      await click(fixture, buttonByText(trail, 'Try again')!);
+      expect(api.listAudit).toHaveBeenCalledTimes(2);
+      expect(api.getUser).toHaveBeenCalledTimes(1);
+      expect(el.querySelector('aec-audit-trail [role="alert"]')).toBeNull();
+    });
+
+    it('reloads the trail at page 1 after a ban', async () => {
+      const api = makeApiMock(makeUser(), makeAudit([makeAuditRow()], { total: 60 }));
+      const { el, fixture } = await setup(api);
+      await click(
+        fixture,
+        buttonByText(el.querySelector('aec-audit-trail') as HTMLElement, 'Next')!,
+      );
+      expect(api.listAudit).toHaveBeenLastCalledWith(USER_ID, expect.objectContaining({ page: 2 }));
+
+      await click(fixture, buttonByText(el, 'Ban this account')!);
+      const textarea = el.querySelector('textarea')!;
+      textarea.value = 'Coordinated spam.';
+      textarea.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      await click(fixture, buttonByText(el, 'Confirm ban')!);
+
+      expect(api.listAudit).toHaveBeenCalledTimes(3);
+      expect(api.listAudit).toHaveBeenLastCalledWith(USER_ID, {
+        page: 1,
+        perPage: 25,
+        scope: 'all',
+      });
+    });
+
+    it('reloads the trail after a reinstate', async () => {
+      const api = makeApiMock(
+        makeUser({ banned_at: '2026-08-01T00:00:00.000Z', ban_reason: 'Spam.' }),
+      );
+      const { el, fixture } = await setup(api);
+      await click(fixture, buttonByText(el, 'Reinstate')!);
+      expect(api.listAudit).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not reload the trail when the ban fails', async () => {
+      const bans = makeBansMock();
+      bans.ban.mockRejectedValueOnce({ status: 500 });
+      const api = makeApiMock(
+        makeUser({ banned_at: '2026-08-01T00:00:00.000Z', ban_reason: 'Spam.' }),
+      );
+      const { el, fixture } = await setup(api, bans);
+      await click(fixture, buttonByText(el, 'Reinstate')!);
+      expect(api.listAudit).toHaveBeenCalledTimes(1);
+    });
+
+    it('links into the global audit log by actor and by profile entity', async () => {
+      const { el } = await setup();
+      const hrefs = [...section(el).querySelectorAll(':scope > p a')].map((a) =>
+        a.getAttribute('href'),
+      );
+      expect(hrefs).toEqual([
+        `/admin/audit?actor_id=${USER_ID}`,
+        `/admin/audit?entity_type=profile&entity_id=${USER_ID}`,
+      ]);
+    });
   });
 });

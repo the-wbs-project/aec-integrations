@@ -11,10 +11,21 @@
  *   1. D1: ordered child→parent delete of the product + everything hanging off it,
  *      with a tombstone `audit_log` row for each deleted domain row, in the SAME
  *      `wrangler d1 execute` batch (§26.1, AECI-687 — see the core-lib header).
- *   2. Algolia: delete the `products` object (objectID = product id) so search
- *      doesn't keep an orphan (reuses the AECI-267 orphan-purge core).
- *   3. Cache: purge the product/index/browse Cache-Tags so no edge-cached page
- *      keeps rendering it.
+ *      The same batch stamps `vendors.updated_at` on every vendor whose products sit
+ *      on a deleted or detached edge, so the 08:00 Algolia sync rewrites their reach counts
+ *      (AECI-2193, `vendorReachStampSql`). It also recomputes `integration_count` on
+ *      every other product on those edges and stamps their `products.updated_at`, so the
+ *      sync rewrites their search records too (AECI-2249). The product set and the edge
+ *      ids come from one read (`buildEdgeScopeSql`) taken just before the delete. The
+ *      recount is the count reconciler's own `recomputeSql`.
+ *   2. Algolia: delete the `products` object (objectID = product id) and every deleted
+ *      integration and pair record from `integrations` (objectID = row id), so search
+ *      keeps no orphan (reuses the AECI-267 orphan-purge core, AECI-2249).
+ *   3. Sitemap: put `sitemap:dirty` in TAXONOMY_KV through `wrangler kv`, so the next
+ *      `sitemap-rebuild` tick drops the product's URLs (AECI-1945, `src/lib/retract-followups.ts`).
+ *   4. Print the remaining follow-ups in run order: the edge-cache purge of the
+ *      product/index/browse Cache-Tags, the Algolia drift and count reconcilers, and the
+ *      upstream `delete_product` + `confirm_retractions` (production).
  *
  * SAFETY:
  *   - Dry-run by default; `--apply` performs the writes.
@@ -33,6 +44,11 @@
  *   - Refuses a vendor-held integration or connector-evidenced pair (claimed, or
  *     `origin = 'vendor'`) ALWAYS, `--force` or `--delete-evidenced-pairs` or not
  *     (AECI-1005 for integrations, AECI-1088 for pairs; ADR 0035).
+ *   - `--withdraw-connector` (AECI-2047) withdraws a connector product with the pairs
+ *     it delivers. It implies `--delete-evidenced-pairs` and lifts the vendor-held
+ *     refusal for one class only: a pair this product delivers that its own vendor
+ *     holds. The dry run lists every pair the run would delete, with its hold. Every
+ *     other vendor-held row, and a connector catalogue, still refuses.
  *   - Refuses a connector catalogue or connector stub mapping ALWAYS, `--force` or
  *     not: the connector-catalogue sync owns those rows.
  *   - Refuses `production` writes without `--allow-production`.
@@ -46,6 +62,8 @@
  *   pnpm --filter @aeci/api ops:retract-product -- --slug box-2 --env production
  *   # apply (production requires the extra guard flag):
  *   pnpm --filter @aeci/api ops:retract-product -- --slug box-2 --env production --apply --allow-production
+ *   # withdraw a connector and the pairs it delivers (dry run lists them):
+ *   pnpm --filter @aeci/api ops:retract-product -- --slug rivets-sync --env production --withdraw-connector
  *   # by id, against the local seeded D1:
  *   pnpm --filter @aeci/api ops:retract-product -- --id <uuid> --local --apply
  *
@@ -66,6 +84,9 @@ import { createOrphanPurgeClient, resolveAlgoliaCreds } from '../src/lib/algolia
 import {
   buildCacheTagsForProduct,
   buildDeleteStatements,
+  buildEdgeScopeSql,
+  parseEdgeScope,
+  type EdgeScopeRow,
   CONTESTS_DDL_SQL,
   ddlHasEvidencedContestAnchor,
   buildFootprintSql,
@@ -78,6 +99,8 @@ import {
   REVIEW_RESPONSES_TABLE_SQL,
   REVIEW_UPDATES_TABLE_SQL,
   CLAIM_THREADS_TABLE_SQL,
+  CLAIM_OWNER_ANSWERS_TABLE_SQL,
+  CLAIM_AECI_CORRECTIONS_TABLE_SQL,
   AUDIT_LOG_DDL_SQL,
   PAGE_VIEWS_DDL_SQL,
   ddlHasPageViewPairColumns,
@@ -85,15 +108,27 @@ import {
   INTEGRATIONS_DDL_SQL,
   LICENSES_TABLE_SQL,
   buildProductLookupSql,
+  buildConnectorPairListingSql,
   classifyRetraction,
   DELETE_EVIDENCED_PAIRS_FLAG,
   describeEvidencedPairs,
+  formatConnectorPairListing,
   formatFootprintReport,
+  WITHDRAW_CONNECTOR_FLAG,
+  type ConnectorPairListingRow,
   parseFootprint,
   type ProductRow,
   type RawFootprintRow,
   type RetractTarget,
 } from '../src/lib/retract-product';
+import {
+  formatFollowUps,
+  productRetractFollowUps,
+  sitemapDirtyWranglerArgs,
+  type RetractCliTarget,
+} from '../src/lib/retract-followups';
+
+import { recomputeSql, retiredColumnsOf } from './reconcile-product-counts';
 
 // ─── Args + target resolution ────────────────────────────────────────────────
 
@@ -206,7 +241,7 @@ function runD1<T>(target: Target, sql: string): D1ExecResult<T>[] {
   }
   if (res.status !== 0) {
     const hint = target.remote
-      ? `Check CLOUDFLARE_API_TOKEN (Account→D1→Edit) + CLOUDFLARE_ACCOUNT_ID, and that "${target.db}" exists for --env ${target.label}.`
+      ? `Check CLOUDFLARE_API_TOKEN (Account→D1→Edit and Account→Workers KV Storage→Edit) + CLOUDFLARE_ACCOUNT_ID, and that "${target.db}" exists for --env ${target.label}.`
       : 'Set up the local D1 first:  pnpm --filter @aeci/api db:setup:local';
     throw new D1ExecError(
       `wrangler d1 execute failed on "${target.db}" (exit ${res.status}).\n${hint}\n\n${res.stderr}`,
@@ -218,57 +253,106 @@ function runD1<T>(target: Target, sql: string): D1ExecResult<T>[] {
 
 // ─── Side effects ────────────────────────────────────────────────────────────
 
-async function deindexAlgolia(target: Target, product: ProductRow): Promise<void> {
+/** One index's objects to delete. objectID = the D1 row id for every entity. */
+interface DeindexBatch {
+  entity: 'products' | 'integrations';
+  ids: readonly string[];
+}
+
+/** The `--ids` value `ops:purge-algolia-orphans` takes for the same deletes. */
+function purgeIdsFlag(batches: readonly DeindexBatch[]): string {
+  return batches.flatMap((b) => b.ids.map((id) => `${b.entity}:${id}`)).join(',');
+}
+
+/**
+ * Delete the product's `products` record and, since AECI-2249, every deleted integration
+ * and pair record in `integrations`. One batch per index, then a wait and a consistent
+ * read of each id. Returns whether every object is gone.
+ */
+async function deindexAlgolia(target: Target, batches: readonly DeindexBatch[]): Promise<boolean> {
   const algoliaEnv = target.env ? algoliaEnvFor(target.env) : undefined;
+  const manual = `ops:purge-algolia-orphans -- --env ${algoliaEnv ?? '<env>'} --ids ${purgeIdsFlag(batches)} --apply`;
   if (!algoliaEnv) {
     console.warn(
       `⚠  Algolia: no index env for "${target.label}" — skipping de-index. If this env has an ` +
-        `index, remove the object manually:  ops:purge-algolia-orphans -- --env <env> --ids products:${product.id} --apply`,
+        `index, remove the objects manually:  ${manual}`,
     );
-    return;
+    return false;
   }
   const creds = resolveAlgoliaCreds(algoliaEnv, process.env);
   if (!creds.appId || !creds.apiKey) {
     console.warn(
-      '⚠  Algolia: ALGOLIA_APP_ID / ALGOLIA_ADMIN_KEY unset — search will keep an orphan. ' +
-        `Remove it with:  ops:purge-algolia-orphans -- --env ${algoliaEnv} --ids products:${product.id} --apply`,
+      '⚠  Algolia: ALGOLIA_APP_ID / ALGOLIA_ADMIN_KEY unset — search will keep orphans. ' +
+        `Remove them with:  ${manual}`,
     );
-    return;
+    return false;
   }
   const client = createOrphanPurgeClient(creds, fetch);
-  const indexName = localizedIndexNamesFor(algoliaEnv).products;
-  const outcome = await client.deleteObjects(indexName, [product.id]);
-  if (!outcome.ok) {
-    console.error(`✗ Algolia: delete failed — ${outcome.message} (HTTP ${outcome.status}).`);
-    return;
+  const names = localizedIndexNamesFor(algoliaEnv);
+  let ok = true;
+  for (const batch of batches) {
+    if (batch.ids.length === 0) continue;
+    const indexName = names[batch.entity];
+    const outcome = await client.deleteObjects(indexName, [...batch.ids]);
+    if (!outcome.ok) {
+      console.error(
+        `✗ Algolia: delete from ${indexName} failed — ${outcome.message} (HTTP ${outcome.status}).`,
+      );
+      ok = false;
+      continue;
+    }
+    // Deletes publish asynchronously — wait, then verify on the write host.
+    if (outcome.taskID !== undefined) await client.waitTask(indexName, outcome.taskID);
+    const left: string[] = [];
+    for (const id of batch.ids) {
+      if ((await client.getObject(indexName, id, { consistent: true })).found) left.push(id);
+    }
+    if (left.length > 0) {
+      console.error(
+        `✗ Algolia: ${left.length} object(s) still in ${indexName}: ${left.join(', ')}.`,
+      );
+      ok = false;
+    } else {
+      console.log(`✓ Algolia: removed ${batch.ids.length} object(s) from ${indexName}.`);
+    }
   }
-  // Deletes publish asynchronously — wait, then verify on the write host.
-  if (outcome.taskID !== undefined) await client.waitTask(indexName, outcome.taskID);
-  const after = await client.getObject(indexName, product.id, { consistent: true });
-  if (after.found) console.error(`✗ Algolia: object ${product.id} still present after delete.`);
-  else console.log(`✓ Algolia: removed ${product.id} from ${indexName}.`);
+  if (!ok) console.error(`  Remove what is left with:  ${manual}`);
+  return ok;
 }
 
 /**
- * Cache-tag purge is native (WC-6): the SSR Worker's `POST /admin/purge` invalidates
- * in-process via `ctx.cache.purge()`. This CLI runs outside any Worker (no cache context
- * of its own), so it prints the exact purge command for the operator to run —
- * authenticated with `ADMIN_PURGE_TOKEN` — rather than calling Cloudflare directly. The
- * old zone HTTP purge (`callCloudflarePurge` / `CF_PURGE_API_TOKEN`) was retired in WC-10.
+ * AECI-1945: put `sitemap:dirty` on the target's tier, as every Worker writer does through
+ * `markSitemapDirty`. Returns whether the put landed. A failure warns, and the follow-up
+ * list then carries the manual command.
  */
-function reportCachePurge(tags: string[]): void {
-  console.warn(
-    '⚠  Cache: purge the edge cache by POSTing to the SSR Worker (auth: ADMIN_PURGE_TOKEN):\n' +
-      `     POST /admin/purge  {"tags": ${JSON.stringify(tags)}}`,
-  );
+function markSitemapDirty(target: RetractCliTarget): boolean {
+  const res = spawnSync('wrangler', sitemapDirtyWranglerArgs(target, new Date().toISOString()), {
+    encoding: 'utf8',
+  });
+  if (res.error || res.status !== 0) {
+    console.error(
+      `✗ Sitemap: could not mark sitemap:dirty (exit ${res.status ?? 'n/a'}). ${res.stderr ?? res.error?.message ?? ''}`.trim(),
+    );
+    return false;
+  }
+  console.log('✓ Sitemap: marked dirty. The next sitemap-rebuild tick drops the URLs.');
+  return true;
 }
+
+// Cache-tag purge is native (WC-6): the SSR Worker's `POST /admin/purge` invalidates
+// in-process via `ctx.cache.purge()`. This CLI runs outside any Worker (no cache context
+// of its own), so it prints the exact purge command as a follow-up for the operator,
+// authenticated with `ADMIN_PURGE_TOKEN`, rather than calling Cloudflare directly. The
+// old zone HTTP purge (`callCloudflarePurge` / `CF_PURGE_API_TOKEN`) was retired in WC-10.
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 export async function main(argv: string[]): Promise<number> {
   const apply = argv.includes('--apply');
   const force = argv.includes('--force');
-  const deleteEvidencedPairs = argv.includes(DELETE_EVIDENCED_PAIRS_FLAG);
+  // AECI-2047: a withdrawal deletes the connector's pairs, so it implies the pair flag.
+  const withdrawConnector = argv.includes(WITHDRAW_CONNECTOR_FLAG);
+  const deleteEvidencedPairs = argv.includes(DELETE_EVIDENCED_PAIRS_FLAG) || withdrawConnector;
   const target = resolveTarget(argv);
   const productTarget = resolveProductTarget(argv);
 
@@ -324,6 +408,12 @@ export async function main(argv: string[]): Promise<number> {
   // AECI-1536: the same for migration 0100's private-thread table.
   const claimThreadsTable =
     (runD1<{ name: string }>(target, CLAIM_THREADS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
+  // AECI-2039: the same for migration 0131's owner-answer table.
+  const claimOwnerAnswersTable =
+    (runD1<{ name: string }>(target, CLAIM_OWNER_ANSWERS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
+  // AECI-2139: the same for migration 0138's AECi flow-correction table.
+  const claimAeciCorrectionsTable =
+    (runD1<{ name: string }>(target, CLAIM_AECI_CORRECTIONS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
   // AECI-1350: the same for migration 0073's `licenses` table.
   const licensesTable =
     (runD1<{ name: string }>(target, LICENSES_TABLE_SQL)[0]?.results.length ?? 0) > 0;
@@ -358,9 +448,18 @@ export async function main(argv: string[]): Promise<number> {
   const footprint = parseFootprint(rawFootprint);
   console.log(formatFootprintReport(product, footprint));
   console.log('');
+  // AECI-2047: a withdrawal lists exactly which pairs it would delete, before any gate.
+  if (withdrawConnector) {
+    const listing = runD1<ConnectorPairListingRow>(
+      target,
+      buildConnectorPairListingSql(product.id),
+    )[0]?.results;
+    console.log(formatConnectorPairListing(listing ?? []));
+    console.log('');
+  }
 
   // 3. Safety gate.
-  const classification = classifyRetraction(footprint, { deleteEvidencedPairs });
+  const classification = classifyRetraction(footprint, { deleteEvidencedPairs, withdrawConnector });
   if (classification.refusals.length > 0) {
     console.error('✗ This product cannot be retracted by this tool, --force or not:');
     for (const r of classification.refusals) console.error(`     • ${r}`);
@@ -409,12 +508,29 @@ export async function main(argv: string[]): Promise<number> {
     console.log(
       `On --apply: delete the above from ${target.db}, de-index Algolia object ${product.id},`,
     );
-    console.log(`and purge Cache-Tags: ${tags.join(', ')}.`);
+    console.log(
+      'recompute the endpoint counts and de-index the edge records, stamp the vendors whose',
+    );
+    console.log(
+      `integration count moves, mark the sitemap dirty, and purge Cache-Tags: ${tags.join(', ')}.`,
+    );
     console.log('Re-run with --apply to perform the deletion.');
     return 0;
   }
 
-  // 5. Apply: D1 delete (one execute, ordered statements) → Algolia → cache.
+  // 5. Apply: edge scope read → D1 delete (one execute, ordered statements) → Algolia →
+  //    sitemap → follow-ups.
+  // AECI-2249: read the edges the delete removes and the other products they touch, now,
+  // after the gate. A row that enters scope in the seconds before the execute is caught
+  // by the drift and count follow-ups.
+  const edgeScope = parseEdgeScope(
+    runD1<EdgeScopeRow>(
+      target,
+      buildEdgeScopeSql(product.id, { includePairs: deleteEvidencedPairs }),
+    )[0]?.results ?? [],
+  );
+  // The reconciler's own DDL probes, so the recount matches what it checks for drift.
+  const countColumns = retiredColumnsOf(target);
   console.log('Deleting from D1…');
   const statements = buildDeleteStatements({
     product,
@@ -424,6 +540,7 @@ export async function main(argv: string[]): Promise<number> {
     operator: readValueFlag(argv, '--operator'),
     force,
     deleteEvidencedPairs,
+    withdrawConnector,
     vendorLinksTable,
     reviewResponsesTable,
     reviewUpdatesTable,
@@ -434,6 +551,12 @@ export async function main(argv: string[]): Promise<number> {
     auditVendorColumns,
     licensesTable,
     claimThreadsTable,
+    claimOwnerAnswersTable,
+    claimAeciCorrectionsTable,
+    recount: {
+      productIds: edgeScope.recountProductIds,
+      recomputeSql: recomputeSql(countColumns),
+    },
   }).join('\n');
   let results: D1ExecResult<unknown>[];
   try {
@@ -450,17 +573,52 @@ export async function main(argv: string[]): Promise<number> {
   const changed = results.reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
   console.log(`✓ D1: ${changed} row(s) written across ${results.length} statement(s),`);
   console.log('   tombstones included (product.deleted + one per deleted edge/review/version).');
+  console.log(
+    `   Recomputed integration_count on ${edgeScope.recountProductIds.length} endpoint product(s).`,
+  );
   console.log('');
 
-  if (!argv.includes('--skip-algolia')) await deindexAlgolia(target, product);
+  const edgeIds = [...edgeScope.integrationIds, ...edgeScope.pairIds];
+  let deindexed = false;
+  if (!argv.includes('--skip-algolia'))
+    deindexed = await deindexAlgolia(target, [
+      { entity: 'products', ids: [product.id] },
+      { entity: 'integrations', ids: edgeIds },
+    ]);
   else console.log('Algolia: skipped (--skip-algolia).');
   console.log('');
 
-  if (!argv.includes('--skip-cache')) reportCachePurge(tags);
-  else console.log('Cache: skipped (--skip-cache).');
+  const sitemapMarked = markSitemapDirty(target);
+  const cacheSkipped = argv.includes('--skip-cache');
+  if (cacheSkipped) console.log('Cache: skipped (--skip-cache).');
 
   console.log('');
   console.log(`✓ Retracted "${product.name}" (${product.slug}) from ${target.db}.`);
+  console.log('');
+  console.log(
+    formatFollowUps(
+      productRetractFollowUps({
+        target,
+        tags,
+        cacheSkipped,
+        sitemapMarked,
+        recountedProducts: edgeScope.recountProductIds.length,
+        deindexedEdges: edgeIds.length,
+        deindexed,
+      }),
+    ),
+  );
+  // AECI-2047: a withdrawn pair a vendor held was listed in that vendor's ownership
+  // record (§4d `deliveredPairs[]`). The record is whole state, so re-send it.
+  if (withdrawConnector && footprint.vendorHeldOwnConnectorPairs > 0) {
+    console.log('');
+    console.log(
+      "Then re-send the connector vendor's ownership record so the review app drops the withdrawn\n" +
+        'pairs. Put the vendor id in place of VENDOR_UUID:\n' +
+        `  pnpm --filter @aeci/api ops:backfill-ownership-sync -- --env ${target.label} --vendor VENDOR_UUID\n` +
+        '(docs/runbooks/catalog.md "Withdrawing a connector").',
+    );
+  }
   return 0;
 }
 

@@ -179,7 +179,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: CATALOGUE,
     summary: "Tells a reviewer their review was not published, with the moderator's reason.",
-    note: 'Always on: a review decision to its author, with the reason it was not published.',
+    note: 'Always on: a review decision to its author, with the reason it was not published. Not sent when a ban rejects the review (PATCH /api/admin/reviewers/:id reject_pending, AECI-1949).',
   },
   'review-update-submitted': {
     channel: 'email',
@@ -246,7 +246,7 @@ export const NOTIFICATIONS = {
     doc: CATALOGUE,
     summary:
       "Tells a reviewer their update to a published review was not published, with the moderator's reason.",
-    note: 'Always on: a moderation decision to its author, with the reason.',
+    note: 'Always on: a moderation decision to its author, with the reason. A ban with reject_pending (PATCH /api/admin/reviewers/:id, AECI-1949) also sends it for each update it rejects, after commit, with the fixed BAN_REJECTION_REASON and the same key.',
   },
   'vendor-review-published': {
     channel: 'email',
@@ -459,10 +459,11 @@ export const NOTIFICATIONS = {
     audience: 'operator',
     trigger: {
       kind: 'route',
-      ref: 'POST /api/vendor/integrations/:id/contests (routes/vendor-contests.ts)',
+      ref: 'POST /api/vendor/integrations/:id/contests (routes/vendor-contests.ts); since AECI-2042 also POST /api/vendor/integrations/:id/pair-contests (routes/vendor-pair-contests.ts); since AECI-2192 also POST /api/vendor/vetoes/:id/objections (routes/vendor-sync-service-vetoes.ts)',
     },
     envRule: 'any-tier',
-    dedupe: 'None. Sent only when the contest routes to AECi.',
+    dedupe:
+      'None. Sent only when the contest or Sync Service pair report routes to AECi, and on every objection to a removal (which always routes to AECi).',
     ledger: ['notification_sends'],
     optOut: 'none',
     pausable: true,
@@ -522,6 +523,42 @@ export const NOTIFICATIONS = {
       "Tells the owner's seats a submitter asked AECi to review a contest, with the 14-day reply deadline.",
     note: 'Sent beside the portal-contest-protested row. The attestation nudge mute does not cover it: missing it costs the owner its reply. Always on: carries the 14-day reply deadline.',
   },
+  'contest-submitted-owner': {
+    channel: 'email',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/vendor/integrations/:id/contests (routes/vendor-contests.ts)',
+    },
+    envRule: 'production-external',
+    dedupe:
+      'One per seat per contest: key contest-submitted-owner:{contestId}:{profileId}. A contest is submitted once.',
+    ledger: ['notification_sends'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11b.8',
+    summary:
+      "Tells the owner's seats a vendor contested a field on its integration, and the date after which its silence counts as a decline.",
+    note: 'AECI-1942. Owner-routed submits only, sent beside the portal-contest-submitted row. The attestation nudge mute does not cover it: missing it can cost the owner the field. Always on: carries the 30-day answer date.',
+  },
+  'pair-report-submitted-owner': {
+    channel: 'email',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/vendor/integrations/:id/pair-contests (routes/vendor-pair-contests.ts)',
+    },
+    envRule: 'production-external',
+    dedupe:
+      'One per seat per report: key pair-report-submitted-owner:{reportId}:{profileId}. A report is submitted once.',
+    ledger: ['notification_sends'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11e.7',
+    summary:
+      "Tells the owner's seats an endpoint vendor reported a wrong data flow on its Sync Service pair, and the date after which its silence lets the vendor ask AECi to review it.",
+    note: 'AECI-2229. Owner-routed data flow reports only, sent beside the portal-sync-service-pair-report row. An existence report routes to AECi and sends nothing here. The attestation nudge mute does not cover it: missing it can cost the owner the flow. Always on: carries the 30-day answer date.',
+  },
   'contest-protest-reply-reminder': {
     channel: 'email',
     audience: 'external',
@@ -569,7 +606,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §9',
     summary: 'Tells a claimant their claim was approved.',
-    note: 'One variant since AECI-1367: every approval lands on Free. It names the vendor and has three blocks: sign in (the button is the sign-in page, never a one-time link; an invited claimant is told the account exists; since AECI-1437 a line says the portal is in the account menu, top left on a phone, or at /vendor), what Free includes, and how Managed works (subscriptions on the billing account, one per product, bought later from Billing; no price). It ends with one link to /vendor-program, the public vendor page (AECI-1283). Always on: a claim decision, and the first the vendor hears of its seat.',
+    note: 'One variant since AECI-1367: every approval lands on Free. It names the vendor and has three blocks: sign in (the button is the sign-in page, never a one-time link; an invited claimant is told the account exists; since AECI-1437 a line says the portal is in the account menu, inside the menu at the top right on a phone, or at /vendor), what Free includes, and how Managed works (subscriptions on the billing account, one per product, bought later from Billing; no price). It ends with one link to /vendor-program, the public vendor page (AECI-1283). Always on: a claim decision, and the first the vendor hears of its seat.',
   },
   'claim-rejected': {
     channel: 'email',
@@ -742,6 +779,25 @@ export const NOTIFICATIONS = {
     summary: 'Tells SUPPORT_EMAIL which scheduled job failed and why.',
     note: 'Always on: it is the alert for a failed job, so pausing it would hide the failure. Sent in waitUntil, so a failed send changes nothing about the job. A send that did not go out reaches the PostHog backstop alert through aeci.cron.failure_email.',
   },
+  // AECI-1638: a litigation hold left open too long.
+  'litigation-hold-reminder': {
+    channel: 'email',
+    audience: 'operator',
+    trigger: {
+      kind: 'cron',
+      ref: '0 3 legal retention prune, queued (lib/litigation-hold-reminder.ts runLitigationHoldReminders)',
+    },
+    envRule: 'production-only',
+    dedupe:
+      'One per hold at most every 30 days: the job skips a hold whose last sent or unknown send of this template is under 30 days old in notification_sends. Key litigation-hold-reminder:{holdId}:{YYYY-MM-DD}, so a queue retry the same day is a duplicate.',
+    ledger: ['notification_sends'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/ADMIN_PANEL_SPEC.md §5.22b',
+    summary:
+      'Tells SUPPORT_EMAIL that a litigation hold has been open more than 90 days, with its scope, vendor, reason, matter and age, so it is released or kept on purpose.',
+    note: 'Always on: a forgotten hold keeps personal data past the Privacy Policy period, and this is the only prompt. Production only: holds on other tiers are test data. It names an internal reason and a vendor id, never a person.',
+  },
   // AECI-1503 (E9.5): the backstop for a missed Stripe webhook.
   'stripe-reconcile-alert': {
     channel: 'email',
@@ -773,8 +829,8 @@ export const NOTIFICATIONS = {
     pausable: true,
     doc: 'docs/STAGE_2_ATTESTATIONS_SPEC.md §7.2',
     summary:
-      'Sends each unmuted vendor seat one daily digest of every due attestation finding for its vendor, plus a line counting its unread private row threads.',
-    note: 'Replaced four per-finding templates in AECI-1204. AECI-1537 added the thread line, "{N} conversations have new messages": open threads that still have their claim (AECI-1542), with a live message from the other company newer than the seat\'s read marker. The line alone is enough to send, and writes no portal row. A due finding gets its portal row when a seat was emailed or every seat was muted or refused by the tier policy. A failed or unconfigured send writes no row, so the next sweep retries it. metadata.emailedSeats says how many seats got it. Never lists a vendor finding on a connector-powered edge (AECI-705). Pausable: a nudge. A pause behaves like a mute: the portal row is still written.',
+      'Sends each unmuted vendor seat one daily digest of every due attestation finding for its vendor, plus a line counting its unread private row threads, a line counting the change requests waiting for its answer and a line counting the data flow reports waiting for its answer.',
+    note: 'Replaced four per-finding templates in AECI-1204. AECI-1537 added the thread line, "{N} conversations have new messages": open threads that still have their claim (AECI-1542), with a live message from the other company newer than the seat\'s read marker. The line alone is enough to send, and writes no portal row. AECI-1942 added the contest line, "{N} change requests are waiting for your answer": open owner-routed field contests whose owner is the seat\'s vendor. It follows the same rules as the thread line. AECI-2229 added the data flow report line, "{N} data flow reports are waiting for your answer": open owner-routed Sync Service data flow reports whose owner is the seat\'s vendor, with the same rules. A due finding gets its portal row when a seat was emailed or every seat was muted or refused by the tier policy. A failed or unconfigured send writes no row, so the next sweep retries it. metadata.emailedSeats says how many seats got it. Never lists a vendor finding on a connector-powered edge (AECI-705). Pausable: a nudge. A pause behaves like a mute: the portal row is still written.',
   },
   'attestation-ops-digest': {
     channel: 'email',
@@ -803,7 +859,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_2_PAID_TIERS_SPEC.md §7.2',
     summary:
-      "The 45-day notice to a vendor's seats and its billing email: the end date, the subscription count and products, the list price (left out for an invoice term), the charge when card subscriptions renew, any new Managed plan agreement version, and how to opt out or reduce. A card term the vendor cancelled reads as ending, with no further charge. When a published agreement version binds at the renewal, the notice names it and its effective date, lists its summary, links /legal/managed-plan-agreement/v<version> and attaches its PDF.",
+      "The 45-day notice to a vendor's seats and its billing email: the end date, the subscription count and products, the list price (left out for an invoice term), the charge when card subscriptions renew, any new Managed Plan Agreement version, and how to opt out or reduce. A card term the vendor cancelled reads as ending, with no further charge. When a published agreement version binds at the renewal, the notice names it and its effective date, lists its summary, links /legal/managed-plan-agreement/v<version> and attaches its PDF.",
     note: "Always on: warns of the end of a vendor's subscription term, paid or pilot. Recipients are deduped per address (VENDOR_SIGNUP_PROCESS.md decision 16). The PDF is attached only when its bytes match the published hash. A missing or changed file sends the notice without it and logs an error naming the version (AECI-1690). A send with the PDF blind-copies no one, so the operator gets entitlement-expiring-operator-copy instead.",
   },
   'entitlement-expiring-operator-copy': {
@@ -818,7 +874,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_2_PAID_TIERS_SPEC.md §7.2',
     summary:
-      'Sends the EMAIL_BCC list a COPY: of a renewal notice that carries a new Managed plan agreement version, without the PDF.',
+      'Sends the EMAIL_BCC list a COPY: of a renewal notice that carries a new Managed Plan Agreement version, without the PDF.',
     note: 'AECI-1690. Not counted in aeci.email.send. A failed copy only warns. Always on as an entry: the support-copy switch is its control, not a switch of its own.',
   },
   'entitlement-expiring-admin': {
@@ -869,7 +925,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/VENDOR_SIGNUP_PROCESS.md §3',
     summary:
-      "Tells a vendor's owner seats that AECi granted N Managed subscriptions that start only when an owner accepts the Managed plan agreement on the Billing tab.",
+      "Tells a vendor's owner seats that AECi granted N Managed subscriptions that start only when an owner accepts the Managed Plan Agreement on the Billing tab.",
     note: 'Always on: a contractual prompt, and the subscriptions never start without the accept. Owner seats only, because only an owner can accept. A signed-deal grant activates at once and sends licenses-granted instead.',
   },
   'license-grant-pending-reminder': {
@@ -943,8 +999,8 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/VENDOR_SIGNUP_PROCESS.md §3',
     summary:
-      "The change notice for a published material version of the Vendor Terms (every unbanned seat and the billing email of every company with a seat) or the Managed plan agreement (owner seats and the billing email of every company with a live subscription of any kind). It names the version and its effective date, lists the summary of changes, links the fixed copy at /legal/<slug>/v<version> and attaches that version's PDF.",
-    note: 'Always on: a legal notice both agreements promise, so it has no unsubscribe and cannot be paused. The consumer re-hashes the PDF on every message and sends nothing on a mismatch. A seat-email lookup that is unavailable retries the message rather than sending to part of the company. The send carries an attachment, so it blind-copies no one, and it passes no operator copy. Each company has a legal_notice_deliveries row, and /admin/legal lists every company not reached with its reason.',
+      "The change notice for a published material version of the Vendor Terms (every unbanned seat and the billing email of every company with a seat), of the Listing Accuracy Policy or the Review Guidelines (AECI-1969, ruling 54: the same audience, because the Vendor Terms incorporate both, and every policy version is material), or of the Managed Plan Agreement (owner seats and the billing email of every company with a live subscription of any kind). Since AECI-1977 (ruling 62) every Vendor Terms and Managed Plan Agreement version is material too, so every published version of those four documents sends it. It names the version and its effective date, lists the summary of changes, links the fixed copy at /legal/<slug>/v<version> and attaches that version's PDF.",
+    note: 'Always on: a legal notice both agreements promise, so it has no unsubscribe and cannot be paused. The consumer re-hashes the PDF on every message and sends nothing on a mismatch. A seat-email lookup that is unavailable retries the message rather than sending to part of the company. The send carries an attachment, so it blind-copies no one, and it passes no operator copy. Each company has a legal_notice_deliveries row, and /admin/legal lists every company not reached with its reason. A policy version does not take effect for a company its notice did not reach: that company stays on the policy version it accepted (companyPolicyVersion, shown on the admin Billing tab).',
   },
   // AECI-1637 (counsel Q34, ruling 12): the account twin of `legal-terms-change`.
   'legal-account-change': {
@@ -962,8 +1018,27 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_1_SPEC.md §27',
     summary:
-      "The change notice for a published material version of the Terms of Service or the Privacy Policy, to every unbanned account on the tier, vendor seats included. It names the version and its effective date, lists the summary of changes, links the fixed copy at /legal/<slug>/v<version>, attaches that version's PDF, and says whether the version applies by continued use, only from the account holder's next sign-in, or (Privacy Policy) from its date.",
+      "The change notice for a published material version of the Terms of Service or the Privacy Policy, to every unbanned account on the tier, vendor seats included. It names the version and its effective date, lists the summary of changes, links the fixed copy at /legal/<slug>/v<version>, attaches that version's PDF, and says whether the version applies by continued use, only after the account holder ticks the acceptance box at their next sign-in, or (Privacy Policy) from its date.",
     note: 'Always on: a service notice the Terms promise, so it has no unsubscribe, ignores the marketing mute and cannot be paused. Same template and checks as legal-terms-change: the consumer re-hashes the PDF on every message and sends nothing on a mismatch, and an account email lookup that is unavailable retries the whole message. The send carries an attachment, so it blind-copies no one. Each account has a legal_notice_reader_deliveries row, and /admin/legal counts and lists the accounts not reached.',
+  },
+  // AECI-1870 (counsel Q60, rulings 28 and 69): the day the first versions take effect.
+  'legal-first-effective': {
+    channel: 'email',
+    audience: 'external',
+    trigger: {
+      kind: 'cron',
+      ref: '0 12 legal_first_effective_notice job (lib/legal-first-effective-notice.ts runLegalFirstEffectiveNotice), enqueuing one message per 25 accounts on aeci-legal-notice-{env}; the queue consumer sends',
+    },
+    envRule: 'production-external',
+    dedupe:
+      'One email per account per effective moment: key legal-first-effective:{YYYY-MM-DD}:{profileId}. The job stamps legal_versions.first_effective_notice_enqueued_at on every row of the moment once the fan-out is queued, so a second run sends nothing. A failed send releases its key, so a queue retry reaches only the accounts not yet sent.',
+    ledger: ['notification_sends', 'fence-column'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_1_SPEC.md §27',
+    summary:
+      'Tells every unbanned account on the tier, vendor seats included, that the first in-force versions of the legal documents took effect. One email per account per effective moment, listing each document whose first in-force version took effect then, linked to its page. An owner seat also reads that the vendor portal will ask it to accept the Vendor Terms, when they are in the list. A billing email that belongs to no account is not sent it.',
+    note: 'Always on: a service notice (ruling 69), so it has no unsubscribe, ignores the marketing mute and cannot be paused. No attachment. Sent only for a first in-force version, never for a later one, and never before the moment or more than 7 days after it. The consumer refuses a message before the moment, and an account email lookup that is unavailable retries the whole message.',
   },
   'license-unassigned-reminder': {
     channel: 'email',
@@ -1142,7 +1217,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11b.8',
     summary: 'Tells the owner a vendor contested a field on its integration.',
-    note: 'Not pausable: a portal row, not email.',
+    note: 'Since AECI-1942 the contest-submitted-owner email carries it too, and the attestation-digest counts the open ones. Not pausable: a portal row, not email.',
   },
   'portal-contest-withdrawn': {
     channel: 'portal',
@@ -1350,12 +1425,63 @@ export const NOTIFICATIONS = {
     summary: 'Tells the other endpoint vendors a vendor created an integration on their product.',
     note: 'Not pausable: a portal row, not email.',
   },
+  'portal-sync-service-pair-create': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/vendor/sync-service-pairs (routes/vendor-sync-service-pair-create.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe: 'One row per recipient, in the create batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.7.7',
+    summary:
+      'Tells the vendors of both products a Sync Service added a pair it delivers between them (ruling 11 on AECI-2035).',
+    note: 'Not pausable: a portal row, not email. Same `integration_create` kind as the vendor create, so the feed renders it alike.',
+  },
+  'portal-sync-service-veto': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/vendor/integrations/:id/veto and POST /api/vendor/vetoes/:id/withdraw (routes/vendor-sync-service-vetoes.ts); POST /api/admin/vetoes/:id/lift and PATCH /api/admin/veto-objections/:id (routes/admin-sync-service-vetoes.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe: 'One row per recipient, in the write batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11e',
+    summary:
+      'Tells the owner of a Sync Service pair, and the other endpoint vendors, that an endpoint vendor removed it from its product, withdrew a removal, or that AECi ended one (rulings 8 and 66 on AECI-2035). The removal row to the owner names the vendor and the time, and gives the fixed reason as a statement by that vendor ("{vendor} gave this reason"). The portal shows how to object. An AECi end names its ground and note. A declined objection tells the objecting vendor why.',
+    note: 'Not pausable: a portal row, not email. No vendor is emailed: the Sync Service with a seat reads it in its portal at once, and one with no seat has nobody to read it (the operator steps are in docs/runbooks/listing-submissions.md §6c). An end also tells the vendor whose removal ended and, on an accepted objection, the objecting vendor. A removal is keyed to the pair, so the owner of every other row on the same connector and endpoint pair is told as an owner too.',
+  },
+  'portal-sync-service-pair-report': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/vendor/integrations/:id/pair-contests and the /api/vendor/pair-contests/:id routes (routes/vendor-pair-contests.ts); PATCH /api/admin/pair-contests/:id and its /protest (routes/admin-pair-contests.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe: 'One row per recipient, in the write batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11e',
+    summary:
+      'Tells the owner when a data flow report on its Sync Service pair is filed or withdrawn, and the filing vendor when a report it filed is decided or its protest is answered (rulings 9 and 10 on AECI-2035).',
+    note: 'Since AECI-2229 the pair-report-submitted-owner email carries the report_submitted event too, and the attestation-digest counts the open ones. Not pausable: a portal row, not email. An existence report routes to AECi, so its filing tells no vendor.',
+  },
   'portal-claim-added': {
     channel: 'portal',
     audience: 'external',
     trigger: {
       kind: 'route',
-      ref: 'PUT /api/vendor/claims/:claimId/attestation (routes/vendor-attestations.ts)',
+      ref: 'POST /api/vendor/claims (routes/vendor-attestations.ts); the Sync Service owner adding a flow, POST /api/vendor/owned-integrations/:id/flows and PATCH /api/vendor/owned-flows/:claimId (routes/vendor-owner-flows.ts)',
     },
     envRule: 'any-tier',
     dedupe: 'One row per recipient, in the attestation batch.',
@@ -1427,7 +1553,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11c.12',
     summary: 'Tells a vendor that AECi approved, rejected or removed its reply to a review.',
-    note: 'metadata.event names the decision. Reject and remove carry the reason. No email, as for contests. Not pausable: a portal row, not email.',
+    note: 'metadata.event names the decision. Reject and remove carry the reason. A ban with reject_pending (PATCH /api/admin/reviewers/:id, AECI-1949) writes the reject row too, with the fixed BAN_REJECTION_REASON. No email, as for contests. Not pausable: a portal row, not email.',
   },
   'portal-review-update': {
     channel: 'portal',
@@ -1475,7 +1601,7 @@ export const NOTIFICATIONS = {
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11d',
     summary:
       "Tells an integration's owner that AECi accepted a contest that changed a field it holds, and why. On an Owner accept it tells the old owner it no longer holds the integration.",
-    note: 'Sent only when the accept overwrites a value the owner holds, to an owner that is not the submitter. Every plan, no tier rule. Carries the reason, never the internal note. Not pausable: a portal row, not email.',
+    note: 'Sent only when the accept overwrites a value the owner holds, to an owner that is not the submitter. Since AECI-2045 also sent by PUT /api/admin/integrations/:id/owner (routes/admin-integration-owner.ts) to the owner of a claimed pair the admin re-owns, with the admin reason. Every plan, no tier rule. Carries the reason, never the internal note. Not pausable: a portal row, not email.',
   },
   'portal-logo-overridden-by-aeci': {
     channel: 'portal',
@@ -1543,6 +1669,41 @@ export const NOTIFICATIONS = {
     summary:
       'Tells a vendor that AECi lifted a field lock, so it can edit the field again, and why.',
     note: 'Goes to the vendor named on the lock when it was set. Every plan, no tier rule. Carries the lift reason, never the internal note. Not pausable: a portal row, not email.',
+  },
+  // AECI-2139 (§14.10): AECi corrects one data flow on a claimed Sync Service pair.
+  'portal-flow-corrected-by-aeci': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/admin/flows/:claimId/correction (routes/admin-flow-corrections.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe: 'One row per correction, in the correction batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_ATTESTATIONS_SPEC.md §14.10',
+    summary:
+      'Tells the owner of a Sync Service integration that AECi removed or corrected one of its data flows, with the reason and the public source.',
+    note: 'Goes to the owner of the row when the correction was made. The rest of the integration stays listed. The owner cannot undo the correction. Every plan, no tier rule. Carries the reason and the source, never the internal note. Not pausable: a portal row, not email.',
+  },
+  'portal-flow-correction-lifted-by-aeci': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/admin/flow-corrections/:id/lift (routes/admin-flow-corrections.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe: 'One row per lift, in the lift batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_ATTESTATIONS_SPEC.md §14.10',
+    summary:
+      'Tells the owner of a Sync Service integration that AECi lifted its correction of a data flow, so the owner maintains it again, and why.',
+    note: 'Goes to the owner of the row at the lift. Every plan, no tier rule. Carries the lift reason, never the internal note. Not pausable: a portal row, not email.',
   },
   // AECI-1238 (§11d.6): the admin listing hide and its restore.
   'portal-listing-hidden-by-aeci': {
@@ -1711,6 +1872,24 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11b.6',
     summary: 'Files the REVIEW - issue that carries an accepted contest to the review lane.',
+    note: 'LINEAR_API_KEY is set on production only, so staging and demo file no issues. Not pausable: a Linear write, not email.',
+  },
+  'linear-owner-write-issue': {
+    channel: 'linear',
+    audience: 'operator',
+    trigger: {
+      kind: 'route',
+      ref: 'PUT /api/admin/integrations/:id/owner on an unclaimed row (routes/admin-integration-owner.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe:
+      'None. Each committed owner write on an unclaimed row files once; a failure is not retried.',
+    ledger: ['none'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/ADMIN_PANEL_SPEC.md §5.7',
+    summary:
+      'Files the REVIEW - issue that asks the review lane to record an owner AECi set on an unclaimed connector-delivered pair, so the next promote does not undo it.',
     note: 'LINEAR_API_KEY is set on production only, so staging and demo file no issues. Not pausable: a Linear write, not email.',
   },
   'linear-request-resolution': {

@@ -1,9 +1,20 @@
 import { VendorPortalAnnouncer } from '../vendor-announcer';
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from '@angular/core';
 
 import {
+  PRODUCT_SUMMARY_MAX,
   UpdateVendorProductSchema,
   hiddenField,
+  normalizeSummary,
   lockedField,
   type HiddenField,
   type LockedField,
@@ -21,19 +32,39 @@ import { VendorApi } from '../vendor-api';
 import { VendorPortalStore } from '../vendor-portal-store';
 import { productCan } from '../vendor-capabilities';
 import { isReplayedEvent } from '../../core/event-replay';
+import { AecButton } from '../../shared/button/button';
+import { AecCard } from '../../shared/card/card';
+import {
+  FIELD_ERROR_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import { AecIcon } from '../../shared/icon/icon';
+import {
+  PORTAL_FIELD_CLASS,
+  PORTAL_FORM_CLASS,
+  PORTAL_FORM_GRID_CLASS,
+  PORTAL_FORM_SPAN_CLASS,
+  PORTAL_SAVE_BAR_CLASS,
+  PORTAL_SAVE_BUTTON_CLASS,
+  PORTAL_SAVE_STATUS_CLASS,
+} from '../shared/portal-form';
 
 type ProductTextKey =
+  | 'summary'
   | 'description'
   | 'website'
   | 'tool_integrations_url'
   | 'api_docs_url'
   | 'logo_url';
-type Control = 'url' | 'textarea';
+type Control = 'url' | 'textarea' | 'line';
 
 interface FieldConfig {
   readonly key: ProductTextKey;
   readonly label: string;
   readonly control: Control;
+  /** A line under the label that says what the field is for. */
+  readonly hint?: string;
 }
 
 /**
@@ -57,7 +88,7 @@ interface FieldConfig {
  * ── PER-FIELD GATES (AECI-1214) ─────────────────────────────────────────────
  * Each field is gated by its own capability on THIS product's plan, read with
  * `productCan` from `PRODUCT_FIELD_CAPABILITIES` — the same table the server's
- * field gate reads. On the Free plan description, website and logo are editable
+ * field gate reads. On the Free plan summary, description, website and logo are editable
  * and the two doc URLs are `readonly` (never `disabled`, so the value stays in
  * the accessibility tree). A locked field is never sent: the server refuses a
  * request naming one WHOLE. Since AECI-1218 each locked field carries a visible
@@ -74,12 +105,21 @@ interface FieldConfig {
  */
 @Component({
   selector: 'aec-vendor-product-form',
-  imports: [VendorLogoField, RequestTrigger, NewTabIcon, VendorHiddenNote, VendorLockedNote],
+  imports: [
+    AecButton,
+    AecCard,
+    AecIcon,
+    VendorLogoField,
+    RequestTrigger,
+    NewTabIcon,
+    VendorHiddenNote,
+    VendorLockedNote,
+  ],
   template: `
-    <div class="space-y-6">
+    <div class="space-y-4">
       <!-- Read-only identity: rename is a correction request, not a vendor edit. -->
-      <div class="rounded-(--radius-md) border border-(--border-default) bg-(--surface-sunken) p-4">
-        <p class="font-display text-lg text-(--text-primary)">{{ product().name }}</p>
+      <div [class]="noteClass">
+        <p class="font-display text-t-20 text-(--text-primary)">{{ product().name }}</p>
         <p class="mt-1 text-xs text-(--text-secondary)">
           <span class="font-mono">/{{ product().slug }}</span>
         </p>
@@ -96,7 +136,7 @@ interface FieldConfig {
           there is no context here the request does not already have.
         -->
         <p
-          class="mt-2 max-w-prose text-xs leading-relaxed text-(--text-secondary)"
+          class="mt-2 max-w-[52ch] text-xs leading-relaxed text-(--text-secondary)"
           i18n="@@vendor.product.renameHint"
         >
           To change the product name,
@@ -115,215 +155,243 @@ interface FieldConfig {
         </p>
       </div>
 
-      <form class="space-y-6" novalidate (submit)="onFormSubmit($event)">
-        @if (updatedElsewhere()) {
-          <div
-            class="flex flex-wrap items-center gap-3 rounded-(--radius-md) border border-(--border-default) bg-(--surface-sunken) p-4"
+      @if (updatedElsewhere()) {
+        <div [class]="noteClass + ' flex flex-wrap items-center gap-3'">
+          <p class="text-sm text-(--text-primary)" i18n="@@vendor.product.updatedElsewhere">
+            This product changed somewhere else while you were editing. Your unsaved changes are
+            still here.
+          </p>
+          <button
+            aecButton
+            variant="secondary"
+            compact
+            type="button"
+            (click)="reloadSection()"
+            i18n="@@vendor.product.reloadSection"
           >
-            <p class="text-sm text-(--text-primary)" i18n="@@vendor.product.updatedElsewhere">
-              This product changed somewhere else while you were editing. Your unsaved changes are
-              still here.
+            Reload this section
+          </button>
+        </div>
+      }
+
+      @if (!canEdit()) {
+        <!--
+          AECI-1218. Every known plan edits the description, website and logo
+          (section 13.3), so this shows only for a plan block that holds none
+          of the product capabilities, which the server does not serve today.
+        -->
+        <div [class]="noteClass">
+          <p
+            class="max-w-[52ch] text-sm leading-relaxed text-(--text-secondary)"
+            i18n="@@vendor.product.readOnly"
+          >
+            This seat cannot edit this product right now. The product stays published exactly as it
+            is, and everything on record is here to read.
+          </p>
+        </div>
+      } @else if (lockedLabels().length > 0) {
+        <!--
+          AECI-1218 (STAGE_2_VENDOR_PORTAL_SPEC.md section 6.18): the Managed-only
+          fields stay visible and readonly, each with its own reason below it.
+          This line says once, up front, which ones and why.
+        -->
+        <div [class]="noteClass + ' flex items-start gap-3'" data-testid="product-locked-notice">
+          <span class="flex shrink-0 text-(--text-secondary)"
+            ><aec-icon name="lock" decorative [size]="4"
+          /></span>
+          <div class="max-w-[52ch] text-sm leading-relaxed">
+            <p class="font-semibold text-(--text-primary)">{{ lockedNotice() }}</p>
+            <p class="mt-1 text-(--text-secondary)" i18n="@@vendor.product.locked.correction">
+              Spot something wrong in one of them?
+              <a
+                aecRequestTrigger
+                [entity]="'product'"
+                [kind]="'correction'"
+                [slug]="product().slug"
+                [href]="'/products/' + product().slug + '/correction'"
+                target="_blank"
+                rel="noopener"
+                class="text-(--accent-primary) underline underline-offset-2"
+                >Request a correction
+                <span class="inline-flex align-middle"><aec-new-tab-icon /></span
+              ></a>
+              and we fix it.
             </p>
-            <button
-              type="button"
-              [class]="reloadButtonClass"
-              (click)="reloadSection()"
-              i18n="@@vendor.product.reloadSection"
-            >
-              Reload this section
-            </button>
           </div>
-        }
+        </div>
+      }
 
-        @if (!canEdit()) {
-          <!--
-            AECI-1218. Every known plan edits the description, website and logo
-            (section 13.3), so this shows only for a plan block that holds none
-            of the product capabilities, which the server does not serve today.
-          -->
-          <div
-            class="rounded-(--radius-md) border border-(--border-default) bg-(--surface-sunken) p-4"
-          >
-            <p
-              class="max-w-prose text-sm leading-relaxed text-(--text-secondary)"
-              i18n="@@vendor.product.readOnly"
-            >
-              This seat cannot edit this product right now. The product stays published exactly as
-              it is, and everything on record is here to read.
-            </p>
-          </div>
-        } @else if (lockedLabels().length > 0) {
-          <!--
-            AECI-1218 (STAGE_2_VENDOR_PORTAL_SPEC.md section 6.18): the Managed-only
-            fields stay visible and readonly, each with its own reason below it.
-            This line says once, up front, which ones and why.
-          -->
-          <div
-            class="flex items-start gap-3 rounded-(--radius-md) border border-(--border-default) bg-(--surface-sunken) p-4"
-            data-testid="product-locked-notice"
-          >
-            <svg
-              aria-hidden="true"
-              class="mt-0.5 h-4 w-4 shrink-0 text-(--text-secondary)"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <rect x="5" y="11" width="14" height="10" rx="2" />
-              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-            </svg>
-            <div class="max-w-prose text-sm leading-relaxed">
-              <p class="font-medium text-(--text-primary)">{{ lockedNotice() }}</p>
-              <p class="mt-1 text-(--text-secondary)" i18n="@@vendor.product.locked.correction">
-                Spot something wrong in one of them?
-                <a
-                  aecRequestTrigger
-                  [entity]="'product'"
-                  [kind]="'correction'"
-                  [slug]="product().slug"
-                  [href]="'/products/' + product().slug + '/correction'"
-                  target="_blank"
-                  rel="noopener"
-                  class="text-(--accent-primary) underline underline-offset-2"
-                  >Request a correction
-                  <span class="inline-flex align-middle"><aec-new-tab-icon /></span
-                ></a>
-                and we fix it.
-              </p>
-            </div>
-          </div>
-        }
+      <!--
+        AECI-1810: the portal form card (vendor/shared/portal-form.ts). Two columns
+        from 768px. The order: logo, summary (AECI-2198), description, then
+        website and the integrations page URL side by side, then the API documentation URL.
+      -->
+      <form
+        aecCard
+        phoneFlush
+        method="dialog"
+        novalidate
+        [class]="formClass + ' p-6 md:p-8'"
+        (submit)="onFormSubmit($event)"
+      >
+        <div [class]="gridClass">
+          <!-- The logo saves from its own dialog, so it is not part of this form's diff. -->
+          <aec-vendor-logo-field
+            [class]="spanClass"
+            [fieldId]="fieldId('logo_url')"
+            [logoUrl]="product().logo_url"
+            [canEdit]="editable()['logo_url']"
+            [save]="saveLogo"
+            (announce)="announcer.announce($event)"
+          />
 
-        <!-- The logo saves from its own dialog, so it is not part of this form's diff. -->
-        <aec-vendor-logo-field
-          [fieldId]="fieldId('logo_url')"
-          [logoUrl]="product().logo_url"
-          [canEdit]="editable()['logo_url']"
-          [save]="saveLogo"
-          (announce)="announcer.announce($event)"
-        />
-
-        @for (cfg of formFields; track cfg.key) {
-          <div class="space-y-1.5">
-            <label [for]="fieldId(cfg.key)" [class]="labelClass">{{ cfg.label }}</label>
-            @if (!editable()[cfg.key]) {
+          @for (cfg of formFields; track cfg.key) {
+            <div [class]="cfg.control === 'url' ? fieldClass : wideFieldClass">
+              <label [for]="fieldId(cfg.key)" [class]="labelClass">{{ cfg.label }}</label>
               <!--
-                AECI-1218: the locked field's reason, visible and tied to the
-                control with aria-describedby so a screen reader reads it too.
+                AECI-2198: a field's hint sits under its label, above the control. Only the
+                summary has one, and it spans both columns, so no row misaligns.
               -->
-              <p
-                [id]="fieldId(cfg.key) + '-locked'"
-                class="flex items-center gap-1.5 text-xs text-(--text-secondary)"
-                data-testid="locked-reason"
-              >
-                <svg
-                  aria-hidden="true"
-                  class="h-3.5 w-3.5 shrink-0"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <rect x="5" y="11" width="14" height="10" rx="2" />
-                  <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-                </svg>
-                <span i18n="@@vendor.product.locked.reason"
-                  >Part of Managed for this product. The current value stays published.</span
-                >
-              </p>
-            }
-            @if (cfg.control === 'textarea') {
-              <textarea
-                [id]="fieldId(cfg.key)"
-                rows="4"
-                [value]="model()[cfg.key]"
-                [readOnly]="!editable()[cfg.key] || !!aeciLock(cfg.key)"
-                (input)="onInput(cfg.key, $event)"
-                [attr.aria-invalid]="fieldErrors()[cfg.key] ? 'true' : null"
-                [attr.aria-describedby]="describedBy(cfg.key)"
-                [class]="controlClass(cfg.key)"
-              ></textarea>
-            } @else {
-              <input
-                [id]="fieldId(cfg.key)"
-                type="url"
-                [value]="model()[cfg.key]"
-                [readOnly]="!editable()[cfg.key] || !!aeciLock(cfg.key)"
-                (input)="onInput(cfg.key, $event)"
-                [attr.aria-invalid]="fieldErrors()[cfg.key] ? 'true' : null"
-                [attr.aria-describedby]="describedBy(cfg.key)"
-                [class]="controlClass(cfg.key)"
-              />
-            }
-            @if (aeciLock(cfg.key); as lock) {
-              <aec-vendor-locked-note [lock]="lock" [noteId]="fieldId(cfg.key) + '-aeci'" />
-            }
-            @if (aeciHide(cfg.key); as hide) {
-              <aec-vendor-hidden-note [hide]="hide" [noteId]="fieldId(cfg.key) + '-hidden'" />
-            }
-            @if (fieldErrors()[cfg.key]; as err) {
-              <p
-                [id]="fieldId(cfg.key) + '-error'"
-                class="text-xs font-medium text-(--text-primary)"
-                role="alert"
-              >
-                {{ err }}
-              </p>
-            }
-          </div>
-        }
-
-        <div class="flex flex-wrap items-center gap-4">
-          @if (canEdit()) {
-            <button type="submit" [disabled]="saveDisabled()" [class]="saveButtonClass">
-              @if (saving()) {
-                <span i18n="@@vendor.product.saving">Saving…</span>
-              } @else {
-                <span i18n="@@vendor.product.save">Save changes</span>
+              @if (cfg.hint) {
+                <p [id]="fieldId(cfg.key) + '-hint'" class="text-xs text-(--text-secondary)">
+                  {{ cfg.hint }}
+                </p>
               }
-            </button>
-          }
-          @if (saved()) {
-            <p
-              class="text-sm font-medium text-(--accent-primary)"
-              role="status"
-              i18n="@@vendor.product.saved"
-            >
-              Product updated. Your listing shows the change now. Search on AEC Integrations updates
-              within a day. Google and other search engines update on their own schedule.
-            </p>
-          } @else if (saveLocked()) {
-            <p
-              class="text-sm font-medium text-(--text-primary)"
-              role="alert"
-              i18n="@@vendor.product.saveLocked"
-            >
-              AEC Integrations has locked a field you changed, so nothing was saved. Reload this
-              section to see the locked value.
-            </p>
-          } @else if (saveError()) {
-            <p
-              class="text-sm font-medium text-(--text-primary)"
-              role="alert"
-              i18n="@@vendor.product.saveError"
-            >
-              Something went wrong saving your changes. Please try again.
-            </p>
+              @if (cfg.control === 'textarea') {
+                <textarea
+                  [id]="fieldId(cfg.key)"
+                  rows="4"
+                  [value]="model()[cfg.key]"
+                  [readOnly]="!editable()[cfg.key] || !!aeciLock(cfg.key)"
+                  (input)="onInput(cfg.key, $event)"
+                  [attr.aria-invalid]="fieldErrors()[cfg.key] ? 'true' : null"
+                  [attr.aria-describedby]="describedBy(cfg.key)"
+                  [class]="inputClass"
+                ></textarea>
+              } @else if (cfg.control === 'line') {
+                <!--
+                  AECI-2198: one line. No maxlength, so a pasted value is never cut
+                  silently: the count says how far over it is, and Save waits.
+                -->
+                <input
+                  [id]="fieldId(cfg.key)"
+                  type="text"
+                  [value]="model()[cfg.key]"
+                  [readOnly]="!editable()[cfg.key] || !!aeciLock(cfg.key)"
+                  (input)="onInput(cfg.key, $event)"
+                  [attr.aria-invalid]="fieldErrors()[cfg.key] ? 'true' : null"
+                  [attr.aria-describedby]="describedBy(cfg.key)"
+                  [class]="inputClass"
+                />
+                <p
+                  [id]="fieldId(cfg.key) + '-count'"
+                  class="text-xs text-(--text-secondary)"
+                  data-testid="summary-count"
+                >
+                  {{ summaryCount() }}
+                </p>
+              } @else {
+                <input
+                  [id]="fieldId(cfg.key)"
+                  type="url"
+                  [value]="model()[cfg.key]"
+                  [readOnly]="!editable()[cfg.key] || !!aeciLock(cfg.key)"
+                  (input)="onInput(cfg.key, $event)"
+                  [attr.aria-invalid]="fieldErrors()[cfg.key] ? 'true' : null"
+                  [attr.aria-describedby]="describedBy(cfg.key)"
+                  [class]="inputClass"
+                />
+              }
+              @if (!editable()[cfg.key]) {
+                <!--
+                  AECI-1218: the locked field's reason, visible and tied to the
+                  control with aria-describedby so a screen reader reads it too. It sits
+                  below the control so locked and editable inputs line up across a row.
+                -->
+                <p
+                  [id]="fieldId(cfg.key) + '-locked'"
+                  class="flex items-center gap-2 text-xs text-(--text-secondary)"
+                  data-testid="locked-reason"
+                >
+                  <aec-icon name="lock" decorative [size]="3.5" />
+                  <span i18n="@@vendor.product.locked.reason"
+                    >Part of Managed for this product. The current value stays published.</span
+                  >
+                </p>
+              }
+              @if (aeciLock(cfg.key); as lock) {
+                <div [class]="lockRowClass">
+                  <aec-icon name="lock" decorative [size]="4" />
+                  <aec-vendor-locked-note
+                    class="min-w-0 flex-1"
+                    [lock]="lock"
+                    [noteId]="fieldId(cfg.key) + '-aeci'"
+                  />
+                </div>
+              }
+              @if (aeciHide(cfg.key); as hide) {
+                <aec-vendor-hidden-note [hide]="hide" [noteId]="fieldId(cfg.key) + '-hidden'" />
+              }
+              @if (fieldErrors()[cfg.key]; as err) {
+                <p [id]="fieldId(cfg.key) + '-error'" [class]="errorClass" role="alert">
+                  {{ err }}
+                </p>
+              }
+            </div>
           }
         </div>
+
+        <!--
+          AECI-1810: the sticky save bar. The status line is plain text: the result
+          is announced through the portal's one live region (VendorPortalAnnouncer).
+          A refused save stays role="alert".
+        -->
+        @if (canEdit() || saved() || saveLocked() || saveError()) {
+          <div [class]="saveBarClass">
+            <div [class]="saveStatusClass">
+              @if (saved()) {
+                <p class="font-semibold text-(--accent-primary)">{{ savedMessage }}</p>
+              } @else if (saveLocked()) {
+                <p
+                  class="font-semibold text-(--text-primary)"
+                  role="alert"
+                  i18n="@@vendor.product.saveLocked"
+                >
+                  AEC Integrations has locked a field you changed, so nothing was saved. Reload this
+                  section to see the locked value.
+                </p>
+              } @else if (saveError()) {
+                <p
+                  class="font-semibold text-(--text-primary)"
+                  role="alert"
+                  i18n="@@vendor.product.saveError"
+                >
+                  Something went wrong saving your changes. Please try again.
+                </p>
+              }
+            </div>
+            @if (canEdit()) {
+              <button aecButton type="submit" [disabled]="saveDisabled()" [class]="saveButtonClass">
+                @if (saving()) {
+                  <span i18n="@@vendor.product.saving">Saving…</span>
+                } @else {
+                  <span i18n="@@vendor.product.save">Save changes</span>
+                }
+              </button>
+            }
+          </div>
+        }
       </form>
     </div>
   `,
   styles: [':host { display: block; }'],
 })
 export class VendorProductForm {
+  /** A field's inline error: the shared recipe (AECI-1984). */
+  protected readonly errorClass = FIELD_ERROR_CLASS;
   private readonly api = inject(VendorApi);
   private readonly store = inject(VendorPortalStore);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly product = input.required<VendorProduct>();
 
@@ -354,6 +422,10 @@ export class VendorProductForm {
   /** The control's descriptions: its locked reason and its error, when shown. */
   protected describedBy(key: ProductTextKey): string | null {
     const ids: string[] = [];
+    if (this.textFields.some((cfg) => cfg.key === key && cfg.hint)) {
+      ids.push(`${this.fieldId(key)}-hint`);
+    }
+    if (key === 'summary') ids.push(`${this.fieldId(key)}-count`);
     if (!this.editable()[key]) ids.push(`${this.fieldId(key)}-locked`);
     if (this.aeciLock(key)) ids.push(`${this.fieldId(key)}-aeci`);
     if (this.aeciHide(key)) ids.push(`${this.fieldId(key)}-hidden`);
@@ -382,6 +454,12 @@ export class VendorProductForm {
   protected readonly canEdit = computed(() => Object.values(this.editable()).some(Boolean));
 
   protected readonly textFields: readonly FieldConfig[] = [
+    {
+      key: 'summary',
+      control: 'line',
+      label: $localize`:@@vendor.product.field.summary:Summary`,
+      hint: $localize`:@@vendor.product.field.summary.hint:One sentence shown under the product name. Up to 155 characters.`,
+    },
     {
       key: 'description',
       control: 'textarea',
@@ -414,21 +492,44 @@ export class VendorProductForm {
   /** AECI-1237: the save was refused with `409 FIELD_LOCKED_BY_AECI`. */
   protected readonly saveLocked = signal(false);
 
-  protected readonly labelClass =
-    'block text-xs font-bold uppercase tracking-[0.08em] text-(--text-secondary)';
-  /** Everything but the background, which is the read-only tell. Two `bg-*`
-   *  utilities on one element would race on stylesheet order. */
-  private readonly inputBase =
-    'w-full rounded-(--radius-md) border border-(--border-default) px-3 py-2 text-sm text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
-  protected controlClass(key: ProductTextKey): string {
-    return this.editable()[key] && !this.aeciLock(key)
-      ? `${this.inputBase} bg-(--surface-base)`
-      : `${this.inputBase} bg-(--surface-sunken)`;
-  }
-  protected readonly saveButtonClass =
-    'inline-flex items-center justify-center rounded-(--radius-md) border border-(--border-strong) bg-(--accent-primary) px-5 py-2.5 text-sm font-bold text-(--surface-base) transition-colors hover:bg-(--accent-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary) disabled:cursor-not-allowed disabled:opacity-50';
-  protected readonly reloadButtonClass =
-    'rounded-(--radius-sm) border border-(--border-default) px-3 py-1.5 text-sm font-label text-(--text-primary) transition-colors hover:bg-(--surface-raised) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
+  /** The save result, shown in the bar as plain text and announced through the
+   *  portal's one live region (AECI-1810). Same message id and text as before. */
+  protected readonly savedMessage = $localize`:@@vendor.product.saved:Product updated. Your listing shows the change now. Search on AEC Integrations updates within a day. Google and other search engines update on their own schedule.`;
+
+  // AECI-1810: the portal form layout (vendor/shared/portal-form.ts) and the shared
+  // field recipe (shared/form-field/form-field-classes.ts).
+  protected readonly formClass = PORTAL_FORM_CLASS;
+  protected readonly gridClass = PORTAL_FORM_GRID_CLASS;
+  protected readonly spanClass = PORTAL_FORM_SPAN_CLASS;
+  protected readonly fieldClass = PORTAL_FIELD_CLASS;
+  protected readonly wideFieldClass = `${PORTAL_FIELD_CLASS} ${PORTAL_FORM_SPAN_CLASS}`;
+  protected readonly saveBarClass = PORTAL_SAVE_BAR_CLASS;
+  protected readonly saveStatusClass = PORTAL_SAVE_STATUS_CLASS;
+  protected readonly saveButtonClass = PORTAL_SAVE_BUTTON_CLASS;
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  /**
+   * The shared field recipe. A read-only field (a plan lock or an AECi lock) sits on
+   * the sunken surface. The `read-only:` variant sorts after the recipe's
+   * `bg-(--surface-base)`, so it wins whenever the control is read-only, and only then.
+   */
+  protected readonly inputClass = `${FIELD_INPUT_CLASS} read-only:bg-(--surface-sunken)`;
+  /** A note above the form card: the sunken surface, the panel radius. */
+  protected readonly noteClass =
+    'rounded-panel border border-(--border-default) bg-(--surface-sunken) p-4';
+  /** An AECi lock under its field: the lock glyph beside the reason. */
+  protected readonly lockRowClass = 'flex items-start gap-2 text-(--text-primary)';
+
+  /** AECI-2198: the summary's length as it will be saved, one line. */
+  private readonly summaryLength = computed(
+    () => normalizeSummary(this.model()['summary'])?.length ?? 0,
+  );
+
+  /** "{n} of 155 characters", under the summary. */
+  protected readonly summaryCount = computed(() => {
+    const count = this.summaryLength();
+    const max = PRODUCT_SUMMARY_MAX;
+    return $localize`:@@vendor.product.field.summary.count:${count}:COUNT: of ${max}:MAX: characters`;
+  });
 
   protected readonly fieldErrors = computed<Record<string, string | null>>(() => {
     const m = this.model();
@@ -437,6 +538,14 @@ export class VendorProductForm {
       const raw = (m[cfg.key] ?? '').trim();
       if (raw === '') {
         out[cfg.key] = null;
+        continue;
+      }
+      if (cfg.key === 'summary') {
+        const max = PRODUCT_SUMMARY_MAX;
+        out[cfg.key] =
+          this.summaryLength() > max
+            ? $localize`:@@vendor.product.error.summaryTooLong:Keep the summary to ${max}:MAX: characters or fewer.`
+            : null;
         continue;
       }
       const res = UpdateVendorProductSchema.safeParse({ [cfg.key]: raw });
@@ -465,7 +574,9 @@ export class VendorProductForm {
       // server refuses the whole request when it names one.
       if (!editable[cfg.key]) continue;
       const raw = (m[cfg.key] ?? '').trim();
-      const next = raw === '' ? null : raw;
+      // AECI-2198: the summary is compared as the server will store it,
+      // one line, so a stray double space is not an edit.
+      const next = cfg.key === 'summary' ? normalizeSummary(raw) : raw === '' ? null : raw;
       if (next !== ((base[cfg.key] as string | null) ?? null)) out[cfg.key] = next;
     }
     return out as UpdateVendorProductInput;
@@ -503,14 +614,27 @@ export class VendorProductForm {
     });
 
     // Register/withdraw this product's unsaved-edit protection.
-    effect(() => {
+    effect((onCleanup) => {
       const dirty = this.hasChanges();
+      const id = untracked(() => this.product().id);
       untracked(() => {
-        const id = this.product().id;
         if (dirty) this.store.markDirty('products', id);
         else this.store.clearDirty('products', id);
       });
+      // AECI-1943: a tab switch destroys this form. Its registration must not
+      // outlive it, or the store would hold `me` (the products list, plan badges)
+      // for a form nobody can see. Same pattern as the facet editor.
+      onCleanup(() => untracked(() => this.store.clearDirty('products', id)));
     });
+    // AECI-1943: the effect's cleanup also runs when `hasChanges` flips, so it
+    // only withdraws the registration. Leaving the form for good also applies
+    // the refresh the store set aside while it was dirty.
+    this.destroyRef.onDestroy(() =>
+      this.store.releaseDirty(
+        'products',
+        untracked(() => this.product().id),
+      ),
+    );
   }
 
   /** Take the server's copy and drop the unsaved edits. */
@@ -552,8 +676,8 @@ export class VendorProductForm {
     this.saved.set(false);
   }
 
-  /** The form's submit. Returns early on a replayed early submit, which the
-   *  browser already ran natively (`core/event-replay.ts`). */
+  /** The form's submit. Drops a replayed early submit. The form is `method="dialog"`,
+   *  so the native submit did nothing (AECI-1919, `core/event-replay.ts`). */
   protected onFormSubmit(event: Event): void {
     if (isReplayedEvent(event)) return;
     event.preventDefault();
@@ -586,6 +710,9 @@ export class VendorProductForm {
         )
         .commit();
       this.saved.set(true);
+      // AECI-1810: the bar's status line is plain text, so the result is announced
+      // through the portal's one live region. A refusal is a role="alert" line.
+      this.announcer.announce(this.savedMessage);
     } catch (err) {
       if (apiErrorCode(err) === 'FIELD_LOCKED_BY_AECI') this.saveLocked.set(true);
       else this.saveError.set(true);
@@ -597,6 +724,7 @@ export class VendorProductForm {
   private seed(p: VendorProduct): void {
     this.baseline.set(p);
     this.model.set({
+      summary: p.summary ?? '',
       description: p.description ?? '',
       website: p.website ?? '',
       tool_integrations_url: p.tool_integrations_url ?? '',

@@ -25,6 +25,9 @@ import {
   claimDirectionForContext,
   computeAgreement,
   computeSyncHeadline,
+  CONNECTOR_KIND_ROLES,
+  connectorKindFor,
+  countListedIntegrationRows,
   distinctDataObjectSlugs,
   effectiveContextDirection,
   integrationAgreement,
@@ -34,12 +37,15 @@ import {
   ProductUsefulnessSchema,
   RATING_VISIBILITY_MIN_REVIEWS,
   isHttpUrl,
+  isSyncService,
   storedFoundVia,
+  type ListedEndpointEdge,
 } from '@aeci/shared';
-import { liveEvidencedPairSql, liveIntegrationSql } from '@aeci/shared/live-integration';
+import { liveIntegrationSql } from '@aeci/shared/live-integration';
 import { endpointsVisibleSql, visibleProductSql } from '@aeci/shared/listing-visibility';
 import { compareText } from '@aeci/shared/text-sort';
 import type {
+  ConnectorKind,
   FieldCaption,
   FieldCorrection,
   AccountReview,
@@ -61,6 +67,11 @@ import type {
   PoweredIntegrationItem,
   ProductDetail,
   ProductIntegrationItem,
+  PairAlternativeLane,
+  PairAlternativeMatch,
+  PairAlternatives,
+  IntegrationTerm,
+  ContextDirection,
   ProductLink,
   ProductListItem,
   ProductPairClaim,
@@ -78,6 +89,9 @@ import type {
   VendorListItem,
   VendorOwnedIntegrations,
   VendorProductRoles,
+  SyncFacts,
+  WhatItSyncs,
+  WheelMark,
 } from '@aeci/shared';
 import {
   claimVersionStatus,
@@ -90,6 +104,7 @@ import { and, asc, eq, inArray, isNull, like, sql, type SQL } from 'drizzle-orm'
 import type { Db } from '../db/client';
 import {
   attestations,
+  claimAeciCorrections,
   productAudiences,
   productCategories,
   productPhases,
@@ -113,18 +128,38 @@ import {
 import { claimedProductExtra, claimStatusOf, isVendorClaimed } from './claimed-vendors';
 import { isConnectorPoweredEdge } from './connector-powered';
 import {
+  isOwnerVote,
+  ownerAnswersRelationConfig,
+  ownerFlowContextOf,
+  ownerMaintainsFlows,
+  withOwnerVote,
+  withOwnerVotes,
+  type OwnerFlowConnectorFacts,
+  type OwnerFlowContext,
+  type RawAeciCorrection,
+  type RawOwnerAnswer,
+} from './owner-flows';
+import { orderPairMechanisms } from './pair-mechanism-order';
+import {
+  flowCorrections,
   productGroupCaptions,
   rowCaption,
   toFieldCorrections,
   type CorrectionRow,
+  type FlowCorrectionCaptionRow,
 } from './field-captions';
 import { isVendorHeld } from './integration-claims';
 import { hasAuthAccount, type AuthAccountRef } from './supabase-admin';
 import { reachOnlyPartnerCount } from './connector-reach';
-import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
+import {
+  liveEvidencedPairWhere,
+  liveIntegrationWhere,
+  vendorReachCountSql,
+} from './live-integration';
 import { noHiddenEndpointOn, visibleProductWhere } from './listing-visibility';
 import { toPairVendorLinks, type StoredVendorLink } from './integration-vendor-links';
 import { compareTermsByDisplayOrder, compareTermsByName } from './taxonomy-order';
+import { rollUpWhatItSyncs, type WhatItSyncsFlow, type WhatItSyncsRow } from './what-it-syncs';
 
 // ---------------------------------------------------------------------------
 // Shared read orderings
@@ -166,13 +201,14 @@ const vendorLinkColumns = {
   claimEndedAt: true,
 } as const;
 /** Exported for `routes/vendor-attestations.ts` (AECI-301), whose hydration
- *  embeds the same `ProductLink` shape. One column list, one mapper. These bare columns
- *  are the PORTAL and ADMIN read: with no `claimed` on the row, `toProductLink` keeps
- *  the stored logo (AECI-1618). */
+ *  embeds the same `ProductLink` shape. These bare columns are the PORTAL and ADMIN
+ *  read, mapped by {@link toOwnedProductLink}, which keeps the stored logo (AECI-1618).
+ *  `toProductLink` given a row without `claimed` hides the logo (AECI-1851). */
 export const productLinkColumns = { id: true, name: true, slug: true, logoUrl: true } as const;
 /**
- * A product link on a PUBLIC read (AECI-1618). `claimed` makes `toProductLink` hide the
- * logo of an unclaimed listing, server-side. Every public config uses this one.
+ * A product link on a PUBLIC read (AECI-1618). `toProductLink` shows the logo only when
+ * `claimed` is truthy, so without this config every logo is hidden (AECI-1851). Every
+ * public config uses this one.
  */
 export const publicProductLinkConfig = {
   columns: productLinkColumns,
@@ -180,13 +216,32 @@ export const publicProductLinkConfig = {
 } as const;
 const taxonomyLinkColumns = { id: true, name: true, slug: true } as const;
 /**
+ * A connector product link on a public row read, plus its role and stored kind
+ * (AECI-2039). `ownerFlowContextOf` reads them to decide whether the row's owner
+ * answers for its flows. Never serialised: `toProductLink` builds the link field by field.
+ */
+const connectorProductLinkConfig = {
+  ...publicProductLinkConfig,
+  columns: { ...productLinkColumns, productRole: true, connectorKind: true },
+} as const;
+/**
  * A connector product as the pair read hydrates it (AECI-933): the `ProductLink`
  * columns plus the vendor links `pickPrimaryVendor` reads, so the mapper can set
  * `ProductPairMechanism.connector_vendor_id`. Pair reads only. The list and detail
- * configs keep the bare `productLinkColumns` and do not pay for the join.
+ * configs keep the bare {@link publicProductLinkConfig} and do not pay for the join.
  */
 const pairConnectorProductConfig = {
   ...publicProductLinkConfig,
+  // AECI-2043: the role and the stored kind, for `ProductPairMechanism.connector_kind`
+  // (`connectorKindFor`). Never serialised as columns: the mapper keeps the kind only.
+  columns: {
+    ...productLinkColumns,
+    productRole: true,
+    connectorKind: true,
+    // AECI-2046: the connector's own rating, for `ProductPairMechanism.connector_rating`.
+    reviewCount: true,
+    ratingOverallAvg: true,
+  },
   with: { productVendors: { with: { vendor: { columns: vendorLinkColumns } } } },
 } as const;
 const taxonomyLinkWithOrderColumns = { ...taxonomyLinkColumns, displayOrder: true } as const;
@@ -201,7 +256,16 @@ const taxonomyLinkWithOrderColumns = { ...taxonomyLinkColumns, displayOrder: tru
  */
 const partnerProductLinkConfig = {
   ...publicProductLinkConfig,
+  // AECI-2018: which logo the integrations wheel may show (`publicLogoOf`). Internal:
+  // `toProductLink` never emits either column.
+  columns: { ...productLinkColumns, logoSource: true, sourcedLogoUrl: true },
   with: {
+    // AECI-1720: the partner's vendor, for the card's "by {vendor}" byline. The same
+    // join and primary pick as the product list card's vendor.
+    productVendors: {
+      columns: { isPrimary: true },
+      with: { vendor: { columns: vendorLinkColumns } },
+    },
     productCategories: {
       columns: {},
       with: { category: { columns: taxonomyLinkWithOrderColumns } },
@@ -217,6 +281,8 @@ const captionOwnerConfig = {
 } as const;
 /** The row columns `rowCaption` and the lane read beside the list config (AECI-1614). */
 const rowCaptionColumns = { vendorEditedAt: true, claimedAt: true, origin: true } as const;
+/** AECI-2039: the owner id, so an owner answer counts only from the current owner. */
+const ownerFlowRowColumns = { builtByVendorId: true } as const;
 /** A vote's date and vendor name, for an attested unclaimed row's caption (AECI-1614). */
 const voteCaptionColumns = { createdAt: true } as const;
 /** `hiddenAt` (AECI-1238): `rowCaption` names no hidden company among the voters. */
@@ -273,6 +339,18 @@ export const integrationListConfig = {
 export const liveAttestationsWhere = isNull(attestations.retractedAt);
 
 /**
+ * AECI-2139: AECi's live correction of a flow, joined beside the owner's answers so
+ * `withOwnerVote` withholds a corrected flow. Declared here from the schema, not imported
+ * from `owner-flows` (whose `aeciCorrectionsRelationConfig` is the same shape): the two
+ * modules import each other, and a binding read before its module finished loading is
+ * `undefined` under some load orders, which would drop the join without an error.
+ */
+const liveAeciCorrectionsConfig = {
+  columns: { retractedAt: true },
+  where: isNull(claimAeciCorrections.retractedAt),
+} as const;
+
+/**
  * Product-detail embed of an integration (`ProductDetail.integrations_as_*`).
  * Like the list config but also loads each mechanism's claims — their
  * **directions** and the attestations that decide whether each still counts —
@@ -287,14 +365,20 @@ export const liveAttestationsWhere = isNull(attestations.retractedAt);
  * integrations × claims × attestations rows on a product-detail read.
  */
 export const productDetailIntegrationConfig = {
-  columns: { ...integrationListConfig.columns, ...rowCaptionColumns, poweredByProductId: true },
+  columns: {
+    ...integrationListConfig.columns,
+    ...rowCaptionColumns,
+    ...ownerFlowRowColumns,
+    poweredByProductId: true,
+  },
   with: {
     ...integrationListConfig.with,
     builtByVendor: captionOwnerConfig,
     // Stage 1.5 §13.4(1) — the endpoint lane router needs the connector to apply
     // §13.2(a)/(b) to a row still living in `integrations`. Detail-only: the bare
     // list config stays without it (see `ProductIntegrationItem.powered_by_product`).
-    poweredByProduct: publicProductLinkConfig,
+    // AECI-2039: with its role and kind, for the owner's flow answers.
+    poweredByProduct: connectorProductLinkConfig,
     claims: {
       // `origin` (AECI-1314): an unbacked vendor-added claim is withheld from
       // public reads, so it must not steer the arrow or count toward the depth.
@@ -314,6 +398,10 @@ export const productDetailIntegrationConfig = {
           with: voteCaptionRelations,
           where: liveAttestationsWhere,
         },
+        // AECI-2039: the owner's answer on a Sync Service pair's flow.
+        ownerAnswers: ownerAnswersRelationConfig,
+        // AECI-2139: AECi's live correction withholds the flow.
+        aeciCorrections: liveAeciCorrectionsConfig,
       },
     },
   },
@@ -369,9 +457,15 @@ export const connectorEvidencedPairListConfig = {
  *  accountable-party row's is (§3.2 / §4.3). The claims relation is the polymorphic
  *  anchor AECI-721 PR-B added; before it this join would have returned `[]` forever. */
 export const connectorEvidencedPairDetailConfig = {
-  columns: { ...connectorEvidencedPairListConfig.columns, ...rowCaptionColumns },
+  columns: {
+    ...connectorEvidencedPairListConfig.columns,
+    ...rowCaptionColumns,
+    ...ownerFlowRowColumns,
+  },
   with: {
     ...connectorEvidencedPairListConfig.with,
+    // AECI-2039: with its role and kind, for the owner's flow answers.
+    connectorProduct: connectorProductLinkConfig,
     builtByVendor: captionOwnerConfig,
     claims: {
       // `origin` (AECI-1314): an unbacked vendor-added claim is withheld from
@@ -392,36 +486,78 @@ export const connectorEvidencedPairDetailConfig = {
           with: voteCaptionRelations,
           where: liveAttestationsWhere,
         },
+        // AECI-2039: the owner's answer on a Sync Service pair's flow.
+        ownerAnswers: ownerAnswersRelationConfig,
+        // AECI-2139: AECi's live correction withholds the flow.
+        aeciCorrections: liveAeciCorrectionsConfig,
       },
     },
   },
 } as const;
 
 /**
- * The powered hub's claim hydration (AECI-1080): the `data_object` slug and
- * nothing else. The hub has no context product, so it derives no direction and
- * needs neither the claim's direction nor its attestations. Every claim counts.
- * The endpoint embed's one exception, an unbacked vendor-added claim (AECI-1314),
- * is not filtered here. A connector-powered edge refuses vendor authoring, so no
- * vendor-added claim can be created on one.
+ * The powered hub's claim hydration (AECI-1080): the `data_object` slug, plus what
+ * the public-claim filter reads. The hub has no context product, so it derives no
+ * direction. AECI-2039: the owner of a claimed Sync Service pair adds and removes
+ * flows on rows this hub lists, so the hub applies the same filter as the endpoint
+ * embed (`publicClaims` after `withOwnerVotes`). Without it a flow the owner removed
+ * would still name its data type on the connector's page and in its object filter.
+ * Hence `origin`, the live attestations and the owner's live answers.
  */
 const poweredClaimsConfig = {
-  columns: {},
-  with: { dataObject: { columns: { slug: true } } },
+  // AECI-2046: `direction` and the object's name feed a Sync Service's "What it syncs"
+  // roll-up (`what-it-syncs.ts`). The hub itself still reads the slug only.
+  columns: { origin: true, direction: true },
+  with: {
+    dataObject: { columns: { slug: true, name: true } },
+    attestations: {
+      columns: { source: true, asserted: true, attestedByVendorId: true, retractedAt: true },
+      where: liveAttestationsWhere,
+    },
+    ownerAnswers: ownerAnswersRelationConfig,
+    // AECI-2139: AECi's live correction withholds the flow.
+    aeciCorrections: liveAeciCorrectionsConfig,
+  },
+} as const;
+
+/**
+ * An endpoint of a powered row. The two columns `publicLogoOf` reads ride along
+ * (QA pass on AECI-2035, 2026-11-24): a connector's hero wheel shows the products its
+ * pairs reach, so `wheelMarksOf` needs each endpoint's logo we may show. Internal:
+ * `toProductLink` never emits either column, so the row itself keeps the logo rule.
+ */
+const poweredEndpointLinkConfig = {
+  ...publicProductLinkConfig,
+  columns: { ...productLinkColumns, logoSource: true, sourcedLogoUrl: true },
 } as const;
 
 /** `ProductDetail.integrations_as_connector`, `integrations` arm: the list config
  *  plus the depth axis's claim slugs (AECI-1080). `/api/integrations` keeps the
- *  bare config and does not pay for the join. */
+ *  bare config and does not pay for the join. AECI-2039: the row facts the owner-flow
+ *  context reads. The connector is the page product, which the mapper is handed. */
 export const poweredIntegrationConfig = {
-  columns: integrationListConfig.columns,
-  with: { ...integrationListConfig.with, claims: poweredClaimsConfig },
+  columns: {
+    ...integrationListConfig.columns,
+    poweredByProductId: true,
+    claimedAt: true,
+    ...ownerFlowRowColumns,
+  },
+  with: {
+    sourceProduct: poweredEndpointLinkConfig,
+    targetProduct: poweredEndpointLinkConfig,
+    claims: poweredClaimsConfig,
+  },
 } as const;
 
 /** The same bucket's `connector_evidenced_pairs` arm (AECI-1080). */
 export const connectorEvidencedPairPoweredConfig = {
-  columns: connectorEvidencedPairListConfig.columns,
-  with: { ...connectorEvidencedPairListConfig.with, claims: poweredClaimsConfig },
+  columns: { ...connectorEvidencedPairListConfig.columns, claimedAt: true, ...ownerFlowRowColumns },
+  with: {
+    ...connectorEvidencedPairListConfig.with,
+    productA: poweredEndpointLinkConfig,
+    productB: poweredEndpointLinkConfig,
+    claims: poweredClaimsConfig,
+  },
 } as const;
 
 /**
@@ -454,6 +590,18 @@ const pairClaimsConfig = {
       with: voteCaptionRelations,
       where: liveAttestationsWhere,
     },
+    // AECI-2039: the owner's answer on a Sync Service pair's flow.
+    ownerAnswers: ownerAnswersRelationConfig,
+    // AECI-2139: AECi's live correction withholds the flow. The date, the source and
+    // whether it redirected feed the card's "A data flow" correction line. Never the
+    // reason or the note.
+    // Spelled out, not spread from `aeciCorrectionsRelationConfig`: `owner-flows` and
+    // this module import each other, and a spread of a binding not yet initialised
+    // throws at load.
+    aeciCorrections: {
+      columns: { retractedAt: true, createdAt: true, sourceUrl: true, replacementClaimId: true },
+      where: isNull(claimAeciCorrections.retractedAt),
+    },
   },
 } as const;
 
@@ -482,6 +630,7 @@ export const connectorEvidencedPairPairConfig = {
     // AECI-1154: the owner's pricing page link, for the "Price" fact.
     pricingUrl: true,
     ...rowCaptionColumns,
+    ...ownerFlowRowColumns,
   },
   with: {
     ...connectorEvidencedPairListConfig.with,
@@ -494,6 +643,17 @@ export const connectorEvidencedPairPairConfig = {
 } as const;
 
 /**
+ * AECI-2039: the owner's answers as the timeline reads them, live AND retracted, like
+ * the attestation history beside them. `vendorId` limits them to the current owner's;
+ * `toPairTimelines` lists none unless the owner maintains the row's flows.
+ */
+const timelineOwnerAnswersConfig = {
+  columns: { id: true, asserted: true, vendorId: true, retractedAt: true, createdAt: true },
+} as const;
+/** AECI-2039: the connector's role and kind, for the timeline's owner-flow context. */
+const timelineConnectorColumns = { id: true, productRole: true, connectorKind: true } as const;
+
+/**
  * Timeline hydration for an evidenced pair (AECI-303 / §9.1, AECI-1035) — the twin
  * of `integrationTimelineConfig`, and like it **deliberately without
  * `liveAttestationsWhere`**: the retracted rows are the history. It needs endpoint
@@ -501,9 +661,11 @@ export const connectorEvidencedPairPairConfig = {
  * `toProductPairMechanismFromEvidencedPair`).
  */
 export const connectorEvidencedPairTimelineConfig = {
-  columns: { id: true },
+  // AECI-2039: the owner-flow context's row facts.
+  columns: { id: true, claimedAt: true, ...ownerFlowRowColumns },
   with: {
     productA: { columns: { id: true } },
+    connectorProduct: { columns: timelineConnectorColumns },
     claims: {
       // `origin` and `attestedByVendorId` feed `isClaimPubliclyBacked` (AECI-1314).
       // Neither is serialised: `toClaimTimelineEntry` builds each entry field by field.
@@ -522,6 +684,9 @@ export const connectorEvidencedPairTimelineConfig = {
             deprecatedVersionId: true,
           },
         },
+        ownerAnswers: timelineOwnerAnswersConfig,
+        // AECI-2139: a live correction withholds the flow's history whole.
+        aeciCorrections: liveAeciCorrectionsConfig,
       },
     },
   },
@@ -545,6 +710,10 @@ export interface RawConnectorEvidencedPairRow {
  *  claims-aware `context_direction`, plus the `data_object` slug the AECI-711
  *  depth axis counts. */
 export interface RawProductDetailClaimRow {
+  /** AECI-2039. Optional so a hand-built fixture without it reads as no answer. */
+  ownerAnswers?: RawOwnerAnswer[];
+  /** AECI-2139. Optional so a hand-built fixture without it reads as uncorrected. */
+  aeciCorrections?: RawAeciCorrection[];
   direction: string;
   /** `claims.origin`. Gates public visibility only (`isClaimPubliclyBacked`, AECI-1314). */
   origin: string;
@@ -555,6 +724,9 @@ export interface RawProductDetailClaimRow {
 
 export interface RawProductEvidencedPairRow extends RawConnectorEvidencedPairRow {
   claims: RawProductDetailClaimRow[];
+  /** AECI-2039. Optional so a hand-built fixture without it reads as no owner. */
+  builtByVendorId?: string | null;
+  connectorProduct: RawProductLink & OwnerFlowConnectorFacts;
   /** AECI-1614. Optional so a hand-built fixture without them reads as no caption. */
   vendorEditedAt?: string | null;
   claimedAt?: string | null;
@@ -562,14 +734,28 @@ export interface RawProductEvidencedPairRow extends RawConnectorEvidencedPairRow
   builtByVendor?: RawCaptionOwner | null;
 }
 
-/** A claim as the powered hub hydrates it (AECI-1080): the object slug only. */
+/** A claim as the powered hub hydrates it (AECI-1080): the object slug, plus the
+ *  public-claim filter's inputs (AECI-2039). Optional so a hand-built fixture without
+ *  them reads as an AECi-seeded claim with no votes and no owner answer. */
 export interface RawPoweredClaimRow {
-  dataObject: { slug: string };
+  /** `name` (AECI-2046) feeds the "What it syncs" roll-up. Optional for fixtures. */
+  dataObject: { slug: string; name?: string };
+  /** AECI-2046: the flow's direction in the row's A/B frame. Optional for fixtures,
+   *  which then read as one way. */
+  direction?: string;
+  origin?: string;
+  attestations?: RawAgreementVoteRow[];
+  ownerAnswers?: RawOwnerAnswer[];
+  /** AECI-2139. Optional so a hand-built fixture without it reads as uncorrected. */
+  aeciCorrections?: RawAeciCorrection[];
 }
 
 /** Evidenced pair + claim slugs, for `integrations_as_connector`. */
 export interface RawPoweredEvidencedPairRow extends RawConnectorEvidencedPairRow {
   claims: RawPoweredClaimRow[];
+  /** AECI-2039. Optional so a hand-built fixture without them reads as unclaimed. */
+  claimedAt?: string | null;
+  builtByVendorId?: string | null;
 }
 
 export interface RawConnectorEvidencedPairDetailRow extends RawConnectorEvidencedPairRow {
@@ -587,6 +773,8 @@ export interface RawConnectorEvidencedPairDetailRow extends RawConnectorEvidence
   connectorProduct: RawPairConnectorProduct;
   /** Stored in the canonical A/B frame — A is `productA`, never the oriented source. */
   claims: RawPairClaimRow[];
+  /** AECI-2039. Optional so a hand-built fixture without it reads as no owner. */
+  builtByVendorId?: string | null;
   /** AECI-1154. Optional so a hand-built fixture without it reads as unset. */
   pricingUrl?: string | null;
   /** AECI-1614. Optional so a hand-built fixture without them reads as no caption. */
@@ -668,6 +856,21 @@ function rowCaptionFields(
   };
 }
 
+/**
+ * {@link rowCaptionFields} for a pair page mechanism, plus AECi's data flow corrections
+ * (AECI-2139). `raw.claims` holds every claim, the corrected ones included, so the lines
+ * are read from it, not from the public list.
+ */
+function pairRowCaptionFields(
+  raw: Parameters<typeof rowCaptionFields>[0] & { claims: readonly RawPairClaimRow[] },
+  claims: ReadonlyArray<{ attestations: readonly RawAgreementVoteRow[] }>,
+  corrections: CorrectionsByEntity,
+): { caption: FieldCaption | null; corrections: FieldCorrection[] } {
+  const fields = rowCaptionFields(raw, claims, corrections);
+  const flows = flowCorrections(raw.claims);
+  return flows.length ? { ...fields, corrections: [...fields.corrections, ...flows] } : fields;
+}
+
 export function toIntegrationListItemFromEvidencedPair(
   raw: RawConnectorEvidencedPairRow,
 ): IntegrationListItem {
@@ -720,8 +923,11 @@ export function toProductIntegrationItemFromEvidencedPair(
   const contextIsSource = item.source.id === contextProductId;
   const swapped = raw.direction === 'b_to_a';
   // AECI-1314: the pair page withholds an unbacked vendor-added claim, so the row
-  // must not count or steer by it either (AECI-711: one rule for both).
-  const claims = publicClaims(raw.claims);
+  // must not count or steer by it either (AECI-711: one rule for both). AECI-2039:
+  // the owner's answers join first, so a removed flow is gone here too.
+  const claims = publicClaims(
+    withOwnerVotes(raw.claims, ownerFlowContextOf(raw, raw.connectorProduct)),
+  );
   return {
     ...item,
     context_direction: effectiveContextDirection(
@@ -765,6 +971,9 @@ export const integrationDetailConfig = {
     ...integrationListConfig.columns,
     // AECI-1010: a retired row answers only its two slugs (the legacy 301's needs).
     retiredAt: true,
+    // AECI-2192: a row a vendor's removal took off the site answers like a retired one.
+    // Read here only to decide that. `toIntegrationDetail` never serialises it.
+    vetoedAt: true,
     description: true,
     listingUrl: true,
     docsUrl: true,
@@ -815,6 +1024,7 @@ export const integrationPairConfig = {
     // AECI-1614: the caption's inputs. `origin` is already selected above.
     vendorEditedAt: true,
     claimedAt: true,
+    ...ownerFlowRowColumns,
   },
   with: {
     sourceProduct: publicProductLinkConfig,
@@ -867,14 +1077,24 @@ export const integrationPairConfig = {
  *     claim's history may be published at all, so it must see the same claims the
  *     pair read hides. It computes no agreement and counts only rows whose
  *     `retractedAt` is null, so a withdrawn Yes cannot keep a claim visible.
- *   - It carries no products, vendors, or mechanism columns — only what one history
- *     row renders. The payload is unbounded in principle (the log grows forever),
- *     so it stays as narrow as possible.
+ *   - It carries no products, vendors, or mechanism columns beyond what one history
+ *     row renders, plus the few row facts that decide whether the owner of a Sync
+ *     Service pair speaks on it (AECI-2039: `mechanismKind`, `poweredByProductId`,
+ *     `claimedAt`, `builtByVendorId` and the connector's role and kind). The payload is
+ *     unbounded in principle (the log grows forever), so it stays as narrow as possible.
  */
 export const integrationTimelineConfig = {
-  columns: { id: true },
+  // AECI-2039: the owner-flow context's row facts (`integrationOwnerFlowContext`).
+  columns: {
+    id: true,
+    mechanismKind: true,
+    poweredByProductId: true,
+    claimedAt: true,
+    ...ownerFlowRowColumns,
+  },
   with: {
     sourceProduct: { columns: { id: true } },
+    poweredByProduct: { columns: timelineConnectorColumns },
     claims: {
       // `origin` and `attestedByVendorId` feed `isClaimPubliclyBacked` (AECI-1314).
       // Neither is serialised: `toClaimTimelineEntry` builds each entry field by field.
@@ -893,6 +1113,9 @@ export const integrationTimelineConfig = {
             deprecatedVersionId: true,
           },
         },
+        ownerAnswers: timelineOwnerAnswersConfig,
+        // AECI-2139: a live correction withholds the flow's history whole.
+        aeciCorrections: liveAeciCorrectionsConfig,
       },
     },
   },
@@ -933,6 +1156,8 @@ export const productListConfig = {
     name: true,
     logoUrl: true,
     productRole: true,
+    // AECI-2036: the connector kind rides every card and the detail page.
+    connectorKind: true,
     integrationCount: true,
     reviewCount: true,
     ratingOverallAvg: true,
@@ -951,6 +1176,26 @@ export const productListConfig = {
   },
 } as const;
 
+/** AECI-1827: one `integrations` row as `countListedIntegrationRows` reads it. */
+const listedEdgeConfig = {
+  columns: { id: true, mechanismKind: true },
+  with: {
+    sourceProduct: { columns: { slug: true } },
+    targetProduct: { columns: { slug: true } },
+    poweredByProduct: { columns: { slug: true } },
+  },
+} as const;
+
+/** AECI-1827: one `connector_evidenced_pairs` row, the same way. */
+const listedEvidencedEdgeConfig = {
+  columns: { id: true },
+  with: {
+    productA: { columns: { slug: true } },
+    productB: { columns: { slug: true } },
+    connectorProduct: { columns: { slug: true } },
+  },
+} as const;
+
 /**
  * One side of the product-PAIR page (AECI-1822): the list hydration plus the two
  * link columns and the four taxonomy joins. Loaded in the pair read's own
@@ -961,6 +1206,13 @@ export const productPairSubjectConfig = {
     ...productListConfig.columns,
     toolIntegrationsUrl: true,
     apiDocsUrl: true,
+    // AECI-1827: the Managed group's "Maintained by" line. Stamps and a mirror, never a
+    // plan-table read, exactly as `productDetailConfig` selects them.
+    managedEditedAt: true,
+    managedEndedAt: true,
+    // AECI-2057: the subject logo we may show (`publicLogoOf`).
+    logoSource: true,
+    sourcedLogoUrl: true,
   },
   with: {
     ...productListConfig.with,
@@ -971,14 +1223,244 @@ export const productPairSubjectConfig = {
     productAudiences: { columns: {}, with: { audience: { columns: taxonomyLinkColumns } } },
     productPhases: { columns: {}, with: { phase: { columns: taxonomyLinkWithOrderColumns } } },
     productTrades: { columns: {}, with: { trade: { columns: taxonomyLinkWithOrderColumns } } },
+    // AECI-1827: the rows the product page lists, as slugs only, for
+    // `listed_integration_count`. The SAME six relations and live filters as
+    // `productDetailConfig`, so the two reads cannot select different rows. They ride
+    // the subject's own statement: no round trip and no statement is added.
+    sourceIntegrations: { ...listedEdgeConfig, where: liveIntegrationWhere },
+    targetIntegrations: { ...listedEdgeConfig, where: liveIntegrationWhere },
+    evidencedPairsAsA: { ...listedEvidencedEdgeConfig, where: liveEvidencedPairWhere },
+    evidencedPairsAsB: { ...listedEvidencedEdgeConfig, where: liveEvidencedPairWhere },
+    poweredIntegrations: { ...listedEdgeConfig, where: liveIntegrationWhere },
+    evidencedPairsAsConnector: { ...listedEvidencedEdgeConfig, where: liveEvidencedPairWhere },
   },
 } as const;
+
+/**
+ * AECI-1829 / AECI-341: a lane match as the empty pair page's alternatives read loads it:
+ * the product-detail partner link plus its review figures. Public: the logo shows only
+ * while the match is claimed (`toProductLink`).
+ */
+const lanePartnerConfig = {
+  ...partnerProductLinkConfig,
+  columns: {
+    ...productLinkColumns,
+    reviewCount: true,
+    ratingOverallAvg: true,
+    ratingOnboardingAvg: true,
+  },
+} as const;
+
+/**
+ * AECI-1829 / AECI-1830: one of the empty pair's two products for the alternatives read.
+ * Its categories (the other lane's anchors) and its endpoint rows, through the SAME
+ * relations, row configs and live filters as `productDetailConfig`, so a match is exactly
+ * a partner its product page lists. One statement per product.
+ */
+export const pairAlternativesConfig = {
+  columns: { id: true, slug: true, name: true },
+  with: {
+    productCategories: {
+      columns: {},
+      with: { category: { columns: taxonomyLinkWithOrderColumns } },
+    },
+    sourceIntegrations: {
+      ...productDetailIntegrationConfig,
+      with: { ...productDetailIntegrationConfig.with, targetProduct: lanePartnerConfig },
+      where: liveIntegrationWhere,
+    },
+    targetIntegrations: {
+      ...productDetailIntegrationConfig,
+      with: { ...productDetailIntegrationConfig.with, sourceProduct: lanePartnerConfig },
+      where: liveIntegrationWhere,
+    },
+    evidencedPairsAsA: {
+      ...connectorEvidencedPairDetailConfig,
+      with: { ...connectorEvidencedPairDetailConfig.with, productB: lanePartnerConfig },
+      where: liveEvidencedPairWhere,
+    },
+    evidencedPairsAsB: {
+      ...connectorEvidencedPairDetailConfig,
+      with: { ...connectorEvidencedPairDetailConfig.with, productA: lanePartnerConfig },
+      where: liveEvidencedPairWhere,
+    },
+  },
+} as const;
+
+/** A lane match's raw partner: the link plus its review figures. */
+interface RawLanePartner extends RawProductLink {
+  reviewCount?: number;
+  ratingOverallAvg?: number | null;
+  ratingOnboardingAvg?: number | null;
+}
+
+/** One product as `pairAlternativesConfig` returns it. */
+export interface RawPairAlternativesRow {
+  id: string;
+  slug: string;
+  name: string;
+  productCategories: Array<{ category: RawTaxonomyLinkWithOrder }>;
+  sourceIntegrations: RawProductIntegrationRow[];
+  targetIntegrations: RawProductIntegrationRow[];
+  evidencedPairsAsA: RawProductEvidencedPairRow[];
+  evidencedPairsAsB: RawProductEvidencedPairRow[];
+}
+
+/** One product's endpoint rows as the product page maps them, each with its raw partner. */
+function laneRows(
+  raw: RawPairAlternativesRow,
+): Array<{ item: ProductIntegrationItem; partner: RawLanePartner }> {
+  return [
+    ...raw.sourceIntegrations.map((r) => ({
+      item: toProductIntegrationItem(r, true),
+      partner: r.targetProduct as RawLanePartner,
+    })),
+    ...raw.targetIntegrations.map((r) => ({
+      item: toProductIntegrationItem(r, false),
+      partner: r.sourceProduct as RawLanePartner,
+    })),
+    ...[...raw.evidencedPairsAsA, ...raw.evidencedPairsAsB].map((r) => ({
+      item: toProductIntegrationItemFromEvidencedPair(r, raw.id),
+      partner: (r.productA.id === raw.id ? r.productB : r.productA) as RawLanePartner,
+    })),
+  ];
+}
+
+/** Two directions in one frame: opposing one-ways are a round trip, as the web merges. */
+function mergeLaneDirection(
+  left: ContextDirection | null,
+  right: ContextDirection | null,
+): ContextDirection | null {
+  if (left === null) return right;
+  if (right === null) return left;
+  return left === right ? left : 'both';
+}
+
+/** The vocabulary order of a data object: `display_order`, nulls last, then name. */
+function compareDataObjectTerms(
+  x: { name: string; displayOrder: number | null },
+  y: { name: string; displayOrder: number | null },
+): number {
+  const xo = x.displayOrder ?? Number.MAX_SAFE_INTEGER;
+  const yo = y.displayOrder ?? Number.MAX_SAFE_INTEGER;
+  return xo - yo || compareText(x.name, y.name);
+}
+
+/**
+ * The distinct data objects a product's rows list, in the vocabulary's own order. The
+ * same claims the product page lists: public and not refuted (`productRowFacts`).
+ * AECI-2039: the owner's answers join first, exactly as in the row mappers, so a flow
+ * the owner of a Sync Service pair removed names no data type on a lane either.
+ */
+function laneDataObjects(raw: RawPairAlternativesRow, partnerId?: string): IntegrationTerm[] {
+  const objects = new Map<string, { slug: string; name: string; displayOrder: number | null }>();
+  const take = (claims: readonly RawProductDetailClaimRow[], ctx: OwnerFlowContext) => {
+    for (const claim of publicClaims(withOwnerVotes(claims, ctx))) {
+      if (isClaimRefuted(claim.attestations)) continue;
+      const o = claim.dataObject;
+      objects.set(o.slug, { slug: o.slug, name: o.name, displayOrder: o.displayOrder ?? null });
+    }
+  };
+  const wanted = (id: string) => partnerId === undefined || id === partnerId;
+  for (const r of raw.sourceIntegrations) {
+    if (wanted(r.targetProduct.id)) take(r.claims, integrationOwnerFlowContext(r));
+  }
+  for (const r of raw.targetIntegrations) {
+    if (wanted(r.sourceProduct.id)) take(r.claims, integrationOwnerFlowContext(r));
+  }
+  for (const r of [...raw.evidencedPairsAsA, ...raw.evidencedPairsAsB]) {
+    const partner = r.productA.id === raw.id ? r.productB : r.productA;
+    if (wanted(partner.id)) take(r.claims, evidencedPairOwnerFlowContext(r));
+  }
+  return [...objects.values()]
+    .sort(compareDataObjectTerms)
+    .map(({ slug, name }) => ({ slug, name }));
+}
+
+/** Name A to Z, case-blind, then id: ruling R1's order for a new on-page list. */
+function compareMatches(x: PairAlternativeMatch, y: PairAlternativeMatch): number {
+  const byName = compareText(x.product.name, y.product.name);
+  if (byName !== 0) return byName;
+  return x.product.id < y.product.id ? -1 : x.product.id > y.product.id ? 1 : 0;
+}
+
+/**
+ * One lane: keep `kept`, match against `swapped`'s categories. A to Z by name, id as the
+ * tie-break (ruling R1). The edges to one partner collapse into one match.
+ */
+function toLane(
+  kept: RawPairAlternativesRow,
+  swapped: RawPairAlternativesRow,
+): PairAlternativeLane {
+  const anchors = swapped.productCategories
+    .map((r) => r.category)
+    .sort(compareTermsByDisplayOrder)
+    .map(toTaxonomyLink);
+  const anchorSlugs = new Set(anchors.map((a) => a.slug));
+  const byPartner = new Map<string, { partner: RawLanePartner; items: ProductIntegrationItem[] }>();
+  for (const { item, partner } of laneRows(kept)) {
+    if (partner.id === kept.id || partner.id === swapped.id) continue;
+    const entry = byPartner.get(partner.id);
+    if (entry) entry.items.push(item);
+    else byPartner.set(partner.id, { partner, items: [item] });
+  }
+  const matches: PairAlternativeMatch[] = [];
+  for (const { partner, items } of byPartner.values()) {
+    const shared = (items[0]?.partner_categories ?? []).filter((c) => anchorSlugs.has(c.slug));
+    if (shared.length === 0) continue;
+    const reviews = partner.reviewCount ?? 0;
+    const rated = reviews >= RATING_VISIBILITY_MIN_REVIEWS;
+    const agreement = integrationAgreement(
+      items.flatMap((i) => (i.agreement ? [{ agreement: i.agreement }] : [])),
+    );
+    matches.push({
+      product: toProductLink(partner),
+      vendor_name: items[0]?.partner_vendor_name ?? null,
+      review_count: reviews,
+      rating_overall_avg: rated ? (partner.ratingOverallAvg ?? null) : null,
+      rating_onboarding_avg: rated ? (partner.ratingOnboardingAvg ?? null) : null,
+      shared_categories: shared,
+      data_objects: laneDataObjects(kept, partner.id),
+      direction: items.reduce<ContextDirection | null>(
+        (d, i) => mergeLaneDirection(d, i.context_direction),
+        null,
+      ),
+      confirmed: agreement === 'confirmed',
+    });
+  }
+  return { anchors, matches: matches.sort(compareMatches) };
+}
+
+/**
+ * `GET /api/products/:slug/integrations/:otherSlug/alternatives` (AECI-341, AECI-1829,
+ * AECI-1830). `moving` groups each product's distinct data objects; the two lanes list
+ * the closest matches. A pure function of the two rows: no plan, license or paid input.
+ */
+export function toPairAlternatives(
+  context: RawPairAlternativesRow,
+  other: RawPairAlternativesRow,
+): PairAlternatives {
+  const a = laneDataObjects(context);
+  const b = laneDataObjects(other);
+  const bSlugs = new Set(b.map((t) => t.slug));
+  const aSlugs = new Set(a.map((t) => t.slug));
+  return {
+    moving: {
+      context_only: a.filter((t) => !bSlugs.has(t.slug)),
+      both: a.filter((t) => bSlugs.has(t.slug)),
+      other_only: b.filter((t) => !aSlugs.has(t.slug)),
+    },
+    lanes: { context: toLane(context, other), other: toLane(other, context) },
+  };
+}
 
 /** Detail adds editorial fields, taxonomy joins, both integration sides. */
 export const productDetailConfig = {
   columns: {
     ...productListConfig.columns,
     description: true,
+    // AECI-2198: the hero's one line. Detail only, never a card, Algolia or ranking field.
+    summary: true,
     website: true,
     toolIntegrationsUrl: true,
     apiDocsUrl: true,
@@ -994,6 +1476,15 @@ export const productDetailConfig = {
     usefulnessEditedAt: true,
     managedEditedAt: true,
     managedEndedAt: true,
+    // AECI-2046: a Sync Service's three curated facts. Shown only while it is one.
+    syncFrequency: true,
+    syncSupport: true,
+    syncSetup: true,
+    syncFactsSourceUrl: true,
+    syncFactsRecordedAt: true,
+    // AECI-2018: the logo the wheel's centre may show (`publicLogoOf`).
+    logoSource: true,
+    sourcedLogoUrl: true,
   },
   with: {
     productVendors: {
@@ -1164,19 +1655,12 @@ export const vendorListConfig = {
         'product_count',
       ),
     integrationCount:
-      // AECI-721 / §13.5 item 6: a DIFFERENT rule from the product count — a
-      // correlated subquery on `built_by_vendor_id`, not a read of the
-      // denormalized `products.integration_count` column. It is therefore NOT
-      // downstream of `recompute-counts.ts` and drops every migrated edge on its
-      // own unless the evidenced table is summed here too. The ~20-row accountable
-      // residue §13.2 records is exactly this population: Agave built 11 of the 19
-      // edges that move, so without the second subquery Agave's vendor record
-      // reports 0 integrations the day the migration lands. Live rows only, in both
-      // tables (AECI-1010, AECI-1091).
-      sql<number>`((SELECT count(*) FROM integrations bi WHERE bi.built_by_vendor_id = "vendors"."id" AND ${sql.raw(liveIntegrationSql('bi'))})
-        + (SELECT count(*) FROM connector_evidenced_pairs cep WHERE cep.built_by_vendor_id = "vendors"."id" AND ${sql.raw(liveEvidencedPairSql('cep'))}))`.as(
-        'integration_count',
-      ),
+      // AECI-1897 (ruled 2026-11-23, §13.5): the vendor's REACH, the distinct live
+      // delivered edges touching any of its visible products, on both arms. Not the
+      // edges it built: that is the owner rule (`vendor-owned-integrations.ts`).
+      // Not a sum of the stored product counts either, which would count an edge
+      // between two of its products twice. One builder for every site.
+      vendorReachCountSql('"vendors"."id"').as('integration_count'),
   },
 } as const;
 
@@ -1197,6 +1681,9 @@ export const vendorDetailConfig = {
     maintainedBy: true,
     // Company facts (AECI-1310) — detail only, never on a list or search row.
     ...companyFactColumns,
+    // AECI-2057: the subject logo we may show (`publicLogoOf`).
+    logoSource: true,
+    sourcedLogoUrl: true,
   },
   extras: vendorListConfig.extras,
   with: {
@@ -1344,22 +1831,63 @@ export function visibleBuilder<T extends { hiddenAt?: string | null }>(
   if (!builder) return null;
   return builder.hiddenAt == null ? builder : null;
 }
-interface RawProductLink {
+/** A product link row as a portal or admin read selects it (`productLinkColumns`). */
+export interface RawOwnedProductLink {
   id: string;
   name: string;
   slug: string;
   logoUrl: string | null;
-  /** AECI-1618: present on a public read only ({@link publicProductLinkConfig}). */
+}
+/** AECI-2018: the two columns `publicLogoOf` reads. Absent on a read that did not select
+ *  them, which the wheel treats as "no logo we may show" for an unclaimed product. */
+interface RawLogoSourceColumns {
+  logoSource?: string | null;
+  sourcedLogoUrl?: string | null;
+}
+interface RawProductLink extends RawOwnedProductLink, RawLogoSourceColumns {
+  /** AECI-1618: present on a public read only ({@link publicProductLinkConfig}). Absent
+   *  reads as unclaimed, so `toProductLink` hides the logo (AECI-1851). */
   claimed?: number | boolean;
   /** AECI-1781: present on a product-detail endpoint row only
    *  ({@link partnerProductLinkConfig}). Never serialised on the link itself. */
   productCategories?: Array<{ category: RawTaxonomyLinkWithOrder }>;
+  /** AECI-1720: present on a product-detail endpoint row only, for the partner's
+   *  vendor name. Never serialised on the link itself. */
+  productVendors?: Array<{ isPrimary: boolean; vendor: RawVendorLink }>;
 }
 /** A connector product as `pairConnectorProductConfig` returns it (AECI-933).
  *  `productVendors` is optional so a hand-built fixture without it reads as "no
  *  connector vendor". */
 interface RawPairConnectorProduct extends RawProductLink {
   productVendors?: Array<{ isPrimary: boolean; vendor: RawVendorLink }>;
+  /** AECI-2043: read by {@link pairConnectorKind}. Optional for hand-built fixtures. */
+  productRole?: string | null;
+  connectorKind?: string | null;
+  /** AECI-2046: read by {@link pairConnectorRating}. Optional for hand-built fixtures. */
+  reviewCount?: number | null;
+  ratingOverallAvg?: number | null;
+}
+
+/**
+ * The connector's own rating (AECI-2046), with the §5.5 floor: the average is `null`
+ * below `RATING_VISIBILITY_MIN_REVIEWS`, as on the connector's own page. `null` with no
+ * connector.
+ */
+function pairConnectorRating(
+  connector: RawPairConnectorProduct | null,
+): { review_count: number; rating_overall_avg: number | null } | null {
+  if (!connector) return null;
+  const reviews = connector.reviewCount ?? 0;
+  return {
+    review_count: reviews,
+    rating_overall_avg:
+      reviews >= RATING_VISIBILITY_MIN_REVIEWS ? (connector.ratingOverallAvg ?? null) : null,
+  };
+}
+
+/** The kind of the connector behind a pair mechanism, or `null` (AECI-2043). */
+function pairConnectorKind(connector: RawPairConnectorProduct | null): ConnectorKind | null {
+  return connector ? connectorKindFor(connector.productRole, connector.connectorKind) : null;
 }
 
 /** The connector's primary vendor id, or `null` (AECI-933). */
@@ -1394,6 +1922,10 @@ export interface RawIntegrationListRow {
 /** List row + claim slugs, for `integrations_as_connector` (AECI-1080). */
 export interface RawPoweredIntegrationRow extends RawIntegrationListRow {
   claims: RawPoweredClaimRow[];
+  /** AECI-2039. Optional so a hand-built fixture without them reads as unclaimed. */
+  poweredByProductId?: string | null;
+  claimedAt?: string | null;
+  builtByVendorId?: string | null;
 }
 
 export interface RawProductIntegrationRow extends RawIntegrationListRow {
@@ -1466,18 +1998,34 @@ export interface RawTimelineAttestationRow {
   deprecatedVersionId: string | null;
 }
 
+/** One owner answer, live or retracted, for the timeline read (AECI-2039). */
+export interface RawTimelineOwnerAnswerRow extends RawOwnerAnswer {
+  id: string;
+  createdAt: string;
+}
+
 /** A claim as the timeline read hydrates it: its whole history, live and retracted. */
 export interface RawTimelineClaimRow {
   id: string;
   /** `claims.origin`. Gates public visibility only (`isClaimPubliclyBacked`, AECI-1314). */
   origin: string;
   attestations: RawTimelineAttestationRow[];
+  /** AECI-2039. Optional so a hand-built fixture without it reads as no answer. */
+  ownerAnswers?: RawTimelineOwnerAnswerRow[];
+  /** AECI-2139. Optional so a hand-built fixture without it reads as uncorrected. */
+  aeciCorrections?: RawAeciCorrection[];
 }
 
 export interface RawTimelineIntegrationRow {
   id: string;
   sourceProduct: { id: string };
   claims: RawTimelineClaimRow[];
+  /** AECI-2039. Optional so a hand-built fixture without them reads as no owner. */
+  mechanismKind?: string | null;
+  poweredByProductId?: string | null;
+  claimedAt?: string | null;
+  builtByVendorId?: string | null;
+  poweredByProduct?: ({ id: string } & OwnerFlowConnectorFacts) | null;
 }
 
 /** `connectorEvidencedPairTimelineConfig`'s output (AECI-1035). */
@@ -1485,6 +2033,10 @@ export interface RawTimelineEvidencedPairRow {
   id: string;
   productA: { id: string };
   claims: RawTimelineClaimRow[];
+  /** AECI-2039. Optional so a hand-built fixture without them reads as no owner. */
+  claimedAt?: string | null;
+  builtByVendorId?: string | null;
+  connectorProduct?: OwnerFlowConnectorFacts | null;
 }
 
 /**
@@ -1515,6 +2067,11 @@ export interface PairVersionResolver {
 }
 
 export interface RawPairClaimRow {
+  /** AECI-2039. Optional so a hand-built fixture without it reads as no answer. */
+  ownerAnswers?: RawOwnerAnswer[];
+  /** AECI-2139. Optional so a hand-built fixture without it reads as uncorrected. The
+   *  pair read also loads the line's date, source and replacement (`flowCorrections`). */
+  aeciCorrections?: (RawAeciCorrection & FlowCorrectionCaptionRow)[];
   id: string;
   direction: string;
   /** `claims.origin`. Gates public visibility only (`isClaimPubliclyBacked`, AECI-1314). */
@@ -1573,6 +2130,8 @@ export interface RawProductListRow {
   name: string;
   logoUrl: string | null;
   productRole: string;
+  /** AECI-2036, `products.connector_kind`. */
+  connectorKind: string | null;
   integrationCount: number;
   reviewCount: number;
   ratingOverallAvg: number | null;
@@ -1581,18 +2140,88 @@ export interface RawProductListRow {
   updatedAt: string;
   productVendors: Array<{ isPrimary: boolean; vendor: RawVendorLink }>;
 }
+/** AECI-1827: the slug-only rows `listedEdgeConfig` selects. */
+interface RawListedEdge {
+  mechanismKind: string | null;
+  sourceProduct: { slug: string };
+  targetProduct: { slug: string };
+  poweredByProduct: { slug: string } | null;
+}
+interface RawListedEvidencedEdge {
+  productA: { slug: string };
+  productB: { slug: string };
+  connectorProduct: { slug: string };
+}
+
+/**
+ * AECI-1827: the rows the product's own page lists (`countListedIntegrationRows`), from
+ * the same relations `toProductDetail` reads. The page product is the endpoint on one
+ * side of each endpoint row, and neither endpoint of a powered row it must count.
+ */
+function listedIntegrationCount(raw: RawProductPairSubjectRow): number {
+  const self = raw.slug;
+  const integrationEdge = (r: RawListedEdge): ListedEndpointEdge => ({
+    partnerSlug: r.sourceProduct.slug === self ? r.targetProduct.slug : r.sourceProduct.slug,
+    sourceSlug: r.sourceProduct.slug,
+    targetSlug: r.targetProduct.slug,
+    connectorSlug: r.poweredByProduct?.slug ?? null,
+    evidenced: false,
+    mechanismKind: r.mechanismKind,
+  });
+  const evidencedEdge = (r: RawListedEvidencedEdge): ListedEndpointEdge => ({
+    partnerSlug: r.productA.slug === self ? r.productB.slug : r.productA.slug,
+    sourceSlug: r.productA.slug,
+    targetSlug: r.productB.slug,
+    connectorSlug: r.connectorProduct.slug,
+    evidenced: true,
+    mechanismKind: null,
+  });
+  return countListedIntegrationRows(
+    self,
+    [
+      ...(raw.sourceIntegrations ?? []).map(integrationEdge),
+      ...(raw.targetIntegrations ?? []).map(integrationEdge),
+      ...(raw.evidencedPairsAsA ?? []).map(evidencedEdge),
+      ...(raw.evidencedPairsAsB ?? []).map(evidencedEdge),
+    ],
+    [
+      ...(raw.poweredIntegrations ?? []).map((r) => ({
+        sourceSlug: r.sourceProduct.slug,
+        targetSlug: r.targetProduct.slug,
+      })),
+      ...(raw.evidencedPairsAsConnector ?? []).map((r) => ({
+        sourceSlug: r.productA.slug,
+        targetSlug: r.productB.slug,
+      })),
+    ],
+  );
+}
+
 /** A pair page's subject row (AECI-1822): the list row plus links and taxonomy. */
-export interface RawProductPairSubjectRow extends RawProductListRow {
+export interface RawProductPairSubjectRow extends RawProductListRow, RawLogoSourceColumns {
   toolIntegrationsUrl: string | null;
   apiDocsUrl: string | null;
+  /** AECI-1827. Optional so a hand-built fixture without them reads as no caption. */
+  managedEditedAt?: string | null;
+  managedEndedAt?: string | null;
+  /** AECI-1827: the listed rows, slugs only. Optional so an older fixture reads as none. */
+  sourceIntegrations?: RawListedEdge[];
+  targetIntegrations?: RawListedEdge[];
+  evidencedPairsAsA?: RawListedEvidencedEdge[];
+  evidencedPairsAsB?: RawListedEvidencedEdge[];
+  poweredIntegrations?: RawListedEdge[];
+  evidencedPairsAsConnector?: RawListedEvidencedEdge[];
   productCategories: Array<{ category: RawTaxonomyLinkWithOrder }>;
   productAudiences: Array<{ audience: RawTaxonomyLink }>;
   productPhases: Array<{ phase: RawTaxonomyLinkWithOrder }>;
   productTrades: Array<{ trade: RawTaxonomyLinkWithOrder }>;
 }
-export interface RawProductDetailRow extends RawProductListRow, RawMaintenanceColumns {
+export interface RawProductDetailRow
+  extends RawProductListRow, RawMaintenanceColumns, RawLogoSourceColumns {
   productCategories: Array<{ category: RawTaxonomyLinkWithOrder }>;
   description: string | null;
+  /** AECI-2198. Optional so a hand-built fixture without it reads as NULL. */
+  summary?: string | null;
   website: string | null;
   toolIntegrationsUrl: string | null;
   apiDocsUrl: string | null;
@@ -1613,6 +2242,13 @@ export interface RawProductDetailRow extends RawProductListRow, RawMaintenanceCo
   evidencedPairsAsB: RawProductEvidencedPairRow[];
   poweredIntegrations: RawPoweredIntegrationRow[];
   evidencedPairsAsConnector: RawPoweredEvidencedPairRow[];
+  /** AECI-2046: a Sync Service's curated facts. Optional so a hand-built fixture
+   *  without them reads as unset. */
+  syncFrequency?: string | null;
+  syncSupport?: string | null;
+  syncSetup?: string | null;
+  syncFactsSourceUrl?: string | null;
+  syncFactsRecordedAt?: string | null;
 }
 
 export interface RawPublicReviewRow {
@@ -1681,7 +2317,7 @@ export interface RawVendorListRow {
   integrationCount: number;
 }
 export interface RawVendorDetailRow
-  extends RawVendorListRow, RawMaintenanceColumns, CompanyFactRow {
+  extends RawVendorListRow, RawMaintenanceColumns, CompanyFactRow, RawLogoSourceColumns {
   description: string | null;
   website: string | null;
   linkedinUrl: string | null;
@@ -1779,13 +2415,27 @@ export function toProductRole(raw: string, productId: string): ProductRole {
 }
 
 /**
- * A product link. On a public read the row carries `claimed`, and an unclaimed listing's
- * logo is withheld. A portal or admin read selects bare `productLinkColumns`, so `claimed`
- * is absent and the stored logo stays (AECI-1618).
+ * A product link on a PUBLIC read. The logo shows only when the row proves the listing
+ * is claimed: `claimed` from {@link publicProductLinkConfig} is truthy. A read that
+ * forgot to select `claimed` hides the logo rather than shows it, so the logo rule
+ * fails closed (AECI-1618, AECI-1851, ADR 0051 decision 4).
  */
 export function toProductLink(raw: RawProductLink): ProductLink {
-  const hidden = raw.claimed !== undefined && !raw.claimed;
-  return { id: raw.id, name: raw.name, slug: raw.slug, logo_url: hidden ? null : raw.logoUrl };
+  return {
+    id: raw.id,
+    name: raw.name,
+    slug: raw.slug,
+    logo_url: raw.claimed ? raw.logoUrl : null,
+  };
+}
+/**
+ * A product link on a PORTAL or ADMIN read: the stored logo, claimed or not. ADR 0051
+ * decision 4: "Portal and admin reads keep the real value." Never call it on a public
+ * route. The choice is explicit so a public read cannot keep a logo by omission
+ * (AECI-1851).
+ */
+export function toOwnedProductLink(raw: RawOwnedProductLink): ProductLink {
+  return { id: raw.id, name: raw.name, slug: raw.slug, logo_url: raw.logoUrl };
 }
 function toVendorLink(raw: RawVendorLink): VendorLink {
   return {
@@ -1864,7 +2514,8 @@ export function toProductIntegrationItem(
   corrections: CorrectionsByEntity = NO_CORRECTIONS,
 ): ProductIntegrationItem {
   // AECI-1314: the same public-claim filter the pair page applies (AECI-711).
-  const claims = publicClaims(raw.claims);
+  // AECI-2039: after the owner's answers join, as on the pair page.
+  const claims = publicClaims(withOwnerVotes(raw.claims, integrationOwnerFlowContext(raw)));
   return {
     ...toIntegrationListItem(raw),
     context_direction: effectiveContextDirection(
@@ -1906,8 +2557,16 @@ function partnerOf(a: RawProductLink, b: RawProductLink, contextProductId: strin
 function productRowFacts(
   claims: readonly RawProductDetailClaimRow[],
   partner: RawProductLink,
-): Pick<ProductIntegrationItem, 'data_objects' | 'partner_categories' | 'agreement'> {
+): Pick<
+  ProductIntegrationItem,
+  | 'data_objects'
+  | 'partner_categories'
+  | 'partner_vendor_name'
+  | 'partner_vendor_slug'
+  | 'agreement'
+> {
   const listed = claims.filter((claim) => !isClaimRefuted(claim.attestations));
+  const partnerVendor = pickPrimaryVendorRow(partner.productVendors ?? []);
   const objects = new Map<string, RawProductDetailClaimRow['dataObject']>();
   for (const claim of listed) objects.set(claim.dataObject.slug, claim.dataObject);
   return {
@@ -1918,6 +2577,8 @@ function productRowFacts(
       .map(({ category }) => category)
       .sort(compareTermsByDisplayOrder)
       .map(({ slug, name }) => ({ slug, name })),
+    partner_vendor_name: partnerVendor?.companyName ?? null,
+    partner_vendor_slug: partnerVendor?.slug ?? null,
     agreement: integrationAgreement(
       listed.map((claim) => ({ agreement: computeAgreement(claim.attestations) })),
     ),
@@ -1930,8 +2591,9 @@ function productRowFacts(
  * mechanism, before anything reads the claims, so the arrow, the depth count, the
  * lanes and the sync headline all see the same list.
  *
- * Public reads only. The powered hub needs no filter, because a connector-powered
- * edge refuses vendor authoring. Detectors and the vendor portal read every claim.
+ * Public reads only. The powered hub applies the same filter through
+ * `poweredPublicClaims` (AECI-2039: a Sync Service owner adds and removes flows on
+ * connector-powered rows). Detectors and the vendor portal read every claim.
  */
 function publicClaims<T extends { origin: string; attestations: readonly RawAgreementVoteRow[] }>(
   claims: readonly T[],
@@ -1948,8 +2610,8 @@ function publicClaims<T extends { origin: string; attestations: readonly RawAgre
  * (AECI-1314) is already gone: both endpoint mappers drop it with `publicClaims`
  * before calling this.
  *
- * The powered hub passes claims with no `attestations`. A connector-powered edge
- * refuses vendor authoring, so none of its claims can be refuted.
+ * The powered hub passes its public claims (`poweredPublicClaims`), with their live
+ * attestations when the read loaded them, so the same refuted rule applies there.
  */
 function productDetailDataObjectSlugs(
   claims: readonly (RawPoweredClaimRow & { attestations?: readonly RawAgreementVoteRow[] })[],
@@ -1962,25 +2624,170 @@ function productDetailDataObjectSlugs(
 }
 
 /**
+ * The powered hub's public claims (AECI-2039): the endpoint embed's filter, run on the
+ * hub's narrower hydration. A fixture claim without `origin` or `attestations` reads
+ * as AECi-seeded with no votes, which the filter always keeps.
+ */
+function poweredPublicClaims(
+  claims: readonly RawPoweredClaimRow[],
+  ctx: OwnerFlowContext,
+): RawPoweredClaimRow[] {
+  return claims.filter((claim) =>
+    isClaimPubliclyBacked(
+      withOwnerVote(
+        {
+          origin: claim.origin ?? 'aeci',
+          attestations: claim.attestations ?? [],
+          ownerAnswers: claim.ownerAnswers,
+          aeciCorrections: claim.aeciCorrections,
+        },
+        ctx,
+      ),
+    ),
+  );
+}
+
+/**
  * A powered edge (`integrations` arm) as the hub reads it: the list item plus the
  * AECI-1080 depth axis. Same counting rule as the endpoint embed, so a pair's
  * object count cannot differ between the connector page and an endpoint page.
+ * `connector` is the hub's own product, the row's `powered_by` (AECI-2039): its role
+ * and kind say whether the row's owner answers for its flows.
  */
-export function toPoweredIntegrationItem(raw: RawPoweredIntegrationRow): PoweredIntegrationItem {
+export function toPoweredIntegrationItem(
+  raw: RawPoweredIntegrationRow,
+  connector: OwnerFlowConnectorFacts | null = null,
+): PoweredIntegrationItem {
+  const ctx = integrationOwnerFlowContext({ ...raw, poweredByProduct: connector });
+  const item = toIntegrationListItem(raw);
+  const claims = poweredPublicClaims(raw.claims, ctx);
   return {
-    ...toIntegrationListItem(raw),
-    data_object_slugs: productDetailDataObjectSlugs(raw.claims),
+    ...item,
+    // The row's claims are framed source to target, as the stored direction is.
+    direction: poweredEffectiveDirection(item.direction, claims, false, raw.id),
+    data_object_slugs: productDetailDataObjectSlugs(claims),
   };
 }
 
+/**
+ * A powered row's `direction`, claims-aware (QA pass on AECI-2035, 2026-11-24): the
+ * same rule the endpoint embed's `context_direction` and the pair page apply
+ * (`effectiveContextDirection`), read from the row's own source, so the connector's
+ * page cannot say one way while the pair page and both endpoint pages say both ways.
+ * The public claims' directions win; with none, the stored direction stands. A claim
+ * every voting vendor denies has no say (§4.3). `swapped` flips claims stored in a
+ * canonical A/B frame into the oriented source/target frame (`orientEvidencedPair`).
+ * A claim with no direction (a hand-built fixture) has no say either.
+ */
+function poweredEffectiveDirection(
+  stored: ClaimDirection | null,
+  claims: readonly RawPoweredClaimRow[],
+  swapped: boolean,
+  rowId: string,
+): ClaimDirection | null {
+  const directional = claims.flatMap((claim) => {
+    if (claim.direction === undefined) return [];
+    const direction = coerceClaimDirection(claim.direction, rowId);
+    return [
+      {
+        direction: swapped ? flipClaimDirection(direction) : direction,
+        attestations: claim.attestations ?? [],
+      },
+    ];
+  });
+  const fromSource = effectiveContextDirection(stored, directional, true);
+  if (fromSource === 'outbound') return 'a_to_b';
+  if (fromSource === 'inbound') return 'b_to_a';
+  if (fromSource === 'both') return 'both';
+  return stored;
+}
+
+/**
+ * A powered row's public flows for the "What it syncs" roll-up (AECI-2046): the hub's
+ * public claims (`poweredPublicClaims`, after the owner's answers), minus refuted ones,
+ * the same set the row's `data_object_slugs` counts. A flow the owner removed is gone.
+ */
+function whatItSyncsFlows(
+  claims: readonly RawPoweredClaimRow[],
+  ctx: OwnerFlowContext,
+): WhatItSyncsFlow[] {
+  return poweredPublicClaims(claims, ctx)
+    .filter((claim) => !claim.attestations || !isClaimRefuted(claim.attestations))
+    .map((claim) => ({
+      slug: claim.dataObject.slug,
+      name: claim.dataObject.name ?? claim.dataObject.slug,
+      direction: claim.direction ?? 'a_to_b',
+    }));
+}
+
+/**
+ * The Sync Service block (AECI-2046, `STAGE_1_5_SPEC.md` §13.13): the three curated
+ * facts and the record-type roll-up, or `null` for both unless the product is a Sync
+ * Service now. A kind change keeps the facts stored, and this hides them. An
+ * `integrations` row's flows are framed source → target. An evidenced pair's are framed
+ * A → B (`claim-frame.ts`). The roll-up turns both into one frame.
+ */
+function toSyncServiceBlock(raw: RawProductDetailRow): {
+  sync_facts: SyncFacts | null;
+  what_it_syncs: WhatItSyncs | null;
+} {
+  if (!isSyncService(raw.productRole, raw.connectorKind)) {
+    return { sync_facts: null, what_it_syncs: null };
+  }
+  const facts: SyncFacts = {
+    sync_frequency: blankToNull(raw.syncFrequency),
+    sync_support: blankToNull(raw.syncSupport),
+    sync_setup: blankToNull(raw.syncSetup),
+    source_url: blankToNull(raw.syncFactsSourceUrl),
+    recorded_at: blankToNull(raw.syncFactsRecordedAt),
+  };
+  const anyFact = !!(facts.sync_frequency || facts.sync_support || facts.sync_setup);
+  const rows: WhatItSyncsRow[] = [
+    ...raw.poweredIntegrations.map((row) => ({
+      aId: row.sourceProduct.id,
+      bId: row.targetProduct.id,
+      flows: whatItSyncsFlows(
+        row.claims,
+        integrationOwnerFlowContext({ ...row, poweredByProduct: raw }),
+      ),
+    })),
+    ...raw.evidencedPairsAsConnector.map((row) => ({
+      aId: row.productA.id,
+      bId: row.productB.id,
+      flows: whatItSyncsFlows(row.claims, ownerFlowContextOf(row, raw)),
+    })),
+  ];
+  return {
+    sync_facts: anyFact ? facts : null,
+    what_it_syncs: rollUpWhatItSyncs(rows, raw.id),
+  };
+}
+
+function blankToNull(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? '';
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 /** The `connector_evidenced_pairs` arm of the same bucket (AECI-1080). A claim's
- *  object does not depend on the pair's orientation, so no frame flip is needed. */
+ *  object does not depend on the pair's orientation, so no frame flip is needed.
+ *  `connector` is the hub's own product, the pair's connector (AECI-2039). */
 export function toPoweredIntegrationItemFromEvidencedPair(
   raw: RawPoweredEvidencedPairRow,
+  connector: OwnerFlowConnectorFacts | null = null,
 ): PoweredIntegrationItem {
+  const ctx = ownerFlowContextOf(raw, connector);
+  const item = toIntegrationListItemFromEvidencedPair(raw);
+  const claims = poweredPublicClaims(raw.claims, ctx);
   return {
-    ...toIntegrationListItemFromEvidencedPair(raw),
-    data_object_slugs: productDetailDataObjectSlugs(raw.claims),
+    ...item,
+    // The claims are framed A to B. The item is oriented, so a `b_to_a` row swapped.
+    direction: poweredEffectiveDirection(
+      item.direction,
+      claims,
+      raw.direction === 'b_to_a',
+      raw.id,
+    ),
+    data_object_slugs: productDetailDataObjectSlugs(claims),
   };
 }
 
@@ -2081,7 +2888,11 @@ function toProductPairClaim(
     // Every vendor that voted says No (AECI-1140). Computed here because the engine
     // dedupes voters by `attested_by_vendor_id`, which the wire never carries.
     refuted: isClaimRefuted(raw.attestations),
-    attestations: raw.attestations.map((a) => toPairClaimAttestation(a, contextIsSource, versions)),
+    // AECI-2039: the owner's answer is not an attestation row and has no wire source.
+    // It reaches the reader through `agreement` and the mechanism's `built_by_vendor`.
+    attestations: raw.attestations
+      .filter((a) => !isOwnerVote(a))
+      .map((a) => toPairClaimAttestation(a, contextIsSource, versions)),
   };
   if (!versions) return base;
 
@@ -2145,6 +2956,36 @@ function toMechanismHeading(name: string | null, mechanismName: string | null): 
   return null;
 }
 
+/**
+ * The owner-flow context of an `integrations` row (AECI-2039). Only a connector-powered
+ * row can be a Sync Service pair, and its connector is `powered_by`. Exported for the
+ * pair read's version-stamp test (`routes/integrations.ts`), which must hide the same
+ * claims the mappers hide.
+ */
+export function integrationOwnerFlowContext(raw: {
+  poweredByProductId?: string | null;
+  mechanismKind?: string | null;
+  poweredByProduct?: (OwnerFlowConnectorFacts & { id?: string }) | null;
+  claimedAt?: string | null;
+  builtByVendorId?: string | null;
+}): OwnerFlowContext {
+  const powered = isConnectorPoweredEdge({
+    poweredByProductId: raw.poweredByProductId ?? raw.poweredByProduct?.id ?? null,
+    mechanismKind: raw.mechanismKind ?? null,
+  });
+  return ownerFlowContextOf(raw, powered ? raw.poweredByProduct : null);
+}
+
+/** The owner-flow context of a `connector_evidenced_pairs` row (AECI-2039): its
+ *  connector is `connector_product`. The twin of {@link integrationOwnerFlowContext}. */
+export function evidencedPairOwnerFlowContext(raw: {
+  claimedAt?: string | null;
+  builtByVendorId?: string | null;
+  connectorProduct?: OwnerFlowConnectorFacts | null;
+}): OwnerFlowContext {
+  return ownerFlowContextOf(raw, raw.connectorProduct);
+}
+
 /** Order claims for stable rendering: by the data_object's curated
  *  `display_order`, then name — independent of D1 row order. */
 function compareClaims(a: RawPairClaimRow, b: RawPairClaimRow): number {
@@ -2179,8 +3020,9 @@ function toProductPairMechanism(
 ): ProductPairMechanism {
   const contextIsSource = raw.sourceProduct.id === contextProductId;
   // AECI-1314: drop unbacked vendor-added claims FIRST, so the direction, the lanes
-  // and `toProductPairResponse`'s sync headline all read one list.
-  const claims = publicClaims(raw.claims);
+  // and `toProductPairResponse`'s sync headline all read one list. AECI-2039: the
+  // owner's answers join before that, so its Yes and No decide here too.
+  const claims = publicClaims(withOwnerVotes(raw.claims, integrationOwnerFlowContext(raw)));
   return {
     id: raw.id,
     mechanism_kind: toMechanismKind(raw.mechanismKind, raw.id),
@@ -2227,6 +3069,10 @@ function toProductPairMechanism(
     via: null,
     // AECI-933: the owner of a curated-link click when no vendor built the row.
     connector_vendor_id: connectorVendorId(raw.poweredByProduct),
+    // AECI-2043: the connector's kind, for the "Not offered or endorsed by" line.
+    connector_kind: pairConnectorKind(raw.poweredByProduct),
+    // AECI-2046: the connector's own rating, shown on a Sync Service card.
+    connector_rating: pairConnectorRating(raw.poweredByProduct),
     // AECI-1154: the owner's pricing page link. Owner-written only; promote never.
     pricing_url: publicPricingUrl(raw.pricingUrl),
     // Sort FIRST, then drop: ordering stays this mapper's job and is independent
@@ -2235,7 +3081,7 @@ function toProductPairMechanism(
       .sort(compareClaims)
       .map((claim) => toProductPairClaim(claim, contextIsSource, versions))
       .filter((claim): claim is ProductPairClaim => claim !== null),
-    ...rowCaptionFields(raw, claims, corrections),
+    ...pairRowCaptionFields(raw, claims, corrections),
   };
 }
 
@@ -2266,8 +3112,11 @@ function toProductPairMechanismFromEvidencedPair(
   const { source, direction } = orientEvidencedPair(raw);
   const contextIsSource = source.id === contextProductId;
   const contextIsA = raw.productA.id === contextProductId;
-  // AECI-1314: the same public-claim filter as `toProductPairMechanism`.
-  const claims = publicClaims(raw.claims);
+  // AECI-1314: the same public-claim filter as `toProductPairMechanism`, after the
+  // owner's answers join (AECI-2039).
+  const claims = publicClaims(
+    withOwnerVotes(raw.claims, ownerFlowContextOf(raw, raw.connectorProduct)),
+  );
   return {
     id: raw.id,
     // Null by construction — see the section header. The connector is in `via`.
@@ -2300,11 +3149,16 @@ function toProductPairMechanismFromEvidencedPair(
     // structural, and the byline reads it from `via`. Setting both would let a
     // renderer print the connector twice.
     powered_by_product: null,
-    // Promote is the only writer of this table (decision 9 keeps vendors off it).
-    origin: 'aeci',
+    // AECI-2040: a Sync Service adds its own pairs here, so the stored origin is read,
+    // as on the `integrations` arm. Anything but `'vendor'` reads as AECi's.
+    origin: raw.origin === 'vendor' ? 'vendor' : 'aeci',
     via: toProductLink(raw.connectorProduct),
     // AECI-933: the same fact as the `integrations` arm, read from `via`'s product.
     connector_vendor_id: connectorVendorId(raw.connectorProduct),
+    // AECI-2043: the same fact as the `integrations` arm, read from `via`'s product.
+    connector_kind: pairConnectorKind(raw.connectorProduct),
+    // AECI-2046: the same fact as the `integrations` arm, read from `via`'s product.
+    connector_rating: pairConnectorRating(raw.connectorProduct),
     // AECI-1154: the owner edits it here too (AECI-1090). Promote never does.
     pricing_url: publicPricingUrl(raw.pricingUrl),
     // Same sort-then-drop as `toProductPairMechanism`; only the frame flag differs.
@@ -2312,7 +3166,7 @@ function toProductPairMechanismFromEvidencedPair(
       .sort(compareClaims)
       .map((claim) => toProductPairClaim(claim, contextIsA, versions))
       .filter((claim): claim is ProductPairClaim => claim !== null),
-    ...rowCaptionFields(raw, claims, corrections),
+    ...pairRowCaptionFields(raw, claims, corrections),
   };
 }
 
@@ -2331,10 +3185,15 @@ export { toProductPairMechanismFromEvidencedPair };
  * one-sided assertion is never folded into the bilateral figure.
  */
 /** A pair page's subject keeps its logo and says whether it is claimed (AECI-1618). */
-function toPairSubject(raw: RawProductPairSubjectRow): ProductPairSubject {
+function toPairSubject(
+  raw: RawProductPairSubjectRow,
+  corrections: CorrectionsByEntity,
+): ProductPairSubject {
+  const base = toProductListItem(raw);
   return {
-    ...toProductListItem(raw),
-    logo_url: raw.logoUrl,
+    ...base,
+    // AECI-2057: a logo we may show, never an upload left over from an ended claim.
+    logo_url: publicLogoOf(raw, isProductClaimed(raw)),
     claim_status: claimStatusOf(isProductClaimed(raw)),
     // AECI-1822: the same four lists, in the same order, as `toProductDetail` (AECI-1242).
     // A product's own terms follow the curated order, not A to Z: PLAN §7.8 governs lists
@@ -2354,6 +3213,31 @@ function toPairSubject(raw: RawProductPairSubjectRow): ProductPairSubject {
       .map(toTaxonomyLink),
     api_docs_url: raw.apiDocsUrl,
     tool_integrations_url: raw.toolIntegrationsUrl,
+    // AECI-1827: what the product page's facts card falls back to when the stored
+    // `integration_count` is 0, so the pair page prints the same figure.
+    listed_integration_count: listedIntegrationCount(raw),
+    // AECI-1827: the same Managed caption and corrections the product page carries
+    // (`toProductDetail`), so a fact shown here keeps its caption. Only the Managed group:
+    // the pair page shows no description, website, categories or usefulness.
+    captions: {
+      managed: productGroupCaptions({
+        vendorName: base.vendor?.name ?? null,
+        hasDescription: false,
+        hasProfile: false,
+        hasUsefulness: false,
+        descriptionEditedAt: null,
+        profileEditedAt: null,
+        usefulnessEditedAt: null,
+        managedEditedAt: raw.managedEditedAt ?? null,
+        managedEndedAt: raw.managedEndedAt ?? null,
+      }).managed,
+      corrections: toFieldCorrections(corrections.get(raw.id) ?? [], {
+        category_slugs: raw.productCategories.map((r) => r.category.slug),
+        audience_slugs: raw.productAudiences.map((r) => r.audience.slug),
+        phase_slugs: raw.productPhases.map((r) => r.phase.slug),
+        trade_slugs: raw.productTrades.map((r) => r.trade.slug),
+      }),
+    },
   };
 }
 
@@ -2370,21 +3254,25 @@ export function toProductPairResponse(
    */
   evidencedPairs: RawConnectorEvidencedPairDetailRow[],
   versions?: PairVersionResolver,
-  /** AECI-1614: the corrections on these rows, by id (`lib/field-corrections.ts`). */
+  /** AECI-1614: the corrections on these rows, by id (`lib/field-corrections.ts`). Since
+   *  AECI-1827 also the two products' own corrections, keyed by product id. */
   corrections: CorrectionsByEntity = NO_CORRECTIONS,
 ): ProductPairResponse {
-  const mechanisms = [
+  // AECI-2043 (ruling 14): every card keeps the read's order, integrations then
+  // evidenced pairs, each by name then id, except Sync Service cards, which move
+  // last, A to Z by the vendor that offers them (`orderPairMechanisms`).
+  const mechanisms = orderPairMechanisms([
     ...integrations.map((row) =>
       toProductPairMechanism(row, contextProduct.id, versions, corrections),
     ),
     ...evidencedPairs.map((row) =>
       toProductPairMechanismFromEvidencedPair(row, contextProduct.id, versions, corrections),
     ),
-  ];
+  ]);
   const claims = mechanisms.flatMap((m) => m.claims);
   return {
-    context_product: toPairSubject(contextProduct),
-    other_product: toPairSubject(otherProduct),
+    context_product: toPairSubject(contextProduct, corrections),
+    other_product: toPairSubject(otherProduct, corrections),
     mechanisms,
     // `removed` and refuted claims still render but must not be counted. "N types
     // of data shared" may not include a flow that has stopped (AECI-303 / §9.1) or
@@ -2425,9 +3313,17 @@ function countVersionStatuses(claims: readonly ProductPairClaim[]): PairVersionD
  * Reads `integrationTimelineConfig`'s output, which — uniquely — includes
  * **retracted** rows. Entries are ordered oldest-first by `created_at` then `id`,
  * a total order so the render is stable regardless of D1 row order. Claims with no
- * attestations at all are omitted: an empty history is nothing to show, and the
+ * history at all are omitted: an empty history is nothing to show, and the
  * browser's "does this claim have a history affordance?" test is the absence of an
  * entry for its id.
+ *
+ * **The owner's answers are history too** (AECI-2039). On a claimed Sync Service pair
+ * the owner's answers (`claim_owner_answers`) are listed with `attestor: 'owner'`,
+ * live and retracted, interleaved by `created_at`. So a flow the owner added, which
+ * has no attestation row, still has a history, and the owner's confirmation is not
+ * missing beside AECi's seed. Only the current owner's answers are listed, and only
+ * while it maintains the row's flows ({@link ownerHistory}). A flow the owner's live
+ * No removed is withheld whole, by the same visibility rule the pair read applies.
  *
  * **A claim the pair read withholds is omitted here too** (AECI-1314). An unbacked
  * vendor-added claim is hidden from the pair page, and this route is the second
@@ -2453,25 +3349,70 @@ export function toPairTimelines(
   // Each anchor's claims are framed against its own endpoint A: `source_product_id`
   // on an integration, `product_a_id` on an evidenced pair (`claim-frame.ts`).
   const anchors = [
-    ...integrations.map((row) => ({ aId: row.sourceProduct.id, claims: row.claims })),
-    ...evidencedPairs.map((row) => ({ aId: row.productA.id, claims: row.claims })),
+    ...integrations.map((row) => ({
+      aId: row.sourceProduct.id,
+      claims: row.claims,
+      ctx: integrationOwnerFlowContext(row),
+    })),
+    ...evidencedPairs.map((row) => ({
+      aId: row.productA.id,
+      claims: row.claims,
+      ctx: evidencedPairOwnerFlowContext(row),
+    })),
   ];
   const timelines: ClaimTimeline[] = [];
   for (const anchor of anchors) {
     const contextIsSource = anchor.aId === contextProductId;
     for (const claim of anchor.claims) {
-      if (claim.attestations.length === 0) continue;
-      if (!isClaimPubliclyBacked(claim)) continue;
-      const entries = [...claim.attestations]
+      // AECI-2039: the owner's live answer decides visibility as on the pair read, so
+      // a flow the owner removed publishes no history here either.
+      if (!isClaimPubliclyBacked(withOwnerVote(claim, anchor.ctx))) continue;
+      const owned = ownerHistory(claim, anchor.ctx);
+      if (claim.attestations.length === 0 && owned.length === 0) continue;
+      const rows: Array<{ createdAt: string; id: string; entry: ClaimTimelineEntry }> = [
+        ...claim.attestations.map((row) => ({
+          createdAt: row.createdAt,
+          id: row.id,
+          entry: toClaimTimelineEntry(row, contextIsSource, versions),
+        })),
+        ...owned.map((row) => ({ createdAt: row.createdAt, id: row.id, entry: toOwnerEntry(row) })),
+      ];
+      const entries = rows
         .sort((a, b) => {
           if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
           return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
         })
-        .map((row) => toClaimTimelineEntry(row, contextIsSource, versions));
+        .map((row) => row.entry);
       timelines.push({ claim_id: claim.id, entries });
     }
   }
   return timelines;
+}
+
+/**
+ * The owner's answers a claim's history lists (AECI-2039): every answer, live or
+ * retracted, by the vendor that owns the row NOW, and only while that vendor maintains
+ * the row's flows. A previous owner's answers and the answers on a row returned to AEC
+ * Integrations stop counting (`ownerAnswerCounts`), so they are not shown under the
+ * current owner's name either.
+ */
+function ownerHistory(
+  claim: RawTimelineClaimRow,
+  ctx: OwnerFlowContext,
+): RawTimelineOwnerAnswerRow[] {
+  if (!ownerMaintainsFlows(ctx)) return [];
+  return (claim.ownerAnswers ?? []).filter((a) => a.vendorId === ctx.ownerVendorId);
+}
+
+/** One owner answer as a history row. It carries no version stamps and no note. */
+function toOwnerEntry(raw: RawTimelineOwnerAnswerRow): ClaimTimelineEntry {
+  return {
+    attestor: 'owner',
+    asserted: raw.asserted,
+    note: null,
+    created_at: raw.createdAt,
+    retracted_at: raw.retractedAt,
+  };
 }
 
 /** One history row (AECI-303 / §9.1). `note` is always `null`, exactly as on
@@ -2575,6 +3516,8 @@ export function toProductListItem(raw: RawProductListRow): ProductListItem {
     name: raw.name,
     logo_url: isProductClaimed(raw) ? raw.logoUrl : null,
     product_role: toProductRole(raw.productRole, raw.id),
+    // AECI-2036: `null` on an `application` and on a value the vocabulary does not know.
+    connector_kind: connectorKindFor(raw.productRole, raw.connectorKind),
     vendor: pickPrimaryVendor(raw.productVendors),
     integration_count: raw.integrationCount,
     review_count: raw.reviewCount,
@@ -2619,6 +3562,7 @@ export function toAdminReview(
   return {
     id: raw.id,
     product: { id: raw.product.id, name: raw.product.name, slug: raw.product.slug },
+    reviewer_id: raw.reviewerId,
     reviewer_email: raw.reviewerId ? (emailByReviewerId.get(raw.reviewerId) ?? null) : null,
     reviewer_firm: raw.reviewerFirm,
     rating_overall: raw.ratingOverall,
@@ -2778,6 +3722,39 @@ export interface RawAdminVendorRequestRow {
  * rows into this shape first; product and vendor ids are both UUIDs, so the one
  * returned map cannot collide.
  */
+/**
+ * AECI-1828: the page's rows plus one `(product, context_product_id)` pseudo-target per
+ * pair correction, so `resolveRequestTargets` hydrates the "Pair with" product in the
+ * same batched scan. Product and vendor ids are both UUIDs, so the map cannot collide.
+ */
+export function withPairProducts(
+  rows: ReadonlyArray<{
+    kind: string;
+    targetType: string;
+    targetId: string;
+    contextProductId: string | null;
+  }>,
+): Array<{ targetType: string; targetId: string }> {
+  return [
+    ...rows,
+    ...rows.flatMap((r) =>
+      r.kind === 'correction' && r.contextProductId
+        ? [{ targetType: 'product', targetId: r.contextProductId }]
+        : [],
+    ),
+  ];
+}
+
+/** The hydrated "Pair with" product of one pair correction, or `null` (AECI-1828). */
+export function pairProductOf(
+  row: { kind: string; contextProductId: string | null },
+  targets: ReadonlyMap<string, LinkRef>,
+): LinkRef | null {
+  return row.kind === 'correction' && row.contextProductId
+    ? (targets.get(row.contextProductId) ?? null)
+    : null;
+}
+
 export async function resolveRequestTargets(
   db: Db,
   rows: ReadonlyArray<{ targetType: string; targetId: string }>,
@@ -2827,6 +3804,9 @@ export function toAdminVendorRequest(
    *  empty so the single-row PATCH confirmation — which does not fan out to
    *  GoTrue — reports `null` without needing to pass anything. */
   authAccountByEmail: ReadonlyMap<string, AuthAccountRef | null> = new Map(),
+  /** AECI-1828: the pair's other product on a pair correction, hydrated by the caller
+   *  through `pairProductTargets`. `null` for every other row. */
+  pairProduct: LinkRef | null = null,
 ): AdminVendorRequest {
   return {
     id: raw.id,
@@ -2835,6 +3815,7 @@ export function toAdminVendorRequest(
     target_type: raw.targetType as AdminVendorRequest['target_type'],
     target_id: raw.targetId,
     target,
+    pair_product: raw.kind === 'correction' ? pairProduct : null,
     submitter_email: raw.submitterEmail,
     submitter_name: raw.submitterName,
     submitter_role: raw.submitterRole,
@@ -2953,6 +3934,83 @@ function evidencedPairsForEndpoint(
 }
 
 /**
+ * The logo a public read may show for one product or company (AECI-2018, ruling 64).
+ * The integrations wheel uses it for every mark, and the product, pair and vendor pages
+ * use it for their own subject (AECI-2057). Lists, cards, rows and search still hide an
+ * unclaimed logo outright (`toProductLink`, ADR 0051 decision 4).
+ *
+ * Ruling 64 lets a wheel tile show a product's logo whenever we hold one, claimed or
+ * not. "Hold" means a logo we may lawfully show (Vendor Terms 1.3, ADR 0051):
+ *
+ *  - claimed: the stored `logo_url`, the vendor's own upload included;
+ *  - unclaimed, and the stored logo is the vendor's upload (`logo_source = 'vendor'`):
+ *    the logo we sourced ourselves (`sourced_logo_url`), or none. Permission to show an
+ *    upload ends with the claim, and the daily removal job may not have run yet, or a
+ *    hold may delay it, so the stored column can still hold the upload;
+ *  - unclaimed otherwise (`null` is promote's own logo, `'admin'` an AECi correction):
+ *    the stored `logo_url`, which is a logo we sourced.
+ *
+ * It fails closed: an unclaimed row read without `logo_source` shows no logo.
+ */
+export function publicLogoOf(
+  row: { logoUrl: string | null } & RawLogoSourceColumns,
+  claimed: boolean,
+): string | null {
+  if (claimed) return row.logoUrl;
+  if (row.logoSource === undefined) return null;
+  if (row.logoSource === 'vendor') return row.sourcedLogoUrl ?? null;
+  return row.logoUrl;
+}
+
+/**
+ * The integrations wheel's marks (AECI-2018, ruling 64, 2026-11-24): one per partner of
+ * the page product's endpoint rows, both tables and both orientations, one per endpoint
+ * of the rows it powers or delivers as the connector (a connector's wheel shows those,
+ * QA pass on AECI-2035), and one for the page product itself, which the wheel's centre
+ * shows. Each carries the logo the wheel
+ * may show (`publicLogoOf`) and the product's claim state.
+ *
+ * Ruling 64 widens the AECI-1769 rule for the wheel only, so this is the one public field
+ * that carries an unclaimed product's logo off its own page. The rows themselves still go
+ * through `toProductLink`, which withholds it, so every list, card, row and search record
+ * is unchanged. A removal on objection clears `logo_url` and `sourced_logo_url`, and the
+ * `product:{partner}` purge it sends reaches this page, which carries that tag for every
+ * partner and for both endpoints of every powered row (`product-detail.resolver.ts`).
+ *
+ * Unordered: the wheel orders its tiles itself, A to Z by name (ruling R1).
+ */
+function wheelMarksOf(raw: RawProductDetailRow): WheelMark[] {
+  const marks = new Map<string, WheelMark>();
+  const add = (product: RawOwnedProductLink & RawLogoSourceColumns, claimed: boolean) => {
+    if (marks.has(product.id)) return;
+    marks.set(product.id, {
+      product_id: product.id,
+      logo_url: publicLogoOf(product, claimed),
+      claim_status: claimStatusOf(claimed),
+    });
+  };
+  add(raw, isProductClaimed(raw));
+  const partner = (row: RawProductLink) => add(row, Boolean(row.claimed));
+  for (const row of raw.sourceIntegrations) partner(row.targetProduct);
+  for (const row of raw.targetIntegrations) partner(row.sourceProduct);
+  for (const row of [...raw.evidencedPairsAsA, ...raw.evidencedPairsAsB]) {
+    partner(partnerOf(row.productA, row.productB, raw.id));
+  }
+  // A connector's wheel shows the products its pairs reach (QA pass on AECI-2035): both
+  // endpoints of every row in `integrations_as_connector`. The page product itself is
+  // already in the map, so a Convention-A self-reference adds nothing.
+  for (const row of raw.poweredIntegrations) {
+    partner(row.sourceProduct);
+    partner(row.targetProduct);
+  }
+  for (const row of raw.evidencedPairsAsConnector) {
+    partner(row.productA);
+    partner(row.productB);
+  }
+  return [...marks.values()];
+}
+
+/**
  * Every partner a product is already DELIVERED to, across both delivered tables
  * and both orientations, read off the two endpoint buckets `toProductDetail`
  * builds (the reasoning is at its call site there). Exported so the vendor
@@ -3025,10 +4083,12 @@ export function toProductDetail(
       company_size: vendorFacts?.company_size?.value ?? null,
       ownership_type: vendorFacts?.ownership_type?.value ?? null,
     },
-    // AECI-1618: this page's subject keeps its logo, with the wording beside it.
-    logo_url: raw.logoUrl,
+    // AECI-1618: this page's subject keeps a logo, with the wording beside it. AECI-2057:
+    // a logo we may show, never an upload left over from an ended claim.
+    logo_url: publicLogoOf(raw, isProductClaimed(raw)),
     claim_status: claimStatusOf(isProductClaimed(raw)),
     description: raw.description,
+    summary: raw.summary ?? null,
     website: raw.website,
     tool_integrations_url: raw.toolIntegrationsUrl,
     api_docs_url: raw.apiDocsUrl,
@@ -3063,6 +4123,8 @@ export function toProductDetail(
     // §13.3's split is a sourcing question, never a rendering one.
     integrations_as_source: asSource,
     integrations_as_target: asTarget,
+    // AECI-2018, ruling 64: the wheel's own marks. The rows above keep the logo rule.
+    wheel_marks: wheelMarksOf(raw),
     // Connector bucket: this product is the mechanism, not an endpoint — bare
     // list items (no context_direction; direction is between source and target).
     //
@@ -3071,32 +4133,39 @@ export function toProductDetail(
     // connector lane's delivered tier. The union is what makes the migration
     // invisible here — the rendered set is the same before and after.
     //
-    // SELF-EXCLUSION (§13.4(2)): `poweredIntegrations` is a bare `many(...)` with
-    // no `where`, so it selects on `powered_by_product_id` alone. Review-side
-    // Convention A stores "product X ships a connector on platform C" as ONE edge
-    // whose `powered_by` IS one of its own endpoints — 60 production rows
-    // (Aquifer 31, Kroo 29). On C's own page such an edge lands in
-    // `sourceIntegrations`/`targetIntegrations` AND here, rendering twice.
-    // AECI-706's backfill switched that on; the filter below is what turns it off.
-    // The evidenced-pair arm needs no equivalent — its
-    // `connector_evidenced_pairs_distinct_connector` CHECK makes the case
-    // unrepresentable.
+    // NO SELF-EXCLUSION HERE (§13.4(2), AECI-2051): the list is every powered
+    // edge. `poweredIntegrations` selects on `powered_by_product_id` alone, and
+    // review-side Convention A stores "product X ships a connector on platform C"
+    // as ONE edge whose `powered_by` IS one of its own endpoints (Aquifer, Kroo).
+    // On C's own page such an edge is therefore in `integrations_as_target` or
+    // `integrations_as_source` AND in this list, by design. The web layer keeps
+    // it from rendering twice: `groupPoweredIntegrations(edges, selfSlug)` drops
+    // it from the powered section. The hero line, the connector meta description
+    // and the powered section's hide rule (§12.3 branch 2) all read the raw
+    // list, so filtering here blanks all three on a Convention-A connector. A
+    // new reader that renders or counts PAIRS must drop these rows itself.
+    // The evidenced-pair arm cannot hold one: its
+    // `connector_evidenced_pairs_distinct_connector` CHECK forbids it.
     integrations_as_connector: [
-      ...raw.poweredIntegrations
-        .filter((r) => r.sourceProduct.id !== raw.id && r.targetProduct.id !== raw.id)
-        .map(toPoweredIntegrationItem),
-      ...raw.evidencedPairsAsConnector.map(toPoweredIntegrationItemFromEvidencedPair),
+      // AECI-2039: this product is every row's connector, so its role and kind decide
+      // whether a row's owner answers for its flows.
+      ...raw.poweredIntegrations.map((row) => toPoweredIntegrationItem(row, raw)),
+      ...raw.evidencedPairsAsConnector.map((row) =>
+        toPoweredIntegrationItemFromEvidencedPair(row, raw),
+      ),
     ],
     related_products: relatedProducts.map(toProductListItem),
     extension_of: extensionRows.hosts.map(toProductListItem),
     extensions: extensionRows.extensions.map(toProductListItem),
     reviews,
     reachable_pair_count: reachOnlyPartnerCount(reachablePartnerIds, deliveredPartnerIds),
+    ...toSyncServiceBlock(raw),
     maintenance: toMaintenance(raw),
     captions: {
       ...productGroupCaptions({
         vendorName: base.vendor?.name ?? null,
-        hasDescription: Boolean(raw.description),
+        // AECI-2198: the group holds the summary too.
+        hasDescription: Boolean(raw.description) || Boolean(raw.summary),
         hasProfile: Boolean(raw.website) || raw.productCategories.length > 0,
         // Either facet array may be empty, and an all-empty block renders no section.
         hasUsefulness:
@@ -3181,7 +4250,8 @@ export function toVendorDetail(
   return {
     // AECI-1635: the same corrections as `company_facts`, so the two always agree.
     ...toVendorListItem(raw, fieldCorrections),
-    logo_url: raw.logoUrl,
+    // AECI-2057: a logo we may show, never an upload left over from an ended claim.
+    logo_url: publicLogoOf(raw, isVendorClaimed(raw)),
     claim_status: claimStatusOf(isVendorClaimed(raw)),
     description: raw.description,
     website: raw.website,
@@ -3218,7 +4288,7 @@ export function toTaxonomyTermWithCount(raw: RawTaxonomyTermRow): TaxonomyTermWi
 // Product `where` builder (shared by the list + facets endpoints)
 // ---------------------------------------------------------------------------
 
-export type ProductFacetDimension = 'category' | 'audience' | 'phase' | 'trade';
+export type ProductFacetDimension = 'category' | 'audience' | 'phase' | 'trade' | 'connector_kind';
 
 export type ProductFilterParams = {
   search?: string;
@@ -3232,7 +4302,21 @@ export type ProductFilterParams = {
   trade_slug?: string;
   vendor_id?: string;
   product_role?: string;
+  /** AECI-1662 — OR within the list; validated by `connectorKindList`. */
+  connector_kind?: readonly ConnectorKind[];
 };
+
+/**
+ * AECI-1662 — products whose kind, as `connectorKindFor` reads it, is one of
+ * `kinds`: role `connector` or `hybrid`, and a stored kind in the list. Shared by the
+ * list filter and the facet count, so the two cannot disagree.
+ */
+export function connectorKindWhere(kinds: readonly ConnectorKind[]): SQL {
+  return and(
+    inArray(products.productRole, [...CONNECTOR_KIND_ROLES]),
+    inArray(products.connectorKind, [...kinds]),
+  )!;
+}
 
 /**
  * Build the Drizzle `where` (a single `SQL` or undefined) for the products list.
@@ -3356,6 +4440,12 @@ export function buildProductsWhere(
     );
   }
   if (query.product_role) clauses.push(eq(products.productRole, query.product_role));
+  // AECI-1662 — the "Connector type" filter. Matches what `connectorKindFor` reads:
+  // a stored kind on a `connector` or `hybrid` only, so a product a later promote
+  // moved to `application` drops out even though its column still holds the value.
+  if (query.connector_kind?.length && excludeDimension !== 'connector_kind') {
+    clauses.push(connectorKindWhere(query.connector_kind));
+  }
 
   // `like` on SQLite is case-insensitive for ASCII by default — matches the old
   // Prisma `mode: 'insensitive'` intent for the product-name search.

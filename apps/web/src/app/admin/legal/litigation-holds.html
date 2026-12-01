@@ -1,0 +1,358 @@
+<!--
+  Litigation holds on /admin/legal, spec section 5.22b. AECI-1638.
+
+  Same idiom as the suspension section on /admin/vendors/:id: inline forms with a required
+  reason. Every value below is rendered as text. AECI-2128 moved it onto the console recipe
+  (mock-up 14): an open hold is the console's Bone notice, released holds and the place form
+  are flat console panels, labels are the Label role and fields the field recipe. Escape
+  closes a form, except while it sends, and focus returns to its opener.
+-->
+<section aria-labelledby="admin-legal-holds-h" data-testid="litigation-holds" class="grid gap-4">
+  <div class="grid gap-2">
+    <!-- tabindex="-1": a release that finishes while the place form is open lands
+         focus here, because "Place a hold" is not rendered then. -->
+    <h2
+      id="admin-legal-holds-h"
+      tabindex="-1"
+      class="focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+      i18n="@@admin.legal.holds.heading"
+    >
+      Litigation holds
+    </h2>
+    <p [class]="c.caption" i18n="@@admin.legal.holds.lead">
+      A hold stops the nightly retention prune from deleting records a legal matter needs. A vendor
+      hold keeps that vendor's audit records, agreement acceptances and subscription grants. Every
+      other record is deleted on schedule. A global hold keeps everything. Release a hold when the
+      matter ends.
+    </p>
+  </div>
+
+  <p class="sr-only" role="status" aria-live="polite">{{ liveMessage() }}</p>
+
+  @switch (load().state) { @case ('loading') {
+  <p [class]="c.statusLine" i18n="@@admin.legal.holds.loading">Loading…</p>
+  } @case ('error') {
+  <div role="alert" [class]="c.loadFailed">
+    <p [class]="c.failedText" i18n="@@admin.legal.holds.loadError">Could not load the holds.</p>
+    <button
+      aecButton
+      variant="secondary"
+      type="button"
+      (click)="retry()"
+      i18n="@@admin.legal.holds.retry"
+    >
+      Try again
+    </button>
+  </div>
+  } @default {
+  <h3 class="mt-2" i18n="@@admin.legal.holds.openHeading">Open holds</h3>
+  @for (hold of open(); track hold.id) {
+  <article
+    [class]="c.notice"
+    class="grid gap-3"
+    [attr.aria-labelledby]="'admin-hold-' + hold.id"
+    data-testid="hold-open"
+  >
+    <p [id]="'admin-hold-' + hold.id" class="font-semibold text-(--text-primary)">
+      @if (hold.scope === 'vendor' && hold.vendor_id) {
+      <a [routerLink]="['/admin/vendors', hold.vendor_id]" [class]="c.inlineLink"
+        >{{ scopeLabel(hold) }}</a
+      >
+      } @else { {{ scopeLabel(hold) }} }
+    </p>
+    <dl [class]="c.pairs">
+      <dt [class]="dtClass" i18n="@@admin.legal.holds.placedAt">Placed</dt>
+      <dd [class]="c.pairValue">{{ hold.placed_at | date: 'medium' : 'UTC' }} UTC</dd>
+      <dt [class]="dtClass" i18n="@@admin.legal.holds.reason">Reason</dt>
+      <dd [class]="c.pairValue" class="whitespace-pre-line">{{ hold.reason }}</dd>
+      @if (hold.matter_reference) {
+      <dt [class]="dtClass" i18n="@@admin.legal.holds.matter">Matter</dt>
+      <dd [class]="c.pairValue">{{ hold.matter_reference }}</dd>
+      }
+    </dl>
+
+    @if (releasingId() !== hold.id) {
+    <div>
+      <button
+        aecButton
+        variant="secondary"
+        compact
+        type="button"
+        [id]="'admin-hold-release-open-' + hold.id"
+        [disabled]="releasing() || placing()"
+        (click)="openRelease(hold)"
+        i18n="@@admin.legal.holds.release.open"
+      >
+        Release hold
+      </button>
+    </div>
+    } @else {
+    <form
+      method="dialog"
+      novalidate
+      [class]="c.inlineForm"
+      class="border-t border-(--border-strong) pt-4"
+      data-testid="hold-release-form"
+      (aecSubmit)="submitRelease(hold)"
+      (keydown.escape)="onReleaseEscape($event, hold)"
+    >
+      <div [class]="c.field">
+        <label
+          [class]="labelClass"
+          [attr.for]="'admin-hold-release-' + hold.id"
+          i18n="@@admin.legal.holds.release.field"
+        >
+          Why the hold can end (required)
+        </label>
+        <textarea
+          rows="2"
+          [class]="c.input"
+          [attr.id]="'admin-hold-release-' + hold.id"
+          [attr.maxlength]="reasonMax"
+          [attr.aria-invalid]="releaseShowError() && !releaseReason().trim() ? 'true' : null"
+          [attr.aria-describedby]="
+            releaseShowError() && !releaseReason().trim()
+              ? 'admin-hold-release-error-' + hold.id
+              : null
+          "
+          aria-required="true"
+          [value]="releaseReason()"
+          (input)="releaseReason.set(textOf($event))"
+        ></textarea>
+        @if (releaseShowError() && !releaseReason().trim()) {
+        <p
+          [id]="'admin-hold-release-error-' + hold.id"
+          [class]="c.error"
+          i18n="@@admin.legal.holds.release.required"
+        >
+          Give a reason.
+        </p>
+        }
+      </div>
+      <!-- Danger: the prune may delete records while no hold stands, and a new hold
+           brings none of them back. -->
+      <div [class]="c.actions">
+        <button aecButton variant="danger" type="submit" [disabled]="releasing()">
+          @if (releasing()) {
+          <span i18n="@@admin.legal.holds.release.pending">Releasing…</span>
+          } @else {
+          <span i18n="@@admin.legal.holds.release.confirm">Release the hold</span>
+          }
+        </button>
+        <button
+          aecButton
+          variant="ghost"
+          type="button"
+          [disabled]="releasing()"
+          (click)="cancelRelease()"
+          i18n="@@admin.legal.holds.cancel"
+        >
+          Cancel
+        </button>
+      </div>
+      @if (releaseError()) {
+      <p
+        [id]="'admin-hold-release-failed-' + hold.id"
+        tabindex="-1"
+        [class]="c.failedText"
+        role="alert"
+      >
+        {{ releaseError() }}
+      </p>
+      }
+    </form>
+    }
+  </article>
+  } @empty {
+  <p [class]="c.statusLine" data-testid="holds-empty" i18n="@@admin.legal.holds.empty">
+    No hold is open. The retention prune runs as the Privacy Policy describes.
+  </p>
+  }
+
+  <!-- Place a hold -->
+  @if (!placeOpen()) {
+  <div>
+    <button
+      aecButton
+      variant="secondary"
+      type="button"
+      id="admin-hold-place-open"
+      [disabled]="releasing()"
+      (click)="openPlace()"
+      i18n="@@admin.legal.holds.place.open"
+    >
+      Place a hold
+    </button>
+  </div>
+  } @else {
+  <form
+    method="dialog"
+    novalidate
+    [class]="c.panelForm"
+    data-testid="hold-place-form"
+    (aecSubmit)="submitPlace()"
+    (keydown.escape)="onPlaceEscape($event)"
+  >
+    <fieldset [class]="c.fieldset">
+      <legend [class]="labelClass" i18n="@@admin.legal.holds.place.scope">
+        What the hold covers
+      </legend>
+      <div [class]="c.choices">
+        <label [class]="c.choice">
+          <input
+            type="radio"
+            name="admin-hold-scope"
+            id="admin-hold-scope-vendor"
+            [class]="c.choiceInput"
+            [checked]="scope() === 'vendor'"
+            (change)="scope.set('vendor')"
+          />
+          <span i18n="@@admin.legal.holds.place.scopeVendor">One vendor</span>
+        </label>
+        <label [class]="c.choice">
+          <input
+            type="radio"
+            name="admin-hold-scope"
+            id="admin-hold-scope-global"
+            [class]="c.choiceInput"
+            [checked]="scope() === 'global'"
+            [disabled]="globalOpen()"
+            (change)="scope.set('global')"
+          />
+          <span i18n="@@admin.legal.holds.place.scopeGlobal">Everything (global)</span>
+        </label>
+      </div>
+      @if (globalOpen()) {
+      <p [class]="c.caption" i18n="@@admin.legal.holds.place.globalOpen">
+        A global hold is already open.
+      </p>
+      }
+    </fieldset>
+
+    @if (scope() === 'vendor') {
+    <div [class]="c.field">
+      <label [class]="labelClass" for="admin-hold-vendor" i18n="@@admin.legal.holds.place.vendor">
+        Vendor id (required)
+      </label>
+      <p id="admin-hold-vendor-hint" [class]="c.hint" i18n="@@admin.legal.holds.place.vendorHint">
+        The id from the vendor's page under /admin/vendors.
+      </p>
+      <input
+        id="admin-hold-vendor"
+        type="text"
+        autocomplete="off"
+        [class]="c.inputMono"
+        aria-required="true"
+        [attr.aria-invalid]="placeShowErrors() && vendorMissing() ? 'true' : null"
+        [attr.aria-describedby]="
+          placeShowErrors() && vendorMissing()
+            ? 'admin-hold-vendor-hint admin-hold-vendor-error'
+            : 'admin-hold-vendor-hint'
+        "
+        [value]="vendorId()"
+        (input)="vendorId.set(textOf($event))"
+      />
+      @if (placeShowErrors() && vendorMissing()) {
+      <p
+        id="admin-hold-vendor-error"
+        [class]="c.error"
+        i18n="@@admin.legal.holds.place.vendorRequired"
+      >
+        Enter the vendor id.
+      </p>
+      }
+    </div>
+    }
+
+    <div [class]="c.field">
+      <label [class]="labelClass" for="admin-hold-reason" i18n="@@admin.legal.holds.place.reason">
+        Reason (required, internal)
+      </label>
+      <textarea
+        id="admin-hold-reason"
+        rows="3"
+        [class]="c.input"
+        [attr.maxlength]="reasonMax"
+        aria-required="true"
+        [attr.aria-invalid]="placeShowErrors() && !reason().trim() ? 'true' : null"
+        [attr.aria-describedby]="
+          placeShowErrors() && !reason().trim() ? 'admin-hold-reason-error' : null
+        "
+        [value]="reason()"
+        (input)="reason.set(textOf($event))"
+      ></textarea>
+      @if (placeShowErrors() && !reason().trim()) {
+      <p
+        id="admin-hold-reason-error"
+        [class]="c.error"
+        i18n="@@admin.legal.holds.place.reasonRequired"
+      >
+        Give a reason.
+      </p>
+      }
+    </div>
+
+    <div [class]="c.field">
+      <label [class]="labelClass" for="admin-hold-matter" i18n="@@admin.legal.holds.place.matter">
+        Matter reference (optional)
+      </label>
+      <p id="admin-hold-matter-hint" [class]="c.hint" i18n="@@admin.legal.holds.place.matterHint">
+        A Linear issue id or a case number.
+      </p>
+      <input
+        id="admin-hold-matter"
+        type="text"
+        autocomplete="off"
+        [class]="c.input"
+        [attr.maxlength]="matterMax"
+        aria-describedby="admin-hold-matter-hint"
+        [value]="matter()"
+        (input)="matter.set(textOf($event))"
+      />
+    </div>
+
+    <!-- Primary: a release puts the prune back exactly as it was. -->
+    <div [class]="c.actions">
+      <button aecButton type="submit" [disabled]="placing()">
+        @if (placing()) {
+        <span i18n="@@admin.legal.holds.place.pending">Placing…</span>
+        } @else {
+        <span i18n="@@admin.legal.holds.place.confirm">Place the hold</span>
+        }
+      </button>
+      <button
+        aecButton
+        variant="ghost"
+        type="button"
+        [disabled]="placing()"
+        (click)="cancelPlace()"
+        i18n="@@admin.legal.holds.cancel"
+      >
+        Cancel
+      </button>
+    </div>
+    @if (placeError()) {
+    <p id="admin-hold-place-failed" tabindex="-1" [class]="c.failedText" role="alert">
+      {{ placeError() }}
+    </p>
+    }
+  </form>
+  }
+
+  <!-- Released holds -->
+  @if (released().length > 0) {
+  <h3 class="mt-4" i18n="@@admin.legal.holds.releasedHeading">Recently released</h3>
+  <ul class="grid gap-3" data-testid="holds-released">
+    @for (hold of released(); track hold.id) {
+    <li [class]="c.releasedPanel">
+      <p class="font-semibold text-(--text-primary)">{{ scopeLabel(hold) }}</p>
+      <p class="text-(--text-secondary)" i18n="@@admin.legal.holds.releasedLine">
+        Placed {{ hold.placed_at | date: 'medium' : 'UTC' }} UTC. Released {{ hold.released_at |
+        date: 'medium' : 'UTC' }} UTC.
+      </p>
+      <p class="whitespace-pre-line text-(--text-primary)">{{ hold.release_reason }}</p>
+    </li>
+    }
+  </ul>
+  } } }
+</section>

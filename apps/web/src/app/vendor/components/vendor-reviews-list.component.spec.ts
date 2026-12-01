@@ -183,7 +183,15 @@ describe('VendorReviewsList — reading', () => {
     expect(update.querySelector('time')!.getAttribute('datetime')).toBe(
       withUpdate.review.updates[0]!.published_at,
     );
-    expect(update.querySelector('[aria-label="Overall rating 4 out of 5"]')).not.toBeNull();
+    expect(update.querySelector('[aria-label="Product quality 4 out of 5"]')).not.toBeNull();
+    // One score, one name: the visible labels match the stars' names (AECI-1720 restore C).
+    const updateText = update.textContent!.replace(/\s+/g, ' ');
+    expect(updateText).toContain('New product quality rating');
+    expect(updateText).toContain('New onboarding experience rating');
+    const cardText = li.querySelector('article')!.textContent!.replace(/\s+/g, ' ');
+    expect(cardText).toContain('Product quality');
+    expect(cardText).toContain('Onboarding experience');
+    expect(cardText).not.toMatch(/\bOverall\b/);
     expect(update.querySelector('button')).toBeNull();
     // Below the review card, above any reply.
     const card = li.querySelector('article')!.firstElementChild as HTMLElement;
@@ -281,6 +289,23 @@ describe('VendorReviewsList — writing', () => {
     expect(TestBed.inject(VendorPortalAnnouncer).message()).toContain('for approval');
   });
 
+  it('closes the reply form on Escape, as Cancel does, and focuses Reply (AECI-2133)', async () => {
+    const item = byState('none');
+    const fixture = await create();
+    button(row(fixture, item), 'Reply')!.click();
+    await settle(fixture);
+    type(row(fixture, item), 'A draft');
+    row(fixture, item)
+      .querySelector('textarea')!
+      .dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    await settle(fixture);
+    expect(row(fixture, item).querySelector('[data-reply-form]')).toBeNull();
+    expect(document.activeElement).toBe(button(row(fixture, item), 'Reply'));
+    expect(api.submitReviewResponse).not.toHaveBeenCalled();
+  });
+
   it('refuses a body over the limit without a request', async () => {
     const item = byState('none');
     const fixture = await create();
@@ -358,6 +383,24 @@ describe('VendorReviewsList — writing', () => {
     await settle(fixture);
     expect(api.withdrawReviewResponse).toHaveBeenCalledWith(item.review.id);
     expect(TestBed.inject(VendorPortalAnnouncer).message()).toContain('withdrawn');
+  });
+
+  // AECI-1812 ruling: withdrawing a published reply takes it off the public page and a
+  // resubmit only returns it to pending (§11c), so that confirm is danger. A pending
+  // reply was never public, so its confirm is primary.
+  it.each([
+    ['published', 'bg-(--status-error)'],
+    ['pending', 'bg-(--accent-primary)'],
+  ])('a %s reply gets the right Withdraw confirm look', async (state, fill) => {
+    const item = byState(state);
+    const fixture = await create();
+    button(row(fixture, item), 'Withdraw')!.click();
+    await settle(fixture);
+    const confirm = row(fixture, item).querySelector<HTMLElement>('[data-withdraw-confirm]')!;
+    const yes = button(confirm, 'Withdraw')!;
+    expect(yes.className.split(/\s+/)).toContain(fill);
+    const other = state === 'published' ? 'bg-(--accent-primary)' : 'bg-(--status-error)';
+    expect(yes.className.split(/\s+/)).not.toContain(other);
   });
 
   it('re-reads on a 409 and says why', async () => {

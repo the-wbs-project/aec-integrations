@@ -12,6 +12,15 @@ import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
  *
  * The dispute route is §11d.4: email support@aecintegrations.com. A lock is lifted only by
  * AECi, so the line says so rather than offering an action the vendor cannot take.
+ *
+ * The reason reaches only the vendor holding the lock (AECI-1668, §11d.5). Another vendor
+ * that sees the record, such as the other endpoint of an integration, gets `reason` as
+ * `null`. Its note then says who set the value and links the source, which the public
+ * page shows anyway. It has no reason and no dispute line, because the dispute is the
+ * holder's.
+ *
+ * The line caps at `24rem`, about 69 characters of 12px Atkinson (AECI-2123). `max-w-prose`
+ * ran about 91, because `ch` is a wide digit. A rem measure also holds through the font swap.
  */
 @Component({
   selector: 'aec-vendor-locked-note',
@@ -19,13 +28,15 @@ import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
   template: `
     <p
       [id]="noteId()"
-      class="max-w-prose text-xs text-(--text-secondary)"
+      class="max-w-[24rem] text-xs text-(--text-secondary)"
       data-testid="locked-note"
     >
       <span class="font-semibold text-(--text-primary)" i18n="@@vendor.locked.setBy"
         >Set by AEC Integrations.</span
       >
-      <span i18n="@@vendor.locked.reason">Reason: {{ lock().reason }}</span>
+      @if (lock().reason !== null) {
+        <span i18n="@@vendor.locked.reason">Reason: {{ lock().reason }}</span>
+      }
       @if (sourceHref(); as href) {
         <!-- AECI-1614: the source readers see on the public page. A new tab, because the
              reader is mid-edit (DESIGN.md, "The Link Treatment Rule"). -->
@@ -41,9 +52,11 @@ import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
           ><span i18n="@@vendor.locked.source">Source</span><aec-new-tab-icon
         /></a>
       }
-      <span i18n="@@vendor.locked.dispute"
-        >To dispute it, email support@aecintegrations.com and quote this reason.</span
-      >
+      @if (lock().reason !== null) {
+        <span i18n="@@vendor.locked.dispute"
+          >To dispute it, email support@aecintegrations.com and quote this reason.</span
+        >
+      }
     </p>
   `,
   styles: [':host { display: block; }'],

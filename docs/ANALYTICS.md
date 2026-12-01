@@ -59,7 +59,7 @@ eventually it will be.
 | Request / correction description text | `request_id`, `target_type`, `slug` | Same as review bodies. The description frequently names individuals at a vendor. |
 | Vendor contact names, phone numbers | `vendor_id` | Direct identifiers with no analytical use. |
 | Anything from a form the user typed | the outcome of the submission | If you find yourself wanting the input, what you actually want is a funnel step. |
-| A raw URL containing a token | the route pattern | Unsubscribe, digest-mute and magic-link URLs carry credentials. The SDK's own URL properties are scrubbed for you: a `before_send` hook (`apps/web/src/app/analytics/posthog-url-sanitizer.ts`) strips the `token` query parameter from `$current_url`, `$referrer`, `$pathname`, their `$initial_*` copies and the `$session_entry_*` copies the SDK puts on every event of a session. It does not scrub a URL you put in a property of your own. |
+| A raw URL containing a token | the route pattern | Unsubscribe, digest-mute and magic-link URLs carry credentials. The SDK's own URL properties are scrubbed for you: a `before_send` hook (`apps/web/src/app/analytics/posthog-url-sanitizer.ts`) strips the `token` query parameter from `$current_url`, `$referrer`, `$pathname`, their `$initial_*` copies and the `$session_entry_*` copies the SDK puts on every event of a session. It also strips every `ng.form*` parameter, the name Signal Forms gives a field, so a form answer that reached the address never reaches PostHog (AECI-1919). It does not scrub a URL you put in a property of your own. |
 
 **The "How did you find us?" follow-up is form input (AECI-1063).** The channel
 enum may ride an event as `found_via`. The free-text answer (`found_via_detail`)
@@ -149,7 +149,7 @@ summed with it.
 | `external_link_clicked` | the `[aecTrackExternalLink]` directive on outbound detail-page anchors | `destination`, `source`, `owner_vendor_id`, `link_origin`, `source_entity_type`, `source_entity_id`, `link_purpose` | **The one that matters most.** The outbound click to a vendor is what the product actually sells; see §6. `source` is `product_detail`, `vendor_detail`, `vendor_detail_social` or `pair_detail`. The five ownership properties arrived in AECI-933 and are always present: an unknown owner is `null`, never omitted. A pair's `source_entity_id` is its canonical `a:b` key. The values and the owner rule per surface are `VENDOR_PERFORMANCE_SPEC.md` §3.2. Events before AECI-933 shipped carry only `destination` and `source`. |
 | `review_submitted` | `reviews/review-form.ts` on submit success | `product_id` | Body text deliberately absent (§2). |
 | `review_update_submitted` | the "Add an update" form on `/account`, on submit success (AECI-1613) | `product_id`, `rerated` | `rerated` is `true` when the update carries new ratings. Body text deliberately absent (§2), as for `review_submitted`. A consented-slice count: `review_updates` is the full count. |
-| `onboarding_completed` | `welcome/welcome.ts` on save, and `account/account.ts` on the first "About you" save while onboarding is pending (AECI-1296) | `source`, `company_type`, `company_size`, `primary_role`, `audience_count` | `source` is `welcome` or `account`. The answers are the stored slugs (`ACCOUNT_ONBOARDING_SPEC.md` §2.1) or `null`. `undisclosed` ("I'd rather not say") is a legal slug and differs from `null` (not answered). **The firm name and LinkedIn URL are never sent** (§2): `Analytics.onboardingCompleted` copies the allowed keys only. A consented-slice count: `profile_details.onboarding_completed_at` is the full count. |
+| `onboarding_completed` | `welcome/welcome.ts` on save, and `account/account.ts` on the first "About you" save while onboarding is pending (AECI-1296) | `source`, `company_type`, `company_size`, `primary_role`, `audience_count`, `found_via` | `source` is `welcome` or `account`. **Since AECI-2208 (2026-11-26)** it carries `found_via`: the "How did you find us?" channel from the About you form, on `/welcome` or `/account`, or `null`. Never the follow-up text (§11b). The answers are the stored slugs (`ACCOUNT_ONBOARDING_SPEC.md` §2.1) or `null`. `undisclosed` ("I'd rather not say") is a legal slug and differs from `null` (not answered). **The firm name and LinkedIn URL are never sent** (§2): `Analytics.onboardingCompleted` copies the allowed keys only. A consented-slice count: `profile_details.onboarding_completed_at` is the full count. |
 | `onboarding_skipped` | "Skip for now" on `/welcome`, and "Not now" on the `/account` onboarding card (AECI-1296) | Same keys as `onboarding_completed` | The answers are `null` and `audience_count` is 0, because a skip stores none. `profile_details.onboarding_skipped_at` is the full count. |
 | `claim_requested` | `requests/request-form-body.ts` (the claim page and drawer) and `shared/claim-dialog/claim-dialog-flow.ts` (the claim dialog, AECI-1293), on submit success | `target_type`, `slug`, `request_id`, `confirmation_required`, `found_via` | See the deviation note below. From AECI-1293 to AECI-1365 (2026-10-12 to 2026-10-15) the event also carried `plan_interest` (`free`, `managed`, `not_sure` or `none`). AECI-1365 removed the plan question, so events after it carry no key. **Since AECI-1435 (2026-10-21)** it carries `confirmation_required`. `true` means the claim waits on the emailed link, so the event counts a submit, not a sent claim, and `request_id` is the pending id the claim takes on confirm. `claim_confirmed` counts the clicks. Events before 2026-10-21 carry no key and were all sent claims. **Since AECI-1063 (2026-10-29)** it carries `found_via`: the "How did you find us?" channel, or `null` when not answered. Only the allow-listed enum is copied, never the follow-up text (§11b). Events before 2026-10-29 carry no key. |
 | `claim_confirmed` | `claims/claim-confirm.ts`, when the "Confirm and send" button on `/claims/confirm` gets an answer (AECI-1435) | `kind`, `outcome` | `kind` is `claim`, `listing`, or `null` when the link resolved to nothing. `outcome` is `confirmed`, `already_confirmed`, `rejected`, `expired`, `not_found`, `gone` or `error`. `rejected` (2026-10-21) is a claim the AECI-1420 account check refused at confirm. Never the token, the email, or the other company's name (§2). The URL's `token` is stripped by the `before_send` sanitizer. Funnel: `claim_requested` with `confirmation_required: true` → `claim_confirmed` with `outcome: confirmed`. `request_confirmations` and `vendor_requests` are the full count. |
@@ -178,7 +178,7 @@ most important thing to understand before reading any chart here.
 | **1 — server** | always, no consent concept | Worker logs, all metrics, audit forwards, deploy markers | n/a |
 | **2 — browser operational** | **every visitor, including DNT/GPC** | errors, `$web_vitals`, `app_started` | **memory only** — no identifier, no localStorage, no cookie |
 | **3 — product analytics** | consented visitors only; DNT/GPC are a hard deny | `$pageview` + the event catalogue above, `identify`, groups | localStorage |
-| **`page_views` (D1, not PostHog)** | every visitor; DNT/GPC become an anonymous counter row | page, hour, country, coarse verdicts. For DNT/GPC: no UA hash, network, Ray ID, referrer host, link token or raw envelope | none in the browser |
+| **`page_views` (D1, not PostHog)** | every visitor; DNT/GPC become an anonymous counter row | page, hour, country, coarse verdicts, and the browser report (`browser_evidence`, AECI-1713), which is a column on this row and never a PostHog event. For DNT/GPC: no UA hash, network, Ray ID, referrer host, link token, browser report or raw envelope | none in the browser |
 
 Consequences you must hold in your head when reading a number:
 
@@ -212,6 +212,80 @@ Consequences you must hold in your head when reading a number:
   visitor with no known location (AECI-1581, `CACHE_STRATEGY.md` §4a.1). Their verdict
   stays null. Staging and demo sit behind Cloudflare Access, so only allowlisted
   visitors run the check there. AECI-1529 removes the exclusion after AECI-1458 closes.
+- **The browser report (AECI-1714, epic AECI-1711).** The page tracker tells us
+  whether our page script ran and whether a person then touched the page. It posts
+  one word per page load, `ran` or `interacted`, with that load's Ray ID, to
+  `POST /api/page-views/browser-evidence` (`API_CONTRACTS.md` §6.9). The API stores it
+  in `page_views.browser_evidence` on the row that ray names. It is a column on our own
+  census row. **It is never a PostHog event or property**, so the telemetry sentence in
+  the privacy policy stays true. Code: `app/core/browser-evidence-config.ts` and
+  `PageViewTracker`.
+  - **What it posts.** A landing view posts `ran` once the app has started, with the
+    document's `Server-Timing: cfray` ray. It posts `interacted` on the first
+    `pointerdown`, `keydown`, `wheel` or `touchstart`, once per view. An in-app view
+    posts only `interacted`, because its `browser-spa` row is written with `ran`. Its
+    ray comes from the `Server-Timing` header of its own `POST /api/page-views`
+    response. No ray means nothing is posted for that view, which is always the case
+    in local dev. At most one post per word per view, through `fetch` with `keepalive`.
+  - **The input that opens an in-app view counts for it (AECI-1987, ruled 2026-11-20).**
+    A visitor's click, tap or key press that starts an in-app navigation marks the view
+    it opens. That view posts `interacted` once its beacon ray arrives, with no second
+    touch. The tie is one browser task. A trusted `pointerdown`, `click` or `keydown`
+    marks the task, and a router navigation started in that task carries the mark. The
+    mark clears on the next task. So a redirect, a timer or a script's navigation is
+    never marked, and neither is a script's `element.click()`. Back and Forward are
+    never marked, because the page sees no input for them. A landing view is never
+    marked this way. A link opened in a new tab is the next bullet. `scroll` is not an
+    interaction event.
+  - **A link the visitor opens in a new tab counts for the new tab (AECI-1988, ruled
+    2026-11-20).** Ctrl-click, Cmd-click, Shift-click, middle click, "Open link in new
+    tab" and a plain click on a `target="_blank"` link all open a landing view in a new
+    tab. The proof is a trusted input in the opening tab. The referrer is never read,
+    because crawlers that run our bundle send one. Code: `app/core/new-tab-evidence.ts`.
+    - *The opening tab.* A trusted `click`, `auxclick` or `contextmenu` on one of our
+      links leaves an in-memory record of the link's path and query. A click record
+      lasts `NEW_TAB_OPEN_WINDOW_MS` (30 s). A context-menu record lasts
+      `NEW_TAB_MENU_WINDOW_MS` (60 s), because the visitor still has to pick from the
+      menu. A row Ctrl-click that our code opens with `window.open` records through
+      `recordNewTabOpen`, with the click as proof. Another origin, an untracked route
+      and a `download` link record nothing. At most `NEW_TAB_OPEN_LIMIT` (8) records
+      are kept.
+    - *The new tab.* Its landing view, once it has posted `ran`, asks on the same-origin
+      `BroadcastChannel` `aeci-browser-evidence` whether a tab just opened its address.
+      It asks only after a plain navigation, never after a reload or Back and Forward.
+      It listens for `NEW_TAB_ANSWER_WAIT_MS` (5 s). On a yes it posts `interacted`.
+    - *One open, one mark.* A tab answers only from a fresh record with the same path
+      and query, and the answer uses the record up. So one open can mark at most one
+      tab. A question carries a random tag that names the asker, so a yes reaches only
+      it. Inputs on one address within 1 s are one open.
+    - *What it misses.* An opening tab that closed or loaded a new document before the
+      new tab asked has lost its record. So has one that is frozen or discarded. A
+      server redirect changes the new tab's address, so it does not match. A link from
+      another site, a private window opened from a normal one, and a browser with no
+      `BroadcastChannel` get no answer. Each of these stays `ran` until the visitor
+      touches the page. Two tabs that both opened the same address both answer the
+      first question, so the second new tab can miss.
+    - *Same gates, both tabs.* Only a tab whose three gates pass (below) listens, asks
+      or answers. A gated tab opens no channel. The channel is open only while a record
+      or a question is live.
+    - *Known limit.* A client that runs our script can open a second same-origin
+      context and answer itself. That is the same class as a client that reads its own
+      ray and posts `interacted`. AECI-1716's shadow run checks the floor against the
+      other evidence. This change claims no more than that.
+  - **Three gates, all checked before any post.** (1) The tier's switch: the SSR
+    Worker injects `window.__AECI_BROWSER_EVIDENCE__ = { enabled: true }` only when the
+    wrangler var `BROWSER_EVIDENCE_ENABLED` is `"true"` (`docs/environments.md`).
+    Production is `"false"` until Privacy Policy 1.1 is in force (AECI-1715). (2) No
+    DNT or GPC signal. (3) No `Server-Timing: geo;desc="eu"` stamp, so nothing is sent
+    from the EEA, the UK or Switzerland (ruling 21). A browser that exposes no
+    `serverTiming` sends nothing. The DNT/GPC and region checks are the same functions
+    Turnstile uses (`turnstile-config.ts`). The API refuses privacy and held-region
+    rows as well.
+  - **Nothing is written to the browser.** No `localStorage`, `sessionStorage`, cookie
+    or IndexedDB. Not on `/admin` or `/account`. The new-tab record and question live
+    in the two tabs' memory only, and nothing is added to the URL (AECI-1988).
+  - `ran` is never human evidence. Crawlers run our bundle (AECI-1710). The planned
+    human floor is `interacted` (`BOT_TRAFFIC_CLASSIFICATION.md` §2.11).
 - Tier 2 writes no identifier, so each page load is a fresh anonymous id. Error
   counts are therefore **occurrence** counts, not affected-visitor counts. That
   is the accepted price of running ops telemetry without asking permission.
@@ -621,7 +695,9 @@ is a 400 before that point and writes nothing.
   No month key is stored, so "monthly rotation" destroys nothing: every past month's hash can be
   recomputed while `PAGE_VIEW_IP_HASH_SECRET` survives. A litigation hold therefore keeps that secret
   unchanged, and copies the affected objects out of the 400-day lifecycle (`docs/runbooks/legal.md`
-  "Subpoena or legal process for a reviewer's identity", AECI-1622).
+  "Subpoena or legal process for a reviewer's identity", AECI-1622). The litigation hold switch on
+  `/admin/legal` (AECI-1638, ADR 0058) stops only the legal retention prune of audit and
+  acceptance records. It does not stop this lifecycle, so the copy-out step still applies.
 
 **What is never in it.** `cookie`, `authorization` and every `cf-access-*` header (the
 Cloudflare Access session JWT, user email and service token on gated tiers). Every IP-bearing header
@@ -730,9 +806,11 @@ visit. The privacy policy says so.
 
 ## 11b. Self-reported attribution
 
-**Answer first.** Four forms, on five surfaces, ask one optional question: "How did you find AEC Integrations?". Some
+**Answer first.** Five forms, on seven surfaces, ask one optional question: "How did you find AEC Integrations?". Some
 answers open a short follow-up text box. The answers live in D1 on the row each form writes. PostHog
-gets the channel enum only. AECI-1063 built it. Chris ruled the scope on 2026-10-29.
+gets the channel enum only. AECI-1063 built it on four forms. Chris ruled the scope on 2026-10-29.
+AECI-2208 added the About you form, on `/welcome` and `/account`, on 2026-11-26, reversing that
+scope's onboarding exclusion.
 
 **Why.** Automatic attribution records UTM tags and the referrer (`buildAttribution` in
 `apps/web/src/app/shared/landing/landing-api.ts`). AI answer engines, word of mouth, LinkedIn and
@@ -747,8 +825,19 @@ AECI-1057.
 | Typed-in listing (claim dialog) | `POST /api/requests/listing` | `listing_requests` |
 | Mailing band, `/updates` | `POST /api/subscribe` | `mailing_list` |
 | Feedback form | `POST /api/feedback` | `feedback` |
+| About you on `/welcome` and `/account` (AECI-2208) | `PATCH /api/account` | `profile_details` |
 
-A correction does not ask. Onboarding does not ask (`ACCOUNT_ONBOARDING_SPEC.md` §11).
+A correction does not ask. On `/account` the field shows the stored answer
+(`ACCOUNT_ONBOARDING_SPEC.md` §2, question 8). `GET /api/account` returns the pair in `details`.
+
+**The About you differences.** `PATCH /api/account` has present-key semantics, so the two fields
+are `.optional()`, not `.default('')`. When `found_via` is present the server runs
+`normalizeFoundVia` and writes both columns. A `found_via_detail` without `found_via` is a 400.
+The `profile.updated` audit row keeps the channel by value in its before and after state, and
+names `found_via_detail` in `metadata.about_you_fields` without its text. That is the one
+exception to the AECI-1869 rule that no About-you value enters the audit record (Chris's ruling 1
+of 2026-11-26). The Privacy Policy's Retention list says the audit record keeps the choice, not
+the typed text. `onboarding_completed` carries the enum.
 
 **The contract.**
 
@@ -757,8 +846,8 @@ A correction does not ask. Onboarding does not ask (`ACCOUNT_ONBOARDING_SPEC.md`
 | Channel wire values | `search`, `ai_tool`, `linkedin`, `colleague`, `vendor`, `event`, `other` |
 | Choices with a follow-up | `ai_tool` ("What did you ask it?"), `search` ("What did you search for?"), `vendor`, `event`, `other` ("Tell us more") |
 | Follow-up length | 200 characters after trimming. Longer is `400 VALIDATION_FAILED`. |
-| Wire fields | `found_via: '' \| <channel>` and `found_via_detail: string`. Both default to `''`, so the keys may be omitted. |
-| Columns | `found_via text NULL`, `found_via_detail text NULL` on each of the four tables. No CHECK. |
+| Wire fields | `found_via: '' \| <channel>` and `found_via_detail: string`. The four original forms default both to `''`; account PATCH accepts optional, nullable fields with present-key semantics as described above. |
+| Columns | `found_via text NULL`, `found_via_detail text NULL` on each of the five tables. No CHECK. `profile_details` gained them in migration `0137`. |
 | Shared code | `packages/shared/src/api/found-via.ts`: `FOUND_VIA`, `FoundViaSchema`, `FOUND_VIA_FOLLOW_UP`, `FOUND_VIA_DETAIL_MAX`, `foundViaFields`, `normalizeFoundVia` |
 
 **Normalisation.** The server runs `normalizeFoundVia` before every write.
@@ -777,25 +866,31 @@ reactivation. An active address that sends no answer makes no new write, as befo
 **Erasure.** Deleting an account nulls `found_via_detail` on every row of the four tables whose
 address matches the session email, case-insensitively. The match columns are `mailing_list.email`,
 `feedback.email`, `vendor_requests.submitter_email` and `listing_requests.submitter_email`. The
-channel enum stays, so the counts survive. It runs in the erasure batch (`AUTH_AND_RLS.md` §8). A
+channel enum stays, so the counts survive. It runs in the erasure batch (`AUTH_AND_RLS.md` §8).
+The About you answer is different: `profile_details` is deleted with the profile by
+`ON DELETE CASCADE`, so the person drops out of the `account` counts. The `profile.updated` audit
+rows keep the channel, never the detail, for the audit record's retention period. A
 pending anonymous claim carries the answer in `request_confirmations.payload`. Erasure deletes that row
 already.
 
 **D1 is the source of truth.** The columns are the record. The enum may ride `claim_requested`,
-`listing_requested` and `mailing_list_signup` as `found_via` (§4). It never carries the detail. The
+`listing_requested`, `mailing_list_signup` and `onboarding_completed` as `found_via` (§4). It never carries the detail. The
 `vendor_request.created` and `listing_request.created` audit rows carry `found_via` (the enum, or
 `null`) in their metadata, and never the detail, because audit rows are forwarded to PostHog Logs.
+The `profile.updated` row carries it in `before_state` / `after_state` instead (AECI-2208).
 
 **Where operators read it.**
 
 - Per row: "Found us via" on the claim detail and queue, the listing-request queue, the
-  `/admin/subscribers` roster and the feedback inbox. The admin responses carry `found_via` and
+  `/admin/subscribers` roster, the feedback inbox and the admin user detail (AECI-2208). The admin responses carry `found_via` and
   `found_via_detail`.
 - In aggregate: the `found_via` block on `GET /api/admin/audience` (`API_CONTRACTS.md` §6.10). It
   counts each channel per form inside the window, plus an unanswered row. It lists the latest 100
   `ai_tool` and `search` answers with their form and date. Each form is windowed on its own
   `created_at`. A subscriber counts on the signup day, even when a later re-subscribe filled the
-  answer.
+  answer. The `account` form (AECI-2208) is `profile_details`, windowed on the row's `created_at`:
+  the first save or skip of the About you form. Its unanswered row counts every About you row
+  without an answer, including skips and `/account` saves.
 
 **Why no CHECK.** A CHECK change on SQLite is a drizzle-kit table recreate. `vendor_requests` and
 `listing_requests` have `SET NULL` children that hold the vendor terms evidence, and a recreate would
@@ -846,6 +941,104 @@ classification objects with the same `read_json` call and their own path.
 
 **Health.** Metric `aeci.pageviews.archive`, alert `pageviews-archive-failed`, runbook "page_views
 archive failed" in `docs/runbooks/alerts.md`.
+
+## 11d. Plan-change ranking snapshots
+
+**Answer first.** Every time a plan starts or ends on a product, AECi writes two JSON snapshots of that
+product's ranking to R2: one at the event and one 30 days later. They are kept at least four years under
+an R2 bucket lock, so nobody can delete or overwrite them. They are the records behind the Terms'
+"Payment never changes the order in which products are listed or returned in search"
+(`SEARCH_RANKING.md` §7a, counsel Q23). Decision: ADR 0056.
+
+**What it is.** One JSON object per snapshot, written by the 15-minute `plan-snapshot` sweep
+(`apps/api/src/lib/plan-snapshot-sweep.ts`) into the existing `UPLOADS` bucket of each tier:
+`aeci-uploads-staging`, `aeci-uploads-demo` and `aeci-uploads-production`. Local dev writes the local
+emulated bucket. The ledger `plan_change_snapshots` (`DATABASE_SCHEMA.md` §9.16) lists every snapshot
+and its key.
+
+| Key | Holds |
+|---|---|
+| `evidence/plan-snapshots/product=<product id>/<event_at>-<start\|end>-<event\|followup>-<row id>.json` | One snapshot |
+
+Listing one product's prefix returns its snapshots in date order. Each object's `customMetadata` holds
+`schema`, `sha256`, `product_id`, `kind` and `phase`.
+
+**The snapshot.** `schema` (1), the ledger row (`snapshot_id`, `product_id`, `kind`, `phase`, `cause`,
+`license_id`, `event_at`), `taken_at`, `commit_sha`, and:
+
+- `plan_now`: whether a live license is on the product at `taken_at`. Context, not an input.
+- `product`: slug, name, hidden, promotion status. NULL with `reason: "product_missing"` for a
+  retracted product.
+- `inputs`: `listing_tier` and its inputs (`productListingTier`), review count, both rating averages,
+  `created_at`, integration count, and `algolia_record`, the record the sync would write now
+  (`toAlgoliaProduct`), or NULL when the sync would delete it. If the transform throws,
+  `algolia_record_error` says why and the rest of the snapshot is kept.
+- `positions`: one entry per list, `{ list, sort, rank, of }`. `/products` and each taxonomy page the
+  product is on, under the default `created` order through `buildProductsWhere` and
+  `resolveProductOrderBy`, and `home:most-integrated` under the home stat's own order. `rank` is
+  1-based, NULL when the product is not in the list.
+
+Positions are computed from live D1 at `taken_at`, not from cached pages or the Algolia index.
+Algolia's Newest replica uses whole-second timestamps and different tie breakers, and its sync can
+lag D1, so a saved D1 position is not a search position. `algolia_record` is the record the sync
+would write, not the stored index record. See `SEARCH_RANKING.md` §7a.
+
+No personal data: no actor, no email, no billing account. The vendor's company name rides in the
+search record, as on the public page.
+
+**The lock.** One rule per bucket on the prefix `evidence/`, retention 1461 days (4 years). Chris adds
+it by hand after the first deploy (`docs/environments.md` "Logo storage deployment"). R2 refuses an
+overwrite or a delete of a locked object, so the sweep checks for the key before it writes, and adopts
+an object an earlier run left behind. A lock rule on the bucket also stops anyone emptying the bucket.
+
+**Reading it.** No live request reads a snapshot. `runbooks/legal.md` "Pull the ranking evidence for a
+product" gives the D1 query and the `wrangler r2 object get` command.
+
+**Health.** Metric `aeci.plan_snapshot.run` (the liveness heartbeat), the `plan-snapshot` row on
+`/admin/system`, and the `plan_snapshot_overdue` data-quality check for a row still unwritten 24 hours
+after it was due. Runbook "Plan-change snapshot sweep" in `docs/runbooks/alerts.md`.
+
+## 11e. The acceptance chain
+
+**Answer first.** Each night AECi writes the SHA-256 fingerprints of the agreement acceptance and
+license grant rows that changed to one hash-chained JSON file in R2, and DigiCert timestamps it. The
+files are held by an indefinite R2 bucket lock. They prove an acceptance was not edited after the
+fact (counsel Q5(c), ruling 15). They are not a backup: they hold fingerprints, not rows. Decision:
+ADR 0057.
+
+**What it is.** One JSON file a night, written by the daily `acceptance-chain` job
+(`apps/api/src/lib/acceptance-chain-export.ts`, 18:00 UTC) into the existing `UPLOADS` bucket of each
+tier. Local dev writes the local emulated bucket. The ledger tables `acceptance_chain_exports` and
+`acceptance_chain_rows` (`DATABASE_SCHEMA.md` §9.17) record each file and each row's last fingerprint.
+
+| Key | Holds |
+|---|---|
+| `evidence/acceptance-chain/<seq, 6 digits>.json` | One night's file |
+| `evidence/acceptance-chain/<seq, 6 digits>.tsr` | DigiCert's RFC 3161 reply for that file's SHA-256 |
+
+Each file's `customMetadata` holds `schema`, `seq`, `sha256` and `prev_sha256`.
+
+**The file.** Canonical JSON, keys sorted, one trailing newline: `schema`
+(`aeci.acceptance-chain/1`), `seq`, `day`, `created_at`, `prev_sha256` (NULL at seq 1),
+`fingerprint_version` (1), `entries` and `state_sha256`. Each entry is `{ table, id, op, fingerprint,
+fields }`, where `op` is `upsert` or `delete` and a `delete` has no `fields`. `fields` holds only
+columns that are not personal: ids, versions, dates, statuses and `text_sha256`. `state_sha256` is one
+hash over every live row's `table:id:fingerprint` line, sorted.
+
+**No personal data.** No email, name, title, IP address or browser. The fingerprint covers the email
+and the signer's name, so a fingerprint stays in R2 after the D1 row is deleted. Chris accepted that
+(ruling 1A). `ip` and `user_agent` are not in the fingerprint at all.
+
+**The lock.** One rule per bucket on the prefix `evidence/acceptance-chain/`, held indefinitely. Chris
+adds it by hand after the deploy (`docs/environments.md` "Acceptance chain lock"). The job checks for
+the key before it writes, and adopts a file an earlier attempt left behind.
+
+**Reading it.** No live request reads the chain. `ops:verify-acceptance-chain` checks it end to end,
+and `runbooks/legal.md` "Prove an acceptance was not edited" gives the steps for one acceptance.
+
+**Health.** Metric `aeci.acceptance_chain.run` (the liveness heartbeat), the log line
+`aeci.acceptance_chain.timestamp_failed`, and the `acceptance-chain` row on `/admin/system`. Runbook
+"Acceptance chain export" in `docs/runbooks/alerts.md`.
 
 ## 12. Related
 

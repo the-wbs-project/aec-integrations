@@ -46,6 +46,17 @@ const legalSwitchedResolver: ResolveFn<boolean> = (route) => {
   );
 };
 
+/**
+ * AECI-2237 — every slug's answer for the `/legal` index, decided as each document page
+ * decides its own. Lazy for the same reason as `legalSwitchedResolver`.
+ */
+const legalSwitchedAllResolver: ResolveFn<Readonly<Record<string, boolean>>> = () => {
+  const injector = inject(Injector);
+  return import('./legal/legal-in-force.resolver').then((m) =>
+    runInInjectionContext(injector, () => m.resolveLegalSwitchedAll()),
+  );
+};
+
 export const routes: Routes = [
   // AECI-186 — Phase 4.11 home assembly. Two parallel SSR resolvers feed the
   // page (both via the service binding; hydration reads from TransferState):
@@ -54,7 +65,7 @@ export const routes: Routes = [
   //     Counts are LIVE, not `stats_cache` (§10).
   //   - `stats` (`homeStatsResolver`, AECI-186) — the daily `stats_cache`
   //     snapshot (`GET /api/stats/home`, AECI-179) for the credibility
-  //     row + the hero's "Popular:" row.
+  //     row + the hero's "Most viewed" row.
   // The home carries `Cache-Tag: route:index,index:home,taxonomy` (`cacheTagInputsForPath`),
   // so a taxonomy edit purges it; the daily stats snapshot needs no purge handle
   // (the §4 900s edge TTL bounds staleness). Home meta/JSON-LD is set by the
@@ -267,6 +278,15 @@ export const routes: Routes = [
     path: 'welcome',
     loadComponent: () => import('./welcome/welcome').then((m) => m.WelcomePage),
   },
+  // AECI-1637 (counsel Q63, ruling 53) — the one Terms tick box. `/auth/callback` sends a
+  // reader here only at the first sign-in after a Terms version that reduces their rights,
+  // with `?version=<v>&next=<path>`. Gated like `/welcome` (`isTermsAcceptPath` in
+  // `server-runtime.ts`), non-cacheable by the `/auth/*` rule, no resolver; the component
+  // sets `robots: noindex`.
+  {
+    path: 'auth/terms',
+    loadComponent: () => import('./auth/terms-accept').then((m) => m.TermsAcceptPage),
+  },
   // Dev-only preview routes for v0.dev → Angular ports. Always registered in
   // the Angular bundle (lazy-loaded, no eager-bundle cost) but blocked at the
   // SSR Worker on the public tiers (production + demo, `isPublicSite`). See
@@ -381,12 +401,20 @@ export const routes: Routes = [
         loadComponent: () => import('./admin/email/email-activity').then((m) => m.EmailActivity),
       },
       // AECI-1688 — the legal publish page (`ADMIN_PANEL_SPEC.md` §5.22): record an
-      // upcoming Vendor Terms or Managed plan agreement version. Lazy, one flat child,
+      // upcoming Vendor Terms or Managed Plan Agreement version. Lazy, one flat child,
       // no resolver; the parent's `adminSummaryResolver` is the gate.
       {
         path: 'legal',
         loadComponent: () =>
           import('./admin/legal/legal-versions').then((m) => m.AdminLegalVersions),
+      },
+      // AECI-1665 — the copyright notice log (`ADMIN_PANEL_SPEC.md` §5.23): every DMCA
+      // notice and counter-notice, with the restore clock. Lazy, one flat child, no
+      // resolver; the parent's `adminSummaryResolver` is the gate. `?account=` and
+      // `?open=` are read by the component after render.
+      {
+        path: 'dmca',
+        loadComponent: () => import('./admin/dmca/dmca-notices').then((m) => m.AdminDmcaNotices),
       },
       // AECI-722 — the connector admin surface (`ADMIN_PANEL_SPEC.md` §5.9), the
       // read layer over the connector lane. Two flat children, the
@@ -449,6 +477,13 @@ export const routes: Routes = [
       {
         path: 'traffic',
         loadComponent: () => import('./admin/traffic/traffic').then((m) => m.AdminTraffic),
+      },
+      // AECI-822: the §5.24 search console, Panels 1 and 2. Same gate, same
+      // non-cacheable branch. Each panel reads its own `/api/admin/seo/*` endpoint
+      // client-side, and the screen writes nothing.
+      {
+        path: 'seo',
+        loadComponent: () => import('./admin/seo/seo-page').then((m) => m.SeoPage),
       },
       // AECI-586: the §5.4 Audience section. Same gate, same client-side fetch.
       // It reads `GET /api/admin/audience` (subscribers, churn, UTM, geography) and
@@ -586,7 +621,9 @@ export const routes: Routes = [
   // tokenized `/unsubscribe?token=…` link. Deliberately NOT cacheable and NOT
   // indexed: the URL carries a per-subscriber token, so it is absent from
   // `ROUTE_CACHE_PATTERNS` + `cacheTagInputsForPath` (fail-closed `private,
-  // no-store`) and the component sets `robots: noindex`. RenderMode.Server (the
+  // no-store`) and the component sets `robots: noindex`. It is also on the
+  // never-cached list (`isNeverCacheablePath`, AECI-1848), so even a 404 is never
+  // edge-cached and the skip link's server-rendered href keeps the token. RenderMode.Server (the
   // `**` default). No resolver — the opt-out POSTs to `/api/unsubscribe` only on
   // the confirm click (a GET must never mutate). Not linked from site nav.
   {
@@ -596,7 +633,8 @@ export const routes: Routes = [
   // AECI-1435 — the confirm page behind the claim-confirm email
   // (`/claims/confirm?token=…`, ADR 0043). Same rules as `/unsubscribe`: NOT
   // cacheable (absent from `ROUTE_CACHE_PATTERNS`, fail-closed `private, no-store`),
-  // noindex, no resolver, and it POSTs to `/api/requests/confirm` only on the confirm
+  // never-cached even on a 404 (AECI-1848), noindex, no resolver, and it POSTs to
+  // `/api/requests/confirm` only on the confirm
   // click, because mail scanners prefetch links. Not linked from nav.
   {
     path: 'claims/confirm',
@@ -605,7 +643,8 @@ export const routes: Routes = [
   // AECI-1204 — the confirm page for the "Mute the daily reminder email" link in the daily
   // attestation digest (`/notifications/mute?token=…`). Same rules as
   // `/unsubscribe`: NOT cacheable (absent from `ROUTE_CACHE_PATTERNS`, fail-closed
-  // `private, no-store`), noindex, no resolver, and it POSTs to
+  // `private, no-store`), never-cached even on a 404 (AECI-1848), noindex, no
+  // resolver, and it POSTs to
   // `/api/notifications/nudges/mute` only on the confirm click. Not linked from nav.
   {
     path: 'notifications/mute',
@@ -620,6 +659,15 @@ export const routes: Routes = [
   {
     path: 'docs',
     loadChildren: () => import('./docs/docs.routes').then((m) => m.DOCS_ROUTES),
+  },
+  // AECI-2237 — the `/legal` index: one row per document, linking its page, with the
+  // version in force and its effective date. Same `/legal/*` cache rules, indexable,
+  // in `sitemap.xml`. `legalSwitched` here is every slug's answer.
+  {
+    path: 'legal',
+    pathMatch: 'full',
+    loadComponent: () => import('./legal/legal-index').then((m) => m.LegalIndexPage),
+    resolve: { legalSwitched: legalSwitchedAllResolver },
   },
   // AECI-237 — Phase 7.2 legal pages. Four counsel-tracked documents
   // (`STAGE_1_SPEC.md` §13/§27) rendered from Markdown (`src/content/legal/`) by

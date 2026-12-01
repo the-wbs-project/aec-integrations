@@ -50,6 +50,7 @@ import {
 import type { Env } from '../env';
 import { ApiError, errorHandler } from '../errors';
 import { json } from '../http';
+import { CONNECTOR_MOVED_AUDIT_ACTION } from '../lib/algolia-sync';
 import { resetAlgoliaWriteGuardWarning } from '../lib/algolia-write-guard';
 import type { DbFactory } from '../lib/handler-utils';
 import {
@@ -76,7 +77,7 @@ import {
   type PromoteIngestDeps,
   type PromoteRunCtx,
 } from './promote';
-import { cacheTagsForPromote, touchedTradeSlugs } from './promote-cache-tags';
+import { cacheTagsForPromote, edgeProductSlugs, touchedTradeSlugs } from './promote-cache-tags';
 import { createProductDetailHandler } from './products';
 import { affectedUrlsForPromote, type AffectedUrlOptions } from './promote-indexnow-urls';
 
@@ -4106,8 +4107,8 @@ describe('cache purge after promote (AECI-105 → WC-5 / AECI-319)', () => {
   it('enqueues every batch in ONE sendBatch call, never a send() per batch (AECI-666)', async () => {
     // A Queue producer call counts against the same per-invocation connection
     // budget as `fetch`, and the promote's post-commit tail is already close to
-    // it. Latent today (`CACHE_PURGE_QUEUE_MAX_TAGS` is 1000, so a promote is one
-    // batch) — this locks the shape so it stays fixed if that cap ever moves.
+    // it. Active since AECI-2053 cut `CACHE_PURGE_QUEUE_MAX_TAGS` to 100, so a large
+    // promote is several batches — this locks the shape to one call.
     const send = vi.fn().mockResolvedValue(undefined);
     const sendBatch = vi.fn().mockResolvedValue(undefined);
     const env: Env = {
@@ -4197,6 +4198,29 @@ describe('Algolia index sync after promote (AECI-139)', () => {
     );
     expect(res.status).toBe(200);
     expect(syncAlgolia).toHaveBeenCalledTimes(1);
+  });
+
+  // AECI-1897: the vendor count is reach, so the vendors of every product an edge
+  // touches re-index, not only the promoted product's own.
+  it('names every product an edge touches, for their vendors', () => {
+    const response = {
+      vendors: [],
+      product: null,
+      integrations: [
+        { ref: 'i1', id: 'i1', operation: 'created', sourceSlug: 'revit', targetSlug: 'forma' },
+        {
+          ref: 'i2',
+          id: 'i2',
+          operation: 'updated',
+          sourceSlug: 'revit',
+          targetSlug: 'procore',
+          poweredBySlug: 'zapier',
+          movedFromSlugs: ['revit', 'acc'],
+        },
+        { ref: 'i3', id: 'i3', operation: 'updated' },
+      ],
+    } as unknown as PromoteResponse;
+    expect(edgeProductSlugs(response)).toEqual(['acc', 'forma', 'procore', 'revit', 'zapier']);
   });
 
   it('still returns 200 when the Algolia sync rejects (post-response, never fails the promote)', async () => {
@@ -4763,8 +4787,15 @@ describe('cacheTagsForPromote (AECI-105)', () => {
       skipped: [],
       preserved: [],
     };
+    // AECI-1897: both endpoints' product tags too. Each one's count moved, and so did
+    // the reach count on its vendor's page, which tags every product it lists.
     expect(new Set(cacheTagsForPromote(response))).toEqual(
-      new Set(['pair:navisworks__revit', 'product:agave-erp-sync']),
+      new Set([
+        'pair:navisworks__revit',
+        'product:agave-erp-sync',
+        'product:navisworks',
+        'product:revit',
+      ]),
     );
   });
 
@@ -4785,7 +4816,11 @@ describe('cacheTagsForPromote (AECI-105)', () => {
       skipped: [],
       preserved: [],
     };
-    expect(cacheTagsForPromote(response)).toEqual(['pair:navisworks__revit']);
+    expect(cacheTagsForPromote(response).sort()).toEqual([
+      'pair:navisworks__revit',
+      'product:navisworks',
+      'product:revit',
+    ]);
   });
 
   it('never emits coarse route-class tags', () => {
@@ -5641,6 +5676,105 @@ describe('AECI-963 promote usefulness ownership', () => {
   });
 });
 
+/**
+ * AECI-2036 — promote never writes or clears `products.connector_kind`
+ * (`STAGE_1_5_SPEC.md` §13.13). The kind is AECi's, set by an admin. The review app
+ * does not carry it, and the promote product schema has no field for it, so a sender
+ * that adds one has it stripped.
+ */
+describe('AECI-2036 promote leaves the connector kind alone', () => {
+  const productId = uuid(903);
+  const readKind = async () =>
+    (await t.db.query.products.findFirst({ where: eq(products.id, productId) }))?.connectorKind;
+
+  beforeEach(async () => {
+    await seedProduct(productId, 'rivets-sync', 'Rivets Sync', {
+      productRole: 'connector',
+      connectorKind: 'sync_service',
+    });
+  });
+
+  it('keeps a set kind across an update push', async () => {
+    const res = await promote({
+      product: {
+        ref: 'p',
+        supabaseId: productId,
+        name: 'Rivets Sync',
+        productRole: 'connector',
+        description: 'Changed upstream.',
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(await readKind()).toBe('sync_service');
+  });
+
+  it('keeps it when the push omits productRole, which defaults to application', async () => {
+    const res = await promote({
+      product: { ref: 'p', supabaseId: productId, name: 'Rivets Sync' },
+    });
+    expect(res.status).toBe(200);
+    expect(await readKind()).toBe('sync_service');
+  });
+
+  it('ignores a connectorKind a sender adds, on update and on create', async () => {
+    const res = await promote({
+      product: {
+        ref: 'p',
+        supabaseId: productId,
+        name: 'Rivets Sync',
+        productRole: 'connector',
+        connectorKind: 'integration_platform',
+        connector_kind: null,
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(await readKind()).toBe('sync_service');
+
+    const body = (await (
+      await promote({
+        product: {
+          ref: 'fresh',
+          name: 'Fresh connector',
+          productRole: 'connector',
+          connectorKind: 'sync_service',
+        },
+      })
+    ).json()) as PromoteResponse;
+    const created = await t.db.query.products.findFirst({
+      where: eq(products.id, body.product?.id as string),
+    });
+    expect(created?.connectorKind).toBeNull();
+  });
+
+  // AECI-2046: the three curated Sync Service facts are AECi's too. Promote has no field
+  // for them, so an update keeps them and a sender's copy is stripped.
+  it('keeps the curated sync facts across an update push, and ignores a sender copy', async () => {
+    const facts = {
+      syncFrequency: 'Every 15 minutes',
+      syncSupport: 'Rivets supports it',
+      syncSetup: 'Rivets sets it up',
+      syncFactsSourceUrl: 'https://example.com/rivets',
+      syncFactsRecordedAt: '2026-11-20T00:00:00.000Z',
+    };
+    await t.db.update(products).set(facts).where(eq(products.id, productId));
+    const res = await promote({
+      product: {
+        ref: 'p',
+        supabaseId: productId,
+        name: 'Rivets Sync',
+        productRole: 'connector',
+        description: 'Changed upstream.',
+        syncFrequency: null,
+        sync_frequency: 'Daily',
+        sync_setup: null,
+      },
+    });
+    expect(res.status).toBe(200);
+    const row = await t.db.query.products.findFirst({ where: eq(products.id, productId) });
+    expect(row).toMatchObject(facts);
+  });
+});
+
 describe('AECI-1310 promote company facts', () => {
   it('writes a fact with its source, leaves it on an absent key, and clears it on null', async () => {
     const vendorId = uuid(810);
@@ -5683,5 +5817,225 @@ describe('AECI-1310 promote company facts', () => {
       companySizeSourceUrl: 'https://facts.example/team',
       fundingStage: 'Series B',
     });
+  });
+});
+
+// ─── AECI-1897: a promote moves the reach count of every vendor it touches ─────
+//
+// The public vendor `integration_count` counts every live edge touching the vendor's
+// products. So a promote that adds, moves or re-points an edge changes the count of
+// each endpoint's and connector's vendor, and of a vendor the product join dropped.
+// The cached vendor page tags `product:{slug}` for each product it lists, so the
+// purge names every touched product. The Algolia hook re-indexes their vendors.
+describe('promote refreshes every vendor whose reach moved (AECI-1897)', () => {
+  const algoliaEnv = (send = vi.fn().mockResolvedValue(undefined)): Env => ({
+    ...baseEnv,
+    ENV: 'staging',
+    ALGOLIA_APP_ID: 'APP',
+    ALGOLIA_ADMIN_KEY: 'write-key',
+    CACHE_PURGE_QUEUE: { send, sendBatch: send } as unknown as Env['CACHE_PURGE_QUEUE'],
+  });
+
+  async function run(body: unknown) {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const syncAlgolia = vi.fn<PromoteAlgoliaSync>(async () => {});
+    const execCtx = fakeExecutionContext();
+    const res = await buildApp({ syncAlgolia }).request(
+      '/api/promote',
+      post(body),
+      algoliaEnv(send),
+      execCtx,
+    );
+    await Promise.all(vi.mocked(execCtx.waitUntil).mock.calls.map((c) => c[0]));
+    const tags = send.mock.calls.flatMap((call) =>
+      (call[0] as { body: CachePurgeMessage }[]).flatMap((m) => m.body.tags ?? []),
+    );
+    return { res, tags, syncAlgolia };
+  }
+
+  it("purges the other endpoint's product tag on a new edge, so its vendor page repaints", async () => {
+    await seedProduct(uuid(1), 'navisworks', 'Navisworks');
+    const { res, tags, syncAlgolia } = await run({
+      product: { ref: 'p1', name: 'Revit' },
+      integrations: [
+        {
+          ref: 'i1',
+          sourceProduct: { ref: 'p1' },
+          targetProduct: { supabaseId: uuid(1) },
+          mechanismKind: 'native',
+        },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(tags).toEqual(expect.arrayContaining(['product:revit', 'product:navisworks']));
+    const response = syncAlgolia.mock.calls[0]![1];
+    expect(edgeProductSlugs(response)).toEqual(['navisworks', 'revit']);
+  });
+
+  it('hands the Algolia hook the vendors the product join replace dropped', async () => {
+    await seedVendor(uuid(10), 'old-owner', 'Old Owner');
+    await seedVendor(uuid(11), 'new-owner', 'New Owner');
+    await seedProduct(uuid(1), 'revit', 'Revit');
+    await t.db.insert(productVendors).values({ productId: uuid(1), vendorId: uuid(10) });
+    const { res, syncAlgolia } = await run({
+      vendors: [{ ref: 'v1', supabaseId: uuid(11), companyName: 'New Owner' }],
+      product: { ref: 'p1', supabaseId: uuid(1), name: 'Revit' },
+    });
+    expect(res.status).toBe(200);
+    const [, response, extra] = syncAlgolia.mock.calls[0]!;
+    expect(response.vendors.map((v) => v.id)).toEqual([uuid(11)]);
+    expect(extra?.removedVendorIds).toEqual([uuid(10)]);
+  });
+
+  it('names the connector an evidenced pair moved away from, and purges its page', async () => {
+    await seedProduct(uuid(1), 'navisworks', 'Navisworks');
+    await seedProduct(uuid(2), 'agave-erp-sync', 'Agave ERP Sync', { productRole: 'connector' });
+    await seedProduct(uuid(3), 'zapier', 'Zapier', { productRole: 'connector' });
+    const edge = (connector: string, extra: Record<string, unknown> = {}) => ({
+      ref: 'i1',
+      sourceProduct: { ref: 'p1' },
+      targetProduct: { supabaseId: uuid(1) },
+      poweredByProduct: { supabaseId: connector },
+      mechanismKind: 'iPaaS',
+      ...extra,
+    });
+    const first = await run({
+      product: { ref: 'p1', name: 'Revit' },
+      integrations: [edge(uuid(2))],
+    });
+    const created = (await first.res.json()) as PromoteResponse;
+    const productId = created.product!.id;
+    const pairId = created.integrations[0]!.id;
+    expect(await t.db.select().from(connectorEvidencedPairs)).toHaveLength(1);
+
+    const second = await run({
+      product: { ref: 'p1', supabaseId: productId, name: 'Revit' },
+      integrations: [edge(uuid(3), { supabaseId: pairId })],
+    });
+    const body = (await second.res.json()) as PromoteResponse;
+    expect(body.integrations[0]).toMatchObject({
+      poweredBySlug: 'zapier',
+      movedFromConnectorSlug: 'agave-erp-sync',
+    });
+    expect(second.tags).toEqual(
+      expect.arrayContaining(['product:zapier', 'product:agave-erp-sync', 'product:navisworks']),
+    );
+    expect(edgeProductSlugs(body)).toContain('agave-erp-sync');
+    // AECI-2090 — the old connector is named for the nightly Algolia window, once.
+    const moved = (await t.db.select().from(auditLog)).filter(
+      (e) => e.action === CONNECTOR_MOVED_AUDIT_ACTION,
+    );
+    expect(moved).toHaveLength(1);
+    expect(moved[0]).toMatchObject({ entityId: pairId, productId: uuid(2) });
+  });
+
+  it('names the connector a de-routed pair left in a connector_moved audit row (AECI-2090)', async () => {
+    await seedProduct(uuid(1), 'navisworks', 'Navisworks');
+    await seedProduct(uuid(2), 'agave-erp-sync', 'Agave ERP Sync', { productRole: 'connector' });
+    const first = await run({
+      product: { ref: 'p1', name: 'Revit' },
+      integrations: [
+        {
+          ref: 'i1',
+          sourceProduct: { ref: 'p1' },
+          targetProduct: { supabaseId: uuid(1) },
+          poweredByProduct: { supabaseId: uuid(2) },
+          mechanismKind: 'iPaaS',
+        },
+      ],
+    });
+    const created = (await first.res.json()) as PromoteResponse;
+    const pairId = created.integrations[0]!.id;
+
+    // An explicit null connector on a native edge moves the row to `integrations`.
+    const second = await run({
+      product: { ref: 'p1', supabaseId: created.product!.id, name: 'Revit' },
+      integrations: [
+        {
+          ref: 'i1',
+          supabaseId: pairId,
+          sourceProduct: { ref: 'p1' },
+          targetProduct: { supabaseId: uuid(1) },
+          poweredByProduct: null,
+          mechanismKind: 'native',
+        },
+      ],
+    });
+    expect(second.res.status).toBe(200);
+    expect(await t.db.select().from(connectorEvidencedPairs)).toHaveLength(0);
+    const moved = (await t.db.select().from(auditLog)).filter(
+      (e) => e.action === CONNECTOR_MOVED_AUDIT_ACTION,
+    );
+    expect(moved).toHaveLength(1);
+    expect(moved[0]).toMatchObject({ entityId: pairId, productId: uuid(2) });
+  });
+
+  it('carries the dropped vendors through a replay of the same job', async () => {
+    await seedVendor(uuid(10), 'old-owner', 'Old Owner');
+    await seedVendor(uuid(11), 'new-owner', 'New Owner');
+    await seedProduct(uuid(1), 'revit', 'Revit');
+    await t.db.insert(productVendors).values({ productId: uuid(1), vendorId: uuid(10) });
+    const payload = PromotePayloadSchema.parse({
+      vendors: [{ ref: 'v1', supabaseId: uuid(11), companyName: 'New Owner' }],
+      product: { ref: 'p1', supabaseId: uuid(1), name: 'Revit' },
+    });
+    const rc: PromoteRunCtx = {
+      env: baseEnv,
+      request: new Request('http://localhost:8787/api/promote'),
+      waitUntil: () => {},
+      bookmark: () => null,
+    };
+    const deps: PromoteIngestDeps = { dbFor: t.factory };
+    const first = await runPromoteIngest(rc, payload, deps, { jobId: 'job-1897' });
+    expect(first.removedVendorIds).toEqual([uuid(10)]);
+    // The replay reads the ledger row, not the joins, which no longer hold the old vendor.
+    const replay = await runPromoteIngest(rc, payload, deps, { jobId: 'job-1897' });
+    expect(replay.removedVendorIds).toEqual([uuid(10)]);
+  });
+});
+
+/**
+ * AECI-2198: `product.summary` (`REVIEW_APP_PROMOTE_API.md` §3.3). Omitted
+ * leaves the column untouched, null clears it, a value is normalized to one line, and a
+ * value over 155 characters refuses the whole payload before any write.
+ */
+describe('AECI-2198 promote summary', () => {
+  const productId = uuid(930);
+
+  beforeEach(async () => {
+    await seedProduct(productId, 'summarised', 'Summarised');
+  });
+
+  const read = async () =>
+    (await t.db.query.products.findFirst({ where: eq(products.id, productId) }))!.summary;
+  const push = (extra: Record<string, unknown>) =>
+    promote({ product: { ref: 'p', supabaseId: productId, name: 'Summarised', ...extra } });
+
+  it('writes a value normalized to one line', async () => {
+    expect((await push({ summary: '  One line\nfor teams.  ' })).status).toBe(200);
+    expect(await read()).toBe('One line for teams.');
+  });
+
+  it('leaves the column untouched when the payload omits the key', async () => {
+    await t.db.update(products).set({ summary: 'Kept.' }).where(eq(products.id, productId));
+    expect((await push({ description: 'New long text.' })).status).toBe(200);
+    expect(await read()).toBe('Kept.');
+  });
+
+  it('clears the column when the payload sends null', async () => {
+    await t.db.update(products).set({ summary: 'Gone.' }).where(eq(products.id, productId));
+    expect((await push({ summary: null })).status).toBe(200);
+    expect(await read()).toBeNull();
+  });
+
+  it('refuses a value over 155 characters with 400 VALIDATION_FAILED and writes nothing', async () => {
+    const res = await push({ summary: 'a'.repeat(156), description: 'Changed.' });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+      'VALIDATION_FAILED',
+    );
+    const row = await t.db.query.products.findFirst({ where: eq(products.id, productId) });
+    expect(row!.summary).toBeNull();
+    expect(row!.description).not.toBe('Changed.');
   });
 });

@@ -19,8 +19,9 @@
  * AECI-1188 with `GET /api/admin/reindex/submissions`, by AECI-1362 with
  * `GET /api/admin/vendors/:id/acceptances`, by AECI-1372 with
  * `GET /api/admin/vendors/:id/billing`, by AECI-1373 with
- * `GET /api/admin/license-release-requests`, and by AECI-653 with
- * `GET /api/admin/audit`.
+ * `GET /api/admin/license-release-requests`, by AECI-653 with
+ * `GET /api/admin/audit`, by AECI-1638 with `GET /api/admin/litigation-holds`, and by
+ * AECI-818 with the two `/api/admin/seo` reads.
  * Every read endpoint the epic adds belongs in {@link ROUTES} — that is the point
  * of the file.
  *
@@ -75,10 +76,20 @@ import {
   createAdminVendorProductsHandler,
   createAdminVendorsListHandler,
 } from './admin-vendors';
-import { createAdminUserDetailHandler, createAdminUsersListHandler } from './admin-users';
+import {
+  createAdminUserAuditHandler,
+  createAdminUserDetailHandler,
+  createAdminUsersListHandler,
+} from './admin-users';
 import { createAdminVendorAcceptancesHandler } from './admin-vendor-acceptances';
 import { createAdminVendorBillingHandler } from './admin-vendors-billing';
 import { createAdminLicenseReleaseRequestsListHandler } from './admin-license-release-requests';
+import { createAdminLitigationHoldsHandler } from './admin-litigation-holds';
+import {
+  createAdminSeoFunnelHandler,
+  createAdminSeoQueueHandler,
+  createAdminSeoTrendHandler,
+} from './admin-seo';
 
 const SUPABASE_URL = 'https://test-project.supabase.co';
 const ENV = { ENV: 'staging', SUPABASE_URL } as Env;
@@ -162,6 +173,7 @@ const ROUTES = [
   // exists for the deny cases anyway.
   { name: 'GET /api/admin/users', url: '/api/admin/users' },
   { name: 'GET /api/admin/users/:id', url: `/api/admin/users/${REVIEWER}` },
+  { name: 'GET /api/admin/users/:id/audit', url: `/api/admin/users/${REVIEWER}/audit` },
   // AECI-722 — the §5.9 connector surface. FIVE reads and no write: the
   // `managed_by` flip is AECI-720's PATCH, covered by
   // `admin-connector-catalogs.spec.ts` with the rest of its write semantics, so
@@ -218,6 +230,14 @@ const ROUTES = [
   // same deny matrix against it.
   { name: 'GET /api/admin/email/summary', url: '/api/admin/email/summary' },
   { name: 'GET /api/admin/email/sends', url: '/api/admin/email/sends' },
+  // AECI-1638 — the §5.22b litigation holds. ONE read; place and release are covered by
+  // `admin-litigation-holds.registration.spec.ts` with the rest of their write semantics.
+  { name: 'GET /api/admin/litigation-holds', url: '/api/admin/litigation-holds' },
+  // AECI-818 — the §5.24 search console, Panels 1 and 2. Two reads.
+  { name: 'GET /api/admin/seo/queue', url: '/api/admin/seo/queue' },
+  { name: 'GET /api/admin/seo/trend', url: '/api/admin/seo/trend' },
+  // AECI-823 — Panel 3, the funnel. One read.
+  { name: 'GET /api/admin/seo/funnel', url: '/api/admin/seo/funnel' },
 ] as const;
 
 let jwks: TestJwks;
@@ -347,6 +367,12 @@ function makeApp() {
     requireAdmin(guard),
     createAdminUserDetailHandler(t.factory, noRecords),
   );
+  // AECI-693. The trail takes the email seam, so it gets `noEmails` too.
+  app.get(
+    '/api/admin/users/:id/audit',
+    requireAdmin(guard),
+    createAdminUserAuditHandler(t.factory, noEmails),
+  );
   // AECI-722. The list, stubs and pairs handlers take only the db factory; the
   // detail and audit handlers take the email seam second, so they get `noEmails`
   // for the same reason the vendor reads do.
@@ -417,6 +443,26 @@ function makeApp() {
     '/api/admin/email/sends',
     requireAdmin(guard),
     createAdminEmailSendsHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/litigation-holds',
+    requireAdmin(guard),
+    createAdminLitigationHoldsHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/seo/queue',
+    requireAdmin(guard),
+    createAdminSeoQueueHandler(t.factory, () => clock.now()),
+  );
+  app.get(
+    '/api/admin/seo/trend',
+    requireAdmin(guard),
+    createAdminSeoTrendHandler(t.factory, () => clock.now()),
+  );
+  app.get(
+    '/api/admin/seo/funnel',
+    requireAdmin(guard),
+    createAdminSeoFunnelHandler(t.factory, () => clock.now()),
   );
   return app;
 }

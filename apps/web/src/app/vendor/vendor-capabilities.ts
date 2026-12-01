@@ -85,25 +85,71 @@ export function integrationCanAuthor(
   );
 }
 
+/** The product fields the catalogue rules read. All optional, so a partial value
+ *  reads as "not a catalogue product", the closed answer. */
+export interface CatalogueProductFields {
+  readonly product_role?: string | null;
+  readonly connector_kind?: string | null;
+  readonly has_connector_catalog?: boolean | null;
+  /** `VendorProduct.connector_catalog_managed_by` (AECI-2206). */
+  readonly connector_catalog_managed_by?: string | null;
+}
+
+/**
+ * Has AEC Integrations handed this product's catalogue to the vendor
+ * (`connector_catalogs.managed_by = 'vendor'`, AECI-2206)? Only a `connector` product
+ * holds one. Until the handover the catalogue is read-only and gives the vendor
+ * nothing to do, so nothing in the portal points at it (ruling, Chris, 2026-11-26).
+ */
+export function catalogueHandedToVendor(product: CatalogueProductFields): boolean {
+  return product.product_role === 'connector' && product.connector_catalog_managed_by === 'vendor';
+}
+
+/**
+ * Is this product the connector catalogue-maintenance seat's product
+ * (`STAGE_2_SPEC.md` §8.9, AECI-724)? Narrowed by AECI-2044 and AECI-2206: a
+ * `connector` that is NOT a Sync Service (an Integration platform, or no kind) whose
+ * catalogue AEC Integrations has handed to the vendor ({@link catalogueHandedToVendor}).
+ * A Sync Service sells finished pairs and may buy Managed (ruling 6 on AECI-2035). An
+ * AECi-managed catalogue gives the seat nothing to maintain yet, so its product gets
+ * the ordinary panel for its kind (`unavailable` on Free for an Integration platform).
+ */
+export function isCatalogueProduct(product: CatalogueProductFields): boolean {
+  return product.connector_kind !== 'sync_service' && catalogueHandedToVendor(product);
+}
+
+/**
+ * Does the product row show the Catalog tab (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.16)?
+ * Since AECI-2206, only when the product's catalogue has been handed to the vendor
+ * ({@link catalogueHandedToVendor}), on every connector kind. It is hidden while AEC
+ * Integrations maintains the catalogue, and when there is none. AECI-2045 had shown it
+ * whenever a catalogue existed, and on an Integration platform even with none.
+ */
+export function showsCatalogTab(product: CatalogueProductFields): boolean {
+  return catalogueHandedToVendor(product);
+}
+
 /**
  * Is this the connector catalogue-maintenance seat (`STAGE_2_SPEC.md` §8.9, AECI-724)?
  *
- * The signal is data `GET /api/vendor/me` already carries: NO entitlement row at all
- * (`status: null`, which is not the same as lapsed) on a vendor holding a
- * `connector`-role product. No tier and no capability, because the seat has
- * neither. `status: null` on a seat is reachable only through the AECI-740
- * provision, so this is the §8.9 seat by construction. A connector vendor that
- * later pays gets a row, leaves `null`, and stops matching.
+ * The signal is data `GET /api/vendor/me` already carries: NO license (`status:
+ * null`, which is not the same as lapsed) on a vendor holding a catalogue product
+ * ({@link isCatalogueProduct}). No tier and no capability, because the seat has
+ * neither.
  *
- * The plan panel's `catalogue` state and the read-only notices (AECI-1082) both
- * read this one rule, so the panel and the forms cannot describe the same vendor
- * two different ways.
+ * AECI-2044 replaced the old rule, "`status: null` and any `connector`-role product".
+ * Since AECI-1367 every Free vendor has `status: null`, so the old rule read every Free
+ * vendor with a connector product, a mixed vendor such as Rivets included, as this
+ * seat, and hid Managed's price and purchase path from products that may buy it.
+ *
+ * The plan panel's `catalogue` state, the overview's catalogue links and the read-only
+ * notices (AECI-1082) all read this rule, so they cannot describe one vendor two ways.
  */
 export function isCatalogueSeat(
   status: string | null | undefined,
-  products: readonly { readonly product_role?: string | null }[],
+  products: readonly CatalogueProductFields[],
 ): boolean {
-  return status === null && products.some((p) => p.product_role === 'connector');
+  return status === null && products.some(isCatalogueProduct);
 }
 
 /**

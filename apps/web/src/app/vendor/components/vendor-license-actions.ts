@@ -1,7 +1,6 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  ElementRef,
   computed,
   inject,
   input,
@@ -16,23 +15,25 @@ import {
   BrnDialogDescription,
   BrnDialogTitle,
 } from '@spartan-ng/brain/dialog';
-import { BrnPopover, BrnPopoverContent, BrnPopoverTrigger } from '@spartan-ng/brain/popover';
 
 import { LICENSE_RELEASE_REASON_MAX, type VendorBillingLicense } from '@aeci/shared';
 
+import { AecButton } from '../../shared/button/button';
+import { AecIcon } from '../../shared/icon/icon';
 import {
-  BUTTON_PRIMARY_CLASS,
-  BUTTON_SECONDARY_CLASS,
+  CHOICE_INPUT_CLASS,
   FIELD_ERROR_CLASS,
   FIELD_HINT_CLASS,
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from '../../shared/form-field/form-field-classes';
+import { RowActionsMenu, type RowAction } from '../shared/row-actions-menu';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { VendorApi } from '../vendor-api';
 import { VendorPortalStore } from '../vendor-portal-store';
 
 import { licenseActionErrorMessage, licenseActionIsStale } from './vendor-license-action-errors';
+import { isReplayedEvent } from '../../core/event-replay';
 
 /** When the license comes off its product. */
 type ReleaseTiming = 'renewal' | 'now';
@@ -55,22 +56,14 @@ type MenuAction = 'release' | 'keep';
  * of the dialog, and with both in effect "Release license" leaves the menu.
  *
  * ── THE MENU ───────────────────────────────────────────────────────────────
- * A `BrnPopover` holding a list of plain buttons, the pattern of the header's
- * `layout/user-menu.ts`: CDK overlay (so the sideways-scrolling table does not clip
- * it), focus trap, Escape and outside-click close, focus back to the trigger, and
- * `aria-haspopup`/`aria-expanded` on the trigger. No `role="menu"`.
- *
- * Not `@angular/aria/menu` (ADR 0010's row for application menus) and not
- * `@angular/cdk/menu`. The header's eager combobox already imports a module that
- * each of them shares, and esbuild then keeps that whole module in `main`: Aria's
- * menu patterns, or CDK's list key manager (+7.8 kB raw). That cost lands on every
- * public page and breaks the 1.05 MB initial budget. `BrnPopover` is already eager,
- * so this menu adds nothing there. ADR 0010 records the exception.
+ * The portal's shared row Actions menu (`vendor/shared/row-actions-menu.ts`, lifted
+ * from here by AECI-2213): a `BrnPopover` of plain buttons, not an Aria or CDK menu,
+ * because either breaks the 1.05 MB initial budget (ADR 0010, amendment 2026-10-16).
  *
  * ── THE DIALOG ─────────────────────────────────────────────────────────────
- * `BrnDialog.open()` runs from the menu item's click handler, never from an
- * `effect()` (NG0602). Focus moves to the trigger and the popover closes first, so
- * the dialog hands focus back to the trigger, not to a destroyed menu item.
+ * `BrnDialog.open()` runs from the menu's `picked` output, inside the item's click,
+ * never from an `effect()` (NG0602). The shared menu moves focus to its trigger and
+ * closes first, so the dialog hands focus back to the trigger, not to a destroyed item.
  *
  * Every write is pessimistic: await it, close the dialog, re-read billing, announce.
  * A failure stays in the dialog. A `409` or `404` closes it and goes to the section
@@ -81,9 +74,9 @@ type MenuAction = 'release' | 'keep';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block' },
   imports: [
-    BrnPopover,
-    BrnPopoverContent,
-    BrnPopoverTrigger,
+    AecButton,
+    AecIcon,
+    RowActionsMenu,
     BrnDialog,
     BrnDialogContent,
     BrnDialogClose,
@@ -92,102 +85,49 @@ type MenuAction = 'release' | 'keep';
   ],
   template: `
     <div class="flex items-center justify-end gap-3">
-      <button
-        #triggerEl
-        type="button"
-        brnPopoverTrigger
-        [brnPopoverTriggerFor]="actionsMenu"
-        [attr.aria-label]="triggerLabel()"
-        [class]="triggerClass"
-        data-testid="license-actions-trigger"
-      >
-        <svg class="size-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <circle cx="12" cy="5" r="1.75" />
-          <circle cx="12" cy="12" r="1.75" />
-          <circle cx="12" cy="19" r="1.75" />
-        </svg>
-      </button>
+      <aec-row-actions-menu
+        [label]="triggerLabel()"
+        [actions]="menuActions()"
+        testId="license-actions"
+        (picked)="onSelect($event)"
+      />
     </div>
-
-    <brn-popover #actionsMenu="brnPopover" class="contents" align="end" [sideOffset]="4">
-      <ng-template brnPopoverContent>
-        <ul
-          [attr.aria-label]="triggerLabel()"
-          class="m-0 flex min-w-[12rem] list-none flex-col gap-0.5 rounded-(--radius-md) border border-(--border-default) bg-(--surface-raised) p-1.5 shadow-lg"
-          data-testid="license-actions-menu"
-        >
-          @if (canRelease()) {
-            <li>
-              <button
-                type="button"
-                (click)="onSelect('release')"
-                [class]="itemClass"
-                data-testid="license-actions-release"
-                i18n="@@vendor.billing.actions.release"
-              >
-                Release subscription
-              </button>
-            </li>
-          }
-          @if (license().release_at_renewal) {
-            <li>
-              <button
-                type="button"
-                (click)="onSelect('keep')"
-                [class]="itemClass"
-                data-testid="license-actions-keep"
-                i18n="@@vendor.billing.actions.keep"
-              >
-                Keep at renewal
-              </button>
-            </li>
-          }
-        </ul>
-      </ng-template>
-    </brn-popover>
 
     @if (notice(); as message) {
       <p
         role="alert"
-        class="mt-2 ms-auto max-w-[22rem] text-end text-xs font-medium text-(--text-primary)"
+        [class]="errorClass + ' mt-2 ms-auto max-w-[22rem] justify-end text-end'"
         data-testid="license-actions-error"
       >
         {{ message }}
       </p>
     }
 
-    <brn-dialog #releaseDialog="brnDialog">
+    <brn-dialog [role]="'alertdialog'" [autoFocus]="'first-heading'" #releaseDialog="brnDialog">
       <ng-template brnDialogContent>
         <div
-          class="max-h-[85vh] w-[min(92vw,32rem)] overflow-y-auto rounded-(--radius-lg) border border-(--border-default) bg-(--surface-base) p-6 text-start text-(--text-primary) md:p-8"
+          class="aec-dialog max-h-[85vh] w-[min(92vw,32rem)] overflow-y-auto p-6 text-start md:p-8"
         >
           <div class="flex items-start justify-between gap-4">
             <h2
               brnDialogTitle
-              class="font-display text-xl font-semibold text-(--text-primary)"
+              tabindex="-1"
+              class="rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
               i18n="@@vendor.billing.release.heading"
             >
               Release subscription
             </h2>
             <button
+              aecButton
+              variant="ghost"
+              iconOnly
               brnDialogClose
               type="button"
-              class="-me-1 -mt-1 shrink-0 rounded-(--radius-sm) p-1 text-(--text-secondary) transition-colors hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
+              [class]="'-me-2 -mt-2'"
               i18n-aria-label="@@vendor.billing.release.close"
               aria-label="Close"
             >
-              <svg
-                class="size-5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
+              <aec-icon name="x" decorative />
             </button>
           </div>
 
@@ -199,8 +139,8 @@ type MenuAction = 'release' | 'keep';
             {{ description() }}
           </p>
 
-          <form class="mt-6 space-y-5" (submit)="submit($event)" novalidate>
-            <fieldset class="space-y-3">
+          <form method="dialog" class="mt-6 space-y-6" (submit)="submit($event)" novalidate>
+            <fieldset class="mx-0 min-w-0 space-y-3 border-0 p-0">
               <legend class="sr-only" i18n="@@vendor.billing.release.when">
                 When should the subscription come off?
               </legend>
@@ -212,16 +152,16 @@ type MenuAction = 'release' | 'keep';
                     value="renewal"
                     [checked]="timing() === 'renewal'"
                     (change)="pick('renewal')"
-                    class="mt-0.5 h-4 w-4 shrink-0 accent-(--accent-primary)"
+                    [class]="choiceInputClass + ' mt-1'"
                   />
                   <span>
                     <span
-                      class="block text-sm font-medium text-(--text-primary)"
+                      class="block text-t-14 font-semibold text-(--text-primary)"
                       i18n="@@vendor.billing.release.renewal"
                       >At renewal</span
                     >
                     <span
-                      class="mt-0.5 block text-sm leading-relaxed text-(--text-secondary)"
+                      class="mt-1 block text-t-14 leading-[1.6] font-normal text-(--text-secondary)"
                       i18n="@@vendor.billing.release.renewalHelp"
                       >The subscription stays on the product until the term renews, then comes off.
                       You can undo this until then.</span
@@ -237,16 +177,16 @@ type MenuAction = 'release' | 'keep';
                     value="now"
                     [checked]="timing() === 'now'"
                     (change)="pick('now')"
-                    class="mt-0.5 h-4 w-4 shrink-0 accent-(--accent-primary)"
+                    [class]="choiceInputClass + ' mt-1'"
                   />
                   <span>
                     <span
-                      class="block text-sm font-medium text-(--text-primary)"
+                      class="block text-t-14 font-semibold text-(--text-primary)"
                       i18n="@@vendor.billing.release.now"
                       >Now</span
                     >
                     <span
-                      class="mt-0.5 block text-sm leading-relaxed text-(--text-secondary)"
+                      class="mt-1 block text-t-14 leading-[1.6] font-normal text-(--text-secondary)"
                       i18n="@@vendor.billing.release.nowHelp"
                       >AEC Integrations reviews the request. If it is approved, the subscription
                       comes off now.</span
@@ -257,7 +197,7 @@ type MenuAction = 'release' | 'keep';
             </fieldset>
 
             @if (timing() === 'now') {
-              <div class="space-y-1.5">
+              <div class="space-y-2">
                 <label
                   [for]="id('reason')"
                   [class]="labelClass"
@@ -296,21 +236,22 @@ type MenuAction = 'release' | 'keep';
               </p>
             }
 
-            <div class="flex flex-wrap items-center justify-end gap-3">
+            <div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
               <button
+                aecButton
+                variant="secondary"
                 brnDialogClose
                 type="button"
                 [disabled]="busy()"
-                [class]="secondaryClass"
                 i18n="@@vendor.billing.release.cancel"
               >
                 Cancel
               </button>
               <button
+                aecButton
                 type="submit"
                 [disabled]="busy()"
                 [attr.aria-busy]="busy() ? 'true' : null"
-                [class]="primaryClass"
                 data-testid="license-release-submit"
               >
                 @if (busy()) {
@@ -341,8 +282,7 @@ export class VendorLicenseActions {
 
   /** By ref: `BrnPopover` extends `BrnDialog`, so a type query would find the menu. */
   private readonly dialog = viewChild<BrnDialog>('releaseDialog');
-  private readonly popover = viewChild(BrnPopover);
-  private readonly triggerEl = viewChild<ElementRef<HTMLButtonElement>>('triggerEl');
+  private readonly menu = viewChild(RowActionsMenu);
 
   protected readonly timing = signal<ReleaseTiming>('renewal');
   protected readonly reason = signal('');
@@ -376,15 +316,28 @@ export class VendorLicenseActions {
   /** Called by the Billing section after an assign puts this license on a product,
    *  so focus lands here instead of on `<body>` (AECI-1391). */
   focus(): void {
-    this.triggerEl()?.nativeElement.focus();
+    this.menu()?.focus();
   }
 
-  /** A menu item's click: an event, so opening the dialog here is safe. */
-  protected onSelect(action: MenuAction): void {
-    // Focus the trigger before the menu goes. The dialog returns focus to whatever
-    // held it at open, and the menu item is about to be destroyed.
-    this.focus();
-    this.popover()?.close();
+  /** The menu's items: what is already in effect is left out. */
+  protected readonly menuActions = computed<readonly RowAction[]>(() => [
+    ...(this.canRelease()
+      ? [
+          {
+            id: 'release',
+            label: $localize`:@@vendor.billing.actions.release:Release subscription`,
+          },
+        ]
+      : []),
+    ...(this.license().release_at_renewal
+      ? [{ id: 'keep', label: $localize`:@@vendor.billing.actions.keep:Keep at renewal` }]
+      : []),
+  ]);
+
+  /** A menu item's click (the shared menu has already focused its trigger and closed):
+   *  an event, so opening the dialog here is safe. */
+  protected onSelect(picked: string): void {
+    const action = picked as MenuAction;
     this.notice.set(null);
     if (action === 'release') this.openDialog();
     else if (action === 'keep') void this.keep();
@@ -408,6 +361,7 @@ export class VendorLicenseActions {
   }
 
   protected async submit(event: Event): Promise<void> {
+    if (isReplayedEvent(event)) return;
     event.preventDefault();
     if (this.busy()) return;
     if (this.timing() === 'now') await this.requestNow();
@@ -499,12 +453,8 @@ export class VendorLicenseActions {
   protected readonly inputClass = FIELD_INPUT_CLASS;
   protected readonly hintClass = FIELD_HINT_CLASS;
   protected readonly errorClass = FIELD_ERROR_CLASS;
-  protected readonly primaryClass = BUTTON_PRIMARY_CLASS;
-  protected readonly secondaryClass = `${BUTTON_SECONDARY_CLASS} disabled:cursor-not-allowed disabled:opacity-50`;
-  protected readonly triggerClass =
-    'inline-flex size-9 shrink-0 items-center justify-center rounded-(--radius-md) text-(--text-secondary) transition-colors hover:bg-(--surface-sunken) hover:text-(--text-primary) aria-expanded:bg-(--surface-sunken) aria-expanded:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
-  protected readonly itemClass =
-    'block w-full cursor-pointer rounded-(--radius-sm) px-3 py-2 text-start text-sm text-(--text-primary) outline-none hover:bg-(--surface-sunken) focus:bg-(--surface-sunken) focus-visible:outline-2 focus-visible:outline-(--accent-primary)';
+  protected readonly choiceInputClass = CHOICE_INPUT_CLASS;
+  /** A timing option: the shared choice card's look, taller for its help line. */
   protected readonly optionClass =
-    'flex cursor-pointer items-start gap-3 rounded-(--radius-md) border border-(--border-default) p-4 transition-colors hover:bg-(--surface-sunken) has-[:checked]:bg-(--surface-sunken) has-[:checked]:shadow-[inset_0_0_0_2px_var(--accent-primary)]';
+    'aec-choice-card flex cursor-pointer items-start gap-3 rounded-control border bg-(--surface-base) p-4 text-(--text-primary) has-[:checked]:bg-(--accent-primary-soft)';
 }

@@ -246,6 +246,33 @@ describe('a hidden value renders on no public read (AECI-1238 §11d.7)', () => {
     expect(partner.body.vendor_facts.company_size).toBe('51-200');
   });
 
+  // AECI-2198: the description group holds two fields. Its caption goes only once every
+  // member with a value is hidden.
+  it('keeps the description group caption while the summary is still visible', async () => {
+    await t.db
+      .update(products)
+      .set({ summary: 'One line for site teams.' })
+      .where(eq(products.id, P_HELD));
+    const { body } = await productDetail('held-tool');
+    expect(body.description).toBeNull();
+    expect(body.summary).toBe('One line for site teams.');
+    expect(body.under_review).toEqual(['description']);
+    expect(body.captions.description).toMatchObject({ form: 'updated', date: EDITED_AT });
+  });
+
+  it('masks a hidden summary, names it, and drops the caption when both are hidden', async () => {
+    await t.db
+      .update(products)
+      .set({ summary: 'One line for site teams.' })
+      .where(eq(products.id, P_HELD));
+    await t.db.insert(fieldHides).values(hide(49, 'product', P_HELD, 'summary'));
+    const { body } = await productDetail('held-tool');
+    expect(body.summary).toBeNull();
+    expect(body.description).toBeNull();
+    expect(body.under_review).toEqual(['description', 'summary']);
+    expect(body.captions.description).toBeNull();
+  });
+
   it('the product page masks its endpoint rows by row id', async () => {
     const { body } = await productDetail('partner-tool');
     const rows = [...body.integrations_as_source, ...body.integrations_as_target];
@@ -311,10 +338,14 @@ describe('a hidden value renders on no public read (AECI-1238 §11d.7)', () => {
     for (const subject of one.held) {
       expect(subject.tool_integrations_url).toBeNull();
       expect(subject.api_docs_url).toBe('https://held.example/api');
+      // AECI-1827: the empty pair page shows "Under review" in the link's slot. The
+      // product's other hide (its description) is named too, as on the product page.
+      expect(subject.under_review).toEqual(['description', 'tool_integrations_url']);
     }
     for (const subject of one.partner) {
       expect(subject.api_docs_url).toBeNull();
       expect(subject.tool_integrations_url).toBe('https://partner.example/marketplace');
+      expect(subject.under_review).toEqual(['api_docs_url']);
     }
     // Both links hidden on both sides.
     await t.db

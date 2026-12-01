@@ -26,10 +26,22 @@ import {
 } from '@aeci/shared';
 
 import { AecSelect, type AecSelectOption } from '../../shared/aec-select/aec-select';
+import { AecButton } from '../../shared/button/button';
+import { Chip } from '../../shared/chip/chip';
+import {
+  FIELD_ERROR_CLASS,
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import { AecIcon } from '../../shared/icon/icon';
+import { CONSOLE_FILTER } from '../console/console-filter';
+import { CONSOLE_CAPTION_CLASS, CONSOLE_PANEL_CLASS } from '../console/console-table';
 import { isStatus } from '../http-status';
 import { AdminAuditApi, type AdminAuditListParams } from './admin-audit-api';
 import { knownAuditActions } from './audit-action-labels';
 import { AuditTrail } from './audit-trail';
+import { isReplayedEvent } from '../../core/event-replay';
 
 /** Length of the default landing window, in days, today included. */
 export const AUDIT_DEFAULT_WINDOW_DAYS = 30;
@@ -121,7 +133,7 @@ function cursorParam(params: ParamMap, key: string): string | undefined {
 
 /**
  * Read the URL. Anything the server would refuse is dropped rather than sent,
- * the same rule as `user-list.ts` `seedFromQueryParams`: a hand-edited URL
+ * the same rule as `user-list.ts` `readUrlState`: a hand-edited URL
  * should narrow nothing, not break the screen.
  *
  *  - an `entity_id` with no `entity_type` is dropped;
@@ -282,10 +294,20 @@ function dropUndefined<T extends object>(value: T): T {
  */
 @Component({
   selector: 'aec-admin-audit-log',
-  imports: [AecSelect, AuditTrail],
+  imports: [AecButton, AecIcon, AecSelect, AuditTrail, Chip],
   templateUrl: './audit-log.html',
 })
 export class AuditLog {
+  protected readonly f = CONSOLE_FILTER;
+  protected readonly captionClass = CONSOLE_CAPTION_CLASS;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  protected readonly hintClass = FIELD_HINT_CLASS;
+  protected readonly errorClass = FIELD_ERROR_CLASS;
+  protected readonly inputClass = FIELD_INPUT_CLASS;
+  /** Ids and action tokens are typed exactly, so their fields use the mono face. */
+  protected readonly monoInputClass = `${FIELD_INPUT_CLASS} font-mono`;
+
   private readonly api = inject(AdminAuditApi);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -632,6 +654,7 @@ export class AuditLog {
   }
 
   protected apply(event?: Event): void {
+    if (isReplayedEvent(event)) return;
     event?.preventDefault();
     this.submitted.set(true);
     if (this.hasErrors()) return;

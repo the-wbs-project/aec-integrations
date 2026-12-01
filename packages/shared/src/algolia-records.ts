@@ -23,9 +23,11 @@ import { LogoReadUrlSchema } from './api/logo-read';
 
 import { z } from 'zod';
 
+import { ConnectorKindSchema } from './api/connector-kind-schema';
 import { IntegrationDirectionSchema, IntegrationMechanismKindSchema } from './api/integrations';
 import { ProductRoleSchema } from './api/products';
 import { RATING_VISIBILITY_MIN_REVIEWS } from './api/reviews';
+import { compareText } from './text-sort';
 
 /**
  * `listing_tier` (AECI-636) on the product and vendor records: `1 | 2`, or ABSENT.
@@ -112,6 +114,32 @@ export const AlgoliaProductRecordSchema = z.object({
   // until they are next rewritten, so the web reader treats a missing role as no
   // chip (`search-product-card.ts`).
   product_role: ProductRoleSchema,
+  // AECI-1662 — the connector kind (`STAGE_1_5_SPEC.md` §13.13), as
+  // `connectorKindFor(product_role, products.connector_kind)` reads it: NULL on an
+  // `application`, on an unclassified connector and on a value outside the
+  // vocabulary. **Faceted only: never searchable, never ranked.** The `/search`
+  // "Connector type" filter reads it, and so does the card chip. An AECi admin sets
+  // it (ruling 3 on AECI-2035), no plan buys it, and it orders nothing
+  // (`SEARCH_RANKING.md` §3.1).
+  //
+  // REQUIRED (nullable, no default) for the reason `name_sort` is: the datatool's
+  // raw-SQL builder has no compile-time link to this type, and a `.default(null)`
+  // would let it forget the field, so a full reindex would silently reset every
+  // kind to NULL. Records written before AECI-1662 lack it until they are next
+  // rewritten, and the web reader treats a missing kind as NULL.
+  connector_kind: ConnectorKindSchema.nullable(),
+  // AECI-2090 — the names of the products this product connects: every endpoint of
+  // its live delivered rows, both arms (`integrations.powered_by_product_id` and
+  // `connector_evidenced_pairs.connector_product_id`), minus itself. So a buyer
+  // finds a Sync Service by searching for the two products it joins. Built only by
+  // `connectedProductNamesField` below. **Searchable only: never faceted, never
+  // rendered, never ranked** (`SEARCH_RANKING.md` §3.1). An application with no
+  // delivered rows carries `[]`.
+  //
+  // REQUIRED (no default) for the reason `name_sort` is: a `.default([])` would let
+  // the datatool's raw-SQL builder forget the field and still parse, and a full
+  // reindex would then make every Sync Service unfindable by its endpoints.
+  connected_product_names: z.array(z.string().min(1)),
 });
 
 export type AlgoliaProductRecord = z.infer<typeof AlgoliaProductRecordSchema>;
@@ -144,6 +172,57 @@ export function flattenTradeAliases(
       seen.add(alias);
       out.push(alias);
     }
+  }
+  return out;
+}
+
+/**
+ * The byte budget for `connected_product_names` (AECI-2090), in UTF-8 bytes.
+ *
+ * Algolia caps a whole record at 10 KB on the Build plan and 100 KB on paid
+ * plans. The largest delivered set today is about 43 names, about 1 KB. The
+ * budget keeps a platform that delivers hundreds of pairs from pushing the record
+ * past the smaller cap, with room left for the description.
+ */
+export const CONNECTED_PRODUCT_NAMES_MAX_BYTES = 4000;
+
+/**
+ * Builds the `connected_product_names` value for a product record (AECI-2090).
+ *
+ * Lives here, beside {@link flattenTradeAliases}, because both record builders
+ * must produce byte-identical output: `toAlgoliaProduct` (Drizzle rows) and the
+ * datatool's `buildProductRecords` (raw SQL, whose `group_concat` order is
+ * unspecified). So the order is decided here and nowhere else: blanks dropped,
+ * exact duplicates dropped, then A to Z through `compareText`, which ignores case.
+ *
+ * The names are cut at {@link CONNECTED_PRODUCT_NAMES_MAX_BYTES}, keeping the A to
+ * Z prefix, and a cut warns so it is visible in the logs. A cut name is no longer
+ * searchable on this record. The order never ranks anything: the attribute is not
+ * in `customRanking`.
+ */
+export function connectedProductNamesField(
+  names: readonly (string | null | undefined)[],
+  productId = '',
+): string[] {
+  const unique = [
+    ...new Set(names.filter((n): n is string => typeof n === 'string' && n.trim().length > 0)),
+  ];
+  unique.sort(compareText);
+  const out: string[] = [];
+  // The JSON array's brackets, then each entry's bytes plus its quotes and comma.
+  // Escapes are not counted: the budget is a soft cap well under Algolia's limit.
+  let bytes = 2;
+  const encoder = new TextEncoder();
+  for (const name of unique) {
+    const cost = encoder.encode(name).length + 3;
+    if (bytes + cost > CONNECTED_PRODUCT_NAMES_MAX_BYTES) {
+      console.warn(
+        `[algolia] connected_product_names cut for product ${productId}: kept ${out.length} of ${unique.length} names`,
+      );
+      break;
+    }
+    bytes += cost;
+    out.push(name);
   }
   return out;
 }
@@ -216,6 +295,16 @@ export type AlgoliaVendorRecord = z.infer<typeof AlgoliaVendorRecordSchema>;
  * (`mechanismRank()` in `./algolia`) that realizes the §7.3 mechanism priority —
  * Algolia `customRanking` can only sort by a numeric attribute, so the string
  * `mechanism_kind` alone can't drive ranking.
+ *
+ * Orientation (AECI-1939): on a `one-way` record, `source_*` is the product that
+ * SENDS and `target_*` the one that receives. Both writers (`toAlgoliaIntegration` /
+ * `toAlgoliaEvidencedPair` in `apps/api`, `buildIntegrationRecords` in
+ * `apps/datatool`) swap a stored `b_to_a` row's endpoints, for both row kinds.
+ * `bidirectional` and null records keep the stored order, which carries no flow
+ * claim. `direction` stays context-free (`one-way|bidirectional`, AECI-921), so the
+ * endpoint order is the only place the flow is recorded. The searchable-attribute
+ * order and the "Source product" / "Target product" facets read the same oriented
+ * fields. `docs/SEARCH_RANKING.md` §3.3.
  */
 export const AlgoliaIntegrationRecordSchema = z.object({
   objectID: z.string().uuid(),

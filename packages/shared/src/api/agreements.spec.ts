@@ -26,7 +26,8 @@ import {
   LEGAL_READER_KNOWN_VERSIONS,
   LEGAL_READER_UPCOMING_VERSIONS,
 } from './agreements';
-import { compareLegalVersions, legalEffectiveAtMs } from './legal-versions';
+import { compareLegalVersions } from './legal-versions';
+import { legalEffectiveAtMs } from './legal-moment';
 
 describe('LEGAL_AGREEMENT_KNOWN_VERSIONS (AECI-1500)', () => {
   it('ends with the current version of every agreement', () => {
@@ -98,7 +99,7 @@ describe('LEGAL_AGREEMENT_EFFECTIVE_ON (AECI-1677)', () => {
   // They may never count as acceptances of a version in force, so they stay null for good:
   // the effective-date change bumps to a new version instead.
   it.each([
-    ['vendor_terms', ['1.0', '1.1', '1.2', '1.3']],
+    ['vendor_terms', ['1.0', '1.1', '1.2', '1.3', '1.4']],
     ['managed_plan', ['1.0', '1.1']],
   ] as const)('keeps the draft versions of %s undated for good', (document, drafts) => {
     const map = LEGAL_AGREEMENT_EFFECTIVE_ON[document] as Record<string, string | null>;
@@ -118,6 +119,9 @@ describe('reader documents (AECI-1637)', () => {
       'managed_plan',
       'terms',
       'privacy',
+      // AECI-1969 (ruling 54): the two policies the Vendor Terms incorporate.
+      'listing_accuracy',
+      'review_guidelines',
     ]);
     for (const d of LEGAL_READER_DOCUMENTS) {
       expect(LEGAL_AGREEMENT_DOCUMENTS as readonly string[]).not.toContain(d);
@@ -155,7 +159,7 @@ describe('portalAcceptanceLabel (AECI-1677)', () => {
         .replace('the company named above', 'Bentley'),
     );
     expect(portalAcceptanceLabel('managed_plan', '1.2', 'Bentley')).toBe(
-      'I have read and accept the Managed plan agreement, version 1.2, on behalf of Bentley.',
+      'I have read and accept the Managed Plan Agreement, version 1.2, on behalf of Bentley.',
     );
   });
 });
@@ -166,5 +170,19 @@ describe('compareLegalVersions (AECI-1677)', () => {
     expect(compareLegalVersions('1.9', '1.10')).toBe(-1);
     expect(compareLegalVersions('1.3', '1.3.0')).toBe(0);
     expect(compareLegalVersions('2.0', '1.99')).toBe(1);
+  });
+});
+
+// AECI-1969: a published policy version is in force before bump day appends it to the known
+// list, so a claim made then must be able to record it.
+describe('isKnownLegalPolicyVersion', () => {
+  it('accepts a known version and the upcoming one, and nothing else', () => {
+    const upcoming = { listing_accuracy: { version: '1.2', effectiveOn: '2027-03-31' } };
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.0', upcoming)).toBe(true);
+    // AECI-2312 made 1.1 current, so a claim may record it with or without an upcoming one.
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.1')).toBe(true);
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.2', upcoming)).toBe(true);
+    expect(isKnownLegalPolicyVersion('review_guidelines', '1.2', upcoming)).toBe(false);
+    expect(isKnownLegalPolicyVersion('listing_accuracy', '1.2')).toBe(false);
   });
 });

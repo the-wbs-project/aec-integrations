@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
@@ -24,6 +25,17 @@ import { LICENSE_GRANT_REFERENCE_MAX } from '@aeci/shared/entitlements';
 import { formatTermDate } from '../../shared/term-date/format-term-date';
 import { AdminLicensesApi } from './admin-licenses-api';
 import type { BillingLicenseRow } from './billing-licenses-table';
+import { AecButton } from '../../shared/button/button';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
+import {
+  FIELD_ERROR_CLASS,
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
+import { VENDOR_ACTIONS_CLASS, VENDOR_FIELD_CLASS } from './vendor-console-classes';
+import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
 
 /** Which edits a license offers. Mirrors the API's refusals, so no button leads to one. */
 export interface LicenseRowActionSet {
@@ -78,6 +90,14 @@ type Mode = 'extend' | 'reference' | 'revoke';
  * Ended licenses offer nothing (no un-end). Stripe licenses offer only Revoke: Stripe
  * owns their term and invoice. One form open at a time.
  *
+ * ── FOCUS (AECI-1994) ───────────────────────────────────────────────────────
+ * Opening a form focuses its first field, and Cancel or Escape returns focus to the
+ * button that opened it. Escape does nothing while the request runs (AECI-2124). A refusal focuses its message, because the confirm button was disabled
+ * while the request ran and a disabled button drops focus. An extend or a reference
+ * change returns focus to its button (AECI-2001), unless the operator moved focus out of
+ * the cell while the request ran. A revoke leaves the row no action, so
+ * the host moves focus to the Subscriptions heading, if it was lost.
+ *
  * ── HOST-OWNED CHROME ───────────────────────────────────────────────────────
  * No heading and no live region, like `GrantLicensesControl`: `VendorDetail` owns
  * the page's `role="status"` region. Announcements leave through {@link announce};
@@ -85,6 +105,7 @@ type Mode = 'extend' | 'reference' | 'revoke';
  */
 @Component({
   selector: 'aec-license-row-actions',
+  imports: [AecButton, AecFormSubmit],
   templateUrl: './license-row-actions.html',
 })
 export class LicenseRowActions {
@@ -102,6 +123,14 @@ export class LicenseRowActions {
 
   protected readonly reasonMax = ADMIN_REASON_MAX;
   protected readonly referenceMax = LICENSE_GRANT_REFERENCE_MAX;
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  protected readonly hintClass = FIELD_HINT_CLASS;
+  protected readonly inputClass = FIELD_INPUT_CLASS;
+  protected readonly errorClass = FIELD_ERROR_CLASS;
+  protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
+  protected readonly failedClass = QUEUE_FAILED_CLASS;
+  protected readonly fieldClass = VENDOR_FIELD_CLASS;
+  protected readonly actionsClass = VENDOR_ACTIONS_CLASS;
 
   protected readonly license = computed(() => this.row().license);
   protected readonly actions = computed(() => licenseRowActions(this.license()));
@@ -123,9 +152,12 @@ export class LicenseRowActions {
   protected readonly failedMessage = signal('');
 
   private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly reasonInput = viewChild<ElementRef<HTMLTextAreaElement>>('reasonInput');
   private readonly firstField = viewChild<ElementRef<HTMLElement>>('firstField');
   private readonly triggers = viewChild<ElementRef<HTMLElement>>('triggers');
+  private readonly failedAlert = viewChild<ElementRef<HTMLElement>>('failedAlert');
 
   /** The earliest day the date input should offer: the day after the current end. */
   protected readonly minEnd = computed(() => licenseMinEndDay(this.license()));
@@ -161,13 +193,31 @@ export class LicenseRowActions {
     this.mode.set(null);
     this.failedMessage.set('');
     // Back to the button that opened the form.
+    if (mode) this.focusTriggerAfterRender(mode, false);
+  }
+
+  /** `onlyIfHeld`: a request's answer arrives late, so the operator may have moved on.
+   *  Then focus moves only if it was lost to the page body or is still in this cell. */
+  private focusTriggerAfterRender(mode: Mode, onlyIfHeld: boolean): void {
     afterNextRender(
-      () =>
+      () => {
+        if (onlyIfHeld) {
+          const active = this.document.activeElement;
+          const lost = !active || active === this.document.body;
+          if (!lost && !this.host.nativeElement.contains(active)) return;
+        }
         this.triggers()
           ?.nativeElement.querySelector<HTMLButtonElement>(`[data-mode="${mode}"]`)
-          ?.focus(),
+          ?.focus();
+      },
       { injector: this.injector },
     );
+  }
+
+  /** Escape is Cancel, except while the request runs: its answer needs the form. */
+  protected onEscape(event: Event): void {
+    event.stopPropagation();
+    if (!this.pending()) this.close();
   }
 
   protected onEndInput(event: Event): void {
@@ -214,11 +264,21 @@ export class LicenseRowActions {
     this.pending.set(true);
     try {
       const result = await this.api.updateLicense(this.license().id, input);
+      const mode = this.mode();
       this.mode.set(null);
+      // AECI-2001: an extend or a reference change leaves its button, so focus goes back
+      // to it, unless the operator moved elsewhere while the request ran. Registered
+      // before `changed`, so the host's heading fallback finds focus held. A revoke
+      // leaves the row no action: the host moves focus to the heading.
+      if (mode && mode !== 'revoke') this.focusTriggerAfterRender(mode, true);
       this.changed.emit(result);
       this.announce.emit(this.announcementFor(result));
     } catch (err) {
       this.failedMessage.set(licenseErrorMessage(err));
+      // The confirm button was disabled while the request ran, which drops focus.
+      afterNextRender(() => this.failedAlert()?.nativeElement.focus(), {
+        injector: this.injector,
+      });
     } finally {
       this.pending.set(false);
     }

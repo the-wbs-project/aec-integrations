@@ -16,14 +16,15 @@
  * `review_mirror_drift` (AECI-1455) compares each owned vendor's ownership record
  * with the review app's mirror of it, over the review app's versions read.
  *
- * All but **two** check the *catalog*. `arrival_cf_coverage` (AECI-868) and
- * `landing_cf_coverage` (AECI-876) check the *telemetry pipeline* instead, which is a
+ * All but **three** check the *catalog*. `arrival_cf_coverage` (AECI-868),
+ * `landing_cf_coverage` (AECI-876) and `browser_evidence_coverage` (AECI-1715, the
+ * browser report path) check the *telemetry pipeline* instead, which is a
  * deliberate widening of what this suite is for: the four-day arrival-metadata outage
  * the first one guards produced no error, no alert and no visibly wrong number, so
  * nothing but a nightly ratio could have caught it. See `arrival-coverage.ts` for the
  * full argument.
  *
- * The two are siblings, not duplicates — Cloudflare context reaches D1 down two
+ * The first two are siblings, not duplicates — Cloudflare context reaches D1 down two
  * independent paths, and each watches one. `arrival_cf_coverage` watches the SSR
  * arrival write into `page_views` (`PAGE_VIEW_CF_HEADERS`, a GET); `landing_cf_coverage`
  * watches the lead-capture write into `mailing_list` (`LANDING_CF_HEADERS`, a POST).
@@ -41,6 +42,8 @@
  */
 
 import {
+  BROWSER_EVIDENCE_VALUES,
+  isHeldRegionCountry,
   LEGAL_IN_FORCE_MAPS,
   legalEffectiveAtMs,
   legalPublishableUpcoming,
@@ -50,20 +53,27 @@ import {
   OwnershipVersionsResponseSchema,
   ownershipVersionsUrl,
   type OwnershipVersionEntry,
+  PAGE_VIEW_WRITERS,
   VENDOR_SUSPENSION_WINDOW_BUSINESS_DAYS,
 } from '@aeci/shared';
 import { mapWithConcurrency, WORKER_CONNECTION_LIMIT } from '@aeci/shared/concurrency';
 import { discardResponseBody } from '@aeci/shared/response-drain';
 
 import type { AlgoliaIndexDrift } from './algolia-drift';
+import type { AlgoliaLogoReader, LogoEntity } from './algolia-unclaimed-logo';
 import { ARRIVAL_CF_COVERAGE_MIN, readArrivalCfCoverage } from './arrival-coverage';
 import { businessWindowEnd } from './business-days';
+import { readRestoresDue } from './dmca-notices';
 import { fieldHideDues } from './field-hide-dues';
+import { hideMasksSql } from './field-hides';
 import { textAsc } from './collation';
 import { HOME_STATS_WATERMARK_KEYS } from './home-stats';
+import { ACCOUNT_DELETED_ACTION, VENDOR_DELETED_ACTION } from './legal-retention-prune';
 import { liveLicenseCountSql } from './license';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { mirrorSchemaVersion, OWNERSHIP_SYNC_TIMEOUT_MS } from './ownership-sync';
+import { listPendingRetractions } from './pair-contest-retractions';
+import { checkApiCacheDrift, type ApiCacheDriftDeps } from './api-cache-drift';
 import {
   and,
   asc,
@@ -79,6 +89,7 @@ import {
   or,
   sql,
   inArray,
+  type SQL,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 
@@ -92,6 +103,8 @@ import {
   listingHides,
   mailingList,
   ownershipSyncDeliveries,
+  pageViews,
+  planChangeSnapshots,
   products,
   productVendors,
   reviews,
@@ -104,6 +117,7 @@ import {
   vendors,
   vendorSuspensions,
   vendorTerminationRefunds,
+  syncServicePairVetoes,
 } from '../db/schema';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -154,6 +168,35 @@ export const LANDING_CF_COVERAGE_MIN = 0.9;
  */
 export const LANDING_CF_COVERAGE_MIN_ROWS = 10;
 
+/**
+ * The minimum share of a day's Turnstile-pass arrivals that must carry a browser
+ * report before `browser_evidence_coverage` fails (AECI-1715).
+ *
+ * **A starting value, not a ruling.** No production day has been measured yet. AECI-1715
+ * records the first production reading, and the floor moves to fit it. Some loss is
+ * expected: a tab closed before the report, a blocker on our own endpoint. Read it with
+ * {@link BROWSER_EVIDENCE_COVERAGE_MIN_ROWS}.
+ */
+export const BROWSER_EVIDENCE_COVERAGE_MIN = 0.8;
+
+/**
+ * Below this many Turnstile-pass arrivals in the day, `browser_evidence_coverage`
+ * reports "nothing to measure" and passes (AECI-1715).
+ *
+ * **A starting value, not a ruling**, recorded with the first production reading on
+ * AECI-1715. Twenty lets four missing reports pass at the 0.8 floor, so one odd row
+ * never fails a quiet day.
+ */
+export const BROWSER_EVIDENCE_COVERAGE_MIN_ROWS = 20;
+
+/**
+ * Whether this tier captures the browser report (AECI-1715). Only `"true"` counts.
+ * Mirrors the SSR Worker's var of the same name, which the API cannot read.
+ */
+export function browserEvidenceCaptureEnabled(env: Pick<Env, 'BROWSER_EVIDENCE_ENABLED'>): boolean {
+  return env.BROWSER_EVIDENCE_ENABLED === 'true';
+}
+
 export type DataQualitySeverity = 'error' | 'warn' | 'info';
 
 /** The raw finding a single check returns (before id/label/severity are attached). */
@@ -165,6 +208,9 @@ export interface CheckFinding {
   note?: string;
   /** True when the check was deliberately not run (e.g. drift with no creds). */
   skipped?: boolean;
+  /** The gauge value when it is not one per line: a check that reports a row count in
+   *  one summary line (AECI-1914). Defaults to `lines.length`. */
+  count?: number;
 }
 
 /** A single check's outcome, ready for the digest + the `aeci.data_quality.check` gauge. */
@@ -193,9 +239,19 @@ export interface DataQualityDeps {
   /** Reuse of the AECI-140 drift count (`findAlgoliaIndexDrift`). `undefined` →
    *  `algolia_index_drift` is skipped (no Algolia creds — the local default). */
   runDrift?: () => Promise<AlgoliaIndexDrift[]>;
+  /** The `algolia_unclaimed_logo` reader (AECI-1867, `createUnclaimedLogoReader`).
+   *  `undefined` → that check is skipped (no Algolia creds — the local default). */
+  unclaimedLogoReader?: AlgoliaLogoReader;
   /** The `review_mirror_drift` wiring (AECI-1455). `undefined` → that check is
    *  skipped. Production builds it in `review-mirror-drift-deps.ts`. */
   reviewMirror?: ReviewMirrorDriftDeps;
+  /** Whether the tier captures the browser report (`browserEvidenceCaptureEnabled`,
+   *  AECI-1715). Absent or false → `browser_evidence_coverage` is skipped. */
+  browserEvidenceEnabled?: boolean;
+  /** The `api_cache_drift` wiring (AECI-2259): reads through the API cache and fresh.
+   *  `undefined` → that check is skipped. Only the nightly job builds it, from the
+   *  `CachedReads` loopback (`apiCacheDriftDepsFrom`). */
+  apiCacheDrift?: ApiCacheDriftDeps;
 }
 
 /**
@@ -290,10 +346,14 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
       entityId: fieldHides.entityId,
       field: fieldHides.field,
       receivedAt: fieldHides.receivedAt,
+      masks: sql<number>`${hideMasksSql()}`,
     })
     .from(fieldHides)
     .where(
       and(
+        // Every uncleared hide, including one a new value ended (AECI-2315). A new value
+        // is not a recorded decision: it stays on this list until an admin records what
+        // AECi decided (Restore, which closes it as `corrected`) or a status reply.
         isNull(fieldHides.clearedAt),
         // Exact actions and the hide's own entity, so the probe rides
         // `audit_log_entity_idx` instead of scanning the log.
@@ -310,9 +370,43 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
   return {
     lines: rows.flatMap((r) => {
       const due = fieldHideDues(r.receivedAt).decideDue;
+      const ended = r.masks ? '' : ' (the value has since changed: record the decision)';
       return nowMs >= Date.parse(due)
-        ? [`${r.entityType} ${r.entityId} field ${r.field}: decision was due ${due}`]
+        ? [`${r.entityType} ${r.entityId} field ${r.field}: decision was due ${due}${ended}`]
         : [];
+    }),
+  };
+}
+
+/**
+ * An accepted "not offered" report whose pair still has a live listing AECi holds, past
+ * its retract-by date (AECI-2270, `ADMIN_PANEL_SPEC.md` §5.12). The Listing Accuracy
+ * Policy promises the pair is off the public site within five business days of the
+ * accept, and promote owns an AECi-held row, so only a review-app retraction removes it.
+ * It reads `listPendingRetractions`, the list `/admin/contests` shows under "To retract
+ * in the review app", so the digest and the screen's "Overdue" chip agree. Severity
+ * `error`: a listing reported as not offered is still public and a promise is late. Not
+ * a seed obligation in practice: no seed writes a pair contest.
+ */
+export async function checkPairContestRetractionOverdue(db: Db, now: Date): Promise<CheckFinding> {
+  const nowMs = now.getTime();
+  const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+  const name = (p: { name: string } | null): string => p?.name ?? '(missing product)';
+  return {
+    lines: (await listPendingRetractions(db)).flatMap((r) => {
+      const dueMs = Date.parse(r.retract_by!);
+      // Strictly past, as the screen's "Overdue" chip (`retractOverdue`).
+      if (nowMs <= dueMs) return [];
+      const days = Math.max(1, Math.ceil((nowMs - dueMs) / DAY_MS));
+      const listings = (r.key_rows ?? [])
+        .filter((k) => k.held === 'aeci' && !k.retired)
+        .map((k) => `${k.anchor} ${k.id}`)
+        .join(', ');
+      return [
+        `${name(r.pair.connector)} between ${name(r.pair.product_a)} and ${name(r.pair.product_b)}: ` +
+          `${listings}, retract by ${nyDate.format(new Date(dueMs - 1))}, ` +
+          `${days} ${days === 1 ? 'day' : 'days'} overdue`,
+      ];
     }),
   };
 }
@@ -571,7 +665,9 @@ export async function checkDuplicatePageTitles(db: Db): Promise<CheckFinding> {
 export async function checkDefaultMetaDescription(db: Db): Promise<CheckFinding> {
   // SQLite's one-argument `trim` strips spaces only. The web collapses every `\s`,
   // so a newline-only blurb is blank there and must be blank here.
-  const blank = (col: typeof products.description | typeof vendors.description) =>
+  const blank = (
+    col: typeof products.description | typeof products.summary | typeof vendors.description,
+  ) =>
     or(
       isNull(col),
       eq(sql`trim(${col}, ' ' || char(9) || char(10) || char(11) || char(12) || char(13))`, ''),
@@ -587,7 +683,9 @@ export async function checkDefaultMetaDescription(db: Db): Promise<CheckFinding>
       .from(products)
       .where(
         and(
+          // AECI-2198: rung 3 is `summary ?? description`.
           blank(products.description),
+          blank(products.summary),
           eq(products.integrationCount, 0),
           sql`not (${products.productRole} = 'connector' and ${powersLiveEdge})`,
         ),
@@ -680,6 +778,132 @@ export async function checkAlgoliaDrift(
       (r) =>
         `${r.indexName}: database ${r.database} vs algolia ${r.algolia} (${r.drift > 0 ? '+' : ''}${r.drift})`,
     ),
+  };
+}
+
+/** The claimed test of `isVendorClaimed` (`claimed-vendors.ts`) as SQL on alias `cv`. */
+const CLAIMED_CV_SQL = sql`cv.owned_at IS NOT NULL AND cv.claim_ended_at IS NULL`;
+
+/**
+ * Unclaimed listings whose search record still carries a logo (AECI-1867). Search
+ * shows a logo only while claimed (AECI-1618, DESIGN.md §5 "Unclaimed note", counsel's
+ * ruling 9), and `/search` trusts the record. The builders already null the field, so
+ * a finding is a record the nightly sync has not rebuilt since the rule or the claim
+ * changed.
+ *
+ * Every unclaimed id is a candidate, not only those with a stored logo: a record can
+ * hold a logo D1 no longer has. An id with no record is not a finding. A vendor is
+ * claimed when `owned_at` is set and `claim_ended_at` is null; a product when any
+ * linked vendor is, which is `claimedProductExtra`. Severity `error`: a public page
+ * breaks a counsel ruling. The fix is the watermark reset for that entity
+ * (`docs/SEARCH_RANKING.md` §1.2).
+ */
+export async function checkAlgoliaUnclaimedLogo(
+  db: Db,
+  reader?: AlgoliaLogoReader,
+): Promise<CheckFinding> {
+  if (!reader) {
+    return { lines: [], skipped: true, note: 'skipped — Algolia credentials not configured' };
+  }
+  const unclaimedProducts = await db
+    .select({ id: products.id, slug: products.slug })
+    .from(products)
+    .where(
+      sql`NOT EXISTS (SELECT 1 FROM product_vendors cpv JOIN vendors cv ON cv.id = cpv.vendor_id WHERE cpv.product_id = ${products.id} AND ${CLAIMED_CV_SQL})`,
+    )
+    .orderBy(asc(products.slug));
+  const unclaimedVendors = await db
+    .select({ id: vendors.id, slug: vendors.slug })
+    .from(vendors)
+    .where(or(isNull(vendors.ownedAt), isNotNull(vendors.claimEndedAt)))
+    .orderBy(asc(vendors.slug));
+
+  const lines: string[] = [];
+  const candidates: Array<[LogoEntity, Array<{ id: string; slug: string }>]> = [
+    ['products', unclaimedProducts],
+    ['vendors', unclaimedVendors],
+  ];
+  let checked = 0;
+  for (const [entity, rows] of candidates) {
+    if (rows.length === 0) continue;
+    const slugOf = new Map(rows.map((r) => [r.id, r.slug]));
+    const indexed = await reader.logos(
+      entity,
+      rows.map((r) => r.id),
+    );
+    checked += indexed.length;
+    for (const r of indexed) {
+      if (!r.logoUrl) continue;
+      lines.push(
+        `${reader.indexName(entity)}: ${slugOf.get(r.objectID) ?? r.objectID} carries a logo`,
+      );
+    }
+  }
+  return { lines, note: `read ${checked} unclaimed record(s)` };
+}
+
+/** "Some joined vendor owns this product" as SQL, the owned test of `loadOwnedProductIds`. */
+const PRODUCT_HAS_OWNER_SQL = sql`EXISTS (SELECT 1 FROM product_vendors opv JOIN vendors ov ON ov.id = opv.vendor_id WHERE opv.product_id = ${products.id} AND ov.owned_at IS NOT NULL)`;
+
+/**
+ * Vendor-maintained records that no vendor owns (AECI-1908, `STAGE_2_ATTESTATIONS_SPEC.md`
+ * §13.9). Every write that sets `maintained_by = 'vendor'` on a product or vendor needs a
+ * seat, and a seat means `owned_at` is set. The return to AECi and Terminate clear
+ * `owned_at` and reset the marker in the same batch (a ban of the last seat is refused
+ * since AECI-1623). So a finding is a vendor save that committed just after one of those
+ * (vendor writes carry no commit-time seat sentinel), or a hand edit. A product counts as
+ * owned when any joined vendor owns it, which is the return's own co-owner rule.
+ *
+ * A claim end is not a finding. A last-seat revoke or an erasure sets `claim_ended_at`
+ * and keeps `owned_at` and the marker on purpose (ADR 0042 decision 3, ADR 0051
+ * decision 1), and the promote fence keys on the marker. Those rows are counted in the
+ * note only. The public record line already reads the AECi form on an unclaimed
+ * listing (AECI-1666). Severity `warn`. The fix is an ops script that sets
+ * `maintained_by = 'aeci'` on the row, with its audit row.
+ */
+export async function checkMaintainedByWithoutOwner(db: Db): Promise<CheckFinding> {
+  const unownedVendors = await db
+    .select({ slug: vendors.slug, name: vendors.companyName })
+    .from(vendors)
+    .where(and(eq(vendors.maintainedBy, 'vendor'), isNull(vendors.ownedAt)))
+    .orderBy(textAsc(vendors.companyName), asc(vendors.slug));
+  const unownedProducts = await db
+    .select({ slug: products.slug, name: products.name })
+    .from(products)
+    .where(and(eq(products.maintainedBy, 'vendor'), sql`NOT ${PRODUCT_HAS_OWNER_SQL}`))
+    .orderBy(textAsc(products.name), asc(products.slug));
+
+  const [frozenVendors] = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(vendors)
+    .where(
+      and(
+        eq(vendors.maintainedBy, 'vendor'),
+        isNotNull(vendors.ownedAt),
+        isNotNull(vendors.claimEndedAt),
+      ),
+    );
+  const [frozenProducts] = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(products)
+    .where(
+      and(
+        eq(products.maintainedBy, 'vendor'),
+        PRODUCT_HAS_OWNER_SQL,
+        sql`NOT EXISTS (SELECT 1 FROM product_vendors cpv JOIN vendors cv ON cv.id = cpv.vendor_id WHERE cpv.product_id = ${products.id} AND ${CLAIMED_CV_SQL})`,
+      ),
+    );
+
+  return {
+    lines: [
+      ...unownedVendors.map(
+        (r) => `vendor ${r.name} (${r.slug}) is vendor-maintained but not owned`,
+      ),
+      ...unownedProducts.map(
+        (r) => `product ${r.name} (${r.slug}) is vendor-maintained but no vendor owns it`,
+      ),
+    ],
+    note: `${frozenVendors?.n ?? 0} vendor(s) and ${frozenProducts?.n ?? 0} product(s) frozen by a claim end (by design, ADR 0051)`,
   };
 }
 
@@ -819,6 +1043,65 @@ export async function checkVendorSuspensionPastWindow(db: Db, now: Date): Promis
   };
 }
 
+/**
+ * An open counter-notice that needs the operator (AECI-1944): its restore is overdue, its
+ * restore window is open, or it was never forwarded to the complainant. The Terms promise
+ * to forward a counter-notice promptly and to restore 10 to 14 business days after it
+ * arrives (17 U.S.C. 512(g)). `/admin/dmca` was the only place that said so, and only to
+ * an operator who opened it. `readRestoresDue` is the predicate the Overview strip reads
+ * too. Lines carry ids and dates only, never the sender's name or contact details,
+ * because the digest is an email. `error`: a statutory deadline is running. No seed
+ * writes `dmca_notices`, so a seeded database is clean.
+ */
+export async function checkDmcaRestoreDue(db: Db, now: Date): Promise<CheckFinding> {
+  const due = await readRestoresDue(db, now);
+  return {
+    lines: due.map((d) => {
+      const closed = d.closedAt ? ', closed with no outcome recorded' : '';
+      const label = `Counter-notice ${d.id} (notice ${d.noticeId ?? 'none'}${closed})`;
+      switch (d.clock.state) {
+        case 'overdue':
+          return `${label} — overdue, restore was due by ${d.clock.due_on}`;
+        case 'restore_window_open':
+          return `${label} — restore window open, restore by ${d.clock.due_on}`;
+        case 'awaiting_forward':
+          return d.pastDeadline
+            ? `${label} — never forwarded to the complainant, and the restore was due by ${d.clock.due_on}`
+            : `${label} — not yet forwarded to the complainant, restore due by ${d.clock.due_on}`;
+      }
+    }),
+  };
+}
+
+/**
+ * A plan-change ranking snapshot still unwritten 24 hours after it was due (AECI-1621,
+ * ADR 0056). The 15-minute sweep retries a failed row on every run, so a row this late
+ * means the sweep keeps failing it or has stopped. The evidence the Terms rely on is
+ * then missing for that product, so it is `error`. No seed writes the table.
+ */
+export async function checkPlanSnapshotOverdue(db: Db, now: Date): Promise<CheckFinding> {
+  const cutoff = new Date(now.getTime() - DAY_MS).toISOString();
+  const rows = await db
+    .select({
+      productId: planChangeSnapshots.productId,
+      kind: planChangeSnapshots.kind,
+      phase: planChangeSnapshots.phase,
+      dueAt: planChangeSnapshots.dueAt,
+      attempts: planChangeSnapshots.attempts,
+      lastError: planChangeSnapshots.lastError,
+    })
+    .from(planChangeSnapshots)
+    .where(and(isNull(planChangeSnapshots.r2Key), lt(planChangeSnapshots.dueAt, cutoff)))
+    .orderBy(asc(planChangeSnapshots.dueAt), asc(planChangeSnapshots.id));
+  return {
+    lines: rows.map(
+      (r) =>
+        `${r.productId} ${r.kind}/${r.phase} due ${r.dueAt}, ${r.attempts} attempts` +
+        (r.lastError ? ` (${r.lastError.slice(0, 120)})` : ''),
+    ),
+  };
+}
+
 /** A termination refund not settled a day after it was written (AECI-1623). A `failed` or
  *  stranded `pending` row is money the vendor is owed. `manual` is the operator's to pay. */
 export async function checkTerminationRefundUnsettled(db: Db, now: Date): Promise<CheckFinding> {
@@ -904,6 +1187,72 @@ export async function checkRetiredIntegrationsUnclaimed(db: Db): Promise<CheckFi
         (r) =>
           `${r.name ?? '(unnamed)'} (${r.id}, connector_evidenced_pairs) retired ${r.retiredAt}, not vendor-held`,
       ),
+    ],
+  };
+}
+
+/**
+ * An edge row whose `vetoed_at` disagrees with `sync_service_pair_vetoes` (AECI-2042).
+ * The rule is key-wide: EVERY row on a veto's pair key (connector, A, B), in either
+ * table, carries the earliest open veto on that key's `filed_at`, or NULL when none is
+ * open. A pair row is on the key by its (connector, A, B); an `integrations` row by its
+ * `powered_by_product_id` and its two endpoints in either order. The veto, withdraw and
+ * lift batches keep every row on the key in step in the same batch, so any row here is
+ * a write that bypassed them: a row with `vetoed_at` set and no veto in force on its key
+ * is hidden for no reason, and a row with a veto in force on its key and `vetoed_at`
+ * NULL is on the public site against an endpoint vendor's veto. That includes a second
+ * row on a vetoed key beside the row the veto was filed on, and a row left on the key
+ * after the vetoed row was deleted. A veto does not need a vendor-held row (an endpoint
+ * vendor may veto an AECi-seeded pair), so this check, not
+ * `retired_integration_unclaimed`, is its invariant.
+ */
+export async function checkVetoedAtMismatch(db: Db): Promise<CheckFinding> {
+  const v = syncServicePairVetoes;
+  // The earliest open veto on the row's own key, correlated on the outer row. An
+  // `integrations` row with no connector matches no veto, so its expected value is NULL.
+  const intExpected = sql<
+    string | null
+  >`(SELECT min(${v.filedAt}) FROM ${v} WHERE ${v.endedAt} IS NULL AND ${v.connectorProductId} = ${integrations.poweredByProductId} AND ${v.productAId} = min(${integrations.sourceProductId}, ${integrations.targetProductId}) AND ${v.productBId} = max(${integrations.sourceProductId}, ${integrations.targetProductId}))`;
+  const pairExpected = sql<
+    string | null
+  >`(SELECT min(${v.filedAt}) FROM ${v} WHERE ${v.endedAt} IS NULL AND ${v.connectorProductId} = ${connectorEvidencedPairs.connectorProductId} AND ${v.productAId} = ${connectorEvidencedPairs.productAId} AND ${v.productBId} = ${connectorEvidencedPairs.productBId})`;
+  const rows = await db
+    .select({
+      id: integrations.id,
+      name: integrations.name,
+      vetoedAt: integrations.vetoedAt,
+      expected: intExpected,
+    })
+    .from(integrations)
+    .where(sql`ifnull(${integrations.vetoedAt}, '') <> ifnull(${intExpected}, '')`)
+    .orderBy(asc(integrations.id));
+  const pairs = await db
+    .select({
+      id: connectorEvidencedPairs.id,
+      name: connectorEvidencedPairs.name,
+      vetoedAt: connectorEvidencedPairs.vetoedAt,
+      expected: pairExpected,
+    })
+    .from(connectorEvidencedPairs)
+    .where(sql`ifnull(${connectorEvidencedPairs.vetoedAt}, '') <> ifnull(${pairExpected}, '')`)
+    .orderBy(asc(connectorEvidencedPairs.id));
+  const line = (
+    table: string,
+    r: { id: string; name: string | null; vetoedAt: string | null; expected: string | null },
+  ) => {
+    const label = `${r.name ?? '(unnamed)'} (${r.id}${table})`;
+    if (r.expected === null) {
+      return `${label} is hidden as vetoed, but no veto is in force on its pair`;
+    }
+    if (r.vetoedAt === null) {
+      return `${label} has a veto in force on its pair, but is on the public site`;
+    }
+    return `${label} carries vetoed_at ${r.vetoedAt}, but the earliest veto in force on its pair was filed ${r.expected}`;
+  };
+  return {
+    lines: [
+      ...rows.map((r) => line('', r)),
+      ...pairs.map((r) => line(', connector_evidenced_pairs', r)),
     ],
   };
 }
@@ -1087,6 +1436,122 @@ export async function checkLandingCfCoverage(db: Db, now: Date): Promise<CheckFi
         `${pct(LANDING_CF_COVERAGE_MIN)} floor. The landing write lost request.cf; check ` +
         `withForwardedLandingCf on the SSR /api/* passthrough (AECI-876). This path is a POST, ` +
         `so the AECI-868 cache-gateway cf override is NOT the cause.`,
+    ],
+    note: observed,
+  };
+}
+
+/**
+ * `browser_evidence_coverage` (AECI-1715, epic AECI-1711): the share of yesterday's
+ * Turnstile-pass arrivals that carry a browser report.
+ *
+ * The third check here that watches the telemetry pipeline rather than the catalog.
+ *
+ * ─── What it measures ──────────────────────────────────────────────────────
+ *
+ * An `ssr-arrival` row starts with `browser_evidence` NULL. The browser upgrades it to
+ * `ran` or `interacted` with `POST /api/page-views/browser-evidence`, matched on the
+ * page load's `cf_ray` (AECI-1713). If that report path breaks, every arrival stays
+ * NULL, nothing errors, and the human floor reads zero.
+ *
+ * **The denominator is Turnstile-pass arrivals**, because a `pass` verdict proves our
+ * page script ran in that page load. Every row in it should have reported, so a gap is
+ * the report path, not the visitors. Crawlers that never run the script never reach
+ * the denominator, which is why the raw arrival count would be the wrong base.
+ *
+ * Rows that could not report by design are out of both numbers: a privacy-signal row
+ * (DNT or GPC, the column is never collected) and a held-region row
+ * (`isHeldRegionCountry`, which also holds an unknown country). Those are "not
+ * collected", never "no report arrived" (AECI-1711).
+ *
+ * ─── Scope decisions ───────────────────────────────────────────────────────
+ *
+ * - **The previous UTC day**, `[00:00, 24:00)`, not the last 24 h, so the reading names
+ *   one calendar day and matches the day the human floor will be reported for.
+ * - **Grouped by country, filtered in code.** One SELECT groups the population by
+ *   `cf_country`, and `isHeldRegionCountry` drops held groups. That keeps the hold rule
+ *   in one place (`@aeci/shared`) and binds no country list, so D1's bound-parameter
+ *   limit never applies. A day has at most a few hundred country groups.
+ * - **Not applicable when capture is off** (`browserEvidenceEnabled` false): the check
+ *   reports `skipped`, not a pass. The tier says so explicitly with
+ *   `BROWSER_EVIDENCE_ENABLED` rather than the check inferring it from recent rows,
+ *   because an inference goes silent exactly when capture breaks entirely.
+ * - **Read-only, and unaudited.** `page_views` is log-class under ADR 0022, and this is
+ *   a `SELECT`.
+ *
+ * Severity is `warn`: a failing day loses evidence the floor is built on, but no
+ * catalog row is wrong and no visitor sees anything. Its `count` is 1 when tripped, not
+ * a row count, for the reason {@link checkArrivalCfCoverage} gives.
+ */
+export async function checkBrowserEvidenceCoverage(
+  db: Db,
+  now: Date,
+  captureEnabled: boolean,
+): Promise<CheckFinding> {
+  if (!captureEnabled) {
+    return {
+      lines: [],
+      skipped: true,
+      note: 'skipped — BROWSER_EVIDENCE_ENABLED is not "true" on this tier, so no browser report is captured',
+    };
+  }
+
+  const dayEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const dayStart = new Date(dayEnd.getTime() - DAY_MS);
+  const day = dayStart.toISOString().slice(0, 10);
+
+  // One grouped scan, so the numerator and the denominator come from the same read.
+  const groups = await db
+    .select({
+      country: pageViews.cfCountry,
+      arrivals: count(),
+      // SUM over zero rows is NULL in SQLite; a group always has a row, but coerce anyway.
+      withEvidence: sql<number | null>`sum(case when ${inArray(
+        pageViews.browserEvidence,
+        BROWSER_EVIDENCE_VALUES,
+      )} then 1 else 0 end)`,
+    })
+    .from(pageViews)
+    .where(
+      and(
+        eq(pageViews.writerProvenance, PAGE_VIEW_WRITERS.ssrArrival),
+        eq(pageViews.turnstileVerdict, 'pass'),
+        eq(pageViews.privacySignal, false),
+        gte(pageViews.createdAt, dayStart.toISOString()),
+        lt(pageViews.createdAt, dayEnd.toISOString()),
+      ),
+    )
+    .groupBy(pageViews.cfCountry);
+
+  let arrivals = 0;
+  let withEvidence = 0;
+  for (const g of groups) {
+    if (isHeldRegionCountry(g.country)) continue;
+    arrivals += Number(g.arrivals ?? 0);
+    withEvidence += Number(g.withEvidence ?? 0);
+  }
+
+  if (arrivals < BROWSER_EVIDENCE_COVERAGE_MIN_ROWS) {
+    return {
+      lines: [],
+      note:
+        `${arrivals} Turnstile-pass arrivals on ${day}, below the ` +
+        `${BROWSER_EVIDENCE_COVERAGE_MIN_ROWS}-row minimum — nothing to measure`,
+    };
+  }
+
+  const coverage = withEvidence / arrivals;
+  const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
+  const observed =
+    `${withEvidence}/${arrivals} Turnstile-pass arrivals on ${day} carry a browser report ` +
+    `(${pct(coverage)}, floor ${pct(BROWSER_EVIDENCE_COVERAGE_MIN)})`;
+  if (coverage >= BROWSER_EVIDENCE_COVERAGE_MIN) return { lines: [], note: observed };
+
+  return {
+    lines: [
+      `Only ${pct(coverage)} of Turnstile-pass arrivals on ${day} carried a browser report ` +
+        `(${withEvidence} of ${arrivals}), below the ${pct(BROWSER_EVIDENCE_COVERAGE_MIN)} floor. ` +
+        `See "Browser evidence coverage" in docs/runbooks/alerts.md.`,
     ],
     note: observed,
   };
@@ -1353,6 +1818,85 @@ export async function checkLegalAgreementDateMoved(
   return { lines };
 }
 
+/**
+ * `acceptance_without_retention_date` (AECI-1914, rulings 48 and 50): agreement
+ * acceptances and license grants the legal retention prune can never date, so would keep
+ * forever. Ruling 50 makes it a count at warning severity: the number of acceptance rows
+ * plus the number of grant rows whose vendor has no `vendors` row and no `vendor.deleted`
+ * audit row (`VENDOR_DELETED_ACTION`), the record arm D of `lib/legal-retention-prune.ts`
+ * dates the six years from. It names no vendor id: one summary line, and the gauge reads
+ * the row count. Only `lib/retract-vendor.ts` deletes a vendor, and it writes that
+ * row in the same batch, so a finding is a hand delete or an audit row lost another way.
+ * The fix is an ops script that writes the missing `vendor.deleted` row with the best
+ * known deletion date, never a migration.
+ *
+ * AECI-1718 adds Terms of Service acceptances (`terms_acceptances`) whose profile row is gone
+ * with no `account.deleted` audit row (`ACCOUNT_DELETED_ACTION`), the record the Terms part
+ * of the prune dates the six years from (Chris's ruling 2 of 2026-11-19). Only
+ * `DELETE /api/account` deletes a profile, and it writes that row in the same batch, so a
+ * finding is again a hand delete. The fix is an ops script that writes the missing
+ * `account.deleted` row with the best known deletion date.
+ *
+ * The note counts NULL-vendor claim acceptances whose claim was approved (`resolved`). The
+ * approval batch links the vendor (`linkClaimAcceptanceStatements`), so such a row is a
+ * linking defect. Arm B keeps it, because only a rejected claim dates it. `warn`, and a
+ * seeded database is clean: the seed deletes no vendor and links every approved claim.
+ */
+export async function checkAcceptanceWithoutRetentionDate(db: Db): Promise<CheckFinding> {
+  const undated = (
+    vendorId: SQL,
+  ) => sql`NOT EXISTS (SELECT 1 FROM "vendors" "rd_v" WHERE "rd_v"."id" = ${vendorId})
+    AND NOT EXISTS (
+      SELECT 1 FROM "audit_log" "rd_a"
+      WHERE "rd_a"."entity_type" = 'vendor'
+        AND "rd_a"."entity_id" = ${vendorId}
+        AND "rd_a"."action" = ${VENDOR_DELETED_ACTION}
+    )`;
+  const [row] = await db.all<{ acceptances: number; grants: number; terms: number }>(sql`
+    SELECT
+      (SELECT count(*) FROM "agreement_acceptances" "rd_x"
+       WHERE "rd_x"."vendor_id" IS NOT NULL AND ${undated(sql`"rd_x"."vendor_id"`)}) AS "acceptances",
+      (SELECT count(*) FROM "license_grants" "rd_g"
+       WHERE ${undated(sql`"rd_g"."vendor_id"`)}) AS "grants",
+      (SELECT count(*) FROM "terms_acceptances" "rd_t"
+       WHERE NOT EXISTS (SELECT 1 FROM "profiles" "rd_p" WHERE "rd_p"."id" = "rd_t"."profile_id")
+         AND NOT EXISTS (
+           SELECT 1 FROM "audit_log" "rd_ta"
+           WHERE "rd_ta"."entity_type" = 'profile'
+             AND "rd_ta"."entity_id" = "rd_t"."profile_id"
+             AND "rd_ta"."action" = ${ACCOUNT_DELETED_ACTION}
+         )) AS "terms"
+  `);
+  const acceptances = Number(row?.acceptances ?? 0);
+  const grants = Number(row?.grants ?? 0);
+  const terms = Number(row?.terms ?? 0);
+  const count = acceptances + grants + terms;
+  const [unlinked] = await db.all<{ n: number }>(sql`
+    SELECT count(*) AS "n" FROM "agreement_acceptances" "ul_a"
+    JOIN "vendor_requests" "ul_r" ON "ul_r"."id" = "ul_a"."vendor_request_id"
+    WHERE "ul_a"."vendor_id" IS NULL
+      AND "ul_a"."billing_account_id" IS NULL
+      AND "ul_r"."kind" = 'claim'
+      AND "ul_r"."status" = 'resolved'
+  `);
+  return {
+    lines: [
+      ...(acceptances + grants > 0
+        ? [
+            `${acceptances} acceptance(s) and ${grants} grant(s) name a vendor with no vendor row and no vendor.deleted record, so they can never be pruned`,
+          ]
+        : []),
+      ...(terms > 0
+        ? [
+            `${terms} Terms acceptance(s) name a profile with no profile row and no account.deleted record, so they can never be pruned`,
+          ]
+        : []),
+    ],
+    count,
+    note: `${Number(unlinked?.n ?? 0)} acceptance(s) of an approved claim with no vendor linked (kept until linked)`,
+  };
+}
+
 // ───────────────────────────── registry + orchestrator ───────────────────────
 
 interface CheckSpec {
@@ -1364,7 +1908,9 @@ interface CheckSpec {
 
 /** The checks in digest order (§23.1, less the two AECI-592 retired, plus the
  *  AECI-609 and AECI-1354 mirror guards, the AECI-868 telemetry tripwire and the
- *  AECI-1455 review-app mirror drift). Severity
+ *  AECI-1455 review-app mirror drift, the AECI-1715 browser report tripwire and the
+ *  AECI-1908 maintenance-marker guard, the AECI-1914 retention-date guard and the AECI-1944
+ *  copyright restore clock). Severity
  *  drives the digest grouping and is informational on the gauge. */
 export const CHECKS: CheckSpec[] = [
   {
@@ -1441,6 +1987,22 @@ export const CHECKS: CheckSpec[] = [
     run: ({ runDrift }) => checkAlgoliaDrift(runDrift),
   },
   {
+    id: 'algolia_unclaimed_logo',
+    label: 'Unclaimed listings whose search record still carries a logo',
+    // `error`: search shows a logo counsel's ruling 9 keeps to the listing's own page
+    // (AECI-1867). Skipped without Algolia creds, so a seeded database is clean.
+    severity: 'error',
+    run: ({ db, unclaimedLogoReader }) => checkAlgoliaUnclaimedLogo(db, unclaimedLogoReader),
+  },
+  {
+    id: 'maintained_by_without_owner',
+    label: 'Vendor-maintained products and vendors that no vendor owns',
+    // `warn`: the public record line already reads the AECi form on an unclaimed
+    // listing (AECI-1666), so a finding is stored drift, not a wrong page (AECI-1908).
+    severity: 'warn',
+    run: ({ db }) => checkMaintainedByWithoutOwner(db),
+  },
+  {
     id: 'license_mirror_drift',
     label: 'Vendors whose `verified` flag disagrees with their live licenses',
     // `error` since AECI-1355: plan resolution reads licenses, so drift here
@@ -1448,6 +2010,17 @@ export const CHECKS: CheckSpec[] = [
     // shipped at `warn` (AECI-1354) because it deployed before the back-fill.
     severity: 'error',
     run: ({ db }) => checkLicenseMirrorDrift(db),
+  },
+  {
+    id: 'api_cache_drift',
+    label: 'Cached product or pair API reads that differ from a fresh build',
+    // `warn`: a stale cached read is wrong but self-healing (the check purges it, and
+    // the 24 h TTL caps it). A finding names a writer whose purge missed a tag.
+    severity: 'warn',
+    run: async ({ db, apiCacheDrift }) =>
+      apiCacheDrift
+        ? checkApiCacheDrift(db, apiCacheDrift)
+        : { lines: [], skipped: true, note: 'no CachedReads loopback in this run' },
   },
   {
     id: 'plan_end_mirror_drift',
@@ -1478,6 +2051,15 @@ export const CHECKS: CheckSpec[] = [
     label: 'Retired integrations that are not vendor-held',
     severity: 'error',
     run: ({ db }) => checkRetiredIntegrationsUnclaimed(db),
+  },
+  {
+    id: 'vetoed_at_mismatch',
+    label: 'Integrations whose veto marker disagrees with the vetoes in force',
+    // `error`: either a row on a pair key an endpoint vendor vetoed is public, or a row
+    // is hidden with no veto on its key behind it (AECI-2042; key-wide since the review
+    // fix). No seed vetoes a pair, so a seed is clean.
+    severity: 'error',
+    run: ({ db }) => checkVetoedAtMismatch(db),
   },
   {
     id: 'vendor_integration_unclaimed',
@@ -1514,6 +2096,15 @@ export const CHECKS: CheckSpec[] = [
     run: ({ db, now }) => checkFieldHideDecisionOverdue(db, now),
   },
   {
+    id: 'pair_contest_retraction_overdue',
+    label: 'Reported-not-offered listings AECi holds still live past their Retract-by date',
+    // `error`: a listing reported as not offered is still public, past the Listing
+    // Accuracy Policy's five business days (AECI-2270). No seed writes pair contests, so
+    // a seeded database is clean.
+    severity: 'error',
+    run: ({ db, now }) => checkPairContestRetractionOverdue(db, now),
+  },
+  {
     id: 'legal_agreement_unpublished',
     label: 'Upcoming agreement versions due within 30 days with no publish',
     // `warn`: nothing false is stamped (an unpublished version never switches), and a
@@ -1530,11 +2121,44 @@ export const CHECKS: CheckSpec[] = [
     run: ({ db }) => checkLegalAgreementDateMoved(db),
   },
   {
+    id: 'acceptance_without_retention_date',
+    label: 'Acceptances and grants of a deleted vendor or account with no record of the deletion',
+    // `warn`: nothing is deleted early, a row is only kept too long. Not a seed
+    // obligation: the seed deletes no vendor (AECI-1914).
+    severity: 'warn',
+    run: ({ db }) => checkAcceptanceWithoutRetentionDate(db),
+  },
+  {
+    id: 'plan_snapshot_overdue',
+    label: 'Plan-change ranking snapshots still unwritten 24 hours after they were due',
+    // `error`: evidence the Terms' ranking promise relies on is missing. Not a seed
+    // obligation: no seed writes the table.
+    severity: 'error',
+    run: ({ db, now }) => checkPlanSnapshotOverdue(db, now),
+  },
+  {
+    id: 'dmca_restore_due',
+    label: 'Counter-notices overdue for a restore, in their restore window, or not yet forwarded',
+    // `error`: a statutory deadline the Terms state is running (AECI-1944). A seed
+    // obligation that costs nothing: no seed writes `dmca_notices`.
+    severity: 'error',
+    run: ({ db, now }) => checkDmcaRestoreDue(db, now),
+  },
+  {
     id: 'review_mirror_drift',
     label: 'Owned vendors whose review-app mirror differs from the live record',
     // `error`: the review app is curating from a stale copy of a vendor's own records.
     severity: 'error',
     run: ({ db, reviewMirror }) => checkReviewMirrorDrift(db, reviewMirror),
+  },
+  {
+    id: 'browser_evidence_coverage',
+    label: 'Turnstile-pass arrivals with no browser report (previous UTC day)',
+    // `warn`: lost evidence for the human floor, not a wrong catalog row. Not a seed
+    // obligation: a seeded database has no Turnstile-pass arrivals, so it is clean.
+    severity: 'warn',
+    run: ({ db, now, browserEvidenceEnabled }) =>
+      checkBrowserEvidenceCoverage(db, now, browserEvidenceEnabled === true),
   },
 ];
 
@@ -1549,12 +2173,12 @@ export async function runDataQualityChecks(
   const results: DataQualityCheckResult[] = [];
   for (const spec of CHECKS) {
     try {
-      const { lines, note, skipped } = await spec.run(deps);
+      const { lines, note, skipped, count } = await spec.run(deps);
       results.push({
         id: spec.id,
         label: spec.label,
         severity: spec.severity,
-        count: skipped ? 0 : lines.length,
+        count: skipped ? 0 : (count ?? lines.length),
         sample: lines.slice(0, SAMPLE_LIMIT),
         ...(note ? { note } : {}),
         ...(skipped ? { skipped } : {}),

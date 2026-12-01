@@ -31,6 +31,16 @@ type ResourceKind =
   | 'license_grant'
   // A published legal version on the notice re-send (AECI-1620). Admin-only.
   | 'legal_version'
+  // A copyright notice or counter-notice in the log (AECI-1665). Admin-only.
+  | 'dmca_notice'
+  // A litigation hold (AECI-1638). Admin-only.
+  | 'litigation_hold'
+  // An endpoint veto and a Sync Service pair report (AECI-2042). Another vendor's row
+  // answers this too, indistinguishable from an unknown id.
+  | 'veto'
+  // AECI-2192: a Sync Service's objection to a removal.
+  | 'veto_objection'
+  | 'pair_contest'
   | 'vendor_suspension'
   | 'abuse_cost_entry'
   | 'product'
@@ -60,6 +70,8 @@ type ResourceKind =
   | 'notification_setting'
   // An AECi field lock (AECI-1237). The caller is an authenticated admin.
   | 'field_override'
+  // AECi's correction of one data flow (AECI-2139). The caller is an authenticated admin.
+  | 'flow_correction'
   // An AECi value hide (AECI-1238 §11d.7). The caller is an authenticated admin.
   | 'field_hide'
   // A vendor's product request (AECI-1377). Admin-only on the PATCH.

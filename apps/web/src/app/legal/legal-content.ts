@@ -2,7 +2,7 @@
  * Legal-page content registry (AECI-237, Phase 7.2).
  *
  * The legal documents (the four launch-required ones from `STAGE_1_SPEC.md`
- * §13/§27, plus the vendor terms and the Managed plan agreement from
+ * §13/§27, plus the vendor terms and the Managed Plan Agreement from
  * `docs/VENDOR_SIGNUP_PROCESS.md` §4, AECI-1359/1360) live as Markdown source
  * in `apps/web/src/content/legal/`. They are inlined into the bundle at build time via the esbuild `text` loader (`"loader": { ".md":
  * "text" }` in `angular.json`; see the `declare module '*.md'` in
@@ -31,11 +31,14 @@ import privacyMd from '../../content/legal/privacy-policy.md';
 import reviewGuidelinesMd from '../../content/legal/review-guidelines.md';
 import termsMd from '../../content/legal/terms-of-service.md';
 import vendorTermsMd from '../../content/legal/vendor-terms.md';
+import listingAccuracyV1_0Md from '../../content/legal/versions/listing-accuracy/v1.0.md';
 import managedPlanAgreementV1_0Md from '../../content/legal/versions/managed-plan-agreement/v1.0.md';
 import privacyV1_0Md from '../../content/legal/versions/privacy/v1.0.md';
+import reviewGuidelinesV1_0Md from '../../content/legal/versions/review-guidelines/v1.0.md';
 import vendorTermsV1_0Md from '../../content/legal/versions/vendor-terms/v1.0.md';
 import vendorTermsV1_1Md from '../../content/legal/versions/vendor-terms/v1.1.md';
 import vendorTermsV1_2Md from '../../content/legal/versions/vendor-terms/v1.2.md';
+import vendorTermsV1_3Md from '../../content/legal/versions/vendor-terms/v1.3.md';
 import termsV1_0Md from '../../content/legal/versions/terms/v1.0.md';
 import {
   LEGAL_ARCHIVES,
@@ -70,6 +73,9 @@ const ARCHIVE_SOURCES: Record<string, string> = {
   'versions/managed-plan-agreement/v1.0.md': managedPlanAgreementV1_0Md,
   'versions/vendor-terms/v1.1.md': vendorTermsV1_1Md,
   'versions/vendor-terms/v1.2.md': vendorTermsV1_2Md,
+  'versions/listing-accuracy/v1.0.md': listingAccuracyV1_0Md,
+  'versions/vendor-terms/v1.3.md': vendorTermsV1_3Md,
+  'versions/review-guidelines/v1.0.md': reviewGuidelinesV1_0Md,
 };
 
 const VERSIONS = buildLegalVersions({

@@ -56,13 +56,22 @@
  * itself incomplete so the page says to send again.
  *
  * ── NEVER AFTER THE EFFECTIVE MOMENT ───────────────────────────────────────────
- * The email says "Until then the current version applies", which is false once the
- * version is in effect. A message that arrives at or after `effective_at` sends nothing,
+ * The email says "Until then the current version applies" (or, for a first version in
+ * force, AECI-2234, that it is the first to take effect), which is false once the version
+ * is in effect. A message that arrives at or after `effective_at` sends nothing,
  * logs an error naming the version and the company, and is acked. Every row of the
  * version still `queued` becomes `expired`, and `notice_enqueued_at` is cleared
  * (`markNoticeExpired`, with a system audit row), so `/admin/legal` shows the notice as not
  * completed. The re-send route refuses then too, and its own outcome write is guarded on
  * the version not yet being in effect.
+ *
+ * ── THE TWO POLICIES (AECI-1969, counsel Q68, ruling 54) ─────────────────────────
+ * The Vendor Terms make the Listing Accuracy Policy and the Review Guidelines "part of
+ * these terms", so a published policy version goes to the `vendor_terms` audience with the
+ * `vendor_terms` recipients, on this company path, keyed and recorded the same way
+ * (`legal-terms-change:listing_accuracy:…`). Its closing is `vendor-policy`. A company
+ * whose row never reaches `delivered` stays on the version it accepted
+ * (`companyPolicyVersion`, `lib/policy-binding.ts`).
  *
  * ── THE TERMS OF SERVICE AND THE PRIVACY POLICY (AECI-1637) ─────────────────────
  * A material Terms or Privacy version notifies every ACCOUNT, not a company (counsel Q34,
@@ -79,10 +88,13 @@
  */
 
 import {
+  isLegalPolicyDocument,
   isLegalReaderDocument,
-  LegalAgreementDocumentSchema,
+  LegalCompanyNoticeDocumentSchema,
+  legalNoticeIsFirstInForce,
   LegalReaderDocumentSchema,
-  type LegalAgreementDocument,
+  type LegalCompanyNoticeDocument,
+  type LegalPublishableDocument,
   type LegalReaderDocument,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
@@ -145,6 +157,7 @@ import {
   summaryOf,
   type LegalVersionRow,
 } from './legal-versions';
+import type { LegalFirstEffectiveMessage } from './legal-first-effective-notice';
 import { fetchAuthUserEmailsResult, type AuthEmailLookup } from './supabase-admin';
 import { loadVendorSeatRecipients, type FetchSeatEmails } from './vendor-seat-recipients';
 
@@ -199,8 +212,15 @@ export const LegalReaderNoticeMessageSchema = z.object({
 });
 export type LegalReaderNoticeMessage = z.infer<typeof LegalReaderNoticeMessageSchema>;
 
-/** Every message `aeci-legal-notice-{env}` carries: a company's, or a group of accounts'. */
-export type LegalNoticeQueueMessage = LegalNoticeMessage | LegalReaderNoticeMessage;
+/**
+ * Every message `aeci-legal-notice-{env}` carries: a company's, a group of accounts', or
+ * since AECI-1870 a group of accounts' day-of notice (`./legal-first-effective-notice`,
+ * which `queue()` in `scheduled.ts` routes before {@link deliverLegalNotice}).
+ */
+export type LegalNoticeQueueMessage =
+  | LegalNoticeMessage
+  | LegalReaderNoticeMessage
+  | LegalFirstEffectiveMessage;
 
 /** The registry id, and `notification_sends.notification_id`, of a reader notice. */
 export const LEGAL_READER_NOTICE_NOTIFICATION_ID = 'legal-account-change';
@@ -220,7 +240,7 @@ export function isLegalNoticeQueue(queueName: string): boolean {
 
 /** The dedupe key of one address's notice from one company. */
 export function legalNoticeDedupeKey(
-  document: LegalAgreementDocument,
+  document: LegalCompanyNoticeDocument,
   version: string,
   vendorId: string,
   hash: string,
@@ -238,10 +258,12 @@ function binarySort(ids: Iterable<string>): string[] {
 /** The companies a published version of `document` notifies (module header), sorted. */
 export async function legalNoticeVendorIds(
   db: Db,
-  document: LegalAgreementDocument,
+  document: LegalCompanyNoticeDocument,
 ): Promise<string[]> {
+  // A policy version (AECI-1969) reaches the Vendor Terms audience: the Vendor Terms
+  // incorporate both policies, so every claimed company is bound by them.
   const rows =
-    document === 'vendor_terms'
+    document !== 'managed_plan'
       ? await db
           .selectDistinct({ vendorId: profiles.vendorId })
           .from(profiles)
@@ -306,7 +328,7 @@ export function strictSeatEmails(fetchResult: FetchSeatEmailsResult): FetchSeatE
 export async function legalNoticeRecipients(
   env: Env,
   db: Db,
-  document: LegalAgreementDocument,
+  document: LegalCompanyNoticeDocument,
   vendorId: string,
   fetchSeatEmails: FetchSeatEmails,
 ): Promise<string[]> {
@@ -329,6 +351,27 @@ export async function legalNoticeAccountIds(db: Db): Promise<string[]> {
   return binarySort(rows.map((r) => r.id));
 }
 
+/**
+ * Whether the version is its document's first in force (AECI-2234), read from the
+ * document's `legal_versions` rows at `now`. The rule is `legalNoticeIsFirstInForce`.
+ */
+async function loadNoticeFirstInForce(
+  db: Db,
+  document: LegalPublishableDocument,
+  version: string,
+  now: Date,
+): Promise<boolean> {
+  const published = await db
+    .select({
+      document: legalVersions.document,
+      version: legalVersions.version,
+      effectiveAt: legalVersions.effectiveAt,
+    })
+    .from(legalVersions)
+    .where(eq(legalVersions.document, document));
+  return legalNoticeIsFirstInForce(document, version, published, now.getTime());
+}
+
 /** The closing line for one account's notice (AECI-1637). */
 export function legalReaderClosingFor(
   document: LegalReaderDocument,
@@ -340,10 +383,12 @@ export function legalReaderClosingFor(
 
 /** The closing line for one company (`LegalTermsChangeClosing`). */
 export function legalClosingFor(
-  document: LegalAgreementDocument,
+  document: LegalCompanyNoticeDocument,
   requiresAcceptance: boolean,
   monthly: boolean,
 ): LegalTermsChangeClosing {
+  // AECI-1969: a policy never needs acceptance (the publish schema refuses it).
+  if (isLegalPolicyDocument(document)) return 'vendor-policy';
   if (document === 'vendor_terms') {
     return requiresAcceptance ? 'vendor-terms-accept' : 'vendor-terms';
   }
@@ -585,7 +630,7 @@ export async function fanOutLegalNotice(
   let vendorIds: string[];
   try {
     const [audience, delivered] = await Promise.all([
-      legalNoticeVendorIds(db, LegalAgreementDocumentSchema.parse(row.document)),
+      legalNoticeVendorIds(db, LegalCompanyNoticeDocumentSchema.parse(row.document)),
       loadDeliveredVendorIds(db, row.id),
     ]);
     // A re-send reaches only the companies not yet delivered.
@@ -1284,7 +1329,7 @@ export async function deliverLegalNotice(
       return;
     }
     if (row.effectiveAt <= clock().getTime()) {
-      // The email says "Until then the current version applies", which is false from the
+      // The email says the version "takes effect on" its date, which is false from the
       // effective moment on. Send nothing, and mark the notice not completed so the page
       // shows it. The re-send route refuses here too (LEGAL_NOTICE_TOO_LATE).
       metric('too_late');
@@ -1307,7 +1352,7 @@ export async function deliverLegalNotice(
       message.ack();
       return;
     }
-    const document = LegalAgreementDocumentSchema.parse(row.document);
+    const document = LegalCompanyNoticeDocumentSchema.parse(row.document);
     if (!env.PUBLIC_SITE_URL?.trim()) {
       await failLoud(
         'no_site_url',
@@ -1360,6 +1405,7 @@ export async function deliverLegalNotice(
       where: eq(vendors.id, vendorId),
     });
     const closing = legalClosingFor(document, row.requiresAcceptance, monthly);
+    const firstInForce = await loadNoticeFirstInForce(db, document, row.version, clock());
     const effectiveDay = new Date(row.effectiveAt).toISOString().slice(0, 10);
     const summary = summaryOf(row);
     const pdfBase64 = bytesToBase64(pdf.bytes);
@@ -1377,6 +1423,7 @@ export async function deliverLegalNotice(
         effectiveDay,
         summary,
         closing,
+        firstInForce,
         expeditedReason,
         vendorSlug: vendor?.slug ?? null,
         otherSubscriptions: closing === 'managed-monthly-accept' && kinds.other,
@@ -1588,6 +1635,7 @@ async function deliverReaderLegalNotice(
     }
     const noEmail = todo.filter((id) => !lookup.emails.has(id));
     const closing = legalReaderClosingFor(document, row.requiresAcceptance);
+    const firstInForce = await loadNoticeFirstInForce(db, document, row.version, clock());
     const effectiveDay = new Date(row.effectiveAt).toISOString().slice(0, 10);
     const summary = summaryOf(row);
     const pdfBase64 = bytesToBase64(pdf.bytes);
@@ -1610,6 +1658,7 @@ async function deliverReaderLegalNotice(
         effectiveDay,
         summary,
         closing,
+        firstInForce,
         expeditedReason: null,
         vendorSlug: null,
         pdfBase64,

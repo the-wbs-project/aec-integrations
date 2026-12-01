@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ListReindexQueueResponse, ReindexQueueRow } from '@aeci/shared';
 
+import { expectTitleFirstDialog } from '../../core/testing/title-first-dialog.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminReindexApi } from './admin-reindex.api';
 import { ReindexList } from './reindex-list';
@@ -106,8 +107,8 @@ function buttonByText(root: HTMLElement, text: string): HTMLButtonElement {
  *  `document.body`. A closing container lingers empty for its close delay, so
  *  "open" means a dialog that still renders its title. */
 function dialogEl(): HTMLElement | null {
-  const open = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((d) =>
-    d.querySelector('h2'),
+  const open = [...document.body.querySelectorAll<HTMLElement>('[role="alertdialog"]')].filter(
+    (d) => d.querySelector('h2'),
   );
   return open.at(-1) ?? null;
 }
@@ -164,13 +165,15 @@ describe('ReindexList', () => {
       makeRow({ id: 4, priority: 4 }),
     ]);
     const { el } = await setup(api);
-    const chips = bodyRows(el).map((r) => r.querySelectorAll('td')[0].querySelector('span')!);
+    const chips = bodyRows(el).map(
+      (r) => r.querySelectorAll('td')[0].querySelector('[data-tone]') as HTMLElement,
+    );
     expect(chips.map((c) => c.textContent?.trim())).toEqual(['1', '2', '3', '4']);
-    // Tier 1 carries the warm/emphatic treatment; 2 to 4 carry the neutral one.
-    expect(chips[0].className).toContain('bg-(--accent-warm)');
+    // AECI-2125: tier 1 carries the console's attention tone (`topPriority`); 2 to 4
+    // carry the neutral `priority` tone.
+    expect(chips[0].getAttribute('data-tone')).toBe('attention');
     for (const chip of chips.slice(1)) {
-      expect(chip.className).not.toContain('bg-(--accent-warm)');
-      expect(chip.className).toContain('border-(--border-default)');
+      expect(chip.getAttribute('data-tone')).toBe('neutral');
     }
   });
 
@@ -269,6 +272,18 @@ describe('ReindexList', () => {
     expect(api.clear).not.toHaveBeenCalled();
   });
 
+  it('Done opens an alert dialog with focus on its title (AECI-1861)', async () => {
+    const api = makeApiMock([
+      makeRow({ id: 1, url: 'https://www.aecintegrations.com/products/procore' }),
+    ]);
+    const { el, fixture } = await setup(api);
+    buttonByText(rowFor(el, '/products/procore'), 'Done').click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await settle();
+    expectTitleFirstDialog('Did you request indexing?');
+  });
+
   it('Requested: clears with outcome=requested, drops the row and ticks the badge down', async () => {
     const api = makeApiMock([
       makeRow({ id: 1, url: 'https://www.aecintegrations.com/products/procore' }),
@@ -333,6 +348,40 @@ describe('ReindexList', () => {
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('Something went wrong');
     expect(store.pendingReindex()).toBe(5);
     expect(dialogEl()).toBeNull();
+  });
+
+  it('shows the total queued across every page, not just the rows on this one', async () => {
+    const api = makeApiMock([makeRow({ id: 1 }), makeRow({ id: 2 })], 42);
+    const { el } = await setup(api);
+    const total = () =>
+      el.querySelector('[data-testid="admin-reindex-total"]')?.textContent?.replace(/\s+/g, ' ');
+    expect(total()?.trim()).toBe('42 URLs in the queue');
+  });
+
+  it('ticks the total down on Done and names the tier when filtered', async () => {
+    const api = makeApiMock([makeRow({ id: 1 }), makeRow({ id: 2 })], 2);
+    const { el, fixture } = await setup(api);
+    const total = () =>
+      el
+        .querySelector('[data-testid="admin-reindex-total"]')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+    await chooseDone(el, fixture, '/products/product-1', NOT_REQUESTED);
+    expect(total()).toBe('1 URL in the queue');
+
+    api.list.mockResolvedValueOnce({ data: [makeRow({ id: 3 })], page: 1, perPage: 25, total: 7 });
+    const group = el.querySelector('[aria-labelledby="admin-reindex-priority-label"]')!;
+    buttonByText(group as HTMLElement, '2').click();
+    await settle();
+    fixture.detectChanges();
+    expect(total()).toBe('7 URLs at priority 2');
+  });
+
+  it('shows no total while the load has failed', async () => {
+    const api = makeApiMock([makeRow({ id: 1 })]);
+    api.list.mockRejectedValueOnce(new Error('boom'));
+    const { el } = await setup(api);
+    expect(el.querySelector('[data-testid="admin-reindex-total"]')).toBeNull();
   });
 
   it('says an empty list is the good outcome, and where rows come from', async () => {

@@ -1,6 +1,10 @@
 import { Component, computed, input } from '@angular/core';
 
 import type { ProductRole } from '@aeci/shared';
+import { connectorKindFor } from '@aeci/shared/api/connector-kind';
+
+import { Chip } from '../shared/chip/chip';
+import { connectorKindLabel } from './connector-kind-labels';
 
 /**
  * A small chip for a product's `product_role`, rendered ONLY for `connector` /
@@ -14,35 +18,34 @@ import type { ProductRole } from '@aeci/shared';
  * product card grid, the `/search` product card (AECI-1086) and the
  * product-detail hero.
  *
- * **Chip metrics are shared, not per-component.** `px-2.5 py-1` / `0.75rem` /
- * `font-medium` / `tracking-[0.01em]` is the same spec `MaintenanceMarker` and
- * `AgreementBadge` use. This badge was `px-2 py-0.5` and
- * rendered **22px tall beside the marker's 29px** in the product-detail hero, two
- * chips in one row at two heights — which reads as "the smaller one is less
- * important" rather than as two peers. The text was never smaller; both are 12px.
+ * Since AECI-1763 it renders `aec-chip` (default density, quiet tone). Chip metrics
+ * live in the one `.aec-chip` recipe in `styles.css`, not in this component, so the
+ * role chip, the maintenance marker and every other chip share one height.
  *
- * See `DESIGN.md` §Badges → "One chip spec".
+ * Since AECI-2037 a `connector` reads its kind: "Integration platform", "Sync Service",
+ * or "Connector" when the kind is blank or absent. The words come from
+ * `connector-kind-labels.ts`. Since AECI-1662 the search card passes the hit's
+ * `connector_kind`; a hit indexed before then has none and keeps "Connector".
+ * `hybrid` keeps "Hybrid".
  */
 @Component({
   selector: 'aec-role-badge',
+  imports: [Chip],
   template: `
     @if (label(); as l) {
-      <span
-        class="inline-flex items-center rounded-(--radius-sm) border border-(--border-default)
-          bg-(--surface-raised) px-2.5 py-1 text-[0.75rem] font-medium tracking-[0.01em]
-          text-(--text-secondary)"
-        >{{ l }}</span
-      >
+      <aec-chip tone="quiet">{{ l }}</aec-chip>
     }
   `,
 })
 export class RoleBadge {
   readonly role = input.required<ProductRole>();
+  /** The stored `connector_kind`. Absent on an old search hit, which reads as "Connector". */
+  readonly kind = input<string | null | undefined>(null);
 
   protected readonly label = computed<string | null>(() => {
     switch (this.role()) {
       case 'connector':
-        return $localize`:@@products.role.connector:Connector`;
+        return connectorKindLabel(connectorKindFor(this.role(), this.kind()));
       case 'hybrid':
         return $localize`:@@products.role.hybrid:Hybrid`;
       default:

@@ -3,7 +3,7 @@ title: Your seat
 description: Signing in to the vendor portal, inviting and removing colleagues, and what a seat lets you do on the Free and Managed plans.
 section: vendors
 order: 3
-last_updated: November 5, 2026
+last_updated: November 26, 2026
 ---
 
 A seat is one person's access to one vendor's account on AEC Integrations. Seats have no price and no limit on how many your company holds. What a seat can change depends partly on each product's plan, Free or Managed, set out below.
@@ -34,7 +34,7 @@ Owners invite from the **Seats** tab. Choose **Invite**, enter your colleague's 
 
 - An invitation expires after 14 days.
 - **Resend** sends it again. You can send each invitation up to four times, a few minutes apart.
-- **Revoke** cancels an invitation that has not been accepted.
+- **Revoke** cancels an invitation that has not been accepted. You confirm with **Revoke invite**. The link stops working, and inviting the same person again sends a new email that counts toward the day's 10.
 - Your company can send up to 10 invitations a day.
 
 Invited colleagues join as members. Members cannot invite others.
@@ -43,7 +43,7 @@ If your colleague's account already holds a seat at another company, the invite 
 
 ## Remove a colleague
 
-Owners remove a seat with **Remove** on the **Seats** tab. The person loses access to the vendor portal straight away. Their account stays, as an ordinary account that can still write reviews.
+Owners remove a seat with **Remove** on the **Seats** tab, then confirm with **Remove seat**. The person loses access to the vendor portal straight away. If you invite them again, they join as a member, even if they were an owner before. Their account stays, as an ordinary account that can still write reviews.
 
 You cannot remove your own seat from the portal. If you are leaving your company, ask an owner to remove you. If you are the last owner, contact us first so the account is not left without one.
 
@@ -61,7 +61,7 @@ Your seat belongs to your account on AEC Integrations, the one you sign in with.
 On every plan, including Free, you can:
 
 - see everything in the vendor portal, except the **Billing** tab, which only owners see,
-- edit your company details, and each product's description, website, logo and categories,
+- edit your company details, and each product's description, summary, website, logo and categories,
 - mark your company details, a product, or a product's integration list as "Looks right", and work through the checklists ([Your checklists](/docs/vendors/checklists)),
 - manage seats and your subscriptions, if you are an owner,
 - add a product, and accept or decline a proposed one, if you are an owner ([Adding a product](/docs/vendors/editing-profile-and-products#adding-a-product)),
@@ -69,7 +69,8 @@ On every plan, including Free, you can:
 - add your own links to an integration at either end,
 - see the reviews of your products and reply to them in public ([Replying to reviews](/docs/vendors/replying-to-reviews)),
 - request a change to a detail on an integration your company does not own ([Requesting changes and appeals](/docs/vendors/requesting-changes-and-appeals)),
-- maintain the catalog of a connector product your company makes, on that product's **Catalog** tab, once we have handed the catalog to you ([For connector vendors](/docs/vendors/connector-vendors)).
+- maintain the catalog of a connector product your company makes, on that product's **Catalog** tab, once we have handed the catalog to you ([For connector vendors](/docs/vendors/connector-vendors)),
+- on a Sync Service your company makes, ask us to record your company as the owner of a pair it delivers that is recorded under another company ([For connector vendors](/docs/vendors/connector-vendors)).
 
 On a product with Managed, you can also:
 

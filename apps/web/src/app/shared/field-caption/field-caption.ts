@@ -17,24 +17,29 @@ export interface FieldCaptionPage {
 
 /**
  * The **field caption** (AECI-1614; `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8): one quiet line
- * under a group of fields that says who wrote them and when. It is the group-level
- * companion of the page-level `MaintenanceMarker`, which it does not replace.
+ * that says who wrote a group of fields and when, or that AECi corrected one field.
+ *
+ * **Since AECI-1666 it renders only inside `aec-listing-provenance`**, the page's one
+ * "About this listing" panel. No page mounts it under a group, beside a value or on a
+ * table row. In the panel every line names what it speaks for through `label`: the group
+ * ("How teams use it: Maintained by…") or the field ("Website: Corrected by…").
  *
  *   - `caption`: "Maintained by {vendor} · updated {date}" or "Maintained by {vendor} until
  *     {date}". The server picks the form and the date from a real vendor write or a plan
  *     end, never `updated_at` or `last_reviewed_at`.
  *   - `correction`: "Corrected by AEC Integrations on {date}", then the source link when
- *     one is recorded. `label` names the field where the line cannot sit under one value,
- *     such as the vendor page's row of company facts. A correction that cleared the value
- *     (`cleared`, AECI-1628) reads "Removed by AEC Integrations on {date}" instead, in the
- *     slot the value would fill. Same muted line, same source rule.
+ *     one is recorded. A correction that cleared the value (`cleared`, AECI-1628) reads
+ *     "Removed by AEC Integrations on {date}" instead. Same muted line, same source rule.
  *
  * **Attribution, never endorsement.** Muted small text with no fill, border, chip or badge.
- * It must not read as a trust signal, a status or an ad. That is why this is not a chip
- * like the marker: the marker labels a whole record once, and this repeats down a page.
+ * It must not read as a trust signal, a status or an ad.
  *
  * **Text colour.** `--text-secondary` passes AA on every surface this sits on: base, raised,
  * Bone and a hovered table row. `--text-tertiary` fails on muted and sunken ones.
+ *
+ * **On Forest.** `tone="on-brand"` is for the hero band (AECI-1778). The line takes
+ * `--text-on-brand-secondary` (7.96:1 on Forest), and the source link takes a Bone
+ * underline, Bone hover and the Bone ring, 3px at 3px. The words do not change.
  *
  * **Visitor-neutral.** A pure function of its inputs, with no cookie, session or clock, so
  * it belongs in the edge-cached HTML. The date is formatted in UTC, the same as
@@ -52,12 +57,12 @@ export interface FieldCaptionPage {
   host: { class: 'block', '[hidden]': '!maintained() && !corrected()' },
   template: `
     @if (maintained(); as text) {
-      <span class="block text-xs leading-5 text-(--text-secondary)" data-testid="field-caption">{{
+      <span class="block text-xs leading-5" [class]="toneClass()" data-testid="field-caption">{{
         text
       }}</span>
     }
     @if (corrected(); as text) {
-      <span class="block text-xs leading-5 text-(--text-secondary)" data-testid="field-correction"
+      <span class="block text-xs leading-5" [class]="toneClass()" data-testid="field-correction"
         >{{ text }}
         @if (sourceHref(); as href) {
           <span aria-hidden="true">·</span>&ngsp;
@@ -70,10 +75,9 @@ export interface FieldCaptionPage {
             [aecTrackExternalLink]="page().surface"
             [aecLinkContext]="sourceLinkContext()"
             data-testid="field-correction-source"
-            class="inline-flex items-center gap-1 rounded-(--radius-sm) font-medium underline
-              decoration-(--border-strong) underline-offset-4 transition-colors
-              hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2
-              focus-visible:outline-(--accent-primary)"
+            class="inline-flex items-center gap-1 rounded-mark font-semibold underline
+              underline-offset-4 transition-colors"
+            [class]="sourceLinkClass()"
             ><span
               ><ng-container i18n="@@fieldCaption.source.link">Source</ng-container
               ><span class="sr-only" i18n="@@fieldCaption.source.link.sr">
@@ -91,10 +95,23 @@ export class FieldCaptionLine {
   readonly caption = input<FieldCaption | null | undefined>(null);
   /** The "Corrected by" form. Absent or `null` renders no such line. */
   readonly correction = input<FieldCorrection | null | undefined>(null);
-  /** Names the corrected field where the line cannot sit under that one value. */
+  /** Names the group or the field the line speaks for. `null` reads the bare form. */
   readonly label = input<string | null>(null);
   /** The page this sits on, reported with a click on the source link. */
   readonly page = input.required<FieldCaptionPage>();
+  /** `default` on a light ground, `on-brand` on Forest. */
+  readonly tone = input<'default' | 'on-brand'>('default');
+
+  protected readonly toneClass = computed(() =>
+    this.tone() === 'on-brand' ? 'text-(--text-on-brand-secondary)' : 'text-(--text-secondary)',
+  );
+
+  /** The citation link's colours. Shape and weight are shared in the template. */
+  protected readonly sourceLinkClass = computed(() =>
+    this.tone() === 'on-brand'
+      ? 'decoration-(--border-on-brand-strong) hover:text-(--text-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--focus-ring-on-brand)'
+      : 'decoration-(--border-strong) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)',
+  );
 
   private readonly locale = inject(LOCALE_ID);
 
@@ -107,6 +124,13 @@ export class FieldCaptionLine {
       style: 'long',
       type: 'conjunction',
     }).format(caption.vendor_names);
+    const label = this.label();
+    // AECI-1666: in the provenance panel the line names its group.
+    if (label) {
+      return caption.form === 'until'
+        ? $localize`:@@fieldCaption.maintained.until.labelled:${label}:GROUP:: Maintained by ${vendors}:VENDORS: until ${date}:DATE:`
+        : $localize`:@@fieldCaption.maintained.updated.labelled:${label}:GROUP:: Maintained by ${vendors}:VENDORS: · updated ${date}:DATE:`;
+    }
     return caption.form === 'until'
       ? $localize`:@@fieldCaption.maintained.until:Maintained by ${vendors}:VENDORS: until ${date}:DATE:`
       : $localize`:@@fieldCaption.maintained.updated:Maintained by ${vendors}:VENDORS: · updated ${date}:DATE:`;

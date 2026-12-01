@@ -102,10 +102,10 @@ const cron = (body: AdminSystemResponse, job: string) =>
   body.crons.find((r) => r.job === job) ?? expect.fail(`no cron row for ${job}`);
 
 describe('GET /api/admin/system — cron liveness never reports a passing state', () => {
-  it('returns all twenty-six crons as `unknown` on an empty database', async () => {
+  it('returns all thirty-one crons as `unknown` on an empty database', async () => {
     const body = await system();
 
-    expect(body.crons).toHaveLength(26);
+    expect(body.crons).toHaveLength(31);
     expect(body.crons.map((r) => r.job)).toEqual([
       'metrics-snapshot',
       'vendor-snapshot',
@@ -113,6 +113,7 @@ describe('GET /api/admin/system — cron liveness never reports a passing state'
       'stripe-reconcile',
       'asn-registry',
       'retention-prune',
+      'legal-retention-prune',
       'data-quality',
       'analytics-digest',
       'moderation-snapshot',
@@ -122,14 +123,18 @@ describe('GET /api/admin/system — cron liveness never reports a passing state'
       'attestation-notify',
       'entitlement-expiry',
       'protest-reply-reminder',
+      'legal-first-effective-notice',
       'gsc-inspect',
       'claim-owner-fallback',
       'request-confirmation-expiry',
       'vendor-claim-nudge',
       'brand-asset-removal',
       'acceptance-evidence-removal',
+      'acceptance-chain',
+      'search-ingest',
       'request-reconcile',
       'sitemap-rebuild',
+      'plan-snapshot',
       'waf-poll',
       'indexnow-drain',
       'claim-stale-check',
@@ -167,10 +172,10 @@ describe('GET /api/admin/system — cron liveness never reports a passing state'
     const note = body.notes.find((n) => n.code === 'cron_liveness_unavailable');
     expect(note).toBeDefined();
     expect(note?.severity).toBe('warn');
-    expect(note?.params).toEqual({ unknown: 26, total: 26 });
+    expect(note?.params).toEqual({ unknown: 31, total: 31 });
   });
 
-  it('derives home-stats + algolia-sync from D1 once their artifacts exist, and leaves the other twenty-four unknown', async () => {
+  it('derives home-stats + algolia-sync from D1 once their artifacts exist, and leaves the other twenty-nine unknown', async () => {
     await t.db.insert(statsCache).values([
       { key: 'home.total_products', value: 3, computedAt: '2026-08-13T01:00:00.000Z' },
       { key: 'home.total_vendors', value: 2, computedAt: '2026-08-13T01:05:00.000Z' },
@@ -207,6 +212,7 @@ describe('GET /api/admin/system — cron liveness never reports a passing state'
       'stripe-reconcile',
       'asn-registry',
       'retention-prune',
+      'legal-retention-prune',
       'data-quality',
       'analytics-digest',
       'moderation-snapshot',
@@ -214,21 +220,25 @@ describe('GET /api/admin/system — cron liveness never reports a passing state'
       'attestation-notify',
       'entitlement-expiry',
       'protest-reply-reminder',
+      'legal-first-effective-notice',
       'gsc-inspect',
       'claim-owner-fallback',
       'request-confirmation-expiry',
       'vendor-claim-nudge',
       'brand-asset-removal',
       'acceptance-evidence-removal',
+      'acceptance-chain',
+      'search-ingest',
       'request-reconcile',
       'sitemap-rebuild',
+      'plan-snapshot',
       'waf-poll',
       'indexnow-drain',
       'claim-stale-check',
     ]);
     expect(body.notes.find((n) => n.code === 'cron_liveness_unavailable')?.params).toEqual({
-      unknown: 24,
-      total: 26,
+      unknown: 29,
+      total: 31,
     });
   });
 
@@ -310,9 +320,15 @@ describe('GET /api/admin/system — ?recompute=1 (§13 D8)', () => {
       'default_meta_description',
       'logo_404',
       'algolia_index_drift',
+      // AECI-1867 — unclaimed search records that still carry a logo.
+      'algolia_unclaimed_logo',
+      // AECI-1908 — vendor-maintained records no vendor owns.
+      'maintained_by_without_owner',
       // AECI-1354 — the `verified` mirror against live licenses. The only mirror
       // check since AECI-1375 retired `entitlement_mirror_drift`.
       'license_mirror_drift',
+      // AECI-2259: cached product and pair API reads against a fresh build.
+      'api_cache_drift',
       // AECI-1614: the public "until {date}" mirrors.
       'plan_end_mirror_drift',
       // AECI-1623: an open suspension or a refund waiting on the operator.
@@ -324,6 +340,7 @@ describe('GET /api/admin/system — ?recompute=1 (§13 D8)', () => {
       // (`mailing_list`).
       'arrival_cf_coverage',
       'retired_integration_unclaimed',
+      'vetoed_at_mismatch',
       'vendor_integration_unclaimed',
       'landing_cf_coverage',
       // AECI-1418 — the review app does not know a vendor we sent.
@@ -332,13 +349,24 @@ describe('GET /api/admin/system — ?recompute=1 (§13 D8)', () => {
       'product_live_under_hidden_vendor',
       // AECI-1238 — a value under review past its decision window, no status reply.
       'field_hide_decision_overdue',
+      // AECI-2270 — a "not offered" pair AECi holds still live past its retract-by date.
+      'pair_contest_retraction_overdue',
       // AECI-1689 — an upcoming agreement version due within 30 days with no publish.
       'legal_agreement_unpublished',
       // AECI-1689 review — a published agreement row whose date the entry no longer names.
       'legal_agreement_date_moved',
+      // AECI-1914 — acceptances and grants of a deleted vendor with no deletion record.
+      'acceptance_without_retention_date',
+      // AECI-1621 — a plan-change ranking snapshot unwritten 24 hours after it was due.
+      'plan_snapshot_overdue',
+      // AECI-1944 — a counter-notice overdue, in its restore window, or not forwarded.
+      'dmca_restore_due',
       // AECI-1455 — the review app's mirror of an owned vendor differs from the live
       // record. Skipped here: the test env sets no ownership receiver.
       'review_mirror_drift',
+      // AECI-1715 — the browser report tripwire. Skipped here: the test env sets no
+      // BROWSER_EVIDENCE_ENABLED.
+      'browser_evidence_coverage',
     ]);
     expect(codes(body)).not.toContain('requires_recompute');
   });

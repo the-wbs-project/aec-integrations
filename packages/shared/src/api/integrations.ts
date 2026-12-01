@@ -124,9 +124,9 @@ export const IntegrationListItemSchema = z.object({
   // (AECI-921 — the same vocabulary as `claims.direction`). NOT the presentation
   // collapse: a consumer that HAS a context product frames it itself, and the
   // powered hub does exactly that (`powered-hub-grouping.ts`), so collapsing
-  // here would throw away the one fact it needs. Consumers with no context —
-  // the home page's recent-integrations tile — run it through
-  // `directionLabel()`, which accepts both vocabularies.
+  // here would throw away the one fact it needs. A consumer with no context
+  // frames it on `source` and names both products (`pairFlowSentence()` in
+  // apps/web), or collapses it with `presentedDirection()` for a facet or filter.
   direction: z.enum(CLAIM_DIRECTIONS).nullable(),
   source: ProductLinkSchema,
   target: ProductLinkSchema,
@@ -226,6 +226,20 @@ export const ProductIntegrationItemSchema = IntegrationListItemSchema.extend({
    */
   partner_categories: z.array(IntegrationTermSchema).default([]),
   /**
+   * The partner's primary vendor name (AECI-1720, mock-up 6's "by {vendor}" card
+   * byline): the company the partner product card already names, picked the same
+   * way (`pickPrimaryVendorRow`). `null` for a partner with no vendor on record. Absent
+   * from an API that predates the field, which a client reads the same way. Row data
+   * only: nothing orders, filters or counts by it.
+   */
+  partner_vendor_name: z.string().nullable().optional(),
+  /**
+   * That vendor's slug (AECI-1720), for the product page's `vendor:{slug}` Cache-Tag
+   * only: a vendor rename purges `vendor:{slug}`, so a page printing the name must carry
+   * the tag (`CACHE_STRATEGY.md` §3). Not rendered. `null` with no vendor on record.
+   */
+  partner_vendor_slug: z.string().nullable().optional(),
+  /**
    * The row's agreement state (AECI-1781), one of the pair page's four claim states.
    * Ruling 2026-11-14 (Chris, asked on AECI-1781): "A", the weakest flow decides.
    * Rolled up by `integrationAgreement` (`../agreement`), where any `conflict` wins,
@@ -257,13 +271,19 @@ export type ProductIntegrationItem = z.infer<typeof ProductIntegrationItemSchema
  * Product-detail embed of an edge the page product POWERS as the connector: the
  * rows in `ProductDetail.integrations_as_connector` (Stage 1.5 Addendum B). The
  * bare list item plus `data_object_slugs` only (AECI-1080). No
- * `context_direction`, because the page product is neither endpoint.
+ * `context_direction`: the powered view excludes edges where the page product is
+ * an endpoint, even though the raw payload includes them (AECI-2051).
  *
  * `data_object_slugs` means exactly what it means on `ProductIntegrationItem`:
  * the distinct objects the edge's claims cover, `[]` when it has none. The hub
  * collapses several edges into one pair row and shows the union, which is why
  * the wire carries slugs rather than a count. `/api/integrations` does not carry
  * it and does not pay for the claims join.
+ *
+ * `direction` here is claims-aware (QA pass on AECI-2035, 2026-11-24), in the same
+ * source/target frame as the list item: the public flows' directions when the row has
+ * any, else the stored direction. It is the rule the endpoint rows' `context_direction`
+ * and the pair page use, so the connector's page states the same direction as they do.
  */
 export const PoweredIntegrationItemSchema = IntegrationListItemSchema.extend({
   data_object_slugs: z.array(z.string()).default([]),

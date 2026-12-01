@@ -77,6 +77,7 @@ function responseFor(input: UpdateLicenseBody, changed = true): UpdateLicenseRes
       (changed)="changes.push($event)"
       (announce)="announced.set($event)"
     />
+    <button type="button" data-testid="elsewhere">Elsewhere</button>
   `,
 })
 class TestHost {
@@ -206,6 +207,28 @@ describe('LicenseRowActions', () => {
     expect(host.changes).toHaveLength(1);
     expect(host.announced()).toBe('Subscription now ends on Sep 30, 2028.');
     expect(buttons(el)).toEqual(['Extend', 'Change reference', 'Revoke']);
+    // AECI-2001: the button survives the save, so focus goes back to it.
+    expect(document.activeElement?.textContent?.trim()).toBe('Extend');
+  });
+
+  it('does not pull focus back when the operator moved on while the save ran (AECI-2001)', async () => {
+    let resolve!: (r: UpdateLicenseResponse) => void;
+    const updateLicense = vi.fn(() => new Promise<UpdateLicenseResponse>((r) => (resolve = r)));
+    const { el, refresh } = await setup(makeLicense(), updateLicense);
+    button(el, 'Extend').click();
+    await refresh();
+    type(el.querySelector<HTMLInputElement>('#host-1-license-end')!, '2028-09-30');
+    await refresh();
+    button(el, 'Save end date').click();
+    await refresh();
+
+    const elsewhere = el.querySelector<HTMLButtonElement>('[data-testid="elsewhere"]')!;
+    elsewhere.focus();
+    resolve(responseFor({ action: 'extend', ends_at: '2028-09-30' }));
+    await refresh();
+
+    expect(buttons(el)).toContain('Extend');
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it('changes the reference, trimmed, and disables Save until it differs', async () => {
@@ -299,6 +322,9 @@ describe('LicenseRowActions', () => {
     expect(el.textContent).toContain('Stripe manages this subscription.');
     expect(el.querySelector('#host-1-license-end')).not.toBeNull();
     expect(host.changes).toHaveLength(0);
+    // AECI-1994: the disabled Save dropped focus, so the refusal takes it.
+    expect(document.activeElement?.getAttribute('role')).toBe('alert');
+    expect(document.activeElement?.textContent).toContain('Stripe manages this subscription.');
   });
 
   it('Cancel closes the form and returns focus to its button', async () => {
@@ -309,5 +335,68 @@ describe('LicenseRowActions', () => {
     await refresh();
     expect(el.querySelector('#host-1-license-reason')).toBeNull();
     expect(document.activeElement?.textContent?.trim()).toBe('Revoke');
+  });
+});
+
+describe('LicenseRowActions on the console recipe (AECI-2124)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+  afterEach(() => vi.restoreAllMocks());
+  const escape = (target: Element) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  it('openers are secondary; Extend saves with primary, Revoke confirms with danger', async () => {
+    const { el, refresh } = await setup(makeLicense());
+    for (const label of ['Extend', 'Change reference', 'Revoke']) {
+      expect(button(el, label).className).toContain('aec-btn-secondary');
+    }
+    button(el, 'Extend').click();
+    await refresh();
+    expect(button(el, 'Save end date').className).toContain('bg-(--accent-primary)');
+    button(el, 'Cancel').click();
+    await refresh();
+    button(el, 'Revoke').click();
+    await refresh();
+    expect(button(el, 'Confirm revoke').className).toContain('bg-(--status-error)');
+    // The form sits in the cell with no box of its own.
+    const wrap = el.querySelector('form')!.parentElement!;
+    expect(wrap.className).not.toContain('bg-(--surface-sunken)');
+    expect(wrap.className).not.toContain('rounded');
+  });
+
+  it('Escape closes the form and returns focus to the button that opened it', async () => {
+    const { el, refresh } = await setup(makeLicense());
+    button(el, 'Change reference').click();
+    await refresh();
+    const field = el.querySelector<HTMLInputElement>('[id="host-1-license-reference"]')!;
+    expect(document.activeElement).toBe(field);
+    escape(field);
+    await refresh();
+    expect(el.querySelector('form')).toBeNull();
+    expect(document.activeElement).toBe(button(el, 'Change reference'));
+  });
+
+  it('Escape does nothing while the revoke runs', async () => {
+    let resolve!: (r: unknown) => void;
+    const updateLicense = vi.fn(() => new Promise((done) => (resolve = done)));
+    const { el, refresh } = await setup(makeLicense(), updateLicense);
+    button(el, 'Revoke').click();
+    await refresh();
+    const reason = el.querySelector<HTMLTextAreaElement>('[id="host-1-license-reason"]')!;
+    type(reason, 'Unpaid invoice');
+    await refresh();
+    button(el, 'Confirm revoke').click();
+    await refresh();
+    expect(updateLicense).toHaveBeenCalled();
+    escape(reason);
+    await refresh();
+    expect(el.querySelector('form')).not.toBeNull();
+    resolve({
+      vendor_id: 'v',
+      action: 'revoke',
+      changed: true,
+      license: makeLicense({ live: false }),
+    });
+    await refresh();
+    expect(el.querySelector('form')).toBeNull();
   });
 });

@@ -19,6 +19,7 @@ import {
   waitForHydrationSettle,
 } from './console-capture';
 import { untilHydrated } from './hydration';
+import { expectNoSidewaysScroll } from './no-sideways-scroll';
 
 const PATH = '/updates';
 const TITLE = 'Get updates · AEC Integrations';
@@ -48,22 +49,32 @@ test.describe(`${PATH} — AECI-536`, () => {
     expect(html).toContain('id="updates-email"');
   });
 
-  test('is indexable — self-referential canonical, no noindex robots meta', async ({
-    page,
-    request,
-  }) => {
-    const html = await (await request.get(PATH)).text();
-    expect(html).not.toMatch(/<meta[^>]+name="robots"[^>]+content="noindex"/);
+  // One page load for both checks (AECI-2027). Console capture is attached before
+  // the load, and the console check runs last, after hydration.
+  test('is indexable and renders console-clean', async ({ page, request }) => {
+    const capture = attachConsoleCapture(page);
 
-    await page.goto(PATH);
-    await expect(page).toHaveTitle(TITLE);
-    const canonical = page.locator('head link[rel="canonical"]');
-    await expect(canonical).toHaveCount(1);
-    await expect(canonical).toHaveAttribute('href', new RegExp(`${PATH}$`));
-    await expect(page.locator('head meta[property="og:type"]')).toHaveAttribute(
-      'content',
-      'website',
-    );
+    await test.step('is indexable — self-referential canonical, no noindex robots meta', async () => {
+      const html = await (await request.get(PATH)).text();
+      expect(html).not.toMatch(/<meta[^>]+name="robots"[^>]+content="noindex"/);
+
+      const res = await page.goto(PATH);
+      expect(res?.status()).toBe(200);
+      await expect(page).toHaveTitle(TITLE);
+      const canonical = page.locator('head link[rel="canonical"]');
+      await expect(canonical).toHaveCount(1);
+      await expect(canonical).toHaveAttribute('href', new RegExp(`${PATH}$`));
+      await expect(page.locator('head meta[property="og:type"]')).toHaveAttribute(
+        'content',
+        'website',
+      );
+    });
+
+    await test.step('renders with no console errors or page errors', async () => {
+      await expect(page.locator('app-root')).toBeAttached();
+      await waitForHydrationSettle(page);
+      expectConsoleClean(capture, `GET ${PATH}`);
+    });
   });
 
   test('is reachable from the footer Company column', async ({ page }) => {
@@ -124,6 +135,33 @@ test.describe(`${PATH} — AECI-536`, () => {
     });
   });
 
+  // AECI-1801: one Bone band, a 44px field with its 3:1 edge, and at 390px a field wide
+  // enough to read (it was squeezed to about 70px beside the button before).
+  for (const width of [1440, 390]) {
+    test(`the field is 44px tall and usable, on the one Bone band, at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(PATH);
+      await expect(page.locator('.aec-bone-band')).toHaveCount(1);
+      const input = page.locator('#updates-email');
+      const box = (await input.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(240);
+      const edge = await input.evaluate((el) => getComputedStyle(el).borderTopColor);
+      const fieldEdge = await page.evaluate(() => {
+        const probe = document.createElement('div');
+        probe.style.color = 'var(--border-field)';
+        document.body.appendChild(probe);
+        const colour = getComputedStyle(probe).color;
+        probe.remove();
+        return colour;
+      });
+      expect(edge).toBe(fieldEdge);
+      await expectNoSidewaysScroll(page);
+    });
+  }
+
   test('has zero axe violations at WCAG AA', async ({ page }) => {
     await page.goto(PATH);
     await expect(page.locator('app-root')).toBeAttached();
@@ -133,14 +171,5 @@ test.describe(`${PATH} — AECI-536`, () => {
       .analyze();
 
     expect(results.violations).toEqual([]);
-  });
-
-  test('renders with no console errors or page errors', async ({ page }) => {
-    const capture = attachConsoleCapture(page);
-    const res = await page.goto(PATH);
-    expect(res?.status()).toBe(200);
-    await expect(page.locator('app-root')).toBeAttached();
-    await waitForHydrationSettle(page);
-    expectConsoleClean(capture, `GET ${PATH}`);
   });
 });

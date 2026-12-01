@@ -21,6 +21,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -37,7 +38,10 @@ import { AccountApi } from '../account/account-api';
 import { Analytics } from '../analytics/analytics';
 import { AuthService } from '../auth/auth.service';
 
+import { SectionNav } from '../shared/section-nav/section-nav';
+
 import { ProductDetailPage } from './product-detail';
+import { trail } from '../shared/breadcrumb/breadcrumb-trail.harness';
 
 function buildProduct(overrides: Partial<ProductDetail> = {}): ProductDetail {
   return {
@@ -48,6 +52,7 @@ function buildProduct(overrides: Partial<ProductDetail> = {}): ProductDetail {
     logo_url: 'https://example.com/procore.png',
     vendor_facts: { company_size: null, ownership_type: null },
     product_role: 'application',
+    connector_kind: null,
     vendor: {
       id: '00000000-0000-4000-8000-000000010001',
       slug: 'procore',
@@ -60,6 +65,7 @@ function buildProduct(overrides: Partial<ProductDetail> = {}): ProductDetail {
     rating_onboarding_avg: null,
     created_at: '2024-06-01T00:00:00.000Z',
     updated_at: '2024-06-01T00:00:00.000Z',
+    summary: null,
     description: 'Construction management platform.',
     website: 'https://www.procore.com',
     tool_integrations_url: null,
@@ -327,6 +333,7 @@ const connector = (overrides: Partial<ProductDetail> = {}) =>
     slug: 'agave-erp-sync',
     name: 'Agave ERP Sync',
     product_role: 'connector',
+    connector_kind: null,
     ...overrides,
   });
 
@@ -335,55 +342,98 @@ const connector = (overrides: Partial<ProductDetail> = {}) =>
  * a connector product's page intelligible (its endpoint table is legitimately
  * empty because it is the mechanism, not an endpoint).
  */
-// ── Maintenance marker (AECI-981 / STAGE_2_ATTESTATIONS_SPEC.md §13.9) ───────
+// ── Record line (AECI-981 / STAGE_2_ATTESTATIONS_SPEC.md §13.9; AECI-1666) ──────
 //
-// The rendered half of the defect. `aec-maintenance-marker` and its four branches
-// have shipped since AECI-616 and have their own component spec, but until now
-// NOTHING bound the API's `maintenance` object to this page's mount site — so a
-// dropped input or a wrong field name would have rendered AECi attribution
-// forever and no test would have noticed. That is exactly the shape of the bug
-// this issue reports, one layer down.
-describe('ProductDetailPage maintenance marker', () => {
+// The rendered half of the AECI-981 defect: nothing bound the API's `maintenance` object
+// to this page's mount site, so a dropped input would have rendered AECi attribution
+// forever. Since AECI-1666 the line opens "About this listing" instead of sitting in the
+// header as a chip, and an unclaimed listing never reads "Vendor maintained".
+describe('ProductDetailPage record line', () => {
   beforeEach(() => TestBed.resetTestingModule());
 
-  it('renders AECi attribution with no date for an unreviewed record', () => {
-    const { el } = setup(buildProduct());
-    const marker = el.querySelector('aec-maintenance-marker');
-    expect(marker).toBeTruthy();
-    expect(marker!.textContent).toContain('AEC Integrations maintained');
-    expect(marker!.textContent).not.toMatch(/\d{4}/);
-  });
+  const panel = (el: HTMLElement) => el.querySelector('[data-testid="listing-provenance"]');
 
-  it('renders the vendor branch when the record has been taken over', () => {
+  it('retires the header chip', () => {
     const { el } = setup(
       buildProduct({
         maintenance: { maintained_by: 'vendor', last_reviewed_at: '2026-09-16T00:00:00.000Z' },
       }),
     );
-    const marker = el.querySelector('aec-maintenance-marker');
+    expect(el.querySelector('[slot="hero"] aec-maintenance-marker')).toBeNull();
+  });
+
+  // Ruling 2026-11-17: every listing shows the panel, including one AECi maintains alone.
+  it('shows the panel with the AECi record line on an AECi-only listing', () => {
+    const { el } = setup(buildProduct());
+    expect(panel(el)?.hasAttribute('hidden')).toBe(false);
+    expect(panel(el)?.querySelector('h2')?.textContent?.trim()).toBe('About this listing');
+    expect(panel(el)?.querySelector('aec-maintenance-marker')?.textContent?.trim()).toBe(
+      'AEC Integrations maintained',
+    );
+  });
+
+  it('adds the review date to the AECi record line when there is one', () => {
+    const { el } = setup(
+      buildProduct({
+        maintenance: { maintained_by: 'aeci', last_reviewed_at: '2026-09-16T00:00:00.000Z' },
+      }),
+    );
+    expect(panel(el)?.querySelector('aec-maintenance-marker')?.textContent?.trim()).toBe(
+      'AEC Integrations maintained · Reviewed September 16, 2026',
+    );
+  });
+
+  it('opens the panel with the vendor line when the record has been taken over', () => {
+    const { el } = setup(
+      buildProduct({
+        maintenance: { maintained_by: 'vendor', last_reviewed_at: '2026-09-16T00:00:00.000Z' },
+      }),
+    );
+    const marker = panel(el)!.querySelector('aec-maintenance-marker');
     // The verb differs by branch off the SAME column: "Updated" for a vendor,
     // "Reviewed" for AECi. Asserting the whole string is what catches a mis-bind
     // that passes the right date into the wrong branch.
     expect(marker!.textContent).toContain(
       'Vendor maintained: Procore Technologies keeps this up to date · Updated September 16, 2026',
     );
-    expect(marker!.textContent).not.toContain('AEC Integrations maintained');
   });
 
-  it('carries the date through to the AECi branch too', () => {
+  it('reads the AECi form on an unclaimed listing whatever is stored (ruling 3)', () => {
     const { el } = setup(
       buildProduct({
-        maintenance: { maintained_by: 'aeci', last_reviewed_at: '2026-03-04T00:00:00.000Z' },
+        claim_status: 'unclaimed',
+        maintenance: { maintained_by: 'vendor', last_reviewed_at: '2026-09-16T00:00:00.000Z' },
+        under_review: ['description'],
+        description: null,
       }),
     );
-    expect(el.querySelector('aec-maintenance-marker')!.textContent).toContain(
-      'AEC Integrations maintained · Reviewed March 4, 2026',
+    expect(el.textContent).not.toContain('Vendor maintained');
+    expect(panel(el)!.querySelector('aec-maintenance-marker')!.textContent?.trim()).toBe(
+      'AEC Integrations maintained',
     );
   });
 });
 
 describe('ProductDetailPage powered-integrations hub', () => {
   beforeEach(() => TestBed.resetTestingModule());
+
+  // AECI-2037: a Sync Service's section and its nav link both say "delivers".
+  it('heads a Sync Service section and its nav link "Integrations it delivers"', () => {
+    const { el } = setup(
+      connector({
+        connector_kind: 'sync_service',
+        integrations_as_connector: [
+          edge(procore, acumatica, 'a_to_b'),
+          edge(sage, procore, 'both'),
+        ],
+      }),
+    );
+    const section = el.querySelector('#powered-integrations')!;
+    expect(section.querySelector('h2')!.textContent).toContain('Integrations it delivers (2)');
+    const nav = el.querySelector('aec-section-nav')!.textContent!;
+    expect(nav).toContain('Integrations it delivers');
+    expect(nav).not.toContain('Integrations it powers');
+  });
 
   it('renders a hub card whose heading is the hub name, with pair-page partner rows', () => {
     const { el } = setup(
@@ -431,13 +481,15 @@ describe('ProductDetailPage powered-integrations hub', () => {
     // Each row has a real accessible name naming BOTH endpoints, and (AECI-1117)
     // restating the direction and mechanism the aria-label would otherwise hide.
     expect(rows[0]!.getAttribute('aria-label')).toBe(
-      'View the Procore and Acumatica integration, direction Outbound, iPaaS',
+      'View the Procore and Acumatica integration, direction Procore sends to Acumatica, iPaaS',
     );
-    expect(rows[1]!.getAttribute('aria-label')).toContain('direction Both');
+    expect(rows[1]!.getAttribute('aria-label')).toContain(
+      'direction Procore and Sage Intacct sync both ways',
+    );
     // Direction is framed relative to the hub, and the mechanism is shown —
     // the same vocabulary the sibling endpoint table uses.
-    expect(rows[0]!.textContent).toContain('Outbound');
-    expect(rows[1]!.textContent).toContain('Both');
+    expect(rows[0]!.textContent).toContain('Procore sends to Acumatica');
+    expect(rows[1]!.textContent).toContain('Procore and Sage Intacct sync both ways');
     expect(rows[0]!.textContent).toContain('iPaaS');
   });
 
@@ -569,11 +621,13 @@ describe('ProductDetailPage powered-integrations hub', () => {
     }
   });
 
-  it('omits the catalog-scope note where the list is empty (the empty state already hedges)', () => {
+  it('omits the catalog-scope note where the list is empty', () => {
     // Endpoint table empty, powered list populated: only the populated section
-    // carries the note. Doubling up with "No integrations recorded yet. Vendor
-    // data is curated…" would say the same thing twice.
-    const { el } = setup(connector({ integrations_as_connector: [edge(procore, acumatica)] }));
+    // carries the note. The empty endpoint section prints no sentence at all on
+    // this page (AECI-2050). The reach line keeps that section on the page (AECI-2046).
+    const { el } = setup(
+      connector({ integrations_as_connector: [edge(procore, acumatica)], reachable_pair_count: 3 }),
+    );
 
     expect(el.querySelector('#integrations')!.textContent).not.toContain('Only partners listed');
     expect(el.querySelector('#powered-integrations')!.textContent).toContain(
@@ -588,10 +642,9 @@ describe('ProductDetailPage powered-integrations hub', () => {
 
     TestBed.resetTestingModule();
     const plain = setup(buildProduct());
-    // The badge component self-hides for `application` — it renders no chip.
-    expect(
-      plain.el.querySelector('[slot="hero"]')!.querySelector('aec-role-badge')!.textContent!.trim(),
-    ).toBe('');
+    // An application has no role chip, and since AECI-1666 retired the maintenance chip
+    // that shared its row, the hero renders no kicker row for it at all.
+    expect(plain.el.querySelector('[slot="hero"]')!.querySelector('aec-role-badge')).toBeNull();
   });
 });
 
@@ -626,10 +679,11 @@ describe('ProductDetailPage integrations table order', () => {
    */
   const partnerOrder = (el: HTMLElement) =>
     [
-      ...el.querySelectorAll<HTMLTableRowElement>(
-        // Attribute-selected component, so the `@defer` placeholder row (a bare
-        // `<tr aria-hidden>` skeleton, no links) can't be mistaken for a result.
-        '#integrations tbody tr[aec-product-integration-row]',
+      ...el.querySelectorAll<HTMLElement>(
+        // Attribute-selected components, so the `@defer` placeholder (a bare
+        // skeleton, no links) can't be mistaken for a result. Cards are the
+        // default view since AECI-1782; a table row reads the same way.
+        '#integrations tbody tr[aec-product-integration-row], #integrations li[aec-product-integration-card]',
       ),
     ].map((row) => {
       const partner = [...row.querySelectorAll('a')].find(
@@ -683,7 +737,7 @@ describe('ProductDetailPage integrations table order', () => {
     expect(partnerOrder(el)).toEqual(['Acumatica', 'Acumatica', 'Sage Intacct']);
     // Partner name and pair link are identical on both Acumatica rows, so the
     // mechanism is the only visible discriminator: `A — native` must lead.
-    const rows = el.querySelectorAll('#integrations tbody tr[aec-product-integration-row]');
+    const rows = el.querySelectorAll('#integrations li[aec-product-integration-card]');
     expect(rows[0]!.textContent).toContain('Native link');
     expect(rows[1]!.textContent).toContain('REST bridge');
   });
@@ -712,11 +766,17 @@ describe('ProductDetailPage integrations table order', () => {
       ),
     );
 
-    const { el } = setup(
+    const { fixture, el } = setup(
       buildProduct({
         integrations_as_source: partners.map((partner) => endpointEdge(procore, partner)),
       }),
     );
+    // AECI-1783: the card view groups a list this long, so the lane cut is read in the
+    // table, which keeps it.
+    [...el.querySelectorAll<HTMLButtonElement>('aec-listing-view-toggle button')]
+      .find((b) => b.textContent?.includes('Table'))!
+      .click();
+    fixture.detectChanges();
 
     // Only the undeferred head renders here — `@defer (on viewport)` never
     // triggers in this harness — which is exactly the boundary under test.
@@ -754,8 +814,12 @@ describe('ProductDetailPage integrations lanes (§13.3)', () => {
     ...overrides,
   });
 
+  /** One named container per lane: a card list in the default view (AECI-1782), a
+   *  table in the table view. The naming rule is the same for both. */
   const tables = (el: HTMLElement) => [
-    ...el.querySelectorAll<HTMLTableElement>('#integrations table'),
+    ...el.querySelectorAll<HTMLElement>(
+      '#integrations table, #integrations [data-testid="integration-cards"]',
+    ),
   ];
 
   it('renders ONE unheaded table when nothing is connector-delivered', () => {
@@ -769,7 +833,8 @@ describe('ProductDetailPage integrations lanes (§13.3)', () => {
     const rendered = tables(el);
     expect(rendered).toHaveLength(1);
     expect(rendered[0]!.getAttribute('aria-label')).toBe('Integrations');
-    expect(el.querySelectorAll('#integrations h3')).toHaveLength(0);
+    // No lane heading: the cards' own h3s are the partners, not lanes (AECI-1782).
+    expect(el.querySelectorAll('#integrations aec-integration-group-card')).toHaveLength(0);
   });
 
   it('renders one table PER LANE, direct first, each with an accessible name', () => {
@@ -851,7 +916,7 @@ describe('ProductDetailPage integrations lanes (§13.3)', () => {
     );
 
     expect(tables(el)).toHaveLength(1);
-    expect(el.querySelectorAll('#integrations h3')).toHaveLength(0);
+    expect(el.querySelectorAll('#integrations aec-integration-group-card')).toHaveLength(0);
   });
 
   it('sums the sub-counts to the section heading count', () => {
@@ -865,7 +930,8 @@ describe('ProductDetailPage integrations lanes (§13.3)', () => {
       }),
     );
 
-    expect(el.querySelector('#integrations-title')!.textContent).toContain('Integrations (3)');
+    // The heading carries no count (ruled 2026-11-16).
+    expect(el.querySelector('#integrations-title')!.textContent!.trim()).toBe('Integrations');
     expect(el.querySelector('#integrations-direct')!.textContent).toContain('2 integrations');
     expect(el.querySelector('#integrations-via-agave-erp-sync')!.textContent).toContain(
       '1 integration',
@@ -884,10 +950,13 @@ describe('ProductDetailPage integrations lanes (§13.3)', () => {
       }),
     );
 
-    expect(el.querySelector('#integrations-title')!.textContent).toContain('Integrations (1)');
-    expect(el.querySelectorAll('#integrations tbody tr[aec-product-integration-row]')).toHaveLength(
-      1,
-    );
+    // The heading carries no count (ruled 2026-11-16).
+    expect(el.querySelector('#integrations-title')!.textContent!.trim()).toBe('Integrations');
+    expect(
+      el.querySelectorAll(
+        '#integrations tbody tr[aec-product-integration-row], #integrations li[aec-product-integration-card]',
+      ),
+    ).toHaveLength(1);
   });
 
   it('renders the §12.7 catalog-scope note ONCE, not once per lane', () => {
@@ -961,7 +1030,7 @@ describe('ProductDetailPage taxonomy chips (AECI-544)', () => {
 
 /**
  * The Actions-sidebar claim CTA is stateless (AECI-1266). Every listing reads
- * "Claim <Company>" (AECI-1365: a claim is on the company) with no note, whatever plan the built-by vendor holds: a
+ * "Claim Vendor" (AECI-1925; the company name visually hidden after it, AECI-1365: a claim is on the company) with no note, whatever plan the built-by vendor holds: a
  * state-dependent wording told visitors which vendors pay. It opens the same
  * `kind:'claim'` request for a first claim and for a colleague joining an account
  * someone already holds. Seats are admin-granted and multi-seat
@@ -972,13 +1041,18 @@ describe('ProductDetailPage claim CTA', () => {
   beforeEach(() => TestBed.resetTestingModule());
 
   const actions = (el: HTMLElement) =>
-    el.querySelector('section[aria-labelledby="actions-label"]') as HTMLElement;
+    el.querySelector('[data-testid="product-facts-actions"]') as HTMLElement;
 
   it("always offers to claim the product's company, with no note", () => {
     const { el } = setup(buildProduct());
     const section = actions(el);
 
-    expect(section.textContent).toContain('Claim Procore Technologies');
+    expect(section.textContent?.replace(/\s+/g, ' ')).toContain(
+      'Claim Vendor Procore Technologies',
+    );
+    expect(
+      section.querySelector('a[href="/products/procore/claim"] .sr-only')?.textContent?.trim(),
+    ).toBe('Procore Technologies');
     expect(section.textContent).not.toContain('Claim this listing');
     expect(section.textContent).not.toContain('Request access to this listing');
     expect(section.textContent).not.toContain('Already managed through an active vendor account');
@@ -1055,8 +1129,20 @@ describe('ProductDetailPage role-varied section order (§13.6)', () => {
   beforeEach(() => TestBed.resetTestingModule());
 
   it('leads with the powered section on a connector that has one', () => {
+    // An endpoint row of its own keeps #integrations on the page (AECI-2046).
     const { el } = setup(
       connector({
+        integrations_as_source: [
+          {
+            ...edge(procore, acumatica),
+            context_direction: null,
+            powered_by_product: null,
+            data_object_slugs: [],
+            data_objects: [],
+            partner_categories: [],
+            agreement: null,
+          },
+        ],
         integrations_as_connector: [edge(procore, acumatica), edge(sage, procore)],
       }),
     );
@@ -1082,6 +1168,18 @@ describe('ProductDetailPage role-varied section order (§13.6)', () => {
     const { el } = setup(
       connector({
         product_role: 'hybrid',
+        connector_kind: null,
+        integrations_as_source: [
+          {
+            ...edge(procore, acumatica),
+            context_direction: null,
+            powered_by_product: null,
+            data_object_slugs: [],
+            data_objects: [],
+            partner_categories: [],
+            agreement: null,
+          },
+        ],
         integrations_as_connector: [edge(procore, acumatica), edge(sage, procore)],
       }),
     );
@@ -1097,7 +1195,9 @@ describe('ProductDetailPage role-varied section order (§13.6)', () => {
 
   it('keeps today order for an application that powers edges', () => {
     // Third-party pair, for the same reason as the safety-net case above.
-    const { el } = setup(buildProduct({ integrations_as_connector: [edge(sage, acumatica)] }));
+    const { el } = setup(
+      buildProduct({ integrations_as_connector: [edge(sage, acumatica)], reachable_pair_count: 1 }),
+    );
 
     expect(bodySectionIds(el)).toEqual([
       'about',
@@ -1197,9 +1297,10 @@ describe('ProductDetailPage self-exclusion (§13.4(2))', () => {
     );
     // The endpoint table carries every one of those edges, so the page still
     // answers "what does this connect".
-    expect(el.querySelector('#integrations')!.querySelector('h2')!.textContent).toContain(
-      'Integrations (3)',
+    expect(el.querySelector('#integrations')!.querySelector('h2')!.textContent!.trim()).toBe(
+      'Integrations',
     );
+    expect(el.querySelectorAll('#integrations li[aec-product-integration-card]')).toHaveLength(3);
   });
 
   it('keeps the empty state for a connector that genuinely powers nothing', () => {
@@ -1265,9 +1366,112 @@ describe('ProductDetailPage hero reach line (§13.6)', () => {
   it('renders nothing at zero, on a connector or an application', () => {
     for (const product of [connector(), buildProduct()]) {
       const { el } = setup(product);
-      expect(el.querySelector('[slot="hero"]')!.textContent).not.toContain('Connects');
+      // The pair finder's "Connects to" label (AECI-1787) is not the reach line.
+      expect(el.querySelector('[slot="hero"]')!.textContent).not.toMatch(/Connects \d/);
       TestBed.resetTestingModule();
     }
+  });
+});
+
+/**
+ * AECI-2051: the payload shape the API sends. `integrations_as_connector` is the raw
+ * powered list (§13.4(2)), so a Convention-A edge arrives in an endpoint bucket AND in
+ * the connector bucket, with the same id. The page must show it once.
+ */
+describe('ProductDetailPage with the raw powered list (§13.4(2), AECI-2051)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const agave = link('agave-erp-sync', 'Agave ERP Sync');
+
+  /** The endpoint-bucket form of a Convention-A edge: same id, powered by the page product. */
+  const asEndpointRow = (e: PoweredIntegrationItem): ProductIntegrationItem => ({
+    ...e,
+    context_direction: null,
+    powered_by_product: agave,
+    data_objects: [],
+    partner_categories: [],
+    agreement: null,
+  });
+
+  /** Every pair-page link in the two integration sections, as an unordered pair key. */
+  const pairLinks = (el: HTMLElement): string[] =>
+    [...el.querySelectorAll<HTMLAnchorElement>('#integrations a, #powered-integrations a')].flatMap(
+      (a) => {
+        const m = (a.getAttribute('href') ?? '').match(
+          /^\/products\/([^/]+)\/integrations\/([^/?#]+)/,
+        );
+        return m ? [[m[1]!, m[2]!].sort().join('::')] : [];
+      },
+    );
+
+  it('shows the hero line and no false empty state when every edge is a self-reference', () => {
+    // The Aquifer and Kroo shape, as the API sends it.
+    const selfEdges = [selfEdge(procore, agave), selfEdge(acumatica, agave), selfEdge(sage, agave)];
+    const { el } = setup(
+      connector({
+        integration_count: 3,
+        integrations_as_target: selfEdges.map(asEndpointRow),
+        integrations_as_connector: selfEdges,
+      }),
+    );
+
+    expect(el.querySelector('[slot="hero"]')!.textContent).toContain(
+      'Connects 3 products in the AEC Integrations catalog',
+    );
+    // §12.3 branch 2: the edges are listed under Integrations, so the page must not say
+    // nothing runs on this connector.
+    expect(el.textContent).not.toContain('No integrations are recorded as running');
+    expect(el.querySelector('#powered-integrations')).toBeNull();
+    expect(navIds(el)).not.toContain('powered-integrations');
+    expect(el.querySelectorAll('#integrations li[aec-product-integration-card]')).toHaveLength(3);
+  });
+
+  it('renders no pair twice when self-references and third-party pairs arrive together', () => {
+    const selfEdges = [selfEdge(procore, agave), selfEdge(acumatica, agave)];
+    const { el } = setup(
+      connector({
+        integration_count: 4,
+        integrations_as_target: selfEdges.map(asEndpointRow),
+        integrations_as_connector: [...selfEdges, edge(sage, acumatica), edge(sage, vista)],
+      }),
+    );
+
+    expect(pairLinks(el).sort()).toEqual(
+      [
+        'acumatica::agave-erp-sync',
+        'agave-erp-sync::procore',
+        'acumatica::sage-intacct',
+        'sage-intacct::viewpoint-vista',
+      ].sort(),
+    );
+    // The self-references are endpoint rows only. The powered section never names the
+    // page product.
+    expect(el.querySelectorAll('#integrations li[aec-product-integration-card]')).toHaveLength(2);
+    const powered = el.querySelector('#powered-integrations')!;
+    expect(powered.querySelector('h2')!.textContent).toContain('Integrations it powers (2)');
+    expect(powered.textContent).not.toContain('Agave ERP Sync');
+    // Reach counts products: Procore, Acumatica, Sage Intacct and Viewpoint Vista.
+    expect(el.querySelector('[slot="hero"]')!.textContent).toContain(
+      'Connects 4 products in the AEC Integrations catalog',
+    );
+  });
+
+  it('leaves a connector with only third-party pairs as it was', () => {
+    const { el } = setup(
+      connector({
+        integrations_as_connector: [edge(procore, acumatica), edge(sage, procore)],
+      }),
+    );
+
+    const powered = el.querySelector('#powered-integrations')!;
+    expect(powered.querySelector('h2')!.textContent).toContain('Integrations it powers (2)');
+    expect(pairLinks(el).sort()).toEqual(['acumatica::procore', 'procore::sage-intacct']);
+    expect(el.textContent).not.toContain('No integrations are recorded as running');
+    expect(el.querySelector('[slot="hero"]')!.textContent).toContain(
+      'Connects 3 products in the AEC Integrations catalog',
+    );
+    // Still leads the page (§13.6).
+    expect(bodySectionIds(el).slice(0, 2)).toEqual(['about', 'powered-integrations']);
   });
 });
 
@@ -1281,14 +1485,17 @@ describe('ProductDetailPage extensions (§13.3b / AECI-710)', () => {
     name,
   });
 
-  it('puts "Built within" in the metadata sidebar, directly under Vendor', () => {
+  it('puts "Built within" in the facts card, directly under Vendor', () => {
     const { el } = setup(buildProduct({ extension_of: [listItem('salesforce', 'Salesforce')] }));
     const metadata = el.querySelector('[slot="metadata"]')!;
-    const groups = [...metadata.querySelectorAll(':scope > section')].map((s) =>
+    // AECI-1779: Vendor and Built within share the card's vendor column, in that order.
+    const groups = [...metadata.querySelectorAll('section[aria-labelledby]')].map((s) =>
       s.getAttribute('aria-labelledby'),
     );
 
     expect(groups.slice(0, 2)).toEqual(['vendor-card-title', 'built-within-title']);
+    const vendor = metadata.querySelector('[aria-labelledby="vendor-card-title"]')!;
+    expect(vendor.nextElementSibling?.getAttribute('aria-labelledby')).toBe('built-within-title');
     expect(el.querySelector('[slot="body"] [aec-product-built-within]')).toBeNull();
   });
 
@@ -1352,6 +1559,19 @@ describe('ProductDetailPage unclaimed wording (AECI-1618)', () => {
     expect(logo?.querySelector('img')?.getAttribute('width')).toBe('32');
   });
 
+  // AECI-1769: the subject's logo renders once, in the slot beside the note, and the
+  // claimed-only 64px slot never shows it.
+  it('renders an unclaimed product logo only beside the note', () => {
+    const LOGO = 'https://cdn.example.com/a.png';
+    const { fixture } = setup(buildProduct({ claim_status: 'unclaimed', logo_url: LOGO }));
+    const el = fixture.nativeElement as HTMLElement;
+    const imgs = [...el.querySelectorAll('img')].filter((i) => i.getAttribute('src') === LOGO);
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]!.closest('aec-logo-or-initial')?.nextElementSibling?.tagName).toBe(
+      'AEC-UNCLAIMED-NOTE',
+    );
+  });
+
   it('shows the wording with no logo', () => {
     const { fixture } = setup(buildProduct({ claim_status: 'unclaimed', logo_url: null }));
     expect(
@@ -1359,18 +1579,71 @@ describe('ProductDetailPage unclaimed wording (AECI-1618)', () => {
     ).toContain(WORDING);
   });
 
-  it('keeps the 64px logo and adds no wording on a claimed listing', () => {
+  // AECI-1778: the claimed logo moved into the hero band's 104px mark slot.
+  it('keeps the hero logo and adds no wording on a claimed listing', () => {
     const { fixture } = setup(
       buildProduct({ claim_status: 'claimed', logo_url: 'https://cdn.example.com/a.png' }),
     );
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('aec-unclaimed-note')).toBeNull();
-    expect(el.querySelector('aec-logo-or-initial img')?.getAttribute('width')).toBe('64');
+    const mark = el.querySelector('[data-testid=product-hero-mark]');
+    expect(mark?.closest('.aec-hero-band')).not.toBeNull();
+    expect(mark?.querySelector('img')?.getAttribute('width')).toBe('104');
+  });
+
+  // AECI-1778 with the logo rule (AECI-1769): the 104px mark is the initial tile for an
+  // unclaimed product, even when the payload holds its logo. The note keeps its words.
+  it('shows the initial tile in the hero mark for an unclaimed listing', () => {
+    const { fixture } = setup(
+      buildProduct({ claim_status: 'unclaimed', logo_url: 'https://cdn.example.com/a.png' }),
+    );
+    const el = fixture.nativeElement as HTMLElement;
+    const mark = el.querySelector('[data-testid=product-hero-mark]')!;
+    expect(mark.querySelector('img')).toBeNull();
+    expect(mark.querySelector('span[aria-hidden=true]')?.textContent?.trim()).toBe('P');
+    const note = el.querySelector('.aec-hero-band aec-unclaimed-note')!;
+    expect(note.textContent?.trim()).toBe(WORDING);
+    // Bone-secondary on Forest, never the light-ground grey.
+    expect(note.classList.contains('text-(--text-on-brand-secondary)')).toBe(true);
+    expect(note.classList.contains('text-(--text-secondary)')).toBe(false);
   });
 });
 
-// AECI-1614: one caption per field group, and each correction beside its value.
-describe('ProductDetailPage field captions (AECI-1614)', () => {
+// AECI-2012 (Chris, 2026-11-23): the ruling 41 trial tag is out of the sticky bar. The page no
+// longer hands the bar a claim status. An unclaimed listing keeps the full Unclaimed note in the
+// hero, under the name. A claimed listing shows neither.
+describe('ProductDetailPage Unclaimed marking: the hero note, never the bar (AECI-2012)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const marking = (product: ProductDetail) => {
+    const { fixture, el } = setup(product);
+    const nav = fixture.debugElement.query(By.directive(SectionNav));
+    expect(nav).not.toBeNull();
+    const navEl = nav.nativeElement as HTMLElement;
+    return {
+      barTakesClaim: 'claimStatus' in (nav.componentInstance as object),
+      barSaysUnclaimed: (navEl.textContent ?? '').includes('Unclaimed'),
+      heroNote: el.querySelector('aec-unclaimed-note') !== null,
+    };
+  };
+
+  it('an unclaimed listing shows the note in the hero and nothing in the bar', () => {
+    const r = marking(
+      buildProduct({ claim_status: 'unclaimed', description: 'Construction management.' }),
+    );
+    expect(r).toEqual({ barTakesClaim: false, barSaysUnclaimed: false, heroNote: true });
+  });
+
+  it('a claimed listing shows no Unclaimed marking anywhere', () => {
+    const r = marking(
+      buildProduct({ claim_status: 'claimed', description: 'Construction management.' }),
+    );
+    expect(r).toEqual({ barTakesClaim: false, barSaysUnclaimed: false, heroNote: false });
+  });
+});
+
+// AECI-1666: every caption and correction moved into one "About this listing" panel.
+describe('ProductDetailPage provenance panel (AECI-1666)', () => {
   beforeEach(() => TestBed.resetTestingModule());
 
   const updated = (name: string) => ({
@@ -1400,195 +1673,285 @@ describe('ProductDetailPage field captions (AECI-1614)', () => {
     Array.from(el?.querySelectorAll(`[data-testid="${id}"]`) ?? []).map((n) =>
       n.textContent?.replace(/\s+/g, ' ').trim(),
     );
+  const panel = (el: HTMLElement) => el.querySelector('[data-testid="listing-provenance"]')!;
 
-  it('renders no line when the payload has no captions', () => {
-    const { el } = setup(buildProduct({ audiences: [term('a')] }));
-    expect(lines(el, 'field-caption')).toEqual([]);
-    expect(lines(el, 'field-correction')).toEqual([]);
-  });
-
-  it('captions website and categories once, under Categories when there are any', () => {
-    const { el } = setup(
-      buildProduct({
-        categories: [term('bim')],
-        captions: { ...CAPTIONS, profile: updated('Procore Technologies') },
-      }),
-    );
-    const found = el.querySelectorAll('[data-testid="profile-caption"]');
-    expect(found.length).toBe(1);
-    expect(found[0]?.closest('section')?.getAttribute('aria-labelledby')).toBe('categories-label');
-    expect(found[0]?.textContent).toContain('Maintained by Procore Technologies');
-  });
-
-  it('captions the website alone when the product has no categories', () => {
-    const { el } = setup(
-      buildProduct({
-        categories: [],
-        captions: { ...CAPTIONS, profile: updated('Procore Technologies') },
-      }),
-    );
-    const found = el.querySelectorAll('[data-testid="profile-caption"]');
-    expect(found.length).toBe(1);
-    expect(found[0]?.closest('section[aria-labelledby="categories-label"]')).toBeNull();
-  });
-
-  it('captions the description inside #about', () => {
+  // The band shell has no sidebar (AECI-1778), so both copies sit in the last body band:
+  // the card from lg, the closed disclosure below it. Neither is in the facts card.
+  it('mounts one card and one disclosure as the last body band, one test id', () => {
     const { el } = setup(
       buildProduct({ captions: { ...CAPTIONS, description: updated('Procore Technologies') } }),
     );
-    expect(lines(el.querySelector('#about'), 'field-caption')).toEqual([
-      'Maintained by Procore Technologies · updated October 4, 2026',
-    ]);
+    const copies = el.querySelectorAll('aec-listing-provenance');
+    expect(copies).toHaveLength(2);
+    expect(el.querySelectorAll('[data-testid="listing-provenance"]')).toHaveLength(1);
+    const band = el.querySelector('[data-testid="listing-provenance-band"]')!;
+    expect(band.parentElement?.lastElementChild).toBe(band);
+    expect(band.closest('[data-testid="product-body-bands"]')).not.toBeNull();
+    expect(panel(el).closest('aside')).toBeNull();
+    expect(panel(el).querySelector('h2')?.textContent?.trim()).toBe('About this listing');
+    const disclosure = Array.from(copies).find((c) => c !== panel(el))!;
+    expect(disclosure.querySelector('details')?.hasAttribute('open')).toBe(false);
+    expect(disclosure.closest('[data-testid="listing-provenance-band"]')).toBe(band);
   });
 
-  it('passes the usefulness caption down, and no "Written by" line', () => {
+  it('renders no inline caption anywhere outside the panel', () => {
     const { el } = setup(
       buildProduct({
-        usefulness: {
-          audiences: [{ slug: 'a', name: 'A', points: ['One'] }],
-          phases: [],
-        },
-        usefulness_source: 'vendor',
-        captions: { ...CAPTIONS, usefulness: updated('Procore Technologies') },
-      }),
-    );
-    expect(lines(el.querySelector('#how-teams-use-it'), 'field-caption')).toHaveLength(1);
-    expect(el.textContent).not.toContain('Written by');
-  });
-
-  it('gives the Managed group exactly one caption, after Resources', () => {
-    const { el } = setup(
-      buildProduct({
-        audiences: [term('a')],
-        phases: [term('p')],
-        api_docs_url: 'https://developers.procore.com/docs',
-        captions: { ...CAPTIONS, managed: updated('Procore Technologies') },
-      }),
-    );
-    expect(lines(el, 'field-caption')).toHaveLength(1);
-    const managed = el.querySelector('[data-testid="managed-caption"]')!;
-    expect(managed.previousElementSibling?.getAttribute('aria-labelledby')).toBe('resources-label');
-  });
-
-  it('keeps the Managed caption when the group holds facets but no Resources', () => {
-    const { el } = setup(
-      buildProduct({
+        categories: [term('c')],
         trades: [term('t')],
-        captions: { ...CAPTIONS, managed: updated('Procore Technologies') },
+        usefulness: { audiences: [{ slug: 'a', name: 'A', points: ['One'] }], phases: [] },
+        usefulness_source: 'vendor',
+        captions: {
+          description: updated('Procore Technologies'),
+          profile: updated('Procore Technologies'),
+          usefulness: updated('Procore Technologies'),
+          managed: updated('Procore Technologies'),
+          corrections: [correction('website'), correction('trade_slugs')],
+        },
       }),
     );
-    expect(el.querySelector('#resources-label')).toBeNull();
-    expect(lines(el, 'field-caption')).toHaveLength(1);
+    for (const caption of Array.from(el.querySelectorAll('aec-field-caption'))) {
+      expect(caption.closest('aec-listing-provenance')).not.toBeNull();
+    }
+    expect(el.querySelector('[data-testid="profile-caption"]')).toBeNull();
+    expect(el.querySelector('[data-testid="managed-caption"]')).toBeNull();
+    expect(el.querySelector('[data-testid="logo-correction"]')).toBeNull();
   });
 
-  it('drops the Managed caption when the group shows nothing', () => {
-    const { el } = setup(
-      buildProduct({ captions: { ...CAPTIONS, managed: updated('Procore Technologies') } }),
-    );
-    expect(lines(el, 'field-caption')).toEqual([]);
-  });
-
-  it('puts each correction beside the value it corrects', () => {
+  it('names each group, in page order', () => {
     const { el } = setup(
       buildProduct({
         categories: [term('c')],
         audiences: [term('a')],
-        trades: [term('t')],
-        phases: [term('p')],
-        tool_integrations_url: 'https://www.procore.com/integrations',
-        api_docs_url: 'https://developers.procore.com/docs',
+        usefulness: { audiences: [{ slug: 'a', name: 'A', points: ['One'] }], phases: [] },
+        usefulness_source: 'vendor',
+        captions: {
+          ...CAPTIONS,
+          description: updated('Procore Technologies'),
+          profile: updated('Procore Technologies'),
+          usefulness: { ...updated('Procore Technologies'), form: 'until' },
+          managed: updated('Procore Technologies'),
+        },
+      }),
+    );
+    expect(lines(panel(el), 'field-caption')).toEqual([
+      'About: Maintained by Procore Technologies · updated October 4, 2026',
+      'Website and categories: Maintained by Procore Technologies · updated October 4, 2026',
+      'How teams use it: Maintained by Procore Technologies until October 4, 2026',
+      'Audiences, trades, phases and resources: Maintained by Procore Technologies · updated October 4, 2026',
+    ]);
+  });
+
+  it('drops a group caption when the group shows nothing', () => {
+    const { el } = setup(
+      buildProduct({
+        description: null,
+        captions: {
+          ...CAPTIONS,
+          description: updated('Procore Technologies'),
+          managed: updated('Procore Technologies'),
+        },
+      }),
+    );
+    expect(lines(panel(el), 'field-caption')).toEqual([]);
+    expect(panel(el).hasAttribute('hidden')).toBe(false);
+  });
+
+  // AECI-2198: a vendor-written summary with no description still shows in the hero,
+  // so the description group's "Maintained by" must stay on the page (§4.5.8).
+  it('keeps the description group caption for a summary with no description', () => {
+    const { el } = setup(
+      buildProduct({
+        description: null,
+        summary: 'Run every jobsite from one platform.',
+        captions: { ...CAPTIONS, description: updated('Procore Technologies') },
+      }),
+    );
+    expect(el.querySelector('[data-testid=product-hero-summary]')).not.toBeNull();
+    expect(lines(panel(el), 'field-caption')).toEqual([
+      'About: Maintained by Procore Technologies · updated October 4, 2026',
+    ]);
+  });
+
+  it('lists every correction by field, removals included, with the source link', () => {
+    const { el } = setup(
+      buildProduct({
+        website: null,
+        logo_url: 'https://logo.example/mark.png',
         captions: {
           ...CAPTIONS,
           corrections: [
-            correction('website', 'https://www.example.com/a'),
-            correction('category_slugs'),
-            correction('audience_slugs'),
-            correction('trade_slugs'),
-            correction('phase_slugs'),
-            correction('tool_integrations_url'),
-            correction('api_docs_url'),
+            correction('logo_url', 'https://brand.example/kit'),
+            correction('website', null, true),
+            correction('phase_slugs', null, true),
           ],
         },
       }),
     );
-    const words = 'Corrected by AEC Integrations on September 15, 2026';
-    for (const label of ['categories', 'audiences', 'trades', 'phases']) {
-      const group = el.querySelector(`section[aria-labelledby="${label}-label"]`);
-      expect(lines(group, 'field-correction')).toEqual([words]);
-    }
-    const resources = el.querySelector('section[aria-labelledby="resources-label"]')!;
-    for (const item of Array.from(resources.querySelectorAll('li'))) {
-      expect(lines(item, 'field-correction')).toEqual([words]);
-    }
-    const hero = lines(el, 'field-correction').filter((t) => t?.startsWith('Website:'));
-    expect(hero).toHaveLength(1);
-    expect(hero[0]).toContain(`Website: ${words}`);
+    const found = lines(panel(el), 'field-correction');
+    expect(found[0]).toMatch(/^Logo: Corrected by AEC Integrations on September 15, 2026 · Source/);
+    expect(found.slice(1)).toEqual([
+      'Website: Removed by AEC Integrations on September 15, 2026',
+      'Project phases: Removed by AEC Integrations on September 15, 2026',
+    ]);
+    expect(panel(el).querySelector('a[href="https://brand.example/kit"]')).not.toBeNull();
   });
 
-  // AECI-1628: a correction that cleared a value reads "Removed by" in the value's slot.
-  it('puts each removal where the value would be', () => {
+  // AECI-1666 ruling 1: a section a removal left empty disappears.
+  it('drops a facet or Resources section that a removal emptied', () => {
     const { el } = setup(
       buildProduct({
-        website: null,
-        logo_url: null,
         trades: [],
         tool_integrations_url: null,
-        api_docs_url: 'https://developers.procore.com/docs',
+        api_docs_url: null,
         captions: {
           ...CAPTIONS,
           corrections: [
-            correction('logo_url', null, true),
-            correction('website', null, true),
             correction('trade_slugs', null, true),
             correction('tool_integrations_url', null, true),
           ],
         },
       }),
     );
-    const removed = 'Removed by AEC Integrations on September 15, 2026';
-    expect(lines(el, 'logo-correction')).toEqual([`Logo: ${removed}`]);
-    expect(lines(el, 'field-correction')).toContain(`Website: ${removed}`);
-    const trades = el.querySelector('section[aria-labelledby="trades-label"]');
-    expect(lines(trades, 'field-correction')).toEqual([removed]);
-    expect(trades?.querySelector('aec-taxonomy-badge')).toBeNull();
-    const resources = el.querySelector('section[aria-labelledby="resources-label"]')!;
-    expect(lines(resources, 'field-correction')).toEqual([`Integrations page: ${removed}`]);
-    expect(el.textContent).not.toContain('Corrected by');
+    expect(el.querySelector('#trades-label')).toBeNull();
+    expect(el.querySelector('#resources-label')).toBeNull();
+    expect(lines(panel(el), 'field-correction')).toHaveLength(2);
   });
 
-  it('labels a logo replacement under the name', () => {
+  it('counts the values under review', () => {
     const { el } = setup(
       buildProduct({
-        logo_url: 'https://logo.example/mark.png',
-        captions: {
-          ...CAPTIONS,
-          corrections: [correction('logo_url', 'https://brand.example/kit')],
-        },
+        description: null,
+        website: null,
+        under_review: ['description', 'website'],
       }),
     );
-    expect(lines(el, 'logo-correction')[0]).toMatch(
-      /^Logo: Corrected by AEC Integrations on September 15, 2026 · Source/,
-    );
+    expect(lines(panel(el), 'provenance-under-review')).toEqual([
+      '2 values on this page are under review.',
+    ]);
   });
 
-  it('shows no removal once the slot holds a value again', () => {
+  // §4.5.8: the count names only values the page marks in their slot.
+  it('counts only the hidden values the page marks', () => {
     const { el } = setup(
-      buildProduct({
-        website: 'https://www.procore.com',
-        captions: { ...CAPTIONS, corrections: [correction('website', null, true)] },
-      }),
+      buildProduct({ website: null, under_review: ['website', 'unrendered_field'] }),
     );
-    expect(lines(el, 'field-correction')).toEqual([]);
+    expect(lines(panel(el), 'provenance-under-review')).toEqual([
+      '1 value on this page is under review.',
+    ]);
   });
 
-  it('renders no correction line for a value that was cleared', () => {
+  // The count is every `aec-under-review` the page mounts, the Integrations rows' included.
+  describe('counting the Integrations rows', () => {
+    const row = (
+      source: ProductLink,
+      target: ProductLink,
+      extra: Partial<ProductIntegrationItem> = {},
+    ): ProductIntegrationItem => ({
+      ...edge(source, target),
+      mechanism_kind: 'native',
+      context_direction: null,
+      powered_by_product: null,
+      data_object_slugs: [],
+      data_objects: [],
+      partner_categories: [],
+      agreement: null,
+      ...extra,
+    });
+    const agave = link('agave-erp-sync', 'Agave ERP Sync');
+    const markers = (el: HTMLElement) => el.querySelectorAll('aec-under-review').length;
+    const count = (el: HTMLElement) => lines(panel(el), 'provenance-under-review');
+
+    it('counts two row markers as two', () => {
+      const { el } = setup(
+        buildProduct({
+          integrations_as_source: [
+            row(procore, sage, { under_review: ['mechanism_url'] }),
+            row(procore, acumatica, { under_review: ['description'] }),
+          ],
+        }),
+      );
+      expect(markers(el)).toBe(2);
+      expect(count(el)).toEqual(['2 values on this page are under review.']);
+    });
+
+    it('adds a product field to the row markers', () => {
+      const { el } = setup(
+        buildProduct({
+          website: null,
+          under_review: ['website'],
+          integrations_as_source: [row(procore, sage, { under_review: ['mechanism_url'] })],
+          integrations_as_target: [row(vista, procore, { under_review: ['description'] })],
+        }),
+      );
+      expect(markers(el)).toBe(3);
+      expect(count(el)).toEqual(['3 values on this page are under review.']);
+    });
+
+    // Two Via edges to one partner collapse into one row, which renders the
+    // representative edge's markers only (`splitIntegrationLanes`).
+    it('counts a collapsed Via row by the edge it renders', () => {
+      const { el } = setup(
+        buildProduct({
+          integrations_as_source: [
+            row(procore, sage, { via: agave, name: 'A', under_review: ['mechanism_url'] }),
+            row(procore, sage, { via: agave, name: 'B', under_review: ['description'] }),
+          ],
+        }),
+      );
+      // Cards are the default view since AECI-1782. A collapsed Via row is one card.
+      expect(
+        el.querySelectorAll(
+          '#integrations tbody tr[aec-product-integration-row], #integrations li[aec-product-integration-card]',
+        ),
+      ).toHaveLength(1);
+      expect(markers(el)).toBe(1);
+      expect(count(el)).toEqual(['1 value on this page is under review.']);
+    });
+  });
+
+  // §4.5.8: a field the page never renders shows no line, and a correction that set a
+  // value shows only while that value does.
+  it('drops a correction with no slot on the page, or on a value the page does not show', () => {
     const { el } = setup(
       buildProduct({
         website: null,
-        captions: { ...CAPTIONS, corrections: [correction('website')] },
+        api_docs_url: null,
+        captions: {
+          ...CAPTIONS,
+          corrections: [
+            correction('unrendered_field'),
+            correction('website'),
+            correction('api_docs_url'),
+          ],
+        },
       }),
     );
-    expect(lines(el, 'field-correction')).toEqual([]);
+    expect(lines(panel(el), 'field-correction')).toEqual([]);
+  });
+
+  // AECI-1666 ruling 2: the rows lost their line, so the panel says where it went.
+  it('notes the integration pages when a row carried a caption or a correction', () => {
+    const row = (extra: Partial<ProductIntegrationItem>): ProductIntegrationItem => ({
+      ...edge(procore, sage),
+      mechanism_kind: 'native',
+      context_direction: null,
+      powered_by_product: null,
+      data_object_slugs: [],
+      data_objects: [],
+      partner_categories: [],
+      agreement: null,
+      ...extra,
+    });
+    const withNote = setup(
+      buildProduct({ integrations_as_source: [row({ caption: updated('Sage') })] }),
+    ).el;
+    expect(lines(panel(withNote), 'provenance-integrations-note')).toEqual([
+      "Each integration's page says who maintains it.",
+    ]);
+    TestBed.resetTestingModule();
+    const without = setup(buildProduct({ integrations_as_source: [row({})] })).el;
+    expect(lines(panel(without), 'provenance-integrations-note')).toEqual([]);
   });
 });
 
@@ -1625,5 +1988,818 @@ describe('ProductDetailPage values under review (AECI-1238)', () => {
   it('renders no marker when nothing is under review', () => {
     const { el } = setup(buildProduct({}));
     expect(markers(el)).toEqual([]);
+  });
+});
+
+// AECI-1778: the page sits on DetailLayout's band shell, with the Forest hero band.
+describe('ProductDetailPage band shell and hero (AECI-1778)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  it('renders exactly one h1, inside the hero band, holding only the product name', () => {
+    const { el } = setup(buildProduct());
+    const h1s = el.querySelectorAll('h1');
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0]!.closest('.aec-hero-band')).not.toBeNull();
+    expect(h1s[0]!.textContent?.trim()).toBe('Procore');
+  });
+
+  it('mounts the band shell, with the facts card after the hero and before the nav', () => {
+    const { el } = setup(buildProduct({ description: 'A construction platform.' }));
+    expect(el.querySelector('[data-shell=bands]')).not.toBeNull();
+    const facts = el.querySelector('[data-testid=product-facts]')!;
+    expect(facts.hasAttribute('aeccard')).toBe(true);
+    const order = [
+      el.querySelector('aec-product-hero'),
+      facts,
+      el.querySelector('aec-section-nav'),
+      el.querySelector('#about'),
+      el.querySelector('#integrations'),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it('names the vendor in the hero byline, linked to its page', () => {
+    const { el } = setup(buildProduct());
+    const byline = el.querySelector('[data-testid=product-hero-vendor]')!;
+    expect(byline.textContent?.replace(/\s+/g, ' ').trim()).toBe('by Procore Technologies');
+    expect(byline.querySelector('a')?.getAttribute('href')).toBe('/vendors/procore');
+  });
+
+  it('shows no byline for a product with no vendor', () => {
+    const { el } = setup(buildProduct({ vendor: null }));
+    expect(el.querySelector('[data-testid=product-hero-vendor]')).toBeNull();
+  });
+
+  it('makes "Visit website" the one Bone button and "Write a review" the secondary', () => {
+    const { el } = setup(buildProduct());
+    const band = el.querySelector('.aec-hero-band')!;
+    const visit = band.querySelector('a[href="https://www.procore.com"]')!;
+    expect(visit.getAttribute('data-variant')).toBe('on-brand');
+    expect(visit.getAttribute('rel')).toBe('noopener nofollow');
+    expect(visit.getAttribute('target')).toBe('_blank');
+    expect(band.querySelector('aec-review-cta a')?.getAttribute('data-variant')).toBe(
+      'on-brand-secondary',
+    );
+    expect(band.querySelectorAll('[data-variant=on-brand]')).toHaveLength(1);
+    expect(band.querySelector('[data-variant=ghost]')).toBeNull();
+  });
+
+  // AECI-1720 restore C (mock-up 6, .lede): the description's first paragraph under the
+  // name, two lines at most, hidden from assistive tech because About reads it in full.
+  it('prints the description first paragraph as a two-line lede, and nothing without one', () => {
+    const { el } = setup(
+      buildProduct({ description: 'Construction management platform.\n\nA second paragraph.' }),
+    );
+    const lede = el.querySelector<HTMLElement>('[data-testid=product-hero-lede]')!;
+    expect(lede.textContent!.trim()).toBe('Construction management platform.');
+    expect(lede.className).toContain('line-clamp-2');
+    expect(lede.getAttribute('aria-hidden')).toBe('true');
+    expect(lede.closest('aec-hero-band')).not.toBeNull();
+  });
+
+  it('prints no lede without a description', () => {
+    const { el } = setup(buildProduct({ description: null }));
+    expect(el.querySelector('[data-testid=product-hero-lede]')).toBeNull();
+  });
+
+  // AECI-2198: a summary replaces the clamped lede. It is printed whole and
+  // is not aria-hidden, because no other part of the page carries it.
+  it('prints a summary whole, unclamped and readable, in place of the lede', () => {
+    const { el } = setup(
+      buildProduct({
+        description: 'Construction management platform.\n\nA second paragraph.',
+        summary: 'Run every jobsite from one platform.',
+      }),
+    );
+    const line = el.querySelector<HTMLElement>('[data-testid=product-hero-summary]')!;
+    expect(line.textContent!.trim()).toBe('Run every jobsite from one platform.');
+    expect(line.className).not.toContain('line-clamp');
+    expect(line.hasAttribute('aria-hidden')).toBe(false);
+    expect(line.className).toContain('text-t-16');
+    expect(line.className).toContain('sm:text-t-20');
+    expect(line.closest('aec-hero-band')).not.toBeNull();
+    expect(el.querySelector('[data-testid=product-hero-lede]')).toBeNull();
+    expect(el.querySelector('[data-testid=summary-under-review]')).toBeNull();
+  });
+
+  it('marks a hidden summary under review in its slot, with no fallback lede', () => {
+    const { el } = setup(
+      buildProduct({
+        description: 'Construction management platform.',
+        summary: null,
+        under_review: ['summary'],
+      }),
+    );
+    const marker = el.querySelector('[data-testid=summary-under-review]')!;
+    expect(marker).not.toBeNull();
+    expect(marker.closest('aec-hero-band')).not.toBeNull();
+    expect(marker.textContent).toContain('Summary');
+    expect(el.querySelector('[data-testid=product-hero-lede]')).toBeNull();
+    expect(el.querySelector('[data-testid=product-hero-summary]')).toBeNull();
+  });
+
+  it('pins the product hero text column to the top beside the panel (mock-up 6)', () => {
+    const { el } = setup(buildProduct());
+    const text = el.querySelector('aec-hero-band [data-testid=hero-band-text]')!;
+    expect(text.classList).toContain('lg:self-start');
+  });
+
+  it('keeps the two averages apart, each at one decimal, and the count', () => {
+    const { el } = setup(
+      buildProduct({ review_count: 12, rating_overall_avg: 4.25, rating_onboarding_avg: 3 }),
+    );
+    const ratings = el.querySelector('[data-testid=product-hero-ratings]')!;
+    const text = ratings.textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain('4.3');
+    // Mock-up 6's names (AECI-1720 restore C), one name on every public page.
+    expect(text).toContain('Product quality');
+    expect(text).not.toContain('Overall');
+    expect(text).toContain('3.0');
+    expect(text).toContain('Onboarding experience');
+    expect(text).toContain('12 reviews');
+    const stars = ratings.querySelectorAll('aec-review-stars');
+    expect(stars).toHaveLength(2);
+  });
+
+  it('puts the review count in its own cell with a down arrow, a full row below sm (AECI-1720)', () => {
+    const { el } = setup(
+      buildProduct({ review_count: 12, rating_overall_avg: 4.25, rating_onboarding_avg: 3 }),
+    );
+    const ratings = el.querySelector('[data-testid=product-hero-ratings]')!;
+    // Two scores side by side on a phone, the count on its own row under a rule.
+    expect(ratings.classList).toContain('grid-cols-2');
+    expect(ratings.querySelectorAll('[data-testid=product-hero-rating-cell]')).toHaveLength(2);
+    const count = ratings.querySelector('[data-testid=product-hero-review-count]')!;
+    expect(count.classList).toContain('col-span-2');
+    expect(count.classList).toContain('border-t');
+    const link = count.querySelector('a')!;
+    expect(link.getAttribute('href')).toBe('/products/procore#reviews');
+    expect(link.querySelector('svg')).not.toBeNull();
+  });
+
+  it('fills the hero panel slot with the integrations wheel (AECI-2018)', () => {
+    const row: ProductIntegrationItem = {
+      ...edge(procore, vista),
+      mechanism_kind: 'native',
+      context_direction: null,
+      powered_by_product: null,
+      data_object_slugs: [],
+      data_objects: [],
+      partner_categories: [],
+      agreement: null,
+    };
+    const { el } = setup(buildProduct({ integrations_as_source: [row] }));
+    const panel = el.querySelector('.aec-hero-panel')!;
+    expect(panel.querySelector('[data-testid="product-hero-visual"]')).not.toBeNull();
+    expect(panel.querySelector('[data-testid="product-hero-wheel"]')).not.toBeNull();
+    // The pair finder of ruling R3 is gone from the product page.
+    expect(el.querySelector('[data-testid="product-pair-finder"]')).toBeNull();
+  });
+
+  it('puts the mailing-list band on white, so the page keeps one Bone band', () => {
+    const { el } = setup(buildProduct());
+    const section = el.querySelector('aec-mailing-list-signup section')!;
+    expect(section.classList.contains('bg-(--surface-base)')).toBe(true);
+    expect(section.classList.contains('bg-(--accent-warm)')).toBe(false);
+  });
+});
+
+describe('ProductDetailPage About band (AECI-1780)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const t = (slug: string, name = slug) => ({ id: `id-${slug}`, slug, name });
+
+  it('puts the description and "Who it is for" in #about, on the Bone lead band', () => {
+    const { el } = setup(
+      buildProduct({
+        audiences: [t('architects', 'Architects')],
+        trades: [t('electrical', 'Electrical')],
+        phases: [t('design', 'Design'), t('construction', 'Construction')],
+      }),
+    );
+    const about = el.querySelector('#about')!;
+    expect(about.closest('[slot="body-lead"]')).not.toBeNull();
+    expect(about.querySelector('[data-testid=product-description]')?.textContent?.trim()).toBe(
+      'Construction management platform.',
+    );
+    const panel = about.querySelector('[data-testid=product-who-it-is-for]')!;
+    expect(panel.querySelector('h3')?.textContent?.trim()).toBe('Who it is for');
+    // Group order is the facet sidebar's, and terms keep the API's order (phases in
+    // lifecycle order), each a chip link to its term page.
+    expect(Array.from(panel.querySelectorAll('h4')).map((h) => h.textContent?.trim())).toEqual([
+      'Audiences',
+      'Trades',
+      'Project phases',
+    ]);
+    const phases = panel.querySelector('[aria-labelledby=phases-label]')!;
+    expect(
+      Array.from(phases.querySelectorAll('a.aec-chip')).map((a) => a.getAttribute('href')),
+    ).toEqual(['/phases/design', '/phases/construction']);
+    // The facts card no longer carries any of the three groups.
+    const facts = el.querySelector('aec-product-facts-card')!;
+    for (const id of ['audiences-label', 'trades-label', 'phases-label']) {
+      expect(facts.querySelector(`#${id}`), id).toBeNull();
+    }
+  });
+
+  it('heads About with the hidden label and "About {product}", and keeps paragraph breaks (AECI-1720)', () => {
+    const { el } = setup(
+      buildProduct({
+        description:
+          'First paragraph.\n\nSecond paragraph,\nwith a line break.\n \nThird <b>x</b>.',
+        audiences: [t('a')],
+      }),
+    );
+    const about = el.querySelector('#about')!;
+    const h2 = about.querySelector('h2#description-title')!;
+    expect(h2.textContent?.trim()).toBe('About Procore');
+    const kicker = h2.previousElementSibling!;
+    expect(kicker.getAttribute('aria-hidden')).toBe('true');
+    expect(kicker.textContent?.trim()).toBe('About');
+    const paragraphs = Array.from(
+      about.querySelectorAll('[data-testid=product-description] > p'),
+    ) as HTMLElement[];
+    expect(paragraphs.map((p) => p.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'First paragraph.',
+      'Second paragraph, with a line break.',
+      'Third <b>x</b>.',
+    ]);
+    // The first is the serif lead, the rest the smaller secondary size.
+    expect(paragraphs[0]!.getAttribute('data-testid')).toBe('product-description-lead');
+    expect(paragraphs[0]!.className).toContain('text-t-24');
+    expect(paragraphs[1]!.className).toContain('text-t-16');
+    // A single line break is a <br>, and stored markup stays text.
+    expect(paragraphs[1]!.querySelectorAll('br')).toHaveLength(1);
+    expect(paragraphs[2]!.querySelector('b')).toBeNull();
+    // "Who it is for" carries its intro line and a glyph on each chip.
+    const panel = about.querySelector('[data-testid=product-who-it-is-for]')!;
+    expect(panel.textContent).toContain('The teams, project phases and trades it is listed for.');
+    expect(panel.querySelector('a.aec-chip svg')).not.toBeNull();
+  });
+
+  it('keeps heading order h2, h3, h4 inside About (axe heading-order)', () => {
+    const { el } = setup(buildProduct({ audiences: [t('a')] }));
+    const tags = Array.from(el.querySelectorAll('#about h2, #about h3, #about h4')).map(
+      (h) => h.tagName,
+    );
+    expect(tags).toEqual(['H2', 'H3', 'H4']);
+  });
+
+  it('renders About for facets alone, with no description, and lists it in the nav', () => {
+    const { el } = setup(buildProduct({ description: null, audiences: [t('a')] }));
+    const about = el.querySelector('#about')!;
+    expect(about).not.toBeNull();
+    expect(about.querySelector('[data-testid=product-description]')).toBeNull();
+    expect(about.querySelector('[data-testid=product-who-it-is-for]')).not.toBeNull();
+    expect(navIds(el)[0]).toBe('about');
+  });
+
+  // Ruling 36 (2026-11-16): no empty left column beside "Who it is for".
+  const SPLIT = 'lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]';
+
+  it('gives "Who it is for" the full band width when there is no description', () => {
+    const { el } = setup(buildProduct({ description: null, audiences: [t('a')] }));
+    const about = el.querySelector('#about')!;
+    expect(about.classList).not.toContain(SPLIT);
+    expect(about.classList).toContain('grid');
+    // The heading still comes first, then the card.
+    const heading = about.querySelector('h2#description-title')!;
+    const panel = about.querySelector('[data-testid=product-who-it-is-for]')!;
+    expect(heading.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('keeps the two-column split with a description, or with its under-review line', () => {
+    const withText = setup(buildProduct({ audiences: [t('a')] })).el;
+    expect(withText.querySelector('#about')!.classList).toContain(SPLIT);
+    TestBed.resetTestingModule();
+    const hidden = setup(
+      buildProduct({ description: null, under_review: ['description'], audiences: [t('a')] }),
+    ).el;
+    expect(hidden.querySelector('#about')!.classList).toContain(SPLIT);
+  });
+
+  it('drops a facet emptied by AECi, and lists the removal in the panel', () => {
+    const { el } = setup(
+      buildProduct({
+        description: null,
+        captions: {
+          description: null,
+          profile: null,
+          usefulness: null,
+          managed: null,
+          corrections: [
+            {
+              field: 'trade_slugs',
+              date: '2026-09-15T00:00:00.000Z',
+              source_url: null,
+              cleared: true,
+            },
+          ],
+        },
+      }),
+    );
+    // AECI-1666: a facet a removal emptied disappears, heading and all. With nothing else
+    // in About the band goes too, and the removal is listed in "About this listing".
+    expect(el.querySelector('[aria-labelledby=trades-label]')).toBeNull();
+    expect(el.querySelector('#about')).toBeNull();
+    const provenance = el.querySelector('[data-testid="listing-provenance"]')!;
+    expect(provenance.textContent?.replace(/\s+/g, ' ')).toContain(
+      'Trades: Removed by AEC Integrations on September 15, 2026',
+    );
+  });
+
+  it('drops the band and its nav entry when there is no description and no facet', () => {
+    const { el } = setup(buildProduct({ description: null }));
+    expect(el.querySelector('#about')).toBeNull();
+    expect(el.querySelector('[slot="body-lead"]')).toBeNull();
+    expect(navIds(el)).not.toContain('about');
+  });
+
+  it('shows the description alone, with no empty "Who it is for" card', () => {
+    const { el } = setup(buildProduct());
+    expect(el.querySelector('#about [data-testid=product-description]')).not.toBeNull();
+    expect(el.querySelector('aec-product-who-it-is-for')).toBeNull();
+  });
+});
+
+describe('ProductDetailPage breadcrumb (AECI-1777)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  it('reads Home, Products, then the product as the current page', () => {
+    const { el } = setup(buildProduct());
+    expect(trail(el)).toEqual([
+      { label: 'Home', href: '/', current: false },
+      { label: 'Products', href: '/products', current: false },
+      { label: 'Procore', href: null, current: true },
+    ]);
+  });
+});
+
+// AECI-1786: a product with no integrations on record (mock-up 8). The section carries the
+// legal-reviewed strings of PLAN.md section 5.2 exactly.
+describe('ProductDetailPage zero-integration state (AECI-1786)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const HEADING = 'We have no integrations for Procore on record';
+  const CAVEAT = 'Not on record means we have not found one. It is not proof that none exists.';
+  const API_NOTE =
+    'An API is not an integration. We list an integration only when we can show that one exists.';
+  const NO_DIRECTORY = 'We have not found an integrations page published by Procore Technologies.';
+
+  const section = (el: HTMLElement) => el.querySelector<HTMLElement>('#integrations')!;
+  const squash = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+  const directEdge = (source: ProductLink, target: ProductLink): ProductIntegrationItem => ({
+    ...edge(source, target),
+    mechanism_kind: 'native',
+    context_direction: null,
+    powered_by_product: null,
+    data_object_slugs: [],
+    data_objects: [],
+    partner_categories: [],
+    agreement: null,
+  });
+
+  it('names the section with the legal heading and prints the caveat, API note and No directory line', () => {
+    const { el } = setup(buildProduct());
+    const s = section(el);
+
+    expect(squash(s.querySelector('#integrations-title')!.textContent)).toBe(HEADING);
+    expect(s.getAttribute('aria-labelledby')).toBe('integrations-title');
+    expect(squash(s.querySelector('[data-testid=integrations-zero-caveat]')!.textContent)).toBe(
+      CAVEAT,
+    );
+    expect(squash(s.querySelector('[data-testid=integrations-zero-api-note]')!.textContent)).toBe(
+      API_NOTE,
+    );
+    expect(
+      squash(s.querySelector('[data-testid=integrations-zero-no-directory]')!.textContent),
+    ).toBe(NO_DIRECTORY);
+  });
+
+  // AECI-1720: a vendor whose name ends in a full stop ("SiteLedger Inc.") printed
+  // "Inc.." here. The legal-reviewed message is unchanged; the name gives up its stop.
+  it('ends the No directory line in one full stop when the vendor name ends in one', () => {
+    const p = buildProduct();
+    const { el } = setup(buildProduct({ vendor: { ...p.vendor!, name: 'SiteLedger Inc.' } }));
+    const line = squash(
+      section(el).querySelector('[data-testid=integrations-zero-no-directory]')!.textContent,
+    );
+    expect(line).toBe('We have not found an integrations page published by SiteLedger Inc.');
+    expect(line).not.toContain('..');
+  });
+
+  it('carries the kicker over the legal heading, as a paragraph, not a heading (AECI-1720)', () => {
+    const { el } = setup(buildProduct());
+    const kicker = section(el).querySelector('[data-testid=integrations-kicker]')!;
+    expect(kicker.tagName).toBe('P');
+    expect(squash(kicker.textContent)).toBe('Integrations on record');
+  });
+
+  it('heads the vendor card "From {vendor}" with one line on what its links are (AECI-1720)', () => {
+    const { el } = setup(buildProduct({ api_docs_url: 'https://developer.procore.com' }));
+    const vendor = section(el).querySelector('[data-testid=integrations-zero-vendor]')!;
+    expect(squash(vendor.querySelector('#integrations-zero-resources')!.textContent)).toBe(
+      'From Procore Technologies',
+    );
+    expect(
+      squash(vendor.querySelector('[data-testid=integrations-zero-vendor-intro]')!.textContent),
+    ).toBe('What the vendor publishes about connecting to Procore.');
+  });
+
+  it('never says the product "does not integrate"', () => {
+    const { el } = setup(buildProduct());
+    expect(el.textContent).not.toMatch(/does not integrate|doesn.t integrate/i);
+  });
+
+  it('opens the existing correction request from "It does exist"', () => {
+    const { el } = setup(buildProduct());
+    const button = section(el).querySelector<HTMLAnchorElement>(
+      '[data-testid=integrations-zero-correction]',
+    )!;
+
+    expect(squash(button.textContent)).toBe('It does exist');
+    // The routed fallback form is the one every "suggest a correction" link uses.
+    expect(button.getAttribute('href')).toBe('/products/procore/correction');
+  });
+
+  // Ruling 51, option A (2026-11-16): the STAGE_1_5_SPEC.md section 11.4 heading and line
+  // sit directly above the button, in one group, and the line describes the button.
+  it('puts "Know of one?" and its line directly above "It does exist", and the line describes the button', () => {
+    const { el } = setup(buildProduct());
+    const group = section(el).querySelector<HTMLElement>('[data-testid=integrations-zero-know]')!;
+    const children = [...group.children];
+
+    // The button sits in its own wrapper at the card's foot (mock-up 8, .know .acts).
+    expect(children.map((c) => c.tagName)).toEqual(['H3', 'P', 'DIV']);
+    expect(squash(children[0]!.textContent)).toBe('Know of one?');
+    expect(squash(children[1]!.textContent)).toBe(
+      'Tell us where you saw it and we will look at it.',
+    );
+    const button = children[2]!.firstElementChild as HTMLAnchorElement;
+    expect(button.getAttribute('data-testid')).toBe('integrations-zero-correction');
+    const described = el.querySelector('#' + button.getAttribute('aria-describedby'));
+    expect(described).toBe(children[1]);
+    // The label is unchanged: the description adds to the name, it does not replace it.
+    expect(squash(button.textContent)).toBe('It does exist');
+  });
+
+  // AECI-1720 restore C (mock-up 8, .know): the group is the page's one Forest feature
+  // card, with Bone ink and the Bone main button.
+  it('draws "Know of one?" as the one Forest feature card, with the Bone main button', () => {
+    const { el } = setup(buildProduct());
+    const card = section(el).querySelector<HTMLElement>('[data-testid=integrations-zero-know]')!;
+    expect(card.className).toContain('bg-(--accent-primary)');
+    expect(card.className).toContain('text-(--text-on-brand)');
+    expect(card.className).toContain('rounded-card');
+    expect(card.className).toContain('shadow-card');
+    const button = card.querySelector('[data-testid=integrations-zero-correction]')!;
+    expect(button.getAttribute('data-variant')).toBe('on-brand');
+    // One Forest feature card per page: nothing else in the page body takes the fill.
+    const forest = [...el.querySelectorAll<HTMLElement>('[class*="bg-(--accent-primary)"]')].filter(
+      (node) => !node.closest('aec-hero-band') && node.classList.contains('aec-card'),
+    );
+    expect(forest).toEqual([card]);
+  });
+
+  it('keeps the outline: the section h2, then the h3 "Know of one?" before the h3 vendor card', () => {
+    const { el } = setup(buildProduct({ api_docs_url: 'https://developer.procore.com' }));
+    const headings = [...section(el).querySelectorAll('h2, h3')].map(
+      (h) => `${h.tagName} ${squash(h.textContent)}`,
+    );
+    expect(headings).toEqual([
+      'H2 We have no integrations for Procore on record',
+      'H3 Know of one?',
+      'H3 From Procore Technologies',
+    ]);
+  });
+
+  it('drops the filter panel, the Cards or Table toggle, the scope note and the old empty line', () => {
+    const { el } = setup(buildProduct());
+    const s = section(el);
+
+    expect(s.querySelector('[data-testid=integrations-filter-panel]')).toBeNull();
+    expect(s.querySelector('aec-listing-view-toggle')).toBeNull();
+    expect(s.textContent).not.toContain('Only partners listed');
+    expect(s.textContent).not.toContain('No integrations recorded yet');
+    expect(s.textContent).not.toContain('Integrations (0)');
+  });
+
+  it('keeps Integrations in the section nav and drops the absent Extensions entry', () => {
+    const { el } = setup(buildProduct());
+    expect(navIds(el)).toContain('integrations');
+    expect(navIds(el)).not.toContain('extensions');
+  });
+
+  it("lists the vendor's own links with the facts card's labels, and then no No directory line", () => {
+    const { el } = setup(
+      buildProduct({
+        api_docs_url: 'https://developer.procore.com',
+        tool_integrations_url: 'https://marketplace.procore.com',
+      }),
+    );
+    const vendor = section(el).querySelector<HTMLElement>(
+      '[data-testid=integrations-zero-vendor]',
+    )!;
+
+    const links = [...vendor.querySelectorAll<HTMLAnchorElement>('a[target=_blank]')];
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'https://marketplace.procore.com',
+      'https://developer.procore.com',
+    ]);
+    expect(links.every((a) => a.getAttribute('rel') === 'noopener nofollow')).toBe(true);
+    expect(squash(vendor.textContent)).toContain('Integrations page');
+    expect(squash(vendor.textContent)).toContain('API documentation');
+    expect(vendor.querySelector('[data-testid=integrations-zero-no-directory]')).toBeNull();
+    expect(squash(vendor.textContent)).toContain(API_NOTE);
+  });
+
+  it('shows the No directory line with API docs but no integrations page', () => {
+    const { el } = setup(buildProduct({ api_docs_url: 'https://developer.procore.com' }));
+    expect(squash(section(el).textContent)).toContain(NO_DIRECTORY);
+  });
+
+  it('holds the No directory line while AECi checks a hidden integrations page link', () => {
+    const { el } = setup(buildProduct({ under_review: ['tool_integrations_url'] }));
+    expect(section(el).querySelector('[data-testid=integrations-zero-no-directory]')).toBeNull();
+  });
+
+  it('lists a link AECi corrected in the panel, not in the zero card', () => {
+    const { el } = setup(
+      buildProduct({
+        tool_integrations_url: 'https://marketplace.procore.com',
+        captions: {
+          description: null,
+          profile: null,
+          usefulness: null,
+          managed: null,
+          corrections: [
+            {
+              field: 'tool_integrations_url',
+              date: '2026-09-15T00:00:00.000Z',
+              source_url: null,
+              cleared: false,
+            },
+          ],
+        },
+      }),
+    );
+    const vendor = section(el).querySelector('[data-testid=integrations-zero-vendor]')!;
+    // AECI-1666: the correction line is in "About this listing", not beside the link.
+    expect(vendor.querySelector('[data-testid=field-correction]')).toBeNull();
+    const provenance = el.querySelector('[data-testid="listing-provenance"]')!;
+    expect(
+      squash(provenance.querySelector('[data-testid=field-correction]')?.textContent),
+    ).toContain('Corrected by AEC Integrations');
+    // AECI-1720: a corrected link is AECi's value, so the card does not call its links
+    // the vendor's. It keeps the facts card's "Resources" and drops the vendor line.
+    expect(squash(vendor.querySelector('#integrations-zero-resources')!.textContent)).toBe(
+      'Resources',
+    );
+    expect(vendor.querySelector('[data-testid=integrations-zero-vendor-intro]')).toBeNull();
+    expect(vendor.textContent).not.toContain('What the vendor publishes');
+  });
+
+  it('holds the No directory line when AECi removed the integrations page link', () => {
+    const { el } = setup(
+      buildProduct({
+        captions: {
+          description: null,
+          profile: null,
+          usefulness: null,
+          managed: null,
+          corrections: [
+            {
+              field: 'tool_integrations_url',
+              date: '2026-09-15T00:00:00.000Z',
+              source_url: null,
+              cleared: true,
+            },
+          ],
+        },
+      }),
+    );
+    expect(section(el).querySelector('[data-testid=integrations-zero-no-directory]')).toBeNull();
+    // The heading and caveat still render.
+    expect(section(el).querySelector('[data-testid=integrations-zero-caveat]')).not.toBeNull();
+  });
+
+  it('holds the No directory line when the product has no vendor to name', () => {
+    const { el } = setup(buildProduct({ vendor: null }));
+    expect(section(el).querySelector('[data-testid=integrations-zero-no-directory]')).toBeNull();
+    // The heading and caveat still render.
+    expect(squash(section(el).querySelector('#integrations-title')!.textContent)).toBe(HEADING);
+  });
+
+  it('agrees with the facts card, which keeps its own zero words', () => {
+    const { el } = setup(buildProduct());
+    const card = el.querySelector('[data-testid=product-facts-count]')!;
+    expect(squash(card.textContent)).toContain(HEADING);
+    expect(squash(card.textContent)).toContain(CAVEAT);
+  });
+
+  it('is not the zero state when a stored zero sits over listed rows', () => {
+    const { el } = setup(
+      buildProduct({ integrations_as_source: [directEdge(procore, acumatica)] }),
+    );
+    expect(squash(section(el).querySelector('#integrations-title')!.textContent)).toBe(
+      'Integrations',
+    );
+    expect(section(el).querySelector('[data-testid=integrations-zero-caveat]')).toBeNull();
+  });
+
+  it('is not the zero state on a connector that powers edges', () => {
+    // A host keeps the section on the page (AECI-2046), with only its Built within line.
+    const { el } = setup(
+      connector({
+        integrations_as_connector: [edge(procore, acumatica)],
+        extension_of: [
+          {
+            id: '00000000-0000-4000-8000-000000000777',
+            slug: 'revit',
+            name: 'Revit',
+            logo_url: null,
+            product_role: 'application',
+            connector_kind: null,
+            vendor: null,
+            integration_count: 0,
+            review_count: 0,
+            rating_overall_avg: null,
+            rating_onboarding_avg: null,
+            created_at: '2024-06-01T00:00:00.000Z',
+            updated_at: '2024-06-01T00:00:00.000Z',
+          },
+        ],
+      }),
+    );
+    expect(section(el).textContent).not.toContain('We have no integrations for');
+    // AECI-2050: nor the plain empty sentence, which "Integrations it powers" makes false.
+    expect(section(el).textContent).not.toContain('No integrations recorded yet');
+    expect(squash(section(el).textContent)).toContain('runs inside Revit');
+    expect(el.querySelector('#powered-integrations')).toBeTruthy();
+  });
+
+  it('is not the zero state when the reach line reports pairs reachable via connectors', () => {
+    const { el } = setup(buildProduct({ reachable_pair_count: 2 }));
+    const s = section(el);
+
+    expect(squash(s.querySelector('#integrations-title')!.textContent)).toBe('Integrations');
+    expect(s.querySelector('[data-testid=integrations-zero-caveat]')).toBeNull();
+    expect(s.textContent).not.toContain('We have no integrations for');
+    expect(squash(s.textContent)).toContain('2 pairs reachable via connectors');
+  });
+
+  it('is not the zero state when the stored count is above zero', () => {
+    const { el } = setup(buildProduct({ integration_count: 3 }));
+    expect(section(el).querySelector('[data-testid=integrations-zero-caveat]')).toBeNull();
+    expect(section(el).textContent).toContain('No integrations recorded yet');
+  });
+});
+
+/** Collapse whitespace, for the AECI-2046 cases below. */
+const flat = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+
+// AECI-2046 (ruled by Chris 2026-11-24): a page that only powers pairs has no bare
+// "Integrations" heading. The section and its nav link go together.
+describe('ProductDetailPage hides an empty Integrations section beside powered pairs (AECI-2046)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  it('hides the section and its nav link on a connector that only powers pairs', () => {
+    const { el } = setup(
+      connector({
+        connector_kind: 'sync_service',
+        integrations_as_connector: [edge(procore, acumatica), edge(sage, procore)],
+      }),
+    );
+    expect(el.querySelector('#integrations')).toBeNull();
+    expect(navIds(el)).not.toContain('integrations');
+    expect(el.querySelector('#powered-integrations')).toBeTruthy();
+    expect(navIds(el)).toContain('powered-integrations');
+  });
+
+  it('keeps it when the reach line has pairs to report', () => {
+    const { el } = setup(
+      connector({ integrations_as_connector: [edge(procore, acumatica)], reachable_pair_count: 2 }),
+    );
+    expect(el.querySelector('#integrations')).toBeTruthy();
+    expect(navIds(el)).toContain('integrations');
+  });
+
+  it('keeps the empty state on a product with no integrations of any kind', () => {
+    const { el } = setup(buildProduct());
+    expect(el.querySelector('#integrations')).toBeTruthy();
+    expect(navIds(el)).toContain('integrations');
+  });
+});
+
+// AECI-2046 (ruling 15 on AECI-2035): the "What it syncs" block on a Sync Service page.
+describe('ProductDetailPage "What it syncs" block (AECI-2046)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const FACTS = {
+    sync_frequency: 'Every 15 minutes',
+    sync_support: 'Rivets supports it',
+    sync_setup: 'A one-hour setup call',
+    source_url: 'https://example.com/rivets-sync',
+    recorded_at: '2026-11-20T00:00:00.000Z',
+  };
+  const SYNCS = {
+    pair_count: 8,
+    pairs_with_flows: 8,
+    objects: [
+      { slug: 'budgets', name: 'Budgets', pair_count: 8, both_ways: 8, one_way: 0 },
+      { slug: 'invoices', name: 'Invoices & Payments', pair_count: 3, both_ways: 0, one_way: 3 },
+      { slug: 'job-costs', name: 'Job Costs', pair_count: 8, both_ways: 5, one_way: 3 },
+    ],
+  };
+  const syncService = (overrides: Partial<ProductDetail> = {}) =>
+    connector({
+      name: 'Rivets Sync',
+      connector_kind: 'sync_service',
+      integrations_as_connector: [edge(procore, acumatica)],
+      ...overrides,
+    });
+  const block = (el: HTMLElement) => el.querySelector<HTMLElement>('#what-it-syncs');
+
+  it('renders the facts and the record types, with direction and coverage, before the pairs', () => {
+    const { el } = setup(syncService({ sync_facts: FACTS, what_it_syncs: SYNCS }));
+    const b = block(el)!;
+    expect(flat(b.querySelector('h2')!.textContent)).toBe('What Rivets Sync syncs');
+    expect(
+      flat(b.querySelector('[data-testid=what-it-syncs-fact-sync_frequency]')!.textContent),
+    ).toBe('How often it syncs Every 15 minutes');
+    // Marked as ours, with its source and date (the Terms' promise for our text).
+    expect(
+      flat(b.querySelector('[data-testid=what-it-syncs-facts-source]')!.textContent),
+    ).toContain('Recorded by AEC Integrations on November 20, 2026.');
+    const source = b.querySelector<HTMLAnchorElement>(
+      '[data-testid=what-it-syncs-facts-source-link]',
+    )!;
+    expect(source.getAttribute('href')).toBe('https://example.com/rivets-sync');
+    expect(source.getAttribute('rel')).toBe('noopener nofollow');
+    const lines = [...b.querySelectorAll('[data-testid=what-it-syncs-object]')].map((li) =>
+      flat(li.textContent),
+    );
+    expect(lines).toEqual([
+      'Budgets Both ways, on all 8 integrations',
+      'Invoices & Payments One way, on 3 of 8 integrations',
+      'Job Costs Both ways on 5 and one way on 3 of 8 integrations',
+    ]);
+    expect(flat(b.querySelector('[data-testid=what-it-syncs-intro]')!.textContent)).toContain(
+      'across the 8 integrations it delivers',
+    );
+    expect(b.querySelector('[data-testid=what-it-syncs-uncovered]')).toBeNull();
+    // It leads the pairs it describes, and the nav follows.
+    expect(bodySectionIds(el).indexOf('what-it-syncs')).toBeLessThan(
+      bodySectionIds(el).indexOf('powered-integrations'),
+    );
+    expect(navIds(el)).toContain('what-it-syncs');
+  });
+
+  it('says how many pairs list no record type yet (partial data)', () => {
+    const { el } = setup(
+      syncService({
+        what_it_syncs: { ...SYNCS, pairs_with_flows: 5, objects: [SYNCS.objects[1]!] },
+      }),
+    );
+    const b = block(el)!;
+    expect(flat(b.querySelector('[data-testid=what-it-syncs-uncovered]')!.textContent)).toBe(
+      'No types of data are listed yet for 3 of its 8 integrations.',
+    );
+    // No facts recorded: no facts row and no source line.
+    expect(b.querySelector('[data-testid=what-it-syncs-facts]')).toBeNull();
+    expect(b.querySelector('[data-testid=what-it-syncs-facts-source]')).toBeNull();
+  });
+
+  it('renders a blank fact as nothing, and fills the width with the rest', () => {
+    const { el } = setup(
+      syncService({ sync_facts: { ...FACTS, sync_support: '  ' }, what_it_syncs: null }),
+    );
+    const b = block(el)!;
+    expect(b.querySelector('[data-testid=what-it-syncs-fact-sync_support]')).toBeNull();
+    const dl = b.querySelector('[data-testid=what-it-syncs-facts]')!;
+    expect(dl.querySelectorAll('dt')).toHaveLength(2);
+    expect(dl.classList).toContain('md:grid-cols-2');
+    // No record types: no list, no order line.
+    expect(b.querySelector('[data-testid=what-it-syncs-objects]')).toBeNull();
+  });
+
+  it('renders nothing, and no nav link, with no record type and no fact', () => {
+    const { el } = setup(
+      syncService({
+        sync_facts: null,
+        what_it_syncs: { pair_count: 1, pairs_with_flows: 0, objects: [] },
+      }),
+    );
+    expect(block(el)).toBeNull();
+    expect(navIds(el)).not.toContain('what-it-syncs');
+  });
+
+  it('renders nothing on a product the API sent no block for', () => {
+    const { el } = setup(buildProduct());
+    expect(block(el)).toBeNull();
   });
 });

@@ -14,15 +14,20 @@ import { LEGAL_IN_FORCE_MAPS, type LegalInForceMaps } from '@aeci/shared';
 import { WORKER_CONNECTION_LIMIT } from '@aeci/shared/concurrency';
 
 import type { AlgoliaIndexDrift } from './algolia-drift';
+import type { AlgoliaLogoReader, IndexedLogo, LogoEntity } from './algolia-unclaimed-logo';
 import {
+  agreementAcceptances,
+  auditLog,
   billingAccounts,
   connectorEvidencedPairs,
+  dmcaNotices,
   integrations,
   legalVersions,
   licenses,
   mailingList,
   ownershipSyncDeliveries,
   pageViews,
+  planChangeSnapshots,
   products,
   productVendors,
   profiles,
@@ -33,6 +38,9 @@ import {
   taxonomyDataObjects,
   taxonomyPhases,
   taxonomyTrades,
+  termsAcceptances,
+  licenseGrants,
+  vendorRequests,
   vendors,
   vendorSuspensions,
   vendorTerminationRefunds,
@@ -40,9 +48,16 @@ import {
 import { makeTestDb, type TestDb } from '../test/d1';
 import { ARRIVAL_CF_COVERAGE_MIN } from './arrival-coverage';
 import {
+  BROWSER_EVIDENCE_COVERAGE_MIN,
+  BROWSER_EVIDENCE_COVERAGE_MIN_ROWS,
+  browserEvidenceCaptureEnabled,
   CHECKS,
   checkAlgoliaDrift,
+  checkAcceptanceWithoutRetentionDate,
+  checkAlgoliaUnclaimedLogo,
+  checkMaintainedByWithoutOwner,
   checkArrivalCfCoverage,
+  checkBrowserEvidenceCoverage,
   checkDefaultMetaDescription,
   checkDuplicatePageTitles,
   checkDuplicateProducts,
@@ -53,6 +68,8 @@ import {
   checkLicenseMirrorDrift,
   checkLogo404Sample,
   checkOwnershipSyncUnknownVendor,
+  checkDmcaRestoreDue,
+  checkPlanSnapshotOverdue,
   checkProductsWithoutVendor,
   checkReviewMirrorDrift,
   checkReviewsMissingAnonymizedAt,
@@ -439,6 +456,7 @@ describe('checkDefaultMetaDescription', () => {
     id: string;
     name: string;
     description?: string | null;
+    summary?: string | null;
     integrationCount?: number;
     productRole?: string;
   }): Promise<void> {
@@ -447,6 +465,7 @@ describe('checkDefaultMetaDescription', () => {
       slug: over.name.toLowerCase(),
       name: over.name,
       description: over.description ?? null,
+      summary: over.summary ?? null,
       integrationCount: over.integrationCount ?? 0,
       productRole: over.productRole ?? 'application',
       promotionStatus: 'promoted',
@@ -460,6 +479,8 @@ describe('checkDefaultMetaDescription', () => {
     await seedMetaProduct({ id: pid(2), name: 'Blank', description: '   ' });
     await seedMetaProduct({ id: pid(3), name: 'Described', description: 'Has a blurb.' });
     await seedMetaProduct({ id: pid(4), name: 'Integrated', integrationCount: 2 });
+    // AECI-2198: rung 3 is `summary ?? description`, so a short one spares it.
+    await seedMetaProduct({ id: pid(5), name: 'Summarised', summary: 'One line.' });
 
     const { lines } = await checkDefaultMetaDescription(t.db);
     expect(lines).toEqual([
@@ -617,6 +638,299 @@ describe('checkAlgoliaDrift', () => {
     const finding = await checkAlgoliaDrift(undefined);
     expect(finding.skipped).toBe(true);
     expect(finding.lines).toEqual([]);
+  });
+});
+
+// ── algolia_unclaimed_logo (AECI-1867) ────────────────────────────────────────
+
+describe('checkAlgoliaUnclaimedLogo', () => {
+  /** A fake index: `records[entity][id]` is the stored `logo_url`; absent = no record. */
+  function fakeReader(records: Record<LogoEntity, Record<string, string | null>>) {
+    const asked: Record<LogoEntity, string[]> = { products: [], vendors: [] };
+    const reader: AlgoliaLogoReader = {
+      indexName: (entity) => `production_${entity}`,
+      async logos(entity, ids) {
+        asked[entity].push(...ids);
+        return ids
+          .filter((id) => id in records[entity])
+          .map((id): IndexedLogo => ({ objectID: id, logoUrl: records[entity][id] ?? null }));
+      },
+    };
+    return { reader, asked };
+  }
+
+  it('flags an unclaimed product and an unclaimed vendor whose record carries a logo', async () => {
+    await seedVendor({ id: 'v-open', slug: 'open-co' });
+    await seedProduct({ id: 'p-open', slug: 'open-tool' });
+    await linkProductVendor('p-open', 'v-open');
+    const { reader } = fakeReader({
+      products: { 'p-open': 'https://cdn.example/p.png' },
+      vendors: { 'v-open': 'https://cdn.example/v.png' },
+    });
+
+    const { lines, skipped } = await checkAlgoliaUnclaimedLogo(t.db, reader);
+    expect(skipped).toBeFalsy();
+    expect(lines).toEqual([
+      'production_products: open-tool carries a logo',
+      'production_vendors: open-co carries a logo',
+    ]);
+  });
+
+  it('never reads a claimed listing, and treats a product claimed through a second vendor as claimed', async () => {
+    await seedVendor({ id: 'v-claimed', ownedAt: OLD });
+    await seedVendor({ id: 'v-open' });
+    await seedProduct({ id: 'p-shared' });
+    await linkProductVendor('p-shared', 'v-open');
+    await linkProductVendor('p-shared', 'v-claimed');
+    const { reader, asked } = fakeReader({
+      products: { 'p-shared': 'https://cdn.example/p.png' },
+      vendors: { 'v-claimed': 'https://cdn.example/c.png', 'v-open': null },
+    });
+
+    const { lines } = await checkAlgoliaUnclaimedLogo(t.db, reader);
+    expect(lines).toEqual([]);
+    expect(asked.products).toEqual([]);
+    expect(asked.vendors).toEqual(['v-open']);
+  });
+
+  it('counts a vendor whose claim ended as unclaimed', async () => {
+    await seedVendor({ id: 'v-ended', slug: 'ended-co', ownedAt: OLD });
+    await t.db.update(vendors).set({ claimEndedAt: RECENT }).where(eq(vendors.id, 'v-ended'));
+    const { reader } = fakeReader({
+      products: {},
+      vendors: { 'v-ended': 'https://cdn.example/e.png' },
+    });
+
+    const { lines } = await checkAlgoliaUnclaimedLogo(t.db, reader);
+    expect(lines).toEqual(['production_vendors: ended-co carries a logo']);
+  });
+
+  it('is clean when the records hold no logo or do not exist', async () => {
+    await seedVendor({ id: 'v-open', logoUrl: 'https://cdn.example/stored.png' });
+    await seedProduct({ id: 'p-unindexed' });
+    await linkProductVendor('p-unindexed', 'v-open');
+    const { reader } = fakeReader({ products: {}, vendors: { 'v-open': null } });
+
+    expect((await checkAlgoliaUnclaimedLogo(t.db, reader)).lines).toEqual([]);
+  });
+
+  it('skips when no reader is provided (no creds)', async () => {
+    const finding = await checkAlgoliaUnclaimedLogo(t.db, undefined);
+    expect(finding.skipped).toBe(true);
+    expect(finding.lines).toEqual([]);
+  });
+});
+
+// ── maintained_by_without_owner (AECI-1908) ──────────────────────────────────
+
+describe('checkMaintainedByWithoutOwner', () => {
+  async function markVendorMaintained(table: 'products' | 'vendors', id: string): Promise<void> {
+    if (table === 'products') {
+      await t.db.update(products).set({ maintainedBy: 'vendor' }).where(eq(products.id, id));
+    } else {
+      await t.db.update(vendors).set({ maintainedBy: 'vendor' }).where(eq(vendors.id, id));
+    }
+  }
+
+  it('flags a never-owned vendor and a product whose only vendor is never-owned', async () => {
+    await seedVendor({ id: 'v-open', slug: 'open-co', companyName: 'Open Co' });
+    await seedProduct({ id: 'p-open', slug: 'open-tool', name: 'Open Tool' });
+    await linkProductVendor('p-open', 'v-open');
+    await markVendorMaintained('vendors', 'v-open');
+    await markVendorMaintained('products', 'p-open');
+
+    const { lines, note } = await checkMaintainedByWithoutOwner(t.db);
+    expect(lines).toEqual([
+      'vendor Open Co (open-co) is vendor-maintained but not owned',
+      'product Open Tool (open-tool) is vendor-maintained but no vendor owns it',
+    ]);
+    expect(note).toBe('0 vendor(s) and 0 product(s) frozen by a claim end (by design, ADR 0051)');
+  });
+
+  it('flags a product with no vendor link at all', async () => {
+    await seedProduct({ id: 'p-orphan', slug: 'orphan', name: 'Orphan' });
+    await markVendorMaintained('products', 'p-orphan');
+
+    expect((await checkMaintainedByWithoutOwner(t.db)).lines).toEqual([
+      'product Orphan (orphan) is vendor-maintained but no vendor owns it',
+    ]);
+  });
+
+  it('treats a product owned through a second vendor as owned', async () => {
+    await seedVendor({ id: 'v-owned', ownedAt: OLD });
+    await seedVendor({ id: 'v-open' });
+    await seedProduct({ id: 'p-shared' });
+    await linkProductVendor('p-shared', 'v-open');
+    await linkProductVendor('p-shared', 'v-owned');
+    await markVendorMaintained('products', 'p-shared');
+    await markVendorMaintained('vendors', 'v-owned');
+
+    expect((await checkMaintainedByWithoutOwner(t.db)).lines).toEqual([]);
+  });
+
+  it('counts a claim-ended owner in the note and never flags it', async () => {
+    await seedVendor({ id: 'v-lapsed', ownedAt: OLD });
+    await t.db.update(vendors).set({ claimEndedAt: RECENT }).where(eq(vendors.id, 'v-lapsed'));
+    await seedProduct({ id: 'p-lapsed' });
+    await linkProductVendor('p-lapsed', 'v-lapsed');
+    await markVendorMaintained('vendors', 'v-lapsed');
+    await markVendorMaintained('products', 'p-lapsed');
+
+    const { lines, note } = await checkMaintainedByWithoutOwner(t.db);
+    expect(lines).toEqual([]);
+    expect(note).toBe('1 vendor(s) and 1 product(s) frozen by a claim end (by design, ADR 0051)');
+  });
+
+  it('ignores AECi-maintained rows whatever their ownership', async () => {
+    await seedVendor({ id: 'v-open' });
+    await seedVendor({ id: 'v-lapsed', ownedAt: OLD });
+    await t.db.update(vendors).set({ claimEndedAt: RECENT }).where(eq(vendors.id, 'v-lapsed'));
+    await seedProduct({ id: 'p-open' });
+    await linkProductVendor('p-open', 'v-open');
+
+    const { lines, note } = await checkMaintainedByWithoutOwner(t.db);
+    expect(lines).toEqual([]);
+    expect(note).toBe('0 vendor(s) and 0 product(s) frozen by a claim end (by design, ADR 0051)');
+  });
+});
+
+// ── acceptance_without_retention_date (AECI-1914) ────────────────────────────
+
+describe('checkAcceptanceWithoutRetentionDate', () => {
+  async function seedAcceptance(
+    id: string,
+    over: { vendorId?: string | null; vendorRequestId?: string | null } = {},
+  ): Promise<void> {
+    await t.db.insert(agreementAcceptances).values({
+      id,
+      document: 'vendor_terms',
+      version: '1.0',
+      source: 'claim',
+      email: 'signer@example.test',
+      vendorId: over.vendorId ?? null,
+      vendorRequestId: over.vendorRequestId ?? null,
+      acceptedAt: OLD,
+    });
+  }
+  async function seedClaim(id: string, status: string): Promise<void> {
+    await t.db.insert(vendorRequests).values({
+      id,
+      kind: 'claim',
+      targetType: 'vendor',
+      targetId: 'v-any',
+      submitterEmail: 'claimant@example.test',
+      body: 'Claim',
+      status,
+      resolvedAt: status === 'resolved' || status === 'rejected' ? OLD : null,
+    });
+  }
+
+  it('is clean on an empty database', async () => {
+    expect(await checkAcceptanceWithoutRetentionDate(t.db)).toEqual({
+      lines: [],
+      count: 0,
+      note: '0 acceptance(s) of an approved claim with no vendor linked (kept until linked)',
+    });
+  });
+
+  it('flags a gone vendor with no vendor.deleted row, and counts an approved claim with no vendor in the note', async () => {
+    // Gone, no record: flagged, with its acceptance and its grant.
+    await seedVendor({ id: 'v-host' });
+    await t.db.insert(billingAccounts).values({ id: 'ba-host', vendorId: 'v-host', name: 'Host' });
+    await seedAcceptance('acc-gone', { vendorId: 'v-gone' });
+    await t.db.insert(licenseGrants).values({
+      id: 'g-gone',
+      billingAccountId: 'ba-host',
+      vendorId: 'v-gone',
+      kind: 'grant',
+      source: 'complimentary',
+      quantity: 1,
+      endsAt: OLD,
+      termsVersion: '1.0',
+      status: 'withdrawn',
+    });
+    // Gone, with its record: the prune dates it, not a finding.
+    await seedAcceptance('acc-dated', { vendorId: 'v-dated' });
+    await t.db.insert(auditLog).values({
+      actorType: 'system',
+      action: 'vendor.deleted',
+      entityType: 'vendor',
+      entityId: 'v-dated',
+      createdAt: OLD,
+    });
+    // A live vendor: not a finding.
+    await seedAcceptance('acc-live', { vendorId: 'v-host' });
+    // NULL-vendor claim acceptances: only the approved one is a linking defect.
+    await seedClaim('claim-resolved', 'resolved');
+    await seedClaim('claim-rejected', 'rejected');
+    await seedClaim('claim-open', 'open');
+    await seedAcceptance('acc-resolved', { vendorRequestId: 'claim-resolved' });
+    await seedAcceptance('acc-rejected', { vendorRequestId: 'claim-rejected' });
+    await seedAcceptance('acc-open', { vendorRequestId: 'claim-open' });
+
+    // A second undated acceptance of the same vendor counts as a second row.
+    await seedAcceptance('acc-gone-2', { vendorId: 'v-gone' });
+
+    const finding = await checkAcceptanceWithoutRetentionDate(t.db);
+    expect(finding).toEqual({
+      lines: [
+        '2 acceptance(s) and 1 grant(s) name a vendor with no vendor row and no vendor.deleted record, so they can never be pruned',
+      ],
+      count: 3,
+      note: '1 acceptance(s) of an approved claim with no vendor linked (kept until linked)',
+    });
+    // Ruling 50: a count only. No vendor id reaches the digest.
+    expect(finding.lines.join(' ')).not.toContain('v-gone');
+  });
+
+  it('flags a Terms acceptance whose profile is gone with no account.deleted row (AECI-1718)', async () => {
+    const seedTerms = (id: string, profileId: string) =>
+      t.db.insert(termsAcceptances).values({
+        id,
+        document: 'terms',
+        version: id,
+        profileId,
+        email: 'reader@example.test',
+        acceptedAt: OLD,
+        checkboxLabel: 'line',
+        checkboxLabelSha256: 'hash',
+        checkboxDefaultUnticked: false,
+      });
+    // Gone, no record: flagged.
+    await seedTerms('t-undated', 'p-gone');
+    // Gone, with its record: the prune dates it.
+    await seedTerms('t-dated', 'p-dated');
+    await t.db.insert(auditLog).values({
+      actorType: 'user',
+      action: 'account.deleted',
+      entityType: 'profile',
+      entityId: 'p-dated',
+      createdAt: OLD,
+    });
+    // A live account: not a finding.
+    await t.db.insert(profiles).values({ id: 'p-live' });
+    await seedTerms('t-live', 'p-live');
+
+    const finding = await checkAcceptanceWithoutRetentionDate(t.db);
+    expect(finding.lines).toEqual([
+      '1 Terms acceptance(s) name a profile with no profile row and no account.deleted record, so they can never be pruned',
+    ]);
+    expect(finding.count).toBe(1);
+    expect(finding.lines.join(' ')).not.toContain('p-gone');
+  });
+
+  it('puts the row count, not the line count, on the gauge', async () => {
+    await seedAcceptance('acc-gone-a', { vendorId: 'v-gone' });
+    await seedAcceptance('acc-gone-b', { vendorId: 'v-gone' });
+    const results = await runDataQualityChecks({ db: t.db, now: NOW });
+    expect(results.find((r) => r.id === 'acceptance_without_retention_date')).toMatchObject({
+      count: 2,
+      severity: 'warn',
+    });
+  });
+
+  it('is registered as a warn check', () => {
+    expect(CHECKS.find((c) => c.id === 'acceptance_without_retention_date')?.severity).toBe('warn');
   });
 });
 
@@ -871,6 +1185,113 @@ describe('checkVendorSuspensionPastWindow and checkTerminationRefundUnsettled', 
   });
 });
 
+// ── plan-change snapshots overdue (AECI-1621) ─────────────────────────────────
+
+describe('checkPlanSnapshotOverdue', () => {
+  const NOW = new Date('2026-11-16T12:00:00.000Z');
+  const row = (id: string, dueAt: string, r2Key: string | null = null) => ({
+    id,
+    productId: 'p-1',
+    kind: 'end' as const,
+    licenseId: 'l-1',
+    cause: 'license.lapsed',
+    eventAt: dueAt,
+    phase: 'event' as const,
+    dueAt,
+    r2Key,
+    attempts: 3,
+    lastError: 'put_refused key=x',
+  });
+
+  it('lists only rows unwritten more than 24 hours after they were due', async () => {
+    await t.db
+      .insert(planChangeSnapshots)
+      .values([
+        row('late', '2026-11-15T11:00:00.000Z'),
+        row('recent', '2026-11-15T13:00:00.000Z'),
+        row('written', '2026-11-01T00:00:00.000Z', 'evidence/x.json'),
+        row('future', '2026-12-16T00:00:00.000Z'),
+      ]);
+    const { lines } = await checkPlanSnapshotOverdue(t.db, NOW);
+    expect(lines).toEqual([
+      'p-1 end/event due 2026-11-15T11:00:00.000Z, 3 attempts (put_refused key=x)',
+    ]);
+  });
+
+  it('is an error: the ranking evidence is missing', () => {
+    expect(CHECKS.find((c) => c.id === 'plan_snapshot_overdue')?.severity).toBe('error');
+  });
+});
+
+// ── copyright restore clock (AECI-1944) ───────────────────────────────────────
+
+describe('checkDmcaRestoreDue', () => {
+  // Received Fri 20 Nov 2026: the restore window is 7 Dec to 11 Dec 2026.
+  const NOW = new Date('2026-12-08T12:00:00.000Z');
+  const NOTICE = '00000000-0000-4000-8000-000000000300';
+  const row = (id: string, over: Partial<typeof dmcaNotices.$inferInsert> = {}) => ({
+    id,
+    kind: 'counter_notice',
+    noticeId: NOTICE,
+    receivedAt: '2026-11-20T15:00:00.000Z',
+    forwardedAt: '2026-11-20T16:00:00.000Z',
+    submitterName: 'Private Person',
+    submitterContact: 'private@example.test',
+    action: 'pending',
+    createdBy: 'admin',
+    updatedBy: 'admin',
+    ...over,
+  });
+
+  it('lists overdue, window-open and unforwarded counter-notices, and nothing else', async () => {
+    await t.db
+      .insert(dmcaNotices)
+      .values([
+        row('cn-open'),
+        row('cn-late', { receivedAt: '2026-11-02T15:00:00.000Z' }),
+        row('cn-unsent', { forwardedAt: null, receivedAt: '2026-12-07T15:00:00.000Z' }),
+        row('cn-unsent-late', { forwardedAt: null, receivedAt: '2026-11-02T15:00:00.000Z' }),
+        row('cn-waiting', { receivedAt: '2026-12-01T15:00:00.000Z' }),
+        row('cn-restored', { restoreOutcome: 'restored' }),
+        row('cn-court', { courtActionAt: '2026-12-01T12:00:00.000Z' }),
+        row(NOTICE, { kind: 'notice', noticeId: null, action: 'removed', contentIdentified: 'x' }),
+      ]);
+    const { lines } = await checkDmcaRestoreDue(t.db, NOW);
+    expect(lines).toEqual([
+      `Counter-notice cn-late (notice ${NOTICE}) — overdue, restore was due by 2026-11-23`,
+      `Counter-notice cn-unsent-late (notice ${NOTICE}) — never forwarded to the complainant, and the restore was due by 2026-11-23`,
+      `Counter-notice cn-open (notice ${NOTICE}) — restore window open, restore by 2026-12-11`,
+      `Counter-notice cn-unsent (notice ${NOTICE}) — not yet forwarded to the complainant, restore due by 2026-12-28`,
+    ]);
+  });
+
+  // Review finding on AECI-1944: a closed row could vanish from the linked log. It stays
+  // on the list instead, because closing a counter-notice does not stop its deadline.
+  it('keeps a counter-notice closed with no outcome, and says so', async () => {
+    await t.db
+      .insert(dmcaNotices)
+      .values([row('cn-closed', { closedAt: '2026-12-01T12:00:00.000Z' })]);
+    const { lines } = await checkDmcaRestoreDue(t.db, NOW);
+    expect(lines).toEqual([
+      `Counter-notice cn-closed (notice ${NOTICE}, closed with no outcome recorded) — restore window open, restore by 2026-12-11`,
+    ]);
+  });
+
+  it('never puts the sender in the digest: ids and dates only', async () => {
+    await t.db.insert(dmcaNotices).values([row('cn-open')]);
+    const { lines } = await checkDmcaRestoreDue(t.db, NOW);
+    expect(lines.join(' ')).not.toMatch(/Private Person|private@example/);
+  });
+
+  it('is clean on an empty log', async () => {
+    expect((await checkDmcaRestoreDue(t.db, NOW)).lines).toEqual([]);
+  });
+
+  it('is an error: a statutory deadline is running', () => {
+    expect(CHECKS.find((c) => c.id === 'dmca_restore_due')?.severity).toBe('error');
+  });
+});
+
 // ── ownership sync: unknown vendor (AECI-1418) ────────────────────────────────
 
 describe('checkOwnershipSyncUnknownVendor', () => {
@@ -1093,6 +1514,140 @@ describe('checkLandingCfCoverage', () => {
     // legitimate NULL on the smallest measurable window must still pass.
     const oneNullAtMinimum = (LANDING_CF_COVERAGE_MIN_ROWS - 1) / LANDING_CF_COVERAGE_MIN_ROWS;
     expect(oneNullAtMinimum).toBeGreaterThanOrEqual(LANDING_CF_COVERAGE_MIN);
+  });
+});
+
+// ── browser_evidence_coverage (AECI-1715) ────────────────────────────────────
+
+describe('checkBrowserEvidenceCoverage', () => {
+  // `NOW` is 2026-06-24T04:00Z, so the measured day is 2026-06-23, [00:00, 24:00).
+  const YESTERDAY = '2026-06-23T12:00:00.000Z';
+  const TODAY = '2026-06-24T01:00:00.000Z';
+  const DAY_BEFORE = '2026-06-22T23:59:59.000Z';
+
+  type Row = Partial<typeof pageViews.$inferInsert>;
+
+  /** One counted arrival: SSR writer, Turnstile pass, no privacy signal, a US visitor. */
+  const base = (overrides: Row = {}): typeof pageViews.$inferInsert => ({
+    path: '/products/procore',
+    navigation: 'arrival',
+    writerProvenance: 'ssr-arrival',
+    turnstileVerdict: 'pass',
+    privacySignal: false,
+    cfCountry: 'US',
+    createdAt: YESTERDAY,
+    ...overrides,
+  });
+
+  async function seed(withEvidence: number, without: number, overrides: Row = {}): Promise<void> {
+    const rows = [
+      ...Array.from({ length: withEvidence }, (_, i) =>
+        base({ browserEvidence: i % 2 === 0 ? 'ran' : 'interacted', ...overrides }),
+      ),
+      ...Array.from({ length: without }, () => base({ browserEvidence: null, ...overrides })),
+    ];
+    for (const row of rows) await t.db.insert(pageViews).values(row);
+  }
+
+  it('passes a healthy day: 22 of 25 reported', async () => {
+    await seed(22, 3);
+    const finding = await checkBrowserEvidenceCoverage(t.db, NOW, true);
+    expect(finding.lines).toEqual([]);
+    expect(finding.skipped).toBeUndefined();
+    expect(finding.note).toContain('22/25');
+    expect(finding.note).toContain('2026-06-23');
+    expect(finding.note).toContain('88.0%');
+  });
+
+  it('fails a broken day: 10 of 25 reported, with the share, counts, day and runbook', async () => {
+    await seed(10, 15);
+    const finding = await checkBrowserEvidenceCoverage(t.db, NOW, true);
+    expect(finding.lines).toEqual([
+      'Only 40.0% of Turnstile-pass arrivals on 2026-06-23 carried a browser report ' +
+        '(10 of 25), below the 80.0% floor. ' +
+        'See "Browser evidence coverage" in docs/runbooks/alerts.md.',
+    ]);
+    expect(finding.note).toContain('10/25');
+  });
+
+  it('does not fire under the 20-row minimum, even with no reports at all', async () => {
+    await seed(0, 19);
+    const finding = await checkBrowserEvidenceCoverage(t.db, NOW, true);
+    expect(finding.lines).toEqual([]);
+    expect(finding.skipped).toBeUndefined();
+    expect(finding.note).toContain('19 Turnstile-pass arrivals');
+    expect(finding.note).toContain('nothing to measure');
+  });
+
+  it('reports skipped, not a pass, when capture is off for the tier', async () => {
+    await seed(0, 25); // would fail if measured
+    const finding = await checkBrowserEvidenceCoverage(t.db, NOW, false);
+    expect(finding.lines).toEqual([]);
+    expect(finding.skipped).toBe(true);
+    expect(finding.note).toContain('BROWSER_EVIDENCE_ENABLED');
+  });
+
+  it('is skipped through the registry when the deps carry no capture flag', async () => {
+    await seed(0, 25);
+    const results = await runDataQualityChecks({ db: t.db, now: NOW });
+    const result = results.find((r) => r.id === 'browser_evidence_coverage');
+    expect(result?.skipped).toBe(true);
+    expect(result?.count).toBe(0);
+
+    const on = await runDataQualityChecks({ db: t.db, now: NOW, browserEvidenceEnabled: true });
+    expect(on.find((r) => r.id === 'browser_evidence_coverage')?.count).toBe(1);
+  });
+
+  it('keeps held-region, privacy, non-pass and other-writer rows out of both numbers', async () => {
+    await seed(22, 3); // the counted population: 22 of 25
+    // Each excluded group would drag the ratio under the floor if it were counted.
+    await seed(0, 30, { cfCountry: 'DE' }); // EU member state
+    await seed(0, 30, { cfCountry: 'GB' }); // held beyond the EU
+    await seed(0, 30, { cfCountry: null }); // unknown country fails closed
+    await seed(0, 30, { cfCountry: 'XX' });
+    await seed(0, 30, { privacySignal: true });
+    await seed(0, 30, { turnstileVerdict: 'fail' });
+    await seed(0, 30, { turnstileVerdict: 'unknown' });
+    await seed(0, 30, { turnstileVerdict: null });
+    await seed(0, 30, { writerProvenance: 'browser-spa', navigation: 'spa' });
+    // And excluded groups that DID report must not lift the numerator either.
+    await seed(30, 0, { cfCountry: 'FR' });
+    await seed(30, 0, { privacySignal: true });
+    await seed(30, 0, { turnstileVerdict: 'fail' });
+
+    const finding = await checkBrowserEvidenceCoverage(t.db, NOW, true);
+    expect(finding.lines).toEqual([]);
+    expect(finding.note).toContain('22/25');
+  });
+
+  it('counts a lowercase or padded non-held country, as the hold rule does', async () => {
+    await seed(0, 25, { cfCountry: 'de' }); // held, whatever the case
+    await seed(20, 0, { cfCountry: 'us' });
+    const finding = await checkBrowserEvidenceCoverage(t.db, NOW, true);
+    expect(finding.note).toContain('20/20');
+  });
+
+  it('measures the previous UTC day only', async () => {
+    await seed(0, 30, { createdAt: TODAY });
+    await seed(0, 30, { createdAt: DAY_BEFORE });
+    await seed(22, 3);
+    const finding = await checkBrowserEvidenceCoverage(t.db, NOW, true);
+    expect(finding.lines).toEqual([]);
+    expect(finding.note).toContain('22/25');
+  });
+
+  it('is registered at `warn`, with the starting values', () => {
+    const spec = CHECKS.find((c) => c.id === 'browser_evidence_coverage');
+    expect(spec?.severity).toBe('warn');
+    expect(BROWSER_EVIDENCE_COVERAGE_MIN).toBe(0.8);
+    expect(BROWSER_EVIDENCE_COVERAGE_MIN_ROWS).toBe(20);
+  });
+
+  it('reads the tier flag as on only for the exact string "true"', () => {
+    expect(browserEvidenceCaptureEnabled({ BROWSER_EVIDENCE_ENABLED: 'true' })).toBe(true);
+    expect(browserEvidenceCaptureEnabled({ BROWSER_EVIDENCE_ENABLED: 'false' })).toBe(false);
+    expect(browserEvidenceCaptureEnabled({ BROWSER_EVIDENCE_ENABLED: 'TRUE' })).toBe(false);
+    expect(browserEvidenceCaptureEnabled({})).toBe(false);
   });
 });
 

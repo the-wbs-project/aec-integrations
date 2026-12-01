@@ -1,5 +1,5 @@
 /**
- * Which Managed plan agreement version a Stripe charge binds (AECI-1690,
+ * Which Managed Plan Agreement version a Stripe charge binds (AECI-1690,
  * `VENDOR_SIGNUP_PROCESS.md` §2 decision 9 and §3 step 9, ADR 0047 decision 9). A license
  * carries the version it is bound to (`licenses.terms_version`). A renewal charge may move
  * it to a later one. Nothing here ends, pauses or changes a Stripe subscription: a version

@@ -9,8 +9,10 @@ import {
 import { NgTemplateOutlet, formatDate } from '@angular/common';
 import { RouterLink } from '@angular/router';
 
-import type { VendorEntitlementBlock } from '@aeci/shared';
+import { productTakesSubscription, type VendorEntitlementBlock } from '@aeci/shared';
 
+import { AecButton } from '../../shared/button/button';
+import { AecCard, type AecCardTone } from '../../shared/card/card';
 import { isCatalogueSeat } from '../vendor-capabilities';
 import {
   noPlanChangesLine,
@@ -56,11 +58,24 @@ import { VendorRemovalElection } from './vendor-removal-election';
  *  - `catalogue`: the connector catalogue seat (`STAGE_2_SPEC.md` §8.9). It is
  *    never sold Managed, so it gets no offer, no price and no call to action. It
  *    holds the Free edits like any seat with no plan (ruling 2026-10-02, §13.3).
+ *    Since AECI-2044 only a product that is an Integration platform (or has no
+ *    kind) AND has a catalogue shows it (`isCatalogueProduct`). Since AECI-2206 the
+ *    catalogue must also have been handed to the vendor (`managed_by = 'vendor'`).
+ *    A Sync Service is an ordinary product here: it may buy Managed (ruling 6 on
+ *    AECI-2035).
+ *  - `unavailable` (AECI-2044): a product with no plan that cannot hold a
+ *    subscription (an Integration platform, or a connector with no kind, whose
+ *    catalogue is absent or still AECi-managed, AECI-2206). What Free includes, a
+ *    plain line that Managed is not offered for
+ *    it, and no price or call to action. The API refuses the assign
+ *    (`PRODUCT_NOT_SUBSCRIBABLE`), so the panel never offers it.
  *
  * ── Copy discipline ─────────────────────────────────────────────────────────
- * Every state carries decision 10's line word for word (§13.1). Every state but
- * `catalogue` shows Managed's price, and nothing beyond Managed is offered
- * (decision 9). No promise of search placement or instant search. The vendor's
+ * Every state carries decision 10's line word for word (§13.1). A product that can
+ * hold a subscription shows Managed's price in every state but `catalogue`, and
+ * nothing beyond Managed is offered (decision 9). A product that cannot (AECI-2044)
+ * shows no price and no "Go to Billing" in any state. Its renewal path stays, because
+ * a subscription already on it is never refused. No promise of search placement or instant search. The vendor's
  * own arrangement (amount paid, terms, PO) is never shown. An owner's button
  * goes to the Billing tab (`billingLink`), where owners pay by card: "Get
  * licenses" on `free`, `ended` and `overdue` (AECI-1408, AECI-1396), and
@@ -87,23 +102,44 @@ import { VendorRemovalElection } from './vendor-removal-election';
 @Component({
   selector: 'aec-vendor-plan-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgTemplateOutlet, RouterLink, VendorDocsLink, VendorPlanBadge, VendorRemovalElection],
+  imports: [
+    NgTemplateOutlet,
+    RouterLink,
+    AecButton,
+    AecCard,
+    VendorDocsLink,
+    VendorPlanBadge,
+    VendorRemovalElection,
+  ],
   template: `
     <section
+      aecCard
+      [tone]="cardTone()"
+      class="block p-6"
       [attr.aria-labelledby]="headingId()"
-      [class]="shellClass()"
       [attr.data-plan-state]="state()"
     >
       <div class="flex flex-wrap items-start justify-between gap-3">
-        <h2 [id]="headingId()" class="font-display text-xl font-semibold text-(--text-primary)">
-          <span i18n="@@vendor.plan.panel.heading">This product's plan</span>
+        <!-- The card title size: the global h2 is 24px, so the 20px sits on the span. -->
+        <h2 [id]="headingId()">
+          <span class="text-t-20" i18n="@@vendor.plan.panel.heading">This product's plan</span>
         </h2>
         <aec-vendor-plan-badge [plan]="plan()" />
       </div>
 
-      <p class="mt-3 max-w-prose text-sm leading-relaxed text-(--text-primary)">{{ lede() }}</p>
+      <p class="mt-3 text-sm leading-relaxed text-(--text-primary)">{{ lede() }}</p>
 
       @switch (state()) {
+        @case ('unavailable') {
+          <p class="mt-2 max-w-prose text-sm leading-relaxed text-(--text-secondary)">
+            <span i18n="@@vendor.plan.unavailable.scope"
+              >Managed is not offered for this kind of product. Everything on Free stays
+              available.</span
+            >
+          </p>
+          <h3 [class]="listHeadingClass" i18n="@@vendor.plan.free.includes">Free includes</h3>
+          <ng-container [ngTemplateOutlet]="freeList" />
+        }
         @case ('catalogue') {
           <p class="mt-2 max-w-prose text-sm leading-relaxed text-(--text-secondary)">
             <span i18n="@@vendor.plan.catalogue.scope"
@@ -131,7 +167,7 @@ import { VendorRemovalElection } from './vendor-removal-election';
         }
       }
 
-      @if (state() !== 'catalogue') {
+      @if (offered()) {
         <p class="mt-5 max-w-prose text-sm text-(--text-primary)" data-testid="plan-price">
           {{ priceLine }}
         </p>
@@ -150,14 +186,21 @@ import { VendorRemovalElection } from './vendor-removal-election';
         @case ('expiring') {
           @if (billingLink(); as link) {
             <a
+              aecButton
+              variant="secondary"
               [routerLink]="link"
-              [class]="ctaClass"
+              class="mt-5"
               data-testid="plan-manage-renewal"
               i18n="@@vendor.plan.cta.manageRenewal"
               >Manage renewal</a
             >
           } @else {
-            <a routerLink="/contact" [class]="ctaClass" i18n="@@vendor.plan.cta.renew"
+            <a
+              aecButton
+              variant="secondary"
+              routerLink="/contact"
+              class="mt-5"
+              i18n="@@vendor.plan.cta.renew"
               >Renew Managed</a
             >
           }
@@ -184,18 +227,28 @@ import { VendorRemovalElection } from './vendor-removal-election';
       AECI-1396: the free state uses it too, now that owners can pay by card.
     -->
     <ng-template #endedCta>
-      @if (billingLink(); as link) {
-        <a
-          [routerLink]="link"
-          [class]="ctaClass"
-          data-testid="plan-get-licenses"
-          i18n="@@vendor.plan.cta.getLicenses"
-          >Go to Billing</a
-        >
-      } @else {
-        <a routerLink="/contact" [class]="ctaClass" i18n="@@vendor.plan.cta.askProduct"
-          >Ask about Managed for this product</a
-        >
+      <!-- AECI-2044: never on a product that cannot hold a subscription. -->
+      @if (offered()) {
+        @if (billingLink(); as link) {
+          <a
+            aecButton
+            variant="secondary"
+            [routerLink]="link"
+            class="mt-5"
+            data-testid="plan-get-licenses"
+            i18n="@@vendor.plan.cta.getLicenses"
+            >Go to Billing</a
+          >
+        } @else {
+          <a
+            aecButton
+            variant="secondary"
+            routerLink="/contact"
+            class="mt-5"
+            i18n="@@vendor.plan.cta.askProduct"
+            >Ask about Managed for this product</a
+          >
+        }
       }
     </ng-template>
 
@@ -219,6 +272,7 @@ import { VendorRemovalElection } from './vendor-removal-election';
           Claim its integrations, add links and request corrections
         </li>
         <li i18n="@@vendor.plan.free.create">Add a new integration</li>
+        <li i18n="@@vendor.plan.free.flows">Confirm or deny the data flows on its integrations</li>
       </ul>
     </ng-template>
 
@@ -228,9 +282,6 @@ import { VendorRemovalElection } from './vendor-removal-election';
           Edit "How teams use it", the integrations page URL and the API documentation URL
         </li>
         <li i18n="@@vendor.plan.managed.taxonomy">Edit trades, audiences and phases</li>
-        <li i18n="@@vendor.plan.managed.flows">
-          Confirm or deny the data flows on its integrations
-        </li>
       </ul>
     </ng-template>
   `,
@@ -241,8 +292,20 @@ export class VendorPlanPanel {
 
   /** THIS product's plan (`VendorProduct.plan`, §13.7). */
   readonly plan = input.required<VendorEntitlementBlock>();
-  /** The product's `product_role`: a `connector` with no plan row is the §8.9 seat. */
+  /**
+   * The product's `product_role`. With {@link connectorKind} it decides whether the
+   * product can hold a subscription (`productTakesSubscription`, AECI-2044). `null`
+   * (not passed) reads as an application, the ordinary panel.
+   */
   readonly productRole = input<string | null>(null);
+  /** The product's `connector_kind` (AECI-2036). Only a connector's kind matters here. */
+  readonly connectorKind = input<string | null>(null);
+  /**
+   * `VendorProduct.connector_catalog_managed_by` (AECI-2206): `vendor` once the
+   * product's catalogue is handed to the vendor. Only then is it the §8.9 seat's
+   * product, and only then does the panel show the `catalogue` state.
+   */
+  readonly connectorCatalogManagedBy = input<string | null>(null);
   /** Unique per page, so two panels never share a heading id. */
   readonly headingId = input('vendor-plan-panel-h');
   /**
@@ -270,10 +333,28 @@ export class VendorPlanPanel {
   /** Managed's two list prices. The same for every vendor. */
   protected readonly priceLine = planPriceSentence(this.locale);
 
-  protected readonly state = computed<PlanState | 'catalogue'>(() => {
+  /** Can this product hold a subscription? (AECI-2044, ruling 6.) */
+  private readonly subscribable = computed(() =>
+    productTakesSubscription(this.productRole() ?? 'application', this.connectorKind()),
+  );
+
+  protected readonly state = computed<PlanState | 'catalogue' | 'unavailable'>(() => {
     const plan = this.plan();
-    if (isCatalogueSeat(plan.status, [{ product_role: this.productRole() }])) return 'catalogue';
-    return planState(plan, this.now());
+    const product = {
+      product_role: this.productRole(),
+      connector_kind: this.connectorKind(),
+      connector_catalog_managed_by: this.connectorCatalogManagedBy(),
+    };
+    if (isCatalogueSeat(plan.status, [product])) return 'catalogue';
+    const state = planState(plan, this.now());
+    return state === 'free' && !this.subscribable() ? 'unavailable' : state;
+  });
+
+  /** Show Managed's price and the purchase path: never on `catalogue` or
+   *  `unavailable`, and never on a product that cannot hold a subscription. */
+  protected readonly offered = computed(() => {
+    const state = this.state();
+    return state !== 'catalogue' && state !== 'unavailable' && this.subscribable();
   });
 
   /**
@@ -324,20 +405,15 @@ export class VendorPlanPanel {
     }
   });
 
-  /** Bordered, never a fill. `expiring` and `overdue` take the warm Bone wash
-   *  because a term running out is a calendar fact, not a failure. */
-  protected readonly shellClass = computed(() => {
-    const base = 'block rounded-(--radius-md) border p-5 md:p-6';
+  /** The shared white card (AECI-1810). `expiring` and `overdue` take the warm Bone
+   *  card because a term running out is a calendar fact, not a failure. */
+  protected readonly cardTone = computed<AecCardTone>(() => {
     const state = this.state();
-    return state === 'expiring' || state === 'overdue'
-      ? `${base} border-(--border-strong) bg-(--accent-warm)`
-      : `${base} border-(--border-default) bg-(--surface-raised)`;
+    return state === 'expiring' || state === 'overdue' ? 'warm' : 'base';
   });
 
   // `aec-overline` beats the unlayered h3 rule in styles.css; a size utility does not.
   protected readonly listHeadingClass = 'aec-overline mt-5 text-(--text-secondary)';
   protected readonly listClass =
-    'mt-2 list-disc space-y-1.5 ps-5 text-sm leading-relaxed text-(--text-secondary)';
-  protected readonly ctaClass =
-    'mt-5 inline-flex items-center justify-center rounded-(--radius-md) border border-(--border-strong) bg-(--surface-base) px-4 py-2 text-sm font-semibold text-(--text-primary) no-underline transition-colors hover:bg-(--surface-sunken) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
+    'mt-2 list-disc space-y-2 ps-5 text-sm leading-relaxed text-(--text-secondary)';
 }

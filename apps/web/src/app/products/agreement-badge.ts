@@ -2,6 +2,9 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 
 import type { AgreementState } from '@aeci/shared';
 
+import { Chip, type ChipTone } from '../shared/chip/chip';
+import { AecIcon } from '../shared/icon/icon';
+
 /**
  * The agreement pill for a `data_object` claim on the pair page (Stage 1.5 §8 —
  * AECI-300; four states from `STAGE_2_ATTESTATIONS_SPEC.md` §4.3 — AECI-605).
@@ -24,6 +27,11 @@ import type { AgreementState } from '@aeci/shared';
  *   says the other has not responded, so the silence is visible rather than
  *   implied. It must never borrow `confirmed`'s Forest wash — rendering
  *   one-sided assertion as agreement is what `STAGE_2_SPEC.md` §8.1(4) forbids.
+ * - **`owner_confirmed`** (AECI-2039, ruling 4 on AECI-2035) — the company that offers
+ *   a Sync Service pair confirmed the flow. A Sync Service runs both sides, so the two
+ *   endpoint vendors do not answer there. It names that company, "Confirmed by
+ *   {vendor}, which offers this integration", and never says "both companies". One
+ *   company's word, so it keeps the neutral chip with `single_source`'s stronger dot.
  * - **`confirmed`** — two *distinct* vendors affirm. The only state that earns
  *   the positive treatment: Forest-soft wash + Forest text (10.80:1).
  * - **`conflict`** — two distinct vendors describe the flow differently. The
@@ -32,7 +40,9 @@ import type { AgreementState } from '@aeci/shared';
  *   disagreement and stops there.
  *
  * Colour is never the sole signal (WCAG 1.4.1): each state carries a distinct
- * visible label and `aria-label`, and the dot/glyph is `aria-hidden`. Light
+ * visible label and its full meaning as visually hidden text, and the dot/glyph is
+ * `aria-hidden`. The meaning used to be an `aria-label` on the chip's plain span, which
+ * assistive tech may ignore (AECI-1720 restore C). Light
  * theme only (Stage 1 / AECI-226).
  *
  * This claim-agreement chip was kept distinct from the account-status label
@@ -42,32 +52,22 @@ import type { AgreementState } from '@aeci/shared';
 @Component({
   selector: 'aec-agreement-badge',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [Chip, AecIcon],
   template: `
-    <span
-      class="inline-flex items-center gap-1.5 rounded-(--radius-sm) border px-2.5 py-1
-        text-[0.75rem] font-medium tracking-[0.01em]"
-      [class]="toneClass()"
-      [attr.aria-label]="ariaLabel()"
-    >
+    <!-- AECI-1720 restore C (records/10 §2, records/11 §8, mock-up 12): the full meaning
+         is real text, visually hidden, and the visible label is aria-hidden so it is read
+         once. An aria-label on a plain span is not reliably read. -->
+    <aec-chip label [tone]="tone()">
       @if (agreement() === 'conflict') {
         <!-- A shape, not just a hue: the conflict state must survive both
              greyscale and a colour-vision deficiency. -->
-        <svg
-          aria-hidden="true"
-          class="h-3 w-3 shrink-0"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-          stroke-linecap="round"
-        >
-          <path d="M7 7l10 10M17 7L7 17" />
-        </svg>
+        <aec-icon name="x" decorative [size]="3.5" />
       } @else {
         <span aria-hidden="true" class="h-1.5 w-1.5 rounded-full" [class]="dotClass()"></span>
       }
-      {{ label() }}
-    </span>
+      <span aria-hidden="true">{{ label() }}</span>
+      <span class="sr-only" data-testid="agreement-badge-meaning">{{ ariaLabel() }}</span>
+    </aec-chip>
   `,
 })
 export class AgreementBadge {
@@ -89,6 +89,14 @@ export class AgreementBadge {
    */
   readonly refuted = input(false);
 
+  /**
+   * AECI-2039. The claim sits on a Sync Service pair, where the company that offers
+   * the integration answers for its flows, not the two endpoint companies. Read only
+   * for `unverified`: its accessible name then says who has not confirmed it, because
+   * "Neither company has confirmed it yet" is about two companies that cannot answer.
+   */
+  readonly syncService = input(false);
+
   private readonly isRefuted = computed(() => this.agreement() === 'unverified' && this.refuted());
 
   protected readonly label = computed<string>(() => {
@@ -101,6 +109,12 @@ export class AgreementBadge {
         return vendor
           ? $localize`:@@pair.claim.badge.singleSource:Confirmed by ${vendor}:vendor:`
           : $localize`:@@pair.claim.badge.singleSource.unattributed:Confirmed by one company`;
+      }
+      case 'owner_confirmed': {
+        const vendor = this.attributedTo();
+        return vendor
+          ? $localize`:@@pair.claim.badge.ownerConfirmed:Confirmed by ${vendor}:vendor:, which offers this integration`
+          : $localize`:@@pair.claim.badge.ownerConfirmed.unattributed:Confirmed by the company that offers this integration`;
       }
       case 'conflict':
         return $localize`:@@pair.claim.badge.conflict:Companies disagree`;
@@ -123,26 +137,39 @@ export class AgreementBadge {
           ? $localize`:@@pair.claim.badge.singleSource.aria:Confirmed by ${vendor}:vendor:. The other company has not answered yet.`
           : $localize`:@@pair.claim.badge.singleSource.unattributed.aria:Confirmed by one company. The other company has not answered yet.`;
       }
+      case 'owner_confirmed': {
+        const vendor = this.attributedTo();
+        return vendor
+          ? $localize`:@@pair.claim.badge.ownerConfirmed.offers.aria:Confirmed by ${vendor}:vendor:, which offers this integration.`
+          : $localize`:@@pair.claim.badge.ownerConfirmed.offers.unattributed.aria:Confirmed by the company that offers this integration.`;
+      }
       case 'conflict':
         return $localize`:@@pair.claim.badge.conflict.aria:The two companies disagree about this.`;
       default:
+        if (this.syncService()) {
+          // AECI-2039: the two endpoint companies cannot answer on a Sync Service pair.
+          const vendor = this.attributedTo();
+          return vendor
+            ? $localize`:@@pair.claim.badge.unverified.syncService.aria:Listed by AEC Integrations from public sources. ${vendor}:vendor:, which offers this integration, has not confirmed it yet.`
+            : $localize`:@@pair.claim.badge.unverified.syncService.unattributed.aria:Listed by AEC Integrations from public sources. The company that offers this integration has not confirmed it yet.`;
+        }
         // The visible label says who listed it. The accessible name also says what
         // is missing, so "listed" is never heard as an endorsement.
         return $localize`:@@pair.claim.badge.unverified.aria:Listed by AEC Integrations from public sources. Neither company has confirmed it yet.`;
     }
   });
 
-  /** Border + ground + text per state. Only `conflict` is red; only `confirmed`
-   *  gets the Forest wash. `unverified` and `single_source` share the neutral
-   *  chip — by design, so a lone affirmation cannot read as agreement. */
-  protected readonly toneClass = computed<string>(() => {
+  /** Tone per state. Only `conflict` is red; only `confirmed` gets the Forest
+   *  wash. `unverified` and `single_source` share the neutral chip, quiet text
+   *  included, by design, so a lone affirmation cannot read as agreement. */
+  protected readonly tone = computed<ChipTone>(() => {
     switch (this.agreement()) {
       case 'confirmed':
-        return 'border-(--accent-primary) bg-(--accent-primary-soft) text-(--accent-primary)';
+        return 'wash';
       case 'conflict':
-        return 'border-(--status-error) bg-(--surface-base) text-(--status-error)';
+        return 'error';
       default:
-        return 'border-(--border-default) bg-(--surface-raised) text-(--text-secondary)';
+        return 'quiet';
     }
   });
 
@@ -155,6 +182,7 @@ export class AgreementBadge {
       case 'confirmed':
         return 'bg-(--accent-primary)';
       case 'single_source':
+      case 'owner_confirmed':
         return 'bg-(--text-secondary)';
       default:
         return 'bg-(--text-tertiary)';

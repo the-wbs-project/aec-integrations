@@ -8,13 +8,18 @@ import { untilHydrated } from './hydration';
 const PAGES = ['/docs', '/docs/reviewers/requests-and-corrections', '/legal/terms'];
 
 // Listing, pair and search routes keep query params in the SSR href (AECI-1839).
+// One listing case runs (AECI-2027): the utm case below takes the same route and
+// runtime branch, and `skip-link.component.spec.ts` pins the page and sort href.
 const QUERY_CASES: readonly [string, string][] = [
-  ['/products?page=2&sort=name', '/products?page=2&sort=name#main'],
   [
     '/products/revit/integrations/procore?view=basic',
     '/products/revit/integrations/procore?view=basic#main',
   ],
   ['/search?q=x', '/search?q=x#main'],
+  // AECI-1848: the /unsubscribe token case is pinned by the Enter test below, which follows
+  // the SSR href with JavaScript off and lands on ?token=x#main.
+  // AECI-1848 review — /contact is not edge-cached, so its 200 render keeps the topic.
+  ['/contact?topic=add-product', '/contact?topic=add-product#main'],
   ['/products?utm_source=x&page=2', '/products?page=2#main'],
 ];
 
@@ -35,6 +40,17 @@ test.describe('skip link (AECI-1839)', () => {
         );
       });
     }
+
+    // AECI-1848 — with JavaScript off, Enter on the skip link is a real navigation. It must
+    // keep the token, or the page falls back to the "open the link in the email" state.
+    test('Enter on the skip link keeps the unsubscribe token', async ({ page }) => {
+      await page.goto('/unsubscribe?token=x');
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(/\/unsubscribe\?token=x#main$/);
+      await expect(page.getByRole('button', { name: 'Unsubscribe' })).toBeVisible();
+    });
   });
 
   test('server HTML carries a path-preserving href, never a bare fragment', async ({ request }) => {
@@ -68,6 +84,29 @@ test.describe('skip link (AECI-1839)', () => {
 
       await page.keyboard.press('Tab');
       await expect(link).toBeFocused();
+
+      // AECI-1777, folded in here for /docs (AECI-2027): the focused skip link is a 44px
+      // target with the 12px control radius and a 3px ring at a 3px offset.
+      if (target === '/docs') {
+        await test.step('is 44px high with a 12px radius and a 3px ring when focused', async () => {
+          const style = await link.evaluate((el) => {
+            const s = getComputedStyle(el);
+            return {
+              height: el.getBoundingClientRect().height,
+              radius: s.borderTopLeftRadius,
+              outlineWidth: s.outlineWidth,
+              outlineStyle: s.outlineStyle,
+              outlineOffset: s.outlineOffset,
+            };
+          });
+          expect(style.height).toBe(44);
+          expect(style.radius).toBe('12px');
+          expect(style.outlineStyle).toBe('solid');
+          expect(style.outlineWidth).toBe('3px');
+          expect(style.outlineOffset).toBe('3px');
+        });
+      }
+
       await page.keyboard.press('Enter');
 
       await expect(page.locator('main#main')).toBeFocused();

@@ -23,6 +23,7 @@ import {
 import {
   CHECKOUT_SIGNER_TITLE_MAX,
   STRIPE_LICENSE_QUANTITY_MAX,
+  unusedAfterPurchase,
   type StripeBillingInterval,
   type VendorBillingResponse,
 } from '@aeci/shared';
@@ -33,23 +34,31 @@ import {
 } from '@aeci/shared/entitlements';
 
 import { legalPath } from '../../legal/legal-manifest';
+import { AecButton } from '../../shared/button/button';
+import { AecCard } from '../../shared/card/card';
 import {
-  BUTTON_PRIMARY_CLASS,
-  BUTTON_SECONDARY_CLASS,
   CHOICE_CARD_CLASS,
   CHOICE_INPUT_CLASS,
   FIELD_ERROR_CLASS,
   FIELD_HINT_CLASS,
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
+  FIELD_LABEL_TYPE_CLASS,
 } from '../../shared/form-field/form-field-classes';
 import { formatTermDate } from '../../shared/term-date/format-term-date';
 import { VendorApi } from '../vendor-api';
 import { focusIsLost } from '../focus-is-lost';
 import { formatPlanPrice } from '../vendor-plan';
 import { VendorPortalStore } from '../vendor-portal-store';
-import { billedIntervalLabel, stripeBillingErrorMessage } from './vendor-billing-stripe-errors';
+import {
+  billedIntervalLabel,
+  stripeBillingErrorMessage,
+  type StripeBillingError,
+} from './vendor-billing-stripe-errors';
 import { VendorBillingStripeWatch, liveLicenseCount } from './vendor-billing-stripe-watch';
+import { isReplayedEvent } from '../../core/event-replay';
+import { BILLING_LINK_CLASS } from './vendor-billing-styles';
+import { VendorBillingUnusedWarning } from './vendor-billing-unused-warning';
 
 /** Per-license price in cents, by interval. Display only: Stripe bills from its own
  *  prices, resolved by lookup key on the API (`managed_annual`, `managed_monthly`). */
@@ -90,6 +99,15 @@ function parseQuantity(text: string): number | null {
  * receipts (AECI-1501). The API opens it with the annual config. With no live
  * subscription there is nothing in it to cancel.
  *
+ * ── UNUSED SUBSCRIPTIONS (AECI-1865) ────────────────────────────────────────
+ * Both forms show {@link VendorBillingUnusedWarning} when the purchase would leave
+ * subscriptions on no product, with a required box. The submit stays enabled (DESIGN.md
+ * "Submit stays enabled"): an unticked submit shows an error under the box, moves focus
+ * there, and sends nothing. A change of quantity, interval or count clears the box. The
+ * request carries the count, and the API refuses a count that differs from its own with
+ * `409 UNUSED_SUBSCRIPTIONS_UNACKNOWLEDGED`: the panel re-reads billing, keeps the form
+ * open, and moves focus to the cleared box.
+ *
  * ── REDIRECTS ───────────────────────────────────────────────────────────────
  * Checkout and portal answer with a Stripe URL, and the browser goes there. An
  * accepted add answers `pending`: the licenses land with the webhook, so the panel
@@ -101,36 +119,42 @@ function parseQuantity(text: string): number | null {
  *
  * The card statement reads THE WBS PROJECT, the account descriptor: subscription
  * Checkout takes no descriptor suffix (ruling R3). The copy says exactly that.
+ *
+ * ── LOOK (AECI-1812) ────────────────────────────────────────────────────────
+ * The panel is the shared white card. "Continue to Stripe" is the page's one primary
+ * button and keeps its place after the disclosure, the liability cap and the agreement
+ * note. Its disabled and busy guards are unchanged. "Add subscriptions" and "Manage
+ * billing in Stripe" open something, so they are secondary. The dialog is the shared
+ * dialog surface (`aec-dialog`). Nothing here renders inside a Stripe page or element:
+ * Checkout and the Customer Portal are full-page redirects.
  */
 @Component({
   selector: 'aec-vendor-billing-stripe-panel',
   imports: [
+    AecButton,
+    AecCard,
     RouterLink,
     BrnDialog,
     BrnDialogClose,
     BrnDialogContent,
     BrnDialogDescription,
     BrnDialogTitle,
+    VendorBillingUnusedWarning,
   ],
   template: `
     <section
-      class="rounded-(--radius-md) border border-(--border-default) bg-(--surface-raised) p-5"
+      aecCard
+      [class]="'p-6'"
       aria-labelledby="vendor-billing-stripe-heading"
       data-testid="billing-stripe-panel"
     >
       @if (billing().stripe; as sub) {
-        <h3
-          id="vendor-billing-stripe-heading"
-          class="font-label text-sm font-semibold text-(--text-primary)"
-          i18n="@@vendor.billing.stripe.sub.heading"
-        >
+        <h3 id="vendor-billing-stripe-heading" i18n="@@vendor.billing.stripe.sub.heading">
           Your Stripe plan
         </h3>
-        <dl class="mt-2 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-3">
+        <dl class="mt-4 grid gap-x-8 gap-y-4 text-t-14 sm:grid-cols-3">
           <div>
-            <dt class="text-(--text-secondary)" i18n="@@vendor.billing.stripe.sub.licenses">
-              Subscriptions
-            </dt>
+            <dt [class]="dtClass" i18n="@@vendor.billing.stripe.sub.licenses">Subscriptions</dt>
             <dd
               class="font-semibold text-(--text-primary) tabular-nums"
               data-testid="stripe-quantity"
@@ -139,16 +163,14 @@ function parseQuantity(text: string): number | null {
             </dd>
           </div>
           <div>
-            <dt class="text-(--text-secondary)" i18n="@@vendor.billing.stripe.sub.interval">
-              Billing
-            </dt>
+            <dt [class]="dtClass" i18n="@@vendor.billing.stripe.sub.interval">Billing</dt>
             <dd class="font-semibold text-(--text-primary)" data-testid="stripe-interval">
               {{ billedLabel() }}
             </dd>
           </div>
           @if (periodEndLabel(); as end) {
             <div>
-              <dt class="text-(--text-secondary)">
+              <dt [class]="dtClass">
                 @if (sub.cancel_at_period_end) {
                   <ng-container i18n="@@vendor.billing.stripe.sub.ends">Ends</ng-container>
                 } @else {
@@ -161,7 +183,7 @@ function parseQuantity(text: string): number | null {
         </dl>
         @if (sub.cancel_at_period_end) {
           <p
-            class="mt-3 text-sm text-(--text-primary)"
+            class="mt-4 max-w-[32rem] text-t-14 leading-[1.6] text-(--text-primary)"
             data-testid="stripe-cancelling"
             i18n="@@vendor.billing.stripe.sub.cancelling"
           >
@@ -171,7 +193,7 @@ function parseQuantity(text: string): number | null {
         }
         @if (!sub.synced) {
           <p
-            class="mt-3 text-xs text-(--text-secondary)"
+            class="mt-4 max-w-[32rem] text-xs text-(--text-secondary)"
             data-testid="stripe-unsynced"
             i18n="@@vendor.billing.stripe.sub.unsynced"
           >
@@ -179,10 +201,11 @@ function parseQuantity(text: string): number | null {
             hold.
           </p>
         }
-        <div class="mt-4 flex flex-wrap gap-3">
+        <div class="mt-6 flex flex-wrap gap-3">
           <button
+            aecButton
+            variant="secondary"
             type="button"
-            [class]="primaryClass"
             data-testid="stripe-add-open"
             (click)="openAdd()"
             i18n="@@vendor.billing.stripe.add.open"
@@ -190,8 +213,9 @@ function parseQuantity(text: string): number | null {
             Add subscriptions
           </button>
           <button
+            aecButton
+            variant="secondary"
             type="button"
-            [class]="secondaryClass"
             [disabled]="busy() === 'portal'"
             [attr.aria-busy]="busy() === 'portal'"
             data-testid="stripe-portal"
@@ -208,7 +232,7 @@ function parseQuantity(text: string): number | null {
             }
           </button>
         </div>
-        <p [class]="hintClass + ' mt-3'" i18n="@@vendor.billing.stripe.portal.hint">
+        <p [class]="hintClass + ' mt-4'" i18n="@@vendor.billing.stripe.portal.hint">
           Stripe holds your card, invoices and receipts. Card statements read THE WBS PROJECT.
         </p>
         @if (panelError(); as message) {
@@ -216,24 +240,26 @@ function parseQuantity(text: string): number | null {
             #panelErrorEl
             role="alert"
             tabindex="-1"
-            [class]="errorClass + ' mt-3 ' + focusRingClass"
+            [class]="errorClass + ' mt-4 ' + focusRingClass"
             data-testid="stripe-error"
           >
             {{ message }}
           </p>
         }
 
-        <brn-dialog (closed)="onAddClosed()">
+        <brn-dialog [role]="'alertdialog'" [autoFocus]="'first-heading'" (closed)="onAddClosed()">
           <ng-template brnDialogContent>
             <form
+              method="dialog"
               novalidate
-              class="max-h-[85vh] w-[min(92vw,30rem)] overflow-y-auto rounded-(--radius-lg) border border-(--border-default) bg-(--surface-base) p-6 text-(--text-primary) md:p-8"
+              class="aec-dialog max-h-[85vh] w-[min(92vw,30rem)] overflow-y-auto p-6 md:p-8"
               data-testid="stripe-add-dialog"
               (submit)="add($event)"
             >
               <h2
                 brnDialogTitle
-                class="font-display text-xl font-semibold text-(--text-primary)"
+                tabindex="-1"
+                class="rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
                 i18n="@@vendor.billing.stripe.add.heading"
               >
                 Add subscriptions
@@ -241,13 +267,14 @@ function parseQuantity(text: string): number | null {
               <p
                 brnDialogDescription
                 class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
+                data-testid="stripe-add-intro"
                 i18n="@@vendor.billing.stripe.add.intro"
               >
                 New subscriptions join your Stripe plan and are billed on the same schedule, at
-                {{ unitPriceLabel() }} per subscription. Stripe charges your card now for the rest
-                of the current period, pro-rated, plus tax where applicable.
+                {{ unitPriceLabel() }}. Stripe charges your card now for the rest of the current
+                period, pro-rated, plus tax where applicable.
               </p>
-              <div class="mt-6 space-y-1.5">
+              <div class="mt-6 space-y-2">
                 <label
                   for="vendor-billing-add-quantity"
                   [class]="labelClass"
@@ -272,7 +299,7 @@ function parseQuantity(text: string): number | null {
                       : 'vendor-billing-add-quantity-hint'
                   "
                   data-testid="stripe-add-quantity"
-                  (input)="addQuantity.set(textOf($event))"
+                  (input)="onAddQuantity($event)"
                 />
                 <p
                   id="vendor-billing-add-quantity-hint"
@@ -292,18 +319,30 @@ function parseQuantity(text: string): number | null {
                   </p>
                 }
               </div>
+              <aec-vendor-billing-unused-warning
+                #addWarning
+                class="mt-6 block"
+                idPrefix="vendor-billing-add"
+                [quantity]="addQuantityValue()"
+                [pool]="poolCount()"
+                [productsWithout]="productsWithoutCount()"
+                [accepted]="addAccepted()"
+                [error]="addUnusedError()"
+                (acceptedChange)="onAddAccepted($event)"
+              />
               <div class="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
                 <button
+                  aecButton
+                  variant="secondary"
                   brnDialogClose
                   type="button"
-                  [class]="secondaryClass"
                   i18n="@@vendor.billing.stripe.add.cancel"
                 >
                   Cancel
                 </button>
                 <button
+                  aecButton
                   type="submit"
-                  [class]="primaryClass"
                   [disabled]="busy() === 'add'"
                   [attr.aria-busy]="busy() === 'add'"
                   data-testid="stripe-add-submit"
@@ -321,26 +360,22 @@ function parseQuantity(text: string): number | null {
           </ng-template>
         </brn-dialog>
       } @else {
-        <h3
-          id="vendor-billing-stripe-heading"
-          class="font-label text-sm font-semibold text-(--text-primary)"
-          i18n="@@vendor.billing.stripe.buy.heading"
-        >
+        <h3 id="vendor-billing-stripe-heading" i18n="@@vendor.billing.stripe.buy.heading">
           Pay by card
         </h3>
         <p
-          class="mt-1 text-sm leading-relaxed text-(--text-secondary)"
+          class="mt-2 text-t-14 leading-[1.6] text-(--text-secondary)"
           i18n="@@vendor.billing.stripe.buy.intro"
         >
           If you want subscriptions of your own, you can pay for them by card through Stripe. Each
           subscription puts one product on Managed.
         </p>
-        <form novalidate class="mt-4 space-y-6" (submit)="checkout($event)">
-          <fieldset>
-            <legend [class]="labelClass" i18n="@@vendor.billing.stripe.interval.legend">
+        <form method="dialog" novalidate class="mt-6 space-y-6" (submit)="checkout($event)">
+          <fieldset class="mx-0 min-w-0 border-0 p-0">
+            <legend [class]="labelClass + ' p-0'" i18n="@@vendor.billing.stripe.interval.legend">
               Billing period
             </legend>
-            <div class="mt-1.5 grid gap-2 sm:grid-cols-2">
+            <div class="mt-2 grid max-w-[32rem] gap-2 sm:grid-cols-2">
               <label [class]="choiceClass" data-testid="stripe-interval-year">
                 <input
                   type="radio"
@@ -348,7 +383,7 @@ function parseQuantity(text: string): number | null {
                   value="year"
                   [class]="choiceInputClass"
                   [checked]="interval() === 'year'"
-                  (change)="interval.set('year')"
+                  (change)="onInterval('year')"
                 />
                 <span>
                   <span class="block" i18n="@@vendor.billing.stripe.interval.year">Annual</span>
@@ -364,7 +399,7 @@ function parseQuantity(text: string): number | null {
                   value="month"
                   [class]="choiceInputClass"
                   [checked]="interval() === 'month'"
-                  (change)="interval.set('month')"
+                  (change)="onInterval('month')"
                 />
                 <span>
                   <span class="block" i18n="@@vendor.billing.stripe.interval.month">Monthly</span>
@@ -376,7 +411,7 @@ function parseQuantity(text: string): number | null {
             </div>
           </fieldset>
 
-          <div class="space-y-1.5">
+          <div class="space-y-2">
             <label
               for="vendor-billing-buy-quantity"
               [class]="labelClass"
@@ -401,7 +436,7 @@ function parseQuantity(text: string): number | null {
                   : 'vendor-billing-buy-quantity-hint'
               "
               data-testid="stripe-buy-quantity"
-              (input)="buyQuantity.set(textOf($event))"
+              (input)="onBuyQuantity($event)"
             />
             <p
               id="vendor-billing-buy-quantity-hint"
@@ -424,7 +459,7 @@ function parseQuantity(text: string): number | null {
 
           <!-- AECI-1625: the signer's title, recorded with the acceptance. An invited seat
                has no claim to take it from, so the form asks every buyer. -->
-          <div class="space-y-1.5">
+          <div class="space-y-2">
             <label
               for="vendor-billing-buy-title"
               [class]="labelClass"
@@ -454,7 +489,7 @@ function parseQuantity(text: string): number | null {
               [class]="hintClass"
               i18n="@@vendor.billing.stripe.title.hint"
             >
-              We record your title with your acceptance of the Managed plan agreement.
+              We record your title with your acceptance of the Managed Plan Agreement.
             </p>
             @if (titleError(); as message) {
               <p
@@ -470,7 +505,7 @@ function parseQuantity(text: string): number | null {
 
           @if (disclosure(); as text) {
             <p
-              class="max-w-prose text-sm leading-relaxed text-(--text-primary)"
+              class="max-w-[32rem] text-t-14 leading-[1.6] text-(--text-primary)"
               data-testid="stripe-disclosure"
             >
               {{ text }}
@@ -479,7 +514,7 @@ function parseQuantity(text: string): number | null {
 
           <!-- AECI-1617 (counsel Q15): the same words as custom_text.submit on Stripe's page. -->
           <p
-            class="max-w-prose text-sm leading-relaxed text-(--text-primary)"
+            class="max-w-[32rem] text-t-14 leading-[1.6] text-(--text-primary)"
             data-testid="stripe-cap"
             i18n="@@vendor.billing.stripe.cap"
           >
@@ -487,22 +522,17 @@ function parseQuantity(text: string): number | null {
             this product's subscription in the twelve months before a claim, or $100, with the
             exceptions stated there. We are not liable for lost profits, lost business, or any
             indirect or consequential loss. See
-            <a
-              [routerLink]="agreementHref"
-              class="text-(--accent-primary) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-              >"Limit of liability"</a
-            >
+            <a [routerLink]="agreementHref" [class]="linkClass">"Limit of liability"</a>
             in the agreement.
           </p>
 
-          <p class="text-sm leading-relaxed text-(--text-secondary)">
+          <p
+            class="max-w-[32rem] text-t-14 leading-[1.6] text-(--text-secondary)"
+            data-testid="stripe-agreement"
+          >
             <ng-container i18n="@@vendor.billing.stripe.agreement">
               On the Stripe page you accept the
-              <a
-                [routerLink]="agreementHref"
-                class="text-(--accent-primary) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-                >Managed plan agreement</a
-              >
+              <a [routerLink]="agreementHref" [class]="linkClass">Managed Plan Agreement</a>
               for these subscriptions.
             </ng-container>
             {{ ' ' }}
@@ -510,6 +540,18 @@ function parseQuantity(text: string): number | null {
               >Card statements read THE WBS PROJECT.</ng-container
             >
           </p>
+
+          <aec-vendor-billing-unused-warning
+            #buyWarning
+            class="block"
+            idPrefix="vendor-billing-buy"
+            [quantity]="buyQuantityValue()"
+            [pool]="poolCount()"
+            [productsWithout]="productsWithoutCount()"
+            [accepted]="buyAccepted()"
+            [error]="buyUnusedError()"
+            (acceptedChange)="onBuyAccepted($event)"
+          />
 
           @if (panelError(); as message) {
             <p
@@ -524,8 +566,8 @@ function parseQuantity(text: string): number | null {
           }
 
           <button
+            aecButton
             type="submit"
-            [class]="primaryClass"
             [disabled]="busy() === 'checkout'"
             [attr.aria-busy]="busy() === 'checkout'"
             data-testid="stripe-checkout"
@@ -542,16 +584,18 @@ function parseQuantity(text: string): number | null {
           </button>
         </form>
         @if (billing().stripe_customer) {
-          <div class="mt-6 border-t border-(--border-default) pt-4" data-testid="stripe-past">
+          <div class="mt-6 border-t border-(--border-default) pt-6" data-testid="stripe-past">
             <p
-              class="text-sm leading-relaxed text-(--text-secondary)"
+              class="text-t-14 leading-[1.6] text-(--text-secondary)"
               i18n="@@vendor.billing.stripe.past.intro"
             >
               Your past card invoices and receipts are in Stripe.
             </p>
             <button
+              aecButton
+              variant="secondary"
               type="button"
-              [class]="secondaryClass + ' mt-3'"
+              [class]="'mt-4'"
               [disabled]="busy() === 'portal'"
               [attr.aria-busy]="busy() === 'portal'"
               data-testid="stripe-portal"
@@ -586,6 +630,8 @@ export class VendorBillingStripePanel {
   private readonly buyQuantityEl = viewChild<ElementRef<HTMLInputElement>>('buyQuantityEl');
   private readonly signerTitleEl = viewChild<ElementRef<HTMLInputElement>>('signerTitleEl');
   private readonly addQuantityEl = viewChild<ElementRef<HTMLInputElement>>('addQuantityEl');
+  private readonly buyWarning = viewChild<VendorBillingUnusedWarning>('buyWarning');
+  private readonly addWarning = viewChild<VendorBillingUnusedWarning>('addWarning');
   /** The panel's error line. Either branch renders one, so the ref follows the swap. */
   private readonly panelErrorEl = viewChild<ElementRef<HTMLElement>>('panelErrorEl');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -611,6 +657,47 @@ export class VendorBillingStripePanel {
   protected readonly quantityError = signal<string | null>(null);
   /** A refusal inside the add dialog. */
   protected readonly addError = signal<string | null>(null);
+
+  // ── AECI-1865: the unused-subscriptions warning ─────────────────────────────
+  /** The API's own counts from its last `409 UNUSED_SUBSCRIPTIONS_UNACKNOWLEDGED`. They win
+   *  over the read until the next purchase or dialog open: the read can lag the API (a
+   *  webhook in flight, a Stripe read that failed), and warning from the lagging numbers
+   *  would refuse the owner forever. A later change refuses again and refreshes them. */
+  private readonly serverCounts = signal<{ pool: number; productsWithout: number } | null>(null);
+  /** Subscriptions on no product: the read's full count (`pool_count`), never the capped
+   *  license list, with paid ones the webhook has not landed yet. */
+  protected readonly poolCount = computed(
+    () => this.serverCounts()?.pool ?? this.billing().pool_count,
+  );
+  /** Products holding no live subscription, from any vendor. */
+  protected readonly productsWithoutCount = computed(
+    () => this.serverCounts()?.productsWithout ?? this.billing().assignable_products.length,
+  );
+  protected readonly buyQuantityValue = computed(() => parseQuantity(this.buyQuantity()));
+  protected readonly addQuantityValue = computed(() => parseQuantity(this.addQuantity()));
+  private unusedFor(quantity: number | null): number {
+    if (quantity === null) return 0;
+    return unusedAfterPurchase({
+      quantity,
+      pool: this.poolCount(),
+      productsWithoutSubscription: this.productsWithoutCount(),
+    });
+  }
+  private readonly buyUnused = computed(() => this.unusedFor(this.buyQuantityValue()));
+  private readonly addUnused = computed(() => this.unusedFor(this.addQuantityValue()));
+  /** The buy form's box. A new quantity, interval or count clears it. */
+  protected readonly buyAccepted = linkedSignal({
+    source: () => `${this.buyQuantity()}|${this.interval()}|${this.buyUnused()}`,
+    computation: () => false,
+  });
+  /** The add dialog's box. A new quantity or count clears it. */
+  protected readonly addAccepted = linkedSignal({
+    source: () => `${this.addQuantity()}|${this.addUnused()}`,
+    computation: () => false,
+  });
+  /** An unticked submit, or the API's recount, under the box. */
+  protected readonly buyUnusedError = signal<string | null>(null);
+  protected readonly addUnusedError = signal<string | null>(null);
 
   private price(cents: number): string {
     return formatPlanPrice(cents, this.locale);
@@ -660,12 +747,68 @@ export class VendorBillingStripePanel {
     return (event.target as HTMLInputElement).value;
   }
 
+  protected onBuyQuantity(event: Event): void {
+    this.buyQuantity.set(this.textOf(event));
+    this.buyUnusedError.set(null);
+  }
+
+  protected onInterval(interval: StripeBillingInterval): void {
+    this.interval.set(interval);
+    this.buyUnusedError.set(null);
+  }
+
+  protected onAddQuantity(event: Event): void {
+    this.addQuantity.set(this.textOf(event));
+    this.addUnusedError.set(null);
+  }
+
+  protected onBuyAccepted(accepted: boolean): void {
+    this.buyAccepted.set(accepted);
+    if (accepted) this.buyUnusedError.set(null);
+  }
+
+  protected onAddAccepted(accepted: boolean): void {
+    this.addAccepted.set(accepted);
+    if (accepted) this.addUnusedError.set(null);
+  }
+
+  private unticked(): string {
+    return $localize`:@@vendor.billing.stripe.error.unusedBox:Tick the box to confirm you understand that some subscriptions will be unused.`;
+  }
+
+  /**
+   * After the API's recount (`409 UNUSED_SUBSCRIPTIONS_UNACKNOWLEDGED`): re-read billing
+   * so the warning shows the new count, clear the box, and put the message under it.
+   * If the re-read leaves nothing unused, the message goes on `fallback` instead.
+   */
+  private async recount(
+    mapped: StripeBillingError,
+    form: 'buy' | 'add',
+    fallback: (message: string) => void,
+  ): Promise<void> {
+    const { message } = mapped;
+    await this.store.reload('billing');
+    if (mapped.counts) this.serverCounts.set(mapped.counts);
+    const accepted = form === 'buy' ? this.buyAccepted : this.addAccepted;
+    const unused = form === 'buy' ? this.buyUnused() : this.addUnused();
+    accepted.set(false);
+    if (unused === 0) {
+      fallback(message);
+      return;
+    }
+    (form === 'buy' ? this.buyUnusedError : this.addUnusedError).set(message);
+    afterNextRender(() => (form === 'buy' ? this.buyWarning() : this.addWarning())?.focusBox(), {
+      injector: this.injector,
+    });
+  }
+
   protected onTitleInput(event: Event): void {
     this.signerTitle.set(this.textOf(event));
     this.titleError.set(null);
   }
 
   protected async checkout(event: Event): Promise<void> {
+    if (isReplayedEvent(event)) return;
     event.preventDefault();
     if (this.busy()) return;
     this.panelError.set(null);
@@ -685,13 +828,30 @@ export class VendorBillingStripePanel {
       return;
     }
     this.titleError.set(null);
+    const unused = this.buyUnused();
+    if (unused > 0 && !this.buyAccepted()) {
+      this.buyUnusedError.set(this.unticked());
+      this.buyWarning()?.focusBox();
+      return;
+    }
+    this.buyUnusedError.set(null);
     this.busy.set('checkout');
     try {
-      const { url } = await this.api.startCheckout(quantity, this.interval(), title);
+      const { url } = await this.api.startCheckout(
+        quantity,
+        this.interval(),
+        title,
+        unused > 0 ? unused : undefined,
+      );
       // Busy stays on: the page is leaving.
       this.redirect(url);
     } catch (err) {
       this.busy.set(null);
+      const mapped = stripeBillingErrorMessage(err, 'checkout');
+      if (mapped.recount) {
+        await this.recount(mapped, 'buy', (message) => this.panelError.set(message));
+        return;
+      }
       await this.fail(err, 'checkout');
     }
   }
@@ -711,7 +871,10 @@ export class VendorBillingStripePanel {
 
   /** Open the add dialog. From the click handler only (NG0602). */
   protected openAdd(): void {
+    this.serverCounts.set(null);
     this.addQuantity.set('1');
+    this.addAccepted.set(false);
+    this.addUnusedError.set(null);
     this.addError.set(null);
     this.panelError.set(null);
     this.dialog()?.open();
@@ -719,9 +882,11 @@ export class VendorBillingStripePanel {
 
   protected onAddClosed(): void {
     this.addError.set(null);
+    this.addUnusedError.set(null);
   }
 
   protected async add(event: Event): Promise<void> {
+    if (isReplayedEvent(event)) return;
     event.preventDefault();
     if (this.busy()) return;
     const quantity = parseQuantity(this.addQuantity());
@@ -731,16 +896,28 @@ export class VendorBillingStripePanel {
       return;
     }
     this.addError.set(null);
+    const unused = this.addUnused();
+    if (unused > 0 && !this.addAccepted()) {
+      this.addUnusedError.set(this.unticked());
+      this.addWarning()?.focusBox();
+      return;
+    }
+    this.addUnusedError.set(null);
     this.busy.set('add');
     const baseline = liveLicenseCount(this.billing());
     try {
-      await this.api.addStripeLicenses(quantity);
+      await this.api.addStripeLicenses(quantity, unused > 0 ? unused : undefined);
+      this.serverCounts.set(null);
       this.busy.set(null);
       this.dialog()?.close();
       this.watch.watch('add', baseline);
     } catch (err) {
       this.busy.set(null);
       const mapped = stripeBillingErrorMessage(err, 'add');
+      if (mapped.recount) {
+        await this.recount(mapped, 'add', (message) => this.addError.set(message));
+        return;
+      }
       if (mapped.stale) {
         // The subscription is not what this tab showed. The re-read can remove the
         // branch that holds this dialog, so close it and keep the message on the
@@ -803,9 +980,10 @@ export class VendorBillingStripePanel {
   protected readonly hintClass = FIELD_HINT_CLASS;
   protected readonly errorClass = FIELD_ERROR_CLASS;
   protected readonly focusRingClass =
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
+    'rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)';
   protected readonly choiceClass = CHOICE_CARD_CLASS;
   protected readonly choiceInputClass = CHOICE_INPUT_CLASS;
-  protected readonly primaryClass = BUTTON_PRIMARY_CLASS;
-  protected readonly secondaryClass = BUTTON_SECONDARY_CLASS;
+  protected readonly linkClass = BILLING_LINK_CLASS;
+  /** A figure's label in "Your Stripe plan": the Label role. */
+  protected readonly dtClass = FIELD_LABEL_TYPE_CLASS;
 }

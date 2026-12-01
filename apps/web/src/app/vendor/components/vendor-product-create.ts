@@ -15,7 +15,9 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import {
   CreateVendorProductSchema,
+  PRODUCT_SUMMARY_MAX,
   VENDOR_PRODUCT_NAME_MAX,
+  normalizeSummary,
   type CreateVendorProductInput,
   type TaxonomyResponse,
   type VendorProductDuplicate,
@@ -29,14 +31,36 @@ import { VendorPortalStore } from '../vendor-portal-store';
 
 import { VENDOR_CREATE_FORM_START_OPEN } from './vendor-integration-create';
 import { VendorLogoField, type SaveLogo } from './vendor-logo-field';
+import { isReplayedEvent } from '../../core/event-replay';
+import { AecButton } from '../../shared/button/button';
+import { AecCard } from '../../shared/card/card';
+import {
+  FIELD_ERROR_CLASS,
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+  FIELD_OPTIONAL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import {
+  PORTAL_FIELD_CLASS,
+  PORTAL_FORM_CLASS,
+  PORTAL_SAVE_BAR_CLASS,
+  PORTAL_SAVE_BUTTON_CLASS,
+  PORTAL_SAVE_STATUS_CLASS,
+} from '../shared/portal-form';
+import { KeepClearOfSaveBar } from '../shared/keep-clear-of-save-bar';
+import { CloseOnEscape } from '../shared/close-on-escape';
 
 /** The text fields, in form order. The logo and categories have their own controls. */
-const TEXT_FIELDS = ['name', 'description', 'website'] as const;
+const TEXT_FIELDS = ['name', 'summary', 'description', 'website'] as const;
 type TextField = (typeof TEXT_FIELDS)[number];
 type Draft = Record<TextField, string>;
 
-const MAX: Readonly<Record<TextField, number>> = {
+/** The `maxlength` per field. The summary has none (AECI-2198): its cap counts
+ *  the value as saved, one line, so a pasted value is never cut silently. */
+const MAX: Readonly<Record<TextField, number | null>> = {
   name: VENDOR_PRODUCT_NAME_MAX,
+  summary: null,
   description: 2000,
   website: 2048,
 };
@@ -45,7 +69,7 @@ const MAX: Readonly<Record<TextField, number>> = {
 export const MAX_CREATE_CATEGORIES = 10;
 
 function emptyDraft(): Draft {
-  return { name: '', description: '', website: '' };
+  return { name: '', summary: '', description: '', website: '' };
 }
 
 /** What the form-level alert says. `notOwned` carries a link, so the template
@@ -75,39 +99,37 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
  */
 @Component({
   selector: 'aec-vendor-product-create',
-  imports: [RouterLink, VendorLogoField],
+  imports: [CloseOnEscape, RouterLink, AecButton, AecCard, KeepClearOfSaveBar, VendorLogoField],
   styles: [':host { display: block; }'],
   template: `
     <div class="space-y-4" data-testid="product-create">
       <div class="flex flex-wrap items-center gap-3">
         <button
           #trigger
+          aecButton
+          variant="secondary"
           type="button"
           [attr.aria-expanded]="open()"
           [attr.aria-controls]="formId"
           (click)="toggle()"
-          [class]="triggerClass"
           data-testid="add-product"
           i18n="@@vendor.productCreate.trigger"
         >
           Add a product
         </button>
         @if (!open()) {
-          <p class="text-xs text-(--text-secondary)" i18n="@@vendor.productCreate.teaser">
+          <p [class]="hintClass" i18n="@@vendor.productCreate.teaser">
             List a product your company makes that is not on the site yet.
           </p>
         }
       </div>
 
       @if (result(); as created) {
-        <div
-          class="max-w-3xl space-y-2 rounded-(--radius-md) border border-(--border-default) p-4"
-          data-testid="product-create-result"
-        >
+        <div aecCard class="max-w-3xl space-y-3 p-6" data-testid="product-create-result">
           <p
             #resultHeading
             tabindex="-1"
-            class="text-sm font-semibold text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
+            class="rounded-mark text-sm font-semibold text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
           >
             {{ doneLine(created.name) }}
           </p>
@@ -127,8 +149,10 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
             </div>
           }
           <button
+            aecButton
+            variant="secondary"
+            compact
             type="button"
-            [class]="secondaryButtonClass"
             (click)="dismissResult()"
             i18n="@@vendor.productCreate.done.dismiss"
           >
@@ -142,36 +166,45 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
           [id]="formId"
           role="group"
           aria-labelledby="vendor-product-create-title"
-          class="max-w-3xl rounded-(--radius-md) border border-(--border-default) p-5"
+          class="max-w-3xl"
           data-testid="product-create-panel"
         >
+          <!-- AECI-1810: the portal form card (vendor/shared/portal-form.ts), its
+               actions in the save bar at the card's foot. -->
           <form
-            class="space-y-5"
+            aecCloseOnEscape
+            [escapeBusy]="saving()"
+            (escapeCancel)="close()"
+            aecCard
+            phoneFlush
+            aecKeepClearOfSaveBar
+            method="dialog"
+            [class]="formClass"
             novalidate
             (submit)="onSubmit($event)"
             aria-labelledby="vendor-product-create-title"
             data-testid="product-create-form"
           >
-            <div class="max-w-prose space-y-1">
+            <div class="space-y-1">
               <p
                 id="vendor-product-create-title"
-                class="text-sm font-semibold text-(--text-primary)"
+                class="text-t-16 font-semibold text-(--text-primary)"
                 i18n="@@vendor.productCreate.title"
               >
                 Add a product
               </p>
-              <p class="text-xs text-(--text-secondary)" i18n="@@vendor.productCreate.intro">
+              <p [class]="hintClass" i18n="@@vendor.productCreate.intro">
                 Your company will own this product. It is listed on the public site as soon as you
                 add it.
               </p>
             </div>
 
             @for (field of textFields; track field) {
-              <div class="max-w-2xl space-y-2">
+              <div [class]="fieldClass">
                 <label [for]="fieldId(field)" [class]="labelClass">
                   {{ fieldLabel(field) }}
                   @if (field !== 'name') {
-                    <span class="font-normal tracking-normal normal-case">{{ optionalLabel }}</span>
+                    <span [class]="optionalClass">{{ optionalLabel }}</span>
                   }
                 </label>
                 @if (field === 'description') {
@@ -182,7 +215,7 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
                     [value]="draft()[field]"
                     (input)="onInput(field, inputValue($event))"
                     [attr.aria-invalid]="errorFor(field) ? 'true' : null"
-                    [attr.aria-describedby]="errorFor(field) ? fieldId(field) + '-error' : null"
+                    [attr.aria-describedby]="describedBy(field)"
                     [class]="inputClass"
                   ></textarea>
                 } @else {
@@ -195,10 +228,22 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
                     [value]="draft()[field]"
                     (input)="onInput(field, inputValue($event))"
                     [attr.aria-invalid]="errorFor(field) ? 'true' : null"
-                    [attr.aria-describedby]="errorFor(field) ? fieldId(field) + '-error' : null"
+                    [attr.aria-describedby]="describedBy(field)"
                     [attr.aria-required]="field === 'name' ? 'true' : null"
                     [class]="inputClass"
                   />
+                }
+                @if (field === 'summary') {
+                  <p [id]="fieldId(field) + '-hint'" class="max-w-prose" [class]="hintClass">
+                    {{ summaryHint }}
+                  </p>
+                  <p
+                    [id]="fieldId(field) + '-count'"
+                    [class]="hintClass"
+                    data-testid="summary-count"
+                  >
+                    {{ summaryCount() }}
+                  </p>
                 }
                 @if (errorFor(field); as message) {
                   <p [id]="fieldId(field) + '-error'" role="alert" [class]="errorClass">
@@ -217,17 +262,15 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
               (announce)="announcer.announce($event)"
             />
 
-            <fieldset class="space-y-2" aria-describedby="vendor-product-create-categories-hint">
+            <fieldset
+              class="m-0 min-w-0 space-y-2 border-0 p-0"
+              aria-describedby="vendor-product-create-categories-hint"
+            >
               <legend [class]="labelClass">
                 <span i18n="@@vendor.productCreate.field.categories">Categories</span>
-                <span class="ms-1 font-normal tracking-normal normal-case">{{
-                  optionalLabel
-                }}</span>
+                <span class="ms-1" [class]="optionalClass">{{ optionalLabel }}</span>
               </legend>
-              <p
-                id="vendor-product-create-categories-hint"
-                class="max-w-prose text-xs text-(--text-secondary)"
-              >
+              <p id="vendor-product-create-categories-hint" class="max-w-prose" [class]="hintClass">
                 {{ categoriesHint() }}
               </p>
               @if (categories(); as list) {
@@ -238,14 +281,12 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
                         <label [class]="rowLabelClass(term.slug)">
                           <input
                             type="checkbox"
-                            class="mt-0.5 h-4 w-4 shrink-0 accent-(--accent-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
+                            class="mt-1 size-4 shrink-0 accent-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
                             [checked]="chosen().has(term.slug)"
                             [disabled]="!togglable(term.slug)"
                             (change)="onCategory(term.slug, $event)"
                           />
-                          <span class="text-sm font-medium text-(--text-primary)">{{
-                            term.name
-                          }}</span>
+                          <span class="text-sm text-(--text-primary)">{{ term.name }}</span>
                         </label>
                       </li>
                     }
@@ -260,8 +301,10 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
                     Could not load the categories. You can add the product without them.
                   </p>
                   <button
+                    aecButton
+                    variant="secondary"
+                    compact
                     type="button"
-                    [class]="secondaryButtonClass"
                     (click)="loadTaxonomy()"
                     i18n="@@vendor.productCreate.categories.retry"
                   >
@@ -287,10 +330,42 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
               once it is listed.
             </p>
 
-            <div class="flex flex-wrap items-center gap-3 border-t border-(--border-default) pt-4">
+            <!--
+              The save bar. Its status slot holds the form-level alert, which stays
+              role="alert" (it reports a refused submit, not a status). The alert now
+              comes first in the bar, ahead of Add product and Cancel. Before AECI-1810
+              it came after Cancel.
+            -->
+            <div [class]="saveBarClass">
+              <div [class]="saveStatusClass">
+                @if (notice(); as n) {
+                  <p
+                    role="alert"
+                    class="text-sm font-semibold text-(--text-primary)"
+                    data-testid="product-create-notice"
+                  >
+                    @if (n.kind === 'notOwned') {
+                      <span i18n="@@vendor.productCreate.error.notOwned"
+                        >Your company does not own its records yet, so it cannot add a product from
+                        here.
+                        <a
+                          routerLink="/contact"
+                          [class]="linkClass"
+                          data-testid="product-create-contact"
+                          >Contact us</a
+                        >
+                        to change that.</span
+                      >
+                    } @else {
+                      {{ n.text }}
+                    }
+                  </p>
+                }
+              </div>
               <button
+                aecButton
                 type="submit"
-                [class]="primaryButtonClass"
+                [class]="saveButtonClass"
                 [disabled]="saving()"
                 data-testid="product-create-submit"
               >
@@ -301,8 +376,10 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
                 }
               </button>
               <button
+                aecButton
+                variant="secondary"
                 type="button"
-                [class]="secondaryButtonClass"
+                [class]="saveButtonClass"
                 [disabled]="saving()"
                 (click)="close()"
                 data-testid="product-create-cancel"
@@ -311,30 +388,6 @@ export type ProductCreateNotice = { kind: 'notOwned' } | { kind: 'text'; text: s
                 Cancel
               </button>
             </div>
-
-            @if (notice(); as n) {
-              <p
-                role="alert"
-                class="text-sm font-medium text-(--text-primary)"
-                data-testid="product-create-notice"
-              >
-                @if (n.kind === 'notOwned') {
-                  <span i18n="@@vendor.productCreate.error.notOwned"
-                    >Your company does not own its records yet, so it cannot add a product from
-                    here.
-                    <a
-                      routerLink="/contact"
-                      [class]="linkClass"
-                      data-testid="product-create-contact"
-                      >Contact us</a
-                    >
-                    to change that.</span
-                  >
-                } @else {
-                  {{ n.text }}
-                }
-              </p>
-            }
           </form>
         </div>
       }
@@ -396,12 +449,30 @@ export class VendorProductCreate implements OnInit {
 
   /** The field problems, in the portal's words, never Zod's. Shown only after a
    *  submit attempt, so an empty form does not open covered in red. */
+  /** AECI-2198: the summary's length as it will be saved, one line. */
+  private readonly summaryLength = computed(
+    () => normalizeSummary(this.draft().summary)?.length ?? 0,
+  );
+
+  /** "{n} of 155 characters", under the summary. */
+  protected readonly summaryCount = computed(() => {
+    const count = this.summaryLength();
+    const max = PRODUCT_SUMMARY_MAX;
+    return $localize`:@@vendor.productCreate.field.summary.count:${count}:COUNT: of ${max}:MAX: characters`;
+  });
+
+  protected readonly summaryHint = $localize`:@@vendor.productCreate.field.summary.hint:One sentence shown under the product name. Up to 155 characters.`;
+
   private readonly errors = computed<Partial<Record<TextField, string>>>(() => {
     if (!this.attempted()) return {};
     const draft = this.draft();
     const out: Partial<Record<TextField, string>> = {};
     if (draft.name.trim() === '') {
       out.name = $localize`:@@vendor.productCreate.error.name:Enter the product name.`;
+    }
+    if (this.summaryLength() > PRODUCT_SUMMARY_MAX) {
+      const max = PRODUCT_SUMMARY_MAX;
+      out.summary = $localize`:@@vendor.productCreate.error.summary:Keep the summary to ${max}:MAX: characters or fewer.`;
     }
     const website = draft.website.trim();
     if (website !== '' && !CreateVendorProductSchema.shape.website.safeParse(website).success) {
@@ -500,7 +571,7 @@ export class VendorProductCreate implements OnInit {
   }
 
   protected rowLabelClass(slug: string): string {
-    const base = 'flex items-start gap-3 px-4 py-2.5 transition-colors';
+    const base = 'flex items-start gap-3 px-4 py-3 transition-colors';
     return this.togglable(slug) ? `${base} cursor-pointer hover:bg-(--surface-sunken)` : base;
   }
 
@@ -509,6 +580,7 @@ export class VendorProductCreate implements OnInit {
   }
 
   protected async onSubmit(event: Event): Promise<void> {
+    if (isReplayedEvent(event)) return;
     event.preventDefault();
     if (this.saving()) return;
     this.attempted.set(true);
@@ -524,6 +596,8 @@ export class VendorProductCreate implements OnInit {
 
     const draft = this.draft();
     const body: CreateVendorProductInput = { name: draft.name.trim() };
+    const summary = normalizeSummary(draft.summary);
+    if (summary !== null) body.summary = summary;
     if (draft.description.trim() !== '') body.description = draft.description.trim();
     if (draft.website.trim() !== '') body.website = draft.website.trim();
     const logo = this.logoUrl()?.trim();
@@ -583,6 +657,8 @@ export class VendorProductCreate implements OnInit {
     switch (field) {
       case 'name':
         return $localize`:@@vendor.productCreate.field.name:Product name`;
+      case 'summary':
+        return $localize`:@@vendor.productCreate.field.summary:Summary`;
       case 'description':
         return $localize`:@@vendor.productCreate.field.description:Description`;
       case 'website':
@@ -591,30 +667,40 @@ export class VendorProductCreate implements OnInit {
   }
 
   protected fieldId(field: TextField): string {
-    return `vendor-product-create-${field}`;
+    return `vendor-product-create-${field.replace(/_/g, '-')}`;
   }
 
-  protected max(field: TextField): number {
+  protected max(field: TextField): number | null {
     return MAX[field];
+  }
+
+  /** The control's descriptions: the summary's hint and count, then the error. */
+  protected describedBy(field: TextField): string | null {
+    const ids: string[] = [];
+    if (field === 'summary') {
+      ids.push(`${this.fieldId(field)}-hint`, `${this.fieldId(field)}-count`);
+    }
+    if (this.errorFor(field)) ids.push(`${this.fieldId(field)}-error`);
+    return ids.length > 0 ? ids.join(' ') : null;
   }
 
   protected inputValue(event: Event): string {
     return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
   }
 
-  protected readonly triggerClass =
-    'inline-flex items-center rounded-(--radius-md) border border-(--border-strong) px-4 py-2 text-sm font-semibold text-(--text-primary) transition-colors hover:border-(--accent-primary) hover:text-(--accent-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
-  protected readonly labelClass =
-    'block text-xs font-bold tracking-[0.08em] text-(--text-secondary) uppercase';
-  protected readonly inputClass =
-    'w-full rounded-(--radius-md) border border-(--border-default) bg-(--surface-base) px-3 py-2 text-sm text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
-  protected readonly errorClass = 'max-w-prose text-xs font-medium text-(--text-primary)';
+  // The portal form recipe (AECI-1809) and the shared field recipe (AECI-1810).
+  protected readonly formClass = `${PORTAL_FORM_CLASS} space-y-6 p-6 md:p-8`;
+  protected readonly fieldClass = `${PORTAL_FIELD_CLASS} max-w-2xl`;
+  protected readonly saveBarClass = PORTAL_SAVE_BAR_CLASS;
+  protected readonly saveStatusClass = PORTAL_SAVE_STATUS_CLASS;
+  protected readonly saveButtonClass = PORTAL_SAVE_BUTTON_CLASS;
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  protected readonly optionalClass = FIELD_OPTIONAL_CLASS;
+  protected readonly hintClass = FIELD_HINT_CLASS;
+  protected readonly inputClass = FIELD_INPUT_CLASS;
+  protected readonly errorClass = `max-w-prose ${FIELD_ERROR_CLASS}`;
   protected readonly linkClass =
-    'inline-block rounded-(--radius-sm) text-sm font-medium text-(--accent-primary) underline underline-offset-2 hover:text-(--accent-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
-  protected readonly primaryButtonClass =
-    'inline-flex items-center justify-center rounded-(--radius-md) border border-(--border-strong) bg-(--accent-primary) px-5 py-2.5 text-sm font-bold text-(--surface-base) transition-colors hover:bg-(--accent-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary) disabled:cursor-not-allowed disabled:opacity-50';
-  protected readonly secondaryButtonClass =
-    'inline-flex items-center justify-center rounded-(--radius-md) border border-(--border-default) px-4 py-2 text-sm font-medium text-(--text-primary) transition-colors hover:border-(--border-strong) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary) disabled:cursor-not-allowed disabled:opacity-50';
+    'inline-block rounded-mark text-sm font-semibold text-(--accent-primary) underline underline-offset-2 hover:text-(--accent-primary-hover) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)';
 }
 
 /** The refusals `POST /api/vendor/products` can answer, mapped to what to do next. */

@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   applyDeferCut,
+  countLaneUnderReview,
   routeIntegrationLane,
   splitIntegrationLanes,
+  visibleAgreement,
 } from './connector-lane-grouping';
 
 /**
@@ -356,50 +358,112 @@ describe('applyDeferCut — the FLATTENED §13.3 cut', () => {
   });
 });
 
-// AECI-1614: a collapsed Via row has one caption line, so it takes the newest.
-describe('splitIntegrationLanes: captions (AECI-1614)', () => {
-  const at = (name: string, date: string) => ({
-    form: 'updated' as const,
-    vendor_names: [name],
-    date,
-  });
-
-  it('carries a direct row and an evidenced Via row through unchanged', () => {
-    const caption = at('Procore', '2026-01-01T00:00:00.000Z');
+// AECI-1666 ruling 2: a row carries no caption line any more, so the lane split no longer
+// merges captions or corrections. The pair page's panel holds them.
+describe('splitIntegrationLanes: no caption plumbing (AECI-1666)', () => {
+  it('leaves caption and corrections off a row', () => {
+    const caption = { form: 'updated' as const, vendor_names: ['Procore'], date: '2026-01-01' };
     const direct = edge({ source: procore, target: sage, caption });
-    const evidenced = edge({ source: procore, target: acumatica, via: agave, caption });
-    const view = splitIntegrationLanes([direct, evidenced], []);
-    expect(view.direct[0]!.caption).toEqual(caption);
-    expect(view.via[0]!.rows[0]!.caption).toEqual(caption);
+    const row = splitIntegrationLanes([direct], []).direct[0]!;
+    expect('caption' in row).toBe(false);
+    expect('corrections' in row).toBe(false);
+  });
+});
+
+// AECI-1666: the provenance panel's count must equal the row markers the section renders.
+describe('countLaneUnderReview (AECI-1666)', () => {
+  it('counts each row marker across both lanes', () => {
+    const view = splitIntegrationLanes(
+      [
+        edge({ source: procore, target: sage, under_review: ['description', 'mechanism_url'] }),
+        edge({ source: procore, target: acumatica, via: agave, under_review: ['description'] }),
+      ],
+      [edge({ source: vista, target: procore })],
+    );
+    expect(countLaneUnderReview(view)).toBe(3);
   });
 
-  it('merges a collapsed Via row: newest caption, every correction', () => {
-    const early = at('Agave', '2026-01-01T00:00:00.000Z');
-    const late = at('Procore', '2026-02-01T00:00:00.000Z');
-    const one = edge({
-      source: procore,
-      target: sage,
-      via: agave,
-      caption: early,
-      corrections: [{ field: 'name', date: '2026-01-02', source_url: null, cleared: false }],
-    });
-    const two = edge({
-      source: procore,
-      target: sage,
-      via: agave,
-      caption: late,
-      corrections: [{ field: 'docs_url', date: '2026-01-03', source_url: null, cleared: false }],
-    });
-    const row = splitIntegrationLanes([one, two], []).via[0]!.rows[0]!;
-    expect(row.edgeCount).toBe(2);
-    expect(row.caption).toEqual(late);
-    expect(row.corrections.map((c) => c.field)).toEqual(['name', 'docs_url']);
+  it('counts a collapsed Via row by its representative edge only', () => {
+    const view = splitIntegrationLanes(
+      [
+        edge({ source: procore, target: sage, via: agave, name: 'A', under_review: ['x'] }),
+        edge({ source: procore, target: sage, via: agave, name: 'B', under_review: ['y', 'z'] }),
+      ],
+      [],
+    );
+    expect(view.rowCount).toBe(1);
+    expect(countLaneUnderReview(view)).toBe(1);
+  });
+});
+
+describe('splitIntegrationLanes — card facts (AECI-1782)', () => {
+  const invoice = { slug: 'invoice', name: 'Invoices' };
+  const rfi = { slug: 'rfi', name: 'RFIs' };
+
+  it('a one-edge row carries the server agreement and data-object names as sent', () => {
+    const row = splitIntegrationLanes(
+      [
+        edge({
+          source: procore,
+          target: sage,
+          agreement: 'single_source',
+          data_objects: [rfi, invoice],
+          data_object_slugs: ['rfi', 'invoice'],
+        }),
+      ],
+      [],
+    ).direct[0]!;
+    expect(row.agreement).toBe('single_source');
+    expect(row.dataObjects).toEqual([rfi, invoice]);
   });
 
-  it('reads an absent caption as none', () => {
-    const row = splitIntegrationLanes([edge({ source: procore, target: sage })], []).direct[0]!;
-    expect(row.caption).toBeNull();
-    expect(row.corrections).toEqual([]);
+  it('a collapsed Via row: the weakest flow decides, any conflict wins, names union once', () => {
+    const viaRow = (agreements: ProductIntegrationItem['agreement'][]) =>
+      splitIntegrationLanes(
+        agreements.map((agreement, i) =>
+          edge({
+            source: procore,
+            target: sage,
+            via: agave,
+            name: `edge ${i}`,
+            agreement,
+            data_objects: i === 0 ? [invoice] : [invoice, rfi],
+            data_object_slugs: i === 0 ? ['invoice'] : ['invoice', 'rfi'],
+          }),
+        ),
+        [],
+      ).via[0]!.rows[0]!;
+    expect(viaRow(['confirmed', 'single_source']).agreement).toBe('single_source');
+    expect(viaRow(['confirmed', 'conflict', 'unverified']).agreement).toBe('conflict');
+    expect(viaRow(['confirmed', null]).agreement).toBe('confirmed');
+    expect(viaRow([null, null]).agreement).toBeNull();
+    expect(viaRow(['confirmed', 'confirmed']).dataObjects).toEqual([invoice, rfi]);
+  });
+
+  it('a collapsed Via row never overstates: two one-company edges stay one company, mixed reads the weaker', () => {
+    const viaRow = (agreements: ProductIntegrationItem['agreement'][]) =>
+      splitIntegrationLanes(
+        agreements.map((agreement, i) =>
+          edge({ source: procore, target: sage, via: agave, name: `edge ${i}`, agreement }),
+        ),
+        [],
+      ).via[0]!.rows[0]!;
+    expect(viaRow(['single_source', 'single_source']).agreement).toBe('single_source');
+    expect(viaRow(['confirmed', 'unverified']).agreement).toBe('unverified');
+    expect(viaRow(['unverified', 'confirmed']).agreement).toBe('unverified');
+    expect(viaRow(['single_source', 'confirmed', 'confirmed']).agreement).toBe('single_source');
+    expect(viaRow(['confirmed', 'confirmed']).agreement).toBe('confirmed');
+  });
+});
+
+describe('visibleAgreement (AECI-2021, ruled 2026-11-23)', () => {
+  it('drops "Listed by AEC Integrations" and keeps every other state', () => {
+    expect(visibleAgreement('unverified')).toBeNull();
+    expect(visibleAgreement(null)).toBeNull();
+    expect(visibleAgreement(undefined)).toBeNull();
+    expect(visibleAgreement('confirmed')).toBe('confirmed');
+    expect(visibleAgreement('single_source')).toBe('single_source');
+    expect(visibleAgreement('conflict')).toBe('conflict');
   });
 });
 

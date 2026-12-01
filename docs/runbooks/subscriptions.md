@@ -109,7 +109,7 @@ the click. A firing therefore means a bug in the bind, or a version set by hand.
 
 Not an alert. A vendor asks for a refund by email. Ruling: a full refund within 14 days of the first
 charge or of a renewal charge, and none after, except where applicable law provides otherwise
-(Managed plan agreement, "Refunds"; `docs/PRICING_RULES.md` §5).
+(Managed Plan Agreement, "Refunds"; `docs/PRICING_RULES.md` §5).
 
 **A charge we made in error is different.** A double charge, a wrong amount, or a charge after a
 cancellation took effect is always reversed, with no 14-day limit. Refund that payment in full
@@ -166,7 +166,7 @@ month, and the same confirmation goes.
 
 Not an alert. A company gives up its claim, or loses its last seat without a termination: an owner asks us,
 the last seat is removed, or the last account is deleted. Ruling (Chris, 2026-10-28, AECI-1516; the
-Managed plan agreement, "If you give up your claim"): its subscriptions run to the end of the paid term,
+Managed Plan Agreement, "If you give up your claim"): its subscriptions run to the end of the paid term,
 do not renew, and are not refunded. Nothing does this automatically. A seat removal writes nothing
 in billing (`VENDOR_SIGNUP_PROCESS.md` decision 15). Only a termination cancels by itself, and it cancels
 at once ("Vendor suspension and termination"), which a give-up never does.
@@ -271,7 +271,7 @@ One database batch then does all of this.
   `ends_at` when Stripe could not be read.
 - `vendors.owned_at` is cleared and the records return to AECi: markers back to `aeci`, integrations
   un-claimed, open contests moved to AECi, open product proposals deleted. The audit row is
-  `vendor.records_returned` with `metadata.cause = 'vendor-banned'`. `usefulness_source` stays
+  `vendor.records_returned` with `metadata.cause = 'vendor-terminated'`. `usefulness_source` stays
   `vendor`. The claim ends too (`vendors.claim_ended_at`, AECI-1618), so pages read Unclaimed at once, and the
   daily brand asset removal clears `logo_source = 'vendor'` logos within 14 days (see `docs/runbooks/alerts.md` "Brand asset removal (AECI-1618)").
 - Every pending seat invite is revoked.
@@ -312,7 +312,7 @@ the log has `aeci.stripe.ban_period_end_unavailable`.
 **A refund failed.** The refund row is `failed`, the audit row is `vendor.termination_refund_failed`
 and the log line is `aeci.stripe.termination_refund_failed` with the reason. The termination stands and
 the vendor is owed the money. The `termination_refund_unsettled` digest check lists a `failed` or
-stranded `pending` row after a day. Fix the cause, then choose Retry refunds on the vendor page. Retry
+stranded `pending` row after a day. Fix the cause, then choose Retry refunds on the vendor page. Retry works on the newest termination that still owes a refund, so a vendor terminated twice gets one click per termination with a failed refund (AECI-1985). Retry
 looks up the payment's refunds first and treats one carrying this row's `aeci_refund_id` as paid, so a
 first attempt that took the refund but lost its response cannot pay twice, however late the retry is. A
 lookup that cannot answer pays nothing and leaves the row `failed`. Stripe replays a stored error for the
@@ -387,8 +387,8 @@ grant answers 200 and writes nothing, even though the products are subscribed no
 
 **Any other grant waits for the unban.** Unban first, then grant. The ordinary "Grant subscriptions"
 control refuses a vendor whose every owner seat is banned with `VENDOR_STILL_BANNED` and writes
-nothing (ruled 2026-11-03). A vendor nobody has claimed yet, with no seat at all, is still
-grantable. If the last seat is banned while you grant, the grant answers `VENDOR_SEATS_CHANGED`
+nothing (ruled 2026-11-03). A vendor nobody has claimed yet is not
+grantable: it has no billing account until a claim is approved or a seat is added (AECI-1975). If the last seat is banned while you grant, the grant answers `VENDOR_SEATS_CHANGED`
 and writes nothing. A retry of a grant made before the ban still answers 200.
 
 **One-off: a vendor banned before AECI-1589.** Before 2026-11-03 a last-seat ban only flagged the
@@ -529,17 +529,16 @@ gh secret delete STRIPE_WEBHOOK_SECRET
    subscriptions pro-rating, and a plan switch would mix intervals. Also in the live account's customer
    email settings, turn on emails for successful payments. Stripe attaches the
    invoice PDF, with its renewal footer, only when these are on (AECI-1596).
-4. **Rehearse on demo** with a sandbox test card. Demo ships `STRIPE_CHECKOUT_ENABLED="false"`
-   while it mirrors production, so first set it to `"true"` in the `demo` block of
-   `apps/api/wrangler.jsonc` and in `apps/api/src/stripe-secrets-ci.spec.ts`, merge, and promote
-   to demo. Then: buy 2 annual with `PILOT2026`, assign one, add 1,
+4. **Rehearse on demo** with a sandbox test card. Demo is configured with
+   `STRIPE_CHECKOUT_ENABLED="true"`; confirm that configuration has been promoted to demo.
+   Then: buy 2 annual with `PILOT2026`, assign one, add 1,
    open Manage billing in Stripe, cancel the annual Stripe subscription at period end and check the tab
    says it will not renew, cancel a monthly Stripe subscription, and trigger a failed payment
    with `stripe trigger invoice.payment_failed`. Check three AECI-1596 items: the renewal disclosure
    sits above the terms box on Stripe's page, the invoice PDF carries the renewal footer, and each
    cancel sends `renewal-cancelled`. A customer linked before AECI-1596 has no footer, and no
    backfill exists, so rehearse with a new vendor. Production had no Stripe customers at that date. Record the run in `STAGE_2_1_REHEARSAL.md` style.
-5. **Get the lawyer read** of the Managed plan agreement, including the tax line. If counsel
+5. **Get the lawyer read** of the Managed Plan Agreement, including the tax line. If counsel
    changes the text, bump the version in both registries and append `1.0` to
    `LEGAL_AGREEMENT_KNOWN_VERSIONS` (`packages/shared/src/api/agreements.ts`).
 6. **Promote to production** as usual. The promote pushes the two `_PRODUCTION` secrets and creates
@@ -635,7 +634,7 @@ taking back a grant nobody should accept. Since AECI-1615 (2026-11-10, counsel Q
 Use this only when a person with authority for the vendor has signed a deal that names the Managed plan
 agreement by version and date and says that signing accepts it.
 
-1. Have the signed deal open. Check it names the current Managed plan agreement version. The grant form
+1. Have the signed deal open. Check it names the current Managed Plan Agreement version. The grant form
    refuses any other version, because a substituted version needs a new acceptance.
 2. Open the vendor at `/admin/vendors/:id?tab=billing` and choose **Grant subscriptions**.
 3. Fill in the grant as usual: number, source, dates, reference and notes.

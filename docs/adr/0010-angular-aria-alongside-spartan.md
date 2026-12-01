@@ -104,14 +104,14 @@ reactively.**
 | Listbox | Yes | none | **Aria** |
 | Radio group | Yes | none | **Aria** |
 | Menu / Menubar (application commands) | Yes | none | **Aria** |
-| Menu-shaped NAVIGATION (a row of router links) | n/a | `layout/nav-flyout-trigger.ts`, `admin/admin-nav-dropdown.ts` | **Disclosure, not `role="menu"`** — see the note below |
+| Menu-shaped NAVIGATION (a row of router links) | n/a | `layout/browse-menu.ts` (was `nav-flyout-trigger.ts` until AECI-1774), `admin/admin-nav-dropdown.ts` | **Disclosure, not `role="menu"`** — see the note below |
 | Toolbar | Yes | none | **Aria** |
 | Tree | Yes | none | **Aria** |
 | Grid (keyboard data grid) | Yes | none | **Aria** |
 
 > **Amendment (2026-08-28, AECI-694): the `Menu / Menubar` row means APPLICATION menus.** A navigation row of router links is not one. `role="menu"` is the wrong semantic for site or portal navigation, the WAI-ARIA practices advise against it, and this codebase had already reached that conclusion twice before the row existed — `layout/user-menu.ts` ("no `role=\"menu\"`/roving tabindex") and `vendor/vendor-products-menu.ts`, which was a combobox precisely because `role="menu"` may not own a textbox (retired 2026-09-17, `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.11). Such rows extend `layout/nav-disclosure.ts`, the shared hover/toggle/Escape/focusout contract that `DESIGN.md` §Navigation requires every dropdown in a nav row to share. The admin console's category row (`admin/admin-nav-dropdown.ts`) is the first implementor outside the public header. This narrows the row above; it does not reopen the ADR.
 
-> **Amendment (2026-10-16): a small application menu on a private surface is a `BrnPopover` of plain buttons when an Aria menu would grow the initial bundle.** The vendor Billing tab's per-subscription actions menu (`vendor/components/vendor-license-actions.ts`) was first built on `@angular/aria/menu`, then on `@angular/cdk/menu`. Both broke the 1.05 MB initial budget, for the same reason. The header's eager combobox imports `@angular/aria/private`, which re-exports Aria's menu patterns, and CDK's list key manager is likewise shared with eager code. esbuild splits by module, so once a lazy route uses either menu, the whole shared module stays in `main` (Aria menu: about +2.3 kB transferred; CDK menu: +7.8 kB raw, +1.6 kB transferred). That cost lands on every public page for a control only owner seats see. `BrnPopover` is already eager, so the popover version adds zero bytes to the initial set (measured: 661,576 B before and after). It follows `layout/user-menu.ts`: no `role="menu"`, no roving tabindex, a focus trap, Escape and outside-click close, focus back to the trigger. Use `@angular/aria/menu` again once that re-export no longer pins it, or for a menu large enough to need arrow-key navigation and typeahead.
+> **Amendment (2026-10-16): a small application menu on a private surface is a `BrnPopover` of plain buttons when an Aria menu would grow the initial bundle.** The vendor Billing tab's per-subscription actions menu (`vendor/components/vendor-license-actions.ts`) was first built on `@angular/aria/menu`, then on `@angular/cdk/menu`. Both broke the 1.05 MB initial budget, for the same reason. The header's eager combobox imports `@angular/aria/private`, which re-exports Aria's menu patterns, and CDK's list key manager is likewise shared with eager code. esbuild splits by module, so once a lazy route uses either menu, the whole shared module stays in `main` (Aria menu: about +2.3 kB transferred; CDK menu: +7.8 kB raw, +1.6 kB transferred). That cost lands on every public page for a control only owner seats see. `BrnPopover` is already eager, so the popover version adds zero bytes to the initial set (measured: 661,576 B before and after). It follows `layout/user-menu.ts`: no `role="menu"`, no roving tabindex, a focus trap, Escape and outside-click close, focus back to the trigger. Use `@angular/aria/menu` again once that re-export no longer pins it, or for a menu large enough to need arrow-key navigation and typeahead. _Since AECI-2213 (2026-11-26) the pattern is one shared component, `vendor/shared/row-actions-menu.ts` (`RowActionsMenu`): an input list of `{ id, label, destructive? }` and a `picked` output. The Billing menu and the Sync Service owner's data-flows Actions menu both use it. A new per-row menu in the portal reuses it, never a second copy._
 
 **Design-system implications.** Angular Aria is styled exactly like Spartan brain: Tailwind `aria-*:`
 variant utilities targeting the attributes the directives toggle (`aria-selected:`, `aria-expanded:`,
@@ -293,6 +293,15 @@ widget/keyboard/overlay. This is the reusable shape for "search box that jumps t
    dep) and no hand-rolled `top-full` positioning needed.
 4. **Token styling matched the tabs ergonomics:** highlight via the `data-[active=true]:` variant Aria sets
    on the active option, selection via `aria-selected:`; both-theme via tokens, no TS state mirror.
+5. **`ngListbox` makes its first option active as soon as it renders (AECI-1860).** The combobox
+   mirrors that as `aria-activedescendant`. A screen reader never speaks it, the first Down lands on
+   option 2, and Enter commits option 1 unheard. Aria has no input to start with nothing active. Every
+   editable combobox wires `listboxEntry` (`apps/web/src/app/shared/listbox-entry/listbox-entry.ts`). Bind
+   `[activeDescendant]="navigated() ? listbox.activeDescendant() : undefined"` and
+   `[attr.data-navigated]="navigated()"` on the listbox, and gate the row highlight with
+   `group-data-[navigated=true]:data-[active=true]:`. The header search (`search-autocomplete.ts`), docs
+   search and the product picker all do this. In the header search, Enter before the first arrow key
+   goes to `/search?q=`.
 
 **Open / deferred:**
 

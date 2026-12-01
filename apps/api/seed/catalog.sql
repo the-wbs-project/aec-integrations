@@ -73,6 +73,16 @@ ON CONFLICT ("slug") DO UPDATE SET
   "promotion_status" = excluded."promotion_status",
   "updated_at" = strftime('%Y-%m-%dT%H:%M:%fZ','now');
 
+-- Summaries (AECI-2198): the one-line hero line. Set on a few rows so the
+-- local hero shows both states; the rest stay NULL and fall back to the clamped
+-- first paragraph of `description`. At most 155 characters, single line.
+UPDATE "products" SET "summary" = 'BIM authoring for architects and engineers, with model-based documentation and coordination.'
+  WHERE "slug" = 'revit';
+UPDATE "products" SET "summary" = 'One platform for construction project management, quality and safety, and financials.'
+  WHERE "slug" = 'procore';
+UPDATE "products" SET "summary" = 'Electrical estimating with prebuilt assemblies and live material pricing.'
+  WHERE "slug" = 'trimble-accubid-classic';
+
 -- ---------------------------------------------------------------------------
 -- Product ↔ Vendor (primary)
 -- ---------------------------------------------------------------------------
@@ -214,11 +224,13 @@ ON CONFLICT DO NOTHING;
 -- groups read "until" with that license's `ended_at`, and its description stays
 -- "updated". `managed_ended_at` and `plan_ended_at` mirror the license rows above, or
 -- `plan_end_mirror_drift` flags the local DB. The dates use `ended_at`, not a clock.
+-- Neither product sets `maintained_by = 'vendor'`: Autodesk and Bluebeam are not owned
+-- here, so `maintained_by_without_owner` would flag them (AECI-1908). The captions read
+-- the edit stamps, not the marker.
 UPDATE "products" SET
   "description_edited_at" = strftime('%Y-%m-%dT%H:%M:%fZ','now','-12 days'),
   "profile_edited_at" = strftime('%Y-%m-%dT%H:%M:%fZ','now','-12 days'),
-  "managed_edited_at" = strftime('%Y-%m-%dT%H:%M:%fZ','now','-12 days'),
-  "maintained_by" = 'vendor'
+  "managed_edited_at" = strftime('%Y-%m-%dT%H:%M:%fZ','now','-12 days')
 WHERE "id" = 'b0000000-0000-4000-8000-000000000001';
 
 UPDATE "products" SET
@@ -227,7 +239,6 @@ UPDATE "products" SET
   "usefulness_edited_at" = strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days'),
   "usefulness" = '{"audiences":[],"phases":[{"slug":"construction","name":"Construction","points":["Markups stay with the drawing set on site."]}]}',
   "usefulness_source" = 'vendor',
-  "maintained_by" = 'vendor',
   "managed_ended_at" = (SELECT "ended_at" FROM "licenses" WHERE "id" = 'ac000000-0000-4000-8000-000000000005')
 WHERE "id" = 'b0000000-0000-4000-8000-000000000005';
 

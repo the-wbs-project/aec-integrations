@@ -21,6 +21,10 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type {
+  AddOwnerFlowInput,
+  ChangeOwnerFlowInput,
+  OwnerFlowHistory,
+  OwnerFlowsResponse,
   AcceptLegalVersionRequest,
   AcceptLegalVersionResponse,
   VendorLegalAcceptanceResponse,
@@ -38,6 +42,9 @@ import type {
   ClaimIntegrationResponse,
   CreateVendorIntegrationInput,
   CreateVendorIntegrationResponse,
+  CreateSyncServicePairInput,
+  CreateSyncServicePairResponse,
+  PossibleDuplicatesResponse,
   CreateVendorProductInput,
   CreateVendorProductResponse,
   CreateProductRequestInput,
@@ -76,6 +83,7 @@ import type {
   VendorClaimResponse,
   VendorMeResponse,
   VendorProductConnectorsResponse,
+  ListVendorDeliveredPairsResponse,
   VendorUpdatesResponse,
   VendorConnectorStubMappingEditResponse,
   UpdateConnectorStubMappingInput,
@@ -109,6 +117,17 @@ import type {
   AddStripeLicensesResponse,
   AcceptLicenseGrantInput,
   AcceptLicenseGrantResponse,
+  VetoWriteResponse,
+  VendorVetoesResponse,
+  FileVetoObjectionInput,
+  RemovalReasonCode,
+  VetoObjectionResponse,
+  SubmitPairContestInput,
+  PairContestResponse,
+  VendorPairContestsResponse,
+  DecidePairContestInput,
+  FilePairProtestInput,
+  ReplyPairProtestInput,
 } from '@aeci/shared';
 
 /** The Reviews tab's filter set for {@link VendorApi.listReviews} (AECI-1179). */
@@ -267,8 +286,15 @@ export class VendorApi {
     quantity: number,
     interval: StripeBillingInterval,
     signerTitle: string,
+    unusedAcknowledged?: number,
   ): Promise<StripeRedirectResponse> {
-    const body: StripeCheckoutRequest = { quantity, interval, signer_title: signerTitle };
+    const body: StripeCheckoutRequest = {
+      quantity,
+      interval,
+      signer_title: signerTitle,
+      // AECI-1865: the unused count the owner accepted, sent only when above zero.
+      ...(unusedAcknowledged ? { unused_acknowledged: unusedAcknowledged } : {}),
+    };
     return firstValueFrom(
       this.http.post<StripeRedirectResponse>('/api/vendor/billing/checkout', body),
     );
@@ -276,8 +302,14 @@ export class VendorApi {
 
   /** `POST /api/vendor/billing/licenses/add` (E9.3): raise the subscription's quantity.
    *  The licenses land with the webhook, so the caller re-reads billing until they do. */
-  addStripeLicenses(quantity: number): Promise<AddStripeLicensesResponse> {
-    const body: AddStripeLicensesRequest = { quantity };
+  addStripeLicenses(
+    quantity: number,
+    unusedAcknowledged?: number,
+  ): Promise<AddStripeLicensesResponse> {
+    const body: AddStripeLicensesRequest = {
+      quantity,
+      ...(unusedAcknowledged ? { unused_acknowledged: unusedAcknowledged } : {}),
+    };
     return firstValueFrom(
       this.http.post<AddStripeLicensesResponse>('/api/vendor/billing/licenses/add', body),
     );
@@ -551,6 +583,17 @@ export class VendorApi {
     return firstValueFrom(
       this.http.get<VendorProductConnectorsResponse>(
         `/api/vendor/products/${encodeURIComponent(productId)}/connectors`,
+      ),
+    );
+  }
+
+  /** `GET /api/vendor/products/:id/delivered-pairs` (AECI-2045): on a Sync Service
+   *  product, the live pairs recorded as delivered through it whose owner is not the
+   *  caller. Read-only, outside the live cursor, fetched when the tab mounts. */
+  listDeliveredPairs(productId: string): Promise<ListVendorDeliveredPairsResponse> {
+    return firstValueFrom(
+      this.http.get<ListVendorDeliveredPairsResponse>(
+        `/api/vendor/products/${encodeURIComponent(productId)}/delivered-pairs`,
       ),
     );
   }
@@ -891,6 +934,58 @@ export class VendorApi {
 
   /** `POST /api/vendor/integrations/:id/claim` — the recorded owner takes the row
    *  (200). No body. From then on promote writes nothing to it. */
+  // ── AECI-2039: the owner maintains a Sync Service pair's flows ────────────
+  // `direction` is framed against the row's `product_a`, as `OwnedFlow` is.
+
+  /** `POST /api/vendor/owned-integrations/:id/flows` — add a flow, which confirms it. */
+  addOwnerFlow(integrationId: string, body: AddOwnerFlowInput): Promise<OwnerFlowsResponse> {
+    return firstValueFrom(
+      this.http.post<OwnerFlowsResponse>(
+        `/api/vendor/owned-integrations/${encodeURIComponent(integrationId)}/flows`,
+        body,
+      ),
+    );
+  }
+
+  /** `PUT /api/vendor/owned-flows/:claimId/answer` — Yes confirms, No removes it. */
+  setOwnerFlowAnswer(claimId: string, asserted: boolean): Promise<OwnerFlowsResponse> {
+    return firstValueFrom(
+      this.http.put<OwnerFlowsResponse>(
+        `/api/vendor/owned-flows/${encodeURIComponent(claimId)}/answer`,
+        { asserted },
+      ),
+    );
+  }
+
+  /** `DELETE /api/vendor/owned-flows/:claimId/answer` — clear the owner's answer.
+   *  No portal caller since AECI-2213; kept for the route's API clients and tests. */
+  clearOwnerFlowAnswer(claimId: string): Promise<void> {
+    return firstValueFrom(
+      this.http.delete<void>(`/api/vendor/owned-flows/${encodeURIComponent(claimId)}/answer`),
+    );
+  }
+
+  /** `GET /api/vendor/owned-integrations/:id/flows/history?data_object=` — one data
+   *  type's history on the row, newest first (AECI-2213). */
+  getOwnerFlowHistory(integrationId: string, dataObject: string): Promise<OwnerFlowHistory> {
+    return firstValueFrom(
+      this.http.get<OwnerFlowHistory>(
+        `/api/vendor/owned-integrations/${encodeURIComponent(integrationId)}/flows/history`,
+        { params: { data_object: dataObject } },
+      ),
+    );
+  }
+
+  /** `PATCH /api/vendor/owned-flows/:claimId` — change a flow's direction. */
+  changeOwnerFlow(claimId: string, body: ChangeOwnerFlowInput): Promise<OwnerFlowsResponse> {
+    return firstValueFrom(
+      this.http.patch<OwnerFlowsResponse>(
+        `/api/vendor/owned-flows/${encodeURIComponent(claimId)}`,
+        body,
+      ),
+    );
+  }
+
   claimIntegration(integrationId: string): Promise<ClaimIntegrationResponse> {
     return firstValueFrom(
       this.http.post<ClaimIntegrationResponse>(
@@ -928,12 +1023,141 @@ export class VendorApi {
 
   // ─── Vendor create (AECI-1011) ─────────────────────────────────────────────
 
+  /** `GET /api/vendor/integrations/possible-duplicates` (AECI-1953) — the strong
+   *  matches the create would report for this pair, read before the create. The
+   *  same `404` as the create for a product the caller cannot use. */
+  getPossibleDuplicates(
+    productId: string,
+    counterpartProductId: string,
+  ): Promise<PossibleDuplicatesResponse> {
+    return firstValueFrom(
+      this.http.get<PossibleDuplicatesResponse>('/api/vendor/integrations/possible-duplicates', {
+        params: { product_id: productId, counterpart_product_id: counterpartProductId },
+      }),
+    );
+  }
+
   /** `POST /api/vendor/integrations` — list a new integration between one of the
    *  caller's products and a promoted counterpart. Goes live with no moderation.
    *  `possible_duplicates` in the 201 is a warning, never a refusal. */
   createIntegration(body: CreateVendorIntegrationInput): Promise<CreateVendorIntegrationResponse> {
     return firstValueFrom(
       this.http.post<CreateVendorIntegrationResponse>('/api/vendor/integrations', body),
+    );
+  }
+
+  /** `POST /api/vendor/sync-service-pairs` (AECI-2040): the caller's Sync Service adds
+   *  a pair it delivers between two listed products. A duplicate is a `409`. */
+  createSyncServicePair(body: CreateSyncServicePairInput): Promise<CreateSyncServicePairResponse> {
+    return firstValueFrom(
+      this.http.post<CreateSyncServicePairResponse>('/api/vendor/sync-service-pairs', body),
+    );
+  }
+
+  // ── AECI-2042: an endpoint vendor's rights on a Sync Service pair ─────────
+
+  /** `POST /api/vendor/integrations/:id/veto` — take the pair off our product (201).
+   *  Since AECI-2192 the reason is one code from the fixed list. */
+  fileVeto(integrationId: string, reasonCode: RemovalReasonCode): Promise<VetoWriteResponse> {
+    return firstValueFrom(
+      this.http.post<VetoWriteResponse>(
+        `/api/vendor/integrations/${encodeURIComponent(integrationId)}/veto`,
+        { reason_code: reasonCode },
+      ),
+    );
+  }
+
+  /** `POST /api/vendor/vetoes/:id/objections` — the Sync Service objects (AECI-2192). */
+  fileVetoObjection(vetoId: string, body: FileVetoObjectionInput): Promise<VetoObjectionResponse> {
+    return firstValueFrom(
+      this.http.post<VetoObjectionResponse>(
+        `/api/vendor/vetoes/${encodeURIComponent(vetoId)}/objections`,
+        body,
+      ),
+    );
+  }
+
+  /** `POST /api/vendor/vetoes/:id/withdraw` — the pair returns when no veto is left. */
+  withdrawVeto(vetoId: string): Promise<VetoWriteResponse> {
+    return firstValueFrom(
+      this.http.post<VetoWriteResponse>(
+        `/api/vendor/vetoes/${encodeURIComponent(vetoId)}/withdraw`,
+        {},
+      ),
+    );
+  }
+
+  /** `GET /api/vendor/vetoes` — vetoes filed, and vetoes on pairs this vendor owns. */
+  listVetoes(): Promise<VendorVetoesResponse> {
+    return firstValueFrom(this.http.get<VendorVetoesResponse>('/api/vendor/vetoes'));
+  }
+
+  /** `POST /api/vendor/integrations/:id/pair-contests` — an existence or data flow report. */
+  submitPairContest(
+    integrationId: string,
+    body: SubmitPairContestInput,
+  ): Promise<PairContestResponse> {
+    return firstValueFrom(
+      this.http.post<PairContestResponse>(
+        `/api/vendor/integrations/${encodeURIComponent(integrationId)}/pair-contests`,
+        body,
+      ),
+    );
+  }
+
+  /** `GET /api/vendor/pair-contests` — reports filed, and data flow reports received. */
+  listPairContests(): Promise<VendorPairContestsResponse> {
+    return firstValueFrom(this.http.get<VendorPairContestsResponse>('/api/vendor/pair-contests'));
+  }
+
+  /** `POST /api/vendor/pair-contests/:id/withdraw`. */
+  withdrawPairContest(id: string): Promise<PairContestResponse> {
+    return firstValueFrom(
+      this.http.post<PairContestResponse>(
+        `/api/vendor/pair-contests/${encodeURIComponent(id)}/withdraw`,
+        {},
+      ),
+    );
+  }
+
+  /** `POST /api/vendor/pair-contests/:id/decision` — the owner accepts or declines. */
+  decidePairContest(id: string, body: DecidePairContestInput): Promise<PairContestResponse> {
+    return firstValueFrom(
+      this.http.post<PairContestResponse>(
+        `/api/vendor/pair-contests/${encodeURIComponent(id)}/decision`,
+        body,
+      ),
+    );
+  }
+
+  /** `POST /api/vendor/pair-contests/:id/protest` — ask AECi to review a decline, with
+   *  the vendor's own reason and up to three links (AECI-2110). */
+  protestPairContest(id: string, body: FilePairProtestInput): Promise<PairContestResponse> {
+    return firstValueFrom(
+      this.http.post<PairContestResponse>(
+        `/api/vendor/pair-contests/${encodeURIComponent(id)}/protest`,
+        body,
+      ),
+    );
+  }
+
+  /** `POST /api/vendor/pair-contests/:id/protest/reply` — the owner's one reply (AECI-2110). */
+  replyPairProtest(id: string, body: ReplyPairProtestInput): Promise<PairContestResponse> {
+    return firstValueFrom(
+      this.http.post<PairContestResponse>(
+        `/api/vendor/pair-contests/${encodeURIComponent(id)}/protest/reply`,
+        body,
+      ),
+    );
+  }
+
+  /** `POST /api/vendor/pair-contests/:id/protest/withdraw` — the submitter withdraws. */
+  withdrawPairProtest(id: string): Promise<PairContestResponse> {
+    return firstValueFrom(
+      this.http.post<PairContestResponse>(
+        `/api/vendor/pair-contests/${encodeURIComponent(id)}/protest/withdraw`,
+        {},
+      ),
     );
   }
 

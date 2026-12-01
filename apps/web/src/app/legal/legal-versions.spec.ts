@@ -85,7 +85,7 @@ describe('the real legal sources (AECI-1361)', () => {
     }
   });
 
-  it('builds: the four versioned documents carry their archives; the two policies have no archive', () => {
+  it('builds: every versioned document carries its archives', () => {
     const map = buildLegalVersions(realSources());
     expect(map.get('terms')!.current.version).toBe('1.1');
     expect(map.get('terms')!.versions.get('1.0')!.supersededOn).toBe('October 14, 2026');
@@ -95,16 +95,24 @@ describe('the real legal sources (AECI-1361)', () => {
     expect(map.get('vendor-terms')!.versions.get('1.0')!.supersededOn).toBe('October 28, 2026');
     // AECI-1363: production held a 1.1 acceptance, so counsel's held items bumped to 1.2,
     // and two 1.2 acceptances bumped legal branch 5 to 1.3.
-    expect(map.get('vendor-terms')!.current.version).toBe('1.3');
+    // AECI-2319: three 1.3 claims of November 30, 2026 bumped the Change history trim to 1.4.
+    expect(map.get('vendor-terms')!.current.version).toBe('1.4');
     expect(map.get('vendor-terms')!.versions.get('1.1')!.supersededOn).toBe('November 7, 2026');
     expect(map.get('vendor-terms')!.versions.get('1.2')!.supersededOn).toBe('November 12, 2026');
+    expect(map.get('vendor-terms')!.versions.get('1.3')!.supersededOn).toBe('December 1, 2026');
     expect(map.get('managed-plan-agreement')!.current.version).toBe('1.1');
     expect(map.get('managed-plan-agreement')!.versions.get('1.0')!.supersededOn).toBe(
       'October 28, 2026',
     );
-    for (const slug of ['review-guidelines', 'listing-accuracy'] as const) {
-      expect(map.get(slug)!.versions.size, slug).toBe(1);
-    }
+    // AECI-2312: three Vendor Terms 1.3 claims of November 30, 2026 recorded policy 1.0,
+    // so ruling 70's wording bumped the Listing Accuracy Policy to 1.1.
+    expect(map.get('listing-accuracy')!.current.version).toBe('1.1');
+    expect(map.get('listing-accuracy')!.versions.get('1.0')!.supersededOn).toBe('December 1, 2026');
+    // AECI-2319: the same three claims recorded Review Guidelines 1.0, so the trim bumped it.
+    expect(map.get('review-guidelines')!.current.version).toBe('1.1');
+    expect(map.get('review-guidelines')!.versions.get('1.0')!.supersededOn).toBe(
+      'December 1, 2026',
+    );
   });
 
   it('the archived vendor documents 1.0 still say the fields are handed back; 1.1 does not', () => {
@@ -135,6 +143,52 @@ describe('the real legal sources (AECI-1361)', () => {
     }
   });
 
+  // AECI-2313 (ruling 71): a change history line gives the version, its status, and for a
+  // superseded version its archive link and superseded date. Nothing about drafting or
+  // counsel. The word cap is generous for a status line and far below a narrative.
+  // It covers all six current files: AECI-2319 bumped the last two (Vendor Terms 1.4,
+  // Review Guidelines 1.1), so no exemption remains. An upcoming file is public at its own
+  // address before it is current, and it moves into the current file byte for byte, so it
+  // is checked too. Archived files keep the lines they were published with.
+  const CHANGE_HISTORY_LINE_MAX_WORDS = 25;
+
+  /** Each change history line of `body` that is too long or narrates drafting. */
+  function narrativeLines(body: string): string[] {
+    return (changeHistoryItems(body) ?? []).filter(
+      (item) =>
+        item.split(/\s+/).length > CHANGE_HISTORY_LINE_MAX_WORDS ||
+        /counsel|drafting pass|plain-language pass/i.test(item),
+    );
+  }
+
+  it('every current change history line is a short status line, with no drafting narrative', () => {
+    for (const slug of LEGAL_SLUGS) {
+      expect(narrativeLines(read(LEGAL_SOURCE_FILES[slug])), slug).toEqual([]);
+    }
+  });
+
+  it('every upcoming file holds the same rule, with no exemption', () => {
+    for (const { slug, version } of LEGAL_UPCOMING) {
+      expect(narrativeLines(read(legalArchiveFile(slug, version))), `${slug} ${version}`).toEqual(
+        [],
+      );
+    }
+  });
+
+  it('the line rule flags a narrative and passes a status line', () => {
+    const body = (line: string) =>
+      `Body.\n\n## Change history\n\n${line}\n- [Version 1.0](/legal/terms/v1.0): draft, never in force. Superseded October 14, 2026.\n`;
+    expect(
+      narrativeLines(body('- **Version 1.1** (this version): draft, not yet in force.')),
+    ).toEqual([]);
+    expect(
+      narrativeLines(body("- **Version 1.1** (this version): draft. After counsel's read: more.")),
+    ).toHaveLength(1);
+    expect(
+      narrativeLines(body(`- **Version 1.1** (this version): ${'word '.repeat(30)}`)),
+    ).toHaveLength(1);
+  });
+
   it('archive URLs are /legal/<slug>/v<version>', () => {
     expect(LEGAL_ARCHIVE_PATHS).toEqual([
       '/legal/terms/v1.0',
@@ -143,6 +197,9 @@ describe('the real legal sources (AECI-1361)', () => {
       '/legal/managed-plan-agreement/v1.0',
       '/legal/vendor-terms/v1.1',
       '/legal/vendor-terms/v1.2',
+      '/legal/listing-accuracy/v1.0',
+      '/legal/vendor-terms/v1.3',
+      '/legal/review-guidelines/v1.0',
     ]);
   });
 });

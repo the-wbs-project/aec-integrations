@@ -118,6 +118,80 @@ describe('GET /api/products', () => {
     expect(parsed.data[0]?.vendor).toMatchObject({ slug: 'autodesk', name: 'Autodesk' });
   });
 
+  // AECI-2036 (STAGE_1_5_SPEC.md §13.13): the card carries the connector kind, and an
+  // `application` row reads null even when a stale value is stored.
+  it('carries connector_kind on each list row, null on an application', async () => {
+    await seedProduct(u(1), 'rivets-sync', 'Rivets Sync', {
+      productRole: 'connector',
+      connectorKind: 'sync_service',
+      createdAt: '2026-03-01T00:00:00.000Z',
+    });
+    await seedProduct(u(2), 'zapier', 'Zapier', {
+      productRole: 'connector',
+      createdAt: '2026-02-01T00:00:00.000Z',
+    });
+    await seedProduct(u(3), 'procore', 'Procore', {
+      connectorKind: 'sync_service',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const parsed = ProductsListResponseSchema.parse(
+      await (await get(listApp(), '/api/products')).json(),
+    );
+    expect(parsed.data.map((p) => [p.slug, p.connector_kind])).toEqual([
+      ['rivets-sync', 'sync_service'],
+      ['zapier', null],
+      ['procore', null],
+    ]);
+  });
+
+  // AECI-1662 — the "Connector type" filter. OR within the list, only a connector or
+  // hybrid whose kind matches, and the sort is untouched.
+  describe('?connector_kind=', () => {
+    beforeEach(async () => {
+      await seedProduct(u(1), 'zapier', 'Zapier', {
+        productRole: 'connector',
+        connectorKind: 'integration_platform',
+      });
+      await seedProduct(u(2), 'agave', 'agave', {
+        productRole: 'connector',
+        connectorKind: 'sync_service',
+      });
+      await seedProduct(u(3), 'anyware', 'AnyWare', {
+        productRole: 'hybrid',
+        connectorKind: 'sync_service',
+      });
+      await seedProduct(u(4), 'appxchange', 'AppXchange', { productRole: 'connector' });
+      // A promote moved it to `application`; the stale stored kind must not match.
+      await seedProduct(u(5), 'procore', 'Procore', { connectorKind: 'sync_service' });
+    });
+
+    const slugs = async (qs: string) => {
+      const res = await get(listApp(), `/api/products${qs}`);
+      expect(res.status).toBe(200);
+      return ProductsListResponseSchema.parse(await res.json()).data.map((p) => p.slug);
+    };
+
+    it('filters to one kind, a connector or hybrid only', async () => {
+      expect(await slugs('?connector_kind=sync_service&sort=name')).toEqual(['agave', 'anyware']);
+      expect(await slugs('?connector_kind=integration_platform')).toEqual(['zapier']);
+    });
+
+    it('takes a comma-separated list, OR within it, in any order', async () => {
+      const both = await slugs('?connector_kind=sync_service,integration_platform&sort=name');
+      expect(both).toEqual(['agave', 'anyware', 'zapier']);
+      expect(await slugs('?connector_kind=integration_platform,sync_service&sort=name')).toEqual(
+        both,
+      );
+    });
+
+    it('refuses an unknown or empty kind with a 400', async () => {
+      for (const qs of ['?connector_kind=ipaas', '?connector_kind=,', '?connector_kind=Sync']) {
+        expect((await get(listApp(), `/api/products${qs}`)).status).toBe(400);
+      }
+    });
+  });
+
   it('returns a null vendor for a product with no vendor link', async () => {
     await seedProduct(u(1), 'revit', 'Revit');
 
@@ -507,6 +581,17 @@ describe('GET /api/products/:slug', () => {
     expect(aeciBody.usefulness_source).toBeNull();
   });
 
+  it('carries connector_kind on the detail payload (AECI-2036)', async () => {
+    await seedProduct(u(1), 'agave', 'Agave', {
+      productRole: 'hybrid',
+      connectorKind: 'integration_platform',
+    });
+    const body = ProductDetailSchema.parse(
+      await (await get(detailApp(), '/api/products/agave')).json(),
+    );
+    expect(body.connector_kind).toBe('integration_platform');
+  });
+
   it('hydrates detail: taxonomy + both integration sides + approved reviews only', async () => {
     await seedProduct(u(1), 'revit', 'Revit', { reviewCount: 5, ratingOverallAvg: 4.2 });
     await seedProduct(u(2), 'navisworks', 'Navisworks');
@@ -772,28 +857,57 @@ describe('GET /api/products/:slug', () => {
     expect(row?.via).toBeNull();
   });
 
-  it('excludes a Convention-A self-referential edge from the powered bucket (§13.4(2))', async () => {
+  it('sends a Convention-A self-referential edge in the powered bucket too (§13.4(2), AECI-2051)', async () => {
     // Review-side Convention A stores "product X ships a connector on platform C"
-    // as ONE edge whose `powered_by` IS one of its own endpoints — 60 production
-    // rows (Aquifer 31, Kroo 29). Without this exclusion the edge hydrates into
-    // BOTH `integrations_as_target` and `integrations_as_connector` on C's own
-    // page and renders twice. AECI-706's backfill is what switched that on.
+    // as ONE edge whose `powered_by` IS one of its own endpoints (Aquifer, Kroo).
+    // §13.4(2) keeps the payload raw: the edge is in `integrations_as_target` AND
+    // in `integrations_as_connector` on C's own page. The web layer drops it from
+    // the powered section, and reads the raw list for the hero line, the meta
+    // description and the section's hide rule. A filter here blanks all three.
     await seedProduct(u(1), 'aquifer', 'Aquifer', { productRole: 'connector' });
     await seedProduct(u(2), 'adp-workforce-now', 'ADP Workforce Now');
-    await t.db.insert(integrations).values({
-      id: u(51),
-      sourceProductId: u(2),
-      targetProductId: u(1),
-      mechanismKind: 'iPaaS',
-      poweredByProductId: u(1), // the connector is also the TARGET
-    });
+    await seedProduct(u(3), 'procore', 'Procore');
+    await seedProduct(u(4), 'sage-intacct', 'Sage Intacct');
+    await t.db.insert(integrations).values([
+      {
+        id: u(51),
+        sourceProductId: u(2),
+        targetProductId: u(1),
+        mechanismKind: 'iPaaS',
+        poweredByProductId: u(1), // the connector is also the TARGET
+      },
+      {
+        id: u(53),
+        sourceProductId: u(1),
+        targetProductId: u(3),
+        mechanismKind: 'iPaaS',
+        poweredByProductId: u(1), // the connector is also the SOURCE
+      },
+      {
+        // A third-party pair: the connector is neither endpoint.
+        id: u(54),
+        sourceProductId: u(3),
+        targetProductId: u(4),
+        mechanismKind: 'iPaaS',
+        poweredByProductId: u(1),
+      },
+    ]);
 
     const connector = ProductDetailSchema.parse(
       await (await get(detailApp(), '/api/products/aquifer')).json(),
     );
-    // Rendered exactly once, in the endpoint lane where §13.2(a) keeps it.
+    // The endpoint lane, where §13.2(a) keeps the self-references direct.
     expect(connector.integrations_as_target.map((i) => i.id)).toEqual([u(51)]);
-    expect(connector.integrations_as_connector).toEqual([]);
+    expect(connector.integrations_as_source.map((i) => i.id)).toEqual([u(53)]);
+    // The raw powered list: both self-references and the third-party pair, once each.
+    expect(connector.integrations_as_connector.map((i) => i.id).sort()).toEqual([
+      u(51),
+      u(53),
+      u(54),
+    ]);
+    const self = connector.integrations_as_connector.find((i) => i.id === u(51));
+    expect(self?.source.slug).toBe('adp-workforce-now');
+    expect(self?.target.slug).toBe('aquifer');
   });
 
   it('derives the table Direction from claims when the row direction is null (§3.2 — regression: table matched "–" while the pair page said "Syncs both ways")', async () => {
@@ -916,6 +1030,64 @@ describe('GET /api/products/:slug', () => {
     // A swapped (b_to_a) pair keeps its objects: an object has no orientation.
     expect(byId(u(52))?.data_object_slugs).toEqual(['rfis']);
     expect(byId(u(53))?.data_object_slugs).toEqual([]);
+  });
+
+  it("states a powered row's direction from its public flows, as the pair page does (QA pass on AECI-2035)", async () => {
+    await seedProduct(u(1), 'procore', 'Procore');
+    await seedProduct(u(2), 'sage-intacct', 'Sage Intacct');
+    await seedProduct(u(3), 'agave-erp-sync', 'Agave ERP Sync', { productRole: 'connector' });
+    await seedProduct(u(4), 'acumatica', 'Acumatica');
+    await seedProduct(u(5), 'fieldwire', 'Fieldwire');
+    // integrations arm: stored one way, but its flows run both ways.
+    await t.db.insert(integrations).values({
+      id: u(51),
+      sourceProductId: u(1),
+      targetProductId: u(2),
+      mechanismKind: 'iPaaS',
+      direction: 'a_to_b',
+      poweredByProductId: u(3),
+    });
+    const [a, b] = [u(1), u(4)].sort();
+    const [c, d] = [u(1), u(5)].sort();
+    await t.db.insert(connectorEvidencedPairs).values([
+      // Stored B to A, so the item is oriented with B as its source. Its one flow is
+      // framed A to B, so it runs INTO the oriented source.
+      { id: u(52), connectorProductId: u(3), productAId: a!, productBId: b!, direction: 'b_to_a' },
+      // No flow: the stored direction stands.
+      { id: u(53), connectorProductId: u(3), productAId: c!, productBId: d!, direction: 'a_to_b' },
+    ]);
+    await t.db.insert(taxonomyDataObjects).values([
+      { id: u(71), slug: 'drawings', name: 'Drawings' },
+      { id: u(72), slug: 'rfis', name: 'RFIs' },
+    ]);
+    await t.db.insert(claims).values([
+      { id: u(81), integrationId: u(51), dataObjectId: u(71), direction: 'a_to_b' },
+      { id: u(82), integrationId: u(51), dataObjectId: u(72), direction: 'b_to_a' },
+      { id: u(84), connectorEvidencedPairId: u(52), dataObjectId: u(72), direction: 'a_to_b' },
+    ]);
+
+    const body = (await (await get(detailApp(), '/api/products/agave-erp-sync')).json()) as {
+      integrations_as_connector: Record<string, unknown>[];
+    };
+    // The removed field is not on the wire.
+    expect(body.integrations_as_connector[0]).not.toHaveProperty('endpoint_categories');
+    const connector = ProductDetailSchema.parse(body);
+    const byId = (id: string) => connector.integrations_as_connector.find((i) => i.id === id);
+    expect(byId(u(51))?.direction).toBe('both');
+    expect(byId(u(52))?.source.id).toBe(b);
+    expect(byId(u(52))?.direction).toBe('b_to_a');
+    expect(byId(u(53))?.direction).toBe('a_to_b');
+    // The endpoint row on Procore's page says the same of the same pair.
+    const procore = ProductDetailSchema.parse(
+      await (await get(detailApp(), '/api/products/procore')).json(),
+    );
+    const fromProcore = [...procore.integrations_as_source, ...procore.integrations_as_target];
+    expect(fromProcore.find((i) => i.id === u(51))?.context_direction).toBe('both');
+
+    // The connector wheel's marks: every endpoint its rows reach, and itself.
+    expect(new Set(connector.wheel_marks?.map((m) => m.product_id))).toEqual(
+      new Set([u(1), u(2), u(3), u(4), u(5)]),
+    );
   });
 
   it('frames a one-way claim relative to the page product (outbound from source, inbound from target)', async () => {
@@ -1226,6 +1398,28 @@ describe('GET /api/products/:slug — partner categories, agreement, data-object
     expect(row?.partner_categories).toEqual([]);
     expect(row?.data_objects).toEqual([]);
     expect(row?.agreement).toBeNull();
+    expect(row?.partner_vendor_name).toBeNull();
+    expect(row?.partner_vendor_slug).toBeNull();
+  });
+
+  it("names the partner's primary vendor, never the page product's (AECI-1720)", async () => {
+    await seedProduct(u(1), 'procore', 'Procore');
+    await seedProduct(u(2), 'sage-intacct', 'Sage Intacct');
+    await t.db.insert(productVendors).values([
+      { productId: u(1), vendorId: u(91), isPrimary: true },
+      // A secondary vendor first in insert order: the primary still wins.
+      { productId: u(2), vendorId: u(91), isPrimary: false },
+      { productId: u(2), vendorId: u(92), isPrimary: true },
+    ]);
+    await t.db
+      .insert(integrations)
+      .values({ id: u(51), sourceProductId: u(1), targetProductId: u(2) });
+
+    expect((await rows('procore'))(u(51))?.partner_vendor_name).toBe('Globex');
+    expect((await rows('sage-intacct'))(u(51))?.partner_vendor_name).toBe('Acme');
+    // The same vendor's slug, for the page's `vendor:{slug}` Cache-Tag.
+    expect((await rows('procore'))(u(51))?.partner_vendor_slug).toBe('globex');
+    expect((await rows('sage-intacct'))(u(51))?.partner_vendor_slug).toBe('acme');
   });
 
   it('reads confirmed only when every claim is, and lets a conflict win', async () => {
@@ -1445,13 +1639,42 @@ describe('GET /api/products/:slug — related products', () => {
     const at = (day: number) => `2026-09-${String(day).padStart(2, '0')}T00:00:00.000Z`;
     await seedProduct(u(1), 'page', 'Page', { createdAt: at(1) });
     // Eight products share a category with the page product. Two share BOTH,
-    // and must still appear once. u(4) and u(5) have the same timestamp, so
-    // `id ASC` decides their order.
-    for (let n = 2; n <= 9; n++) await seedProduct(u(n), `p${n}`, `P${n}`, { createdAt: at(n) });
-    await t.db
-      .update(products)
-      .set({ createdAt: at(5) })
-      .where(eq(products.id, u(4)));
+    // and must still appear once. Names mix case on purpose: a BINARY order would
+    // put every capital first. u(4) and u(5) tie under NOCASE, so `id ASC` decides
+    // them. Timestamps rise with the id, so a newest-first order would differ.
+    const names: Record<number, string> = {
+      2: 'delta',
+      3: 'Alpha',
+      4: 'beta',
+      5: 'Beta',
+      6: 'Gamma',
+      7: 'eSUB',
+      8: 'Zeta',
+      9: 'charlie',
+    };
+    // The other sortable fields are scrambled, so no order on one of them, either
+    // way, gives the expected six (a sort by integration count passed before).
+    const scrambled: Record<number, [number, number, number, number]> = {
+      // n: [integrationCount, reviewCount, ratingOverallAvg, updatedAt day]
+      2: [5, 2, 3, 7],
+      3: [1, 6, 1, 2],
+      4: [9, 1, 5, 9],
+      5: [3, 8, 2, 3],
+      6: [7, 4, 4, 5],
+      7: [2, 7, 2, 8],
+      8: [8, 3, 5, 4],
+      9: [4, 5, 4, 6],
+    };
+    for (let n = 2; n <= 9; n++) {
+      const [integrationCount, reviewCount, ratingOverallAvg, updated] = scrambled[n]!;
+      await seedProduct(u(n), `p${n}`, names[n]!, {
+        createdAt: at(n),
+        updatedAt: at(updated),
+        integrationCount,
+        reviewCount,
+        ratingOverallAvg,
+      });
+    }
     await seedProduct(u(10), 'elsewhere', 'Elsewhere', { createdAt: at(20) });
     await seedProduct(u(11), 'bare', 'Bare', { createdAt: at(21) });
     await t.db
@@ -1469,8 +1692,8 @@ describe('GET /api/products/:slug — related products', () => {
     ProductDetailSchema.parse(await (await get(detailApp(), `/api/products/${slug}`)).json())
       .related_products;
 
-  it('lists the latest 6 sharing a category, newest first, id breaking ties, self excluded', async () => {
-    expect((await related('page')).map((p) => p.id)).toEqual([u(9), u(8), u(7), u(6), u(4), u(5)]);
+  it('lists the first 6 sharing a category, A to Z by name whatever the case, id breaking ties, self excluded', async () => {
+    expect((await related('page')).map((p) => p.id)).toEqual([u(3), u(4), u(5), u(9), u(2), u(7)]);
   });
 
   it('is empty for a product with no category', async () => {
@@ -1613,6 +1836,29 @@ describe('GET /api/products/:slug — field captions (AECI-1614)', () => {
     expect(body.captions?.managed).toEqual({ form: 'until', vendor_names: ['Acme'], date: ENDED });
     // The raw mirror and stamps never leave the mapper.
     expect(text).not.toMatch(/managed_ended_at|managedEndedAt|EditedAt|edited_at|planEndedAt/);
+  });
+
+  // AECI-2198: the description group holds the summary too.
+  it('captions the description group for a summary with no description', async () => {
+    await seedOwned({
+      description: null,
+      summary: 'One line.',
+      descriptionEditedAt: EDITED,
+    });
+    const { body } = await read();
+    expect(body.description).toBeNull();
+    expect(body.summary).toBe('One line.');
+    expect(body.captions?.description).toEqual({
+      form: 'updated',
+      vendor_names: ['Acme'],
+      date: EDITED,
+    });
+  });
+
+  it('reads a NULL summary through as null', async () => {
+    await seedOwned();
+    const { body } = await read();
+    expect(body.summary).toBeNull();
   });
 
   it('shows "updated" on both tables, a connector row with no plan included (AECI-1663)', async () => {

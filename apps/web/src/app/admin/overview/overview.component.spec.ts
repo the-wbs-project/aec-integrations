@@ -159,6 +159,7 @@ function makeOverview(over: Partial<AdminOverviewResponse> = {}): AdminOverviewR
       },
       stats_freshness: { computed_at: '2026-08-13T07:00:00.000Z', age_hours: 3, stale: false },
       moderation: { pending_reviews: 4, open_requests: 2, open_claims: 3 },
+      copyright_restores: { overdue: 0, window_open: 0, awaiting_forward: 0 },
       data_quality: null,
       algolia_drift: null,
     },
@@ -477,6 +478,40 @@ describe('AdminOverview', () => {
       expect(status.querySelector('a[href="/admin/claims"]')?.textContent).toContain('3');
     });
 
+    // AECI-1944: the copyright restore clock, the one clocked operator duty that had
+    // no signal outside /admin/dmca.
+    it('shows the copyright restore counts and links to the whole log', async () => {
+      const overview = makeOverview();
+      overview.status.copyright_restores = { overdue: 1, window_open: 2, awaiting_forward: 3 };
+      const { el } = await setup(makeApiMock(overview));
+      const status = sectionText(el, 'admin-overview-status-heading');
+      expect(status).toContain('Copyright restores');
+      expect(status).toContain('1 overdue');
+      expect(status).toContain('2 in the restore window');
+      expect(status).toContain('3 not yet forwarded');
+      const region = el.querySelector('[aria-labelledby="admin-overview-status-heading"]')!;
+      expect(region.querySelector('a[href="/admin/dmca"]')?.textContent).toContain(
+        'Open the copyright log',
+      );
+    });
+
+    it('reads zero copyright restores as zero, not as unmeasured', async () => {
+      const { el } = await setup(makeApiMock());
+      const status = sectionText(el, 'admin-overview-status-heading');
+      expect(status).toContain('0 overdue');
+      expect(status).toContain('0 not yet forwarded');
+    });
+
+    it('says the copyright item is not reported when an older API omits it', async () => {
+      const overview = makeOverview();
+      delete (overview.status as Partial<typeof overview.status>).copyright_restores;
+      const { el } = await setup(makeApiMock(overview));
+      const status = sectionText(el, 'admin-overview-status-heading');
+      expect(status).toContain('Not reported by this API build.');
+      // The rest of the strip still renders.
+      expect(status).toContain('reviews pending');
+    });
+
     it('flags an SSR/API build mismatch (AECI-92) and stays quiet when they agree', async () => {
       const agreeing = await setup(makeApiMock());
       expect(sectionText(agreeing.el, 'admin-overview-status-heading')).not.toContain(
@@ -619,7 +654,7 @@ describe('AdminOverview', () => {
       const chart = el.querySelector('aec-stacked-bar-chart')!;
       expect(chart.querySelector('svg[role="img"]')?.getAttribute('aria-label')).toBeTruthy();
       // §8: never the only representation — the same series in a hidden table.
-      const table = chart.querySelector('table.sr-only');
+      const table = chart.querySelector('.sr-only > table');
       expect(table).not.toBeNull();
       expect(table!.querySelectorAll('tbody tr')).toHaveLength(30);
     });
@@ -636,7 +671,7 @@ describe('AdminOverview', () => {
       expect(chart.querySelectorAll('rect[fill-opacity="0.4"]').length).toBeGreaterThan(0);
       expect(chart.textContent).toContain('Missing network information');
 
-      const rows = [...chart.querySelectorAll('table.sr-only tbody tr')];
+      const rows = [...chart.querySelectorAll('.sr-only > table tbody tr')];
       const flagged = rows.filter((tr) => tr.lastElementChild?.textContent?.trim() === 'Yes');
       expect(flagged).toHaveLength(2);
     });
@@ -756,7 +791,7 @@ describe('AdminOverview', () => {
       expect(chart.querySelectorAll('rect[data-not-measured]')).toHaveLength(30);
       // Outlines, not the empty-state line that would claim nothing was recorded.
       expect(chart.textContent).not.toContain('No page views recorded');
-      const firstRow = chart.querySelector('table.sr-only tbody tr')!;
+      const firstRow = chart.querySelector('.sr-only > table tbody tr')!;
       expect(firstRow.textContent).toContain('Not classified');
       expect(firstRow.textContent).not.toMatch(/\b0\b/);
     });
@@ -764,7 +799,7 @@ describe('AdminOverview', () => {
     it('draws the 30-day chart from the class series, four labelled series', async () => {
       const { el } = await setup(makeApiMock());
       const chart = el.querySelector('aec-stacked-bar-chart')!;
-      const headers = [...chart.querySelectorAll('table.sr-only thead th')].map((th) =>
+      const headers = [...chart.querySelectorAll('.sr-only > table thead th')].map((th) =>
         th.textContent?.trim(),
       );
       expect(headers).toEqual([
@@ -774,7 +809,7 @@ describe('AdminOverview', () => {
         'Browser activity with supporting human evidence',
         'Unresolved',
       ]);
-      const lastRow = [...chart.querySelectorAll('table.sr-only tbody tr')].at(-1)!;
+      const lastRow = [...chart.querySelectorAll('.sr-only > table tbody tr')].at(-1)!;
       expect([...lastRow.querySelectorAll('td')].map((td) => td.textContent?.trim())).toEqual([
         '1029',
         '229',
@@ -801,7 +836,7 @@ describe('AdminOverview', () => {
       expect(chart.textContent).toContain('Classifier changed: tc-2026.10.1 to tc-2026.10.2');
       expect(chart.textContent).toContain('Collection method changed, counts comparable');
       expect(chart.textContent).toContain('Not classified');
-      const headers = [...chart.querySelectorAll('table.sr-only thead th')].map((th) =>
+      const headers = [...chart.querySelectorAll('.sr-only > table thead th')].map((th) =>
         th.textContent?.trim(),
       );
       expect(headers).toContain('Classifier version');

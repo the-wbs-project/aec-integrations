@@ -1,15 +1,14 @@
 import { MECHANISM_ORDER, mergeContextDirections } from './powered-hub-grouping';
 
-import { newestCaption } from '../shared/field-caption/field-caption-facts';
-
 import type {
+  AgreementState,
   ContextDirection,
-  FieldCaption,
-  FieldCorrection,
   IntegrationMechanismKind,
+  IntegrationTerm,
   ProductIntegrationItem,
   ProductLink,
 } from '@aeci/shared';
+import { integrationAgreement } from '@aeci/shared/agreement';
 import { compareText } from '@aeci/shared/text-sort';
 
 /**
@@ -61,10 +60,20 @@ export interface IntegrationLaneRow {
    * once, exactly as the pair page's headline counts it (AECI-1042).
    */
   readonly dataObjectSlugs: readonly string[];
-  /** The newest "Maintained by" caption across the collapsed edges (AECI-1614). */
-  readonly caption: FieldCaption | null;
-  /** Every AECi correction across the collapsed edges (AECI-1614). */
-  readonly corrections: readonly FieldCorrection[];
+  /**
+   * The same objects with their names (AECI-1782), for the card's chips. The
+   * representative edge's objects first, in the server's pair-page order, then any
+   * object only another collapsed edge moves, in edge order. Same set as
+   * `dataObjectSlugs` whenever the server sent names for every slug.
+   */
+  readonly dataObjects: readonly IntegrationTerm[];
+  /**
+   * The row's agreement state (AECI-1781). One edge: the server's roll-up. A
+   * collapsed Via row: the same rule over its edges, so the weakest flow decides and
+   * any conflict wins (`integrationAgreement`). `null` when no edge lists a flow. A
+   * label only: no order and no filter reads it (ruling R1).
+   */
+  readonly agreement: AgreementState | null;
   /** Edges collapsed into this row. `> 1` means duplicates or several mechanisms. */
   readonly edgeCount: number;
 }
@@ -161,9 +170,20 @@ interface MutableRow {
   mechanismKinds: Set<IntegrationMechanismKind>;
   direction: ContextDirection | null;
   dataObjectSlugs: Set<string>;
-  caption: FieldCaption | null;
-  corrections: FieldCorrection[];
   edgeCount: number;
+  /** Every collapsed edge, in arrival order. */
+  edges: ProductIntegrationItem[];
+}
+
+/** The representative's objects first, then the rest in edge order, one per slug. */
+function unionDataObjects(row: MutableRow): IntegrationTerm[] {
+  const bySlug = new Map<string, IntegrationTerm>();
+  for (const edge of [row.integration, ...row.edges]) {
+    for (const term of edge.data_objects ?? []) {
+      if (!bySlug.has(term.slug)) bySlug.set(term.slug, term);
+    }
+  }
+  return [...bySlug.values()];
 }
 
 function freeze(row: MutableRow): IntegrationLaneRow {
@@ -174,8 +194,10 @@ function freeze(row: MutableRow): IntegrationLaneRow {
     mechanismKinds: MECHANISM_ORDER.filter((k) => row.mechanismKinds.has(k)),
     direction: row.direction,
     dataObjectSlugs: [...row.dataObjectSlugs],
-    caption: row.caption,
-    corrections: row.corrections,
+    dataObjects: unionDataObjects(row),
+    agreement: integrationAgreement(
+      row.edges.flatMap((edge) => (edge.agreement ? [{ agreement: edge.agreement }] : [])),
+    ),
     edgeCount: row.edgeCount,
   };
 }
@@ -202,9 +224,8 @@ function seed(
     mechanismKinds: new Set(integration.mechanism_kind ? [integration.mechanism_kind] : []),
     direction: integration.context_direction,
     dataObjectSlugs: new Set(integration.data_object_slugs),
-    caption: integration.caption ?? null,
-    corrections: [...(integration.corrections ?? [])],
     edgeCount: 1,
+    edges: [integration],
   };
 }
 
@@ -249,11 +270,10 @@ export function splitIntegrationLanes(
     }
     // Collapse: one row per (connector, partner).
     existing.edgeCount += 1;
+    existing.edges.push(integration);
     existing.direction = mergeContextDirections(existing.direction, integration.context_direction);
     if (integration.mechanism_kind) existing.mechanismKinds.add(integration.mechanism_kind);
     for (const slug of integration.data_object_slugs) existing.dataObjectSlugs.add(slug);
-    existing.caption = newestCaption(existing.caption, integration.caption);
-    existing.corrections.push(...(integration.corrections ?? []));
     // Keep the representative deterministic rather than arrival-ordered: the
     // partner is identical by construction here, so name-then-id decides it.
     const isEarlier =
@@ -286,6 +306,38 @@ export function splitIntegrationLanes(
     via,
     rowCount: directRows.length + via.reduce((n, g) => n + g.rows.length, 0),
   };
+}
+
+/**
+ * The agreement label a product-page card or table row shows, or `null` for none
+ * (AECI-2021, ruled 2026-11-23). `unverified`, "Listed by AEC Integrations", is the
+ * state of most rows, so the product page leaves it off and shows every other state.
+ * The pair page renders `aec-agreement-badge` directly and keeps all of them.
+ */
+export function visibleAgreement(
+  agreement: AgreementState | null | undefined,
+): Exclude<AgreementState, 'unverified'> | null {
+  return !agreement || agreement === 'unverified' ? null : agreement;
+}
+
+/**
+ * The fields a row marks "Under review" (AECI-1238, §11d.7). `ProductIntegrationRow`
+ * and `ProductIntegrationCard` each mount one `aec-under-review` per entry, so {@link countLaneUnderReview} reads the same
+ * list. A collapsed Via row renders its representative edge only.
+ */
+export function rowUnderReviewFields(integration: ProductIntegrationItem): readonly string[] {
+  return integration.under_review ?? [];
+}
+
+/**
+ * How many under-review markers the Integrations section renders (AECI-1666). Counts the
+ * rows of the unfiltered view, as SSR renders them. The reader's filter and a closed
+ * lane card do not change it: a closed card keeps its rows in the DOM, and the filter is
+ * visitor state the cached page must not carry.
+ */
+export function countLaneUnderReview(view: IntegrationLaneView): number {
+  const rows = [...view.direct, ...view.via.flatMap((group) => group.rows)];
+  return rows.reduce((n, row) => n + rowUnderReviewFields(row.integration).length, 0);
 }
 
 /**

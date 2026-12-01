@@ -3,7 +3,7 @@ title: About AEC Integrations
 description: What AEC Integrations lists, where the listings come from, who confirms them, and how the order of listings is worked out.
 section: getting-started
 order: 1
-last_updated: October 9, 2026
+last_updated: November 18, 2026
 ---
 
 AEC Integrations is a directory of the software used in architecture, engineering and construction, and of the integrations between those products. It is free to read. You do not need an account to browse, search or read any page.
@@ -13,13 +13,13 @@ AEC Integrations is a directory of the software used in architecture, engineerin
 - **Products.** Each product is classified four ways: what it does, who uses it, which project phases it supports, and which trades it serves. See [How listings are classified](/docs/getting-started/taxonomy).
 - **Vendors.** The companies that make the products.
 - **Integrations.** Each pair of products that work together has its own page. It shows how they connect, which types of data move between them, and in which direction. See [Reading an integration page](/docs/getting-started/reading-an-integration-page).
-- **Reviews.** People who have used a product can review it. Each review scores the product and the onboarding separately, as "Overall" and "Onboarding".
+- **Reviews.** People who have used a product can review it. Each review scores the product and the onboarding separately, as "Product quality" and "Onboarding experience".
 
 ## Where the listings come from
 
 Every listing starts from public sources, such as vendor documentation, API references, integration marketplaces and vendor websites. AEC Integrations compiles that material and curates it before it goes on the site.
 
-A vendor can then claim its listing and keep its own details up to date. An integration belongs to the vendor that offers it, and that vendor can claim it too. The top of each page says who keeps it up to date: "AEC Integrations maintained" or "Vendor maintained".
+A vendor can then claim its listing and keep its own details up to date. An integration belongs to the vendor that offers it, and that vendor can claim it too. Each page's "About this listing" panel says who keeps it up to date: "AEC Integrations maintained" or "Vendor maintained".
 
 AEC Integrations is built and run by The WBS Project.
 

@@ -8,7 +8,7 @@
 
 ## Context
 
-The Vendor Terms and the Managed plan agreement promise three things. We remove the claimed label at once when a claim ends. We remove uploaded logos within 14 days. For 30 days after Managed ends, an owner seat may ask us to remove the text it wrote. The text was merged before any of it existed in code.
+The Vendor Terms and the Managed Plan Agreement promise three things. We remove the claimed label at once when a claim ends. We remove uploaded logos within 14 days. For 30 days after Managed ends, an owner seat may ask us to remove the text it wrote. The text was merged before any of it existed in code.
 
 Three facts in the code made this more than a cron job.
 
@@ -52,3 +52,20 @@ These two were open questions in the first draft. Both are decided and built.
 ### Left as it is
 
 - The home page shows product logos from `stats_cache`. Those values change on the daily home-stats run, which purges `index:home`. So a removed or objected logo can stay on the home page for up to a day. That is inside 14 days, but it is not "at once" for an objection.
+
+## Amended 2026-11-14: the rule fails closed (AECI-1851)
+
+Decision 4 now holds when a read forgets the claim fact. Before, a missing fact showed the logo in two layers. Now it hides it.
+
+- The public `toProductLink` shows a logo only when the row carries a truthy `claimed`. The portal and admin reads map with `toOwnedProductLink`, an explicit choice to keep the stored value. The vendor, list and search mappers already read an absent `owned_at` as unclaimed.
+- `claim_status` on a page subject is required, with no `claimed` default. `shareableLogo` carries a logo only for `'claimed'`.
+- `aec-logo-or-initial` takes a required `claimStatus`. A public list or link payload passes `'server-filtered'`. A portal, admin or avatar surface, and the dev-only preview fixtures, pass `'stored'`. A missing value shows the tile.
+
+## Amended 2026-11-26: the page subject shows only a sourced logo (AECI-2057)
+
+Decision 4 keeps "a small sourced logo" on the page's own subject. The product, pair and vendor subjects returned the stored `logo_url` instead. Right after a claim ends that column can still hold the vendor's upload, until decision 5's job runs, and a hold can delay the job to day 13. So the upload stayed on the page beside the Unclaimed note.
+
+- The three subjects now map through `publicLogoOf` in `apps/api/src/lib/drizzle-helpers.ts`, the rule the integrations wheel already used (AECI-2018). Claimed shows the stored logo. Unclaimed with `logo_source = 'vendor'` shows `sourced_logo_url`, or none. Unclaimed otherwise shows the stored logo, which is promote's or an AECi correction.
+- The pair-subject and vendor-detail reads select `logo_source` and `sourced_logo_url`. A read without them shows no logo while unclaimed, so the rule fails closed.
+- No new purge is needed. The claim end already purges `vendor:{slug}` and each `product:{slug}` (decision 2), and pair pages carry both products' tags.
+

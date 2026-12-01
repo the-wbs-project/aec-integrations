@@ -26,16 +26,17 @@ import {
   type AlgoliaProductRecord,
   type AlgoliaVendorRecord,
   algoliaSortKey,
+  connectedProductNamesField,
   flattenTradeAliases,
   productSortFields,
 } from '@aeci/shared/algolia-records';
 import { publicCompanyFact } from '@aeci/shared/company-facts-display';
 import { listingTierField, productListingTier, vendorListingTier } from '@aeci/shared/listing-tier';
-import { liveEvidencedPairSql, liveIntegrationSql } from '@aeci/shared/live-integration';
 import { visibleProductSql } from '@aeci/shared/listing-visibility';
 import { sql } from 'drizzle-orm';
 
 import { presentedDirection, type FieldCorrection, type ProductRole } from '@aeci/shared';
+import { connectorKindFor } from '@aeci/shared/api/connector-kind';
 
 import { isVendorClaimed } from './claimed-vendors';
 import {
@@ -44,6 +45,11 @@ import {
   pickPrimaryVendor,
   toMechanismKind,
 } from './drizzle-helpers';
+import {
+  liveEvidencedPairWhere,
+  liveIntegrationWhere,
+  vendorReachCountSql,
+} from './live-integration';
 
 // ---------------------------------------------------------------------------
 // Leaf column sets
@@ -91,6 +97,9 @@ const tradeRecordColumns = { name: true, aliases: true } as const;
  * bumping `products.updated_at` would be invisible to the incremental sync and
  * needs a forced full reindex (`apps/datatool/src/algolia-reindex.ts`).
  */
+/** AECI-2090 — the endpoint columns `connected_product_names` reads. */
+const connectedEndpointColumns = { id: true, name: true, promotionStatus: true } as const;
+
 export const algoliaProductConfig = {
   columns: {
     id: true,
@@ -110,6 +119,8 @@ export const algoliaProductConfig = {
     hiddenAt: true,
     // AECI-1086 — display-only `product_role` on the record (search-card chip).
     productRole: true,
+    // AECI-1662 — the "Connector type" facet and the card chip.
+    connectorKind: true,
     createdAt: true,
     updatedAt: true,
   },
@@ -122,6 +133,27 @@ export const algoliaProductConfig = {
     productAudiences: { columns: {}, with: { audience: { columns: taxonomyNameColumns } } },
     productPhases: { columns: {}, with: { phase: { columns: taxonomyNameColumns } } },
     productTrades: { columns: {}, with: { trade: { columns: tradeRecordColumns } } },
+    // AECI-2090 — the live rows this product delivers, both arms, for
+    // `connected_product_names`. Only the endpoint names and promotion status: an
+    // unpromoted endpoint is not on the public site, so search must not name it. The
+    // live predicate already drops a row with a hidden endpoint. Constant `where`, so
+    // the by-id read binds no extra parameter per row.
+    poweredIntegrations: {
+      columns: {},
+      where: liveIntegrationWhere,
+      with: {
+        sourceProduct: { columns: connectedEndpointColumns },
+        targetProduct: { columns: connectedEndpointColumns },
+      },
+    },
+    evidencedPairsAsConnector: {
+      columns: {},
+      where: liveEvidencedPairWhere,
+      with: {
+        productA: { columns: connectedEndpointColumns },
+        productB: { columns: connectedEndpointColumns },
+      },
+    },
   },
 } as const;
 
@@ -160,19 +192,12 @@ export const algoliaVendorConfig = {
         'product_count',
       ),
     integrationCount:
-      // AECI-721 / §13.5 item 6: a DIFFERENT rule from the product count — a
-      // correlated subquery on `built_by_vendor_id`, not a read of the
-      // denormalized `products.integration_count` column. It is therefore NOT
-      // downstream of `recompute-counts.ts` and drops every migrated edge on its
-      // own unless the evidenced table is summed here too. The ~20-row accountable
-      // residue §13.2 records is exactly this population: Agave built 11 of the 19
-      // edges that move, so without the second subquery Agave's vendor record
-      // reports 0 integrations the day the migration lands. Live rows only, in both
-      // tables (AECI-1010, AECI-1091).
-      sql<number>`((SELECT count(*) FROM integrations bi WHERE bi.built_by_vendor_id = "vendors"."id" AND ${sql.raw(liveIntegrationSql('bi'))})
-        + (SELECT count(*) FROM connector_evidenced_pairs cep WHERE cep.built_by_vendor_id = "vendors"."id" AND ${sql.raw(liveEvidencedPairSql('cep'))}))`.as(
-        'integration_count',
-      ),
+      // AECI-1897 (ruled 2026-11-23, §13.5): the vendor's REACH, the distinct live
+      // delivered edges touching any of its visible products, on both arms. Not the
+      // edges it built: that is the owner rule (`vendor-owned-integrations.ts`).
+      // Not a sum of the stored product counts either, which would count an edge
+      // between two of its products twice. One builder for every site.
+      vendorReachCountSql('"vendors"."id"').as('integration_count'),
   },
 } as const;
 
@@ -211,6 +236,8 @@ export interface RawAlgoliaProductRow {
   /** AECI-1238: non-null = hidden, so the record is deleted, never upserted. */
   hiddenAt?: string | null;
   productRole: ProductRole;
+  /** AECI-1662 — the stored kind; the record carries `connectorKindFor(role, kind)`. */
+  connectorKind?: string | null;
   createdAt: string;
   updatedAt: string;
   productVendors: Array<{
@@ -229,6 +256,37 @@ export interface RawAlgoliaProductRow {
   productAudiences: Array<{ audience: { name: string } }>;
   productPhases: Array<{ phase: { name: string } }>;
   productTrades: Array<{ trade: { name: string; aliases: string[] | null } }>;
+  /** AECI-2090 — live rows this product delivers. Optional so older callers'
+   *  fixtures still type; a row without them connects nothing. */
+  poweredIntegrations?: Array<{
+    sourceProduct: ConnectedEndpoint;
+    targetProduct: ConnectedEndpoint;
+  }>;
+  evidencedPairsAsConnector?: Array<{ productA: ConnectedEndpoint; productB: ConnectedEndpoint }>;
+}
+
+/** AECI-2090 — one endpoint of a delivered row. */
+export interface ConnectedEndpoint {
+  id: string;
+  name: string;
+  promotionStatus: string;
+}
+
+/**
+ * AECI-2090 — the names for `connected_product_names`: every promoted endpoint of
+ * the product's live delivered rows, both arms, minus the product itself (the hero
+ * line's `connectedProducts` rule). Order and the byte budget are the shared
+ * helper's, so the datatool builder matches byte for byte.
+ */
+function connectedProductNames(row: RawAlgoliaProductRow): string[] {
+  const endpoints = [
+    ...(row.poweredIntegrations ?? []).flatMap((r) => [r.sourceProduct, r.targetProduct]),
+    ...(row.evidencedPairsAsConnector ?? []).flatMap((r) => [r.productA, r.productB]),
+  ];
+  return connectedProductNamesField(
+    endpoints.filter((e) => e.id !== row.id && e.promotionStatus === 'promoted').map((e) => e.name),
+    row.id,
+  );
 }
 
 export interface RawAlgoliaVendorRow {
@@ -329,6 +387,13 @@ export function toAlgoliaProduct(
     // AECI-1086 — display only, never ranked. Must stay identical to
     // `buildProductRecords` in `apps/datatool`.
     product_role: row.productRole,
+    // AECI-1662 — faceted, never searched or ranked. `connectorKindFor` reads NULL on
+    // an `application` and on a value outside the vocabulary, so an application never
+    // carries a kind. Must stay identical to `buildProductRecords` in `apps/datatool`.
+    connector_kind: connectorKindFor(row.productRole, row.connectorKind),
+    // AECI-2090 — searchable only, never faceted or ranked. Must stay identical to
+    // `buildProductRecords` in `apps/datatool`.
+    connected_product_names: connectedProductNames(row),
   };
 }
 
@@ -469,12 +534,20 @@ export function toAlgoliaIntegration(
   hidden: readonly string[] = [],
 ): AlgoliaIntegrationRecord {
   const mechanism_kind = toMechanismKind(row.mechanismKind, row.id);
+  // AECI-1939: the same orientation rule as `toAlgoliaEvidencedPair`. The record's
+  // `direction` is context-free ("one-way"), so a `b_to_a` row kept in stored order
+  // would name the RECEIVER as the source. Swapping here makes "source = sender" true
+  // on every one-way record, whichever table it came from. `both` and null keep the
+  // stored order.
+  const swapped = row.direction === 'b_to_a';
+  const source = swapped ? row.targetProduct : row.sourceProduct;
+  const target = swapped ? row.sourceProduct : row.targetProduct;
   return {
     objectID: row.id,
-    source_product_name: row.sourceProduct.name,
-    source_product_slug: row.sourceProduct.slug,
-    target_product_name: row.targetProduct.name,
-    target_product_slug: row.targetProduct.slug,
+    source_product_name: source.name,
+    source_product_slug: source.slug,
+    target_product_name: target.name,
+    target_product_slug: target.slug,
     mechanism_kind,
     mechanism_name: unlessHidden(hidden, 'mechanism_name', row.mechanismName),
     // Context-free — see the sibling transform above.

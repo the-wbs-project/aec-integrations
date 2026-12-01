@@ -1,19 +1,17 @@
 @if (loading()) {
-<p class="mt-4 text-sm text-(--text-secondary)" i18n="@@admin.vendors.products.loading">
+<p [class]="statusLineClass" class="mt-4" i18n="@@admin.vendors.products.loading">
   Loading this vendor's products…
 </p>
 } @else if (failed()) {
-<div
-  role="alert"
-  class="mt-4 rounded-(--radius-md) border border-(--border-default) bg-(--surface-raised) p-4"
->
-  <p class="text-sm font-medium text-(--text-primary)" i18n="@@admin.vendors.products.error">
+<div role="alert" [class]="loadFailedClass" class="mt-4">
+  <p [class]="failedTextClass" i18n="@@admin.vendors.products.error">
     We couldn't load this vendor's products.
   </p>
   <button
+    aecButton
+    variant="secondary"
     type="button"
     (click)="retry.emit()"
-    class="mt-3 inline-flex items-center rounded-(--radius-md) border border-(--border-strong) bg-(--surface-base) px-4 py-2 text-sm font-bold text-(--text-primary) transition-colors hover:bg-(--surface-sunken) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
     i18n="@@admin.vendors.products.retry"
   >
     Try again
@@ -25,250 +23,249 @@
   must never read as a pure connector vendor, so the empty state says what it is
   and where the rows would come from.
 -->
-<p class="mt-4 text-sm text-(--text-secondary)" i18n="@@admin.vendors.products.empty">
+<p [class]="t.empty" class="mt-4" i18n="@@admin.vendors.products.empty">
   No products on record for this vendor. Products reach AECi through the review app's promote step,
   never from this screen.
 </p>
 } @else {
-<div class="mt-4 overflow-x-auto">
-  <table class="w-full min-w-[52rem] border-collapse text-sm">
-    <caption class="sr-only" i18n="@@admin.vendors.products.caption">
+<!--
+  AECI-2112: the console table recipe (mock-up 14). Since AECI-2202 every row action
+  sits in the row's Actions menu and opens the dialog at the end of this file, so
+  there are no detail rows.
+-->
+<div
+  [class]="t.region"
+  class="mt-4"
+  role="region"
+  tabindex="0"
+  aria-labelledby="admin-vendor-products-caption"
+>
+  <table [class]="t.table" class="min-w-[60rem]">
+    <caption
+      id="admin-vendor-products-caption"
+      [class]="t.caption"
+      i18n="@@admin.vendors.products.caption"
+    >
       Products this vendor owns, by name
     </caption>
     <thead>
-      <tr class="border-b border-(--border-strong)">
-        <th
-          scope="col"
-          class="py-2 pe-4 text-start font-bold text-(--text-secondary)"
-          i18n="@@admin.vendors.products.col.product"
-        >
-          Product
-        </th>
-        <th
-          scope="col"
-          class="py-2 pe-4 text-start font-bold text-(--text-secondary)"
-          i18n="@@admin.vendors.products.col.role"
-        >
-          Role
-        </th>
-        <th
-          scope="col"
-          class="py-2 pe-4 text-start font-bold text-(--text-secondary)"
-          i18n="@@admin.vendors.products.col.promotion"
-        >
+      <tr>
+        <th scope="col" [class]="t.head" i18n="@@admin.vendors.products.col.product">Product</th>
+        <th scope="col" [class]="t.head" i18n="@@admin.vendors.products.col.role">Role</th>
+        <th scope="col" [class]="t.head" i18n="@@admin.vendors.products.col.promotion">
           Promotion
         </th>
-        <th
-          scope="col"
-          class="py-2 pe-4 text-end font-bold text-(--text-secondary)"
-          i18n="@@admin.vendors.products.col.integrations"
-        >
+        <th scope="col" [class]="t.headNum" i18n="@@admin.vendors.products.col.integrations">
           Integrations
         </th>
-        <th
-          scope="col"
-          class="py-2 pe-4 text-end font-bold text-(--text-secondary)"
-          i18n="@@admin.vendors.products.col.reviews"
-        >
-          Reviews
-        </th>
-        <th
-          scope="col"
-          class="py-2 pe-4 text-start font-bold text-(--text-secondary)"
-          i18n="@@admin.vendors.products.col.updated"
-        >
+        <th scope="col" [class]="t.headNum" i18n="@@admin.vendors.products.col.reviews">Reviews</th>
+        <th scope="col" [class]="t.head" i18n="@@admin.vendors.products.col.updated">
           Record updated
         </th>
-        <th
-          scope="col"
-          class="py-2 text-end font-bold text-(--text-secondary)"
-          i18n="@@admin.vendors.products.col.actions"
-        >
-          Actions
-        </th>
+        <th scope="col" [class]="t.headNum" i18n="@@admin.vendors.products.col.actions">Actions</th>
       </tr>
     </thead>
     <tbody>
       @for (row of rows(); track row.id) {
-      <tr class="border-b border-(--border-default) align-top">
-        <th scope="row" class="py-2.5 pe-4 text-start font-bold text-(--text-primary)">
+      <tr [class]="t.row">
+        <th scope="row" [class]="t.rowHead">
           {{ row.name }}
-          <span class="block text-xs font-normal text-(--text-tertiary)">{{ row.slug }}</span>
+          <span [class]="t.sub">{{ row.slug }}</span>
           @if (row.listing_hide) {
-          <span
-            class="mt-1 inline-flex rounded-(--radius-sm) border border-(--accent-secondary) bg-(--accent-warm) px-1.5 py-0.5 text-xs font-medium text-(--text-primary)"
+          <aec-chip
+            density="dense"
+            [tone]="tone('hidden')"
+            class="mt-1"
             data-testid="product-hidden-badge"
-            i18n="@@admin.vendors.products.hiddenBadge"
-            >Hidden</span
+            ><span i18n="@@admin.vendors.products.hiddenBadge2"
+              >Hidden from public site</span
+            ></aec-chip
           >
-          }
+          @if (row.listing_hide.parent_id) {
+          <!-- A child hide: only the company's restore clears it (409 LISTING_HIDDEN_WITH_VENDOR). -->
+          <span
+            [class]="t.sub"
+            data-testid="product-listing-with-vendor"
+            i18n="@@admin.vendors.products.listing.withVendor2"
+            >Hidden with the company. Restore the company's listing on the Vendor tab.</span
+          >
+          } }
         </th>
 
-        <td class="py-2.5 pe-4 text-(--text-secondary)">
+        <td [class]="t.cell" class="text-(--text-secondary)">
           {{ roleLabel(row) }}
+          <!-- AECI-2036: the connector type, as text. "Set connector type…" changes it. -->
+          @if (takesConnectorKind(row)) {
+          <span [class]="t.sub" data-testid="product-connector-kind">{{ kindLine(row) }}</span>
+          }
           <!--
             Ownership is EVERY `product_vendors` row, so a product this vendor
             merely co-owns appears here too. The chip says which is which — the
             payer test turns on ownership, not on leading.
           -->
           @if (!row.is_primary) {
-          <span
-            class="mt-1 block text-xs text-(--text-tertiary)"
-            i18n="@@admin.vendors.products.coOwned"
-          >
-            Co-owned — another vendor is primary
+          <span [class]="t.sub" i18n="@@admin.vendors.products.coOwned">
+            Co-owned: another vendor is primary
           </span>
           }
         </td>
 
-        <td class="py-2.5 pe-4 text-(--text-secondary)">{{ row.promotion_status }}</td>
+        <td [class]="t.cell" class="text-(--text-secondary)">{{ row.promotion_status }}</td>
 
-        <td class="py-2.5 pe-4 text-end tabular-nums text-(--text-primary)">
-          {{ row.integration_count }}
-        </td>
+        <td [class]="t.num">{{ row.integration_count }}</td>
 
-        <td class="py-2.5 pe-4 text-end tabular-nums text-(--text-primary)">
+        <td [class]="t.num">
           {{ row.review_count }}
           <!--
             The average is withheld below the §5.5 five-review floor — `null` here
             means "not enough reviews to show one", never "unrated".
           -->
           @if (row.rating_overall_avg !== null) {
-          <span class="block text-xs font-normal text-(--text-tertiary)">
-            {{ row.rating_overall_avg | number: '1.1-1' }}
-          </span>
+          <span [class]="t.sub">{{ row.rating_overall_avg | number: '1.1-1' }}</span>
           }
         </td>
 
-        <td class="py-2.5 pe-4 text-(--text-secondary)">
+        <td [class]="t.nowrap" class="text-(--text-secondary)">
           {{ row.updated_at | date: 'mediumDate' : 'UTC' }}
         </td>
 
-        <td class="py-2.5 text-end">
+        <td [class]="t.act">
           <!--
-            A plain href with `target="_blank"`, matching View Page in Basics: the
-            operator opens the public product to CHECK the record, so navigating
-            away from the admin page is the wrong outcome. There is no admin
-            product detail page to link to instead. AECI-980 added the drawn cue
-            via `aec-new-tab-icon`, which also carries the "(opens in a new tab)"
-            note that used to sit in a sibling span — a sibling is not read in a
-            rotor or an NVDA+F7 links list, so inside the anchor is where it
-            belongs.
-          -->
-          <a
-            [href]="'/products/' + row.slug"
-            target="_blank"
-            rel="noopener"
-            class="inline-flex items-center gap-1.5 rounded-(--radius-md) px-3 py-1.5 text-xs font-medium text-(--text-secondary) underline decoration-(--border-strong) underline-offset-4 transition-colors hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-          >
-            <span i18n="@@admin.vendors.products.view">View page</span>
-            <aec-new-tab-icon />
-          </a>
-          <!--
-            AECI-955's disclosure lives HERE and not in the row header. A
-            `<th scope="row">` is announced before every data cell in the row, so
-            a control parked there is re-read six times per product.
+            AECI-2202: one Actions menu per row. The vendor portal's menu recipe
+            (vendor-license-actions.ts): a BrnPopover holding plain buttons, no
+            role="menu". Each item but View opens the one dialog below. The
+            accessible name starts with the visible word (label in name).
           -->
           <button
+            aecButton
+            variant="secondary"
+            compact
             type="button"
-            (click)="editingLogo.set(editingLogo() === row.id ? null : row.id)"
-            [attr.aria-expanded]="editingLogo() === row.id"
-            [attr.aria-controls]="'product-logo-' + row.id"
-            class="mt-1 block w-full rounded-(--radius-md) px-3 py-1.5 text-end text-xs font-medium text-(--text-secondary) underline decoration-(--border-strong) underline-offset-4 transition-colors hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-            i18n="@@admin.logo.editProduct"
+            brnPopoverTrigger
+            [brnPopoverTriggerFor]="menu"
+            [id]="actionsTriggerId(row)"
+            [attr.aria-label]="actionsLabel(row)"
+            [class]="triggerClass"
+            data-testid="product-actions-trigger"
           >
-            Edit logo
+            <span i18n="@@admin.vendors.products.actions">Actions</span>
+            <aec-icon name="chevron-down" decorative />
           </button>
-          <!-- AECI-1238: the per-product listing hide. Same disclosure shape as Edit logo. -->
-          @if (!row.listing_hide) {
-          <button
-            type="button"
-            [id]="listingTriggerId(row)"
-            (click)="openListingForm(row)"
-            [attr.aria-expanded]="listingFormFor()?.id === row.id"
-            [attr.aria-controls]="'product-listing-' + row.id"
-            class="mt-1 block w-full rounded-(--radius-md) px-3 py-1.5 text-end text-xs font-medium text-(--text-secondary) underline decoration-(--border-strong) underline-offset-4 transition-colors hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-            i18n="@@admin.vendors.products.listing.hide"
+          <!-- The overlay pane is role="dialog", so it takes the same name as the list. -->
+          <brn-popover
+            #menu="brnPopover"
+            class="contents"
+            align="end"
+            [sideOffset]="4"
+            [aria-label]="actionsLabel(row)"
           >
-            Hide
-          </button>
-          } @else if (row.listing_hide.parent_id) {
-          <!-- A child hide: only the company's restore clears it (409 LISTING_HIDDEN_WITH_VENDOR). -->
-          <button
-            type="button"
-            [id]="listingTriggerId(row)"
-            disabled
-            [attr.aria-describedby]="'product-listing-note-' + row.id"
-            class="mt-1 block w-full cursor-not-allowed rounded-(--radius-md) px-3 py-1.5 text-end text-xs font-medium text-(--text-secondary) opacity-50"
-            i18n="@@admin.vendors.products.listing.restore"
-          >
-            Restore
-          </button>
-          <span
-            [id]="'product-listing-note-' + row.id"
-            class="block px-3 text-end text-xs text-(--text-secondary)"
-            data-testid="product-listing-with-vendor"
-            i18n="@@admin.vendors.products.listing.withVendor"
-            >Hidden with the company. Restore the company's listing.</span
-          >
-          } @else {
-          <button
-            type="button"
-            [id]="listingTriggerId(row)"
-            (click)="openListingForm(row)"
-            [attr.aria-expanded]="listingFormFor()?.id === row.id"
-            [attr.aria-controls]="'product-listing-' + row.id"
-            class="mt-1 block w-full rounded-(--radius-md) px-3 py-1.5 text-end text-xs font-medium text-(--text-secondary) underline decoration-(--border-strong) underline-offset-4 transition-colors hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-            i18n="@@admin.vendors.products.listing.restore2"
-          >
-            Restore
-          </button>
-          }
-        </td>
-      </tr>
-      @if (listingFormFor(); as open) { @if (open.id === row.id) {
-      <tr [id]="'product-listing-' + row.id">
-        <td colspan="7" class="border-b border-(--border-default) py-4">
-          <aec-listing-hide-form
-            entityType="product"
-            [entityId]="row.id"
-            [mode]="open.mode"
-            [recordName]="row.name"
-            [idPrefix]="'product-' + row.id"
-            (done)="onListingDone(row, open.mode)"
-            (stale)="onListingStale(row, $event)"
-            (cancelled)="closeListingForm(row)"
-          >
-            @if (open.mode === 'hide') {
-            <p
-              class="text-sm text-(--text-secondary)"
-              i18n="@@admin.vendors.products.listing.impact"
-            >
-              Only this product is hidden. Its integrations leave the public site with it.
-            </p>
-            } @else {
-            <p
-              class="text-sm text-(--text-secondary)"
-              i18n="@@admin.vendors.products.listing.impactRestore"
-            >
-              Only this product comes back. Its integrations return with it.
-            </p>
-            }
-          </aec-listing-hide-form>
-        </td>
-      </tr>
-      } }
-      <tr [id]="'product-logo-' + row.id" [hidden]="editingLogo() !== row.id">
-        <td colspan="7" class="border-b border-(--border-default) py-4">
-          @if (editingLogo() === row.id) {
-          <aec-admin-logo-editor
-            kind="product"
-            [recordId]="row.id"
-            [logoUrl]="row.logo_url"
-            (logoSaved)="retry.emit()"
-            (announce)="announce.emit($event)"
-          />
-          }
+            <ng-template brnPopoverContent>
+              <ul
+                [attr.aria-label]="actionsLabel(row)"
+                class="aec-popover m-0 flex min-w-[16rem] list-none flex-col gap-1 p-2 text-start whitespace-normal"
+                data-testid="product-actions-menu"
+              >
+                <li>
+                  <!--
+                    A plain href in a new tab: the operator opens the public product
+                    to CHECK the record. aec-new-tab-icon carries the "(opens in a new
+                    tab)" note inside the anchor, where a links list reads it (AECI-980).
+                  -->
+                  <a
+                    [href]="'/products/' + row.slug"
+                    target="_blank"
+                    rel="noopener"
+                    [class]="itemClass"
+                    (click)="menu.close()"
+                    data-testid="product-action-view"
+                  >
+                    <span i18n="@@admin.vendors.products.action.view">View public page</span>
+                    <aec-new-tab-icon />
+                  </a>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    [class]="itemClass"
+                    (click)="openDialog(row, 'logo', menu)"
+                    data-testid="product-action-logo"
+                    i18n="@@admin.vendors.products.action.logo"
+                  >
+                    Change logo…
+                  </button>
+                </li>
+                @if (takesConnectorKind(row)) {
+                <li>
+                  <button
+                    type="button"
+                    [class]="itemClass"
+                    (click)="openDialog(row, 'kind', menu)"
+                    data-testid="product-action-kind"
+                    i18n="@@admin.vendors.products.action.kind"
+                  >
+                    Set connector type…
+                  </button>
+                </li>
+                @if (row.connector_kind === 'sync_service') {
+                <li>
+                  <button
+                    type="button"
+                    [class]="itemClass"
+                    (click)="openDialog(row, 'facts', menu)"
+                    data-testid="product-action-facts"
+                    i18n="@@admin.vendors.products.action.facts"
+                  >
+                    Edit Sync Service facts…
+                  </button>
+                </li>
+                }
+                <li>
+                  <button
+                    type="button"
+                    [class]="itemClass"
+                    (click)="openDialog(row, 'pairs', menu)"
+                    data-testid="product-action-pairs"
+                    i18n="@@admin.vendors.products.action.pairs"
+                  >
+                    Integrations through this connector…
+                  </button>
+                </li>
+                }
+                <li class="mt-1 border-t border-(--border-default) pt-1">
+                  @if (!row.listing_hide) {
+                  <button
+                    type="button"
+                    [class]="itemClass"
+                    (click)="openDialog(row, 'hide', menu)"
+                    data-testid="product-action-hide"
+                    i18n="@@admin.vendors.products.action.hide"
+                  >
+                    Hide from public site…
+                  </button>
+                  } @else if (row.listing_hide.parent_id) {
+                  <p
+                    class="px-3 py-2 text-t-13 text-(--text-secondary)"
+                    data-testid="product-action-restore-with-vendor"
+                    i18n="@@admin.vendors.products.action.restoreWithVendor"
+                  >
+                    Hidden with the company. To bring it back, restore the company's listing on the
+                    Vendor tab.
+                  </p>
+                  } @else {
+                  <button
+                    type="button"
+                    [class]="itemClass"
+                    (click)="openDialog(row, 'restore', menu)"
+                    data-testid="product-action-restore"
+                    i18n="@@admin.vendors.products.action.restore"
+                  >
+                    Restore to public site…
+                  </button>
+                  }
+                </li>
+              </ul>
+            </ng-template>
+          </brn-popover>
         </td>
       </tr>
       }
@@ -285,3 +282,129 @@
   />
 </div>
 }
+
+<!--
+  AECI-2202: the one dialog every row action opens. Opened from a menu item's click
+  handler only (BrnDialog.open() must never run in an effect, NG0602). It opens on its
+  title (DESIGN.md "The Title-First Dialog Rule"). While it is open the CDK hides the
+  app root from assistive technology, so the dialog carries its own live region; a
+  save closes it and (closed) hands the confirmation to the page's region. It sits
+  outside the loading branches, so a refetch never destroys it. While any write in it
+  is in flight (busy), Escape is stopped at the panel and Close is disabled, so the
+  write's result is never emitted from a destroyed form (AECI-2112's rule, for every
+  action). A backdrop click never closes it: each action is a form.
+-->
+<brn-dialog
+  #actionDialog="brnDialog"
+  [role]="'alertdialog'"
+  [autoFocus]="'first-heading'"
+  [closeOnBackdropClick]="false"
+  (closed)="onDialogClosed()"
+>
+  <ng-template brnDialogContent>
+    @if (dialogFor(); as d) {
+    <div
+      class="aec-dialog max-h-[85vh] overflow-y-auto p-6 text-start md:p-8"
+      [class]="d.kind === 'pairs' ? 'w-[min(92vw,44rem)]' : 'w-[min(92vw,36rem)]'"
+      data-testid="product-action-dialog"
+      tabindex="-1"
+      [attr.aria-busy]="busy() ? 'true' : null"
+      (keydown.escape)="onDialogEscape($event)"
+    >
+      <div class="flex items-start justify-between gap-4">
+        <h2
+          brnDialogTitle
+          tabindex="-1"
+          class="rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+        >
+          {{ dialogTitle(d) }}
+        </h2>
+        <button
+          aecButton
+          variant="ghost"
+          iconOnly
+          brnDialogClose
+          [disabled]="busy()"
+          type="button"
+          class="-me-3 -mt-2"
+          i18n-aria-label="@@admin.vendors.products.dialog.close"
+          aria-label="Close"
+        >
+          <aec-icon name="x" decorative />
+        </button>
+      </div>
+      @if (dialogIntro(d); as intro) {
+      <p
+        brnDialogDescription
+        class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
+        data-testid="product-action-intro"
+      >
+        {{ intro }}
+      </p>
+      }
+      <div class="mt-6">
+        @switch (d.kind) { @case ('logo') {
+        <aec-admin-logo-editor
+          kind="product"
+          [recordId]="d.row.id"
+          [logoUrl]="d.row.logo_url"
+          (logoSaved)="onSaved()"
+          (closeRequested)="closeDialog()"
+          (savingChange)="logoSaving.set($event)"
+          (announce)="onChildAnnounce($event)"
+        />
+        } @case ('kind') {
+        <aec-connector-kind-control
+          [productId]="d.row.id"
+          [productName]="d.row.name"
+          [kind]="d.row.connector_kind"
+          (saved)="onSaved()"
+          (cancelled)="closeDialog()"
+          (busyChange)="childBusy.set($event)"
+          (announce)="onChildAnnounce($event)"
+        />
+        } @case ('facts') {
+        <aec-sync-facts-control
+          [productId]="d.row.id"
+          [productName]="d.row.name"
+          [facts]="d.row.sync_facts ?? noSyncFacts"
+          (saved)="onSaved()"
+          (cancelled)="closeDialog()"
+          (busyChange)="childBusy.set($event)"
+          (announce)="onChildAnnounce($event)"
+        />
+        } @case ('pairs') {
+        <aec-delivered-pairs-panel
+          [productId]="d.row.id"
+          (busyChange)="childBusy.set($event)"
+          (announce)="onChildAnnounce($event)"
+        />
+        } @default {
+        <aec-listing-hide-form
+          entityType="product"
+          [entityId]="d.row.id"
+          [mode]="d.kind === 'hide' ? 'hide' : 'restore'"
+          [recordName]="d.row.name"
+          [idPrefix]="'product-' + d.row.id"
+          (done)="onListingDone(d.kind === 'hide' ? 'hide' : 'restore')"
+          (stale)="onListingStale($event)"
+          (cancelled)="closeDialog()"
+          (busyChange)="childBusy.set($event)"
+        >
+          @if (d.kind === 'hide') {
+          <p [class]="captionClass" i18n="@@admin.vendors.products.listing.impact">
+            Only this product is hidden. Its integrations leave the public site with it.
+          </p>
+          } @else {
+          <p [class]="captionClass" i18n="@@admin.vendors.products.listing.impactRestore">
+            Only this product comes back. Its integrations return with it.
+          </p>
+          }
+        </aec-listing-hide-form>
+        } }
+      </div>
+      <p class="sr-only" role="status" aria-live="polite">{{ dialogMessage() }}</p>
+    </div>
+    }
+  </ng-template>
+</brn-dialog>

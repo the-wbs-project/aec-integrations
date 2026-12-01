@@ -36,7 +36,7 @@ import {
   type AlgoliaEnv,
   type IndexEntity,
 } from '@aeci/shared/algolia';
-import { and, eq, gt, inArray, isNull, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, inArray, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import type { FieldCorrection } from '@aeci/shared';
 
@@ -47,6 +47,7 @@ import {
   fieldOverrides,
   integrations,
   products,
+  productVendors,
   statsCache,
   vendors,
 } from '../db/schema';
@@ -66,6 +67,7 @@ import {
 } from './algolia-transforms';
 import { toFieldCorrections } from './field-captions';
 import { groupCorrections, vendorCorrectionsQuery } from './field-corrections';
+import { hideEntityTypesFor, maskingHideWhere } from './field-hides';
 import {
   liveEvidencedPairWhere,
   liveIntegrationWhere,
@@ -114,6 +116,35 @@ function hideChangedInWindow(
   lteIso: string,
 ): SQL {
   return sql`EXISTS (SELECT 1 FROM field_hides fh_w WHERE fh_w.entity_type = ${entityType} AND fh_w.entity_id = ${idCol} AND ((fh_w.set_at > ${gtIso} AND fh_w.set_at <= ${lteIso}) OR (fh_w.cleared_at > ${gtIso} AND fh_w.cleared_at <= ${lteIso})))`;
+}
+
+/**
+ * The audit action promote writes when an edge leaves a connector (AECI-2090): a
+ * re-point to another connector, or a de-route to none. `product_id` holds the
+ * connector left. Defined here, beside its only reader, and imported by promote.
+ */
+export const CONNECTOR_MOVED_AUDIT_ACTION = 'integration.connector_moved';
+
+/**
+ * A product whose delivered set may have changed inside the window (AECI-2090). The
+ * record's `connected_product_names` reads the names of the endpoints of the rows the
+ * product delivers, both arms. Two writes change it without touching the connector's
+ * own `updated_at`: an endpoint rename, and a retire, restore or veto of an
+ * `integrations` row whose connector is not one of its endpoints. So the window also
+ * selects a product when one of its delivered rows, or an endpoint of one, was stamped
+ * inside it. Liveness is not tested here on purpose: a row that just stopped being live
+ * is exactly the change to catch.
+ *
+ * A row that LEFT the product is the third case: promote re-points an edge to another
+ * connector, or de-routes a pair to no connector, and then no row points at the old
+ * one. Promote records each with a {@link CONNECTOR_MOVED_AUDIT_ACTION} audit row whose
+ * `product_id` is the connector left, served by `audit_log_product_idx`.
+ *
+ * Constant SQL with the window's bounds and the action as its only parameters, so it
+ * holds under D1's 100-parameter cap at any scale.
+ */
+function connectedSetChangedInWindow(idCol: SQLiteColumn, gtIso: string, lteIso: string): SQL {
+  return sql`(EXISTS (SELECT 1 FROM audit_log al_c WHERE al_c.product_id = ${idCol} AND al_c.action = ${CONNECTOR_MOVED_AUDIT_ACTION} AND al_c.created_at > ${gtIso} AND al_c.created_at <= ${lteIso}) OR EXISTS (SELECT 1 FROM integrations ci_w JOIN products ce_w ON ce_w.id IN (ci_w.source_product_id, ci_w.target_product_id) WHERE ci_w.powered_by_product_id = ${idCol} AND ((ci_w.updated_at > ${gtIso} AND ci_w.updated_at <= ${lteIso}) OR (ce_w.updated_at > ${gtIso} AND ce_w.updated_at <= ${lteIso}))) OR EXISTS (SELECT 1 FROM connector_evidenced_pairs cp_w JOIN products pe_w ON pe_w.id IN (cp_w.product_a_id, cp_w.product_b_id) WHERE cp_w.connector_product_id = ${idCol} AND ((cp_w.updated_at > ${gtIso} AND cp_w.updated_at <= ${lteIso}) OR (pe_w.updated_at > ${gtIso} AND pe_w.updated_at <= ${lteIso}))))`;
 }
 
 function whereFor(
@@ -190,17 +221,25 @@ async function activeHidesFor(
   const rows = await db
     .select({ entityId: fieldHides.entityId, field: fieldHides.field })
     .from(fieldHides)
-    .where(and(eq(fieldHides.entityType, entityType), isNull(fieldHides.clearedAt)));
+    // Both integration tables share one id space, and a hide ends once its value
+    // changes (AECI-2315, `lib/field-hides.ts`).
+    .where(and(inArray(fieldHides.entityType, hideEntityTypesFor(entityType)), maskingHideWhere()));
   const out = new Map<string, string[]>();
   for (const row of rows) out.set(row.entityId, [...(out.get(row.entityId) ?? []), row.field]);
   return out;
 }
 
 async function buildProductRequests(db: Db, filter: AlgoliaSyncFilter): Promise<RequestBuild> {
+  const base = whereFor(filter, products.id, products.updatedAt, 'product');
+  // AECI-2090 — the window also catches a product whose delivered set changed.
+  const where =
+    filter.type === 'ids'
+      ? base
+      : or(base, connectedSetChangedInWindow(products.id, filter.gtIso, filter.lteIso));
   const [rows, hides] = await Promise.all([
     db.query.products.findMany({
       ...algoliaProductConfig,
-      where: whereFor(filter, products.id, products.updatedAt, 'product'),
+      where,
     }) as Promise<RawAlgoliaProductRow[]>,
     activeHidesFor(db, 'product'),
   ]);
@@ -518,6 +557,13 @@ export type PromoteIndexTargets = {
   product: { id: string } | null;
   vendors: Array<{ id: string }>;
   integrations: Array<{ id: string }>;
+  /**
+   * Slugs of every product an edge in this promote touches: endpoints, connectors and
+   * any endpoint an edge moved away from (AECI-1897). Their vendors join the vendor
+   * targets, because a vendor's `integration_count` is its reach and an edge into
+   * its product moved it. Optional; absent means none.
+   */
+  vendorsOfProductSlugs?: readonly string[];
 };
 
 /**
@@ -532,18 +578,110 @@ export async function syncPromoteTargets(
   env: AlgoliaEnv,
   targets: PromoteIndexTargets,
 ): Promise<IndexEntityResult[]> {
+  const results: IndexEntityResult[] = [];
+  const vendorIds = await withEndpointVendors(
+    db,
+    env,
+    targets.vendors.map((v) => v.id),
+    { slugs: targets.vendorsOfProductSlugs ?? [] },
+    results,
+  );
   const byEntity: Array<[IndexEntity, string[]]> = [
     ['products', targets.product ? [targets.product.id] : []],
-    ['vendors', targets.vendors.map((v) => v.id)],
+    ['vendors', vendorIds],
     ['integrations', targets.integrations.map((i) => i.id)],
   ];
 
-  const results: IndexEntityResult[] = [];
-  for (const [entity, ids] of byEntity) {
-    if (ids.length === 0) continue;
-    results.push(await indexEntity(db, fetchImpl, creds, env, entity, { type: 'ids', ids }));
-  }
+  await indexIdChunks(db, fetchImpl, creds, env, byEntity, results);
   return results;
+}
+
+/** Ids per by-id `indexEntity` call. The id filter is one `IN (...)`, and D1 caps a
+ *  statement at 100 bound parameters. The endpoint vendors can push a list past it. */
+const SYNC_ID_CHUNK = 80;
+
+/** Index each entity's ids by id, one chunk at a time: sequential, so at most one
+ *  outbound connection is held (the AECI-666 budget). */
+async function indexIdChunks(
+  db: Db,
+  fetchImpl: typeof fetch,
+  creds: AlgoliaBatchCredentials,
+  env: AlgoliaEnv,
+  byEntity: Array<[IndexEntity, string[]]>,
+  results: IndexEntityResult[],
+): Promise<void> {
+  for (const [entity, ids] of byEntity) {
+    for (let i = 0; i < ids.length; i += SYNC_ID_CHUNK) {
+      const chunk = ids.slice(i, i + SYNC_ID_CHUNK);
+      results.push(
+        await indexEntity(db, fetchImpl, creds, env, entity, { type: 'ids', ids: chunk }),
+      );
+    }
+  }
+}
+
+/** Bound parameters per `vendorIdsForProducts` read, under D1's 100-per-statement cap. */
+const VENDOR_LOOKUP_CHUNK = 90;
+
+/**
+ * The vendors joined to any of these products, by product id or slug (AECI-1897).
+ * An edge write moves the reach count of every vendor whose product it touches,
+ * not just the owner's, so the by-id syncs re-index all of them. One read per
+ * chunk of {@link VENDOR_LOOKUP_CHUNK} values; a write passes two or three, so one
+ * read. A D1 read holds no outbound connection.
+ */
+export async function vendorIdsForProducts(
+  db: Db,
+  of: { ids?: readonly string[]; slugs?: readonly string[] },
+): Promise<string[]> {
+  const out = new Set<string>();
+  const ids = [...new Set(of.ids ?? [])];
+  for (let i = 0; i < ids.length; i += VENDOR_LOOKUP_CHUNK) {
+    const rows = await db
+      .selectDistinct({ id: productVendors.vendorId })
+      .from(productVendors)
+      .where(inArray(productVendors.productId, ids.slice(i, i + VENDOR_LOOKUP_CHUNK)));
+    for (const row of rows) out.add(row.id);
+  }
+  const slugs = [...new Set(of.slugs ?? [])];
+  for (let i = 0; i < slugs.length; i += VENDOR_LOOKUP_CHUNK) {
+    const rows = await db
+      .selectDistinct({ id: productVendors.vendorId })
+      .from(productVendors)
+      .innerJoin(products, eq(products.id, productVendors.productId))
+      .where(inArray(products.slug, slugs.slice(i, i + VENDOR_LOOKUP_CHUNK)));
+    for (const row of rows) out.add(row.id);
+  }
+  return [...out].sort();
+}
+
+/**
+ * `explicit` plus the vendors of `of`, deduplicated. A failed lookup does not stop
+ * the sync: it records a failed `vendors` result in `results` and returns the
+ * explicit ids, so the owner's record still refreshes.
+ */
+async function withEndpointVendors(
+  db: Db,
+  env: AlgoliaEnv,
+  explicit: readonly string[],
+  of: { ids?: readonly string[]; slugs?: readonly string[] },
+  results: IndexEntityResult[],
+): Promise<string[]> {
+  if ((of.ids?.length ?? 0) === 0 && (of.slugs?.length ?? 0) === 0) return [...new Set(explicit)];
+  try {
+    return [...new Set([...explicit, ...(await vendorIdsForProducts(db, of))])];
+  } catch (error) {
+    results.push({
+      entity: 'vendors',
+      indexName: localizedIndexNamesFor(env).vendors,
+      saved: 0,
+      deleted: 0,
+      transformErrors: 0,
+      ok: false,
+      error: `endpoint vendor lookup failed: ${error instanceof Error ? error.message : String(error)}`,
+    });
+    return [...new Set(explicit)];
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -555,6 +693,12 @@ export type IndexTargetIds = {
   products: readonly string[];
   vendors: readonly string[];
   integrations: readonly string[];
+  /**
+   * Product ids whose vendors also re-index (AECI-1897). An edge write passes every
+   * product the edge touches, because the vendor count is reach: an edge into a
+   * partner's product moves the partner's count too. Optional; absent means none.
+   */
+  vendorsOfProducts?: readonly string[];
 };
 
 /**
@@ -568,9 +712,13 @@ export type IndexTargetIds = {
  * one Algolia request each, so this holds at most one connection at a time (the
  * AECI-666 budget). Never throws.
  *
- * The vendor is the piece with no other refresh path. Its `integration_count` is a
- * correlated subquery over `built_by_vendor_id`, and a retire does not touch
- * `vendors.updated_at`, so the 08:00 watermark window would never pick it up.
+ * The vendors are the records with no other refresh path. A vendor's
+ * `integration_count` is its reach, a correlated subquery over the live edges that
+ * touch its products (`vendorReachCountSql`, AECI-1897). An edge write does not touch
+ * `vendors.updated_at`, so the 08:00 watermark window would never pick it up. Pass
+ * the edge's products in `vendorsOfProducts` and every vendor whose count moved is
+ * re-indexed, not only the owner. The retract CLIs have no Drizzle handle, so they
+ * stamp `vendors.updated_at` on the same vendors instead (AECI-2193).
  */
 export async function syncIndexTargets(
   db: Db,
@@ -579,15 +727,19 @@ export async function syncIndexTargets(
   env: AlgoliaEnv,
   targets: IndexTargetIds,
 ): Promise<IndexEntityResult[]> {
+  const results: IndexEntityResult[] = [];
+  const vendorIds = await withEndpointVendors(
+    db,
+    env,
+    targets.vendors,
+    { ids: targets.vendorsOfProducts ?? [] },
+    results,
+  );
   const byEntity: Array<[IndexEntity, string[]]> = [
     ['integrations', [...new Set(targets.integrations)]],
     ['products', [...new Set(targets.products)]],
-    ['vendors', [...new Set(targets.vendors)]],
+    ['vendors', vendorIds],
   ];
-  const results: IndexEntityResult[] = [];
-  for (const [entity, ids] of byEntity) {
-    if (ids.length === 0) continue;
-    results.push(await indexEntity(db, fetchImpl, creds, env, entity, { type: 'ids', ids }));
-  }
+  await indexIdChunks(db, fetchImpl, creds, env, byEntity, results);
   return results;
 }

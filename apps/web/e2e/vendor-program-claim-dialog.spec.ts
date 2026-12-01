@@ -235,6 +235,8 @@ test.describe('/vendor-program claim dialog (AECI-1293)', () => {
           accepted_terms: true,
           found_via: 'ai_tool',
           found_via_detail: 'who lists AEC integrations',
+          // AECI-1972: no owner seat here, so no routed notice was shown.
+          routed_notice_shown: false,
           target_type: 'product',
           slug: 'fixture-procore',
         },
@@ -336,7 +338,7 @@ test.describe('/vendor-program claim dialog (AECI-1293)', () => {
     await dialog.getByLabel('Your product or company').fill('Proc');
     await page.getByRole('option', { name: /Procore/ }).click();
     await expect(dialog.getByTestId('claim-routed-notice')).toHaveText(
-      'Procore Technologies already maintains this listing. Send your request and their team will confirm you. We step in if they do not answer within 7 days.',
+      'Procore Technologies already maintains this listing. Send your request and their team will confirm you. They will see your name, title, work email, LinkedIn link and note. We step in if they do not answer within 7 days.',
     );
     await fillYou(page);
     expect((await axe(page)).violations).toEqual([]);
@@ -344,6 +346,8 @@ test.describe('/vendor-program claim dialog (AECI-1293)', () => {
     await dialog.getByRole('button', { name: 'Send claim' }).click();
 
     await expect(dialog.getByRole('heading', { name: 'Claim sent' })).toBeVisible();
+    // AECI-1972: the notice was on screen, so the claim says so.
+    expect(sent.claim[0]).toMatchObject({ routed_notice_shown: true });
     await expect(dialog.getByTestId('claim-dialog-sent-routed')).toHaveText(
       'The team at Procore Technologies has been asked to confirm you.',
     );
@@ -356,34 +360,37 @@ test.describe('/vendor-program claim dialog (AECI-1293)', () => {
     expect(sent.claim[0]).toMatchObject({ accepted_terms: true });
   });
 
-  test('Back, Escape and focus return', async ({ page }) => {
+  // E8.1 (2026-10-19): the plan inquiry dialog is gone. "Questions? Contact us" is a
+  // plain link to /contact, with no topic, and opens no dialog. It runs after focus
+  // returns, so the dialog is already closed when the link is pressed.
+  test('Back, Escape and focus return, then the contact link goes to /contact', async ({
+    page,
+  }) => {
     await mockSearch(page);
     await page.goto('/vendor-program');
     await waitForHydrationSettle(page);
 
-    const dialog = await openFromManagedCard(page);
-    await dialog.getByRole('button', { name: 'Ask us to add it' }).click();
-    await expect(dialog.getByRole('button', { name: 'Back' })).toBeVisible();
-    await dialog.getByRole('button', { name: 'Back' }).click();
-    await expect(dialog.getByRole('heading', { name: 'Find your listing' })).toBeVisible();
+    await test.step('Back, Escape and focus return', async () => {
+      const dialog = await openFromManagedCard(page);
+      await dialog.getByRole('button', { name: 'Ask us to add it' }).click();
+      await expect(dialog.getByRole('button', { name: 'Back' })).toBeVisible();
+      await dialog.getByRole('button', { name: 'Back' }).click();
+      await expect(dialog.getByRole('heading', { name: 'Find your listing' })).toBeVisible();
 
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-    await expect(managedCardClaim(page)).toBeFocused();
-  });
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(managedCardClaim(page)).toBeFocused();
+    });
 
-  // E8.1 (2026-10-19): the plan inquiry dialog is gone. "Questions? Contact us" is a
-  // plain link to /contact, with no topic, and opens no dialog.
-  test('the contact link goes to /contact', async ({ page }) => {
-    await page.goto('/vendor-program');
-    await waitForHydrationSettle(page);
-    const contact = page.locator('aec-plan-cta-panel').getByRole('link', { name: 'Contact us' });
-    await expect(contact).toHaveAttribute('href', '/contact');
-    await expect(async () => {
-      await contact.click();
-      await expect(page).toHaveURL(/\/contact$/, { timeout: 2000 });
-    }).toPass();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await test.step('the contact link goes to /contact', async () => {
+      const contact = page.locator('aec-plan-cta-panel').getByRole('link', { name: 'Contact us' });
+      await expect(contact).toHaveAttribute('href', '/contact');
+      await expect(async () => {
+        await contact.click();
+        await expect(page).toHaveURL(/\/contact$/, { timeout: 2000 });
+      }).toPass();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    });
   });
 });
 

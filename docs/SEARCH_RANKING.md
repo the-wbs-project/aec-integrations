@@ -93,8 +93,14 @@ Five things to know before using it.
   stamping it would report a sync that never happened.
 - **No audit row is owed.** `stats_cache` is derived state (ADR 0022). Do not add one.
 - **It only fixes MISSING records.** Records that are in the index and should not be are
-  orphans, and they are the drift reconciler's job
-  (`pnpm --filter @aeci/api db:reconcile-algolia-drift`), not this one.
+  orphans, and they are the drift reconciler's job, not this one. Run the reconciler against
+  the same environment after the 08:00 sweep to confirm the drift is gone. It takes
+  `--env staging`, `--env demo` or `--env production` (demo since AECI-2023). It is a dry run
+  unless you pass `--apply`, and `--apply` on production also needs `--allow-production`:
+
+  ```
+  pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env demo
+  ```
 
 **The worked case.** Migration `0027` moved the connector-evidenced-pair population between
 tables with their ids *and* their `updated_at` verbatim. Every one of those rows landed behind
@@ -102,6 +108,16 @@ the `integrations` watermark, so the nightly window never reached them and never
 counted in the D1 membership and were absent from the index, which is the drift AECI-880
 reported: `production_integrations`, 950 indexed against 972 promoted. The check was right and
 the index was short. See `scripts/ops/2026-09-algolia-integration-watermark-reset/README.md`.
+
+**The second worked case (AECI-1867, 2026-11-17).** The same path also repairs records that are
+present but **stale**. Since AECI-1618 both builders null `logo_url` for an unclaimed listing, but
+records built before that kept their logos, because their rows' `updated_at` never moved. `/search`
+trusts the record, so it showed unclaimed logos. The audit found 434 such records in production and
+421 in staging, and none in demo. A reset of the `products` and `vendors` fields swept them at the
+next 08:00 UTC run, with `updateObject` replacing each record whole, and the audit then read 0 on
+both tiers. The run record is in the watermark-reset README. The audit is
+`scripts/ops/2026-11-algolia-unclaimed-logo-audit/audit.mjs`, and the daily `algolia_unclaimed_logo`
+data-quality check now watches for a recurrence (`ADMIN_PANEL_SPEC.md` §14.1).
 
 ---
 
@@ -136,7 +152,8 @@ The values below are quoted from `INDEX_SETTINGS` in `packages/shared/src/algoli
   6. `trades` — AECI-545; ranked above `trade_aliases` and `description` because a canonical trade name is a strong intent signal ("roofing software")
   7. `trade_aliases` — AECI-545; the flattened alias strings of the product's trades (`taxonomy_trades.aliases`), so colloquial queries ("blacktop", "glazier", "dirt work") reach the right products. **Searchable but never faceted and never displayed** — it is matching metadata, not a label.
   8. `unordered(description)` — `unordered` so word position within the long description doesn't affect relevance
-- **Faceting:** `searchable(categories)`, `searchable(audiences)`, `searchable(phases)`, `searchable(trades)`, `searchable(vendor_name)`, `integration_count`
+  9. `unordered(connected_product_names)` — AECI-2090; the names of the products this product connects, so "Procore Acumatica" finds the Sync Services that deliver that pair. Last, so a match in a product's own name or description counts more. **Searchable but never faceted, never displayed and never ranked.** See the bullet below.
+- **Faceting:** `searchable(categories)`, `searchable(audiences)`, `searchable(phases)`, `searchable(trades)`, `searchable(vendor_name)`, `integration_count`, `connector_kind`
   - **`has_api_docs` is no longer faceted (AECI-534, 2026-11-09).** It was review-app bookkeeping ("have we checked for API docs?"), not a product fact, and it was the only boolean facet. `INDEX_SETTINGS` no longer names it, `AlgoliaProductRecordSchema` no longer declares it, and neither record builder emits it (`toAlgoliaProduct`, the datatool `buildProductRecords`). The settings change reaches each index through the CI apply step (§1.1). Stored records keep the stale field until they are next rewritten. It is harmless there: nothing facets on it or renders it. The §1.2 epoch sweep for `products` rewrites them without clearing the index. `/search` dropped the facet in the same change, and a stale `?has_api_docs=` in an old link is ignored (`filtersFromParams` reads only declared attributes).
   (the §7.2 range buckets `0 / 1–10 / 11–50 / 51+` are an `ais-numeric-menu` over the bare numeric `integration_count`, not a stored field)
 - **Custom ranking:** `desc(listing_tier)`, then `desc(review_count)` (AECI-636 PR-B, 2026-09-22)
@@ -146,8 +163,20 @@ The values below are quoted from `INDEX_SETTINGS` in `packages/shared/src/algoli
   - **A seated vendor can raise this signal itself (AECI-1011, accepted risk, ruled 2026-09-22).** `POST /api/vendor/integrations` lets a seated vendor create integration rows that go live with no moderation, and each live row counts in both endpoints' `integration_count`. So until AECI-636 retires `integration_count` from the custom ranking, creating rows raises the creator's product in search. *(AECI-636 PR-B, 2026-09-22: that retirement is now in code. The lever closes in each environment once its settings apply.)* It is bounded, not closed: seats are admin-approved, every create writes an `integration.created` audit row naming the seat, and promote's twin guard stops a create from being doubled by a curated copy. It is not pay-for-placement, because the lever is a seat and not a paid tier. **AECI-636 is a hard dependency** of this acceptance (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.3a, ADR 0035).
   - **Trades add no custom-ranking signal.** The `trades` facet changes what is *findable* and *filterable*, never what ranks higher. Carrying a trade tag is a factual claim about a product's scope, not a quality or commercial signal, and boosting on it would be a placement lever — which AECi does not have (`STAGE_1_SPEC.md` §1, no pay-for-placement).
   - **Trades are sparse on purpose.** Most products carry `trades: []` (`TRADES_VOCABULARY.md` §1.1 — horizontal platforms get no tags), so an empty array is normal and must not be treated as missing data in relevance tuning.
-- **`product_role` (AECI-1086, 2026-11-09)** is the product's `application` / `connector` / `hybrid` role, copied from `products.product_role`. It is **display only**: the `/search` product card reads it to show the same `RoleBadge` chip as the `/products` tile. It is not searchable, not faceted and not in the custom ranking. A role says what a product is, not how good its listing is, so ranking on it would be a placement lever (`STAGE_1_SPEC.md` §1). `algolia.spec.ts` asserts it appears in none of the three settings lists. Both builders emit it (`toAlgoliaProduct`, the datatool `buildProductRecords`), and `algolia-builder-parity.spec.ts` asserts it on both. The record schema makes it required, as `name_sort` is, so a builder that forgets it fails the Zod parse. A role filter is AECI-1662, which adds it to `/search` and `/products` together.
+- **`product_role` (AECI-1086, 2026-11-09)** is the product's `application` / `connector` / `hybrid` role, copied from `products.product_role`. It is **display only**: the `/search` product card reads it to show the same `RoleBadge` chip as the `/products` tile. It is not searchable, not faceted and not in the custom ranking. A role says what a product is, not how good its listing is, so ranking on it would be a placement lever (`STAGE_1_SPEC.md` §1). `algolia.spec.ts` asserts it appears in none of the three settings lists. Both builders emit it (`toAlgoliaProduct`, the datatool `buildProductRecords`), and `algolia-builder-parity.spec.ts` asserts it on both. The record schema makes it required, as `name_sort` is, so a builder that forgets it fails the Zod parse. AECI-1662 filters on the connector kind below, not on the role: the epic AECI-2035 split the `connector` role into two public kinds (ruling 1), so a single "Connectors" option no longer matches the site.
   - **Existing records lack it until rewritten.** Promote stamps `updated_at`, so a re-promoted product gains the field on the next nightly sync. To rewrite every product, reset the `products` watermark per environment (§1.2), or run the AECI-825 full reindex. Until then the card treats a missing role as no chip.
+- **`connector_kind` (AECI-1662, 2026-11-24)** is the product's connector kind, `integration_platform`, `sync_service` or `null` (`STAGE_1_5_SPEC.md` §13.13). Both builders write `connectorKindFor(product_role, products.connector_kind)`, so an `application` never carries one, and neither does an unclassified connector. It is **faceted only**: the `/search` "Connector type" filter reads it, and so does the card chip ("Integration platform", "Sync Service", or "Connector" when null). Plain `connector_kind`, not `searchable()` (two values need no facet search) and not `filterOnly()` (the filter shows counts). It is not searchable and not in the custom ranking. The firewall holds: an AECi admin sets the kind (ruling 3 on AECI-2035), no vendor edit route writes it on any plan, and it orders nothing. `algolia.spec.ts` asserts the facet and its absence from `searchableAttributes` and `customRanking`. `entitlements.spec.ts` asserts that no product field capability can write it. The record schema makes it required and nullable with no default, so a builder that forgets it fails the Zod parse instead of resetting every kind on a full reindex. `algolia-builder-parity.spec.ts` asserts it on both builders.
+  - **The filter offers two options, not four.** "Integration platform" and "Sync Service". An "Application" option would select about 95% of the catalog and say nothing a buyer asked. An unclassified "Connector" option would need a sentinel value on the record, which would break the "null means no kind" contract, and it would hold one real product (Trimble AppXchange). No existing facet offers an "everything else" value either.
+  - **The same filter on `/products`.** `GET /api/products?connector_kind=` and the `/api/products/facets` `connector_kinds` group give `/products` and the browse pages the same group, with the same labels, order, counts, URL handling and clear (`API_CONTRACTS.md` §6.1). Both lists show the two kinds in vocabulary order, whatever the counts.
+  - **The admin write re-indexes by id.** `PATCH /api/admin/products/:id/connector-kind` runs the by-id sync for its product after commit, behind `dispatchHook`. Its `updated_at` stamp is the backstop for the nightly window.
+  - **Existing records lack it until rewritten.** A record without the key reads as `null`, so the card shows "Connector" and the record matches neither filter option. The per-environment step is in `docs/runbooks/catalog.md` "After a new Algolia record field". The settings change (the facet) reaches each index through the CI apply step (§1.1). It does not rewrite records.
+- **`connected_product_names` (AECI-2090, 2026-11-27)** names the products this product connects. A buyer searching for the two products they use finds the Sync Services and integration platforms that join them. It is **searchable only**: not faceted, not rendered, and not in the custom ranking.
+  - **The set.** Every endpoint of the product's live delivered rows, on both arms: `integrations.powered_by_product_id` and `connector_evidenced_pairs.connector_product_id`. The product itself is left out. This is the rule behind the hero's "Connects N products" line (`STAGE_1_5_SPEC.md` §13.6), so the record and the page agree. "Live" is `liveIntegrationWhere` / `liveEvidencedPairWhere`: not retired, not vetoed, no hidden endpoint or connector. An endpoint must also be promoted, so search never names a product that is not on the site. There is no role gate. An application with no delivered rows carries `[]`.
+  - **Order and size.** `connectedProductNamesField` in `packages/shared/src/algolia-records.ts` drops blanks and duplicates, sorts A to Z through `compareText` and cuts the list at 4,000 UTF-8 bytes (`CONNECTED_PRODUCT_NAMES_MAX_BYTES`). Algolia caps a record at 10 KB on the Build plan. The largest delivered set today is about 43 names, about 1 KB. A cut keeps the A to Z prefix and logs a warning. A cut name is no longer searchable on that record. Both builders call the helper, and `algolia-builder-parity.spec.ts` asserts the field on both.
+  - **A bag of words, not a pair.** "Procore Acumatica" also finds a connector that delivers Procore with one product and Acumatica with another. Every service that delivers the pair is found. Exact pair search needs the deferred `pairs` index (§3.4).
+  - **Freshness.** An endpoint rename never stamps the connector, and neither does a retire or veto of an `integrations` row whose connector is not an endpoint. So the nightly window also selects a product when one of its delivered rows, or an endpoint of one, was stamped inside the window (`connectedSetChangedInWindow` in `algolia-sync.ts`). An edge that LEAVES a connector is the third case: a promote re-point to another connector, or a de-route to none. No row points at the old connector after that. So promote writes an `integration.connector_moved` audit row whose `product_id` is the connector left, in the same batch, and the window selects that connector too. A by-id sync is not added. The change shows within a day, as the ranking page says.
+  - **The firewall holds.** The names are catalog facts about which products connect, and no plan buys one. They widen what a query finds and order nothing. `algolia.spec.ts` asserts the attribute is searchable only and last. `entitlements.spec.ts` runs unchanged. A vendor that adds an integration row can add a name, as a vendor that edits its trades can add a match (`how-ranking-works` 1.2).
+  - **Existing records lack it until rewritten.** Reset the `products` watermark per environment (`docs/runbooks/catalog.md` "After a new Algolia record field"). The web reader never reads the field.
 - **`name_sort` (AECI-825)** is the lowercased copy of `name` that the `products_name_asc` replica ranks on (§5a). Sort-only: never searchable, never faceted, never rendered.
 - **`listing_tier` (AECI-636) is the first custom-ranking signal.** It is a coarse listing-completeness tier: `2`, `1`, or the attribute omitted. It replaced `integration_count` in the custom ranking in AECI-636 PR-B (2026-09-22). Every environment's records were backfilled to full coverage on 2026-09-21 and 2026-09-22, before the settings change. The rule, from `productListingTier` in `packages/shared/src/listing-tier.ts`:
 
@@ -198,6 +227,9 @@ The values below are quoted from `INDEX_SETTINGS` in `packages/shared/src/algoli
 - **Custom ranking:** `desc(listing_tier)` alone (AECI-636 PR-B, 2026-09-22)
   - *Rationale:* a complete vendor profile breaks textual ties. `listing_tier` is content only and unrelated to plans (§3.1). There is no second signal.
   - **Previously `desc(integration_count)`, then `desc(product_count)`.** Both counts stay on the record and stay facets. They only left `customRanking`.
+- **Vendor integration counts changed to reach (AECI-1897).** After the deploy, reset the `vendors` watermark (§1.2) in each environment, or run a full vendor reindex. The watermark sweep runs at the next 08:00 UTC sync and keeps search serving, so prefer it. Existing records keep the built-by count until they are rewritten. The nightly window does not reach a vendor whose row did not change.
+- **Who refreshes a vendor's count.** A vendor or admin edge write re-indexes the vendors of every product the edge touches, by id (`syncIndexTargets` with `vendorsOfProducts`). The retract lanes cannot: they write through `wrangler d1 execute` and have no Drizzle handle. So `ops:retract-product` and the retraction consumer stamp `vendors.updated_at` on those vendors instead, in the same write as the deletes, and the 08:00 sync rewrites them (AECI-2193). The stamp is the database clock at the write, and never at or behind the stored `vendors` watermark (`VENDOR_FRESHNESS_STAMP_SQL`). A CLI-side timestamp could fall before a sync's cutoff while the row was still invisible to that sync, and the sync would then step past it. Their search count is up to a day stale after a retract, not stale until something else touches the vendor. The stamp also moves those vendors' sitemap `<lastmod>` and their place in the public `sort=updated` vendor order. That is intended, because their count changed. It is the opposite of the writers that hold `updated_at` on purpose (`vendor-legal-name.ts`, `brand-asset-removal.ts`), which change nothing a visitor sees.
+- **Who refreshes an endpoint product's count (AECI-2249).** A retract that deletes an edge also moves `integration_count` on the products at its other end, and on a pair's connector. `ops:retract-product` recomputes that count in the same batch as the deletes. It reuses the count reconciler's `--fix` statement (`recomputeSql`), so there is no new count expression to keep in lockstep. It then stamps those products' `updated_at` with `PRODUCT_FRESHNESS_STAMP_SQL`. That is the same rule as the vendor stamp, against the `products` watermark. The 08:00 sync rewrites their records, so `desc(integration_count)` ranks on the new value within a day. The stamp also moves their sitemap `<lastmod>` and their place in the public `sort=updated` product order. That is intended, because their count changed. The run also deletes every deleted integration and pair record from `<env>_integrations` itself. `db:reconcile-counts --fix` still does not stamp `updated_at`, so drift it repairs for another cause keeps a stale search record until the product is next touched.
 - **`company_name_sort` (AECI-825)** is the lowercased copy of `company_name` that the `vendors_name_asc` replica ranks on (§5a). Sort-only: never searchable, never faceted, never rendered.
 - **`listing_tier` (AECI-636)** is on the vendor record too, with the same meaning and the same omission rule as §3.1. It ranks vendors since AECI-636 PR-B. Its inputs are company name, description, headquarters, website and logo, via `vendorListingTier`. `verified` is deliberately not one of them.
 - **`verified` is no longer on the vendor record (AECI-1266, 2026-10-12).** It was denormalized there by AECI-529 for a search-card badge that no card rendered after AECI-1131. A public field still told anyone reading the Algolia response which vendors are on a paid plan, so AECI-1266 removed it. `AlgoliaVendorRecordSchema` no longer declares it, and neither record builder emits it: `toAlgoliaVendor` and the datatool full reindex's `buildVendorRecords`. `apps/api/src/lib/algolia-builder-parity.spec.ts` still builds the same rows through both builders and asserts the product and vendor records are strictly equal. Stored records lose the field on their next push, because `saveObjects` replaces whole records. A full reindex is optional: every stored value is `false` today, since no production vendor is on Managed. `INDEX_SETTINGS` may never name it either, and `entitlements.spec.ts` still asserts that (§1).
@@ -237,12 +269,35 @@ The values below are quoted from `INDEX_SETTINGS` in `packages/shared/src/algoli
   > **`direction` on the record is `one-way | bidirectional`, and stays that way (AECI-921).** The
   > D1 column it comes from now stores `a_to_b | b_to_a | both`; both writers of this index —
   > `toAlgoliaIntegration` in the Worker and `buildIntegrationRecords` in `apps/datatool` — collapse
-  > it on the way out, and they must keep agreeing or the drift guard reports every integration
-  > record as stale forever. A facet is **context-free**: with no product to read the arrow
+  > it on the way out, and they must keep agreeing. The drift check (`apps/api/src/lib/algolia-drift.ts`)
+  > counts records only, so it cannot see two writers disagree about a field. The guard is
+  > `apps/api/src/lib/algolia-builder-parity.spec.ts`, which builds every integrations record
+  > through both writers and requires them equal (AECI-1939). A facet is **context-free**: with no product to read the arrow
   > against, `a_to_b` names nothing a searcher can act on, and carrying both arrows would show
   > "One-way" twice, split by an endpoint ordering the reader cannot see. `presentedDirection()`
   > in `packages/shared/src/integration-context.ts` is the single rule. (The integrations tab is
   > still hidden — `STAGE_1_SPEC.md` §7.5 — so this facet is not currently reachable in the UI.)
+- **Record shape** (`AlgoliaIntegrationRecordSchema`, `packages/shared/src/algolia-records.ts`):
+  `objectID`, `source_product_name`, `source_product_slug`, `target_product_name`,
+  `target_product_slug`, `mechanism_kind`, `mechanism_name`, `direction`, `description`,
+  `mechanism_rank`. The record carries no logo, vendor or stored-direction field.
+- **Orientation (AECI-1939): on a `one-way` record, `source_*` is the product that sends.** The
+  record's `direction` cannot say which way, so the endpoint order is where the flow lives. Both
+  row kinds follow one rule in both writers. A stored `b_to_a` row has its endpoints swapped on
+  the way out. `a_to_b`, `both` and null keep the stored order, and a `bidirectional` or null
+  record makes no claim about which end sends. For an `integrations` row that is
+  `toAlgoliaIntegration` and the integrations arm of `buildIntegrationRecords`. For a
+  connector-evidenced pair it is `toAlgoliaEvidencedPair` and the evidenced arm, which always
+  re-oriented the canonical pair. Before AECI-1939 an `integrations` row kept its stored order,
+  so a `b_to_a` row named the receiver as the source (prod: Amazon QuickSight and Amazon Redshift,
+  where Redshift sends). The searchable-attribute order above and the two product facets read
+  the same oriented fields. `objectID` and the `direction` vocabulary did not change. The
+  `/search` integration card draws `→` only on a one-way record, `⇄` on a bidirectional one and
+  a neutral `·` otherwise, and states the flow with `pairFlowSentence`.
+- **Rolling out an orientation change.** The 08:00 sync is watermarked on each row's
+  `updated_at`, so a writer change reaches only rows touched after it deploys. Existing records
+  change only after an `integrations` watermark reset in each environment (§1.2), or a full
+  datatool reindex.
 - **Custom ranking:** `desc(mechanism_rank)` — see §4 for what `mechanism_rank` encodes.
 - **Membership (AECI-1010):** an `integrations` row is in the index when both endpoints are
   promoted **and it is live**: `retired_at IS NULL`, and since AECI-1238 no endpoint or connector
@@ -251,10 +306,11 @@ The values below are quoted from `INDEX_SETTINGS` in `packages/shared/src/algoli
   arm is the exact complement on both tables (either endpoint unpromoted, or retired), so the
   08:00 sync removes a retired record and the 09:00 orphan sweep is only the backstop. The drift
   counter, both orphan id sets and the datatool rebuild apply the same rule. A retire also
-  re-indexes the integration, both product records (and the connector's, for a pair) and the
-  owner's vendor record by id right after commit. Retire changes no ranking signal's meaning:
-  it lowers `integration_count` on both products and the owner vendor, exactly as the edge being
-  gone would. `STAGE_1_5_SPEC.md` §13.5 holds the asserted site list.
+  re-indexes the integration, both product records (and the connector's, for a pair), the
+  owner's vendor record and the record of every vendor of those products, by id right after
+  commit. Retire changes no ranking signal's meaning: it lowers `integration_count` on both
+  products and on every vendor whose product the edge touched, exactly as the edge being gone
+  would. The vendor count is reach since AECI-1897. `STAGE_1_5_SPEC.md` §13.5 holds the asserted site list.
 
 ### 3.4 `pairs` (deferred to Stage 2, AECI-298)
 
@@ -390,7 +446,7 @@ After the textual-relevance criteria (typo…exact), ties resolve by each index'
 
 **`integration_count` changed meaning in AECI-721, on both indices.** It now counts delivered edges **regardless of which table holds them** — `integrations` plus `connector_evidenced_pairs` — and, per `STAGE_1_5_SPEC.md` §12.5 option B, a connector counts the edges it *powers*, not only the ones it terminates. Endpoint products' counts are unchanged by construction (a delivered-via-connector edge already counted for both endpoints); **connector products' counts rise** — in production Agave ERP Sync goes 0 → 12.
 
-That lifted connectors up `desc(integration_count)` here, in the `integration_count` numeric facet (§7.2), and in **both** `integration_count_desc` sort replicas (§5a). *(AECI-636 PR-B, 2026-09-22: the ranking and replica halves no longer hold. `integration_count` left both `customRanking` lists and both replicas were retired. Only the facet half still applies.)* The vendor rule is a *different* expression — a subquery on `built_by_vendor_id` — and gained the same second table, so connector vendors' counts do not collapse. This is the correction §13.5 records against AECI-708's "no ranking change" cross-reference: true of Addendum C in isolation, false of option B.
+That lifted connectors up `desc(integration_count)` here, in the `integration_count` numeric facet (§7.2), and in **both** `integration_count_desc` sort replicas (§5a). *(AECI-636 PR-B, 2026-09-22: the ranking and replica halves no longer hold. `integration_count` left both `customRanking` lists and both replicas were retired. Only the facet half still applies.)* The vendor rule is a *different* expression — a subquery on `built_by_vendor_id` — and gained the same second table, so connector vendors' counts do not collapse. *(AECI-1897, 2026-11-23: the vendor rule is now reach, the distinct live edges touching any of the vendor's visible products, on both tables. The facet buckets shift up for large vendors. Ranking does not move, because `integration_count` is in no custom ranking.)* This is the correction §13.5 records against AECI-708's "no ranking change" cross-reference: true of Addendum C in isolation, false of option B.
 
 When records tie on the full `customRanking` list, Algolia falls back to the records' internal order in the index — not stable or meaningful, so it must not be relied on for deterministic ordering.
 
@@ -492,12 +548,37 @@ Search quality is a continuous concern, not a launch-day deliverable. This is th
 
 **Roll out.** Every change is code: edit `INDEX_SETTINGS` / `MECHANISM_RANK` in `packages/shared/src/algolia.ts`, update the matching section of this doc in the same PR, and let `applyIndexSettings()` push it through the per-environment path in §1.1 (CI applies settings for staging, demo and production; there is no preview tier). `algolia.spec.ts` must be updated to assert the new settings. Prefer Algolia A/B testing (two index configurations) to validate a ranking change against live metrics before making it the default, rather than flipping production ranking blind.
 
+**A change the ranking page describes bumps that page's version (AECI-1621).** `/docs/trust/how-ranking-works` is a versioned page: the Terms link it, so it is a promise (§7a). If a ranking change makes any sentence on that page false, the same PR edits the page, bumps its version, adds the new version file and adds a line to its `## Versions` list. A spec fails any edit to the page until the version moves. The old version stays readable at `/docs/trust/how-ranking-works/v<version>`. How to bump it is in `apps/web/src/content/README.md`. A change that alters what the page promises is a `decision` under `LEGAL_IMPACT_REVIEW.md`, so Chris rules before it is built. *As built 2026-11-18 (AECI-1363, legal branch 6):* version 1.1 is current. It added an "A product page" section that states the order of each list on a product page, so changing one of those orders also bumps the page. *On the redesign branch (sync 6, 2026-11-18):* version 1.2 is current. It adds the Browse menu, Similar products, the long-list category groups, the hero's partner-category list and the empty pair page's closest matches. Its wording waits for Chris's approval on AECI-1894.
+
 **Evaluating a lever before there is enough data.** The full loop above runs on real query data — that is [AECI-283](https://linear.app/aec-integrations/issue/AECI-283), unblocked since go-live ([AECI-247](https://linear.app/aec-integrations/issue/AECI-247), 2026-07-03) but only actionable once launch traffic has accumulated meaningful Algolia analytics. Until then, the dev-only **`/preview/search-relevance`** harness ([AECI-286](https://linear.app/aec-integrations/issue/AECI-286)) ranks a curated AEC fixture set under the candidate levers above (Baseline, Ratings-forward, Coverage-weighted, and a tunable Balanced blend) so the trade-offs can be *seen and felt* before any `INDEX_SETTINGS` change. It is a **client-side model** of `customRanking`, not Algolia: a deterministic token-overlap text score stands in for Algolia's textual ranking, the lexicographic strategies mirror the real "signals only break textual ties" model, and the weighted strategies illustrate a best-match alternative where signals can override text. The pure logic lives in `apps/web/src/app/preview/search-relevance/ranking-strategies.ts` (unit-tested); the surface itself is covered by `apps/web/e2e/preview-search-relevance.spec.ts` (reorder behavior + axe). It touches no production setting and is production-blocked by `isPreviewPath`. *(AECI-636 PR-B, 2026-09-22: its Baseline strategy now models the new production `customRanking`.)*
+
+---
+
+## 7a. Substantiation and retention (AECI-1621)
+
+The Terms say "Payment never changes the order in which products are listed or returned in search" (since 2026-11-26, AECI-2230, counsel ruling 65). Under Florida's unfair trade practices law (FDUTPA, Fla. Stat. 501.204) that claim is defended with records held when it was made (counsel Q23, `LEGAL_COUNSEL_RECORD.md`). This section lists every such record and where it lives. **Each one is kept at least four years**, the limitations period counsel named, and longer under a litigation hold (`runbooks/legal.md` "Litigation hold notice").
+
+| Record | Where it lives | How it is kept |
+|---|---|---|
+| Ranking code, and the input list that shows a plan is not an input | `packages/shared/src/algolia.ts` (`INDEX_SETTINGS`), `packages/shared/src/listing-tier.ts` (`PRODUCT_LISTING_TIER_INPUTS`, `VENDOR_LISTING_TIER_INPUTS`), `apps/api/src/lib/sort.ts`, and this document | git, every version with its date. The change log is the git history plus this doc, which changes in the same PR (§1, §7) |
+| Tests for "plans do not affect ranking, placement or review publication" | `packages/shared/src/entitlements.spec.ts` (the seven assertions, `STAGE_2_PAID_TIERS_SPEC.md` §3.2), `algolia.spec.ts`, `apps/api/src/lib/ranking-firewall.spec.ts`, `review-reply-ranking-firewall.spec.ts` | git. The tests can be re-run at any commit. GitHub keeps CI run logs for its own retention period, not four years |
+| The paid-plan capability list | `CAPABILITIES` and `TIER_CAPABILITIES` in `packages/shared/src/entitlements.ts` | git |
+| Each version of the Terms and the paid-plan agreement | `/legal/*` and its archives, `legal_versions` (`ADMIN_PANEL_SPEC.md` §5.22, ADR 0054) | Versioned pages and the published-version table. Never deleted |
+| Manual ranking and moderation actions, with actor and reason | `audit_log` (`STAGE_1_SPEC.md` §26) | Four years after the action, longer while a litigation hold is open (§26.6, AECI-1638). The legal retention prune deletes it after that. An account deletion nulls the actor id, and the action stays |
+| Moderation records, the same standard for every vendor | `reviews` and its moderation columns, the moderation audit rows | D1, with the audit rows above |
+| Ranking snapshots before and after a plan starts or ends | `plan_change_snapshots` (`DATABASE_SCHEMA.md` §9.16) and the JSON objects under `evidence/plan-snapshots/` in each `UPLOADS` bucket (`ANALYTICS.md` §11d, ADR 0056) | 4-year R2 bucket lock on `evidence/`. Nobody can delete or overwrite an object |
+| The public ranking page, every version | `/docs/trust/how-ranking-works` and its archive `/docs/trust/how-ranking-works/v<version>` | Each version is a file in git and an archived page. A change bumps the version (§7) |
+
+**What a snapshot holds.** Each plan start or end on a product writes two snapshots: one at the event, and one 30 days later, which shows a cancellation caused no later demotion. Each holds the product's `listing_tier` and its inputs, its search record as the sync would write it, its review count, ratings, creation date and integration count, and its position and list size in `/products`, each taxonomy page it is on, and the home "most integrated" list. Positions use the public list queries against the live D1 catalog at `taken_at`; they do not read cached page responses. **They do not record an Algolia search position.** The `created_desc` replica shares the Newest sort, but its timestamps are whole seconds and its ties read `listing_tier` and review count, while D1 uses the full stored timestamp and `id`. The index can also lag D1 (§6). No live Algolia query is made (ADR 0056). The saved `algolia_record` is what the sync would write at `taken_at`, not a read of the stored index record. A snapshot holds no personal data. It also records whether a plan is live now, as context. The modules that build it are kept outside the ranking firewall's file names for that reason (`STAGE_2_PAID_TIERS_SPEC.md` §3.2).
+
+**Pulling the evidence.** `runbooks/legal.md` "Pull the ranking evidence for a product".
 
 ---
 
 ## 8. Cross-references
 
+- `/docs/trust/how-ranking-works` — the public ranking page the Terms link (`apps/web/src/content/docs/trust/how-ranking-works.md`). Versioned since AECI-1621: each version is archived at `/docs/trust/how-ranking-works/v<version>`, and a change this doc describes bumps it (§7).
+- §7a — the substantiation records and their four-year retention; ADR 0056 for the plan-change snapshots.
 - `STAGE_1_SPEC.md` §7 — Search section; §7.1 record shapes, §7.2 faceting, §7.3 (the stub this doc fulfills), §7.4 sync strategy, §7.5 InstantSearch, §7.6 per-locale indexes.
 - `packages/shared/src/algolia.ts` — `INDEX_SETTINGS`, `MECHANISM_RANK`, `mechanismRank()`, `indexSettingsFor()`, `applyIndexSettings()` (the operative configuration).
 - `packages/shared/src/algolia-records.ts` — Zod record schemas (fields available to rank/facet on).

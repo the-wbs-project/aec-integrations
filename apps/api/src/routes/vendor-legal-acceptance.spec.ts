@@ -9,8 +9,10 @@
 import {
   AcceptLegalVersionResponseSchema,
   ApiErrorCode,
+  LEGAL_IN_FORCE_MAPS,
   LEGAL_POLICY_CURRENT_VERSIONS,
   PLANS_PAGE_CURRENT_VERSION,
+  type LegalInForceMaps,
   portalAcceptanceLabel,
   VendorLegalAcceptanceResponseSchema,
 } from '@aeci/shared';
@@ -102,12 +104,12 @@ afterEach(() => t.dispose());
 async function publish(over: Partial<typeof legalVersions.$inferInsert> = {}) {
   await t.db.insert(legalVersions).values({
     document: 'vendor_terms',
-    version: '1.4',
+    version: '1.5',
     effectiveAt: PAST,
     summaryJson: JSON.stringify(['The liability cap names the fees paid.']),
     material: true,
     requiresAcceptance: false,
-    pdfKey: 'legal/vendor-terms/v1.4.pdf',
+    pdfKey: 'legal/vendor-terms/v1.5.pdf',
     pdfSha256: 'a'.repeat(64),
     pdfBytes: 1000,
     publishedBy: u(900),
@@ -128,7 +130,11 @@ async function acceptanceOf(version: string, document = 'vendor_terms', vendorId
   });
 }
 
-function app(auth: AuthzVariables['auth'], factory: DbFactory = t.factory) {
+function app(
+  auth: AuthzVariables['auth'],
+  factory: DbFactory = t.factory,
+  maps: LegalInForceMaps = LEGAL_IN_FORCE_MAPS,
+) {
   const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
   a.onError(errorHandler());
   a.use('*', async (c, next) => {
@@ -141,7 +147,7 @@ function app(auth: AuthzVariables['auth'], factory: DbFactory = t.factory) {
   );
   a.post(
     '/api/vendor/legal-acceptance',
-    createAcceptLegalVersionHandler(factory, () => NOW),
+    createAcceptLegalVersionHandler(factory, () => NOW, maps),
   );
   return a;
 }
@@ -163,7 +169,7 @@ async function read(auth = seat(OWNER)) {
 
 const acceptBody = (over: Record<string, unknown> = {}) => ({
   document: 'vendor_terms',
-  version: '1.4',
+  version: '1.5',
   accepted: true,
   signer_title: 'Head of Partnerships',
   company_legal_name: 'Bentley Systems, Inc.',
@@ -234,12 +240,12 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
     expect(body.pending).toEqual([
       {
         document: 'vendor_terms',
-        version: '1.4',
+        version: '1.5',
         mode: 'required',
         effective_at: '2027-03-31T12:00:00.000Z',
         in_force: true,
         summary: ['The liability cap names the fees paid.'],
-        page_path: '/legal/vendor-terms/v1.4',
+        page_path: '/legal/vendor-terms/v1.5',
       },
     ]);
   });
@@ -252,7 +258,7 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
   });
 
   it('another vendor is not blocked by this one', async () => {
-    await acceptanceOf('1.4', 'vendor_terms', OTHER);
+    await acceptanceOf('1.5', 'vendor_terms', OTHER);
     expect((await read(seat(OTHER_OWNER, OTHER))).body).toMatchObject({ blocked: false });
   });
 
@@ -260,14 +266,14 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
     const { status, body } = await accept();
     expect(status).toBe(201);
     AcceptLegalVersionResponseSchema.parse(body);
-    expect(body).toMatchObject({ document: 'vendor_terms', version: '1.4' });
+    expect(body).toMatchObject({ document: 'vendor_terms', version: '1.5' });
     expect(body.state).toMatchObject({ blocked: false, pending: [] });
 
     const [row] = await portalRows();
-    const label = portalAcceptanceLabel('vendor_terms', '1.4', 'Bentley');
+    const label = portalAcceptanceLabel('vendor_terms', '1.5', 'Bentley');
     expect(row).toMatchObject({
       document: 'vendor_terms',
-      version: '1.4',
+      version: '1.5',
       source: 'portal',
       email: '100@bentley.example',
       profileId: OWNER,
@@ -284,7 +290,7 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
       plansPageVersion: null,
     });
     expect(label).toBe(
-      'I have read and accept the Vendor Terms, version 1.4, on behalf of Bentley, and I am authorized to bind that company.',
+      'I have read and accept the Vendor Terms, version 1.5, on behalf of Bentley, and I am authorized to bind that company.',
     );
     // Not until the Privacy Policy names this acceptance (`PORTAL_RECORDS_EVIDENCE`).
     expect(PORTAL_RECORDS_EVIDENCE).toBe(false);
@@ -368,20 +374,20 @@ describe('required mode: a draft-only company and a version in force (ruling 24)
 describe('optional mode', () => {
   it('prompts a covered owner for a newer Vendor Terms version that needs acceptance', async () => {
     await publish();
-    await publish({ version: '1.5', effectiveAt: FUTURE, requiresAcceptance: true });
-    await acceptanceOf('1.4');
+    await publish({ version: '1.6', effectiveAt: FUTURE, requiresAcceptance: true });
+    await acceptanceOf('1.5');
     expect((await read()).body).toMatchObject({
       blocked: false,
-      pending: [expect.objectContaining({ version: '1.5', mode: 'optional', in_force: false })],
+      pending: [expect.objectContaining({ version: '1.6', mode: 'optional', in_force: false })],
     });
     // A member seat is not prompted.
     expect((await read(seat(MEMBER))).body).toMatchObject({ blocked: false, pending: [] });
-    const { status, body } = await accept(acceptBody({ version: '1.5' }));
+    const { status, body } = await accept(acceptBody({ version: '1.6' }));
     expect(status).toBe(201);
     expect(body.state.pending).toEqual([]);
   });
 
-  describe('the Managed plan agreement', () => {
+  describe('the Managed Plan Agreement', () => {
     beforeEach(async () => {
       await publish({ document: 'managed_plan', version: '1.2', pdfKey: 'legal/m/v1.2.pdf' });
       await publish({
@@ -464,5 +470,53 @@ describe('the signer name and the Stripe billing flag (AECI-1677 review)', () =>
       .where(eq(billingAccounts.id, account));
     expect((await read()).body.stripe_billing).toBe(true);
     expect((await read(seat(MEMBER))).body.stripe_billing).toBe(false);
+  });
+});
+
+// AECI-1969 (ruling 54): a policy switches only once published, so the portal acceptance must
+// read the published rows. With the build constants alone it would record the old version
+// from the effective moment until bump day.
+describe('POST /api/vendor/legal-acceptance: the policy versions in force (AECI-1969)', () => {
+  const POLICY_DAY = '2027-03-31';
+  const MAPS: LegalInForceMaps = {
+    ...LEGAL_IN_FORCE_MAPS,
+    policyUpcoming: { listing_accuracy: { version: '1.1', effectiveOn: POLICY_DAY } },
+  };
+  const post = async (maps: LegalInForceMaps) => {
+    const res = await app(seat(OWNER), t.factory, maps).request(
+      '/api/vendor/legal-acceptance',
+      {
+        method: 'POST',
+        body: JSON.stringify(acceptBody()),
+        headers: { 'content-type': 'application/json' },
+      },
+      TEST_ENV,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(201);
+    const [row] = await t.db
+      .select()
+      .from(agreementAcceptances)
+      .where(eq(agreementAcceptances.source, 'portal'));
+    return row!;
+  };
+
+  it('records the published policy version once its moment has passed', async () => {
+    await publish();
+    await publish({
+      document: 'listing_accuracy',
+      version: '1.1',
+      effectiveAt: PAST,
+      pdfKey: 'legal/listing-accuracy/v1.1.pdf',
+    });
+    const row = await post(MAPS);
+    expect(row.listingAccuracyVersion).toBe('1.1');
+    expect(row.reviewGuidelinesVersion).toBe(LEGAL_POLICY_CURRENT_VERSIONS.review_guidelines);
+  });
+
+  it('keeps the build version when the policy version was never published', async () => {
+    await publish();
+    const row = await post(MAPS);
+    expect(row.listingAccuracyVersion).toBe(LEGAL_POLICY_CURRENT_VERSIONS.listing_accuracy);
   });
 });

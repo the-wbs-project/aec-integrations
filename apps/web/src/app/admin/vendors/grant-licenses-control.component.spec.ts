@@ -163,7 +163,7 @@ describe('GrantLicensesControl', () => {
   it('says a grant starts nothing until accepted, and has no heading or live region of its own', async () => {
     const { el } = await setup(makeApiMock());
     expect(el.textContent).toContain('A grant starts nothing on its own.');
-    expect(el.textContent).toContain('until an owner seat accepts the Managed plan agreement');
+    expect(el.textContent).toContain('until an owner seat accepts the Managed Plan Agreement');
     expect(el.textContent).toContain('the vendor chooses which products they go on');
     const control = el.querySelector('aec-grant-licenses-control')!;
     expect(control.querySelector('h1, h2, h3, h4, [role="status"]')).toBeNull();
@@ -263,19 +263,14 @@ describe('GrantLicensesControl', () => {
     expect(field(el, 'quantity').getAttribute('aria-invalid')).toBe('true');
   });
 
-  it('warns on a pure connector vendor and stays enabled', async () => {
-    const api = makeApiMock({
-      warnings: [{ code: 'pure_connector_vendor', message: 'server text' }],
-    });
-    const { el, refresh } = await setup(api, true);
+  // AECI-2044: the note says only a Sync Service can hold one. The API decides.
+  it('notes a pure connector vendor and stays enabled', async () => {
+    const { el, refresh } = await setup(makeApiMock(), true);
     await openAndFill(el, refresh);
     expect(el.textContent).toContain('Every product this vendor owns is a connector.');
+    expect(el.textContent).toContain('Only a Sync Service can hold a subscription');
+    expect(el.textContent).not.toContain('not settled yet');
     expect(button(el, 'Grant the subscriptions').disabled).toBe(false);
-    button(el, 'Grant the subscriptions').click();
-    await refresh();
-    expect(el.querySelector('[data-testid="grant-licenses-warning"]')?.textContent).toContain(
-      'Granted to a vendor whose every product is a connector.',
-    );
   });
 
   it('announces a replay as nothing changed', async () => {
@@ -327,6 +322,42 @@ describe('GrantLicensesControl', () => {
     button(el, 'Grant the subscriptions').click();
     await refresh();
     expect(el.querySelector('[role="alert"]')?.textContent).toContain(text);
+  });
+
+  // AECI-1989: opening, cancelling and submitting each remove or disable the button
+  // the operator pressed. Each test asserts where focus lands, so it never falls to <body>.
+  describe('focus (AECI-1989)', () => {
+    const active = () => document.activeElement as HTMLElement | null;
+
+    it('opening focuses the quantity, and Cancel returns to the open button', async () => {
+      const { el, refresh } = await setup(makeApiMock());
+      button(el, 'Grant subscriptions').click();
+      await refresh();
+      expect(active()).toBe(field(el, 'quantity'));
+
+      button(el, 'Cancel').click();
+      await refresh();
+      expect(active()).toBe(button(el, 'Grant subscriptions'));
+    });
+
+    it('a grant returns focus to the open button', async () => {
+      const { el, refresh } = await setup(makeApiMock());
+      await openAndFill(el, refresh);
+      button(el, 'Grant the subscriptions').click();
+      await refresh();
+      expect(active()).toBe(button(el, 'Grant subscriptions'));
+    });
+
+    it('a refused grant focuses its message', async () => {
+      const api = makeApiMock();
+      api.grantLicenses.mockRejectedValue(new HttpErrorResponse({ status: 409 }));
+      const { el, refresh } = await setup(api);
+      await openAndFill(el, refresh);
+      button(el, 'Grant the subscriptions').click();
+      await refresh();
+      expect(active()?.getAttribute('role')).toBe('alert');
+      expect(active()?.textContent).toContain('reopen the form');
+    });
   });
 
   describe('the recorded signed deal (AECI-1615)', () => {
@@ -448,5 +479,37 @@ describe('GrantLicensesControl', () => {
         '3 subscriptions granted to Bentley. Active: recorded signed deal. None is on a product yet.',
       );
     });
+  });
+});
+
+describe('GrantLicensesControl on the console recipe (AECI-2124)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+  const escape = (target: Element) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  it('draws no box of its own: a secondary opener and a primary confirm', async () => {
+    const { el, refresh } = await setup(makeApiMock());
+    const root = el.querySelector('[data-testid="grant-licenses"]')!;
+    expect(root.className).not.toContain('border');
+    expect(root.className).not.toContain('rounded');
+    expect(button(el, 'Grant subscriptions').className).toContain('aec-btn-secondary');
+    button(el, 'Grant subscriptions').click();
+    await refresh();
+    expect(button(el, 'Grant the subscriptions').className).toContain('bg-(--accent-primary)');
+    // The signed-deal disclosure draws its chevron from the icon set, not an inline svg.
+    const deal = el.querySelector('[data-testid="grant-deal-toggle"]')!;
+    expect(deal.querySelector('aec-icon')).not.toBeNull();
+    expect(deal.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('Escape closes the form and returns focus to "Grant subscriptions"', async () => {
+    const { el, refresh } = await setup(makeApiMock());
+    button(el, 'Grant subscriptions').click();
+    await refresh();
+    expect(document.activeElement).toBe(field(el, 'quantity'));
+    escape(field(el, 'quantity'));
+    await refresh();
+    expect(el.querySelector('form')).toBeNull();
+    expect(document.activeElement).toBe(button(el, 'Grant subscriptions'));
   });
 });

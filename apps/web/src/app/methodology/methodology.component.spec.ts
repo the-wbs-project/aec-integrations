@@ -61,6 +61,31 @@ describe('MethodologyPage', () => {
     ]);
   });
 
+  it('puts the hero on the one Bone band and the article on the page wrap (AECI-1800)', () => {
+    const { host } = setup();
+    const bands = host.querySelectorAll('aec-bone-band');
+    expect(bands).toHaveLength(1);
+    expect(bands[0].querySelector('h1')).not.toBeNull();
+    const article = host.querySelector('article.aec-prose');
+    expect(article?.classList).toContain('max-w-[70ch]');
+    expect(article?.parentElement?.classList).toContain('max-w-[1328px]');
+    // The h1 is the Headline role: no size utility the unlayered h1 rule would kill.
+    expect(host.querySelector('h1')?.className).not.toMatch(/text-\d?xl/);
+  });
+
+  // AECI-1720 layout pass: the "On this page" list beside the 70ch article.
+  it('lists the page headings beside the article, linked to their ids', () => {
+    const { host } = setup();
+    const article = host.querySelector('article.aec-prose')!;
+    const h2s = Array.from(article.querySelectorAll('h2'));
+    const toc = host.querySelector('aec-page-toc')!;
+    expect(toc.parentElement).toBe(article.parentElement);
+    const links = Array.from(toc.querySelectorAll('nav a'));
+    expect(links.map((a) => a.textContent?.trim())).toEqual(h2s.map((h) => h.textContent?.trim()));
+    expect(links[0]?.getAttribute('href')).toMatch(/^\/.*#what-we-list-and-why$/);
+    expect(article.querySelector('#what-we-list-and-why')?.tagName).toBe('H2');
+  });
+
   it('describes all four agreement states using the labels the badge actually renders', () => {
     const { host } = setup();
     const text = host.textContent ?? '';
@@ -158,10 +183,39 @@ describe('MethodologyPage', () => {
       // AECI-1663 (ruling 14): no plan is asked for, so the Managed clause is gone.
       expect(text).not.toContain('but only while it holds a Managed plan');
       expect(text).toContain('It cannot change how the integration is delivered.');
-      // Decision 9 still holds for create and own links.
-      expect(text).toContain(
+      // Decision 9 still holds for own links, and for create except a Sync Service
+      // (AECI-2040, ruling 7 on AECI-2035).
+      expect(text).not.toContain(
         'No vendor can add one of these integrations or put its own links on one.',
       );
+      expect(text).toContain('A Sync Service can add the integrations it delivers');
+      expect(text).toContain('no vendor can put its own links on one.');
+    });
+
+    it("states a product vendor's three rights on a Sync Service integration (AECI-2042)", () => {
+      const text = setup().host.textContent ?? '';
+      expect(text).toContain('the vendor of either product can remove it from its product');
+      expect(text).toContain('It cannot restore the integration or add it again.');
+      expect(text).toContain('It stays listed while we check');
+      expect(text).toContain('report one wrong data row');
+    });
+
+    it('states ruling 66: a fixed reason, notice, three grounds, no neutrality wording (AECI-2192)', () => {
+      const text = setup().host.textContent ?? '';
+      expect(text).toContain('even when the listing is accurate');
+      expect(text).toContain('choose its reason from a fixed list');
+      expect(text).toContain("with the vendor's reason and how to object");
+      expect(text).toContain('We answer an objection within five business days of receiving it.');
+      // AECI-2139: AECi corrects the one flow. The rest of the integration stays listed.
+      expect(text).toContain('it maintains the data rows. If a public source we can verify');
+      expect(text).toContain('The rest of the integration stays listed.');
+      expect(text).toContain('it cannot undo the correction');
+      expect(text).not.toContain('we cannot change one');
+      expect(text).toContain('on three grounds only');
+      expect(text).toContain('plainly false on its face');
+      expect(text).toContain('We tell both vendors why.');
+      expect(text).not.toContain('We do not review the removal');
+      expect(text.toLowerCase()).not.toContain('neutral');
     });
 
     it('says a hide keeps the data and is not a finding (AECI-1238)', () => {
@@ -180,10 +234,12 @@ describe('MethodologyPage', () => {
     it('does not add ownership to the paid-plan list (decision 15: a seat is the gate)', () => {
       const { host } = setup();
       const text = host.textContent ?? '';
-      // The Managed list is exactly two items (the Free edits sit in the
+      // The Managed list is exactly one item (the Free edits sit in the
       // sentence before it, AECI-1219, the reply item left with AECI-1590
       // because every claimed plan can reply, the account-label item went with
-      // the label, AECI-1264, and AECI-1263 dropped version history), and
+      // the label, AECI-1264, AECI-1263 dropped version history, and the
+      // confirm-or-dispute item left with AECI-2038, because every claimed plan
+      // can confirm), and
       // claiming, editing, contesting and replying are seat-gated, so none of
       // them may appear in it.
       const planList = Array.from(host.querySelectorAll('li'))
@@ -191,7 +247,11 @@ describe('MethodologyPage', () => {
         .filter((line) =>
           /^(which other product details a vendor may edit|whether (a vendor|the))/.test(line),
         );
-      expect(planList).toHaveLength(2);
+      expect(planList).toHaveLength(1);
+      expect(planList.join(' ')).not.toMatch(/confirm|dispute/i);
+      expect(text).toContain(
+        'Every claimed vendor can also confirm or dispute the data its integrations move, on any plan.',
+      );
       expect(planList.join(' ')).not.toMatch(/reply/i);
       expect(planList.join(' ')).not.toMatch(/label/i);
       expect(planList.join(' ')).not.toMatch(/claim an integration|contest/i);
@@ -202,7 +262,11 @@ describe('MethodologyPage', () => {
   it('states the no-pay-for-placement rule without naming a ranking signal', () => {
     const { host } = setup();
     const text = host.textContent ?? '';
-    expect(text).toContain('Position is never for sale');
+    // AECI-2230 (ruling 65): the rule is about order, never "position".
+    expect(text).toContain(
+      'Payment never changes the order in which products are listed or returned in search.',
+    );
+    expect(text).not.toContain('Position is never for sale');
     // STAGE_2_5_SPEC.md §2 step 3 parks the plain-language ranking-signal copy on
     // the AECI-636 ranking-method page, because naming signals now would publish
     // `integration_count` — the signal that overhaul retires. Keep this page on

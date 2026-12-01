@@ -15,6 +15,7 @@ import {
   expectConsoleClean,
   waitForHydrationSettle,
 } from './console-capture';
+import { expectNoSidewaysScroll } from './no-sideways-scroll';
 
 test.describe('/contact — Phase 7.3 (AECI-238)', () => {
   test('GET /contact returns 200 and is non-cacheable (private, no-store, no Cache-Tag)', async ({
@@ -32,31 +33,42 @@ test.describe('/contact — Phase 7.3 (AECI-238)', () => {
     expect(html).toContain('Get in touch');
   });
 
-  test('is indexable — self-referential canonical, no noindex robots meta', async ({
+  // One page load for three read-only checks (AECI-2027). Console capture is
+  // attached before the load, and the console check runs last, after hydration.
+  test('is indexable, its mailto link is clickable, and it renders console-clean', async ({
     page,
     request,
   }) => {
-    const html = await (await request.get('/contact')).text();
-    expect(html).not.toMatch(/<meta[^>]+name="robots"[^>]+content="noindex"/);
+    const capture = attachConsoleCapture(page);
 
-    await page.goto('/contact');
-    await expect(page).toHaveTitle('Contact · AEC Integrations');
-    const canonical = page.locator('head link[rel="canonical"]');
-    await expect(canonical).toHaveCount(1);
-    await expect(canonical).toHaveAttribute('href', /\/contact$/);
-  });
+    await test.step('is indexable — self-referential canonical, no noindex robots meta', async () => {
+      const html = await (await request.get('/contact')).text();
+      expect(html).not.toMatch(/<meta[^>]+name="robots"[^>]+content="noindex"/);
 
-  test('the mailto link is clickable in the rendered page', async ({ page }) => {
-    await page.goto('/contact');
-    await expect(page.locator('app-root')).toBeAttached();
-    // The email card carries two `mailto:` anchors with the same href: the
-    // visible address line and the "Email us" primary button. Scope by
-    // accessible name so each is asserted unambiguously.
-    await expect(page.getByRole('link', { name: 'support@aecintegrations.com' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Email us' })).toHaveAttribute(
-      'href',
-      'mailto:support@aecintegrations.com',
-    );
+      const res = await page.goto('/contact');
+      expect(res?.status()).toBe(200);
+      await expect(page).toHaveTitle('Contact · AEC Integrations');
+      const canonical = page.locator('head link[rel="canonical"]');
+      await expect(canonical).toHaveCount(1);
+      await expect(canonical).toHaveAttribute('href', /\/contact$/);
+    });
+
+    await test.step('the mailto link is clickable in the rendered page', async () => {
+      await expect(page.locator('app-root')).toBeAttached();
+      // The email card carries two `mailto:` anchors with the same href: the
+      // visible address line and the "Email us" primary button. Scope by
+      // accessible name so each is asserted unambiguously.
+      await expect(page.getByRole('link', { name: 'support@aecintegrations.com' })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Email us' })).toHaveAttribute(
+        'href',
+        'mailto:support@aecintegrations.com',
+      );
+    });
+
+    await test.step('renders with no console errors or page errors', async () => {
+      await waitForHydrationSettle(page);
+      expectConsoleClean(capture, 'GET /contact');
+    });
   });
 
   // ?topic=add-product (VENDOR_PROGRAM_PAGE_SPEC.md section 6): the support mailto with
@@ -92,6 +104,19 @@ test.describe('/contact — Phase 7.3 (AECI-238)', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Get in touch');
   });
 
+  // AECI-1801: the /about recipe, one Bone band, nothing scrolls sideways at 390px.
+  test('has one Bone band and fits at 390px, axe clean', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto('/contact?topic=add-product');
+    await expect(page.locator('.aec-bone-band')).toHaveCount(1);
+    await expect(page.locator('aec-bone-band h1')).toHaveText('Get in touch');
+    await expectNoSidewaysScroll(page);
+    const results = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze();
+    expect(results.violations).toEqual([]);
+  });
+
   test('has zero axe violations at WCAG AA', async ({ page }) => {
     await page.goto('/contact');
     await expect(page.locator('app-root')).toBeAttached();
@@ -101,14 +126,5 @@ test.describe('/contact — Phase 7.3 (AECI-238)', () => {
       .analyze();
 
     expect(results.violations).toEqual([]);
-  });
-
-  test('renders with no console errors or page errors', async ({ page }) => {
-    const capture = attachConsoleCapture(page);
-    const res = await page.goto('/contact');
-    expect(res?.status()).toBe(200);
-    await expect(page.locator('app-root')).toBeAttached();
-    await waitForHydrationSettle(page);
-    expectConsoleClean(capture, 'GET /contact');
   });
 });

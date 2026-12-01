@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { AdminInternalNoteSchema } from './admin-reason';
 import { PageQuerySchema, ProductLinkSchema, paginatedResponseSchema } from './common';
 import { HttpsUrlSchema } from './https-url';
+import { isHttpUrl } from './https-url-rule';
 import { ContextDirectionSchema, IntegrationMechanismKindSchema } from './integrations';
+import { SyncServiceRightsSchema } from './sync-service-pair-rights';
 
 /**
  * Integration field contests (AECI-1008 / `STAGE_2_VENDOR_PORTAL_SPEC.md` §11b).
@@ -266,15 +268,6 @@ export function contestProtestPhase(
 // ─── The per-field rule ──────────────────────────────────────────────────────
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export function isHttpUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Why `value` is not a valid proposal for `field`, or `null` when it is.
@@ -547,6 +540,9 @@ export const EvidencedPairContestTargetSchema = z.object({
   owner: ContestVendorRefSchema.nullable(),
   is_owner: z.boolean(),
   retired: z.boolean(),
+  /** AECI-2042: the endpoint vendor's veto and reports on a pair a Sync Service delivers.
+   *  `null` on any other connector, and for the owner. Defaulted for deploy skew. */
+  sync_service_rights: SyncServiceRightsSchema.nullable().default(null),
 });
 export type EvidencedPairContestTarget = z.infer<typeof EvidencedPairContestTargetSchema>;
 

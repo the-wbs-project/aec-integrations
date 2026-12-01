@@ -66,7 +66,7 @@ Rules:
   `apps/api/seed/catalog.sql` (local-dev only; staging/prod re-promote from
   the review app via `POST /api/promote`).
 - **Per-env apply** (**all four tiers**) is wired into CI: the deploy lanes
-  (`deploy.yml`, `promote-to-demo.yml`, `promote-to-prod.yml`) run
+  (`deploy.yml`, `refresh-staging.yml`, `promote-to-demo.yml`, `promote-to-prod.yml`) run
   `scripts/d1-apply-migrations.sh <db> <env>`, which
   applies `wrangler d1 migrations apply aeci-app-<env> --env <env> --remote` and
   reconciles the three reference-data seeds. The helper **retries each remote D1
@@ -330,6 +330,21 @@ npx wrangler d1 execute aeci-app-preview --env preview --remote --command \
 `main`'s `0016`–`0020`, whose numbers are unchanged. The out-of-order apply that follows (stage-2's
 seven were applied before `main`'s back-fill) is inert by the same disjoint-objects check above.
 
+##### AECI-2035, the Sync Services epic (`0129`–`0132` → `0130`–`0133`, 2026-11-26)
+
+`main` took `0129_lyrical_dragon_man` (AECI-1913, one partial index on `vendor_requests`) while the
+epic held `0129`–`0132`. `main` keeps its number. The epic's four moved up one, slugs kept:
+`0130_heavy_ender_wiggin`, `0131_vengeful_texas_twister`, `0132_brown_banshee`, `0133_conscious_payback`.
+The sets were disjoint (the epic never touched `vendor_requests`), so each epic snapshot was grafted:
+`main`'s `vendor_requests` definition copied in, `prevId` re-chained onto `main`'s `0129`, and each
+snapshot's diff from its parent checked to equal the epic's original diff. The SQL bodies are
+byte-identical. `db:generate` reports no changes. No remote tier had applied the epic's migrations, so
+no `d1_migrations` row needed renaming.
+
+AECI-2192 (`0134_shocking_xorn` → `0135_shocking_xorn`, 2026-11-26): `main` took `0134_crawl_path_index`
+(AECI-818, one partial index on `page_views`). Disjoint sets again. `db:generate` on `main`'s `meta/` wrote a
+byte-identical body, so its snapshot was kept, the slug restored, and the body left untouched. No remote tier had applied it.
+
 ##### Reserved numbers
 
 **Settled — nothing is reserved.** `aeci-515` (Paid Tiers) generated `vendor_entitlements`
@@ -344,6 +359,36 @@ keeping: **check `apps/api/migrations/` rather than trusting a number written in
 regenerated body was verified byte-identical to the hand-authored original and emitted no
 destructive statements — the check that matters, given the generator has previously re-emitted
 `DROP TABLE claims` when a snapshot chain was renamed rather than regenerated.
+
+### Every path that deploys the API Worker (AECI-2069)
+
+Every path that ships API Worker code applies the tier's pending migrations first. The order is
+load-bearing. `lib/seo-queue.ts` pins `INDEXED BY page_views_crawl_path_idx`, created by
+`0134_crawl_path_index.sql`. SQLite refuses a query whose pinned index does not exist. Code ahead
+of that migration 500s `GET /api/admin/seo/queue` and loses the nightly `seo.*` and `queue.*`
+snapshot metrics, which cannot be rebuilt for a missed day. Any later `INDEXED BY`, new column
+read or new table read carries the same dependency.
+
+| Path | Trigger | Migrates before the API deploys? |
+|---|---|---|
+| `deploy.yml` `deploy-staging` | push to `main` | Yes. "Apply D1 migrations (staging)", then "Deploy API", same job. A failed migrate stops the job. |
+| `refresh-staging.yml` | dispatch, `main` only | Yes, since AECI-2069. Before that it deployed with no migrate step. |
+| `promote-to-demo.yml` `deploy-demo-workers` | dispatch | Yes. "Apply D1 migrations (demo)", then "Deploy API (demo)". |
+| `promote-to-prod.yml` `deploy-prod-workers` | dispatch + approval | Yes. "Apply D1 migrations (production)", then "Deploy API (production)". |
+| `apps/api` `deploy:{staging,demo,production}` | manual | Yes, since AECI-2069, through `scripts/api-manual-deploy.sh`. It refuses a dirty tree or a HEAD not merged into `origin/main`, runs `scripts/d1-apply-migrations.sh`, then refuses to deploy unless `wrangler d1 migrations list` reports none pending. That last check exists because `apply` exits 0 when its prompt is declined. Tests: `scripts/api-manual-deploy.test.mjs`. The bare `deploy` and root `deploy:api` were removed. |
+| PR preview | — | Retired (AECI-1268). No path deploys a branch's API Worker or applies a branch's migration to a remote D1. |
+| `wrangler rollback` (auto-rollback steps, failure runbooks) | failure | Not needed. It ships older code, and §3.2 keeps older code valid on the newer schema. |
+| `scripts/ops/2026-09-wbs-account-move/{cutover,deploy-rehearsal}.sh` | one-off, finished | No. Historical. Do not reuse them as a deploy path. |
+
+A new deploy path must call `scripts/d1-apply-migrations.sh` before its `wrangler deploy` of
+`apps/api`. Add it to this table.
+
+**Residual: replica lag.** Reads use the `'first-unconstrained'` session (§ "Read replication"
+below), and production has read replicas. A replica can trail the primary's new index for a
+short window after the migrate step. The admin SEO route can 500 in that window and then
+recovers on its own. The nightly snapshot runs hours after any deploy, so it is not exposed.
+No code change covers this. If a pinned-index read ever serves a public route, pin that read to
+`'first-primary'` or ship the index one deploy ahead of the code.
 
 ### Read replication (D1 Sessions API — AECI-250)
 
@@ -360,6 +405,8 @@ change and no `wrangler.jsonc` change.
   Read Replication) or the REST API (`read_replication: {"mode": "auto"}`). Enable
   it on the **staging + production** D1s; the code is inert-safe before that
   (`withSession` serves from primary when no replicas exist).
+- **Current state (2026-11-16):** on for production. It was off from the AECI-839 placement (2026-10-12) until then, and
+  was turned back on as a backup for primary stalls (AECI-1686, `docs/runbooks/alerts.md`). Staging is off.
 - **Local dev / tests are single-DB.** `wrangler dev`'s local SQLite and the
   in-memory test harness have no `withSession`, so `getDb` falls back to the plain
   binding (`getBookmark()` → `null`); read-your-writes is automatic there. The
@@ -369,6 +416,7 @@ change and no `wrangler.jsonc` change.
 
 - The same four scripts run from the repo root without the filter as `pnpm db:generate`, `pnpm db:migrate:local`, `pnpm db:seed:local` and `pnpm db:setup:local`. `db:setup:local` runs the migrate and then the seed.
 - `apps/api`'s `dev` and `dev:preview` scripts run `pnpm db:setup:local` before booting `wrangler dev`, so `pnpm dev` and `dev:preview` always start against a migrated and seeded local D1.
+- `db:migrate:local` sets `CI=1`. In a real terminal, such as the Conductor Run window, wrangler otherwise stops at an "About to apply N migration(s)… continue? (Y/n)" prompt. Under `pnpm --parallel` that prompt is buried in the output, so the boot looks hung and the API Worker never starts. The SSR Worker then logs `Worker "aeci-api" not found`. `CI=1` makes wrangler accept the prompt itself.
 - The retired Supabase-CLI, `prisma migrate` and `prisma db pull` workflow no longer applies to the app DB.
 
 ---
@@ -499,6 +547,28 @@ recreate of that table deletes every message. That is why its three CHECKs are h
 constraints, guarded by `migration-0100.spec.ts`. `claim_thread_reads.profile_id` also cascades from
 `profiles`. Carry each of these through the matching recreate. `d1.spec.ts` pins all four lists.
 
+**`claims` gained a second cascade child on 2026-11-24.** AECI-2039's `0131_vengeful_texas_twister.sql`
+added `claim_owner_answers` (`DATABASE_SCHEMA.md` §5a.2a), a plain `CREATE TABLE`. Its `claim_id` is
+`ON DELETE CASCADE`, so a recreate of `claims` now empties it as well as `attestations`. Carry both. It
+exists because a fourth `attestations.source` value would have been a CHECK change on `attestations`, which is
+this section's dangerous case. `d1.spec.ts` pins the `claims` child list.
+
+**`claims` gained a third cascade child, and a second SET NULL child, on 2026-11-26.** AECI-2139's
+`0138_tense_franklin_richards.sql` added `claim_aeci_corrections` (`DATABASE_SCHEMA.md` §5a.2c), a plain
+`CREATE TABLE` with two indexes and no CHECK. Its `claim_id` is `ON DELETE CASCADE` and its
+`replacement_claim_id` is `ON DELETE SET NULL`, so a recreate of `claims` empties it. Carry it. It exists
+because a new `claims.origin` or `attestations.source` value would have been a CHECK change on a cascade
+parent. `retract-product` probes it (`CLAIM_AECI_CORRECTIONS_TABLE_SQL`), the 0131 convention for a table a
+later migration added. `d1.spec.ts` pins the `claims` child list.
+
+**Both edge tables and `claims` gained children on 2026-11-24.** AECI-2042's `0132_brown_banshee.sql`
+added `sync_service_pair_contests` (CASCADE from `integrations`, `connector_evidenced_pairs` and `claims`) and
+`sync_service_pair_vetoes` (SET NULL from both edge tables, CASCADE from `products`), two plain `CREATE TABLE`s,
+and `vetoed_at` on both edge tables, two plain `ADD COLUMN`s (`DATABASE_SCHEMA.md` §5a.2b). A recreate of either
+edge table now deletes every report and detaches every veto, so carry both. They exist because a new
+`integration_field_challenges.field` value would have been a CHECK change on a cascade child. `d1.spec.ts` pins
+all three child lists.
+
 **The contest table itself was rebuilt on 2026-09-23, safely.** AECI-1092's `0050_rainy_puma.sql` rebuilt `integration_field_challenges` to give it a second, nullable anchor (`evidenced_pair_id`) and a sum-form exactly-one CHECK. That is `0032`'s safe case: nothing holds an FK into the contest table, so its DROP fires nothing. The generated file still needed four hand edits: the D1 pragma, an explicit-column copy (the generated `INSERT … SELECT` read the new column from the old table), and the two column-level protest CHECKs from `0047`, which drizzle-kit cannot see and dropped. The copy also carries AECI-989's `owner_seat_lapsed_at` (main's `0048`) on both sides, so a stamped contest keeps its stamp. `src/test/migration-0050.spec.ts` guards all of it, and `d1.spec.ts` now pins the contest table's empty child list. The rebuild also made the contest table a leaf cascade child of `connector_evidenced_pairs`, so the next recreate of that table must carry contests as well as `claims` → `attestations`. `d1.spec.ts` pins that list too.
 
 **`reviews` gained its first cascade child on 2026-10-02.** AECI-1175's `0058_last_typhoid_mary.sql` added `review_responses.review_id` with `ON DELETE CASCADE`, for vendor replies to reviews. The next recreate of `reviews` in drizzle-kit's generated order would delete every reply, so it needs a carry table. `d1.spec.ts` pins the list, and pins `review_responses` itself as childless.
@@ -608,7 +678,7 @@ PR review verifies these are all aligned. CI applies the migration to staging at
 
 ## 8. CI / CD
 
-For the **app database (D1)** this is the live story, not this legacy section: CI applies migrations with `wrangler d1 migrations apply` on merge to `main` (**staging**, in the `deploy-staging` job; the `migrate-preview` job was retired 2026-10-10, AECI-1268), on demo promote (**demo**) and on prod approval (**production**) — all three remote tiers, all through `scripts/d1-apply-migrations.sh`. See [§0](#0-d1--drizzle-the-target-workflow) and `docs/CICD_PLAN.md` §5.
+For the **app database (D1)** this is the live story, not this legacy section: CI applies migrations with `wrangler d1 migrations apply` on merge to `main` (**staging**, in the `deploy-staging` job; the `migrate-preview` job was retired 2026-10-10, AECI-1268), on a `refresh-staging` dispatch (**staging**), on demo promote (**demo**) and on prod approval (**production**) — all three remote tiers, all through `scripts/d1-apply-migrations.sh`. The per-path table is §0 "Every path that deploys the API Worker". See [§0](#0-d1--drizzle-the-target-workflow) and `docs/CICD_PLAN.md` §5.
 
 The legacy `supabase db push` flow described here applied to the Postgres app schema and is retired (AECI-278). Any remaining Supabase **Auth** baseline reconciliation is the manual `supabase migration repair` decommission step (§10), not a CI auto-apply.
 

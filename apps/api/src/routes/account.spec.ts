@@ -12,6 +12,7 @@ import {
   auditLog,
   billingAccounts,
   claimThreadAcknowledgments,
+  dmcaNotices,
   claimThreadMessages,
   claimThreadReads,
   claimThreads,
@@ -32,6 +33,7 @@ import {
   reviewUpdates,
   reviews,
   taxonomyAudiences,
+  termsAcceptances,
   userActivityDaily,
   vendorRequests,
   vendors,
@@ -191,6 +193,8 @@ describe('GET /api/account', () => {
         firm_name: null,
         linkedin_url: null,
         audience_ids: [],
+        found_via: null,
+        found_via_detail: null,
       },
       onboarding: 'pending',
       suggested_display_name: null,
@@ -385,6 +389,42 @@ describe('DELETE /api/account', () => {
     expect(res.status).toBe(200);
     const left = await t.db.select().from(userActivityDaily);
     expect(left.map((r) => r.userId)).toEqual([ADMIN_USER]);
+  });
+
+  it('keeps the Terms acceptances and dates their six years with the account.deleted row (AECI-1718)', async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    await t.db.insert(termsAcceptances).values({
+      id: 'terms-1',
+      document: 'terms',
+      version: '1.2',
+      profileId: USER,
+      email: 'me@example.com',
+      acceptedAt: '2026-11-01T00:00:00.000Z',
+      checkboxLabel: 'line',
+      checkboxLabelSha256: 'hash',
+      checkboxDefaultUnticked: false,
+    });
+    const batch = vi.spyOn(t.db, 'batch');
+
+    const res = await run(
+      createDeleteAccountHandler(
+        t.factory,
+        vi.fn(async () => ({ ok: true })),
+      ),
+      'delete',
+    );
+
+    expect(res.status).toBe(200);
+    // The legal retention prune deletes the row six years after this audit row
+    // (`lib/legal-retention-prune.ts`), so the erasure must keep it.
+    expect((await t.db.select().from(termsAcceptances)).map((r) => r.id)).toEqual(['terms-1']);
+    const deletion = (await t.db.select().from(auditLog)).find(
+      (a) => a.action === 'account.deleted',
+    );
+    expect(deletion).toMatchObject({ entityType: 'profile', entityId: USER });
+    // Written in the batch that deletes the profile, so a gone profile always has one.
+    expect(batch).toHaveBeenCalledTimes(1);
+    batch.mockRestore();
   });
 
   it('erases the profile, anonymizes refs, audits, and deletes the auth user', async () => {
@@ -921,7 +961,34 @@ describe('DELETE /api/account', () => {
     ]);
   });
 
-  it('pins the inbound FKs to profiles(id) at twenty-one — AUTH_AND_RLS.md §8 is the register', () => {
+  it('nulls dmca_notices.account_id and keeps the notice (AECI-1665, ruling 1A)', async () => {
+    await t.db.insert(profiles).values({ id: USER, displayName: 'Ada' });
+    await t.db.insert(dmcaNotices).values({
+      id: u(8),
+      kind: 'notice',
+      receivedAt: '2026-11-01T12:00:00.000Z',
+      submitterName: 'Rights Holder',
+      submitterContact: 'rights@example.test',
+      contentIdentified: 'https://example.test/x',
+      accountId: USER,
+      action: 'removed',
+      createdBy: u(9),
+      updatedBy: u(9),
+    });
+    const res = await run(
+      createDeleteAccountHandler(
+        t.factory,
+        vi.fn(async () => ({ ok: true })),
+      ),
+      'delete',
+    );
+    expect(res.status).toBe(200);
+    expect(await t.db.select().from(dmcaNotices)).toEqual([
+      expect.objectContaining({ id: u(8), accountId: null, action: 'removed' }),
+    ]);
+  });
+
+  it('pins the inbound FKs to profiles(id) at thirty-two — AUTH_AND_RLS.md §8 is the register', () => {
     // A new FK to `profiles` must be nulled in the erasure batch (or be SET NULL and
     // nulled explicitly) and added to the §8 table. This count fails first, so the
     // person adding the column is sent to both places.
@@ -935,6 +1002,9 @@ describe('DELETE /api/account', () => {
       .all() as Array<{ tbl: string; col: string }>;
     expect(rows.map((r) => `${r.tbl}.${r.col}`)).toEqual([
       'audit_log.actor_id',
+      // AECI-2139 (0138). SET NULL, and nulled explicitly by the erasure.
+      'claim_aeci_corrections.created_by',
+      'claim_aeci_corrections.retracted_by',
       // AECI-1616 (0107). SET NULL, and nulled explicitly by the erasure (§15.17).
       'claim_thread_acknowledgments.profile_id',
       // AECI-1534 (0100). SET NULL, and nulled explicitly by the erasure (AECI-1536, §15.5).
@@ -955,6 +1025,16 @@ describe('DELETE /api/account', () => {
       'review_updates.moderated_by',
       'reviews.moderated_by',
       'reviews.reviewer_id',
+      // AECI-2042 (0132). SET NULL, and nulled explicitly by the erasure.
+      'sync_service_pair_contests.decided_by',
+      'sync_service_pair_contests.protest_decided_by',
+      'sync_service_pair_contests.protest_replied_by',
+      'sync_service_pair_contests.protested_by',
+      'sync_service_pair_contests.submitted_by',
+      'sync_service_pair_vetoes.ended_by',
+      'sync_service_pair_vetoes.filed_by',
+      'sync_service_veto_objections.decided_by',
+      'sync_service_veto_objections.filed_by',
       'vendor_requests.resolved_by',
       'vendor_seat_invites.invited_by_id',
       'workflow_instances.initiated_by',
@@ -1192,19 +1272,19 @@ describe('PATCH /api/account: About you (AECI-1296)', () => {
 
     const [audit] = await t.db.select().from(auditLog);
     expect(audit!.action).toBe('profile.updated');
-    expect(asState(audit!.beforeState)).toEqual({
-      company_type: null,
-      company_size: null,
-      primary_role: null,
-      firm_name: null,
-      linkedin_url: null,
-      onboarding: 'pending',
-      audience_ids: [],
-    });
-    expect(asState(audit!.afterState)).toMatchObject({
-      company_type: 'general_contractor',
-      onboarding: 'completed',
-      audience_ids: [AUD_A, AUD_B],
+    // AECI-1869: the answers are named, never valued. Only `onboarding` keeps its values.
+    expect(asState(audit!.beforeState)).toEqual({ onboarding: 'pending' });
+    expect(asState(audit!.afterState)).toEqual({ onboarding: 'completed' });
+    expect(asState(audit!.metadata)).toEqual({
+      source: 'account',
+      about_you_fields: [
+        'company_type',
+        'company_size',
+        'primary_role',
+        'firm_name',
+        'linkedin_url',
+        'audience_ids',
+      ],
     });
 
     // A second PATCH replaces the set and leaves untouched answers alone.
@@ -1219,6 +1299,59 @@ describe('PATCH /api/account: About you (AECI-1296)', () => {
     ]);
     expect(await t.db.select().from(profileDetails)).toHaveLength(1);
     expect(await t.db.select().from(auditLog)).toHaveLength(2);
+  });
+
+  it('writes no state for an answers-only edit, and keeps display_name values', async () => {
+    await t.db.insert(profiles).values({ id: USER, displayName: 'Ada' });
+    await run(createUpdateAccountHandler(t.factory), 'patch', { firm_name: 'Turner Build' });
+    await run(createUpdateAccountHandler(t.factory), 'patch', {
+      display_name: 'Ada L',
+      linkedin_url: 'linkedin.com/in/ada-l',
+    });
+
+    const rows = await t.db.select().from(auditLog).orderBy(auditLog.createdAt, auditLog.id);
+    const answersOnly = rows.find(
+      (r) => (asState(r.metadata).about_you_fields as string[]).join() === 'firm_name',
+    );
+    expect(answersOnly!.beforeState).toBeNull();
+    expect(answersOnly!.afterState).toBeNull();
+    const mixed = rows.find(
+      (r) => (asState(r.metadata).about_you_fields as string[]).join() === 'linkedin_url',
+    );
+    expect(asState(mixed!.beforeState)).toEqual({ display_name: 'Ada' });
+    expect(asState(mixed!.afterState)).toEqual({ display_name: 'Ada L' });
+  });
+
+  it('leaves no About-you value in any audit row after the account is deleted (AECI-1869)', async () => {
+    await t.db.insert(profiles).values({ id: USER, displayName: 'Ada' });
+    await run(createUpdateAccountHandler(t.factory), 'patch', {
+      firm_name: 'Turner Build',
+      linkedin_url: 'https://www.linkedin.com/in/ada-l',
+    });
+    await run(createUpdateAccountHandler(t.factory), 'patch', {
+      firm_name: 'Skanska Field',
+      linkedin_url: 'https://www.linkedin.com/in/ada-lovelace',
+    });
+    const res = await run(
+      createDeleteAccountHandler(
+        t.factory,
+        vi.fn(async () => ({ ok: true })),
+      ),
+      'delete',
+    );
+    expect(res.status).toBe(200);
+
+    expect(await t.db.select().from(profileDetails)).toHaveLength(0);
+    const rows = await t.db.select().from(auditLog);
+    expect(rows.map((r) => r.action)).toEqual(
+      expect.arrayContaining(['profile.updated', 'account.deleted']),
+    );
+    const stored = JSON.stringify(
+      rows.map((r) => [r.beforeState, r.afterState, r.metadata]),
+    ).toLowerCase();
+    for (const value of ['turner build', 'skanska field', 'linkedin.com/in/ada']) {
+      expect(stored).not.toContain(value);
+    }
   });
 
   it('records a skip, and a later save still reads as completed', async () => {
@@ -1327,6 +1460,170 @@ describe('PATCH /api/account: About you (AECI-1296)', () => {
     expect(
       (await run(createUpdateAccountHandler(t.factory), 'patch', { company_type: 'bank' })).status,
     ).toBe(400);
+  });
+});
+
+describe('PATCH /api/account: How did you find us (AECI-2208)', () => {
+  it('stores the normalised pair with the completing save', async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    const res = await run(createUpdateAccountHandler(t.factory), 'patch', {
+      display_name: 'Ada',
+      found_via: 'ai_tool',
+      found_via_detail: '  best AEC integration directory  ',
+      onboarding: 'completed',
+    });
+    expect(res.status).toBe(200);
+    const [details] = await t.db.select().from(profileDetails);
+    expect(details).toMatchObject({
+      foundVia: 'ai_tool',
+      foundViaDetail: 'best AEC integration directory',
+    });
+    expect(details!.onboardingCompletedAt).not.toBeNull();
+    // The account read shape carries it, so `/account` can show the answer.
+    expect(await res.json()).toMatchObject({
+      details: { found_via: 'ai_tool', found_via_detail: 'best AEC integration directory' },
+    });
+    const read = await run(createGetAccountHandler(t.factory), 'get');
+    expect(await read.json()).toMatchObject({
+      details: { found_via: 'ai_tool', found_via_detail: 'best AEC integration directory' },
+    });
+  });
+
+  it('reads an unanswered or off-vocabulary channel as null, with no detail', async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    const empty = await run(createGetAccountHandler(t.factory), 'get');
+    expect(await empty.json()).toMatchObject({
+      details: { found_via: null, found_via_detail: null },
+    });
+    await t.db
+      .insert(profileDetails)
+      .values({ profileId: USER, foundVia: 'newspaper', foundViaDetail: 'the Times' });
+    const odd = await run(createGetAccountHandler(t.factory), 'get');
+    expect(await odd.json()).toMatchObject({
+      details: { found_via: null, found_via_detail: null },
+    });
+  });
+
+  it('drops a detail sent with a channel that takes no follow-up', async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    await run(createUpdateAccountHandler(t.factory), 'patch', {
+      found_via: 'linkedin',
+      found_via_detail: 'a post',
+    });
+    const [details] = await t.db.select().from(profileDetails);
+    expect(details).toMatchObject({ foundVia: 'linkedin', foundViaDetail: null });
+  });
+
+  it("clears both columns on '' and stores a blank detail as null", async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    await t.db
+      .insert(profileDetails)
+      .values({ profileId: USER, foundVia: 'search', foundViaDetail: 'aec directory' });
+    await run(createUpdateAccountHandler(t.factory), 'patch', { found_via: '' });
+    expect((await t.db.select().from(profileDetails))[0]).toMatchObject({
+      foundVia: null,
+      foundViaDetail: null,
+    });
+    await run(createUpdateAccountHandler(t.factory), 'patch', {
+      found_via: 'other',
+      found_via_detail: '   ',
+    });
+    expect((await t.db.select().from(profileDetails))[0]).toMatchObject({
+      foundVia: 'other',
+      foundViaDetail: null,
+    });
+  });
+
+  it('is optional: a completing save without it leaves both columns null', async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    const res = await run(createUpdateAccountHandler(t.factory), 'patch', {
+      primary_role: 'IT',
+      onboarding: 'completed',
+    });
+    expect(res.status).toBe(200);
+    const [details] = await t.db.select().from(profileDetails);
+    expect(details).toMatchObject({ foundVia: null, foundViaDetail: null });
+    const [audit] = await t.db.select().from(auditLog);
+    expect(asState(audit!.metadata).about_you_fields).toEqual(['primary_role']);
+    expect(asState(audit!.afterState)).not.toHaveProperty('found_via');
+  });
+
+  it('leaves an earlier answer alone when a later PATCH omits it', async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    await run(createUpdateAccountHandler(t.factory), 'patch', {
+      found_via: 'event',
+      found_via_detail: 'AU 2026',
+    });
+    await run(createUpdateAccountHandler(t.factory), 'patch', { firm_name: 'Acme' });
+    expect((await t.db.select().from(profileDetails))[0]).toMatchObject({
+      foundVia: 'event',
+      foundViaDetail: 'AU 2026',
+      firmName: 'Acme',
+    });
+  });
+
+  it('rejects an unknown channel, an overlong detail and a detail alone, writing nothing', async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    for (const body of [
+      { found_via: 'newspaper' },
+      { found_via: 'other', found_via_detail: 'x'.repeat(201) },
+      { found_via_detail: 'no channel' },
+    ]) {
+      const res = await run(createUpdateAccountHandler(t.factory), 'patch', body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED' } });
+    }
+    expect(await t.db.select().from(profileDetails)).toHaveLength(0);
+    expect(await t.db.select().from(auditLog)).toHaveLength(0);
+  });
+
+  // Ruling 1 (2026-11-26): the one AECI-1869 carve-out. The channel is audited by
+  // value; the follow-up text is named only, in the row and in the Logs forward.
+  it('audits the channel by value and names the detail, never its text', async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    await run(createUpdateAccountHandler(t.factory), 'patch', {
+      found_via: 'search',
+      found_via_detail: 'procore revit sync',
+      onboarding: 'completed',
+    });
+    await run(createUpdateAccountHandler(t.factory), 'patch', { found_via: '' });
+    const rows = await t.db.select().from(auditLog).orderBy(auditLog.createdAt, auditLog.id);
+    expect(rows).toHaveLength(2);
+    expect(asState(rows[0]!.metadata)).toEqual({
+      source: 'account',
+      about_you_fields: ['found_via_detail'],
+    });
+    expect(asState(rows[0]!.beforeState)).toEqual({ onboarding: 'pending', found_via: null });
+    expect(asState(rows[0]!.afterState)).toEqual({ onboarding: 'completed', found_via: 'search' });
+    // Clearing records the channel leaving.
+    expect(asState(rows[1]!.beforeState)).toEqual({ found_via: 'search' });
+    expect(asState(rows[1]!.afterState)).toEqual({ found_via: null });
+    const stored = JSON.stringify(rows.map((r) => [r.beforeState, r.afterState, r.metadata]));
+    expect(stored).not.toContain('procore');
+    const forwarded = JSON.stringify(vi.mocked(logToPosthog).mock.calls);
+    expect(forwarded).not.toContain('procore');
+  });
+
+  it('removes both columns with the profile on account deletion', async () => {
+    await t.db.insert(profiles).values({ id: USER });
+    await run(createUpdateAccountHandler(t.factory), 'patch', {
+      found_via: 'ai_tool',
+      found_via_detail: 'who reviews AEC integrations',
+    });
+    const res = await run(
+      createDeleteAccountHandler(
+        t.factory,
+        vi.fn(async () => ({ ok: true })),
+      ),
+      'delete',
+    );
+    expect(res.status).toBe(200);
+    expect(await t.db.select().from(profileDetails)).toHaveLength(0);
+    const stored = JSON.stringify(await t.db.select().from(auditLog)).toLowerCase();
+    // The typed text is gone everywhere. The channel stays in the audit record by
+    // ruling 1, which the Privacy Policy's Retention list states.
+    expect(stored).not.toContain('who reviews');
+    expect(stored).toContain('ai_tool');
   });
 });
 

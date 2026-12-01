@@ -8,7 +8,7 @@ document, help page, email, screen and marketing asset links here instead of res
 terms. If one disagrees with this file, this file wins and the other is a defect.
 
 How a vendor claims, buys, assigns and loses a subscription is the process, and it lives in
-`docs/VENDOR_SIGNUP_PROCESS.md`. The binding contract with a vendor is the Managed plan agreement
+`docs/VENDOR_SIGNUP_PROCESS.md`. The binding contract with a vendor is the Managed Plan Agreement
 (`apps/web/src/content/legal/managed-plan-agreement.md`). It is a draft awaiting counsel, so quote
 this file internally and the agreement to vendors.
 
@@ -22,8 +22,10 @@ its terms.
 
 1. **Listing is free forever, and buyers never pay.** Claiming a company costs nothing. Every
    claimed company gets Free seats.
-2. **Price never touches ranking.** No plan, discount or deal changes where a product ranks,
-   whether it appears, or whether a review is published (`PRODUCT.md`, "No pay-for-placement").
+2. **Price never touches ranking.** No plan, discount or deal changes the order in which
+   products are listed or returned in search, or whether a review is published (`PRODUCT.md`,
+   "No pay-for-placement"). A paid plan can put a product on more category pages, because it
+   lets a vendor edit its trades, audiences and phases (counsel ruling 65, AECI-2230).
 3. **Managed is priced per product, not per seat or per company.** Seats have no price and no
    limit.
 4. **Prices are public.** The list price is on the site. Prices are in US dollars and exclude tax.
@@ -41,7 +43,7 @@ its terms.
 | Term | Rule |
 |---|---|
 | Plans | Free and Managed. Insights and Enhanced (`docs/ROADMAP.md`) have no price yet. |
-| Unit | One subscription per product, held on the vendor's billing account. |
+| Unit | One subscription per product, held on the vendor's billing account. It can go on an application, a hybrid or a Sync Service, never on an Integration platform or an unclassified connector (AECI-2044, `STAGE_2_PAID_TIERS_SPEC.md` §13.14). |
 | Price | $25 a month, or $250 a year, per subscription. |
 | Monthly | Month to month, no commitment, cancel any time. Runs to the end of the paid month. |
 | Annual | Paid up front. Renews yearly unless the vendor opts out before the renewal date. We email 45 days before. |
@@ -117,6 +119,8 @@ payment method used. The operator steps are `docs/runbooks/subscriptions.md` "St
 | 2026-10-29 | This file. No grandfathering. 30 days' notice of a price change. Billing errors are always reversed. Founding discount: any converting pilot participant, 12 months, unpublished. No multi-product discount. | AECI-1431 |
 | 2026-11-04 | The annual and grant-end renewal notice moves from 30 to 45 days. The renewal terms show before payment. A monthly price or agreement change keeps its 30 days' notice. | Counsel, AECI-1596 |
 | 2026-11-05 | The 14-day full refund also applies after a renewal charge. A subscription ended for abuse gets the unused term back, less fees for the period used and documented cost. Draft agreement text only until its effective date. | Counsel Q2 and Q13, Chris rulings 1 and 7, AECI-1363 |
+| 2026-11-24 | A Sync Service may buy Managed at the same price and terms as any product. An Integration platform may not, for now (AECI-1343 stays open). Existing subscriptions are left alone. | Chris, ruling 6 on epic AECI-2035; AECI-2044 |
+| 2026-11-24 | Confirming data flows moves from Managed to Free for every vendor. The price does not change. Managed keeps "How teams use it", trades, audiences, phases, the two links, product versions, the search-engine notice and analytics. | Chris, ruling 5 on epic AECI-2035; AECI-2038 |
 
 ## 8. Where the terms are restated
 

@@ -13,9 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../db/client';
 import {
+  claims,
   integrationFieldChallenges,
   integrations,
   notificationSends,
+  syncServicePairContests,
+  taxonomyDataObjects,
   productVendors,
   products,
   profiles,
@@ -26,11 +29,13 @@ import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import { createModerateContestHandler } from '../routes/admin-contests';
 import { createFileContestProtestHandler } from '../routes/vendor-contest-protests';
-import { createDecideContestHandler } from '../routes/vendor-contests';
+import { createDecideContestHandler, createSubmitContestHandler } from '../routes/vendor-contests';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext } from '../test/helpers';
 import type { AuthzVariables } from './authz';
 import {
+  contestSubmittedOwnerKey,
+  emailContestSubmittedToOwner,
   emailProtestFiled,
   protestReminderKey,
   runProtestReplyReminderSweep,
@@ -199,8 +204,21 @@ function app(auth: AuthzVariables['auth']) {
     createDecideContestHandler(t.factory, { fetchSeatEmails }),
   );
   a.patch('/api/admin/contests/:id', createModerateContestHandler(t.factory, vi.fn()));
+  a.post(
+    '/api/vendor/integrations/:id/contests',
+    createSubmitContestHandler(
+      t.factory,
+      () => true,
+      undefined,
+      aeciAlert,
+      (c, db, row) => emailContestSubmittedToOwner(c, db, row, { fetchSeatEmails }),
+    ),
+  );
   return a;
 }
+
+/** The AECi alert seam, stubbed: its own spec covers it. */
+const aeciAlert = vi.fn(async () => 'sent' as const);
 
 async function call(
   auth: AuthzVariables['auth'],
@@ -246,6 +264,12 @@ function cronCtx() {
     req: { raw: new Request('https://aeci-api/cron/protest-reply-reminder') },
   };
 }
+
+const NAME_CONTEST = {
+  field: 'name',
+  proposed_value: 'Revit Connector for MicroStation',
+  reason: 'That is what the listing calls it.',
+};
 
 const PROTEST = {
   reason: 'The product page and the listing both use the longer name.',
@@ -359,6 +383,97 @@ describe('filing a protest (AECI-1205)', () => {
     );
     expect(status).toBe(409);
     expect(sent()).toEqual([]);
+  });
+});
+
+// ─── Submitting a contest (AECI-1942) ────────────────────────────────────────
+
+describe('submitting a contest (AECI-1942)', () => {
+  beforeEach(() => aeciAlert.mockClear());
+
+  const submittedRow = async () => {
+    const [row] = await t.db.select().from(integrationFieldChallenges);
+    return row!;
+  };
+
+  it('emails every owner seat the 30-day answer date on an owner-routed contest', async () => {
+    const status = await call(
+      seat(SEAT_A1, VENDOR_A),
+      'POST',
+      `/api/vendor/integrations/${I_MAIN}/contests`,
+      NAME_CONTEST,
+    );
+    expect(status).toBe(201);
+    const row = await submittedRow();
+    expect(row.routedTo).toBe('owner');
+
+    const by = formatDeadline(addContestDays(row.createdAt, 30));
+    const mail = sent();
+    expect(mail.map((m) => m.to).sort()).toEqual(['kim@bentley.com', 'sam@bentley.com']);
+    const first = mail.find((m) => m.to === 'sam@bentley.com')!;
+    expect(first.subject).toBe(`Answer by ${by}: change requested on ${NAME}`);
+    expect(first.text).toContain('Autodesk asked Bentley to change the "name" detail');
+    expect(first.text).toContain(`If you have not answered by ${by}, Autodesk may ask`);
+    expect(first.text).toContain(`Their reason: ${NAME_CONTEST.reason}`);
+    expect(first.text).toContain('Proposed value: Revit Connector for MicroStation');
+    expect(first.text).toContain('https://www.aecintegrations.com/vendor/bentley/messages');
+    // The submitter is not told, and AECi is not alerted: the owner decides.
+    expect(aeciAlert).not.toHaveBeenCalled();
+
+    const rows = await ledger('contest-submitted-owner');
+    expect(rows.map((r) => r.dedupeKey).sort()).toEqual(
+      [contestSubmittedOwnerKey(row.id, SEAT_B1), contestSubmittedOwnerKey(row.id, SEAT_B2)].sort(),
+    );
+    expect(rows.every((r) => r.outcome === 'sent')).toBe(true);
+  });
+
+  it('a replay of the same contest sends nothing and records duplicates', async () => {
+    await call(
+      seat(SEAT_A1, VENDOR_A),
+      'POST',
+      `/api/vendor/integrations/${I_MAIN}/contests`,
+      NAME_CONTEST,
+    );
+    expect(sent()).toHaveLength(2);
+    await emailContestSubmittedToOwner(cronCtx(), t.db as Db, await submittedRow(), {
+      fetchSeatEmails,
+    });
+    expect(sent()).toHaveLength(2);
+    const outcomes = (await ledger('contest-submitted-owner')).map((r) => r.outcome);
+    expect(outcomes.filter((o) => o === 'duplicate')).toHaveLength(2);
+  });
+
+  it('an AECi-routed contest emails no vendor seat', async () => {
+    const status = await call(
+      seat(SEAT_A1, VENDOR_A),
+      'POST',
+      `/api/vendor/integrations/${I_MAIN}/contests`,
+      { field: 'owner', proposed_value: VENDOR_A, reason: 'We built it, not Bentley.' },
+    );
+    expect(status).toBe(201);
+    expect((await submittedRow()).routedTo).toBe('aeci');
+    expect(aeciAlert).toHaveBeenCalledOnce();
+    expect(sent()).toEqual([]);
+    expect(await ledger('contest-submitted-owner')).toEqual([]);
+  });
+
+  it('a refused contest sends nothing', async () => {
+    const status = await call(
+      seat(SEAT_A1, VENDOR_A),
+      'POST',
+      `/api/vendor/integrations/${I_MAIN}/contests`,
+      { ...NAME_CONTEST, proposed_value: NAME },
+    );
+    expect(status).toBe(422);
+    expect(sent()).toEqual([]);
+  });
+
+  it('the sender ignores a row that is not routed to an owner', async () => {
+    await seedContest({ status: 'open', routedTo: 'aeci', ownerVendorId: null });
+    const [row] = await t.db.select().from(integrationFieldChallenges);
+    await emailContestSubmittedToOwner(cronCtx(), t.db as Db, row!, { fetchSeatEmails });
+    expect(sent()).toEqual([]);
+    expect(fetchSeatEmails).not.toHaveBeenCalled();
   });
 });
 
@@ -523,5 +638,55 @@ describe('runProtestReplyReminderSweep (AECI-1205)', () => {
       },
     });
     expect(fetchSeatEmails).not.toHaveBeenCalled();
+  });
+});
+
+describe('the reminder covers Sync Service data flow report protests (AECI-2110)', () => {
+  it('reminds the owner seats once, naming the flow as the detail', async () => {
+    const PROTESTED = '2026-08-20T09:30:00.000Z';
+    const DUE = addContestDays(PROTESTED, 14);
+    await t.db.insert(taxonomyDataObjects).values({
+      id: uuid(400),
+      slug: 'rfis',
+      name: 'RFIs',
+      displayOrder: 1,
+    });
+    await t.db.insert(claims).values({
+      id: uuid(401),
+      integrationId: I_MAIN,
+      dataObjectId: uuid(400),
+      direction: 'a_to_b',
+    });
+    await t.db.insert(syncServicePairContests).values({
+      id: uuid(402),
+      kind: 'data_flow',
+      integrationId: I_MAIN,
+      claimId: uuid(401),
+      currentDirection: 'a_to_b',
+      proposedDirection: null,
+      reason: 'We do not send RFIs.',
+      submitterVendorId: VENDOR_A,
+      routedTo: 'owner',
+      ownerVendorId: VENDOR_B,
+      status: 'declined',
+      decidedAt: '2026-08-15T00:00:00.000Z',
+      protestStatus: 'open',
+      protestBasis: 'declined',
+      protestReason: 'Please look again.',
+      protestedAt: PROTESTED,
+      protestReplyDueAt: DUE,
+    });
+    const run = () =>
+      runProtestReplyReminderSweep(cronCtx(), t.db as Db, {
+        now: new Date(addContestDays(DUE, -3)),
+        fetchSeatEmails,
+      });
+    const first = await run();
+    expect(first).toMatchObject({ due: 1, capped: 0 });
+    expect(first.emails.sent).toBe(2);
+    const mail = sent();
+    expect(mail.map((m) => m.to).sort()).toEqual(['kim@bentley.com', 'sam@bentley.com']);
+    expect(mail[0]!.text).toContain('"RFIs data flow"');
+    expect((await run()).emails.duplicate).toBe(2);
   });
 });

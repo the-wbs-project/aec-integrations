@@ -39,9 +39,12 @@ import type { EntityOrphanResult } from './algolia-orphans';
 import type { IndexEntityResult } from './algolia-sync';
 import type { DataQualityCheckResult } from './data-quality';
 import type { EmailOutcome } from './email';
+import type { FirstEffectiveMomentReport } from './legal-first-effective-notice';
 import type { HomeStatKeyOutcome } from './home-stats';
 import type { MetricsRecheckSummary, MetricsSnapshotResult } from './metrics-snapshot';
 import type { ContestReconcileResult, ReconcileResult } from './reconciliation-sweep';
+import type { GoogleSearchIngestResult } from './search-ingest';
+import type { BingSearchIngestResult } from './search-ingest-bing';
 import type { BrandAssetRemovalCounts } from './brand-asset-removal';
 import type { StripeReconcileCounts } from './stripe-reconcile';
 import type { NudgeSkipReason } from './vendor-claim-nudge';
@@ -373,12 +376,47 @@ export type JobRunDetail =
       truncated: boolean;
       cutoff: string;
     }
+  /** The 15-minute AECI-1621 plan-change snapshot sweep. `failed` rows stay due and the
+   *  next run retries them. `adopted` objects were written by an earlier run whose D1
+   *  stamp failed. A crash is a reason row. */
+  | {
+      job: 'plan-snapshot';
+      durationMs: number;
+      due: number;
+      written: number;
+      adopted: number;
+      failed: number;
+    }
+  /** The daily AECI-1680 acceptance chain export. `seq` is the file written (or adopted
+   *  from an earlier attempt). `tsa` is this file's DigiCert outcome: `failed` never fails
+   *  the run, and a later run backfills it. `tsaFailed` counts every DigiCert failure this
+   *  run, backfill included. A crash is a reason row. */
+  | {
+      job: 'acceptance-chain';
+      durationMs: number;
+      seq: number;
+      entries: number;
+      rows: number;
+      adopted: boolean;
+      tsa: 'granted' | 'failed';
+      backfilled: number;
+      tsaFailed: number;
+    }
   | {
       job: 'protest-reply-reminder';
       due: number;
       capped: number;
       emails: Record<EmailOutcome, number>;
     }
+  /** The daily AECI-1870 day-of legal notice. One entry per effective moment it handled:
+   *  the documents, the accounts queued, and how many rows this run stamped. `stale`
+   *  counts first in-force rows older than 7 days that never got the notice. */
+  | {
+      job: 'legal-first-effective-notice';
+      moments: FirstEffectiveMomentReport[];
+      stale: number;
+    }
+  | { job: 'legal-first-effective-notice'; reason: string }
   /** The daily AECI-1305 vendor claim nudge. `candidates` is what the SQL read
    *  returned, `scanned` how many of those had their address looked up before the
    *  run reached its send cap. `skipped` counts by reason (`NudgeSkipReason`). */
@@ -427,6 +465,18 @@ export type JobRunDetail =
       errors: number;
       halted?: 'quota' | 'auth';
     }
+  /** The weekly AECI-820 search ingest. `google` is the Google lane's result: the
+   *  Pacific-day windows asked for, each call's outcome, each key's outcome, and the
+   *  `www.` sitemap's dates, which are not `metrics_daily` values. `bing` is the
+   *  AECI-821 Bing lane's result in the same shape, with its sitemap's dates. Each
+   *  lane keeps its own outcome. `reason` names the lane that failed the run, so the
+   *  cron-failure email says which. No field holds the BWT key. */
+  | {
+      job: 'search-ingest';
+      reason?: string;
+      google: GoogleSearchIngestResult;
+      bing: BingSearchIngestResult;
+    }
   | {
       job: 'claim-stale-check';
       checked: number;
@@ -467,6 +517,38 @@ export type JobRunDetail =
       /** AECI-1228: the archive step that ran before the prune. Absent on rows
        *  written before it. */
       archive?: RetentionArchiveDetail;
+      /** AECI-1917: true when the first plan lost a race and the replan committed. */
+      replanned?: boolean;
+    }
+  /** AECI-1917: the plan lost a race twice in a row (an overlapping run deleted the
+   *  planned rows first), so this run deleted nothing. No gate fired, so no days. */
+  | {
+      job: 'retention-prune';
+      reason: 'concurrent_run';
+      tables: RetentionPrunedTableDetail[];
+      archive?: RetentionArchiveDetail;
+    }
+  /** The daily AECI-1638 legal retention prune (ADR 0058). `tables` is always all three,
+   *  zeros included, without the ids: those are in the run's `retention.pruned` audit row.
+   *  `vendorHolds` counts the open vendor holds it respected. A global hold is the skip
+   *  variant below. */
+  | {
+      job: 'legal-retention-prune';
+      durationMs: number;
+      rowsDeleted: number;
+      vendorHolds: number;
+      tables: LegalRetentionTableDetail[];
+      /** The hold reminder that ran first: holds due, and each send's outcome. */
+      reminders?: HoldReminderDetail;
+      /** True when the first plan lost a race and this is the replan's result. */
+      replanned?: boolean;
+    }
+  | {
+      job: 'legal-retention-prune';
+      reason: 'litigation_hold' | 'concurrent_run';
+      vendorHolds: number;
+      tables: LegalRetentionTableDetail[];
+      reminders?: HoldReminderDetail;
     }
   /** The weekly §7.6 `asn_registry` refresh (AECI-624). Five counts, because the
    *  operator's question is never "did it run" but "how much of my traffic can
@@ -625,6 +707,24 @@ export interface RetentionPrunedTableDetail {
   cutoff: string;
   rowsDeleted: number;
   truncated: boolean;
+}
+
+/** The hold reminder's half of the legal retention prune's detail (AECI-1638). */
+export interface HoldReminderDetail {
+  due: number;
+  outcomes: Partial<Record<string, number>>;
+  error?: string;
+}
+
+/** The per-table half of the legal retention prune's detail (AECI-1638). */
+export interface LegalRetentionTableDetail extends RetentionPrunedTableDetail {
+  /** `audit_log` only: an open hold paused the four-year part. */
+  paused?: boolean;
+  /** `audit_log` only: `agreement.*` rows deleted with their acceptances. */
+  companionRowsDeleted?: number;
+  /** `audit_log` only: acceptance audit rows no acceptance record names, deleted four years
+   *  after the action (AECI-1971). */
+  orphanRowsDeleted?: number;
 }
 
 /**

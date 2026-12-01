@@ -117,8 +117,29 @@ three workflows and the four wrangler var blocks in step.
 | --- | --- | --- | --- |
 | **Local** | aeci-staging sandbox | none: `.dev.vars`, webhook secret from `stripe listen` (`local-dev.md` §8) | `"true"` |
 | **Staging** | aeci-staging sandbox | `STRIPE_SECRET_KEY_STAGING`, `STRIPE_WEBHOOK_SECRET_STAGING` (`deploy.yml`) | `"true"` |
-| **Demo** | aeci-demo sandbox | `STRIPE_SECRET_KEY_DEMO`, `STRIPE_WEBHOOK_SECRET_DEMO` (`promote-to-demo.yml`) | `"false"` while demo mirrors production (2026-10-31). `"true"` again before the switch-on rehearsal |
+| **Demo** | aeci-demo sandbox | `STRIPE_SECRET_KEY_DEMO`, `STRIPE_WEBHOOK_SECRET_DEMO` (`promote-to-demo.yml`) | `"true"` for sandbox checkout |
 | **Production** | live account | `STRIPE_SECRET_KEY_PRODUCTION`, `STRIPE_WEBHOOK_SECRET_PRODUCTION` (`promote-to-prod.yml`) | `"false"` |
+
+**The key is a restricted key (AECI-1985, 2026-11-20).** Each tier's `STRIPE_SECRET_KEY` is
+the account's restricted key (`rk_test_…` or `rk_live_…`), named `aeci-api-staging`,
+`aeci-api-demo` and `aeci-api-production` in the Dashboard. It is never the account's full
+`sk_` key. A permission the code needs but the key lacks answers `403
+more_permissions_required`. Each key carries these 13 permissions:
+
+| Permission | Level | Used by |
+| --- | --- | --- |
+| Charges and Refunds | Write | Terminate's refund lookup and refund (`GET` and `POST /v1/refunds`) |
+| Checkout Sessions | Write | Checkout, and the ban's expire of open sessions |
+| Customer Portal | Write | Manage billing in Stripe |
+| Customers | Write | Checkout's customer create |
+| Subscriptions | Write | The sync's reads, and the ban's cancel at once |
+| Payment Intents | Read | Terminate's refund preview (`GET /v1/payment_intents/:id`) |
+| Invoices | Read | Terminate's refund preview, and the reconcile |
+| Coupons, Events, Prices, Products, Promotion Codes, Webhook Endpoints | Read | Checkout and the reconcile |
+
+Until 2026-11-20 the keys lacked Charges and Refunds and Payment Intents, so every
+termination refund failed with `refund lookup http_error 403`. A new Stripe call needs its
+permission added on all three keys before it ships.
 
 The Customer Portal configuration ids are committed vars (`STRIPE_PORTAL_CONFIG_ANNUAL`,
 `STRIPE_PORTAL_CONFIG_MONTHLY`), one pair per Stripe account. Both configurations must
@@ -194,6 +215,28 @@ runs in the `<env>` GitHub environment, so a production run waits for the `produ
 It needs `CLOUDFLARE_API_TOKEN` with `Workers R2 Storage: Edit` and `CLOUDFLARE_ACCOUNT_ID`, the
 pair `deploy.yml` uses. It refuses to overwrite an object that exists.
 
+### Browser report check per tier (AECI-1715)
+
+The committed API var `BROWSER_EVIDENCE_ENABLED` is the server's half of the browser report
+switch. It does two things. It turns on both API writers: the `ran` on a `browser-spa` insert
+and the `POST /api/page-views/browser-evidence` UPDATE (AECI-1713). With it off, the endpoint
+still answers 204 and writes nothing. It also tells the `browser_evidence_coverage` data-quality
+check that this tier captures the report (`docs/runbooks/alerts.md` "Browser evidence
+coverage"). The browser's half is the SSR Worker's var of the same name (AECI-1714). The API
+cannot read the web var, so it carries its own copy. Only `"true"` counts. Absent or any other
+value writes nothing and reports the check *Skipped*. It is a plain var: no secret, no preflight.
+
+| Tier | API `BROWSER_EVIDENCE_ENABLED` |
+| --- | --- |
+| **Local** | `"true"` |
+| **Staging** | `"true"` |
+| **Demo** | `"true"` |
+| **Production** | `"false"` |
+
+Production stays `"false"` until Privacy Policy 1.1 is in force. Flip it in the same change as
+the web var. `apps/api/src/wrangler-browser-evidence.spec.ts` pins the four API blocks, and fails
+any block where the web Worker declares the var with a different value.
+
 ### Ownership receiver per tier (AECI-1418, AECI-1427)
 
 The API Worker sends each vendor's ownership record to the review app
@@ -256,6 +299,55 @@ pnpm exec wrangler secret list --env production
 To re-send vendors after a rotation, use the production form in `docs/runbooks/catalog.md`
 "Ownership records not reaching the review app". It needs Chris's go-ahead on the day.
 
+### Bing Webmaster Tools ingest per tier (AECI-821)
+
+The weekly `search-ingest` job has a Bing lane. It reads Bing Webmaster Tools (BWT) with an
+API key and writes the `search.bing.www.*` keys to `metrics_daily` (`ADMIN_PANEL_SPEC.md`
+§5.24.10). It needs two things. Each is absent today, so the lane is `skipped` on every tier.
+
+| Name | Kind | Staging | Demo | Production |
+|---|---|---|---|---|
+| `BWT_API_KEY` | Worker secret, from GH secret `BWT_API_KEY_PRODUCTION` | Not pushed | Not pushed | Pushed by `promote-to-prod.yml`, warn-and-skip when empty |
+| `BWT_SITE_URL` | Plain var in `apps/api/wrangler.jsonc` | Unset | Unset | Unset until the operator reads it from BWT |
+
+Unset, either one skips the lane. The heartbeat still fires as
+`aeci.search_ingest.run{engine:bing,outcome:skipped}`, and `job_runs.detail.bing.reason` says
+which: `no_creds`, `no_site_url`, or `site_url_not_www`. The last means the var names a host
+other than `www.aecintegrations.com`. The lane refuses it because every key names the `www.`
+host.
+
+**The key is user-wide and read-write.** Bing issues one key per Microsoft account. It works for
+every site that account can see, and it can call BWT's write methods. A dedicated Microsoft
+account, added as a user on the site, limits the damage of a leak. The code never logs it.
+
+**Operator steps, in run order.**
+
+1. Decide which Microsoft account holds the key. A dedicated account added to the BWT site is
+   the safer choice.
+2. Sign in to Bing Webmaster Tools as that account. Open the site picker and copy the site URL
+   exactly as BWT shows it.
+3. Generate the key: Settings, then API Access, accept the terms, then Generate API Key. Copy it
+   once.
+4. Store the key as the GitHub secret `BWT_API_KEY_PRODUCTION`. `gh secret set` prompts for the
+   value.
+5. **The trace gate is cleared (AECI-2075, 2026-11-26).** The key travels in the request URL
+   as `?apikey=`. A staging span read showed that Cloudflare's stored traces drop an outbound
+   call's query string, because every observability block sets `redact_query_string: true`.
+   Do not remove that setting from `apps/api/wrangler.jsonc`. `bwt-secrets-ci.spec.ts` fails
+   if any block drops it. Nothing else to do in this step.
+6. Add `"BWT_SITE_URL": "<the URL from step 2>"` to the production `vars` block in
+   `apps/api/wrangler.jsonc`, where the comment marks the place, and merge it.
+7. Run `promote-to-prod`. It pushes the key and deploys the var.
+8. After the next Sunday 22:00 UTC run, open `/admin/system`. The `search-ingest` row's
+   `detail.bing` should read `outcome: ok`, with each call `ok`.
+
+```bash
+gh secret set BWT_API_KEY_PRODUCTION
+```
+
+To rotate the key, delete it in BWT, generate a new one, and repeat steps 4 and 7. The old key
+stops working at once, so the next run reads `failed` until the new key is pushed.
+
 ## Promotion model
 
 ```
@@ -292,7 +384,7 @@ What replaced it:
 
 ## Refresh-staging runbook
 
-The [`refresh-staging.yml`](../.github/workflows/refresh-staging.yml) workflow (AECI-77) **redeploys the staging Workers and smoke-tests them**. It was **gutted with the Postgres-app-DB decommission (AECI-278)**: it no longer does any `pg_dump` / `pg_restore` / `supabase db push` / GRANT-RLS re-assert / Postgres drift check — there is no Postgres app DB to refresh. Per [ADR 0017](./adr/0017-single-supabase-auth-project-across-environments.md) it **never touches the auth schema** either — auth is one shared project across all environments, and the test accounts are seeded into the shared auth project out of band (see "Test accounts" / `scripts/seed-staging-users.sql`).
+The [`refresh-staging.yml`](../.github/workflows/refresh-staging.yml) workflow (AECI-77) **applies pending staging D1 migrations, redeploys the staging Workers and smoke-tests them**. It must be dispatched from `main`; any other ref fails the first step, because the migrate step would land a branch's unmerged migrations on the shared staging D1 (AECI-2069). It was **gutted with the Postgres-app-DB decommission (AECI-278)**: it no longer does any `pg_dump` / `pg_restore` / `supabase db push` / GRANT-RLS re-assert / Postgres drift check — there is no Postgres app DB to refresh. Per [ADR 0017](./adr/0017-single-supabase-auth-project-across-environments.md) it **never touches the auth schema** either — auth is one shared project across all environments, and the test accounts are seeded into the shared auth project out of band (see "Test accounts" / `scripts/seed-staging-users.sql`).
 
 **Refreshing staging _app data_ is now a separate, D1-native operation.** The Access-gated [`apps/datatool`](../apps/datatool) Worker clones one environment's D1 into another (replace-mirror of all tables) and reindexes Algolia; the staging D1 (`aeci-app-staging`) is seeded/cloned that way, not from a Postgres dump.
 
@@ -304,9 +396,10 @@ Trigger the redeploy from the GitHub Actions UI:
 
 What happens, in order:
 
-1. Checkout `main`; install pnpm + Node.
-2. Deploy `aeci-api-staging` then `aeci-web-staging` via `wrangler-action`, passing `--var COMMIT_SHA:${{ github.sha }} --var DEPLOYED_AT:<shared timestamp>` per the CLAUDE.md non-negotiable.
-3. Smoke test `https://staging.aecintegrations.com/api/health` with Cloudflare Access headers; then via `scripts/verify-version.sh` poll until **both** `/api/version` (API Worker) and `/_version` (SSR Worker, AECI-92) report the workflow's commit SHA (60-second budget). `/api/version` is proxied raw to the API Worker, so on its own it can't catch a stale SSR deploy.
+1. Fail unless dispatched from `main`. Checkout `main`; install pnpm + Node.
+2. Apply pending D1 migrations and reconcile the reference seeds on `aeci-app-staging` via `scripts/d1-apply-migrations.sh`. Usually a no-op, because `deploy.yml` already migrated on the push. It matters when that push's migrate step failed.
+3. Deploy `aeci-api-staging` then `aeci-web-staging` via `wrangler-action`, passing `--var COMMIT_SHA:${{ github.sha }} --var DEPLOYED_AT:<shared timestamp>` per the CLAUDE.md non-negotiable.
+4. Smoke test `https://staging.aecintegrations.com/api/health` with Cloudflare Access headers; then via `scripts/verify-version.sh` poll until **both** `/api/version` (API Worker) and `/_version` (SSR Worker, AECI-92) report the workflow's commit SHA (60-second budget). `/api/version` is proxied raw to the API Worker, so on its own it can't catch a stale SSR deploy.
 
 **When to press it:**
 - You want staging running the latest `main` SHA.
@@ -315,6 +408,8 @@ What happens, in order:
 
 | Failure | Where | What it means / what to do |
 | --- | --- | --- |
+| `must be dispatched from main` | First step | The run was started on another branch. Re-run it with the branch set to `main`. |
+| `still failing after 5 attempts` | Apply D1 migrations | A migration is broken, or the Cloudflare D1 API is down. Nothing deployed. Read the wrangler error above the retry lines. |
 | Smoke test times out at 60s | Smoke step | Worker deploy completed but propagation lagging, or the Cloudflare Access service token (CF_ACCESS_CLIENT_ID/SECRET) rotated. Check `docs/access.md` §2. |
 | Staging data looks stale / empty | (not this workflow) | App data is no longer refreshed here — use the `apps/datatool` Worker to clone/seed the staging D1 + reindex Algolia. |
 
@@ -354,14 +449,14 @@ That's the literal check CI runs.
 
 ## Promote-to-demo runbook
 
-The [`promote-to-demo.yml`](../.github/workflows/promote-to-demo.yml) workflow promotes a staging-verified SHA to the **demo** tier (`demo.aecintegrations.com`), gated by Cloudflare Access from 2026-10-29 (AECI-1530). Its smoke steps already send the `aeci-gh-actions` service-token headers. It is the light sibling of promote-to-prod: demo shares the prod Supabase project (which production owns), so this workflow touches **no Postgres** — no R2 snapshot, no `supabase db push`, no RLS/drift gate. It only provisions the demo queues, applies the **demo D1** (`aeci-app-demo`) migrations, deploys the `aeci-{web,api}-demo` Workers, pushes the demo Worker secrets, and smoke-tests `demo.aecintegrations.com`.
+The [`promote-to-demo.yml`](../.github/workflows/promote-to-demo.yml) workflow promotes a staging-verified SHA to the **demo** tier (`demo.aecintegrations.com`), gated by Cloudflare Access from 2026-10-29 (AECI-1530). Its smoke steps already send the `aeci-gh-actions` service-token headers. It is the light sibling of promote-to-prod: demo shares the prod Supabase project (which production owns), so this workflow touches **no Postgres** — no R2 snapshot, no `supabase db push`, no RLS/drift gate. It only provisions the demo queues, applies the **demo D1** (`aeci-app-demo`) migrations, deploys the `aeci-{web,api}-demo` Workers, pushes the demo Worker secrets, smoke-tests `demo.aecintegrations.com`, and runs the blocking crawler check against it (AECI-840).
 
 1. Repo → Actions → **promote-to-demo** → **Run workflow**. Leave "Use workflow from" on `main`. A run from any other branch fails in its first step.
 2. `commit_sha`: leave it blank to promote whatever staging is running now. `scripts/resolve-promote-sha.sh` reads it from staging's `/api/version` and `/_version` and refuses if the two disagree, for example mid-deploy. To pin a commit instead, paste its full 40-char SHA. There is no confirmation word to type. The run title shows the pasted SHA or `(what staging runs)`, and the job summary names the commit chosen.
 3. Leave `override_lighthouse` off. See "The Lighthouse gate" below for when to use it.
 4. Click **Run workflow**.
 
-What happens, in order: refuse a run not dispatched from `main` → pick the commit (blank `commit_sha` = staging's SHA, else a pasted SHA must be 40 lowercase hex chars), and check that an override has a reason → preflight required secrets → assert **staging** is at the SHA (both Workers, with Access headers) → the Lighthouse gate → (GH Environment `demo`) provision `aeci-*-demo` queues → apply `aeci-app-demo` D1 migrations + taxonomy seed (`scripts/d1-apply-migrations.sh`, which retries each remote D1 command on a transient Cloudflare `[code: 7500]` internal error) → deploy API then SSR (`--env demo`) → push demo Worker secrets (warn-and-skip for the non-critical ones) → smoke-test `demo.aecintegrations.com` (both Workers at SHA + `/api/health` db:ok) → apply demo Algolia index settings → auto-rollback both demo Workers on a smoke failure. The `demo` GH Environment has no required reviewer by default (add one to gate it). It allows deployments from `main` only, so a run dispatched from another branch cannot reach the deploy job. Demo is a showcase, so only the D1 `/api/health` gate (the `DB` binding must answer `db:ok`) is fail-closed; Algolia/email/analytics are warn-and-skip.
+What happens, in order: refuse a run not dispatched from `main` → pick the commit (blank `commit_sha` = staging's SHA, else a pasted SHA must be 40 lowercase hex chars), and check that an override has a reason → preflight required secrets → assert **staging** is at the SHA (both Workers, with Access headers) → the Lighthouse gate → (GH Environment `demo`) provision `aeci-*-demo` queues → apply `aeci-app-demo` D1 migrations + taxonomy seed (`scripts/d1-apply-migrations.sh`, which retries each remote D1 command on a transient Cloudflare `[code: 7500]` internal error) → deploy API then SSR (`--env demo`) → push demo Worker secrets (warn-and-skip for the non-critical ones) → smoke-test `demo.aecintegrations.com` (both Workers at SHA + `/api/health` db:ok) → apply demo Algolia index settings → the blocking crawler check (`scripts/check-ssr-listings.sh` with the Access service token, AECI-840) → auto-rollback both demo Workers on a smoke failure (the crawler check does not trigger it). The `demo` GH Environment has no required reviewer by default (add one to gate it). It allows deployments from `main` only, so a run dispatched from another branch cannot reach the deploy job. Demo is a showcase, so Algolia/email/analytics secrets are warn-and-skip. The D1 `/api/health` gate (the `DB` binding must answer `db:ok`) and the crawler check are both fail-closed.
 
 ### The Lighthouse gate
 
@@ -371,7 +466,7 @@ Lighthouse no longer runs on every merge to `main`. It runs nightly at 09:00 UTC
 | --- | --- |
 | `lighthouse: success`, verified | Passes at once. The `Lighthouse gate (look up)` job summary links the run that measured it. Verified means the status links to a `lighthouse.yml` or `promote-to-demo.yml` run on `main`, checked through the runs API. |
 | `lighthouse: success`, not verifiable | Measures the SHA now, as below. A missing link, a run from another workflow or branch, or an API error never passes the gate. |
-| No status, `pending`, or `error` | Measures the SHA now. This adds roughly 10 to 15 minutes. The measurement appears as `Lighthouse gate (measure)` jobs inside the promote run. |
+| No status, `pending`, or `error` | Measures the SHA now. This adds about 6 minutes, or about 12.5 minutes for a commit whose Lighthouse config predates sharding. The measurement appears as `Lighthouse gate (measure)` jobs inside the promote run: three shard jobs, then the job that posts the status (AECI-2030). |
 | `lighthouse: failure` | Measures again. An old failure may have been a flake. Only the fresh result decides. |
 | `override_lighthouse` set | Skips the measurement. The reason goes to the job summary and the log. |
 
@@ -395,6 +490,7 @@ What happens, in order:
 - **After approval (~5 min)** — provisions the prod scheduled-job queues, then applies the **app DB migrations to Cloudflare D1** (`wrangler d1 migrations apply aeci-app-production --remote`), reconciles the D1 taxonomy seed (`wrangler d1 execute … --file=seed/taxonomy.sql`), and purges the taxonomy cache tags. This is the **only** data migration: the app DB is D1 (ADR 0016) and auth is the single shared Supabase project (ADR 0017) whose auth-only baseline is maintained out of band, so the promote touches **no** Supabase Postgres — there is no pg_dump → R2 snapshot, no `supabase db push`, no drift/RLS gate (mirrors `promote-to-demo.yml`, the post-D1 template — AECI-256/278).
 - **Worker deploys** — API first (`aeci-api-production`), SSR second (`aeci-web-production`). Each `wrangler deploy` line passes `--var COMMIT_SHA:${{ needs.pre-promotion-checks.outputs.sha }} --var DEPLOYED_AT:<shared timestamp>` per the CLAUDE.md non-negotiable, then pushes the Worker runtime secrets.
 - **Deploy marker + smoke** — the PostHog marker (`scripts/ci/posthog-deploy-marker.sh`, AECI-640), best-effort — a project annotation plus a queryable `deployment` event carrying `env`/`service`/`version`/`deploy_kind`. The prod rollback path emits a PostHog marker too, with `deploy_kind: auto_rollback`. Then via `scripts/verify-version.sh` + `scripts/verify-health.sh` polls until **both** `https://www.aecintegrations.com/api/version` (API Worker) and `/_version` (SSR Worker, AECI-92) report `sha: "<input>"` **and** `/api/health` is `db:ok`. (It polled the internal `prod.aecintegrations.com` until AECI-807 retired that hostname; the smoke step still passes the Access service-token headers, which are inert on a public host and mean re-gating production behind Access would need no workflow change.) Fails after a 60-second budget; a smoke failure auto-rolls-back both Workers.
+- **Crawler check** (AECI-840) — after the Algolia steps, `scripts/check-ssr-listings.sh https://www.aecintegrations.com` asks whether five listing pages ship product links in the raw HTML. Exit 1 fails the promote at once. Exit 2 (a page never answered) is retried 3 times first. It does **not** trigger the auto-rollback. `CICD_PLAN.md` §9.2.
 
 **After the promote: steps the release itself may need (AECI-1650).** The workflow runs no data step besides migrations and the taxonomy seed. Check the promoted range for these before you close the release:
 
@@ -425,6 +521,8 @@ Auth lives in the single shared Supabase project (ADR 0017) and is **not** touch
 | `wrangler d1 migrations apply` exits non-zero | `deploy-prod-workers` | The D1 migration failed (commonly `CLOUDFLARE_API_TOKEN` lacking Account → D1 → Edit). Runs after approval but **before** the Worker deploys, so nothing shipped — fix the token/migration and re-run. |
 | Deployed but `/api/version` or `/_version` doesn't return the new SHA within 60s | `deploy-prod-workers` | Wrangler deploy completed but propagation hasn't caught up, or the SSR deploy failed half-way (a stale `/_version` with a current `/api/version` is exactly the AECI-92 case the dual check catches). The smoke failure auto-rolls-back both Workers; inspect the deploy step logs. |
 | `pnpm algolia:apply-settings` exits non-zero | `deploy-prod-workers`, **after** the smoke gate | **The release is live and healthy** — this step runs after smoke and sits outside the auto-rollback guard (which fires only on `steps.smoke.outcome == 'failure'`), so nothing was reverted. Do **not** re-run the whole promote to retry one `setSettings`. Re-apply directly: `pnpm algolia:apply-settings --env production` (needs `ALGOLIA_APP_ID` + `ALGOLIA_ADMIN_KEY`). |
+| `Listing pages on <host> are a dead end for crawlers` | `deploy-prod-workers` / `deploy-demo-workers`, the crawler check | **The release is live and was not rolled back.** Read the script's table in the step log. `FAIL (HTTP 403 …)` is usually Cloudflare, not the app: find the layer with `waf-rate-limits.md` §6.4 and §3b. `renders the error message` or `no product links` is the AECI-746 regression: roll back by hand (`CICD_PLAN.md` §6.1). `redirected off-host` means the Access service token is missing or wrong. |
+| `Listing pages on <host> never answered after 3 attempts` | same | Nothing was checked. Re-run the script by hand against the host. |
 
 ### Request indexing by hand (Google) — work the `/admin/reindex` worklist
 
@@ -949,10 +1047,11 @@ Secrets are stored in three places:
 | `LINEAR_API_KEY` (form→Linear pipeline) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed) | ✅ un-suffixed `LINEAR_API_KEY` | AECI-211 / Phase 6.4 → **AECI-851**. Linear personal API key; a submitted claim/correction becomes an issue in the shared "Vendor Requests" project. **REQUIRED on production** — the only fail-open-at-runtime key that is fail-closed at deploy time. `promote-to-prod.yml` preflights it in `REQUIRED_SECRETS` (before any deploy or migration), pushes it to the prod API Worker, then re-asserts it on the live Worker via `REQUIRED_WORKER_SECRETS`. Required rather than warn-and-skip because the absent-key path is **silent**: `createLinearIssueForRequest()` returns early with no metric and no log, so a vendor claim reaches nobody and the only signal is the 60-minute reconciliation-sweep email. **PRODUCTION ONLY.** The board constants in `apps/api/src/lib/linear.ts` are hardcoded to the one live project, so a staging/demo/PR-preview key files fixture claims as real issues — `AECI-638` ("Claim: Fixture Procore") and `AECI-662` are exactly that, from the AECI-637 window. Do not add a push to `deploy.yml` / `promote-to-demo.yml` / `pr-preview.yml` until non-prod has its own Linear project and those constants become env-configurable. **Never on the web Worker.** ⚠️ **This row did not exist until AECI-851, and neither did any CI step.** Production ran from the 2026-07 apex cutover to 2026-09-10 with no key at all; the first real vendor claim (Procore, request `943e4502-…`) submitted, returned its 201, and routed to nobody. |
 | `LINEAR_WEBHOOK_SIGNING_SECRET` (inbound Linear webhook) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed) | ✅ un-suffixed `LINEAR_WEBHOOK_SIGNING_SECRET` | AECI-212 / Phase 6.5 → **AECI-851**. HMAC-SHA256 signing secret for `POST /api/webhooks/linear` (the Linear→site status sync). Copy it from Linear → Settings → API → Webhooks. **Recommended, not required** — the opposite call from `LINEAR_API_KEY` above, because this one **fails closed** (every delivery rejected 401 before any write) and emits `aeci.webhooks.linear.hmac_failure`, which has its own alert. Its absence is loud, not silent, and a prod webhook may not be registered in Linear at all, in which case the secret is moot and must not block a promote. Warn-and-skip in `promote-to-prod.yml`, production only, same reasoning as the row above. **Never on the web Worker.** |
 | `RESEND_WEBHOOK_SECRET` (inbound Resend delivery webhook) | ✅ on **API Worker only** (CI-pushed) | ✅ on **API Worker only** (CI-pushed) | ✅ **suffixed per tier**: `RESEND_WEBHOOK_SECRET_STAGING` / `_DEMO` / `_PRODUCTION` | AECI-1222. Svix signing secret (`whsec_…`) for `POST /api/webhooks/resend`. **Per tier, unlike `RESEND_API_KEY`:** each tier registers its own endpoint in the Resend dashboard and each endpoint has its own secret. Pushed by `deploy.yml` (staging), `promote-to-demo.yml` (demo) and `promote-to-prod.yml` (production). **Required on production since AECI-1438** (preflight `REQUIRED_SECRETS` and the post-deploy `REQUIRED_WORKER_SECRETS` check). AECI-1222 shipped it recommended and warn-and-skip, and the GH secret was then never created: every prod promote warned, and production recorded no delivery event for three weeks. **Staging and demo stay recommended, warn-and-skip**: their endpoints are not registered, and an unregistered tier must not block a deploy. Not pushed to PR previews. **Never on the web Worker.** Provision it after registering the endpoint (§Resend delivery webhook per tier). |
-| `STRIPE_SECRET_KEY` (Stripe API) | ✅ on **API Worker only** (CI-pushed) | ✅ on **API Worker only** (CI-pushed) | ✅ **suffixed per tier**: `STRIPE_SECRET_KEY_STAGING` / `_DEMO` / `_PRODUCTION` | AECI-1499 (epic AECI-1339). Secret key of the tier's Stripe account (`sk_test_…` from the staging and demo sandboxes, `sk_live_…` on production), read by `apps/api/src/lib/stripe.ts`. **Recommended + warn-and-skip on every tier, production included**, and never in `REQUIRED_WORKER_SECRETS`. Absent → `stripeCheckoutAvailable` is false and the buy, add and portal routes answer 503. Production is held off by `STRIPE_CHECKOUT_ENABLED="false"`, not by the secret. **Never on the web Worker.** ⚠️ **Operator step:** the staging value sits under the unsuffixed name today. Re-set it as `STRIPE_SECRET_KEY_STAGING` (§Stripe secrets per tier). |
+| `STRIPE_SECRET_KEY` (Stripe API) | ✅ on **API Worker only** (CI-pushed) | ✅ on **API Worker only** (CI-pushed) | ✅ **suffixed per tier**: `STRIPE_SECRET_KEY_STAGING` / `_DEMO` / `_PRODUCTION` | AECI-1499 (epic AECI-1339). Restricted key of the tier's Stripe account (`rk_test_…` from the staging and demo sandboxes, `rk_live_…` on production; its permission list is in §Stripe secrets per tier, AECI-1985), read by `apps/api/src/lib/stripe.ts`. **Recommended + warn-and-skip on every tier, production included**, and never in `REQUIRED_WORKER_SECRETS`. Absent → `stripeCheckoutAvailable` is false and the buy, add and portal routes answer 503. Production is held off by `STRIPE_CHECKOUT_ENABLED="false"`, not by the secret. **Never on the web Worker.** ⚠️ **Operator step:** the staging value sits under the unsuffixed name today. Re-set it as `STRIPE_SECRET_KEY_STAGING` (§Stripe secrets per tier). |
 | `STRIPE_WEBHOOK_SECRET` (inbound Stripe webhook) | ✅ on **API Worker only** (CI-pushed) | ✅ on **API Worker only** (CI-pushed) | ✅ **suffixed per tier**: `STRIPE_WEBHOOK_SECRET_STAGING` / `_DEMO` / `_PRODUCTION` | AECI-1499. Signing secret (`whsec_…`) of the tier's Stripe webhook endpoint, for `POST /api/webhooks/stripe`. **Fails closed:** absent → every delivery 401s. Recommended + warn-and-skip on every tier, never in `REQUIRED_WORKER_SECRETS`. Locally it is the secret `stripe listen` prints, not a dashboard endpoint's (`local-dev.md` §8). **Never on the web Worker.** ⚠️ **Operator step:** same unsuffixed staging value; re-set it as `STRIPE_WEBHOOK_SECRET_STAGING`. |
 | `REVIEW_APP_OWNERSHIP_URL` + `REVIEW_APP_OWNERSHIP_TOKEN` (ownership receiver) | ❌ **leave unset**: no staging receiver exists (warn-and-skip) | ✅ on **API Worker only** (CI-pushed), **required** | ✅ suffixed per tier: `REVIEW_APP_OWNERSHIP_{URL,TOKEN}_{STAGING,DEMO,PRODUCTION}` | AECI-1418 → **AECI-1427**. Base URL and bearer for the review app's `PUT /vendors/{vendorId}` receiver (`REVIEW_APP_PROMOTE_API.md` §4d). Production base is `https://review.aecintegrations.com/api/ownership`. Required on production in preflight and postflight (ruling D4). Demo stays unset by ruling D5. See "Ownership receiver per tier". |
-| `GSC_SA_KEY_JSON` (Google URL Inspection) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `GSC_SA_KEY_JSON_PRODUCTION` (suffixed, production only) | AECI-1236. The whole service-account key-file JSON, read-only scope `webmasters.readonly`, for property `sc-domain:aecintegrations.com`. **Recommended, not required**: without it the daily `gsc-inspect` run emits `aeci.gsc_inspect.run{outcome:skipped}` and leaves every row for the manual pass. Gated with `INDEXNOW_KEY` and `PUBLIC_SITE_URL`. A CI spec (`apps/api/src/gsc-secrets-ci.spec.ts`) keeps the push step and the recommended list in step. Runbook: `docs/runbooks/alerts.md` "gsc-inspect halted on quota or failed" |
+| `GSC_SA_KEY_JSON` (Google URL Inspection, search ingest) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `GSC_SA_KEY_JSON_PRODUCTION` (suffixed, production only) | AECI-1236. The whole service-account key-file JSON, read-only scope `webmasters.readonly`, for property `sc-domain:aecintegrations.com`. **Recommended, not required**: without it the daily `gsc-inspect` run emits `aeci.gsc_inspect.run{outcome:skipped}` and leaves every row for the manual pass. Since AECI-820 the weekly `search-ingest` run reads Search Analytics and Sitemaps with the same key and scope. Without the key it emits `aeci.search_ingest.run{outcome:skipped}` and writes nothing. Both are gated with `INDEXNOW_KEY` and `PUBLIC_SITE_URL`. A CI spec (`apps/api/src/gsc-secrets-ci.spec.ts`) keeps the push step and the recommended list in step. Runbooks: `docs/runbooks/alerts.md` "gsc-inspect halted on quota or failed" and "Search ingest partial or failed" |
+| `BWT_API_KEY` (Bing Webmaster Tools, search ingest) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `BWT_API_KEY_PRODUCTION` (suffixed, production only) | AECI-821. The Bing Webmaster Tools API key, sent as `?apikey=` by the Bing lane of the weekly `search-ingest` run. **Recommended, not required**: without it the lane emits `aeci.search_ingest.run{engine:bing,outcome:skipped}` and writes nothing. The lane also needs the plain var `BWT_SITE_URL`, unset today. The key is user-wide and can call BWT write methods, so it is never logged. A CI spec (`apps/api/src/bwt-secrets-ci.spec.ts`) keeps the push step and the recommended list in step. Setup and rotation: "Bing Webmaster Tools ingest per tier" above. Runbook: `docs/runbooks/alerts.md` "Search ingest partial or failed" |
 | `INDEXNOW_RUNNER_TOKEN` (IndexNow runner routes) | ❌ **deliberately not pushed** | ✅ on **API Worker only** (CI-pushed by `promote-to-prod.yml`) | ✅ `INDEXNOW_RUNNER_TOKEN_PRODUCTION` (suffixed, production only), also read by `.github/workflows/indexnow-send.yml` | AECI-1476. Bearer token for `POST /api/internal/indexnow/batch` and `…/batch/:batchId/result`, which the GitHub Actions runner calls to send the daily IndexNow request from a non-Cloudflare IP. **Recommended, not required**: without it both routes answer 401 (fail-closed), the `indexnow-send` run goes red and the `aeci.indexnow.batch` heartbeat stops, so the liveness sweep reports it. The same GH secret feeds both the Worker push and the runner, so they cannot drift. A CI spec (`apps/api/src/indexnow-runner-secrets-ci.spec.ts`) keeps the push step, the recommended list and the workflow in step. Generate with `openssl rand -hex 32`. Runbook: `docs/runbooks/alerts.md` "The runner is red, or its heartbeat is missing" |
 | `TURNSTILE_SECRET_KEY` (Turnstile siteverify) | ✅ on **API Worker only** (CI-pushed), **required** | ✅ on **API Worker only** (CI-pushed), **required** | ✅ **suffixed per tier**: `TURNSTILE_SECRET_KEY_STAGING` / `_DEMO` / `_PRODUCTION` | AECI-1457 / ADR 0049, **ruling 2026-10-29**. The secret of that tier's Invisible Turnstile widget, read by `lib/turnstile.ts` to verify the browser's token. **Required on every tier**: `deploy.yml`, `promote-to-demo.yml` and `promote-to-prod.yml` list it in `REQUIRED_SECRETS`, so a missing GH secret fails the deploy before anything ships. Each pushes it to the API Worker as `TURNSTILE_SECRET_KEY` and fails the step if it is empty. Staging and production re-assert it on the live Worker through `REQUIRED_WORKER_SECRETS`; demo has no postflight check. The pins are `apps/api/src/turnstile-secrets-ci.spec.ts`. **The on/off switch is the web Worker's public `TURNSTILE_SITE_KEY`**, a committed var required on staging, demo and production (`apps/web/src/turnstile-site-key.spec.ts`). EU, EEA, UK and Swiss visitors skip the check until the AECI-1458 ruling (AECI-1581). A secret with no site key stays dark but counts every in-app view as `verdict:absent`. Never set it by hand on a deployed Worker: the next deploy overwrites it. **Never on the web Worker.** Runbook: "Turnstile per tier" below. A wrong secret reads as about 100% `unknown` and fires `pageviews-turnstile-unknown` |
 | `TOOL_TOKEN` (agent Worker) | ❌ no staging tier | ✅ on **agent Worker only**, set BY HAND | ❌ — no GH secret, nothing in CI pushes it | AECI-1030 / ADR 0034. Shared-secret bearer fallback for `apps/agent`'s in-Worker gate (`src/access.ts`, the byte-for-byte copy of `apps/datatool`'s). The gate **fails closed**: with neither this token nor a verifiable Cloudflare Access assertion, every route 403s, the agent mounts and the test chat page included. Set per tier with `wrangler secret put TOOL_TOKEN -c dist/aeci_agent/wrangler.json` after the matching build — the emitted config is what names the Worker, so build `production` first to target `aeci-agent-production`. A browser on the Access allowlist needs no token; a `curl` needs **both** this token and the `aeci-gh-actions` service-token headers, because Access gates the edge and this gates the Worker. |
@@ -1081,12 +1180,12 @@ production* and provisioning a fresh empty project for development:
   supabase link --project-ref jgxebjufabtwkcgxjqvk        # aeci-production
   npx supabase migration repair --linked --status reverted 20260525060654
   npx supabase migration repair --linked --status applied  20260101000000
-  pnpm db:push   # applies the six AECI baselines on top of feedback/mailing_list
+  npx supabase db push --linked   # applies the six AECI baselines on top of feedback/mailing_list
   ```
 - [ ] **Bootstrap the dev project schema** (it's empty, so this is a clean push of all eight migrations — seven AECi baselines plus the landing baseline; AECI-67 `capture_rls_auto_enable` and AECI-69 `drop_profiles_auth_fk_add_delete_trigger` landed after this section was first written):
   ```bash
   supabase link --project-ref <dev-ref>
-  pnpm db:push
+  npx supabase db push --linked
   ```
   Then `supabase link --project-ref <dev-ref>` is the day-to-day default (the CLI link should sit pointed at dev unless explicitly flipped for a prod operation).
 - [ ] Verify both projects show all eight migrations in `pnpm db:list`. Dev should show all eight matched on both columns; prod should show the same once the steps above run successfully.
@@ -1525,7 +1624,7 @@ Worker; it does not apply when the whole Worker goes.
 #### 10.6 Seeding, if you build one again
 
 `pnpm db:seed:<tier>` chaining `catalog` → `phase2-fixtures` → `auth-fixtures` →
-`version-diff-fixtures` → `connector-fixtures` → `extension-fixtures` → `review-response-fixtures` is the pattern. `seed/catalog.sql` and
+`version-diff-fixtures` → `connector-fixtures` → `sync-service-owner-fixtures` → `extension-fixtures` → `review-response-fixtures` → `long-list-fixtures` → `connector-lists-fixtures` is the pattern. `seed/catalog.sql` and
 `seed/phase2-fixtures.sql` carry a "dev / CI only — never staging/production" warning;
 applying them to a throwaway tier is a deliberate exception. Four things they give you
 that a bare catalog does not:
@@ -1536,14 +1635,22 @@ that a bare catalog does not:
 | `phase2-fixtures.sql` claim + `aeci` attestation | The pair page's "Layer B" and the vendor dashboard's Integrations tab have a real lane. |
 | `auth-fixtures.sql` `vendor_admin` profile | `requireVendor()` authorizes the `/vendor` portal. Pair with `SUPABASE_VENDOR_TEST_USER_*`. |
 | `version-diff-fixtures.sql` | Product versions + version-stamped attestations, so the version-diff selectors render. |
+| `sync-service-owner-fixtures.sql` | `fx-evp-3` (Procore and Viewpoint Vista through Agave) claimed by Agave Inc. with three flows: one confirmed by the owner, one the owner removed, one the owner added (AECI-2039). So `/products/fx-procore/integrations/fx-viewpoint-vista` shows "Confirmed by Agave Inc. (fixture), which offers this integration", and the removed flow is absent. Its own file, because specs apply `connector-fixtures.sql` without the vocabulary. Idempotent. Ids `00000000-…-0000000008c*` to `8e*`. |
 | `extension-fixtures.sql` | Two Revit extensions in `product_extensions` (AECI-710), so "Built within" and "Extensions built within Revit" render (`STAGE_1_5_SPEC.md` §13.3b). Idempotent (`INSERT OR IGNORE`). |
-| `review-response-fixtures.sql` | Seven reviews on Dynamo for Revit (six approved, one pending) and five Autodesk replies, one per status (AECI-1175, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c). Recomputes Dynamo's `review_count` and averages. Idempotent (`INSERT OR IGNORE`). Ids `d0000000-…-0000000011xx`, outside the review seeder's `aeceed00-` prefix. |
+| `review-response-fixtures.sql` | Nine reviews on Dynamo for Revit (eight approved, one pending) and seven Autodesk replies: one per status, plus two pending for the admin queue e2e (AECI-1175, AECI-1177, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c). Recomputes Dynamo's `review_count` and averages. The reviews have no reviewer and carry an `anonymized_at` stamp, the state an account deletion leaves, so `reviews_missing_anonymized_at` stays at zero (AECI-1920). Idempotent (`INSERT OR IGNORE`). Ids `d0000000-…-0000000011xx`, outside the review seeder's `aeceed00-` prefix. |
+| `long-list-fixtures.sql` | `fixture-long-list` with 14 integrations, its 14 partners and three fixture-only categories (AECI-1868), so the grouped integration list renders. Idempotent. Ids `00000000-…-0000000018xx`. |
+| `connector-lists-fixtures.sql` | `fixture-hybrid-via` (a Via lane past 20 rows, and it powers 21 pairs) and `fixture-connector-hub` (powers 39 pairs), with two hubs and 25 partners (AECI-1788), so `products-connector-lists.spec.ts` runs every case. One unverified vendor, no category or review, so the data-quality run adds no finding (`src/test/seed-data-quality.spec.ts`). Idempotent. Ids `00000000-…-0000000019xx` to `21xx`. |
 
 Four things they do **not** cover, all of which had to be applied by hand:
 
-- **Reviews.** Only the seven on Dynamo for Revit are seeded, so most review sections and the moderation queue render empty.
+- **Reviews.** Only the fixtures on Dynamo for Revit are seeded, so most review sections and the moderation queue render empty.
   `db:seed-reviews -- --remote --env <tier> --apply` writes a deterministic set; every row
-  carries the `aeceed00-…` id prefix so `--teardown --apply` removes exactly those.
+  carries the `aeceed00-…` id prefix so `--teardown --apply` removes exactly those. Its rows
+  have `reviewer_id` NULL and an `anonymized_at` stamp at their moderation time, so the daily
+  `reviews_missing_anonymized_at` check (error severity) stays at zero (AECI-1936). They keep
+  their `reviewer_firm`, which a real account deletion would also clear. `src/test/seed-data-quality.spec.ts` applies the seeder's output
+  over the seed chain and fails on any error-severity finding. Rows seeded before AECI-1936
+  carry no stamp and are still reported until they are torn down or re-seeded.
 - **An operator profile.** The fixture profiles are the two e2e personas; your own account
   has no row, so you sign in as a role-less user with no `/admin` and no `/vendor`.
   Authorization is per-tier D1 (ADR 0016), so a profile there grants nothing elsewhere.
@@ -1560,9 +1667,10 @@ Four things they do **not** cover, all of which had to be applied by hand:
   chain, which would overwrite operator test state.
 
 `apps/datatool` **cannot** clone into a fifth tier without code changes:
-`apps/datatool/src/targets.ts` has a closed four-element `ENV_IDS` list and one D1 binding
-per tier, and adding an entry to a Worker that can wipe prod D1 is not worth it for a temp
-env. Re-promoting from the review app works if `REVIEW_APP_TOKEN` and the
+`apps/datatool/src/targets.ts` has a closed three-element `ENV_IDS` list and one D1 binding
+per tier, and adding an entry to a Worker that binds prod D1 is not worth it for a temp
+env. Copy and seed destinations are a further closed list, `COPY_SEED_DEST_IDS`, which
+leaves production out (AECI-1946). Re-promoting from the review app works if `REVIEW_APP_TOKEN` and the
 `PROMOTE_WORKFLOW` binding are wired and the review app is pointed at the host.
 
 #### 10.7 Verifying a hand-deployed tier
@@ -1722,9 +1830,17 @@ Open a detail page on `www.aecintegrations.com`, then click to a second page.
 
 **Lifting the exclusion after AECI-1458 (AECI-1529).** Remove these together, in one PR:
 
-- **The stamp.** `isTurnstileExcludedRegion`, `TURNSTILE_EXCLUDED_COUNTRIES` and the `geo` append in
-  `withGatewayServerTiming` (`apps/web/src/server-runtime.ts`).
-- **The region check.** `regionAllowsTurnstile` in `apps/web/src/app/core/turnstile-config.ts`.
+- **Not the stamp.** Keep `isTurnstileExcludedRegion` and the `geo` append in `withGatewayServerTiming`
+  (`apps/web/src/server-runtime.ts`) while ruling 21 stands. They are the browser report's hold too
+  (`CACHE_STRATEGY.md` §4a.1): without the stamp the browser would post the report from a held region.
+  The server would refuse the write, but the device access counsel called an Article 5(3) event would
+  already have happened. Rename the function if its Turnstile name misleads, and keep its behaviour.
+  The country list is `HELD_REGION_COUNTRIES` (alias `TURNSTILE_EXCLUDED_COUNTRIES`) with
+  `isHeldRegionCountry`, in `packages/shared/src/api/held-region.ts`. **Do not delete the list.**
+  `routes/page-views.ts` reads it directly. Lifting Turnstile's hold does not lift the report's.
+- **The region check.** Remove the `regionAllowsCollection()` call from `turnstileSiteKey()` in
+  `apps/web/src/app/core/turnstile-config.ts`. Keep the function itself: the browser report's gate
+  (`browser-evidence-config.ts`, AECI-1714) still calls it.
 - **The policy sentences.** The exclusion sentence in the bot-check bullet and in "Cookies and similar
   technologies" (`apps/web/src/content/legal/privacy-policy.md`). This text goes through counsel
   (`STAGE_1_SPEC.md` §27.2).
@@ -1736,6 +1852,36 @@ Then grep for `AECI-1581` and `geo;desc` and correct what is left, including the
 **The CSP is already open on every tier.** `script-src` and `frame-src` allow
 `https://challenges.cloudflare.com` everywhere (`CACHE_STRATEGY.md` §7). Enabling a tier needs no
 header change.
+
+## Browser report per tier (AECI-1714, epic AECI-1711)
+
+The page tracker's browser report (`ran` / `interacted`, `docs/ANALYTICS.md` §5) runs only where the
+web Worker's committed var `BROWSER_EVIDENCE_ENABLED` is `"true"`. The SSR Worker then injects
+`window.__AECI_BROWSER_EVIDENCE__ = { enabled: true }` into every page. Any other value, or none,
+injects nothing, and the browser sends no report. It needs no secret. The endpoint is always
+deployed, but the API stores a report only where its own `BROWSER_EVIDENCE_ENABLED` is `"true"`
+too ("Browser report check per tier" above). Flip both in the same change.
+
+| Tier | `BROWSER_EVIDENCE_ENABLED` (committed web var) |
+| --- | --- |
+| **Local** | `"true"`, the top-level `vars` block |
+| **Staging** | `"true"`, `env.staging.vars` |
+| **Demo** | `"true"`, `env.demo.vars` |
+| **Production** | `"false"`, `env.production.vars` |
+
+**Production stays `"false"` until Privacy Policy 1.1 is in force.** The 1.1 sentence that describes
+the report (AECI-1712) is a promise only from its effective date. AECI-1715 flips the var in the same
+PR that changes the pin. `apps/web/src/browser-evidence-enabled.spec.ts` pins all four values, so a
+flip without that PR fails CI.
+
+The flag is per tier, not per visitor. A visitor with DNT or GPC, or one the gateway stamps with
+`Server-Timing: geo;desc="eu"`, sends nothing on any tier. The script is stored with the cached page,
+like the Turnstile config. That is safe because the value depends only on the tier, and a flip takes a
+deploy, which starts a new cache namespace (`CACHE_STRATEGY.md` §4a). Staging and demo sit behind
+Cloudflare Access, so their reports come from allowlisted visitors and are a functional test.
+
+Local dev sends `ran` and `interacted` only when the request carries a `cf-ray` header, because
+`wrangler dev` adds none and the gateway stamps no ray without one (`docs/local-dev.md` §4.4).
 
 ## Edge request log (AECI-1196, ADR 0045)
 
@@ -1807,6 +1953,68 @@ Cross-references:
 The API Worker declares `UPLOADS` in root plus staging, demo and production. Root is the local-dev block and uses `aeci-uploads-preview` as a local-only bucket name since AECI-1268; the deployed tiers use `aeci-uploads-staging`, `aeci-uploads-demo`, and `aeci-uploads-production`. Provision the three deployed private R2 buckets before deploying this change. No public R2 domain, bucket CORS or client storage credential is required: all writes and reads pass through the API Worker. Local Wrangler emulates R2. The remote `aeci-uploads-preview` bucket is deleted in the operator checklist.
 
 **The deploy token needs `Workers R2 Storage: Edit`, and that is the first thing that breaks.** `wrangler deploy` resolves every `r2_buckets` entry against the Cloudflare API before it uploads, so a token without R2 access fails the deploy rather than degrading. The symptom is `A request to the Cloudflare API (/accounts/…/r2/buckets/aeci-uploads-preview) failed` with `Authentication error [code: 10000]` — and **10000 is the token, not the bucket**: a bucket that does not exist reports a not-found error naming it, so creating the bucket will not clear a 10000. Full provisioning steps and the `wrangler r2 bucket create` lines are in `CICD_PLAN.md` "Logo storage deployment".
+
+**The `evidence/` prefix is locked for 4 years (AECI-1621, ADR 0056).** Since AECI-1621 the API Worker also writes the plan-change ranking snapshots into `UPLOADS`, under `evidence/plan-snapshots/` (`ANALYTICS.md` §11d). An R2 bucket lock on the `evidence/` prefix keeps them for 1461 days (4 years): R2 refuses any delete or overwrite of an object under it until then. The lock covers only that prefix. Logos and the legal PDFs under `legal/` stay deletable. One consequence: while any lock rule exists, the bucket cannot be emptied, so retiring a tier's bucket means removing the rule first, after its objects have aged out.
+
+**Operator step after the AECI-1621 deploy: add the lock, once per tier.** Chris runs these by hand from the repo root, logged in to the WBS Project account. An agent never runs them. Each asks for confirmation. Staging first, after the deploy that carries migration `0123`:
+
+```
+pnpm --filter @aeci/api exec wrangler r2 bucket lock add aeci-uploads-staging --name evidence-4y --prefix evidence/ --retention-days 1461
+```
+
+Demo, after the promote to demo:
+
+```
+pnpm --filter @aeci/api exec wrangler r2 bucket lock add aeci-uploads-demo --name evidence-4y --prefix evidence/ --retention-days 1461
+```
+
+Production, after the promote to production:
+
+```
+pnpm --filter @aeci/api exec wrangler r2 bucket lock add aeci-uploads-production --name evidence-4y --prefix evidence/ --retention-days 1461
+```
+
+Check each with the next command. It should list one rule, `evidence-4y`, prefix `evidence/`, 1461 days.
+
+```
+pnpm --filter @aeci/api exec wrangler r2 bucket lock list aeci-uploads-production
+```
+
+The rule protects objects written before it too, so a snapshot written between the deploy and the lock is covered once the rule exists. Do not add a lifecycle rule on `evidence/`. A lock wins over a lifecycle rule anyway, and nothing should ever expire these objects.
+
+### Acceptance chain lock (AECI-1680, ADR 0057)
+
+Since AECI-1680 a nightly job (`acceptance-chain`, 18:00 UTC, on `RECONCILE_QUEUE`) writes the agreement acceptance chain into `UPLOADS` under `evidence/acceptance-chain/`: one hash-chained JSON file of row fingerprints a night, and DigiCert's RFC 3161 token beside it as `.tsr`. These files must never change. The 4-year `evidence/` rule above already covers them, but acceptance retention is the life of the account plus six years, which has no fixed end, so they get their own rule held indefinitely. When two rules cover a key, the longer one wins. The rule protects files written before it too. `ops:verify-acceptance-chain` reports `LOCK MISSING` as a failure when no rule covers the prefix, and `LOCK NOT INDEFINITE`, also a failure, when only the 4-year rule does (legal ruling 2026-11-17).
+
+**Operator step right after the AECI-1680 deploy reaches each tier: add the lock, then run the verify.** Do it before that tier's first 18:00 UTC export if you can. Until the rule exists, a chain file can be overwritten. The DigiCert token stays the backstop, because an account admin can remove a lock rule. Chris runs these by hand from the repo root, logged in to the WBS Project account. An agent never runs them. Each asks for confirmation. An indefinite rule cannot lapse, and a bucket with it can never be emptied while it exists. Legal ruled for the indefinite rule on 2026-11-17, so do not swap in a fixed term. Staging first, after the deploy that carries migration `0125`:
+
+```
+pnpm --filter @aeci/api exec wrangler r2 bucket lock add aeci-uploads-staging --name acceptance-chain --prefix evidence/acceptance-chain/ --retention-indefinite
+```
+
+Demo, after the promote to demo:
+
+```
+pnpm --filter @aeci/api exec wrangler r2 bucket lock add aeci-uploads-demo --name acceptance-chain --prefix evidence/acceptance-chain/ --retention-indefinite
+```
+
+Production, after the promote to production:
+
+```
+pnpm --filter @aeci/api exec wrangler r2 bucket lock add aeci-uploads-production --name acceptance-chain --prefix evidence/acceptance-chain/ --retention-indefinite
+```
+
+Check each with the next command. It should list `evidence-4y` and `acceptance-chain`, the second with prefix `evidence/acceptance-chain/` and condition `indefinitely`.
+
+```
+pnpm --filter @aeci/api exec wrangler r2 bucket lock list aeci-uploads-production
+```
+
+Then run the verify on that tier. It must print `LOCK:  LOCKED`. `LOCK MISSING` and `LOCK NOT INDEFINITE` are both failures.
+
+```
+pnpm --filter @aeci/api ops:verify-acceptance-chain -- --env production
+```
 
 Apply additive migration `0037_ambiguous_frightful_four.sql` before the Worker update. Rollback can leave the two nullable columns and bucket intact. The old Worker lacks the ownership fence, so pause promote while rolling back. Do not configure age-only lifecycle deletion: live logos may reference old objects. Uploads abandoned before saving remain unreferenced objects until a reference-aware cleanup is designed. Verify authenticated upload, public image headers and a save/repromote cycle in preview before promoting tiers.
 

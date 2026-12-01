@@ -345,14 +345,52 @@ describe('POST /api/admin/field-hides', () => {
     expect(purgedTags(pair.send)).toEqual(expect.arrayContaining(['product:agave']));
   });
 
-  it('refuses a record no vendor holds, writing nothing', async () => {
+  it('hides a value on a record AECi holds: same clocks and audit row, no notice (AECI-2315)', async () => {
     const res = await hide({ entityType: 'vendor', entityId: VENDOR_C, field: 'phone_number' });
-    expect(res.status).toBe(409);
-    expect(res.body.error.code).toBe('FIELD_HIDE_NOT_VENDOR_HELD');
+    expect(res.status).toBe(201);
+    expect(res.body.hide).toMatchObject({
+      entity_name: 'Nobody',
+      vendor_id: null,
+      hide_due: '2026-11-11T05:00:00.000Z',
+      decide_due: '2026-11-17T05:00:00.000Z',
+      ended_by_new_value: false,
+    });
+    const [row] = await activeHides();
+    // The snapshot is the live value, quoted by SQLite itself.
+    expect(row!.hiddenValue).toBe('"+1 555 0001"');
+    const [audit] = await auditsFor('vendor.field_hidden');
+    expect(audit).toMatchObject({ entityId: VENDOR_C, vendorId: null });
+    expect(audit!.metadata).toMatchObject({
+      sourceUrl: SOURCE_URL,
+      receivedAt: RECEIVED,
+      hideDue: '2026-11-11T05:00:00.000Z',
+      decideDue: '2026-11-17T05:00:00.000Z',
+    });
+    // No vendor holds the record, so nobody is told.
+    expect(await auditsFor(NOTIFICATION_SENT_ACTION)).toEqual([]);
+    expect(res.send).toHaveBeenCalledWith(
+      expect.objectContaining({ source: 'moderation', tags: ['vendor:nobody'] }),
+    );
+    expect(syncSpy).toHaveBeenCalledWith({ products: [], vendors: [VENDOR_C], integrations: [] });
+
     const product = await hide({ entityType: 'product', entityId: P_ORPHAN, field: 'website' });
-    expect(product.body.error.code).toBe('FIELD_HIDE_NOT_VENDOR_HELD');
-    expect(await activeHides()).toEqual([]);
-    expect(await t.db.select().from(auditLog)).toEqual([]);
+    expect(product.status).toBe(201);
+    // A NULL value snapshots as JSON null, so a later value still ends the hide.
+    const orphan = (await activeHides()).find((h) => h.entityId === P_ORPHAN);
+    expect(orphan!.hiddenValue).toBe('null');
+  });
+
+  it("from another company's page, a hide on a row a vendor holds still tells the holder (AECI-2315)", async () => {
+    // I_MAIN runs Revit (VENDOR_A's) to MicroStation (VENDOR_B's), and VENDOR_B holds it.
+    // VENDOR_A's page now lists it (scope=hideable), and its hide list shows the hide.
+    const res = await hide({ entityType: 'integration', entityId: I_MAIN, field: 'docs_url' });
+    expect(res.status).toBe(201);
+    expect(res.body.hide).toMatchObject({ vendor_id: VENDOR_B });
+    const [notice] = await auditsFor(NOTIFICATION_SENT_ACTION);
+    expect(notice).toMatchObject({ vendorId: VENDOR_B });
+    expect(notice!.metadata).toMatchObject({ event: 'field_hidden', reason: REASON });
+    const fromA = await call(ADMIN, `/api/admin/vendors/${VENDOR_A}/field-hides`, 'GET');
+    expect(fromA.body.hides.map((h: JsonBody) => h.entity_id)).toEqual([I_MAIN]);
   });
 
   it('refuses a second hide of the same field', async () => {
@@ -366,9 +404,7 @@ describe('POST /api/admin/field-hides', () => {
   it('answers FIELD_HIDE_ACTIVE when a racing hide wins after the pre-read', async () => {
     await hide({ entityType: 'vendor', entityId: VENDOR_A, field: 'phone_number' });
     // The pre-read misses the first hide, so the partial unique index has to catch it.
-    const spy = vi
-      .spyOn(t.db.query.fieldHides, 'findFirst')
-      .mockResolvedValueOnce(undefined as never);
+    const spy = vi.spyOn(t.db.query.fieldHides, 'findMany').mockResolvedValueOnce([] as never);
     const res = await hide({ entityType: 'vendor', entityId: VENDOR_A, field: 'phone_number' });
     // The handler read through the stubbed pre-read, so the index made the refusal.
     expect(spy).toHaveBeenCalled();
@@ -464,7 +500,7 @@ describe('POST /api/admin/field-hides/:id/restore', () => {
 
   it('answers FIELD_HIDE_CLEARED when a racing clear wins after the pre-read', async () => {
     const set = await hide({ entityType: 'vendor', entityId: VENDOR_A, field: 'phone_number' });
-    const row = (await activeHides())[0]!;
+    const row = { ...(await activeHides())[0]!, masks: 1 };
     const spy = vi.spyOn(t.db.query.fieldHides, 'findFirst').mockResolvedValueOnce(row as never);
     await t.db
       .update(fieldHides)

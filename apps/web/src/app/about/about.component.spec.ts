@@ -28,6 +28,9 @@ describe('AboutPage', () => {
     const { host } = setup();
     expect(host.querySelector('h1')?.textContent).toContain("couldn't find anywhere else");
     expect(host.textContent).toContain('No pay-for-placement');
+    // AECI-2233 (ruling 68): the full sentence is tied to order, never to position.
+    expect(host.textContent).toContain('Payment never changes the order of results.');
+    expect(host.textContent).not.toContain('their own position');
     // AECI-1316: vendors write some product copy, so the claim is gone.
     expect(host.textContent).not.toContain('vendor marketing');
   });
@@ -57,6 +60,31 @@ describe('AboutPage', () => {
       'Always be transparent',
       'Never review products ourselves',
     ]);
+  });
+
+  it('has one Bone band (the hero) and one Forest feature card (AECI-1800)', () => {
+    const { host } = setup();
+    const bands = host.querySelectorAll('aec-bone-band');
+    expect(bands).toHaveLength(1);
+    expect(bands[0].querySelector('h1')).not.toBeNull();
+    // Forest may fill only the header, a detail hero, the footer and one feature
+    // card. The commitments are that card (ruling 2026-11-17), never a band.
+    const forest = host.querySelectorAll('[class*="bg-(--accent-primary)"]');
+    expect(forest).toHaveLength(1);
+    expect(forest[0].classList).toContain('aec-card');
+    expect(forest[0].closest('aec-home-trust-pillars')).not.toBeNull();
+    expect(host.querySelector('[class*="bg-(--accent-warm)"]:not(.aec-bone-band)')).toBeNull();
+  });
+
+  it('puts every band on the shared page wrap and sizes h2s on an inner span', () => {
+    const { host } = setup();
+    // The bone band wrap plus the three white bands.
+    expect(host.querySelectorAll('.max-w-\\[1328px\\]')).toHaveLength(4);
+    // The unlayered h2 rule beats a size utility on the element itself.
+    for (const h2 of Array.from(host.querySelectorAll('h2'))) {
+      expect(h2.className).not.toMatch(/text-t-|text-\d?xl/);
+      expect(h2.querySelector('span.text-t-36')).not.toBeNull();
+    }
   });
 
   it('routes onward to the directory and contact', () => {

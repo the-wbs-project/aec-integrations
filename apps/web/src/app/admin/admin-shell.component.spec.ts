@@ -81,7 +81,7 @@ function navLinks(root: HTMLElement): string[] {
 function categoryTriggers(root: HTMLElement): HTMLButtonElement[] {
   return [
     ...root.querySelectorAll<HTMLButtonElement>(
-      'nav[aria-label="Admin sections"] button[aria-haspopup]',
+      'nav[aria-label="Admin sections"] button[aria-controls]',
     ),
   ];
 }
@@ -150,18 +150,19 @@ describe('AdminShell', () => {
     it('keeps every §5 route reachable, in order, from inside the panels', () => {
       const root = render({ pending_reviews: 4 });
       // Insights = Overview, Activity (AECI-577, §5.2), Traffic (AECI-578, §5.3),
-      // Audience (AECI-586, §5.4) and Subscribers (AECI-859, §5.4 — the
+      // Search (AECI-822, §5.24), Audience (AECI-586, §5.4) and Subscribers (AECI-859, §5.4 — the
       // row-level half of the same section); Catalog = Coverage (AECI-579, §5.5)
       // and Connectors (AECI-722, §5.9);
       // Operations = the three queues, Vendor claims (AECI-521 — folded into
       // ADMIN_NAV_GROUPS at the AECI-619 reconciliation), Vendors (AECI-652),
       // Users (AECI-692), Email (AECI-1223, §5.14), Legal versions (AECI-1688,
-      // §5.22), System status (AECI-580, §5.6)
+      // §5.22), Copyright notices (AECI-1665, §5.23), System status (AECI-580, §5.6)
       // and Audit log (AECI-653, §5.18).
       expect(navLinks(root)).toEqual([
         '/admin/overview',
         '/admin/activity',
         '/admin/traffic',
+        '/admin/seo',
         '/admin/audience',
         '/admin/subscribers',
         '/admin/catalog',
@@ -178,6 +179,7 @@ describe('AdminShell', () => {
         '/admin/users',
         '/admin/email',
         '/admin/legal',
+        '/admin/dmca',
         '/admin/system',
         '/admin/audit',
       ]);
@@ -185,7 +187,9 @@ describe('AdminShell', () => {
 
     it('keeps the three existing Operations queues reachable and unchanged', () => {
       const root = render({ pending_reviews: 4 });
-      const operations = root.querySelector('ul[aria-label="Operations"]')!;
+      // AECI-1813: the Operations panel is two labelled columns, so the panel,
+      // not one list, holds every entry.
+      const operations = root.querySelector('#admin-nav-operations-panel')!;
       expect(operations.textContent).toContain('Review queue');
       expect(operations.textContent).toContain('Requests');
       expect(operations.textContent).toContain('Users');
@@ -435,15 +439,36 @@ describe('AdminShell', () => {
       expect(nav.getAttribute('aria-label')).toBeTruthy();
       // The row list is named by the landmark it sits in; each PANEL list names
       // itself, so a screen reader entering one knows which category it opened.
+      // A labelled column names its list with `aria-labelledby` (AECI-1813).
       for (const ul of nav.querySelectorAll('[id$="-panel"] ul')) {
-        expect(ul.getAttribute('aria-label')).toBeTruthy();
+        const labelledBy = ul.getAttribute('aria-labelledby');
+        const name = labelledBy
+          ? root.querySelector(`#${labelledBy}`)?.textContent?.trim()
+          : ul.getAttribute('aria-label');
+        expect(name).toBeTruthy();
       }
+    });
+
+    it('splits Operations into two labelled columns, Queues and Accounts and site', () => {
+      const root = render({ pending_reviews: 3 });
+      const panel = root.querySelector('#admin-nav-operations-panel')!;
+      const lists = [...panel.querySelectorAll('ul')];
+      const names = lists.map((ul) =>
+        root.querySelector(`#${ul.getAttribute('aria-labelledby')}`)?.textContent?.trim(),
+      );
+      expect(names).toEqual(['Queues', 'Accounts and site']);
+      expect(lists[0]!.textContent).toContain('Review queue');
+      expect(lists[0]!.textContent).toContain('Re-index queue');
+      expect(lists[1]!.textContent).toContain('Vendors');
+      expect(lists[1]!.textContent).toContain('Audit log');
     });
 
     it('wires each trigger to the panel it controls', () => {
       const root = render({ pending_reviews: 3 });
       for (const trigger of categoryTriggers(root)) {
-        expect(trigger.getAttribute('aria-haspopup')).toBe('true');
+        // Disclosure navigation, not a menu: no aria-haspopup (AECI-1813).
+        expect(trigger.hasAttribute('aria-haspopup')).toBe(false);
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
         const id = trigger.getAttribute('aria-controls');
         expect(id).toBeTruthy();
         expect(root.querySelector(`#${id}`)).not.toBeNull();

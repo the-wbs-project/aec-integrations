@@ -33,6 +33,8 @@
  *   # report-only (dry-run) against a deployed env — needs CLOUDFLARE_API_TOKEN + ALGOLIA_*:
  *   ALGOLIA_APP_ID=… ALGOLIA_ADMIN_KEY=<per-env management key> CLOUDFLARE_API_TOKEN=… \
  *     pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env staging
+ *   # demo has its own D1 and demo_* indexes (AECI-2023); no extra guard flag:
+ *   … pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env demo
  *   # remove the orphans (deliberate):
  *   … pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env staging --apply
  *   # large/intended purge that exceeds the safety cap:
@@ -53,6 +55,7 @@ import { spawnSync } from 'node:child_process';
 import { DEFAULT_LOCALE, type AlgoliaEnv } from '@aeci/shared/algolia';
 import {
   ddlHasRetiredColumn,
+  ddlHasVetoedColumn,
   EVIDENCED_PAIRS_DDL_QUERY,
   evidencedPairsDdlOrThrow,
   INTEGRATIONS_DDL_QUERY,
@@ -118,21 +121,27 @@ export const VENDOR_IDS_SQL = vendorIdsSql();
  * and without the column no row of that table is retired.
  */
 export function integrationIdsSql(
-  columns: { integrations: boolean; evidencedPairs: boolean; productsHidden?: boolean } = {
+  columns: {
+    integrations: boolean;
+    evidencedPairs: boolean;
+    productsHidden?: boolean;
+    vetoed?: boolean;
+  } = {
     integrations: true,
     evidencedPairs: true,
     productsHidden: true,
+    vetoed: true,
   },
 ): string {
   return `SELECT i."id" AS id FROM "integrations" i
   WHERE i."source_product_id" IN (SELECT "id" FROM "products" WHERE "promotion_status" = 'promoted')
     AND i."target_product_id" IN (SELECT "id" FROM "products" WHERE "promotion_status" = 'promoted')
-    AND ${liveIntegrationSqlIf('i', columns.integrations, columns.productsHidden ?? true)}
+    AND ${liveIntegrationSqlIf('i', columns.integrations, columns.productsHidden ?? true, columns.vetoed ?? true)}
 UNION ALL
 SELECT cep."id" AS id FROM "connector_evidenced_pairs" cep
   WHERE cep."product_a_id" IN (SELECT "id" FROM "products" WHERE "promotion_status" = 'promoted')
     AND cep."product_b_id" IN (SELECT "id" FROM "products" WHERE "promotion_status" = 'promoted')
-    AND ${liveEvidencedPairSqlIf('cep', columns.evidencedPairs, columns.productsHidden ?? true)};`;
+    AND ${liveEvidencedPairSqlIf('cep', columns.evidencedPairs, columns.productsHidden ?? true, columns.vetoed ?? true)};`;
 }
 export const INTEGRATION_IDS_SQL = integrationIdsSql();
 
@@ -146,7 +155,7 @@ function readValueFlag(argv: string[], name: string): string | undefined {
   return undefined;
 }
 
-interface Target {
+export interface Target {
   /** Telemetry `env` dimension + display label. */
   label: string;
   /** D1 database name (`wrangler.jsonc` `d1_databases[].database_name`). */
@@ -158,7 +167,7 @@ interface Target {
   algoliaEnv: AlgoliaEnv;
 }
 
-function resolveTarget(argv: string[]): Target {
+export function resolveTarget(argv: string[]): Target {
   if (argv.includes('--local')) {
     // The local D1 keeps its local-only name. `development` folds onto staging_*
     // since the preview tier retired (AECI-1268), so `--local --apply` would delete
@@ -172,9 +181,11 @@ function resolveTarget(argv: string[]): Target {
     };
   }
   const env = (readValueFlag(argv, '--env') ?? process.env.RECONCILE_ENV ?? '').trim();
-  if (env !== 'staging' && env !== 'production') {
+  // AECI-2023: demo has its own D1 (`aeci-app-demo`) and its own `demo_*` indexes.
+  // Only production needs `--allow-production` to apply (see `main`).
+  if (env !== 'staging' && env !== 'demo' && env !== 'production') {
     throw new Error(
-      `Set --env staging|production (or RECONCILE_ENV), or pass --local for the seeded local D1. Got: ${env || '(unset)'}.`,
+      `Set --env staging|demo|production (or RECONCILE_ENV), or pass --local for the seeded local D1. Got: ${env || '(unset)'}.`,
     );
   }
   return {
@@ -258,6 +269,7 @@ function wranglerPromotedIds(target: Target): PromotedIdProvider {
         target,
         integrationIdsSql({
           integrations: ddlHasRetiredColumn(integrationsDdlOrThrow(ddl[0]?.sql)),
+          vetoed: ddlHasVetoedColumn(integrationsDdlOrThrow(ddl[0]?.sql)),
           evidencedPairs: ddlHasRetiredColumn(evidencedPairsDdlOrThrow(pairsDdl[0]?.sql)),
           productsHidden: hiddenColumnOn(target, 'products'),
         }),

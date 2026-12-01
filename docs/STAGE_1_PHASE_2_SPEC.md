@@ -347,7 +347,7 @@ Cache-Tag purge is available on all Cloudflare plans as of April 2025. The Pro p
 
 ### 8.2 Tag vocabulary
 
-Cache-Tag values are comma-separated strings, ≤ 16 KB per response, no spaces.
+Cache-Tag values are comma-separated strings, ≤ 16 KB per response, no spaces. Since AECI-2025 a page whose tags would pass Cloudflare's limits (16 KB, 1,000 tags, 1,024 characters a tag) never fails: it keeps its most important tags and is cached for 60 s, or is not stored at all. `CACHE_STRATEGY.md` §3 rule 11 governs.
 
 | Tag | Attached to |
 |---|---|
@@ -493,7 +493,11 @@ Every page sets:
      boilerplate that is byte-identical on every page.
   3. **The entity's own description**, truncated to ~155 chars — the pre-AECI-802 rule, now reached
      only by an entity with nothing to compose from. It is still unique text, and a composed
-     sentence there would only advertise the absence.
+     sentence there would only advertise the absence. **On a product it is
+     `summary ?? description`** (AECI-2198, ruling 3, 2026-11-26): the one-line summary
+     is at most 155 characters, so it fits whole. The composed sentence stays rung 2 above it. A
+     summary AECi hid while it checks it arrives masked to `null`, so the rung falls
+     back to `description`. `default_meta_description` reads both columns.
   4. `@@meta.defaultDescription`. Last resort, and now genuinely last.
 
   Four rules the ladder must keep:
@@ -509,6 +513,9 @@ Every page sets:
   - **The vendor number is `product_count`, never `integration_count`.** A vendor's
     `integration_count` counts integrations that vendor *built* (`built_by_vendor_id`), not
     integrations across its products, and it is zero for almost every vendor.
+    *(AECI-1897, 2026-11-23: the public vendor `integration_count` now counts the distinct live
+    integrations touching any of the vendor's products, so that reason no longer holds. The
+    snippet still uses `product_count`. Changing it is a separate SEO decision.)*
   - **The trust line must not claim verification.** `/methodology` states that vendor accounts opened in
     September 2026, that most claims and integrations are still recorded by AEC Integrations, and
     that readers will see "Listed by AEC Integrations" nearly everywhere (wording since AECI-1142; "Unverified · AECi" from AECI-1023) (`STAGE_2_5_SPEC.md` §7.1). A snippet saying
@@ -599,6 +606,14 @@ Code: `listingCanonicalUrl()` in `apps/web/src/app/core/canonical.ts` composes i
 survive `MetaService.setEntityMeta`. Every other `MetaService` canonical path keeps the full strip.
 `og:url` follows the canonical. **No `rel="prev"` / `rel="next"`** is emitted — Google dropped them as
 an indexing signal in 2019; re-open only with a Bing-specific reason.
+
+**The canonical follows `?page=` on a client navigation too (AECI-1904, 2026-11-20).** The router reuses
+the listing component, so a navigation from `/products?page=2` to `/products` used to leave the live
+head on `?page=2`. The taxonomy resolver does not re-run on a query-only navigation either. Each of
+the five routes passes `canonicalPath` to `createPaginatedIndex`, whose effect rebuilds the canonical
+and `og:url` from the URL's `?page=` through `MetaService.setListingCanonical`. Its first run writes
+what the server rendered, so hydration does not drift. Append mode's "Load more" never writes `?page=`,
+so it never moves the canonical. Server HTML is unchanged.
 
 ### 9.2 JSON-LD
 

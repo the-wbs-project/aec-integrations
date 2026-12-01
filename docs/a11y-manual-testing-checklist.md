@@ -10,13 +10,16 @@
 
 ## 1. Scope — surfaces to test (AECI-244)
 
+`apps/web/e2e-a11y/surfaces.ts` mirrors this list for the accessibility nightly (AECI-1875). Change both together.
+
 1. **Home** (`/`)
 2. **Product detail** (`/products/:slug`)
 3. **Review submission** (`/products/:slug/review`) — the full flow
 4. **Login** (`/auth/login`)
 5. **Account** (`/account`)
 6. **Admin moderation queue** (`/admin/reviews`, and `/admin/requests`)
-7. **Vendor portal** (`/vendor/:vendorSlug/products` and `/integrations`) — added
+7. **Vendor portal** (`/vendor/:vendorSlug/products` and
+   `/vendor/:vendorSlug/products/:productSlug/integrations`) — added
    after Stage 2; the list above predates it. Two things here are only evaluable by
    a human: the portal's **one polite live region** in the shell (a background poll
    lands announcements into it from sections the reader is not looking at,
@@ -166,6 +169,7 @@ mode where quick-nav keys work, and the mode most users spend most of their time
 | N8 | `/products/:slug/review` | `F` repeatedly, then `Tab` | Does NVDA switch cleanly between browse and forms mode on each control? Are the star ratings usable with arrows? | ☐ |
 | N9 | `/products/:slug/review` | Submit *(local only)* | Is "Review received" spoken? *(A2.)* | ☐ |
 | N10 | `/account` | `Return` on "Delete account", then `Escape` | Focus enters the dialog, `Tab` cycles inside it, `Escape` returns focus to the button. *(Run **locally**.)* | ☐ |
+| N11 | `/products` | Open "Browse" with `↓`, `Return` on a link; then the mobile menu at 390px | NVDA speaks the new page's `h1` and the next `Tab` starts in the content, not at the top of the page. In a persistent section row (the vendor portal, admin) `Return` on a section link keeps focus on that link, now announced as current page. *(AECI-1855.)* | ☐ |
 
 **Record every ❌ in `docs/ACCESSIBILITY_AUDIT.md` §3 with the tool, the browser and what was actually
 spoken.** An announcement that differs between VoiceOver and NVDA is itself a finding worth writing

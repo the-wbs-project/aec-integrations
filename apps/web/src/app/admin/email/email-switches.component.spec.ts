@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminEmailSwitch, AdminEmailSwitchesResponse } from '@aeci/shared';
 
+import { expectTitleFirstDialog } from '../../core/testing/title-first-dialog.harness';
 import { AdminEmailApi } from './admin-email-api';
 import { EmailSwitches } from './email-switches';
 
@@ -72,6 +73,7 @@ async function setup(
     }),
     setSwitch: vi.fn(async (key: string, body: { enabled: boolean }) => {
       if (opts.set instanceof HttpErrorResponse) throw opts.set;
+      if (opts.set instanceof Promise) await opts.set;
       return {
         switch: sw(key, {
           enabled: body.enabled,
@@ -112,8 +114,43 @@ const button = (el: HTMLElement, text: string) =>
     b.textContent?.replace(/\s+/g, ' ').includes(text),
   );
 
+/** Spartan closes after its 100 ms `closeDelay`. */
+const closeDelay = () => new Promise((r) => setTimeout(r, 150));
+const dialogEl = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+const dialogButton = (text: string) => (dialogEl() ? button(dialogEl()!, text) : undefined);
+
 beforeEach(() => TestBed.resetTestingModule());
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => n.replaceChildren());
+});
+
+describe('EmailSwitches on the console recipe (AECI-2128)', () => {
+  it('shows each switch state as a console chip: Sending positive, Paused attention', async () => {
+    const { el } = await setup();
+    const [sending, paused] = [...el.querySelectorAll('tbody tr')];
+    const chip = (row: Element) => row.querySelector('.aec-chip')!;
+    expect(chip(sending!).textContent?.trim()).toBe('Sending');
+    expect(chip(sending!).getAttribute('data-tone')).toBe('positive');
+    expect(chip(paused!).textContent?.trim()).toBe('Paused');
+    expect(chip(paused!).getAttribute('data-tone')).toBe('attention');
+  });
+
+  it('the row control is a compact secondary aecButton, the dialog confirm primary', async () => {
+    const { el, rerender } = await setup();
+    const pause = button(el, 'Pause landing-feedback')!;
+    expect(pause.classList).toContain('aec-btn-secondary');
+    pause.click();
+    await rerender();
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
+      (b) => b.textContent?.includes('Pause sending'),
+    )!;
+    // Primary, not danger: Resume puts the switch back exactly (AECI-2128 severity rule).
+    expect(confirm.classList).toContain('aec-btn');
+    expect(confirm.classList).toContain('bg-(--accent-primary)');
+    expect(confirm.classList).not.toContain('bg-(--status-error)');
+  });
+});
 
 describe('EmailSwitches', () => {
   it('gives a control to pausable templates only', async () => {
@@ -160,11 +197,21 @@ describe('EmailSwitches', () => {
     expect(api.setSwitch).not.toHaveBeenCalled();
   });
 
+  it('opens the confirmation as an alert dialog with focus on its title (AECI-1861)', async () => {
+    const { el, rerender } = await setup();
+    button(el, 'Pause landing-feedback')!.click();
+    await rerender();
+    await settle();
+    expectTitleFirstDialog('Pause landing-feedback?');
+  });
+
   it('confirming pauses it, with the reason, updates the row and announces', async () => {
     const { el, api, instance, rerender, announced } = await setup();
     button(el, 'Pause landing-feedback')!.click();
     instance.reason.set('  Spam wave  ');
     await instance.confirmChange();
+    await rerender();
+    await closeDelay();
     await rerender();
 
     expect(api.setSwitch).toHaveBeenCalledWith('landing-feedback', {
@@ -206,6 +253,47 @@ describe('EmailSwitches', () => {
     expect(instance.failedMessage()).toContain('Someone changed this switch');
     expect(instance.pending()).not.toBeNull();
     expect(api.switches).toHaveBeenCalledTimes(2);
+  });
+
+  it('cannot be closed while the save is in flight (AECI-2130)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { el, rerender, announced } = await setup({ set: gate });
+    button(el, 'Pause landing-feedback')!.click();
+    await rerender();
+    dialogButton('Pause sending')!.click();
+    await rerender();
+    expect(dialogEl()!.textContent).toContain('Saving…');
+
+    expect(dialogButton('Cancel')!.disabled).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    dialogEl()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.querySelector<HTMLElement>('.cdk-overlay-backdrop')?.click();
+    await closeDelay();
+    await rerender();
+    expect(dialogEl()).not.toBeNull();
+    expect(announced).toEqual([]);
+
+    release();
+    await rerender();
+    await closeDelay();
+    await rerender();
+    expect(dialogEl()).toBeNull();
+    expect(announced).toEqual(['landing-feedback is paused.']);
+  });
+
+  it('a refused save keeps the dialog open and moves focus to its alert (AECI-2130)', async () => {
+    const { el, rerender } = await setup({ set: new HttpErrorResponse({ status: 429 }) });
+    button(el, 'Pause landing-feedback')!.click();
+    await rerender();
+    dialogButton('Pause sending')!.click();
+    await rerender();
+    await rerender();
+    const alert = document.getElementById('admin-email-switch-failed');
+    expect(alert?.textContent).toContain('Too many changes in a minute');
+    expect(alert?.getAttribute('role')).toBe('alert');
+    expect(document.activeElement).toBe(alert);
+    expect(dialogEl()).not.toBeNull();
   });
 
   it('a failed load shows its own alert with Try again', async () => {

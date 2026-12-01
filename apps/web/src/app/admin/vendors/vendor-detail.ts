@@ -1,7 +1,8 @@
 import { AdminFieldCorrections } from './admin-field-corrections';
+import { AdminFlowCorrections } from './admin-flow-corrections';
 import { AdminFieldHides } from './admin-field-hides';
 import { AdminLogoEditor } from './admin-logo-editor/admin-logo-editor';
-import { DatePipe } from '@angular/common';
+import { DOCUMENT, DatePipe } from '@angular/common';
 import {
   Component,
   ElementRef,
@@ -11,6 +12,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -21,9 +23,11 @@ import {
   BrnDialogTitle,
 } from '@spartan-ng/brain/dialog';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { map } from 'rxjs';
 
 import type {
   AdminAuditRow,
+  AdminReturnRecordsResponse,
   AdminVendorAuditScope,
   AdminVendorBillingResponse,
   AdminVendorDetail,
@@ -55,6 +59,42 @@ import { VendorSuspensionSection } from './vendor-suspension-section';
 import { productRolesLabel } from '../product-roles/product-roles-label';
 import { seatEmailText, seatLabel } from '../seat-label';
 import { ownedIntegrationsLabel } from '../product-roles/owned-integrations-label';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
+import { AecButton } from '../../shared/button/button';
+import { Chip, type ConsoleChipTone } from '../../shared/chip/chip';
+import { AecIcon } from '../../shared/icon/icon';
+import {
+  FIELD_ERROR_CLASS,
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import { CONSOLE_FILTER } from '../console/console-filter';
+import {
+  CONSOLE_CAPTION_CLASS,
+  CONSOLE_LABEL_CLASS,
+  CONSOLE_TABLE,
+} from '../console/console-table';
+import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
+import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
+import { queueFocusAfterRemoval } from '../reviews/queue-focus';
+import {
+  VENDOR_ACTIONS_CLASS,
+  VENDOR_FIELD_CLASS,
+  VENDOR_FORM_CLASS,
+  VENDOR_INLINE_LINK_CLASS,
+  VENDOR_PANEL_CLASS,
+  VENDOR_PANEL_STACK_CLASS,
+} from './vendor-console-classes';
+import { STANDALONE_LINK_CLASS } from '../../vendor/components/vendor-docs-link';
+import {
+  CONSOLE_FACTS_CLASS,
+  CONSOLE_FACT_VALUE_CLASS,
+  CONSOLE_FAILED_TEXT_CLASS,
+  CONSOLE_LOAD_FAILED_CLASS,
+  CONSOLE_NOTICE_CLASS,
+  CONSOLE_STATUS_LINE_CLASS,
+} from '../console/console-detail';
 
 const AUDIT_PAGE_SIZE = 25;
 const PRODUCTS_PAGE_SIZE = 25;
@@ -135,8 +175,13 @@ const ADMIN_VENDOR_TABS: readonly AdminVendorTab[] = [
 @Component({
   selector: 'aec-vendor-detail',
   imports: [
+    AecButton,
+    AecFormSubmit,
+    AecIcon,
+    Chip,
     AdminLogoEditor,
     AdminFieldCorrections,
+    AdminFlowCorrections,
     AdminFieldHides,
     RouterLink,
     AuditTrail,
@@ -169,6 +214,36 @@ export class VendorDetail {
    *  pencil on the Basics logo rather than leading the Vendor tab. */
   private readonly logoDialog = viewChild(BrnDialog);
 
+  // AECI-2112: the console recipe (mock-up 14 "detail"): flat panels, the table,
+  // the Label role for facts, the segmented filter and the shared field classes.
+  protected readonly t = CONSOLE_TABLE;
+  protected readonly f = CONSOLE_FILTER;
+  protected readonly panelClass = VENDOR_PANEL_CLASS;
+  protected readonly panelStackClass = VENDOR_PANEL_STACK_CLASS;
+  protected readonly labelClass = CONSOLE_LABEL_CLASS;
+  protected readonly captionClass = CONSOLE_CAPTION_CLASS;
+  protected readonly factsClass = CONSOLE_FACTS_CLASS;
+  protected readonly factValueClass = CONSOLE_FACT_VALUE_CLASS;
+  protected readonly standaloneLinkClass = STANDALONE_LINK_CLASS;
+  protected readonly inlineLinkClass = VENDOR_INLINE_LINK_CLASS;
+  protected readonly statusLineClass = CONSOLE_STATUS_LINE_CLASS;
+  protected readonly loadFailedClass = CONSOLE_LOAD_FAILED_CLASS;
+  protected readonly failedTextClass = CONSOLE_FAILED_TEXT_CLASS;
+  protected readonly formClass = VENDOR_FORM_CLASS;
+  protected readonly fieldClass = VENDOR_FIELD_CLASS;
+  protected readonly fieldLabelClass = FIELD_LABEL_CLASS;
+  protected readonly hintClass = FIELD_HINT_CLASS;
+  protected readonly inputClass = FIELD_INPUT_CLASS;
+  protected readonly errorClass = FIELD_ERROR_CLASS;
+  protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
+  protected readonly failedClass = QUEUE_FAILED_CLASS;
+  protected readonly actionsClass = VENDOR_ACTIONS_CLASS;
+
+  /** A console chip tone, by the console's word for the status. */
+  protected tone(key: AdminStatusKey): ConsoleChipTone {
+    return adminStatusTone(key);
+  }
+
   /** The dialog's own live region. While the modal is open the CDK sets
    *  `aria-hidden` on the app root, which silences the page's `liveMessage`, so
    *  upload status has to be announced from inside the dialog. */
@@ -179,7 +254,12 @@ export class VendorDetail {
   private logoSavedPending = false;
 
   /** Called from the pencil's click handler only (NG0602: `open()` creates an effect). */
+  /** The dialog's editor is saving: its Close button waits, as Escape does inside
+   *  the editor (AECI-2112), so the save's confirmation is never dropped. */
+  protected readonly logoSaving = signal(false);
+
   protected openLogoDialog(): void {
+    this.logoSaving.set(false);
     this.logoDialogMessage.set('');
     this.logoSavedPending = false;
     this.logoDialog()?.open();
@@ -202,7 +282,16 @@ export class VendorDetail {
   private readonly route = inject(ActivatedRoute);
   private readonly breadcrumbs = inject(AdminBreadcrumbStore);
 
-  protected readonly vendorId = signal(this.route.snapshot.paramMap.get('id') ?? '');
+  /** The live param map, not the snapshot (AECI-2131): a move from one vendor's
+   *  page to another re-uses this component instance, so a snapshot read would keep
+   *  showing, and acting on, the first vendor. */
+  protected readonly vendorId = toSignal(this.route.paramMap.pipe(map((p) => p.get('id') ?? '')), {
+    initialValue: this.route.snapshot.paramMap.get('id') ?? '',
+  });
+
+  /** The id the page last loaded for, so the load effect can tell its first run
+   *  (load once, as before) from a move to another vendor (reset, then load). */
+  private loadedVendorId: string | null = null;
 
   // ── Tabs ───────────────────────────────────────────────────────────────────
 
@@ -229,7 +318,7 @@ export class VendorDetail {
     { key: 'products', label: $localize`:@@admin.vendors.tab.products:Products` },
     // AECI-1046: the vendor-held integrations it owns, and the admin retire/restore.
     { key: 'integrations', label: $localize`:@@admin.vendors.tab.integrations:Integrations` },
-    { key: 'audit', label: $localize`:@@admin.vendors.tab.audit:Audit Trail` },
+    { key: 'audit', label: $localize`:@@admin.vendors.tab.audit:Audit trail` },
   ];
 
   /** `undefined` clears the param, which is what keeps the default tab's URL
@@ -245,6 +334,9 @@ export class VendorDetail {
   protected readonly vendor = signal<AdminVendorDetail | null>(null);
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
+  /** AECI-2001: the quiet refetch after a provision failed, so the seat roster on
+   *  screen may be missing the new seat. The Seats section says so, with a retry. */
+  protected readonly vendorRefreshFailed = signal(false);
   protected readonly notFound = signal(false);
   protected readonly liveMessage = signal('');
 
@@ -261,6 +353,7 @@ export class VendorDetail {
   protected readonly revokeInternalNote = signal('');
   protected readonly reasonMax = ADMIN_REASON_MAX;
   private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
   private readonly revokeReasonInput =
     viewChild<ElementRef<HTMLTextAreaElement>>('revokeReasonInput');
 
@@ -330,10 +423,24 @@ export class VendorDetail {
   private readonly hydrated = signal(false);
 
   constructor() {
-    afterNextRender(() => {
-      this.hydrated.set(true);
-      void this.load();
-      void this.loadAudit();
+    afterNextRender(() => this.hydrated.set(true));
+
+    // The page's loads, keyed on the route id (AECI-2131). On a move to another
+    // vendor every per-vendor field resets first, and the open tab reloads here
+    // because its lazy effect below only re-fires when the tab changes.
+    effect(() => {
+      const id = this.vendorId();
+      if (!this.hydrated()) return;
+      untracked(() => {
+        const moved = this.loadedVendorId !== null && this.loadedVendorId !== id;
+        this.loadedVendorId = id;
+        if (moved) this.resetVendorState();
+        void this.load();
+        void this.loadAudit();
+        if (!moved) return;
+        if (this.tab() === 'products') void this.loadProducts();
+        else if (this.tab() === 'billing') void this.loadBilling();
+      });
     });
 
     // Lazy per-tab loads. The audit trail is fetched up front because the page
@@ -364,6 +471,47 @@ export class VendorDetail {
     void this.load();
   }
 
+  /** Drop everything that belongs to the vendor the page was showing, so nothing of
+   *  it stays on screen, or in a pending confirmation, once the route names another. */
+  private resetVendorState(): void {
+    this.vendor.set(null);
+    this.notFound.set(false);
+    this.loadFailed.set(false);
+    this.vendorRefreshFailed.set(false);
+    this.liveMessage.set('');
+
+    this.revokePendingId.set(null);
+    this.revokeConfirmId.set(null);
+    this.revokeFailedMessage.set('');
+    this.revokeReason.set('');
+    this.revokeReasonError.set(false);
+    this.revokeInternalNote.set('');
+
+    this.logoSavedPending = false;
+    this.logoDialog()?.close();
+    this.logoDialogMessage.set('');
+
+    this.productRows.set([]);
+    this.productTotal.set(0);
+    this.productPage.set(1);
+    this.productsLoading.set(true);
+    this.productsFailed.set(false);
+    this.productsRequested = false;
+
+    this.billing.set(null);
+    this.billingLoading.set(true);
+    this.billingFailed.set(false);
+    this.billingRequested = false;
+
+    this.auditRows.set([]);
+    this.auditTotal.set(0);
+    this.auditPage.set(1);
+    this.auditScope.set('all');
+    this.auditLoading.set(true);
+    this.auditFailed.set(false);
+    this.auditEmailsAvailable.set(true);
+  }
+
   private async load(): Promise<void> {
     const id = this.vendorId();
     if (!id) {
@@ -375,14 +523,18 @@ export class VendorDetail {
     this.loadFailed.set(false);
     this.notFound.set(false);
     try {
-      this.vendor.set(await this.api.getVendor(id));
+      const vendor = await this.api.getVendor(id);
+      // A reply for a vendor the route has moved away from is dropped (AECI-2131).
+      if (this.vendorId() !== id) return;
+      this.vendor.set(vendor);
     } catch (err) {
+      if (this.vendorId() !== id) return;
       // A 404 is a different message from "we couldn't load it": one means the
       // id is wrong, the other means retrying might work.
       if (isStatus(err, 404)) this.notFound.set(true);
       else this.loadFailed.set(true);
     } finally {
-      this.loading.set(false);
+      if (this.vendorId() === id) this.loading.set(false);
     }
   }
 
@@ -393,11 +545,19 @@ export class VendorDetail {
     void this.loadAudit();
   }
 
-  /** A license was extended, re-referenced or revoked (AECI-1371). Each writes an
-   *  audit row and changes the license row, so both reload. */
-  protected onLicenseChanged(): void {
-    void this.loadBilling();
+  /** A license was extended, re-referenced or revoked (AECI-1371), a bulk run changed
+   *  some, or a grant was withdrawn (AECI-1615). Each writes an audit row and changes
+   *  the Billing view, so both reload.
+   *
+   *  AECI-2001: a success can remove the control that held focus. The form closes at
+   *  once, and the refetch can take the row's last action or the bulk bar with it. So
+   *  focus moves to `headingId`, the section's heading, after each of those renders, but
+   *  only if it fell to the page body. */
+  protected async onLicenseChanged(headingId: string): Promise<void> {
+    this.focusHeadingIfLost(headingId);
     void this.loadAudit();
+    await this.loadBilling();
+    this.focusHeadingIfLost(headingId);
   }
 
   /** AECI-1381: the billing email was set or cleared. Patch the shown value from the
@@ -445,8 +605,41 @@ export class VendorDetail {
     });
   }
 
+  /** A seat's Remove seat button, the confirm's opener. */
+  protected seatRevokeTriggerId(userId: string): string {
+    return 'seat-revoke-open-' + userId;
+  }
+
+  /** Cancel and Escape close the confirm and give focus back to Remove seat. */
   protected cancelRevoke(): void {
+    const id = this.revokeConfirmId();
     this.revokeConfirmId.set(null);
+    if (id) this.focusAfterRender(this.seatRevokeTriggerId(id));
+  }
+
+  /** Escape cancels, except while the revoke is in flight. */
+  protected onRevokeEscape(): void {
+    if (!this.revokePendingId()) this.cancelRevoke();
+  }
+
+  private focusAfterRender(id: string): void {
+    afterNextRender(() => this.document.getElementById(id)?.focus(), { injector: this.injector });
+  }
+
+  /**
+   * AECI-2001, the AECI-1989 rule: after the next render, move focus to the element `id`
+   * names (a section heading with `tabindex="-1"`), but only when focus was lost to the
+   * page body. Never pull the operator back from somewhere they have moved on to.
+   */
+  private focusHeadingIfLost(id: string): void {
+    afterNextRender(
+      () => {
+        const active = this.document.activeElement;
+        if (active && active !== this.document.body) return;
+        this.document.getElementById(id)?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected onRevokeNoteInput(event: Event): void {
@@ -478,6 +671,9 @@ export class VendorDetail {
     this.revokeFailedMessage.set('');
     try {
       await this.api.revokeSeat(id, seat.user_id, reason, this.revokeInternalNote());
+      // The route moved to another vendor while the revoke ran: its roster is not this one.
+      if (this.vendorId() !== id) return;
+      const index = this.seats().findIndex((s) => s.user_id === seat.user_id);
       this.vendor.update((v) =>
         v && v.seats ? { ...v, seats: v.seats.filter((s) => s.user_id !== seat.user_id) } : v,
       );
@@ -485,6 +681,11 @@ export class VendorDetail {
       this.liveMessage.set(
         $localize`:@@admin.vendors.seats.announce.revoked2:Seat removed for ${this.seatName(seat)}:NAME:. The vendor's subscriptions are unchanged.`,
       );
+      // The row is gone: the queues' focus rule picks the seat that took its place,
+      // or the Seats heading when none is left (AECI-2112).
+      const next = queueFocusAfterRemoval(index, 1, 1, this.seats());
+      if (next.kind === 'row') this.focusAfterRender(this.seatRevokeTriggerId(next.row.user_id));
+      else if (next.kind === 'heading') this.focusAfterRender('admin-vendor-seats');
       void this.loadAudit();
     } catch (err) {
       this.revokeFailedMessage.set(
@@ -492,6 +693,8 @@ export class VendorDetail {
           ? $localize`:@@admin.vendors.seats.error.gone:That seat is already gone. Reload to see the current roster.`
           : $localize`:@@admin.vendors.seats.error.failed:Something went wrong. Please try again.`,
       );
+      // The disabled confirm drops focus: move it to the refusal (AECI-1994).
+      this.focusAfterRender('seat-revoke-failed-' + seat.user_id);
     } finally {
       this.revokePendingId.set(null);
     }
@@ -506,16 +709,62 @@ export class VendorDetail {
    *
    * The `noop` case still refetches — cheap, and the roster on screen may be
    * stale in some other way if the seat already existed without being visible.
+   *
+   * AECI-2001: a quiet refetch, not `load()`. `load()` blanks the page to "Loading",
+   * which destroyed the control and dropped focus to the page body. The control closes
+   * back to "Add a seat" and focuses it; the Seats heading is the fallback. A failed
+   * refetch leaves the roster without the new seat, so the Seats section says the list
+   * may be out of date and offers a retry.
    */
   protected async onSeatProvisioned(): Promise<void> {
-    await this.load();
     void this.loadAudit();
+    await this.refreshSeats();
+    this.focusHeadingIfLost('admin-vendor-seats');
   }
 
-  /** The return to AECi wrote `owned_at` and audit rows (AECI-1415). */
-  protected async onRecordsReturned(): Promise<void> {
-    await this.load();
+  /** The stale-roster notice's retry (AECI-2001). */
+  protected retrySeatsRefresh(): void {
+    void this.refreshSeats();
+  }
+
+  private async refreshSeats(): Promise<void> {
+    const id = this.vendorId();
+    const ok = await this.refreshVendor();
+    if (this.vendorId() === id) this.vendorRefreshFailed.set(!ok);
+  }
+
+  /** The return to AECi wrote `owned_at` and audit rows (AECI-1415). The committed
+   *  `owned_at` is applied at once, so the section is right even if the refetch fails
+   *  (AECI-2001). The return form is then gone, so focus moves to the Record ownership
+   *  heading, if it was lost. The return needs no seats and changes none, so a failed
+   *  refetch leaves nothing on screen out of date. */
+  protected async onRecordsReturned(result: AdminReturnRecordsResponse): Promise<void> {
+    const id = this.vendorId();
+    if (result.vendor_id === id) {
+      this.vendor.update((v) =>
+        v ? { ...v, owned_at: result.owned_at, open_proposal_count: 0 } : v,
+      );
+    }
+    this.focusHeadingIfLost('admin-vendor-ownership');
     void this.loadAudit();
+    await this.refreshVendor();
+    this.focusHeadingIfLost('admin-vendor-ownership');
+  }
+
+  /**
+   * Refetch the vendor without blanking the page (AECI-1238, AECI-1623, AECI-2001).
+   * A reply for a vendor the route has left is dropped. A failure leaves the old state
+   * on screen and resolves `false`; a caller whose section can be out of date says so.
+   */
+  private async refreshVendor(): Promise<boolean> {
+    const id = this.vendorId();
+    try {
+      const vendor = await this.api.getVendor(id);
+      if (this.vendorId() === id) this.vendor.set(vendor);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** A suspension write committed, with its audit row (AECI-1623). */
@@ -533,11 +782,7 @@ export class VendorDetail {
     void this.loadAudit();
     this.billingRequested = false;
     if (this.tab() === 'billing') void this.loadBilling();
-    try {
-      this.vendor.set(await this.api.getVendor(this.vendorId()));
-    } catch {
-      // See above.
-    }
+    await this.refreshVendor();
   }
 
   /**
@@ -551,11 +796,7 @@ export class VendorDetail {
     void this.loadAudit();
     this.productsRequested = false;
     if (this.tab() === 'products') void this.loadProducts(true);
-    try {
-      this.vendor.set(await this.api.getVendor(this.vendorId()));
-    } catch {
-      // See above.
-    }
+    await this.refreshVendor();
   }
 
   /** Display name, else email (AECI-1277) — the rule shared with the claim pages. */
@@ -589,6 +830,13 @@ export class VendorDetail {
     void this.loadProducts();
   }
 
+  /** AECI-2202: a logo, connector type or facts save from a row's Actions dialog. A
+   *  quiet refetch keeps the table on screen, so focus goes back to that row's Actions. */
+  protected onProductEdited(): void {
+    void this.loadAudit();
+    void this.loadProducts(true);
+  }
+
   protected retryProducts(): void {
     void this.loadProducts();
   }
@@ -606,14 +854,16 @@ export class VendorDetail {
         page: this.productPage(),
         perPage: this.productPerPage,
       });
+      if (this.vendorId() !== id) return;
       this.productRows.set(response.data);
       this.productTotal.set(response.total);
     } catch {
+      if (this.vendorId() !== id) return;
       this.productsFailed.set(true);
       this.productRows.set([]);
       this.productTotal.set(0);
     } finally {
-      this.productsLoading.set(false);
+      if (this.vendorId() === id) this.productsLoading.set(false);
     }
   }
 
@@ -632,11 +882,12 @@ export class VendorDetail {
     if (!this.billing()) this.billingLoading.set(true);
     this.billingFailed.set(false);
     try {
-      this.billing.set(await this.api.getBilling(id));
+      const billing = await this.api.getBilling(id);
+      if (this.vendorId() === id) this.billing.set(billing);
     } catch {
-      this.billingFailed.set(true);
+      if (this.vendorId() === id) this.billingFailed.set(true);
     } finally {
-      this.billingLoading.set(false);
+      if (this.vendorId() === id) this.billingLoading.set(false);
     }
   }
 
@@ -671,15 +922,17 @@ export class VendorDetail {
         perPage: this.auditPerPage,
         scope: this.auditScope(),
       });
+      if (this.vendorId() !== id) return;
       this.auditRows.set(response.data);
       this.auditTotal.set(response.total);
       this.auditEmailsAvailable.set(response.actor_emails_available);
     } catch {
+      if (this.vendorId() !== id) return;
       this.auditFailed.set(true);
       this.auditRows.set([]);
       this.auditTotal.set(0);
     } finally {
-      this.auditLoading.set(false);
+      if (this.vendorId() === id) this.auditLoading.set(false);
     }
   }
 }

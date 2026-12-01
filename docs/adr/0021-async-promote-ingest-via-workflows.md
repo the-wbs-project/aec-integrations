@@ -205,9 +205,10 @@ tail: Algolia upserts, cache purges, search-engine buffering, audit forwards. Si
    batch endpoint. Left in place because this is a record of what AECI-666 changed.)*
 4. **The cache purge enqueues via one `queue.sendBatch()`**, not a concurrent
    `send()` per batch. A Queue producer call counts against the same budget as
-   `fetch`. Latent today — `CACHE_PURGE_QUEUE_MAX_TAGS` is 1000, so a promote's tag
-   set is one batch — but the shape is the rule, and it stops being latent if that
-   cap moves. See ADR 0020 §3.
+   `fetch`. Latent when written — `CACHE_PURGE_QUEUE_MAX_TAGS` was 1000, so a promote's
+   tag set was one batch — but the shape is the rule. *(AECI-2053, 2026-12-01: the cap
+   is now 100, the per-call limit on `ctx.cache.purge()`, so a large promote sends
+   several messages in this one call.)* See ADR 0020 §3.
 5. **Each hook is dispatched behind a 20s watchdog** (`dispatchHook`). A hook that
    never settles is abandoned with a `console.warn` instead of wedging `waitUntil`
    until the runtime kills the invocation. Losing one hook is survivable; losing the

@@ -8,6 +8,7 @@ import {
   COLOR_FUNCTION,
   HEX_COLOR,
   NAMED_COLOR_CLASS,
+  COLOR_OPACITY_MODIFIER,
   TAILWIND_PALETTE,
 } from './eslint.color-patterns.mjs';
 
@@ -23,6 +24,7 @@ export const ignores = {
     '**/coverage/**',
     '**/.lighthouseci/**',
     '**/playwright-report/**',
+    '**/playwright-report-a11y/**',
     '**/test-results/**',
     '**/*.min.js',
     '**/generated/**',
@@ -385,6 +387,9 @@ const NO_INJECT_IN_CONSTRUCTOR = {
  * rendered. The companion `--` rule can't be linted: `(--token)` Tailwind
  * arbitrary-property syntax is pervasive in class strings, so a blanket `--`
  * match would be all false positives — `--` stays enforced by code review.
+ * External `.html` templates are not literals either, so their copy is checked
+ * by the `no-em-dash` rule in `apps/web/scripts/check-source-constraints.mjs`
+ * (AECI-1915).
  */
 const NO_EM_DASH_IN_COPY = [
   {
@@ -439,6 +444,10 @@ const NO_COLOR_LITERALS = [
   {
     selector: `Literal[value=/${NAMED_COLOR_CLASS}/], TemplateElement[value.raw=/${NAMED_COLOR_CLASS}/]`,
     message: `${COLOR_LITERAL_MESSAGE} (named color class — --surface-base IS pure white; bg-transparent and border-transparent stay allowed)`,
+  },
+  {
+    selector: `Literal[value=/${COLOR_OPACITY_MODIFIER}/], TemplateElement[value.raw=/${COLOR_OPACITY_MODIFIER}/]`,
+    message: `${COLOR_LITERAL_MESSAGE} (colour opacity modifier — add a named alpha token in styles.css instead; AECI-1747)`,
   },
 ];
 

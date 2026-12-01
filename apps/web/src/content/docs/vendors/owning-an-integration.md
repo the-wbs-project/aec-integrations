@@ -3,7 +3,7 @@ title: Owning an integration
 description: How the company that offers an integration claims it, edits it, adds its links, retires it, and adds new ones.
 section: vendors
 order: 8
-last_updated: November 9, 2026
+last_updated: November 26, 2026
 ---
 
 An integration belongs to the company that offers it: whoever a customer buys it from or gets it from. The public integration page names that company on its "Offered by" line. AEC Integrations recorded most integrations from public sources to start the catalog. This page is for the company that owns one.
@@ -22,7 +22,7 @@ Open the vendor portal, choose one of your products, and open its Integrations t
 | The page says AEC Integrations retired it, with no Restore button | AEC Integrations retired it. It is off the public site, and only AEC Integrations can bring it back. |
 | Owner: another company's name | Another company owns it. You can request a change, but not edit it. |
 | Owner: not set, with **Ask to be recorded as the owner** | Nobody is recorded as the owner. |
-| Owner: your company, with a note that it runs through a connector | A connector product carries the data. You can claim it on any plan. See [For connector vendors](/docs/vendors/connector-vendors). |
+| Owner: your company, with a note that it runs through a connector | A connector product carries the data. You can claim it on any plan. When the connector is a Sync Service, you also confirm and maintain its data rows after the claim. See [For connector vendors](/docs/vendors/connector-vendors). |
 
 ## Claim an integration
 
@@ -34,9 +34,11 @@ Once you claim it:
 - You can edit its details, and your edits go live.
 - The company that makes the other product is told that you claimed it.
 - Change requests sent after the claim about its details come to you, on the integration's own page under Change requests. Ones sent before the claim stay with AEC Integrations. On an integration delivered through a connector, a request about its type always goes to AEC Integrations.
-- The public page marks it "Vendor maintained". Once you edit it, each card also reads "Maintained by" your company and the date of your last change.
+- The public page's "About this listing" panel marks it "Vendor maintained". Once you edit it, the same panel also reads "Maintained by" your company and the date of your last change.
 
 A claim cannot be undone from the portal. The only way an integration leaves its owner is an AEC Integrations decision on a request about who owns it.
+
+**If your Sync Service delivers an integration that is recorded under another company or under none,** it is listed under **Pairs recorded under another company** on your Sync Service's Integrations tab. Choose **Ask AEC Integrations to record us as the company that offers this** there. [For connector vendors](/docs/vendors/connector-vendors) has the details.
 
 **If your company offers an integration but is not recorded as the owner,** open the Owner row and choose **Ask to be recorded as the owner**. If someone else already holds that row, choose **Request a correction** and pick Owner. AEC Integrations reviews it. If it is accepted, your company is recorded as the owner and the integration is claimed for you in the same step. This works the same way on an integration delivered through a connector.
 
@@ -79,12 +81,14 @@ Choose **Restore integration** in Settings to put it back. It returns as it was.
 
 AEC Integrations can also retire an integration your company holds, to take a false or abusive listing off the public site. Your company and the company that makes the other product are told. The notice to your company includes the reason AEC Integrations gave, and you find it in **Messages**. Settings then says "Retired by AEC Integrations", with no Restore button, because only AEC Integrations can restore that retire. Nothing is deleted.
 
+On an integration a Sync Service delivers, the vendor of either product can also remove it from its product, even when the listing is accurate. That is not a retire, and **Restore** does not undo it. **Messages** says who removed it, the reason it gave from a fixed list, and when. It returns if that vendor withdraws the removal. You can object to AEC Integrations from **Messages** on three grounds only: the removal came from an account that should not have had access, it named the wrong product, or its reason is plainly false on its face. AEC Integrations answers an objection within five business days of receiving it. It can also end a removal where the vendor's claim ends or is suspended, or where the law requires it, as the [Listing Accuracy Policy](/legal/listing-accuracy) sets out. See [For connector vendors](/docs/vendors/connector-vendors).
+
 ## If AEC Integrations changes something you hold
 
 AEC Integrations can change a record your company holds. When it does, you are told in **Messages** and the notice gives the reason. Other companies' notices do not carry the reason.
 
 - **A field on an integration.** When AEC Integrations accepts a change request that replaces a value you hold, your company is told which field changed and why. You can still edit that field yourself, unless AEC Integrations has also locked it, as the next item describes.
-- **A corrected and locked field.** AEC Integrations can correct a fact on your company profile, a product or an integration you hold, such as a phone number, a website or an integration's direction, and lock it. You are told the new value and why. The field then shows "Set by AEC Integrations" with the reason, and you cannot change it. A change request on that field is refused too. When AEC Integrations lifts the lock, you are told, and you can edit the field again. Its value stays as AEC Integrations set it until you change it. While it does, the public page shows "Corrected by AEC Integrations on (date)" beside it, with a link to our source when we recorded one. Your reason notice stays between us: the public line has no reason.
+- **A corrected and locked field.** AEC Integrations can correct a fact on your company profile, a product or an integration you hold, such as a phone number, a website or an integration's direction, and lock it. You are told the new value and why. The field then shows "Set by AEC Integrations" with the reason, and you cannot change it. A change request on that field is refused too. When AEC Integrations lifts the lock, you are told, and you can edit the field again. Its value stays as AEC Integrations set it until you change it. While it does, the public page shows "Corrected by AEC Integrations on (date)" beside it, with a link to our source when we recorded one. Your reason notice stays between us: the public line has no reason. Another company on the record, such as the other product's company on an integration, sees that the field is locked and the source, but not the reason.
 - **A logo.** If AEC Integrations replaces your company's or a product's logo, you are told why.
 - **A seat.** If AEC Integrations removes a seat, the seats that remain are told why. If no seat remains, nobody can be told in the portal.
 - **One detail under review.** AEC Integrations can hide one detail on your company, a product or an integration you hold while it checks a source that says the detail is wrong. The public page shows "Under review" in its place. You are told why, and you can still edit the field. Saving a change ends the hide. [If AEC Integrations hides one detail](/docs/vendors/requesting-changes-and-appeals#if-aec-integrations-hides-one-detail) explains what that means.
@@ -94,11 +98,20 @@ If you disagree, email [support@aecintegrations.com](mailto:support@aecintegrati
 
 ## Add an integration
 
-If your company offers an integration that is not listed, choose **Add an integration** at the top of your product's Integrations tab. The integration is added to that product, so open the tab of the product it belongs to. The form has two steps. In the first, find the other product by name. In the second, fill in the same details you can edit once it exists: name, description, how you get it, connection name, direction, listing page, documentation, pricing, pricing page, and release stage. The second step lists any integrations already on record for the two products, so you can check first. **Change** takes you back to the first step and keeps what you typed.
+If your company offers an integration that is not listed, choose **Add an integration** at the top of your product's Integrations tab. The integration is added to that product, so open the tab of the product it belongs to. The form has two steps. In the first, find the other product by name. In the second, fill in the same details you can edit once it exists: name, description, how you get it, connection name, direction, listing page, documentation, pricing, pricing page, and release stage. **Change** takes you back to the first step and keeps what you typed.
 
-The new integration is owned by your company and claimed from the moment you add it. It goes live without review, its public page says "Added by the vendor", and the company that makes the other product is told. Both products must already be listed. You cannot add one that is delivered through a connector.
+When you choose the other product, we check for integrations already on record for the two products that could be yours. Any we find are listed at the top of the second step, each with one choice:
 
-If a similar integration was already listed for the same two products, you are told after you add yours. You are not stopped. If it is the same integration, retire the one you added, then claim the existing one if it is yours or request a change on it if a detail is wrong. AEC Integrations' catalog updates will not add a second copy of an integration you hold.
+- **Claim this one instead.** Your company is recorded as its owner but has not claimed it yet. Claim it rather than add a copy.
+- **Open it.** Your company already holds it. This is also the action on a row AEC Integrations retired. Its status line says so. Only AEC Integrations can restore it.
+- **Open it to restore.** It is retired, and your company retired it. Its page shows who retired it. You can restore it there.
+- **Ask to be recorded as the owner.** Nobody is on file as its owner, and it is live. Its page lets you ask us to record your company. If it is retired, you see **Open it** instead. Only AEC Integrations can restore it.
+
+You can still add yours. The list never stops you.
+
+The new integration is owned by your company and claimed from the moment you add it. It goes live without review, its public page says "Added by the vendor", and the company that makes the other product is told. Both products must already be listed. You cannot add one that is delivered through a connector here. A Sync Service adds the integrations it delivers from its own product's tab. See [For connector vendors](/docs/vendors/connector-vendors).
+
+Once you add it, the confirmation links to your integration and to its public page. If another similar integration was added for the same two products while you filled in the form, the confirmation lists it too. If you added a copy anyway, retire the one you added from its page. Then claim the existing one if it is yours, or request a change on it if a detail is wrong. AEC Integrations' catalog updates will not add a second copy of an integration you hold.
 
 ### When the other product is not listed
 

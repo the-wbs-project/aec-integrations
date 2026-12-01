@@ -78,7 +78,9 @@ describe('DocsPageComponent', () => {
     const prose = host.querySelector('.aec-prose')!;
     expect(prose.querySelector('a[href="/search"]')).not.toBeNull();
     expect(prose.querySelectorAll('ul').length).toBeGreaterThan(2);
-    expect(prose.textContent).toContain('No plan, at any price, changes');
+    expect(prose.textContent).toContain(
+      'Payment never changes the order in which products are listed or returned in search.',
+    );
   });
 
   it('shows only Next on the first page of a section', () => {
@@ -150,7 +152,7 @@ describe('DocsPageComponent', () => {
     const widget = host.querySelector('app-docs-plans-comparison');
     expect(widget).not.toBeNull();
     expect(widget!.closest('.aec-prose')).toBeNull();
-    expect(widget!.querySelectorAll('.aec-plan-card')).toHaveLength(2);
+    expect(widget!.querySelectorAll('[data-plan-card]')).toHaveLength(2);
     expect(widget!.querySelector('table caption')?.textContent?.trim()).toBe(
       'What each plan includes',
     );

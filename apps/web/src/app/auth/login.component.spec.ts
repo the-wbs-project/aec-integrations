@@ -138,6 +138,34 @@ describe('LoginPage', () => {
     expect(form.compareDocumentPosition(line!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  // AECI-1805: a focused flow. Every state sits in one shared card in a narrow column.
+  it('puts the form, both buttons and the Terms line in one shared card', async () => {
+    const { el } = await setup();
+    const section = el.querySelector('section')!;
+    expect(section.classList).toContain('max-w-md');
+    expect(section.classList).toContain('mx-auto');
+    const cards = el.querySelectorAll('.aec-card');
+    expect(cards.length).toBe(1);
+    const card = cards[0];
+    expect(card.classList).toContain('shadow-card');
+    for (const sel of ['h1', 'form', '[data-testid="login-terms-line"]', 'button[type="button"]']) {
+      expect(card.contains(el.querySelector(sel)), sel).toBe(true);
+    }
+    expect(el.querySelectorAll('h1').length).toBe(1);
+    // The brand mark takes its Clay from the token, not a hex fill.
+    expect(el.querySelector('[fill="#E89668"]')).toBeNull();
+  });
+
+  it('keeps the "Check your email" message in the same card', async () => {
+    const { fixture, el } = await setup();
+    typeEmail(fixture, 'pm@example.com');
+    await settle();
+    fixture.detectChanges();
+    await submitForm(fixture);
+    const card = el.querySelector('.aec-card')!;
+    expect(card.querySelector('h1')?.textContent).toContain('Check your email');
+  });
+
   it('shows the Terms line even when sign-in is unavailable', async () => {
     const { el } = await setup({ configured: false });
     expect(el.querySelector('[data-testid="login-terms-line"]')).not.toBeNull();
@@ -147,6 +175,10 @@ describe('LoginPage', () => {
     const { el } = await setup();
     const label = el.querySelector('label[for="login-email"]');
     expect(label, 'a real <label for="login-email"> must exist').not.toBeNull();
+    // AECI-2003: the Label role, 13px at 600 in secondary ink, not a 14px hand copy.
+    expect(label!.classList).toContain('text-t-13');
+    expect(label!.classList).toContain('text-(--text-secondary)');
+    expect(label!.classList).not.toContain('text-t-14');
     expect(el.querySelector('#login-email')).not.toBeNull();
     expect(el.textContent).toContain('Continue with Google');
     expect(el.querySelector('button[type="submit"]')?.textContent).toContain(
@@ -185,6 +217,22 @@ describe('LoginPage', () => {
     fixture.detectChanges();
     expect(auth.sendMagicLink).not.toHaveBeenCalled();
     expect(el.querySelector('#login-email-error')?.textContent).toContain('Enter a valid email');
+    expect(document.activeElement).toBe(el.querySelector('#login-email'));
+  });
+
+  // AECI-831 A6, moved from `auth-login.spec.ts` (AECI-2027): with an empty email the
+  // submit stays in the tab order, and pressing it shows the error and focuses the field.
+  it('keeps submit enabled with an empty email, then pressing it shows the error and focuses the field', async () => {
+    const { fixture, el, auth } = await setup();
+
+    const button = el.querySelector('button[type="submit"]') as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+
+    button.click();
+    await settle();
+    fixture.detectChanges();
+    expect(auth.sendMagicLink).not.toHaveBeenCalled();
+    expect(el.querySelector('#login-email-error')).not.toBeNull();
     expect(document.activeElement).toBe(el.querySelector('#login-email'));
   });
 

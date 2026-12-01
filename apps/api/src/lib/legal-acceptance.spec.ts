@@ -25,7 +25,7 @@ const FUTURE = legalEffectiveAtMs('2027-06-30');
 
 const row = (over: Partial<PublishedVersionLite> = {}): PublishedVersionLite => ({
   document: 'vendor_terms',
-  version: '1.4',
+  version: '1.5',
   effectiveAt: PAST,
   requiresAcceptance: false,
   summaryJson: JSON.stringify(['Liability cap now names the <b>fees</b> paid.']),
@@ -79,7 +79,7 @@ describe('nothing in force: no prompt and no block (the invariant)', () => {
 
 describe('required mode (ruling 24)', () => {
   it('blocks a company whose only acceptance is of a draft, asking for the newest in force', () => {
-    const published = [row(), row({ version: '1.5', effectiveAt: PAST + 1 })];
+    const published = [row(), row({ version: '1.6', effectiveAt: PAST + 1 })];
     const pending = pendingAcceptances(
       { published, accepted: [acc('1.3')], monthlyCard: false },
       NOW,
@@ -87,21 +87,21 @@ describe('required mode (ruling 24)', () => {
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({
       document: 'vendor_terms',
-      version: '1.5',
+      version: '1.6',
       mode: 'required',
       in_force: true,
-      page_path: '/legal/vendor-terms/v1.5',
+      page_path: '/legal/vendor-terms/v1.6',
     });
   });
 
   it('blocks a company with no acceptance at all', () => {
-    expect(requiredVendorTermsVersion([row()], [], NOW)).toBe('1.4');
+    expect(requiredVendorTermsVersion([row()], [], NOW)).toBe('1.5');
   });
 
   it('a final acceptance of a version in force, or a later final one, ends the block', () => {
-    expect(requiredVendorTermsVersion([row()], [acc('1.4')], NOW)).toBeNull();
-    const withUpcoming = [row(), row({ version: '1.5', effectiveAt: FUTURE })];
-    expect(requiredVendorTermsVersion(withUpcoming, [acc('1.5')], NOW)).toBeNull();
+    expect(requiredVendorTermsVersion([row()], [acc('1.5')], NOW)).toBeNull();
+    const withUpcoming = [row(), row({ version: '1.6', effectiveAt: FUTURE })];
+    expect(requiredVendorTermsVersion(withUpcoming, [acc('1.6')], NOW)).toBeNull();
   });
 
   it('returns the summary bullets unescaped, as stored', () => {
@@ -117,38 +117,38 @@ describe('optional mode (ruling 25, counsel Q3)', () => {
   it('prompts a covered company for a newer published version that needs acceptance', () => {
     const published = [
       row(),
-      row({ version: '1.5', effectiveAt: FUTURE, requiresAcceptance: true }),
+      row({ version: '1.6', effectiveAt: FUTURE, requiresAcceptance: true }),
     ];
     const pending = pendingAcceptances(
-      { published, accepted: [acc('1.4')], monthlyCard: false },
+      { published, accepted: [acc('1.5')], monthlyCard: false },
       NOW,
     );
     expect(pending).toEqual([
-      expect.objectContaining({ version: '1.5', mode: 'optional', in_force: false }),
+      expect.objectContaining({ version: '1.6', mode: 'optional', in_force: false }),
     ]);
   });
 
   it('does not prompt for a version that needs no acceptance, or one already accepted', () => {
-    const plain = [row(), row({ version: '1.5', effectiveAt: FUTURE })];
+    const plain = [row(), row({ version: '1.6', effectiveAt: FUTURE })];
     expect(
-      pendingAcceptances({ published: plain, accepted: [acc('1.4')], monthlyCard: false }, NOW),
+      pendingAcceptances({ published: plain, accepted: [acc('1.5')], monthlyCard: false }, NOW),
     ).toEqual([]);
-    const needs = [row(), row({ version: '1.5', effectiveAt: FUTURE, requiresAcceptance: true })];
+    const needs = [row(), row({ version: '1.6', effectiveAt: FUTURE, requiresAcceptance: true })];
     expect(
-      pendingAcceptances({ published: needs, accepted: [acc('1.5')], monthlyCard: false }, NOW),
+      pendingAcceptances({ published: needs, accepted: [acc('1.6')], monthlyCard: false }, NOW),
     ).toEqual([]);
   });
 
   it('a blocked company sees only the required item for the Vendor Terms', () => {
     const published = [
       row(),
-      row({ version: '1.5', effectiveAt: FUTURE, requiresAcceptance: true }),
+      row({ version: '1.6', effectiveAt: FUTURE, requiresAcceptance: true }),
     ];
     const pending = pendingAcceptances({ published, accepted: [], monthlyCard: false }, NOW);
-    expect(pending.map((p) => [p.version, p.mode])).toEqual([['1.4', 'required']]);
+    expect(pending.map((p) => [p.version, p.mode])).toEqual([['1.5', 'required']]);
   });
 
-  describe('the Managed plan agreement', () => {
+  describe('the Managed Plan Agreement', () => {
     const published = [
       row({ document: 'managed_plan', version: '1.2' }),
       row({
@@ -167,7 +167,7 @@ describe('optional mode (ruling 25, counsel Q3)', () => {
       ]);
     });
 
-    it('never blocks: the Managed plan agreement has no required mode', () => {
+    it('never blocks: the Managed Plan Agreement has no required mode', () => {
       const pending = pendingAcceptances({ published, accepted: [], monthlyCard: true }, NOW);
       expect(pending.every((p) => p.mode === 'optional')).toBe(true);
     });
@@ -177,7 +177,7 @@ describe('optional mode (ruling 25, counsel Q3)', () => {
 describe('acceptanceCovers', () => {
   it('ignores an acceptance of a draft, and of another document', () => {
     expect(acceptanceCovers('vendor_terms', '1.0', [acc('1.3')], [])).toBe(false);
-    expect(acceptanceCovers('vendor_terms', '1.4', [acc('1.4', 'managed_plan')], [row()])).toBe(
+    expect(acceptanceCovers('vendor_terms', '1.5', [acc('1.5', 'managed_plan')], [row()])).toBe(
       false,
     );
   });
@@ -193,8 +193,8 @@ describe('the effective moment boundary, 12:00:00.000 UTC', () => {
   });
 
   it('is in force at the moment exactly', () => {
-    expect(inForceVersions('vendor_terms', published, moment)).toEqual(['1.4']);
-    expect(requiredVendorTermsVersion(published, [], moment)).toBe('1.4');
+    expect(inForceVersions('vendor_terms', published, moment)).toEqual(['1.5']);
+    expect(requiredVendorTermsVersion(published, [], moment)).toBe('1.5');
   });
 });
 
@@ -202,17 +202,17 @@ describe('a later version that needs no acceptance (AECI-1677 review)', () => {
   it('offers the newest final version, not the superseded one that needs acceptance', () => {
     const published = [
       row(),
-      row({ version: '1.5', effectiveAt: PAST + 1, requiresAcceptance: true }),
-      row({ version: '1.6', effectiveAt: PAST + 2 }),
+      row({ version: '1.6', effectiveAt: PAST + 1, requiresAcceptance: true }),
+      row({ version: '1.7', effectiveAt: PAST + 2 }),
     ];
     const pending = pendingAcceptances(
-      { published, accepted: [acc('1.4')], monthlyCard: false },
+      { published, accepted: [acc('1.5')], monthlyCard: false },
       NOW,
     );
-    expect(pending).toEqual([expect.objectContaining({ version: '1.6', mode: 'optional' })]);
-    // Accepting 1.6 covers 1.5, so nothing is pending after it.
+    expect(pending).toEqual([expect.objectContaining({ version: '1.7', mode: 'optional' })]);
+    // Accepting 1.7 covers 1.6, so nothing is pending after it.
     expect(
-      pendingAcceptances({ published, accepted: [acc('1.6')], monthlyCard: false }, NOW),
+      pendingAcceptances({ published, accepted: [acc('1.7')], monthlyCard: false }, NOW),
     ).toEqual([]);
   });
 });

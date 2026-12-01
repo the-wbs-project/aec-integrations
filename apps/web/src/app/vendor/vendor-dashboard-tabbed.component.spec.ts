@@ -56,6 +56,7 @@ import {
   vendorChecklistFixture,
   withProductPlans,
 } from './vendor-fixtures';
+import { trail } from '../shared/breadcrumb/breadcrumb-trail.harness';
 import { VendorDashboardTabbed } from './vendor-dashboard-tabbed';
 import { VendorPortalStore } from './vendor-portal-store';
 import { VENDOR_SECTION_ROUTES } from './vendor.routes';
@@ -200,7 +201,7 @@ const editing = (harness: RouterTestingHarness): string | undefined =>
 
 /** A tab by its visible label, in whichever row the shell is showing. */
 function navLink(harness: RouterTestingHarness, label: string): HTMLElement {
-  const item = [...navItems(harness)].find((el) => el.textContent?.trim() === label);
+  const item = [...navItems(harness)].find((el) => tabLabel(el) === label);
   if (!item) throw new Error(`no nav item "${label}"`);
   return item as HTMLElement;
 }
@@ -208,13 +209,13 @@ function navLink(harness: RouterTestingHarness, label: string): HTMLElement {
 const navItems = (harness: RouterTestingHarness) =>
   root(harness).querySelectorAll('aec-vendor-portal-nav a');
 
-const crumbs = (harness: RouterTestingHarness) =>
-  [...root(harness).querySelectorAll('nav[aria-label="Breadcrumb"] li:not([aria-hidden])')].map(
-    (li) => li.textContent?.trim(),
-  );
+/** The shared breadcrumb's trail, as labels (AECI-1809: `aec-breadcrumb`). */
+const crumbs = (harness: RouterTestingHarness) => trail(root(harness)).map((item) => item.label);
 
-const navLabels = (harness: RouterTestingHarness) =>
-  [...navItems(harness)].map((el) => el.textContent?.trim());
+/** A tab's visible label. The link also holds an aria-hidden weight-600 copy. */
+const tabLabel = (el: Element) => el.querySelector('[data-tab-label]')?.textContent?.trim();
+
+const navLabels = (harness: RouterTestingHarness) => [...navItems(harness)].map(tabLabel);
 
 describe('VendorDashboardTabbed — the routed section nav', () => {
   it('lists the nine sections, with Messages, Conversations and Changes between Products and Seats', async () => {
@@ -314,7 +315,8 @@ describe('VendorDashboardTabbed — the routed section nav', () => {
     // The shell stays presentational: the section renders either way and
     // decides for itself what to withhold.
     expect(el.querySelector('aec-vendor-integrations-section')).not.toBeNull();
-    expect(el.textContent).toContain('with active vendor access');
+    // AECI-2038: a Free product can answer, so no read-only note shows.
+    expect(el.textContent).not.toContain('Answering is not available');
   });
 });
 
@@ -683,12 +685,13 @@ describe('VendorDashboardTabbed — a refetched `me` (§6.1)', () => {
       VENDOR_ME_DOWNGRADED_FIXTURE,
     );
     const el = root(harness);
-    expect(el.textContent).toContain('with active vendor access');
+    // AECI-2038: Free holds attestation.author, so the downgraded vendor answers too.
+    expect(el.textContent).not.toContain('Answering is not available');
 
     TestBed.inject(VendorPortalStore).seed(VENDOR_ME_FIXTURE);
     harness.detectChanges();
 
-    expect(el.textContent).not.toContain('with active vendor access');
+    expect(el.textContent).not.toContain('Answering is not available');
   });
 
   it('takes the capability list from the payload rather than re-deriving the tier ladder', async () => {
@@ -1059,6 +1062,83 @@ describe('VendorDashboardTabbed — the connector catalogue seat (AECI-1083)', (
       'Only connector products have a catalog.',
     );
     expect(root(harness).querySelector('aec-vendor-connector-catalogue')).toBeNull();
+  });
+
+  /** The seat's one product with its kind and catalogue maintainer replaced (AECI-2206). */
+  async function openAs(
+    path: string,
+    kind: 'integration_platform' | 'sync_service' | null,
+    managedBy: 'review' | 'vendor' | null,
+  ): Promise<RouterTestingHarness> {
+    const harness = await RouterTestingHarness.create();
+    TestBed.inject(VendorPortalStore).seed({
+      ...SEAT,
+      products: SEAT.products.map((p) => ({
+        ...p,
+        connector_kind: kind,
+        has_connector_catalog: managedBy !== null,
+        connector_catalog_managed_by: managedBy,
+      })),
+    });
+    await harness.navigateByUrl(`/vendor/${seatSlug}/${path}`);
+    harness.detectChanges();
+    await flush();
+    harness.detectChanges();
+    return harness;
+  }
+
+  const KINDS = ['integration_platform', 'sync_service', null] as const;
+
+  // AECI-2206 (ruling, Chris, 2026-11-26): the tab waits for the handover.
+  it.each(KINDS)('shows the Catalog tab on a %s connector the vendor maintains', async (kind) => {
+    const harness = await openAs('products/agave/profile', kind, 'vendor');
+    expect(navLabels(harness)).toContain('Catalog');
+  });
+
+  it.each(KINDS)(
+    'hides the Catalog tab on a %s connector whose catalogue AECi maintains, and a typed URL shows the notice',
+    async (kind) => {
+      const harness = await openAs('products/agave/catalogue', kind, 'review');
+      expect(navLabels(harness)).not.toContain('Catalog');
+      const notice = root(harness).querySelector('[data-catalogue-hidden="aeci-managed"]');
+      expect(notice?.textContent).toContain('We maintain the catalog for Agave for now');
+      expect(notice?.querySelector('a')?.getAttribute('href')).toBe(
+        `/vendor/${seatSlug}/products/agave/integrations`,
+      );
+      // Never the read-only catalogue, and never a 404.
+      expect(root(harness).querySelector('aec-vendor-connector-catalogue')).toBeNull();
+      expect(TestBed.inject(VendorApi).getConnectorCatalog).not.toHaveBeenCalled();
+    },
+  );
+
+  it('hides the Catalog tab on a Sync Service with no catalogue, and explains a typed URL (AECI-2045)', async () => {
+    const harness = await openAs('products/agave/catalogue', 'sync_service', null);
+    expect(navLabels(harness)).not.toContain('Catalog');
+    const notice = root(harness).querySelector('[data-catalogue-sync-service]');
+    expect(notice?.textContent).toContain('Agave is a Sync Service, so it has no catalog.');
+    expect(notice?.querySelector('a')?.getAttribute('href')).toBe(
+      `/vendor/${seatSlug}/products/agave/integrations`,
+    );
+    expect(root(harness).querySelector('aec-vendor-connector-catalogue')).toBeNull();
+  });
+
+  it.each(['integration_platform', null] as const)(
+    'hides the Catalog tab on a %s connector with no catalogue, and explains a typed URL',
+    async (kind) => {
+      const harness = await openAs('products/agave/catalogue', kind, null);
+      expect(navLabels(harness)).not.toContain('Catalog');
+      const notice = root(harness).querySelector('[data-catalogue-hidden="none"]');
+      expect(notice?.textContent).toContain('We do not hold a catalog for Agave.');
+      expect(notice?.querySelector('a')?.getAttribute('href')).toBe(
+        `/vendor/${seatSlug}/products/agave/integrations`,
+      );
+      expect(root(harness).querySelector('aec-vendor-connector-catalogue')).toBeNull();
+    },
+  );
+
+  it('shows no overview catalog link while AECi maintains the catalogue', async () => {
+    const harness = await openAs('overview', 'integration_platform', 'review');
+    expect(root(harness).querySelector('[data-catalogue-link]')).toBeNull();
   });
 
   it('links the overview’s catalogue panel to the tab, as a plain link and not a call to action', async () => {

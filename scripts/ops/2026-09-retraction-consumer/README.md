@@ -1,6 +1,6 @@
-# 2026-09 retraction-feed consumer (AECI-882 / AECI-811 / AECI-878 / AECI-889 / AECI-916 / AECI-957 / AECI-1024 / AECI-1020 / AECI-928 / AECI-1018 / AECI-1170)
+# 2026-09 retraction-feed consumer (AECI-882 / AECI-811 / AECI-878 / AECI-889 / AECI-916 / AECI-957 / AECI-1024 / AECI-1020 / AECI-928 / AECI-1018 / AECI-1170 / AECI-2095 / AECI-2164 / AECI-2147)
 
-**Status: RUN — fourteen tranches, all complete.** Applied to `aeci-app-production` on
+**Status: RUN — sixteen tranches, all complete.** Applied to `aeci-app-production` on
 2026-09-13 (214 rows), 2026-09-14 (the 2 held back), 2026-09-14 again (17 rows, AECI-889
 batch 1), 2026-09-14 a third time (21 rows, AECI-889 batches 2 + 3), 2026-09-14 a
 fourth time (2 rows, **AECI-916 — the first operator-ruling run**), 2026-09-15
@@ -13,7 +13,10 @@ retirement, and the first to cascade claims that no surviving row holds**), and 
 window, ruled withdrawn**), and 2026-09-24 (16 rows, **AECI-928 — Zapier's I24 retire**),
 and 2026-09-24 again (1 row, **AECI-1018 — the AutoCAD Map 3D ↔ Civil 3D row that AECI-928
 held**), and 2026-10-01 (3 rows, **AECI-1170 — the first ruling run against promote
-double-create residue**). **The feed is empty.** No hold is active in the file. The AECI-1024 vendor half ran the same
+double-create residue**), and 2026-11-26 (1 row, **AECI-2095 — the Procore → Extractus
+by Smoothx edge, ruled out with its 5 AECi-seeded claims**), 2026-11-30 (2 rows, **AECI-2164 —
+Kroo Data Syncers**), and 2026-12-01 (2 rows, **AECI-2147 — CDE Sync's two pairs, retired as
+reach**). **The feed is empty.** No hold is active in the file. The AECI-1024 vendor half ran the same
 day through the new `ops:retract-vendor` lane (8 vendor rows), and Nemetschek Group followed on
 the same lane in the AECI-1020 window (1 vendor row). The daily audit is green.
 
@@ -51,6 +54,15 @@ open thread closes `claim_removed` with one `thread.closed` audit row and one
 (`STAGE_2_ATTESTATIONS_SPEC.md` §15.5). The SQL is `claimThreadDetachSql` in
 `vendor-held.mjs`, a copy of the API Worker's `claimRemovedThreadDetachWhere`. The rollback
 file restores the claims but does not re-attach a thread, because a close never reopens.
+
+**Since AECI-2193 it stamps the vendors of every affected product.** Each delete batch opens
+with an UPDATE of `vendors.updated_at` for the vendors of the products on its rows. It is in the
+delete batch, not the step-7 count repair, so a run that stops after a batch commits cannot lose
+it: a re-run reads those rows as already gone and never re-plans them. The value is the database
+clock at the write, never at or behind the stored `vendors` watermark (`VENDOR_FRESHNESS_STAMP_SQL`
+in `apps/api/src/lib/retract-product.ts`, copied here and pinned by its spec). A vendor's search count is its reach over every edge that
+touches its products (AECI-1897). Without the stamp the 08:00 Algolia sync skips a vendor whose
+row did not change, and its search count stays high until something else touches it.
 
 Unlike the four retraction lanes before it, this one is **re-runnable and not row-specific**.
 It takes whatever the feed holds. It stays here rather than becoming a `pnpm ops:*` CLI
@@ -1638,6 +1650,260 @@ Nothing to purge. Production serves uncached.
 - The daily strand audit has been green every day since 2026-10-03. Run 37647779815 reads
   `integrationSourceGone 0` and `RESULT: clean`. The 2026-10-01 and 2026-10-02 runs were red
   on an MCP session error, not on these rows.
+
+## What ran — 2026-11-26, 1 row (AECI-2095)
+
+**Why.** Under AECI-2095 the review app deleted the "MYOB AccountRight 0link" connector product
+and its edge, which left Smoothx as the vendor's only connector product. It also deleted the
+upstream record for "Procore Project Management → Extractus by Smoothx" (`rec8pKeZMHXz7Digp`).
+That record carried a `supabase_integration_id`, so the delete journalled one entry,
+`recbvUTuDzN2NO6H8`, at 2026-11-26T07:35:49Z. This is journal mode, not ruling mode.
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count 1
+```
+
+The dry run read `feed: 1 pending entries`, `resolve: integrations 1,
+connector_evidenced_pairs 0, already gone 0`, `plan: 1 to delete, 0 held`, `cascade: 5
+claims, 5 attestations, 0 per-side vendor links`, and `affected products: 2`.
+
+| Pair | Upstream record | Journal entry | Deleted | Claims |
+|---|---|---|---|--:|
+| Procore Project Management → Extractus by Smoothx | `rec8pKeZMHXz7Digp` | `recbvUTuDzN2NO6H8` | `1762a762-9783-43c3-b8fc-b83f29c045da` | 5 |
+
+The apply ran at **2026-11-26T07:59:41Z**. It wrote **1 `integration.deleted` audit row**,
+`d9acd39a-ae7b-4c1b-abad-4a0b5a5005b1`, with `metadata.source = 'retraction-journal'`.
+**2 products** had `integration_count` repaired and `updated_at` bumped at 07:59:47Z:
+`procore-project-management` (now 58) and `extractus-by-smoothx` (now 0). Verify read
+`integrations left 0, pairs left 0, orphan claims 0`, and the consumer confirmed the entry
+itself: `confirm: requested 1, confirmed 1`. The sentinel edge read the same before and after.
+
+| | integrations | pairs | claims | attestations |
+|---|--:|--:|--:|--:|
+| After | 1581 | 98 | 2674 | 2674 |
+
+The local rollback is `rollback-2026-11-26T07-59-36-877Z.sql` (gitignored). The Time Travel
+bookmark for 2026-11-26T07:59:00Z, just before the delete, is
+`00001bfa-00002600-0000512f-102aaa7a90442588cd74fec47dbd312b`.
+
+### `MAX_CASCADE` moved by ruling, not by twin-count
+
+Raised to `5 / 5` by Chris's in-session ruling on 2026-11-26. All 5 claims had `origin =
+'aeci'`, all seeded on 2026-08-27, none vendor-authored. They described Procore syncing with
+its own add-on, so the edge was ruled out of the catalog and no superseding row exists. This is
+the AECI-1024 shape, not the AECI-1170 one.
+
+### The three guards, pinned and reset
+
+| Constant | Pinned for this run | Now, in the file |
+|---|---|---|
+| `EXPECTED` | `{ total: 1, inPairs: 0, inIntegrations: 1 }` | `{ 0, 0, 0 }` |
+| `MAX_CASCADE` | `{ claims: 5, attestations: 5 }` | `{ 0, 0 }` |
+| `HOLD` | `{}` | `{}` |
+
+The pins were never committed. They were set for the run and reset in the change that added
+this section.
+
+### Algolia
+
+The dry sweep found one orphan in `production_integrations`, the deleted id itself
+(`indexed 1680`, `promoted 1679`). This run removed it:
+
+```
+pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env production --apply --allow-production
+```
+
+### Cache
+
+Production now runs native Workers Cache, unlike the earlier runs in this file. The consumer
+enqueues no purge. The tags that cover this edge are `product:procore-project-management`,
+`product:extractus-by-smoothx` and `pair:extractus-by-smoothx__procore-project-management`.
+Detail pages expire on their own TTL. A `POST /admin/purge` with those tags clears them sooner.
+
+### Verification, live (2026-11-26, browser UA)
+
+- `/products/procore-project-management/integrations/extractus-by-smoothx` and its mirror
+  return **200 with `noindex`**, `cf-cache-status: MISS`. Expected: a retracted pair leaves a
+  noindexed empty pair page (AECI-795).
+- `/products/extractus-by-smoothx` renders **Integrations (0)**. Procore still appears there
+  as the product Extractus extends (`extension_of`), which is correct.
+
+## What ran — 2026-11-30, 2 rows (AECI-2164, Kroo Data Syncers)
+
+**Why.** AECI-2164 re-checked Kroo Data Syncers' connector kind and ruled it a Sync Service
+(I24). A Sync Service's rows must be pairs, so the review app re-pointed the Forma Build row
+into the pair "Autodesk Forma Build ↔ Procore Project Management", powered by Kroo Data
+Syncers. On Chris's ruling of 2026-11-30 it then deleted the two remaining endpoint rows. The
+Procore row duplicated the new pair. The Newforma row names no counterpart or direction, so
+no pair can be built from it. Both upstream records carried a `supabase_integration_id`, so
+each delete journalled an entry. This is journal mode, not ruling mode.
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count 2
+```
+
+The dry run read `feed: 2 pending entries`, `resolve: integrations 2,
+connector_evidenced_pairs 0, already gone 0`, `plan: 2 to delete, 0 held`, `cascade: 2
+claims, 2 attestations, 0 per-side vendor links`, and `affected products: 3`.
+
+| Pair | Upstream record | Journal entry | Deleted | Claims |
+|---|---|---|---|--:|
+| Kroo Data Syncers → Procore Project Management | `reclHXTusMcEGYyDB` | `recg4qWnzRWHEwtKD` | `0824cb78-0059-46b5-8f23-1490549e9d90` | 2 |
+| Kroo Data Syncers → Newforma | `recYold6oDYIOnRhi` | `recB7lkhIGp68XN56` | `1c7c56c6-7fd6-4c84-ae15-8c2fa5abd873` | 0 |
+
+The apply ran at **2026-11-30T09:23:56Z**. It wrote **2 `integration.deleted` audit rows**,
+`8cb8135f-ecd7-42bb-af8d-74f7a80f5387` (Procore) and `336934bf-9d6a-499c-b8f1-e52f80755cd2`
+(Newforma), both with `metadata.source = 'retraction-journal'`. **3 products** had
+`integration_count` repaired and `updated_at` bumped at 09:24:01Z:
+`procore-project-management` (now 60), `newforma` (now 18) and `kroo-data-syncers` (now 1).
+Verify read `integrations left 0, pairs left 0, orphan claims 0`, and the consumer confirmed
+both entries itself: `confirm: requested 2, confirmed 2`. The sentinel edge read the same
+before and after.
+
+| | integrations | pairs | claims | attestations |
+|---|--:|--:|--:|--:|
+| After | 1793 | 125 | 3453 | 3453 |
+
+The local rollback is `rollback-2026-11-30T09-23-52-532Z.sql` (gitignored). The Time Travel
+bookmark for 2026-11-30T09:23:00Z, just before the delete, is
+`00001c09-00000bb4-00005133-982909165cc6b675fef4ab7955206905`.
+
+### `MAX_CASCADE` moved to 2 / 2 by twin-count
+
+Both cascaded claims sat on the Procore row. Each has a twin on the surviving pair
+`455c10bb-53bc-486b-a39d-820da89bd2ca` in `connector_evidenced_pairs`, read from production
+before the apply. On that pair `product_a` is Procore and `product_b` is Forma Build.
+
+| Deleted row `0824cb78` claim | Surviving pair `455c10bb` claim |
+|---|---|
+| RFIs, `both` (`6aaec421`) | RFIs, `both` (`3d973ece`) |
+| Submittals, `a_to_b`, into Procore (`40af4b48`) | Submittals, `b_to_a`, Forma Build → Procore (`8ab9414c`) |
+
+The Newforma row carried no claims. All claims had `origin = 'aeci'`. This is the AECI-889 /
+AECI-1170 shape: no claim data left the catalog.
+
+### The three guards, pinned and reset
+
+| Constant | Pinned for this run | Now, in the file |
+|---|---|---|
+| `EXPECTED` | `{ total: 2, inPairs: 0, inIntegrations: 2 }` | `{ 0, 0, 0 }` |
+| `MAX_CASCADE` | `{ claims: 2, attestations: 2 }` | `{ 0, 0 }` |
+| `HOLD` | `{}` | `{}` |
+
+The pins were never committed. They were set for the run and reset in the change that added
+this section.
+
+### Algolia
+
+The dry sweep found two orphans in `production_integrations`, the two deleted ids
+(`indexed 1920`, `promoted 1918`). This run removed both:
+
+```
+pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env production --apply --allow-production
+```
+
+### Cache
+
+The consumer enqueues no purge. The tags that cover these edges are
+`product:kroo-data-syncers`, `product:procore-project-management`, `product:newforma`,
+`pair:kroo-data-syncers__procore-project-management` and `pair:kroo-data-syncers__newforma`.
+No `POST /admin/purge` was run. The cached product page aged out on its 900 s TTL.
+
+### Verification, live (2026-11-30, browser UA)
+
+- `/products/kroo-data-syncers` served a pre-delete copy until its 900 s TTL ran out. The
+  fresh render at 09:28Z (`cf-cache-status: EXPIRED`) names Newforma nowhere and carries
+  neither deleted id. The surviving pair `455c10bb` is still on the page.
+- `/products/kroo-data-syncers/integrations/newforma` and
+  `/products/kroo-data-syncers/integrations/procore-project-management` return **200 with
+  `noindex`**. Expected: a retracted pair leaves a noindexed empty pair page (AECI-795).
+
+## What ran — 2026-12-01, 2 rows (AECI-2147, CDE Sync)
+
+**Why.** AECI-2147 re-checked CDE Sync's connector kind and ruled it an Integration platform.
+The vendor publishes 15 connectors and lets the customer join any two, so its pairs are reach,
+not integrations (I24). The two rows it powered were retired once AECI-2321 had built CDE
+Sync's catalogue, so the reach is held there and I25 is met. On Chris's ruling of 2026-12-01
+the InEight row went too. The vendor marks that connector "Coming soon", which is the
+2026-09-15 Aconex precedent. Both upstream records carried a `supabase_integration_id`, so
+each delete journalled an entry. This is journal mode, not ruling mode.
+
+```
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production
+node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count 2
+```
+
+The dry run read `feed: 2 pending entries`, `resolve: integrations 0,
+connector_evidenced_pairs 2, already gone 0`, `plan: 2 to delete, 0 held`, `cascade: 0
+claims, 0 attestations, 0 per-side vendor links`, and `affected products: 4`.
+
+| Pair | Upstream record | Deleted | Claims |
+|---|---|---|--:|
+| Autodesk Forma → ProjectWise, via CDE Sync | `recYMeLoN3COlvLMv` | `7befba8f-06f7-4737-a095-8a1a55c8b59f` | 0 |
+| Autodesk Forma → InEight, via CDE Sync | `recL6RkiQhKTk2d9c` | `fbb74033-4497-41dd-84d8-e08a24e1f7a1` | 0 |
+
+The apply ran at **2026-12-01T08:12:41Z**. It wrote **2 `integration.deleted` audit rows**,
+`a7ef1712-7880-429b-9bca-ae577b4686c0` (ProjectWise) and
+`f98fb3f1-89d4-42ff-b496-afb530ee75a0` (InEight), both with `metadata.source =
+'retraction-journal'`. **4 products** had `integration_count` repaired and `updated_at` bumped
+at 08:12:49Z:
+
+| Product | `integration_count` after |
+|---|--:|
+| `autodesk-forma` | 54 |
+| `projectwise` | 8 |
+| `ineight` | 10 |
+| `cde-sync` | 0 |
+
+Verify read `integrations left 0, pairs left 0, orphan claims 0`, and the consumer confirmed
+both entries itself: `confirm: requested 2, confirmed 2`. The sentinel edge read the same
+before and after.
+
+| | integrations | pairs | claims | attestations |
+|---|--:|--:|--:|--:|
+| After | 1850 | 123 | 3546 | 3546 |
+
+The local rollback is `rollback-2026-12-01T08-12-41-484Z.sql` (gitignored). The Time Travel
+bookmark for 2026-12-01T08:12:00Z, just before the delete, is
+`00001c0c-000069d6-00005134-6b016b8aeb06359624d79a7dc9206dda`.
+
+### The three guards, pinned and reset
+
+| Constant | Pinned for this run | Now, in the file |
+|---|---|---|
+| `EXPECTED` | `{ total: 2, inPairs: 2, inIntegrations: 0 }` | `{ 0, 0, 0 }` |
+| `MAX_CASCADE` | not moved | `{ 0, 0 }` |
+| `HOLD` | `{}` | `{}` |
+
+**The file read `1 / 0 / 1` before this run, not zero.** AECI-2312's squash merge
+(`af6400682`) carried a commit titled "Retraction consumer: pin EXPECTED to 1 / 0 / 1". That
+pin belongs to no recorded run. The first dry run refused on it with `SHAPE MISMATCH`, which
+is the guard doing its job. This change resets it to zero.
+
+### Algolia
+
+The dry sweep found exactly the two deleted ids in `production_integrations` (`indexed 1975`,
+`promoted 1973`). This run removed both:
+
+```
+pnpm --filter @aeci/api db:reconcile-algolia-drift -- --env production --apply --allow-production
+```
+
+### Cache
+
+No `POST /admin/purge` was run. The tags that cover these edges are `product:cde-sync`,
+`product:autodesk-forma`, `product:projectwise`, `product:ineight`,
+`pair:autodesk-forma__projectwise` and `pair:autodesk-forma__ineight`.
+
+### Verification, live (2026-12-01, browser UA)
+
+- `/products/autodesk-forma/integrations/projectwise` and
+  `/products/autodesk-forma/integrations/ineight` return **200 with `noindex`**
+  (`cf-cache-status: MISS`). Neither deleted id is on either page. Expected: a retracted
+  pair leaves a noindexed empty pair page (AECI-795).
+- `/products/cde-sync` returns 200 and carries neither deleted id.
 
 ## The second half — `ops:retract-product` for the ACC product row (AECI-809)
 

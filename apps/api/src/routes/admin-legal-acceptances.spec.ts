@@ -45,12 +45,12 @@ afterEach(() => t.dispose());
 async function publish(over: Partial<typeof legalVersions.$inferInsert> = {}) {
   await t.db.insert(legalVersions).values({
     document: 'vendor_terms',
-    version: '1.4',
+    version: '1.5',
     effectiveAt: PAST,
     summaryJson: '["A change."]',
     material: true,
     requiresAcceptance: false,
-    pdfKey: `legal/${over.document ?? 'vendor_terms'}/v${over.version ?? '1.4'}.pdf`,
+    pdfKey: `legal/${over.document ?? 'vendor_terms'}/v${over.version ?? '1.5'}.pdf`,
     pdfSha256: 'a'.repeat(64),
     pdfBytes: 10,
     publishedBy: u(900),
@@ -93,12 +93,12 @@ describe('GET /api/admin/legal-acceptances', () => {
   it('counts accepted and not yet over claimed companies, never a draft acceptance', async () => {
     await publish();
     await accepted(u(1), '1.3'); // a draft: not yet
-    await accepted(u(2), '1.4');
+    await accepted(u(2), '1.5');
     const { versions } = await read();
     expect(versions).toEqual([
       {
         document: 'vendor_terms',
-        version: '1.4',
+        version: '1.5',
         effective_at: '2027-03-31T12:00:00.000Z',
         in_force: true,
         published: true,
@@ -117,19 +117,19 @@ describe('GET /api/admin/legal-acceptances', () => {
 
   it('counts an acceptance filed only under a billing account, and a later final version', async () => {
     await publish();
-    await publish({ version: '1.5', effectiveAt: FUTURE, requiresAcceptance: true });
+    await publish({ version: '1.6', effectiveAt: FUTURE, requiresAcceptance: true });
     const account = await seedBillingAccount(t.db, u(3));
-    await accepted(null, '1.5', { billingAccountId: account });
+    await accepted(null, '1.6', { billingAccountId: account });
     const { versions } = await read();
     expect(versions.map((v) => [v.version, v.in_force, v.accepted_count, v.not_yet_count])).toEqual(
       [
-        ['1.5', false, 1, 2],
-        ['1.4', true, 1, 2],
+        ['1.6', false, 1, 2],
+        ['1.5', true, 1, 2],
       ],
     );
   });
 
-  it('counts the Managed plan agreement over live monthly card subscriptions only', async () => {
+  it('counts the Managed Plan Agreement over live monthly card subscriptions only', async () => {
     await publish({ document: 'managed_plan', version: '1.2', requiresAcceptance: true });
     const card = await seedLicense(t.db, u(2), { source: 'stripe' });
     await t.db.update(licenses).set({ stripeSubscriptionId: 'sub_1' }).where(eq(licenses.id, card));

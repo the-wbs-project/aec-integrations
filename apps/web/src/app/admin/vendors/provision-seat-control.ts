@@ -1,5 +1,16 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, input, output, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 
 import type {
   ProvisionVendorSeatResponse,
@@ -10,6 +21,21 @@ import type {
 import { ownedIntegrationsLabel } from '../product-roles/owned-integrations-label';
 import { productRolesLabel } from '../product-roles/product-roles-label';
 import { SeatProvisionApi } from './seat-provision-api';
+import { AecButton } from '../../shared/button/button';
+import { AecFormSubmit } from '../../shared/form-field/form-submit';
+import {
+  FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_LABEL_CLASS,
+} from '../../shared/form-field/form-field-classes';
+import { CONSOLE_CAPTION_CLASS } from '../console/console-table';
+import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
+import {
+  VENDOR_ACTIONS_CLASS,
+  VENDOR_FIELD_CLASS,
+  VENDOR_FORM_CLASS,
+} from './vendor-console-classes';
+import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
 
 /** `ProvisionVendorSeatSchema.reason`'s cap, mirrored so the textarea can stop an
  *  over-long note before the round trip. A 400 from this endpoint covers BOTH the
@@ -50,24 +76,36 @@ const REASON_MAX_LENGTH = 500;
  * legitimate operator, and §5.2 is an operator procedure rather than an API rule.
  * Turning the procedure into a gate is a separate decision.
  *
- * It also warns on a vendor that OWNS integrations (AECI-1041). `STAGE_2_SPEC.md`
- * §8.10 made such a vendor a paying owner when it wants to manage them, so the
- * free §8.9 seat is the wrong tool for it: it takes the claim Grant, or an
- * entitlement opened on this page. Same rule: a warning, never a disabled button,
- * because only the claimant can say whether it wants to manage those integrations.
+ * It also notes a vendor that OWNS integrations (AECI-1041). Since ruling 14
+ * (AECI-1663, 2026-11-09) an owner manages them on every plan, so the note says
+ * a seat can claim, edit and retire them on Free and that no payment is needed
+ * (AECI-2250). Same rule: a note, never a disabled button.
  *
  * ── HOST-OWNED CHROME ───────────────────────────────────────────────────────
  * No heading and no live region, matching `ManagedByControl`'s extraction
  * contract: `VendorDetail` owns the page's single
  * `role="status"` region and the heading level its outline requires, and
  * announcements leave through {@link announce}.
+ *
+ * ── FOCUS (AECI-1994) ───────────────────────────────────────────────────────
+ * Opening the form focuses the email field, and Cancel or Escape returns focus to "Add
+ * a seat". Escape does nothing while the request runs (AECI-2124).
+ * A refusal focuses its message, because the confirm button was disabled while the
+ * request ran and a disabled button drops focus. A provision closes back to "Add a
+ * seat" and focuses it. `VendorDetail` refetches the vendor without blanking the page,
+ * so the button keeps focus (AECI-2001).
  */
 @Component({
   selector: 'aec-provision-seat-control',
+  imports: [AecButton, AecFormSubmit],
   templateUrl: './provision-seat-control.html',
 })
 export class ProvisionSeatControl {
   private readonly api = inject(SeatProvisionApi);
+  private readonly injector = inject(Injector);
+  private readonly openButton = viewChild<ElementRef<HTMLButtonElement>>('openButton');
+  private readonly emailInput = viewChild<ElementRef<HTMLInputElement>>('emailInput');
+  private readonly failedAlert = viewChild<ElementRef<HTMLElement>>('failedAlert');
 
   readonly vendorId = input.required<string>();
   /** The §8.8(1) payer test, from the detail payload (AECI-738). Drives the
@@ -102,12 +140,23 @@ export class ProvisionSeatControl {
    *  this is only about which sentence to show. */
   protected readonly noProducts = computed(() => this.productRoles().total === 0);
 
-  /** A vendor that owns live integrations is a paying owner if it manages them
-   *  (§8.10), so the free seat needs a warning too, whatever its product roles. */
+  /** A vendor that owns live integrations gets the owner note, whatever its
+   *  product roles. Managing them is free (ruling 14, AECI-1663). */
   protected readonly ownsIntegrations = computed(() => this.ownedIntegrations().total > 0);
   protected readonly ownedLabel = computed(() => ownedIntegrationsLabel(this.ownedIntegrations()));
 
   protected readonly reasonMaxLength = REASON_MAX_LENGTH;
+
+  protected readonly bodyClass = 'text-t-14 text-(--text-primary)';
+  protected readonly captionClass = CONSOLE_CAPTION_CLASS;
+  protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
+  protected readonly failedClass = QUEUE_FAILED_CLASS;
+  protected readonly formClass = VENDOR_FORM_CLASS;
+  protected readonly fieldClass = VENDOR_FIELD_CLASS;
+  protected readonly actionsClass = VENDOR_ACTIONS_CLASS;
+  protected readonly labelClass = FIELD_LABEL_CLASS;
+  protected readonly hintClass = FIELD_HINT_CLASS;
+  protected readonly inputClass = FIELD_INPUT_CLASS;
 
   protected readonly canSubmit = computed(
     () => this.email().trim().length > 0 && this.reason().length <= REASON_MAX_LENGTH,
@@ -118,12 +167,25 @@ export class ProvisionSeatControl {
     this.formOpen.set(true);
     this.email.set('');
     this.reason.set('');
+    // The button the operator pressed is gone: put focus on the first field.
+    this.focusAfterRender(() => this.emailInput()?.nativeElement);
   }
 
   protected closeForm(): void {
     this.formOpen.set(false);
     this.email.set('');
     this.reason.set('');
+    this.focusAfterRender(() => this.openButton()?.nativeElement);
+  }
+
+  /** Escape is Cancel, except while the request runs: its answer needs the form. */
+  protected onEscape(event: Event): void {
+    event.stopPropagation();
+    if (!this.pending()) this.closeForm();
+  }
+
+  private focusAfterRender(target: () => HTMLElement | undefined): void {
+    afterNextRender(() => target()?.focus(), { injector: this.injector });
   }
 
   protected onEmailInput(event: Event): void {
@@ -151,6 +213,7 @@ export class ProvisionSeatControl {
       this.announce.emit(this.announcementFor(result));
     } catch (err) {
       this.failedMessage.set(messageForError(err));
+      this.focusAfterRender(() => this.failedAlert()?.nativeElement);
     } finally {
       this.pending.set(false);
     }

@@ -83,8 +83,8 @@ function count(raw: Database.Database, table: string): number {
 
 describe('introspect', () => {
   let h: ShimHandle;
-  beforeEach(() => {
-    h = makeShimDb();
+  beforeEach(async () => {
+    h = await makeShimDb();
   });
   afterEach(() => h.dispose());
 
@@ -120,9 +120,9 @@ describe('introspect', () => {
 describe('copy — full clone, replace/mirror', () => {
   let src: ShimHandle;
   let dst: ShimHandle;
-  beforeEach(() => {
-    src = makeShimDb();
-    dst = makeShimDb();
+  beforeEach(async () => {
+    src = await makeShimDb();
+    dst = await makeShimDb();
   });
   afterEach(() => {
     src.dispose();

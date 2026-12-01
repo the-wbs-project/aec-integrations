@@ -24,6 +24,7 @@ import type {
 
 import { Analytics } from '../analytics/analytics';
 import { ProductsPairPage } from './products-pair';
+import { trail } from '../shared/breadcrumb/breadcrumb-trail.harness';
 
 const productListItem = (slug: string, name: string, overrides = {}) => ({
   claim_status: 'claimed' as const,
@@ -33,11 +34,13 @@ const productListItem = (slug: string, name: string, overrides = {}) => ({
   trades: [],
   api_docs_url: null,
   tool_integrations_url: null,
+  listed_integration_count: 0,
   id: `00000000-0000-4000-8000-${slug.padEnd(12, '0')}`,
   slug,
   name,
   logo_url: null,
   product_role: 'application' as const,
+  connector_kind: null,
   vendor: null,
   integration_count: 1,
   review_count: 0,
@@ -201,6 +204,8 @@ describe('ProductsPairPage', () => {
     expect(el.textContent).toContain('Marketplace app');
     expect(el.textContent).toContain('Procore + Autodesk Construction Cloud');
     expect(el.querySelector('a[href="https://example.com/listing"]')).toBeTruthy();
+    // AECI-1835: only the empty pair hosts the correction drawer; this page is unchanged.
+    expect(el.querySelector('aec-request-drawer')).toBeNull();
   });
 
   // AECI-1007: each endpoint vendor's own links, labelled by product (AECI-1141),
@@ -245,7 +250,8 @@ describe('ProductsPairPage', () => {
       expect(linkFrom(el)).toEqual(['Link from Procore Technologies']);
     });
 
-    it('adds no mark when the card caption already names that vendor', () => {
+    // AECI-1666: the card no longer carries a caption naming the vendor, so the mark stays.
+    it('keeps the mark when the card caption names that vendor', () => {
       const pair = withLinks({
         context: { listing_url: 'https://procore.example/l', docs_url: null },
         other: null,
@@ -258,7 +264,7 @@ describe('ProductsPairPage', () => {
           date: '2026-10-04T00:00:00.000Z',
         },
       };
-      expect(linkFrom(setup(pair).el)).toEqual([]);
+      expect(linkFrom(setup(pair).el)).toEqual(['Link from Procore Technologies']);
     });
 
     it('labels each side by its product name, not its vendor', () => {
@@ -388,9 +394,10 @@ describe('ProductsPairPage', () => {
     expect(el.textContent).not.toContain('We haven’t listed the types of data yet');
   });
 
-  it('keeps the original empty-band copy for an unconnected pair', () => {
+  it('replaces the data band copy with the empty pair body for an unconnected pair', () => {
     const { el } = setup({ ...buildPair(), mechanisms: [] });
-    expect(el.textContent).toContain('We haven’t listed what’s shared yet');
+    expect(el.textContent).not.toContain('We haven’t listed what’s shared yet');
+    expect(el.querySelector('aec-pair-empty-sections')).toBeTruthy();
   });
 
   // Basic (Overview) hides the standalone Layer-A arrow, so "documented below"
@@ -425,14 +432,34 @@ describe('ProductsPairPage', () => {
 
   it('suppresses the standalone mechanism arrow when the mechanism has claims', () => {
     const { el } = setup(buildPairWithClaims([claim('models', 'Models', 'outbound')]));
-    // "Sends to Revit" appears exactly once — as the lane heading, not also as a
-    // duplicate standalone mechanism arrow.
-    const occurrences = (el.textContent ?? '').split('Sends to Revit').length - 1;
+    // "Sends to Revit" is the lane heading and, since AECI-1720 restore C, the header
+    // chip's words too (mock-up 12 draws both). It is never also the standalone
+    // mechanism arrow line, so outside the chip it appears exactly once.
+    const chipText = el.querySelector('[data-testid="pair-depth-direction"]')?.textContent ?? '';
+    const occurrences =
+      (el.textContent ?? '').split('Sends to Revit').length -
+      chipText.split('Sends to Revit').length;
     expect(occurrences).toBe(1);
-    const laneHeadings = Array.from(el.querySelectorAll('h3.aec-overline')).map(
+    const laneHeadings = Array.from(el.querySelectorAll('h4.aec-overline')).map(
       (h) => h.textContent ?? '',
     );
     expect(laneHeadings.some((t) => t.includes('Sends to Revit'))).toBe(true);
+  });
+
+  // AECI-1720 restore C (mock-up 12, .rows): a lane's claim rows are one column, each
+  // the full lane wide, whether the card has one lane or two.
+  it('lays every claim row across the full lane, one per line', () => {
+    // One lane is the case that used to split its rows in two columns from sm.
+    const { el } = setup(
+      buildPairWithClaims([
+        claim('models', 'Models', 'outbound'),
+        claim('rfis', 'RFIs', 'outbound'),
+      ]),
+    );
+    const lists = [...el.querySelectorAll('[data-testid="pair-lane-rows"]')];
+    expect(lists).toHaveLength(1);
+    expect(lists[0]!.className).not.toMatch(/grid-cols-2/);
+    expect(lists[0]!.querySelectorAll(':scope > li')).toHaveLength(2);
   });
 
   describe('depth axis in the mechanism card header (AECI-711)', () => {
@@ -459,7 +486,9 @@ describe('ProductsPairPage', () => {
       expect(chip!.querySelector('.sr-only')?.textContent).toContain('Direction:');
       const glyph = chip!.querySelector('[aria-hidden="true"]');
       expect(glyph?.textContent).toBe('\u2192');
-      expect(chip!.textContent).toContain('Outbound');
+      // Mock-up 6's words, naming the partner (AECI-1720 restore C).
+      expect(chip!.textContent).toContain('Sends to Revit');
+      expect(chip!.textContent).not.toContain('Outbound');
     });
 
     it('renders the chips in Basic view too', () => {
@@ -534,7 +563,7 @@ describe('ProductsPairPage', () => {
       });
       const chip = header(el).querySelector('[data-testid="pair-depth-direction"]');
       expect(chip?.querySelector('[aria-hidden="true"]')?.textContent).toBe('\u21C4');
-      expect(chip?.textContent).not.toContain('Outbound');
+      expect(chip?.textContent).toContain('Syncs both ways');
     });
 
     it('leaves the direction to the Layer-A line in Detailed view when there are no claims', () => {
@@ -591,23 +620,26 @@ describe('ProductsPairPage', () => {
     expect(el.textContent).toContain('1 type of data shared');
   });
 
-  it('keeps a mechanism-card h2 when the mechanism is unnamed but has claims (no h1→h3 skip)', () => {
+  it('keeps a mechanism-card h3 when the mechanism is unnamed but has claims (no h2→h4 skip)', () => {
     const pair = buildPairWithClaims([claim('models', 'Models', 'outbound')]);
     const { el } = setup({
       ...pair,
       mechanisms: [{ ...pair.mechanisms[0]!, mechanism_name: null }],
     });
-    // Detailed view (the default) renders the Layer-B lane <h3>s. Without a card
-    // <h2> the hierarchy would jump page <h1> → lane <h3>. The kind label is
-    // promoted into the heading as the fallback.
-    const cardHeadings = Array.from(el.querySelectorAll('h2')).map((h) => h.textContent?.trim());
+    // Detailed view (the default) renders the Layer-B lane <h4>s. Without a card
+    // <h3> the hierarchy would jump data <h2> → lane <h4>. The kind label is
+    // promoted into the heading as the fallback (ruling 10 of 2026-11-16: h2/h3/h4).
+    const cardHeadings = Array.from(el.querySelectorAll('article h3')).map((h) =>
+      h.textContent?.trim(),
+    );
     expect(cardHeadings.some((t) => t?.includes('Marketplace app'))).toBe(true);
-    expect(el.querySelector('h3.aec-overline')).toBeTruthy();
+    expect(el.querySelector('article h4.aec-overline')).toBeTruthy();
   });
 
-  it('shows the empty-mechanisms message when the pair has no integrations', () => {
+  it('drops the old empty-mechanisms sentence for the statement (AECI-1827)', () => {
     const { el } = setup(buildPair({ mechanisms: [] }));
-    expect(el.textContent).toContain('don’t have any integrations documented');
+    expect(el.textContent).not.toContain('don’t have any integrations documented');
+    expect(el.textContent).toContain('We have no integration between Procore and Revit on record.');
   });
 
   // The §4.2 matrix, rendered from fixtures with no vendor data in the DB.
@@ -922,12 +954,11 @@ describe('ProductsPairPage', () => {
       // The "data transfers" (Layer-B claim rows + lane headings) are gone.
       expect(el.querySelectorAll('aec-agreement-badge')).toHaveLength(0);
       expect(el.querySelectorAll('aec-claim-provenance')).toHaveLength(0);
-      // The only overline h3 left is the At a glance strip's, never a lane heading.
-      const h3s = Array.from(el.querySelectorAll('h3.aec-overline')).map((h) =>
+      // The only overline h4 left is the At a glance strip's, never a lane heading.
+      const h4s = Array.from(el.querySelectorAll('h4.aec-overline')).map((h) =>
         h.textContent?.trim(),
       );
-      expect(h3s).toEqual(['At a glance']);
-      expect(el.textContent).not.toContain('Sends to Revit');
+      expect(h4s).toEqual(['At a glance']);
       expect(el.textContent).not.toContain('Receives from Revit');
       // The Overview essentials remain.
       expect(el.textContent).toContain('2 types of data shared');
@@ -943,7 +974,13 @@ describe('ProductsPairPage', () => {
       const { el } = setup(buildPair(), { view: 'basic' });
       // buildPair()'s mechanism has a direction but no claims → the Layer-A arrow
       // is Detailed-only, so Basic drops it while keeping the description.
-      expect(el.textContent).not.toContain('Sends to Revit');
+      // The header chip still names the direction in Basic (AECI-711), so the Layer-A
+      // line is the one statement left out.
+      const occurrences = (el.textContent ?? '').split('Sends to Revit').length - 1;
+      expect(occurrences).toBe(1);
+      expect(el.querySelector('[data-testid="pair-depth-direction"]')!.textContent).toContain(
+        'Sends to Revit',
+      );
       expect(el.textContent).toContain('The marketplace connector.');
       expect(el.querySelector('[role="group"]')).toBeTruthy();
     });
@@ -1105,27 +1142,41 @@ describe('ProductsPairPage: plain wording and At a glance (AECI-1142)', () => {
     expect(el.querySelector('aec-confirmed-ratio-info')).toBeNull();
   });
 
-  it('carries the empty copy in the heading when nothing is listed', () => {
+  it('has no data heading when the pair has no integration (AECI-1827)', () => {
     const { el } = setup({ ...buildPair(), mechanisms: [] });
-    expect(el.querySelector('[data-testid="pair-data-heading"] h2')?.textContent?.trim()).toBe(
-      'We haven’t listed what’s shared yet',
-    );
+    expect(el.querySelector('[data-testid="pair-data-heading"]')).toBeNull();
   });
 
-  it('tints the At a glance strip Bone, with a border and no shadow', () => {
+  it('tints the At a glance strip Bone, as a nested fill with no border and no shadow', () => {
     const { el } = setup(withFacts());
     const strip = el.querySelector('[data-testid="pair-glance"]')!;
     expect(strip.className).toContain('bg-(--accent-warm)');
-    expect(strip.className).toContain('border');
+    expect(strip.className).toContain('rounded-panel');
+    expect(strip.className.split(/\s+/)).not.toContain('border');
     expect(strip.className).not.toContain('shadow');
-    // The strip only: the card around it stays on the base surface.
+    // The strip only: the card around it is the white shared card (AECI-1798).
     expect(strip.closest('article')!.className).toContain('bg-(--surface-base)');
+    expect(strip.closest('article')!.className).toContain('shadow-card');
   });
 
-  it('names no company on the pair header chip, and drops its date', () => {
+  // AECI-1666: the header chip is retired; the record line opens the panel.
+  it('names no company on the record line, and drops its date', () => {
     const { el } = setup(withFacts());
-    const chip = el.querySelector('aec-maintenance-marker')?.textContent?.trim();
-    expect(chip).toBe('Vendor maintained');
+    expect(el.querySelector('header aec-maintenance-marker')).toBeNull();
+    const line = el
+      .querySelector('[data-testid="listing-provenance"] aec-maintenance-marker')
+      ?.textContent?.trim();
+    expect(line).toBe('Vendor maintained');
+  });
+
+  it('reads the AECi record line when neither product is claimed (ruling 3)', () => {
+    const pair = withFacts();
+    const { el } = setup({
+      ...pair,
+      context_product: { ...pair.context_product, claim_status: 'unclaimed' },
+      other_product: { ...pair.other_product, claim_status: 'unclaimed' },
+    });
+    expect(el.textContent).not.toContain('Vendor maintained');
   });
 
   it('renders At a glance on the card with all four facts', () => {
@@ -1295,6 +1346,11 @@ describe('ProductsPairPage — version selectors (AECI-303)', () => {
     expect(el.textContent).toContain('New in 2026.10 · v5');
     expect(el.textContent).toContain('+');
     expect(el.textContent).toContain('1 added');
+    // The edge colour is the unlayered class. A border-colour utility rendered grey
+    // until AECI-2088 moved the `* { border-color }` rule into `@layer base`.
+    const row = el.querySelector('aec-agreement-badge')?.closest('li');
+    expect(row?.classList).toContain('aec-diff-added');
+    expect(row?.classList).toContain('border-s-2');
   });
 
   it('renders the removed marker and strikes the name through', async () => {
@@ -1310,6 +1366,9 @@ describe('ProductsPairPage — version selectors (AECI-303)', () => {
 
     expect(el.textContent).toContain('Removed in 2026.10 · v5');
     expect(el.querySelector('.line-through')).not.toBeNull();
+    expect(el.querySelector('aec-agreement-badge')?.closest('li')?.classList).toContain(
+      'aec-diff-removed',
+    );
     expect(el.textContent).toContain('1 removed');
   });
 
@@ -1609,6 +1668,37 @@ describe('ProductsPairPage unclaimed wording (AECI-1618)', () => {
     );
   });
 
+  // AECI-1769: both subjects carry a logo. The unclaimed side shows it only beside its
+  // note, at 32px. The claimed side keeps its 64px logo.
+  it('shows the unclaimed side logo only beside its note in a mixed pair', () => {
+    const { fixture } = setup(
+      buildPair({
+        context_product: {
+          ...productListItem('procore', 'Procore'),
+          logo_url: 'https://cdn.example.com/procore.png',
+          claim_status: 'claimed',
+        },
+        other_product: {
+          ...productListItem('revit', 'Revit'),
+          logo_url: 'https://cdn.example.com/revit.png',
+          claim_status: 'unclaimed',
+        },
+      }),
+    );
+    const el = fixture.nativeElement as HTMLElement;
+    const imgs = (src: string) =>
+      [...el.querySelectorAll('img')].filter((i) => i.getAttribute('src') === src);
+    const revit = imgs('https://cdn.example.com/revit.png');
+    expect(revit).toHaveLength(1);
+    expect(revit[0]!.getAttribute('width')).toBe('32');
+    expect(revit[0]!.closest('aec-logo-or-initial')?.nextElementSibling?.tagName).toBe(
+      'AEC-UNCLAIMED-NOTE',
+    );
+    const procore = imgs('https://cdn.example.com/procore.png');
+    expect(procore).toHaveLength(1);
+    expect(procore[0]!.getAttribute('width')).toBe('64');
+  });
+
   it('marks only the unclaimed side of a mixed pair', () => {
     const { fixture } = setup(
       buildPair({
@@ -1617,25 +1707,28 @@ describe('ProductsPairPage unclaimed wording (AECI-1618)', () => {
     );
     const notes = (fixture.nativeElement as HTMLElement).querySelectorAll('aec-unclaimed-note');
     expect(notes.length).toBe(1);
-    expect(notes[0]?.closest('a')?.getAttribute('href')).toContain('/products/revit');
+    // AECI-1798: only the name is a link now, so the note sits in the side's card,
+    // whose name links to the unclaimed product.
+    const card = notes[0]!.closest('[data-testid^="pair-side-"]')!;
+    expect(card.getAttribute('data-testid')).toBe('pair-side-other');
+    expect(card.querySelector('a')?.getAttribute('href')).toContain('/products/revit');
   });
 });
 
-// AECI-1614: each mechanism card carries its own caption, and corrections sit beside
-// the value they correct.
-describe('ProductsPairPage: field captions (AECI-1614)', () => {
+// AECI-1666: every caption and correction moved off the cards into one "About this
+// listing" panel after them.
+describe('ProductsPairPage: provenance panel (AECI-1666)', () => {
   const CAPTION = {
     form: 'updated' as const,
     vendor_names: ['Autodesk'],
     date: '2026-10-04T00:00:00.000Z',
   };
-  const correction = (field: string, cleared = false) => ({
+  const correction = (field: string, cleared = false, source_url: string | null = null) => ({
     field,
     date: '2026-09-15T00:00:00.000Z',
-    source_url: null,
+    source_url,
     cleared,
   });
-  const words = 'Corrected by AEC Integrations on September 15, 2026';
   const lines = (el: Element, id: string) =>
     Array.from(el.querySelectorAll(`[data-testid="${id}"]`)).map((n) =>
       n.textContent?.replace(/\s+/g, ' ').trim(),
@@ -1650,148 +1743,190 @@ describe('ProductsPairPage: field captions (AECI-1614)', () => {
     fixture.detectChanges();
     return fixture.nativeElement as HTMLElement;
   };
+  const panel = (el: HTMLElement) => el.querySelector('[data-testid="listing-provenance"]')!;
 
-  it('renders one caption per mechanism, and none on a mechanism without', () => {
-    const el = render([
-      { caption: CAPTION },
-      { caption: null },
-      { caption: { ...CAPTION, form: 'until', vendor_names: ['Autodesk', 'Procore'] } },
-    ]);
-    const cards = el.querySelectorAll('article');
-    expect(lines(cards[0]!, 'field-caption')).toEqual([
-      'Maintained by Autodesk · updated October 4, 2026',
-    ]);
-    expect(lines(cards[1]!, 'field-caption')).toEqual([]);
-    expect(lines(cards[2]!, 'field-caption')).toEqual([
-      'Maintained by Autodesk and Procore until October 4, 2026',
-    ]);
-  });
-
-  it('captions a via mechanism and reads absent fields as none', () => {
-    const via = { id: 'c1', slug: 'zapier', name: 'Zapier', logo_url: null };
-    const el = render([{ via, caption: CAPTION }, { via }]);
-    const cards = el.querySelectorAll('article');
-    expect(lines(cards[0]!, 'field-caption')).toHaveLength(1);
-    expect(lines(cards[1]!, 'field-caption')).toEqual([]);
-  });
-
-  it('puts corrections beside the description, price, stage and curated link', () => {
+  it('puts no caption or correction on a card', () => {
     const el = render([
       {
-        description: 'Syncs models.',
-        pricing_model: 'Free',
-        maturity: 'GA',
-        docs_url: 'https://docs.example.com',
+        caption: CAPTION,
         corrections: [
           correction('description'),
           correction('pricing_model'),
-          correction('maturity'),
-          correction('docs_url'),
+          correction('docs_url', true),
+          correction('direction'),
         ],
+        pricing_model: 'Free',
       },
     ]);
     const card = el.querySelector('article')!;
-    expect(lines(card, 'field-correction')).toEqual([words, words, words, words]);
-    const docs = card.querySelector('a[href="https://docs.example.com"]')!.closest('li')!;
-    expect(lines(docs, 'field-correction')).toEqual([words]);
-    const stage = card.querySelector('[data-testid="pair-glance"]')!;
-    expect(lines(stage, 'field-correction')).toHaveLength(2);
+    expect(card.querySelector('aec-field-caption')).toBeNull();
+    expect(card.querySelector('[data-testid="pair-header-corrections"]')).toBeNull();
+    expect(card.querySelector('[data-testid="pair-removed-links"]')).toBeNull();
+    for (const caption of Array.from(el.querySelectorAll('aec-field-caption'))) {
+      expect(caption.closest('aec-listing-provenance')).not.toBeNull();
+    }
   });
 
-  it('names the field for a correction on the card header', () => {
-    const el = render([{ mechanism_name: 'Bridge', corrections: [correction('direction')] }]);
-    expect(lines(el, 'field-correction')[0]).toMatch(/: Corrected by AEC Integrations on/);
-    expect(el.querySelector('[data-testid="pair-header-corrections"]')).not.toBeNull();
-  });
-
-  it('names a correction on the heading, and skips a header value that is not shown', () => {
-    const el = render([
-      {
-        mechanism_name: 'Bridge',
-        direction: null,
-        corrections: [correction('mechanism_name'), correction('direction')],
-      },
-    ]);
-    expect(lines(el, 'field-correction')).toHaveLength(1);
-    expect(lines(el, 'field-correction')[0]).toMatch(/: Corrected by AEC Integrations on/);
-  });
-
-  it('skips a correction that cleared the price', () => {
-    const el = render([
-      {
-        pricing_model: null,
-        pricing_url: 'https://example.com/pricing',
-        corrections: [correction('pricing_model')],
-      },
-    ]);
-    expect(lines(el, 'field-correction')).toEqual([]);
-  });
-
-  it('does not caption a vendor own link with a correction on the curated one', () => {
-    const el = render([
-      {
-        docs_url: 'https://docs.example.com',
-        vendor_links: {
-          context: { listing_url: null, docs_url: 'https://own.example.com/docs' },
-          other: null,
-        },
-        corrections: [correction('docs_url')],
-      },
-    ]);
-    expect(lines(el, 'field-correction')).toEqual([]);
-  });
-
-  // AECI-1628: a removal reads "Removed by" in the slot the value would fill.
-  it('puts each removal where the description, price, stage and curated link would be', () => {
-    const el = render([
-      {
-        description: null,
-        pricing_model: null,
-        pricing_url: null,
-        maturity: null,
-        listing_url: null,
-        docs_url: null,
-        vendor_links: undefined,
-        corrections: [
-          correction('description', true),
-          correction('pricing_model', true),
-          correction('maturity', true),
-          correction('listing_url', true),
-        ],
-      },
-    ]);
-    const card = el.querySelector('article')!;
-    const removed = 'Removed by AEC Integrations on September 15, 2026';
-    const all = lines(card, 'field-correction');
-    expect(all).toHaveLength(4);
-    expect(all.every((t) => t?.includes(removed))).toBe(true);
-    expect(all.some((t) => t?.startsWith('Description') || t?.includes(': Removed'))).toBe(true);
-    const glance = card.querySelector('[data-testid="pair-glance"]')!;
-    expect(lines(glance, 'field-correction')).toHaveLength(2);
+  it('mounts the panel after the cards, card and disclosure, one test id', () => {
+    const el = render([{ caption: CAPTION }]);
+    const copies = el.querySelectorAll('aec-listing-provenance');
+    expect(copies).toHaveLength(2);
+    expect(el.querySelectorAll('[data-testid="listing-provenance"]')).toHaveLength(1);
+    const lastCard = el.querySelectorAll('article')[0]!;
     expect(
-      lines(card.querySelector('[data-testid="pair-removed-links"]')!, 'field-correction'),
-    ).toHaveLength(1);
+      lastCard.compareDocumentPosition(panel(el)) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
-  it('takes no removed-link line when a vendor link fills the slot', () => {
+  it('lists one mechanism by field alone', () => {
     const el = render([
       {
-        docs_url: null,
-        vendor_links: {
-          context: { listing_url: null, docs_url: 'https://own.example.com/docs' },
-          other: null,
-        },
-        corrections: [correction('docs_url', true)],
+        caption: CAPTION,
+        maturity: 'GA',
+        corrections: [
+          correction('docs_url', true),
+          correction('maturity', false, 'https://s.example'),
+        ],
       },
     ]);
-    expect(el.querySelector('[data-testid="pair-removed-links"]')).toBeNull();
+    expect(lines(panel(el), 'field-caption')).toEqual([
+      'Maintained by Autodesk · updated October 4, 2026',
+    ]);
+    const found = lines(panel(el), 'field-correction');
+    expect(found[0]).toBe('Documentation link: Removed by AEC Integrations on September 15, 2026');
+    expect(found[1]).toMatch(
+      /^Release stage: Corrected by AEC Integrations on September 15, 2026 · Source/,
+    );
   });
 
-  it('names a removal of the heading', () => {
+  // AECI-2139 (P10a): AECi's correction of one data flow names no data type.
+  it('lists a data flow removal and a direction correction, with no slot rule', () => {
     const el = render([
-      { mechanism_name: null, corrections: [correction('mechanism_name', true)] },
+      {
+        corrections: [
+          correction('data_flow', true, 'https://s.example'),
+          correction('data_flow', false, 'https://s.example'),
+        ],
+      },
     ]);
-    expect(lines(el, 'field-correction')[0]).toMatch(/: Removed by AEC Integrations on/);
+    const found = lines(panel(el), 'field-correction');
+    expect(found[0]).toMatch(
+      /^A data flow: Removed by AEC Integrations on September 15, 2026 · Source/,
+    );
+    expect(found[1]).toMatch(
+      /^A data flow: Corrected by AEC Integrations on September 15, 2026 · Source/,
+    );
+  });
+
+  it('prefixes each line with the card heading when there is more than one mechanism', () => {
+    const el = render([
+      { mechanism_name: 'Bridge', caption: CAPTION },
+      { mechanism_name: null, mechanism_kind: 'api', corrections: [correction('direction')] },
+      { caption: { ...CAPTION, form: 'until', vendor_names: ['Autodesk', 'Procore'] } },
+    ]);
+    expect(lines(panel(el), 'field-caption')).toEqual([
+      'Bridge: Maintained by Autodesk · updated October 4, 2026',
+      'Procore + Autodesk Construction Cloud: Maintained by Autodesk and Procore until October 4, 2026',
+    ]);
+    expect(lines(panel(el), 'field-correction')).toEqual([
+      'API, Direction: Corrected by AEC Integrations on September 15, 2026',
+    ]);
+  });
+
+  // §4.5.8: a removed or corrected curated link whose slot a vendor's own link fills
+  // shows no line, because the card renders the vendor's link instead.
+  it('drops a curated-link correction when a vendor link of that kind fills the slot', () => {
+    const el = render([
+      {
+        listing_url: 'https://example.com/listing',
+        docs_url: null,
+        vendor_links: {
+          context: { listing_url: 'https://vendor.example/listing', docs_url: null },
+          other: { listing_url: null, docs_url: 'https://vendor.example/docs' },
+        },
+        corrections: [correction('listing_url'), correction('docs_url', true)],
+      },
+    ]);
+    expect(lines(panel(el), 'field-correction')).toEqual([]);
+  });
+
+  it('lists a curated-link correction and removal when no vendor link fills the slot', () => {
+    const el = render([
+      {
+        listing_url: 'https://example.com/listing',
+        docs_url: null,
+        vendor_links: { context: null, other: null },
+        corrections: [correction('listing_url'), correction('docs_url', true)],
+      },
+    ]);
+    expect(lines(panel(el), 'field-correction')).toEqual([
+      'Listing link: Corrected by AEC Integrations on September 15, 2026',
+      'Documentation link: Removed by AEC Integrations on September 15, 2026',
+    ]);
+  });
+
+  it('drops a correction on a field the card never renders, or on a value it does not show', () => {
+    const el = render([
+      {
+        pricing_model: null,
+        corrections: [
+          correction('website'),
+          correction('mechanism_url', true),
+          correction('pricing_model'),
+          correction('description', true),
+        ],
+      },
+    ]);
+    expect(lines(panel(el), 'field-correction')).toEqual([]);
+  });
+
+  it('counts the values under review across the cards', () => {
+    const el = render([
+      { description: null, under_review: ['description'] },
+      { docs_url: null, under_review: ['docs_url'] },
+    ]);
+    expect(lines(panel(el), 'provenance-under-review')).toEqual([
+      '2 values on this page are under review.',
+    ]);
+  });
+
+  // Ruling 2026-11-17: every listing shows the panel, including one AECi maintains alone.
+  it('shows the panel with the AECi record line when nothing else applies', () => {
+    const el = render([{}]);
+    expect(panel(el).hasAttribute('hidden')).toBe(false);
+    expect(panel(el).querySelector('li')?.textContent?.trim()).toBe('AEC Integrations maintained');
+    expect(panel(el).querySelectorAll('li')).toHaveLength(1);
+  });
+
+  // §4.5.8: "No page hides the panel". AECI-2304 (ruled 2026-11-30): an empty pair's panel
+  // holds only the record line, so it is one caption line at every width, after the API note.
+  it('shows the panel on an empty pair as one caption line, at the end of its last band', () => {
+    const el = render([]);
+    const lookItUp = el.querySelector('[data-testid="pair-empty-look-it-up"]')!;
+    const card = lookItUp.querySelector('[data-testid="listing-provenance"]')!;
+    expect(card).toBeTruthy();
+    expect(card.hasAttribute('hidden')).toBe(false);
+    expect(card.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'About this listing: AEC Integrations maintained',
+    );
+    expect(lookItUp.querySelectorAll('aec-listing-provenance')).toHaveLength(1);
+    expect(card.querySelector('details, section, li')).toBeNull();
+    const note = lookItUp.querySelector('[data-testid="pair-look-api-note"]')!;
+    expect(note.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('drops a price or stage whose value AECi removed from At a glance', () => {
+    const el = render([
+      {
+        pricing_model: null,
+        maturity: null,
+        built_by_vendor: null,
+        corrections: [correction('pricing_model', true), correction('maturity', true)],
+      },
+    ]);
+    const glance = el.querySelector('[data-testid="pair-glance"]');
+    expect(glance?.textContent ?? '').not.toContain('Price');
+    expect(glance?.textContent ?? '').not.toContain('Release stage');
   });
 });
 
@@ -1861,5 +1996,686 @@ describe('ProductsPairPage — integration_viewed', () => {
   it('does not fire when the pair did not resolve', async () => {
     const spy = await renderWith(null);
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+// AECI-1777: the trail is Home, the context product, Integrations, the other product.
+// Swapping the middle two reads as "the other product belongs to the context
+// product", so the order and both link targets are pinned.
+describe('ProductsPairPage breadcrumb (AECI-1777)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  it('reads Home, context product, Integrations, other product', () => {
+    const { el } = setup(buildPair());
+    expect(trail(el)).toEqual([
+      { label: 'Home', href: '/', current: false },
+      { label: 'Procore', href: '/products/procore', current: false },
+      { label: 'Integrations', href: '/products/procore#integrations', current: false },
+      { label: 'Revit', href: null, current: true },
+    ]);
+  });
+
+  it('marks only the last item as the current page', () => {
+    const { el } = setup(buildPair());
+    expect(el.querySelectorAll('nav[aria-label="Breadcrumb"] [aria-current="page"]')).toHaveLength(
+      1,
+    );
+  });
+});
+
+// AECI-1798: mock-up 12. The Forest hero carries the statement and the two products as
+// its diagram, the toggle sits beside the data h2, and headings nest h2, h3, h4. These
+// pin behaviour that a regression would change, not class names alone.
+describe('ProductsPairPage: the mock-up 12 layout (AECI-1798)', () => {
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    clearViewCookie();
+  });
+
+  const ARROWS = /[→←⇄↔]/;
+
+  it('renders one h1 in the hero band, with the same words as before', () => {
+    const { el } = setup(buildPair());
+    const h1s = el.querySelectorAll('h1');
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0]!.closest('aec-hero-band')).toBeTruthy();
+    expect(h1s[0]!.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'How Procore and Revit exchange data',
+    );
+    // The Statement size sits on the band's inner span, not on the h1 (the unlayered
+    // h1 rule beats a size utility).
+    expect(h1s[0]!.querySelector('span')!.className).toContain('text-t-statement');
+  });
+
+  it('nests the headings h2, h3, h4: data heading, card title, lane and At a glance', () => {
+    const { el } = setup(
+      buildPairWithClaims([
+        claim('models', 'Models', 'outbound'),
+        claim('rfis', 'RFIs', 'inbound'),
+      ]),
+    );
+    const levels = Array.from(el.querySelectorAll('h1, h2, h3, h4'))
+      .filter((h) => !h.closest('aec-mailing-list-signup'))
+      .map((h) => `${h.tagName}:${h.textContent?.replace(/\s+/g, ' ').trim()}`);
+    expect(levels).toEqual([
+      'H1:How Procore and Revit exchange data',
+      'H2:2 types of data shared',
+      'H3:Procore + Autodesk Construction Cloud',
+      'H4:At a glance',
+      'H4:Sends to Revit',
+      'H4:Receives from Revit',
+      // AECI-1666: the provenance panel's card copy closes the data band.
+      'H2:About this listing',
+    ]);
+  });
+
+  it('puts the context product first and the other second in the hero diagram', () => {
+    const { el } = setup(buildPair());
+    const rail = el.querySelector('[data-testid="pair-rail"]')!;
+    expect(rail.closest('aec-hero-band')).toBeTruthy();
+    const names = Array.from(rail.querySelectorAll('[data-testid^="pair-side-"] a')).map((a) =>
+      a.getAttribute('href'),
+    );
+    expect(names).toEqual(['/products/procore', '/products/revit']);
+  });
+
+  it('shows the hero badge with the counted heading, aria-hidden, and draws no arrow', () => {
+    const { el } = setup(buildPairWithClaims([claim('models', 'Models', 'outbound')]));
+    const ribbon = el.querySelector('[data-testid="pair-ribbon"]')!;
+    expect(ribbon.getAttribute('aria-hidden')).toBe('true');
+    const badge = el.querySelector('[data-testid="pair-hero-badge"]')!;
+    expect(badge.textContent?.trim()).toBe(
+      el.querySelector('[data-testid="pair-data-heading"] h2')!.textContent?.trim(),
+    );
+    // The hero states no direction: no arrow character anywhere in the diagram.
+    expect(el.querySelector('[data-testid="pair-rail"]')!.textContent).not.toMatch(ARROWS);
+  });
+
+  it('drops the hero badge when the heading counts nothing, and the ribbon with no integration', () => {
+    const counted = setup(buildPair());
+    expect(counted.el.querySelector('[data-testid="pair-ribbon"]')).toBeTruthy();
+    expect(counted.el.querySelector('[data-testid="pair-hero-badge"]')).toBeNull();
+    TestBed.resetTestingModule();
+    const empty = setup(buildPair({ mechanisms: [] }));
+    expect(empty.el.querySelector('[data-testid="pair-ribbon"]')).toBeNull();
+    // AECI-1835: the empty pair draws mock-up 5's diagram instead of the rail.
+    expect(empty.el.querySelector('[data-testid="pair-empty-stage"]')).toBeTruthy();
+  });
+
+  it('moves the toggle out of the hero, beside the data heading', () => {
+    const { el } = setup(buildPairWithClaims([claim('models', 'Models', 'outbound')]));
+    const group = el.querySelector('[role="group"][aria-label="Choose a view"]')!;
+    expect(group.closest('aec-hero-band')).toBeNull();
+    expect(group.parentElement).toBe(
+      el.querySelector('[data-testid="pair-data-heading"]')!.parentElement,
+    );
+    // The pressed segment carries a tick, so its state is not colour alone.
+    const pressed = group.querySelector('button[aria-pressed="true"]')!;
+    expect(pressed.textContent).toContain('Detailed');
+    expect(pressed.querySelector('aec-icon')).toBeTruthy();
+    expect(group.querySelector('button[aria-pressed="false"] aec-icon')).toBeNull();
+  });
+
+  it('keeps every claim row and Sources trigger in the default render', () => {
+    const { el } = setup(
+      buildPairWithClaims([
+        claim('models', 'Models', 'outbound'),
+        claim('rfis', 'RFIs', 'inbound'),
+      ]),
+    );
+    expect(el.querySelectorAll('[data-testid="pair-lanes"] li')).toHaveLength(2);
+    expect(el.querySelectorAll('aec-claim-provenance')).toHaveLength(2);
+  });
+
+  it('puts each version selector in its own side card, outside any link', async () => {
+    const pair = buildPairWithClaims([claim('rfis', 'RFIs', 'outbound')]);
+    const { fixture, el } = setup({ ...pair, version_diff: versionDiff() });
+    await hydrate(fixture);
+    const selects = Array.from(el.querySelectorAll('aec-pair-version-select'));
+    expect(
+      selects.map((s) => s.closest('[data-testid^="pair-side-"]')?.getAttribute('data-testid')),
+    ).toEqual(['pair-side-context', 'pair-side-other']);
+    for (const s of selects) expect(s.closest('a')).toBeNull();
+  });
+
+  it('shows a 64px tile for an unclaimed side and keeps its 32px logo beside the note', () => {
+    const { el } = setup(
+      buildPair({
+        other_product: {
+          ...productListItem('revit', 'Revit'),
+          logo_url: 'https://cdn.example.com/revit.png',
+          claim_status: 'unclaimed',
+        },
+      }),
+    );
+    const side = el.querySelector('[data-testid="pair-side-other"]')!;
+    const imgs = Array.from(side.querySelectorAll('img'));
+    expect(imgs.map((i) => i.getAttribute('width'))).toEqual(['32']);
+    expect(imgs[0]!.closest('aec-logo-or-initial')!.nextElementSibling!.tagName).toBe(
+      'AEC-UNCLAIMED-NOTE',
+    );
+    // The large mark is the initial tile: no image above 32px on an unclaimed side.
+    expect(side.querySelector('aec-logo-or-initial span[aria-hidden="true"]')?.textContent).toBe(
+      'R',
+    );
+  });
+});
+
+// AECI-1827, restyled to mock-up 5 by AECI-1835: the empty pair page (STAGE_1_5_SPEC.md
+// §11.4). The pair has no integration and no connector-evidenced pair, so the API returns
+// no mechanism.
+describe('ProductsPairPage — the empty pair (AECI-1827, AECI-1835)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const DATE = '2026-06-01T00:00:00.000Z';
+  const vendor = (id: string, name: string) => ({
+    id,
+    name,
+    slug: name.toLowerCase(),
+    logo_url: null,
+  });
+
+  /** An empty pair. Both sides keep the shared fixture's defaults unless overridden. */
+  const emptyPair = (
+    context: Record<string, unknown> = {},
+    other: Record<string, unknown> = {},
+  ): ProductPairResponse =>
+    buildPair({
+      mechanisms: [],
+      context_product: productListItem('procore', 'Procore', context),
+      other_product: productListItem('revit', 'Revit', other),
+    });
+
+  const text = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, ' ').trim();
+  const cells = (el: HTMLElement, id: string) =>
+    Array.from(el.querySelectorAll(`[data-testid="${id}"] [role="cell"]`)).map((c) => text(c));
+
+  it('states the legal statement as the h1, with the caveat, the pill and the correction entry', () => {
+    const { el } = setup(emptyPair());
+    // Ruling 98: no "Integration" overline above the statement. AECI-1666 retired the
+    // header chip: its words open "About this listing" at the end of the body instead.
+    const kicker = el.querySelector('aec-hero-band [heroKicker]');
+    expect(text(kicker)).not.toMatch(/^Integration\b/);
+    expect(kicker?.querySelector('aec-maintenance-marker')).toBeNull();
+    expect(text(kicker?.querySelector('[data-testid="pair-empty-status"]'))).toBe('Not on record');
+    expect(text(el.querySelector('h1'))).toBe(
+      'We have no integration between Procore and Revit on record.',
+    );
+    const caveat = el.querySelector('[data-testid="pair-empty-caveat"]');
+    expect(text(caveat)).toBe(
+      'Not on record means we have not found one. It is not proof that none exists.',
+    );
+    expect(text(caveat?.querySelector('strong'))).toBe(
+      'Not on record means we have not found one.',
+    );
+    expect(caveat!.closest('aec-hero-band')).toBe(el.querySelector('h1')!.closest('aec-hero-band'));
+    // The correction entry: §11.4's words, the existing correction request.
+    const know = el.querySelector('[data-testid="pair-empty-know"]')!;
+    expect(text(know)).toContain('Know of one?');
+    expect(text(know)).toContain('Tell us where you saw it and we will look at it.');
+    const button = know.querySelector<HTMLAnchorElement>('[data-testid="pair-empty-correction"]')!;
+    expect(text(button)).toBe('It does exist');
+    expect(button.getAttribute('href')).toBe('/products/procore/correction');
+    // The page hosts the drawer the trigger opens. Without it a click is cancelled and
+    // nothing opens.
+    expect(el.querySelector('aec-request-drawer')).toBeTruthy();
+    expect(text(el.querySelector('[data-testid="pair-empty-look-it-up-intro"]'))).toBe(
+      'Linked as each vendor publishes them. What they say about building a connection is theirs, not ours.',
+    );
+    // Never a wording that asserts absence.
+    expect(el.textContent).not.toMatch(/does not integrate|not compatible|no integration exists/i);
+  });
+
+  it('adds the mock-up continuation to the caveat only while the alternatives are on the page', () => {
+    const without = setup(emptyPair());
+    expect(without.el.querySelector('[data-testid="pair-empty-lede-more"]')).toBeNull();
+    TestBed.resetTestingModule();
+    const alternatives = {
+      moving: { context_only: [], both: [], other_only: [] },
+      lanes: { context: { anchors: [], matches: [] }, other: { anchors: [], matches: [] } },
+    };
+    const { el } = setup({ ...emptyPair(), alternatives } as ProductPairResponse);
+    expect(text(el.querySelector('[data-testid="pair-empty-caveat"]'))).toBe(
+      'Not on record means we have not found one. It is not proof that none exists.',
+    );
+    expect(text(el.querySelector('[data-testid="pair-empty-lede-more"]'))).toBe(
+      'Below are the closest pairs we do have, what you would be moving, and where to look yourself.',
+    );
+    expect(el.querySelector('h1 > span')!.className).toContain('text-t-statement-wide');
+  });
+
+  it('draws the diagram with the medallion label and no arrow or data-type bead', () => {
+    const { el } = setup(emptyPair());
+    const stage = el.querySelector('[data-testid="pair-empty-stage"]')!;
+    expect(stage.closest('aec-hero-band')).toBeTruthy();
+    expect(text(stage.querySelector('[data-testid="pair-empty-medallion"]'))).toBe(
+      'No integration on record',
+    );
+    expect(stage.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+    expect(stage.querySelector('svg marker, svg [marker-end]')).toBeNull();
+    expect(stage.textContent).not.toMatch(/[→←↔⇄]/);
+    // The cards' tags and names; each name a real link.
+    expect(Array.from(stage.querySelectorAll('h2 a')).map((a) => a.getAttribute('href'))).toEqual([
+      '/products/procore',
+      '/products/revit',
+    ]);
+    expect(text(stage.querySelector('[data-testid="pair-side-context"]'))).toContain('Product one');
+    expect(text(stage.querySelector('[data-testid="pair-side-other"]'))).toContain('Product two');
+  });
+
+  it('keeps the products in URL order, context first, in every section', () => {
+    const { el } = setup(emptyPair());
+    const heads = Array.from(
+      el.querySelectorAll('[data-testid="pair-empty-facts"] [role="columnheader"] a'),
+    );
+    expect(heads.map((h) => text(h))).toEqual(['Procore', 'Revit']);
+    expect(text(el.querySelector('[data-testid="pair-empty-look-context"] h3'))).toBe('Procore');
+    expect(text(el.querySelector('[data-testid="pair-empty-look-other"] h3'))).toBe('Revit');
+  });
+
+  it('uses the mock-up kickers and headings', () => {
+    const { el } = setup(emptyPair());
+    const sbs = el.querySelector('[data-testid="pair-empty-side-by-side"]')!;
+    expect(text(sbs.querySelector('.aec-overline'))).toBe('Side by side');
+    expect(text(sbs.querySelector('h2'))).toBe('How the two products compare');
+    const look = el.querySelector('[data-testid="pair-empty-look-it-up"]')!;
+    expect(text(look.querySelector('.aec-overline'))).toBe('Look it up yourself');
+    expect(text(look.querySelector('h2'))).toBe("Each vendor's own pages");
+  });
+
+  it('drops the reviews row and both rating rows when neither side has a review', () => {
+    const { el } = setup(emptyPair());
+    const rows = Array.from(
+      el.querySelectorAll('[data-testid="pair-empty-facts"] [role="row"][data-testid]'),
+    );
+    expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual([
+      'pair-empty-facts-integrations',
+    ]);
+  });
+
+  it('shows each side its own rating, gated at five reviews, never blended', () => {
+    const { el } = setup(
+      emptyPair(
+        { review_count: 7, rating_overall_avg: 4.2, rating_onboarding_avg: 3.5 },
+        { review_count: 2, rating_overall_avg: null, rating_onboarding_avg: null },
+      ),
+    );
+    expect(cells(el, 'pair-empty-facts-reviews')).toEqual(['7', '2']);
+    expect(cells(el, 'pair-empty-facts-overall')[0]).toContain('4.2');
+    expect(cells(el, 'pair-empty-facts-overall')[1]).toBe('Not yet rated');
+    expect(cells(el, 'pair-empty-facts-onboarding')[0]).toContain('3.5');
+    // No cell holds a mean of the two sides.
+    expect(el.querySelector('[data-testid="pair-empty-facts"]')!.textContent).not.toContain('3.9');
+  });
+
+  it('prints the integration count, and "None on record yet" at zero (ruling 96)', () => {
+    const { el } = setup(emptyPair({ integration_count: 12 }, { integration_count: 0 }));
+    expect(cells(el, 'pair-empty-facts-integrations')).toEqual(['12', 'None on record yet']);
+  });
+
+  it('keeps a short product name on one line in the statement, and lets a long one break', () => {
+    const { el } = setup(
+      emptyPair({}, { name: 'Sage Intacct Construction Financial Management Suite' }),
+    );
+    const names = el.querySelectorAll('[data-testid="pair-empty-statement"] .font-semibold');
+    expect(names[0]!.className).toContain('md:whitespace-nowrap');
+    expect(names[1]!.className).not.toContain('whitespace-nowrap');
+  });
+
+  it('marks a term both products carry as Both, keeps each product order, and lists the captions in the panel', () => {
+    const { el } = setup(
+      emptyPair(
+        {
+          vendor: vendor('v1', 'Acme'),
+          audiences: [
+            { id: 'a2', slug: 'gc', name: 'General contractors' },
+            { id: 'a1', slug: 'arch', name: 'Architects' },
+          ],
+          captions: {
+            managed: { form: 'updated', vendor_names: ['Acme'], date: DATE },
+            corrections: [{ field: 'phase_slugs', date: DATE, source_url: null, cleared: true }],
+          },
+        },
+        {
+          audiences: [
+            { id: 'a3', slug: 'owners', name: 'Owners' },
+            { id: 'a1', slug: 'arch', name: 'Architects' },
+          ],
+        },
+      ),
+    );
+    const audiences = el.querySelector('[data-testid="pair-empty-who-audiences"]')!;
+    // What a screen reader hears: the marks are aria-hidden.
+    const spoken = (c: Element) => {
+      const copy = c.cloneNode(true) as Element;
+      copy.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+      return copy.textContent?.replace(/\s+/g, ' ').replace(/\s*\(/, ' (').trim();
+    };
+    const chips = Array.from(audiences.querySelectorAll('aec-chip:not([density])')).map(spoken);
+    expect(chips).toEqual([
+      'General contractors (Procore only)',
+      'Architects appears on both products',
+      'Owners (Revit only)',
+    ]);
+    // A term on both leads with the word "Both" in place of the two tiles, and no tag trails it.
+    const both = audiences.querySelectorAll('aec-chip:not([density])')[1]!;
+    expect(both.querySelector('aec-logo-or-initial')).toBeNull();
+    expect(text(both)?.startsWith('Both')).toBe(true);
+    expect(both.querySelector('aec-chip[density]')).toBeNull();
+    // AECI-1666: nothing inline. The removal empties the group, so it is absent, and the
+    // panel at the end of the page lists it and the Managed caption, each named for Procore.
+    expect(el.querySelector('[data-testid="pair-empty-who-phases"]')).toBeNull();
+    const who = el.querySelector('[data-testid="pair-empty-who"]')!;
+    expect(who.querySelector('aec-field-caption')).toBeNull();
+    const panel = text(el.querySelector('[data-testid="listing-provenance"]'))!;
+    expect(panel).toContain('Procore, Audiences, trades, phases and resources');
+    expect(panel).toContain('Maintained by Acme');
+    expect(panel).toMatch(/Procore, [^:]+: Removed by AEC Integrations/);
+    // The legend line is gone: each chip carries its own meaning.
+    expect(el.querySelector('[data-testid="pair-empty-who"] h3 + p')).toBeNull();
+  });
+
+  it('stacks the ledger and "Who each product is for", each the full row', () => {
+    const { el } = setup(
+      emptyPair({
+        audiences: [{ id: 'a1', slug: 'arch', name: 'Architects' }],
+      }),
+    );
+    const grid = el
+      .querySelector('[data-testid="pair-empty-facts"]')!
+      .closest('[aecCard]')!.parentElement!;
+    expect(grid.className).not.toMatch(/grid-cols/);
+    expect(grid.querySelector('[data-testid="pair-empty-who"]')).toBeTruthy();
+  });
+
+  it('links each vendor page in a new tab, and lists its corrections in the panel', () => {
+    const { el } = setup(
+      emptyPair(
+        {
+          vendor: vendor('v1', 'Acme'),
+          integration_count: 3,
+          tool_integrations_url: 'https://acme.example/integrations',
+          api_docs_url: null,
+          under_review: ['api_docs_url'],
+          captions: {
+            managed: { form: 'updated', vendor_names: ['Acme'], date: DATE },
+            corrections: [
+              { field: 'tool_integrations_url', date: DATE, source_url: null, cleared: false },
+            ],
+          },
+        },
+        {
+          vendor: vendor('v2', 'Globex'),
+          integration_count: 0,
+          api_docs_url: 'https://globex.example/api',
+          tool_integrations_url: null,
+          captions: {
+            managed: null,
+            corrections: [
+              { field: 'tool_integrations_url', date: DATE, source_url: null, cleared: true },
+            ],
+          },
+        },
+      ),
+    );
+    const ctx = el.querySelector('[data-testid="pair-empty-look-context"]')!;
+    const link = ctx.querySelector<HTMLAnchorElement>(
+      '[data-testid="pair-look-integrations-context"]',
+    )!;
+    expect(link.getAttribute('href')).toBe('https://acme.example/integrations');
+    expect(link.target).toBe('_blank');
+    expect(link.rel).toBe('noopener nofollow');
+    // AECi corrected this link, so it keeps the neutral label and the head drops
+    // "Published by": a corrected value is AECi's, not the vendor's.
+    expect(text(link)).toContain('Integrations page');
+    expect(text(link)).not.toContain('Acme integrations directory');
+    expect(ctx.querySelector('[data-testid="pair-look-published-by"]')).toBeNull();
+    expect(text(ctx.querySelector('[data-testid="pair-look-by"]'))).toBe('by Acme');
+    expect(text(link)).toContain('acme.example/integrations');
+    expect(link.parentElement!.textContent).not.toContain('Corrected by');
+    expect(text(ctx.querySelector('[data-testid="pair-look-all-context"]'))).toContain(
+      'All 3 Procore integrations',
+    );
+    // Hidden for checking: the marker, no link.
+    expect(ctx.querySelector('[data-testid="pair-look-api-context"]')).toBeNull();
+    expect(text(ctx.querySelector('[data-testid="pair-look-api-under-review-context"]'))).toContain(
+      'Under review',
+    );
+    expect(ctx.querySelector('aec-field-caption')).toBeNull();
+    const other = el.querySelector('[data-testid="pair-empty-look-other"]')!;
+    expect(text(other.querySelector('[data-testid="pair-look-published-by"]'))).toBe(
+      'Published by Globex',
+    );
+    expect(other.querySelector('[data-testid="pair-look-integrations-other"]')).toBeNull();
+    // A removal empties the slot and takes no line there (AECI-1666, ruling 1).
+    expect(other.textContent).not.toContain('Removed by');
+    const panel = el.querySelector('[data-testid="listing-provenance"]')!;
+    expect(text(panel)).toContain('Maintained by Acme');
+    expect(text(panel)).toMatch(/Procore, [^:]+: Corrected by AEC Integrations/);
+    expect(text(panel)).toMatch(/Revit, [^:]+: Removed by AEC Integrations/);
+    // Procore's hidden API link is the one marker on the page.
+    expect(text(panel)).toMatch(/1 value on this page is under review/);
+    expect(other.querySelector('[data-testid="pair-look-no-directory-other"]')).toBeNull();
+    expect(other.querySelector('[data-testid="pair-look-api-other"]')).toBeTruthy();
+    // No "All 0" link: a product with none on record has no list to open.
+    expect(other.querySelector('[data-testid="pair-look-all-other"]')).toBeNull();
+    expect(text(el.querySelector('[data-testid="pair-look-api-note"]'))).toBe(
+      'An API is not an integration. We list an integration only when we can show that one exists.',
+    );
+  });
+
+  it('lists only what a vendor has: no line says something is missing', () => {
+    const { el } = setup(
+      emptyPair({ vendor: vendor('v1', 'Acme'), integration_count: 3 }, { integration_count: 2 }),
+    );
+    const card = el.querySelector('[data-testid="pair-empty-look-context"]')!;
+    expect(text(card)).not.toMatch(/not found|None found|have not found/i);
+    // With no link, the card holds the product's own list on AEC Integrations only.
+    expect(card.querySelectorAll('li')).toHaveLength(1);
+    expect(card.querySelector('[data-testid="pair-look-all-context"]')).toBeTruthy();
+    // A card with no link never heads itself "Published by".
+    expect(card.querySelector('[data-testid="pair-look-published-by"]')).toBeNull();
+    expect(text(card.querySelector('[data-testid="pair-look-by"]'))).toBe('by Acme');
+  });
+
+  it('leaves out a vendor card with nothing to list, and the other takes the row', () => {
+    const { el } = setup(
+      emptyPair(
+        { vendor: vendor('v1', 'Acme'), integration_count: 0, listed_integration_count: 0 },
+        { integration_count: 2 },
+      ),
+    );
+    expect(el.querySelector('[data-testid="pair-empty-look-context"]')).toBeNull();
+    const other = el.querySelector('[data-testid="pair-empty-look-other"]')!;
+    expect(other.parentElement!.className).not.toMatch(/grid-cols/);
+  });
+
+  it("names the vendor's directory and says Published by only on the vendor's own links", () => {
+    const { el } = setup(
+      emptyPair({
+        vendor: vendor('v1', 'Acme'),
+        tool_integrations_url: 'https://acme.example/integrations',
+        api_docs_url: 'https://acme.example/api',
+      }),
+    );
+    const card = el.querySelector('[data-testid="pair-empty-look-context"]')!;
+    expect(text(card.querySelector('[data-testid="pair-look-published-by"]'))).toBe(
+      'Published by Acme',
+    );
+    expect(text(card.querySelector('[data-testid="pair-look-integrations-context"]'))).toContain(
+      'Acme integrations directory',
+    );
+  });
+
+  it('names the two scores as the product page does, Product quality and Onboarding experience', () => {
+    const { el } = setup(
+      emptyPair(
+        { review_count: 7, rating_overall_avg: 4.2, rating_onboarding_avg: 3.5 },
+        { review_count: 6, rating_overall_avg: 3.1, rating_onboarding_avg: 2.9 },
+      ),
+    );
+    const head = (id: string) => text(el.querySelector(`[data-testid="${id}"] [role="rowheader"]`));
+    expect(head('pair-empty-facts-overall')).toBe('Product quality');
+    expect(head('pair-empty-facts-onboarding')).toBe('Onboarding experience');
+    const facts = el.querySelector('[data-testid="pair-empty-facts"]')!.textContent!;
+    // One name per score on every public page: the old short names are gone.
+    expect(facts).not.toMatch(/\bOverall\b/);
+    expect(facts).not.toMatch(/Onboarding(?! experience)/);
+  });
+
+  it('shows an unclaimed side as an initial tile with the Unclaimed note, never its logo above 32px', () => {
+    const { el } = setup(
+      emptyPair(
+        { claim_status: 'claimed', logo_url: 'https://cdn.example/procore.png' },
+        { claim_status: 'unclaimed', logo_url: 'https://cdn.example/revit.png' },
+      ),
+    );
+    const card = el.querySelector(
+      '[data-testid="pair-empty-stage"] [data-testid="pair-side-other"]',
+    )!;
+    expect(card.querySelector('[data-testid="unclaimed-note"]')?.textContent).toContain(
+      'Unclaimed · not affiliated with or endorsed by this vendor',
+    );
+    expect(
+      el.querySelector('[data-testid="pair-empty-look-other"] [data-testid="unclaimed-note"]'),
+    ).toBeTruthy();
+    // Nowhere on the page does the unclaimed logo render above 32px.
+    for (const img of Array.from(el.querySelectorAll<HTMLImageElement>('img[src*="revit"]'))) {
+      expect(Number(img.getAttribute('width'))).toBeLessThanOrEqual(32);
+    }
+    // The claimed product's logo does show in its card's large mark.
+    expect(
+      el.querySelector(
+        '[data-testid="pair-empty-stage"] [data-testid="pair-side-context"] img[src*="procore"]',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('shows no second initial tile beside the note when an unclaimed product has no logo', () => {
+    const { el } = setup(emptyPair({}, { claim_status: 'unclaimed', logo_url: null }));
+    const card = el.querySelector(
+      '[data-testid="pair-empty-stage"] [data-testid="pair-side-other"]',
+    )!;
+    expect(card.querySelectorAll('aec-logo-or-initial')).toHaveLength(1);
+  });
+
+  it('keeps the "Integration" overline on a pair with integrations (ruling 98)', () => {
+    const { el } = setup(buildPair());
+    expect(text(el.querySelector('aec-hero-band [heroKicker] .aec-overline'))).toBe('Integration');
+    expect(el.querySelector('[data-testid="pair-empty-stage"]')).toBeNull();
+    expect(el.querySelector('[data-testid="pair-rail"]')).toBeTruthy();
+  });
+});
+
+describe('ProductsPairPage: the Sync Service "Not offered or endorsed by" line (AECI-2043)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const rivets = {
+    id: '00000000-0000-4000-8000-0000000000c1',
+    name: 'Rivets',
+    slug: 'rivets',
+    logo_url: null,
+  };
+  const rivetsSync = {
+    id: '00000000-0000-4000-8000-0000000000c2',
+    name: 'Rivets Sync',
+    slug: 'rivets-sync',
+    logo_url: null,
+  };
+  const vendor = (n: string, name: string) => ({
+    id: `00000000-0000-4000-8000-0000000000${n}`,
+    name,
+    slug: name.toLowerCase(),
+    logo_url: null,
+  });
+
+  function pairWith(
+    connector_kind: 'sync_service' | 'integration_platform' | null,
+    arm: 'via' | 'powered_by_product' | 'native' = 'via',
+  ): ProductPairResponse {
+    const base = buildPair({
+      context_product: productListItem('procore', 'Procore', {
+        vendor: vendor('d1', 'Procore Technologies'),
+      }),
+      other_product: productListItem('acumatica', 'Acumatica', {
+        vendor: vendor('d2', 'Acumatica'),
+      }),
+    });
+    return {
+      ...base,
+      mechanisms: [
+        {
+          ...base.mechanisms[0]!,
+          built_by_vendor: rivets,
+          via: arm === 'via' ? rivetsSync : null,
+          powered_by_product: arm === 'powered_by_product' ? rivetsSync : null,
+          connector_vendor_id: arm === 'native' ? null : rivets.id,
+          connector_kind,
+        },
+      ],
+    };
+  }
+
+  const line = (el: HTMLElement) =>
+    el
+      .querySelector('[data-testid="pair-not-endorsed"]')
+      ?.textContent?.replace(/\s+/g, ' ')
+      .trim() ?? null;
+
+  it('shows the line on a Sync Service card, from either table, naming both endpoint vendors', () => {
+    for (const arm of ['via', 'powered_by_product'] as const) {
+      TestBed.resetTestingModule();
+      const { el } = setup(pairWith('sync_service', arm));
+      expect(line(el), arm).toBe(
+        'Offered by Rivets. Not offered or endorsed by Procore Technologies or Acumatica.',
+      );
+    }
+  });
+
+  it('shows no line on an Integration platform, an unclassified connector or a native card', () => {
+    for (const [kind, arm] of [
+      ['integration_platform', 'via'],
+      [null, 'via'],
+      [null, 'native'],
+    ] as const) {
+      TestBed.resetTestingModule();
+      const { el } = setup(pairWith(kind, arm));
+      expect(line(el), `${kind} ${arm}`).toBeNull();
+    }
+  });
+
+  it('shows no line when an older API leaves the kind out', () => {
+    const pair = pairWith('sync_service');
+    const { connector_kind: _dropped, ...rest } = pair.mechanisms[0]!;
+    const { el } = setup({ ...pair, mechanisms: [rest] });
+    expect(line(el)).toBeNull();
+  });
+  // AECI-2046: the Sync Service's own rating beside the card it delivers.
+  const withRating = (
+    kind: 'sync_service' | 'integration_platform' | null,
+    rating: { review_count: number; rating_overall_avg: number | null } | undefined,
+  ): ProductPairResponse => {
+    const pair = pairWith(kind);
+    return { ...pair, mechanisms: [{ ...pair.mechanisms[0]!, connector_rating: rating }] };
+  };
+  const rating = (el: HTMLElement) => el.querySelector('[data-testid="pair-connector-rating"]');
+
+  it('shows the Sync Service rating on its card, with the endpoint cards accessible name', () => {
+    const { el } = setup(withRating('sync_service', { review_count: 7, rating_overall_avg: 4.25 }));
+    const r = rating(el)!;
+    expect(r.textContent!.replace(/\s+/g, ' ').trim()).toBe('Rivets Sync★4.3· 7 reviews');
+    expect(r.getAttribute('aria-label')).toBe('Rivets Sync rated 4.3 out of 5 from 7 reviews');
+  });
+
+  it('shows no rating below the review floor, on another kind, or from an older API', () => {
+    for (const [kind, value] of [
+      ['sync_service', { review_count: 3, rating_overall_avg: null }],
+      ['integration_platform', { review_count: 7, rating_overall_avg: 4.2 }],
+      ['sync_service', undefined],
+    ] as const) {
+      TestBed.resetTestingModule();
+      const { el } = setup(withRating(kind, value));
+      expect(rating(el), String(kind)).toBeNull();
+    }
   });
 });

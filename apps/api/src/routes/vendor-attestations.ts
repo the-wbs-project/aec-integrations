@@ -103,6 +103,7 @@
  * on the nightly watermark sync (`STAGE_2_SPEC.md` §8.3(5)).
  */
 
+import { syncServiceRightsFor } from './vendor-connectors';
 import {
   ApiErrorCode,
   attestationNoteProblem,
@@ -127,6 +128,7 @@ import {
   type VendorClaim,
   type VendorClaimResponse,
   type OwnedIntegration,
+  type ProductLink,
   type VendorIntegration,
   type VendorOwnAttestation,
   effectiveRetiredBy,
@@ -139,6 +141,16 @@ import { hiddenFieldsByEntity } from '../lib/field-hides';
 import { lockedFieldsByEntity } from '../lib/field-overrides';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { loadOwnedIntegrations } from '../lib/owned-integrations';
+import {
+  loadOwnedFlows,
+  aeciCorrectionsRelationConfig,
+  isAeciCorrected,
+  ownerAnswersRelationConfig,
+  ownerFlowContextOf,
+  ownerMaintainsFlows,
+  ownerVote,
+  type OwnerFlowContext,
+} from '../lib/owner-flows';
 import { assertIntegrationLive } from '../lib/live-integration';
 import { toSideLinks } from '../lib/integration-vendor-links';
 import { claimAddedNotificationAudit } from '../lib/claim-added-notification';
@@ -178,7 +190,7 @@ import {
 } from '../lib/claim-thread-lifecycle';
 import { auditActorType, productTier, requireProductCapability } from '../lib/authz';
 import { loadDataObjectResolver, type DataObjectTerm } from '../lib/data-object-vocabulary';
-import { productLinkColumns, toMechanismKind, toProductLink } from '../lib/drizzle-helpers';
+import { productLinkColumns, toMechanismKind, toOwnedProductLink } from '../lib/drizzle-helpers';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { publicSiteBase } from '../lib/public-urls';
 import { pairCacheTag } from './promote-pair';
@@ -227,6 +239,12 @@ function endpointProductFor(authority: AttestationAuthority, slot: AttestationSl
  *
  * Refused: `403 ENTITLEMENT_REQUIRED`, `details.tier` = the caller's endpoint
  * product's tier (endpoint A first when it owns both, both being unlicensed).
+ *
+ * **Every live tier passes since AECI-2038** (ruled 2026-11-24, ruling 5 on epic
+ * AECI-2035): `TIER_CAPABILITIES.unclaimed` holds `attestation.author`, so a Free
+ * endpoint product confirms like a Managed one. The call stays, as the
+ * `review.reply` gate did after AECI-1590, so a tier the build does not know
+ * still fails closed.
  */
 function requireAttestationCapability(c: VendorContext, authority: AttestationAuthority): void {
   const owned = authority.slots.map((slot) => endpointProductFor(authority, slot));
@@ -426,9 +444,16 @@ function toVendorClaim(
   /** AECI-1153. When the claim's agreement last became `conflict`, from
    *  {@link conflictStarts}. Read only when the agreement is `conflict`. */
   raisedAt: string | null = null,
+  /** AECI-2039. The counting owner answer on a Sync Service pair, from
+   *  `ownerVote`. It decides `agreement` only: it is nobody's `mine` or
+   *  `counterparty`, because an endpoint vendor never answers there. */
+  ownerAnswer: AgreementAttestation | null = null,
+  /** AECI-2139. AECi corrected this flow, so no public page shows it. */
+  aeciCorrected = false,
 ): VendorClaim {
   const slots = authority.slots;
-  const agreement = computeAgreement(live.map(toAgreementVote));
+  const votes = live.map(toAgreementVote);
+  const agreement = computeAgreement(ownerAnswer ? [...votes, ownerAnswer] : votes);
   return {
     id: claim.id,
     integration_id: integrationId,
@@ -453,6 +478,8 @@ function toVendorClaim(
       agreement === 'conflict'
         ? { id: claim.id, raised_at: raisedAt ?? new Date().toISOString() }
         : null,
+    owner_answer: ownerAnswer === null ? null : ownerAnswer.asserted ? 'yes' : 'no',
+    aeci_corrected: aeciCorrected,
   };
 }
 
@@ -632,7 +659,9 @@ function assertAttestableEdge(authority: AttestationAuthority): void {
   throw new ApiError(
     403,
     'FORBIDDEN',
-    'This integration is delivered through a connector, so neither product vendor can attest to it. AEC Integrations maintains what it moves.',
+    // AECI-2039: the second sentence ("AEC Integrations maintains what it moves") was
+    // false on a claimed row, and on a Sync Service row the owner maintains the flows.
+    'This integration is delivered through a connector, so neither product vendor can attest to it.',
   );
 }
 
@@ -1070,14 +1099,21 @@ const vendorIntegrationConfig = {
       with: {
         dataObject: { columns: { slug: true, name: true, displayOrder: true } },
         attestations: { columns: attestationColumns, where: liveAttestationsWhere },
+        // AECI-2039: the owner's answer on a Sync Service pair.
+        ownerAnswers: ownerAnswersRelationConfig,
+        // AECI-2139: AECi's live correction. The flow reads as removed.
+        aeciCorrections: aeciCorrectionsRelationConfig,
       },
     },
     // AECI-705: the connector delivering this edge, for the read-only
     // explanation. `poweredByProductId` rides in the column list too — the
     // predicate is the union, so the relation being null does NOT mean the edge
     // is attestable (53 of 132 powered edges in production have no promoted
-    // connector product to link to).
-    poweredByProduct: { columns: productLinkColumns },
+    // connector product to link to). AECI-2039: its role and kind say whether the
+    // row's owner maintains the flows.
+    poweredByProduct: {
+      columns: { ...productLinkColumns, productRole: true, connectorKind: true },
+    },
     // AECI-1007: per-side links. The mapper keeps only the entry's own side.
     vendorLinks: { columns: { productId: true, kind: true, url: true } },
   },
@@ -1138,12 +1174,29 @@ export function createListVendorIntegrationsHandler(
     const raisedAt = await conflictStarts(db, [...conflictIds]);
 
     const surface: VendorIntegration[] = [];
+    // AECI-2039: the rows this caller OWNS and maintains the flows of, though it also
+    // makes an endpoint, so the row is here and not in `owned`. One flow read for all.
+    const ownerFlowRows = new Map<
+      string,
+      { ctx: OwnerFlowContext; productA: ProductLink; productB: ProductLink; live: boolean }
+    >();
     for (const row of rows) {
       // The authority map is the authority, not the `where` above — a row it does
       // not know about is not the caller's to see.
       const authority = authorities.get(row.id);
       if (!authority) continue;
       const attestable = !isConnectorPoweredEdge(row);
+      // AECI-2039: on a claimed Sync Service row the owner maintains the flows.
+      const ownerCtx = ownerFlowContextOf(row, attestable ? null : row.poweredByProduct);
+      const callerKeepsFlows = row.builtByVendorId === vendorId && ownerMaintainsFlows(ownerCtx);
+      if (callerKeepsFlows) {
+        ownerFlowRows.set(row.id, {
+          ctx: ownerCtx,
+          productA: toOwnedProductLink(row.sourceProduct),
+          productB: toOwnedProductLink(row.targetProduct),
+          live: row.retiredAt === null,
+        });
+      }
 
       // ── ONE ENTRY PER OWNED ENDPOINT, NOT PER INTEGRATION (AECI-666) ───────
       // The portal files integrations under the product they touch, so an
@@ -1172,7 +1225,7 @@ export function createListVendorIntegrationsHandler(
           // AECI-705 — computed server-side and never re-derived in the browser:
           // the union predicate is non-obvious and a client copy would drift.
           attestable,
-          powered_by: row.poweredByProduct ? toProductLink(row.poweredByProduct) : null,
+          powered_by: row.poweredByProduct ? toOwnedProductLink(row.poweredByProduct) : null,
           // AECI-1008. Computed per entry because `direction` is framed against
           // this entry's context product, like every other direction here.
           is_owner: row.builtByVendorId === vendorId,
@@ -1213,8 +1266,12 @@ export function createListVendorIntegrationsHandler(
           maintained_by: row.maintainedBy === 'vendor' ? 'vendor' : 'aeci',
           last_reviewed_at: row.lastReviewedAt ?? null,
           pricing_url: row.pricingUrl ?? null,
-          context_product: toProductLink(contextIsSource ? row.sourceProduct : row.targetProduct),
-          other_product: toProductLink(contextIsSource ? row.targetProduct : row.sourceProduct),
+          context_product: toOwnedProductLink(
+            contextIsSource ? row.sourceProduct : row.targetProduct,
+          ),
+          other_product: toOwnedProductLink(
+            contextIsSource ? row.targetProduct : row.sourceProduct,
+          ),
           slots: [...authority.slots],
           claims: [...row.claims]
             // Vocabulary order, then slug — the same ordering the pair page's claim
@@ -1251,9 +1308,30 @@ export function createListVendorIntegrationsHandler(
                 authority,
                 contextIsSource,
                 raisedAt.get(claim.id) ?? null,
+                ownerVote(ownerCtx, claim.ownerAnswers),
+                isAeciCorrected(claim),
               ),
             ),
+          flows_maintained_by_owner: ownerMaintainsFlows(ownerCtx),
+          // Filled below, after one flow read for every such row.
+          owner_flows: null,
         });
+      }
+    }
+    if (ownerFlowRows.size > 0) {
+      const flows = await loadOwnedFlows(
+        db,
+        [...ownerFlowRows].map(([id, entry]) => ({ id, anchor: 'integration', ctx: entry.ctx })),
+      );
+      for (const entry of surface) {
+        const held = ownerFlowRows.get(entry.id);
+        if (!held) continue;
+        entry.owner_flows = {
+          product_a: held.productA,
+          product_b: held.productB,
+          editable: held.live,
+          flows: flows.get(entry.id) ?? [],
+        };
       }
     }
     // Context product first, so the per-product tab's slice is contiguous, then the
@@ -1283,16 +1361,38 @@ export function createListVendorIntegrationsHandler(
     ];
     const pairIds = ownedRows.filter((row) => row.anchor === 'evidenced_pair').map((row) => row.id);
     const [integrationLocks, pairLocks, integrationHides, pairHides] = await Promise.all([
-      lockedFieldsByEntity(db, 'integration', integrationIds),
-      lockedFieldsByEntity(db, 'connector_evidenced_pair', pairIds),
+      // A lock's reason goes to the holder only (AECI-1668, §11d.5). Its source is
+      // public, so every viewer gets it.
+      lockedFieldsByEntity(db, 'integration', integrationIds, vendorId),
+      lockedFieldsByEntity(db, 'connector_evidenced_pair', pairIds, vendorId),
       // The reason and source go to the holder only (§11d.7): the other endpoint's
       // vendor sees that a value is under review, not why.
       hiddenFieldsByEntity(db, 'integration', integrationIds, vendorId),
       hiddenFieldsByEntity(db, 'connector_evidenced_pair', pairIds, vendorId),
     ]);
+    // AECI-2110 (§11e.6): an endpoint vendor's three rights on a Sync Service row, as
+    // the Connectors section offers them on a delivered pair. One read set for all.
+    const rights = await syncServiceRightsFor(
+      db,
+      vendorId,
+      rows
+        .filter(
+          (row) => authorities.has(row.id) && row.poweredByProductId && row.retiredAt === null,
+        )
+        .map((row) => ({
+          id: row.id,
+          connectorProductId: row.poweredByProductId!,
+          productAId: row.sourceProduct.id,
+          productBId: row.targetProduct.id,
+          builtByVendorId: row.builtByVendorId,
+          claimedAt: row.claimedAt,
+        })),
+      'integration',
+    );
     for (const entry of surface) {
       entry.locked_fields = integrationLocks.get(entry.id) ?? [];
       entry.hidden_fields = integrationHides.get(entry.id) ?? [];
+      entry.sync_service_rights = rights.get(entry.id) ?? null;
     }
     for (const row of ownedRows) {
       const pair = row.anchor === 'evidenced_pair';

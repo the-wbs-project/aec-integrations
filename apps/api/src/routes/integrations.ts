@@ -19,7 +19,9 @@ import {
   IntegrationsListQuerySchema,
   IntegrationsListResponseSchema,
   isClaimPubliclyBacked,
+  PairAlternativesSchema,
   PairTimelineResponseSchema,
+  type PairAlternatives,
   ProductPairResponseSchema,
   type IntegrationDetail,
   type RetiredIntegrationDetail,
@@ -54,13 +56,18 @@ import {
   integrationListConfig,
   integrationPairConfig,
   integrationTimelineConfig,
+  integrationOwnerFlowContext,
+  evidencedPairOwnerFlowContext,
+  pairAlternativesConfig,
   pickPrimaryVendorRow,
   productPairSubjectConfig,
   productVersionDiffGateConfig,
   publicProductLinkConfig,
   toIntegrationDetail,
   toMechanismKind,
+  toPairAlternatives,
   toPairTimelines,
+  type RawPairAlternativesRow,
   toProductLink,
   toProductPairResponse,
   VERSION_ORDER,
@@ -69,6 +76,7 @@ import {
   evidencedPairCorrectionsQuery,
   groupCorrections,
   integrationCorrectionsQuery,
+  productCorrectionsQuery,
 } from '../lib/field-corrections';
 import { maskIntegrationListItem, maskPairResponse } from '../lib/field-hide-mask';
 import {
@@ -80,6 +88,7 @@ import {
 } from '../lib/field-hides';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { liveEvidencedPairWhere, liveIntegrationWhere } from '../lib/live-integration';
+import { withOwnerVotes, type OwnerFlowContext } from '../lib/owner-flows';
 import { noHiddenEndpointOn, visibleProductWhere } from '../lib/listing-visibility';
 import {
   CONTEXT_VERSION_PARAM,
@@ -468,7 +477,10 @@ export function createIntegrationDetailHandler(
 
     if (!row) throw notFoundError('integration', { id });
 
-    if (row.retiredAt) {
+    // AECI-2192 (ruling 66, "the public sees nothing"): a row a vendor's removal took
+    // off the site answers exactly as a retired row does, the two slugs only. Before
+    // this, a vetoed row that was not also retired served its full detail here.
+    if (row.retiredAt || row.vetoedAt) {
       const retired: RetiredIntegrationDetail = {
         id: row.id,
         retired: true,
@@ -567,6 +579,7 @@ export function createProductPairHandler(
       integrationHideRows,
       evidencedHideRows,
       productHideRows,
+      productCorrections,
     ] = await db.batch([
       db.query.products.findMany({
         ...productPairSubjectConfig,
@@ -680,6 +693,9 @@ export function createProductPairHandler(
       // AECI-1822: the two subjects now carry `tool_integrations_url` and `api_docs_url`,
       // both hideable on a product. Keyed on the same slug subselects, so still one trip.
       productHidesQuery(db, or(eq(products.id, contextId), eq(products.id, otherId))),
+      // AECI-1827: AECi's corrections on the two products, so the empty pair page captions a
+      // corrected or removed link or term as the product page does. Same keys, same trip.
+      productCorrectionsQuery(db, or(eq(products.id, contextId), eq(products.id, otherId))),
     ]);
     const [contextProduct] = contextRows;
     const [otherProduct] = otherRows;
@@ -693,15 +709,19 @@ export function createProductPairHandler(
     // Both arms, since AECI-1035 gave evidenced pairs their claims. Public claims
     // only (AECI-1314): a withheld claim's stamps must not open selectors that
     // change nothing a reader can see.
-    const hasVersionStamps = [...rows, ...evidencedRows].some((row) =>
-      row.claims.some(
+    // AECI-2039: after the owner's answers join, as in the mappers, so a flow the owner
+    // of a Sync Service pair removed cannot open selectors either.
+    const stamped = (claims: (typeof rows)[number]['claims'], ctx: OwnerFlowContext) =>
+      withOwnerVotes(claims, ctx).some(
         (claim) =>
           isClaimPubliclyBacked(claim) &&
           claim.attestations.some(
             (a) => a.introducedVersionId !== null || a.deprecatedVersionId !== null,
           ),
-      ),
-    );
+      );
+    const hasVersionStamps =
+      rows.some((row) => stamped(row.claims, integrationOwnerFlowContext(row))) ||
+      evidencedRows.some((row) => stamped(row.claims, evidencedPairOwnerFlowContext(row)));
 
     const versions = resolveVersionSelection({
       versionRows,
@@ -729,7 +749,7 @@ export function createProductPairHandler(
         rows,
         evidencedRows,
         versions ?? undefined,
-        groupCorrections(integrationCorrections, evidencedCorrections),
+        groupCorrections(integrationCorrections, evidencedCorrections, productCorrections),
       ),
       groupHides(integrationHideRows, evidencedHideRows, productHideRows),
     );
@@ -871,6 +891,58 @@ export function createPairTimelineHandler(
       PairTimelineResponseSchema.parse(body);
     });
 
+    return json(body);
+  };
+}
+
+/**
+ * `GET /api/products/:slug/integrations/:otherSlug/alternatives` (AECI-341, AECI-1829,
+ * AECI-1830; `STAGE_1_5_SPEC.md` §11.3 and §11.4). The empty pair page's "What you would
+ * be moving" and closest matches, for both kept products, in one D1 round trip: one
+ * statement per product, through the product page's own relations and live filters.
+ *
+ * 404 rules mirror the pair read (unknown or hidden slug, equal slugs). The SSR resolver
+ * calls it only for an empty pair. The response reads no visitor, plan or license, so the
+ * page that embeds it stays in the shared, URL-keyed edge cache.
+ */
+export function createPairAlternativesHandler(
+  dbFor: DbFactory = getDb,
+): (c: Context<{ Bindings: Env }>) => Promise<Response> {
+  return async (c) => {
+    const contextSlug = c.req.param('slug');
+    const otherSlug = c.req.param('otherSlug');
+    if (!contextSlug || !otherSlug) {
+      throw new ApiError(400, 'VALIDATION_FAILED', 'Missing product slug', { field: 'slug' });
+    }
+    if (contextSlug === otherSlug) {
+      throw notFoundError('product', { slug: otherSlug });
+    }
+    const { db } = dbFor(c.env);
+    // `findMany` + `limit: 1`, never `findFirst`, for the reason the pair read gives.
+    const [contextRows, otherRows] = await db.batch([
+      db.query.products.findMany({
+        ...pairAlternativesConfig,
+        where: and(eq(products.slug, contextSlug), visibleProductWhere),
+        limit: 1,
+      }),
+      db.query.products.findMany({
+        ...pairAlternativesConfig,
+        where: and(eq(products.slug, otherSlug), visibleProductWhere),
+        limit: 1,
+      }),
+    ]);
+    const [context] = contextRows;
+    const [other] = otherRows;
+    if (!context) throw notFoundError('product', { slug: contextSlug });
+    if (!other) throw notFoundError('product', { slug: otherSlug });
+
+    const body: PairAlternatives = toPairAlternatives(
+      context as unknown as RawPairAlternativesRow,
+      other as unknown as RawPairAlternativesRow,
+    );
+    validateResponseInDev(c.env, () => {
+      PairAlternativesSchema.parse(body);
+    });
     return json(body);
   };
 }

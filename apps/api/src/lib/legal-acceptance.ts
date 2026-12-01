@@ -40,7 +40,7 @@
  *   - `optional` (ruling 25, counsel Q3): the agreement is in force, the company is not
  *     blocked by it, and the newest published version with `requires_acceptance` is not
  *     covered. The item offered is the newest FINAL version, which is at or after that one,
- *     so an owner never accepts a text a later version already replaced. For the Managed plan agreement, only while the company holds a live
+ *     so an owner never accepts a text a later version already replaced. For the Managed Plan Agreement, only while the company holds a live
  *     monthly card subscription. This build only records the click: it never changes a
  *     subscription.
  */

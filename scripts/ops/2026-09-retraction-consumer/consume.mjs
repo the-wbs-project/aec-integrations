@@ -274,8 +274,12 @@ const HOLD_REASON =
 // same change. What ran is in the README.
 // 2026-10-01 (AECI-1170): pinned to `3 / 0 / 3` for the three promote double-create strays,
 // reset in the change that recorded the run. What ran is in the README.
+// 2026-11-26 (AECI-2095): pinned to `1 / 0 / 1` for the Procore -> Extractus by Smoothx row,
+// reset in the change that recorded the run. What ran is in the README.
+// 2026-12-01 (AECI-2147): pinned to `2 / 2 / 0` for CDE Sync's two evidenced pairs, reset
+// in the change that recorded the run. The file read `1 / 0 / 1` before it, a pin that
+// AECI-2312's merge committed by mistake. What ran is in the README.
 const EXPECTED = { total: 0, inPairs: 0, inIntegrations: 0 };
-
 /**
  * The cascade ceiling: the most curation data a single run is authorised to let go. ZERO,
  * so any plan that would cascade even one claim refuses until an operator raises it
@@ -334,6 +338,9 @@ const EXPECTED = { total: 0, inPairs: 0, inIntegrations: 0 };
 // 2026-10-01 (AECI-1170): raised to `10 / 10` by twin-count, per pair, object by object and
 // direction by direction: 4 = 4, 5 = 5, 1 = 1 against the three kept twins. Reset in the
 // change that recorded the run. What ran is in the README.
+// 2026-11-26 (AECI-2095): raised to `5 / 5` by Chris Walton's in-session ruling, not by
+// twin-count. The 5 AECi-seeded claims described Procore syncing with its own add-on. Reset in
+// the change that recorded the run. What ran is in the README.
 const MAX_CASCADE = { claims: 0, attestations: 0 };
 
 /**
@@ -351,6 +358,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ID_CHUNK = 50;
 /** Entries per write call. Each chunk is one audit row per id plus its deletes. */
 const WRITE_CHUNK = 25;
+
+/** AECI-2193: a copy of `VENDOR_FRESHNESS_STAMP_SQL` in `apps/api/src/lib/retract-product.ts`.
+ *  This `.mjs` cannot import that module; `retract-product.spec.ts` asserts the two agree. */
+const VENDOR_FRESHNESS_STAMP_SQL =
+  `max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(sc."value", '$.vendors'), '+0.001 seconds') ` +
+  `FROM "stats_cache" sc WHERE sc."key" = 'algolia_sync_watermark'), ''))`;
 /** `confirm_retractions` caps `entry_ids` at 200. */
 const CONFIRM_CHUNK = 200;
 
@@ -1366,6 +1379,21 @@ async function main() {
     : undefined;
   for (const [i, batch] of batches.entries()) {
     const sql = [];
+    // AECI-2193: stamp the vendors of every product on these rows, in the SAME write as
+    // their deletes. A vendor's search count is its reach over every edge touching its
+    // products (AECI-1897), computed at index time, so the stamp is the whole repair.
+    // Here and not in step 7, so a run that stops after this batch commits cannot leave
+    // the stamp behind: a re-run reads these rows as already gone and never re-plans
+    // them. The value is VENDOR_FRESHNESS_STAMP_SQL from `apps/api/src/lib/retract-product.ts`
+    // (database clock, never at or behind the stored watermark); the spec there pins it.
+    const batchProducts = [
+      ...new Set(batch.flatMap((p) => affectedByEntry.get(p.entry.supabaseId) ?? [])),
+    ];
+    if (batchProducts.length) {
+      sql.push(
+        `UPDATE "vendors" SET "updated_at" = ${VENDOR_FRESHNESS_STAMP_SQL} WHERE "id" IN (SELECT pv."vendor_id" FROM "product_vendors" pv WHERE pv."product_id" IN (${sqlIdList(batchProducts)}));`,
+      );
+    }
     for (const p of batch) {
       sql.push(
         buildAuditInsert({
@@ -1436,7 +1464,8 @@ async function main() {
   // these products up and the corrected count reaches their index records —
   // `reconcile-product-counts.ts` does not bump it, which is the residue the Roofr lane
   // recorded. The bump also moves each page's sitemap `<lastmod>`, which is correct: the
-  // content genuinely changed.
+  // content genuinely changed. Their vendors were stamped in the delete batches above
+  // (AECI-2193).
   const liveFilter = ddlHasColumn(integrationsDdl, 'retired_at') ? 'AND retired_at IS NULL' : '';
   // AECI-1091: the evidenced arm counts live pairs only too, probed on its own DDL
   // (migration 0049 reaches a tier at a different promote than 0044).
@@ -1444,6 +1473,13 @@ async function main() {
   // AECI-1238: a row touching a hidden product is not live either, the same clause as
   // `liveIntegrationSql` / `liveEvidencedPairSql`. Probed on `products`: migration 0113
   // reaches each tier at its next deploy, and without the column nothing is hidden.
+  // AECI-2042: a row an endpoint vendor vetoed is not live either (`vetoed_at`,
+  // migration 0132, on both tables). The literal mirrors `notVetoedSql` in
+  // `@aeci/shared/live-integration`. Probed on each table's DDL.
+  const integrationsVetoFilter = ddlHasColumn(integrationsDdl, 'vetoed_at')
+    ? 'AND vetoed_at IS NULL'
+    : '';
+  const pairsVetoFilter = ddlHasColumn(pairsDdl, 'vetoed_at') ? 'AND vetoed_at IS NULL' : '';
   const productsDdl = ddlOf('products');
   const hiddenEndpointFilter = (columns) =>
     ddlHasColumn(productsDdl, 'hidden_at')
@@ -1466,9 +1502,9 @@ async function main() {
         (pid) =>
           `UPDATE products SET integration_count =
              ((SELECT COUNT(*) FROM integrations
-                 WHERE (source_product_id = '${pid}' OR target_product_id = '${pid}') ${liveFilter} ${integrationsHiddenFilter})
+                 WHERE (source_product_id = '${pid}' OR target_product_id = '${pid}') ${liveFilter} ${integrationsVetoFilter} ${integrationsHiddenFilter})
               + (SELECT COUNT(*) FROM connector_evidenced_pairs
-                   WHERE (product_a_id = '${pid}' OR product_b_id = '${pid}' OR connector_product_id = '${pid}') ${evidencedLiveFilter} ${pairsHiddenFilter})),
+                   WHERE (product_a_id = '${pid}' OR product_b_id = '${pid}' OR connector_product_id = '${pid}') ${evidencedLiveFilter} ${pairsVetoFilter} ${pairsHiddenFilter})),
              updated_at = '${now}'
            WHERE id = '${pid}';`,
       )

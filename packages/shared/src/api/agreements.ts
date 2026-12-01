@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 /**
  * Legal agreement acceptances (AECI-1362, E2.4 of `docs/VENDOR_SIGNUP_PROCESS.md` §4,
  * decisions 3, 9 and 17). Source of truth: `DATABASE_SCHEMA.md` §8.6d and
@@ -15,20 +13,22 @@ import { z } from 'zod';
  * agreement-state module (`AGREEMENT_STATES`, `computeAgreement`). Everything here is
  * prefixed `LEGAL_AGREEMENT_*`, `LegalAgreement*` or `AgreementAcceptance*` so the two
  * barrels never collide.
+ *
+ * NO ZOD (AECI-2033). The schemas are in `./agreement-schemas`. The public `/legal/*`
+ * and `/docs/*` pages read the tables here, so this file must stay free of `zod` and
+ * `api/*` schema imports (`eslint.config.mjs`).
  */
 
 /** `agreement_acceptances.document`. The table has no CHECK; this is the vocabulary. */
 export const LEGAL_AGREEMENT_DOCUMENTS = ['vendor_terms', 'managed_plan'] as const;
-export const LegalAgreementDocumentSchema = z.enum(LEGAL_AGREEMENT_DOCUMENTS);
-export type LegalAgreementDocument = z.infer<typeof LegalAgreementDocumentSchema>;
+export type LegalAgreementDocument = (typeof LEGAL_AGREEMENT_DOCUMENTS)[number];
 
 /** `agreement_acceptances.source`: where the acceptance was given. No CHECK either.
  *  `grant` (AECI-1615): an owner seat accepted a granted subscription in the portal, or
  *  AECi recorded a signed deal that accepts it. `portal` (AECI-1677): an owner seat
  *  accepted a newer version of an agreement on the portal's acceptance screen. */
 export const AGREEMENT_ACCEPTANCE_SOURCES = ['claim', 'checkout', 'grant', 'portal'] as const;
-export const AgreementAcceptanceSourceSchema = z.enum(AGREEMENT_ACCEPTANCE_SOURCES);
-export type AgreementAcceptanceSource = z.infer<typeof AgreementAcceptanceSourceSchema>;
+export type AgreementAcceptanceSource = (typeof AGREEMENT_ACCEPTANCE_SOURCES)[number];
 
 /**
  * The BUILD's current version of each agreement: the current file's frontmatter
@@ -42,7 +42,7 @@ export type AgreementAcceptanceSource = z.infer<typeof AgreementAcceptanceSource
  * `legal-current-readers.spec.ts` fails on any other reader.
  */
 export const LEGAL_AGREEMENT_CURRENT_VERSIONS = {
-  vendor_terms: '1.3',
+  vendor_terms: '1.4',
   managed_plan: '1.1',
 } as const satisfies Record<LegalAgreementDocument, string>;
 
@@ -82,7 +82,7 @@ export const LEGAL_AGREEMENT_UPCOMING_VERSIONS: Readonly<
  * when you bump the map above.
  */
 export const LEGAL_AGREEMENT_KNOWN_VERSIONS = {
-  vendor_terms: ['1.0', '1.1', '1.2', '1.3'],
+  vendor_terms: ['1.0', '1.1', '1.2', '1.3', '1.4'],
   managed_plan: ['1.0', '1.1'],
 } as const satisfies Record<LegalAgreementDocument, readonly string[]>;
 
@@ -106,7 +106,7 @@ export const LEGAL_AGREEMENT_KNOWN_VERSIONS = {
  * shows and nothing is blocked (`apps/api/src/lib/legal-acceptance.ts`).
  */
 export const LEGAL_AGREEMENT_EFFECTIVE_ON = {
-  vendor_terms: { '1.0': null, '1.1': null, '1.2': null, '1.3': null },
+  vendor_terms: { '1.0': null, '1.1': null, '1.2': null, '1.3': null, '1.4': null },
   managed_plan: { '1.0': null, '1.1': null },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string | null>>;
 
@@ -132,7 +132,7 @@ export function portalAcceptanceLabel(
 ): string {
   return document === 'vendor_terms'
     ? `I have read and accept the Vendor Terms, version ${version}, on behalf of ${companyName}, and I am authorized to bind that company.`
-    : `I have read and accept the Managed plan agreement, version ${version}, on behalf of ${companyName}.`;
+    : `I have read and accept the Managed Plan Agreement, version ${version}, on behalf of ${companyName}.`;
 }
 
 /**
@@ -142,8 +142,7 @@ export function portalAcceptanceLabel(
  * and date and says signing accepts it. NULL on every claim and checkout row.
  */
 export const AGREEMENT_ACCEPTANCE_METHODS = ['portal_checkbox', 'signed_deal'] as const;
-export const AgreementAcceptanceMethodSchema = z.enum(AGREEMENT_ACCEPTANCE_METHODS);
-export type AgreementAcceptanceMethod = z.infer<typeof AgreementAcceptanceMethodSchema>;
+export type AgreementAcceptanceMethod = (typeof AGREEMENT_ACCEPTANCE_METHODS)[number];
 
 /**
  * The SHA-256 (lowercase hex) of the exact bytes of each published version's Markdown
@@ -160,11 +159,12 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
     '1.0': '628113b220f006e9918498e538bf6c86e9d69046da70dc32ec4f16d8f8a71d52',
     '1.1': '9ab3fe5b38411a45e2d0c6e5134c4e44fe9b7b44ba385af669901c2e214b1ca0',
     '1.2': '5a9592f8db571b06352dede158bb442c2ebd5a7cc4ad29e8211391577dcae043',
-    '1.3': 'f0b6417d34499357652db3d1e1a5e751412828bda5157044971bb12cf7dfa1ad',
+    '1.3': '1260bad4f5329dc082c2434fb2b227483fbdb9cbb8eba204b64fe80429631adb',
+    '1.4': 'b5d87bab4a2a195f366c6a995349371da05730e4341a7448bbb5a24d368455e0',
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
-    '1.1': '047cfc4f12483336b2c74a6fa1584a5c2e6d635a4d1b31176a043075a07ce0ad',
+    '1.1': '52fded6823eff0d82910ce3141d38213c2d3dce0d55665212a14bfb29a22600c',
   },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string>>;
 
@@ -209,16 +209,17 @@ export type LegalPolicyDocument = (typeof LEGAL_POLICY_DOCUMENTS)[number];
  * `legalPolicyVersionInForce` (AECI-1689).
  */
 export const LEGAL_POLICY_CURRENT_VERSIONS = {
-  listing_accuracy: '1.0',
-  review_guidelines: '1.0',
+  listing_accuracy: '1.1',
+  review_guidelines: '1.1',
 } as const satisfies Record<LegalPolicyDocument, string>;
 
 /**
  * The version of each policy that is published but not yet in force, if any
  * (AECI-1689). Mirrors the `listing-accuracy` and `review-guidelines` entries of the web
- * manifest `LEGAL_UPCOMING`, and `legal-page.component.spec.ts` pins the two equal. A
- * policy has no publish record, so the entry switches on its date alone: the version is
- * in force from 12:00 UTC of `effectiveOn` (`legalPolicyVersionInForce`). Empty today.
+ * manifest `LEGAL_UPCOMING`, and `legal-page.component.spec.ts` pins the two equal. Since
+ * AECI-1969 (ruling 54) only the version listed here can be published on `/admin/legal`,
+ * and it switches in at 12:00 UTC of `effectiveOn` only once it has a `legal_versions` row
+ * (`legalPolicyVersionInForce`). Publishing emails every claimed company. Empty today.
  */
 export const LEGAL_POLICY_UPCOMING_VERSIONS: Readonly<
   Partial<Record<LegalPolicyDocument, LegalAgreementUpcomingVersion>>
@@ -227,13 +228,28 @@ export const LEGAL_POLICY_UPCOMING_VERSIONS: Readonly<
 /** Every version of each policy that was ever current, oldest first. A claim may record
  *  any of them: a submit made before a bump is confirmed with the versions it showed. */
 export const LEGAL_POLICY_KNOWN_VERSIONS = {
-  listing_accuracy: ['1.0'],
-  review_guidelines: ['1.0'],
+  listing_accuracy: ['1.0', '1.1'],
+  review_guidelines: ['1.0', '1.1'],
 } as const satisfies Record<LegalPolicyDocument, readonly string[]>;
 
-/** Whether `version` was ever a published version of `policy`. */
-export function isKnownLegalPolicyVersion(policy: LegalPolicyDocument, version: string): boolean {
-  return (LEGAL_POLICY_KNOWN_VERSIONS[policy] as readonly string[]).includes(version);
+/**
+ * Whether an acceptance may record `version` of `policy`: it was ever current, or it is the
+ * upcoming version, which a publish may have put in force before bump day appends it to
+ * `LEGAL_POLICY_KNOWN_VERSIONS` (AECI-1969; the agreements' `isRecordableLegalAgreementVersion`).
+ * Without the second arm every claim would be refused from the moment a published policy
+ * version switched in until its bump day.
+ */
+export function isKnownLegalPolicyVersion(
+  policy: LegalPolicyDocument,
+  version: string,
+  upcoming: Readonly<
+    Partial<Record<LegalPolicyDocument, LegalAgreementUpcomingVersion>>
+  > = LEGAL_POLICY_UPCOMING_VERSIONS,
+): boolean {
+  return (
+    (LEGAL_POLICY_KNOWN_VERSIONS[policy] as readonly string[]).includes(version) ||
+    upcoming[policy]?.version === version
+  );
 }
 
 /**
@@ -250,16 +266,42 @@ export function isKnownLegalPolicyVersion(policy: LegalPolicyDocument, version: 
  * and the vendor acceptance screen are keyed on the two agreements only.
  */
 export const LEGAL_READER_DOCUMENTS = ['terms', 'privacy'] as const;
-export const LegalReaderDocumentSchema = z.enum(LEGAL_READER_DOCUMENTS);
-export type LegalReaderDocument = z.infer<typeof LegalReaderDocumentSchema>;
+export type LegalReaderDocument = (typeof LEGAL_READER_DOCUMENTS)[number];
 
-/** Every document `/admin/legal` can publish: the two agreements and the two reader documents. */
+/**
+ * Every document `/admin/legal` can publish: the two agreements, the two reader documents
+ * and, since AECI-1969 (counsel Q68, ruling 54), the two policies the Vendor Terms
+ * incorporate. A policy version is emailed to every claimed company by the Vendor Terms
+ * change notice, and switches in only once published, like an agreement.
+ */
 export const LEGAL_PUBLISHABLE_DOCUMENTS = [
   ...LEGAL_AGREEMENT_DOCUMENTS,
   ...LEGAL_READER_DOCUMENTS,
+  ...LEGAL_POLICY_DOCUMENTS,
 ] as const;
-export const LegalPublishableDocumentSchema = z.enum(LEGAL_PUBLISHABLE_DOCUMENTS);
-export type LegalPublishableDocument = z.infer<typeof LegalPublishableDocumentSchema>;
+export type LegalPublishableDocument = (typeof LEGAL_PUBLISHABLE_DOCUMENTS)[number];
+
+/** Whether a document is one of the two policies the Vendor Terms incorporate (AECI-1969). */
+export function isLegalPolicyDocument(document: string): document is LegalPolicyDocument {
+  return (LEGAL_POLICY_DOCUMENTS as readonly string[]).includes(document);
+}
+
+/**
+ * The documents whose change notice goes to COMPANIES (`legal-terms-change`): the two
+ * agreements and the two policies (AECI-1969). The reader documents go to accounts.
+ */
+export const LEGAL_COMPANY_NOTICE_DOCUMENTS = [
+  ...LEGAL_AGREEMENT_DOCUMENTS,
+  ...LEGAL_POLICY_DOCUMENTS,
+] as const;
+export type LegalCompanyNoticeDocument = (typeof LEGAL_COMPANY_NOTICE_DOCUMENTS)[number];
+
+/** Whether a document's notice goes to companies, not accounts. */
+export function isLegalCompanyNoticeDocument(
+  document: string,
+): document is LegalCompanyNoticeDocument {
+  return (LEGAL_COMPANY_NOTICE_DOCUMENTS as readonly string[]).includes(document);
+}
 
 /** Whether a document is one of the two reader documents. */
 export function isLegalReaderDocument(document: string): document is LegalReaderDocument {
@@ -319,15 +361,30 @@ export const SIGN_IN_TERMS_LINE =
   'By signing in, you agree to our Terms of Service and Privacy Policy.';
 
 /**
+ * The label of the one box a reader ticks at the first sign-in after a Terms of Service
+ * version that reduces their rights (AECI-1637, counsel Q63, ruling 53, which narrows
+ * ruling 43). "Reduces their rights" is the version's `requires_acceptance` publish flag,
+ * set on `/admin/legal`, never read from the text. Every other sign-in keeps
+ * {@link SIGN_IN_TERMS_LINE} and shows no box.
+ *
+ * The box starts unticked on `/auth/terms`, and Continue does nothing until it is ticked.
+ * `POST /api/auth/terms/accept` stores exactly this text (`terms_acceptances.checkbox_label`)
+ * with its SHA-256 and `checkbox_default_unticked = 1`. The page renders it in en-US
+ * (`@@auth.terms.boxLabel`), and `terms-accept.component.spec.ts` (web) pins the rendered
+ * text to this constant. Change both together, and only with the legal text that names it.
+ */
+export const TERMS_CHANGE_BOX_LABEL = 'I have read and accept the updated Terms of Service.';
+
+/**
  * The Plans page (`/docs/vendors/plans`) as versioned content (AECI-1619, ruling 16). A
  * checkout or grant acceptance records the version current when it was given
  * (`agreement_acceptances.plans_page_version`) and the SHA-256 of that version's snapshot
  * file (`plans_page_sha256`), so the record points at the page as it stood.
  */
-export const PLANS_PAGE_CURRENT_VERSION = '1.0';
+export const PLANS_PAGE_CURRENT_VERSION = '1.6';
 
 /** Every Plans version that was ever current, oldest first. The current one is last. */
-export const PLANS_PAGE_KNOWN_VERSIONS = ['1.0'] as const;
+export const PLANS_PAGE_KNOWN_VERSIONS = ['1.0', '1.1', '1.2', '1.3', '1.4', '1.5', '1.6'] as const;
 
 /**
  * SHA-256 (lowercase hex) of each Plans version's snapshot file under
@@ -337,6 +394,12 @@ export const PLANS_PAGE_KNOWN_VERSIONS = ['1.0'] as const;
  */
 export const PLANS_PAGE_SHA256: Record<string, string> = {
   '1.0': '49393a154d24095a1ccd8c1db69ca6e3e827e8850bfc93d0182d0d43d0aa375b',
+  '1.1': '6fc4c1a2f600aef26039db0570bf4d1ea4bbc29a71aa5b6b3a4acd005194fa51',
+  '1.2': '43b54841d2485bd9c28373297ed5bbbd20cba52390a59b286c68c78a127c1a94',
+  '1.3': '77d287d2955f34d4da76d05c40d0c467d2111b37c96602b9cd0201af7f32100e',
+  '1.4': '946f6a799e36451a9eacffe34cec32bdd17090f6f296a5750b9e5c628c8d5046',
+  '1.5': '521679dec809992c1ffb887c5e45b5481afeab66def47ffee3ba418e44c800df',
+  '1.6': '2deb2876ae14dffd923f99ad2d0a7e86049447070ef019263c2aac22c56ed1d6',
 };
 
 /** Whether `version` was ever a published Plans version. */
@@ -364,87 +427,3 @@ export function isKnownLegalAgreementVersion(
 ): boolean {
   return (LEGAL_AGREEMENT_KNOWN_VERSIONS[document] as readonly string[]).includes(version);
 }
-
-/**
- * One acceptance as an owner seat sees it on the Billing tab. Never carries `ip` or
- * `user_agent`: those are evidence for AECi, not portal data.
- */
-export const VendorAgreementAcceptanceSchema = z.object({
-  id: z.string(),
-  document: LegalAgreementDocumentSchema,
-  version: z.string(),
-  source: AgreementAcceptanceSourceSchema,
-  email: z.string(),
-  profile_id: z.string().nullable(),
-  billing_account_id: z.string().nullable(),
-  vendor_request_id: z.string().nullable(),
-  stripe_checkout_session_id: z.string().nullable(),
-  accepted_at: z.string(),
-  // AECI-1617: who signed. NULL on a checkout row and on a row older than the columns.
-  signer_name: z.string().nullable(),
-  signer_title: z.string().nullable(),
-  company_legal_name: z.string().nullable(),
-  // AECI-1615: a `grant` acceptance. Every one is NULL on a claim or checkout row.
-  /** `AGREEMENT_ACCEPTANCE_METHODS`. A plain string so an unknown token cannot break
-   *  the page. */
-  method: z.string().nullable(),
-  /** The `license_grants.id` the acceptance activated. */
-  license_grant_id: z.string().nullable(),
-  /** The grant's term end, as granted. */
-  grant_ends_at: z.string().nullable(),
-  /** SHA-256 of the agreement text at that version (`LEGAL_AGREEMENT_TEXT_SHA256`). */
-  text_sha256: z.string().nullable(),
-  /** `owner` on a portal acceptance. NULL on a signed deal. */
-  seat_role: z.string().nullable(),
-  /** A signed deal's reference (contract number, e-signature envelope). */
-  deal_reference: z.string().nullable(),
-  /** When the signed deal was signed. */
-  deal_signed_at: z.string().nullable(),
-  // AECI-1615 ruling 16: the checkbox the acceptance was given on. Both NULL on a
-  // signed deal and on a row older than the columns.
-  /** SHA-256 of the exact label shown beside the box (`AGREEMENT_CHECKBOX_LABELS`). */
-  checkbox_label_sha256: z.string().nullable(),
-  /** Whether the box started unticked. */
-  checkbox_default_unticked: z.boolean().nullable(),
-  // AECI-1619 (ruling 16, counsel Q14). Every one is NULL on a row older than the columns.
-  /** The exact label shown beside the box (`AGREEMENT_CHECKBOX_LABELS[doc].text`). NULL
-   *  on a signed deal and on a claim under an older terms version. */
-  checkbox_label: z.string().nullable(),
-  /** The Listing Accuracy Policy version the claim box named. Claim rows only. */
-  listing_accuracy_version: z.string().nullable(),
-  /** The Review Guidelines version the claim box named. Claim rows only. */
-  review_guidelines_version: z.string().nullable(),
-  /** The Plans page version current at acceptance. Checkout and grant rows only. */
-  plans_page_version: z.string().nullable(),
-  /** SHA-256 of that Plans version's snapshot file (`PLANS_PAGE_SHA256`). */
-  plans_page_sha256: z.string().nullable(),
-});
-export type VendorAgreementAcceptance = z.infer<typeof VendorAgreementAcceptanceSchema>;
-
-/** `GET /api/vendor/billing/acceptances`. Newest first, unpaginated. */
-export const VendorAgreementAcceptancesResponseSchema = z.object({
-  acceptances: z.array(VendorAgreementAcceptanceSchema),
-});
-export type VendorAgreementAcceptancesResponse = z.infer<
-  typeof VendorAgreementAcceptancesResponseSchema
->;
-
-/** One acceptance as AECi sees it: the vendor row plus the evidence columns. */
-export const AdminAgreementAcceptanceSchema = VendorAgreementAcceptanceSchema.extend({
-  vendor_id: z.string().nullable(),
-  ip: z.string().nullable(),
-  user_agent: z.string().nullable(),
-  /** AECI-1636: when the daily sweep removed `ip` and `user_agent`, 90 days after
-   *  acceptance. NULL while they are kept, and on a row that never recorded them. */
-  evidence_removed_at: z.string().nullable(),
-  created_at: z.string(),
-});
-export type AdminAgreementAcceptance = z.infer<typeof AdminAgreementAcceptanceSchema>;
-
-/** `GET /api/admin/vendors/:id/acceptances`. Newest first, unpaginated. */
-export const AdminAgreementAcceptancesResponseSchema = z.object({
-  acceptances: z.array(AdminAgreementAcceptanceSchema),
-});
-export type AdminAgreementAcceptancesResponse = z.infer<
-  typeof AdminAgreementAcceptancesResponseSchema
->;

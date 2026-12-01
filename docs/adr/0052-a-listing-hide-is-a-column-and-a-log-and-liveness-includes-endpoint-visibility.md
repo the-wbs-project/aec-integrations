@@ -66,3 +66,28 @@ An integration also names two products, and a connector-powered row names a thir
 - Every vendor writer of a hideable field ends a hide through one helper, `vendorEditHideClears` in `apps/api/src/lib/field-hides.ts`, the same writers ADR 0039's lock guards.
 - A hide set between a vendor's read and its batch survives on the vendor's new value. The admin set it after the save began, and the admin list shows it.
 - The clocks are computed, not stored: `hide_due` and `decide_due` come from `received_at` through `businessWindowEnd`. A data-quality warning, `field_hide_decision_overdue`, fires on an active hide past `decide_due` with no recorded status reply.
+
+## Amendment 2026-12-01 (AECI-2315): the value hide covers AECi-held records, read-side
+
+**Context.** Chris ruled on 2026-12-01 (ruling 70) that the Listing Accuracy Policy's two-day hide and five-day decision cover every listing, including the ones AECi maintains. Decision 3 above limited the value hide to vendor-held records, because promote writes everything else. AECi's own text has no Section 230 shield (counsel Q20, Q21), so the clock matters most there. The brief for AECI-2315 preferred masking on the public read to any change inside the promote ingest.
+
+**Decision.**
+
+1. **Decision 3 is reversed.** A hide works on any company, product, integration or evidenced pair. An AECi-held hide has `vendor_id` NULL, and no vendor is told. `FIELD_HIDE_NOT_VENDOR_HELD` is removed.
+2. **The hide stores a snapshot of its value.** A new nullable column, `field_hides.hidden_value`, holds `json_quote()` of the live value. It is written in SQL from the record in the hide's own INSERT, so it matches the live value byte for byte.
+3. **Every reader masks only while the live value equals the snapshot.** One predicate, `hideMasksSql` in `apps/api/src/lib/field-hides.ts`, serves the public reads, the Algolia transforms, the vendor portal, the admin list and `field_hide_decision_overdue`. A row with no snapshot, set before this amendment, masks until it is cleared.
+4. **Promote is untouched.** On an AECi-held record a promote of the same value keeps the hide, and a promote of a new value ends it on every reader. Promote's own purge and Algolia sync publish the new value. Promote never reads or writes `field_hides`, and the ledger, the ordering and the absence rule are unchanged.
+5. **A hide ended by a new value stays uncleared, and the request stays open.** A new value is not a recorded decision, and the policy promises one. The admin list marks the row "Ended: the value changed" and keeps its decide-by clock. The overdue check keeps listing it. **Record the decision**, the restore route on such a row, closes it as `corrected` with the admin's note and `metadata.cause = 'value_changed'`. A new hide on the field also clears it in its own batch, the same way.
+6. **Both integration tables are one id space for a hide.** A promote's cross-table move keeps the row's id and changes its table, so every integration-like read and clear matches either entity type. The two tables name every hideable column alike.
+7. **Claim and return.** A vendor that claims a hidden record inherits the hide with no notice and no reason, and its own changing save ends it. A held record returned to AECi keeps its hide, and promote's next new value ends it.
+
+**Rejected.**
+
+- **Clearing the hide inside the promote batch.** It changes the ingest step, which the brief ruled out, and it needs a before-read of every hidden column inside promote.
+- **A nightly sweep that clears hides whose value changed.** Chris chose the read-side state alone on 2026-12-01. A sweep would also record a decision nobody made: the admin records it instead.
+
+**Consequences.**
+
+- An integration's `pricing_url` is never written by promote, so on an AECi-held row only a restore ends a hide on it.
+- A product with no company has no admin page to hide from. The runbook says to hide the whole listing instead.
+- Migration 0141 is one plain `ADD COLUMN`.

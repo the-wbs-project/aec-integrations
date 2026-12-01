@@ -42,6 +42,7 @@ function makeHide(over: Partial<AdminFieldHide> = {}): AdminFieldHide {
     hide_due: '2026-11-05T05:00:00.000Z',
     decide_due: '2026-11-10T05:00:00.000Z',
     last_status_reply: null,
+    ended_by_new_value: false,
     ...over,
   };
 }
@@ -167,6 +168,7 @@ describe('AdminFieldHides (AECI-1238)', () => {
       'tool_integrations_url',
       'api_docs_url',
       'description',
+      'summary',
     ]);
   });
 
@@ -259,7 +261,7 @@ describe('AdminFieldHides (AECI-1238)', () => {
     api.setFieldHide.mockRejectedValue(
       new HttpErrorResponse({
         status: 409,
-        error: { error: { code: 'FIELD_HIDE_NOT_VENDOR_HELD', message: 'x' } },
+        error: { error: { code: 'FIELD_HIDE_ACTIVE', message: 'x' } },
       }),
     );
     const { fixture, el } = await setup();
@@ -275,7 +277,50 @@ describe('AdminFieldHides (AECI-1238)', () => {
     await render(fixture);
     button(el, 'Hide the value').click();
     await render(fixture);
-    expect(squash(el)).toContain('No vendor holds this record');
+    expect(squash(el)).toContain('This value is already hidden. It is in the list below.');
+  });
+
+  it('asks for every integration touching the company, held or not (AECI-2315)', async () => {
+    const { fixture, el } = await setup();
+    button(el, 'Hide a value').click();
+    await render(fixture);
+    expect(api.listIntegrations).toHaveBeenCalledWith(
+      VENDOR_ID,
+      expect.objectContaining({ scope: 'hideable' }),
+    );
+  });
+
+  it('shows a hide its new value ended as ended, still overdue, with "Record the decision" (AECI-2315)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-12T12:00:00.000Z'));
+    api.listFieldHides.mockResolvedValue({
+      hides: [makeHide({ ended_by_new_value: true, vendor_id: null })],
+    });
+    api.restoreFieldHide.mockResolvedValue({ hide: makeHide({ clear_kind: 'corrected' }) });
+    const { fixture, el } = await setup();
+    expect(squash(el.querySelector('[data-testid="field-hide-ended"]'))).toContain(
+      'Ended: the value changed',
+    );
+    // A new value is not a recorded decision, so the row still shows overdue.
+    expect(el.querySelector('[data-testid="field-hide-overdue"]')).not.toBeNull();
+    expect(() => button(el, 'Restore')).toThrow();
+    button(el, 'Record the decision').click();
+    await render(fixture);
+    expect(squash(el)).toContain('What we decided (required)');
+    type(el, `admin-field-hide-${HIDE_ID}-text`, 'Corrected upstream. Request closed.');
+    await render(fixture);
+    // Two buttons carry the label: the row's opener and the form's submit.
+    (
+      el.querySelector(
+        `#admin-field-hide-${HIDE_ID}-form button[type="submit"]`,
+      ) as HTMLButtonElement
+    ).click();
+    await render(fixture);
+    await flush();
+    expect(api.restoreFieldHide).toHaveBeenCalledWith(
+      HIDE_ID,
+      'Corrected upstream. Request closed.',
+    );
   });
 
   it('shows received, hide-by and decide-by, and no overdue marker before decide-by', async () => {
@@ -344,5 +389,116 @@ describe('AdminFieldHides (AECI-1238)', () => {
     await render(fixture);
     expect(api.restoreFieldHide).toHaveBeenCalledWith(HIDE_ID, 'The value checks out.');
     expect(el.querySelector('[data-testid="field-hide-row"]')).toBeNull();
+  });
+});
+
+describe('AdminFieldHides focus (AECI-2112)', () => {
+  const OTHER_ID = '00000000-0000-4000-8000-000000000081';
+  const escape = (target: EventTarget) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  it('Escape closes the hide form and returns focus to "Hide a value"', async () => {
+    const { fixture, el } = await setup();
+    button(el, 'Hide a value').click();
+    await render(fixture);
+    escape(el.querySelector(`#${P}-record`)!);
+    await render(fixture);
+    expect(el.querySelector(`#${P}-form`)).toBeNull();
+    expect(document.activeElement?.id).toBe(`${P}-open`);
+  });
+
+  it('Escape closes a restore form and returns focus to its Restore button', async () => {
+    api.listFieldHides.mockResolvedValue({ hides: [makeHide()] });
+    const { fixture, el } = await setup();
+    button(el, 'Restore').click();
+    await render(fixture);
+    escape(el.querySelector(`#admin-field-hide-${HIDE_ID}-text`)!);
+    await render(fixture);
+    expect(el.querySelector(`#admin-field-hide-${HIDE_ID}-form`)).toBeNull();
+    expect(document.activeElement?.id).toBe(`admin-field-hide-restore-${HIDE_ID}`);
+  });
+
+  it('Escape does nothing while a restore is in flight', async () => {
+    let resolve!: (v: unknown) => void;
+    api.restoreFieldHide.mockReturnValue(new Promise((r) => (resolve = r)));
+    api.listFieldHides.mockResolvedValue({ hides: [makeHide()] });
+    const { fixture, el } = await setup();
+    button(el, 'Restore').click();
+    await render(fixture);
+    type(el, `admin-field-hide-${HIDE_ID}-text`, 'The value checks out.');
+    await render(fixture);
+    button(el, 'Restore the value').click();
+    await render(fixture);
+    escape(el.querySelector(`#admin-field-hide-${HIDE_ID}-text`)!);
+    await render(fixture);
+    expect(el.querySelector(`#admin-field-hide-${HIDE_ID}-form`)).not.toBeNull();
+    resolve({ hide: makeHide() });
+    await render(fixture);
+  });
+
+  it('after a restore, focus goes to the next row; after a reply, back to its opener', async () => {
+    api.listFieldHides.mockResolvedValue({
+      hides: [makeHide(), makeHide({ id: OTHER_ID })],
+    });
+    const { fixture, el } = await setup();
+    (el.querySelector(`#admin-field-hide-restore-${HIDE_ID}`) as HTMLButtonElement).click();
+    await render(fixture);
+    type(el, `admin-field-hide-${HIDE_ID}-text`, 'The value checks out.');
+    await render(fixture);
+    button(el, 'Restore the value').click();
+    await render(fixture);
+    expect(document.activeElement?.id).toBe(`admin-field-hide-reply-${OTHER_ID}`);
+
+    api.recordFieldHideStatusReply.mockResolvedValue({ hide: makeHide({ id: OTHER_ID }) });
+    (el.querySelector(`#admin-field-hide-reply-${OTHER_ID}`) as HTMLButtonElement).click();
+    await render(fixture);
+    type(el, `admin-field-hide-${OTHER_ID}-text`, 'Told them we are checking.');
+    await render(fixture);
+    button(el, 'Record the reply').click();
+    await render(fixture);
+    expect(document.activeElement?.id).toBe(`admin-field-hide-reply-${OTHER_ID}`);
+  });
+
+  it('after the last restore, focus goes to the section intro', async () => {
+    api.listFieldHides.mockResolvedValue({ hides: [makeHide()] });
+    const { fixture, el } = await setup();
+    button(el, 'Restore').click();
+    await render(fixture);
+    type(el, `admin-field-hide-${HIDE_ID}-text`, 'The value checks out.');
+    await render(fixture);
+    button(el, 'Restore the value').click();
+    await render(fixture);
+    expect(document.activeElement?.id).toBe(`${P}-heading`);
+  });
+
+  it('a refused restore moves focus to its message', async () => {
+    api.restoreFieldHide.mockRejectedValue(new HttpErrorResponse({ status: 500 }));
+    api.listFieldHides.mockResolvedValue({ hides: [makeHide()] });
+    const { fixture, el } = await setup();
+    button(el, 'Restore').click();
+    await render(fixture);
+    type(el, `admin-field-hide-${HIDE_ID}-text`, 'The value checks out.');
+    await render(fixture);
+    button(el, 'Restore the value').click();
+    await render(fixture);
+    expect(document.activeElement?.id).toBe(`admin-field-hide-${HIDE_ID}-error`);
+  });
+
+  it('a refused hide moves focus to its message', async () => {
+    api.setFieldHide.mockRejectedValue(new HttpErrorResponse({ status: 500 }));
+    const { fixture, el } = await setup();
+    button(el, 'Hide a value').click();
+    await render(fixture);
+    select(el, `${P}-record`, `vendor:${VENDOR_ID}`);
+    await render(fixture);
+    select(el, `${P}-field`, 'website');
+    type(el, `${P}-source`, 'https://example.com/registry');
+    type(el, `${P}-reason`, 'Checking a request.');
+    await render(fixture);
+    button(el, 'Review').click();
+    await render(fixture);
+    button(el, 'Hide the value').click();
+    await render(fixture);
+    expect(document.activeElement?.id).toBe(`${P}-form-error`);
   });
 });

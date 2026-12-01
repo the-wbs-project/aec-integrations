@@ -33,6 +33,19 @@ test.describe('client-side navigation to detail pages (AECI-151)', () => {
     await firstProductLink.click();
     await expect(page).toHaveURL(/\/products\/[^/]+$/);
 
+    // The product hop is asserted before the vendor-link skip, so a product that
+    // renders the 404 shell fails here instead of skipping.
+    await test.step('clicking a product card renders the product, not the 404 shell', async () => {
+      const spaPreserved = await page.evaluate(
+        () => (window as unknown as Record<string, unknown>)['__aeciSpa'] === true,
+      );
+      expect(spaPreserved, 'navigation must be client-side (no full document reload)').toBe(true);
+
+      await expect(page.locator('aec-not-found')).toHaveCount(0);
+      await expect(page.locator('aec-product-detail')).toBeVisible();
+      await expect(page).not.toHaveTitle(/Not found/i);
+    });
+
     // The product detail links its owning vendor (nullable per AECI-115); skip if
     // this product has none seeded.
     const vendorLink = page.locator('aec-product-detail a[href^="/vendors/"]').first();
@@ -61,37 +74,14 @@ test.describe('client-side navigation to detail pages (AECI-151)', () => {
     await expect(page).not.toHaveTitle(/Not found/i);
   });
 
-  test('clicking a product card renders the product, not the 404 shell', async ({ page }) => {
-    await page.goto('/products');
-    await expect(page.locator('app-root')).toBeAttached();
-
-    const firstProductLink = page.locator('#main a[href^="/products/"]').first();
-    test.skip((await firstProductLink.count()) === 0, 'no products seeded in this environment');
-
-    await page.evaluate(() => ((window as unknown as Record<string, unknown>)['__aeciSpa'] = true));
-
-    await untilHydrated(firstProductLink);
-    await firstProductLink.click();
-    await expect(page).toHaveURL(/\/products\/[^/]+$/);
-
-    const spaPreserved = await page.evaluate(
-      () => (window as unknown as Record<string, unknown>)['__aeciSpa'] === true,
-    );
-    expect(spaPreserved, 'navigation must be client-side (no full document reload)').toBe(true);
-
-    await expect(page.locator('aec-not-found')).toHaveCount(0);
-    await expect(page.locator('aec-product-detail')).toBeVisible();
-    await expect(page).not.toHaveTitle(/Not found/i);
-  });
-
   test('clicking a category card renders the browse page, not the 404 shell', async ({ page }) => {
     await page.goto('/categories');
     await expect(page.locator('app-root')).toBeAttached();
 
-    // Scope to the <main id="main"> content region: the shared header taxonomy
-    // flyout (AECI-155) renders hidden `/categories/:slug` links in the global
+    // Scope to the <main id="main"> content region: the header's Browse menu
+    // (AECI-1774) renders hidden `/categories/:slug` links in the global
     // <header> (outside #main). An unscoped `.first()` resolves to one of those
-    // hidden flyout links and `.click()` times out (AECI-164).
+    // hidden menu links and `.click()` times out (AECI-164).
     const firstCategoryLink = page.locator('#main a[href^="/categories/"]').first();
     test.skip((await firstCategoryLink.count()) === 0, 'no categories seeded in this environment');
 

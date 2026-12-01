@@ -172,6 +172,36 @@
       "aeci.agreement.evidence_removal.run fires on EVERY run, outcome ok or failed. It carries",
       "activeFrom until its first production heartbeat.",
       "",
+      "AECI-1621 added plan-snapshot, the twenty-seventh cron, every 15 minutes at minute 11: it",
+      "writes the due plan-change ranking snapshots to R2. Its heartbeat aeci.plan_snapshot.run",
+      "fires on EVERY run, outcome ok, skipped or failed. It carries activeFrom until its first",
+      "production heartbeat.",
+      "",
+      "AECI-1680 added acceptance-chain, the twenty-eighth cron, daily at 18:00 UTC: it writes the",
+      "fingerprints of changed agreement acceptance and license grant rows to R2 and asks DigiCert",
+      "for a timestamp. Its heartbeat aeci.acceptance_chain.run fires on EVERY run, outcome ok,",
+      "skipped or failed. A failed DigiCert request is a warn log, not a failed run. It carries",
+      "activeFrom until its first production heartbeat.",
+      "",
+      "AECI-1638 added legal-retention-prune, the twenty-ninth job. It has no trigger of its own:",
+      "the 03:00 retention-prune tick enqueues it on the reconcile queue. It deletes audit rows",
+      "older than four years and acceptance and grant records past their retention. Its heartbeat",
+      "aeci.legal_retention.prune fires on EVERY run, outcome ok, skipped (a global litigation",
+      "hold) or failed. It carries activeFrom until its first production heartbeat.",
+      "",
+      "AECI-820 added search-ingest, the thirtieth job and the second weekly cron, Sundays at",
+      "22:00 UTC (0 22 * * 1, Cloudflare day-of-week 1 = Sunday). It pulls Search Console figures",
+      "into metrics_daily. Its heartbeat aeci.search_ingest.run fires on EVERY run, outcome ok,",
+      "partial, skipped or failed. maxAgeMinutes is 20520, the asn-registry weekly value, and the",
+      "360-hour lookback already covers a weekly heartbeat. It carries activeFrom until its first",
+      "production heartbeat.",
+      "",
+      "AECI-1870 added legal-first-effective-notice, the thirty-first job. It has no trigger of its",
+      "own: the 12:00 protest-reply-reminder tick runs it inline. It queues the day-of legal notice",
+      "when a first in-force version took effect in the last 7 days. Its heartbeat",
+      "aeci.legal_first_effective.run fires on EVERY run, outcome ok or failed. It carries",
+      "activeFrom until its first production heartbeat.",
+      "",
       "AECI-1476 added indexnow-send, the first entry that is NOT a Cloudflare cron. It is the",
       "GitHub Actions workflow that sends the daily IndexNow request from a runner IP, because",
       "IndexNow refuses the shared Worker egress IPs. It carries `scheduler: github-actions`, not",
@@ -219,6 +249,16 @@
         "maxAgeMinutes": 1560,
         "datadogMonitor": "AECi \u2014 Retention prune not running (no daily run)",
         "datadogNoDataTimeframeMinutes": 1560
+      },
+      {
+        "job": "legal-retention-prune",
+        "cron": "0 3 * * *",
+        "metric": "aeci.legal_retention.prune",
+        "maxAgeMinutes": 1560,
+        "activeFrom": "2026-11-25T04:00:00Z",
+        "datadogMonitor": null,
+        "datadogNoDataTimeframeMinutes": null,
+        "_note": "AECI-1638. Never had a Datadog monitor: the job did not exist. Enqueued by the 03:00 retention tick on RECONCILE_QUEUE, daily, so 1560 (26 h). The heartbeat fires on every run, outcome ok, skipped (a global litigation hold) or failed, so its absence means the job stopped running. activeFrom is a placeholder past the expected production promote; move it to the real promote plus one day, and delete it once the first production heartbeat is in."
       },
       {
         "job": "data-quality",
@@ -341,6 +381,16 @@
         "_note": "AECI-1205. Never had a Datadog monitor \u2014 the cron did not exist. 1560 min (26 h) is the house allowance for a daily job. activeFrom (AECI-1221) was removed by AECI-1232 on 2026-10-05, once aeci.contest.protest_reminder.job had appeared in production."
       },
       {
+        "job": "legal-first-effective-notice",
+        "cron": "0 12 * * *",
+        "metric": "aeci.legal_first_effective.run",
+        "maxAgeMinutes": 1560,
+        "activeFrom": "2026-12-03T13:00:00Z",
+        "datadogMonitor": null,
+        "datadogNoDataTimeframeMinutes": null,
+        "_note": "AECI-1870. Never had a Datadog monitor: the job did not exist. Run by the 12:00 protest-reply-reminder tick, inline, daily, so 1560 (26 h). The heartbeat fires on every run, outcome ok (including a run with nothing to send, the normal value) or failed, so its absence means the job stopped running. activeFrom is a placeholder past the expected production promote; move it to the real promote plus one day, and delete it once the first production heartbeat is in."
+      },
+      {
         "job": "vendor-snapshot",
         "cron": "30 0 * * *",
         "metric": "aeci.vendor_snapshot.run",
@@ -410,6 +460,26 @@
         "_note": "AECI-1636. Never had a Datadog monitor \u2014 the cron did not exist. Daily, so 1560 (26 h). The heartbeat fires on every run, outcome ok or failed, so its absence means the job stopped running. activeFrom is a placeholder past the expected production promote; move it to the real promote plus one day, and delete it once the first production heartbeat is in."
       },
       {
+        "job": "acceptance-chain",
+        "cron": "0 18 * * *",
+        "metric": "aeci.acceptance_chain.run",
+        "maxAgeMinutes": 1560,
+        "datadogMonitor": null,
+        "datadogNoDataTimeframeMinutes": null,
+        "_note": "AECI-1680. Never had a Datadog monitor: the cron did not exist. Daily, so 1560 (26 h). The heartbeat fires on every run, outcome ok, skipped or failed, so its absence means the job stopped running. A failed DigiCert timestamp is logged as aeci.acceptance_chain.timestamp_failed and the run stays ok. The first production heartbeat landed 2026-11-18, so activeFrom was removed."
+      },
+      {
+        "job": "search-ingest",
+        "cron": "0 22 * * 1",
+        "metric": "aeci.search_ingest.run",
+        "maxAgeMinutes": 20520,
+        "trigger": "cron",
+        "activeFrom": "2026-12-14T00:00:00Z",
+        "datadogMonitor": null,
+        "datadogNoDataTimeframeMinutes": null,
+        "_note": "AECI-820. Never had a Datadog monitor: the cron did not exist. WEEKLY, Sundays 22:00 UTC (Cloudflare day-of-week 1 = Sunday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, once per engine (engine:google, and engine:bing since AECI-821), outcome ok, partial, skipped (no GSC_SA_KEY_JSON or not a public env for Google; no BWT_API_KEY or BWT_SITE_URL for Bing), throttled (Bing only) or failed (the engine refused the credential), so its absence means the job stopped running. trigger:cron, so an operator re-run cannot stand in for a missed week. activeFrom is a placeholder past the expected production promote of epic AECI-816; move it to the first Sunday run after the real promote plus one day, and delete it once the first production heartbeat is in."
+      },
+      {
         "job": "stripe-reconcile",
         "cron": "15 1 * * *",
         "metric": "aeci.stripe.reconcile.run",
@@ -429,6 +499,16 @@
         "datadogMonitor": null,
         "datadogNoDataTimeframeMinutes": null,
         "_note": "AECI-1505. Never had a Datadog monitor: the cron did not exist. 90 min over a 15-minute job, the request-reconcile reasoning. The heartbeat is emitted on EVERY run, including the many skipped ones that find nothing dirty. A new cron can miss its first tick after deploy while the trigger propagates; that is not a bug. activeFrom is a placeholder past the expected production promote; move it to the real promote plus an hour, and delete it once the first production heartbeat is in."
+      },
+      {
+        "job": "plan-snapshot",
+        "cron": "11-59/15 * * * *",
+        "metric": "aeci.plan_snapshot.run",
+        "maxAgeMinutes": 90,
+        "trigger": "cron",
+        "datadogMonitor": null,
+        "datadogNoDataTimeframeMinutes": null,
+        "_note": "AECI-1621. Never had a Datadog monitor: the cron did not exist. 90 min over a 15-minute job, the request-reconcile reasoning. The heartbeat is emitted on EVERY run, including the many with nothing due."
       },
       {
         "job": "vendor-claim-nudge",

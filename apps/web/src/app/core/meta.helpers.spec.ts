@@ -28,6 +28,7 @@ import {
   buildVendorJsonLd,
   buildWebSiteJsonLd,
   composeEntityDescription,
+  type PairSubjectLd,
   fitTitle,
   formatNameList,
   integrationPartnerNames,
@@ -44,13 +45,15 @@ import {
 } from './meta.helpers';
 
 /** A pair endpoint (`ProductListItem`, not `ProductDetail`). Defaults to Revit. */
-function makePairProduct(overrides: Partial<ProductListItem> = {}): ProductListItem {
-  const base: ProductListItem = {
+function makePairProduct(overrides: Partial<PairSubjectLd> = {}): PairSubjectLd {
+  const base: PairSubjectLd = {
+    claim_status: 'claimed',
     id: '00000000-0000-0000-0000-000000000001',
     slug: 'revit',
     name: 'Revit',
     logo_url: 'https://cdn.example/revit.png',
     product_role: 'application',
+    connector_kind: null,
     vendor: {
       id: '00000000-0000-0000-0000-0000000000a0',
       slug: 'autodesk',
@@ -78,7 +81,7 @@ describe('truncateAtWordBoundary', () => {
   });
 
   it('passes short strings through unchanged', () => {
-    expect(truncateAtWordBoundary('A short description.')).toBe('A short description.');
+    expect(truncateAtWordBoundary('A summary.')).toBe('A summary.');
   });
 
   it('collapses internal whitespace', () => {
@@ -516,6 +519,7 @@ describe('buildProductJsonLd', () => {
       name: 'Revit',
       logo_url: 'https://cdn.example/revit.png',
       product_role: 'application',
+      connector_kind: null,
       vendor: {
         id: '00000000-0000-0000-0000-0000000000a0',
         slug: 'autodesk',
@@ -530,6 +534,7 @@ describe('buildProductJsonLd', () => {
       rating_onboarding_avg: 3.9,
       created_at: '2024-01-01T00:00:00.000Z',
       updated_at: '2024-06-01T00:00:00.000Z',
+      summary: null,
       description: 'BIM authoring tool for architects and engineers.',
       website: 'https://www.autodesk.com/products/revit',
       tool_integrations_url: null,
@@ -942,6 +947,15 @@ describe('buildPairJsonLd', () => {
     expect(ld.about[1]?.image).toBe('https://cdn.example/revit.png');
   });
 
+  // AECI-1851: the rule fails closed. An endpoint with no `claim_status` (an API that
+  // predates the field) carries no image.
+  it('drops the image of an endpoint whose claim status is missing', () => {
+    const { claim_status: _dropped, ...bare } = makePairProduct();
+    const ld = build({ context: bare as PairSubjectLd, other: makePairProduct() });
+    expect(ld.about[0]).not.toHaveProperty('image');
+    expect(ld.about[1]?.image).toBe('https://cdn.example/revit.png');
+  });
+
   // Nested nodes inherit the enclosing document's @context; repeating it is
   // legal but noisy, and Google's own examples omit it.
   it('carries no @context on the nested about nodes', () => {
@@ -1067,6 +1081,7 @@ function makeDescribedProduct(overrides: Partial<ProductDetail> = {}): ProductDe
     name: 'Connecteam',
     logo_url: null,
     product_role: 'application',
+    connector_kind: null,
     vendor: null,
     vendor_facts: { company_size: null, ownership_type: null },
     claim_status: 'claimed',
@@ -1076,6 +1091,7 @@ function makeDescribedProduct(overrides: Partial<ProductDetail> = {}): ProductDe
     rating_onboarding_avg: null,
     created_at: '2024-01-01T00:00:00.000Z',
     updated_at: '2024-06-01T00:00:00.000Z',
+    summary: null,
     description: null,
     website: null,
     tool_integrations_url: null,
@@ -1106,6 +1122,7 @@ function makeListedProduct(slug: string, name: string, integrationCount: number)
     name,
     logo_url: null,
     product_role: 'application',
+    connector_kind: null,
     vendor: null,
     integration_count: integrationCount,
     review_count: 0,

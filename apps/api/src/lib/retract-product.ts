@@ -89,6 +89,24 @@
  * pairs only: a vendor-held pair is refused with that flag, with `--force`, and with
  * both. Its count degrades to 0 on a database without 0049's columns.
  *
+ * WITHDRAWING A CONNECTOR (AECI-2047). The vendor-held pair refusal above leaves no
+ * supported way to withdraw a connector product whose own vendor has claimed the pairs
+ * it delivers, which is the normal state of a Sync Service. `--withdraw-connector`
+ * is that way, and it is narrow:
+ *   - It lifts the refusal for one class of pair only: a vendor-held pair whose
+ *     CONNECTOR is this product and whose `built_by_vendor_id` is one of this product's
+ *     own vendors. The connector's vendor is withdrawing its own delivered pairs.
+ *   - Every other vendor-held row still refuses: a pair held by another builder, a pair
+ *     where this product is an endpoint, and any vendor-held integration.
+ *   - It implies `--delete-evidenced-pairs`, and it does not imply `--force`.
+ *   - The catalogue refusal stands. A connector catalogue is retired upstream through
+ *     the connector-catalogue sync (`deleted`, `REVIEW_APP_PROMOTE_API.md` §3a) first.
+ *   - The dry run lists every pair the run would delete, one line each, with its hold
+ *     ({@link buildConnectorPairListingSql}). The write-time sentinel excludes only the
+ *     same class, so a pair another vendor claims after the dry run still aborts it.
+ *   - Each deleted pair's tombstone carries its hold (`claimed_at`, `origin`,
+ *     `built_by_vendor_id`, `retired_at`) and `metadata.withdraw_connector: true`.
+ *
  * Why the two refusals hold even under --force. A connector catalogue and its stub
  * mappings are a mirror the connector-catalogue sync owns (`POST
  * /api/promote/connector-catalog`, `docs/REVIEW_APP_PROMOTE_API.md` §3a). Deleting the
@@ -108,6 +126,14 @@
  * them per role (connector / endpoint A / endpoint B). Without the flag the product
  * DELETE is also guarded on no pair existing, so a pair that appears between the
  * check and the apply blocks the delete instead of cascading away uncounted.
+ *
+ * SEARCH AND COUNTS (AECI-2193, AECI-2249). Deleting an edge moves counts on products
+ * other than the retracted one, and leaves its search record behind. The plan stamps
+ * `vendors.updated_at` on every vendor whose reach moves ({@link vendorReachStampSql}).
+ * With `recount`, it also recomputes `integration_count` on every other product on a
+ * deleted or detached edge, and stamps their `updated_at`, so the 08:00 sync rewrites
+ * those records. {@link buildEdgeScopeSql} reads that product set, and the edge ids the
+ * CLI de-indexes from `<env>_integrations`, before the delete runs.
  *
  * D1 ENFORCES FOREIGN KEYS, and `PRAGMA foreign_keys` cannot be turned off there
  * (see `retract-vendor.ts`). `buildDeleteStatements` therefore deletes children
@@ -160,6 +186,8 @@ export function escapeSqlLiteral(value: string): string {
  *  - `detach`          log-class; the column is NULLed, the row is never deleted.
  *  - `cascade-child`   a child of a row this lane deletes; deleted explicitly and
  *                      counted on that parent's tombstone.
+ *  - `fk-action`       handled by the FK's own action and never named in the plan
+ *                      (AECI-2042): CASCADE or SET NULL. Not counted on a tombstone.
  */
 export type FkOutcome =
   | 'refuse'
@@ -168,7 +196,8 @@ export type FkOutcome =
   | 'force-detach'
   | 'facet'
   | 'detach'
-  | 'cascade-child';
+  | 'cascade-child'
+  | 'fk-action';
 
 /** Every FK into `products`, keyed `table.column`. Pinned to the latest migration
  *  snapshot by `retract-product-fk-coverage.spec.ts`. */
@@ -200,6 +229,10 @@ export const PRODUCT_FK_HANDLING: Readonly<Record<string, FkOutcome>> = {
   // `license.unassigned` row, never left to the FK's SET NULL; a live one needs
   // `--force`. The license stays on its billing account. See the header.
   'licenses.assigned_product_id': 'force-detach',
+  // AECI-2042 (0132): a veto's pair key. A veto on a deleted product ends with it.
+  'sync_service_pair_vetoes.connector_product_id': 'fk-action',
+  'sync_service_pair_vetoes.product_a_id': 'fk-action',
+  'sync_service_pair_vetoes.product_b_id': 'fk-action',
 };
 
 /** Every FK into a table this lane DELETEs from (other than `products` itself),
@@ -209,6 +242,21 @@ export const CASCADE_CHILD_HANDLING: Readonly<Record<string, FkOutcome>> = {
   'claims.integration_id': 'cascade-child',
   'claims.connector_evidenced_pair_id': 'cascade-child',
   'attestations.claim_id': 'cascade-child',
+  // AECI-2039 (0131): the owner's answers on a Sync Service pair's flows. Deleted
+  // explicitly with the attestations, before the claims.
+  'claim_owner_answers.claim_id': 'cascade-child',
+  // AECI-2139 (0138): AECi's flow corrections. Deleted explicitly on both FKs, before
+  // the claims. The corrected claim and its replacement sit on the same row.
+  'claim_aeci_corrections.claim_id': 'cascade-child',
+  'claim_aeci_corrections.replacement_claim_id': 'cascade-child',
+  // AECI-2042 (0132): Sync Service pair reports cascade with their edge or claim, and
+  // a veto's anchor is SET NULL, so the veto keeps blocking a re-create of the pair.
+  // Neither is counted on a tombstone. A follow-up may count the reports.
+  'sync_service_pair_contests.integration_id': 'fk-action',
+  'sync_service_pair_contests.evidenced_pair_id': 'fk-action',
+  'sync_service_pair_contests.claim_id': 'fk-action',
+  'sync_service_pair_vetoes.integration_id': 'fk-action',
+  'sync_service_pair_vetoes.evidenced_pair_id': 'fk-action',
   'integration_field_challenges.integration_id': 'cascade-child',
   // AECI-1092 (0050): a contest can sit on an evidenced pair. Deleted explicitly
   // before the pairs, and counted on the pair's tombstone, like the integrations arm.
@@ -341,6 +389,12 @@ export const REVIEW_UPDATES_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHER
  *  does, none when migration 0100 has not reached it. */
 export const CLAIM_THREADS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'claim_threads';`;
 
+/** AECI-2039: does `claim_owner_answers` exist on the target tier (migration 0131)? */
+export const CLAIM_OWNER_ANSWERS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'claim_owner_answers';`;
+
+/** AECI-2139: does `claim_aeci_corrections` exist on the target tier (migration 0138)? */
+export const CLAIM_AECI_CORRECTIONS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'claim_aeci_corrections';`;
+
 /** AECI-1350: does the `licenses` table exist on this tier yet? One row when it does,
  *  none when migration 0073 has not reached it. */
 export const LICENSES_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'licenses';`;
@@ -374,6 +428,73 @@ export function ddlHasAuditVendorColumns(ddl: string | null | undefined): boolea
 /** Does this contest-table DDL carry 0050's evidenced-pair anchor? */
 export function ddlHasEvidencedContestAnchor(ddl: string | null): boolean {
   return ddl !== null && ddl.includes('evidenced_pair_id');
+}
+
+/**
+ * AECI-2047: a vendor-held pair this product delivers as its connector, held by one of
+ * this product's own vendors. The one class `--withdraw-connector` may delete. A bare
+ * predicate over `connector_evidenced_pairs`, unaliased, for a `WHERE`.
+ */
+function ownConnectorHeldPairSql(p: string): string {
+  return (
+    `"connector_product_id" = ${p} AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor')` +
+    ` AND "built_by_vendor_id" IN (SELECT "vendor_id" FROM "product_vendors" WHERE "product_id" = ${p})`
+  );
+}
+
+/**
+ * AECI-2047: one row per pair this product touches, for the `--withdraw-connector` dry
+ * run, so the operator sees exactly what would go: its id, its two endpoints and its
+ * connector by slug, its role for this product, its builder, its hold and its claim
+ * count. Ordered by id, so two runs print the same list.
+ */
+export function buildConnectorPairListingSql(id: string): string {
+  const p = `'${escapeSqlLiteral(id)}'`;
+  return (
+    `SELECT e."id" AS id, pa."slug" AS a_slug, pb."slug" AS b_slug, pc."slug" AS connector_slug, ` +
+    `CASE WHEN e."connector_product_id" = ${p} THEN 'connector' WHEN e."product_a_id" = ${p} THEN 'endpoint A' ELSE 'endpoint B' END AS role, ` +
+    `e."built_by_vendor_id" AS built_by_vendor_id, e."claimed_at" AS claimed_at, e."origin" AS origin, e."retired_at" AS retired_at, ` +
+    `(SELECT count(*) FROM "claims" c WHERE c."connector_evidenced_pair_id" = e."id") AS claims ` +
+    `FROM "connector_evidenced_pairs" e ` +
+    `JOIN "products" pa ON pa."id" = e."product_a_id" ` +
+    `JOIN "products" pb ON pb."id" = e."product_b_id" ` +
+    `JOIN "products" pc ON pc."id" = e."connector_product_id" ` +
+    `WHERE e."connector_product_id" = ${p} OR e."product_a_id" = ${p} OR e."product_b_id" = ${p} ` +
+    `ORDER BY e."id";`
+  );
+}
+
+/** One row of {@link buildConnectorPairListingSql}. */
+export interface ConnectorPairListingRow {
+  id: string;
+  a_slug: string;
+  b_slug: string;
+  connector_slug: string;
+  role: 'connector' | 'endpoint A' | 'endpoint B';
+  built_by_vendor_id: string | null;
+  claimed_at: string | null;
+  origin: string;
+  retired_at: string | null;
+  claims: number;
+}
+
+/** The dry-run block that lists every pair a `--withdraw-connector` run would delete. */
+export function formatConnectorPairListing(rows: readonly ConnectorPairListingRow[]): string {
+  if (rows.length === 0) return 'Pairs this run would delete: none.';
+  const hold = (r: ConnectorPairListingRow) =>
+    r.origin === 'vendor'
+      ? 'vendor-created'
+      : r.claimed_at
+        ? `claimed ${r.claimed_at}`
+        : 'unclaimed';
+  return [
+    `Pairs this run would delete (${rows.length}):`,
+    ...rows.map(
+      (r) =>
+        `  • ${r.id}  ${r.a_slug} ↔ ${r.b_slug} via ${r.connector_slug}  [${r.role}; ${hold(r)}` +
+        `${r.retired_at ? `; retired ${r.retired_at}` : ''}; builder ${r.built_by_vendor_id ?? 'none'}; ${r.claims} claim(s)]`,
+    ),
+  ].join('\n');
 }
 
 export function buildFootprintSql(
@@ -433,9 +554,15 @@ export function buildFootprintSql(
   const vendorHeldPairs = opts.vendorHeldPairColumns
     ? `(SELECT count(*) FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor'))`
     : '0';
+  // AECI-2047: the subset `--withdraw-connector` may delete. Held by the connector's own
+  // vendor, on a pair this product delivers.
+  const ownConnectorHeldPairs = opts.vendorHeldPairColumns
+    ? `(SELECT count(*) FROM "connector_evidenced_pairs" WHERE ${ownConnectorHeldPairSql(p)})`
+    : '0';
   return `SELECT
     ${vendorHeld} AS vendor_held_integrations,
     ${vendorHeldPairs} AS vendor_held_evidenced_pairs,
+    ${ownConnectorHeldPairs} AS vendor_held_own_connector_pairs,
     (SELECT count(*) FROM "connector_catalogs" WHERE "connector_product_id" = ${p}) AS connector_catalogs,
     (SELECT count(*) FROM "connector_stub_mappings" WHERE "product_id" = ${p}) AS stub_mappings,
     (SELECT count(*) FROM (${s.integrations})) AS integrations,
@@ -474,6 +601,8 @@ export interface RawFootprintRow {
   vendor_held_integrations?: number;
   /** AECI-1088. Optional so a row built before it still parses. */
   vendor_held_evidenced_pairs?: number;
+  /** AECI-2047. Optional so a row built before it still parses. */
+  vendor_held_own_connector_pairs?: number;
   connector_catalogs: number;
   stub_mappings: number;
   integrations: number;
@@ -517,6 +646,9 @@ export interface RetractFootprint {
   /** Claimed or vendor-created connector-evidenced pairs the product is part of
    *  (AECI-1088). A refusal whatever the flags say. */
   vendorHeldEvidencedPairs: number;
+  /** The subset of `vendorHeldEvidencedPairs` this product delivers as connector and
+   *  one of its own vendors holds (AECI-2047). `--withdraw-connector` may delete these. */
+  vendorHeldOwnConnectorPairs: number;
   connectorCatalogs: number;
   stubMappings: number;
   integrations: number;
@@ -567,6 +699,7 @@ export function parseFootprint(row: RawFootprintRow): RetractFootprint {
   return {
     vendorHeldIntegrations: row.vendor_held_integrations ?? 0,
     vendorHeldEvidencedPairs: row.vendor_held_evidenced_pairs ?? 0,
+    vendorHeldOwnConnectorPairs: row.vendor_held_own_connector_pairs ?? 0,
     connectorCatalogs: row.connector_catalogs,
     stubMappings: row.stub_mappings,
     integrations: row.integrations,
@@ -627,10 +760,15 @@ export interface RetractionClassification {
 export interface ClassifyOptions {
   /** `--delete-evidenced-pairs` was passed. */
   deleteEvidencedPairs?: boolean;
+  /** `--withdraw-connector` was passed (AECI-2047). Implies `deleteEvidencedPairs`. */
+  withdrawConnector?: boolean;
 }
 
 /** The flag that authorises deleting connector-evidenced pairs. */
 export const DELETE_EVIDENCED_PAIRS_FLAG = '--delete-evidenced-pairs';
+
+/** The flag that withdraws a connector with the pairs its own vendor holds (AECI-2047). */
+export const WITHDRAW_CONNECTOR_FLAG = '--withdraw-connector';
 
 export function describeEvidencedPairs(footprint: RetractFootprint): string {
   return (
@@ -645,14 +783,25 @@ export function classifyRetraction(
   opts: ClassifyOptions = {},
 ): RetractionClassification {
   const refusals: string[] = [];
+  const withdraw = opts.withdrawConnector ?? false;
+  const deletePairs = (opts.deleteEvidencedPairs ?? false) || withdraw;
+  // AECI-2047: under `--withdraw-connector` the connector's own held pairs are deleted,
+  // not refused. Every other vendor-held pair still refuses.
+  const heldPairsRefused =
+    footprint.vendorHeldEvidencedPairs - (withdraw ? footprint.vendorHeldOwnConnectorPairs : 0);
   if (footprint.vendorHeldIntegrations > 0)
     refusals.push(
       `${footprint.vendorHeldIntegrations} vendor-held integration(s) — claimed by the owner or created by a vendor (ADR 0035); the vendor retires them, this tool does not delete them`,
     );
-  if (footprint.vendorHeldEvidencedPairs > 0)
+  if (heldPairsRefused > 0) {
+    const own = withdraw ? 0 : footprint.vendorHeldOwnConnectorPairs;
     refusals.push(
-      `${footprint.vendorHeldEvidencedPairs} vendor-held connector-evidenced pair(s) — claimed by the owner or created by a vendor (ADR 0035); ${DELETE_EVIDENCED_PAIRS_FLAG} does not cover them, and neither does --force`,
+      `${heldPairsRefused} vendor-held connector-evidenced pair(s) — claimed by the owner or created by a vendor (ADR 0035); ${DELETE_EVIDENCED_PAIRS_FLAG} does not cover them, and neither does --force` +
+        (own > 0
+          ? `. ${own} of them this product delivers and its own vendor holds: ${WITHDRAW_CONNECTOR_FLAG} withdraws the connector with those`
+          : ''),
     );
+  }
   if (footprint.connectorCatalogs > 0)
     refusals.push(
       `${footprint.connectorCatalogs} connector catalogue(s) — deleting the product would cascade the whole catalogue`,
@@ -674,9 +823,7 @@ export function classifyRetraction(
       `${footprint.licensesLive} live Managed license(s) assigned to it — retracting frees the paid slot; tell the vendor or reassign it first`,
     );
   const evidencedPairRefusal =
-    footprint.evidencedPairs > 0 && !opts.deleteEvidencedPairs
-      ? describeEvidencedPairs(footprint)
-      : null;
+    footprint.evidencedPairs > 0 && !deletePairs ? describeEvidencedPairs(footprint) : null;
   return {
     safe: refusals.length === 0 && blockers.length === 0 && evidencedPairRefusal === null,
     blockers,
@@ -704,6 +851,9 @@ export interface ProductDeleteArgs {
   /** `--delete-evidenced-pairs`. Without it the plan carries no pair delete, and the
    *  product DELETE is guarded on no pair existing (AECI-904). */
   deleteEvidencedPairs?: boolean;
+  /** `--withdraw-connector` (AECI-2047). Implies `deleteEvidencedPairs`, and lets the
+   *  plan delete the pairs this product delivers that its own vendor holds. */
+  withdrawConnector?: boolean;
   /** AECI-1007: whether `integration_vendor_links` exists on the target tier. Defaults
    *  to true, the schema at HEAD; the CLI passes its {@link VENDOR_LINKS_TABLE_SQL}
    *  probe so a tier without migration 0045 gets a plan that never names the table. */
@@ -739,6 +889,19 @@ export interface ProductDeleteArgs {
    *  {@link CLAIM_THREADS_TABLE_SQL} probe so a tier without it gets a plan that never
    *  names the table. */
   claimThreadsTable?: boolean;
+  /** AECI-2039: whether `claim_owner_answers` exists on the target tier (migration
+   *  0131). Defaults to true, the schema at HEAD. The CLI passes its
+   *  {@link CLAIM_OWNER_ANSWERS_TABLE_SQL} probe, as for every table a later migration
+   *  added, so a tier without it gets a plan that never names the table. */
+  claimOwnerAnswersTable?: boolean;
+  /** AECI-2139: whether `claim_aeci_corrections` exists on the target tier (migration
+   *  0138). Defaults to true, the schema at HEAD. The CLI passes its
+   *  {@link CLAIM_AECI_CORRECTIONS_TABLE_SQL} probe. */
+  claimAeciCorrectionsTable?: boolean;
+  /** AECI-2249: the endpoint products to recount and stamp after the product DELETE
+   *  ({@link buildEdgeScopeSql}), and the reconciler's `recomputeSql(columns)` with its
+   *  `__IDS__` placeholder. Absent or empty adds no statement. */
+  recount?: { productIds: readonly string[]; recomputeSql: string };
 }
 
 /** The token the plan's first statement raises when a vendor-held row appeared in
@@ -806,7 +969,10 @@ function metadataJson(args: ProductDeleteArgs, table: string, reason: string): s
     retracted_product_id: args.product.id,
     retracted_product_slug: args.product.slug,
     force: args.force ?? false,
-    delete_evidenced_pairs: args.deleteEvidencedPairs ?? false,
+    delete_evidenced_pairs:
+      (args.deleteEvidencedPairs ?? false) || (args.withdrawConnector ?? false),
+    // AECI-2047: present only on a withdrawal, never as `false`.
+    ...(args.withdrawConnector ? { withdraw_connector: true } : {}),
   });
 }
 
@@ -1089,14 +1255,178 @@ function threadDetachUpdate(args: ProductDeleteArgs, claimScope: string): string
   );
 }
 
+/**
+ * The `vendors.updated_at` value the retract lanes write (AECI-2193). Two rules keep the
+ * 08:00 watermark sync from missing it:
+ *   - **The database clock, at the write.** A timestamp taken in the CLI before the
+ *     batch commits can fall at or before a sync's cutoff while the row is still
+ *     invisible to that sync's read. The sync then advances past it and never reads it.
+ *     `strftime('now')` is the commit's own time, so a row the sync could not see is
+ *     newer than its cutoff and lands in the next window.
+ *   - **Never at or behind the stored `vendors` watermark.** One millisecond past it
+ *     when it is ahead of the clock, because the window is `updated_at > watermark`.
+ * Same ISO-8601 millisecond `Z` form as `toISOString()`, so text order is time order.
+ * The retraction consumer (`scripts/ops/2026-09-retraction-consumer/consume.mjs`) cannot
+ * import this module and carries the same text; `retract-product.spec.ts` pins the copy.
+ */
+export const VENDOR_FRESHNESS_STAMP_SQL = freshnessStampSql('vendors');
+
+/**
+ * The `products.updated_at` twin of {@link VENDOR_FRESHNESS_STAMP_SQL} (AECI-2249). The
+ * same two rules, against the `$.products` field of the same watermark row. The retract
+ * writes it on every product whose `integration_count` it recomputes.
+ */
+export const PRODUCT_FRESHNESS_STAMP_SQL = freshnessStampSql('products');
+
+/** The watermark-safe freshness stamp for one sync entity. Both exported constants are
+ *  built here, so the two rules cannot drift apart. */
+function freshnessStampSql(entity: 'vendors' | 'products'): string {
+  return (
+    `max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(sc."value", '$.${entity}'), '+0.001 seconds') ` +
+    `FROM "stats_cache" sc WHERE sc."key" = 'algolia_sync_watermark'), ''))`
+  );
+}
+
+/**
+ * One `${col} IN (…)` predicate per endpoint column of an edge the plan deletes or
+ * detaches: both endpoints of each endpoint integration and of each surviving
+ * `powered_by` row, and, when pairs are deleted, both endpoints and the connector of
+ * each pair. The vendor reach stamp and the edge-scope read share it, so the vendors
+ * stamped and the products recounted are the same set.
+ */
+function edgeEndpointPredicates(
+  col: string,
+  productIdLiteral: string,
+  opts: { includePairs: boolean },
+): string[] {
+  const s = scopes(productIdLiteral, opts);
+  const edgeScope = `SELECT "id" FROM "integrations" WHERE "id" IN (${s.integrations}) OR (${s.poweredOnly})`;
+  return [
+    `${col} IN (SELECT "source_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
+    `${col} IN (SELECT "target_product_id" FROM "integrations" WHERE "id" IN (${edgeScope}))`,
+    ...(opts.includePairs
+      ? ['product_a_id', 'product_b_id', 'connector_product_id'].map(
+          (c) =>
+            `${col} IN (SELECT "${c}" FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}))`,
+        )
+      : []),
+  ];
+}
+
+/**
+ * AECI-2193: stamp `vendors.updated_at` on every vendor whose search record the
+ * retract changes, so the 08:00 watermark sync re-indexes it. A vendor's
+ * `integration_count` is its reach (`vendorReachCountSql`, AECI-1897): every live edge
+ * that touches any of its products. Deleting an edge moves the count of the vendors
+ * at BOTH ends, and of a pair's connector, not only the retracted product's vendor.
+ *
+ * The scope is the retracted product plus every product on an edge the plan deletes
+ * or detaches: both endpoints of each integration, both endpoints of each surviving
+ * `powered_by` row, and both endpoints and the connector of each pair when pairs are
+ * deleted. Reach does not count `powered_by`, but liveness reads it: a row powered by
+ * a hidden product is not live, and detaching it makes it live again. It runs before
+ * any delete, while `product_vendors` and the edges still exist. An extra stamp costs
+ * one record rewrite, so a retired edge in scope is not filtered out.
+ *
+ * A by-id `syncIndexTargets` push is not possible here: this plan runs through
+ * `wrangler d1 execute`, with no Drizzle handle. No `audit_log` row: the stamp is a
+ * freshness bump, like the retraction consumer's `products.updated_at` bump, and the
+ * tombstones in this batch already record the change.
+ */
+export function vendorReachStampSql(
+  productIdLiteral: string,
+  opts: { includePairs: boolean },
+): string {
+  const touched = [
+    `pv."product_id" = ${productIdLiteral}`,
+    ...edgeEndpointPredicates('pv."product_id"', productIdLiteral, opts),
+  ];
+  return (
+    `UPDATE "vendors" SET "updated_at" = ${VENDOR_FRESHNESS_STAMP_SQL} WHERE "id" IN ` +
+    `(SELECT pv."vendor_id" FROM "product_vendors" pv WHERE ${touched.join(' OR ')});`
+  );
+}
+
+/**
+ * AECI-2249: what the delete is about to remove from search and whose counts it moves.
+ * One row per id, with a `kind`:
+ *   - `integration`: each endpoint integration the plan deletes;
+ *   - `pair`: each connector-evidenced pair it deletes, when pairs are in scope;
+ *   - `product`: each OTHER product on an edge it deletes or detaches. The same set the
+ *     vendor reach stamp reads ({@link edgeEndpointPredicates}), less the retracted one.
+ * The CLI runs it on `--apply` only, after the safety gate and before the delete. Its
+ * integration and pair ids are de-indexed from `<env>_integrations`, and its product ids
+ * feed {@link ProductDeleteArgs.recount}. Three compound terms, under D1's cap of five.
+ */
+export function buildEdgeScopeSql(id: string, opts: { includePairs: boolean }): string {
+  const p = `'${escapeSqlLiteral(id)}'`;
+  const s = scopes(p, opts);
+  const terms = [
+    `SELECT 'integration' AS kind, "id" AS id FROM "integrations" WHERE "id" IN (${s.integrations})`,
+    ...(opts.includePairs
+      ? [
+          `SELECT 'pair' AS kind, "id" AS id FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs})`,
+        ]
+      : []),
+    `SELECT 'product' AS kind, "id" AS id FROM "products" WHERE "id" <> ${p} AND (${edgeEndpointPredicates('"id"', p, opts).join(' OR ')})`,
+  ];
+  return `${terms.join(' UNION ALL ')} ORDER BY kind, id;`;
+}
+
+/** One row of {@link buildEdgeScopeSql}. */
+export interface EdgeScopeRow {
+  kind: 'integration' | 'pair' | 'product';
+  id: string;
+}
+
+/** The edge scope, split by kind. */
+export interface EdgeScope {
+  integrationIds: string[];
+  pairIds: string[];
+  /** Products whose `integration_count` the delete recomputes and whose `updated_at` it
+   *  stamps. Never the retracted product. */
+  recountProductIds: string[];
+}
+
+export function parseEdgeScope(rows: readonly EdgeScopeRow[]): EdgeScope {
+  const of = (kind: EdgeScopeRow['kind']) => [
+    ...new Set(rows.filter((r) => r.kind === kind).map((r) => r.id)),
+  ];
+  return {
+    integrationIds: of('integration'),
+    pairIds: of('pair'),
+    recountProductIds: of('product'),
+  };
+}
+
+/**
+ * AECI-2249: recompute `integration_count` on the endpoint products and stamp their
+ * `updated_at`, after the product DELETE, so the 08:00 watermark sync rewrites each
+ * search record. `recomputeSql` is the reconciler's `--fix` statement, passed in by the
+ * CLI (lockstep sites 2 and 3, `count-lockstep.spec.ts`), so this module carries no
+ * count expression of its own. It recomputes the review aggregates too, which a retract
+ * cannot move. A derived write (ADR 0022), so no audit row. Not guarded: the edge
+ * deletes before it are not guarded either, so the counts follow what was written.
+ */
+function recountStatements(recount: ProductDeleteArgs['recount']): string[] {
+  if (!recount || recount.productIds.length === 0) return [];
+  const ids = recount.productIds.map((id) => sqlLiteral(id)).join(', ');
+  return [
+    recount.recomputeSql.replace('__IDS__', () => ids),
+    `UPDATE "products" SET "updated_at" = ${PRODUCT_FRESHNESS_STAMP_SQL} WHERE "id" IN (${ids});`,
+  ];
+}
+
 // ─── The delete plan ─────────────────────────────────────────────────────────
 
 /**
  * Ordered statements to remove the product and everything that hangs off it, with
  * every tombstone in the same batch. Order is:
+ *   0. the vendor-held sentinel, then the vendor reach stamp ({@link vendorReachStampSql});
  *   1. per-row tombstones (INSERT … SELECT — the rows must still exist);
  *   2. deletes and SET NULLs, children before parents;
- *   3. the product's own tombstone, then the product row.
+ *   3. the product's own tombstone, then the product row;
+ *   4. with `recount`, the endpoint recount and `products.updated_at` stamp (AECI-2249).
  * Statements against empty tables are harmless no-ops, so the clean-stub case runs
  * the same list. The product DELETE and its tombstone both carry a guard that is
  * false while a connector catalogue or stub mapping still points at the product, so a
@@ -1105,7 +1435,8 @@ function threadDetachUpdate(args: ProductDeleteArgs, claimScope: string): string
  */
 export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
   const p = sqlLiteral(args.product.id);
-  const withPairs = args.deleteEvidencedPairs ?? false;
+  const withdraw = args.withdrawConnector ?? false;
+  const withPairs = (args.deleteEvidencedPairs ?? false) || withdraw;
   const s = scopes(p, { includePairs: withPairs });
   const claimCount = (col: string) => `(SELECT count(*) FROM "claims" c WHERE c."${col}" = t."id")`;
   const attestationCount = (col: string) =>
@@ -1115,6 +1446,8 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
   const reviewUpdatesTable = args.reviewUpdatesTable ?? true;
   const licensesTable = args.licensesTable ?? true;
   const claimThreadsTable = args.claimThreadsTable ?? true;
+  const claimOwnerAnswersTable = args.claimOwnerAnswersTable ?? true;
+  const claimAeciCorrectionsTable = args.claimAeciCorrectionsTable ?? true;
   const pageViewPairColumns = args.pageViewPairColumns ?? true;
   // AECI-1088 review: the vendor-held refusal, re-checked at write time. The CLI
   // refused on the footprint, but a claim can land between that read and `--apply`.
@@ -1125,9 +1458,12 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
     (args.vendorHeldColumns ?? true)
       ? `SELECT 1 FROM "integrations" WHERE ("id" IN (${s.integrations}) OR ${s.poweredOnly}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor')`
       : null;
+  // AECI-2047: a withdrawal deletes the pairs this product delivers that its own vendor
+  // holds, so those alone leave the check. Any other held pair still aborts the run.
   const heldPairs =
     (args.vendorHeldPairColumns ?? true)
-      ? `SELECT 1 FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor')`
+      ? `SELECT 1 FROM "connector_evidenced_pairs" WHERE "id" IN (${s.pairs}) AND ("claimed_at" IS NOT NULL OR "origin" = 'vendor')` +
+        (withdraw ? ` AND NOT (${ownConnectorHeldPairSql(p)})` : '')
       : null;
   const heldChecks = [heldIntegrations, heldPairs].filter((q): q is string => q !== null);
   const evidencedContests = args.evidencedContestAnchor ?? true;
@@ -1147,14 +1483,28 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
       ]
     : [];
 
+  // AECI-2047: a withdrawal may delete a held pair, so its tombstone records the hold.
+  const pairRowCols = [
+    'id',
+    'name',
+    'connector_product_id',
+    'product_a_id',
+    'product_b_id',
+    'mechanism_name',
+    'direction',
+    'created_at',
+    ...(withdraw && (args.vendorHeldPairColumns ?? true)
+      ? ['built_by_vendor_id', 'claimed_at', 'origin', 'retired_at']
+      : []),
+  ];
   const pairTombstone = tombstoneSelect({
     args,
     action: 'integration.deleted',
     entityType: 'integration',
     table: 'connector_evidenced_pairs',
-    reason: 'connector or endpoint product retracted',
+    reason: withdraw ? 'connector product withdrawn' : 'connector or endpoint product retracted',
     beforeState:
-      `json_object('table', 'connector_evidenced_pairs', 'row', ${rowJson(['id', 'name', 'connector_product_id', 'product_a_id', 'product_b_id', 'mechanism_name', 'direction', 'created_at'])}, ` +
+      `json_object('table', 'connector_evidenced_pairs', 'row', ${rowJson(pairRowCols)}, ` +
       `'cascade', json_object('claims', ${claimCount('connector_evidenced_pair_id')}, 'attestations', ${attestationCount('connector_evidenced_pair_id')}` +
       (evidencedContests
         ? `, 'field_challenges', (SELECT count(*) FROM "integration_field_challenges" f WHERE f."evidenced_pair_id" = t."id")`
@@ -1166,6 +1516,8 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
   return [
     // 0. Abort before anything runs if a vendor-held row entered scope (AECI-1088).
     ...vendorHeldSentinel,
+    // 0a. AECI-2193: stamp the vendors whose reach moves, while the edges still exist.
+    vendorReachStampSql(p, { includePairs: withPairs }),
     // 1. Per-row tombstones, before anything they describe is gone.
     tombstoneSelect({
       args,
@@ -1252,6 +1604,17 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
     // 2. Children before parents, explicitly: attestations → claims → edges. Never
     //    left to the FK cascade, which is two levels deep here (ADR 0018).
     `DELETE FROM "attestations" WHERE "claim_id" IN (${s.claims});`,
+    // AECI-2039: the owner's answers, the other child of `claims`.
+    ...(claimOwnerAnswersTable
+      ? [`DELETE FROM "claim_owner_answers" WHERE "claim_id" IN (${s.claims});`]
+      : []),
+    // AECI-2139: AECi's corrections, the third child of `claims`. Both FKs: the
+    // corrected claim and the replacement are on the same row, so both are in scope.
+    ...(claimAeciCorrectionsTable
+      ? [
+          `DELETE FROM "claim_aeci_corrections" WHERE "claim_id" IN (${s.claims}) OR "replacement_claim_id" IN (${s.claims});`,
+        ]
+      : []),
     // AECI-1536: the thread survives its claim, detached and closed (§15.10).
     ...(claimThreadsTable ? [threadDetachUpdate(args, s.claims)] : []),
     `DELETE FROM "claims" WHERE "id" IN (${s.claims});`,
@@ -1319,6 +1682,8 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
       `EXISTS (SELECT 1 FROM "products" WHERE "id" = ${p}) AND ${refusalGuard}`,
     ),
     `DELETE FROM "products" WHERE "id" = ${p} AND ${refusalGuard};`,
+    // 4. AECI-2249: the endpoints' counts, now that every edge is gone.
+    ...recountStatements(args.recount),
   ];
 }
 
@@ -1360,6 +1725,7 @@ export function formatFootprintReport(product: ProductRow, footprint: RetractFoo
     ['  as endpoint A', footprint.evidencedPairsAsA],
     ['  as endpoint B', footprint.evidencedPairsAsB],
     ['  vendor-held (REFUSE)', footprint.vendorHeldEvidencedPairs],
+    ['    its own vendor holds (WITHDRAW)', footprint.vendorHeldOwnConnectorPairs],
     ['claims', footprint.claims],
     ['attestations', footprint.attestations],
     ['field contests', footprint.fieldChallenges],

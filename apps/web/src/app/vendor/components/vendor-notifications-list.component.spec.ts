@@ -354,6 +354,35 @@ describe('VendorNotificationsList', () => {
     expect(items[1]).not.toContain('Reason:');
   });
 
+  it('says the retire followed a not offered report on the owner’s row (AECI-2170)', async () => {
+    const row = {
+      kind: 'integration_retire' as const,
+      event: 'retired' as const,
+      integration_id: '00000000-0000-4000-8000-00000000c2b2',
+      integration_name: 'Summit ↔ Procore',
+      owner_name: 'Summit Software',
+      retired_by: 'aeci' as const,
+      reason: 'Summit confirmed it no longer offers this.',
+      pair_path: null,
+      created_at: '2026-09-22T12:00:00.000Z',
+    };
+    getNotifications.mockResolvedValue({
+      notifications: [
+        {
+          ...row,
+          id: '00000000-0000-4000-8000-00000000c2e3',
+          existence_report_id: '00000000-0000-4000-8000-00000000c2e9',
+        },
+        { ...row, id: '00000000-0000-4000-8000-00000000c2e4', existence_report_id: null },
+      ],
+    });
+    const fixture = await create();
+    const items = [...el(fixture).querySelectorAll('li')].map((li) => li.textContent ?? '');
+    expect(items[0]).toContain('Reason: Summit confirmed it no longer offers this.');
+    expect(items[0]).toContain('This followed a report that the integration is not offered.');
+    expect(items[1]).not.toContain('not offered');
+  });
+
   it.each([
     [
       'field_overridden',
@@ -992,6 +1021,40 @@ describe('VendorNotificationsList', () => {
   });
 
   it.each([
+    [false, 'It shows under the original review with its own date.'],
+    [true, "Its new ratings now count in your product's averages."],
+  ] as const)(
+    'renders a published reviewer update row (rerated: %s) with its note and link (AECI-1613)',
+    async (rerated, note) => {
+      getNotifications.mockResolvedValue({
+        notifications: [
+          {
+            kind: 'review_update',
+            id: '00000000-0000-4000-8000-00000000d1c1',
+            update_id: '00000000-0000-4000-8000-00000000d1c2',
+            review_id: '00000000-0000-4000-8000-00000000d1a2',
+            product: { slug: 'revit', name: 'Revit' },
+            review_title: 'Solid for coordination',
+            rerated,
+            created_at: '2026-11-06T12:00:00.000Z',
+          },
+        ],
+      });
+      const fixture = await create();
+      const row = el(fixture).querySelector('li')!;
+      expect(row.textContent).toContain('A reviewer added an update to a review of your product');
+      expect(row.textContent).toContain('Revit');
+      expect(row.textContent).toContain('“Solid for coordination”');
+      expect(row.textContent).toContain(note);
+      if (!rerated) expect(row.textContent).not.toContain('averages');
+      const link = row.querySelector('[data-testid="notification-reviews-link"]');
+      expect(link?.getAttribute('href')).toMatch(/\/products\/revit\/reviews$/);
+      // Not an attestation row: it is counted and never filtered out.
+      expect(el(fixture).querySelector('summary')?.textContent).toContain('(1)');
+    },
+  );
+
+  it.each([
     ['approved', null, 'Your reply to a review was published', 'It now shows under the review'],
     [
       'rejected',
@@ -1073,6 +1136,38 @@ describe('VendorNotificationsList', () => {
         expect(href).toContain('create=open');
         expect(href).toContain('counterpart=procore');
       }
+    },
+  );
+
+  it.each([
+    ['not_authorised', 'Trimble gave this reason: We have not authorised it for our product.'],
+    ['unrecognised', 'Trimble gave this reason: The vendor gave another reason.'],
+  ] as const)(
+    "states a removal's reason `%s` as the vendor's, not as a fact (ruling 66)",
+    async (code, line) => {
+      getNotifications.mockResolvedValue({
+        notifications: [
+          {
+            kind: 'pair_right',
+            id: '00000000-0000-4000-8000-00000000f001',
+            event: 'vetoed',
+            integration_id: '00000000-0000-4000-8000-00000000f002',
+            integration_name: 'Acumatica and Trimble Connect',
+            report_kind: null,
+            by_vendor_name: 'Trimble',
+            reason: 'It is not offered for our product',
+            reason_code: code,
+            end_reason: null,
+            pair_public: false,
+            pair_path: null,
+            created_at: '2026-11-21T09:30:00.000Z',
+          },
+        ],
+      });
+      const body = text(await create());
+      expect(body).toContain(line);
+      expect(body).not.toContain('Their reason');
+      expect(body).not.toContain('It is not offered for our product');
     },
   );
 

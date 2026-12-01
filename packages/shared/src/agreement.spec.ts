@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AECI_CORRECTION_SOURCE,
   computeAgreement,
   computeSyncHeadline,
   conflictSince,
@@ -8,6 +9,7 @@ import {
   integrationAgreement,
   isClaimPubliclyBacked,
   isClaimRefuted,
+  OWNER_ANSWER_SOURCE,
   type AgreementAttestation,
   type AgreementState,
   type HistoricalAttestation,
@@ -458,5 +460,117 @@ describe('conflictSince (AECI-1153, the disagreement.raised_at rule)', () => {
       row(GLOBEX, false, '2026-09-28 10:05:00', null, 'vendor_b'),
     ];
     expect(conflictSince(rows)).toBe(T(5));
+  });
+});
+
+describe('the owner answer on a Sync Service pair (AECI-2039)', () => {
+  const owner = (asserted: boolean, retractedAt: string | null = null): AgreementAttestation => ({
+    source: OWNER_ANSWER_SOURCE,
+    asserted,
+    attestedByVendorId: 'vendor-rivets',
+    retractedAt,
+  });
+
+  it('an affirming owner answer is owner_confirmed, whatever else is on the claim', () => {
+    expect(computeAgreement([aeci(), owner(true)])).toBe('owner_confirmed');
+    expect(computeAgreement([owner(true)])).toBe('owner_confirmed');
+  });
+
+  it('a denying or retracted owner answer leaves the endpoint tally alone', () => {
+    expect(computeAgreement([aeci(), owner(false)])).toBe('unverified');
+    expect(computeAgreement([aeci(), owner(true, '2026-11-24T00:00:00.000Z')])).toBe('unverified');
+    expect(computeAgreement([vendorA(true), owner(false)])).toBe('single_source');
+  });
+
+  it('never votes in the endpoint tally, so it never refutes a claim', () => {
+    expect(isClaimRefuted([aeci(), owner(false)])).toBe(false);
+    expect(isClaimRefuted([owner(true)])).toBe(false);
+  });
+
+  it('decides visibility: a Yes stands behind a vendor claim, a No removes even an AECi seed', () => {
+    expect(isClaimPubliclyBacked({ origin: 'vendor', attestations: [owner(true)] })).toBe(true);
+    expect(isClaimPubliclyBacked({ origin: 'aeci', attestations: [aeci(), owner(false)] })).toBe(
+      false,
+    );
+    // A retracted answer decides nothing: the AECI-1314 rule applies again.
+    expect(
+      isClaimPubliclyBacked({
+        origin: 'vendor',
+        attestations: [owner(true, '2026-11-24T00:00:00.000Z')],
+      }),
+    ).toBe(false);
+  });
+
+  it('ranks between one endpoint vendor and two in the row roll-up', () => {
+    const rows = (...states: AgreementState[]) => states.map((agreement) => ({ agreement }));
+    expect(integrationAgreement(rows('owner_confirmed', 'owner_confirmed'))).toBe(
+      'owner_confirmed',
+    );
+    expect(integrationAgreement(rows('owner_confirmed', 'unverified'))).toBe('unverified');
+    expect(integrationAgreement(rows('owner_confirmed', 'confirmed'))).toBe('owner_confirmed');
+    expect(integrationAgreement(rows('owner_confirmed', 'single_source'))).toBe('single_source');
+  });
+
+  it('is left out of the conflict replay', () => {
+    const history: HistoricalAttestation[] = [
+      { ...vendorA(true), createdAt: '2026-11-01T00:00:00.000Z' },
+      { ...owner(false), createdAt: '2026-11-02T00:00:00.000Z' },
+    ];
+    expect(conflictSince(history)).toBeNull();
+  });
+});
+
+describe('AECi corrects one flow on a Sync Service pair (AECI-2139)', () => {
+  const correction = (retractedAt: string | null = null): AgreementAttestation => ({
+    source: AECI_CORRECTION_SOURCE,
+    asserted: false,
+    attestedByVendorId: null,
+    retractedAt,
+  });
+  const owner = (asserted: boolean): AgreementAttestation => ({
+    source: OWNER_ANSWER_SOURCE,
+    asserted,
+    attestedByVendorId: 'vendor-rivets',
+    retractedAt: null,
+  });
+
+  it('removes an AECi claim, a vendor claim and a claim the owner confirmed', () => {
+    expect(isClaimPubliclyBacked({ origin: 'aeci', attestations: [aeci(), correction()] })).toBe(
+      false,
+    );
+    expect(
+      isClaimPubliclyBacked({ origin: 'vendor', attestations: [vendorA(true), correction()] }),
+    ).toBe(false);
+    expect(
+      isClaimPubliclyBacked({ origin: 'vendor', attestations: [owner(true), correction()] }),
+    ).toBe(false);
+    // Order does not matter: the correction is checked before the owner's answer.
+    expect(
+      isClaimPubliclyBacked({ origin: 'aeci', attestations: [correction(), owner(true)] }),
+    ).toBe(false);
+  });
+
+  it('a lifted correction decides nothing: the owner answer applies again', () => {
+    const lifted = correction('2026-11-26T00:00:00.000Z');
+    expect(isClaimPubliclyBacked({ origin: 'aeci', attestations: [aeci(), lifted] })).toBe(true);
+    expect(isClaimPubliclyBacked({ origin: 'aeci', attestations: [owner(false), lifted] })).toBe(
+      false,
+    );
+    expect(isClaimPubliclyBacked({ origin: 'vendor', attestations: [owner(true), lifted] })).toBe(
+      true,
+    );
+  });
+
+  it('never votes', () => {
+    expect(computeAgreement([aeci(), correction()])).toBe('unverified');
+    expect(computeAgreement([vendorA(true), correction()])).toBe('single_source');
+    expect(computeAgreement([owner(true), correction()])).toBe('owner_confirmed');
+    expect(isClaimRefuted([aeci(), correction()])).toBe(false);
+    expect(
+      conflictSince([
+        { ...vendorA(true), createdAt: '2026-11-01T00:00:00.000Z' },
+        { ...correction(), createdAt: '2026-11-02T00:00:00.000Z' },
+      ]),
+    ).toBeNull();
   });
 });

@@ -21,6 +21,15 @@ import type {
   DecideContestProtestInput,
   ListAdminContestsQuery,
   ListAdminContestsResponse,
+  AdminPairContestResponse,
+  AdminPairContestsResponse,
+  AdminDecidePairContestInput,
+  AdminDecidePairProtestInput,
+  AdminVetoesResponse,
+  VetoWriteResponse,
+  AdminDecideVetoObjectionInput,
+  RemovalEndReason,
+  VetoObjectionResponse,
 } from '@aeci/shared';
 
 @Injectable({ providedIn: 'root' })
@@ -54,6 +63,78 @@ export class AdminContestsApi {
   decideProtest(id: string, input: DecideContestProtestInput): Promise<AdminContest> {
     return firstValueFrom(
       this.http.patch<AdminContest>(`/api/admin/contests/${encodeURIComponent(id)}/protest`, input),
+    );
+  }
+
+  // ── AECI-2042: Sync Service pair reports and endpoint vetoes ──────────────
+
+  /** `GET /api/admin/pair-contests` — open reports, open protests, or (AECI-2170) the
+   *  accepted existence reports with a listing AECi holds still to retract. */
+  listPairContests(
+    query: { protests?: boolean; retractions?: boolean } = {},
+  ): Promise<AdminPairContestsResponse> {
+    let params = new HttpParams();
+    if (query.protests) params = params.set('protests', 'true');
+    if (query.retractions) params = params.set('retractions', 'true');
+    return firstValueFrom(
+      this.http.get<AdminPairContestsResponse>('/api/admin/pair-contests', { params }),
+    );
+  }
+
+  /** `PATCH /api/admin/pair-contests/:id`. An existence accept retires every listing of
+   *  the pair a vendor holds (AECI-2170); it needs a note and a proof link. Answers the
+   *  admin shape, with the pair's listings and the retract-by date. */
+  decidePairContest(
+    id: string,
+    input: AdminDecidePairContestInput,
+  ): Promise<AdminPairContestResponse> {
+    return firstValueFrom(
+      this.http.patch<AdminPairContestResponse>(
+        `/api/admin/pair-contests/${encodeURIComponent(id)}`,
+        input,
+      ),
+    );
+  }
+
+  /** `PATCH /api/admin/pair-contests/:id/protest`. Advice only. */
+  decidePairProtest(
+    id: string,
+    input: AdminDecidePairProtestInput,
+  ): Promise<AdminPairContestResponse> {
+    return firstValueFrom(
+      this.http.patch<AdminPairContestResponse>(
+        `/api/admin/pair-contests/${encodeURIComponent(id)}/protest`,
+        input,
+      ),
+    );
+  }
+
+  /** `GET /api/admin/vetoes` — the vetoes in force. */
+  listVetoes(): Promise<AdminVetoesResponse> {
+    return firstValueFrom(this.http.get<AdminVetoesResponse>('/api/admin/vetoes'));
+  }
+
+  /** `POST /api/admin/vetoes/:id/lift` — end a veto, with a required end reason and
+   *  note (AECI-2192, ruling 66). */
+  liftVeto(id: string, endReason: RemovalEndReason, note: string): Promise<VetoWriteResponse> {
+    return firstValueFrom(
+      this.http.post<VetoWriteResponse>(`/api/admin/vetoes/${encodeURIComponent(id)}/lift`, {
+        end_reason: endReason,
+        note,
+      }),
+    );
+  }
+
+  /** `PATCH /api/admin/veto-objections/:id` — accept or decline an objection (AECI-2192). */
+  decideVetoObjection(
+    id: string,
+    body: AdminDecideVetoObjectionInput,
+  ): Promise<VetoObjectionResponse> {
+    return firstValueFrom(
+      this.http.patch<VetoObjectionResponse>(
+        `/api/admin/veto-objections/${encodeURIComponent(id)}`,
+        body,
+      ),
     );
   }
 }

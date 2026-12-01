@@ -28,6 +28,7 @@ import {
 } from '../db/schema';
 import { auditInsert, type BatchTuple } from '../lib/audit';
 import { productListConfig } from '../lib/drizzle-helpers';
+import { findProductCountDrift } from '../lib/recompute-counts';
 import {
   endLicensesStatements,
   grantLicensesStatements,
@@ -992,7 +993,18 @@ describe('connector lane (AECI-714)', () => {
       )
       .all()
       .map((r) => (r as { name: string }).name);
-    expect(inbound).toEqual(['claims', 'integration_field_challenges', 'integration_vendor_links']);
+    // AECI-2042 (0132): `sync_service_pair_contests` is a cascade leaf like the contest
+    // table, and `sync_service_pair_vetoes` holds a SET NULL anchor. A recreate in
+    // drizzle-kit's order would delete every report and detach every veto from its row
+    // (the veto keeps its pair key, so it still blocks a re-create, but the row would
+    // show again with `vetoed_at` intact only if that column survives the recreate).
+    expect(inbound).toEqual([
+      'claims',
+      'integration_field_challenges',
+      'integration_vendor_links',
+      'sync_service_pair_contests',
+      'sync_service_pair_vetoes',
+    ]);
     t.dispose();
   });
 
@@ -1013,7 +1025,13 @@ describe('connector lane (AECI-714)', () => {
       )
       .all()
       .map((r) => (r as { name: string }).name);
-    expect(inbound).toEqual(['claims', 'integration_field_challenges']);
+    // AECI-2042 (0132): the two Sync Service pair tables, as on `integrations` above.
+    expect(inbound).toEqual([
+      'claims',
+      'integration_field_challenges',
+      'sync_service_pair_contests',
+      'sync_service_pair_vetoes',
+    ]);
     t.dispose();
   });
 
@@ -1163,9 +1181,18 @@ describe('connector lane (AECI-714)', () => {
     // leaves the integration page and no later close can find it (§15.10). Carry both
     // through a `__carry_*` table (`docs/migrations.md` §3.3a).
     const t = await makeTestDb();
+    // AECI-2039 (0131): the owner's answers on a Sync Service pair cascade too, so a
+    // recreate of `claims` would empty `claim_owner_answers` as well.
     expect(inboundOf(t, 'claims')).toEqual([
       ['attestations', 'claim_id', 'CASCADE'],
+      // AECI-2139 (0138): AECi's flow corrections cascade with the corrected claim, and
+      // a replacement claim's delete nulls the pointer.
+      ['claim_aeci_corrections', 'claim_id', 'CASCADE'],
+      ['claim_aeci_corrections', 'replacement_claim_id', 'SET NULL'],
+      ['claim_owner_answers', 'claim_id', 'CASCADE'],
       ['claim_threads', 'claim_id', 'SET NULL'],
+      // AECI-2042 (0132): a data flow report names one claim, and goes with it.
+      ['sync_service_pair_contests', 'claim_id', 'CASCADE'],
     ]);
     t.dispose();
   });
@@ -1341,6 +1368,10 @@ describe('connector lane (AECI-714)', () => {
       ['product_vendors', 'product_id', 'CASCADE'],
       ['product_versions', 'product_id', 'CASCADE'],
       ['reviews', 'product_id', 'CASCADE'],
+      // AECI-2042 (0132): a veto keeps its pair key; a product delete ends it with the key.
+      ['sync_service_pair_vetoes', 'connector_product_id', 'CASCADE'],
+      ['sync_service_pair_vetoes', 'product_a_id', 'CASCADE'],
+      ['sync_service_pair_vetoes', 'product_b_id', 'CASCADE'],
     ]);
     t.dispose();
   });
@@ -1796,5 +1827,35 @@ describe('self-reported attribution columns (AECI-1063)', () => {
       expect(statement).toMatch(/^ALTER TABLE `\w+` ADD `found_via(_detail)?` text;$/);
     }
     expect(sqlText).not.toMatch(/__new_|DROP TABLE/i);
+  });
+});
+
+// AECI-1788: the connector-lists fixture. It seeds the shapes
+// `products-connector-lists.spec.ts` asserts against, so the e2e never skips.
+// Its stored counts must follow the canonical rule, or the count-drift check and the
+// facts card would disagree with what the page lists.
+describe('seed/connector-lists-fixtures.sql (AECI-1788)', () => {
+  it('applies to a fresh database with counts that match the recompute rule, twice', async () => {
+    const t = await makeTestDb();
+    try {
+      applySeedFile(t, 'connector-lists-fixtures.sql');
+      expect(await findProductCountDrift(t.db)).toEqual([]);
+      const count = (query: string) => (t.raw.prepare(query).get() as { n: number }).n;
+      expect(count(`SELECT COUNT(*) AS n FROM products WHERE slug LIKE 'fixture-%'`)).toBe(29);
+      // The two shapes the e2e needs: more than 20 powered pairs, and a Via lane past 20 rows.
+      expect(
+        count(`SELECT COUNT(*) AS n FROM connector_evidenced_pairs e JOIN products c
+                 ON c.id = e.connector_product_id WHERE c.slug = 'fixture-connector-hub'`),
+      ).toBe(39);
+      expect(
+        count(`SELECT integration_count AS n FROM products WHERE slug = 'fixture-hybrid-via'`),
+      ).toBe(46);
+      applySeedFile(t, 'connector-lists-fixtures.sql');
+      expect(count(`SELECT COUNT(*) AS n FROM products WHERE slug LIKE 'fixture-%'`)).toBe(29);
+      expect(count(`SELECT COUNT(*) AS n FROM connector_evidenced_pairs`)).toBe(60);
+      expect(await findProductCountDrift(t.db)).toEqual([]);
+    } finally {
+      t.dispose();
+    }
   });
 });

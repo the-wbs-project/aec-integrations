@@ -54,6 +54,9 @@ const PARAMS_BY_CODE: Partial<Record<AdminNoteCode, AdminNote['params']>> = {
   series_spans_degraded_days: { degraded_days: 4, requested: 30 },
   // AECI-722 — the connector surface.
   stub_actions_never_fetched: { never_fetched: 90, total: 120 },
+  // AECI-818 — the search console.
+  crawler_label_unverified: { since: '2026-10-14T00:00:00.000Z' },
+  crawl_window_clamped: { from: '2026-08-18T03:49:00.000Z' },
 };
 
 const ALL_CODES: ReadonlyArray<{ code: AdminNoteCode; params?: AdminNote['params'] }> =
@@ -159,6 +162,19 @@ describe('AdminNotes', () => {
       }),
     ]);
     expect(el.textContent).toContain('42');
+  });
+
+  it('dates the Inspection Tool caveat only once the split date is recorded (AECI-2061)', () => {
+    const undated = render([makeNote({ code: 'crawler_label_includes_inspection_tool' })]);
+    expect(undated.textContent).toContain('got its own label');
+    expect(undated.textContent).not.toContain('–');
+    const dated = render([
+      makeNote({
+        code: 'crawler_label_includes_inspection_tool',
+        params: { since: '2026-11-27T03:00:00.000Z' },
+      }),
+    ]);
+    expect(dated.textContent).toContain('Rows before 2026-11-27T03:00:00.000Z');
   });
 
   it('substitutes a placeholder rather than "undefined" when a param is missing', () => {

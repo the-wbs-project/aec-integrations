@@ -1,4 +1,5 @@
 import { COMPANY_SIZE_BANDS, OWNERSHIP_TYPES } from './company-fact-vocabularies';
+import { ConnectorKindSchema, connectorKindList } from './connector-kind-schema';
 import { LogoReadUrlSchema } from './logo-read';
 import { z } from 'zod';
 
@@ -15,6 +16,7 @@ import { ProductFieldCaptionsSchema } from './field-captions';
 import { UnderReviewSchema } from './hidden-fields';
 import { PoweredIntegrationItemSchema, ProductIntegrationItemSchema } from './integrations';
 import { PublicReviewSchema } from './reviews';
+import { SyncFactsSchema, WhatItSyncsSchema } from './sync-service';
 
 /**
  * Product role enum. Mirrors the `product_role` column on the `products`
@@ -70,6 +72,12 @@ export const ProductListItemSchema = z.object({
   name: z.string().min(1),
   logo_url: LogoReadUrlSchema.nullable(),
   product_role: ProductRoleSchema,
+  // AECI-2036 (`STAGE_1_5_SPEC.md` §13.13): Integration platform or Sync Service.
+  // `null` is unclassified ("Connector"), and always `null` on an `application`
+  // (`connectorKindFor`). Admin-set, never promoted. Not on the Algolia record yet
+  // (AECI-1662), so a card built from a search hit carries `null`. No public label
+  // reads it yet (AECI-2037). Defaulted so an older payload still parses.
+  connector_kind: ConnectorKindSchema.nullable().default(null),
   vendor: VendorLinkSchema.nullable(),
   integration_count: z.number().int().min(0),
   review_count: z.number().int().min(0),
@@ -80,6 +88,33 @@ export const ProductListItemSchema = z.object({
 });
 
 export type ProductListItem = z.infer<typeof ProductListItemSchema>;
+
+/**
+ * One product's mark on the product page's integrations wheel (AECI-2018, ruling 64,
+ * 2026-11-24). One entry per product the page product has an integration with, and one
+ * for the page product itself, which the wheel's centre shows. In no order: the wheel
+ * joins it to the rows by `product_id`.
+ *
+ * **The wheel only.** Ruling 64 lets a wheel tile show a product's logo whenever we hold
+ * one, claimed or not. Every other surface keeps the AECI-1769 rule, so the rows in
+ * `integrations_as_source` / `integrations_as_target` still carry `logo_url: null` for
+ * an unclaimed partner, and no list, card, row or search record carries this shape.
+ *
+ * `logo_url` is a logo we may show (`publicLogoOf` in the API): a claimed product's stored
+ * logo, the vendor's upload included; for an unclaimed product, the logo we sourced
+ * ourselves, never a vendor upload left over from an ended claim (Vendor Terms 1.3,
+ * ADR 0051). A removal on objection clears both, and the purge of `product:{partner}` it
+ * sends repaints this page, which carries that tag. `claim_status` decides the
+ * "Unclaimed" label in the wheel's card, and nothing else: no tile is marked, and nothing
+ * orders, includes or sizes by it.
+ */
+export const WheelMarkSchema = z.object({
+  product_id: z.string().uuid(),
+  logo_url: LogoReadUrlSchema.nullable(),
+  claim_status: SubjectClaimStatusSchema,
+});
+
+export type WheelMark = z.infer<typeof WheelMarkSchema>;
 
 // `usefulness` moved to its own leaf module (AECI-963) so `./vendor` can reach it
 // without dragging this file's `./reviews` + `./logo-read` imports onto the lazy
@@ -112,6 +147,13 @@ export const ProductDetailSchema = ProductListItemSchema.extend({
   /** AECI-1618. Unclaimed pages carry the wording beside the logo. */
   claim_status: SubjectClaimStatusSchema,
   description: z.string().nullable(),
+  /**
+   * The one-line hero summary (AECI-2198). `null` means the hero falls back to the
+   * clamped first paragraph of `description`, and the meta description to
+   * `description`. Masked to `null` while AECi hides it (§11d.7). Never an Algolia
+   * field, a search-card field or a ranking input.
+   */
+  summary: z.string().nullable(),
   website: z.string().url().nullable(),
   tool_integrations_url: z.string().url().nullable(),
   api_docs_url: z.string().url().nullable(),
@@ -135,6 +177,12 @@ export const ProductDetailSchema = ProductListItemSchema.extend({
   usefulness_source: z.enum(['vendor', 'admin']).nullable().default(null),
   integrations_as_source: z.array(ProductIntegrationItemSchema),
   integrations_as_target: z.array(ProductIntegrationItemSchema),
+  /**
+   * The integrations wheel's marks (AECI-2018, ruling 64): one per partner in the two
+   * arrays above, and one for this product, for the wheel's centre. See `WheelMarkSchema`. Optional so an older payload, and a fixture
+   * that predates the wheel, still parse. A missing entry shows the initial tile.
+   */
+  wheel_marks: z.array(WheelMarkSchema).optional(),
   // Integrations this product POWERS as the connector/mechanism
   // (`integrations.powered_by_product_id`), not as an endpoint — the edges a
   // connector-role product exists to provide (Stage 1.5 Addendum B). Row shape
@@ -186,6 +234,15 @@ export const ProductDetailSchema = ProductListItemSchema.extend({
   // on this payload, and no "Corrected by" caption names it. Never the reason, note or
   // source. The vendor's hidden facts in `vendor_facts` are `null` too, silently.
   under_review: UnderReviewSchema,
+  // AECI-2046 (ruling 15 on AECI-2035, `STAGE_1_5_SPEC.md` §13.13): the "What it
+  // syncs" block. Both `null` unless the product is a Sync Service (`isSyncService`).
+  // `sync_facts` is AECi-curated (admin-set, never promoted, never vendor-written);
+  // it is `null` too when none of the three is recorded. `what_it_syncs` is the
+  // record-type roll-up across the pairs it delivers (`apps/api/src/lib/what-it-syncs.ts`),
+  // after the owner's answers (`STAGE_2_ATTESTATIONS_SPEC.md` §14.10). Optional, read
+  // as `null`, so an older payload and a hand-built fixture still parse.
+  sync_facts: SyncFactsSchema.nullable().optional(),
+  what_it_syncs: WhatItSyncsSchema.nullable().optional(),
 });
 
 export type ProductDetail = z.infer<typeof ProductDetailSchema>;
@@ -224,6 +281,10 @@ export const ProductsListQuerySchema = PageQuerySchema.extend({
   trade_slug: termSlug.optional(),
   vendor_id: z.string().uuid().optional(),
   product_role: ProductRoleSchema.optional(),
+  // AECI-1662 — the "Connector type" filter: a comma-separated list of kinds, OR
+  // within the list. Matches what `connectorKindFor` reads, so only a `connector` or
+  // `hybrid` with that stored kind. It filters and never sorts.
+  connector_kind: connectorKindList.optional(),
   // `has_api_docs` was a filter here until AECI-534. A leftover `?has_api_docs=` is
   // stripped by this non-strict object: ignored, not refused (as `?verified=` is).
 });

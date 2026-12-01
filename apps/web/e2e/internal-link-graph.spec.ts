@@ -84,6 +84,7 @@ import { chromium, expect, test, type APIRequestContext, type Page } from '@play
 
 import { isIgnorableConsole, waitForHydrationSettle } from './console-capture';
 import { E2E_BASE_URL as BASE_URL } from './base-url';
+import { untilAppStable } from './hydration';
 
 // `beforeAll` hooks don't receive the test-scoped fixtures, so the crawl takes
 // the origin from `./base-url` (the same source as the config) and launches its
@@ -192,7 +193,7 @@ const ENTITY_BROWSE_TYPES: PageType[] = [
   'category-browse',
   'discipline-browse',
   'phase-browse',
-  // AECI-544. Reachable from the `/trades` index, the nav flyout, and the
+  // AECI-544. Reachable from the `/trades` index, the header Browse menu, and the
   // product-detail trade chips — but ONLY once at least one trade clears the
   // publication floor, so it is asserted alongside the other browse types on a
   // seeded catalog (see `apps/api/seed/catalog.sql`).
@@ -232,12 +233,10 @@ const CANDIDATE_SOURCE: Partial<Record<PageType, string>> = {
 // the gate).
 //
 //   /auth/*   — Phase 5 (Auth & reviews): site-header "Sign in" CTA
-//   /legal/*  — Phase 7 (legal): site-footer Terms / Privacy / Review guidelines /
-//               Listing accuracy
 //   /contact  — Phase 7: site-footer Contact
 //   /about    — Phase 7: about page (no current link; kept for when it lands)
 // ---------------------------------------------------------------------------
-const EXPECTED_PENDING_PREFIXES = ['/auth', '/legal', '/contact', '/about'] as const;
+const EXPECTED_PENDING_PREFIXES = ['/auth', '/contact', '/about'] as const;
 
 function isExpectedPending(pathname: string): boolean {
   const p = stripLocale(pathname);
@@ -328,7 +327,7 @@ interface SeedInfo {
   audiencesWithProducts: number; // audience terms a product actually links
   phasesWithProducts: number;
   // Trades use the PUBLICATION floor, not `> 0` (AECI-546): a sub-floor term is
-  // absent from the `/trades` grid and the nav flyout, so it is unreachable by
+  // absent from the `/trades` grid and the header Browse menu, so it is unreachable by
   // design. Only a published term is a linkable destination.
   publishedTrades: number;
 }
@@ -404,7 +403,7 @@ function hasData(seed: SeedInfo, type: PageType): boolean {
     case 'phase-browse':
       return seed.products > 0 && seed.phasesWithProducts > 0;
     // AECI-546 — the publication floor, not `> 0`. A sub-floor trade is hidden
-    // from the `/trades` grid and the nav flyout by design, so it is genuinely
+    // from the `/trades` grid and the header Browse menu by design, so it is genuinely
     // unreachable and asserting on it would be wrong. Before this case existed
     // the type fell through to `default: false` and was skipped unconditionally,
     // which silently defeated its own presence in `ENTITY_BROWSE_TYPES`.
@@ -509,6 +508,8 @@ async function gotoStatus(page: Page, url: string): Promise<number> {
       return res?.status() ?? 0;
     } catch {
       if (attempt >= 1) return 0;
+      // A fixed back-off on purpose. The goto threw, so there is no page state to
+      // wait on. The pause only spaces the retry from the transient failure.
       await page.waitForTimeout(500);
     }
   }
@@ -564,13 +565,16 @@ async function sweepStatuses(
  * naïve poll breaks during loading, before the rows paint. Instead we break only
  * once **no loading indicator remains AND the link set is stable** for two
  * consecutive polls. SSR-complete pages (home, detail, browse-via-resolver,
- * `/categories`) have no `aria-busy`, so they settle in ~2 polls; the leading
- * 400 ms lets hydration set `aria-busy` on client-list pages before we poll
- * (caps at ~9.5 s for a page whose data never arrives).
+ * `/categories`) have no `aria-busy`, so they settle in ~2 polls. The leading
+ * `untilAppStable` waits for the app's boot fetches before we poll
+ * (caps at ~10 s + 9 s for a page whose data never arrives).
  */
 async function harvestHydratedHrefs(page: Page): Promise<string[]> {
   await page.waitForLoadState('load').catch(() => undefined);
-  await page.waitForTimeout(400);
+  // The app is stable once its boot fetches have landed, so a client-list page has
+  // set and cleared `aria-busy` by then. A page that never settles falls through
+  // to the poll below, which caps the wait.
+  await untilAppStable(page, 10_000).catch(() => undefined);
   let prev = -1;
   let stable = 0;
   let hrefs: string[] = [];
@@ -585,6 +589,8 @@ async function harvestHydratedHrefs(page: Page): Promise<string[]> {
       stable = 0;
     }
     prev = hrefs.length;
+    // A fixed interval on purpose. "The link set is stable" means the same count on
+    // two samples taken apart in time, so the samples need a gap between them.
     await page.waitForTimeout(300);
   }
   return hrefs;

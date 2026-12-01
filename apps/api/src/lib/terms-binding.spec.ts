@@ -1,5 +1,5 @@
 /**
- * AECI-1690: which Managed plan agreement version a charge binds. One test per row of the
+ * AECI-1690: which Managed Plan Agreement version a charge binds. One test per row of the
  * rules table (`docs/adr/0047-stripe-billing-no-sdk-webhook-owned-licenses.md` decision 9),
  * time stepped across the 12:00 UTC effective moment and the 45-day notice line, then the
  * loader's reads on the real migrations, then the guard that the terms path never touches

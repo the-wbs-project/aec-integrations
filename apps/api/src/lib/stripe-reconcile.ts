@@ -46,7 +46,7 @@
  * The counts still reach `job_runs` on every tier.
  *
  * ── THE MISSING CHECKOUT ACCEPTANCE ─────────────────────────────────────────────
- * A missed `checkout.session.completed` also loses the Managed plan agreement
+ * A missed `checkout.session.completed` also loses the Managed Plan Agreement
  * acceptance. For each linked subscription the run checks D1 for a `checkout`
  * acceptance on the billing account at or after the subscription's `created`, less
  * {@link ACCEPTANCE_WINDOW_SECONDS}. The webhook stamps the event time, which is
@@ -158,7 +158,7 @@ export interface StripeReconcileChange {
   acceptanceBackfilled: boolean;
   /** The run set the empty billing email to the buyer's, from the Checkout Session. */
   billingEmailBackfilled: boolean;
-  /** The Managed plan agreement version the monthly catch-up bound (AECI-1690), or `null`. */
+  /** The Managed Plan Agreement version the monthly catch-up bound (AECI-1690), or `null`. */
   termsBound: string | null;
 }
 
