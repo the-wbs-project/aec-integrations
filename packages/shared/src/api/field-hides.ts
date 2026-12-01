@@ -164,6 +164,13 @@ export const AdminFieldHideSchema = z.object({
   decide_due: z.string(),
   /** The latest recorded status reply, or `null`. */
   last_status_reply: AdminFieldHideStatusReplyEntrySchema.nullable(),
+  /**
+   * AECI-2315. `true` when the record's value changed after the hide was set, so the
+   * hide no longer masks anything: the corrected value arrived (on an AECi-held record,
+   * by promote). The row is still uncleared. The list shows it as ended, and the
+   * overdue check skips it. Always `false` on a cleared row.
+   */
+  ended_by_new_value: z.boolean(),
 });
 export type AdminFieldHide = z.infer<typeof AdminFieldHideSchema>;
 

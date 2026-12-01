@@ -48,6 +48,9 @@ const PAGES = [
     heading: 'Listing Accuracy Policy',
     footerLink: 'Listing accuracy',
     bodyMarker: 'Requesting a correction',
+    // Ruling 73 (AECI-2315): the final attorney read is waived for this policy only, so
+    // its notice says it is a draft and claims no pending or completed legal review.
+    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/vendor-terms',
@@ -96,9 +99,11 @@ for (const pageDef of PAGES) {
       // The page title (h1) and a section marker both appear in the raw SSR HTML.
       expect(html).toContain(pageDef.heading);
       expect(html).toContain(pageDef.bodyMarker);
-      // The pre-launch draft notice ships visibly until counsel approval. Case-insensitive:
-      // the Privacy Policy's banner reads "Pending Legal Review" (Google OAuth brand review).
-      expect(html.toLowerCase()).toContain('pending legal review');
+      // The pre-launch draft notice ships visibly until the first effective date.
+      // Case-insensitive: the Privacy Policy's banner reads "Pending Legal Review" (Google
+      // OAuth brand review).
+      const notice = 'draftNotice' in pageDef ? pageDef.draftNotice : 'pending legal review';
+      expect(html.toLowerCase()).toContain(notice);
     });
 
     // One page load for both checks (AECI-2027). Console capture is attached

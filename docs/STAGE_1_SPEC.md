@@ -2345,7 +2345,7 @@ The site renders the current versions on `/legal/*` routes, and each superseded,
 2. **Linear issue created** — describes the change rationale, scope, urgency
 3. **Branch + PR** — proposed text changes committed to a branch, PR opened linking the Linear issue
 4. **Counsel review** — counsel reviews the PR (or the rendered page on staging); their approval is captured in the Linear issue
-5. **Frontmatter updated** — `version` bumped, `effective_date` set, `counsel_approved_by` and `counsel_approved_on` filled in. On a bump, the superseded text is archived and the change history updated in the same PR (§27.3)
+5. **Frontmatter updated** — `version` bumped, `effective_date` set, `counsel_approved_by` and `counsel_approved_on` filled in. Where Chris waives the final attorney read for one document, both fields say so plainly and claim no approval (the Listing Accuracy Policy, ruling 73, AECI-2315). On a bump, the superseded text is archived and the change history updated in the same PR (§27.3)
 6. **PR merged** — new version goes live on next deploy
 7. **Linear issue closed** — completed with link to the merged PR and effective date
 

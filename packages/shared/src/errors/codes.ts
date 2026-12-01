@@ -268,11 +268,10 @@ export const ApiErrorCode = {
   LISTING_HIDDEN_WITH_VENDOR: 'LISTING_HIDDEN_WITH_VENDOR',
   LISTING_CHANGED_WHILE_SAVING: 'LISTING_CHANGED_WHILE_SAVING',
   // AECI-1238 value hide (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7), all 409.
-  // `FIELD_HIDE_NOT_VENDOR_HELD` answers a hide on a record no vendor holds (the §11d.5
-  // held test). `FIELD_HIDE_ACTIVE` answers a hide of a field already hidden.
+  // `FIELD_HIDE_ACTIVE` answers a hide of a field already hidden.
   // `FIELD_HIDE_CLEARED` answers a restore or status reply on a hide already cleared.
   // A field off the hide allow-list is a 400 `VALIDATION_FAILED` naming `field`.
-  FIELD_HIDE_NOT_VENDOR_HELD: 'FIELD_HIDE_NOT_VENDOR_HELD',
+  // AECI-2315 removed `FIELD_HIDE_NOT_VENDOR_HELD`: a hide now works on any record.
   FIELD_HIDE_ACTIVE: 'FIELD_HIDE_ACTIVE',
   FIELD_HIDE_CLEARED: 'FIELD_HIDE_CLEARED',
   // AECI-1011: a vendor created (or took) a row that strongly matches an integration

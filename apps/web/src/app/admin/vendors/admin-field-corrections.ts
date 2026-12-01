@@ -616,14 +616,17 @@ export async function fetchAllPages<T>(
 }
 
 /**
- * Every record the vendor holds, for a record picker: the company, its products and the
- * integrations it holds. Shared by "Field corrections" and "Values under review"
- * (AECI-1238). A failed read leaves the company alone, with `failed` set.
+ * The records a picker offers: the company, its products and its integrations. Shared by
+ * "Field corrections" and "Values under review" (AECI-1238). `held` (Field corrections)
+ * lists the integrations the vendor holds. `hideable` (Values under review, AECI-2315)
+ * also lists every live integration touching one of its products, held or not. A
+ * failed read leaves the company alone, with `failed` set.
  */
 export async function loadCorrectableRecords(
   api: AdminVendorsApi,
   vendorId: string,
   vendorName: string,
+  scope: 'held' | 'hideable' = 'held',
 ): Promise<{ records: CorrectableRecord[]; failed: boolean }> {
   const company: CorrectableRecord = {
     key: `vendor:${vendorId}`,
@@ -634,7 +637,7 @@ export async function loadCorrectableRecords(
   try {
     const [products, integrations] = await Promise.all([
       fetchAllPages((query) => api.listProducts(vendorId, query)),
-      fetchAllPages((query) => api.listIntegrations(vendorId, query)),
+      fetchAllPages((query) => api.listIntegrations(vendorId, { ...query, scope })),
     ]);
     return {
       failed: false,
