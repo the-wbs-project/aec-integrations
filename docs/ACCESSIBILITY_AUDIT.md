@@ -524,3 +524,17 @@ and the raw per-surface JSON.
 **Not reached live:** `/auth/terms`, `/welcome` and the review form need a session, and sign-in does not complete on an agent port. The claim dialog needs a product search to reach its fields. The class wiring on those surfaces is covered by component specs (`terms-accept.component.spec.ts`) and the class-assertion spec (`form-field-classes.spec.ts`).
 
 **Contrast:** `--status-error` is 6.54:1 on white. That is above the 3:1 needed for a non-text boundary or icon (WCAG 1.4.11). The error text stays `--text-primary` on `main`. On the redesign branch (sync 15) the message keeps the redesign recipe (clash 23): 14px at weight 600 in `--status-error`, 6.54:1 on white.
+
+## 13. Product hero scroll region (AECI-2028, 2026-12-01)
+
+**Scope:** the axe rule `scrollable-region-focusable` (WCAG 2.1.1, tag `wcag2a`) on the product page hero. Tags: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`.
+
+**The old failure.** Before AECI-2018 the hero held a category hub. Below `lg` its `<ul class="aec-category-hub">` scrolled sideways and took a tab stop only while a measured `overflowing()` signal was true. The measure ran once after render and then only on `ResizeObserver`, which fires when the box resizes, not when its content widens. A row near its edge could overflow after the measure and stay without a tab stop. The fresh CI seed kept `revit` clear of the edge. A local database other specs had written to did not. AECI-2018 removed the hub on 2026-11-24, so this cannot recur.
+
+**The hero now.** Its one scroll region is the integrations wheel's title list (`.aec-wheel-list`, `max-height: 22.5rem`). It holds buttons, so a keyboard reaches its content. No seed product has enough categories to make it scroll. `product-hero-wheel.spec.ts` therefore caps its height in the test and asserts it scrolls before axe runs, at 1440px and 390px. With the buttons made unfocusable, that check reports `scrollable-region-focusable`, so it is a real guard.
+
+| Surface | Where | Scrolls | axe violations |
+|---|---|---|---|
+| `fixture-long-list`, list open, height capped | local, 1440px and 390px | yes | 0 |
+| `procore`, list closed and open | production `312c6ace`, 390px | yes, 23 entries | 0 |
+| `autodesk-construction-cloud`, list closed and open | production `312c6ace`, 390px | yes, 26 entries | 0 |

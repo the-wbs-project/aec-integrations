@@ -504,6 +504,33 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
     expect((await axe()).violations, 'card open').toEqual([]);
   });
 
+  // AECI-2028. The title list is the hero's one scroll region (`.aec-wheel-list`,
+  // `max-height: 22.5rem`). No seed product has enough categories to fill it, so the
+  // list never scrolled in CI or locally, and axe never saw it scroll. The old category
+  // hub failed `scrollable-region-focusable` only once a dirty local database pushed it
+  // past its edge. So the test caps the height itself: the list scrolls on any data,
+  // and axe checks a keyboard can still reach its content.
+  for (const width of [1440, 390]) {
+    test(`the title list stays keyboard-reachable while it scrolls at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.goto(`/products/${LONG}`);
+      await live(page);
+      await page.addStyleTag({ content: '.aec-wheel-list { max-height: 4rem !important; }' });
+      await page.getByTestId('product-hero-wheel-title').click();
+      const list = page.getByRole('list', { name: 'Jump to a category' });
+      await expect(list).toBeVisible();
+      const scrolls = await list.evaluate((el) => el.scrollHeight > el.clientHeight);
+      expect(scrolls, 'the list scrolls').toBe(true);
+      const results = await new AxeBuilder({ page })
+        .include('aec-hero-band')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+      expect(results.violations).toEqual([]);
+    });
+  }
+
   for (const width of [1440, 390, 375, 320]) {
     test(`the hero has no axe violations at ${width}px (WCAG 2.2 AA)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1000 });
