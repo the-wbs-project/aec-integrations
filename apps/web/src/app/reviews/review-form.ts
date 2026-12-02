@@ -178,6 +178,15 @@ export class ReviewForm {
     'focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
   /** The rail's guide link, on the same recipe. */
   protected readonly docsLinkClass = `mt-2 ${this.inlineLinkClass}`;
+  /** The agreement line by the submit button (AECI-2330), in the hint's style. From `sm` it
+   *  takes the row's spare width, so the button keeps its width and never wraps. */
+  protected readonly agreementLineClass = `${FIELD_HINT_CLASS} sm:flex-1`;
+  /** The two links in the agreement line by the submit button (AECI-2330): in-text links
+   *  at the hint's size, so they keep the inline-text exception to the target-size rule. */
+  protected readonly agreementLinkClass =
+    'inline-flex items-center gap-1 text-(--accent-primary) underline underline-offset-2 ' +
+    'hover:text-(--accent-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 ' +
+    'focus-visible:outline-(--accent-primary)';
 
   /** Absolute path to this (auth-gated) review form — the `?return=` target the
    *  sign-in pop-up threads into `/auth/login` so the visitor lands back here

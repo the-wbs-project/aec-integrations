@@ -2,24 +2,24 @@
 title: Review Guidelines
 version: 1.1
 effective_date:
-last_updated: December 1, 2026
-counsel_approved_by: pending sign-off
-counsel_approved_on: pending sign-off
+last_updated: December 2, 2026
+counsel_approved_by: not approved; final attorney read waived by Chris Walton (ruling 78)
+counsel_approved_on: not approved; waived December 2, 2026
 linear_issue: AECI-308
 ---
 
-> **Draft, pending legal review.** This document is a draft and is not yet in force. The version approved by counsel takes effect on its published effective date.
+> **Draft.** This document is a draft and is not yet in force. It takes effect on its published effective date.
 
-Reviews are the heart of AEC Integrations. They help architecture, engineering, and construction teams understand how an integration behaves in practice, both how well the product works and what onboarding is really like. An integration is a listing of how two products connect. A review is of an integration, and it rates each product's part in it. These guidelines explain what makes a valid review, what is not allowed, and how moderation works. By submitting a review you agree to these guidelines and to our [Terms of Service](/legal/terms).
+Reviews are the heart of AEC Integrations. They help architecture, engineering, and construction teams understand how a product behaves in practice, both how well it works and what onboarding is really like. A review is of one product. You may write one review of each product, and you add to it later with an update, as described under Updating your review. These guidelines explain what makes a valid review, what is not allowed, and how moderation works. By submitting a review you agree to these guidelines and to our [Terms of Service](/legal/terms).
 
 ## What makes a good review
 
 A valid review is **first-hand, specific, and honest**:
 
-- Write about an integration you have actually used. Describe what you were trying to do, what worked, and what didn't.
+- Write about a product you have actually used. Describe what you were trying to do, what worked, and what didn't.
 - Separate the two things we ask about: how well the **product** performs, and what the **onboarding** experience was like. They are different, and both matter.
 - Be concrete. "The sync dropped custom parameters on round-trip" helps a reader far more than "it's bad".
-- Do not review a product your employer makes or competes with. Disclose any other relationship that could color your view, for example if you are a reseller, a consultant, or a former employee. A disclosed relationship of that kind does not bar your review; working for the vendor or a competitor does.
+- Do not review a product your employer makes or competes with. Disclose any other relationship that could color your view, for example if you are a reseller, a consultant, or a former employee. Say so in the text of your review. A disclosed relationship of that kind does not bar your review; working for the vendor or a competitor does.
 
 ## What is not allowed
 
@@ -37,7 +37,7 @@ We apply these rules the same way to every review whatever its rating, and we ke
 
 ## Moderation process
 
-Every submitted review enters a moderation queue before it is published. An update to a published review goes through the same moderation before it is published. We apply automated anti-abuse and content checks and human review against these guidelines. We may approve a review, decline it, or ask for clarification, at our discretion. Approved reviews are published as the **opinion of the reviewer**; they are not statements of fact by the operator and are not our endorsement (see our [Terms of Service](/legal/terms)).
+Every submitted review enters a moderation queue before it is published. An update to a published review goes through the same moderation before it is published. We apply automated anti-abuse and content checks and human review against these guidelines. We may approve a review, decline it, or ask for clarification, at our discretion. Approved reviews are published as the **opinion of the reviewer**; they are not statements of fact by the operator and are not our endorsement (see our [Terms of Service](/legal/terms)). A published review shows its title, its date, its two ratings and its text, and your role, your years using the product and whether you would recommend it, if you gave them. Apart from what you write, it never shows your name, your email address or your firm.
 
 We may remove a published review at any time if it later appears to breach these guidelines, or redact the part that breaches them, for example personal data or confidential information. We never reword a review. Where a part cannot be removed without changing the meaning, we remove the whole review instead. We may also suspend the ability to submit reviews where we detect abuse. We aim to be fair and consistent, but we do not guarantee that any particular review will be published or kept online.
 
@@ -52,7 +52,7 @@ You may add a dated update to a review of yours that we have published, for exam
 
 ## Vendor responses
 
-The vendor of each product in a reviewed integration may post one public response to each published review. Any company that has claimed its product may reply, on any plan. Whether a company replies never affects whether a review is published or how a product ranks.
+The vendor of the reviewed product may post one public response to each published review. Any company that has claimed its product may reply, on any plan. Whether a company replies never affects whether a review is published or how a product ranks.
 
 - **Labeled.** A response appears after the review text, in its own panel labeled "Response from" the company's name, with the date it was published. It is never mixed with the reviewer's words.
 - **Moderated before publication.** We check every response against these guidelines before anyone sees it. An edited response goes back through moderation and is hidden until we approve the change.
