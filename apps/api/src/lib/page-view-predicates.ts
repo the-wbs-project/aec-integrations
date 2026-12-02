@@ -149,6 +149,24 @@ export const OPERATOR_PAIR_MATCH = sql`exists (
   )`;
 
 /**
+ * "This row's visitor pair is one that some operator row carries, at any time"
+ * (AECI-1463). A necessary condition for {@link OPERATOR_PAIR_MATCH}, never a
+ * replacement for it: it ignores the lookback window, so it is a superset.
+ *
+ * It exists so a counting read can find the few rows that might be internal
+ * without running the correlated retro-join on every row. The read still decides
+ * with {@link NOT_INTERNAL}. The subquery is uncorrelated, so SQLite runs it once
+ * over `page_views_operator_pair_idx`, and it binds no parameters.
+ *
+ * A NULL `user_agent_hash` or `cf_asn` makes this NULL, not TRUE. That is safe
+ * only as an `OR` beside the path and flag halves, which catch every internal
+ * row that has no pair. A NULL pair never matches {@link OPERATOR_PAIR_MATCH}.
+ */
+export const OPERATOR_PAIR_CANDIDATE = sql`(${pageViews.userAgentHash}, ${pageViews.cfAsn}) in (
+    select op.user_agent_hash, op.cf_asn from ${pageViews} as op where op.is_operator = 1
+  )`;
+
+/**
  * The path + flag halves WITHOUT the retro-join — the population the digest
  * counted before AECI-683.
  *
