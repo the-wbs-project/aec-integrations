@@ -73,6 +73,7 @@ import { EVIDENCED_PAIR_ANCHOR, EVIDENCED_PAIR_ENTITY_TYPE } from '../lib/integr
 import type { SyncServicePairCandidate } from '../lib/integration-twins';
 import { publicSiteBase } from '../lib/public-urls';
 import { integrationCountRecomputeStmt } from '../lib/recompute-counts';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import {
   isSyncServicePairRaceError,
   syncServicePairCreateRefusal,
@@ -246,6 +247,8 @@ export function createCreateSyncServicePairHandler(
       ...audits.map((entry) => auditInsert(db, vendorAuditEntry(c, entry))),
       // Last: all three counts over the row as this batch leaves it.
       ...productIds.map((productId) => integrationCountRecomputeStmt(db, productId)),
+      // AECI-2257: the stored taxonomy term counts, in the same batch.
+      ...taxonomyCountRecomputeStmts(db),
     ];
     try {
       await db.batch(stmts as BatchTuple);

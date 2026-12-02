@@ -41,6 +41,7 @@ import { createProductDetailHandler, createProductsListHandler } from './product
 import { resolveClaimTarget } from './requests';
 import { createSlugRedirectResolveHandler } from './slug-redirects';
 import { createTaxonomyDetailHandler } from './taxonomy-detail';
+import { recomputeTaxonomyCounts } from '../lib/taxonomy-counts';
 import { createVendorDetailHandler, createVendorsListHandler } from './vendors';
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -323,6 +324,8 @@ describe('a hidden listing renders on no public read (AECI-1238)', () => {
   });
 
   it('a term page lists and counts visible products only', async () => {
+    // AECI-2257: the count is stored. The hide's own batch recomputes it.
+    await recomputeTaxonomyCounts(t.db);
     const res = await get(
       '/api/categories/:slug',
       '/api/categories/pm',

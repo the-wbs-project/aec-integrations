@@ -1512,6 +1512,20 @@ async function main() {
     d1Write(target, `${sql}\n`, scratch, `counts-${i}`);
   }
 
+  // AECI-2257: the stored taxonomy term counts count live integrations too. Run the
+  // same recompute the API batches carry, from the seed file pinned to it, once the
+  // tier has migration 0140's columns.
+  const hasStoredTermCounts =
+    d1Read(
+      target,
+      `SELECT name FROM pragma_table_info('taxonomy_categories') WHERE name = 'product_count'`,
+    ).length > 0;
+  if (hasStoredTermCounts) {
+    console.log('Recomputing the stored taxonomy term counts…');
+    const recount = readFileSync(join(REPO_ROOT, 'apps/api/seed/taxonomy-counts.sql'), 'utf8');
+    d1Write(target, recount, scratch, 'taxonomy-counts');
+  }
+
   // ─── 8. Verify ─────────────────────────────────────────────────────────────
   const sentinelAfter = readSentinel(target);
   const sentinelIntact =

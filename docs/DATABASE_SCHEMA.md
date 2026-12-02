@@ -786,6 +786,8 @@ Closed vocabularies. **Code-managed reference data** — the vocabulary lives in
 
 Guards remain for seed and manual edits, listed in `docs/API_CONTRACTS.md` §3.2: a build-time slug/`slugify` round-trip plus description assertion (`apps/api/src/test/taxonomy-seed-slugs.spec.ts`), the runtime `taxonomy_missing_description` data-quality check, and `displayOrderAsc`. The signal for a drifted vocabulary is `aeci.api.promote.skipped` tagged `kind:category`, `audience` or `phase` (`docs/OBSERVABILITY.md`).
 
+**Stored term counts (AECI-2257, migration `0143_taxonomy_stored_counts.sql`).** `taxonomy_categories`, `taxonomy_audiences`, `taxonomy_phases` and `taxonomy_trades` each carry `product_count` and `integration_count`. They are derived: visible tagged products, and live integrations with either endpoint tagged, counted once (`integrations` arm only, the X3 gap in `STAGE_1_5_SPEC.md` §13.5). The SQL lives once in `packages/shared/src/taxonomy-counts.ts`. Every catalog writer recomputes all four tables in its own `db.batch`, after its mutation, through `taxonomyCountRecomputeStmts` (`apps/api/src/lib/taxonomy-counts.ts`). The writers are promote, the vendor product PATCH, the admin facet lock, the vendor product create, the proposal accept, integration retire and restore, the vendor integration create, the Sync Service pair create, the pair veto, the listing hide and unhide, and `ops:retract-product`. The integration arm is a `UNION` of the source and target index lookups. An `OR` across the two columns scanned all of `integrations` per term on production. The recompute leaves `updated_at` alone. The migration backfills the columns, and `seed/taxonomy-counts.sql` runs last in `db:seed:local`. `taxonomy-counts.spec.ts` pins both copies to the shared SQL and scans for writers that skip it. The `taxonomy_count_drift` data-quality check is the backstop. These are derived columns, so they carry no audit row (ADR 0022). Before AECI-2257 the list endpoints computed both counts per term per request, and were 82% of all rows read on prod D1.
+
 ### 5.1 `taxonomy_categories`
 
 ```sql
@@ -795,6 +797,8 @@ create table taxonomy_categories (
   name text not null,
   description text,
   display_order integer,
+  product_count integer not null default 0,      -- AECI-2257: stored, see §5 "Stored term counts"
+  integration_count integer not null default 0,  -- AECI-2257
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -811,6 +815,8 @@ create table taxonomy_audiences (
   name text not null,
   description text,
   display_order integer,
+  product_count integer not null default 0,      -- AECI-2257: stored, see §5 "Stored term counts"
+  integration_count integer not null default 0,  -- AECI-2257
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -827,6 +833,8 @@ create table taxonomy_phases (
   name text not null,
   description text,
   display_order integer,
+  product_count integer not null default 0,      -- AECI-2257: stored, see §5 "Stored term counts"
+  integration_count integer not null default 0,  -- AECI-2257
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -846,6 +854,8 @@ create table taxonomy_trades (
   description text not null,   -- non-null: /trades/:slug is an SEO landing page
   display_order integer,
   aliases jsonb,               -- resolver + search metadata: alternate/colloquial names
+  product_count integer not null default 0,      -- AECI-2257: stored, see §5 "Stored term counts"
+  integration_count integer not null default 0,  -- AECI-2257
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

@@ -104,6 +104,7 @@ import { activeHidesAmong, fieldHideActionPrefix, hideClearStatements } from '..
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { isVendorHeld, ONE_ROW } from '../lib/integration-claims';
 import { retireSlugs, type LocatedRetireRow } from '../lib/retire-target';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { pairCacheTag } from './promote-pair';
 import {
@@ -701,6 +702,8 @@ export function createSetFieldOverrideHandler(
       ...correctionWrites(db, body.entityType, body.entityId, field, value, now, facet, facetWrite),
       ...audits.map((entry) => auditInsert(db, entry)),
       ...hideClear.stmts,
+      // AECI-2257: a facet lock rewrites the joins, so the stored term counts move.
+      ...(facet ? taxonomyCountRecomputeStmts(db) : []),
     ];
     try {
       await db.batch(stmts as BatchTuple);

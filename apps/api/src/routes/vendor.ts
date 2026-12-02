@@ -170,6 +170,7 @@ import { productEditRecrawl, symmetricDifference, vendorProfileRecrawl } from '.
 import { fetchAuthUserEmails } from '../lib/supabase-admin';
 import { inviteResendState, liveInvitesFor } from '../lib/vendor-seat-invites';
 import { connectorCatalogManagedBy } from '../lib/vendor-connector-catalog';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import {
   afterVendorWrite,
   AUDIT_SOURCE,
@@ -1543,6 +1544,9 @@ export function createUpdateVendorProductHandler(
       }
     });
     stmts.push(auditInsert(db, vendorAuditEntry(c, auditEntry)), ...hideClear.stmts);
+    // AECI-2257: a facet rewrite moves the stored taxonomy term counts. Last, so they
+    // are computed over the joins as this batch leaves them.
+    if (facetIds.some((ids) => ids !== null)) stmts.push(...taxonomyCountRecomputeStmts(db));
     try {
       await db.batch(stmts as BatchTuple);
     } catch (error) {

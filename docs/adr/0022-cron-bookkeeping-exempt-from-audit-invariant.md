@@ -417,7 +417,8 @@ Exempt (derived, log-class, ledger and service-log writes):
 `notification_sends` · `ownership_sync_deliveries` · `page_view_classifications` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
 `recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · the `recompute-counts` job's
-count columns · the Algolia sync watermark · the `sitemap:*` KV keys.
+count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
+`taxonomy_*` facet tables, AECI-2257) · the Algolia sync watermark · the `sitemap:*` KV keys.
 
 `vendor_activity_daily` (AECI-1211, the per-vendor roll-up beside `user_activity_daily`) and the
 `sitemap:*` KV keys were listed in `CLAUDE.md` but had no amendment here; this entry records them.

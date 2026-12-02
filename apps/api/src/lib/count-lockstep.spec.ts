@@ -21,6 +21,7 @@ import { drizzleDriftCounter, drizzlePromotedIds } from './algolia-drift-deps';
 import { buildIntegrationRequests } from './algolia-sync';
 import { algoliaVendorConfig, type RawAlgoliaVendorRow } from './algolia-transforms';
 import { categoryTermConfig, vendorListConfig } from './drizzle-helpers';
+import { recomputeTaxonomyCounts } from './taxonomy-counts';
 import { loadOwnedIntegrations } from './vendor-owned-integrations';
 import {
   computeIntegrationsAdded30d,
@@ -665,9 +666,11 @@ export const LOCKSTEP_SITES: readonly LockstepSite[] = [
     deletes: true,
   },
   {
+    // AECI-2257: the term counts are stored. The rule moved to the shared SQL, which
+    // every writer's batch, the migration backfill and the seed step run.
     id: 'X3',
-    file: 'src/lib/drizzle-helpers.ts',
-    marker: 'const integrationCountFor',
+    file: '../../packages/shared/src/taxonomy-counts.ts',
+    marker: 'export function termIntegrationCountSql',
     proof: 'executed',
     arms: ['integrations'],
     evidencedReason:
@@ -1063,6 +1066,7 @@ describe('a retired row counts nowhere, on either arm (AECI-1010, AECI-1091 / §
     async (t) => {
       await t.db.insert(taxonomyCategories).values({ id: 'c1', slug: 'erp', name: 'ERP' });
       await t.db.insert(productCategories).values({ productId: ENDPOINT_A, categoryId: 'c1' });
+      await recomputeTaxonomyCounts(t.db);
       const [term] = await t.db.query.taxonomyCategories.findMany({ ...categoryTermConfig });
       // i1 only: the retired r1 is out, and pairs never counted here (the X3 gap).
       expect(term?.integrationCount).toBe(1);
@@ -1430,6 +1434,7 @@ describe('a row touching a hidden product counts nowhere, on either arm (AECI-12
     async (t) => {
       await t.db.insert(taxonomyCategories).values({ id: 'c1', slug: 'erp', name: 'ERP' });
       await t.db.insert(productCategories).values({ productId: ENDPOINT_A, categoryId: 'c1' });
+      await recomputeTaxonomyCounts(t.db);
       const [term] = await t.db.query.taxonomyCategories.findMany({ ...categoryTermConfig });
       expect(term?.integrationCount).toBe(1);
     },

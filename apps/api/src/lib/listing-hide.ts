@@ -49,6 +49,7 @@ import { auditInsert, type BatchStmt } from './audit';
 import type { VendorAuditStamp } from './audit-vendor';
 import { ONE_ROW } from './integration-claims';
 import { integrationCountRecomputeStmts } from './recompute-counts';
+import { taxonomyCountRecomputeStmts } from './taxonomy-counts';
 
 /** Ids per `IN (…)` read. D1 caps bound parameters per query at 100. */
 const ID_CHUNK = 80;
@@ -634,6 +635,8 @@ export function buildHideBatch(db: Db, input: HideBatchInput): ListingBatch {
 
   stmts.push(...audits.map((entry) => auditInsert(db, entry)));
   stmts.push(...integrationCountRecomputeStmts(db, input.recountProductIds));
+  // AECI-2257: a hidden product counts toward no term, and nor do its integrations.
+  stmts.push(...taxonomyCountRecomputeStmts(db));
   return { stmts, audits, rootHideId, productIds: input.cascade.map((p) => p.id) };
 }
 
@@ -804,6 +807,8 @@ export function buildRestoreBatch(db: Db, input: RestoreBatchInput): ListingBatc
 
   stmts.push(...audits.map((entry) => auditInsert(db, entry)));
   stmts.push(...integrationCountRecomputeStmts(db, input.recountProductIds));
+  // AECI-2257: a hidden product counts toward no term, and nor do its integrations.
+  stmts.push(...taxonomyCountRecomputeStmts(db));
   return { stmts, audits, rootHideId: rootHide.id, productIds: restored };
 }
 

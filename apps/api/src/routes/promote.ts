@@ -177,6 +177,7 @@ import { enqueueGscRecrawlUrls } from '../lib/gsc-recrawl-queue';
 import { extensionHostSlugs } from '../lib/product-extensions';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { recomputeProductCounts } from '../lib/recompute-counts';
+import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { markSitemapDirty, splitSitemapTag } from '../lib/sitemap-store';
 import { cacheTagsForPromote, edgeProductSlugs, touchedTradeSlugs } from './promote-cache-tags';
 import { gscRecrawlEntriesForPromote } from './promote-gsc-recrawl-entries';
@@ -4225,6 +4226,12 @@ export async function runPromoteIngest(
   // counting `stmts` after the append would schedule a refresh for a promote that
   // changed nothing.
   const catalogWrites = stmts.length;
+
+  // ── AECI-2257: the stored taxonomy counts, in the same batch as the writes ──
+  // After the snapshot, so `wrote` does not count them. A promote can move a term's
+  // counts through any of its writes (the facet joins, an integration, a cross-table
+  // move), so the recompute runs whole-table on any catalog write.
+  if (catalogWrites > 0) stmts.push(...taxonomyCountRecomputeStmts(db));
 
   // ── AECI-1416: the proposal insert, after the snapshot (see `proposalStmts`) ──
   stmts.push(...proposalStmts);
