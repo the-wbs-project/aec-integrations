@@ -106,6 +106,49 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
     await expect(title).toContainText('Zz Fixture Category Gamma');
   });
 
+  // Both widths wrap "Zz Fixture Category Alpha" to two lines and keep "All integrations"
+  // on one, with the arrows beside the title (the wheel is wider than 260px): a phone, and
+  // the narrow column beside the text at 1024px.
+  for (const width of [480, 1024]) {
+    test(`the arrows stay put when the title wraps, and centre on a one-line title at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/products/${LONG}`);
+      await live(page);
+      const title = page.getByTestId('product-hero-wheel-title');
+      const name = title.locator('.aec-wheel-name');
+      const prev = page.getByTestId('product-hero-wheel-prev');
+      const next = page.getByTestId('product-hero-wheel-next');
+      const lines = async () =>
+        name.evaluate((el) =>
+          Math.round(
+            el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight),
+          ),
+        );
+      const arrowTops = async () => [(await prev.boundingBox())!.y, (await next.boundingBox())!.y];
+
+      await expect(title).toContainText('All integrations');
+      expect(await lines()).toBe(1);
+      const before = await arrowTops();
+      // One line: the arrows are centred on the title block, as they were before the pin.
+      const t = (await title.boundingBox())!;
+      const p = (await prev.boundingBox())!;
+      expect(Math.abs(p.y + p.height / 2 - (t.y + t.height / 2))).toBeLessThanOrEqual(1);
+
+      await next.click();
+      await expect(title).toContainText('Zz Fixture Category Alpha');
+      expect(await lines()).toBe(2);
+      const after = await arrowTops();
+      for (const i of [0, 1]) expect(Math.abs(after[i]! - before[i]!)).toBeLessThanOrEqual(0.5);
+
+      await prev.click();
+      await expect(title).toContainText('All integrations');
+      const back = await arrowTops();
+      for (const i of [0, 1]) expect(Math.abs(back[i]! - before[i]!)).toBeLessThanOrEqual(0.5);
+    });
+  }
+
   test('the title opens a flat A to Z list that jumps, and Escape closes it', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/products/${LONG}`);
