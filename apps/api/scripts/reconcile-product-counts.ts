@@ -19,6 +19,11 @@
  * Scheduled daily, report-only, against staging + production by
  * `.github/workflows/reconcile-counts.yml`.
  *
+ * `--fix` recomputes the drifted products' aggregates and, in the same execute, stamps
+ * their `updated_at` (AECI-2299, {@link fixStatements}). The 08:00 Algolia sync reads
+ * `updated_at` as its watermark, so the stamp is what makes it rewrite each repaired
+ * product's search record. Without it the record kept ranking on the old count.
+ *
  * Usage:
  *   # report-only (exit 1 on drift) against a deployed env — needs CLOUDFLARE_API_TOKEN:
  *   RECONCILE_ENV=staging CLOUDFLARE_API_TOKEN=… pnpm --filter @aeci/api db:reconcile-counts
@@ -58,6 +63,7 @@ import {
   type ProductCountDrift,
   type StoredProductCounts,
 } from '../src/lib/recompute-counts';
+import { recountStatements } from '../src/lib/retract-product';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 // ─── The delivered-edge count, as raw SQL ────────────────────────────────────
@@ -176,6 +182,21 @@ export function recomputeSql(columns: RetiredColumns = MIGRATED): string {
 WHERE "id" IN (__IDS__);`;
 }
 export const RECOMPUTE_SQL = recomputeSql();
+
+/**
+ * The `--fix` statements for the given drifted product ids (AECI-2299): the
+ * {@link recomputeSql} repair, then a `products.updated_at` stamp on the same ids so the
+ * 08:00 watermark sync rewrites each repaired product's search record. The stamp is the
+ * watermark-safe `PRODUCT_FRESHNESS_STAMP_SQL` (`src/lib/retract-product.ts`). The pair
+ * is the retract's own recount (`recountStatements`), so the two cannot drift apart. A
+ * derived write (ADR 0022), so no audit row. Empty for no ids.
+ */
+export function fixStatements(
+  productIds: readonly string[],
+  columns: RetiredColumns = MIGRATED,
+): string[] {
+  return recountStatements({ productIds, recomputeSql: recomputeSql(columns) });
+}
 
 interface RawDriftRow {
   product_id: string;
@@ -338,10 +359,11 @@ function runQuery(target: Target, columns: RetiredColumns): RawDriftRow[] {
   return parseWranglerJson<RawDriftRow>(res.stdout)[0]?.results ?? [];
 }
 
+/** One execute, so the recompute and its freshness stamp land together. */
 function applyFix(target: Target, productIds: string[], columns: RetiredColumns): void {
-  if (productIds.length === 0) return;
-  const inList = productIds.map((id) => `'${id.replace(/'/g, "''")}'`).join(', ');
-  const sql = recomputeSql(columns).replace('__IDS__', inList);
+  const statements = fixStatements(productIds, columns);
+  if (statements.length === 0) return;
+  const sql = statements.join('\n');
   const res = spawnSync(
     'wrangler',
     ['d1', 'execute', target.db, ...target.flags, '--command', sql],
@@ -457,6 +479,9 @@ export async function main(argv: string[]): Promise<number> {
     const ids = [...new Set(drift.map((d) => d.productId))];
     console.log(`Repairing ${ids.length} product(s) with --fix…`);
     applyFix(target, ids, columns);
+    console.log(
+      `Stamped updated_at on ${ids.length} product(s): the next search sync rewrites their records.`,
+    );
     drift = evaluateDrift(runQuery(target, columns)); // re-check after repair
   }
 

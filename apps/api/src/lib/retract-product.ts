@@ -1407,8 +1407,10 @@ export function parseEdgeScope(rows: readonly EdgeScopeRow[]): EdgeScope {
  * count expression of its own. It recomputes the review aggregates too, which a retract
  * cannot move. A derived write (ADR 0022), so no audit row. Not guarded: the edge
  * deletes before it are not guarded either, so the counts follow what was written.
+ * AECI-2299: the reconciler's `--fix` runs these same two statements on the products
+ * it repairs, so a count repair refreshes search the same way.
  */
-function recountStatements(recount: ProductDeleteArgs['recount']): string[] {
+export function recountStatements(recount: ProductDeleteArgs['recount']): string[] {
   if (!recount || recount.productIds.length === 0) return [];
   const ids = recount.productIds.map((id) => sqlLiteral(id)).join(', ');
   return [
