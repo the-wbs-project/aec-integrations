@@ -43,15 +43,20 @@
         Search by email address
       </label>
       <div class="flex flex-wrap items-center gap-2">
-        <input
-          id="admin-subscribers-search"
-          type="search"
-          [value]="searchDraft()"
-          (input)="onSearchInput($event)"
-          i18n-placeholder="@@admin.subscribers.search.placeholder"
-          placeholder="Email, or part of one"
-          [class]="searchInputClass"
-        />
+        <!-- AECI-2329: a fixed 16rem wrapper, as on /admin/users. The field sat in a
+             shrink-to-fit group with a zero flex basis, so it could collapse to its
+             padding, and axe failed target-size on it in some runs. -->
+        <div class="w-64 max-w-full">
+          <input
+            id="admin-subscribers-search"
+            type="search"
+            [value]="searchDraft()"
+            (input)="onSearchInput($event)"
+            i18n-placeholder="@@admin.subscribers.search.placeholder"
+            placeholder="Email, or part of one"
+            [class]="searchInputClass"
+          />
+        </div>
         <button
           aecButton
           variant="secondary"
