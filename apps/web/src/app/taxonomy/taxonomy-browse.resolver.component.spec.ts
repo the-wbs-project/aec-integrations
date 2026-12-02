@@ -171,13 +171,56 @@ describe('categoryBrowseResolver — server path', () => {
       // (AECI-546); only trades can ever resolve it to `true`.
       noindex: false,
     });
+    // Both fixture products share one vendor: its tag is pushed once (AECI-2055).
     expect(ctx.embedded).toEqual([
       { type: 'product', slug: 'procore-platform' },
       { type: 'product', slug: 'autodesk-build' },
+      { type: 'vendor', slug: 'procore' },
     ]);
 
     const stateKeys = JSON.parse(transferState.toJson());
     expect(stateKeys['aeci.taxonomy-browse:category:project-management']).toEqual(term);
+  });
+
+  // AECI-2055 — a card shows its vendor's name, so a vendor rename must reach the page.
+  it('embeds one vendor tag per distinct vendor, and none for a product with no vendor', async () => {
+    const other = {
+      ...buildProduct('bluebeam-revu', '00000000-0000-4000-8000-000000020003'),
+      vendor: {
+        id: '00000000-0000-4000-8000-000000010002',
+        slug: 'bluebeam',
+        name: 'Bluebeam',
+        logo_url: null,
+      },
+    };
+    const orphan = {
+      ...buildProduct('no-vendor', '00000000-0000-4000-8000-000000020004'),
+      vendor: null,
+    };
+    const term = buildTerm({
+      products: [
+        buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001'),
+        other,
+        orphan,
+        buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
+      ],
+    });
+    const ctx = createRequestContext(buildClient(async () => term));
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+    });
+
+    await run();
+
+    expect(ctx.embedded.filter((e) => e.type === 'vendor')).toEqual([
+      { type: 'vendor', slug: 'procore' },
+      { type: 'vendor', slug: 'bluebeam' },
+    ]);
+    expect(ctx.embedded.some((e) => e.type === 'vendor' && 'lead' in e)).toBe(false);
   });
 
   // AECI-803 — the browse grid is paginated, so page 2+ self-canonicalises rather

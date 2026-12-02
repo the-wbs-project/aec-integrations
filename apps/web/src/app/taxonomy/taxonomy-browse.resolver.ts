@@ -23,7 +23,8 @@
  *      (SSR runtime emits a real HTTP 404 + `NOT_FOUND_TTL`), set noindex meta,
  *      return `null` so the page renders the inline NotFound panel.
  *   3. On success → set browse meta; push `product:{slug}` for every product
- *      shown onto `ctx.embedded` so `Cache-Tag` covers data-derived
+ *      shown, then `vendor:{slug}` once per vendor on a card (AECI-2055), onto
+ *      `ctx.embedded` so `Cache-Tag` covers data-derived
  *      dependencies. Store the term and the grid page in `TransferState`
  *      (the grid page only on success). The gateway writes the
  *      arrival from the path (AECI-1297), so nothing here records a view.
@@ -256,6 +257,15 @@ function createTaxonomyBrowseResolver(kind: TaxonomyKind): ResolveFn<TaxonomyTer
     for (const product of term.products) {
       ctx.embedded.push({ type: 'product', slug: product.slug });
     }
+    // AECI-2055: each card shows its vendor's name, so a vendor rename, which purges
+    // `vendor:{slug}` alone, must reach this page too. Not a lead vendor: when the list
+    // is over Cloudflare's limits these are cut before any `product:` tag, and the page
+    // is still stored, on its short TTL (`composeCacheTags`, AECI-2025).
+    const vendorSlugs = new Set<string>();
+    for (const product of term.products) {
+      if (product.vendor) vendorSlugs.add(product.vendor.slug);
+    }
+    for (const slug of vendorSlugs) ctx.embedded.push({ type: 'vendor', slug });
 
     // Stored only now that the term exists, so a 404 page serializes no listing.
     storeIndexPage(transferState, gridPage);
