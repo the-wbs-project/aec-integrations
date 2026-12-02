@@ -22,8 +22,9 @@
  *      `applyRetiredSlugRedirect` below). Otherwise set `RESPONSE_INIT.status = 404`
  *      (SSR runtime emits a real HTTP 404 + `NOT_FOUND_TTL`), set noindex meta,
  *      return `null` so the page renders the inline NotFound panel.
- *   3. On success → set browse meta; push `product:{slug}` for every product
- *      shown, then `vendor:{slug}` once per vendor on a card (AECI-2055), onto
+ *   3. On success → set browse meta; push `product:{slug}` for every card on
+ *      the grid page shown (not every product in the term, AECI-2056), then
+ *      `vendor:{slug}` once per vendor on those cards (AECI-2055), onto
  *      `ctx.embedded` so `Cache-Tag` covers data-derived
  *      dependencies. Store the term and the grid page in `TransferState`
  *      (the grid page only on success). The gateway writes the
@@ -49,9 +50,14 @@ import {
 } from '@angular/core';
 import { Router, type ParamMap, type ResolveFn } from '@angular/router';
 
+import type { ProductListItem } from '@aeci/shared';
 import { isPublishedTrade } from '@aeci/shared/api/trade-publish';
 
-import { fetchIndexPage, storeIndexPage } from '../shared/paginated-index/paginated-index.resolver';
+import {
+  fetchIndexPage,
+  storeIndexPage,
+  type IndexPageHit,
+} from '../shared/paginated-index/paginated-index.resolver';
 
 import { taxonomyBrowseIndexRequest } from './taxonomy-browse.config';
 
@@ -135,6 +141,30 @@ function redirectQuery(params: ParamMap): string {
   }
   const query = kept.toString();
   return query ? `?${query}` : '';
+}
+
+/**
+ * Pushes a `product:{slug}` tag for each card on the prefetched grid page, then one
+ * `vendor:{slug}` per distinct vendor on those cards (AECI-2055). Not lead vendors:
+ * a card prints the vendor's name only, so when a list is over Cloudflare's limits
+ * these are cut first and the page is still stored, on its short TTL (AECI-2025).
+ *
+ * The body is the `/api/products` page the client will be served from
+ * `TransferState`, so the tags name exactly the cards the HTML draws. A failed
+ * prefetch (`null`) pushes nothing: the SSR HTML then draws no card, and the client
+ * fetches the grid on hydration. The body is read defensively because the fetch
+ * types it `unknown`; an item without a string slug is skipped.
+ */
+function pushGridCardTags(ctx: AeciRequestContext, hit: IndexPageHit | null): void {
+  const data = (hit?.body as { data?: unknown } | null | undefined)?.data;
+  if (!Array.isArray(data)) return;
+  const vendorSlugs = new Set<string>();
+  for (const item of data as ReadonlyArray<Partial<ProductListItem> | null>) {
+    if (typeof item?.slug !== 'string') continue;
+    ctx.embedded.push({ type: 'product', slug: item.slug });
+    if (typeof item.vendor?.slug === 'string') vendorSlugs.add(item.vendor.slug);
+  }
+  for (const slug of vendorSlugs) ctx.embedded.push({ type: 'vendor', slug });
 }
 
 /**
@@ -251,21 +281,15 @@ function createTaxonomyBrowseResolver(kind: TaxonomyKind): ResolveFn<TaxonomyTer
 
     applyBrowseMeta(meta, kind, term, canonical);
 
-    // Embedded cache-tag entities — every product rendered in the grid. Per
-    // CACHE_STRATEGY.md §3 a browse page "lists every product matching the
-    // facet → tag each", so editing any shown product purges this page.
-    for (const product of term.products) {
-      ctx.embedded.push({ type: 'product', slug: product.slug });
-    }
-    // AECI-2055: each card shows its vendor's name, so a vendor rename, which purges
-    // `vendor:{slug}` alone, must reach this page too. Not a lead vendor: when the list
-    // is over Cloudflare's limits these are cut before any `product:` tag, and the page
-    // is still stored, on its short TTL (`composeCacheTags`, AECI-2025).
-    const vendorSlugs = new Set<string>();
-    for (const product of term.products) {
-      if (product.vendor) vendorSlugs.add(product.vendor.slug);
-    }
-    for (const slug of vendorSlugs) ctx.embedded.push({ type: 'vendor', slug });
+    // Embedded cache-tag entities: the products on the grid page shown, and their
+    // vendors (CACHE_STRATEGY.md §3 rule 2, AECI-2056). Before AECI-2056 this tagged
+    // every product in the term, read off `term.products`. A term past about 520
+    // products could not carry that list, so it went uncached, every `?page=N` with
+    // it (rule 11). A write to a product off this page changes this HTML only when it
+    // moves that product onto the page by sort, and that waits for the 5-minute TTL
+    // (rule 2). A product JOINING the term reaches the page through the page's own
+    // `{kind}:{slug}` tag, which every membership write purges.
+    pushGridCardTags(ctx, gridPage);
 
     // Stored only now that the term exists, so a 404 page serializes no listing.
     storeIndexPage(transferState, gridPage);

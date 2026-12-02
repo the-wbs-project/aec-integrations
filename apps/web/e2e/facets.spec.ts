@@ -493,7 +493,7 @@ test.describe('/categories/:slug — locked-kind facet sidebar (AECI-143 / AECI-
     expect(qp(page).get('category_id'), 'the locked dimension must stay out of the URL').toBeNull();
   });
 
-  test('a filtered browse URL serves identical §4 cache headers and tags (AECI-189 AC6)', async ({
+  test('a filtered browse URL serves identical §4 cache headers and term tags (AECI-189 AC6)', async ({
     request,
   }) => {
     const term = await firstCategoryTerm(request);
@@ -520,16 +520,25 @@ test.describe('/categories/:slug — locked-kind facet sidebar (AECI-143 / AECI-
       expect(cacheTag, `${url} Cache-Tag must include the entity tag`).toContain(
         `category:${term!.slug}`,
       );
-      if (term!.product_count > 0) {
-        // The resolver embeds product:{slug} tags from the TERM's products (a
-        // superset of any filtered grid), so they appear filtered or not.
-        expect(cacheTag, `${url} Cache-Tag must embed product tags`).toContain('product:');
-      }
       tags.push(cacheTag);
     }
 
-    // Facets live in the cache KEY, never the tag — a filtered browse page
-    // shares the unfiltered page's purge tag set, byte for byte.
-    expect(tags[0]).toBe(tags[1]);
+    // AECI-2056: the page tags the cards its grid page draws, so the unfiltered
+    // page carries product tags and the filtered one (a synthetic audience, so an
+    // empty grid) carries none.
+    if (term!.product_count > 0) {
+      expect(tags[0], "the unfiltered page must embed its cards' product tags").toContain(
+        'product:',
+      );
+    }
+    // Facets live in the cache KEY: the term's own tags are the same on both, so a
+    // membership purge (`category:{slug}`) reaches every filtered variant.
+    const termTags = (header: string) =>
+      header
+        .split(',')
+        .map((t) => t.trim())
+        .filter((t) => !t.startsWith('product:') && !t.startsWith('vendor:'))
+        .sort();
+    expect(termTags(tags[1])).toEqual(termTags(tags[0]));
   });
 });
