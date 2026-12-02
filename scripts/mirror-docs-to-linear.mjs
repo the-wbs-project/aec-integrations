@@ -32,7 +32,8 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isEntryPoint } from './lib/is-entry-point.mjs';
 
 export const LINEAR_GRAPHQL_URL = 'https://api.linear.app/graphql';
 export const MAPPING_PATH = 'docs/linear-docs.json';
@@ -416,6 +417,6 @@ async function main(argv, env) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   await main(process.argv.slice(2), process.env);
 }

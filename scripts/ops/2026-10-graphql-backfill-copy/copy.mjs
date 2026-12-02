@@ -34,8 +34,9 @@ import { createHash, createHmac } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { dirname, join, relative, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { isEntryPoint } from '../../lib/is-entry-point.mjs';
 
 const ACCOUNT = '004dc1af737b22a8aa83b3550fa9b9d3';
 const HOST = `${ACCOUNT}.r2.cloudflarestorage.com`;
@@ -331,7 +332,7 @@ async function pruneSource(flag, name) {
 }
 
 // Run only as a script, so the signing and counting can be imported and checked.
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   const commands = {
     inventory,

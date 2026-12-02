@@ -48,6 +48,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
+
 const WEB_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = join(WEB_ROOT, '..', '..');
 
@@ -320,15 +322,6 @@ function main() {
   }
 }
 
-/**
- * Run only when called as a script, not when the spec imports it. Node resolves
- * symlinks in `import.meta.url` but not in `process.argv[1]`, so both sides are
- * compared as real paths. Comparing them raw made the script do nothing and exit
- * 0 when reached through a symlinked folder, such as macOS `/tmp` (AECI-2273).
- */
-function isEntryPoint() {
-  if (!process.argv[1]) return false;
-  return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
-}
-
-if (isEntryPoint()) main();
+// Run only when called as a script, not when the spec imports it. The shared helper
+// compares real paths, so a symlinked folder still runs the script (AECI-2273, AECI-2274).
+if (isEntryPoint(import.meta.url)) main();

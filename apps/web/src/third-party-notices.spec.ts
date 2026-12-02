@@ -30,6 +30,7 @@ import {
  */
 const WEB_ROOT = join(__dirname, '..');
 const SCRIPT = join(WEB_ROOT, 'scripts', 'build-third-party-notices.mjs');
+const ENTRY_POINT_HELPER = join(WEB_ROOT, '..', '..', 'scripts', 'lib', 'is-entry-point.mjs');
 const PUBLIC_NOTICES = readFileSync(join(WEB_ROOT, 'public', 'third-party-notices.txt'), 'utf8');
 
 const MIT = 'The MIT License\n\nCopyright (c) 2026 Google LLC.\n\nPermission is hereby granted.';
@@ -247,10 +248,16 @@ describe('the hand-written notices', () => {
 });
 
 describe('the build step', () => {
-  /** A copy of the web folder layout the script expects, with no build output. */
+  /**
+   * A copy of the repo layout the script expects, with no build output: the web folder
+   * at `apps/web`, and the shared entry-point helper it imports at `scripts/lib`.
+   */
   function fixture(): string {
-    const root = mkdtempSync(join(tmpdir(), 'aeci-notices-build-'));
-    mkdirSync(join(root, 'scripts'));
+    const repo = mkdtempSync(join(tmpdir(), 'aeci-notices-build-'));
+    mkdirSync(join(repo, 'scripts', 'lib'), { recursive: true });
+    copyFileSync(ENTRY_POINT_HELPER, join(repo, 'scripts', 'lib', 'is-entry-point.mjs'));
+    const root = join(repo, 'apps', 'web');
+    mkdirSync(join(root, 'scripts'), { recursive: true });
     mkdirSync(join(root, 'public'));
     mkdirSync(join(root, 'dist', 'browser'), { recursive: true });
     copyFileSync(SCRIPT, join(root, 'scripts', 'build-third-party-notices.mjs'));
