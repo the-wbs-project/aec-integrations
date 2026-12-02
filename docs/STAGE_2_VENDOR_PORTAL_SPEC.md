@@ -301,7 +301,8 @@ key", so re-saving an unchanged trade set does not purge the sitemap for nothing
 deliberately _tighter_ than promote's, which cannot cheaply diff (its response echoes only the
 trades that were set) and so purges every trade on the product. Both purge a superset of what is
 stale; the rule is shared, the trigger is not. A trade the product already carried needs no
-explicit tag, because `/trades/{slug}` embeds a `product:{slug}` tag for every product it lists.
+explicit tag, because `/trades/{slug}` embeds a `product:{slug}` tag for every product card it draws
+(AECI-2056: the grid page shown, not the whole term). A product off that page shows nothing there.
 
 **Carried over from promote after all (AECI-944, 2026-09-14).** This paragraph used to read:
 "_Not carried over from promote, deliberately: the IndexNow / Google submission that

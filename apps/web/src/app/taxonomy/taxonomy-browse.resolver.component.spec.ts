@@ -78,6 +78,20 @@ function buildClient(
   return { request: vi.fn(request) as ServerApiClient['request'] };
 }
 
+/** A `/api/products` grid page, the shape the browse grid prefetches (AECI-746). */
+function gridPage(
+  data: ReadonlyArray<ProductListItem>,
+  page = 1,
+  total = data.length,
+): { data: ReadonlyArray<ProductListItem>; page: number; perPage: number; total: number } {
+  return { data, page, perPage: 24, total };
+}
+
+/** Answers the grid prefetch with `grid` and every other read with `term`. */
+function answerFor(path: string, term: unknown, grid: unknown): unknown {
+  return path.startsWith('/api/products') ? grid : term;
+}
+
 function buildRouteSnapshot(
   slug: string,
   queryParams: Record<string, string> = {},
@@ -138,15 +152,14 @@ function setup(opts: {
 describe('categoryBrowseResolver — server path', () => {
   beforeEach(() => TestBed.resetTestingModule());
 
-  it('fetches the term, sets browse meta, embeds product tags, stores in TransferState', async () => {
-    const term = buildTerm({
-      products: [
-        buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001'),
-        buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
-      ],
-    });
+  it("fetches the term, sets browse meta, embeds the grid cards' tags, stores in TransferState", async () => {
+    const term = buildTerm();
+    const grid = gridPage([
+      buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001'),
+      buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
+    ]);
     const setEntityMeta = vi.fn();
-    const ctx = createRequestContext(buildClient(async () => term));
+    const ctx = createRequestContext(buildClient(async (path) => answerFor(path, term, grid)));
     const responseInit = { status: 200 };
 
     const { run, transferState } = setup({
@@ -197,15 +210,15 @@ describe('categoryBrowseResolver — server path', () => {
       ...buildProduct('no-vendor', '00000000-0000-4000-8000-000000020004'),
       vendor: null,
     };
-    const term = buildTerm({
-      products: [
-        buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001'),
-        other,
-        orphan,
-        buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
-      ],
-    });
-    const ctx = createRequestContext(buildClient(async () => term));
+    const grid = gridPage([
+      buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001'),
+      other,
+      orphan,
+      buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
+    ]);
+    const ctx = createRequestContext(
+      buildClient(async (path) => answerFor(path, buildTerm(), grid)),
+    );
     const { run } = setup({
       platform: 'server',
       ctx,
@@ -216,11 +229,102 @@ describe('categoryBrowseResolver — server path', () => {
 
     await run();
 
+    expect(ctx.embedded.filter((e) => e.type === 'product').map((e) => e.slug)).toEqual([
+      'procore-platform',
+      'bluebeam-revu',
+      'no-vendor',
+      'autodesk-build',
+    ]);
     expect(ctx.embedded.filter((e) => e.type === 'vendor')).toEqual([
       { type: 'vendor', slug: 'procore' },
       { type: 'vendor', slug: 'bluebeam' },
     ]);
     expect(ctx.embedded.some((e) => e.type === 'vendor' && 'lead' in e)).toBe(false);
+  });
+
+  // AECI-2056 — a term page tags the cards it draws, not every product in the term.
+  // A term past about 520 products could not carry the whole list, so it went
+  // uncached (`CACHE_STRATEGY.md` §3 rule 11). The tag list is now one grid page
+  // long whatever the term's size.
+  it('tags only the grid page shown, however many products the term holds', async () => {
+    const termProducts = Array.from({ length: 600 }, (_, i) =>
+      buildProduct(`term-product-${i}`, `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`),
+    );
+    const term = buildTerm({ product_count: 600, products: termProducts });
+    const shown = termProducts.slice(24, 48);
+    const ctx = createRequestContext(
+      buildClient(async (path) => answerFor(path, term, gridPage(shown, 2, 600))),
+    );
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/categories/project-management?page=2'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+      queryParams: { page: '2' },
+    });
+
+    await run();
+
+    expect(ctx.embedded).toEqual([
+      ...shown.map((p) => ({ type: 'product', slug: p.slug })),
+      { type: 'vendor', slug: 'procore' },
+    ]);
+  });
+
+  it('tags no card when the grid prefetch failed, because the HTML draws none', async () => {
+    const term = buildTerm({
+      products: [buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001')],
+    });
+    const ctx = createRequestContext(
+      buildClient(async (path) => {
+        if (path.startsWith('/api/products')) {
+          throw new ServerApiError({ status: 500, code: 'INTERNAL_ERROR', message: 'down' });
+        }
+        return term;
+      }),
+    );
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+    });
+
+    expect(await run()).toEqual(term);
+    expect(ctx.embedded).toEqual([]);
+  });
+
+  it('skips a malformed grid item rather than failing the page', async () => {
+    const ctx = createRequestContext(
+      buildClient(async (path) =>
+        answerFor(path, buildTerm(), {
+          data: [
+            null,
+            { slug: 42 },
+            buildProduct('autodesk-build', '00000000-0000-4000-8000-000000020002'),
+          ],
+          page: 1,
+          perPage: 24,
+          total: 3,
+        }),
+      ),
+    );
+    const { run } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+    });
+
+    await run();
+
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'autodesk-build' },
+      { type: 'vendor', slug: 'procore' },
+    ]);
   });
 
   // AECI-803 — the browse grid is paginated, so page 2+ self-canonicalises rather

@@ -69,3 +69,7 @@ Decision 4 keeps "a small sourced logo" on the page's own subject. The product, 
 - The pair-subject and vendor-detail reads select `logo_source` and `sourced_logo_url`. A read without them shows no logo while unclaimed, so the rule fails closed.
 - No new purge is needed. The claim end already purges `vendor:{slug}` and each `product:{slug}` (decision 2), and pair pages carry both products' tags.
 
+
+## Amended 2026-12-02: term pages tag the cards they draw (AECI-2056)
+
+Decided item 1 said each term page embeds `product:{slug}` for every product its term carries. Since AECI-2056 it embeds one for every card on the grid page it draws. A term past about 520 products could not carry the whole list and went uncached (`CACHE_STRATEGY.md` §3 rule 11). Item 1's reasoning still holds on the narrower set. A logo and a claim state show only on a drawn card, and every drawn card is tagged, so a claim end, a removal or an objection still repaints the page at once. A product off the page shows nothing there.

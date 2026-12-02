@@ -279,9 +279,10 @@ export function productEditTags(
   // Why the symmetric difference is safe where the siblings above take the full
   // union: a trade the product ALREADY carried and still carries has an
   // unchanged membership, and `/trades/{slug}` embeds a `product:{slug}` tag for
-  // every product it lists (`taxonomy-browse.resolver.ts` pushes `ctx.embedded`),
-  // so `product:{slug}` — always emitted above — already repaints it for a
-  // content edit. Only a JOIN or a LEAVE needs the explicit trade tag.
+  // every product card it draws (`taxonomy-browse.resolver.ts` pushes `ctx.embedded`;
+  // the grid page shown since AECI-2056), so `product:{slug}` — always emitted above —
+  // already repaints the page that draws it. Only a JOIN or a LEAVE needs the
+  // explicit trade tag.
   const touchedTrades = symmetricDifference(before.trades, after.trades);
   for (const termSlug of touchedTrades) tags.add(`trade:${termSlug}`);
   if (touchedTrades.length > 0) {

@@ -73,7 +73,10 @@
  *     connector in `poweredBySlug`, so both connectors' pages purge.
  *   - A promote that REMOVES a category/audience/phase from a product doesn't purge
  *     that term's browse page: the response echoes only the terms the product now
- *     carries. Those pages fall back to their 5-minute browse TTL. Trades are
+ *     carries. The page that DRAWS the product still repaints, because each card
+ *     is tagged `product:{slug}` and this set always holds the promoted product
+ *     (AECI-2056). The term's other pages and its count fall back to their
+ *     5-minute browse TTL. Trades are
  *     deliberately exempt (`removedTradeSlugs`, above) because their publication
  *     gate makes a removal change the index and sitemap too, not just one page.
  *   - `index:trades` and the `/trades*` `Cache-Tag` emitters shipped with the
