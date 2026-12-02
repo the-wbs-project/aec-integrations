@@ -171,6 +171,7 @@ import { fetchAuthUserEmails } from '../lib/supabase-admin';
 import { inviteResendState, liveInvitesFor } from '../lib/vendor-seat-invites';
 import { connectorCatalogManagedBy } from '../lib/vendor-connector-catalog';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
+import { authoredHashesOnSave, logoUploadInsert } from '../lib/vendor-provenance';
 import {
   afterVendorWrite,
   AUDIT_SOURCE,
@@ -1217,6 +1218,8 @@ export function createUpdateVendorProfileHandler(
       },
     };
 
+    const logoUpload =
+      payload.logo_url !== undefined ? logoUploadInsert(db, vendorId, payload.logo_url) : null;
     try {
       const stmts: BatchStmt[] = [
         // AECI-1237: a lock that landed after the read above aborts the save here.
@@ -1225,6 +1228,8 @@ export function createUpdateVendorProfileHandler(
           .update(vendors)
           .set({ ...writeColumns, ...retained })
           .where(eq(vendors.id, vendorId)),
+        // AECI-1912: the stored logo goes on the vendor's upload list in the same batch.
+        ...(logoUpload ? [logoUpload] : []),
         auditInsert(db, vendorAuditEntry(c, auditEntry)),
         ...hideClear.stmts,
       ];
@@ -1525,6 +1530,14 @@ export function createUpdateVendorProductHandler(
       },
     };
 
+    // AECI-1912: the hash of each authored text the vendor saved, kept on the record so
+    // the removal election outlives the audit rows. Out of `columns`, so the audit diff
+    // stays a record of what the vendor sent.
+    const authoredHashes = await authoredHashesOnSave(columns);
+    const authored = authoredHashes ? { vendorAuthoredHashes: authoredHashes } : {};
+    const logoUpload =
+      payload.logo_url !== undefined ? logoUploadInsert(db, vendorId, payload.logo_url) : null;
+
     // One atomic unit: the column patch, each sent facet's delete+reinsert, and
     // the audit row (§26.1).
     const stmts: BatchStmt[] = [
@@ -1532,8 +1545,10 @@ export function createUpdateVendorProductHandler(
       ...(lockSentinel ? [lockSentinel] : []),
       db
         .update(products)
-        .set({ ...writeColumns, ...retained })
+        .set({ ...writeColumns, ...retained, ...authored })
         .where(eq(products.id, productId)),
+      // AECI-1912: the stored logo goes on the vendor's upload list in the same batch.
+      ...(logoUpload ? [logoUpload] : []),
     ];
     FACETS.forEach((facet, i) => {
       const ids = facetIds[i];

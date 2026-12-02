@@ -9,9 +9,10 @@
  *     The batch opens by re-testing `claim_ended_at` and every update re-tests it, so a
  *     re-seat wins. A co-owned product another claimed vendor holds is skipped: we cannot
  *     tell which vendor wrote its logo. `logo_source = 'admin'` is AECi's and stays.
- *  2. R2. Hashes come from those rows and from the vendor's audit history, because a
- *     replaced upload stays readable. Only `/api/logos/<hash>` paths touch R2, and a hash
- *     goes only when no stored logo references it. An unsaved draft has no record, so it
+ *  2. R2. Hashes come from those rows and from the vendor's upload list
+ *     (`vendor_logo_uploads`, AECI-1912), because a replaced upload stays readable. Only
+ *     `/api/logos/<hash>` paths touch R2, and a hash goes only when no stored logo
+ *     references it. An unsaved draft has no record, so it
  *     cannot be attributed and stays. It was never shown publicly.
  *  3. The purges and the ownership messages, for the whole run.
  *  4. `brand_assets_removed_at`, last, so a failure at any step leaves the company due.
@@ -32,6 +33,7 @@ import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
 import { vendorAuditStamp } from './audit-vendor';
 import { loadProductsClaimedByAnother } from './claimed-vendors';
 import { ONE_ROW } from './integration-claims';
+import { vendorUploadedLogoPaths } from './vendor-provenance';
 
 export const BRAND_ASSET_REMOVAL_RUN_METRIC = 'aeci.brand_assets.removal.run';
 export const BRAND_ASSET_REMOVAL_SOURCE = 'brand-asset-removal';
@@ -251,8 +253,11 @@ export async function deleteUnreferencedLogos(
   return keys.length;
 }
 
-/** Stored logos this vendor set, from its audit history, plus whether an earlier run of
- *  this job already cleared rows (its purges may still be owed). */
+/** Stored logos this vendor set, plus whether an earlier run of this job already cleared
+ *  rows (its purges may still be owed). The record is `vendor_logo_uploads` (AECI-1912).
+ *  Until the provenance backfill has run on every tier, the vendor's audit history counts
+ *  too. Retire that half once it has run on production: the rows age out from late 2030
+ *  (ADR 0058). */
 async function vendorLogoHistory(
   db: Db,
   vendorId: string,
@@ -279,7 +284,7 @@ async function vendorLogoHistory(
       ),
     ])
   ).flat();
-  const urls: string[] = [];
+  const urls: string[] = await vendorUploadedLogoPaths(db, vendorId);
   for (const row of rows) {
     const after = row.after as { logoUrl?: unknown } | null;
     const before = row.before as { logoUrl?: unknown; logoSource?: unknown } | null;

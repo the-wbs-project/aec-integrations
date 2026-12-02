@@ -43,6 +43,7 @@ import { syncIndexTargets } from '../lib/algolia-sync';
 import { resetAlgoliaWriteGuardWarning } from '../lib/algolia-write-guard';
 import type { AuthzVariables } from '../lib/authz';
 import type { DbFactory } from '../lib/handler-utils';
+import { authoredValueHash } from '../lib/vendor-provenance';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext } from '../test/helpers';
 import { racingFactory } from '../test/racing-factory';
@@ -209,6 +210,26 @@ describe('POST /api/vendor/products', () => {
     expect(row!.descriptionEditedAt).not.toBeNull();
     const created = (await audits()).find((a) => a.action === 'product.created');
     expect((created!.afterState as { fields: string[] }).fields).toContain('summary');
+  });
+
+  // AECI-1912: the proof the vendor wrote the text lives on the record, not only in audit.
+  it('stores the hash of each text the vendor wrote, over the value stored', async () => {
+    const { body } = await create({
+      name: 'SYNCHRO 4D',
+      description: 'Construction scheduling in 4D.',
+      summary: ' Construction\nscheduling in 4D. ',
+    });
+    const [row] = await t.db.select().from(products).where(eq(products.id, body.product.id));
+    expect(row!.vendorAuthoredHashes).toEqual({
+      description: await authoredValueHash('Construction scheduling in 4D.'),
+      summary: await authoredValueHash(row!.summary!),
+    });
+  });
+
+  it('stores no hashes when the vendor wrote no text', async () => {
+    const { body } = await create({ name: 'SYNCHRO 4D' });
+    const [row] = await t.db.select().from(products).where(eq(products.id, body.product.id));
+    expect(row!.vendorAuthoredHashes).toBeNull();
   });
 
   it('refuses a summary over 155 characters and creates nothing', async () => {

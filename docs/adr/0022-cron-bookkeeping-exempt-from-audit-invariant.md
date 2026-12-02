@@ -416,7 +416,7 @@ Exempt (derived, log-class, ledger and service-log writes):
 `acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
 `notification_sends` · `ownership_sync_deliveries` · `page_view_classifications` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
 `recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `stats_cache` ·
-`stripe_events` · `user_activity_daily` · `vendor_activity_daily` · the `recompute-counts` job's
+`stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
 count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
 `taxonomy_*` facet tables, AECI-2257) · the Algolia sync watermark · the `sitemap:*` KV keys.
 
@@ -426,6 +426,13 @@ count columns · the stored taxonomy term counts (`product_count`, `integration_
 `asn_registry` (AECI-624, `DATABASE_SCHEMA.md` §9.5) was added on 2026-12-01 (AECI-2065). It is
 derived, log-class, cron-written bookkeeping, the same class as `metrics_daily` and `job_runs`. The
 weekly refresh only upserts, so no scheduled `DELETE` touches it. Its run is recorded in `job_runs`.
+
+`vendor_logo_uploads` (AECI-1912, `DATABASE_SCHEMA.md` §4.2a) was added on 2026-12-02. It is a
+derived record of which stored logos a vendor seat saved. Each row is written in the same batch as
+the audited `vendor.updated`, `product.updated` or `product.created` row it derives from, which
+stays the record of the edit. Nothing deletes from it, so no scheduled `DELETE` touches it. The
+`products.vendor_authored_hashes` column is derived the same way and is kept out of the audit diff,
+as `updated_at` is.
 
 ## Amendment 2026-10-29 — the page_views archive ledger (AECI-1228)
 

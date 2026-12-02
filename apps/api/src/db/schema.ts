@@ -280,6 +280,20 @@ export const products = sqliteTable(
      *  column. `'admin'` has no writer yet and is declared so a later admin
      *  editor needs no migration. */
     usefulnessSource: text('usefulness_source', { enum: ['vendor', 'admin'] }),
+    /**
+     * Which text a vendor seat wrote (AECI-1912, `STAGE_2_5_SPEC.md` §12.2). A map from a
+     * column name (`description`, `summary`, `tool_integrations_url`, `api_docs_url`) to
+     * the SHA-256 hex of the value the last vendor save put there. It holds no copy of
+     * the text. The removal election counts a field as the vendor's while the hash of what
+     * is stored now matches, so an AECi or promote write stops it qualifying without
+     * touching this column. Written in the vendor edit and create batches, cleared for
+     * the removed fields by the election. Record state, like `usefulness_source`, not an
+     * audit record: it outlives the audit rows it replaces (ADR 0058's four-year prune).
+     * A bare `ADD COLUMN` with no CHECK (`docs/migrations.md` §0).
+     */
+    vendorAuthoredHashes: text('vendor_authored_hashes', { mode: 'json' }).$type<
+      Record<string, string>
+    >(),
 
     productRole: text('product_role').notNull().default('application'),
     /**
@@ -5413,6 +5427,35 @@ export const asnRegistry = sqliteTable(
     // scanning, and any future "what did the last refresh touch" read.
     index('asn_registry_fetched_at_idx').on(t.fetchedAt),
   ],
+);
+
+/**
+ * The stored logos each vendor uploaded (AECI-1912, `STAGE_2_5_SPEC.md` §11, ADR 0051).
+ *
+ * One row per `/api/logos/<hash>` path a vendor seat saved on its profile or a product,
+ * by edit or create. The brand asset removal job (`lib/brand-asset-removal.ts`) reads it
+ * to find replaced uploads after a claim ends, because a replaced object stays in R2. The
+ * job used to find them only in the vendor's audit history, which the four-year audit
+ * prune (ADR 0058) would empty. Admin logos are AECi's and are never listed.
+ *
+ * An inventory of objects, not a record of who changed what: no actor, no time, no
+ * before and after. Written `INSERT OR IGNORE` in the same batch as the audited save,
+ * so it is derived bookkeeping under ADR 0022's consolidated exemption list. No row is
+ * deleted when its object is: a scheduled `DELETE` would need audit rows, and a stale row
+ * costs one R2 delete of a missing key.
+ *
+ * **No FK.** A drizzle-kit recreate of `vendors` fires `ON DELETE CASCADE` on its
+ * children (`docs/migrations.md` §0), and losing these rows would silently leave a
+ * vendor's uploads in R2. A row whose vendor is gone is harmless.
+ */
+export const vendorLogoUploads = sqliteTable(
+  'vendor_logo_uploads',
+  {
+    vendorId: text('vendor_id').notNull(),
+    /** The stored path, `/api/logos/<sha256>.<ext>`, as `logo_url` holds it. */
+    path: text('path').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.vendorId, t.path] })],
 );
 
 /**
