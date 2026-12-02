@@ -20,7 +20,6 @@ import {
   BrnDialogDescription,
   BrnDialogTitle,
 } from '@spartan-ng/brain/dialog';
-import { BrnPopover, BrnPopoverContent, BrnPopoverTrigger } from '@spartan-ng/brain/popover';
 
 import type { AdminVendorProductRow, SyncFacts } from '@aeci/shared';
 import { roleTakesConnectorKind } from '@aeci/shared/api/connector-kind';
@@ -28,7 +27,7 @@ import { roleTakesConnectorKind } from '@aeci/shared/api/connector-kind';
 import { AecButton } from '../../shared/button/button';
 import { Chip, type ConsoleChipTone } from '../../shared/chip/chip';
 import { AecIcon } from '../../shared/icon/icon';
-import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
+import { RowActionsMenu, type RowAction } from '../../shared/row-actions-menu/row-actions-menu';
 import { AdminPaginator } from '../admin-paginator';
 import { CONSOLE_CAPTION_CLASS, CONSOLE_TABLE } from '../console/console-table';
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
@@ -42,7 +41,12 @@ import {
   CONSOLE_STATUS_LINE_CLASS,
 } from '../console/console-detail';
 
-type DialogKind = 'logo' | 'kind' | 'facts' | 'pairs' | 'hide' | 'restore';
+const DIALOG_KINDS = ['logo', 'kind', 'facts', 'pairs', 'hide', 'restore'] as const;
+type DialogKind = (typeof DIALOG_KINDS)[number];
+
+function isDialogKind(id: string): id is DialogKind {
+  return (DIALOG_KINDS as readonly string[]).includes(id);
+}
 
 interface OpenDialog {
   readonly row: AdminVendorProductRow;
@@ -87,7 +91,8 @@ interface OpenDialog {
  * ({@link takesConnectorKind}).
  *
  * ── THE ACTIONS MENU (AECI-2202) ─────────────────────────────────────────────
- * Each row has one "Actions" menu (the vendor portal's `BrnPopover` menu recipe):
+ * Each row has one "Actions" menu, the shared `RowActionsMenu` (AECI-2214) with its
+ * labelled trigger:
  * View public page, Change logo…, Set connector type… and Integrations through this
  * connector… (connector rows), Edit Sync Service facts… (Sync Service rows), and Hide
  * from public site… or Restore to public site…. Every item but View opens the one
@@ -111,16 +116,13 @@ interface OpenDialog {
     BrnDialogContent,
     BrnDialogDescription,
     BrnDialogTitle,
-    BrnPopover,
-    BrnPopoverContent,
-    BrnPopoverTrigger,
     Chip,
     ConnectorKindControl,
     DatePipe,
     DecimalPipe,
     DeliveredPairsPanel,
     ListingHideForm,
-    NewTabIcon,
+    RowActionsMenu,
     SyncFactsControl,
   ],
   templateUrl: './vendor-products-table.html',
@@ -148,15 +150,13 @@ export class VendorProductsTable {
   protected readonly statusLineClass = CONSOLE_STATUS_LINE_CLASS;
   protected readonly loadFailedClass = CONSOLE_LOAD_FAILED_CLASS;
   protected readonly failedTextClass = CONSOLE_FAILED_TEXT_CLASS;
-  /** The open trigger keeps the sunken fill, as the vendor portal's menu does. */
-  protected readonly triggerClass = 'gap-1 aria-expanded:bg-(--surface-sunken)';
-  /** A menu item: the header account menu's item recipe (`layout/user-menu.ts`). */
-  protected readonly itemClass =
-    'flex min-h-11 w-full cursor-pointer items-center gap-1 rounded-mark px-3 py-2 text-start text-t-14 text-(--text-primary) no-underline hover:bg-(--surface-sunken) hover:text-(--accent-primary) focus:bg-(--surface-sunken) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)';
+  /** The visible word on each row's Actions trigger (ruled on AECI-2202). */
+  protected readonly actionsText = $localize`:@@admin.vendors.products.actions:Actions`;
 
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
-  /** By ref: `BrnPopover` extends `BrnDialog`, so a type query would find a row menu. */
+  /** By ref: `BrnPopover` extends `BrnDialog`, so a type query would find a row menu
+   *  (inside each row's `RowActionsMenu`). */
   private readonly dialog = viewChild<BrnDialog>('actionDialog');
 
   /** The row and action the dialog is showing. Kept until `(closed)`, so a child's
@@ -224,13 +224,71 @@ export class VendorProductsTable {
   }
 
   /**
-   * A menu item's click: an event, so opening the dialog here is safe. Focus moves to
-   * the row's Actions before the menu closes, because the dialog returns focus to
-   * whatever held it at open, and the menu item is about to be destroyed.
+   * Each row's menu items, in order, keyed by row id. View is a link in a new tab; the
+   * restore-with-company line is a note, because that row has no restore of its own.
    */
-  protected openDialog(row: AdminVendorProductRow, kind: DialogKind, menu: BrnPopover): void {
-    this.document.getElementById(this.actionsTriggerId(row))?.focus();
-    menu.close();
+  protected readonly rowActions = computed(
+    () => new Map(this.rows().map((row) => [row.id, this.actionsFor(row)] as const)),
+  );
+
+  private actionsFor(row: AdminVendorProductRow): RowAction[] {
+    const actions: RowAction[] = [
+      {
+        id: 'view',
+        label: $localize`:@@admin.vendors.products.action.view:View public page`,
+        href: `/products/${row.slug}`,
+      },
+      { id: 'logo', label: $localize`:@@admin.vendors.products.action.logo:Change logo…` },
+    ];
+    if (this.takesConnectorKind(row)) {
+      actions.push({
+        id: 'kind',
+        label: $localize`:@@admin.vendors.products.action.kind:Set connector type…`,
+      });
+      if (row.connector_kind === 'sync_service') {
+        actions.push({
+          id: 'facts',
+          label: $localize`:@@admin.vendors.products.action.facts:Edit Sync Service facts…`,
+        });
+      }
+      actions.push({
+        id: 'pairs',
+        label: $localize`:@@admin.vendors.products.action.pairs:Integrations through this connector…`,
+      });
+    }
+    if (!row.listing_hide) {
+      actions.push({
+        id: 'hide',
+        label: $localize`:@@admin.vendors.products.action.hide:Hide from public site…`,
+        divided: true,
+      });
+    } else if (row.listing_hide.parent_id) {
+      actions.push({
+        id: 'restore-with-vendor',
+        label: $localize`:@@admin.vendors.products.action.restoreWithVendor:Hidden with the company. To bring it back, restore the company's listing on the Vendor tab.`,
+        note: true,
+        divided: true,
+      });
+    } else {
+      actions.push({
+        id: 'restore',
+        label: $localize`:@@admin.vendors.products.action.restore:Restore to public site…`,
+        divided: true,
+      });
+    }
+    return actions;
+  }
+
+  /**
+   * A menu pick. `RowActionsMenu` has already focused the row's Actions and closed the
+   * menu, so the dialog returns focus there. Fired inside the item's click, so opening
+   * the dialog here is safe (NG0602).
+   */
+  protected onPick(row: AdminVendorProductRow, id: string): void {
+    if (isDialogKind(id)) this.openDialog(row, id);
+  }
+
+  private openDialog(row: AdminVendorProductRow, kind: DialogKind): void {
     this.logoSaving.set(false);
     this.childBusy.set(false);
     this.dialogMessage.set('');

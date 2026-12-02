@@ -46,7 +46,7 @@ import {
   PORTAL_NESTED_SAVE_BAR_CLASS,
   PORTAL_SAVE_BUTTON_CLASS,
 } from '../shared/portal-form';
-import { RowActionsMenu, type RowAction } from '../shared/row-actions-menu';
+import { RowActionsMenu, type RowAction } from '../../shared/row-actions-menu/row-actions-menu';
 import { VendorApi } from '../vendor-api';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { VendorPortalStore } from '../vendor-portal-store';
@@ -74,7 +74,7 @@ type FlowAction = 'confirm' | 'change' | 'history' | 'remove';
  * The heading count counts shown rows.
  *
  * There are no Yes and No toggles. Adding a row confirms it (the API already did).
- * Each row has an Actions menu (`vendor/shared/row-actions-menu.ts`):
+ * Each row has an Actions menu (`shared/row-actions-menu/row-actions-menu.ts`):
  *
  *   - **Confirm**, only while the owner has not answered;
  *   - **Change direction**, the inline picker, `PATCH /owned-flows/:claimId`;

@@ -123,7 +123,7 @@ function actions(el: HTMLElement, id = PRODUCT_ID): HTMLButtonElement {
 
 /** The overlay renders into the CDK container on `document.body`. */
 function menu(): HTMLElement | null {
-  return document.querySelector('[data-testid="product-actions-menu"]');
+  return document.querySelector('[data-testid="product-action-menu"]');
 }
 
 function dialog(): HTMLElement | null {

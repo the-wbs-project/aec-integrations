@@ -27,7 +27,7 @@ import {
   FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from '../../shared/form-field/form-field-classes';
-import { RowActionsMenu, type RowAction } from '../shared/row-actions-menu';
+import { RowActionsMenu, type RowAction } from '../../shared/row-actions-menu/row-actions-menu';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { VendorApi } from '../vendor-api';
 import { VendorPortalStore } from '../vendor-portal-store';
@@ -56,7 +56,7 @@ type MenuAction = 'release' | 'keep';
  * of the dialog, and with both in effect "Release license" leaves the menu.
  *
  * ── THE MENU ───────────────────────────────────────────────────────────────
- * The portal's shared row Actions menu (`vendor/shared/row-actions-menu.ts`, lifted
+ * The portal's shared row Actions menu (`shared/row-actions-menu/row-actions-menu.ts`, lifted
  * from here by AECI-2213): a `BrnPopover` of plain buttons, not an Aria or CDK menu,
  * because either breaks the 1.05 MB initial budget (ADR 0010, amendment 2026-10-16).
  *

@@ -23,8 +23,6 @@ admin/threads/thread-list.html 1
 admin/traffic/traffic.html 4
 admin/users/user-detail.html 1
 admin/vendors/vendor-detail.html 1
-# Kept: the Actions menu items inside the row popover (AECI-2202), the vendor-license-actions menu recipe.
-admin/vendors/vendor-products-table.html 6
 # Kept: the status filter toggles (aria-pressed segments), kept by ruling 2026-11-24.
 vendor/components/vendor-integrations-section.ts 1
 # Kept: the email switch (role="switch", aria-checked).
@@ -41,6 +39,3 @@ vendor/integration-detail/vendor-integration-detail-page.ts 2
 vendor/integration-detail/vendor-tip.ts 1
 # Kept: the status filter toggles (aria-pressed segments), kept by ruling 2026-11-24.
 vendor/sections/vendor-threads-page.ts 1
-# Kept: the menu item inside the shared row Actions popover. Moved here from vendor-license-actions.ts
-# (2) when AECI-2213 lifted the menu, and vendor-owned-flows.ts (2) lost its Yes and No: 4 became 1.
-vendor/shared/row-actions-menu.ts 1

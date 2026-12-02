@@ -1,5 +1,5 @@
 /**
- * AECI-2213 — the portal's shared row Actions menu. A `BrnPopover` of plain buttons,
+ * AECI-2213 — the shared row Actions menu (in `shared/` since AECI-2214). A `BrnPopover` of plain buttons,
  * not an Aria or CDK menu (ADR 0010, amendment 2026-10-16).
  *
  * What these pin: the labelled trigger with `aria-haspopup` / `aria-expanded`; the
@@ -34,11 +34,15 @@ describe('RowActionsMenu', () => {
     document.querySelectorAll('aec-row-actions-menu').forEach((el) => el.remove());
   });
 
-  function render(): { fixture: ComponentFixture<RowActionsMenu>; picked: string[] } {
+  function render(
+    actions: readonly RowAction[] = ACTIONS,
+    extra: Record<string, unknown> = {},
+  ): { fixture: ComponentFixture<RowActionsMenu>; picked: string[] } {
     const fixture = TestBed.createComponent(RowActionsMenu);
     fixture.componentRef.setInput('label', 'Actions for Invoices');
-    fixture.componentRef.setInput('actions', ACTIONS);
+    fixture.componentRef.setInput('actions', actions);
     fixture.componentRef.setInput('testId', 'menu');
+    for (const [name, value] of Object.entries(extra)) fixture.componentRef.setInput(name, value);
     const picked: string[] = [];
     fixture.componentInstance.picked.subscribe((id) => picked.push(id));
     fixture.detectChanges();
@@ -123,5 +127,64 @@ describe('RowActionsMenu', () => {
     expect(picked).toEqual(['history']);
     await closed(fixture);
     expect(q('menu-menu')).toBeNull();
+  });
+
+  // AECI-2214: what the admin Products tab needs from the same menu.
+  describe('the admin Products tab entries (AECI-2214)', () => {
+    const ADMIN: readonly RowAction[] = [
+      { id: 'view', label: 'View public page', href: '/products/revit' },
+      { id: 'logo', label: 'Change logo…' },
+      { id: 'why', label: 'Hidden with the company.', note: true, divided: true },
+    ];
+
+    it('takes a visible word on the trigger, with its own id, and keeps the label', () => {
+      render(ACTIONS, { triggerText: 'Actions', triggerId: 'row-7-actions' });
+      const trigger = q('menu-trigger')!;
+      expect(trigger.textContent?.trim()).toBe('Actions');
+      expect(trigger.id).toBe('row-7-actions');
+      expect(trigger.getAttribute('aria-label')).toBe('Actions for Invoices');
+    });
+
+    it('gives each icon trigger an id of its own by default', () => {
+      render();
+      const first = q('menu-trigger')!.id;
+      document.querySelectorAll('aec-row-actions-menu').forEach((el) => el.remove());
+      render();
+      expect(first).toMatch(/^aec-row-actions-\d+$/);
+      expect(q('menu-trigger')!.id).not.toBe(first);
+    });
+
+    it('names the overlay pane after the list', async () => {
+      const { fixture } = render();
+      await open(fixture);
+      const pane = q('menu-menu')!.closest('[role="dialog"]');
+      expect(pane?.getAttribute('aria-label')).toBe('Actions for Invoices');
+    });
+
+    it('renders a link item that opens a new tab, closes the menu and emits nothing', async () => {
+      const { fixture, picked } = render(ADMIN);
+      await open(fixture);
+      const view = q('menu-view') as HTMLAnchorElement;
+      expect(view.tagName).toBe('A');
+      expect(view.getAttribute('href')).toBe('/products/revit');
+      expect(view.getAttribute('target')).toBe('_blank');
+      expect(view.getAttribute('rel')).toBe('noopener');
+      expect(view.textContent).toContain('opens in a new tab');
+      view.addEventListener('click', (e) => e.preventDefault());
+      view.click();
+      await closed(fixture);
+      expect(q('menu-menu')).toBeNull();
+      expect(picked).toEqual([]);
+    });
+
+    it('renders a note as text, not an item, with a rule above a divided entry', async () => {
+      const { fixture } = render(ADMIN);
+      await open(fixture);
+      const note = q('menu-why')!;
+      expect(note.tagName).toBe('P');
+      expect(note.closest('li')!.className).toContain('border-t');
+      expect(q('menu-logo')!.closest('li')!.className).not.toContain('border-t');
+      expect(q('menu-menu')!.querySelectorAll('button').length).toBe(1);
+    });
   });
 });
