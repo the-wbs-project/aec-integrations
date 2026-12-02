@@ -601,3 +601,25 @@ describe('ReviewResponseQueue per-person filter (AECI-1949)', () => {
     expect(link?.getAttribute('href')).toBe(`/admin/users/${PERSON}`);
   });
 });
+
+describe('ReviewResponseQueue — a banned author (AECI-2232)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+  afterEach(() => vi.restoreAllMocks());
+
+  it('marks the author Banned, offers no Approve and says why, but keeps Reject', async () => {
+    const { el } = await setup(makeApiMock([makeReply({ id: 'r1', author_banned: true })]));
+    expect(el.querySelector('[data-testid="author-banned"]')?.textContent).toContain('Banned');
+    expect(hasButton(el, 'Approve')).toBe(false);
+    expect(el.querySelector('[data-testid="approve-refused"]')?.textContent).toContain(
+      'The seat that wrote this reply is banned',
+    );
+    expect(hasButton(el, 'Reject')).toBe(true);
+  });
+
+  it('shows nothing extra when the author is not banned', async () => {
+    const { el } = await setup(makeApiMock([makeReply({ id: 'r1' })]));
+    expect(el.querySelector('[data-testid="author-banned"]')).toBeNull();
+    expect(el.querySelector('[data-testid="approve-refused"]')).toBeNull();
+    expect(hasButton(el, 'Approve')).toBe(true);
+  });
+});

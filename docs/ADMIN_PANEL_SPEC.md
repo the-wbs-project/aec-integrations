@@ -867,7 +867,7 @@ Per §9.3 the GETs (detail, products, audit, acceptances, billing, integrations)
 > - **Stage 2** (`false_claim` only, after stage 1 has elapsed) records a finding, flips the kind and sends its own notice. A further 7 business days run from that notice's first confirmed send. Terminate is refused until the applicable stage has elapsed, with `409 VENDOR_SUSPENSION_WINDOW_OPEN`. There is no early path.
 > - **The cost log** (`vendor_abuse_cost_entries`) is append-only and server-stamped. Entries are `staff` (minutes at $150 an hour, 250 cents a minute), `third_party` and `recovery` (a credit). An entry is voided with a reason, never edited. Terminate reads the log and nothing else for the cost.
 > - **Lift** takes a reason, closes the row with `vendor.suspension_lifted` and sends `vendor-suspension-lifted`.
-> - **Terminate** takes `manual_payments` (the amount paid on each invoice-paid subscription), `expected_gross_cents` and `expected_cost_cents`. It refuses before any write if there is no open suspension, the window has not elapsed, Stripe cannot be read while the vendor has card subscriptions (`503 VENDOR_TERMINATION_STRIPE_UNAVAILABLE`), or the numbers the operator confirmed no longer match (`409 VENDOR_TERMINATION_REFUND_CHANGED`). One batch bans every seat, runs the ADR 0042 return, revokes invites, discards open proposals, ends every live subscription `banned`, closes the suspension with its statement and writes the refund rows `pending`, with `vendor.terminated` audited. After commit: purge and ownership sync, the Stripe cancel, the refunds, then one `vendor-terminated` email. Refund = paid x unused days / term days, minus cost, floored at zero, with cost capped at the pre-cost refund. The period used ends on the suspension date.
+> - **Terminate** takes `manual_payments` (the amount paid on each invoice-paid subscription), `expected_gross_cents` and `expected_cost_cents`. It refuses before any write if there is no open suspension, the window has not elapsed, Stripe cannot be read while the vendor has card subscriptions (`503 VENDOR_TERMINATION_STRIPE_UNAVAILABLE`), or the numbers the operator confirmed no longer match (`409 VENDOR_TERMINATION_REFUND_CHANGED`). It also refuses when the vendor has more than 100 pending review replies (`422 BAN_REJECT_TOO_MANY`, AECI-2231). One batch bans every seat, runs the ADR 0042 return, revokes invites, discards open proposals, rejects every pending review reply with the ban reason (§5.13, AECI-2231), ends every live subscription `banned`, closes the suspension with its statement and writes the refund rows `pending`, with `vendor.terminated` audited. After commit: purge and ownership sync, the Stripe cancel, the refunds, then one `vendor-terminated` email. Refund = paid x unused days / term days, minus cost, floored at zero, with cost capped at the pre-cost refund. The period used ends on the suspension date.
 > - **Refund rows** show a status (`pending`, `succeeded`, `failed`, `manual`) and a Retry for `failed` rows. Retry reuses the row id as the Stripe idempotency key.
 > - **Records.** The return clears `owned_at`, an operational lock. The vendor keeps ownership of its text, and `usefulness_source` stays `vendor`. `logo_source` stays `vendor` until the claim-end removal job has run (§5.7, AECI-1618), which puts the retained AECi logo back.
 > - **Digest checks.** `vendor_suspension_past_window` and `termination_refund_unsettled`, both `warn` (`POST_LAUNCH_MONITORING.md`).
@@ -1804,6 +1804,12 @@ content. It writes no catalog data and never touches the review.
   pending replies through the same builder (`reviewResponseDecisionStatements` in
   `apps/api/src/lib/review-moderation.ts`), with the same audit action and vendor notice.
   Those rows carry `metadata.source = 'admin-ban'` and a fixed reason (§5.8).
+- **A third writer: Terminate (AECI-2231).** Terminate rejects every pending reply on the
+  vendor in its own batch, through the same builder, with the ban's fixed reason. Those rows
+  carry `metadata.cause = 'vendor-terminated'` and the suspension id. A vendor with more than
+  100 pending replies is refused before any write (§5.7).
+- **A banned seat's reply cannot be approved (AECI-2232).** The rule is §5.21's "A banned
+  author's item cannot be approved", for the reply's `author_profile_id`.
 
 **As built (AECI-1177).** Handlers in `apps/api/src/routes/admin-review-responses.ts`, the
 screen in `apps/web/src/app/admin/review-responses/`. Five notes:
@@ -2428,6 +2434,8 @@ Three IA notes:
   pending updates through the same builder (`reviewUpdateDecisionStatements`), with
   `metadata.source = 'admin-ban'` and a fixed reason (§5.8). Each still gets its decline email,
   with that reason, on the same dedupe key.
+- **A banned reviewer's update cannot be approved (AECI-2232).** The rule is §5.21's "A banned
+  author's item cannot be approved", for the reviewer of the update's review.
 
 Handlers in `apps/api/src/routes/admin-review-updates.ts`, the screen in
 `apps/web/src/app/admin/review-updates/`.
@@ -2499,6 +2507,19 @@ write, not a new §2 exception. AECI-1643 added the `remove` action to it.
   person's pending reviews through the same builder (`reviewDecisionStatements`), with the
   workflow completed, `metadata.source = 'admin-ban'` and a fixed reason (§5.8). It sends no
   reviewer email, unlike a manual reject.
+- **A banned author's item cannot be approved (AECI-2232, ruled "Refuse" by Chris 2026-12-02).**
+  This holds on all three queues: reviews here, review updates (§5.20) and vendor replies (§5.13).
+  The author is the review's `reviewer_id`, the update's review's `reviewer_id`, or the reply's
+  `author_profile_id`. Approve answers `409 AUTHOR_BANNED` while that profile has `banned_at` set,
+  and writes nothing. Reject and remove still work. Before this, an item left pending by a ban
+  without `reject_pending` could still be approved, and the banned person's words went public.
+  - **The check runs twice.** The handler reads the author before the batch. The batch also
+    carries `authorNotBannedSentinel` (`apps/api/src/lib/author-ban-guard.ts`), so a ban that
+    commits between the read and the batch still stops the approve. On a rolled-back batch the
+    handler re-reads the author to tell this from a state race.
+  - **The queues say so.** Each list row carries `author_banned`. The author cell shows a
+    "Banned" chip. A pending row offers no Approve and says why: reject it, or unban the author
+    first. An anonymized item has no author and is never refused.
 
 Handlers in `apps/api/src/routes/admin-reviews.ts`, the screen in `apps/web/src/app/admin/reviews/`.
 
@@ -3428,7 +3449,7 @@ All endpoints are admin-gated and register on the existing `authAdmin` sub-route
 | `POST /api/admin/vendors/:id/suspension/cost-log` | §5.7 Suspension, **AECI-1623** | **An account write** (the twenty-second). Body is a `staff` (`minutes`), `third_party` or `recovery` (`amount_cents`) entry with `work_date` and `description`. `422` on a future `work_date`. The server stamps `logged_at`. Audits `vendor.abuse_cost_logged` |
 | `POST /api/admin/vendors/:id/suspension/cost-log/:entryId/void` | §5.7 Suspension, **AECI-1623** | **An account write** (the twenty-third). Body `{ reason }`. Voids one entry, never edits it. `404` for an unknown or already voided entry. Audits `vendor.abuse_cost_voided` |
 | `POST /api/admin/vendors/:id/suspension/lift` | §5.7 Suspension, **AECI-1623** | **An account write** (the twenty-fourth). Body `{ reason }`. Closes the row `lifted` with `vendor.suspension_lifted`, then sends `vendor-suspension-lifted`. No purge |
-| `POST /api/admin/vendors/:id/suspension/terminate` | §5.7 Suspension, **AECI-1623** | **An account and commercial write** (the twenty-fifth). Body `{ manual_payments, expected_gross_cents, expected_cost_cents }`. Refusals before any write: `409 VENDOR_SUSPENSION_STATE`, `409 VENDOR_SUSPENSION_WINDOW_OPEN`, `422 VALIDATION_FAILED` (`manual_payments` must name each live invoice subscription exactly), `503 VENDOR_TERMINATION_STRIPE_UNAVAILABLE`, `409 VENDOR_TERMINATION_REFUND_CHANGED`, `409 VENDOR_PROPOSALS_CHANGED`, `409 VENDOR_SEATS_CHANGED`. One batch, then the Stripe cancel, the refunds and `vendor-terminated` after commit (`lib/vendor-termination.ts`) |
+| `POST /api/admin/vendors/:id/suspension/terminate` | §5.7 Suspension, **AECI-1623** | **An account and commercial write** (the twenty-fifth). Body `{ manual_payments, expected_gross_cents, expected_cost_cents }`. Refusals before any write: `409 VENDOR_SUSPENSION_STATE`, `409 VENDOR_SUSPENSION_WINDOW_OPEN`, `422 VALIDATION_FAILED` (`manual_payments` must name each live invoice subscription exactly), `503 VENDOR_TERMINATION_STRIPE_UNAVAILABLE`, `409 VENDOR_TERMINATION_REFUND_CHANGED`, `409 VENDOR_PROPOSALS_CHANGED`, `409 VENDOR_SEATS_CHANGED`, `422 BAN_REJECT_TOO_MANY` (more than 100 pending review replies), `409 BAN_PENDING_CHANGED` (a pending reply changed mid-request). The batch rejects every pending review reply (AECI-2231). One batch, then the Stripe cancel, the refunds and `vendor-terminated` after commit (`lib/vendor-termination.ts`) |
 | `POST /api/admin/vendors/:id/suspension/refunds/retry` | §5.7 Suspension, **AECI-1623** | **An account write** (the twenty-sixth). No body. Retries `failed` and stranded `pending` refund rows of the newest terminated suspension that still owes a refund, else the newest terminated suspension (AECI-1985), under the same idempotency keys, then sends the statement again. `409 VENDOR_SUSPENSION_STATE` with none |
 | `PATCH /api/admin/licenses/:id` | §5.7 Subscription actions — **AECI-1371 (E4.2)** | **A commercial write** (the thirteenth §2 exception). `extend` / `reference` through `setLicensesTermStatements` (one `license.term_changed` row, no purge, no email); `revoke` through `endLicensesStatements({ endReason: 'revoked' })` with the `license.revoked` row and the vendor's `portal-license-revoked-by-aeci` Messages row in one `db.batch`. The subscription keeps its product as history; the product drops to Free. Post-commit, assigned only: product and vendor purge, `managed-ended` email. Stripe refuses `extend` and `reference` (`409 LICENSE_SOURCE_STRIPE`); an ended subscription refuses all three (`422`). An edit that lost a race, to a revoke or to another edit of the same subscription, rolls back whole and answers `422` (`API_CONTRACTS.md` §6.10 refusal 7). Carries `rateLimit('write')`. Contract in `packages/shared/src/api/admin-licenses.ts` |
 | `PUT /api/admin/vendors/:id/billing/email` | §5.7 Billing email — **AECI-1381** | **A commercial write** (the sixteenth §2 exception). Body `{ billing_email: string \| null }`, the vendor route's schema: trimmed, lower-cased, `null` clears. One UPDATE and one `billing_account.email_changed` audit row (`actor_type = 'admin'`) in one `db.batch`, through `billingEmailStatements` (`lib/billing-account.ts`). An unchanged value writes nothing and answers 200. No email, no purge. Carries `rateLimit('write')`. 400 `VALIDATION_FAILED` on a bad body; 404 on an unknown vendor or no billing account. Contract in `packages/shared/src/api/admin-vendor-billing.ts` |

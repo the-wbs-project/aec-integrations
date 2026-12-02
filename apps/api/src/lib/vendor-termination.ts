@@ -3,7 +3,8 @@
  * post-commit steps of AECI-1589's last-seat ban, moved here when that ban was refused,
  * plus the seat bans and the refund.
  *
- * One batch: every unbanned seat is banned, the records return to AECi as ADR 0042's
+ * One batch: every unbanned seat is banned, the vendor's pending review replies are
+ * rejected (AECI-2231), the records return to AECi as ADR 0042's
  * return does, pending invites are revoked, open proposals discarded, every live license
  * ends `banned`, the suspension closes with its statement, and the refund rows land
  * `pending`. `vendors.owned_at` is an operational lock, so clearing it is not a transfer
@@ -16,7 +17,7 @@
  * `vendor-terminated` email, which states what those steps really did.
  */
 
-import type { TerminationStatement } from '@aeci/shared';
+import { BAN_REJECTION_REASON, type TerminationStatement } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { mapWithConcurrency, WORKER_CONNECTION_LIMIT } from '@aeci/shared/concurrency';
 import { licensePlanSnapshot } from '@aeci/shared/entitlements';
@@ -75,6 +76,11 @@ import {
   type VendorReturnBatch,
 } from './vendor-handback';
 import { TERMINATED_SEAT_BAN_REASON } from './ban-message';
+import {
+  noPendingReplyLeftSentinel,
+  rejectRepliesStatements,
+  type PendingReply,
+} from './ban-reject-pending';
 import { liveInvitesFor, revokeInviteStatements } from './vendor-seat-invites';
 import { loadVendorSeatRecipients, type FetchSeatEmails } from './vendor-seat-recipients';
 import type { RefundablePayment, RefundAllocation } from './vendor-termination-refund';
@@ -257,6 +263,8 @@ export interface TerminationPlan {
   stripeCustomerIds: string[];
   openProposalIds: string[];
   refundRowIds: string[];
+  /** The pending replies the batch rejects (AECI-2231). */
+  rejectedReplyIds: string[];
 }
 
 /** Plans Terminate's one batch. Runs after every refusal, and writes nothing itself. */
@@ -276,6 +284,8 @@ export async function planTermination(
     allocations: readonly RefundAllocation[];
     statement: TerminationStatement;
     vendorPlan: AuditLogEntry['vendorPlan'];
+    /** `loadVendorPendingReplies`, read by the route before its cap check. */
+    pendingReplies: readonly PendingReply[];
   },
 ): Promise<TerminationPlan> {
   const { vendor, actor, now, vendorLicenses } = p;
@@ -381,6 +391,22 @@ export async function planTermination(
   }
   stmts.push(noUnbannedSeatLeftSentinel(db, vendorId));
 
+  // AECI-2231: every pending reply on the vendor is rejected, with the ban's fixed reason,
+  // so none can be approved and published once its seats are banned. Each has its own
+  // guarded UPDATE, sentinel, audit row and portal notice (the manual reject's builder).
+  const replyBatch = await rejectRepliesStatements(db, p.pendingReplies, {
+    actor,
+    now,
+    source,
+    extraMetadata: {
+      cause: VENDOR_TERMINATED_CAUSE,
+      suspension_id: p.suspensionId,
+      rejection_reason: BAN_REJECTION_REASON,
+    },
+  });
+  stmts.push(...replyBatch.stmts, noPendingReplyLeftSentinel(db, vendorId));
+  audits.push(...replyBatch.audits);
+
   // Pending invites go too: one must not mint an unbanned seat on an ended vendor.
   const inviteRevokes = liveInviteRows.map((invite) =>
     revokeInviteStatements(db, {
@@ -470,6 +496,7 @@ export async function planTermination(
       cost_applied_cents: p.statement.cost_applied_cents,
       refund_cents: p.statement.refund_cents,
       seats_banned: unbanned.length,
+      replies_rejected: p.pendingReplies.length,
     },
   };
 
@@ -513,6 +540,7 @@ export async function planTermination(
     stripeCustomerIds: p.stripeCustomerIds,
     openProposalIds: p.openProposalIds,
     refundRowIds: refundRows.map((r) => r.id),
+    rejectedReplyIds: p.pendingReplies.map((r) => r.id),
   };
 }
 

@@ -19,7 +19,7 @@
 
 import { BAN_REJECTION_REASON, type BanRejectedCounts } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
-import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { products, reviewResponses, reviewUpdates, reviews, workflowInstances } from '../db/schema';
@@ -129,21 +129,7 @@ export async function loadBanPendingItems(db: Db, profileId: string): Promise<Ba
       .innerJoin(products, eq(products.id, reviews.productId))
       .where(pendingUpdatesWhere(profileId))
       .orderBy(asc(reviewUpdates.id)),
-    db
-      .select({
-        id: reviewResponses.id,
-        vendorId: reviewResponses.vendorId,
-        reviewId: reviewResponses.reviewId,
-        updatedAt: reviewResponses.updatedAt,
-        productId: reviews.productId,
-        productSlug: products.slug,
-        productName: products.name,
-      })
-      .from(reviewResponses)
-      .innerJoin(reviews, eq(reviews.id, reviewResponses.reviewId))
-      .innerJoin(products, eq(products.id, reviews.productId))
-      .where(pendingResponsesWhere(profileId))
-      .orderBy(asc(reviewResponses.id)),
+    pendingRepliesSelect(db, pendingResponsesWhere(profileId)),
   ]);
 
   const workflowByReview = new Map<string, string>();
@@ -163,14 +149,65 @@ export async function loadBanPendingItems(db: Db, profileId: string): Promise<Ba
   return {
     reviews: reviewRows.map((r) => ({ ...r, workflowId: workflowByReview.get(r.id) ?? null })),
     updates: updateRows,
-    responses: responseRows.map((r) => ({
-      id: r.id,
-      vendorId: r.vendorId,
-      reviewId: r.reviewId,
-      updatedAt: r.updatedAt,
-      product: { id: r.productId, slug: r.productSlug, name: r.productName },
-    })),
+    responses: responseRows.map(toPendingReply),
   };
+}
+
+/** One pending reply, with what its reject builder needs. */
+export type PendingReply = BanPendingItems['responses'][number];
+
+/** The pending replies matching `where`, with their product, oldest id first. */
+function pendingRepliesSelect(db: Db, where: SQL | undefined) {
+  return db
+    .select({
+      id: reviewResponses.id,
+      vendorId: reviewResponses.vendorId,
+      reviewId: reviewResponses.reviewId,
+      updatedAt: reviewResponses.updatedAt,
+      productId: reviews.productId,
+      productSlug: products.slug,
+      productName: products.name,
+    })
+    .from(reviewResponses)
+    .innerJoin(reviews, eq(reviews.id, reviewResponses.reviewId))
+    .innerJoin(products, eq(products.id, reviews.productId))
+    .where(where)
+    .orderBy(asc(reviewResponses.id));
+}
+
+function toPendingReply(r: {
+  id: string;
+  vendorId: string;
+  reviewId: string;
+  updatedAt: string;
+  productId: string;
+  productSlug: string;
+  productName: string;
+}): PendingReply {
+  return {
+    id: r.id,
+    vendorId: r.vendorId,
+    reviewId: r.reviewId,
+    updatedAt: r.updatedAt,
+    product: { id: r.productId, slug: r.productSlug, name: r.productName },
+  };
+}
+
+/**
+ * Every pending reply on the vendor, whoever wrote it (AECI-2231). Terminate rejects
+ * these in its own batch, because it bans every seat that could have written one.
+ */
+export async function loadVendorPendingReplies(db: Db, vendorId: string): Promise<PendingReply[]> {
+  const rows = await pendingRepliesSelect(
+    db,
+    and(eq(reviewResponses.vendorId, vendorId), eq(reviewResponses.status, 'pending')),
+  );
+  return rows.map(toPendingReply);
+}
+
+/** A key that changes when the set of pending replies, or any reply's version, moves. */
+export function pendingRepliesFingerprint(replies: readonly PendingReply[]): string {
+  return pendingFingerprint({ reviews: [], updates: [], responses: [...replies] });
 }
 
 /**
@@ -244,31 +281,70 @@ export async function banRejectStatements(
       }),
     );
   }
+  add(await rejectRepliesStatements(db, items.responses, { ...common, now: ctx.now }));
+  return out;
+}
+
+/**
+ * The reject statements for each pending reply, with {@link BAN_REJECTION_REASON}: the
+ * guarded UPDATE, its sentinel, the audit row and the vendor's portal notice, from the
+ * manual reject's builder. Shared by the ban's `reject_pending` and by Terminate
+ * (AECI-2231). Reads only the vendor audit stamps, once per vendor.
+ */
+export async function rejectRepliesStatements(
+  db: Db,
+  replies: readonly PendingReply[],
+  ctx: {
+    actor: { actorId: string; actorType: AuditLogEntry['actorType'] };
+    now: string;
+    source: string;
+    extraMetadata: Record<string, unknown>;
+  },
+): Promise<ModerationBatch> {
+  const out: ModerationBatch = { stmts: [], audits: [], transitions: [] };
   const stamps = new Map<string, VendorAuditStamp>();
-  for (const response of items.responses) {
+  for (const response of replies) {
     let stamp = stamps.get(response.vendorId);
     if (!stamp) {
       stamp = await vendorAuditStamp(db, response.vendorId);
       stamps.set(response.vendorId, stamp);
     }
-    add(
-      reviewResponseDecisionStatements(db, {
-        ...common,
-        responseId: response.id,
-        decision: {
-          decision: 'reject',
-          reason: BAN_REJECTION_REASON,
-          expected_updated_at: response.updatedAt,
-        },
-        vendorId: response.vendorId,
-        reviewId: response.reviewId,
-        product: response.product,
-        now: ctx.now,
-        stamp,
-      }),
-    );
+    const batch = reviewResponseDecisionStatements(db, {
+      actor: ctx.actor,
+      source: ctx.source,
+      extraMetadata: ctx.extraMetadata,
+      responseId: response.id,
+      decision: {
+        decision: 'reject',
+        reason: BAN_REJECTION_REASON,
+        expected_updated_at: response.updatedAt,
+      },
+      vendorId: response.vendorId,
+      reviewId: response.reviewId,
+      product: response.product,
+      now: ctx.now,
+      stamp,
+    });
+    out.stmts.push(...batch.stmts);
+    out.audits.push(...batch.audits);
+    out.transitions.push(...batch.transitions);
   }
   return out;
+}
+
+/**
+ * Terminate's last word on replies (AECI-2231): fails the batch if the vendor still
+ * has a pending reply once every reject has run. A suspended vendor cannot write one,
+ * so this only fires on a path that bypassed the suspension. Same "malformed JSON"
+ * failure as every other sentinel in the batch.
+ */
+export function noPendingReplyLeftSentinel(db: Db, vendorId: string) {
+  return db
+    .select({
+      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM review_responses AS rr WHERE rr.vendor_id = ${vendorId} AND rr.status = 'pending')
+        THEN json('vendor-pending-reply-remains') END`,
+    })
+    .from(ONE_ROW);
 }
 
 /**

@@ -1553,7 +1553,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11c.12',
     summary: 'Tells a vendor that AECi approved, rejected or removed its reply to a review.',
-    note: 'metadata.event names the decision. Reject and remove carry the reason. A ban with reject_pending (PATCH /api/admin/reviewers/:id, AECI-1949) writes the reject row too, with the fixed BAN_REJECTION_REASON. No email, as for contests. Not pausable: a portal row, not email.',
+    note: 'metadata.event names the decision. Reject and remove carry the reason. A ban with reject_pending (PATCH /api/admin/reviewers/:id, AECI-1949) writes the reject row too, with the fixed BAN_REJECTION_REASON. So does Terminate (POST /api/admin/vendors/:id/suspension/terminate, AECI-2231) for every pending reply on the vendor. No email, as for contests. Not pausable: a portal row, not email.',
   },
   'portal-review-update': {
     channel: 'portal',

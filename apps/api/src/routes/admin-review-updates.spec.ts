@@ -509,3 +509,58 @@ describe('PATCH /api/admin/review-updates/:id — the refusals', () => {
     expect(sendReviewUpdateApprovedEmail).not.toHaveBeenCalled();
   });
 });
+
+// ─── AECI-2232: a banned reviewer ───────────────────────────────────────────
+
+describe('PATCH /api/admin/review-updates/:id — a banned reviewer (AECI-2232)', () => {
+  const ban = () => t.db.update(profiles).set({ bannedAt: T1 }).where(eq(profiles.id, REVIEWER));
+
+  it('refuses the approve with 409 AUTHOR_BANNED and writes nothing', async () => {
+    const id = await seedUpdate(R1, 'pending');
+    await ban();
+    const before = await updateRow(id);
+    const res = await decide(id, BODIES.approve);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject({ code: ApiErrorCode.AUTHOR_BANNED });
+    expect(await updateRow(id)).toEqual(before);
+    expect(await auditRows()).toEqual([]);
+    expect(res.send).not.toHaveBeenCalled();
+    expect(res.recompute).not.toHaveBeenCalled();
+    expect(sendReviewUpdateApprovedEmail).not.toHaveBeenCalled();
+  });
+
+  it('still lets the update be rejected', async () => {
+    const id = await seedUpdate(R1, 'pending');
+    await ban();
+    const res = await decide(id, BODIES.reject);
+    expect(res.status).toBe(200);
+    expect((await updateRow(id)).status).toBe('rejected');
+  });
+
+  it('a ban that commits after the pre-read still stops the approve', async () => {
+    const id = await seedUpdate(R1, 'pending');
+    const factory = racingFactory(t.factory, async (attempt) => {
+      if (attempt === 1) await ban();
+    });
+    const res = await decide(id, BODIES.approve, factory);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject({ code: ApiErrorCode.AUTHOR_BANNED });
+    expect((await updateRow(id)).status).toBe('pending');
+    expect(await auditRows()).toEqual([]);
+    expect(sendReviewUpdateApprovedEmail).not.toHaveBeenCalled();
+  });
+
+  it('flags the banned reviewer on the queue', async () => {
+    await seedUpdate(R1, 'pending');
+    await seedUpdate(R2, 'pending');
+    await ban();
+    const res = await list();
+    expect(res.status).toBe(200);
+    const byReview = new Map(
+      (res.body.data as JsonBody[]).map((d) => [d.review.id as string, d.author_banned]),
+    );
+    // R1 is the banned reviewer's. R2 has no reviewer, so nobody is banned.
+    expect(byReview.get(R1)).toBe(true);
+    expect(byReview.get(R2)).toBe(false);
+  });
+});

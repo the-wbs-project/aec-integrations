@@ -379,8 +379,9 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `VENDOR_HAS_SEATS` | 409 | `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1415) while the vendor holds any `vendor_admin` seat, banned or not. Revoke every seat first. Nothing was written |
 | `VENDOR_SUSPENDED` | 403 | Every `/api/vendor/*` call of a suspended vendor's seat, reads included (AECI-1623). `details` is `{ vendor_slug, vendor_name }`, so the portal can show the notice screen. The one route that does not answer it is `POST /api/vendor/billing/portal`. Also `409` on `POST /api/seat-invites/:token/accept` while the vendor is suspended: the invite survives a lift |
 | `VENDOR_LAST_SEAT_USE_SUSPEND` | 409 | `PATCH /api/admin/reviewers/:id` `ban` of the vendor's last unbanned seat (AECI-1623, ruled 2026-11-05). Nothing was written and no suspension started. Ending a vendor is Suspend then Terminate on `/admin/vendors/:id` |
-| `BAN_REJECT_TOO_MANY` | 422 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` when the person has more than `BAN_REJECT_MAX_ITEMS` (100) pending reviews, review updates and replies in total (AECI-1949). `details` is `{ reviews, review_updates, review_responses, max }`. Nothing was written, the ban included. Reject some from the queues filtered to the person, then ban again |
-| `BAN_PENDING_CHANGED` | 409 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` whose batch lost a race: one of the person's pending items was decided, edited or added between the read and the batch (AECI-1949). Nothing was written, the ban included. Reload the counts and confirm again |
+| `BAN_REJECT_TOO_MANY` | 422 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` when the person has more than `BAN_REJECT_MAX_ITEMS` (100) pending reviews, review updates and replies in total (AECI-1949). `details` is `{ reviews, review_updates, review_responses, max }`. Nothing was written, the ban included. Reject some from the queues filtered to the person, then ban again. Also `POST /api/admin/vendors/:id/suspension/terminate` when the vendor has more than 100 pending review replies (AECI-2231). `details` is `{ review_responses, max }`. Nothing was written. Reject some from Review replies, then terminate again |
+| `AUTHOR_BANNED` | 409 | An approve on `PATCH /api/admin/reviews/:id`, `PATCH /api/admin/review-updates/:id` or `PATCH /api/admin/review-responses/:id` whose author is banned (`profiles.banned_at` set). The author is the review's reviewer, the update's review's reviewer, or the reply's `author_profile_id`. Also when the ban committed between the handler's read and its batch, which a sentinel then rolled back. Nothing is written. Reject and remove are not refused. Reject the item, or unban the author first (AECI-2232, `ADMIN_PANEL_SPEC.md` §5.21) |
+| `BAN_PENDING_CHANGED` | 409 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` whose batch lost a race: one of the person's pending items was decided, edited or added between the read and the batch (AECI-1949). Nothing was written, the ban included. Reload the counts and confirm again. Also `POST /api/admin/vendors/:id/suspension/terminate` when one of the vendor's pending review replies was decided or added between the read and the batch (AECI-2231). Nothing was written. Reload and terminate again |
 | `VENDOR_SUSPENSION_STATE` | 409 | `POST /api/admin/vendors/:id/suspend` when the vendor already has an open suspension, and `.../resend-notice`, `.../stage-2`, `.../cost-log`, `.../lift` and `.../terminate` when it has none (AECI-1623). Also stage 2 when it has already started, and `.../refunds/retry` when the vendor has no terminated suspension. Reload the page |
 | `VENDOR_SUSPENSION_WINDOW_OPEN` | 409 | `POST .../suspension/terminate` before the applicable stage has elapsed, or before its notice was confirmed sent, and `POST .../suspension/stage-2` before the stage 1 window has elapsed (AECI-1623). The window is 7 business days from the first confirmed send of that stage's notice. There is no early path. The message says what to wait for |
 | `VENDOR_TERMINATION_REFUND_CHANGED` | 409 | `POST .../suspension/terminate` when `expected_gross_cents` or `expected_cost_cents` no longer matches what the server computes from Stripe and the cost log (AECI-1623). Nothing was written. Reload and confirm the new numbers |
@@ -2559,6 +2560,7 @@ export type AdminReview = Review & {
   product: ProductRef;
   reviewer_id?: string | null;     // AECI-1949: for the link to /admin/users/:id; null once erased
   reviewer_email: string | null;   // visible to admins only; null on anonymized reviews
+  author_banned?: boolean;         // AECI-2232: the reviewer is banned, so approve is refused
   reviewer_firm: string | null;    // AECI-284: free-text firm, admin-only moderation context
   rejection_reason: string | null;
   moderated_at: string | null;     // the approve or reject stamp; a remove keeps it
@@ -2612,7 +2614,7 @@ export type ModerateReviewResponse = z.infer<typeof ModerateReviewResponseSchema
 
 **Remove (AECI-1643, `ADMIN_PANEL_SPEC.md` §5.21).** `approved → removed`, final. One batch: the guarded `UPDATE … WHERE status = 'approved'` setting `status`, `removed_at` and `removal_reason`, the `changes()` sentinel, the `review.removed` audit row (`metadata: { source: 'admin-moderation', product_id, removal_reason }`), the `review_moderation` workflow instance moved to `current_state = 'removed'`, and the `approved → removed` transition. `moderated_at` / `moderated_by` keep the approve stamp. After commit: the product's counts are recomputed and `product:{slug}` is purged with source `moderation`. No email to the reviewer or any vendor, no `notification.sent` row, and `repeat_offender` is always `null`.
 
-Errors: `NOT_FOUND`; `INVALID_STATE_TRANSITION` (422) if the review is not in the action's `from` state when the handler reads it (`pending` for approve and reject, `approved` for remove); `409 REVIEW_ALREADY_MODERATED` if another moderator moved it out of that state between that read and this batch, which then rolls back entirely (AECI-1203). The route carries `rateLimit('write')` after `requireAdmin()` (AECI-1643); the `GET` does not. The reviewer's decision email (`review-approved` or `review-rejected`) carries the send-ledger key `review-decision:{reviewId}`, so a review gets one decision email. A remove sends none.
+Errors: `NOT_FOUND`; `INVALID_STATE_TRANSITION` (422) if the review is not in the action's `from` state when the handler reads it (`pending` for approve and reject, `approved` for remove); `409 REVIEW_ALREADY_MODERATED` if another moderator moved it out of that state between that read and this batch, which then rolls back entirely (AECI-1203); `409 AUTHOR_BANNED` on an approve whose reviewer is banned, nothing written (AECI-2232). The route carries `rateLimit('write')` after `requireAdmin()` (AECI-1643); the `GET` does not. The reviewer's decision email (`review-approved` or `review-rejected`) carries the send-ledger key `review-decision:{reviewId}`, so a review gets one decision email. A remove sends none.
 
 #### `GET /api/admin/requests`
 
@@ -5466,6 +5468,7 @@ export const AdminReviewResponseSchema = z.object({
   vendor_owns_product: z.boolean(),          // false: the reply will not render even if approved
   author_profile_id: z.string().uuid().nullable().optional(), // AECI-1949: the author seat; null once erased
   author_email: z.string().nullable(),       // the seat that last wrote it; null when erased or the GoTrue seam fails
+  author_banned: z.boolean().optional(),     // AECI-2232: that seat is banned, so approve is refused
   product: ProductLinkSchema,                // { id, slug, name }
   review: z.object({
     id: z.string().uuid(),
@@ -5520,7 +5523,7 @@ One batch: the guarded `UPDATE … WHERE id = ? AND status = <from>`, the `chang
 
 **Version guard.** The guarded `UPDATE` also carries `AND updated_at = <expected_updated_at>`. A mismatch found before the batch answers `409 REVIEW_RESPONSE_CHANGED`. A vendor write that lands inside the batch window trips the sentinel instead. The re-read then answers `REVIEW_RESPONSE_CHANGED` when the status still matches and `REVIEW_RESPONSE_WRONG_STATE` when it moved.
 
-Errors: `NOT_FOUND`; `409 REVIEW_RESPONSE_WRONG_STATE` when the row is not in the decision's from-state or another admin won the race (nothing written); `409 REVIEW_RESPONSE_CHANGED` when the status matches but `expected_updated_at` does not, because the vendor edited or resubmitted the reply since the admin's read (nothing written, `details: { status, updated_at }`); `400 VALIDATION_FAILED` for a bad body, including a reject or remove with no reason, or no `expected_updated_at`.
+Errors: `NOT_FOUND`; `409 REVIEW_RESPONSE_WRONG_STATE` when the row is not in the decision's from-state or another admin won the race (nothing written); `409 REVIEW_RESPONSE_CHANGED` when the status matches but `expected_updated_at` does not, because the vendor edited or resubmitted the reply since the admin's read (nothing written, `details: { status, updated_at }`); `409 AUTHOR_BANNED` on an approve whose author is banned (nothing written, AECI-2232); `400 VALIDATION_FAILED` for a bad body, including a reject or remove with no reason, or no `expected_updated_at`.
 
 #### `GET /api/admin/review-updates` (AECI-1613)
 
@@ -5542,6 +5545,7 @@ export const AdminReviewUpdateSchema = z.object({
   toxicity_score: z.number().nullable(),     // null when unscored
   reviewer_id: z.string().uuid().nullable().optional(), // AECI-1949: the review's author; null once erased
   reviewer_email: z.string().nullable(),     // null when anonymized or the GoTrue seam fails
+  author_banned: z.boolean().optional(),     // AECI-2232: the reviewer is banned, so approve is refused
   product: ProductLinkSchema,                // { id, slug, name, logo_url }
   review: z.object({                         // the original review, exactly as published
     id: z.string().uuid(),
@@ -5584,7 +5588,7 @@ The field is `action`, not the `decision` the reply queue uses. There is no vers
 
 One batch: the guarded `UPDATE … WHERE id = ? AND status = <from>`, the `changes()` sentinel, the `audit_log` row (`entity_type: 'review_update'`, `metadata` `{ source: 'admin-moderation', reviewId, productId, reason? }`, and the reason in `after_state.rejection_reason` too), and on approve one `notification.sent` row per owning vendor (`metadata.kind = 'review_update'`, §6.14). Approve sets `published_at`. Remove clears it. After commit, approve and remove run `recomputeProductCounts` and then enqueue the purge with source `moderation`. `review_count` never moves. No Algolia write, no workflow row, no `reviews` statement. Approve and reject email the reviewer under the key `review-update-decision:{updateId}`. Remove sends none. The table is data in `@aeci/shared` (`REVIEW_UPDATE_DECISIONS`), which the API enforces and the web queue reads to choose its buttons.
 
-Errors: `NOT_FOUND` (`review_update`); `409 REVIEW_UPDATE_WRONG_STATE` when the row is not in the action's from-state or another admin won the race (nothing written, `details.status` from a re-read); `400 VALIDATION_FAILED` for a bad body, including a reject or remove with no reason.
+Errors: `NOT_FOUND` (`review_update`); `409 REVIEW_UPDATE_WRONG_STATE` when the row is not in the action's from-state or another admin won the race (nothing written, `details.status` from a re-read); `409 AUTHOR_BANNED` on an approve whose reviewer is banned (nothing written, AECI-2232); `400 VALIDATION_FAILED` for a bad body, including a reject or remove with no reason.
 
 #### `GET /api/admin/threads` and `GET /api/admin/threads/:id` (AECI-1539)
 

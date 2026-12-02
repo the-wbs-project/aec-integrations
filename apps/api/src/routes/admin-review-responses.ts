@@ -61,6 +61,11 @@ import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import type { BatchTuple } from '../lib/audit';
+import {
+  authorBannedError,
+  authorNotBannedSentinel,
+  isAuthorBanned,
+} from '../lib/author-ban-guard';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
@@ -116,6 +121,8 @@ function selectAdminRows(db: Db) {
       reviewRatingOverall: reviews.ratingOverall,
       reviewRatingOnboarding: reviews.ratingOnboarding,
       reviewCreatedAt: reviews.createdAt,
+      // AECI-2232: the queue row says so when the seat that wrote the reply is banned.
+      authorBanned: sql<number>`EXISTS (SELECT 1 FROM profiles p WHERE p.id = ${reviewResponses.authorProfileId} AND p.banned_at IS NOT NULL)`,
       vendorOwnsProduct: sql<number>`EXISTS (SELECT 1 FROM product_vendors pv WHERE pv.product_id = ${reviews.productId} AND pv.vendor_id = ${reviewResponses.vendorId})`,
     })
     .from(reviewResponses)
@@ -138,6 +145,7 @@ function toAdminReviewResponse(
     vendor: { id: row.vendorId, slug: row.vendorSlug, name: row.vendorName },
     vendor_owns_product: Boolean(row.vendorOwnsProduct),
     author_profile_id: row.authorProfileId,
+    author_banned: Boolean(row.authorBanned),
     author_email: row.authorProfileId ? (emails.get(row.authorProfileId) ?? null) : null,
     product: {
       id: row.productId,
@@ -271,6 +279,12 @@ export function createDecideReviewResponseHandler(
     if (row.status !== plan.from) throw wrongStateError(row.status);
     const expected = payload.expected_updated_at;
     if (row.updatedAt !== expected) throw changedError(row.status, row.updatedAt);
+    // AECI-2232 (ruled "Refuse", 2026-12-02): a reply whose seat is banned is never
+    // approved. Reject and remove still work.
+    const approve = payload.decision === 'approve';
+    if (approve && (await isAuthorBanned(db, row.authorProfileId))) {
+      throw authorBannedError('reply');
+    }
 
     const now = new Date().toISOString();
     const actor = { actorId: session.userId, actorType: auditActorType(session) };
@@ -286,10 +300,17 @@ export function createDecideReviewResponseHandler(
       stamp: await vendorAuditStamp(db, row.vendorId),
       source: AUDIT_SOURCE,
     });
+    // A ban that commits between the read above and this batch still stops the approve.
+    if (approve && row.authorProfileId) {
+      stmts.push(authorNotBannedSentinel(db, row.authorProfileId));
+    }
     try {
       await db.batch(stmts as BatchTuple);
     } catch (error) {
       if (!isReviewResponseRaceError(error)) throw error;
+      if (approve && (await isAuthorBanned(db, row.authorProfileId))) {
+        throw authorBannedError('reply');
+      }
       const current = await db.query.reviewResponses.findFirst({
         columns: { status: true, updatedAt: true },
         where: eq(reviewResponses.id, id),

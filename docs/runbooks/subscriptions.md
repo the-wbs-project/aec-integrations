@@ -352,6 +352,11 @@ refund, so its Stripe subscription is not cancelled. Suspend it first.
 **A `409 VENDOR_SEATS_CHANGED` on Suspend, Stage 2 or Terminate.** A seat, an invite, a product proposal
 or a subscription landed while the request ran. Nothing was saved. Reload the page and try again.
 
+**Terminate declines the vendor's pending review replies (AECI-2231).** The Suspension section shows
+how many. A `422 BAN_REJECT_TOO_MANY` means there are more than 100. Reject some from Review replies,
+then terminate again. A `409 BAN_PENDING_CHANGED` means a reply was decided while the request ran.
+Nothing was saved. Reload and try again.
+
 **A vendor asks to cancel while suspended.** It can reply to the notice, or use "Manage billing in
 Stripe" on its suspended screen. The portal cancels at the end of the period. For a reply, cancel the
 Stripe subscription at the end of the period, as in "Stripe: annual opt-out", never "Immediately".
