@@ -233,10 +233,17 @@
                 // chunk that contains `ZodBase64URL` (`grep -l` over
                 // `dist/browser/chunk-*.js`). `dist/browser/index.csr.html` must
                 // not name it.
+                //
+                // AECI-2055 raised the line to 825kB on 2026-12-02. `ng build`
+                // measured 819.99 kB at `a7a7f924f`, about 10 bytes under 820kB,
+                // so the eager growth room was gone. The browse resolver's
+                // vendor tags (eager via `app.routes.ts`) added 141 bytes.
+                // The zod check above passed: the chunk with `ZodBase64URL` is
+                // not named in `index.csr.html`.
                 {
                   "type": "initial",
                   "maximumWarning": "500kB",
-                  "maximumError": "820kB"
+                  "maximumError": "825kB"
                 },
                 {
                   "type": "anyComponentStyle",

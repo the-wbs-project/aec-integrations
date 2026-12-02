@@ -879,10 +879,10 @@ The Angular build enforces the budgets, not Lighthouse. `apps/web/angular.json` 
 
 | Budget | Warning | Error |
 |---|---|---|
-| `initial` (raw bytes of the eager JS and CSS) | 500 kB | 820 kB |
+| `initial` (raw bytes of the eager JS and CSS) | 500 kB | 825 kB |
 | `anyComponentStyle` | 4 kB | 8 kB |
 
-AECI-2031 lowered the `initial` error line from 1.22 MB to 820 kB on 2026-11-24, after the redesign merge took the zod chunk out of the eager set. The comments above the budget in `angular.json` record every raise and the check to run before the next one.
+AECI-2031 lowered the `initial` error line from 1.22 MB to 820 kB on 2026-11-24, after the redesign merge took the zod chunk out of the eager set. AECI-2055 raised it to 825 kB on 2026-12-02, when `main` measured 819.99 kB and the next eager change no longer fit. The comments above the budget in `angular.json` record every raise and the check to run before the next one.
 
 No CI step measures gzipped size or total page weight. `size-limit` and `bundlewatch` are not installed. Lighthouse's JS-transfer budgets (§10.1) are the only transfer-size check, and they warn only. Cloudflare rejects a Worker bundle over its size limit at deploy time. No CI step checks the Worker bundle size before that.
 
