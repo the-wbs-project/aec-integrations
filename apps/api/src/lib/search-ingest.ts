@@ -50,7 +50,10 @@
  * ─── Fail open ───────────────────────────────────────────────────────────────
  *
  * Each call returns a structured result and never throws. One call's failure
- * writes nothing for the keys it feeds and the other calls still run. The run is
+ * writes nothing for the keys it feeds and the other calls still run. Every
+ * request has a per-attempt timeout (AECI-2076), so a request that never settles
+ * becomes a `transient` failure with the message `timeout` rather than a run the
+ * platform kills with every later call unrecorded. The run is
  * `failed` only when the credential is refused: the token endpoint rejects it (a
  * 4xx other than 429), the key will not import, or every call answers 401 or 403.
  * That is the state an operator must fix. A token exchange that stays transient
@@ -77,6 +80,8 @@ import { metricsDaily } from '../db/schema';
 import { shiftDay } from './admin-analytics';
 import {
   getGoogleAccessToken,
+  GOOGLE_TOKEN_ENDPOINT,
+  GOOGLE_TOKEN_TIMEOUT_MESSAGE,
   parseServiceAccount,
   type TokenFailureKind,
   type TokenResult,
@@ -88,6 +93,7 @@ import {
   toCount,
   type SearchAnalyticsQuery,
   type SearchAnalyticsRow,
+  type SearchConsoleCallOpts,
   type SearchConsoleErrorKind,
   type SitemapEntry,
 } from './search-console-api';
@@ -184,6 +190,9 @@ export interface GoogleSearchIngestDeps {
   fetchImpl?: typeof fetch;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
+  /** Per-attempt timeout for every Google request, the token exchange included.
+   *  Defaults to the transports' 30s. Tests shorten it. */
+  callTimeoutMs?: number;
   /** The catalog sitemap's absolute URLs. Defaults to {@link catalogUrlSet}. */
   catalogUrls?: () => Promise<ReadonlySet<string>>;
 }
@@ -280,7 +289,7 @@ async function queryAllPages(
   fetchImpl: typeof fetch,
   token: string,
   query: SearchAnalyticsQuery,
-  sleep: ((ms: number) => Promise<void>) | undefined,
+  opts: SearchConsoleCallOpts,
 ): Promise<
   | { ok: true; rows: SearchAnalyticsRow[]; truncated: boolean }
   | { ok: false; kind: SearchConsoleErrorKind; message: string }
@@ -295,8 +304,9 @@ async function queryAllPages(
         rowLimit: SEARCH_ANALYTICS_ROW_LIMIT,
         startRow: page * SEARCH_ANALYTICS_ROW_LIMIT,
       },
-      sleep ? { sleep } : {},
+      opts,
     );
+    // A failed page, a timeout included, ends the paging: the call has failed.
     if (!res.ok) return res;
     rows.push(...res.rows);
     if (res.rows.length < SEARCH_ANALYTICS_ROW_LIMIT) return { ok: true, rows, truncated: false };
@@ -308,7 +318,7 @@ async function queryAllPages(
 export async function runGoogleSearchIngest(
   deps: GoogleSearchIngestDeps,
 ): Promise<GoogleSearchIngestResult> {
-  const { db, fetchImpl = fetch, now = () => new Date(), sleep } = deps;
+  const { db, fetchImpl = fetch, now = () => new Date(), sleep, callTimeoutMs } = deps;
   const empty = { calls: {}, metrics: {}, written: 0 };
   const account = parseServiceAccount(deps.serviceAccountJson);
   if (!account) return { outcome: 'skipped', reason: 'no_creds', ...empty };
@@ -325,8 +335,11 @@ export async function runGoogleSearchIngest(
   let token: TokenResult = { ok: false, kind: 'transient', message: 'not_attempted' };
   for (let attempt = 0; attempt <= SEARCH_CONSOLE_RETRY_DELAYS_MS.length; attempt++) {
     if (attempt > 0) await (sleep ?? realSleep)(SEARCH_CONSOLE_RETRY_DELAYS_MS[attempt - 1]!);
-    token = await getGoogleAccessToken(fetchImpl, account);
+    token = await getGoogleAccessToken(fetchImpl, account, GOOGLE_TOKEN_ENDPOINT, callTimeoutMs);
+    // A timeout is not retried, as on every Search Console call (AECI-2076): it
+    // keeps the lane's worst case to one timeout per request.
     if (token.ok || token.kind === 'refused') break;
+    if (token.message === GOOGLE_TOKEN_TIMEOUT_MESSAGE) break;
   }
   if (!token.ok) {
     if (token.kind === 'refused') return { outcome: 'failed', reason: token.message, ...empty };
@@ -345,7 +358,10 @@ export async function runGoogleSearchIngest(
   const computedAt = startedAt.toISOString();
   const dailyEnd = shiftDay(pacificDay(startedAt), -SEARCH_INGEST_FINAL_LAG_DAYS);
   const dailyStart = shiftDay(dailyEnd, -(SEARCH_INGEST_DAILY_WINDOW_DAYS - 1));
-  const opts = sleep ? { sleep } : {};
+  const opts: SearchConsoleCallOpts = {
+    ...(sleep ? { sleep } : {}),
+    ...(callTimeoutMs !== undefined ? { timeoutMs: callTimeoutMs } : {}),
+  };
 
   const calls: GoogleSearchIngestResult['calls'] = {};
   const metrics: GoogleSearchIngestResult['metrics'] = {};
@@ -443,7 +459,7 @@ export async function runGoogleSearchIngest(
       fetchImpl,
       token.token,
       { ...rolling, dimensions: ['page'] },
-      sleep,
+      opts,
     );
     if (!pages.ok) {
       calls.www_pages_28d = { outcome: pages.kind, message: pages.message, rows: 0, written: 0 };
@@ -503,7 +519,7 @@ export async function runGoogleSearchIngest(
       fetchImpl,
       token.token,
       { ...rolling, dimensions: ['query'] },
-      sleep,
+      opts,
     );
     if (!queries.ok) {
       calls.www_queries_28d = {

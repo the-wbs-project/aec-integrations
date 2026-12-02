@@ -159,6 +159,16 @@ describe('getGoogleAccessToken', () => {
     });
   });
 
+  it('ends an exchange that never settles as token_timeout and aborts it (AECI-2076)', async () => {
+    const hung = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(() => {}));
+    expect(await getGoogleAccessToken(hung as never, account, GOOGLE_TOKEN_ENDPOINT, 10)).toEqual({
+      ok: false,
+      kind: 'transient',
+      message: 'token_timeout',
+    });
+    expect(hung.mock.calls[0]![1].signal?.aborted).toBe(true);
+  });
+
   it('returns a structured failure on a bad key instead of throwing', async () => {
     const result = await getGoogleAccessToken(vi.fn(), { ...account, privateKey: 'garbage' });
     expect(result).toMatchObject({ ok: false, kind: 'refused' });

@@ -15,6 +15,8 @@
 import { discardResponseBody } from '@aeci/shared/response-drain';
 import { SignJWT, importPKCS8 } from 'jose';
 
+import { settleWithin } from './settle-within';
+
 export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 /** Read-only. Covers `urlInspection.index.inspect`, `searchanalytics.query` and
  *  `sitemaps.list` (Google's per-method scope lists). */
@@ -57,11 +59,26 @@ export type TokenResult =
   | { ok: true; token: string }
   | { ok: false; kind: TokenFailureKind; message: string };
 
-/** Sign an RS256 assertion and exchange it for a one-hour access token. */
+/**
+ * How long the exchange request and its body read may run before it is abandoned
+ * (AECI-2076). The Search Console calls' value.
+ */
+export const GOOGLE_TOKEN_TIMEOUT_MS = 30_000;
+
+/** The `message` of an exchange the watchdog ended. Its `kind` is `transient`. */
+export const GOOGLE_TOKEN_TIMEOUT_MESSAGE = 'token_timeout';
+
+/**
+ * Sign an RS256 assertion and exchange it for a one-hour access token.
+ *
+ * The exchange runs behind {@link settleWithin}, so a request that never settles
+ * ends as `transient` with {@link GOOGLE_TOKEN_TIMEOUT_MESSAGE} after `timeoutMs`.
+ */
 export async function getGoogleAccessToken(
   fetchImpl: typeof fetch,
   account: GoogleServiceAccount,
   tokenEndpoint: string = GOOGLE_TOKEN_ENDPOINT,
+  timeoutMs: number = GOOGLE_TOKEN_TIMEOUT_MS,
 ): Promise<TokenResult> {
   let key: Awaited<ReturnType<typeof importPKCS8>>;
   try {
@@ -73,14 +90,41 @@ export async function getGoogleAccessToken(
       message: error instanceof Error ? error.message : 'key_unusable',
     };
   }
+  let assertion: string;
   try {
-    const assertion = await new SignJWT({ scope: SEARCH_CONSOLE_READONLY_SCOPE })
+    assertion = await new SignJWT({ scope: SEARCH_CONSOLE_READONLY_SCOPE })
       .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
       .setIssuer(account.clientEmail)
       .setAudience(tokenEndpoint)
       .setIssuedAt()
       .setExpirationTime('1h')
       .sign(key);
+  } catch (error) {
+    return {
+      ok: false,
+      kind: 'transient',
+      message: error instanceof Error ? error.message : 'token_error',
+    };
+  }
+  const watched = await settleWithin(
+    (signal) => exchange(fetchImpl, tokenEndpoint, assertion, signal),
+    timeoutMs,
+  );
+  return watched.timedOut
+    ? { ok: false, kind: 'transient', message: GOOGLE_TOKEN_TIMEOUT_MESSAGE }
+    : watched.value;
+}
+
+/** The exchange request and its body read. Never throws. Every response is read
+ *  or discarded here, so one that arrives after a timeout still frees its
+ *  connection. */
+async function exchange(
+  fetchImpl: typeof fetch,
+  tokenEndpoint: string,
+  assertion: string,
+  signal: AbortSignal,
+): Promise<TokenResult> {
+  try {
     const res = await fetchImpl(tokenEndpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -88,6 +132,7 @@ export async function getGoogleAccessToken(
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
         assertion,
       }).toString(),
+      signal,
     });
     if (!res.ok) {
       discardResponseBody(res);

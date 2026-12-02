@@ -27,7 +27,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metricsDaily } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { GOOGLE_TOKEN_ENDPOINT, SEARCH_CONSOLE_SITE } from './google-service-account';
-import { SEARCH_CONSOLE_API_BASE } from './search-console-api';
+import { querySearchAnalytics, SEARCH_CONSOLE_API_BASE } from './search-console-api';
 import {
   pacificDay,
   runGoogleSearchIngest,
@@ -74,7 +74,9 @@ function callOf(body: Body): 'www_daily' | 'property_daily' | 'pages' | 'queries
   return body.dimensionFilterGroups ? 'www_daily' : 'property_daily';
 }
 
-type Answer = object | number | Error;
+/** A request that never settles: the `fetch` the runtime cancelled (AECI-2076). */
+const HANG = Symbol('hang');
+type Answer = object | number | Error | typeof HANG;
 
 const DAILY_WWW = {
   rows: [
@@ -139,7 +141,8 @@ interface Script {
 }
 
 const responses: Response[] = [];
-function respond(answer: Answer): Response {
+function respond(answer: Answer): Response | Promise<never> {
+  if (answer === HANG) return new Promise<never>(() => {});
   if (answer instanceof Error) throw answer;
   const res =
     typeof answer === 'number'
@@ -566,9 +569,96 @@ describe('runGoogleSearchIngest', () => {
     expect(result).toMatchObject({ outcome: 'failed', reason: 'google_refused_credential' });
   });
 
+  it('ends a call that never settles as a transient timeout, and runs the rest (AECI-2076)', async () => {
+    const fetchImpl = google({ www_daily: HANG, queries: HANG });
+    const result = await runGoogleSearchIngest(deps(fetchImpl, { callTimeoutMs: 20 }));
+
+    expect(result.outcome).toBe('ok');
+    expect(result.calls.www_daily).toMatchObject({
+      outcome: 'transient',
+      message: 'timeout',
+      written: 0,
+    });
+    expect(result.calls.www_queries_28d).toMatchObject({
+      outcome: 'transient',
+      message: 'timeout',
+    });
+    // Recorded per metric: the timed-out calls' keys fail, the others still write.
+    expect(result.metrics['search.google.www_page.clicks']).toBe('failed');
+    expect(result.metrics['search.google.www_page.queries_28d']).toBe('failed');
+    expect(result.metrics['search.google.property.clicks']).toBe('written');
+    expect(result.metrics['search.google.www_page.pages_with_impressions_28d']).toBe('written');
+    expect(result.calls.sitemaps).toMatchObject({ outcome: 'ok' });
+    expect(searchIngestHadFailures(result)).toBe(true);
+    // A timeout is not retried: one request per call.
+    expect(bodies(fetchImpl).map(callOf)).toEqual([
+      'www_daily',
+      'property_daily',
+      'pages',
+      'queries',
+    ]);
+    // The abandoned requests were told to stop.
+    const signals = fetchImpl.mock.calls
+      .filter(
+        ([u, init]) => u === QUERY_URL && callOf(JSON.parse(init!.body as string)) !== 'pages',
+      )
+      .map(([, init]) => (init as RequestInit).signal!);
+    expect(signals.filter((sig) => sig.aborted)).toHaveLength(2);
+  });
+
+  it('records a token exchange that never settles as token_transient, once (AECI-2076)', async () => {
+    const fetchImpl = google({ token: HANG });
+    const result = await runGoogleSearchIngest(deps(fetchImpl, { callTimeoutMs: 20 }));
+    expect(result).toMatchObject({
+      outcome: 'ok',
+      reason: 'token_transient',
+      calls: { token: { outcome: 'transient', message: 'token_timeout' } },
+      written: 0,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(result.metrics['search.google.www_page.clicks']).toBe('failed');
+  });
+
   it('survives a dropped connection on a call', async () => {
     const result = await runGoogleSearchIngest(deps(google({ sitemaps: new Error('reset') })));
     expect(result.outcome).toBe('ok');
     expect(result.calls.sitemaps).toMatchObject({ outcome: 'transient', message: 'reset' });
+  });
+});
+
+describe('querySearchAnalytics timeout (AECI-2076)', () => {
+  const QUERY = { startDate: DAILY_START, endDate: DAILY_END, dimensions: ['date' as const] };
+
+  it('releases the body of a response that arrives after the timeout', async () => {
+    let late: Response | undefined;
+    const fetchImpl = vi.fn(
+      () =>
+        new Promise<Response>((resolve) =>
+          setTimeout(() => {
+            late = new Response('{"error":{"code":500}}', { status: 500 });
+            resolve(late);
+          }, 40),
+        ),
+    );
+    const res = await querySearchAnalytics(fetchImpl as never, 'tok', QUERY, {
+      sleep: async () => {},
+      timeoutMs: 10,
+    });
+    expect(res).toEqual({ ok: false, kind: 'transient', message: 'timeout' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(late?.bodyUsed).toBe(true));
+  });
+
+  it('times out a body read that never finishes', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        // Headers arrive, the body never ends.
+        new Response(new ReadableStream({ start() {} }), { status: 200 }),
+    );
+    const res = await querySearchAnalytics(fetchImpl as never, 'tok', QUERY, {
+      sleep: async () => {},
+      timeoutMs: 10,
+    });
+    expect(res).toEqual({ ok: false, kind: 'transient', message: 'timeout' });
   });
 });

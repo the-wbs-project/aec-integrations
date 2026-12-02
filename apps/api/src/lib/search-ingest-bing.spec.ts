@@ -137,7 +137,9 @@ const FEEDS = {
   ],
 };
 
-type Answer = object | number | Error | { status: 400; body: object | string };
+/** A request that never settles: the `fetch` the runtime cancelled (AECI-2076). */
+const HANG = Symbol('hang');
+type Answer = object | number | Error | { status: 400; body: object | string } | typeof HANG;
 interface Script {
   GetRankAndTrafficStats?: Answer;
   GetCrawlStats?: Answer;
@@ -145,7 +147,8 @@ interface Script {
 }
 
 const responses: Response[] = [];
-function respond(answer: Answer): Response {
+function respond(answer: Answer): Response | Promise<never> {
+  if (answer === HANG) return new Promise<never>(() => {});
   if (answer instanceof Error) throw answer;
   let res: Response;
   if (typeof answer === 'number') {
@@ -386,6 +389,38 @@ describe('callBingWebmaster', () => {
     expect(JSON.stringify(res)).not.toContain(KEY);
   });
 
+  it('ends a request that never settles as a transient timeout, once, with no key (AECI-2076)', async () => {
+    const fetchImpl = bing({ GetCrawlStats: HANG });
+    const res = await callBingWebmaster(fetchImpl as never, 'GetCrawlStats', SITE, KEY, {
+      sleep: async () => {},
+      timeoutMs: 10,
+    });
+    expect(res).toEqual({ ok: false, kind: 'transient', message: 'timeout' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [, init] = fetchImpl.mock.calls[0]! as unknown as [string, RequestInit];
+    expect(init.signal?.aborted).toBe(true);
+    expect(JSON.stringify(res)).not.toContain(KEY);
+  });
+
+  it('releases the body of a response that arrives after the timeout (AECI-2076)', async () => {
+    let late: Response | undefined;
+    const fetchImpl = vi.fn(
+      () =>
+        new Promise<Response>((resolve) =>
+          setTimeout(() => {
+            late = new Response('<html>upstream</html>', { status: 503 });
+            resolve(late);
+          }, 40),
+        ),
+    );
+    const res = await callBingWebmaster(fetchImpl as never, 'GetCrawlStats', SITE, KEY, {
+      sleep: async () => {},
+      timeoutMs: 10,
+    });
+    expect(res).toEqual({ ok: false, kind: 'transient', message: 'timeout' });
+    await vi.waitFor(() => expect(late?.bodyUsed).toBe(true));
+  });
+
   it('reads a null or absent d as zero rows, and any other non-array as rejected', async () => {
     for (const body of [{ d: null }, {}]) {
       const fetchImpl = bing({ GetFeeds: body });
@@ -525,6 +560,24 @@ describe('runBingSearchIngest', () => {
     expect(result.metrics['search.bing.www.sitemap_urls']).toBe('written');
     expect(await valueOf('2026-11-19', 'search.bing.www.in_index')).toBeUndefined();
     expect(bingHeartbeatOutcome(result)).toBe('throttled');
+  });
+
+  it('records a call that never settles per metric and still runs the others (AECI-2076)', async () => {
+    const fetchImpl = bing({ GetRankAndTrafficStats: HANG });
+    const result = await runBingSearchIngest(deps(fetchImpl, { callTimeoutMs: 20 }));
+    expect(result.outcome).toBe('ok');
+    expect(result.calls.traffic).toMatchObject({
+      outcome: 'transient',
+      message: 'timeout',
+      written: 0,
+    });
+    expect(result.metrics['search.bing.www.clicks']).toBe('failed');
+    expect(result.metrics['search.bing.www.impressions']).toBe('failed');
+    expect(result.calls.crawl).toMatchObject({ outcome: 'ok' });
+    expect(result.calls.feeds).toMatchObject({ outcome: 'ok' });
+    expect(result.written).toBeGreaterThan(0);
+    expect(bingHeartbeatOutcome(result)).toBe('partial');
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
   it('reads a mix of throttle and other failure as partial', async () => {
