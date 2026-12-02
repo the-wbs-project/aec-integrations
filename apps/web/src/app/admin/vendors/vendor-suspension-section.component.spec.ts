@@ -68,6 +68,7 @@ function preview(overrides: Partial<VendorTerminationPreview> = {}): VendorTermi
     cost_total_cents: 10_000,
     payments: [],
     manual_payments: [],
+    pending_replies: 0,
     ...overrides,
   };
 }
@@ -470,6 +471,15 @@ describe('VendorSuspensionSection', () => {
       );
       expect(terminate.getAttribute('aria-describedby')).toBe('host-terminate-blocked');
       expect(api.terminate).not.toHaveBeenCalled();
+    });
+
+    it('says how many pending review replies Terminate declines, and nothing when none', async () => {
+      const some = await setup(stateOf(ready(), preview({ pending_replies: 3 })));
+      expect(some.text('[data-testid="suspension-pending-replies"]')).toContain(
+        '3 pending review replies will be declined.',
+      );
+      const none = await setup(stateOf(ready(), preview({ pending_replies: 0 })));
+      expect(none.el.querySelector('[data-testid="suspension-pending-replies"]')).toBeNull();
     });
 
     it('says Stripe cannot be read, and that Terminate would refuse, with no numbers', async () => {
