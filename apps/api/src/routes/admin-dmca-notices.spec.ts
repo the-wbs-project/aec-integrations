@@ -241,6 +241,7 @@ describe('POST /api/admin/dmca-notices', () => {
       opens_on: '2026-12-07',
       due_on: '2026-12-11',
       state: 'waiting',
+      past_deadline: false,
     });
   });
 

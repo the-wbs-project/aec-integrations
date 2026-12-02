@@ -13,8 +13,12 @@
  *   3. **The restores due are the open counter-notices that need the operator now**
  *      (AECI-1944): overdue, window open, or never forwarded. Most urgent first. The
  *      data-quality check and the Overview strip read the same list.
+ *   4. **A counter-notice past business day 14 sorts with the overdue rows, forwarded or
+ *      not** (AECI-2226). It keeps `awaiting_forward` when it was never forwarded, and
+ *      `past_deadline` says the restore is late.
  */
 
+import type { DmcaNotice } from '@aeci/shared';
 import { count } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -22,6 +26,7 @@ import { dmcaNotices } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
   accountCountStatements,
+  compareDmcaNotices,
   counterNoticeCountWhere,
   countRestoresDue,
   readRestoresDue,
@@ -54,6 +59,7 @@ describe('restoreClock', () => {
       // businessWindowEnd: the first moment safely past 11 Dec in New York.
       latest: '2026-12-12T05:00:00.000Z',
       state: 'waiting',
+      past_deadline: false,
     });
   });
 
@@ -93,6 +99,60 @@ describe('restoreClock', () => {
     expect(restoreClock(counter({ restoreOutcome: 'not_restored' }), late)!.state).toBe(
       'not_restored',
     );
+  });
+
+  it('sets past_deadline from the end of business day 14, whatever the state (AECI-2226)', () => {
+    const past = (iso: string, over: Partial<DmcaNoticeRow> = {}) =>
+      restoreClock(counter(over), new Date(iso))!.past_deadline;
+    expect(past('2026-12-12T04:59:59.999Z')).toBe(false);
+    expect(past('2026-12-12T05:00:00.000Z')).toBe(true);
+    expect(past('2026-12-12T04:59:59.999Z', { forwardedAt: null })).toBe(false);
+    const late = restoreClock(
+      counter({ forwardedAt: null }),
+      new Date('2026-12-12T05:00:00.000Z'),
+    )!;
+    expect(late).toMatchObject({ state: 'awaiting_forward', past_deadline: true });
+  });
+});
+
+describe('compareDmcaNotices (AECI-2226)', () => {
+  const NOW = new Date('2026-12-14T12:00:00.000Z');
+  const notice = (id: string, receivedAt: string, over: Partial<DmcaNoticeRow> = {}) =>
+    ({
+      id,
+      received_at: receivedAt,
+      restore_clock: restoreClock(counter({ receivedAt, ...over }), NOW),
+    }) as DmcaNotice;
+
+  it('ranks an unforwarded counter-notice past day 14 with the overdue rows', () => {
+    // Received 20 Nov: day 14 ended 12 Dec. Received 23 Nov: window open until 14 Dec ends.
+    const lateUnforwarded = notice('late-unforwarded', '2026-11-20T15:00:00.000Z', {
+      forwardedAt: null,
+    });
+    const lateForwarded = notice('late-forwarded', '2026-11-19T15:00:00.000Z');
+    const onTime = notice('on-time', '2026-11-23T15:00:00.000Z');
+    const fresh = notice('fresh-unforwarded', '2026-12-11T15:00:00.000Z', { forwardedAt: null });
+    expect(lateUnforwarded.restore_clock).toMatchObject({
+      state: 'awaiting_forward',
+      past_deadline: true,
+    });
+    expect(onTime.restore_clock?.state).toBe('restore_window_open');
+    const sorted = [fresh, onTime, lateForwarded, lateUnforwarded].sort(compareDmcaNotices);
+    expect(sorted.map((n) => n.id)).toEqual([
+      'late-unforwarded',
+      'late-forwarded',
+      'on-time',
+      'fresh-unforwarded',
+    ]);
+  });
+
+  it('keeps a court action or an outcome last, even past day 14', () => {
+    const court = notice('court', '2026-11-20T15:00:00.000Z', {
+      forwardedAt: null,
+      courtActionAt: '2026-12-01T00:00:00.000Z',
+    });
+    const onTime = notice('on-time', '2026-11-23T15:00:00.000Z');
+    expect([court, onTime].sort(compareDmcaNotices).map((n) => n.id)).toEqual(['on-time', 'court']);
   });
 });
 

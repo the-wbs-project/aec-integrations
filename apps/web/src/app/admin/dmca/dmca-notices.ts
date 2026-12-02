@@ -237,7 +237,11 @@ export function groupNotices(notices: readonly DmcaNotice[]): DmcaGroup[] {
 export function clockLabel(clock: DmcaRestoreClock, opens: string, due: string): string {
   switch (clock.state) {
     case 'awaiting_forward':
-      return $localize`:@@admin.dmca.clock.awaitingForward:Waiting to be forwarded to the complainant`;
+      // Past business day 14 the chip states the missed deadline (AECI-2226). The state
+      // stays `awaiting_forward`, because forwarding is the step that was missed.
+      return clock.past_deadline
+        ? $localize`:@@admin.dmca.clock.notForwardedOverdue:Not forwarded. Restore was due by ${due}:DATE:`
+        : $localize`:@@admin.dmca.clock.awaitingForward:Waiting to be forwarded to the complainant`;
     case 'waiting':
       return $localize`:@@admin.dmca.clock.waiting:Restore window opens ${opens}:DATE:`;
     case 'restore_window_open':
@@ -254,13 +258,14 @@ export function clockLabel(clock: DmcaRestoreClock, opens: string, due: string):
 }
 
 /**
- * The console status each restore clock state reads as (AECI-2128). Exhaustive, so a new
- * clock state is a compile error. The chip's words carry the state; the tone never does.
+ * The console status each restore clock reads as (AECI-2128). Exhaustive, so a new clock
+ * state is a compile error. The chip's words carry the state; the tone never does. An
+ * unforwarded counter-notice past business day 14 reads as overdue (AECI-2226).
  */
-export function clockStatusKey(state: DmcaRestoreClock['state']): AdminStatusKey {
-  switch (state) {
+export function clockStatusKey(clock: DmcaRestoreClock): AdminStatusKey {
+  switch (clock.state) {
     case 'awaiting_forward':
-      return 'waitingToForward';
+      return clock.past_deadline ? 'overdue' : 'waitingToForward';
     case 'waiting':
       return 'restoreWindowOpens';
     case 'restore_window_open':
@@ -514,7 +519,7 @@ export class AdminDmcaNotices {
   }
 
   protected clockTone(clock: DmcaRestoreClock): ConsoleChipTone {
-    return adminStatusTone(clockStatusKey(clock.state));
+    return adminStatusTone(clockStatusKey(clock));
   }
 
   protected actionLabel(action: DmcaAction): string {
