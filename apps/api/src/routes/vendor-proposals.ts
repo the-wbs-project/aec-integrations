@@ -49,7 +49,6 @@ import {
   AcceptVendorProposalResponseSchema,
   ApiErrorCode,
   ListVendorProposalsResponseSchema,
-  PROPOSAL_DESCRIPTION_EXCERPT_MAX,
   PromoteProductSchema,
   VENDOR_PROPOSALS_MAX,
   type AcceptVendorProposalResponse,
@@ -215,18 +214,6 @@ async function loadHosts(db: Db, ids: readonly string[]): Promise<StoredTerm[]> 
   );
 }
 
-/**
- * The retired 400-character excerpt. Kept for one deploy so a browser tab still running the
- * previous web bundle shows a description (AECI-2212). Remove it under AECI-2223.
- */
-function excerpt(text: string | null | undefined): string | null {
-  const trimmed = text?.trim();
-  if (!trimmed) return null;
-  return trimmed.length > PROPOSAL_DESCRIPTION_EXCERPT_MAX
-    ? `${trimmed.slice(0, PROPOSAL_DESCRIPTION_EXCERPT_MAX - 1).trimEnd()}…`
-    : trimmed;
-}
-
 /** `GET /api/vendor/proposals`: the open proposals addressed to the caller's vendor,
  *  oldest first, capped at {@link VENDOR_PROPOSALS_MAX}. */
 export function createListVendorProposalsHandler(
@@ -280,7 +267,6 @@ export function createListVendorProposalsHandler(
           name: parsed.product.name,
           // AECI-2198 and AECI-2212: the previewed text fields as the accept stores them.
           description: parsed.product.description ?? null,
-          description_excerpt: excerpt(parsed.product.description),
           summary: parsed.product.summary ?? null,
           website: parsed.product.website ?? null,
           tool_integrations_url: parsed.product.toolIntegrationsUrl ?? null,

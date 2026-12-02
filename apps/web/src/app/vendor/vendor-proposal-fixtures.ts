@@ -17,8 +17,6 @@ export const VENDOR_PROPOSALS_FIXTURE: readonly VendorProposal[] = [
       name: 'Summit Clash Review',
       description:
         'Runs clash detection on federated models and routes each clash to the trade that owns it.\n\nEach clash keeps its model views,\nits markup and its history, so the trade that owns it can close it without a meeting.',
-      description_excerpt:
-        'Runs clash detection on federated models and routes each clash to the trade that owns it.\n\nEach clash keeps its model views,\nits markup and its history, so the trade that owns it can close it without a meeting.',
       summary: 'Clash detection on federated models, routed to the trade that owns each clash.',
       website: 'https://summitbim.example/clash-review',
       tool_integrations_url: 'https://summitbim.example/clash-review/integrations',
@@ -59,7 +57,6 @@ export const VENDOR_PROPOSALS_FIXTURE: readonly VendorProposal[] = [
     product: {
       name: 'Summit Field Capture',
       description: null,
-      description_excerpt: null,
       summary: null,
       website: null,
       tool_integrations_url: null,

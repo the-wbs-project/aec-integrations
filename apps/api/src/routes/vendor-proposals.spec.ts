@@ -256,6 +256,10 @@ describe('GET /api/vendor/proposals', () => {
     const id = await propose('p:recOpenRoads', FULL);
     const { status, body } = await list();
     expect(status).toBe(200);
+    // AECI-2223: the deprecated 400-character excerpt is gone from the wire, not just stripped
+    // by the schema. The card reads only `description` (AECI-2212).
+    const raw = body as { proposals: { product: Record<string, unknown> }[] };
+    expect(raw.proposals[0]!.product).not.toHaveProperty('description_excerpt');
     const parsed = ListVendorProposalsResponseSchema.parse(body);
     expect(parsed.truncated).toBe(false);
     expect(parsed.proposals).toHaveLength(1);
@@ -265,7 +269,6 @@ describe('GET /api/vendor/proposals', () => {
       product: {
         name: 'OpenRoads Designer',
         description: 'Civil design for roads.',
-        description_excerpt: 'Civil design for roads.',
         website: 'https://bentley.example/openroads',
         product_role: 'application',
       },
@@ -325,8 +328,6 @@ describe('GET /api/vendor/proposals', () => {
     expect(long.length).toBeGreaterThan(400);
     expect(byName.get('OpenRoads')).toMatchObject({
       description: long,
-      // The deprecated excerpt stays for one deploy (AECI-2223).
-      description_excerpt: expect.stringMatching(/…$/),
       tool_integrations_url: 'https://bentley.example/openroads/integrations',
       api_docs_url: 'https://bentley.example/openroads/api',
       logo_url: 'https://cdn.example/openroads.png',
@@ -521,7 +522,6 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
     const [preview] = ListVendorProposalsResponseSchema.parse((await list()).body).proposals;
     expect(preview!.product).toMatchObject({
       description: null,
-      description_excerpt: null,
       website: null,
       tool_integrations_url: null,
       api_docs_url: null,
