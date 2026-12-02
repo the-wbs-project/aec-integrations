@@ -221,13 +221,17 @@ describe('POST /api/page-views — Turnstile on an in-app beacon (AECI-1457)', (
     expect(turnstileTags()).toEqual([]);
   });
 
-  it('spends no siteverify call on a deduped capture', async () => {
+  // AECI-2260: the dedupe probe moved to the queue consumer, so the request cannot know
+  // a capture is a duplicate. The token is a single-use credential with a 300 s life,
+  // so it is verified on the request and never queued. A deduped in-app beacon
+  // therefore spends one siteverify call. It still writes no second row.
+  it('verifies a deduped capture on the request, and still writes one row', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
     await beacon({ ...SPA, turnstile_token: TOKEN }, { env: SECRET });
     await beacon({ ...SPA, turnstile_token: 'another' }, { env: SECRET });
 
     expect(await t.db.select().from(pageViews)).toHaveLength(1);
-    expect(siteverifyCalls()).toHaveLength(1);
+    expect(siteverifyCalls()).toHaveLength(2);
   });
 
   it('keeps the token out of the raw envelope and puts the verdict in derived', async () => {

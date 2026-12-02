@@ -112,6 +112,7 @@ scope:
     - apps/api/src/lib/algolia-sync.ts
     - apps/api/src/lib/recompute-counts.ts
     - apps/api/src/routes/page-views.ts
+    - apps/api/src/lib/page-view-ingest.ts # AECI-2260: the page_views writer moved here
     - apps/api/src/routes/landing-forms.ts
     # Added 2026-08-14 (AECI-587): the three Phase 8.3 bookkeeping writers this
     # exemption was reasoned about but never listed. `metrics-snapshot.ts` and

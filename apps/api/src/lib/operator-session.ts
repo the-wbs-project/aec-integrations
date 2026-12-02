@@ -166,15 +166,29 @@ export async function resolveVisitorSession(
   db: Db,
   options: OperatorSessionOptions = {},
 ): Promise<VisitorSession> {
-  const supabaseUrl = c.env.SUPABASE_URL;
-  if (!supabaseUrl) return ANONYMOUS;
+  const userId = await resolveVisitorUserId(c, options);
+  return userId === null ? ANONYMOUS : visitorSessionForUser(db, userId);
+}
 
-  // The fast path: no credentials at all. Returns before touching WebCrypto or
-  // D1, which is what keeps this affordable on anonymous traffic.
+/**
+ * The verified user id behind the request's session, or null (AECI-2260). The token
+ * half of {@link resolveVisitorSession}: signature, issuer and audience checked, `exp`
+ * tolerated inside the grace window. No D1 I/O, so the page-view request path can call
+ * it and queue the id, and the consumer reads the role with {@link visitorSessionForUser}.
+ */
+export async function resolveVisitorUserId(
+  c: Context<{ Bindings: Env }>,
+  options: OperatorSessionOptions = {},
+): Promise<string | null> {
+  const supabaseUrl = c.env.SUPABASE_URL;
+  if (!supabaseUrl) return null;
+
+  // The fast path: no credentials at all. Returns before touching WebCrypto, which is
+  // what keeps this affordable on anonymous traffic.
   const token =
     extractBearer(c.req.header('Authorization')) ??
     extractSessionCookieToken(getCookie(c), supabaseUrl);
-  if (!token) return ANONYMOUS;
+  if (!token) return null;
 
   try {
     // The ONLY caller of the grace-window verifier. Signature, issuer and
@@ -186,6 +200,23 @@ export async function resolveVisitorSession(
       options.graceSeconds ?? OPERATOR_TOKEN_GRACE_SECONDS,
       options.getKey,
     );
+    return userId;
+  } catch {
+    // Signature / issuer / JWKS-fetch failures and an expiry older than the grace
+    // window. An unverifiable session is not an operator session (AECI-689), nor a
+    // vendor's.
+    return null;
+  }
+}
+
+/** The D1 half of {@link resolveVisitorSession}: the verified user's role. A D1 error is
+ *  ANONYMOUS, as before, unless `throwOnError` is set. */
+export async function visitorSessionForUser(
+  db: Db,
+  userId: string,
+  options: { throwOnError?: boolean } = {},
+): Promise<VisitorSession> {
+  try {
     const profile = await db.query.profiles.findFirst({
       columns: { role: true, vendorId: true },
       where: eq(profiles.id, userId),
@@ -194,10 +225,8 @@ export async function resolveVisitorSession(
       isOperator: profile?.role === 'admin',
       ownerVendorId: profile?.role === 'vendor_admin' ? (profile.vendorId ?? null) : null,
     };
-  } catch {
-    // Signature / issuer / JWKS-fetch failures, an expiry older than the grace
-    // window, and D1 errors alike. An unverifiable session is not an operator
-    // session — AECI-689's note, unchanged. Nor is it a vendor's.
+  } catch (error) {
+    if (options.throwOnError) throw error;
     return ANONYMOUS;
   }
 }

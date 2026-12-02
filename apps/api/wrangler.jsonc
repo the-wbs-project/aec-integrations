@@ -401,6 +401,9 @@
   "queues": {
     "producers": [
       { "queue": "aeci-ownership-sync-local", "binding": "OWNERSHIP_SYNC_QUEUE" },
+      // AECI-2260: page-view ingest. The request path enqueues one message per view and
+      // the consumer writes D1 in batches, retrying instead of dropping.
+      { "queue": "aeci-page-view-ingest-local", "binding": "PAGE_VIEW_QUEUE" },
       // AECI-1620: the change notice for a published legal version. Local dev runs it
       // through a local queue too, so a publish on /admin/legal sends locally.
       { "queue": "aeci-legal-notice-local", "binding": "LEGAL_NOTICE_QUEUE" },
@@ -411,6 +414,18 @@
         "max_batch_size": 1,
         "max_retries": 5,
         "max_concurrency": 1,
+      },
+      // AECI-2260: 25 views a batch, one consumer at a time so a burst reaches D1 as
+      // a steady trickle. 20 retries (PAGE_VIEW_MAX_RETRIES in lib/page-view-ingest.ts,
+      // pinned by wrangler-page-view-queue.spec.ts) with backoff, then the dead-letter
+      // queue, which keeps a failed view for a replay instead of dropping it.
+      {
+        "queue": "aeci-page-view-ingest-local",
+        "max_batch_size": 25,
+        "max_batch_timeout": 5,
+        "max_retries": 20,
+        "max_concurrency": 1,
+        "dead_letter_queue": "aeci-page-view-ingest-dlq-local",
       },
       {
         "queue": "aeci-legal-notice-local",
@@ -680,6 +695,9 @@
           // AECI-1418: the ownership message to the review app. Producer AND consumer
           // (below): the routes enqueue post-commit, this Worker delivers.
           { "queue": "aeci-ownership-sync-staging", "binding": "OWNERSHIP_SYNC_QUEUE" },
+          // AECI-2260: page-view ingest. The request path enqueues one message per view and
+          // the consumer writes D1 in batches, retrying instead of dropping.
+          { "queue": "aeci-page-view-ingest-staging", "binding": "PAGE_VIEW_QUEUE" },
           // AECI-1620: the change notice for a published legal version. Producer AND
           // consumer (below): the publish and the re-send enqueue, this Worker delivers.
           { "queue": "aeci-legal-notice-staging", "binding": "LEGAL_NOTICE_QUEUE" },
@@ -764,6 +782,18 @@
             "max_batch_size": 1,
             "max_retries": 5,
             "max_concurrency": 1,
+          },
+          // AECI-2260: 25 views a batch, one consumer at a time so a burst reaches D1 as
+          // a steady trickle. 20 retries (PAGE_VIEW_MAX_RETRIES in lib/page-view-ingest.ts,
+          // pinned by wrangler-page-view-queue.spec.ts) with backoff, then the dead-letter
+          // queue, which keeps a failed view for a replay instead of dropping it.
+          {
+            "queue": "aeci-page-view-ingest-staging",
+            "max_batch_size": 25,
+            "max_batch_timeout": 5,
+            "max_retries": 20,
+            "max_concurrency": 1,
+            "dead_letter_queue": "aeci-page-view-ingest-dlq-staging",
           },
           // AECI-1620: 3 retries (LEGAL_NOTICE_MAX_RETRIES in lib/legal-notice.ts, pinned
           // by wrangler-legal-notice.spec.ts), no dead-letter queue, like the job queues.
@@ -978,6 +1008,9 @@
           // AECI-1418: the ownership message to the review app. Producer AND consumer
           // (below): the routes enqueue post-commit, this Worker delivers.
           { "queue": "aeci-ownership-sync-demo", "binding": "OWNERSHIP_SYNC_QUEUE" },
+          // AECI-2260: page-view ingest. The request path enqueues one message per view and
+          // the consumer writes D1 in batches, retrying instead of dropping.
+          { "queue": "aeci-page-view-ingest-demo", "binding": "PAGE_VIEW_QUEUE" },
           // AECI-1620: the change notice for a published legal version. Producer AND
           // consumer (below): the publish and the re-send enqueue, this Worker delivers.
           { "queue": "aeci-legal-notice-demo", "binding": "LEGAL_NOTICE_QUEUE" },
@@ -1062,6 +1095,18 @@
             "max_batch_size": 1,
             "max_retries": 5,
             "max_concurrency": 1,
+          },
+          // AECI-2260: 25 views a batch, one consumer at a time so a burst reaches D1 as
+          // a steady trickle. 20 retries (PAGE_VIEW_MAX_RETRIES in lib/page-view-ingest.ts,
+          // pinned by wrangler-page-view-queue.spec.ts) with backoff, then the dead-letter
+          // queue, which keeps a failed view for a replay instead of dropping it.
+          {
+            "queue": "aeci-page-view-ingest-demo",
+            "max_batch_size": 25,
+            "max_batch_timeout": 5,
+            "max_retries": 20,
+            "max_concurrency": 1,
+            "dead_letter_queue": "aeci-page-view-ingest-dlq-demo",
           },
           // AECI-1620: 3 retries (LEGAL_NOTICE_MAX_RETRIES in lib/legal-notice.ts, pinned
           // by wrangler-legal-notice.spec.ts), no dead-letter queue, like the job queues.
@@ -1314,6 +1359,9 @@
           // AECI-1418: the ownership message to the review app. Producer AND consumer
           // (below): the routes enqueue post-commit, this Worker delivers.
           { "queue": "aeci-ownership-sync-production", "binding": "OWNERSHIP_SYNC_QUEUE" },
+          // AECI-2260: page-view ingest. The request path enqueues one message per view and
+          // the consumer writes D1 in batches, retrying instead of dropping.
+          { "queue": "aeci-page-view-ingest-production", "binding": "PAGE_VIEW_QUEUE" },
           // AECI-1620: the change notice for a published legal version. Producer AND
           // consumer (below): the publish and the re-send enqueue, this Worker delivers.
           { "queue": "aeci-legal-notice-production", "binding": "LEGAL_NOTICE_QUEUE" },
@@ -1398,6 +1446,18 @@
             "max_batch_size": 1,
             "max_retries": 5,
             "max_concurrency": 1,
+          },
+          // AECI-2260: 25 views a batch, one consumer at a time so a burst reaches D1 as
+          // a steady trickle. 20 retries (PAGE_VIEW_MAX_RETRIES in lib/page-view-ingest.ts,
+          // pinned by wrangler-page-view-queue.spec.ts) with backoff, then the dead-letter
+          // queue, which keeps a failed view for a replay instead of dropping it.
+          {
+            "queue": "aeci-page-view-ingest-production",
+            "max_batch_size": 25,
+            "max_batch_timeout": 5,
+            "max_retries": 20,
+            "max_concurrency": 1,
+            "dead_letter_queue": "aeci-page-view-ingest-dlq-production",
           },
           // AECI-1620: 3 retries (LEGAL_NOTICE_MAX_RETRIES in lib/legal-notice.ts, pinned
           // by wrangler-legal-notice.spec.ts), no dead-letter queue, like the job queues.

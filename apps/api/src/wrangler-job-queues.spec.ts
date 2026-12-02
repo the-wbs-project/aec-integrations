@@ -18,7 +18,11 @@ const CONSUMERS = [...RAW.matchAll(/"queue":\s*"(aeci-[^"]+)"[^}]*?"max_retries"
   // The ownership-sync and legal-notice queues are not scheduled-job queues and have
   // their own retry budgets (their own wrangler specs pin them).
   .filter(
-    (c) => !c.queue.startsWith('aeci-ownership-sync-') && !c.queue.startsWith('aeci-legal-notice-'),
+    (c) =>
+      !c.queue.startsWith('aeci-ownership-sync-') &&
+      !c.queue.startsWith('aeci-legal-notice-') &&
+      // AECI-2260: the page-view ingest queue has its own budget (wrangler-page-view-queue.spec.ts).
+      !c.queue.startsWith('aeci-page-view-ingest-'),
   );
 
 describe('scheduled-job queue consumers', () => {

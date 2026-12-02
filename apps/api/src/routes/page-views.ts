@@ -1,6 +1,5 @@
 import {
   BrowserEvidencePostSchema,
-  HELD_REGION_COUNTRIES,
   PAGE_VIEW_CF_HEADERS,
   PAGE_VIEW_DEDUPE_WINDOW_MS,
   PAGE_VIEW_RAW_HEADERS,
@@ -8,56 +7,61 @@ import {
   PageViewPayloadSchema,
   TurnstileVerdictPostSchema,
   buildRawEnvelope,
-  canonicalPairIds,
   emptyRawPageViewDerived,
   hasPrivacySignal,
   isHeldRegionCountry,
-  parseLandingPath,
-  parsePairPagePath,
-  type LandingEntity,
   type PageViewPayload,
-  type PairPageSlugs,
   type RawPageViewDerived,
+  type RawPageViewEnvelope,
   type RawPageViewOutcome,
   type TurnstileVerdict,
   type TurnstileVerdictPost,
   type BrowserEvidence,
   type BrowserEvidencePost,
 } from '@aeci/shared';
-import { and, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 
 import { getDb } from '../db/client';
-import type { Db } from '../db/client';
-import {
-  pageViews,
-  products,
-  taxonomyAudiences,
-  taxonomyCategories,
-  taxonomyPhases,
-  taxonomyTrades,
-  vendors,
-} from '../db/schema';
 import { logToPosthog, submitCount } from '../posthog';
 import { classifyTraffic } from '../lib/bot-classification';
 import { monthlyIpHash, sha256Hex } from '../lib/hash';
 import { writeRawEnvelope, type IpHashState } from '../lib/page-view-raw';
+
+export {
+  BROWSER_EVIDENCE_RETRY_MS,
+  BROWSER_EVIDENCE_WINDOW_MS,
+  TURNSTILE_VERDICT_RETRY_MS,
+  TURNSTILE_VERDICT_WINDOW_MS,
+} from '../lib/page-view-ingest';
 import { classifyClientSignals } from '../lib/client-signals';
 import { classifyReferrer } from '../lib/referrer-classification';
 import type { Env } from '../env';
 import { ApiError } from '../errors';
 import { noContent } from '../http';
 import type { DbFactory } from '../lib/handler-utils';
-import { resolveVisitorSession, type OperatorSessionOptions } from '../lib/operator-session';
-import { resolveOwnerVisit } from '../lib/owner-visit';
+import {
+  resolveVisitorUserId,
+  visitorSessionForUser,
+  type OperatorSessionOptions,
+} from '../lib/operator-session';
+import {
+  BROWSER_EVIDENCE_METRIC,
+  ingestInline,
+  PAGE_VIEW_QUEUE_METRIC,
+  TURNSTILE_METRIC,
+  type PageViewQueueMessage,
+  type PageViewViewMessage,
+  type PreparedPageViewRow,
+} from '../lib/page-view-ingest';
 import { verifyTurnstile } from '../lib/turnstile';
 
 /**
  * `POST /api/page-views` (AECI-177) — Drizzle/D1 (ADR 0016 / AECI-253).
  *
- * Fire-and-forget page-view capture: validate the body, return 204 immediately,
- * insert one `page_views` row via `ctx.waitUntil()` (never blocks the response).
- * Enrichment (cf_*, hashed user agent, resolved entity) happens here.
+ * Fire-and-forget page-view capture: validate the body, return 204 immediately, and
+ * in `ctx.waitUntil()` prepare one message for the page-view queue (AECI-2260). The
+ * request-side enrichment (cf_*, hashed user agent, classifications) happens here. The
+ * entity resolve and the insert run in the consumer, `lib/page-view-ingest.ts`.
  * No audit row — `page_views` is a read-analytics log, not a domain state change.
  *
  * AECI-585 (`ADMIN_PANEL_SPEC.md` §7.3) widened what a row records at write time,
@@ -123,7 +127,6 @@ type CfContext = {
 };
 
 const DEFAULT_LOCALE = 'en-US';
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function intOrNull(value: string | null): number | null {
   if (value === null || value.trim() === '') return null;
@@ -201,155 +204,6 @@ function selfHosts(env: Env): string[] {
   return hosts;
 }
 
-/**
- * The four taxonomy facets, mapped to the table that owns their terms. Same shape
- * as `lib/admin-catalog.ts`'s `facetUsage` map, and the same closed set the SSR
- * taxonomy resolver sends as `entity_type` — `trade` included, which is the fourth
- * facet (`TRADES_VOCABULARY.md` / §5.5a) and the one most easily forgotten.
- */
-const TAXONOMY_TABLES = {
-  category: taxonomyCategories,
-  audience: taxonomyAudiences,
-  phase: taxonomyPhases,
-  trade: taxonomyTrades,
-} as const;
-
-type TaxonomyKind = keyof typeof TAXONOMY_TABLES;
-
-function isTaxonomyKind(value: string): value is TaxonomyKind {
-  return value in TAXONOMY_TABLES;
-}
-
-interface ResolvedEntity {
-  productId: string | null;
-  vendorId: string | null;
-  taxonomyKind: string | null;
-  taxonomyId: string | null;
-}
-
-const NO_ENTITY: ResolvedEntity = {
-  productId: null,
-  vendorId: null,
-  taxonomyKind: null,
-  taxonomyId: null,
-};
-
-/**
- * The row's entity columns. An explicit `entity_type` in the body wins; an arrival
- * without one is resolved from its concrete path (AECI-1297, `resolveEntityBySlug`).
- *
- * `resolveEntityById` maps `(entity_type, entity_id)` onto the row's entity columns, confirming the
- * referenced row exists (cheap PK lookup) so a stale/spoofed id is stored as null.
- *
- * Products and vendors land in their FK columns. The four taxonomy facets land in
- * `taxonomy_kind` + `taxonomy_id` (AECI-585 / §7.3) — the SSR resolvers have always
- * sent them and this function used to drop them on the floor, which is why ~600
- * taxonomy rows can say a facet page was viewed but not which term. Those two
- * columns carry no FK (SQLite cannot point one column at four tables), so the
- * existence check below IS the integrity guarantee, exactly as it is for the
- * product and vendor branches.
- */
-async function resolveEntity(db: Db, payload: PageViewPayload): Promise<ResolvedEntity> {
-  if (payload.entity_type) return resolveEntityById(db, payload);
-  // AECI-1297 — the gateway writes every arrival, on an edge-cache HIT too, where
-  // no resolver ran to name the entity. It sends `{ route, path }` only, so the
-  // entity comes from the concrete path. Arrivals only: a `browser-spa` row has
-  // always been attributed by `route` alone, and this keeps it that way.
-  if (payload.navigation === 'arrival' && payload.path) {
-    return resolveEntityBySlug(db, parseLandingPath(payload.path).entity);
-  }
-  return NO_ENTITY;
-}
-
-async function resolveEntityById(db: Db, payload: PageViewPayload): Promise<ResolvedEntity> {
-  const { entity_type: entityType, entity_id: entityId } = payload;
-  if (!entityType || !entityId || !UUID_RE.test(entityId)) {
-    return NO_ENTITY;
-  }
-  if (entityType === 'product') {
-    const row = await db.query.products.findFirst({
-      columns: { id: true },
-      where: eq(products.id, entityId),
-    });
-    return { ...NO_ENTITY, productId: row ? row.id : null };
-  }
-  if (entityType === 'vendor') {
-    const row = await db.query.vendors.findFirst({
-      columns: { id: true },
-      where: eq(vendors.id, entityId),
-    });
-    return { ...NO_ENTITY, vendorId: row ? row.id : null };
-  }
-  if (isTaxonomyKind(entityType)) {
-    const table = TAXONOMY_TABLES[entityType];
-    const [row] = await db.select({ id: table.id }).from(table).where(eq(table.id, entityId));
-    // `taxonomy_kind` is stored only alongside a CONFIRMED id. A kind with a dangling
-    // id would read as "some category was viewed" and quietly inflate every per-facet
-    // count with rows that can never be attributed to a term.
-    return row ? { ...NO_ENTITY, taxonomyKind: entityType, taxonomyId: row.id } : NO_ENTITY;
-  }
-  return NO_ENTITY;
-}
-
-/**
- * The entity a landing path names, by one slug lookup (AECI-1297). Same storage rule
- * as `resolveEntityById`: an unknown slug stores null ids and the row is still
- * written. No `slug_redirects` lookup, for the reason `resolvePairProducts` gives:
- * a retired slug 301s before the page renders, and the gateway never writes a 301.
- * A pair page resolves through `resolvePairProducts`, not here.
- */
-async function resolveEntityBySlug(db: Db, entity: LandingEntity | null): Promise<ResolvedEntity> {
-  if (!entity || entity.type === 'pair') return NO_ENTITY;
-  const { type, slug } = entity;
-  if (type === 'product') {
-    const row = await db.query.products.findFirst({
-      columns: { id: true },
-      where: eq(products.slug, slug),
-    });
-    return { ...NO_ENTITY, productId: row ? row.id : null };
-  }
-  if (type === 'vendor') {
-    const row = await db.query.vendors.findFirst({
-      columns: { id: true },
-      where: eq(vendors.slug, slug),
-    });
-    return { ...NO_ENTITY, vendorId: row ? row.id : null };
-  }
-  const table = TAXONOMY_TABLES[type];
-  const [row] = await db.select({ id: table.id }).from(table).where(eq(table.slug, slug)).limit(1);
-  return row ? { ...NO_ENTITY, taxonomyKind: type, taxonomyId: row.id } : NO_ENTITY;
-}
-
-const NO_PAIR: [string | null, string | null] = [null, null];
-
-/**
- * The two endpoint product ids of a pair-page view, in canonical order (AECI-929 /
- * §13 D25), or `[null, null]` when the path is not a pair page.
- *
- * Derived from the concrete path rather than from the payload, so the SSR arrival,
- * the browser tracker's SPA hop (which sends only `{ route, navigation }`) and a
- * crawler's fetch all attribute the same way without any writer changing. One
- * `slug IN (a, b)` read, the same existence-check rule `resolveEntity` applies: an
- * unknown slug stores NULL on that side, never a guess, and the row is still
- * written.
- *
- * Looked up by `products.slug` only, not `slug_redirects`: a retired slug 301s to
- * the current URL before the page renders, so the view that counts is recorded
- * under the slug that resolves.
- */
-async function resolvePairProducts(
-  db: Db,
-  pair: PairPageSlugs | null,
-): Promise<[string | null, string | null]> {
-  if (!pair) return NO_PAIR;
-  const rows = await db
-    .select({ id: products.id, slug: products.slug })
-    .from(products)
-    .where(inArray(products.slug, [pair.a, pair.b]));
-  const idFor = (slug: string): string | null => rows.find((r) => r.slug === slug)?.id ?? null;
-  return canonicalPairIds(idFor(pair.a), idFor(pair.b));
-}
-
 function botScoreSampledOut(env: Env, botScore: number | null): boolean {
   const floor = intOrNull(env.PAGE_VIEWS_MIN_BOT_SCORE ?? null);
   if (floor === null || botScore === null) return false;
@@ -397,31 +251,6 @@ async function dedupeKeys(input: {
   return { current, previous };
 }
 
-/**
- * Whether a row for this view was already written inside the de-duplication window.
- *
- * Probes BOTH bucket keys in one seek on `page_views_dedupe_key_idx`, so the
- * effective window is 10–20 s and a pair straddling a bucket boundary still
- * collapses. `null` keys (bots, no UA hash) short-circuit with no query at all.
- *
- * This probe exists for the metric, not for correctness — the UNIQUE index is what
- * actually guarantees one row. Treat a failure here as "no duplicate": a probe that
- * throws must not stop a genuine view from being recorded, and the constraint still
- * has the last word.
- */
-async function findDuplicate(
-  db: Db,
-  keys: { current: string; previous: string } | null,
-): Promise<boolean> {
-  if (!keys) return false;
-  const rows = await db
-    .select({ id: pageViews.id })
-    .from(pageViews)
-    .where(inArray(pageViews.dedupeKey, [keys.current, keys.previous]))
-    .limit(1);
-  return rows.length > 0;
-}
-
 const HOUR_MS = 3_600_000;
 
 /**
@@ -466,9 +295,6 @@ const PRIVACY_NULLED = {
   browserEvidence: null,
   browserEvidenceAt: null,
 } as const;
-
-/** The count every Turnstile verdict emits (AECI-1457). Only when the secret is set. */
-const TURNSTILE_METRIC = 'aeci.pageviews.turnstile';
 
 /**
  * The visitor's IP for siteverify's optional `remoteip`. On the proxy path the SSR
@@ -519,28 +345,35 @@ async function verifySpaTurnstile(
   return verdict;
 }
 
-/** What the D1 half of a capture ended as, for the raw envelope (AECI-1384). */
-type RecordResult = { outcome: RawPageViewOutcome; pageViewId: number | null };
-
 /**
- * The D1 half of a capture. Throws on failure; `capturePageView` owns the catch.
- * Fills `derived` as each value is computed, so a capture that stops early or
- * throws still hands the raw envelope whatever it had (AECI-1384).
+ * The request half of a capture (AECI-2260). Everything that needs the raw request is
+ * computed here: the classifications, the UA hash, the dedupe keys, the Turnstile
+ * siteverify, the session's user id and the raw envelope. No D1 I/O. Returns the queue
+ * message, or null when the capture stops here (sampled out).
+ *
+ * A privacy-signal message is minimised here, before it is queued (AECI-1386): the row
+ * carries `PRIVACY_NULLED` and the hour-rounded `created_at`, and there is no envelope.
  */
-async function recordPageView(
+async function preparePageView(
   c: Context<{ Bindings: Env }>,
   payload: PageViewPayload,
   dbFor: DbFactory,
   deps: PageViewsDeps,
-  derived: RawPageViewDerived,
   privacy: boolean,
-): Promise<RecordResult> {
+  capturedAt: Date,
+): Promise<PageViewViewMessage | null> {
   const req = c.req.raw;
   const cf = readCfContext(req);
+  const derived = emptyRawPageViewDerived();
   derived.locale = localeFromRoute(payload.route);
   // Counted only by the raw store's `outcome` today; the D1 write metric has
   // never carried a sampled-out tag, and its ratio alert depends on that.
-  if (botScoreSampledOut(c.env, cf.botScore)) return { outcome: 'sampled_out', pageViewId: null };
+  if (botScoreSampledOut(c.env, cf.botScore)) {
+    if (!privacy) await writeEnvelopeNow(c, payload, capturedAt, derived, 'sampled_out');
+    else
+      submitCount(c.executionCtx, c.env, req, 'aeci.pageviews.raw', 1, ['outcome:privacy_signal']);
+    return null;
+  }
 
   const ua = req.headers.get('user-agent');
   // A privacy-signal row never computes the hash (AECI-1386). With no hash,
@@ -559,273 +392,159 @@ async function recordPageView(
     req.headers.get('referer'),
     selfHosts(c.env),
   );
-  // How browser-shaped this request was (AECI-658). Computed here for the same
-  // reason the two classifications above are: the headers are gone afterwards.
-  // ANNOTATION ONLY — deliberately not passed to `classifyTraffic` and it must
-  // never change `isBot` above. Writer-aware, so the tracker's same-origin fetch
-  // is not judged by document-arrival rules it fails by construction — and since
-  // AECI-871 that writer comes from the SSR Worker's trusted provenance header,
-  // not from `payload.navigation`, which is passed only so a body claiming an
-  // in-app hop that no header corroborates can be declined (`unknown`).
+  // How browser-shaped this request was (AECI-658). ANNOTATION ONLY — never passed to
+  // `classifyTraffic`. Writer-aware, and the writer comes from the SSR Worker's trusted
+  // provenance header (AECI-871), not from `payload.navigation`.
   const clientSignals = classifyClientSignals(req.headers, ua, payload.navigation ?? null, cf);
   derived.referrer_source = referrerSource;
   derived.referrer_host = referrerHost;
   derived.client_signals = { ...clientSignals };
 
-  // AECI-743 — the one-arrival-one-row key. Computed here because it needs the
-  // UA hash and the bot verdict, both of which exist only at ingest.
+  // AECI-743 — the one-arrival-one-row key. Needs the UA hash and the bot verdict,
+  // both of which exist only here.
   const concretePath = payload.path ?? payload.route;
   const keys = await dedupeKeys({
     concretePath,
     userAgentHash,
     cfAsn: cf.asn,
     isBot,
-    now: Date.now(),
+    now: capturedAt.getTime(),
   });
   derived.dedupe_keys = keys;
 
-  // Fire-and-forget analytics (runs in `waitUntil`, never read back, returns
-  // 204 regardless) — stays on the `'first-unconstrained'` read default; a
-  // primary anchor would spend a round-trip for no benefit. (AECI-250)
-  const { db } = dbFor(c.env);
-  // All four reads are independent, so they overlap rather than queue. The
-  // session check short-circuits with no I/O when the request is
-  // anonymous, which is nearly all of them, and the duplicate probe is a seek on
-  // `page_views_dedupe_key_idx` that costs nothing when the key is null. The pair
-  // lookup (AECI-929) likewise does no I/O unless the path is a pair page.
-  const [
-    { productId, vendorId, taxonomyKind, taxonomyId },
-    { isOperator, ownerVendorId },
-    duplicate,
-    [pairProductAId, pairProductBId],
-  ] = await Promise.all([
-    resolveEntity(db, payload),
-    resolveVisitorSession(c, db, deps),
-    findDuplicate(db, keys),
-    resolvePairProducts(db, parsePairPagePath(concretePath)),
-  ]);
-
-  Object.assign(derived, {
-    product_id: productId,
-    vendor_id: vendorId,
-    taxonomy_kind: taxonomyKind,
-    taxonomy_id: taxonomyId,
-    is_operator: isOperator,
-    owner_vendor_id: ownerVendorId,
-    pair_product_a_id: pairProductAId,
-    pair_product_b_id: pairProductBId,
-  });
-
-  // Suppression is COUNTED, never silent: a metric that quietly drops rows is
-  // indistinguishable from an ingest outage, and the whole point of this issue is
-  // that an unobserved miscount survived into the digest's most trusted figure.
-  if (duplicate) {
-    submitCount(c.executionCtx, c.env, req, 'aeci.pageviews.write', 1, ['outcome:deduped']);
-    return { outcome: 'deduped', pageViewId: null };
-  }
-
-  // A vendor viewing its own listing (AECI-934 / §13 D26). Needs the resolved
-  // entity and pair ids, so it runs after the batch above. No I/O unless the
-  // session is a verified vendor_admin's.
-  //
-  // The Turnstile check (AECI-1457) overlaps it. It runs here, after the sample
-  // and dedupe exits, so a capture that writes no row spends no siteverify call.
-  const [isOwnerVisit, turnstileVerdict] = await Promise.all([
-    resolveOwnerVisit(db, ownerVendorId, {
-      productId,
-      vendorId,
-      pairProductAId,
-      pairProductBId,
-      concretePath,
-    }),
+  // The Turnstile check (AECI-1457) and the session's signature check. Neither touches
+  // D1. Since AECI-2260 siteverify runs before the dedupe probe, which moved to the
+  // consumer, so a duplicate in-app beacon also spends one siteverify call.
+  const [turnstileVerdict, userId] = await Promise.all([
     verifySpaTurnstile(c, payload, clientSignals.writerProvenance, privacy),
+    resolveVisitorUserId(c, deps),
   ]);
-  derived.is_owner_visit = isOwnerVisit;
   derived.turnstile_verdict = turnstileVerdict;
 
-  // AECI-1713. A `browser-spa` write comes from our tracker's own POST, so the row
-  // is proof the page script ran. An `ssr-arrival` row starts NULL: the gateway
-  // proves nothing about the browser, and its report arrives by UPDATE.
-  //
-  // Never on a privacy-signal row or a held-region row. The Privacy Policy says the
-  // report is not collected for a visitor who sends DNT or GPC, or for one in the
-  // EEA, the UK or Switzerland (ruling 21). Writing `ran` from the insert would be
-  // collecting it. An unknown country is held: `isHeldRegionCountry` fails closed.
-  //
-  // Never while `BROWSER_EVIDENCE_ENABLED` is not `"true"`. Production holds it at
-  // `"false"` until Privacy Policy 1.1 is in force (the AECI-1712 README entry,
-  // counsel Q37 and Q43). The browser's own switch is the SSR Worker's var of the
-  // same name, so this one is the server's half: with it off, no row gets `ran`
-  // from the insert, whatever the client sends.
+  // AECI-1713. A `browser-spa` write comes from our tracker's own POST, so the row is
+  // proof the page script ran. Never on a privacy-signal row, a held-region row, or
+  // while `BROWSER_EVIDENCE_ENABLED` is not "true" (see the history in git: ruling 21,
+  // counsel Q37 and Q43). An unknown country is held: `isHeldRegionCountry` fails closed.
   const ranInApp =
     browserEvidenceEnabled(c.env) &&
     clientSignals.writerProvenance === PAGE_VIEW_WRITERS.browserSpa &&
     !privacy &&
     !isHeldRegionCountry(cf.country);
 
-  const inserted = await db
-    .insert(pageViews)
-    .values({
-      path: payload.route,
-      // The concrete URL path, falling back to `route` (AECI-585 / §7.3). Only a
-      // writer that sends a route PATTERN owes an explicit `path`; for the browser
-      // tracker and a gateway arrival on a non-detail page, `route` already IS the
-      // concrete path, so the fallback is the right answer rather than a degraded one.
-      concretePath,
-      productId,
-      vendorId,
-      // AECI-929 — both endpoints of a pair page, lower id first. Bot rows take
-      // this same insert, so a crawler's fetch of a pair page is attributed too.
-      pairProductAId,
-      pairProductBId,
-      taxonomyKind,
-      taxonomyId,
-      // Never inferred — an omitted flag stays null rather than being guessed into
-      // the bucket this column exists to disambiguate.
-      navigation: payload.navigation ?? null,
-      cfCountry: cf.country,
-      cfColo: cf.colo,
-      cfAsn: cf.asn,
-      cfAsOrganization: cf.asOrganization,
-      cfBotScore: cf.botScore,
-      cfRay: cf.ray,
-      // `cf_verified_bot` is retired (AECI-1348): Cloudflare sends no verified-bot
-      // boolean without Bot Management (AECI-1300), so the column stays NULL.
-      cfVerifiedBotCategory: cf.verifiedBotCategory,
-      userAgentHash,
-      locale: localeFromRoute(payload.route),
-      isBot,
-      botName,
-      // The operator checking their own work (§13 D13). Recorded rather than
-      // dropped: the row stays available to any query that wants it, exactly as
-      // the §9.6 path rows did, and the read side excludes it.
-      isOperator,
-      // A vendor admin checking its own listing (§13 D26). Recorded, never
-      // dropped, for the same reason; `NOT_OWNER_VISIT` excludes it on read.
-      isOwnerVisit,
-      referrer: referrerHost,
-      referrerSource,
-      // Request-shape annotation (AECI-658). Never read by the bot classifier.
-      secFetchDest: clientSignals.secFetchDest,
-      hasAcceptLanguage: clientSignals.hasAcceptLanguage,
-      hasSecChUa: clientSignals.hasSecChUa,
-      tlsVersion: clientSignals.tlsVersion,
-      httpProtocol: clientSignals.httpProtocol,
-      clientVerdict: clientSignals.verdict,
-      // Which of our writers originated this row (AECI-871 / §13 D18). Taken
-      // from `clientSignals`, which read it off the TRUSTED
-      // `PAGE_VIEW_WRITER_HEADER` — never from `payload.navigation`, which is a
-      // client-controlled claim and, until this issue, was enough on its own to
-      // earn a `browser` verdict.
-      writerProvenance: clientSignals.writerProvenance,
-      // AECI-1457. Set only on a `browser-spa` write that carried a token on a
-      // tier with the secret. A landing row gets its verdict later, by UPDATE.
-      turnstileVerdict,
-      // AECI-1713. `ran` on a `browser-spa` row outside the held regions, NULL
-      // otherwise. A privacy row is NULL in both, here and by `PRIVACY_NULLED` below.
-      browserEvidence: ranInApp ? ('ran' satisfies BrowserEvidence) : null,
-      browserEvidenceAt: ranInApp ? new Date().toISOString() : null,
-      // Campaign attribution (AECI-243 / §11.2) — set only on tagged arrivals
-      // (e.g. the waitlist welcome banner); null for ordinary views.
-      refSource: payload.ref_source ?? null,
-      refToken: payload.ref_token ?? null,
-      // AECI-743. Null for bots and for rows with no UA hash — see `dedupeKeys`.
-      dedupeKey: keys?.current ?? null,
-      // AECI-1386. Always true or false on a new row; NULL only on history.
-      privacySignal: privacy,
-      ...(privacy ? { ...PRIVACY_NULLED, createdAt: privacyCreatedAt(Date.now()) } : {}),
-    })
-    // The race-proof half of the guard. The probe above catches the ordinary
-    // duplicate (and is what makes the suppression measurable), but the failure
-    // this issue is named for was 83 ms apart with both inserts in flight from
-    // `waitUntil` — the second SELECT can run before the first INSERT commits, and
-    // only the UNIQUE index settles that. D1 reports no usable `meta.changes` on a
-    // conflict (AECI-581), which is why the metric hangs off the probe rather than
-    // off this result.
-    .onConflictDoNothing({ target: pageViews.dedupeKey })
-    // The raw envelope's join key (AECI-1384). An empty result is the conflict
-    // case: RETURNING yields no row when DO NOTHING fires, which is the signal
-    // `meta.changes` could not give. The write metric below stays on `ok` for
-    // both, exactly as before, so its existing ratio alert keeps its meaning.
-    .returning({ id: pageViews.id });
-  submitCount(c.executionCtx, c.env, req, 'aeci.pageviews.write', 1, [
-    'outcome:ok',
-    `bot:${isBot}`,
-    `privacy:${privacy}`,
-  ]);
-  const pageViewId = inserted[0]?.id ?? null;
-  return pageViewId === null
-    ? { outcome: 'conflict', pageViewId: null }
-    : { outcome: 'inserted', pageViewId };
+  const row: PreparedPageViewRow = {
+    path: payload.route,
+    // The concrete URL path, falling back to `route` (AECI-585 / §7.3).
+    concretePath,
+    // Never inferred — an omitted flag stays null.
+    navigation: payload.navigation ?? null,
+    cfCountry: cf.country,
+    cfColo: cf.colo,
+    cfAsn: cf.asn,
+    cfAsOrganization: cf.asOrganization,
+    cfBotScore: cf.botScore,
+    cfRay: cf.ray,
+    // `cf_verified_bot` is retired (AECI-1348); the column stays NULL.
+    cfVerifiedBotCategory: cf.verifiedBotCategory,
+    userAgentHash,
+    locale: localeFromRoute(payload.route),
+    isBot,
+    botName,
+    referrer: referrerHost,
+    referrerSource,
+    // Request-shape annotation (AECI-658). Never read by the bot classifier.
+    secFetchDest: clientSignals.secFetchDest,
+    hasAcceptLanguage: clientSignals.hasAcceptLanguage,
+    hasSecChUa: clientSignals.hasSecChUa,
+    tlsVersion: clientSignals.tlsVersion,
+    httpProtocol: clientSignals.httpProtocol,
+    clientVerdict: clientSignals.verdict,
+    // From the TRUSTED `PAGE_VIEW_WRITER_HEADER`, never from `payload.navigation`.
+    writerProvenance: clientSignals.writerProvenance,
+    // AECI-1457. A landing row gets its verdict later, by UPDATE.
+    turnstileVerdict,
+    // AECI-1713. `ran` on a `browser-spa` row outside the held regions, NULL otherwise.
+    browserEvidence: ranInApp ? ('ran' satisfies BrowserEvidence) : null,
+    browserEvidenceAt: ranInApp ? capturedAt.toISOString() : null,
+    // Campaign attribution (AECI-243 / §11.2).
+    refSource: payload.ref_source ?? null,
+    refToken: payload.ref_token ?? null,
+    // AECI-743. Null for bots and for rows with no UA hash.
+    dedupeKey: keys?.current ?? null,
+    // AECI-1386. Always true or false on a new row; NULL only on history.
+    privacySignal: privacy,
+    // AECI-2260: the capture time, set here. The insert now runs later, on the queue,
+    // and the verdict windows match on this column.
+    createdAt: capturedAt.toISOString(),
+    ...(privacy ? { ...PRIVACY_NULLED, createdAt: privacyCreatedAt(capturedAt.getTime()) } : {}),
+  };
+
+  // AECI-2260 review: a privacy-signal message is minimised BEFORE it is queued, as the
+  // row is. The Privacy Policy says a signalled visit "holds no account identifier and
+  // no link token", and the queue (and its dead-letter queue, for 4 days) is a store.
+  // So it carries no `ref_token`, an hour-rounded capture time, and no user id: for the
+  // rare signed-in privacy request the role is read here and only the two flags travel.
+  const { turnstile_token: _token, ...body } = payload;
+  const queuedPayload = privacy ? { ...body, ref_token: undefined } : body;
+  let session: PageViewViewMessage['session'] = null;
+  if (privacy && userId !== null) {
+    session = await visitorSessionForUser(dbFor(c.env).db, userId);
+  }
+  return {
+    kind: 'view',
+    v: 1,
+    capturedAt: privacy ? Date.parse(privacyCreatedAt(capturedAt.getTime())) : capturedAt.getTime(),
+    payload: JSON.parse(JSON.stringify(queuedPayload)) as PageViewPayload,
+    concretePath,
+    privacy,
+    userId: privacy ? null : userId,
+    session,
+    dedupeKeys: keys,
+    row,
+    raw: privacy ? null : await rawEnvelopeFor(c, payload, capturedAt, derived),
+  };
 }
 
-/**
- * Deferred capture. Never throws: a D1 failure emits
- * `aeci.pageviews.write{outcome:failed}` + an observability warn and is swallowed
- * so the returned 204 stands.
- *
- * Every capture that reaches here then writes exactly one raw envelope
- * (AECI-1384, ADR 0041), whatever the D1 outcome. The raw write runs after the D1
- * outcome is known and in its own `try`, so it can neither change that outcome nor
- * throw out of `waitUntil`.
- *
- * The one exception is a request with a privacy signal (AECI-1386). It writes no
- * envelope on any outcome, `failed` and `sampled_out` included. The envelope holds
- * the full header set and a monthly IP hash, which is exactly what the visitor
- * asked us not to keep. It emits `aeci.pageviews.raw{outcome:privacy_signal}`
- * instead, so the gap in the R2 backup is counted. Never `skipped`: that tag means
- * a missing binding and fires `pageviews-raw-unsent`.
- */
-async function capturePageView(
+/** The raw envelope as the request leaves it. The consumer fills the D1 half. */
+async function rawEnvelopeFor(
   c: Context<{ Bindings: Env }>,
   payload: PageViewPayload,
-  dbFor: DbFactory,
-  deps: PageViewsDeps,
+  capturedAt: Date,
+  derived: RawPageViewDerived,
+): Promise<{ envelope: RawPageViewEnvelope; ipHashState: IpHashState }> {
+  const req = c.req.raw;
+  const secret = c.env.PAGE_VIEW_IP_HASH_SECRET;
+  const ip = req.headers.get(PAGE_VIEW_RAW_HEADERS.clientIp)?.trim() || null;
+  const ipHash = await monthlyIpHash(secret, ip, capturedAt);
+  const ipHashState: IpHashState = !secret ? 'no_secret' : ip ? 'present' : 'no_ip';
+  const envelope = buildRawEnvelope({
+    capturedAt,
+    env: c.env.ENV ?? null,
+    pageViewId: null,
+    outcome: 'inserted',
+    outcomeDetail: null,
+    body: payload,
+    headers: req.headers,
+    ipHash,
+    derived,
+  });
+  return { envelope, ipHashState };
+}
+
+/** A capture that ends on the request path (sampled out, or prepare threw). */
+async function writeEnvelopeNow(
+  c: Context<{ Bindings: Env }>,
+  payload: PageViewPayload,
+  capturedAt: Date,
+  derived: RawPageViewDerived,
+  outcome: RawPageViewOutcome,
+  outcomeDetail: string | null = null,
 ): Promise<void> {
   const req = c.req.raw;
-  const capturedAt = new Date();
-  const derived = emptyRawPageViewDerived();
-  // Decided first, before anything can sample the capture out or throw, so no
-  // path below can reach the envelope for a privacy request.
-  const privacy = hasPrivacySignal(req.headers);
-  let result: RecordResult;
-  let outcomeDetail: string | null = null;
   try {
-    result = await recordPageView(c, payload, dbFor, deps, derived, privacy);
-  } catch (error) {
-    outcomeDetail = error instanceof Error ? error.message : String(error);
-    result = { outcome: 'failed', pageViewId: null };
-    submitCount(c.executionCtx, c.env, req, 'aeci.pageviews.write', 1, ['outcome:failed']);
-    logToPosthog(c.executionCtx, c.env, req, {
-      level: 'warn',
-      message: 'aeci.api.page_view.capture_failed',
-      source: 'page-views',
-      reason: outcomeDetail,
-    });
-  }
-
-  if (privacy) {
-    submitCount(c.executionCtx, c.env, req, 'aeci.pageviews.raw', 1, ['outcome:privacy_signal']);
-    return;
-  }
-
-  try {
-    const secret = c.env.PAGE_VIEW_IP_HASH_SECRET;
-    const ip = req.headers.get(PAGE_VIEW_RAW_HEADERS.clientIp)?.trim() || null;
-    const ipHash = await monthlyIpHash(secret, ip, capturedAt);
-    const ipHashState: IpHashState = !secret ? 'no_secret' : ip ? 'present' : 'no_ip';
-    const envelope = buildRawEnvelope({
-      capturedAt,
-      env: c.env.ENV ?? null,
-      pageViewId: result.pageViewId,
-      outcome: result.outcome,
-      outcomeDetail,
-      body: payload,
-      headers: req.headers,
-      ipHash,
-      derived,
-    });
-    await writeRawEnvelope(c.executionCtx, c.env, req, envelope, ipHashState);
+    const raw = await rawEnvelopeFor(c, payload, capturedAt, derived);
+    raw.envelope.outcome = outcome;
+    raw.envelope.outcome_detail = outcomeDetail;
+    await writeRawEnvelope(c.executionCtx, c.env, req, raw.envelope, raw.ipHashState);
   } catch (error) {
     submitCount(c.executionCtx, c.env, req, 'aeci.pageviews.raw', 1, ['outcome:failed']);
     logToPosthog(c.executionCtx, c.env, req, {
@@ -837,9 +556,81 @@ async function capturePageView(
   }
 }
 
+/**
+ * Put one message on `PAGE_VIEW_QUEUE`, or run it inline when no queue is bound (ADR
+ * 0013's fallback) or the send failed. Never throws.
+ */
+async function enqueueOrIngest(
+  c: Context<{ Bindings: Env }>,
+  message: PageViewQueueMessage,
+  dbFor: DbFactory,
+  wait: (ms: number) => Promise<void>,
+): Promise<void> {
+  const queue = c.env.PAGE_VIEW_QUEUE;
+  if (queue) {
+    try {
+      await queue.send(message);
+      return;
+    } catch (error) {
+      submitCount(c.executionCtx, c.env, c.req.raw, PAGE_VIEW_QUEUE_METRIC, 1, [
+        'outcome:send_failed',
+        `kind:${message.kind}`,
+      ]);
+      logToPosthog(c.executionCtx, c.env, c.req.raw, {
+        level: 'warn',
+        message: 'aeci.api.page_view.queue_send_failed',
+        source: 'page-views',
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  await ingestInline({ env: c.env, ctx: c.executionCtx, req: c.req.raw, dbFor, wait }, message);
+}
+
+/**
+ * Deferred capture. Never throws. Prepare on the request (no D1), then enqueue. A
+ * prepare that throws counts `aeci.pageviews.write{outcome:failed}` and writes its
+ * envelope as `failed`, as a failed capture always has.
+ */
+async function capturePageView(
+  c: Context<{ Bindings: Env }>,
+  payload: PageViewPayload,
+  dbFor: DbFactory,
+  deps: PageViewsDeps,
+): Promise<void> {
+  const req = c.req.raw;
+  const capturedAt = new Date(Date.now());
+  // Decided first, before anything can sample the capture out or throw, so no
+  // path below can reach the envelope for a privacy request.
+  const privacy = hasPrivacySignal(req.headers);
+  let message: PageViewViewMessage | null;
+  try {
+    message = await preparePageView(c, payload, dbFor, deps, privacy, capturedAt);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    submitCount(c.executionCtx, c.env, req, 'aeci.pageviews.write', 1, ['outcome:failed']);
+    logToPosthog(c.executionCtx, c.env, req, {
+      level: 'warn',
+      message: 'aeci.api.page_view.capture_failed',
+      source: 'page-views',
+      reason,
+    });
+    if (privacy) {
+      submitCount(c.executionCtx, c.env, req, 'aeci.pageviews.raw', 1, ['outcome:privacy_signal']);
+    } else {
+      await writeEnvelopeNow(c, payload, capturedAt, emptyRawPageViewDerived(), 'failed', reason);
+    }
+    return;
+  }
+  if (message) await enqueueOrIngest(c, message, dbFor, deps.wait ?? sleep);
+}
+
 /** Injectable seams. `getKey` is the offline-JWKS hook `resolveVisitorSession` needs
  *  so specs can mint a verifiable admin session without a network round trip. */
-export type PageViewsDeps = OperatorSessionOptions;
+export type PageViewsDeps = OperatorSessionOptions & {
+  /** Inline only: the wait before an unmatched update's one retry (AECI-2260). */
+  wait?: (ms: number) => Promise<void>;
+};
 
 export function createPageViewsHandler(
   dbFor: DbFactory = getDb,
@@ -862,65 +653,15 @@ export function createPageViewsHandler(
   };
 }
 
-/** How far back the landing verdict looks for its arrival row (AECI-1457). */
-export const TURNSTILE_VERDICT_WINDOW_MS = 10 * 60_000;
-
-/** Wait before the one retry, for an arrival write still in flight. */
-export const TURNSTILE_VERDICT_RETRY_MS = 2_000;
-
 /** Injectable seams for the landing verdict handler. `wait` lets specs skip the 2 s. */
 export type TurnstileVerdictDeps = { wait?: (ms: number) => Promise<void> };
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Store a landing view's verdict on its arrival row. One UPDATE, matched on the
- * page load's `cf_ray`, and narrowed so it can only ever touch the row it means:
- *
- * - `writer_provenance = 'ssr-arrival'`: an in-app row got its own verdict at insert;
- * - `turnstile_verdict IS NULL`: first verdict wins, a replayed post changes nothing;
- * - `privacy_signal = 0`: a privacy row is never written to. It also stores no
- *   `cf_ray`, so this is belt and braces;
- * - `created_at` inside the last 10 minutes, which bounds the scan on
- *   `page_views_created_at_idx`. `cf_ray` has no index of its own, by design.
- *
- * Returns the number of rows changed, counted through `RETURNING` (D1 gives no
- * usable `meta.changes` here, AECI-581).
- */
-async function updateArrivalVerdict(
-  db: Db,
-  cfRay: string,
-  verdict: TurnstileVerdict,
-  now: number,
-): Promise<number> {
-  const rows = await db
-    .update(pageViews)
-    .set({ turnstileVerdict: verdict })
-    .where(
-      and(
-        eq(pageViews.cfRay, cfRay),
-        eq(pageViews.writerProvenance, PAGE_VIEW_WRITERS.ssrArrival),
-        isNull(pageViews.turnstileVerdict),
-        eq(pageViews.privacySignal, false),
-        gte(pageViews.createdAt, new Date(now - TURNSTILE_VERDICT_WINDOW_MS).toISOString()),
-      ),
-    )
-    .returning({ id: pageViews.id });
-  return rows.length;
-}
-
-/**
- * The deferred half of the landing verdict post. Never throws.
- *
- * Verifies the token with `expectedCData = cf_ray`, so a token minted for another
- * page load is `fail` (and still stored as `fail` on THIS ray's row, which is what
- * a forger replaying a token earns). No secret → nothing at all: no fetch, no
- * write, no metric. The arrival row is written from the SSR gateway's own
- * `waitUntil`, which can land after this post, so zero rows changed earns one
- * retry after 2 s.
- *
- * Log-class write: `page_views` is exempt from `audit_log` (ADR 0022), and nothing
- * here renders on a cached page, so there is no purge.
+ * Siteverify on the request (the token is a single-use credential and is never
+ * queued), then the UPDATE through the page-view queue (AECI-2260), so it lands after
+ * the arrival row it matches even when that row is still queued or retrying.
  */
 async function applyTurnstileVerdict(
   c: Context<{ Bindings: Env }>,
@@ -934,30 +675,12 @@ async function applyTurnstileVerdict(
     expectedCData: body.cf_ray,
   });
   if (verdict === null) return;
-
-  let outcome: 'updated' | 'no_row' | 'failed';
-  try {
-    const { db } = dbFor(c.env);
-    let changed = await updateArrivalVerdict(db, body.cf_ray, verdict, Date.now());
-    if (changed === 0) {
-      await wait(TURNSTILE_VERDICT_RETRY_MS);
-      changed = await updateArrivalVerdict(db, body.cf_ray, verdict, Date.now());
-    }
-    outcome = changed > 0 ? 'updated' : 'no_row';
-  } catch (error) {
-    outcome = 'failed';
-    logToPosthog(c.executionCtx, c.env, req, {
-      level: 'warn',
-      message: 'aeci.api.page_view.turnstile_update_failed',
-      source: 'page-views',
-      reason: error instanceof Error ? error.message : String(error),
-    });
-  }
-  submitCount(c.executionCtx, c.env, req, TURNSTILE_METRIC, 1, [
-    `verdict:${verdict}`,
-    'writer:arrival',
-    `outcome:${outcome}`,
-  ]);
+  await enqueueOrIngest(
+    c,
+    { kind: 'turnstile_verdict', v: 1, cfRay: body.cf_ray, verdict, postedAt: Date.now() },
+    dbFor,
+    wait,
+  );
 }
 
 /**
@@ -988,25 +711,6 @@ export function createTurnstileVerdictHandler(
 }
 
 /**
- * How far back a browser report looks for its row (AECI-1713). The Turnstile window,
- * for the same reason: the `created_at` bound is what lets an UPDATE keyed on the
- * unindexed `cf_ray` ride `page_views_created_at_idx`.
- */
-export const BROWSER_EVIDENCE_WINDOW_MS = TURNSTILE_VERDICT_WINDOW_MS;
-
-/** Wait before the one retry of a browser report, for its row's write still in flight. */
-export const BROWSER_EVIDENCE_RETRY_MS = TURNSTILE_VERDICT_RETRY_MS;
-
-/**
- * The held country codes, bound as parameters in the UPDATE's `NOT IN`, plus the
- * empty string, so a blank stored country is held as `isHeldRegionCountry` holds it.
- */
-const HELD_REGION_LIST: string[] = [...HELD_REGION_COUNTRIES, ''];
-
-/** The count every accepted browser report emits (AECI-1713). */
-const BROWSER_EVIDENCE_METRIC = 'aeci.pageviews.browser_evidence';
-
-/**
  * Whether this tier records the browser report at all. Only `"true"` counts. Both
  * writers read it: the `ran` on a `browser-spa` insert and the report endpoint's
  * UPDATE. Production holds it at `"false"` until Privacy Policy 1.1 is in force.
@@ -1019,105 +723,25 @@ function browserEvidenceEnabled(env: Pick<Env, 'BROWSER_EVIDENCE_ENABLED'>): boo
 /** Injectable seams for the browser evidence handler. `wait` lets specs skip the 2 s. */
 export type BrowserEvidenceDeps = { wait?: (ms: number) => Promise<void> };
 
-/**
- * Store one browser report on the row its page load wrote. One UPDATE, matched on
- * `cf_ray`, narrowed so it can only touch that row and only move it forward:
- *
- * - `writer_provenance IN ('ssr-arrival', 'browser-spa')`: the row this ray wrote.
- *   A landing view's ray is the document request's, stored on its `ssr-arrival`
- *   row. An in-app view's ray is its own `POST /api/page-views`, stored on its
- *   `browser-spa` row. One ray names one request, so it names at most one of the
- *   two. A row with any other provenance, or none, is never touched;
- * - upgrade only. `ran` needs `browser_evidence IS NULL`. `interacted` needs NULL or
- *   `ran`. A downgrade or a replay matches nothing and changes nothing;
- * - `privacy_signal = 0`: a privacy row is "not collected" and is never written to.
- *   It also stores no `cf_ray`, so this is belt and braces;
- * - `cf_country` present and outside `HELD_REGION_COUNTRIES`: a held-region row is
- *   "not collected" too (ruling 21). The browser's own gate (AECI-1714) is the
- *   primary hold. This is the server's belt, so a forged or stale post can never
- *   mark one. A NULL country is held, as `isHeldRegionCountry` fails closed. The
- *   list binds about 41 parameters, inside D1's per-statement limit;
- * - `created_at` inside the last 10 minutes, which bounds the scan on
- *   `page_views_created_at_idx`. `cf_ray` has no index of its own, by design.
- *
- * Returns the rows changed, counted through `RETURNING` (D1 gives no usable
- * `meta.changes` here, AECI-581).
- */
-async function updateBrowserEvidence(
-  db: Db,
-  cfRay: string,
-  evidence: BrowserEvidence,
-  now: number,
-): Promise<number> {
-  const upgradeable =
-    evidence === 'ran'
-      ? isNull(pageViews.browserEvidence)
-      : or(isNull(pageViews.browserEvidence), eq(pageViews.browserEvidence, 'ran'));
-  const rows = await db
-    .update(pageViews)
-    .set({ browserEvidence: evidence, browserEvidenceAt: new Date(now).toISOString() })
-    .where(
-      and(
-        eq(pageViews.cfRay, cfRay),
-        inArray(pageViews.writerProvenance, [
-          PAGE_VIEW_WRITERS.ssrArrival,
-          PAGE_VIEW_WRITERS.browserSpa,
-        ]),
-        upgradeable,
-        eq(pageViews.privacySignal, false),
-        isNotNull(pageViews.cfCountry),
-        notInArray(sql`upper(trim(${pageViews.cfCountry}))`, HELD_REGION_LIST),
-        gte(pageViews.createdAt, new Date(now - BROWSER_EVIDENCE_WINDOW_MS).toISOString()),
-      ),
-    )
-    .returning({ id: pageViews.id });
-  return rows.length;
-}
-
-/**
- * The deferred half of a browser report. Never throws.
- *
- * Either report can beat its own row. A landing view's row is the gateway's arrival
- * write, which runs in that request's `waitUntil`. An in-app view's row is the
- * `browser-spa` insert its beacon is still making. A `ran` post leaves as the page
- * starts, and an `interacted` post can follow a fast click, or an in-app view whose
- * beacon has only just answered. So zero rows changed earns one retry after 2 s,
- * for either word. A second miss is a replay, a downgrade, a privacy row, an old row
- * or a ray with no row, and it counts `result:no_match`.
- *
- * Log-class write: `page_views` is exempt from `audit_log` (ADR 0022), exactly as
- * the Turnstile UPDATE is. Nothing here renders on a cached page, so there is no
- * purge.
- */
+/** The browser-evidence UPDATE, through the page-view queue (AECI-2260). */
 async function applyBrowserEvidence(
   c: Context<{ Bindings: Env }>,
   body: BrowserEvidencePost,
   dbFor: DbFactory,
   wait: (ms: number) => Promise<void>,
 ): Promise<void> {
-  const req = c.req.raw;
-  let result: 'updated' | 'no_match' | 'error';
-  try {
-    const { db } = dbFor(c.env);
-    let changed = await updateBrowserEvidence(db, body.cf_ray, body.evidence, Date.now());
-    if (changed === 0) {
-      await wait(BROWSER_EVIDENCE_RETRY_MS);
-      changed = await updateBrowserEvidence(db, body.cf_ray, body.evidence, Date.now());
-    }
-    result = changed > 0 ? 'updated' : 'no_match';
-  } catch (error) {
-    result = 'error';
-    logToPosthog(c.executionCtx, c.env, req, {
-      level: 'warn',
-      message: 'aeci.api.page_view.browser_evidence_update_failed',
-      source: 'page-views',
-      reason: error instanceof Error ? error.message : String(error),
-    });
-  }
-  submitCount(c.executionCtx, c.env, req, BROWSER_EVIDENCE_METRIC, 1, [
-    `evidence:${body.evidence}`,
-    `result:${result}`,
-  ]);
+  await enqueueOrIngest(
+    c,
+    {
+      kind: 'browser_evidence',
+      v: 1,
+      cfRay: body.cf_ray,
+      evidence: body.evidence,
+      postedAt: Date.now(),
+    },
+    dbFor,
+    wait,
+  );
 }
 
 /**

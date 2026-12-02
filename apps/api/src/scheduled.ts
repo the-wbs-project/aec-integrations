@@ -305,6 +305,12 @@ import {
 import { SITEMAP_REBUILD_RUN_METRIC, runSitemapRebuild } from './lib/sitemap-rebuild';
 import { markSitemapDirty } from './lib/sitemap-store';
 import { apiCacheDriftDepsFrom } from './lib/api-cache-drift';
+import {
+  consumePageViewBatch,
+  isPageViewQueue,
+  type IngestMessage,
+  type PageViewQueueMessage,
+} from './lib/page-view-ingest';
 
 /**
  * D1 client for cron/queue jobs (AECI-250). Background jobs have no user latency
@@ -4247,7 +4253,7 @@ export function normalizeJobMessage(
  */
 export const queue: ExportedHandlerQueueHandler<
   Env,
-  ScheduledJobMessageInput | OwnershipSyncMessage | LegalNoticeQueueMessage
+  ScheduledJobMessageInput | OwnershipSyncMessage | LegalNoticeQueueMessage | PageViewQueueMessage
 > = async (batch, env, ctx) => {
   // AECI-1418: the ownership queue is not a scheduled-job queue. Routed by queue NAME
   // before the job path, so its messages never reach `normalizeJobMessage` and a job
@@ -4257,6 +4263,17 @@ export const queue: ExportedHandlerQueueHandler<
     for (const message of batch.messages) {
       await deliverOwnershipSync(env, ctx, message);
     }
+    return;
+  }
+  // AECI-2260: the page-view ingest queue, routed by queue NAME the same way. The
+  // consumer acks or retries each message itself and does not throw.
+  if (isPageViewQueue(batch.queue)) {
+    await consumePageViewBatch(
+      env,
+      ctx,
+      batch as unknown as { messages: readonly IngestMessage[] },
+      getDb,
+    );
     return;
   }
   // AECI-1620: the legal change notice, routed by queue NAME the same way.
