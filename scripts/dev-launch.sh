@@ -17,7 +17,16 @@
 # re-scans from the next pair up and relaunches, at most AECI_DEV_RETRIES times
 # in total (default 3). The last "▶ dev:agent →" line printed is the live pair.
 #
-# Explicit pin still wins (skips the scan, never retries):
+# Claim before bind (AECI-2007): a free port is not a claimed one. Two launchers that
+# scan in the same second both see 8790 free, and the first bind only lands after the
+# build and the migrations. So each launcher claims its ports with a lock, one symlink
+# per port in AECI_DEV_LOCK_DIR (default $TMPDIR/aeci-dev-ports). `ln -s` either
+# creates the link or fails, so only one launcher wins a port. The link names the
+# owner's pid and workspace. A launcher skips a port another live launcher holds,
+# takes over a link whose pid is dead, and removes its own links when it exits.
+#
+# Explicit pin still wins (skips the scan, never retries), but it takes the same lock
+# and fails loudly when another live launcher holds the pinned pair:
 #   AECI_WEB_PORT=8900 AECI_API_PORT=8899 pnpm dev:agent
 #
 # Bash 3.2 compatible (macOS /bin/bash).
@@ -29,8 +38,85 @@ MIN_WEB=8790 # 8788/8787 reserved for `dev:conductor`
 MAX_WEB=8838 # 25 agent pairs of headroom
 MAX_ATTEMPTS="${AECI_DEV_RETRIES:-3}"
 LOG=".wrangler/dev-launch.log"
+LOCK_ROOT="${AECI_DEV_LOCK_DIR:-${TMPDIR:-/tmp}/aeci-dev-ports}"
+LOCK_ROOT="${LOCK_ROOT%/}"
+ME="$$@$PWD"
+MINE=""
 
 port_busy() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
+
+# The pid half of a lock link's target ("<pid>@<workspace>").
+lock_pid() { printf '%s' "${1%%@*}"; }
+lock_alive() {
+  local pid
+  pid=$(lock_pid "$1")
+  case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null
+}
+
+# claim_port PORT — take PORT's lock. Fails when another live launcher holds it.
+# HELD is set to the holder's link target on failure.
+claim_port() {
+  local link="$LOCK_ROOT/$1" seen moved
+  HELD=""
+  if ln -s "$ME" "$link" 2>/dev/null; then
+    MINE="$MINE $1"
+    return 0
+  fi
+  seen=$(readlink "$link" 2>/dev/null || true)
+  [ "$seen" = "$ME" ] && return 0
+  if [ -n "$seen" ] && lock_alive "$seen"; then
+    HELD="$seen"
+    return 1
+  fi
+  # Stale: its launcher died without cleaning up. Move it aside under a name only
+  # this launcher uses, then check it is still the stale link we read. If a sibling
+  # took the port in between, we moved a live claim, so put it back and give way.
+  moved="$LOCK_ROOT/.stale.$$.$1"
+  mv "$link" "$moved" 2>/dev/null || { HELD="${seen:-another launcher}"; return 1; }
+  if [ "$(readlink "$moved" 2>/dev/null || true)" != "$seen" ]; then
+    ln -s "$(readlink "$moved")" "$link" 2>/dev/null || true
+    rm -f "$moved"
+    HELD="another launcher"
+    return 1
+  fi
+  rm -f "$moved"
+  if ln -s "$ME" "$link" 2>/dev/null; then
+    MINE="$MINE $1"
+    return 0
+  fi
+  HELD=$(readlink "$link" 2>/dev/null || echo "another launcher")
+  return 1
+}
+
+# release_port PORT — drop PORT's lock, but only while it is still this launcher's.
+release_port() {
+  local link="$LOCK_ROOT/$1"
+  if [ "$(readlink "$link" 2>/dev/null || true)" = "$ME" ]; then rm -f "$link"; fi
+}
+release_mine() {
+  local p
+  for p in $MINE; do release_port "$p"; done
+}
+trap release_mine EXIT
+
+# claim_pair WEB API — both locks, or neither.
+claim_pair() {
+  claim_port "$1" || return 1
+  if ! claim_port "$2"; then
+    release_port "$1"
+    return 1
+  fi
+}
+
+holder() {
+  case "$1" in
+    *@*) printf 'pid %s, %s' "$(lock_pid "$1")" "${1#*@}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+mkdir -p "$LOCK_ROOT"
 
 # pick_pair START — set WEB/API to the first free pair with WEB >= START.
 pick_pair() {
@@ -38,7 +124,10 @@ pick_pair() {
   [ "$WEB" -lt "$MIN_WEB" ] && WEB="$MIN_WEB"
   while :; do
     API=$((WEB - 1))
-    if ! port_busy "$WEB" && ! port_busy "$API"; then return 0; fi
+    if ! port_busy "$WEB" && ! port_busy "$API"; then
+      if claim_pair "$WEB" "$API"; then return 0; fi
+      echo "· dev:agent — SSR :${WEB} / API :${API} is claimed by another dev:agent ($(holder "$HELD")); trying the next pair." >&2
+    fi
     WEB=$((WEB + 2))
     if [ "$WEB" -gt "$MAX_WEB" ]; then
       echo "✘ dev:agent — no free SSR/API pair between ${MIN_WEB} and ${MAX_WEB}." >&2
@@ -71,6 +160,11 @@ if [ -n "${AECI_WEB_PORT:-}" ]; then
   PINNED=1
   WEB="$AECI_WEB_PORT"
   API="${AECI_API_PORT:-$((WEB - 1))}"
+  if ! claim_pair "$WEB" "$API"; then
+    echo "✘ dev:agent — pinned pair SSR :${WEB} / API :${API} is claimed by another dev:agent ($(holder "$HELD"))." >&2
+    echo "  Pin another pair, or unset AECI_WEB_PORT to auto-scan. A stale claim is removed automatically once its launcher exits." >&2
+    exit 1
+  fi
 else
   pick_pair "$MIN_WEB"
 fi
@@ -142,5 +236,7 @@ while :; do
 
   attempt=$((attempt + 1))
   echo "↻ dev:agent — ${taken} on SSR :${WEB} / API :${API} during boot; retrying from the next pair (attempt ${attempt}/${MAX_ATTEMPTS})" >&2
+  release_port "$WEB"
+  release_port "$API"
   pick_pair $((WEB + 2))
 done

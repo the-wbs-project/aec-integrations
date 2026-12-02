@@ -92,6 +92,28 @@ Two scripts split the lanes.
   starting at `8790/8789` (`scripts/dev-launch.sh`), stepping up in twos, so it never touches
   the reserved conductor pair. It prints the URL it chose.
 
+**`dev:agent` claims its pair before it binds (AECI-2007).** A port that nothing listens on is
+not yet free. The build and the API's migrations take a minute or more before wrangler binds, so
+two launchers that scan in the same second used to both pick `8790`. The second stack then failed,
+or `/_version` briefly answered for the other workspace.
+
+- Each launcher now claims its SSR and API ports with a lock before the build. The lock is one
+  symlink per port in `$TMPDIR/aeci-dev-ports`. Set `AECI_DEV_LOCK_DIR` to use another directory.
+- Creating the link either succeeds or fails, so only one launcher wins a port. The link names the
+  launcher's pid and workspace.
+- The scan skips a pair another live launcher holds and prints a `· dev:agent` line saying whose
+  it is.
+- A link whose launcher has died is taken over. The launcher removes its own links when it exits,
+  on Ctrl-C and on `SIGTERM` too. If a `· dev:agent` line names a pid that is not a launcher, the
+  pid was reused after a crash: delete that port's link from the lock directory.
+- A pinned pair takes the same lock. If another live launcher holds it, the launcher stops before
+  the build and names the holder.
+- Agents that run in parallel and need a fixed URL should pin their own pair with
+  `AECI_WEB_PORT` and `AECI_API_PORT`, one distinct pair per agent. The lock then catches a clash
+  at once instead of a minute into the boot.
+- Only `dev:agent` takes the lock. A stack started another way, or by a launcher older than this
+  change, is still caught by the port check and the retry below.
+
 **`dev:agent` retries a lost port race (AECI-2014).** The API runs local migrations for about a
 minute before wrangler binds. A sibling workspace can take the chosen port in that gap. When
 wrangler then fails with `Address already in use`, the launcher prints a `↻ dev:agent` line,
@@ -103,8 +125,8 @@ re-scans from the next pair up, and relaunches without rebuilding.
 - The full output of the current attempt is also in `.wrangler/dev-launch.log`.
 - Stopping the launcher stops the whole stack. It forwards Ctrl-C and `SIGTERM` to every
   `workerd` it started.
-- `scripts/dev-launch.test.mjs` covers the scan, the retry, the bound, the pinned case and
-  teardown, with fake `pnpm` and `lsof`. It runs in `pnpm test:scripts`.
+- `scripts/dev-launch.test.mjs` covers the scan, the lock, the retry, the bound, the pinned case
+  and teardown, with fake `pnpm` and `lsof`. It runs in `pnpm test:scripts`.
 
 The port override is plumbed through `AECI_WEB_PORT` and `AECI_API_PORT`. Each app's
 `dev:preview` honors its port; Playwright uses `AECI_WEB_PORT` to find the SSR Worker.
