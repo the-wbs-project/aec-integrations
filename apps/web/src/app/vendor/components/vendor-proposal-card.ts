@@ -434,15 +434,10 @@ export class VendorProposalCard {
     return $localize`:@@vendor.proposals.card.proposedAt:Proposed ${date}:DATE:`;
   });
 
-  /**
-   * The description split as the product page splits it (`descriptionParagraphs`). Falls
-   * back to the deprecated excerpt while an older API still serves this bundle (AECI-2212,
-   * removed by AECI-2223).
-   */
-  protected readonly descriptionBlocks = computed(() => {
-    const product = this.proposal().product;
-    return descriptionParagraphs(product.description ?? product.description_excerpt);
-  });
+  /** The description split as the product page splits it (`descriptionParagraphs`). */
+  protected readonly descriptionBlocks = computed(() =>
+    descriptionParagraphs(this.proposal().product.description),
+  );
 
   protected readonly termGroups = computed<readonly TermGroup[]>(() => {
     const terms = this.proposal().terms;

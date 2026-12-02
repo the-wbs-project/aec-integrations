@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AcceptVendorProposalResponse, VendorMeResponse, VendorProposal } from '@aeci/shared';
+import type { AcceptVendorProposalResponse, VendorMeResponse } from '@aeci/shared';
 
 import { expectVendorDocsLink } from '../components/vendor-docs-link.testing';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
@@ -181,21 +181,6 @@ describe('VendorProposalsSection', () => {
     ]) {
       expect(second!.querySelector(`[data-testid="${id}"]`), id).toBeNull();
     }
-  });
-
-  // AECI-2212: an API older than this bundle sends only the excerpt. The card shows it
-  // rather than "No description was sent." (removed by AECI-2223).
-  it('falls back to the excerpt when an older API sends no description', async () => {
-    const legacy = {
-      ...READY!,
-      product: { ...READY!.product, description: undefined, description_excerpt: 'Short text.' },
-    } as unknown as VendorProposal;
-    listProposals.mockResolvedValue({ proposals: [legacy], truncated: false });
-    const fixture = await create();
-    const card = cards(fixture)[0]!;
-    expect(card.querySelector('[data-testid="proposal-description"]')?.textContent?.trim()).toBe(
-      'Short text.',
-    );
   });
 
   it('accepts after the confirmation, then shows the dropped values and a link to the product', async () => {

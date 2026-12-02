@@ -55,12 +55,6 @@ export const VendorProposalVendorSchema = z.object({
 });
 export type VendorProposalVendor = z.infer<typeof VendorProposalVendorSchema>;
 
-/**
- * The longest `description_excerpt` the list returns. Deprecated with that field
- * (AECI-2212): remove both once no browser runs a bundle older than AECI-2212.
- */
-export const PROPOSAL_DESCRIPTION_EXCERPT_MAX = 400;
-
 export const VendorProposalSchema = z.object({
   id: z.string(),
   proposed_at: z.string(),
@@ -72,12 +66,6 @@ export const VendorProposalSchema = z.object({
      * which the accept stores as `null` too.
      */
     description: z.string().nullable(),
-    /**
-     * @deprecated AECI-2212. The first {@link PROPOSAL_DESCRIPTION_EXCERPT_MAX} characters,
-     * kept for one deploy because the API ships before the web Worker and an open tab keeps
-     * the old bundle. Read `description`, falling back to this for an older API.
-     */
-    description_excerpt: z.string().nullable(),
     /**
      * The proposed summary (AECI-2198), whole: an accept publishes it, so the owner must
      * see all of it. Already one line of at most 155 characters (Zod on the way in).
