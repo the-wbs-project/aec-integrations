@@ -82,7 +82,7 @@ const PROMOTED = 'promoted';
 export const ALGOLIA_WATERMARK_KEY = 'algolia_sync_watermark';
 
 /** Sentinel for a never-synced entity → a self-healing full sweep on first run. */
-const EPOCH_ISO = new Date(0).toISOString();
+export const EPOCH_ISO = new Date(0).toISOString();
 
 // ---------------------------------------------------------------------------
 // Filter (what both callers pass) → per-table Drizzle condition

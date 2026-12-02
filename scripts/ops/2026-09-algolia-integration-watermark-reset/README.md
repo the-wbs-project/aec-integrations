@@ -1,5 +1,12 @@
 # Algolia watermark reset — AECI-880, extended for AECI-636
 
+> **Superseded by `db:algolia-reset-watermark` (AECI-1960).** The script moved to
+> `apps/api/scripts/algolia-reset-watermark.ts`, with its core in
+> `apps/api/src/lib/algolia-watermark-reset.ts`. It works the same way on staging, demo and
+> production and drops the retired `preview` tier. `reset-watermark.mjs` and `args.mjs` were
+> deleted; their source is in git history. This README stays as the record of the AECI-880
+> and AECI-1867 runs. The procedure is `docs/SEARCH_RANKING.md` §1.2.
+
 Operator script. Forces **one** full sweep of **one** entity in the nightly Algolia
 incremental sync, by resetting that entity's watermark field to the epoch sentinel. It
 touches one field of one `stats_cache` row and nothing else.
@@ -51,24 +58,12 @@ the index.
 ## Usage
 
 ```
-node scripts/ops/2026-09-algolia-integration-watermark-reset/reset-watermark.mjs --env staging --entity products
-node scripts/ops/2026-09-algolia-integration-watermark-reset/reset-watermark.mjs --env staging --entity products --apply
+pnpm --filter @aeci/api db:algolia-reset-watermark -- --env staging --entity products
+pnpm --filter @aeci/api db:algolia-reset-watermark -- --env staging --entity products --apply
 ```
 
-`--entity` is **required** and takes exactly one of `products`, `vendors` or `integrations`.
-To reset two entities, run the script twice, once per entity. There is no default, so the
-AECI-880 command without `--entity` now fails instead of resetting `integrations` again.
-
-Dry run by default. `--apply` writes; `--allow-production` is required on top of it for
-`--env production`. A production dry run needs no extra flag, because it only reads. Unknown
-flags are refused rather than ignored. The rules live in `args.mjs` and are unit-tested in
-`apps/api/src/test/watermark-reset-args.spec.ts`. Needs `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (or a
-`wrangler login`) with D1 read+write.
-
-The write is a **compare-and-swap**: the `UPDATE` carries a `WHERE "value" = '<the exact JSON
-we read>'` predicate, so if the 08:00 sync rewrites the row between the read and the write it
-matches nothing and the script stops rather than clobbering a newer fence. Re-running after a
-successful apply is a no-op ("already at the epoch sentinel").
+The flags, the compare-and-swap and the refusals are the ones this script had. See
+`docs/SEARCH_RANKING.md` §1.2.
 
 ## What it deliberately does not do
 

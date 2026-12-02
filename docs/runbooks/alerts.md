@@ -538,15 +538,17 @@ is held so the next cron retries it.
 There is no bulk-sync CLI. The AECI-138 `db:algolia-bulk-sync` script never landed (AECI-1039).
 Two repair paths exist instead.
 
-- **Records missing, index otherwise correct:** reset that entity's watermark so the next
-  08:00 UTC run sweeps it whole without emptying the index. Procedure and flags:
+- **Records missing, index otherwise correct:** reset that entity's watermark with
+  `db:algolia-reset-watermark` (AECI-1960) so the next 08:00 UTC run sweeps it whole without
+  emptying the index. It works the same on staging, demo and production. Procedure and flags:
   `docs/SEARCH_RANKING.md` §1.2. The production dry run for `integrations` is below. Swap
-  `--entity` for `products` or `vendors`, and add `--apply --allow-production` to write.
+  `--entity` for `products` or `vendors`, and add `--apply --allow-production` to write. The
+  command prints the drift check to run after the sweep.
 - **Records must be rebuilt now:** the datatool reindex (`apps/datatool`, "Reindex now").
   It clears the index first, so search returns zero hits until it finishes. Run it off-peak.
 
 ```bash
-node scripts/ops/2026-09-algolia-integration-watermark-reset/reset-watermark.mjs --env production --entity integrations
+pnpm --filter @aeci/api db:algolia-reset-watermark -- --env production --entity integrations
 ```
 
 **Escalation:** failures across multiple consecutive runs with Algolia healthy point at a data
@@ -1320,8 +1322,8 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > Each line names an index and the slug of an unclaimed product or vendor whose record still
 > carries a `logo_url`. The record builders already null the field, so the record is stale: the
 > nightly sync only re-pushes rows whose `updated_at` moved. Do not edit D1 to bump `updated_at`.
-> Reset that entity's watermark (`SEARCH_RANKING.md` §1.2) and let the next 08:00 UTC sync rebuild
-> the records without emptying the index. Check the repair with
+> Reset that entity's watermark with `db:algolia-reset-watermark` (`SEARCH_RANKING.md` §1.2) and let
+> the next 08:00 UTC sync rebuild the records without emptying the index. Check the repair with
 > `scripts/ops/2026-11-algolia-unclaimed-logo-audit/audit.mjs`. If it recurs after a sweep, a write
 > path changed a claim without stamping `updated_at` on the vendor and its products. Find that writer.
 

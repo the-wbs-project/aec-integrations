@@ -74,11 +74,11 @@ emptied, so search keeps serving throughout — which is the difference that mat
 the datatool's `POST /api/reindex`, whose CLEAR step returns zero hits for the duration.
 
 ```
-node scripts/ops/2026-09-algolia-integration-watermark-reset/reset-watermark.mjs --env production --entity integrations
-node scripts/ops/2026-09-algolia-integration-watermark-reset/reset-watermark.mjs --env production --entity integrations --apply --allow-production
+pnpm --filter @aeci/api db:algolia-reset-watermark -- --env production --entity integrations
+pnpm --filter @aeci/api db:algolia-reset-watermark -- --env production --entity integrations --apply --allow-production
 ```
 
-`--entity` is required and takes one of `products`, `vendors` or `integrations` (AECI-636 added the first two, for the `listing_tier` backfill). One run resets one field.
+`db:algolia-reset-watermark` (AECI-1960, `apps/api/scripts/algolia-reset-watermark.ts`) takes `--env staging`, `--env demo` or `--env production`, or `--local`. `--entity` is required and takes one of `products`, `vendors` or `integrations` (AECI-636 added the first two, for the `listing_tier` backfill). One run resets one field. It is a dry run unless you pass `--apply`, and `--apply` on production also needs `--allow-production`. The write is a compare-and-swap on the exact value read, so a sync that runs in between makes it write nothing. It ends by printing the drift check to run after the sweep. It replaced the dated `scripts/ops/2026-09-algolia-integration-watermark-reset/` script, whose README keeps the run records.
 
 Five things to know before using it.
 

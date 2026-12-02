@@ -229,7 +229,9 @@ Phase 2 ships only the immutability default; the rename action and redirect tabl
 > learned to read the map.
 >
 > **Two things this section promised are still unbuilt.** The admin **"rename slug" action** — rows
-> are seeded by migration or inserted by an operator, with no UI. And the **search-recall** half this
+> are seeded by migration or inserted by an operator, with no UI. Since AECI-1960 the operator path is
+> one command, `ops:rename-slug`, which writes the rename, the redirect and the audit row in one batch
+> (`docs/runbooks/catalog.md` "Rename a live slug"). And the **search-recall** half this
 > section never considered: an immutable slug keeps the URL alive but does nothing for a reader who
 > searches the *old name*. That is option A of §2.6 and it is still unchosen (**AECI-863**).
 

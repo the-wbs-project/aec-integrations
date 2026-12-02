@@ -776,16 +776,18 @@ answer, so adding a second retirement never requires rewriting the first and a r
 follows one redirect rather than one per rename. A cycle resolves to nothing at all —
 returning the last link before the loop would 301 into a loop the edge then caches.
 
-**Writers.** None in code. Rows are seeded by migration or inserted by an operator; there
-is no admin action yet (the §6.2 "rename slug" action is still unbuilt).
+**Writers.** No Worker code. Rows are seeded by migration, inserted by an operator, or
+written by the `ops:rename-slug` command (AECI-1960). There is no admin action yet (the §6.2
+"rename slug" action is still unbuilt).
 
 **A live slug rename uses the same map (AECI-1495).** Coda's rebrand to Superhuman was a
-rename, not a retirement: the rows stay and only the slug changes. An ops script renames
-`vendors.slug` and `products.slug` in place, seeds the mapping, bumps `updated_at` by hand
-(raw SQL skips `$onUpdate`, and the Algolia sync is a delta on it), and writes a
-`vendor.updated` / `product.updated` audit row with the slug in `before_state` /
-`after_state`. It is not a migration because a migration only changes data migrations
-created. The procedure is `docs/runbooks/catalog.md`, "Rename a live slug". Consumers besides
+rename, not a retirement: the rows stay and only the slug changes. Since AECI-1960 the
+`ops:rename-slug` command does it in one batch: it renames `vendors.slug` or `products.slug`
+in place, stamps `updated_at` with the watermark-safe freshness stamp (raw SQL skips
+`$onUpdate`, and the Algolia sync is a delta on it), deletes any mapping FROM the new slug,
+seeds the mapping from the old one, and writes a `vendor.updated` / `product.updated` audit
+row with the slug in `before_state` / `after_state`. It is not a migration because a
+migration only changes data migrations created. The procedure is `docs/runbooks/catalog.md`, "Rename a live slug". Consumers besides
 the resolvers are the three discovery channels, which all withhold a `from_slug` because a
 URL that only redirects should not be advertised or submitted for crawling: `sitemap.xml`,
 the IndexNow drain, and `gsc_recrawl_queue` (§9.8) — see `CACHE_STRATEGY.md` §3 rule 6 for

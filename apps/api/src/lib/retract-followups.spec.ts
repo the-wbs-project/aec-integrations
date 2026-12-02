@@ -105,7 +105,7 @@ describe('productRetractFollowUps', () => {
     expect(steps[1]).toContain('db:reconcile-counts -- --local');
   });
 
-  it('names no reconciler on demo, which neither reconciler targets', () => {
+  it('names the drift reconciler on demo, and not the count reconciler (AECI-1960)', () => {
     const steps = productRetractFollowUps({
       target: demo,
       tags,
@@ -113,8 +113,10 @@ describe('productRetractFollowUps', () => {
       sitemapMarked: true,
       ...ran,
     });
-    expect(steps).toHaveLength(1);
+    expect(steps).toHaveLength(2);
     expect(steps[0]).toContain('POST /admin/purge');
+    expect(steps[1]).toContain('db:reconcile-algolia-drift -- --env demo');
+    expect(steps.join('\n')).not.toContain('db:reconcile-counts');
   });
 });
 
