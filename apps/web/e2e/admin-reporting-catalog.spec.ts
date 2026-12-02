@@ -42,11 +42,12 @@ async function stubAll(page: Page): Promise<void> {
 /**
  * Open every expandable row and every inline form opener, so axe sees them open.
  * Openers are the console's disclosure buttons and any collapsed `aria-expanded`
- * button inside the page's `main`, outside the shell's nav.
+ * button inside the page's `main`, outside the shell's nav. The shell itself
+ * is a section, so the generic selector must explicitly exclude nav descendants.
  */
 async function openEverything(page: Page): Promise<void> {
   const closed = page.locator(
-    'main aec-admin-disclosure-button button[aria-expanded="false"], main section button[aria-expanded="false"]',
+    'main aec-admin-disclosure-button button[aria-expanded="false"], main section button[aria-expanded="false"]:not(nav *)',
   );
   for (let guard = 0; guard < 40; guard++) {
     const count = await closed.count();
@@ -54,6 +55,29 @@ async function openEverything(page: Page): Promise<void> {
     await closed.first().click();
   }
 }
+
+test('opening page disclosures leaves admin navigation closed', async ({ page }) => {
+  await page.setContent(`
+    <main><section>
+      <nav aria-label="Admin sections"><button aria-expanded="false">Insights</button></nav>
+      <section><button aria-expanded="false">Page disclosure</button></section>
+    </section></main>
+  `);
+  await page.locator('button').evaluateAll((buttons) => {
+    for (const button of buttons) {
+      button.addEventListener('click', () => button.setAttribute('aria-expanded', 'true'));
+    }
+  });
+  await openEverything(page);
+  await expect(page.getByRole('button', { name: 'Insights' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  await expect(page.getByRole('button', { name: 'Page disclosure' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+});
 
 test.describe('reporting and catalog pages — console recipe as an admin (AECI-2125)', () => {
   let cookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
@@ -115,6 +139,9 @@ test.describe('reporting and catalog pages — console recipe as an admin (AECI-
         // A ready word can also sit in a hidden tab panel, so wait for a visible copy.
         await expect(page.getByText(ready).filter({ visible: true }).first()).toBeVisible();
         await openEverything(page);
+        await expect(
+          page.locator('nav[aria-label="Admin sections"] button[aria-expanded="true"]'),
+        ).toHaveCount(0);
         // The named inline forms (Managed by, mapping edit) and the re-index Done dialog.
         await openA3aForms(page, path);
 
