@@ -813,6 +813,50 @@ export function sendReviewRejectedEmail(
 }
 
 /**
+ * A published review was removed (AECI-2331). The `review-rejected` shape: house
+ * layout, the moderator's reason, the review guidelines as the CTA. It names the review
+ * by product and title, says it was removed, and gives the reason. It promises no
+ * appeal (ruling 79). Replies go to `SUPPORT_EMAIL` when it is set, and only then does
+ * the copy say the reviewer can reply.
+ */
+export function sendReviewRemovedEmail(
+  c: EmailContext,
+  opts: {
+    to: string | undefined;
+    productName: string;
+    reviewTitle: string;
+    reason: string;
+  } & SendDedupe,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const guidelines = base ? `${base}/legal/review-guidelines` : null;
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const name = escapeHtml(opts.productName);
+  const title = escapeHtml(opts.reviewTitle);
+  const opening = `We removed your review of ${opts.productName}, "${opts.reviewTitle}", from AEC Integrations. It no longer appears on the product page.`;
+  const openingHtml = `We removed your review of <strong>${name}</strong>, "${title}", from AEC Integrations. It no longer appears on the product page.`;
+  const reasonText = `Moderator note: ${opts.reason}`;
+  const reasonHtml = `<em>${escapeHtml(opts.reason)}</em>`;
+  const reply = 'If you have a question, reply to this email.';
+  const shared = (link: LinkTagger) => ({
+    preheader: `We removed your review of ${opts.productName}.`,
+    heading: `Your review of ${opts.productName} was removed`,
+    ...(guidelines ? { cta: { label: 'Read the review guidelines', url: link(guidelines) } } : {}),
+  });
+  const text = support ? [opening, reasonText, reply] : [opening, reasonText];
+  const html = support ? [openingHtml, reasonHtml, reply] : [openingHtml, reasonHtml];
+  return sendTransactionalEmail(c, {
+    to: opts.to ?? '',
+    template: 'review-removed',
+    subject: `Your review of ${opts.productName} was removed`,
+    render: (link) => houseBody(shared(link), text, html),
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+    ...(support ? { replyTo: support } : {}),
+  });
+}
+
+/**
  * What the reviewer submitted as an update to a published review (AECI-1613), as the
  * submit route holds it after the commit. Feeds both the reviewer's receipt and the
  * operator's alert, so the two can never describe different updates.
@@ -999,6 +1043,51 @@ export function sendReviewUpdateRejectedEmail(
       houseBody(shared(link), [opening, reasonText, next], [openingHtml, reasonHtml, next]),
     dedupeKey: opts.dedupeKey,
     entity: opts.entity,
+  });
+}
+
+/**
+ * A published update to a review was removed (AECI-2331). The `review-removed` shape.
+ * `reviewPublished` says whether the original review is still on the product page:
+ * an update can be removed after its review was, and then the copy must not say the
+ * review is still published.
+ */
+export function sendReviewUpdateRemovedEmail(
+  c: EmailContext,
+  opts: {
+    to: string | undefined;
+    productName: string;
+    reviewTitle: string;
+    reason: string;
+    reviewPublished: boolean;
+  } & SendDedupe,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const guidelines = base ? `${base}/legal/review-guidelines` : null;
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const name = escapeHtml(opts.productName);
+  const title = escapeHtml(opts.reviewTitle);
+  const opening = `We removed your update to your review of ${opts.productName}, "${opts.reviewTitle}", from AEC Integrations. The update no longer appears on the product page.`;
+  const openingHtml = `We removed your update to your review of <strong>${name}</strong>, "${title}", from AEC Integrations. The update no longer appears on the product page.`;
+  const reasonText = `Moderator note: ${opts.reason}`;
+  const reasonHtml = `<em>${escapeHtml(opts.reason)}</em>`;
+  const after: string[] = [];
+  if (opts.reviewPublished) after.push('Your original review is still published, unchanged.');
+  if (support) after.push('If you have a question, reply to this email.');
+  const shared = (link: LinkTagger) => ({
+    preheader: `We removed your update to your review of ${opts.productName}.`,
+    heading: `Your review update for ${opts.productName} was removed`,
+    ...(guidelines ? { cta: { label: 'Read the review guidelines', url: link(guidelines) } } : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: opts.to ?? '',
+    template: 'review-update-removed',
+    subject: `Your review update for ${opts.productName} was removed`,
+    render: (link) =>
+      houseBody(shared(link), [opening, reasonText, ...after], [openingHtml, reasonHtml, ...after]),
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+    ...(support ? { replyTo: support } : {}),
   });
 }
 

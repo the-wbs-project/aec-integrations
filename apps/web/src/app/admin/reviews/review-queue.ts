@@ -235,7 +235,7 @@ export class ReviewQueue {
   protected readonly removeCopy = {
     opener: $localize`:@@admin.reviews.remove:Remove from the page`,
     label: $localize`:@@admin.reviews.remove.label:Why you are removing it (required)`,
-    help: $localize`:@@admin.reviews.remove.reasonHelp:Shown to the reviewer on their account page. Name the guideline the review breaks.`,
+    help: $localize`:@@admin.reviews.remove.reasonHelp:We email this to the reviewer, and it shows on their account page. Name the guideline the review breaks.`,
     missing: $localize`:@@admin.reviews.remove.missing:Write a reason before you confirm.`,
     confirm: $localize`:@@admin.reviews.removeConfirm.confirm:Remove permanently`,
     busy: $localize`:@@admin.reviews.removing:Removing…`,
@@ -696,7 +696,7 @@ export class ReviewQueue {
       // Not in the pending count, so the badge does not move.
       this.removeRow(id);
       this.liveMessage.set(
-        $localize`:@@admin.reviews.announce.removed:Review removed from the product page. The reviewer can see your reason on their account page.`,
+        $localize`:@@admin.reviews.announce.removed:Review removed from the product page. We email the reviewer your reason.`,
       );
     } catch (err) {
       if (isAlreadyModerated(err)) this.removingId.set(null);

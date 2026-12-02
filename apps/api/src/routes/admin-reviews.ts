@@ -25,8 +25,9 @@
  * A remove (AECI-1643, `STAGE_1_SPEC.md` §22.1, `ADMIN_PANEL_SPEC.md` §5.21) is the
  * same shape: the guarded `UPDATE … WHERE status='approved'`, the sentinel, the
  * `review.removed` audit row and the `approved → removed` transition in one batch,
- * then a recompute and a `product:{slug}` purge. It sends no email to the reviewer
- * or to any vendor, and raises no repeat-offender prompt. `moderated_at` /
+ * then a recompute and a `product:{slug}` purge. After commit it emails the reviewer
+ * the reason (`review-removed`, key `review-removed:{reviewId}`, AECI-2331). It sends
+ * no vendor email and raises no repeat-offender prompt. `moderated_at` /
  * `moderated_by` keep the approve stamp; `removed_at` / `removal_reason` record the
  * removal.
  *
@@ -75,7 +76,11 @@ import {
   type BatchTuple,
 } from '../lib/audit';
 import { adminReviewConfig, toAdminReview, type RawAdminReviewRow } from '../lib/drizzle-helpers';
-import { sendReviewApprovedEmail, sendReviewRejectedEmail } from '../lib/email';
+import {
+  sendReviewApprovedEmail,
+  sendReviewRejectedEmail,
+  sendReviewRemovedEmail,
+} from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { recomputeProductCounts } from '../lib/recompute-counts';
 import {
@@ -91,6 +96,9 @@ import {
 import { fetchAuthUserEmails } from '../lib/supabase-admin';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
+
+/** `review-removed:{reviewId}`: one removal email per review, ever (AECI-2331). */
+export const reviewRemovedKey = (reviewId: string) => `review-removed:${reviewId}`;
 
 /** Injected reviewer-email seam (seam #2). Default hits the GoTrue Admin API. */
 export type FetchReviewerEmails = (
@@ -416,9 +424,10 @@ export function createModerateReviewHandler(
  * whole batch back and answers `409 REVIEW_ALREADY_MODERATED`.
  *
  * After commit: recompute the product's counts (the review stops counting), purge
- * `product:{slug}`, forward the audit batch. No email to anyone: the Terms let us
- * remove content without notice, and the reason reaches the reviewer on
- * `/account`.
+ * `product:{slug}`, forward the audit batch, then email the reviewer the reason
+ * (AECI-2331). The email is fire-and-forget and fails open: a failed send never
+ * undoes the removal. A review with no reviewer (account deleted) or no address on
+ * file is a `skipped` send. No vendor email.
  */
 async function removeReview(
   c: AdminContext,
@@ -515,6 +524,18 @@ async function removeReview(
   const emailByReviewerId = await seams.fetchEmails(
     c.env,
     existing.reviewerId ? [existing.reviewerId] : [],
+  );
+  // AECI-2331: the reviewer's removal email. Its own key: the approve email already
+  // holds `review-decision:{id}`.
+  c.executionCtx.waitUntil(
+    sendReviewRemovedEmail(c, {
+      to: existing.reviewerId ? emailByReviewerId.get(existing.reviewerId) : undefined,
+      productName: existing.product.name,
+      reviewTitle: existing.title,
+      reason: removalReason,
+      dedupeKey: reviewRemovedKey(id),
+      entity: { type: 'review', id },
+    }),
   );
   const body: ModerateReviewResponse = {
     review: toAdminReview({ ...existing, status: to, removedAt, removalReason }, emailByReviewerId),

@@ -118,7 +118,7 @@ export class ReviewUpdateQueue {
     remove: $localize`:@@admin.reviewUpdates.remove:Remove from the page`,
     rejectLabel: $localize`:@@admin.reviewUpdates.reason.label.reject:Why you are rejecting it (required)`,
     removeLabel: $localize`:@@admin.reviewUpdates.reason.label.remove:Why you are removing it (required)`,
-    reasonHelp: $localize`:@@admin.reviewUpdates.reason.help:Shown to the reviewer on their account page. Name the guideline the update breaks, so they know what to change.`,
+    reasonHelp: $localize`:@@admin.reviewUpdates.reason.help:We email this to the reviewer, and it shows on their account page. Name the guideline the update breaks, so they know what to change.`,
     missing: $localize`:@@admin.reviewUpdates.reason.missing:Write a reason before you confirm.`,
     rejectConfirm: $localize`:@@admin.reviewUpdates.reject.confirm:Confirm rejection`,
     saving: $localize`:@@admin.reviewUpdates.saving:Saving…`,
@@ -454,7 +454,7 @@ function announcement(action: ReviewUpdateDecision): string {
     case 'reject':
       return $localize`:@@admin.reviewUpdates.announce.rejected:Update rejected. The reviewer can see your reason and add a new update.`;
     case 'remove':
-      return $localize`:@@admin.reviewUpdates.announce.removed:Update removed from the product page. The reviewer can see your reason.`;
+      return $localize`:@@admin.reviewUpdates.announce.removed:Update removed from the product page. We email the reviewer your reason.`;
   }
 }
 

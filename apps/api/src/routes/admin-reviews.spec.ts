@@ -28,6 +28,7 @@ import type { AuthzVariables } from '../lib/authz';
 import {
   sendReviewApprovedEmail,
   sendReviewRejectedEmail,
+  sendReviewRemovedEmail,
   sendVendorReviewPublishedEmail,
 } from '../lib/email';
 import type { DbFactory } from '../lib/handler-utils';
@@ -45,6 +46,8 @@ vi.mock('../lib/email', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/email')>()),
   sendReviewApprovedEmail: vi.fn(() => Promise.resolve('sent')),
   sendReviewRejectedEmail: vi.fn(() => Promise.resolve('sent')),
+  // AECI-2331: the removal email.
+  sendReviewRemovedEmail: vi.fn(() => Promise.resolve('sent')),
   // AECI-1180: the owning vendors' notice. Never a real Resend call.
   sendVendorReviewPublishedEmail: vi.fn(() => Promise.resolve('sent')),
 }));
@@ -57,6 +60,7 @@ let t: TestDb;
 beforeEach(async () => {
   vi.mocked(sendReviewApprovedEmail).mockClear();
   vi.mocked(sendReviewRejectedEmail).mockClear();
+  vi.mocked(sendReviewRemovedEmail).mockClear();
   vi.mocked(sendVendorReviewPublishedEmail).mockClear();
   t = await makeTestDb();
   await t.db.insert(profiles).values([{ id: ADMIN, role: 'admin' }, { id: REVIEWER }]);
@@ -643,7 +647,7 @@ describe('PATCH /api/admin/reviews/:id — remove a published review (AECI-1643)
     vi.mocked(sendVendorReviewPublishedEmail).mockClear();
   }
 
-  it('removes: status, stamp, reason, audit + transition in the batch, recompute, purge, no email', async () => {
+  it('removes: status, stamp, reason, audit + transition in the batch, recompute, purge, the removal email', async () => {
     await seedApproved(u(11));
     expect((await t.db.select().from(products))[0]!.reviewCount).toBe(1);
     const approvedRow = (await t.db.select().from(reviews))[0]!;
@@ -703,6 +707,56 @@ describe('PATCH /api/admin/reviews/:id — remove a published review (AECI-1643)
     expect(sendReviewApprovedEmail).not.toHaveBeenCalled();
     expect(sendReviewRejectedEmail).not.toHaveBeenCalled();
     expect(sendVendorReviewPublishedEmail).not.toHaveBeenCalled();
+    // AECI-2331: the reviewer gets the trimmed reason, on the review's own removal key.
+    expect(sendReviewRemovedEmail).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendReviewRemovedEmail).mock.calls[0]![1]).toEqual({
+      to: 'rev@example.com',
+      productName: 'Revit',
+      reviewTitle: 'T',
+      reason: 'Breaches the conflict-of-interest rule.',
+      dedupeKey: `review-removed:${u(11)}`,
+      entity: { type: 'review', id: u(11) },
+    });
+  });
+
+  it('skips the email, without an error, when the reviewer account is deleted', async () => {
+    await seedApproved(u(11));
+    await t.db.update(reviews).set({ reviewerId: null });
+    const { res } = await patchWithQueue(u(11), { action: 'remove', rejection_reason: 'Breach.' });
+    expect(res.status).toBe(200);
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('removed');
+    expect(vi.mocked(sendReviewRemovedEmail).mock.calls[0]![1].to).toBeUndefined();
+  });
+
+  it('skips the email, without an error, when the reviewer has no address on file', async () => {
+    await seedApproved(u(11));
+    emails.mockResolvedValueOnce(new Map());
+    const { res } = await patchWithQueue(u(11), { action: 'remove', rejection_reason: 'Breach.' });
+    expect(res.status).toBe(200);
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('removed');
+    expect(vi.mocked(sendReviewRemovedEmail).mock.calls[0]![1].to).toBeUndefined();
+  });
+
+  it('a failed send does not undo the removal', async () => {
+    await seedApproved(u(11));
+    vi.mocked(sendReviewRemovedEmail).mockRejectedValueOnce(new Error('Resend down'));
+    const execCtx = fakeExecutionContext();
+    const res = await moderateApp().request(
+      `/api/admin/reviews/${u(11)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'remove', rejection_reason: 'Breach.' }),
+        headers: { 'content-type': 'application/json' },
+      },
+      TEST_ENV,
+      execCtx,
+    );
+    expect(res.status).toBe(200);
+    await Promise.allSettled(vi.mocked(execCtx.waitUntil).mock.calls.map((c) => c[0]));
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('removed');
+    expect(
+      (await t.db.select().from(auditLog)).filter((a) => a.action === 'review.removed'),
+    ).toHaveLength(1);
   });
 
   it('writes the audit row and the transition in the SAME batch as the update', async () => {
@@ -823,6 +877,8 @@ describe('PATCH /api/admin/reviews/:id — remove a published review (AECI-1643)
     );
     expect(removals).toHaveLength(1);
     expect(await t.db.select().from(workflowTransitions)).toHaveLength(2);
+    // AECI-2331: only the winner emails the reviewer.
+    expect(sendReviewRemovedEmail).toHaveBeenCalledTimes(1);
   });
 
   it('a review with no workflow instance gets a closed one in state removed', async () => {
