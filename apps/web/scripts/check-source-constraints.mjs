@@ -43,6 +43,7 @@ import {
   NAMED_COLOR_CLASS,
   TAILWIND_PALETTE,
 } from '../../../eslint.color-patterns.mjs';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -461,7 +462,7 @@ function main() {
 
 // Run the walk only when invoked as a script. Importing the module (which the
 // spec does) must not scan the tree or call process.exit.
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isEntryPoint(import.meta.url)) {
   main();
 }
 

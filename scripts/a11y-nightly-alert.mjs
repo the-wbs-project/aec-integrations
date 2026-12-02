@@ -38,7 +38,6 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 
 import {
   ASSIGNEE_EMAIL,
@@ -50,6 +49,7 @@ import {
   pickLabel,
   runUrlFromEnv,
 } from './lighthouse-alert.mjs';
+import { isEntryPoint } from './lib/is-entry-point.mjs';
 
 export const REGRESSION_LABEL = 'a11y-nightly-regression';
 export const DEFAULT_SUMMARY_PATH = 'apps/web/a11y-nightly-summary.json';
@@ -386,6 +386,6 @@ export async function main(argv, env, { fetchImpl = fetch, log = console.log } =
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2), process.env);
 }

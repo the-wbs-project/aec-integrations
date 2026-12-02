@@ -64,6 +64,7 @@ import {
   TRAFFIC_CLASSIFIER_VERSION,
 } from '../src/lib/traffic-classifier';
 import { makeTestDb } from '../src/test/d1';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 /** The WBS Project account that holds production D1. */
 const PROD_ACCOUNT_ID = '004dc1af737b22a8aa83b3550fa9b9d3';
@@ -278,7 +279,7 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 // Entrypoint guard — importing this module must not run main().
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url)) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err: unknown) => {

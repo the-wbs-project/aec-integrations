@@ -14,7 +14,7 @@
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isEntryPoint } from '../lib/is-entry-point.mjs';
 
 const METRICS = ['lines', 'branches', 'functions', 'statements'];
 
@@ -73,7 +73,7 @@ function main(dirs) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint(import.meta.url)) {
   try {
     main(process.argv.slice(2));
   } catch (err) {

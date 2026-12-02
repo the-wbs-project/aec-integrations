@@ -58,6 +58,7 @@ import {
   type ProductCountDrift,
   type StoredProductCounts,
 } from '../src/lib/recompute-counts';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 // ─── The delivered-edge count, as raw SQL ────────────────────────────────────
 // `integration_count` counts DELIVERED edges regardless of which table holds them
@@ -486,7 +487,7 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 // Entrypoint guard — importing this module (e.g. in tests) must not run main().
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url)) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err) => {

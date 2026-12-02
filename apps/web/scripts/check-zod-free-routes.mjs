@@ -29,7 +29,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 /** Route entry points (relative to `src/app/`) that must not load zod. */
 export const ZOD_FREE_ROUTES = [
@@ -126,4 +126,4 @@ function main() {
   console.log(`check-zod-free-routes: ${ZOD_FREE_ROUTES.length} routes load no zod.`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (isEntryPoint(import.meta.url)) main();

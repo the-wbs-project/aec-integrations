@@ -129,6 +129,7 @@ import {
 } from '../src/lib/retract-followups';
 
 import { recomputeSql, retiredColumnsOf } from './reconcile-product-counts';
+import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
 
 // ─── Args + target resolution ────────────────────────────────────────────────
 
@@ -623,7 +624,7 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 // Entrypoint guard — importing this module (e.g. in tests) must not run main().
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url)) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err: unknown) => {
