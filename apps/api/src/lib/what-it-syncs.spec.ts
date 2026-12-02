@@ -106,8 +106,7 @@ describe('rollUpWhatItSyncs', () => {
       SELF,
     ).objects.map((o) => o.slug);
     expect(forward).toEqual(reversed);
-    // `compareText`: a letter outranks case, and case only breaks a letter tie (lower
-    // case first in the `en` collation). Never the stored order.
+    // `compareText` ignores case; the slug breaks a tie, never the stored order.
     expect(forward).toEqual(['a-b', 'm-b', 'c-b', 'z-b']);
   });
 });

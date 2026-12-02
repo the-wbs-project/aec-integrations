@@ -193,7 +193,8 @@ export const CONNECTED_PRODUCT_NAMES_MAX_BYTES = 4000;
  * must produce byte-identical output: `toAlgoliaProduct` (Drizzle rows) and the
  * datatool's `buildProductRecords` (raw SQL, whose `group_concat` order is
  * unspecified). So the order is decided here and nowhere else: blanks dropped,
- * exact duplicates dropped, then A to Z through `compareText`, which ignores case.
+ * exact duplicates dropped, then A to Z through `compareText`, with a binary
+ * tie-break so case-only pairs are independent of input order.
  *
  * The names are cut at {@link CONNECTED_PRODUCT_NAMES_MAX_BYTES}, keeping the A to
  * Z prefix, and a cut warns so it is visible in the logs. A cut name is no longer
@@ -207,7 +208,7 @@ export function connectedProductNamesField(
   const unique = [
     ...new Set(names.filter((n): n is string => typeof n === 'string' && n.trim().length > 0)),
   ];
-  unique.sort(compareText);
+  unique.sort((a, b) => compareText(a, b) || (a < b ? -1 : a > b ? 1 : 0));
   const out: string[] = [];
   // The JSON array's brackets, then each entry's bytes plus its quotes and comma.
   // Escapes are not counted: the budget is a soft cap well under Algolia's limit.
