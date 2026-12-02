@@ -134,10 +134,7 @@ for (const facet of FACETS) {
     // trades take the same modes, pinned in `taxonomy-index.component.spec.ts`,
     // including the trades publish floor.
     if (facet.segment === 'phases' || facet.segment === 'categories') {
-      test('sorts the grid by name and by product count without a navigation', async ({
-        page,
-        request,
-      }) => {
+      test('sorts the grid and restores its URL state', async ({ page, request }) => {
         const taxonomy = (await (await request.get('/api/taxonomy')).json()) as Record<
           string,
           Array<{ slug: string; name: string; product_count: number; integration_count?: number }>
@@ -147,7 +144,7 @@ for (const facet of FACETS) {
         );
         test.skip(terms.length < 2, `needs 2+ listable ${facet.segment} to observe an ordering`);
 
-        await page.goto(path);
+        await page.goto(`${path}?ref=share`);
         await expect(page.locator('app-root')).toBeAttached();
 
         const cards = page.locator(`#main a[href^="${path}/"]`);
@@ -214,23 +211,57 @@ for (const facet of FACETS) {
         );
         await page.keyboard.press('Escape');
 
+        if (!isPhases) await page.evaluate(() => window.scrollTo(0, 200));
+        const scrollBeforeSort = await page.evaluate(() => window.scrollY);
         await choose('Products');
+        if (!isPhases) {
+          expect(scrollBeforeSort).toBeGreaterThan(0);
+          expect(await page.evaluate(() => window.scrollY)).toBe(scrollBeforeSort);
+        }
         // Sorting must reorder, never add or drop a card, so the set is invariant.
         await expect.poll(async () => [...(await slugs())].sort()).toEqual([...apiOrder].sort());
         await expectOrder(byProducts, 'product count');
 
-        // Reordering is local: no navigation, so the URL is untouched and the edge
-        // cache key cannot fork on a sort choice.
-        expect(new URL(page.url()).pathname).toBe(path);
-        expect(new URL(page.url()).search).toBe('');
+        expect(new URL(page.url()).searchParams.get('sort')).toBe('products');
+        expect(new URL(page.url()).searchParams.get('ref')).toBe('share');
 
         await choose('Name (A–Z)');
         await expectOrder(alphabetical, 'alphabetical');
+        await expect(page).toHaveURL(/sort=name/);
+        await page.goBack();
+        await expect(trigger).toHaveText('Products');
+        await expectOrder(byProducts, 'product count after Back');
+        await page.goForward();
+        await expect(trigger).toHaveText('Name (A–Z)');
+        await expectOrder(alphabetical, 'alphabetical after Forward');
 
         if (isPhases) {
           await choose('Project order');
           await expectOrder(apiOrder, 'the API sequence again');
         }
+
+        // A direct request must carry the chosen order in SSR HTML as well as
+        // after hydration, while the canonical stays on the bare index path.
+        const response = await request.get(`${path}?sort=products`);
+        const html = await response.text();
+        const server = await page.evaluate(
+          ({ html, path }) => {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            return {
+              slugs: [...doc.querySelectorAll(`#main a[href^="${path}/"]`)].map(
+                (link) => link.getAttribute('href')?.split('/').pop() ?? '',
+              ),
+              canonical: doc.querySelector('link[rel="canonical"]')?.getAttribute('href'),
+            };
+          },
+          { html, path },
+        );
+        expect(server.slugs).toEqual(byProducts);
+        expect(server.canonical).toBe(`${new URL(response.url()).origin}${path}`);
+        await page.goto(`${path}?sort=products`);
+        await untilHydrated(trigger);
+        await expect(trigger).toHaveText('Products');
+        await expectOrder(byProducts, 'product count after hydration');
       });
     }
 

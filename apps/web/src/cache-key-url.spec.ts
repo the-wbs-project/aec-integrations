@@ -51,6 +51,16 @@ describe('cacheKeyFor — distinct facets → distinct cache entries (AECI-145)'
   });
 });
 
+describe('cacheKeyFor — taxonomy index sort (AECI-2188)', () => {
+  it.each(['/categories', '/audiences', '/phases', '/trades'])(
+    'separates rendered sort orders on %s while stripping tracking params',
+    (path) => {
+      expect(key(`${path}?sort=products`)).not.toBe(key(`${path}?sort=name`));
+      expect(key(`${path}?sort=products&utm_source=test`)).toBe(`${path}?sort=products`);
+    },
+  );
+});
+
 describe('cacheKeyFor — ?view= forks the /products key (AECI-190)', () => {
   // `/products` SSR-renders a different layout for `?view=table` (dense table)
   // vs. the card-grid default. If `view` weren't in the allowlist the two

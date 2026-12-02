@@ -22,7 +22,7 @@
 import { Component, provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ActivatedRoute, provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -53,7 +53,14 @@ function mountIndex(kind: TaxonomyKind, terms: CategoriesListResponse) {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
-      { provide: ActivatedRoute, useValue: { snapshot: { data }, data: of(data) } },
+      {
+        provide: ActivatedRoute,
+        useValue: {
+          snapshot: { data },
+          data: of(data),
+          queryParamMap: of(convertToParamMap({ sort: 'products' })),
+        },
+      },
     ],
   });
   const fixture = TestBed.createComponent(TaxonomyIndexPage);
@@ -72,8 +79,6 @@ function productsOrder(kind: TaxonomyKind, terms: TaxonomyTermWithCount[]): numb
   if (!control.options().some((o) => o.value === 'products' && o.label === 'Products')) {
     throw new Error('no "Products" sort option');
   }
-  control.sortChange.emit('products');
-  fixture.detectChanges();
   return [...root.querySelectorAll('ul > li a')].map((a) => {
     const href = a.getAttribute('href') ?? '';
     return terms.findIndex((t) => href.endsWith(`/${t.slug}`));

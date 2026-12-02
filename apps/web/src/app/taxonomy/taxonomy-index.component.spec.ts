@@ -1,8 +1,8 @@
-import { ActivatedRoute, provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { describe, expect, it } from 'vitest';
-import { of } from 'rxjs';
+import { describe, expect, it, vi } from 'vitest';
+import { BehaviorSubject, of } from 'rxjs';
 
 import { type CategoriesListResponse, TRADE_PUBLISH_MIN_PRODUCTS } from '@aeci/shared';
 
@@ -30,14 +30,19 @@ function listOf(
 
 function mount(kind: TaxonomyKind, terms: CategoriesListResponse | null) {
   const data = { kind, terms };
+  const params = new BehaviorSubject(convertToParamMap({}));
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
       {
         provide: ActivatedRoute,
-        useValue: { snapshot: { data }, data: of(data) },
+        useValue: { snapshot: { data }, data: of(data), queryParamMap: params },
       },
     ],
+  });
+  vi.spyOn(TestBed.inject(Router), 'navigate').mockImplementation((_commands, extras) => {
+    params.next(convertToParamMap(extras?.queryParams ?? {}));
+    return Promise.resolve(true);
   });
   const fixture = TestBed.createComponent(TaxonomyIndexPage);
   fixture.detectChanges();

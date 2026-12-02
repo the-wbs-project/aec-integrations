@@ -1,6 +1,6 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 
 import {
@@ -46,8 +46,8 @@ type SortMode = 'sequence' | 'name' | 'products';
 
 /**
  * The modes each facet offers, in display order. The **first entry is that
- * facet's default**, which is what SSR renders — so `/phases` server-renders its
- * curated sequence and the other three server-render A→Z.
+ * facet's default**: `/phases` defaults to its curated sequence and the other
+ * three default to A→Z. An allowed URL selection overrides it in SSR too.
  */
 const SORT_MODES_BY_KIND: Record<TaxonomyKind, readonly SortMode[]> = {
   phase: ['sequence', 'name', 'products'],
@@ -75,8 +75,8 @@ const SORT_MODES_BY_KIND: Record<TaxonomyKind, readonly SortMode[]> = {
  * (title / lede / empty) is a per-kind `$localize` switch, the same pattern
  * `TaxonomyBrowsePage` uses for its breadcrumb labels. Cache discipline:
  * `cacheTagInputsForPath` emits `route:index`, `index:{segment}`, `taxonomy`;
- * nothing here triggers HTTP, and the sort adds none — it reorders data the
- * resolver already delivered (see `sorted()` for why it is not a query param).
+ * sorting reorders the resolved data without another HTTP request. The selected
+ * sort is URL state and is included in the shared listing cache key.
  */
 @Component({
   selector: 'aec-taxonomy-index',
@@ -161,6 +161,8 @@ export class TaxonomyIndexPage {
   ]);
 
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly queryParamMap = toSignal(this.route.queryParamMap, { requireSync: true });
 
   /** Facet kind for this route — static `data: { kind }` in `app.routes.ts`. */
   protected readonly kind = computed<TaxonomyKind>(
@@ -196,18 +198,11 @@ export class TaxonomyIndexPage {
 
   protected readonly sortModes = computed(() => SORT_MODES_BY_KIND[this.kind()]);
 
-  /**
-   * The reader's explicit choice, or `null` while they have not made one.
-   *
-   * Held separately from the resolved `sort()` rather than seeding a signal with
-   * the default, because the default depends on `kind()` — which arrives from
-   * route data, not from the constructor. Deriving it keeps the two facets'
-   * different defaults correct without an `effect` writing a signal.
-   */
-  private readonly explicitSort = signal<SortMode | null>(null);
-  protected readonly sort = computed<SortMode>(
-    () => this.explicitSort() ?? (this.sortModes()[0] as SortMode),
-  );
+  /** The URL is the source of truth, including on reload and history navigation. */
+  protected readonly sort = computed<SortMode>(() => {
+    const requested = this.queryParamMap().get('sort');
+    return this.sortModes().find((mode) => mode === requested) ?? this.sortModes()[0];
+  });
 
   /**
    * The control is the shared listing sort control, `aec-listing-sort-select`
@@ -222,7 +217,13 @@ export class TaxonomyIndexPage {
    */
   protected onSortChange(value: string): void {
     const mode = this.sortModes().find((m) => m === value);
-    if (mode) this.explicitSort.set(mode);
+    if (!mode) return;
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { sort: mode },
+      queryParamsHandling: 'merge',
+      scroll: 'manual',
+    });
   }
 
   /** The control's options, in this facet's mode order, with their labels. */
@@ -237,14 +238,9 @@ export class TaxonomyIndexPage {
   /**
    * Reorder a term list for the active mode.
    *
-   * **Deliberately client-side, and deliberately not a query parameter.** The
-   * whole vocabulary is already resolved in `route.data` (~30 terms, no HTTP),
-   * so sorting is free here. Putting the mode in the URL would fork the edge
-   * cache key per facet for a preference that is presentational — see the
-   * visitor-state-neutral rule in CLAUDE.md. SSR emits each facet's default
-   * (`sequence` for phases, `name` for the rest) and `explicitSort` only ever
-   * moves on a click, so there is no hydration divergence to have. Both defaults
-   * are deterministic on either runtime, which is what makes that safe.
+   * The resolved vocabulary is already available (~30 terms), so sorting does
+   * not fetch again. SSR and hydration both read the URL; the edge cache key
+   * includes `sort` so distinct rendered orders cannot share an entry.
    *
    * Each comparator falls through to `name`; case-only ties keep their input
    * order. Ordering goes through the
