@@ -37,6 +37,12 @@
  *      may keep the whole query on a non-404 render (AECI-1848 review). Defaults to true,
  *      which fails closed: the href then keeps only the cache key's params.
  *
+ *   5. `navigationFailed` — set by `provideNavigationFailureFlag()` (server only, AECI-2254)
+ *      when the router's navigation ends in `NavigationError`, which is what a resolver
+ *      rethrowing an API 5xx produces. `@angular/ssr` then returns `null` from `handle()`,
+ *      the same value it returns for an unmatched URL. The flag tells the two apart, so
+ *      `rendererNullResponse` answers an outage with a no-store 503, never a cached 404.
+ *
  * There is no page-view field. A resolver runs only on a cache MISS, so since
  * AECI-1297 the gateway writes the arrival from the path, on a HIT and a MISS
  * alike, and the API resolves the entity id from that path.
@@ -54,6 +60,7 @@ export interface AeciRequestContext {
   embedded: CacheTagEntity[];
   legalStateUncertain: boolean;
   readonly edgeCacheable: boolean;
+  navigationFailed: boolean;
 }
 
 export function createRequestContext(
@@ -65,5 +72,6 @@ export function createRequestContext(
     embedded: [],
     legalStateUncertain: false,
     edgeCacheable: options.edgeCacheable ?? true,
+    navigationFailed: false,
   };
 }

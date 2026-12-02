@@ -8,6 +8,8 @@ import {
 } from '@aeci/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createRequestContext } from './server/request-context';
+
 import { ACCESSIBILITY_STATEMENT_PUBLISHED } from './app/accessibility/accessibility-published';
 import type { LegalUpcomingEntry } from './app/legal/legal-manifest';
 import type { LegalNotice } from './app/legal/legal-notices';
@@ -15,6 +17,7 @@ import {
   DEFAULT_LOCALE,
   LOCALES,
   NOT_FOUND_TTL,
+  RENDER_FAILURE_RETRY_AFTER_S,
   VISITOR_STATE_COOKIES,
   applyCfContextHeaders,
   buildCacheControl,
@@ -37,6 +40,7 @@ import {
   stripVisitorStateCookies,
   TAG_OVERFLOW_TTL,
   TIER_B_LOG_INTERVAL_MS,
+  rendererNullResponse,
   resetTierBLogSampling,
   tagOverflowTtl,
   type Bindings,
@@ -1474,6 +1478,78 @@ describe('/api/* passthrough is never stored by the SSR cache (AECI-2259)', () =
   it('leaves an ordinary private API response alone', async () => {
     const original = new Response('{}', { headers: { 'Cache-Control': 'private, no-store' } });
     expect(neverEdgeCachedApi(original)).toBe(original);
+  });
+});
+
+describe('failed navigation answers 503, never a cached 404 (AECI-2254)', () => {
+  /**
+   * What `server.ts` does when a resolver rethrows an API 5xx: Angular returns `null`,
+   * `provideNavigationFailureFlag` has set the flag, and `rendererNullResponse` maps it.
+   */
+  const failingRenderer: SsrRenderer = async (_req, ctx) => {
+    ctx.navigationFailed = true;
+    return rendererNullResponse(ctx);
+  };
+
+  it('rendererNullResponse: a miss stays a plain 404', () => {
+    const res = rendererNullResponse(createRequestContext({} as never));
+    expect(res.status).toBe(404);
+    expect(res.headers.get('retry-after')).toBeNull();
+  });
+
+  it('rendererNullResponse: a failed navigation is a no-store 503 with Retry-After', () => {
+    const ctx = createRequestContext({} as never);
+    ctx.navigationFailed = true;
+    const res = rendererNullResponse(ctx);
+    expect(res.status).toBe(503);
+    expect(res.headers.get('retry-after')).toBe(String(RENDER_FAILURE_RETRY_AFTER_S));
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+  });
+
+  for (const path of [
+    '/categories',
+    '/vendors/adp',
+    '/products/acculynx',
+    '/this-route-does-not-exist',
+  ]) {
+    it(`API 500 on ${path} → 503, no-store, no Cache-Tag`, async () => {
+      const { binding } = recordingApiBinding();
+      const app = createApp({ ssrRenderer: failingRenderer });
+      const res = await app.fetch(
+        new Request(`https://www.aecintegrations.com${path}`),
+        binding as unknown as Bindings,
+        fakeExecutionContext(),
+      );
+      expect(res.status).toBe(503);
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+      expect(res.headers.get('cache-tag')).toBeNull();
+      expect(res.headers.get('retry-after')).toBe(String(RENDER_FAILURE_RETRY_AFTER_S));
+      expect(res.headers.get('content-security-policy')).not.toBeNull();
+    });
+  }
+
+  it('a 5xx render cannot make itself cacheable through RESPONSE_INIT headers', async () => {
+    const { binding } = recordingApiBinding();
+    const app = createApp({
+      ssrRenderer: fixedRenderer(
+        new Response('<html>boom</html>', {
+          status: 500,
+          headers: {
+            'Content-Type': 'text/html',
+            'Cache-Control': 'public, s-maxage=3600',
+            'Cache-Tag': 'product:acculynx',
+          },
+        }),
+      ),
+    });
+    const res = await app.fetch(
+      new Request('https://www.aecintegrations.com/products/acculynx'),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(500);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(res.headers.get('cache-tag')).toBeNull();
   });
 });
 
