@@ -1487,6 +1487,19 @@ describe('buildCacheTagsForProduct', () => {
     expect(tags).toContain('audience:gc');
     expect(tags.filter((t) => t === 'category:document-management')).toHaveLength(1);
   });
+
+  it('adds one vendor tag per vendor slug, deduped', () => {
+    const tags = buildCacheTagsForProduct('box-2', {
+      ...parseFootprint(RAW_EMPTY),
+      vendorSlugs: ['box', 'procore', 'box'],
+    });
+    expect(tags.filter((t) => t.startsWith('vendor:'))).toEqual(['vendor:box', 'vendor:procore']);
+  });
+
+  it('parses a row without the vendor column as no vendors', () => {
+    const { vendor_slugs: _omitted, ...older } = { ...RAW_EMPTY, vendor_slugs: null };
+    expect(parseFootprint(older).vendorSlugs).toEqual([]);
+  });
 });
 
 describe('formatFootprintReport', () => {
@@ -1829,6 +1842,21 @@ describe('vendor reach stamp (AECI-2193)', () => {
     expect(updatedAt(t)['v-q']).toBe('2999-01-01T00:00:00.001Z');
     // An untouched vendor keeps its value.
     expect(updatedAt(t)['v-x']).toBe(TS.slice(1, -1));
+    t.dispose();
+  });
+
+  it('purges the page of every vendor it stamps (AECI-2221)', async () => {
+    const t = await stampFixture();
+    const footprint = footprintOf(t, P);
+    expect([...footprint.vendorSlugs].sort()).toEqual(['v-c', 'v-p', 'v-q', 'v-r']);
+    const tags = buildCacheTagsForProduct('retract-me', footprint);
+    expect(tags).toEqual(
+      expect.arrayContaining(['vendor:v-c', 'vendor:v-p', 'vendor:v-q', 'vendor:v-r']),
+    );
+    expect(tags).not.toContain('vendor:v-x');
+    // The purge set and the stamp are one set: what the retract stamps, it purges.
+    retract(t, true);
+    expect(stamped(t)).toEqual([...footprint.vendorSlugs].sort());
     t.dispose();
   });
 

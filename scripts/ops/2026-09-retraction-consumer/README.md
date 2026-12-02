@@ -2173,3 +2173,17 @@ per-pair join over every row in the plan**, not only the rows you expect to carr
 filtering to those assumes the count you are checking.
 
 Exit codes are `0` clean, `1` refusal, `2` could-not-check — and 2 outranks 1.
+
+### The purge list after a run
+
+The run's last line says to `POST /admin/purge` with the tags this README lists. For every
+deleted row, purge:
+
+- `product:{slug}` for both endpoints, and for the connector of a deleted pair;
+- `pair:{min}__{max}` for the pair page, slugs in alphabetical order;
+- `vendor:{slug}` for every vendor the run stamped (AECI-2221). Those are the vendors of every
+  product on a deleted row. Each vendor page shows an integration count the delete moved, and
+  without the purge it keeps the old count until its TTL runs out.
+
+The runs recorded above before 2026-12-02 named only `product:` and `pair:` tags, so no vendor
+page was purged by them.
