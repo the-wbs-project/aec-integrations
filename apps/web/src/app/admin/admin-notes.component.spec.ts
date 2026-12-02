@@ -191,6 +191,18 @@ describe('AdminNotes', () => {
     expect(chips).toEqual(['Note', 'Caveat']);
   });
 
+  // AECI-2101: a flex row stretches its items by default, so the chip grew to the
+  // height of a wrapped note at 390px. The row aligns to the start and the chip
+  // never shrinks, so it keeps its own height. jsdom has no layout, so this pins
+  // the two classes that decide it.
+  it('keeps the severity chip at its own height beside a wrapped note', () => {
+    const el = render([makeNote({ code: 'requires_recompute', severity: 'info' })]);
+    const row = el.querySelector('li')!;
+    expect(row.classList).toContain('flex');
+    expect(row.classList).toContain('items-start');
+    expect(row.querySelector('aec-chip')!.classList).toContain('shrink-0');
+  });
+
   it('keeps duplicate codes distinct instead of collapsing them', () => {
     const el = render([
       makeNote({ code: 'referrer_source_incomplete', params: { rows: 1 } }),
