@@ -64,6 +64,8 @@ import {
   sendReviewApprovedEmail,
   sendReviewRejectedEmail,
   sendReviewUpdateRejectedEmail,
+  sendReviewRemovedEmail,
+  sendReviewUpdateRemovedEmail,
   sendProductRequestDecidedEmail,
   sendLicenseReleaseRequestAlert,
   sendLicensesGrantedEmail,
@@ -573,6 +575,98 @@ describe('sendReviewUpdateRejectedEmail', () => {
       expect(part).toContain('Your original review is still published, unchanged.');
       expect(part).not.toMatch(/account page|add a new update/i);
     }
+  });
+});
+
+// AECI-2331: the removal emails. They name the review, say it was removed, give the
+// reason, and promise no appeal. The reply line rides on a reply-to address.
+describe('sendReviewRemovedEmail', () => {
+  const SUPPORT = { SUPPORT_EMAIL: 'support@aecintegrations.com' };
+
+  it('names the review, says it was removed, gives the reason, and lets the reviewer reply', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    const outcome = await sendReviewRemovedEmail(fakeContext(SUPPORT), {
+      to: 'rev@example.com',
+      productName: 'A & B',
+      reviewTitle: 'Sync <drops> parameters',
+      reason: 'It names an employee.',
+      dedupeKey: 'review-removed:r1',
+      entity: { type: 'review', id: 'r1' },
+    });
+    expect(outcome).toBe('sent');
+    const body = lastBody(fetchSpy);
+    expect(body.subject).toContain('Your review of A & B was removed');
+    expect(body.reply_to).toBe('support@aecintegrations.com');
+    const text = String(body.text);
+    const html = String(body.html);
+    expect(text).toContain(
+      'We removed your review of A & B, "Sync <drops> parameters", from AEC Integrations.',
+    );
+    expect(text).toContain('Moderator note: It names an employee.');
+    expect(text).toContain('If you have a question, reply to this email.');
+    expect(html).toContain('<strong>A &amp; B</strong>, "Sync &lt;drops&gt; parameters"');
+    for (const part of [text, html]) {
+      expect(part).not.toMatch(/appeal|rectify|reinstate|restore/i);
+    }
+  });
+
+  it('has no reply line when there is no reply-to address', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendReviewRemovedEmail(fakeContext({ SUPPORT_EMAIL: undefined }), {
+      to: 'rev@example.com',
+      productName: 'Revit',
+      reviewTitle: 'T',
+      reason: 'Breach.',
+    });
+    const body = lastBody(fetchSpy);
+    expect(body.reply_to).toBeUndefined();
+    expect(String(body.text)).not.toContain('reply to this email');
+  });
+
+  it('skips with no fetch when the reviewer has no address', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    const outcome = await sendReviewRemovedEmail(fakeContext(), {
+      to: undefined,
+      productName: 'Revit',
+      reviewTitle: 'T',
+      reason: 'Breach.',
+    });
+    expect(outcome).toBe('skipped');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('sendReviewUpdateRemovedEmail', () => {
+  it('says the original review is still published when it is', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendReviewUpdateRemovedEmail(fakeContext(), {
+      to: 'rev@example.com',
+      productName: 'Revit',
+      reviewTitle: 'Works well',
+      reason: 'It offers an incentive.',
+      reviewPublished: true,
+    });
+    const body = lastBody(fetchSpy);
+    expect(body.subject).toContain('Your review update for Revit was removed');
+    const text = String(body.text);
+    expect(text).toContain('We removed your update to your review of Revit, "Works well"');
+    expect(text).toContain('Moderator note: It offers an incentive.');
+    expect(text).toContain('Your original review is still published, unchanged.');
+    expect(text).not.toMatch(/appeal|rectify/i);
+  });
+
+  it('does not say the review is published when it was removed', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendReviewUpdateRemovedEmail(fakeContext(), {
+      to: 'rev@example.com',
+      productName: 'Revit',
+      reviewTitle: 'Works well',
+      reason: 'Breach.',
+      reviewPublished: false,
+    });
+    const body = lastBody(fetchSpy);
+    expect(String(body.text)).not.toContain('still published');
+    expect(String(body.html)).not.toContain('still published');
   });
 });
 

@@ -181,6 +181,20 @@ export const NOTIFICATIONS = {
     summary: "Tells a reviewer their review was not published, with the moderator's reason.",
     note: 'Always on: a review decision to its author, with the reason it was not published. Not sent when a ban rejects the review (PATCH /api/admin/reviewers/:id reject_pending, AECI-1949).',
   },
+  'review-removed': {
+    channel: 'email',
+    audience: 'external',
+    trigger: { kind: 'route', ref: 'PATCH /api/admin/reviews/:id (routes/admin-reviews.ts)' },
+    envRule: 'production-external',
+    dedupe:
+      'Key review-removed:{reviewId}: one removal email per review. Its own key, because the approve email already holds review-decision:{reviewId}. A losing concurrent removal gets 409 REVIEW_ALREADY_MODERATED and sends nothing.',
+    ledger: ['notification_sends'],
+    optOut: 'none',
+    pausable: false,
+    doc: CATALOGUE,
+    summary: "Tells a reviewer their published review was removed, with the moderator's reason.",
+    note: 'Always on: the Review Guidelines promise the reason for a removal (AECI-2331, ruling 79). Skipped when the review has no reviewer (account deleted) or the address lookup finds none.',
+  },
   'review-update-submitted': {
     channel: 'email',
     audience: 'external',
@@ -228,7 +242,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: CATALOGUE,
     summary: 'Tells a reviewer their update to a published review was approved.',
-    note: 'Always on: a moderation decision to its author, as for review-approved. A removal sends no email.',
+    note: 'Always on: a moderation decision to its author, as for review-approved. A later removal sends review-update-removed.',
   },
   'review-update-rejected': {
     channel: 'email',
@@ -247,6 +261,24 @@ export const NOTIFICATIONS = {
     summary:
       "Tells a reviewer their update to a published review was not published, with the moderator's reason.",
     note: 'Always on: a moderation decision to its author, with the reason. A ban with reject_pending (PATCH /api/admin/reviewers/:id, AECI-1949) also sends it for each update it rejects, after commit, with the fixed BAN_REJECTION_REASON and the same key.',
+  },
+  'review-update-removed': {
+    channel: 'email',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'PATCH /api/admin/review-updates/:id (routes/admin-review-updates.ts)',
+    },
+    envRule: 'production-external',
+    dedupe:
+      'Key review-update-removed:{updateId}: one removal email per update. Its own key, because the approve email already holds review-update-decision:{updateId}. A losing concurrent decision gets 409 REVIEW_UPDATE_WRONG_STATE and sends nothing.',
+    ledger: ['notification_sends'],
+    optOut: 'none',
+    pausable: false,
+    doc: CATALOGUE,
+    summary:
+      "Tells a reviewer their published update to a review was removed, with the moderator's reason.",
+    note: 'Always on: the Review Guidelines say "remove a published one, and we tell you why" (AECI-2331). Skipped when the review has no reviewer (account deleted) or the address lookup finds none.',
   },
   'vendor-review-published': {
     channel: 'email',

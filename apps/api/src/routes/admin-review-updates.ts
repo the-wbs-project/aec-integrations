@@ -30,7 +30,9 @@
  * ── 4. EMAIL ────────────────────────────────────────────────────────────────
  * Approve and reject email the reviewer, through the ledger with the shared key
  * `review-update-decision:{updateId}`, so one update gets one decision email. Remove
- * sends none, as a review has no removal email. No vendor email.
+ * emails the reviewer the reason under its own key `review-update-removed:{updateId}`
+ * (AECI-2331), because the approve email already holds the decision key. No vendor
+ * email.
  *
  * No `workflow_instances` or `workflow_transitions` row: the state lives in
  * `review_updates.status`, and the closed workflow type CHECK stays closed.
@@ -63,7 +65,11 @@ import {
   isAuthorBanned,
 } from '../lib/author-ban-guard';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
-import { sendReviewUpdateApprovedEmail, sendReviewUpdateRejectedEmail } from '../lib/email';
+import {
+  sendReviewUpdateApprovedEmail,
+  sendReviewUpdateRejectedEmail,
+  sendReviewUpdateRemovedEmail,
+} from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { recomputeProductCounts } from '../lib/recompute-counts';
@@ -90,6 +96,9 @@ const AUDIT_SOURCE = 'admin-moderation';
 
 /** `review-update-decision:{updateId}`: one decision email per update, ever. */
 export const reviewUpdateDecisionKey = (updateId: string) => `review-update-decision:${updateId}`;
+
+/** `review-update-removed:{updateId}`: one removal email per update, ever (AECI-2331). */
+export const reviewUpdateRemovedKey = (updateId: string) => `review-update-removed:${updateId}`;
 
 async function parseJsonBody<T>(c: AdminContext, schema: ZodType<T>): Promise<T> {
   let raw: unknown;
@@ -358,7 +367,7 @@ export function createDecideReviewUpdateHandler(
     if (!after) throw notFoundError('review_update', { id });
     const emails = await reviewerEmails(c, fetchEmails, [after]);
 
-    // Rule 4: the reviewer's decision email, fire-and-forget and fail-open.
+    // Rule 4: the reviewer's decision or removal email, fire-and-forget and fail-open.
     const reviewerEmail = after.reviewerId ? emails.get(after.reviewerId) : undefined;
     const dedupe = {
       dedupeKey: reviewUpdateDecisionKey(id),
@@ -380,6 +389,19 @@ export function createDecideReviewUpdateHandler(
           productName: row.productName,
           reason: payload.reason,
           ...dedupe,
+        }),
+      );
+    } else {
+      // AECI-2331: the reviewer's removal email, after commit and fail-open.
+      c.executionCtx.waitUntil(
+        sendReviewUpdateRemovedEmail(c, {
+          to: reviewerEmail,
+          productName: row.productName,
+          reviewTitle: row.reviewTitle,
+          reason: payload.reason,
+          reviewPublished: after.reviewStatus === 'approved',
+          dedupeKey: reviewUpdateRemovedKey(id),
+          entity: { type: 'review_update', id },
         }),
       );
     }

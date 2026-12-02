@@ -31,6 +31,8 @@ import {
   sendAccountDeletionEmail,
   sendReviewUpdateApprovedEmail,
   sendReviewUpdateRejectedEmail,
+  sendReviewRemovedEmail,
+  sendReviewUpdateRemovedEmail,
   sendReviewUpdateSubmittedAlert,
   sendReviewUpdateSubmittedEmail,
   sendAttestationDigestEmail,
@@ -230,6 +232,16 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         reason: 'Too short',
       }),
   },
+  'review-removed': {
+    links: true,
+    send: (c) =>
+      sendReviewRemovedEmail(c, {
+        to: 'r@example.com',
+        productName: 'Revit',
+        reviewTitle: 'T',
+        reason: 'Names an employee',
+      }),
+  },
   'review-update-submitted': {
     links: true,
     send: (c) => sendReviewUpdateSubmittedEmail(c, { to: 'r@example.com', update: REVIEW_UPDATE }),
@@ -259,6 +271,17 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         to: 'r@example.com',
         productName: 'Revit',
         reason: 'Offers an incentive',
+      }),
+  },
+  'review-update-removed': {
+    links: true,
+    send: (c) =>
+      sendReviewUpdateRemovedEmail(c, {
+        to: 'r@example.com',
+        productName: 'Revit',
+        reviewTitle: 'T',
+        reason: 'Offers an incentive',
+        reviewPublished: true,
       }),
   },
   'vendor-review-published': {

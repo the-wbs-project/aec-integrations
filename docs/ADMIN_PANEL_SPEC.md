@@ -2414,7 +2414,7 @@ Three IA notes:
   add a new update after any decision. A row in any other state shows no buttons. The buttons come
   from `REVIEW_UPDATE_DECISIONS` and `reviewUpdateDecisionsFor()` in `@aeci/shared`.
 - **A reason is required for reject and remove.** The reviewer sees it on their account page, and
-  the reject email carries it.
+  the reject and remove emails carry it. The form's help text says so (AECI-2331).
 - **Remove asks for a second, deliberate confirm,** the inline two-step of §5.13.
 - **Audit in the same batch.** The guarded `UPDATE`, the `changes()` sentinel, the
   `review_update.approved | rejected | removed` audit row and, on approve, one `notification.sent`
@@ -2422,8 +2422,10 @@ Three IA notes:
 - **Averages and purge on visibility only.** Approve and remove recompute the product's counts,
   because a rated update changes the review's effective rating (`DATABASE_SCHEMA.md` §11.2), then
   purge `product:{slug}` with source `moderation`. `review_count` never moves. Reject does neither.
-- **Email.** Approve and reject email the reviewer, one decision email per update. Remove sends
-  none. No vendor email.
+- **Email.** Approve and reject email the reviewer, one decision email per update. Remove emails
+  the reviewer the reason (`review-update-removed`, AECI-2331), after commit and fail-open, under
+  its own key `review-update-removed:{updateId}`, because the approve email already holds the
+  decision key. It says the original review is still published only when it is. No vendor email.
 - **Status only, no version.** An update is immutable after submit, so the status guard is enough.
   A lost race answers `409 REVIEW_UPDATE_WRONG_STATE`. The screen says so and reloads, without
   decrementing.
@@ -2484,7 +2486,9 @@ write, not a new §2 exception. AECI-1643 added the `remove` action to it.
   Any other from-state is `422 INVALID_STATE_TRANSITION`.
 - **A reason is required.** The wire field is `rejection_reason` for reject and remove alike, at
   most 500 characters. On remove the handler writes it to `reviews.removal_reason` and stamps
-  `removed_at`. `moderated_at` and `moderated_by` keep the approve stamp.
+  `removed_at`. `moderated_at` and `moderated_by` keep the approve stamp. The reason is written for
+  the reviewer: the form's help text says "We email this to the reviewer, and it shows on their
+  account page." There is no separate internal note, on remove or on reject (AECI-2331).
 - **Remove asks for a second, deliberate confirm,** the inline two-step of §5.13 and §5.20.
 - **One batch.** The guarded `UPDATE … WHERE status = 'approved'`, the `changes()` sentinel, the
   `review.removed` audit row, the `review_moderation` workflow instance moved to `removed`, and the
@@ -2496,8 +2500,15 @@ write, not a new §2 exception. AECI-1643 added the `remove` action to it.
 - **What disappears.** Every public read filters on `reviews.status = 'approved'`. A removed review
   leaves the product page, and its vendor replies and reviewer updates go with it. They are hidden,
   not deleted.
-- **No email.** Not to the reviewer and not to any vendor. The Terms let us remove content without
-  notice. The reviewer reads "Removed" and the reason on `/account`. No repeat-offender prompt.
+- **The reviewer is emailed the reason (AECI-2331, ruled 2026-12-02, ruling 79).** After commit,
+  in `waitUntil`, `removeReview` sends `review-removed` under the key `review-removed:{reviewId}`.
+  The approve email already holds `review-decision:{reviewId}`, so the removal has its own key. The
+  email names the review by product and title, says it was removed, gives the reason, and says the
+  reviewer can reply. It promises no appeal. A review with no reviewer (account deleted) or no
+  address on file is a `skipped` send, and the removal still answers 200. A failed send never undoes
+  the removal. The loser of a removal race sends nothing. The Review Guidelines promise this email:
+  "When we remove a published review, we tell you why." The reviewer also reads "Removed" and the
+  reason on `/account`. No vendor email. No repeat-offender prompt.
 - **The badge does not move.** A remove acts on an approved review, which was never in
   `pending_reviews`.
 - **A removed review keeps blocking a re-post,** as a rejected one does (`STAGE_1_SPEC.md` §22.4).
@@ -2528,7 +2539,7 @@ Handlers in `apps/api/src/routes/admin-reviews.ts`, the screen in `apps/web/src/
 - **Restore a removed review.** Removal is final. Undoing a mistaken removal is a reviewed SQL
   fix with its own audit row.
 - **Edit a review.** AECi approves, rejects or removes the reviewer's words. It never rewrites them.
-- **Email anyone about a removal.**
+- **Email a vendor about a removal.** The reviewer's email is the only one (AECI-2331).
 
 > **Vendor portal freshness (AECI-1657, 2026-11-11).** A removal moves the vendor portal's
 > `reviews` cursor on `GET /api/vendor/updates`, so an open portal drops the review on its next
@@ -3481,7 +3492,7 @@ All endpoints are admin-gated and register on the existing `authAdmin` sub-route
 | `GET /api/admin/review-responses` | §5.13 queue — **SHIPPED (AECI-1177)** | `PageQuerySchema` + `?status=` (default `pending`). Optional `?account_id=` (AECI-1949) narrows to the replies one seat last wrote (`author_profile_id`). Rows carry `author_profile_id`. Ordered `updated_at ASC, id ASC`, oldest first. Bare `paginatedResponseSchema`. Contract in `packages/shared/src/api/review-responses.ts` |
 | `GET /api/admin/review-updates` | §5.20 queue — **AECI-1613** | `PageQuerySchema` + `?status=` (default `pending`). Optional `?account_id=` (AECI-1949) narrows to one reviewer's updates, through the review. Rows carry `reviewer_id`. Ordered `created_at ASC, id ASC`, oldest first. Carries the original review beside each update. Bare `paginatedResponseSchema`. Contract in `packages/shared/src/api/review-updates.ts` |
 | `PATCH /api/admin/review-updates/:id` | §5.20 approve / reject / remove — **AECI-1613** | **A moderation write on reviewer-authored content** (the twenty-seventh §2 exception). `{ action, reason? }`, reason required for reject and remove. Audit row and, on approve, the owning vendors' `notification.sent` rows ride one `db.batch` behind a `changes()` sentinel. Approve and remove recompute the product's averages, then purge `product:{slug}`. Carries `rateLimit('write')`. `409 REVIEW_UPDATE_WRONG_STATE` |
-| `PATCH /api/admin/reviews/:id` | §5.21 approve / reject / remove — pre-existing (Phase 5.13; `remove` AECI-1643; row added by AECI-1671) | **A moderation write on a review**, the write §5.21 drives — "the Phase 5.13 moderation write, not a new §2 exception" (§5.21). Approve and reject are Phase 5.13's; AECI-1643 added the final `remove` of an approved review with a required reason (`rejection_reason`, at most 500 characters, written to `removal_reason` and stamped `removed_at`). One `db.batch`: the guarded `UPDATE … WHERE status = 'approved'`, the `changes()` sentinel, the `review.removed` audit row, the workflow instance moved to `removed` with its transition; a lost race is `409 REVIEW_ALREADY_MODERATED`. Post-commit: the count recompute and the `product:{slug}` purge, source `moderation`. A remove sends no email (approve and reject keep their reviewer notice). Carries `rateLimit('write')` (AECI-1643); `GET /api/admin/reviews` is a read and carries none. That read takes an optional `?account_id=` since AECI-1949, and its rows carry `reviewer_id`. Contract in `API_CONTRACTS.md` §6.10 |
+| `PATCH /api/admin/reviews/:id` | §5.21 approve / reject / remove — pre-existing (Phase 5.13; `remove` AECI-1643; row added by AECI-1671) | **A moderation write on a review**, the write §5.21 drives — "the Phase 5.13 moderation write, not a new §2 exception" (§5.21). Approve and reject are Phase 5.13's; AECI-1643 added the final `remove` of an approved review with a required reason (`rejection_reason`, at most 500 characters, written to `removal_reason` and stamped `removed_at`). One `db.batch`: the guarded `UPDATE … WHERE status = 'approved'`, the `changes()` sentinel, the `review.removed` audit row, the workflow instance moved to `removed` with its transition; a lost race is `409 REVIEW_ALREADY_MODERATED`. Post-commit: the count recompute and the `product:{slug}` purge, source `moderation`. A remove emails the reviewer the reason (`review-removed`, AECI-2331), and no vendor. Carries `rateLimit('write')` (AECI-1643); `GET /api/admin/reviews` is a read and carries none. That read takes an optional `?account_id=` since AECI-1949, and its rows carry `reviewer_id`. Contract in `API_CONTRACTS.md` §6.10 |
 | `PATCH /api/admin/review-responses/:id` | §5.13 approve / reject / remove — **SHIPPED (AECI-1177)** | **A moderation write on vendor-authored content** (the tenth §2 exception). Reason required for reject and remove. Audit row and the vendor's `notification.sent` (AECI-1180) ride one `db.batch` behind a `changes()` sentinel. Approve and remove purge `product:{slug}`. Carries `rateLimit('write')`. `409 REVIEW_RESPONSE_WRONG_STATE` |
 | `GET /api/admin/threads` · `GET /api/admin/threads/:id` | §5.19 row threads — **AECI-1539** | Read-only. The list is `PageQuerySchema` + `?help=all\|requested` (default `all`), ordered by the newest message then `id ASC`, bare `paginatedResponseSchema`. The detail returns every message oldest first, **the text of a soft-deleted message included** (`STAGE_2_ATTESTATIONS_SPEC.md` §15.3). `404` on an unknown id. Writes no audit row and no read marker. Contract in `packages/shared/src/api/admin-threads.ts` |
 | `PATCH /api/admin/requests/:id` | Phase 6.6 request resolve / reject — pre-existing (AECI-213; row added by AECI-1671) | **A decision write on a request** — the queue every later `/admin/requests` section grew beside. Body `ModerateRequestSchema`. One `db.batch`: the guarded UPDATE and its audit row; a two-admin race is a no-op UPDATE that still writes its audit row. Post-commit the Linear sync (`pushRequestResolutionToLinear`: issue transition, comment, site-originated `workflow_transition`) is a silent no-op without `LINEAR_API_KEY`. No limiter (`waf-rate-limits.md` §6.2). `422 INVALID_STATE_TRANSITION` on a decided row; a claim id is refused the same way (§5.10). Contract in `API_CONTRACTS.md` §6.10 |

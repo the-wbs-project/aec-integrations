@@ -3,7 +3,7 @@ title: Writing a review
 description: How to review a product on AEC Integrations, what the form asks, how we check a review before it is published, and what readers see.
 section: reviewers
 order: 1
-last_updated: November 18, 2026
+last_updated: December 2, 2026
 ---
 
 A review on AEC Integrations scores a product on two separate measures. One is the product itself. The other is what getting started with it was like. A good product can be hard to adopt, and a weak one can be easy to start with. Keeping the two scores apart shows readers which is which.
@@ -45,6 +45,8 @@ Nothing is published straight away. A person at AEC Integrations reads every rev
 While we check it, your review shows as **Pending review** on your [account page](/account).
 
 When we publish it, we email you, and it shows as **Approved**. If we turn it down, we email you our reason. Your account page then shows it as **Not published**, with the reason underneath.
+
+If we later remove a published review, we email you our reason. Your account page then shows it as **Removed**. We do the same when we remove a published update.
 
 A review we turned down still counts as your review of that product. You cannot send a second one.
 

@@ -43,7 +43,11 @@ import {
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
-import { sendReviewUpdateApprovedEmail, sendReviewUpdateRejectedEmail } from '../lib/email';
+import {
+  sendReviewUpdateApprovedEmail,
+  sendReviewUpdateRejectedEmail,
+  sendReviewUpdateRemovedEmail,
+} from '../lib/email';
 import type { DbFactory } from '../lib/handler-utils';
 import { recomputeProductCounts } from '../lib/recompute-counts';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -60,6 +64,7 @@ vi.mock('../lib/email', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/email')>()),
   sendReviewUpdateApprovedEmail: vi.fn(async () => 'sent'),
   sendReviewUpdateRejectedEmail: vi.fn(async () => 'sent'),
+  sendReviewUpdateRemovedEmail: vi.fn(async () => 'sent'),
 }));
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -95,6 +100,7 @@ beforeEach(async () => {
   next = 0;
   vi.mocked(sendReviewUpdateApprovedEmail).mockClear();
   vi.mocked(sendReviewUpdateRejectedEmail).mockClear();
+  vi.mocked(sendReviewUpdateRemovedEmail).mockClear();
   t = await makeTestDb();
   await t.db.insert(vendors).values([
     { id: VENDOR_A, slug: 'autodesk', companyName: 'Autodesk' },
@@ -416,7 +422,7 @@ describe('PATCH /api/admin/review-updates/:id — the transitions', () => {
     expect(await product()).toMatchObject({ reviewCount: 3, ratingOverallAvg: 3 });
   });
 
-  it('emails the reviewer on approve and reject, keyed review-update-decision:{id}; remove sends none', async () => {
+  it('emails the reviewer on approve and reject, keyed review-update-decision:{id}', async () => {
     const a = await seedUpdate(R1, 'pending');
     await decide(a, BODIES.approve);
     expect(sendReviewUpdateApprovedEmail).toHaveBeenCalledWith(
@@ -443,6 +449,49 @@ describe('PATCH /api/admin/review-updates/:id — the transitions', () => {
         entity: { type: 'review_update', id: b },
       }),
     );
+  });
+
+  // AECI-2331: a removal emails the reviewer the reason, on the update's own key.
+  it('emails the reviewer on remove, keyed review-update-removed:{id}', async () => {
+    const a = await seedUpdate(R1, 'approved');
+    const res = await decide(a, BODIES.remove);
+    expect(res.status).toBe(200);
+    expect(sendReviewUpdateRemovedEmail).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendReviewUpdateRemovedEmail).mock.calls[0]![1]).toEqual({
+      to: '106@reviewer.test',
+      productName: 'Revit',
+      reviewTitle: 'Review 30',
+      reason: 'The reviewer asked us to.',
+      reviewPublished: true,
+      dedupeKey: `review-update-removed:${a}`,
+      entity: { type: 'review_update', id: a },
+    });
+    expect(sendReviewUpdateApprovedEmail).not.toHaveBeenCalled();
+    expect(sendReviewUpdateRejectedEmail).not.toHaveBeenCalled();
+  });
+
+  it('says the review is not published when the review itself was removed first', async () => {
+    await t.db.update(reviews).set({ status: 'removed' }).where(eq(reviews.id, R1));
+    const a = await seedUpdate(R1, 'approved');
+    expect((await decide(a, BODIES.remove)).status).toBe(200);
+    expect(vi.mocked(sendReviewUpdateRemovedEmail).mock.calls[0]![1].reviewPublished).toBe(false);
+  });
+
+  it('skips the removal email, without an error, for an anonymized reviewer', async () => {
+    const a = await seedUpdate(R2, 'approved');
+    const res = await decide(a, BODIES.remove);
+    expect(res.status).toBe(200);
+    expect((await updateRow(a))!.status).toBe('removed');
+    expect(vi.mocked(sendReviewUpdateRemovedEmail).mock.calls[0]![1].to).toBeUndefined();
+  });
+
+  it('a failed removal send does not undo the removal', async () => {
+    vi.mocked(sendReviewUpdateRemovedEmail).mockImplementationOnce(() => {
+      return Promise.reject(new Error('Resend down'));
+    });
+    const a = await seedUpdate(R1, 'approved');
+    await expect(decide(a, BODIES.remove)).rejects.toThrow('Resend down');
+    expect((await updateRow(a))!.status).toBe('removed');
   });
 });
 
