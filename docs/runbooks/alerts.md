@@ -216,7 +216,7 @@ caching regression — page the on-call engineer (Phase 6 rotation TBD).
 The alert `AECi — A page went uncached: its cache tags did not fit (any, 24 h)` reads
 `aeci.cache.tags.truncated` (AECI-2025). A page named more entities than one `Cache-Tag` header
 can carry: 16 KB, or 1,000 tags. The page still loaded with a 200. The rule and both tiers are in
-`docs/CACHE_STRATEGY.md` §3, "A page never fails on its tag list".
+`docs/CACHE_STRATEGY.md` §3, "A page never fails on its tag list". Not live yet: a read of production on 2026-12-02 found no such alert (AECI-1958). It goes live on the next `apply.sh` run, Chris's step.
 
 **The alert fires on Tier B only** (`reason:uncacheable_product_tags_dropped`). Its label lists
 the route classes. Tier A (`reason:degraded_ttl`) does not fire. It is the `degraded_renders`
@@ -673,7 +673,7 @@ retune once production traffic is known.)
 
 **Alert:** `AECi — Raw page-view store missed a capture (any, 1 h)` (`pageviews-raw-unsent`, AECI-1384) —
 PostHog, hourly, production only. It fires when `aeci.pageviews.raw` has any `outcome:failed` or
-`outcome:skipped` in the last hour. Not applied until `apply.sh` is run (Chris's step).
+`outcome:skipped` in the last hour. Live in production (read 2026-12-02, AECI-1958).
 
 **What it means:** every capture that reaches the API writes a raw JSON envelope to the `PAGE_VIEW_RAW`
 Pipelines stream, which lands in the `aeci-page-views-raw-<env>` R2 bucket (ADR 0041). The D1 `page_views`
@@ -707,8 +707,8 @@ making the D1 write wait on the raw write.
 
 **Alert:** `AECi — page_views archive failed or unbound (any, 24 h)` (`pageviews-archive-failed`,
 AECI-1228). PostHog, daily, production only. It fires when `aeci.pageviews.archive` has any
-`outcome:failed` or `outcome:archive_unbound` in the last 24 hours. Not applied until `apply.sh` is
-run (Chris's step).
+`outcome:failed` or `outcome:archive_unbound` in the last 24 hours. Live in production (read
+2026-12-02, AECI-1958).
 
 **What it means:** the 03:00 retention job copies each `page_views` day to the permanent R2 archive
 at 371 days old, before the 400-day prune may delete it (ADR 0050, `ADMIN_PANEL_SPEC.md` §7.4 rule 5).
@@ -739,8 +739,8 @@ ledger row is what lets the prune delete the day.
 
 **Alert:** `AECi — Turnstile verdicts unknown > 20% (1 h)` (`pageviews-turnstile-unknown`, AECI-1457).
 PostHog, hourly, production only. It fires when `unknown` is over 20% of `pass + fail + unknown` on
-`aeci.pageviews.turnstile` in the last hour, once at least 20 verdicts ran. Not applied until
-`apply.sh` is run (Chris's step). Silent on a tier with no `TURNSTILE_SITE_KEY`: its beacons carry no
+`aeci.pageviews.turnstile` in the last hour, once at least 20 verdicts ran. Live in production
+(read 2026-12-02, AECI-1958). Silent on a tier with no `TURNSTILE_SITE_KEY`: its beacons carry no
 token and count as `verdict:absent`, which the ratio excludes. Production carries a site key since
 AECI-1581, so it can fire there once applied. An excluded visitor's beacon also counts as `verdict:absent`.
 

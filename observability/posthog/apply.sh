@@ -224,6 +224,14 @@ api() {
   local method="$1" path="$2" body_file="${3:-}"
   local url="${APP_HOST}${path}"
   local status
+  # --verify is read-only, and the scheduled CI check relies on that (AECI-1958). Every
+  # write path above already branches on MODE first. This guard is the backstop, so a
+  # future branch that forgets cannot write from a check that is meant to only read.
+  if [ "$MODE" != "apply" ] && [ "$method" != "GET" ]; then
+    printf 'refused: %s %s in --%s mode\n' "$method" "$path" "$MODE" > "$TMPDIR_APPLY/body"
+    printf '%s' 'RO!'
+    return 0
+  fi
   if [ -n "$body_file" ]; then
     status="$(curl -sS -o "$TMPDIR_APPLY/body" -w '%{http_code}' \
       -X "$method" "$url" \
@@ -1050,7 +1058,9 @@ elif [ -z "$API_KEY" ]; then
   echo "  §7 + §8.3 scope union (insight write, dashboard write, alert write, project" >&2
   echo "  read; plus error tracking write + organization read if the same key also does" >&2
   echo "  source-map upload). Create one at ${APP_HOST}/settings/user-api-keys." >&2
-  echo "  This is an OPERATOR tool — it cannot read the GitHub Actions secret." >&2
+  echo "  --verify needs only the read half: project, dashboard, insight and alert read." >&2
+  echo "  Run by hand, it cannot read the GitHub Actions secret: export the key first." >&2
+  echo "  In CI, the scheduled check passes POSTHOG_CONFIG_VERIFY_KEY (AECI-1958)." >&2
   exit 2
 else
   echo "  key:      ${API_KEY%%_*}_… (${#API_KEY} chars)"
