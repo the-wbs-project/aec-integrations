@@ -171,17 +171,6 @@ describe('TaxonomyIndexPage', () => {
       expect(cardOrder(root)).toEqual(['Charlie', 'Alpha', 'Bravo']);
     });
 
-    it('breaks a case-only name tie by id', () => {
-      const terms = listOf(
-        { slug: 'lower', name: 'bridge', count: 1 },
-        { slug: 'upper', name: 'Bridge', count: 1 },
-      );
-      terms.data[0]!.id = 'id-2';
-      terms.data[1]!.id = 'id-1';
-      const fixture = mount('category', terms);
-      expect(cardOrder(fixture.nativeElement as HTMLElement)).toEqual(['Bridge', 'bridge']);
-    });
-
     it('sorts by product count, descending', () => {
       const fixture = mount('category', facet());
       clickSort(fixture, 'Products');
