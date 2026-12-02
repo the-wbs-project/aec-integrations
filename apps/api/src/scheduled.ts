@@ -207,6 +207,7 @@ import {
   recheckFailureCount,
   runMetricsSnapshot,
   runMetricsSnapshotRecheck,
+  snapshotFailureReason,
   summarizeRecheck,
   type MetricsRecheckResult,
   type MetricsSnapshotResult,
@@ -949,6 +950,28 @@ async function runMetricsSnapshotJob(env: Env, ctx: ExecutionContext): Promise<J
   emitMetricsRecheckMetrics(recheckMetrics.sink, recheck, recheckMs);
   recheckMetrics.flush();
   const recheckFailed = recheckFailureCount(recheck);
+  const recheckKeysFailed = recheck.metrics.filter((m) => m.status === 'failed');
+  if (recheckKeysFailed.length > 0) {
+    // One line per failed key, as the primary pass logs its own (AECI-2326).
+    // Before this, a failed re-check key turned the run red with its error
+    // recorded nowhere but the `job_runs` row. Sent only when a key failed, so a
+    // clean night still makes one batched log request.
+    logBatchToPosthog(
+      ctx,
+      env,
+      req,
+      recheckKeysFailed.map(
+        (m): PosthogLogEvent => ({
+          level: 'error',
+          message: `aeci.metrics_snapshot.recheck.metric ${m.metric} status=failed`,
+          source: 'metrics-snapshot-cron',
+          day,
+          metric: m.metric,
+          reason: m.error,
+        }),
+      ),
+    );
+  }
   logToPosthog(ctx, env, req, {
     // A refusal is loud but not a fault: `skipped` means the pass declined to
     // rewrite a permanent record on evidence it could not vouch for, and the
@@ -956,13 +979,15 @@ async function runMetricsSnapshotJob(env: Env, ctx: ExecutionContext): Promise<J
     level: recheckFailed > 0 ? 'error' : recheck.status === 'skipped' ? 'warn' : 'info',
     message:
       `aeci.metrics_snapshot.recheck status=${recheck.status} ` +
-      `corrected=${recheck.corrections.length} refused=${recheck.refusals.length}`,
+      `corrected=${recheck.corrections.length} refused=${recheck.refusals.length} ` +
+      `failed_keys=${recheckKeysFailed.length}`,
     source: 'metrics-snapshot-cron',
     day,
     recheck_status: recheck.status,
     recheck_corrected: recheck.corrections.length,
     recheck_refused: recheck.refusals.length,
     recheck_uncovered: recheck.uncoveredDays.length,
+    recheck_failed_keys: recheckKeysFailed.length,
     ...(recheck.reason ? { reason: recheck.reason } : {}),
   });
 
@@ -976,6 +1001,10 @@ async function runMetricsSnapshotJob(env: Env, ctx: ExecutionContext): Promise<J
   // A refusal (`status: 'skipped'`) is NOT a failure — it is the guard working —
   // and reaches the operator through the `warn` log and the emitted
   // `recheck.run{outcome:skipped}` count instead.
+  //
+  // A failed run names what failed and why in `reason` (AECI-2326), which the
+  // failure email shows. Without it the email said "failed without a reason".
+  const reason = snapshotFailureReason(result.metrics, recheck);
   return {
     outcome: failed.length === 0 && recheckFailed === 0 ? 'ok' : 'failed',
     detail: {
@@ -986,6 +1015,7 @@ async function runMetricsSnapshotJob(env: Env, ctx: ExecutionContext): Promise<J
       failed: failed.length,
       metrics: result.metrics,
       recheck: summarizeRecheck(recheck),
+      ...(reason ? { reason } : {}),
     },
   };
 }
