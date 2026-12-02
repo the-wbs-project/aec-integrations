@@ -22,13 +22,20 @@ import {
 import { injectInPageHref } from '../../shared/in-page-href';
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 
-import type { AdminAuditRow, AdminClaimDetail, ClaimDuplicateSibling } from '@aeci/shared';
+import type {
+  AdminAuditRow,
+  AdminClaimDetail,
+  ClaimDuplicateSibling,
+  ModerateClaimInput,
+} from '@aeci/shared';
 
 import { AdminBreadcrumbStore } from '../admin-breadcrumb.store';
 import { ADMIN_DETAIL_FALLBACK_LABELS } from '../admin-nav';
 import { AuditTrail } from '../audit/audit-trail';
 import { AdminClaimsApi } from './admin-claims-api';
-import { ClaimAccountConflict, claimantSeatConflict } from './claim-account-conflict';
+import { ClaimDecision } from './claim-decision';
+import { claimModerationFailure } from './claim-moderation-error';
+import { AdminSummaryStore } from '../admin-summary.store';
 import { claimantAccountLabel } from './claimant-account-label';
 import { DomainMatchSignal } from './domain-match-signal';
 import { isStatus } from '../http-status';
@@ -70,7 +77,7 @@ const AUDIT_PAGE_SIZE = 25;
  * and the queue shows a neutral "contact them directly" flag. The note stays as
  * the record of what was said out of band.
  *
- * Six sections, all read together — which is why this is a FLAT child of
+ * Seven sections, all read together — which is why this is a FLAT child of
  * `/admin` with no per-route resolver, exactly like `/admin/vendors/:id` and
  * `/admin/users/:id`: a route per tab would buy nothing but resolvers. The gate is
  * the parent's `adminSummaryResolver`; this page paints its shell during SSR and
@@ -92,11 +99,15 @@ const AUDIT_PAGE_SIZE = 25;
  *    Managed grant's `vendor_entitlement.granted` row is filed against the vendor
  *    and stays on `/admin/vendors/:id`.
  *
- * Two boundaries this screen deliberately does NOT cross. **It does not moderate**
- * — Grant and Reject stay on the queue, beside the connector flag, so there is
- * one place to act. And **it does not manage the plan**. Licenses are the plan
- * (AECI-1375), and they live on the vendor's Billing tab, which this page links
- * to rather than re-rendering.
+ * 7. **Decision** (AECI-1947) — Grant and Reject, through the queue's own
+ *    `<aec-claim-decision>`: the same flags, confirm step and optional reject note,
+ *    so the claim is decided beside its evidence and both places behave alike. A
+ *    decided claim shows its outcome and no controls. A decision of an `open`
+ *    claim ticks the shared nav badge down, as the queue does.
+ *
+ * One boundary this screen deliberately does NOT cross: **it does not manage the
+ * plan**. Licenses are the plan (AECI-1375), and they live on the vendor's Billing
+ * tab, which this page links to rather than re-rendering.
  */
 @Component({
   selector: 'aec-claim-detail',
@@ -105,7 +116,7 @@ const AUDIT_PAGE_SIZE = 25;
     AecFormSubmit,
     AuditTrail,
     Chip,
-    ClaimAccountConflict,
+    ClaimDecision,
     DatePipe,
     DomainMatchSignal,
     NewTabIcon,
@@ -120,6 +131,7 @@ export class ClaimDetail {
   protected readonly duplicateHref = injectInPageHref('admin-claim-duplicate');
 
   private readonly breadcrumbs = inject(AdminBreadcrumbStore);
+  private readonly summaryStore = inject(AdminSummaryStore);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
 
@@ -169,6 +181,11 @@ export class ClaimDetail {
   protected readonly noteDraft = signal('');
   protected readonly notePending = signal(false);
   protected readonly noteFailed = signal('');
+
+  /** True while a Grant or Reject runs. */
+  protected readonly decisionPending = signal(false);
+  /** A refused decision's message, shown under the decision form. */
+  protected readonly decisionFailed = signal<string | null>(null);
 
   /** The page's ONE polite live region: a note save changes text already on
    *  screen, so without an announcement it is silent to a screen reader. */
@@ -297,6 +314,95 @@ export class ClaimDetail {
     }
   }
 
+  // ── Decision (AECI-1947) ───────────────────────────────────────────────────
+
+  /**
+   * Grant or reject, from `<aec-claim-decision>`. The same PATCH and the same
+   * refusal reading as the queue (`claimModerationFailure`). On success the page
+   * shows the decision at once from the response, then reloads the claim and its
+   * trail, so the signals reworded for the new status and the decision's audit row
+   * both appear. Focus moves to the outcome, because the controls it was on are gone.
+   *
+   * The nav badge counts `open` claims only, so an `in_review` decision leaves it
+   * alone, and an "already decided" refusal never decrements: whoever won already did.
+   */
+  protected async decide(input: ModerateClaimInput): Promise<void> {
+    const claim = this.claim();
+    if (!claim || this.decisionPending()) return;
+    const wasOpen = claim.status === 'open';
+    this.decisionFailed.set(null);
+    this.decisionPending.set(true);
+    try {
+      const res = await this.api.moderate(claim.id, input);
+      this.claim.set({
+        ...claim,
+        status: res.request.status,
+        resolved_at: res.request.resolved_at,
+        granted: input.action === 'approve',
+      });
+      if (wasOpen) this.summaryStore.decrement('claims');
+      this.liveMessage.set(
+        input.action === 'approve'
+          ? $localize`:@@admin.claims.announce.approvedFree:Claim approved on the Free plan: vendor access was activated.`
+          : $localize`:@@admin.claims.announce.rejected:Claim rejected.`,
+      );
+      this.focusAfterRender('admin-claim-outcome');
+      await this.refreshAfterDecision();
+    } catch (err) {
+      const failure = claimModerationFailure(err);
+      if (failure.kind === 'alreadyDecided') {
+        this.liveMessage.set(
+          $localize`:@@admin.claims.detail.decision.announce.alreadyDecided:This claim was already decided. The page now shows that decision.`,
+        );
+        await this.refreshAfterDecision();
+        this.focusAfterRender('admin-claim-outcome');
+      } else {
+        this.decisionFailed.set(failure.message);
+        this.focusAfterRender(`claim-${claim.id}-failed`);
+      }
+    } finally {
+      this.decisionPending.set(false);
+    }
+  }
+
+  /** Reload the claim and its trail after a decision. A failed reload keeps what is
+   *  on screen: the decision itself has already landed. The note draft is left
+   *  alone, so an unsaved edit survives. */
+  private async refreshAfterDecision(): Promise<void> {
+    try {
+      this.claim.set(await this.api.getClaim(this.claimId()));
+    } catch {
+      // Keep the claim as shown. The next open reads it fresh.
+    }
+    this.auditPage.set(1);
+    void this.loadAudit();
+  }
+
+  /** Only open / in-review claims can be decided. */
+  protected isDecided(status: AdminClaimDetail['status']): boolean {
+    return status === 'resolved' || status === 'rejected';
+  }
+
+  /** The decided claim's outcome, worded like the "Claimant account" signal. */
+  protected outcomeLabel(claim: AdminClaimDetail): string {
+    if (claim.status === 'rejected') {
+      return $localize`:@@admin.claims.detail.decision.outcome.rejected:Rejected. No vendor account was granted.`;
+    }
+    return claim.granted
+      ? $localize`:@@admin.claims.detail.decision.outcome.granted:Approved. A vendor account was granted.`
+      : $localize`:@@admin.claims.detail.decision.outcome.resolvedNoGrant:Resolved without a grant.`;
+  }
+
+  private focusAfterRender(elementId: string): void {
+    afterNextRender(
+      {
+        write: () =>
+          this.host.nativeElement.querySelector<HTMLElement>(`[id="${elementId}"]`)?.focus(),
+      },
+      { injector: this.injector },
+    );
+  }
+
   // ── Audit trail (AECI-1276) ────────────────────────────────────────────────
 
   protected goToAuditPage(page: number): void {
@@ -372,12 +478,6 @@ export class ClaimDetail {
         break;
     }
     return adminStatusTone(key);
-  }
-
-  /** AECI-1420: the claimant's address is a site admin or holds a seat on another
-   *  vendor, so the red account-conflict box shows. */
-  protected hasConflict(claim: AdminClaimDetail): boolean {
-    return claimantSeatConflict(claim) !== null;
   }
 
   /** The "Claimant account" signal, worded for the claim's status (AECI-1278).

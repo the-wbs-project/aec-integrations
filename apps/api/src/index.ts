@@ -881,16 +881,20 @@ authAdmin.get('/api/admin/requests', requireAdmin(), createAdminRequestsListHand
 // Phase 6.6 / AECI-213: wire the real site → Linear sync (issue transition +
 // comment + site-originated `workflow_transition`) into the resolve/reject seam.
 // `pushRequestResolutionToLinear` is a silent no-op without `LINEAR_API_KEY`.
+// AECI-1950: a decision write, so `rateLimit('write')` after the guard, like every
+// other admin decision route (`docs/waf-rate-limits.md` §6.2).
 authAdmin.patch(
   '/api/admin/requests/:id',
   requireAdmin(),
+  rateLimit('write'),
   createModerateRequestHandler(getDb, pushRequestResolutionToLinear),
 );
 // AECI-1705 removed the listing request queue (`GET` and `PATCH
 // /api/admin/listing-requests`). The `listing-request-alert` email is the record.
 // AECI-1377 (§4.7.6): the product request queue on /admin/requests. A decision is
 // one batch with a race sentinel, its audit row and the vendor's portal row; the
-// decision email goes after commit. No limiter, like the requests PATCH above.
+// decision email goes after commit. The PATCH is limited like the requests PATCH
+// above (AECI-1950); the GET is a read and never is.
 authAdmin.get(
   '/api/admin/product-requests',
   requireAdmin(),
@@ -899,6 +903,7 @@ authAdmin.get(
 authAdmin.patch(
   '/api/admin/product-requests/:id',
   requireAdmin(),
+  rateLimit('write'),
   createDecideProductRequestHandler(),
 );
 // AECI-1373 (E4.4, ADMIN_PANEL_SPEC.md §5.17): early-unassign requests, the fourth
@@ -938,9 +943,12 @@ authAdmin.patch('/api/admin/claims/:id/notes', requireAdmin(), createSaveClaimNo
 // AECI-528 injects the real claim-decision email sender (`sendClaimDecisionEmail`,
 // `lib/email.ts`) into the post-commit seam; it fail-opens to `'skipped'` without
 // `RESEND_API_KEY`/`EMAIL_FROM`.
+// AECI-1950: a decision write, so `rateLimit('write')` after the guard. Since
+// AECI-1947 both `/admin/claims` and `/admin/claims/:id` call it.
 authAdmin.patch(
   '/api/admin/claims/:id',
   requireAdmin(),
+  rateLimit('write'),
   createModerateClaimHandler(
     getDb,
     resolveClaimantIdentity,

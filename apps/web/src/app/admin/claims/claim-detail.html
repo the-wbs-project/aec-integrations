@@ -197,17 +197,9 @@
         i18n="@@admin.claims.detail.inReview.body"
       >
         A claim moves to In review when its linked Linear issue is started. It is a normal working
-        state. The claim is still open and can still be granted or rejected from the queue, under
-        the In review filter.
+        state. The claim is still open and can still be granted or rejected below.
       </p>
     </div>
-    }
-
-    <!-- AECI-1420: the claimant's address is seated on another vendor or is a site
-           admin. The same box the queue shows. Grant lives on the queue, so there is
-           nothing to disable here. -->
-    @if (hasConflict(c)) {
-    <aec-claim-account-conflict class="block" [claim]="c" [boxId]="'claim-account-conflict'" />
     }
 
     <!-- ── 2. Verification signals ──────────────────────────────────────────── -->
@@ -311,6 +303,40 @@
         </a>
       </div>
       }
+    </section>
+
+    <!--
+        ── Decision (AECI-1947) ─────────────────────────────────────────────────
+        The queue's own decision component, right after the evidence it weighs: the
+        owner and connector flags, the account-conflict box (AECI-1420), Grant and
+        Reject, the confirm step and the optional reject note. A decided claim shows
+        its outcome and no controls. The heading names the claim's target, so each
+        button is described by it.
+      -->
+    <section [class]="panelClass" aria-labelledby="admin-claim-decision">
+      <h3 id="admin-claim-decision" i18n="@@admin.claims.detail.decision.heading">Decision</h3>
+
+      @if (isDecided(c.status)) {
+      <p
+        id="admin-claim-outcome"
+        tabindex="-1"
+        class="mt-4 text-t-16 font-semibold text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3"
+        data-testid="claim-detail-outcome"
+      >
+        {{ outcomeLabel(c) }}
+      </p>
+      }
+
+      <aec-claim-decision
+        class="mt-4"
+        [claim]="c"
+        describedBy="admin-claim-heading"
+        [busy]="decisionPending()"
+        [error]="decisionFailed()"
+        (formOpened)="decisionFailed.set(null)"
+        (approve)="decide({ action: 'approve' })"
+        (reject)="decide($event ? { action: 'reject', reason: $event } : { action: 'reject' })"
+      />
     </section>
 
     <!--

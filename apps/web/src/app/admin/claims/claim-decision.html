@@ -1,0 +1,185 @@
+<!-- AECI-1947: the queue row's decision, shared with /admin/claims/:id. Every string,
+     id and focus move is the queue's. -->
+@let c = claim();
+
+<!-- AECI-1368: the company already has an owner seat, so its owners decide
+     first. A warning, never a gate: Grant and Reject below stay enabled. -->
+@if (isActionable(c.status) && c.routed_to_owners_at; as routedAt) {
+<div [class]="noticeClass" data-testid="claim-owner-routed">
+  <p class="font-semibold">
+    <ng-container i18n="@@admin.claims.ownerRouted.title">With owners until</ng-container>
+    {{ ownerDeadline(routedAt) | date: 'medium' }}
+  </p>
+  <p class="mt-1 max-w-[75ch]" i18n="@@admin.claims.ownerRouted.body">
+    This company already has an owner seat, so its owners were asked to accept or decline this claim
+    from their Seats page. You can still grant or reject it. If they have not decided by then, it
+    comes back to the claims queue.
+  </p>
+</div>
+} @else if (isActionable(c.status) && c.owner_fallback_at) {
+<p [class]="captionClass" data-testid="claim-owner-fallback">
+  <ng-container i18n="@@admin.claims.ownerFallback"
+    >The company's owners did not decide within {{ reviewDays }} days. Handed back</ng-container
+  >
+  {{ c.owner_fallback_at | date: 'medium' }}
+</p>
+}
+
+<!-- AECI-1367 (Chris's ruling 2026-10-14): a pure-connector vendor is approved
+     like anyone else. This is a neutral flag, not a warning and not a gate.
+     The claim-submitted-alert email carries the same line. -->
+@if (isActionable(c.status) && c.is_pure_connector_vendor === true) {
+<div [class]="neutralBoxClass" data-testid="claim-connector-flag">
+  <p class="font-semibold" i18n="@@admin.claims.connectorFlag.title">
+    Connector vendor: contact them directly
+  </p>
+  <p class="mt-1 max-w-[75ch] text-(--text-secondary)" i18n="@@admin.claims.connectorFlag.body">
+    Every product this vendor lists is a connector. Approve the claim as usual, and reach out to
+    them about how they want to use their listing.
+  </p>
+</div>
+}
+
+<!-- AECI-1420: the claimant's address is seated on another vendor or is a site
+     admin, so the server refuses Grant. The red box says so before anyone
+     presses it, and Grant below is disabled and points at it. -->
+@if (hasConflict(c)) {
+<aec-claim-account-conflict class="block" [claim]="c" [boxId]="conflictBoxId(c.id)" />
+}
+
+<!-- Actions (open / in-review only). Both are openers, so both are
+     secondary (DESIGN.md "Buttons"). The confirm they open is the primary. -->
+@if (isActionable(c.status)) {
+<div class="flex flex-wrap items-center gap-3">
+  <button
+    aecButton
+    variant="secondary"
+    [id]="'claim-' + c.id + '-grant'"
+    (click)="openApprove()"
+    [disabled]="busy() || formMode() !== null || hasConflict(c)"
+    [attr.aria-disabled]="hasConflict(c) ? 'true' : null"
+    [attr.aria-describedby]="describedBy() + (hasConflict(c) ? ' ' + conflictBoxId(c.id) : '')"
+    data-testid="claim-grant"
+    i18n="@@admin.claims.approve"
+  >
+    Grant vendor account
+  </button>
+  <button
+    aecButton
+    variant="secondary"
+    [id]="'claim-' + c.id + '-reject'"
+    (click)="openReject()"
+    [disabled]="busy() || formMode() !== null"
+    [attr.aria-describedby]="describedBy()"
+    data-testid="claim-reject"
+    i18n="@@admin.claims.reject"
+  >
+    Reject
+  </button>
+</div>
+
+<!-- Approve confirmation. Every approval lands on Free (AECI-1367), so there is
+     no plan to pick and no arrangement to record. -->
+@if (formMode() === 'approve') {
+<form
+  method="dialog"
+  novalidate
+  (aecSubmit)="confirmApprove()"
+  (keydown.escape)="cancelForm()"
+  [class]="formClass"
+>
+  <p
+    [id]="'claim-' + c.id + '-approve-help'"
+    tabindex="-1"
+    [class]="helpClass"
+    class="focus-visible:outline-3 focus-visible:outline-offset-3"
+    i18n="@@admin.claims.approve.freeHelp"
+  >
+    The vendor starts on the Free plan. They can buy Managed subscriptions later from Billing.
+  </p>
+  <div class="mt-2 flex flex-wrap gap-3">
+    <button
+      aecButton
+      compact
+      type="submit"
+      [disabled]="busy()"
+      [attr.aria-describedby]="describedBy()"
+    >
+      @if (busy()) {
+      <span i18n="@@admin.claims.approving">Granting…</span>
+      } @else {
+      <span i18n="@@admin.claims.approve.confirm">Confirm grant</span>
+      }
+    </button>
+    <button
+      aecButton
+      variant="ghost"
+      (click)="cancelForm()"
+      [disabled]="busy()"
+      i18n="@@admin.claims.form.cancel"
+    >
+      Cancel
+    </button>
+  </div>
+</form>
+}
+
+<!-- Reject form: internal decision note (audit-only; the claimant email is neutral) -->
+@if (formMode() === 'reject') {
+<form
+  method="dialog"
+  novalidate
+  (aecSubmit)="confirmReject()"
+  (keydown.escape)="cancelForm()"
+  [class]="formClass"
+>
+  <label
+    [attr.for]="'claim-reason-' + c.id"
+    [class]="labelClass"
+    i18n="@@admin.claims.reject.label"
+  >
+    Internal reason (optional)
+  </label>
+  <p [id]="'claim-reason-' + c.id + '-help'" [class]="hintClass" i18n="@@admin.claims.reject.help">
+    Recorded in the audit log, not shared with the claimant. The rejection email is neutral.
+  </p>
+  <textarea
+    [id]="'claim-reason-' + c.id"
+    rows="3"
+    [attr.aria-describedby]="'claim-reason-' + c.id + '-help'"
+    [value]="formText()"
+    (input)="onFormInput($event)"
+    [class]="inputClass"
+    class="min-h-24 resize-y py-3"
+  ></textarea>
+  <div class="mt-2 flex flex-wrap gap-3">
+    <button
+      aecButton
+      variant="danger"
+      compact
+      type="submit"
+      [disabled]="busy()"
+      [attr.aria-describedby]="describedBy()"
+    >
+      @if (busy()) {
+      <span i18n="@@admin.claims.rejecting">Rejecting…</span>
+      } @else {
+      <span i18n="@@admin.claims.reject.confirm">Confirm rejection</span>
+      }
+    </button>
+    <button
+      aecButton
+      variant="ghost"
+      (click)="cancelForm()"
+      [disabled]="busy()"
+      i18n="@@admin.claims.form.cancel2"
+    >
+      Cancel
+    </button>
+  </div>
+</form>
+} @if (error(); as message) {
+<p [id]="'claim-' + c.id + '-failed'" tabindex="-1" [class]="failedClass" role="alert">
+  {{ message }}
+</p>
+} }
