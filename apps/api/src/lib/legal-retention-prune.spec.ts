@@ -263,6 +263,7 @@ describe('cutoffs', () => {
       audit: iso(Date.parse('2034-06-15T00:00:00.000Z') - 1461 * DAY),
       acceptance: '2028-06-15T00:00:00.000Z',
       grant: '2029-06-15T00:00:00.000Z',
+      dmca: '2031-06-15T00:00:00.000Z',
     });
   });
 });
@@ -3134,5 +3135,228 @@ describe('the workflow tables, four years after the action (AECI-1913)', () => {
     const second = await runLegalRetentionPrune(t.db, NOW);
     expect(table(second, 'workflow_instances')).toMatchObject({ rowsDeleted: 1, truncated: false });
     expect(await instanceIds()).toEqual([]);
+  });
+});
+
+describe('copyright notices, three years after the matter closes (AECI-1905)', () => {
+  const dmcaIds = async () =>
+    (await t.db.select({ id: dmcaNotices.id }).from(dmcaNotices)).map((r) => r.id).sort();
+  const dmcaTable = (result: Awaited<ReturnType<typeof runLegalRetentionPrune>>) =>
+    result.tables.find((x) => x.table === 'dmca_notices');
+
+  async function seedNotice(
+    id: string,
+    opts: {
+      kind?: 'notice' | 'counter_notice';
+      noticeId?: string | null;
+      closedAt: string | null;
+      vendorId?: string | null;
+    },
+  ) {
+    await t.db.insert(dmcaNotices).values({
+      id,
+      kind: opts.kind ?? 'notice',
+      noticeId: opts.noticeId ?? null,
+      receivedAt: yearsAgo(5),
+      submitterName: 'Jane Doe',
+      submitterContact: 'jane@example.test',
+      vendorId: opts.vendorId ?? null,
+      action: 'removed',
+      contentIdentified: 'https://example.test/x',
+      closedAt: opts.closedAt,
+      createdBy: 'admin-1',
+      updatedBy: 'admin-1',
+    });
+  }
+
+  it('deletes a notice closed three years and a day ago, and keeps one closed a day short', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(3, 1) });
+    await seedNotice('dn-young', { closedAt: yearsAgo(3, -1) });
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual(['dn-young']);
+    expect(dmcaTable(result)).toEqual({
+      table: 'dmca_notices',
+      cutoff: CUT.dmca,
+      rowsDeleted: 1,
+      truncated: false,
+    });
+  });
+
+  it('keeps a notice that is not closed, however old', async () => {
+    await seedNotice('dn-open', { closedAt: null });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual(['dn-open']);
+  });
+
+  it('deletes a notice and its counter-notices together once every one closed three years ago', async () => {
+    await seedNotice('dn-a', { closedAt: yearsAgo(4) });
+    await seedNotice('cn-a1', {
+      kind: 'counter_notice',
+      noticeId: 'dn-a',
+      closedAt: yearsAgo(3, 2),
+    });
+    await seedNotice('cn-a2', {
+      kind: 'counter_notice',
+      noticeId: 'dn-a',
+      closedAt: yearsAgo(3, 1),
+    });
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual([]);
+    expect(dmcaTable(result)).toMatchObject({ rowsDeleted: 3 });
+  });
+
+  it('keeps the whole matter while one counter-notice is open or closed inside the three years', async () => {
+    await seedNotice('dn-open-cn', { closedAt: yearsAgo(5) });
+    await seedNotice('cn-open', { kind: 'counter_notice', noticeId: 'dn-open-cn', closedAt: null });
+    await seedNotice('cn-closed', {
+      kind: 'counter_notice',
+      noticeId: 'dn-open-cn',
+      closedAt: yearsAgo(5),
+    });
+    await seedNotice('dn-young-cn', { closedAt: yearsAgo(5) });
+    await seedNotice('cn-young', {
+      kind: 'counter_notice',
+      noticeId: 'dn-young-cn',
+      closedAt: yearsAgo(3, -1),
+    });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual([
+      'cn-closed',
+      'cn-open',
+      'cn-young',
+      'dn-open-cn',
+      'dn-young-cn',
+    ]);
+  });
+
+  it('deletes a counter-notice that answers no logged notice on its own closed_at', async () => {
+    await seedNotice('cn-orphan', {
+      kind: 'counter_notice',
+      noticeId: 'gone',
+      closedAt: yearsAgo(4),
+    });
+    await seedNotice('cn-null', { kind: 'counter_notice', noticeId: null, closedAt: yearsAgo(4) });
+    await seedNotice('cn-orphan-young', {
+      kind: 'counter_notice',
+      noticeId: 'gone',
+      closedAt: yearsAgo(2),
+    });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual(['cn-orphan-young']);
+  });
+
+  it('a vendor hold on any row of the matter keeps it; a hold on another vendor does not', async () => {
+    await seedNotice('dn-held', { closedAt: yearsAgo(5), vendorId: 'v-held' });
+    await seedNotice('dn-via-cn', { closedAt: yearsAgo(5) });
+    await seedNotice('cn-held', {
+      kind: 'counter_notice',
+      noticeId: 'dn-via-cn',
+      closedAt: yearsAgo(5),
+      vendorId: 'v-held',
+    });
+    await seedNotice('dn-other', { closedAt: yearsAgo(5), vendorId: 'v-other' });
+    await seedHold('vendor', 'v-held');
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    expect(await dmcaIds()).toEqual(['cn-held', 'dn-held', 'dn-via-cn']);
+  });
+
+  it('a global hold keeps every notice', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(5) });
+    await seedHold('global', null);
+
+    const result = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(result).toMatchObject({ status: 'skipped', reason: 'litigation_hold' });
+    expect(await dmcaIds()).toEqual(['dn-old']);
+  });
+
+  it('writes one retention.pruned row in the same run, with a count, no ids and no submitter', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(5) });
+    await seedNotice('cn-old', {
+      kind: 'counter_notice',
+      noticeId: 'dn-old',
+      closedAt: yearsAgo(5),
+    });
+
+    await runLegalRetentionPrune(t.db, NOW);
+
+    const rows = await pruneRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.metadata).toMatchObject({
+      rowsDeleted: 2,
+      tables: [{ table: 'dmca_notices', cutoff: CUT.dmca, rowsDeleted: 2 }],
+    });
+    const dmca = (rows[0]!.metadata as { tables: Record<string, unknown>[] }).tables[0]!;
+    expect(Object.keys(dmca).sort()).toEqual(['cutoff', 'rowsDeleted', 'table']);
+    const text = JSON.stringify(rows[0]!.metadata);
+    expect(text).not.toContain('Jane Doe');
+    expect(text).not.toContain('jane@example.test');
+  });
+
+  it('aborts when a counter-notice is logged against a planned notice after planning', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(5) });
+    const batch = t.db.batch.bind(t.db);
+    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+      await seedNotice('cn-late', { kind: 'counter_notice', noticeId: 'dn-old', closedAt: null });
+      return batch(stmts);
+    });
+
+    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+
+    expect(isLegalRetentionRaceError(error)).toBe(true);
+    spy.mockRestore();
+    expect(await dmcaIds()).toEqual(['cn-late', 'dn-old']);
+  });
+
+  it('a vendor hold placed after planning aborts the batch', async () => {
+    await seedNotice('dn-old', { closedAt: yearsAgo(5), vendorId: 'v-late' });
+    const batch = t.db.batch.bind(t.db);
+    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+      await seedHold('vendor', 'v-late');
+      return batch(stmts);
+    });
+
+    const error = await runLegalRetentionPrune(t.db, NOW).catch((e: unknown) => e);
+
+    expect(isLegalRetentionRaceError(error)).toBe(true);
+    spy.mockRestore();
+    expect(await dmcaIds()).toEqual(['dn-old']);
+  });
+
+  it('caps matters per run and reports truncated; the next run continues', async () => {
+    const n = LEGAL_RETENTION_IDS_PER_TABLE + 1;
+    t.raw
+      .prepare(
+        `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?)
+         INSERT INTO dmca_notices (id, kind, received_at, action, closed_at, created_by,
+           created_at, updated_by, updated_at)
+         SELECT printf('dn-%06d', i), 'notice', ?, 'no_action', ?, 'admin-1', ?, 'admin-1', ?
+         FROM s`,
+      )
+      .run(n, yearsAgo(6), yearsAgo(5), yearsAgo(6), yearsAgo(6));
+
+    const first = await runLegalRetentionPrune(t.db, NOW);
+
+    expect(dmcaTable(first)).toMatchObject({
+      rowsDeleted: LEGAL_RETENTION_IDS_PER_TABLE,
+      truncated: true,
+    });
+    expect(await dmcaIds()).toEqual(['dn-000201']);
+
+    const second = await runLegalRetentionPrune(t.db, NOW);
+    expect(dmcaTable(second)).toMatchObject({ rowsDeleted: 1, truncated: false });
+    expect(await dmcaIds()).toEqual([]);
   });
 });

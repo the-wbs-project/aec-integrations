@@ -1,6 +1,6 @@
 /**
  * The legal retention prune (AECI-1638, counsel Q23a and Q27c, ADR 0058). The Privacy
- * Policy's "Retention" section makes three promises this module keeps:
+ * Policy's "Retention" section makes four promises this module keeps:
  *
  *   - **Audit record:** kept for four years after the action. A hold on one company pauses
  *     the deletion only for that company's records; a global hold pauses it for every
@@ -19,6 +19,8 @@
  *     years after the company was deleted (AECI-1914, counsel Q67).
  *   - **Terms of Service acceptance records:** kept for as long as the account exists and
  *     for six years after it ends, even after the account is deleted (AECI-1718).
+ *   - **Copyright notices and counter-notices:** kept for three years after we close the
+ *     matter, or longer if a claim, dispute or legal hold is pending (AECI-1905).
  *
  * A queued job (`legal_retention`, enqueued from the 03:00 tick, consumed on
  * `RECONCILE_QUEUE`) runs {@link runLegalRetentionPrune} once a night. It is a separate
@@ -183,6 +185,17 @@
  * plan read. The companions take only rows naming an acceptance the run deletes, which are
  * live at that point, so no row is in both sets.
  *
+ * ─── Copyright notices (AECI-1905) ───────────────────────────────────────────
+ *
+ * A `dmca_notices` matter goes {@link DMCA_NOTICE_RETENTION_YEARS_AFTER_CLOSE} calendar years
+ * after it closed: the notice and every counter-notice naming it, in one batch, once all of
+ * them have a `closed_at` before the cutoff ({@link dmcaNoticePrunePredicate}). A
+ * counter-notice that answers no logged notice goes on its own `closed_at`. A vendor hold on
+ * the `vendor_id` of any row of the matter keeps the whole matter. At most
+ * {@link LEGAL_RETENTION_IDS_PER_TABLE} matters a run. The `dmca_notice.*` audit rows are not
+ * companions: they hold no submitter details and go four years after the action, like any
+ * other audit row. The table is not chained, so the run record carries its count, no ids.
+ *
  * **Released holds.** A `litigation_holds` row and its `litigation_hold.*` audit rows go
  * four years after `released_at` (the audit cutoff), never while the hold is open. The row's
  * `reason` is free text that can name a person. An open hold on the same company keeps a
@@ -215,6 +228,7 @@ import {
   AUDIT_LOG_PRUNE_EXEMPT_ACTIONS,
   AUDIT_LOG_PRUNE_EXEMPT_PREFIXES,
   AUDIT_LOG_RETENTION_DAYS,
+  DMCA_NOTICE_RETENTION_YEARS_AFTER_CLOSE,
   GRANT_RETENTION_YEARS_AFTER_END,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
@@ -224,6 +238,7 @@ import type { Db } from '../db/client';
 import {
   agreementAcceptances,
   auditLog,
+  dmcaNotices,
   licenseGrants,
   integrationFieldChallenges,
   litigationHolds,
@@ -260,6 +275,7 @@ export const LEGAL_PRUNABLE = [
   'terms_acceptances',
   'workflow_instances',
   'workflow_transitions',
+  'dmca_notices',
 ] as const;
 export type LegalPrunableTable = (typeof LEGAL_PRUNABLE)[number];
 
@@ -356,11 +372,12 @@ export function shiftYears(day: string, years: number): string {
   return `${String(year).padStart(4, '0')}-${pad(m)}-${pad(Math.min(d, lastOfMonth))}`;
 }
 
-/** The three exclusive cutoffs for a run at `now`, each a UTC midnight. */
+/** The four exclusive cutoffs for a run at `now`, each a UTC midnight. */
 export function legalCutoffs(now: Date): {
   audit: string;
   acceptance: string;
   grant: string;
+  dmca: string;
 } {
   const today = now.toISOString().slice(0, 10);
   const midnight = (day: string) => `${day}T00:00:00.000Z`;
@@ -368,6 +385,7 @@ export function legalCutoffs(now: Date): {
     audit: cutoffFor(now, AUDIT_LOG_RETENTION_DAYS).iso,
     acceptance: midnight(shiftYears(today, -ACCEPTANCE_RETENTION_YEARS_AFTER_ACCOUNT_END)),
     grant: midnight(shiftYears(today, -GRANT_RETENTION_YEARS_AFTER_END)),
+    dmca: midnight(shiftYears(today, -DMCA_NOTICE_RETENTION_YEARS_AFTER_CLOSE)),
   };
 }
 
@@ -379,6 +397,8 @@ function cutoffOf(table: LegalPrunableTable, cutoffs: ReturnType<typeof legalCut
       return cutoffs.acceptance;
     case 'license_grants':
       return cutoffs.grant;
+    case 'dmca_notices':
+      return cutoffs.dmca;
     default:
       return cutoffs.audit;
   }
@@ -1179,6 +1199,66 @@ export function termsAcceptancePrunePredicate(cutoffs: { acceptance: string }): 
   )`;
 }
 
+/**
+ * One `dmca_notices` row is due as the ROOT of its matter (AECI-1905): a notice whose matter
+ * closed before the cutoff, or a counter-notice that answers no logged notice. The Privacy
+ * Policy keeps a notice and its counter-notices "for three years after we close the matter, or
+ * longer if a claim, dispute or legal hold is pending".
+ *
+ *   - **The matter closes** when the notice and every counter-notice naming it in `notice_id`
+ *     are closed. So a notice is due once its own `closed_at` and each of its counter-notices'
+ *     are before the cutoff. One counter-notice still open, or closed inside the three years,
+ *     keeps the notice and all its counter-notices. Its counter-notices go with it, in the same
+ *     batch, by `notice_id` (the run plans that delete from the roots it reads).
+ *   - **A counter-notice is a root of its own** only when no notice row has its `notice_id`
+ *     (NULL, or a row already gone: there is no FK). The admin route refuses that on write, so
+ *     this is the fallback that keeps such a row from being kept forever.
+ *   - **A row with no `closed_at`** is never due, nor is a `kind` outside the two Zod allows.
+ *   - **Holds.** No open global hold, and no open vendor hold on the `vendor_id` of the notice
+ *     or of any of its counter-notices. A pending claim or dispute is kept by placing a hold
+ *     (`docs/runbooks/legal.md`): the table records no other pending state.
+ *
+ * The bind count is fixed.
+ */
+export function dmcaNoticePrunePredicate(cutoffs: { dmca: string }): SQL {
+  return sql`(
+    "dmca_notices"."closed_at" IS NOT NULL
+    AND "dmca_notices"."closed_at" < ${cutoffs.dmca}
+    AND ${NO_GLOBAL_HOLD}
+    AND (
+      (
+        "dmca_notices"."kind" = 'notice'
+        AND NOT EXISTS (
+          SELECT 1 FROM "dmca_notices" "dn_c"
+          WHERE "dn_c"."notice_id" = "dmca_notices"."id"
+            AND "dn_c"."kind" = 'counter_notice'
+            AND ("dn_c"."closed_at" IS NULL OR "dn_c"."closed_at" >= ${cutoffs.dmca})
+        )
+      )
+      OR (
+        "dmca_notices"."kind" = 'counter_notice'
+        AND NOT EXISTS (
+          SELECT 1 FROM "dmca_notices" "dn_p"
+          WHERE "dn_p"."id" = "dmca_notices"."notice_id" AND "dn_p"."kind" = 'notice'
+        )
+      )
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM "litigation_holds" "lh_dn"
+      WHERE "lh_dn"."released_at" IS NULL
+        AND "lh_dn"."scope" = 'vendor'
+        AND (
+          "lh_dn"."vendor_id" = "dmca_notices"."vendor_id"
+          OR "lh_dn"."vendor_id" IN (
+            SELECT "dn_h"."vendor_id" FROM "dmca_notices" "dn_h"
+            WHERE "dn_h"."notice_id" = "dmca_notices"."id"
+              AND "dn_h"."kind" = 'counter_notice'
+          )
+        )
+    )
+  )`;
+}
+
 /** `<column> IN (SELECT value FROM json_each(?))`: one bind, whatever the list length. */
 function inJsonList(column: SQL, ids: readonly string[]): SQL {
   return sql`${column} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
@@ -1811,6 +1891,33 @@ export async function runLegalRetentionPrune(
       .limit(LEGAL_RETENTION_IDS_PER_TABLE + 1),
   );
 
+  // ── Copyright notices, three years after the matter closes (AECI-1905) ──
+  // The roots are notices whose matter closed, and counter-notices that answer no logged
+  // notice. A notice root's counter-notices go with it, counted here against the batch's state.
+  const dmcaWhere = dmcaNoticePrunePredicate(cutoffs);
+  const dmcaRead = await db
+    .select({ id: dmcaNotices.id, kind: dmcaNotices.kind })
+    .from(dmcaNotices)
+    .where(dmcaWhere)
+    .orderBy(asc(dmcaNotices.closedAt), asc(dmcaNotices.id))
+    .limit(LEGAL_RETENTION_IDS_PER_TABLE + 1);
+  const dmcaRoots = dmcaRead.slice(0, LEGAL_RETENTION_IDS_PER_TABLE);
+  const dmcaRootIds = dmcaRoots.map((r) => r.id);
+  const dmcaNoticeRootIds = dmcaRoots.filter((r) => r.kind === 'notice').map((r) => r.id);
+  const dmcaIdCol = sql`"dmca_notices"."id"`;
+  const dmcaCounterWhere = sql`"dmca_notices"."kind" = 'counter_notice' AND ${inJsonList(
+    sql`"dmca_notices"."notice_id"`,
+    dmcaNoticeRootIds,
+  )}`;
+  let dmcaCounters = 0;
+  if (dmcaNoticeRootIds.length > 0) {
+    const [row] = await db
+      .select({ n: sql<number>`count(*)` })
+      .from(dmcaNotices)
+      .where(dmcaCounterWhere);
+    dmcaCounters = Number(row?.n ?? 0);
+  }
+
   const tables: LegalPrunedTable[] = [
     {
       table: 'audit_log',
@@ -1859,6 +1966,12 @@ export async function runLegalRetentionPrune(
       rowsDeleted: transitions.ids.length + cascaded,
       truncated: transitions.truncated,
       ...(cascaded > 0 ? { cascadeRowsDeleted: cascaded } : {}),
+    },
+    {
+      table: 'dmca_notices',
+      cutoff: cutoffs.dmca,
+      rowsDeleted: dmcaRootIds.length + dmcaCounters,
+      truncated: dmcaRead.length > LEGAL_RETENTION_IDS_PER_TABLE,
     },
   ];
   const rowsDeleted = tables.reduce((sum, t) => sum + t.rowsDeleted, 0);
@@ -2044,6 +2157,20 @@ export async function runLegalRetentionPrune(
         .delete(workflowInstances)
         .where(and(inJsonList(instanceIdCol, instances.ids), instanceWhere)),
     );
+  }
+  // Copyright notices (AECI-1905). Sentinels first: every planned root must still be due, and
+  // the notice roots must still have exactly the counter-notices counted. The counter-notices
+  // go BEFORE their notices: the root predicate is then still true for each planned root, and
+  // the root delete repeats it. Neither touches `audit_log`, so the four-year count below is
+  // unaffected.
+  if (dmcaRootIds.length > 0) {
+    const dmcaRootWhere = and(inJsonList(dmcaIdCol, dmcaRootIds), dmcaWhere) as SQL;
+    statements.push(abortUnlessCount(db, 'dmca_notices', dmcaRootWhere, dmcaRootIds.length));
+    if (dmcaNoticeRootIds.length > 0) {
+      statements.push(abortUnlessCount(db, 'dmca_notices', dmcaCounterWhere, dmcaCounters));
+    }
+    if (dmcaCounters > 0) statements.push(db.delete(dmcaNotices).where(dmcaCounterWhere));
+    statements.push(db.delete(dmcaNotices).where(dmcaRootWhere));
   }
   if (audit.rowsDeleted > 0 && audit.last) {
     // The four-year chunks start at the first matching key and cover every key up to
