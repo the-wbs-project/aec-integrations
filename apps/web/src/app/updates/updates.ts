@@ -27,9 +27,9 @@
  * all hero, so it has no white body band. The h1 is the Headline role (the global
  * h1 size) and the lede the `--t-20` role, as on `/about`. The card is the shared
  * `aecCard`, a white card on Bone as in the home hero and the mailing list band.
- * The field keeps `.aec-field-control` (the 3:1 edge and 44px height) and the
- * error `.aec-field-error`. The words, the fields, the validation, the POST and the
- * analytics event are unchanged.
+ * The field keeps `.aec-field-control` (the 3:1 edge and 44px height). The error
+ * takes the shared `FIELD_ERROR_CLASS` (AECI-2015). The words, the fields, the
+ * validation, the POST and the analytics event are unchanged.
  *
  * **Static + edge-cache / SSR-safe** (like `/about`): the SSR HTML is the static
  * form island and the POST only ever fires from a user action against the
@@ -58,6 +58,7 @@ import { AecButton } from '../shared/button/button';
 import { BoneBand } from '../shared/bone-band/bone-band';
 import { AecCard } from '../shared/card/card';
 import { AecEarlyInput } from '../shared/form-field/early-input';
+import { FIELD_ERROR_CLASS } from '../shared/form-field/form-field-classes';
 
 interface SubscribeModel {
   email: string;
@@ -184,7 +185,7 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'exists' | 'error';
                   @if (emailErrorShown()) {
                     <p
                       id="updates-email-error"
-                      class="aec-field-error mt-2 text-t-14 font-semibold text-(--status-error)"
+                      [class]="emailErrorClass"
                       role="alert"
                       i18n="@@app.updates.email.error"
                     >
@@ -262,6 +263,10 @@ export class UpdatesPage {
 
   protected readonly status = signal<SubscribeStatus>('idle');
   protected readonly subscribed = computed(() => this.status() === 'subscribed');
+
+  /** The shared field error look (AECI-2015), so a change to `FIELD_ERROR_CLASS`
+   *  reaches this error too. `mt-2` is the gap under the field row. */
+  protected readonly emailErrorClass = `${FIELD_ERROR_CLASS} mt-2`;
 
   /** Inline email error shows only once the field has been touched (blur/submit). */
   protected readonly emailErrorShown = computed(

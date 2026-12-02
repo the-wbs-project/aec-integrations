@@ -12,6 +12,7 @@ import { LandingApi, buildAttribution } from '../landing/landing-api';
 import { isReplayedEvent } from '../../core/event-replay';
 import { AecIcon } from '../icon/icon';
 import { AecEarlyInput } from '../form-field/early-input';
+import { FIELD_ERROR_CLASS } from '../form-field/form-field-classes';
 
 interface SubscribeModel {
   email: string;
@@ -141,7 +142,7 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'exists' | 'error';
             @if (emailErrorShown()) {
               <p
                 id="mailing-list-email-error"
-                class="aec-field-error mt-2 text-t-14 font-semibold text-(--status-error)"
+                [class]="emailErrorClass"
                 role="alert"
                 i18n="@@mailing-list-signup.email.error"
               >
@@ -257,6 +258,10 @@ export class MailingListSignup {
 
   /** A completed signup flips the button to a confirmed, non-interactive state. */
   protected readonly subscribed = computed(() => this.status() === 'subscribed');
+
+  /** The shared field error look (AECI-2015), so a change to `FIELD_ERROR_CLASS`
+   *  reaches this error too. `mt-2` is the gap under the field row. */
+  protected readonly emailErrorClass = `${FIELD_ERROR_CLASS} mt-2`;
 
   /** Show the inline email error once the field has been touched (blur/submit) —
    *  but only when it actually holds text. Blurring an empty field (clicked in,

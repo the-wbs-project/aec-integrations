@@ -11,6 +11,7 @@ import { By } from '@angular/platform-browser';
 
 import { Analytics } from '../analytics/analytics';
 import { FoundViaField } from '../shared/found-via/found-via-field';
+import { FIELD_ERROR_CLASS } from '../shared/form-field/form-field-classes';
 import { UpdatesPage } from './updates';
 
 /** The form's own result region. The "How did you find us?" field has its own
@@ -122,6 +123,10 @@ describe('UpdatesPage', () => {
     const input = el.querySelector('#updates-email') as HTMLInputElement;
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(input.getAttribute('aria-describedby')).toBe('updates-email-error');
+    // AECI-2015: the shared error look, not a hand copy, plus the gap under the field row.
+    expect([...(error?.classList ?? [])]).toEqual(
+      expect.arrayContaining([...FIELD_ERROR_CLASS.split(/\s+/), 'mt-2']),
+    );
   });
 
   it('POSTs /api/subscribe with email + UTM + referrer, then swaps in the success panel', async () => {

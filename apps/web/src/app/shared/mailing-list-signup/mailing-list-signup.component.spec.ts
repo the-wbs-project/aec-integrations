@@ -10,6 +10,7 @@ import { By } from '@angular/platform-browser';
 
 import { Analytics } from '../../analytics/analytics';
 import { FoundViaField } from '../found-via/found-via-field';
+import { FIELD_ERROR_CLASS } from '../form-field/form-field-classes';
 import { MailingListSignup } from './mailing-list-signup';
 
 /** The form's own result region. The "How did you find us?" field has its own
@@ -166,6 +167,10 @@ describe('MailingListSignup', () => {
     fixture.detectChanges();
     const error = el.querySelector('#mailing-list-email-error');
     expect(error?.getAttribute('role')).toBe('alert');
+    // AECI-2015: the shared error look, not a hand copy, plus the gap under the field row.
+    expect([...(error?.classList ?? [])]).toEqual(
+      expect.arrayContaining([...FIELD_ERROR_CLASS.split(/\s+/), 'mt-2']),
+    );
   });
 
   it('does NOT show the email error when an empty field is touched (focus then blur, no text)', async () => {
