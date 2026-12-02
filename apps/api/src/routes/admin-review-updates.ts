@@ -47,7 +47,7 @@ import {
   type ListAdminReviewUpdatesResponse,
   type ReviewUpdateStatus,
 } from '@aeci/shared';
-import { and, asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
@@ -57,6 +57,11 @@ import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import type { BatchTuple } from '../lib/audit';
+import {
+  authorBannedError,
+  authorNotBannedSentinel,
+  isAuthorBanned,
+} from '../lib/author-ban-guard';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
 import { sendReviewUpdateApprovedEmail, sendReviewUpdateRejectedEmail } from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
@@ -126,6 +131,8 @@ function selectAdminRows(db: Db) {
       reviewRatingOverall: reviews.ratingOverall,
       reviewRatingOnboarding: reviews.ratingOnboarding,
       reviewCreatedAt: reviews.createdAt,
+      // AECI-2232: the queue row says so when the reviewer is banned.
+      authorBanned: sql<number>`EXISTS (SELECT 1 FROM profiles p WHERE p.id = ${reviews.reviewerId} AND p.banned_at IS NOT NULL)`,
     })
     .from(reviewUpdates)
     .innerJoin(reviews, eq(reviews.id, reviewUpdates.reviewId))
@@ -147,6 +154,7 @@ function toAdminReviewUpdate(
     rejection_reason: row.rejectionReason,
     toxicity_score: row.toxicityScore,
     reviewer_id: row.reviewerId,
+    author_banned: Boolean(row.authorBanned),
     reviewer_email: row.reviewerId ? (emails.get(row.reviewerId) ?? null) : null,
     product: {
       id: row.productId,
@@ -283,6 +291,12 @@ export function createDecideReviewUpdateHandler(
     if (!row) throw notFoundError('review_update', { id });
     const plan = REVIEW_UPDATE_DECISIONS[payload.action];
     if (row.status !== plan.from) throw wrongStateError(row.status);
+    // AECI-2232 (ruled "Refuse", 2026-12-02): a banned reviewer's update is never
+    // approved. Reject and remove still work.
+    const approve = payload.action === 'approve';
+    if (approve && (await isAuthorBanned(db, row.reviewerId))) {
+      throw authorBannedError('review update');
+    }
 
     const now = new Date().toISOString();
     const actor = { actorId: session.userId, actorType: auditActorType(session) };
@@ -315,10 +329,15 @@ export function createDecideReviewUpdateHandler(
       source: AUDIT_SOURCE,
       notifications,
     });
+    // A ban that commits between the read above and this batch still stops the approve.
+    if (approve && row.reviewerId) stmts.push(authorNotBannedSentinel(db, row.reviewerId));
     try {
       await db.batch(stmts as BatchTuple);
     } catch (error) {
       if (!isReviewUpdateRaceError(error)) throw error;
+      if (approve && (await isAuthorBanned(db, row.reviewerId))) {
+        throw authorBannedError('review update');
+      }
       const [current] = await db
         .select({ status: reviewUpdates.status })
         .from(reviewUpdates)

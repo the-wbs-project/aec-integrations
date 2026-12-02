@@ -1328,3 +1328,29 @@ describe('ReviewQueue per-person filter (AECI-1949)', () => {
     expect(link?.getAttribute('href')).toBe('/admin/users/rev-9');
   });
 });
+
+describe('ReviewQueue — a banned reviewer (AECI-2232)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+  afterEach(() => vi.restoreAllMocks());
+
+  it('marks the reviewer Banned, offers no Approve and says why, but keeps Reject', async () => {
+    const banned = { ...ALPHA, author_banned: true };
+    const { el } = await setup(makeApiMock([banned, CHARLIE]));
+
+    expect(
+      rowFor(el, 'Alpha').querySelector('[data-testid="author-banned"]')?.textContent,
+    ).toContain('Banned');
+    expect(rowFor(el, 'Charlie').querySelector('[data-testid="author-banned"]')).toBeNull();
+
+    const card = cardFor(el, 'Alpha');
+    expect(() => buttonByText(card, 'Approve')).toThrow();
+    expect(card.querySelector('[data-testid="approve-refused"]')?.textContent).toContain(
+      'The reviewer is banned',
+    );
+    expect(buttonByText(card, 'Reject')).toBeTruthy();
+
+    const other = cardFor(el, 'Charlie');
+    expect(buttonByText(other, 'Approve')).toBeTruthy();
+    expect(other.querySelector('[data-testid="approve-refused"]')).toBeNull();
+  });
+});

@@ -62,6 +62,11 @@ import { logToPosthog, submitCount } from '../posthog';
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
+import {
+  authorBannedError,
+  authorNotBannedSentinel,
+  isAuthorBanned,
+} from '../lib/author-ban-guard';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
 import {
   auditInsert,
@@ -115,7 +120,7 @@ async function parseJsonBody<T>(c: AdminContext, schema: ZodType<T>): Promise<T>
 function emitModeration(
   c: AdminContext,
   action: ReviewDecision,
-  outcome: 'ok' | 'invalid_state',
+  outcome: 'ok' | 'invalid_state' | 'author_banned',
 ): void {
   submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.moderation.action', 1, [
     `action:${action}`,
@@ -240,6 +245,12 @@ export function createModerateReviewHandler(
     }
 
     const approve = payload.action === 'approve';
+    // AECI-2232 (ruled "Refuse", 2026-12-02): a banned author's review is never
+    // approved. Reject still works.
+    if (approve && (await isAuthorBanned(db, existing.reviewerId))) {
+      emitModeration(c, payload.action, 'author_banned');
+      throw authorBannedError('review');
+    }
     const newStatus = approve ? 'approved' : 'rejected';
     const rejectionReason = approve ? null : (payload.rejection_reason as string);
     const moderatedAt = new Date().toISOString();
@@ -284,10 +295,17 @@ export function createModerateReviewHandler(
       existingWorkflowId: existingWf?.id ?? null,
       notifications,
     });
+    // A ban that commits between the read above and this batch still stops the approve.
+    if (approve && existing.reviewerId)
+      stmts.push(authorNotBannedSentinel(db, existing.reviewerId));
     try {
       await db.batch(stmts as BatchTuple);
     } catch (error) {
       if (!isReviewRaceError(error)) throw error;
+      if (approve && (await isAuthorBanned(db, existing.reviewerId))) {
+        emitModeration(c, payload.action, 'author_banned');
+        throw authorBannedError('review');
+      }
       emitModeration(c, payload.action, 'invalid_state');
       throw new ApiError(
         409,

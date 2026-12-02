@@ -218,7 +218,11 @@
             <span class="text-(--text-secondary)" i18n="@@admin.reviews.meta.anonymized"
               >Anonymized</span
             >
-            } }
+            } } @if (r.author_banned) {
+            <aec-chip class="ms-2" density="dense" [tone]="bannedTone" data-testid="author-banned"
+              ><span i18n="@@admin.reviews.meta.authorBanned">Banned</span></aec-chip
+            >
+            }
           </td>
           <td [class]="t.num">{{ r.rating_overall }}/5</td>
           <td [class]="t.num">{{ r.rating_onboarding }}/5</td>
@@ -342,7 +346,16 @@
                   @if (decisionsFor(r).length > 0) {
                   <!-- AECI-2104: Reject and Remove are the shared danger form. Each opens
                        under its opener. The help line describes Remove's opener. -->
-                  @if (canRemove(r)) {
+                  @if (approveRefused(r)) {
+                  <p
+                    [class]="helpClass"
+                    data-testid="approve-refused"
+                    i18n="@@admin.reviews.approve.authorBanned"
+                  >
+                    The reviewer is banned, so this review cannot be approved. Reject it, or unban
+                    the reviewer first.
+                  </p>
+                  } @if (canRemove(r)) {
                   <p
                     [id]="'review-' + r.id + '-remove-help'"
                     [class]="helpClass"

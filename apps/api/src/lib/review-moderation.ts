@@ -384,8 +384,8 @@ export function reviewStillInStateSentinel(db: Db) {
 
 /**
  * True for the error {@link reviewStillInStateSentinel} raises, in D1 or SQLite. SQLite
- * reports only "malformed JSON" and never echoes the token. Nothing else in the
- * moderation batch calls `json()`, so the match is unambiguous.
+ * reports only "malformed JSON" and never echoes the token. An approve batch also
+ * carries the author-ban sentinel (AECI-2232), so the route re-reads the author first.
  */
 export function isReviewRaceError(error: unknown): boolean {
   const seen = new Set<unknown>();

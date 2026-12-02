@@ -159,6 +159,9 @@ export const AdminReviewResponseSchema = z.object({
   /** AECI-1949: the seat that last wrote the reply, for the link to
    *  `/admin/users/:id`. `null` once the account is erased. Optional for deploy skew. */
   author_profile_id: z.string().uuid().nullable().optional(),
+  /** AECI-2232: the seat that last wrote the reply is banned, so approve answers
+   *  `409 AUTHOR_BANNED`. Optional for deploy skew. */
+  author_banned: z.boolean().optional(),
   /** The seat that last wrote it. `null` when the account was erased or the
    *  GoTrue seam is unavailable. */
   author_email: z.string().nullable(),

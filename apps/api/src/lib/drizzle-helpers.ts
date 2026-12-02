@@ -1598,7 +1598,11 @@ export const adminReviewConfig = {
     removalReason: true,
     createdAt: true,
   },
-  with: { product: { columns: { id: true, name: true, slug: true } } },
+  with: {
+    product: { columns: { id: true, name: true, slug: true } },
+    // AECI-2232: the queue row says so when the author is banned.
+    reviewer: { columns: { bannedAt: true } },
+  },
 } as const;
 
 /** Reviewer-scoped own-reviews (`AccountReview`, §5.11). A narrow slice: the
@@ -2253,6 +2257,8 @@ export interface RawAdminReviewRow {
   removalReason: string | null;
   createdAt: string;
   product: { id: string; name: string; slug: string };
+  /** AECI-2232: the author's ban stamp. Absent when the review has no author. */
+  reviewer?: { bannedAt: string | null } | null;
 }
 
 export interface RawVendorListRow {
@@ -3520,6 +3526,7 @@ export function toAdminReview(
     id: raw.id,
     product: { id: raw.product.id, name: raw.product.name, slug: raw.product.slug },
     reviewer_id: raw.reviewerId,
+    author_banned: Boolean(raw.reviewer?.bannedAt),
     reviewer_email: raw.reviewerId ? (emailByReviewerId.get(raw.reviewerId) ?? null) : null,
     reviewer_firm: raw.reviewerFirm,
     rating_overall: raw.ratingOverall,
