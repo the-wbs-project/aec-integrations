@@ -461,9 +461,18 @@ export class ReviewQueue {
     return reviewDecisionsFor(r.status);
   }
 
+  /** AECI-2232: approve is refused while the author is banned, so it is not offered. */
   protected canApprove(r: AdminReview): boolean {
-    return this.decisionsFor(r).includes('approve');
+    return !r.author_banned && this.decisionsFor(r).includes('approve');
   }
+
+  /** A pending item whose approve is held back because its author is banned. */
+  protected approveRefused(r: AdminReview): boolean {
+    return Boolean(r.author_banned) && this.decisionsFor(r).includes('approve');
+  }
+
+  /** The tone of the "Banned" chip beside a banned author (AECI-2232). */
+  protected readonly bannedTone = adminStatusTone('banned');
 
   protected canReject(r: AdminReview): boolean {
     return this.decisionsFor(r).includes('reject');

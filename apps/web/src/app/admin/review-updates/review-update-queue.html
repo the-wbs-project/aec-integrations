@@ -144,7 +144,11 @@
             <span class="text-(--text-secondary)" i18n="@@admin.reviewUpdates.meta.reviewerUnknown"
               >Not available</span
             >
-            } }
+            } } @if (u.author_banned) {
+            <aec-chip class="ms-2" density="dense" [tone]="bannedTone" data-testid="author-banned"
+              ><span i18n="@@admin.reviewUpdates.meta.authorBanned">Banned</span></aec-chip
+            >
+            }
           </td>
           <td [class]="t.num">
             <!-- The update's toxicity (ADMIN_PANEL_SPEC.md 5.20). One image, named in full. -->
@@ -334,6 +338,13 @@
                       >Approving puts the update under the review on the product page now. If it
                       carries new ratings, they replace the review's ratings in the product's
                       averages. The original review never changes.</span
+                    >
+                    } @else if (approveRefused(u)) {
+                    <span
+                      data-testid="approve-refused"
+                      i18n="@@admin.reviewUpdates.approve.authorBanned"
+                      >The reviewer is banned, so this update cannot be approved. Reject it, or
+                      unban the reviewer first.</span
                     >
                     } @else {
                     <span i18n="@@admin.reviewUpdates.remove.help"

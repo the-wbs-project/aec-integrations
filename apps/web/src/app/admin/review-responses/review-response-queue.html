@@ -132,7 +132,11 @@
             <span class="text-(--text-secondary)" i18n="@@admin.replies.meta.authorUnknown"
               >Not available</span
             >
-            } }
+            } } @if (r.author_banned) {
+            <aec-chip class="ms-2" density="dense" [tone]="bannedTone" data-testid="author-banned"
+              ><span i18n="@@admin.replies.meta.authorBanned">Banned</span></aec-chip
+            >
+            }
           </td>
           <td [class]="t.nowrap">{{ r.updated_at | date: 'medium' }}</td>
           <td [class]="t.cell">
@@ -260,6 +264,11 @@
                     <span i18n="@@admin.replies.approve.help"
                       >Approving puts the reply under the review on the product page now. The review
                       itself never changes.</span
+                    >
+                    } @else if (approveRefused(r)) {
+                    <span data-testid="approve-refused" i18n="@@admin.replies.approve.authorBanned"
+                      >The seat that wrote this reply is banned, so it cannot be approved. Reject
+                      it, or unban the seat first.</span
                     >
                     } @else {
                     <span i18n="@@admin.replies.remove.help"

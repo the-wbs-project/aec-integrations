@@ -136,6 +136,10 @@ export const ApiErrorCode = {
   // pending items was decided, edited or added between the read and the batch (409).
   // Nothing was written, the ban included. Reload the counts and confirm again.
   BAN_PENDING_CHANGED: 'BAN_PENDING_CHANGED',
+  // AECI-2232: an approve of a pending review, review update or vendor reply whose
+  // author is banned (409). Nothing was written. Reject still works. Unban the author
+  // first to approve it.
+  AUTHOR_BANNED: 'AUTHOR_BANNED',
   // AECI-1623: a suspend of a vendor already suspended (409), or a lift, resend or
   // terminate with no open suspension (409).
   VENDOR_SUSPENSION_STATE: 'VENDOR_SUSPENSION_STATE',

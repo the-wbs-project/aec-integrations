@@ -134,6 +134,9 @@ export const AdminReviewUpdateSchema = z.object({
   /** AECI-1949: the reviewer's profile id, for the link to `/admin/users/:id`.
    *  `null` once the account is erased. Optional for deploy skew. */
   reviewer_id: z.string().uuid().nullable().optional(),
+  /** AECI-2232: the reviewer is banned, so approve answers `409 AUTHOR_BANNED`.
+   *  Optional for deploy skew. */
+  author_banned: z.boolean().optional(),
   /** `null` when the review was anonymized or the GoTrue seam is unavailable. */
   reviewer_email: z.string().nullable(),
   product: ProductLinkSchema,

@@ -222,6 +222,9 @@ export const AdminReviewSchema = z.object({
   /** AECI-1949: the author's profile id, for the link to `/admin/users/:id`. `null`
    *  once the account is erased. Optional for deploy skew. */
   reviewer_id: z.string().uuid().nullable().optional(),
+  /** AECI-2232: the author is banned, so approve answers `409 AUTHOR_BANNED`.
+   *  Optional for deploy skew. */
+  author_banned: z.boolean().optional(),
   reviewer_email: z.string().nullable(),
   reviewer_firm: z.string().nullable(),
   rating_overall: z.number().int().min(1).max(5),

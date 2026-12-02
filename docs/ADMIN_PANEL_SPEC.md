@@ -1804,6 +1804,8 @@ content. It writes no catalog data and never touches the review.
   pending replies through the same builder (`reviewResponseDecisionStatements` in
   `apps/api/src/lib/review-moderation.ts`), with the same audit action and vendor notice.
   Those rows carry `metadata.source = 'admin-ban'` and a fixed reason (§5.8).
+- **A banned seat's reply cannot be approved (AECI-2232).** The rule is §5.21's "A banned
+  author's item cannot be approved", for the reply's `author_profile_id`.
 
 **As built (AECI-1177).** Handlers in `apps/api/src/routes/admin-review-responses.ts`, the
 screen in `apps/web/src/app/admin/review-responses/`. Five notes:
@@ -2428,6 +2430,8 @@ Three IA notes:
   pending updates through the same builder (`reviewUpdateDecisionStatements`), with
   `metadata.source = 'admin-ban'` and a fixed reason (§5.8). Each still gets its decline email,
   with that reason, on the same dedupe key.
+- **A banned reviewer's update cannot be approved (AECI-2232).** The rule is §5.21's "A banned
+  author's item cannot be approved", for the reviewer of the update's review.
 
 Handlers in `apps/api/src/routes/admin-review-updates.ts`, the screen in
 `apps/web/src/app/admin/review-updates/`.
@@ -2499,6 +2503,19 @@ write, not a new §2 exception. AECI-1643 added the `remove` action to it.
   person's pending reviews through the same builder (`reviewDecisionStatements`), with the
   workflow completed, `metadata.source = 'admin-ban'` and a fixed reason (§5.8). It sends no
   reviewer email, unlike a manual reject.
+- **A banned author's item cannot be approved (AECI-2232, ruled "Refuse" by Chris 2026-12-02).**
+  This holds on all three queues: reviews here, review updates (§5.20) and vendor replies (§5.13).
+  The author is the review's `reviewer_id`, the update's review's `reviewer_id`, or the reply's
+  `author_profile_id`. Approve answers `409 AUTHOR_BANNED` while that profile has `banned_at` set,
+  and writes nothing. Reject and remove still work. Before this, an item left pending by a ban
+  without `reject_pending` could still be approved, and the banned person's words went public.
+  - **The check runs twice.** The handler reads the author before the batch. The batch also
+    carries `authorNotBannedSentinel` (`apps/api/src/lib/author-ban-guard.ts`), so a ban that
+    commits between the read and the batch still stops the approve. On a rolled-back batch the
+    handler re-reads the author to tell this from a state race.
+  - **The queues say so.** Each list row carries `author_banned`. The author cell shows a
+    "Banned" chip. A pending row offers no Approve and says why: reject it, or unban the author
+    first. An anonymized item has no author and is never refused.
 
 Handlers in `apps/api/src/routes/admin-reviews.ts`, the screen in `apps/web/src/app/admin/reviews/`.
 

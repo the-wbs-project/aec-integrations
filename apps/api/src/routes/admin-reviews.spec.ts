@@ -6,6 +6,7 @@
  */
 
 import type { CachePurgeMessage } from '@aeci/shared';
+import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -908,5 +909,65 @@ describe('PATCH /api/admin/reviews/:id — remove a published review (AECI-1643)
     expect(body.total).toBe(1);
     expect(body.data[0]).toMatchObject({ id: u(11), removal_reason: 'Breach.' });
     expect(body.data[0]!.removed_at).not.toBeNull();
+  });
+});
+
+describe('PATCH /api/admin/reviews/:id — a banned reviewer (AECI-2232)', () => {
+  const ban = () =>
+    t.db
+      .update(profiles)
+      .set({ bannedAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(profiles.id, REVIEWER));
+
+  it('refuses the approve with 409 AUTHOR_BANNED and writes nothing', async () => {
+    await seedReview(u(11), 'pending');
+    await ban();
+    const res = await patch(u(11), { action: 'approve' });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('AUTHOR_BANNED');
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('pending');
+    expect(
+      (await t.db.select().from(auditLog)).filter((a) => a.action.startsWith('review.')),
+    ).toHaveLength(0);
+    expect(sendReviewApprovedEmail).not.toHaveBeenCalled();
+  });
+
+  it('still lets the review be rejected', async () => {
+    await seedReview(u(11), 'pending');
+    await ban();
+    const res = await patch(u(11), {
+      action: 'reject',
+      rejection_reason: 'Spam / not a genuine review.',
+    });
+    expect(res.status).toBe(200);
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('rejected');
+  });
+
+  it('a ban that commits after the pre-read still stops the approve', async () => {
+    await seedReview(u(11), 'pending');
+    const original = t.db.batch.bind(t.db);
+    const spy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+      await ban();
+      return original(stmts);
+    }) as never);
+    const res = await patch(u(11), { action: 'approve' });
+    spy.mockRestore();
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('AUTHOR_BANNED');
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('pending');
+    expect(sendReviewApprovedEmail).not.toHaveBeenCalled();
+  });
+
+  it('flags the banned reviewer on the queue', async () => {
+    await seedReview(u(11), 'pending');
+    await ban();
+    const res = await listApp().request(
+      '/api/admin/reviews?status=pending',
+      {},
+      TEST_ENV,
+      fakeExecutionContext(),
+    );
+    const body = (await res.json()) as { data: Array<{ author_banned?: boolean }> };
+    expect(body.data[0]!.author_banned).toBe(true);
   });
 });
