@@ -117,12 +117,20 @@ test.describe('axe on the admin previews, against a shrink-only allowlist (AECI-
       await expect(section.locator('[data-admin-pair-protest]')).toHaveCount(1);
       await expect(section.locator('[data-admin-veto]')).toHaveCount(2);
       const closed = section.locator('button[aria-expanded="false"][aria-controls$="-detail"]');
-      const count = await closed.count();
-      expect(count, 'one disclosure per report, review and removal').toBe(5);
-      for (let i = 0; i < count; i++) await closed.first().click();
-      await expect(section.locator('[aria-controls$="-detail"][aria-expanded="true"]')).toHaveCount(
-        count,
+      // Read every disclosure's target first, then open each by its own id and wait for
+      // it to report open. Clicking `closed.first()` in a loop races the zoneless render:
+      // a click that lands before the attribute flips re-resolves to the same button and
+      // closes it again.
+      const targets = await closed.evaluateAll((els) =>
+        els.map((el) => el.getAttribute('aria-controls') ?? ''),
       );
+      expect(targets.length, 'one disclosure per report, review and removal').toBe(5);
+      for (const target of targets) {
+        const button = section.locator(`button[aria-controls="${target}"]`);
+        await button.click();
+        await expect(button).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.locator(`[id="${target}"]`)).toBeVisible();
+      }
       const result = await new AxeBuilder({ page })
         .include('aec-admin-pair-rights')
         .withTags(TAGS)
