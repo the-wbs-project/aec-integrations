@@ -3992,6 +3992,23 @@ Two consequences of the queue to know when reading the table:
 
 **Read surfaces:** the 05:00 analytics digest (`lib/analytics-digest.ts`) and the admin panel's four `GET /api/admin/*` reads (`API_CONTRACTS.md` §6.10). Of those, only `GET /api/admin/page-views` (AECI-577, the §5.2 Activity feed) returns individual rows, and it does **not** return `user_agent_hash` — it returns `substr(user_agent_hash, 1, 8)`, computed in SQL, so the full hash never leaves the API. The digest's top Unresolved clients list (AECI-1579) and its cross-network browser identity list (AECI-1644) are aggregated, not individual rows, and print the same 8-character prefix. The main-network group list (AECI-1647) is aggregated by network and prints no hash at all. `user_id`, `session_id` and `profile_role` are gone entirely: §13 **D7** dropped all three (AECI-585, migration `0014`) rather than filling them, and no session identifier is being introduced.
 
+**Index audit (AECI-2261, 2026-11-28).** Every SQL statement the API test suite runs against `page_views` (391 distinct, 216 of them reads or updates) was planned with `EXPLAIN QUERY PLAN` against a 400,000-row synthetic table after `ANALYZE`. Each index was then dropped in turn and its statements re-planned. An index stays when some statement falls back to a full scan without it, or names it with `INDEXED BY`.
+
+| Index | Serves | Without it |
+|---|---|---|
+| `page_views_path_idx` | per-path reads in the admin traffic panels | 1 statement scans |
+| `page_views_created_at_idx` | every window read with no bot filter | 6 statements scan |
+| `page_views_bot_idx` | the human/bot window reads, and the GROUP BY country panels since AECI-2261 | 1 statement scans |
+| `page_views_product_idx` | per-product views (trending, product analytics, retract footprint) | 15 statements scan |
+| `page_views_vendor_idx` | the retract-vendor footprint | 1 statement scans |
+| `page_views_pair_a_idx`, `page_views_pair_b_idx` | per-product reads that must find either pair side | 13 statements scan, each |
+| `page_views_asn_idx` | `DISTINCT cf_asn` for the ASN registry | 7 statements scan |
+| `page_views_operator_pair_idx` | the `NOT_INTERNAL` retro-join | 118 statements, up to +179 ms each |
+| `page_views_crawl_path_idx` | the crawler report (`INDEXED BY`) | the statement fails |
+| `page_views_dedupe_key_idx`, `…_partial_idx` | the dedupe probe and the UNIQUE guard | correctness |
+
+`page_views_country_idx` was dropped: its 19 readers re-planned onto `page_views_bot_idx` with no scan and no measurable cost. Index entries written per insert on the synthetic table: 7.68 before, 7.13 with both dedupe indexes, 6.13 after the full dedupe index is dropped. Production measured 9.3 rows written per insert before (`wrangler d1 insights`, 24 h to 2026-11-28), the table row included. Re-measure after deploy.
+
 **Retention: 400 days** (`ADMIN_PANEL_SPEC.md` §7.4 / §13 **D5**), enforced since AECI-584 by the daily 03:00 UTC pruning cron (`apps/api/src/lib/retention-prune.ts`). Note what the number is protecting: storage was never the binding constraint (400 d ≈ 280 MB against D1's 10 GB limit), **irreversibility** is — D1 Time Travel recovers only ~30 days, so a prune past that is permanent, and 400 days is the first window that keeps year-over-year comparison possible. The cron cuts on **whole UTC days** (the cutoff is always a midnight), deletes in bounded chunks paged by `id`, and **refuses to run at all** if any day inside its cut window has no `metrics_daily` row — that aggregate is the only thing in D1 that survives the prune. Since AECI-1228 it also refuses any day the permanent R2 archive has not confirmed: the 03:00 job copies each day to `aeci-page-views-archive-<env>` at 371 days old and keeps it indefinitely (§9.15, ADR 0050). Given the 2026-06-23 data start it deletes nothing until ~2027-07. The window is a config constant (`PAGE_VIEWS_RETENTION_DAYS` in `@aeci/shared`) with an unset `PAGE_VIEWS_RETENTION_DAYS` env override, so it can be shortened without a migration; values below 30 days are ignored.
 
 **`path` holds public routes only** (AECI-575 / `ADMIN_PANEL_SPEC.md` §9.6). Neither writer records the operator-only prefixes in `@aeci/shared` `UNTRACKED_ROUTE_PREFIXES` (`/admin`, `/account`) — the admin console must not write into the table it reads. Rows captured before that shipped are still present, and every read applies the same exclusion, so query this table with `path not in ('/admin','/account') and path not like '/admin/%' and path not like '/account/%'` if you want numbers that match the daily digest. (The match is on an exact prefix boundary — a bare `path not like '/admin%'` would wrongly drop look-alike public routes like `/administrators`, which the digest still counts.)
@@ -4339,7 +4356,7 @@ create index page_views_vendor_idx on page_views(vendor_id, created_at) where ve
 -- pair-page rows pay an index write on this hot path.
 create index page_views_pair_a_idx on page_views(pair_product_a_id, created_at) where pair_product_a_id is not null;
 create index page_views_pair_b_idx on page_views(pair_product_b_id, created_at) where pair_product_b_id is not null;
-create index page_views_country_idx on page_views(cf_country, created_at);
+-- page_views_country_idx (cf_country, created_at) was dropped by AECI-2261. See "Index audit" below.
 create index page_views_bot_idx on page_views(is_bot, created_at); -- digest human/bot split + crawler grouping
 -- AECI-1482: DISTINCT cf_asn as a covering-index read, for asnRegistryFreshness (every
 -- /api/admin/system load) and distinctPageViewAsns (weekly ASN registry refresh).
@@ -4378,7 +4395,11 @@ create index page_views_operator_pair_idx
   on page_views(user_agent_hash, cf_asn, created_at)
   where is_operator = 1; -- AECI-683: serves NOT_INTERNAL's operator-pair retro-join
 create unique index page_views_dedupe_key_idx on page_views(dedupe_key); -- AECI-743
--- UNIQUE is the load-bearing word. The ingest-side probe (routes/page-views.ts) exists
+-- AECI-2261: the partial twin. Bot and privacy rows carry no key, so they no longer pay
+-- an index write for it. The full index above is dropped by a follow-up migration once
+-- the code below is on production (expand/contract, docs/migrations.md §3.2).
+create unique index page_views_dedupe_key_partial_idx on page_views(dedupe_key) where dedupe_key is not null;
+-- UNIQUE is the load-bearing word. The ingest-side probe (lib/page-view-ingest.ts since AECI-2260) exists
 -- for the `outcome:deduped` metric; it is this constraint, via ON CONFLICT DO NOTHING,
 -- that actually settles the case the issue is named for — two writes 83 ms apart, both
 -- in flight from waitUntil, where the second SELECT can run before the first INSERT
@@ -4389,6 +4410,8 @@ create unique index page_views_dedupe_key_idx on page_views(dedupe_key); -- AECI
 -- dominate this hot write path each pay for one extra index-entry write. The null-key
 -- rule only opts those rows out of the CONSTRAINT, not out of the storage; the cost is
 -- accepted because a partial index is not an option for an upsert conflict target.
+-- AECI-2261 corrects that: an untargeted ON CONFLICT DO NOTHING backs onto a partial unique
+-- index (verified on workerd's SQLite), so the partial twin above takes over and the full one goes.
 -- Partial, so SQLite stores an entry only for operator rows — a few hundred out of
 -- ~27k in production — and the write cost on the anonymous traffic that dominates this
 -- table is zero. The key order matches the correlated subquery: seek on
