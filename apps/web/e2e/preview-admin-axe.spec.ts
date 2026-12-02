@@ -97,6 +97,52 @@ test.describe('axe on the admin previews, against a shrink-only allowlist (AECI-
     for (const line of lines) expect(ROUTES).toContain(line.split(/\s+/)[0]);
   });
 
+  // AECI-2245: the Sync Service section's detail rows are hidden until opened, so the
+  // route scan above reads only the table rows. This one opens every detail row and
+  // reads the records, their chips and their forms, contrast included. No allowlist.
+  test('/preview/admin-contests with every Sync Service detail row open, at 1440 and 390', async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    for (const viewport of WIDTHS) {
+      const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+      await offline(context);
+      const page = await context.newPage();
+      const res = await page.goto('/preview/admin-contests');
+      expect(res?.status(), 'the preview answers').toBe(200);
+      await untilAppStable(page);
+      const section = page.locator('aec-admin-pair-rights');
+      await expect(section.locator('[data-admin-pair-report]')).toHaveCount(2);
+      await expect(section.locator('[data-admin-retraction]')).toHaveCount(1);
+      await expect(section.locator('[data-admin-pair-protest]')).toHaveCount(1);
+      await expect(section.locator('[data-admin-veto]')).toHaveCount(2);
+      const closed = section.locator('button[aria-expanded="false"][aria-controls$="-detail"]');
+      // Read every disclosure's target first, then open each by its own id and wait for
+      // it to report open. Clicking `closed.first()` in a loop races the zoneless render:
+      // a click that lands before the attribute flips re-resolves to the same button and
+      // closes it again.
+      const targets = await closed.evaluateAll((els) =>
+        els.map((el) => el.getAttribute('aria-controls') ?? ''),
+      );
+      expect(targets.length, 'one disclosure per report, review and removal').toBe(5);
+      for (const target of targets) {
+        const button = section.locator(`button[aria-controls="${target}"]`);
+        await button.click();
+        await expect(button).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.locator(`[id="${target}"]`)).toBeVisible();
+      }
+      const result = await new AxeBuilder({ page })
+        .include('aec-admin-pair-rights')
+        .withTags(TAGS)
+        .analyze();
+      const found = result.violations.map(
+        (v) => `${v.id} (${viewport.width}: ${v.nodes.length} node(s), ${v.impact ?? 'n/a'})`,
+      );
+      expect(found, `axe on the open Sync Service rows at ${viewport.width}`).toEqual([]);
+      await context.close();
+    }
+  });
+
   for (const route of ROUTES) {
     test(`${route} at 1440 and 390`, async ({ browser }) => {
       // Two page loads and two axe runs.
