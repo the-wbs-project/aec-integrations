@@ -18,6 +18,7 @@
 import {
   AbuseCostEntryRequestSchema,
   ApiErrorCode,
+  BAN_REJECT_MAX_ITEMS,
   LiftVendorSuspensionRequestSchema,
   StartSuspensionStage2RequestSchema,
   SuspendVendorRequestSchema,
@@ -54,6 +55,7 @@ import { json } from '../http';
 import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { vendorAuditStamp } from '../lib/audit-vendor';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
+import { loadVendorPendingReplies, pendingRepliesFingerprint } from '../lib/ban-reject-pending';
 import { ownerAndBillingAddresses } from '../lib/billing-recipients';
 import { businessWindowEnd } from '../lib/business-days';
 import {
@@ -425,7 +427,10 @@ export function createVendorSuspensionStateHandler(
 
     let preview: VendorTerminationPreview | null = null;
     if (openRow && open) {
-      const vendorLicenses = await loadVendorLicenses(db, vendorId);
+      const [vendorLicenses, pendingReplies] = await Promise.all([
+        loadVendorLicenses(db, vendorId),
+        loadVendorPendingReplies(db, vendorId),
+      ]);
       const manual = manualLicenses(vendorLicenses).map((l) => ({
         license_id: l.id,
         reference: l.reference ?? null,
@@ -465,6 +470,7 @@ export function createVendorSuspensionStateHandler(
           cost_total_cents: costTotal,
           payments: statement.payments,
           manual_payments: manual,
+          pending_replies: pendingReplies.length,
         };
       } catch (error) {
         if (!(error instanceof StripePaymentsUnavailable)) throw error;
@@ -475,6 +481,7 @@ export function createVendorSuspensionStateHandler(
           cost_total_cents: costTotal,
           payments: [],
           manual_payments: manual,
+          pending_replies: pendingReplies.length,
         };
       }
     }
@@ -851,21 +858,33 @@ export function createTerminateVendorHandler(
     }
 
     const now = new Date().toISOString();
-    const [vendorLicenses, openProposalIds, stripeCustomerIds, costRows] = await Promise.all([
-      loadVendorLicenses(db, vendorId),
-      loadOpenProposalIds(db, vendorId),
-      loadVendorStripeCustomerIds(db, vendorId),
-      db
-        .select()
-        .from(vendorAbuseCostEntries)
-        .where(
-          and(
-            eq(vendorAbuseCostEntries.suspensionId, row.id),
-            isNull(vendorAbuseCostEntries.voidedAt),
-          ),
-        )
-        .orderBy(asc(vendorAbuseCostEntries.loggedAt), asc(vendorAbuseCostEntries.id)),
-    ]);
+    const [vendorLicenses, openProposalIds, stripeCustomerIds, costRows, pendingReplies] =
+      await Promise.all([
+        loadVendorLicenses(db, vendorId),
+        loadOpenProposalIds(db, vendorId),
+        loadVendorStripeCustomerIds(db, vendorId),
+        db
+          .select()
+          .from(vendorAbuseCostEntries)
+          .where(
+            and(
+              eq(vendorAbuseCostEntries.suspensionId, row.id),
+              isNull(vendorAbuseCostEntries.voidedAt),
+            ),
+          )
+          .orderBy(asc(vendorAbuseCostEntries.loggedAt), asc(vendorAbuseCostEntries.id)),
+        loadVendorPendingReplies(db, vendorId),
+      ]);
+
+    // AECI-2231: Terminate rejects every pending reply in its batch, under the ban's cap.
+    if (pendingReplies.length > BAN_REJECT_MAX_ITEMS) {
+      throw new ApiError(
+        422,
+        ApiErrorCode.BAN_REJECT_TOO_MANY,
+        `This vendor has ${pendingReplies.length} pending review replies, more than Terminate can reject (${BAN_REJECT_MAX_ITEMS}). Reject some from Review replies first, then terminate again.`,
+        { details: { review_responses: pendingReplies.length, max: BAN_REJECT_MAX_ITEMS } },
+      );
+    }
 
     // Every invoice-paid subscription needs its amount typed. Stripe cannot say.
     const manual = manualLicenses(vendorLicenses);
@@ -948,13 +967,25 @@ export function createTerminateVendorHandler(
       allocations,
       statement,
       vendorPlan,
+      pendingReplies,
     });
 
     try {
       await db.batch(plan.stmts as BatchStmt[] as BatchTuple);
     } catch (error) {
       if (isSeatsChangedError(error)) {
-        const current = await loadOpenProposalIds(db, vendorId);
+        // Every sentinel in the batch fails as "malformed JSON", so re-read to say which.
+        const [current, replies] = await Promise.all([
+          loadOpenProposalIds(db, vendorId),
+          loadVendorPendingReplies(db, vendorId),
+        ]);
+        if (pendingRepliesFingerprint(replies) !== pendingRepliesFingerprint(pendingReplies)) {
+          throw new ApiError(
+            409,
+            ApiErrorCode.BAN_PENDING_CHANGED,
+            "This vendor's pending review replies changed while the request ran, so nothing was saved. Reload and try again.",
+          );
+        }
         if (current.join() !== openProposalIds.join()) {
           throw new ApiError(
             409,
