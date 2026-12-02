@@ -24,10 +24,10 @@ browser RUM SDK, the `observability/datadog/` monitor + dashboard JSON, every
 
 | Question | Where to look |
 |---|---|
-| "My phone buzzed — what fired?" | One of the 22 committed PostHog alerts. 21 are live in production since `apply.sh` ran on 2026-10-22 (AECI-1439); `erasure-auth-delete-orphaned` (AECI-531) goes live on the next run. Production project only, hourly unless the alert says daily. None is `Errored` after that run |
+| "My phone buzzed — what fired?" | One of the 26 committed PostHog alerts. 25 were live in production on 2026-12-02; `cache-tags-truncated` (AECI-2025) goes live on the next `apply.sh` run. Production project only, hourly unless the alert says daily. The daily **config check** (`.github/workflows/posthog-config-verify.yml`, AECI-1958) goes red while any committed alert is missing or differs |
 | "Did the 08:00 cron actually run?" | The **CI liveness sweep** (`.github/workflows/posthog-liveness-sweep.yml`), every 3 h, all **thirty** cron jobs watched. A cron production has not run yet carries an `activeFrom` (today: `gsc-inspect`, AECI-1236, `claim-owner-fallback`, AECI-1368, `traffic-classify`, AECI-1345, `sitemap-rebuild`, AECI-1505, `vendor-claim-nudge`, AECI-1305, `brand-asset-removal`, AECI-1618, `acceptance-evidence-removal`, AECI-1636, `acceptance-chain`, AECI-1680, `legal-retention-prune`, AECI-1638, and `search-ingest`, AECI-820) and prints `PENDING` until then (AECI-1221). It runs OUTSIDE the Worker, which is what lets it detect a dead Worker |
 | "What does this metric mean?" | This document |
-| "Show me the graph" | PostHog — 8 dashboards, 61 committed insights, applied from `observability/posthog/insights.json` |
+| "Show me the graph" | PostHog — 8 dashboards, 62 committed insights, applied from `observability/posthog/insights.json` |
 | "Read the error log for this request" | The PostHog Logs explorer |
 | "Which person hit this 500?" | PostHog — `posthogDistinctId` is a log attribute (AECI-644) |
 | "Core Web Vitals in the field" | PostHog web vitals (`$web_vitals`), live on every tier since the project toggle was flipped 2026-08-26 |
@@ -1352,14 +1352,14 @@ design. Where each signal lives now:
 
 ## Dashboards
 
-**Eight PostHog dashboards, 61 committed insights.** They are applied from
+**Eight PostHog dashboards, 62 committed insights.** They are applied from
 `observability/posthog/insights.json` via `apply.sh`. Datadog's five boards were
 deleted with the rest of the plane at AECI-651.
 
-> **Operator step still outstanding:** the boards are applied to the **non-production**
-> project; running `apply.sh` against the production project (354071) is a manual step.
-> Until it runs, production dashboards are empty — and there is no longer a Datadog
-> board to read instead.
+> **Live state, read 2026-12-02 (AECI-1958):** all 8 dashboards and 61 of the 62 insights are
+> live in production, and 25 of the 26 alerts. The missing pair is `cache-tags-truncated` and its
+> source insight `alert-cache-tags-truncated` (AECI-2025). `apply.sh` is still run by hand. The
+> daily config check reports what it has not applied yet (see "Scheduled config check" below).
 
 > **The counts in this section describe LIVE state (43 insights, 13 alerts); the
 > committed set is 45 and 14 (AECI-826, 2026-09-09).** The two new insights
@@ -1369,6 +1369,10 @@ deleted with the rest of the plane at AECI-651.
 > until it is applied, the IndexNow channel has no alarm, which is the exact
 > condition AECI-826 was filed over. Re-run `apply.sh` and update these numbers
 > together with `observability/posthog/README.md`.
+>
+> **2026-12-02 (AECI-1958):** a read of production found 25 of 26 alerts and 61 of 62 insights
+> live. Only `cache-tags-truncated` and its insight were missing. The other 25 alerts matched their
+> committed thresholds and on/off state. The new daily config check now reports such gaps.
 >
 > **Applied 2026-11-10 (AECI-1054):** `apply.sh` ran against both projects and `--verify` was
 > clean on both. All 8 dashboards, 61 insights and 25 alerts are live, so the "committed and NOT
@@ -1550,7 +1554,7 @@ daily maximum of 2 and an hourly maximum of 1. The full basis is in each entry's
 
 **Turnstile alert (AECI-1457).** `pageviews-turnstile-unknown` reads `aeci.pageviews.turnstile`. It counts `unknown / (pass + fail + unknown)` over 1 h, hourly, and fires above 20% once at least 20 verdicts ran. `absent` is not a verdict and sits on neither side. An `unknown` costs the classifier one piece of evidence and never costs a row. The threshold is initial, set before any enabled tier existed. A local run with test keys saw 2 of 14 siteverify calls hit the 4 s timeout. That is about 14% `unknown` from timeouts alone. Watch the `unknown` share on staging before trusting the 20% threshold, then re-tune it from the first 14 days of production data. A wrong or rotated secret makes siteverify refuse every call, which reads as about 100% `unknown`. So the runbook checks the secret first. Committed, not applied. A tier with the secret but no site key emits only `verdict:absent`, which the alert excludes, so it reads 0 there. Production carries a site key since AECI-1581, so the alert can fire there once applied. An excluded visitor emits only `verdict:absent`, so the ratio counts visitors outside the exclusion.
 
-**Cache tag alert (AECI-2025).** `cache-tags-truncated` reads `aeci.cache.tags.truncated` over 24 h, daily, and fires on any Tier B count (`reason:uncacheable_product_tags_dropped`). That page loads with a 200 but is never stored, so every visit renders it. This alert is a "look at this page" notice, not an outage. Tier A (`degraded_ttl`, cached for 60 s) is the insight's `degraded_renders` column, a watch that does not fire. It is committed and not applied: `apply.sh` is run by hand, and its query has not been run against PostHog. Runbook: `docs/runbooks/alerts.md` "Cache tags cut to fit".
+**Cache tag alert (AECI-2025).** `cache-tags-truncated` reads `aeci.cache.tags.truncated` over 24 h, daily, and fires on any Tier B count (`reason:uncacheable_product_tags_dropped`). That page loads with a 200 but is never stored, so every visit renders it. This alert is a "look at this page" notice, not an outage. Tier A (`degraded_ttl`, cached for 60 s) is the insight's `degraded_renders` column, a watch that does not fire. It is committed and not applied: `apply.sh` is run by hand, and its query has not been run against PostHog. The daily config check reports it as MISSING until it is applied. Runbook: `docs/runbooks/alerts.md` "Cache tags cut to fit".
 
 **The two delivery alerts (AECI-1222) have INITIAL thresholds, set before any delivery data
 existed.** Re-tune both from the first 14 days of production data. Until then, at a few emails
@@ -1928,6 +1932,7 @@ observability-shaped view of it.
 | `POSTHOG_PROJECT_KEY` | Worker runtime (logs + metrics + events) **and** the browser | **Committed per-env `vars` entry in both `apps/web/wrangler.jsonc` and `apps/api/wrangler.jsonc`** | Publishable `phc_` token. Was the CI-pushed secret `POSTHOG_KEY`; AECI-640 made it a committed var. Treating it as a secret bought nothing — the SSR Worker renders it into the served HTML on every page — and cost the weeks-dark prod analytics of AECI-326, where the push step ran, the secret was absent, and the warn-and-skip said so only in a log nobody read. A committed var has **no provisioning step to forget**, and local dev gets telemetry for free. Per-tier value follows the D4 topology: local/staging/demo → `aec-integrations-dev` (**525793**), production only → `aec-integrations` (**354071**). Absent → the whole transport no-ops (invariant 3). |
 | `POSTHOG_HOST` | both Workers + the browser | Wrangler `vars`, per env | `https://us.i.posthog.com` — the **ingest** host. `us.posthog.com` (no `.i`) is the management API used by annotations and `apply.sh`; swapping them yields a confusing 404, which is why the marker script carries two separate host variables. Defaulted in code when unset. |
 | `POSTHOG_CLI_API_KEY` | **CI + operator only** — source-map upload, the deploy-marker annotation leg, `apply.sh`, the liveness sweep | GitHub secret + operator keychain. **Never a Worker secret** — a personal key reaches the whole org | Personal `phx_` key. **One key needs the union of scopes**: insight write · dashboard write · alert write · project read · **query read** (the sweep) · **error tracking write** · **organization read** (the last two are source-map upload, §8.3 — §7's original list missed them). Optional + fail-open everywhere: absent, source maps are still *deleted* before deploy (the safety property survives), the marker's queryable `deployment` event still ships on the publishable token, and the liveness sweep exits **2** — "unchecked", which is not a pass. `apply.sh` also reads it as `POSTHOG_PERSONAL_API_KEY`; it cannot read the GitHub secret, so an operator running it locally must export the value separately. **Provisioned as a GitHub repo secret 2026-09-04** — the annotation leg and the liveness sweep are live from their next run, and source-map upload is live on all four deploy paths (`promote-to-prod.yml` gained its missing step the same day — `CICD_PLAN.md` §9.1a). |
+| `POSTHOG_CONFIG_VERIFY_KEY` | CI only, the daily config check (`posthog-config-verify.yml`, AECI-1958) | GitHub secret. **Never a Worker secret** | Personal `phx_` key with **read scopes only**: project read, dashboard read, insight read, alert read. Kept apart from `POSTHOG_CLI_API_KEY` so a check that should only read cannot write. Absent, the check exits **2** and shows red. **Not provisioned yet**: Chris creates the key and the secret. |
 | `POSTHOG_PROJECT_ID_PROD` / `_NONPROD` | CI (marker annotation, liveness sweep, `apply.sh`) | Repo **variables** | `354071` / `525793`. **Not set** — the workflows fall back to those literals, so this is a repoint convenience rather than a prerequisite. |
 | `POSTHOG_KEY_STAGING` / `POSTHOG_KEY_PRODUCTION` | — | GitHub secrets | **Now unused.** Deleting them is an operator step (§8.7). |
 
@@ -1997,6 +2002,25 @@ pinning them would make every cosmetic tweak a repo change) and **non-email aler
 delivery** (`subscribed_users` is the only channel wired; Slack/webhook delivery is
 a separate `cdp-functions` object, and AECi has no Slack). Both are numbered manual
 steps in `observability/posthog/README.md`.
+
+#### Scheduled config check (AECI-1958)
+
+`.github/workflows/posthog-config-verify.yml` runs `apply.sh --verify` every day at 01:35 UTC,
+and on demand from the Actions tab. It compares the committed JSON with both projects and goes
+red on any `MISSING`, `DRIFT`, `DUPLICATE` or `ORPHAN` line. Before it, a committed alert could
+sit unapplied for weeks and nothing said so.
+
+It never writes. `apply.sh` branches on the mode before every write. Its `api()` helper also
+refuses any request other than `GET` outside apply mode, as a backstop.
+`scripts/posthog-apply-verify.test.mjs` pins both. Applying stays a manual step.
+
+It reads the secret `POSTHOG_CONFIG_VERIFY_KEY`, a personal `phx_` key with read scopes only:
+project, dashboard, insight and alert read. It does not reuse `POSTHOG_CLI_API_KEY`, which can
+write. Without the secret the job exits 2 and shows red, because an unchecked config is not a
+pass.
+
+A red run names each object and what differs. Fix the JSON if it is wrong, then run `apply.sh`.
+Delete a `DUPLICATE` or `ORPHAN` alert by hand.
 
 
 
