@@ -180,3 +180,11 @@ when AEC Integrations corrected that flow on a public source (`claim_aeci_correc
 says. The key is absent on every other flow, so no existing meaning changes and only the owners of
 corrected flows get a new hash. A correction and its lift re-send the owner's record. The receiver
 must accept and ignore the key until it mirrors it (§4d rule 10).
+
+**Amendment 2026-12-02 (AECI-1651):** The daily drift check repairs what a re-send can fix. On
+the 04:00 UTC cron it re-sends each owned vendor whose review copy holds another hash or no v2
+record, as `backfill`. The check still reports that day, so a change to the record's shape
+pages once instead of until an operator runs the backfill. The loop guard is the ledger: a
+vendor whose current hash already shows `delivered` is not re-sent, because the receiver took
+it and still holds another hash. The admin recompute only reports (ADMIN_PANEL_SPEC.md §13 D8).
+The §23.1 suite stays report-only for every other check.

@@ -494,11 +494,11 @@ What happens, in order:
 
 **After the promote: steps the release itself may need (AECI-1650).** The workflow runs no data step besides migrations and the taxonomy seed. Check the promoted range for these before you close the release:
 
-| The promoted range… | Run, before the next 04:00 UTC data-quality run |
+| The promoted range… | Run, before the next 04:00 UTC data-quality run, to avoid one page |
 | --- | --- |
 | changes what `buildOwnershipRecordV2` puts in the ownership record, or how its `recordHash` is computed (`REVIEW_APP_PROMOTE_API.md` §4d) | The full ownership re-send, dry run then `--apply`: `docs/runbooks/catalog.md` "Turning on the v2 ownership mirror". Then check the newest `ownership_sync_deliveries` rows are `delivered` / `200`. |
 
-Skipping the re-send leaves every owned vendor counted by `review_mirror_drift`, which is `error` severity and pages. Nothing re-sends on its own: syncs are queued only by vendor and admin writes and the brand-asset cron. AECI-1633 shipped on 2026-11-06 without the re-send, and the check read 4 for two days until AECI-1650 ran it on 2026-11-09.
+Skipping the re-send costs one page, not days. The first 04:00 UTC run after the deploy counts every owned vendor in `review_mirror_drift`, which is `error` severity and pages. Since AECI-1651 that same run re-sends every vendor whose review copy is stale, as `backfill`, so the next day's run reads 0 with no operator step. Before AECI-1651 nothing re-sent on its own: AECI-1633 shipped on 2026-11-06 without the re-send, and the check read 4 for two days until AECI-1650 ran it on 2026-11-09.
 
 **Recovering from a bad promote.** Worker code rolls back automatically on a smoke failure, or by hand: `wrangler rollback --env production` against `apps/api` and `apps/web` (docs/CICD_PLAN.md §6.1). The app DB is **Cloudflare D1** with 30-day time-travel — restore it to a point just before the promote (the DB is **not** auto-restored; the failure runbook in the run summary prints the exact commands):
 

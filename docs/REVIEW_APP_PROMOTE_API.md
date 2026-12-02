@@ -1651,7 +1651,7 @@ The live app sends one vendor's record after each of these commits:
 | Owner accepts a product proposal (AECI-1417). One record per **owned** vendor named on the created product, not only the addressed one (ruled 2026-10-20) | `proposal_accepted` |
 | Owner declines a product proposal | `proposal_declined` |
 | "Return records to AECi" (`POST /api/admin/vendors/:id/return-to-aeci`). Also Terminate of a suspended vendor (`POST /api/admin/vendors/:id/suspension/terminate`, AECI-1623, which took this over from the last-seat ban of AECI-1589), which returns the records in its batch. The records stay the vendor's text: only the operational lock clears, and the cause is `vendor-terminated` on the audit row (AECI-1974). The message reason is `records_returned`, reused because the receiver validates the enum | `records_returned` |
-| `ops:backfill-ownership-sync`, once per already-owned vendor (ruling Q7) | `backfill` |
+| `ops:backfill-ownership-sync`, once per already-owned vendor (ruling Q7). Also the daily `review_mirror_drift` run, for each vendor whose review copy is stale (AECI-1651, below) | `backfill` |
 | A vendor-portal write that changes a mirrored field of an owned vendor's record: profile, product, versions, taxonomy, usefulness, logo, integration edit, create, claim, retire, restore, links, attestations, "Looks right", contest decisions (v2 producer, AECI-1454). Since AECI-2047 a write to a pair also re-sends its builder's record, when the builder is owned (`deliveredPairs[]`) | `vendor_edit` |
 | An AECi admin write to a mirrored field of an owned vendor's record: logo, contest decision, field correction with a lock and its lift, integration retire or restore (v2 producer, AECI-1454). Also the daily brand asset removal, after it puts the AECi logo back on a company whose claim ended (AECI-1618, no new reason, because the receiver validates the enum) | `admin_edit` |
 | An owner seat's removal election, which blanks the text the vendor wrote on a product after Managed ends (AECI-1618) | `vendor_edit` |
@@ -1918,6 +1918,14 @@ Authorization: Bearer {REVIEW_APP_OWNERSHIP_TOKEN}
   because `updated_at` moves on writes that are not mirrored, such as a `verified` flip or a
   count recompute (ADR 0044). A `partial` hash match says you hold the right record. It does
   not say you applied all of it. Which parts you skipped lives on your side (AECI-1490).
+- **The daily run repairs what a re-send can fix (AECI-1651).** On the 04:00 UTC cron, after it
+  counts, the check re-sends each `hash differs` and `no v2 record` vendor as a `backfill`
+  message. A change to the record's shape moves every owned vendor's hash, so the run after that
+  deploy still pages once, and the next run reads 0. The loop guard: a vendor is not re-sent when
+  `ownership_sync_deliveries` already shows this exact hash `delivered`. You took that record and
+  still hold another hash, so a second send changes nothing, and the line stays for a person.
+  `missing`, `partial` and `build_failed` are never re-sent. The admin `?recompute=1` run only
+  reports.
 
 ### What the receiver answers
 

@@ -2110,7 +2110,10 @@ async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRu
       now: new Date(),
       runDrift,
       unclaimedLogoReader: createUnclaimedLogoReader(env),
-      reviewMirror: createReviewMirrorDriftDeps(env),
+      // AECI-1651: the cron re-sends vendors whose review copy is stale, as `backfill`.
+      reviewMirror: createReviewMirrorDriftDeps(env, (vendorIds) =>
+        enqueueOwnershipSync({ env, ctx, request: req }, vendorIds, 'backfill'),
+      ),
       browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
       // AECI-2259: the API-cache drift sample, through the `CachedReads` loopback.
       ...(cachedReadsLoopback(ctx)
