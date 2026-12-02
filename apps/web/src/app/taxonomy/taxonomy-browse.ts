@@ -77,7 +77,9 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
  * Cache discipline: the path matcher emits `route:browse` + `{kind}:{slug}`; the
  * resolver pushes `product:{slug}` for every product the term carries onto
  * `ctx.embedded` (a superset of any filtered grid subset), so editing any of
- * those products purges this page. Filters are query params → `<link
+ * those products purges this page. It also pushes `vendor:{slug}` once per vendor
+ * on those products, so a vendor rename reaches the card's vendor name (AECI-2055).
+ * Filters are query params → `<link
  * rel="canonical">` stays on the unfiltered `/{kind}/{slug}` (§20.6), plus
  * `?page=` from page 2 (AECI-803), followed on every navigation (AECI-1904).
  */
