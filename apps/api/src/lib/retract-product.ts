@@ -598,7 +598,8 @@ export function buildFootprintSql(
     (SELECT group_concat(ta."slug") FROM "product_audiences" pa JOIN "taxonomy_audiences" ta ON ta."id" = pa."audience_id" WHERE pa."product_id" = ${p}) AS audience_slugs,
     (SELECT group_concat(tp."slug") FROM "product_phases" pp JOIN "taxonomy_phases" tp ON tp."id" = pp."phase_id" WHERE pp."product_id" = ${p}) AS phase_slugs,
     (SELECT group_concat(tt."slug") FROM "product_trades" pt JOIN "taxonomy_trades" tt ON tt."id" = pt."trade_id" WHERE pt."product_id" = ${p}) AS trade_slugs,
-    (SELECT group_concat(pa."slug" || ' ' || pb."slug" || ' ' || pc."slug") FROM "connector_evidenced_pairs" e JOIN "products" pa ON pa."id" = e."product_a_id" JOIN "products" pb ON pb."id" = e."product_b_id" JOIN "products" pc ON pc."id" = e."connector_product_id" WHERE e."id" IN (${s.pairs})) AS evidenced_pair_slugs;`;
+    (SELECT group_concat(pa."slug" || ' ' || pb."slug" || ' ' || pc."slug") FROM "connector_evidenced_pairs" e JOIN "products" pa ON pa."id" = e."product_a_id" JOIN "products" pb ON pb."id" = e."product_b_id" JOIN "products" pc ON pc."id" = e."connector_product_id" WHERE e."id" IN (${s.pairs})) AS evidenced_pair_slugs,
+    (SELECT group_concat(v."slug") FROM "vendors" v WHERE v."id" IN (${vendorReachScopeSql(p, { includePairs: true })})) AS vendor_slugs;`;
 }
 
 /** Raw footprint row as D1 returns it (`group_concat` → comma string or null). */
@@ -644,6 +645,11 @@ export interface RawFootprintRow {
   trade_slugs: string | null;
   /** One `"<a-slug> <b-slug> <connector-slug>"` triple per pair, comma-joined. */
   evidenced_pair_slugs: string | null;
+  /**
+   * AECI-2221: slugs of the vendors in the reach-stamp scope, comma-joined. Optional so
+   * a hand-built row without it still parses, as no vendors.
+   */
+  vendor_slugs?: string | null;
 }
 
 export interface RetractFootprint {
@@ -695,6 +701,11 @@ export interface RetractFootprint {
   tradeSlugs: string[];
   /** Endpoint + connector slugs of every pair, for the `pair:` / `product:` purge. */
   evidencedPairSlugs: Array<{ a: string; b: string; connector: string }>;
+  /**
+   * AECI-2221: vendors whose reach the retract moves, for the `vendor:` purge. Their
+   * pages render the integration count and the product list.
+   */
+  vendorSlugs: string[];
 }
 
 function splitConcat(value: string | null): string[] {
@@ -739,6 +750,7 @@ export function parseFootprint(row: RawFootprintRow): RetractFootprint {
       const [a = '', b = '', connector = ''] = triple.split(' ');
       return { a, b, connector };
     }),
+    vendorSlugs: splitConcat(row.vendor_slugs ?? null),
   };
 }
 
@@ -1343,14 +1355,24 @@ export function vendorReachStampSql(
   productIdLiteral: string,
   opts: { includePairs: boolean },
 ): string {
+  return (
+    `UPDATE "vendors" SET "updated_at" = ${VENDOR_FRESHNESS_STAMP_SQL} WHERE "id" IN ` +
+    `(${vendorReachScopeSql(productIdLiteral, opts)});`
+  );
+}
+
+/**
+ * The vendor ids whose reach the retract moves: every vendor of the retracted product
+ * or of a product on an edge the plan deletes or detaches. The reach stamp writes them
+ * and the footprint reads their slugs for the `vendor:` purge (AECI-2221), so the
+ * vendors re-indexed and the vendor pages purged are the same set.
+ */
+function vendorReachScopeSql(productIdLiteral: string, opts: { includePairs: boolean }): string {
   const touched = [
     `pv."product_id" = ${productIdLiteral}`,
     ...edgeEndpointPredicates('pv."product_id"', productIdLiteral, opts),
   ];
-  return (
-    `UPDATE "vendors" SET "updated_at" = ${VENDOR_FRESHNESS_STAMP_SQL} WHERE "id" IN ` +
-    `(SELECT pv."vendor_id" FROM "product_vendors" pv WHERE ${touched.join(' OR ')});`
-  );
+  return `SELECT pv."vendor_id" FROM "product_vendors" pv WHERE ${touched.join(' OR ')}`;
 }
 
 /**
@@ -1716,6 +1738,9 @@ export function taxonomyRecountStatements(): string[] {
  * the product detail page (`product:<slug>`), the products index (`index:products`),
  * and each browse page the product appeared on (`category|audience|phase|trade:<slug>`,
  * plus `index:trades` when it carried any trade — `CACHE_STRATEGY.md`).
+ * AECI-2221: `vendor:` for every vendor in the AECI-2193 reach-stamp scope, because
+ * each of their pages shows an integration count the retract moves, and the
+ * retracted product's own vendor lists the product.
  */
 export function buildCacheTagsForProduct(slug: string, footprint: RetractFootprint): string[] {
   const tags = [`product:${slug}`, 'index:products'];
@@ -1728,6 +1753,7 @@ export function buildCacheTagsForProduct(slug: string, footprint: RetractFootpri
     tags.push(pairCacheTag(pair.a, pair.b));
     tags.push(`product:${pair.a}`, `product:${pair.b}`, `product:${pair.connector}`);
   }
+  for (const s of footprint.vendorSlugs) tags.push(`vendor:${s}`);
   return [...new Set(tags)];
 }
 
