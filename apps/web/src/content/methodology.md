@@ -1,6 +1,6 @@
 ---
 title: How we research listings
-last_updated: December 1, 2026
+last_updated: December 2, 2026
 ---
 
 AEC Integrations is an independent directory of the software integrations that architecture, engineering, and construction teams depend on. This page sets out how the catalog is built: what we list, where the data comes from, what confirmation does and does not mean here, and how to challenge anything on the site. It describes how the site works today, and the standards we hold ourselves to.
@@ -124,7 +124,7 @@ We correct factual errors, and we remove listings for companies and products tha
 
 When we remove a listing, we hide it. A hidden listing is off the public site and out of search, but its data is kept, so we can put it back exactly as it was. While we check a complaint about one detail on a listing a vendor holds, we can hide just that detail, and the page shows "Under review" in its place. Hiding is an interim step while we verify, not a finding that the listing or the value is false.
 
-The [Listing Accuracy Policy](/legal/listing-accuracy) and the [Review Guidelines](/legal/review-guidelines) set out the detail. Both are pre-launch drafts pending legal review, and each says so at the top. This page describes the practice they will formalize.
+The [Listing Accuracy Policy](/legal/listing-accuracy) and the [Review Guidelines](/legal/review-guidelines) set out the detail. Both are pre-launch drafts, not yet in force, and each says so at the top. This page describes the practice they will formalize.
 
 ## Who is responsible
 

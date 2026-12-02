@@ -799,6 +799,38 @@ describe('ReviewForm', () => {
       httpMock.verify();
     });
 
+    // AECI-2330 (ruling 77): the Review Guidelines say submitting is agreement to them and
+    // to the Terms, so the footer names and links both beside the button. No tick box.
+    it('names and links the Review Guidelines and Terms beside the submit, with no tick box', async () => {
+      const { fixture, el } = setup(withVendor());
+      await showForm(fixture);
+      const submit = el.querySelector('form button[type="submit"]')!;
+      const line = el.querySelector<HTMLElement>('[data-testid="review-agreement-line"]')!;
+      expect(line).not.toBeNull();
+      expect(line.parentElement).toBe(submit.parentElement);
+      expect(line.classList).toContain('text-(--text-secondary)');
+      // It takes the row's spare width, so the 44px submit never wraps beside it.
+      expect(line.classList).toContain('sm:flex-1');
+      expect(line.textContent!.replace(/\s+/g, ' ')).toContain(
+        'By submitting a review, you agree to our Review Guidelines',
+      );
+      const links = [...line.querySelectorAll('a')];
+      expect(links.map((a) => a.getAttribute('href'))).toEqual([
+        '/legal/review-guidelines',
+        '/legal/terms',
+      ]);
+      expect(links.map((a) => a.textContent!.trim())).toEqual([
+        'Review Guidelines(opens in a new tab)',
+        'Terms of Service(opens in a new tab)',
+      ]);
+      for (const a of links) {
+        expect(a.getAttribute('target')).toBe('_blank');
+        expect(a.getAttribute('rel')).toBe('noopener');
+        expect(a.querySelector('aec-new-tab-icon')).not.toBeNull();
+      }
+      expect(el.querySelector('form input[type="checkbox"]')).toBeNull();
+    });
+
     // AECI-1807: "would you recommend" is the segmented control. The chosen segment is
     // solid Forest and carries a tick, so colour is not the only cue.
     it('marks the chosen recommend segment with Forest and a tick', async () => {

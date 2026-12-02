@@ -418,6 +418,7 @@ Same layout pattern for all four (trades became the fourth facet in AECI-544 —
    - Your firm (optional free text, max 100 chars — AECI-284; powers the home credibility strip's distinct contributing-firms count, never shown on the public review, GDPR-cleared on account deletion)
    - Years using product (optional)
    - Would recommend (yes/no/maybe)
+   - Beside the submit button, one line: "By submitting a review, you agree to our Review Guidelines and Terms of Service." Both names link to the documents and open in a new tab. There is no tick box (AECI-2330, ruling 77).
 6. Submit → review saved with `status='pending'`
 7. Confirmation: "Thanks — your review will appear once moderated (usually within 24 hours)"
 
@@ -2347,7 +2348,7 @@ The site renders the current versions on `/legal/*` routes, and each superseded,
 2. **Linear issue created** — describes the change rationale, scope, urgency
 3. **Branch + PR** — proposed text changes committed to a branch, PR opened linking the Linear issue
 4. **Counsel review** — counsel reviews the PR (or the rendered page on staging); their approval is captured in the Linear issue
-5. **Frontmatter updated** — `version` bumped, `effective_date` set, `counsel_approved_by` and `counsel_approved_on` filled in. Where Chris waives the final attorney read for one document, both fields say so plainly and claim no approval (the Listing Accuracy Policy, ruling 73, AECI-2315). On a bump, the superseded text is archived and the change history updated in the same PR (§27.3)
+5. **Frontmatter updated** — `version` bumped, `effective_date` set, `counsel_approved_by` and `counsel_approved_on` filled in. Where Chris waives the final attorney read for one document, both fields say so plainly and claim no approval (the Listing Accuracy Policy, ruling 73, AECI-2315; the Review Guidelines, ruling 78, AECI-2330). On a bump, the superseded text is archived and the change history updated in the same PR (§27.3)
 6. **PR merged** — new version goes live on next deploy
 7. **Linear issue closed** — completed with link to the merged PR and effective date
 

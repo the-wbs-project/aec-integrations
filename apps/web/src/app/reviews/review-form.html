@@ -564,6 +564,28 @@
         </div>
 
         <div class="px-6 py-4 sm:px-8" [class]="footerClass">
+          <!-- AECI-2330 (ruling 77): the Review Guidelines say that submitting a review is
+               agreement to them and to the Terms of Service, so the form names and links
+               both beside the button. A plain line, no tick box. The links open a new tab,
+               as the rail's "How reviews work" link does, so a draft is never lost. -->
+          <p
+            [class]="agreementLineClass"
+            data-testid="review-agreement-line"
+            i18n="@@reviews.agreementLine"
+          >
+            By submitting a review, you agree to our
+            <a
+              routerLink="/legal/review-guidelines"
+              target="_blank"
+              rel="noopener"
+              [class]="agreementLinkClass"
+              >Review Guidelines<aec-new-tab-icon
+            /></a>
+            and
+            <a routerLink="/legal/terms" target="_blank" rel="noopener" [class]="agreementLinkClass"
+              >Terms of Service<aec-new-tab-icon /></a
+            >.
+          </p>
           <button aecButton type="submit" [disabled]="form().submitting()">
             @if (form().submitting()) {
             <span i18n="@@reviews.submitting">Submitting…</span>

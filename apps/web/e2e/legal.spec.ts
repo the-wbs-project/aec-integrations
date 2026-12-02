@@ -41,6 +41,9 @@ const PAGES = [
     heading: 'Review Guidelines',
     footerLink: 'Review guidelines',
     bodyMarker: 'Moderation process',
+    // Ruling 78 (AECI-2330): the final attorney read is waived for these guidelines too, so
+    // their notice also says only that the document is a draft and not yet in force.
+    draftNotice: 'this document is a draft and is not yet in force',
   },
   {
     path: '/legal/listing-accuracy',
