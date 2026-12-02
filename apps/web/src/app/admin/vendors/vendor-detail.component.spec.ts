@@ -822,7 +822,7 @@ describe('VendorDetail', () => {
       const { el, fixture } = await setupProducts(
         makeApiMock(makeVendor(), [], [makeProductRow()]),
       );
-      (el.querySelector('[data-testid="product-actions-trigger"]') as HTMLButtonElement).click();
+      (el.querySelector('[data-testid="product-action-trigger"]') as HTMLButtonElement).click();
       await settle();
       fixture.detectChanges();
       const link = document.querySelector(

@@ -131,141 +131,19 @@
 
         <td [class]="t.act">
           <!--
-            AECI-2202: one Actions menu per row. The vendor portal's menu recipe
-            (vendor-license-actions.ts): a BrnPopover holding plain buttons, no
-            role="menu". Each item but View opens the one dialog below. The
-            accessible name starts with the visible word (label in name).
+            AECI-2202: one Actions menu per row, ruled as a labelled "Actions" button.
+            Since AECI-2214 it is the shared RowActionsMenu, the portal's menu: a
+            BrnPopover holding plain items, no role="menu". Each item but View opens
+            the one dialog below. The accessible name starts with the visible word.
           -->
-          <button
-            aecButton
-            variant="secondary"
-            compact
-            type="button"
-            brnPopoverTrigger
-            [brnPopoverTriggerFor]="menu"
-            [id]="actionsTriggerId(row)"
-            [attr.aria-label]="actionsLabel(row)"
-            [class]="triggerClass"
-            data-testid="product-actions-trigger"
-          >
-            <span i18n="@@admin.vendors.products.actions">Actions</span>
-            <aec-icon name="chevron-down" decorative />
-          </button>
-          <!-- The overlay pane is role="dialog", so it takes the same name as the list. -->
-          <brn-popover
-            #menu="brnPopover"
-            class="contents"
-            align="end"
-            [sideOffset]="4"
-            [aria-label]="actionsLabel(row)"
-          >
-            <ng-template brnPopoverContent>
-              <ul
-                [attr.aria-label]="actionsLabel(row)"
-                class="aec-popover m-0 flex min-w-[16rem] list-none flex-col gap-1 p-2 text-start whitespace-normal"
-                data-testid="product-actions-menu"
-              >
-                <li>
-                  <!--
-                    A plain href in a new tab: the operator opens the public product
-                    to CHECK the record. aec-new-tab-icon carries the "(opens in a new
-                    tab)" note inside the anchor, where a links list reads it (AECI-980).
-                  -->
-                  <a
-                    [href]="'/products/' + row.slug"
-                    target="_blank"
-                    rel="noopener"
-                    [class]="itemClass"
-                    (click)="menu.close()"
-                    data-testid="product-action-view"
-                  >
-                    <span i18n="@@admin.vendors.products.action.view">View public page</span>
-                    <aec-new-tab-icon />
-                  </a>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    [class]="itemClass"
-                    (click)="openDialog(row, 'logo', menu)"
-                    data-testid="product-action-logo"
-                    i18n="@@admin.vendors.products.action.logo"
-                  >
-                    Change logo…
-                  </button>
-                </li>
-                @if (takesConnectorKind(row)) {
-                <li>
-                  <button
-                    type="button"
-                    [class]="itemClass"
-                    (click)="openDialog(row, 'kind', menu)"
-                    data-testid="product-action-kind"
-                    i18n="@@admin.vendors.products.action.kind"
-                  >
-                    Set connector type…
-                  </button>
-                </li>
-                @if (row.connector_kind === 'sync_service') {
-                <li>
-                  <button
-                    type="button"
-                    [class]="itemClass"
-                    (click)="openDialog(row, 'facts', menu)"
-                    data-testid="product-action-facts"
-                    i18n="@@admin.vendors.products.action.facts"
-                  >
-                    Edit Sync Service facts…
-                  </button>
-                </li>
-                }
-                <li>
-                  <button
-                    type="button"
-                    [class]="itemClass"
-                    (click)="openDialog(row, 'pairs', menu)"
-                    data-testid="product-action-pairs"
-                    i18n="@@admin.vendors.products.action.pairs"
-                  >
-                    Integrations through this connector…
-                  </button>
-                </li>
-                }
-                <li class="mt-1 border-t border-(--border-default) pt-1">
-                  @if (!row.listing_hide) {
-                  <button
-                    type="button"
-                    [class]="itemClass"
-                    (click)="openDialog(row, 'hide', menu)"
-                    data-testid="product-action-hide"
-                    i18n="@@admin.vendors.products.action.hide"
-                  >
-                    Hide from public site…
-                  </button>
-                  } @else if (row.listing_hide.parent_id) {
-                  <p
-                    class="px-3 py-2 text-t-13 text-(--text-secondary)"
-                    data-testid="product-action-restore-with-vendor"
-                    i18n="@@admin.vendors.products.action.restoreWithVendor"
-                  >
-                    Hidden with the company. To bring it back, restore the company's listing on the
-                    Vendor tab.
-                  </p>
-                  } @else {
-                  <button
-                    type="button"
-                    [class]="itemClass"
-                    (click)="openDialog(row, 'restore', menu)"
-                    data-testid="product-action-restore"
-                    i18n="@@admin.vendors.products.action.restore"
-                  >
-                    Restore to public site…
-                  </button>
-                  }
-                </li>
-              </ul>
-            </ng-template>
-          </brn-popover>
+          <aec-row-actions-menu
+            [label]="actionsLabel(row)"
+            [actions]="rowActions().get(row.id) ?? []"
+            [triggerText]="actionsText"
+            [triggerId]="actionsTriggerId(row)"
+            testId="product-action"
+            (picked)="onPick(row, $event)"
+          />
         </td>
       </tr>
       }
