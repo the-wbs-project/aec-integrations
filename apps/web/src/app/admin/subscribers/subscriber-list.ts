@@ -126,8 +126,8 @@ export class SubscriberList {
   protected readonly rowHeadClass = `${CONSOLE_TABLE.rowHead} break-all`;
   /** A second line holding a URL or free text, which may be one long word. */
   protected readonly subBreakClass = `${CONSOLE_TABLE.sub} [overflow-wrap:anywhere]`;
-  /** The search box: the field recipe, capped so it never pushes the filter row wide. */
-  protected readonly searchInputClass = `${FIELD_INPUT_CLASS} min-w-0 max-w-64 flex-1`;
+  /** The search box: the field recipe. Its 16rem cap sits on a wrapper (AECI-2329). */
+  protected readonly searchInputClass = FIELD_INPUT_CLASS;
 
   protected readonly statusOptions: ReadonlyArray<{
     readonly value: AdminSubscriberStatusFilter;
