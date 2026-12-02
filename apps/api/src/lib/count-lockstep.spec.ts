@@ -688,7 +688,8 @@ export const LOCKSTEP_SITES: readonly LockstepSite[] = [
   },
   {
     id: 'X5',
-    file: '../../scripts/ops/2026-09-retraction-consumer/consume.mjs',
+    // The retraction consumer's recount, built in `derived-repair.mjs` since AECI-2224.
+    file: '../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs',
     // The recount's UPDATE itself, scanned per FROM (`sqlBlock`), so each subquery
     // must interpolate its own filter. `definitions` also scans the DDL-probed
     // filters it interpolates, so neither can be emptied where it is defined.
@@ -1488,7 +1489,9 @@ describe('a row touching a hidden product counts nowhere, on either arm (AECI-12
   });
 
   it('the .mjs recount carries the hidden-endpoint filter on both arms (site X5)', async () => {
-    const source = await readRaw('../../scripts/ops/2026-09-retraction-consumer/consume.mjs');
+    const source = await readRaw(
+      '../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs',
+    );
     const block = sqlBlockAfter(source, '`UPDATE products SET integration_count =');
     expect(block).toContain('${integrationsHiddenFilter}');
     expect(block).toContain('${pairsHiddenFilter}');

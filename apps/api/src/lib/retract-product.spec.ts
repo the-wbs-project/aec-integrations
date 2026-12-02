@@ -5,6 +5,11 @@ import { LICENSE_END_REASONS, licensePlanSnapshot } from '@aeci/shared/entitleme
 import { describe, expect, it } from 'vitest';
 
 import { recomputeSql } from '../../scripts/reconcile-product-counts';
+import {
+  PRODUCT_FRESHNESS_STAMP_SQL as CONSUMER_PRODUCT_STAMP,
+  VENDOR_FRESHNESS_STAMP_SQL as CONSUMER_VENDOR_STAMP,
+  // @ts-expect-error — plain-ESM ops module, deliberately untyped.
+} from '../../../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs';
 import { makeTestDb, type TestDb } from '../test/d1';
 
 import {
@@ -1875,18 +1880,11 @@ describe('vendor reach stamp (AECI-2193)', () => {
     expect(stamp).toBeLessThan(stmts.findIndex((s) => s.startsWith('DELETE ')));
   });
 
-  it("names algolia-sync's watermark key, and the consumer carries the same stamp", () => {
+  it("names algolia-sync's watermark key, and the consumer carries the same stamps", () => {
     expect(VENDOR_FRESHNESS_STAMP_SQL).toContain(`'${ALGOLIA_WATERMARK_KEY}'`);
-    const consumer = readFileSync(
-      join(process.cwd(), '..', '..', 'scripts/ops/2026-09-retraction-consumer/consume.mjs'),
-      'utf8',
-    ).replace(/\s+/g, ' ');
-    // Reassemble the consumer's two-part literal and compare it whole.
-    const parts = [
-      ...consumer.matchAll(/const VENDOR_FRESHNESS_STAMP_SQL = `([^`]*)` \+ `([^`]*)`;/g),
-    ];
-    expect(parts).toHaveLength(1);
-    expect(parts[0]![1]! + parts[0]![2]!).toBe(VENDOR_FRESHNESS_STAMP_SQL);
+    // The retraction consumer's plain-ESM copies (AECI-2193, AECI-2224).
+    expect(CONSUMER_VENDOR_STAMP).toBe(VENDOR_FRESHNESS_STAMP_SQL);
+    expect(CONSUMER_PRODUCT_STAMP).toBe(PRODUCT_FRESHNESS_STAMP_SQL);
   });
 });
 

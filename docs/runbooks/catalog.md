@@ -318,7 +318,9 @@ it. You are executing a decision, not making one.
    ```
 4. Afterwards: `db:reconcile-algolia-drift -- --env production` to measure orphans (purge with
    `--apply --allow-production`), then `RECONCILE_ENV=production db:reconcile-counts` as an
-   independent check on the count repair (repair with `-- --fix --allow-production`).
+   independent check on the count repair (repair with `-- --fix --allow-production`). The
+   consumer repairs counts inside each delete batch (AECI-2224). So a run that stopped part way
+   leaves no count drift from the batches that did commit. Re-run it to finish the rest.
 
 **Three things to know before you run it:**
 

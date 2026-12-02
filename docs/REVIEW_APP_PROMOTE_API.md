@@ -2179,6 +2179,10 @@ before this paragraph. Two consequences worth acting on:
 
 **It is consumed now (AECI-882, 2026-09-13).** The consumer is
 `scripts/ops/2026-09-retraction-consumer/consume.mjs`, and its README is the run record.
+Each delete batch carries its own derived repairs after its deletes: the vendor stamp
+(AECI-2193), the `products.integration_count` recount with an `updated_at` stamp from the
+database clock, and the taxonomy term recount (AECI-2224). A run that stops between batches
+loses none of them.
 
 **The feed cannot carry every retraction, and AECI-916 is where that bit.** A journal entry is
 written only when the deleted upstream record carried a `supabase_integration_id`. If that
