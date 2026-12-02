@@ -35,8 +35,8 @@ export const GRANT_RETENTION_YEARS_AFTER_END = 5;
 /**
  * A copyright notice and its counter-notices are kept for three calendar years after the
  * matter closes (`dmca_notices.closed_at`, AECI-1905): the limitation period for a civil
- * copyright claim, 17 U.S.C. 507(b). Counsel has not confirmed it (`LEGAL_COUNSEL_RECORD.md`,
- * the Q38 follow-up). If counsel changes it, change this and the Privacy Policy line together.
+ * copyright claim, 17 U.S.C. 507(b). Counsel confirmed it on 2026-11-19 (`LEGAL_COUNSEL_RECORD.md`
+ * Q64). Change this and the Privacy Policy line together.
  */
 export const DMCA_NOTICE_RETENTION_YEARS_AFTER_CLOSE = 3;
 
