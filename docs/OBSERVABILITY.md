@@ -682,6 +682,22 @@ Triage is in `docs/runbooks/alerts.md` §"Cron runs missing or stuck in flight o
 AECI-1423 all twelve queue-less jobs warned "(local)" on every deployed tick, which would have hid
 this case.
 
+## D1 query cost (AECI-2264)
+
+On 2026-11-27 the taxonomy counts read twelve times the catalog per request, and nothing watched query cost until D1 overloaded (AECI-2253). Two halves watch it now.
+
+**The CI half: public read plans (built).** `apps/api/src/test/public-read-plans.spec.ts` runs in the Unit tests lane, which is a required check. It calls every hot public GET handler against the seeded database, records each statement, and plans it with `EXPLAIN QUERY PLAN`. The handlers are the products index and detail, the facets, the pair page and its alternatives, vendors, integrations, `/api/taxonomy`, and the taxonomy lists and details. A bare `SCAN` of `integrations`, `products` or `page_views` fails the spec. `SCAN … USING INDEX` passes, and so does the scan of a one-row co-routine that Drizzle's relational reads produce. Three scans are allowed by name, each with its reason, because their size is the catalog: the products index and its total, `total_products` on `/api/taxonomy`, and the integrations index and its total. A second case drops the integrations endpoint indexes and proves the spec then fails on the pair page.
+
+The limit to know: SQLite plans the seeded database without `ANALYZE` statistics, so it assumes large tables. Production D1 has statistics and can choose differently. The `OR` that scanned `integrations` on production planned as a `MULTI-INDEX OR` here. So this check catches a missing index or a new unindexed predicate, not every planner choice. The run-time half catches the rest.
+
+**The run-time half: the weekly insights report (not built yet).** A weekly job is to read `d1QueriesAdaptiveGroups` for production (the dataset `wrangler d1 insights` reads). It will log the top queries by rows read to PostHog with average rows read per run, and alert when a read averages more than 5,000 rows per run or total rows read rise 50% week on week. It needs a Worker secret with Account Analytics: Read, which does not exist yet. `CF_READONLY_API_TOKEN` is an operator-local variable, not a Worker secret. Until it ships, run the report by hand:
+
+```bash
+cd /tmp && CLOUDFLARE_ACCOUNT_ID=004dc1af737b22a8aa83b3550fa9b9d3 env -u CLOUDFLARE_API_TOKEN npx wrangler d1 insights aeci-app-production-us --timePeriod 7d --sort-by reads --sort-direction DESC --limit 30 --json
+```
+
+Run it from `/tmp`, never from `apps/api`. The bare name `aeci-app-production` resolves to a retired copy.
+
 ## Measuring the D1 read-replication latency win (AECI-250)
 
 The edge-read-latency thesis (ADR 0016) is realized by the D1 Sessions API:
