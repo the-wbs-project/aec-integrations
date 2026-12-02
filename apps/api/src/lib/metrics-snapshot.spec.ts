@@ -45,8 +45,11 @@ import {
   reindexAgeOnDay,
   runMetricsSnapshot,
   runMetricsSnapshotRecheck,
+  snapshotFailureReason,
   summarizeRecheck,
   RECHECK_DETAIL_MAX_ENTRIES,
+  SNAPSHOT_FAILURE_REASON_MAX_CHARS,
+  type MetricsRecheckResult,
 } from './metrics-snapshot';
 import { DETAIL_MAX_BYTES } from './job-runs';
 import { OPERATOR_PAIR_LOOKBACK_DAYS } from './page-view-predicates';
@@ -1075,5 +1078,98 @@ describe('summarizeRecheck — bounded, because capDetail is all-or-nothing', ()
     };
     const bytes = new TextEncoder().encode(JSON.stringify(detail)).length;
     expect(bytes).toBeLessThan(DETAIL_MAX_BYTES / 4);
+  });
+});
+
+describe('a failed run says why (AECI-2326)', () => {
+  // The 2026-12-02 run: every capture key written, one re-check key failed. The
+  // email said "failed without a reason" because nothing carried the key's error.
+  const cleanRecheck: MetricsRecheckResult = {
+    status: 'ok',
+    corrections: [],
+    refusals: [],
+    uncoveredDays: [],
+    metrics: [],
+  };
+  const oneKeyFailed: MetricsRecheckResult = {
+    ...cleanRecheck,
+    window: { fromDay: '2026-10-29', toDay: '2026-11-30', days: 33 },
+    metrics: [
+      { metric: 'traffic.page_views_human', status: 'written', durationMs: 5 },
+      {
+        metric: 'traffic.unique_visitors',
+        status: 'failed',
+        durationMs: 5,
+        error: 'D1_ERROR: internal error',
+      },
+    ],
+  };
+
+  it('summarizeRecheck lists each failed key with its error', () => {
+    const summary = summarizeRecheck(oneKeyFailed);
+    expect(summary.failedKeys).toBe(1);
+    expect(summary.failures).toEqual([
+      { metric: 'traffic.unique_visitors', error: 'D1_ERROR: internal error' },
+    ]);
+  });
+
+  it('summarizeRecheck leaves `failures` off a clean run', () => {
+    expect(summarizeRecheck(cleanRecheck)).not.toHaveProperty('failures');
+  });
+
+  it('summarizeRecheck bounds the failure listing', () => {
+    const many: MetricsRecheckResult = {
+      ...cleanRecheck,
+      metrics: Array.from({ length: RECHECK_DETAIL_MAX_ENTRIES + 3 }, () => ({
+        metric: 'traffic.page_views_human' as const,
+        status: 'failed' as const,
+        durationMs: 0,
+        error: 'e',
+      })),
+    };
+    const summary = summarizeRecheck(many);
+    expect(summary.failedKeys).toBe(RECHECK_DETAIL_MAX_ENTRIES + 3);
+    expect(summary.failures).toHaveLength(RECHECK_DETAIL_MAX_ENTRIES);
+  });
+
+  it('names the failed re-check key and its error', () => {
+    expect(snapshotFailureReason([], oneKeyFailed)).toBe(
+      '1 re-check key failed: traffic.unique_visitors (D1_ERROR: internal error)',
+    );
+  });
+
+  it('names a failed capture key, a failed re-check and failed keys together', () => {
+    const reason = snapshotFailureReason(
+      [
+        { metric: 'catalog.products_promoted', status: 'written', value: 1, durationMs: 1 },
+        { metric: 'queue.reviews_pending', status: 'failed', durationMs: 1, error: 'boom' },
+      ],
+      { ...cleanRecheck, status: 'failed', reason: 'probe failed' },
+    );
+    expect(reason).toBe(
+      '1 snapshot metric failed: queue.reviews_pending (boom). re-check failed: probe failed',
+    );
+  });
+
+  it('is undefined when nothing failed, including a refusal', () => {
+    expect(
+      snapshotFailureReason(
+        [{ metric: 'catalog.products_promoted', status: 'written', value: 1, durationMs: 1 }],
+        { ...cleanRecheck, status: 'skipped', reason: 'too many days moved' },
+      ),
+    ).toBeUndefined();
+  });
+
+  it('caps the reason, which also keys the email dedupe', () => {
+    const reason = snapshotFailureReason([], {
+      ...cleanRecheck,
+      metrics: Array.from({ length: 30 }, () => ({
+        metric: 'traffic.page_views_bot' as const,
+        status: 'failed' as const,
+        durationMs: 0,
+        error: 'y'.repeat(100),
+      })),
+    });
+    expect(reason).toHaveLength(SNAPSHOT_FAILURE_REASON_MAX_CHARS);
   });
 });

@@ -114,6 +114,34 @@ describe('startJobRun / finishJobRun', () => {
     );
   });
 
+  it('reports the D1 cause of a failed write, not the params dump (AECI-2326)', async () => {
+    const sink = vi.fn();
+    const handle = await startJobRun(t.db, 'metrics-snapshot', AT);
+    breakTable();
+
+    await finishJobRun(
+      handle,
+      {
+        outcome: 'failed',
+        detail: {
+          job: 'metrics-snapshot',
+          day: '2026-12-01',
+          durationMs: 1,
+          written: 0,
+          failed: 0,
+          metrics: [],
+          reason: 'x'.repeat(5000),
+        },
+        finishedAt: DONE,
+      },
+      sink as JobRunSink,
+    );
+    const reason = (sink.mock.calls[0]?.[0] as { reason?: string }).reason ?? '';
+    expect(reason).toMatch(/no such table/i);
+    expect(reason).not.toContain('params:');
+    expect(reason).not.toContain('xxxx');
+  });
+
   it('reports a successful write too — an always-on series is what tells a broken recorder from an idle one', async () => {
     const sink = vi.fn();
     const handle = await startJobRun(t.db, 'waf-poll', AT, sink as JobRunSink);

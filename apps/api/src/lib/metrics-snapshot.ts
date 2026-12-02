@@ -69,6 +69,7 @@ import { and, eq, gte, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { readArrivalCfCoverage } from './arrival-coverage';
+import { errorReason } from './error-reason';
 import {
   claims,
   connectorEvidencedPairs,
@@ -101,9 +102,10 @@ import { OPERATOR_PAIR_LOOKBACK_DAYS } from './page-view-predicates';
 import { COUNTED_REVIEW_STATUS } from './recompute-counts';
 import { computeSeoLanes, readReindexLane, type ReindexLane, type SeoLaneSet } from './seo-queue';
 
-/** Error text, however the throw was shaped. */
+/** Error text, however the throw was shaped: the D1 cause first, never
+ *  Drizzle's params dump (AECI-2326). */
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorReason(error);
 }
 
 /** `promotion_status` value marking a row live — what `POST /api/promote` writes. */
@@ -448,7 +450,7 @@ async function snapshotOneMetric(
     await upsertMetric(db, day, metric, value, now);
     return { status: 'written', value };
   } catch (error) {
-    return { status: 'failed', error: error instanceof Error ? error.message : String(error) };
+    return { status: 'failed', error: messageOf(error) };
   }
 }
 
@@ -957,21 +959,80 @@ export type MetricsRecheckSummary = {
   refused: number;
   uncovered: number;
   failedKeys: number;
+  /** Each failed key and its error, so the run says WHY it went red (AECI-2326).
+   *  Bounded like the listings below. Absent when no key failed, which keeps
+   *  older rows and clean runs the same shape. */
+  failures?: RecheckKeyFailure[];
   corrections: SnapshotCorrection[];
   refusals: SnapshotRefusal[];
   reason?: string;
 };
 
+/** One failed re-check key, as `job_runs.detail` and the alert carry it. */
+export type RecheckKeyFailure = { metric: SnapshotWrittenMetricKey; error: string };
+
+function recheckKeyFailures(result: MetricsRecheckResult): RecheckKeyFailure[] {
+  return result.metrics
+    .filter((m) => m.status === 'failed')
+    .map((m) => ({ metric: m.metric, error: m.error ?? 'no error recorded' }));
+}
+
 export function summarizeRecheck(result: MetricsRecheckResult): MetricsRecheckSummary {
+  const failures = recheckKeyFailures(result);
   return {
     status: result.status,
     ...(result.window ? { window: result.window } : {}),
     corrected: result.corrections.length,
     refused: result.refusals.length,
     uncovered: result.uncoveredDays.length,
-    failedKeys: result.metrics.filter((m) => m.status === 'failed').length,
+    failedKeys: failures.length,
+    ...(failures.length > 0 ? { failures: failures.slice(0, RECHECK_DETAIL_MAX_ENTRIES) } : {}),
     corrections: result.corrections.slice(0, RECHECK_DETAIL_MAX_ENTRIES),
     refusals: result.refusals.slice(0, RECHECK_DETAIL_MAX_ENTRIES),
     ...(result.reason ? { reason: result.reason } : {}),
   };
+}
+
+/** The longest reason {@link snapshotFailureReason} returns. The alert email shows
+ *  it whole and keys its once-a-day dedupe on it. */
+export const SNAPSHOT_FAILURE_REASON_MAX_CHARS = 1000;
+
+/**
+ * Why a metrics-snapshot run is `failed`, in one line, or `undefined` when nothing
+ * failed (AECI-2326).
+ *
+ * Before this the run's `detail` had no `reason`, so the `cron-job-failed-alert`
+ * email said the job "reported failed without a reason" and pointed at a
+ * `job_runs` row that a D1 blip had also failed to finish. Naming each failed key
+ * and its error puts the whole story in the email itself.
+ */
+export function snapshotFailureReason(
+  primary: readonly SnapshotKeyOutcome[],
+  recheck: MetricsRecheckResult,
+): string | undefined {
+  const describe = (failures: readonly { metric: string; error?: string }[]): string =>
+    failures.map((f) => `${f.metric} (${f.error ?? 'no error recorded'})`).join('; ');
+  const parts: string[] = [];
+  const primaryFailed = primary.filter((m) => m.status === 'failed');
+  if (primaryFailed.length > 0) {
+    parts.push(
+      `${primaryFailed.length} snapshot metric${primaryFailed.length === 1 ? '' : 's'} failed: ` +
+        describe(primaryFailed),
+    );
+  }
+  if (recheck.status === 'failed') {
+    parts.push(`re-check failed: ${recheck.reason ?? 'no reason recorded'}`);
+  }
+  const recheckFailed = recheckKeyFailures(recheck);
+  if (recheckFailed.length > 0) {
+    parts.push(
+      `${recheckFailed.length} re-check key${recheckFailed.length === 1 ? '' : 's'} failed: ` +
+        describe(recheckFailed),
+    );
+  }
+  if (parts.length === 0) return undefined;
+  const reason = parts.join('. ');
+  return reason.length <= SNAPSHOT_FAILURE_REASON_MAX_CHARS
+    ? reason
+    : `${reason.slice(0, SNAPSHOT_FAILURE_REASON_MAX_CHARS - 1)}…`;
 }

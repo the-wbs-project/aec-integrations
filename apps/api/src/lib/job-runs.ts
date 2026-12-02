@@ -34,6 +34,7 @@ import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { jobRuns } from '../db/schema';
+import { errorReason } from './error-reason';
 import type { AlgoliaIndexDrift } from './algolia-drift';
 import type { EntityOrphanResult } from './algolia-orphans';
 import type { IndexEntityResult } from './algolia-sync';
@@ -300,6 +301,9 @@ export type JobRunDetail =
       /** The AECI-827 trailing re-check (ADR 0027), bounded — see
        *  `RECHECK_DETAIL_MAX_ENTRIES`. Absent when the pass did not run at all. */
       recheck?: MetricsRecheckSummary;
+      /** Present only on a failed run: which metrics or re-check keys failed and
+       *  why (AECI-2326). The failure email shows it as the reason. */
+      reason?: string;
     }
   | { job: 'moderation-snapshot'; pendingCount: number; oldestPendingAgeHours: number }
   | ({
@@ -735,8 +739,11 @@ export interface LegalRetentionTableDetail extends RetentionPrunedTableDetail {
  */
 export const DETAIL_MAX_BYTES = 64 * 1024;
 
+/** The error's cause chain and failed statement, without Drizzle's params dump
+ *  (AECI-2326). A bookkeeping write's params are its whole `detail`, so the bare
+ *  message buried the D1 error that said why the write failed. */
 function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorReason(error);
 }
 
 /**
