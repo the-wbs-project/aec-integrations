@@ -32,6 +32,7 @@ import type { AuthzVariables } from '../lib/authz';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext } from '../test/helpers';
 import { seedLicense } from '../test/licenses';
+import { authoredHashesOnCreate, authoredValueHash } from '../lib/vendor-provenance';
 import {
   createGetRemovalElectionHandler,
   createRemovalElectionHandler,
@@ -362,5 +363,65 @@ describe('POST: a value AECi hid (AECI-1238 §11d.7)', () => {
       .where(eq(auditLog.action, 'product.field_hide_cleared'));
     expect(cleared).toHaveLength(1);
     expect(cleared[0]).toMatchObject({ entityId: PRODUCT, productId: PRODUCT, vendorId: VENDOR });
+  });
+});
+
+// AECI-1912: the proof a vendor wrote a field is kept on the record, so the election keeps
+// working after the four-year audit prune (ADR 0058) has removed every audit row.
+describe('POST: the proof on the record, with no audit history (AECI-1912)', () => {
+  async function hashesFor(values: Record<string, string>) {
+    await t.db
+      .update(products)
+      .set({ vendorAuthoredHashes: await authoredHashesOnCreate(values) })
+      .where(eq(products.id, PRODUCT));
+  }
+
+  beforeEach(() => {
+    t.raw.prepare('DELETE FROM audit_log').run();
+  });
+
+  it('blanks a field whose stored value matches the stored hash, and drops its hash', async () => {
+    await hashesFor({
+      description: 'We wrote this.',
+      apiDocsUrl: 'https://acme.example/api',
+      summary: 'Not stored any more.',
+    });
+    const res = await post();
+    expect(((await res.json()) as { removed_fields: string[] }).removed_fields).toEqual([
+      'description',
+      'usefulness',
+      'api_docs_url',
+    ]);
+    const after = await product();
+    expect(after).toMatchObject({
+      description: null,
+      apiDocsUrl: null,
+      // No hash, and no audit row, so not the vendor's.
+      toolIntegrationsUrl: 'https://acme.example/integrations',
+    });
+    // The removed text leaves no fingerprint. A hash for a field it did not blank stays.
+    expect(after.vendorAuthoredHashes).toEqual({
+      summary: await authoredValueHash('Not stored any more.'),
+    });
+  });
+
+  it('leaves a field AECi or promote rewrote after the vendor saved it', async () => {
+    await hashesFor({ description: 'We wrote this.', apiDocsUrl: 'https://acme.example/api' });
+    await t.db
+      .update(products)
+      .set({ description: 'AECi rewrote this.' })
+      .where(eq(products.id, PRODUCT));
+    const res = await get();
+    expect(((await res.json()) as { eligible_fields: string[] }).eligible_fields).toEqual([
+      'usefulness',
+      'api_docs_url',
+    ]);
+  });
+
+  it('offers nothing but the narrative when neither the record nor the audit proves it', async () => {
+    const res = await get();
+    expect(((await res.json()) as { eligible_fields: string[] }).eligible_fields).toEqual([
+      'usefulness',
+    ]);
   });
 });

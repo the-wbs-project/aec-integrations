@@ -14,6 +14,9 @@
 
 import { ListVendorSeatsResponseSchema, VendorMeResponseSchema } from '@aeci/shared';
 import type { CachePurgeMessage } from '@aeci/shared/cache-purge';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,11 +34,13 @@ import {
   taxonomyCategories,
   taxonomyPhases,
   taxonomyTrades,
+  vendorLogoUploads,
   vendorRequests,
   vendors,
 } from '../db/schema';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
+import { authoredValueHash } from '../lib/vendor-provenance';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
 import type { AuthzVariables, SessionLicense } from '../lib/authz';
@@ -1439,5 +1444,83 @@ describe('PATCH /api/vendor/products/:id', () => {
       category_slugs: ['bim'],
     });
     expect(body.product.audience_slugs).toEqual(['architects']);
+  });
+});
+
+// ─── AECI-1912: durable vendor provenance ────────────────────────────────────
+
+describe('PATCH saves keep the vendor provenance on the record (AECI-1912)', () => {
+  const logo = new Uint8Array(readFileSync(join(__dirname, '../test/fixtures/logos/valid.png')));
+  const LOGO_PATH = `/api/logos/${'d'.repeat(64)}`;
+  const uploads = {
+    UPLOADS: {
+      get: vi.fn(async (key: string) =>
+        key === 'd'.repeat(64)
+          ? {
+              size: logo.length,
+              arrayBuffer: async () => Uint8Array.from(logo).buffer,
+              body: new Blob([Uint8Array.from(logo)]).stream(),
+            }
+          : null,
+      ),
+    } as unknown as R2Bucket,
+  };
+  const patchWith = (path: string, body: unknown) =>
+    call(
+      path,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+        headers: { 'content-type': 'application/json' },
+      },
+      AUTH,
+      uploads,
+    );
+  const hashes = async () =>
+    (await t.db.select().from(products).where(eq(products.id, PRODUCT)))[0]!.vendorAuthoredHashes;
+  const uploadList = () => t.db.select().from(vendorLogoUploads);
+
+  it('hashes each authored text a product save writes, and keeps the earlier keys', async () => {
+    const url = `/api/vendor/products/${PRODUCT}`;
+    expect((await patchJson(url, { description: 'New blurb' })).status).toBe(200);
+    expect((await patchJson(url, { api_docs_url: 'https://aps.autodesk.com/revit' })).status).toBe(
+      200,
+    );
+    expect(await hashes()).toEqual({
+      description: await authoredValueHash('New blurb'),
+      api_docs_url: await authoredValueHash('https://aps.autodesk.com/revit'),
+    });
+    // The hash stays out of the audit diff, which records what the vendor sent.
+    expect(JSON.stringify((await auditRows()).map((row) => row.afterState))).not.toMatch(
+      /authored|hash/i,
+    );
+  });
+
+  it('drops the key of a text the vendor clears, and touches no key for an untouched field', async () => {
+    const url = `/api/vendor/products/${PRODUCT}`;
+    await patchJson(url, { description: 'New blurb', api_docs_url: 'https://aps.autodesk.com' });
+    await patchJson(url, { description: null });
+    expect(await hashes()).toEqual({
+      api_docs_url: await authoredValueHash('https://aps.autodesk.com'),
+    });
+    await patchJson(url, { website: 'https://autodesk.example/revit' });
+    expect(Object.keys((await hashes()) ?? {})).toEqual(['api_docs_url']);
+  });
+
+  it('lists a stored logo saved on a product, once, under the saving vendor', async () => {
+    const url = `/api/vendor/products/${PRODUCT}`;
+    expect((await patchWith(url, { logo_url: LOGO_PATH })).status).toBe(200);
+    expect((await patchWith(url, { logo_url: LOGO_PATH })).status).toBe(200);
+    expect(await uploadList()).toEqual([{ vendorId: VENDOR, path: LOGO_PATH }]);
+  });
+
+  it('lists a stored logo saved on the profile, and not a cleared or linked one', async () => {
+    expect((await patchWith('/api/vendor/profile', { logo_url: LOGO_PATH })).status).toBe(200);
+    expect((await patchWith('/api/vendor/profile', { logo_url: null })).status).toBe(200);
+    expect(
+      (await patchWith('/api/vendor/profile', { logo_url: 'https://cdn.autodesk.com/a.png' }))
+        .status,
+    ).toBe(200);
+    expect(await uploadList()).toEqual([{ vendorId: VENDOR, path: LOGO_PATH }]);
   });
 });

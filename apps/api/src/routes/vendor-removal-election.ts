@@ -38,6 +38,7 @@ import {
 import { vendorEditHideClears } from '../lib/field-hides';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { ONE_ROW } from '../lib/integration-claims';
+import { authoredColumnsByHash, authoredHashesWithout } from '../lib/vendor-provenance';
 import {
   afterVendorWrite,
   AUDIT_SOURCE,
@@ -112,9 +113,34 @@ async function electionClosesAt(
   return new Date(lastDay + DAY_MS - 1).toISOString();
 }
 
-/** A vendor seat wrote it, and what is stored now is what that seat wrote. Read newest
- *  first, so a later edit by AECi or promote stops the field qualifying. */
+/** A vendor seat wrote it, and what is stored now is what that seat wrote (AECI-1912).
+ *  The proof on the record is the hash in `vendor_authored_hashes`. Until the provenance
+ *  backfill has run on every tier, the audit history counts too: a field either one
+ *  proves qualifies. */
 async function vendorAuthoredColumns(db: Db, productId: string): Promise<Set<string>> {
+  const [byHash, byAudit] = await Promise.all([
+    db.query.products
+      .findFirst({
+        columns: {
+          description: true,
+          summary: true,
+          toolIntegrationsUrl: true,
+          apiDocsUrl: true,
+          vendorAuthoredHashes: true,
+        },
+        where: eq(products.id, productId),
+      })
+      .then((row) => (row ? authoredColumnsByHash(row) : new Set<string>())),
+    vendorAuthoredColumnsFromAudit(db, productId),
+  ]);
+  return new Set<string>([...byHash, ...byAudit]);
+}
+
+/** The audit-history half of {@link vendorAuthoredColumns}. Read newest first, so a later
+ *  edit by AECi or promote stops the field qualifying. Retire it once the backfill in
+ *  `scripts/ops/2026-12-vendor-provenance-backfill/` has run on production: the audit
+ *  rows it reads start to age out in late 2030 (ADR 0058). */
+async function vendorAuthoredColumnsFromAudit(db: Db, productId: string): Promise<Set<string>> {
   const rows = await db
     .select({ action: auditLog.action, after: auditLog.afterState, source: auditLog.metadata })
     .from(auditLog)
@@ -283,6 +309,9 @@ export function createRemovalElectionHandler(
       source: AUDIT_SOURCE,
     });
 
+    const hashesLeft = authoredHashesWithout(fields.map((field) => FIELD_COLUMN[field]));
+    const clearedHashes = hashesLeft ? { vendorAuthoredHashes: hashesLeft } : {};
+
     // A license granted, or a lock set, after the reads above aborts the batch.
     const liveLicense = sql`EXISTS (SELECT 1 FROM ${licenses} WHERE ${licenses.assignedProductId} = ${product.id} AND ${isNull(licenses.endedAt)})`;
     const lockSentinel = fieldsUnlockedSentinel(db, 'product', product.id, fields);
@@ -293,7 +322,8 @@ export function createRemovalElectionHandler(
       ...(lockSentinel ? [lockSentinel] : []),
       db
         .update(products)
-        .set({ ...blank, updatedAt: now })
+        // AECI-1912: the removed text's hashes go too, so nothing of it stays.
+        .set({ ...blank, ...clearedHashes, updatedAt: now })
         .where(eq(products.id, product.id)),
       auditInsert(db, vendorAuditEntry(c, entry)),
       ...hideClear.stmts,

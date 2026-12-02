@@ -330,6 +330,7 @@ create table products (
   -- Narrative content
   usefulness text, -- JSON: slug-based {audiences,phases} narrative; shape in API_CONTRACTS §5.1
   usefulness_source text, -- NULL: promote-owned; vendor/admin: locally managed (AECI-963)
+  vendor_authored_hashes text, -- AECI-1912 (0144): JSON {column: sha256 of the value a vendor last saved}. Bare ADD COLUMN, no CHECK
 
   -- Classification
   product_role text not null default 'application' check (product_role in ('application', 'connector', 'hybrid')),
@@ -428,6 +429,20 @@ Not indexed: it is read with the row, never filtered on.
 | `managed_ended_at` | the product loses its last live license: an end, or an early unassign, which dates it at the unassign | a live license reaches it |
 
 A stamp moves only on a real change, so an unchanged resend leaves it. The vendor writers are `PATCH /api/vendor/products/:id` and the shared product insert behind the owner's create and a proposal accept. AECi corrections, including a facet lock's trim of `usefulness`, never stamp. Stamps stay out of the audit before and after, as `updated_at` does. `managed_ended_at` is written by the license builders in the license's own batch (`reconcileManagedMirror`, `lib/license.ts`). It pins `updated_at`, so a plan event never reaches the Algolia watermark or a public sort. A carried product does not move. The §13.4 firewall bars ranking from all four, and `plan_end_mirror_drift` compares the mirror with `licenses`. The backfill is `scripts/ops/2026-11-field-caption-backfill/`.
+
+**Vendor-authored hashes (AECI-1912, migration `0144_vendor_provenance.sql`).** `vendor_authored_hashes` is JSON that maps a column name to the SHA-256 of the value a vendor seat last saved there. The keys are `description`, `summary`, `tool_integrations_url` and `api_docs_url`. It holds no copy of the text. The vendor product edit and the vendor create write it in the same batch as the save, with `json_set` and `json_remove` in SQL so two saves keep each other's keys. A save that clears a field drops its key. The removal election reads it (`STAGE_2_5_SPEC.md` §12.2): a field is the vendor's while the hash of the stored value matches, so any AECi or promote write ends that with no write here. The election drops the keys of the fields it blanks. It stays out of the audit before and after state. The helpers are `apps/api/src/lib/vendor-provenance.ts`. The column must stay a bare `ADD COLUMN` (`docs/migrations.md` §0). Until the backfill in `scripts/ops/2026-12-vendor-provenance-backfill/` has run on production, the election also reads the audit history.
+
+### 4.2a `vendor_logo_uploads` (AECI-1912, migration 0144)
+
+```sql
+create table vendor_logo_uploads (
+  vendor_id text not null,
+  path text not null, -- '/api/logos/<64 hex>', a stored upload this vendor seat saved
+  primary key (vendor_id, path)
+);
+```
+
+One row per stored logo a vendor seat saved: the profile edit, the product edit and the vendor create each insert it with `INSERT OR IGNORE` in the save's own batch. A cleared logo or an HTTPS link writes nothing. The brand asset removal job reads it to find a vendor's replaced uploads after its claim ends (`STAGE_2_5_SPEC.md` §11, ADR 0051). It carries **no FK**, so a `vendors` recreate cannot cascade it away, and nothing deletes from it: a row whose object is already gone costs one no-op R2 delete. It is a derived record of audited edits, exempt from audit rows (ADR 0022 consolidated list). Admin uploads are not listed, because they are AECi's.
 
 ### 4.3 `integrations`
 

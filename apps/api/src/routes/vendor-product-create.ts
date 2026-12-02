@@ -72,6 +72,7 @@ import { isReleaseRaceError } from '../lib/license-release-requests';
 import { listingChangedError, prepareHiddenProductInsert } from '../lib/listing-hide';
 import { openProposalsFor, proposalVendorOwnedSentinel } from '../lib/product-proposals';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
+import { authoredHashesOnCreate, logoUploadInsert } from '../lib/vendor-provenance';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { assertStoredLogo } from './logos';
 import { generateSlug, isSlugUniqueViolation } from './promote';
@@ -194,6 +195,15 @@ export function createCreateVendorProductHandler(
       actor: { actorId: session.userId, actorType: auditActorType(session) },
     });
 
+    // AECI-1912: the vendor wrote this text, so its hashes go on the record. The logo goes
+    // on the vendor's upload list. Both in the same batch as the insert.
+    const authoredHashes = await authoredHashesOnCreate({
+      description: payload.description,
+      summary: payload.summary,
+    });
+    const logoUpload =
+      payload.logo_url !== undefined ? logoUploadInsert(db, vendorId, payload.logo_url) : null;
+
     const stmts: BatchStmt[] = [
       proposalVendorOwnedSentinel(db, vendorId),
       ...planProductInsert(db, {
@@ -208,12 +218,14 @@ export function createCreateVendorProductHandler(
           ...(payload.logo_url !== undefined
             ? { logoUrl: payload.logo_url, logoSource: 'vendor' as const }
             : {}),
+          ...(authoredHashes ? { vendorAuthoredHashes: authoredHashes } : {}),
           ...hidden.columns,
         },
         links: [{ vendorId, isPrimary: true }],
         terms: { categories: categoryTerms, audiences: [], phases: [], trades: [], hosts: [] },
       }),
       ...hidden.stmts,
+      ...(logoUpload ? [logoUpload] : []),
       auditInsert(db, vendorAuditEntry(c, audit)),
       // AECI-2257: the new product's category joins move the stored term counts.
       ...taxonomyCountRecomputeStmts(db),
