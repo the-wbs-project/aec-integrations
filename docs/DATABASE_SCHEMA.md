@@ -4030,9 +4030,9 @@ Two consequences of the queue to know when reading the table:
 | `page_views_asn_idx` | `DISTINCT cf_asn` for the ASN registry | 7 statements scan |
 | `page_views_operator_pair_idx` | the `NOT_INTERNAL` retro-join | 118 statements, up to +179 ms each |
 | `page_views_crawl_path_idx` | the crawler report (`INDEXED BY`) | the statement fails |
-| `page_views_dedupe_key_idx`, `…_partial_idx` | the dedupe probe and the UNIQUE guard | correctness |
+| `page_views_dedupe_key_partial_idx` | the dedupe probe and the UNIQUE guard. The full `page_views_dedupe_key_idx` beside it was dropped by AECI-2269 (migration 0145) | correctness |
 
-`page_views_country_idx` was dropped: its 19 readers re-planned onto `page_views_bot_idx` with no scan and no measurable cost. Index entries written per insert on the synthetic table: 7.68 before, 7.13 with both dedupe indexes, 6.13 after the full dedupe index is dropped. Production measured 9.3 rows written per insert before (`wrangler d1 insights`, 24 h to 2026-11-28), the table row included. Re-measure after deploy.
+`page_views_country_idx` was dropped: its 19 readers re-planned onto `page_views_bot_idx` with no scan and no measurable cost. Index entries written per insert on the synthetic table: 7.68 before, 7.13 with both dedupe indexes, 6.13 since AECI-2269 dropped the full one. Production measured 9.3 rows written per insert before (`wrangler d1 insights`, 24 h to 2026-11-28), the table row included. Re-measure after deploy.
 
 **Retention: 400 days** (`ADMIN_PANEL_SPEC.md` §7.4 / §13 **D5**), enforced since AECI-584 by the daily 03:00 UTC pruning cron (`apps/api/src/lib/retention-prune.ts`). Note what the number is protecting: storage was never the binding constraint (400 d ≈ 280 MB against D1's 10 GB limit), **irreversibility** is — D1 Time Travel recovers only ~30 days, so a prune past that is permanent, and 400 days is the first window that keeps year-over-year comparison possible. The cron cuts on **whole UTC days** (the cutoff is always a midnight), deletes in bounded chunks paged by `id`, and **refuses to run at all** if any day inside its cut window has no `metrics_daily` row — that aggregate is the only thing in D1 that survives the prune. Since AECI-1228 it also refuses any day the permanent R2 archive has not confirmed: the 03:00 job copies each day to `aeci-page-views-archive-<env>` at 371 days old and keeps it indefinitely (§9.15, ADR 0050). Given the 2026-06-23 data start it deletes nothing until ~2027-07. The window is a config constant (`PAGE_VIEWS_RETENTION_DAYS` in `@aeci/shared`) with an unset `PAGE_VIEWS_RETENTION_DAYS` env override, so it can be shortened without a migration; values below 30 days are ignored.
 
@@ -4419,10 +4419,12 @@ create index page_views_asn_idx on page_views(cf_asn);
 create index page_views_operator_pair_idx
   on page_views(user_agent_hash, cf_asn, created_at)
   where is_operator = 1; -- AECI-683: serves NOT_INTERNAL's operator-pair retro-join
-create unique index page_views_dedupe_key_idx on page_views(dedupe_key); -- AECI-743
--- AECI-2261: the partial twin. Bot and privacy rows carry no key, so they no longer pay
--- an index write for it. The full index above is dropped by a follow-up migration once
--- the code below is on production (expand/contract, docs/migrations.md §3.2).
+-- AECI-743 added a full unique index on dedupe_key. AECI-2261 added this partial twin,
+-- and AECI-2269 (migration 0145) dropped the full one (expand/contract,
+-- docs/migrations.md §3.2). Bot and privacy rows carry no key, so they pay no index write
+-- for it. The insert's untargeted ON CONFLICT DO NOTHING backs onto the partial index. A
+-- targeted ON CONFLICT (dedupe_key), the shape before AECI-2261, fails against it, so
+-- never roll the API Worker back past AECI-2261.
 create unique index page_views_dedupe_key_partial_idx on page_views(dedupe_key) where dedupe_key is not null;
 -- UNIQUE is the load-bearing word. The ingest-side probe (lib/page-view-ingest.ts since AECI-2260) exists
 -- for the `outcome:deduped` metric; it is this constraint, via ON CONFLICT DO NOTHING,

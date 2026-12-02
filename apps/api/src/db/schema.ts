@@ -4433,11 +4433,11 @@ export const pageViews = sqliteTable(
     // SQLite. A targeted clause would have to repeat the WHERE, which Drizzle cannot
     // render for DO NOTHING.
     //
-    // Expand/contract (`docs/migrations.md` §3.2): the AECI-2261 migration adds the partial
-    // index beside the full one, so the Worker still running the old
-    // `ON CONFLICT (dedupe_key)` keeps working while the new one deploys. The full
-    // index is dropped by a follow-up migration once this code is on production.
-    uniqueIndex('page_views_dedupe_key_idx').on(t.dedupeKey),
+    // Expand/contract (`docs/migrations.md` §3.2): the AECI-2261 migration added the
+    // partial index beside the full one, so the Worker still running the old
+    // `ON CONFLICT (dedupe_key)` kept working while the new one deployed. AECI-2269
+    // dropped the full `page_views_dedupe_key_idx` once that code was on production. Code
+    // older than AECI-2261 now fails every insert here, so never roll back past it.
     uniqueIndex('page_views_dedupe_key_partial_idx')
       .on(t.dedupeKey)
       .where(sql`"dedupe_key" IS NOT NULL`),
