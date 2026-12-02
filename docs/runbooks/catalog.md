@@ -581,14 +581,23 @@ absent copy of that vendor's records. It runs only when the tier sends v2
 (`REVIEW_APP_MIRROR_SCHEMA` is `"2"`) and both receiver secrets are set. Otherwise it is
 skipped and reads 0.
 
+**The 04:00 run already re-sent what it could (AECI-1651).** After it counts, the cron
+re-sends each `hash differs` and `no v2 record` vendor as `backfill`. Its note says how many,
+for example `re-sent 4 vendor(s) to repair`. So a page the morning after a deploy that changed
+the record's shape usually needs nothing: wait for the next run, which should read 0. A note
+that ends `not re-sent (this hash was already delivered)` means the review app accepted this
+exact record and still holds another hash. Re-sending will not fix that vendor. Look on the
+review side.
+
 **Read the lines first.** Open `/admin/system`, run the data-quality checks, and read the
-`review_mirror_drift` sample. Each line names the vendor id and one of five causes.
+`review_mirror_drift` sample. Each line names the vendor id and one of five causes. The
+`/admin/system` run only reports. It never re-sends.
 
 | Line says | Meaning | Do |
 |---|---|---|
 | `missing on the review side` | The review app holds no record for this vendor | Read the vendor's ledger ("Ownership records not reaching the review app" above). A `404` there is the unknown-vendor case. Otherwise re-send the vendor |
-| `the review side holds no v2 record` | The review app last accepted a v1 record | Expected once, right after the v2 flip and before the backfill. Afterwards, re-send the vendor |
-| `hash differs` | The review app's v2 record is older than the live state | A mirrored edit did not deliver. Read the ledger, then re-send the vendor |
+| `the review side holds no v2 record` | The review app last accepted a v1 record | Expected once, right after the v2 flip and before the backfill. The 04:00 run re-sends it. If the next run still shows it, read the ledger, then re-send the vendor |
+| `hash differs` | The review app's v2 record is older than the live state | A mirrored edit did not deliver, or the record's shape changed. The 04:00 run re-sends it. If the next run still shows it, read the ledger, then re-send the vendor |
 | `build_failed` | A stored value on this vendor's records violates the v2 contract, so the record cannot be built. The text after it is the builder's error, cut at 200 characters. The queue consumer is retrying this vendor too, and drops it after its last attempt, so nothing reaches the review app | Fix the stored value the error names, then re-send the vendor. Other vendors are still checked, so the rest of the sample is real |
 | `partial` | The review app holds this exact record, but did not apply every part of it. The number is its `skipped` count (AECI-1488). Typical causes are a product it could not bind or an endpoint it does not hold | Do not re-send first: the same record skips the same parts again. Read which parts were skipped on the review side (AECI-1490). Fix the cause there, or on our side if it names a live value. Then re-send the vendor |
 
@@ -622,7 +631,8 @@ it on production starting 2026-10-27. The var is `"2"` there from that deploy on
 3. **Re-send every owned vendor as v2.** Read the queue id, dry-run, then apply with that
    id in place of `QUEUE_ID`. Needs Chris's go-ahead. Run it before the next 04:00 UTC
    data-quality run. Until it lands, every owned vendor's mirror holds a v1 record, so
-   `review_mirror_drift` reads above 0 and the `data-quality-error` alert pages.
+   `review_mirror_drift` reads above 0 and the `data-quality-error` alert pages. That run
+   re-sends them itself since AECI-1651, so a missed step costs one page.
 
 ```bash
 pnpm --filter @aeci/api exec wrangler queues info aeci-ownership-sync-production

@@ -1959,6 +1959,106 @@ describe('checkReviewMirrorDrift', () => {
   it('is an error-severity check in the registry', () => {
     expect(CHECKS.find((c) => c.id === 'review_mirror_drift')?.severity).toBe('error');
   });
+
+  describe('the drift repair (AECI-1651)', () => {
+    const delivery = (vendorId: string, outcome: string, recordHash: string | null) => ({
+      vendorId,
+      reason: 'backfill',
+      attempt: 1,
+      outcome: outcome as 'delivered',
+      recordHash,
+    });
+
+    it('re-sends a stale hash and a v1-only record, and nothing a send cannot fix', async () => {
+      await seedOwned(vid(1), vid(2), vid(3), vid(4), vid(5));
+      const { impl } = versionsFetch({
+        [vid(1)]: { recordHash: HASH_A }, // match
+        [vid(2)]: { recordHash: HASH_B }, // hash differs
+        // vid(3) absent: missing, a PUT would 404
+        [vid(4)]: { recordHash: null }, // v1 only
+        [vid(5)]: { recordHash: HASH_A, skipped: 1 }, // partial: already holds this hash
+      });
+      const resend = vi.fn(async () => {});
+      const out = await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: impl,
+        resend,
+      });
+      expect(resend).toHaveBeenCalledTimes(1);
+      expect(resend).toHaveBeenCalledWith([vid(2), vid(4)]);
+      // Today's run still reports the drift; the repair shows in the note.
+      expect(out.lines).toHaveLength(4);
+      expect(out.note).toBe(
+        'compared 5 owned vendor(s) in 1 read(s); re-sent 2 vendor(s) to repair',
+      );
+    });
+
+    it('does not re-send a hash the ledger shows already delivered, so it cannot loop', async () => {
+      await seedOwned(vid(1), vid(2), vid(3));
+      await t.db.insert(ownershipSyncDeliveries).values([
+        delivery(vid(1), 'delivered', HASH_A), // this hash landed: a re-send changes nothing
+        delivery(vid(2), 'delivered', HASH_B), // an older hash landed: re-send the new one
+        delivery(vid(3), 'exhausted', HASH_A), // this hash never landed: re-send
+      ]);
+      const { impl } = versionsFetch({
+        [vid(1)]: { recordHash: HASH_B },
+        [vid(2)]: { recordHash: HASH_B },
+        [vid(3)]: { recordHash: HASH_B },
+      });
+      const resend = vi.fn(async () => {});
+      const out = await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: impl,
+        resend,
+      });
+      expect(resend).toHaveBeenCalledWith([vid(2), vid(3)]);
+      expect(out.lines).toHaveLength(3);
+      expect(out.note).toBe(
+        'compared 3 owned vendor(s) in 1 read(s); re-sent 2 vendor(s) to repair, ' +
+          '1 not re-sent (this hash was already delivered)',
+      );
+    });
+
+    it('calls nothing when every vendor matches, and still reports when the re-send throws', async () => {
+      await seedOwned(vid(1));
+      const clean = vi.fn(async () => {});
+      const ok = await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: versionsFetch({ [vid(1)]: { recordHash: HASH_A } }).impl,
+        resend: clean,
+      });
+      expect(clean).not.toHaveBeenCalled();
+      expect(ok.note).toBe('compared 1 owned vendor(s) in 1 read(s)');
+
+      const out = await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: versionsFetch({ [vid(1)]: { recordHash: HASH_B } }).impl,
+        resend: vi.fn(async () => {
+          throw new Error('queue down');
+        }),
+      });
+      expect(out.lines).toHaveLength(1);
+    });
+
+    it('chunks the ledger read under the D1 parameter cap', async () => {
+      const ids = Array.from({ length: 205 }, (_, i) => vid(i + 1));
+      await seedOwned(...ids);
+      const held = Object.fromEntries(ids.map((id) => [id, { recordHash: HASH_B }]));
+      await t.db.insert(ownershipSyncDeliveries).values(delivery(ids[204]!, 'delivered', HASH_A));
+      const resend = vi.fn(async () => {});
+      await checkReviewMirrorDrift(t.db, {
+        env: ENV_V2,
+        buildRecord: builder(),
+        fetchImpl: versionsFetch(held).impl,
+        resend,
+      });
+      expect(resend).toHaveBeenCalledWith(ids.slice(0, 204));
+    });
+  });
 });
 
 // ── orchestrator ───────────────────────────────────────────────────────────────

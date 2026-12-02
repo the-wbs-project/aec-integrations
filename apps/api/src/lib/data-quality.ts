@@ -4,7 +4,8 @@
  * Read-only integrity checks over the D1 catalog, run from the 04:00 UTC cron
  * (`scheduled.ts`) and summarised in the email digest (`data-quality-email.ts`).
  * **Report-only** — no auto-remediation; the digest + the per-check Datadog gauge
- * are how humans triage (§23.1).
+ * are how humans triage (§23.1). One exception: on the cron, `review_mirror_drift`
+ * re-sends the vendors whose review copy is stale (AECI-1651, `resendDrifted`).
  *
  * Each check is a pure async fn over an injected surface (the Drizzle `Db`, plus
  * an injected `fetch` for the logo probe and an injected closure for the reused
@@ -268,7 +269,17 @@ export interface ReviewMirrorDriftDeps {
   buildRecord: (db: Db, vendorId: string) => Promise<{ recordHash: string } | null>;
   /** Injected in specs; production is the global `fetch`. */
   fetchImpl?: typeof fetch;
+  /**
+   * The repair (AECI-1651): re-send these vendors' records through the ownership-sync
+   * queue as `backfill`. Only the 04:00 cron wires it (`scheduled.ts`). The admin
+   * `?recompute=1` view leaves it unset, so a dashboard refresh sends nothing (ADR
+   * D8). `undefined` → the check only reports. Must not throw; a throw is swallowed.
+   */
+  resend?: (vendorIds: readonly string[]) => Promise<void>;
 }
+
+/** Vendor ids per ledger read in the repair. D1 caps a statement at 100 parameters. */
+const RESEND_LEDGER_CHUNK = 90;
 
 // ───────────────────────────── individual checks ─────────────────────────────
 // Each returns a CheckFinding so it unit-tests in isolation; the CHECKS registry
@@ -1632,6 +1643,9 @@ export async function checkOwnershipSyncUnknownVendor(db: Db): Promise<CheckFind
  * writes that are not mirrored (a `verified` flip, a count recompute), so a timestamp
  * comparison would page as false drift every day.
  *
+ * When `deps.resend` is wired (the cron only), it then re-sends the stale vendors
+ * (`resendDrifted`, AECI-1651) and says so in the note.
+ *
  * Skipped when the receiver URL or token is unset, or the tier still sends v1
  * (`REVIEW_APP_MIRROR_SCHEMA` is not `"2"`): a v1 tier has no hash to compare. Only a
  * review-side failure (network, timeout, non-2xx, a body that fails the schema) throws,
@@ -1723,15 +1737,19 @@ export async function checkReviewMirrorDrift(
   }
 
   const lines: string[] = [...buildFailed];
+  // The two outcomes a re-send can repair: the review side holds an older record.
+  const repairable = new Map<string, string>();
   for (const [vendorId, hash] of expected) {
     const entry = held.get(vendorId);
     if (!entry) {
       lines.push(`vendor ${vendorId}: missing on the review side`);
     } else if (!entry.recordHash) {
+      repairable.set(vendorId, hash);
       lines.push(
         `vendor ${vendorId}: the review side holds no v2 record (version ${entry.version})`,
       );
     } else if (entry.recordHash !== hash) {
+      repairable.set(vendorId, hash);
       lines.push(
         `vendor ${vendorId}: hash differs (review version ${entry.version} holds ` +
           `${entry.recordHash.slice(0, 12)}, live builds ${hash.slice(0, 12)})`,
@@ -1745,7 +1763,65 @@ export async function checkReviewMirrorDrift(
       );
     }
   }
-  return { lines, note: `compared ${ids.length} owned vendor(s) in ${chunks.length} read(s)` };
+  const note = `compared ${ids.length} owned vendor(s) in ${chunks.length} read(s)`;
+  const repair = deps.resend ? await resendDrifted(db, repairable, deps.resend) : '';
+  return { lines, note: repair ? `${note}; ${repair}` : note };
+}
+
+/**
+ * The drift repair (AECI-1651). A change to the record's shape moves every owned
+ * vendor's hash, and the review side keeps the old one until a re-send. So the cron
+ * re-sends each vendor whose review copy is stale (`hash differs`, or no v2 record).
+ * The check still reports today's drift; the next day's run reads 0.
+ *
+ * The loop guard: a vendor is not re-sent when the ledger shows this exact hash was
+ * already `delivered`. The receiver then took the record and still holds another hash,
+ * so sending it again changes nothing, and the line stays until someone looks. A
+ * delivery that failed is retried on the next day's run, so a vendor is re-sent at most
+ * once a day. `missing`, `partial` and `build_failed` are never re-sent: a send cannot
+ * fix them (the receiver answers 404, already holds this hash, or there is no record).
+ *
+ * Returns the clause for the check's note, or `''` when nothing was repairable.
+ */
+async function resendDrifted(
+  db: Db,
+  repairable: ReadonlyMap<string, string>,
+  resend: (vendorIds: readonly string[]) => Promise<void>,
+): Promise<string> {
+  if (repairable.size === 0) return '';
+  const vendorIds = [...repairable.keys()];
+  const alreadyDelivered = new Set<string>();
+  for (let i = 0; i < vendorIds.length; i += RESEND_LEDGER_CHUNK) {
+    const rows = await db
+      .selectDistinct({
+        vendorId: ownershipSyncDeliveries.vendorId,
+        recordHash: ownershipSyncDeliveries.recordHash,
+      })
+      .from(ownershipSyncDeliveries)
+      .where(
+        and(
+          inArray(ownershipSyncDeliveries.vendorId, vendorIds.slice(i, i + RESEND_LEDGER_CHUNK)),
+          eq(ownershipSyncDeliveries.outcome, 'delivered'),
+          isNotNull(ownershipSyncDeliveries.recordHash),
+        ),
+      );
+    for (const row of rows) {
+      if (row.recordHash === repairable.get(row.vendorId)) alreadyDelivered.add(row.vendorId);
+    }
+  }
+  const toSend = vendorIds.filter((id) => !alreadyDelivered.has(id));
+  if (toSend.length > 0) {
+    try {
+      await resend(toSend);
+    } catch {
+      // `enqueueOwnershipSync` never throws; a test double might. The lines still report.
+    }
+  }
+  const held = alreadyDelivered.size;
+  return (
+    `re-sent ${toSend.length} vendor(s) to repair` +
+    (held > 0 ? `, ${held} not re-sent (this hash was already delivered)` : '')
+  );
 }
 
 /** Longest build error kept on a `build_failed` line; a Zod message can run long. */
