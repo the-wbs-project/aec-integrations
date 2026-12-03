@@ -15,6 +15,8 @@ import {
   type DataObjectOption,
   type UpdateVendorProductInput,
   type VendorProduct,
+  type VendorSharedIntegrationsResponse,
+  type VendorSharedRow,
 } from '@aeci/shared';
 import { PRODUCT_FIELD_CAPABILITIES } from '@aeci/shared/entitlements';
 import { compareText } from '@aeci/shared/text-sort';
@@ -225,6 +227,54 @@ type SaveFailure = 'platform_wide' | 'unknown' | 'no_family' | 'other';
           </fieldset>
         }
 
+        @if (previewShown()) {
+          <!--
+            AECI-2345 (section 14.7b): what the staged list does to the "Through {platform}"
+            lane, from the public page's own match. Read-only; nothing is written.
+          -->
+          <div
+            class="mt-6 rounded-panel border border-(--border-default) bg-(--surface-sunken) p-4 text-sm leading-relaxed"
+            data-testid="data-preview"
+          >
+            @if (preview(); as pv) {
+              <p class="font-semibold text-(--text-primary)">{{ previewHeading() }}</p>
+              @if (pv.added.length === 0 && pv.removed.length === 0) {
+                <p class="mt-1 text-(--text-secondary)" data-testid="data-preview-none">
+                  {{ previewNone() }}
+                </p>
+              }
+              @if (pv.added.length > 0) {
+                <p class="mt-2 text-(--text-primary)" i18n="@@vendor.product.data.preview.added">
+                  Would show:
+                </p>
+                <ul class="mt-1 list-disc space-y-1 ps-5" data-testid="data-preview-added">
+                  @for (row of pv.added; track row.id) {
+                    <li>{{ previewRow(row) }}</li>
+                  }
+                </ul>
+              }
+              @if (pv.removed.length > 0) {
+                <p class="mt-2 text-(--text-primary)" i18n="@@vendor.product.data.preview.removed">
+                  Would no longer show:
+                </p>
+                <ul class="mt-1 list-disc space-y-1 ps-5" data-testid="data-preview-removed">
+                  @for (row of pv.removed; track row.id) {
+                    <li>{{ previewRow(row) }}</li>
+                  }
+                </ul>
+              }
+            } @else if (previewFailed()) {
+              <p class="text-(--text-secondary)" i18n="@@vendor.product.data.preview.error">
+                Could not work out what this change does to your page. You can still save it.
+              </p>
+            } @else {
+              <p class="text-(--text-secondary)" i18n="@@vendor.product.data.preview.loading">
+                Checking what this change does to your page…
+              </p>
+            }
+          </div>
+        }
+
         @if (canEdit() || saved() || saveFailure()) {
           <div [class]="saveBarClass">
             <div [class]="saveStatusClass + ' flex flex-wrap items-center gap-3'">
@@ -376,6 +426,15 @@ export class VendorProductDataEditor {
   );
   private readonly acceptNextPayload = signal(false);
 
+  /** AECI-2345: the save-time preview of a staged list, on a module only. */
+  protected readonly preview = signal<VendorSharedIntegrationsResponse['preview']>(null);
+  protected readonly previewFailed = signal(false);
+  protected readonly previewShown = computed(
+    () => this.product().module_of !== null && this.hasChanges(),
+  );
+  /** Bumped per request, so a late answer for an older draft is dropped. */
+  private previewSeq = 0;
+
   constructor() {
     effect(() => {
       const p = this.product();
@@ -405,6 +464,22 @@ export class VendorProductDataEditor {
 
     // Browser-only, after hydration, as the facet tabs load their taxonomy.
     afterNextRender(() => void this.loadOptions());
+
+    // AECI-2345 (section 14.7b): preview the staged list against the lane, 400ms after
+    // the last change. Reads only; the effect never writes. Runs in the browser only,
+    // because a change needs a click.
+    effect((onCleanup) => {
+      const shown = this.previewShown();
+      const staged = this.diff().data_object_slugs;
+      untracked(() => {
+        this.preview.set(null);
+        this.previewFailed.set(false);
+      });
+      if (!shown || staged === undefined) return;
+      const seq = ++this.previewSeq;
+      const timer = setTimeout(() => void this.loadPreview(seq, staged), 400);
+      onCleanup(() => clearTimeout(timer));
+    });
   }
 
   protected async loadOptions(): Promise<void> {
@@ -415,6 +490,28 @@ export class VendorProductDataEditor {
     } catch {
       this.optionsFailed.set(true);
     }
+  }
+
+  private async loadPreview(seq: number, staged: readonly string[]): Promise<void> {
+    try {
+      const res = await this.api.getSharedIntegrations(this.product().id, staged);
+      if (seq === this.previewSeq) this.preview.set(res.preview);
+    } catch {
+      if (seq === this.previewSeq) this.previewFailed.set(true);
+    }
+  }
+
+  protected previewHeading(): string {
+    const platform = this.product().module_of?.name ?? '';
+    return $localize`:@@vendor.product.data.preview.heading:If you save this list, under "Through ${platform}:PLATFORM:" on your product page:`;
+  }
+
+  protected previewNone(): string {
+    return $localize`:@@vendor.product.data.preview.none:Nothing changes. The same integrations show.`;
+  }
+
+  protected previewRow(row: VendorSharedRow): string {
+    return $localize`:@@vendor.product.data.preview.row:${row.partner.name}:PARTNER:, from the integration filed on ${row.filed_on.name}:FILED_ON:`;
   }
 
   protected rowLabelClass(): string {

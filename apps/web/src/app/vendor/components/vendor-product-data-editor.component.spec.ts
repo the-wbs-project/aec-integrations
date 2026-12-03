@@ -24,16 +24,25 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve));
 describe('VendorProductDataEditor', () => {
   let updateProduct: ReturnType<typeof vi.fn>;
   let getDataObjects: ReturnType<typeof vi.fn>;
+  let getSharedIntegrations: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     updateProduct = vi.fn();
     getDataObjects = vi.fn().mockResolvedValue({ data_objects: [...VENDOR_DATA_OBJECTS_FIXTURE] });
+    getSharedIntegrations = vi.fn();
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         provideHttpClient(),
-        { provide: VendorApi, useValue: { updateProduct, getDataObjects } as Partial<VendorApi> },
+        {
+          provide: VendorApi,
+          useValue: {
+            updateProduct,
+            getDataObjects,
+            getSharedIntegrations,
+          } as Partial<VendorApi>,
+        },
         VendorPortalStore,
       ],
     });
@@ -133,6 +142,56 @@ describe('VendorProductDataEditor', () => {
     expect(el(f).querySelector('[role="alert"]')?.textContent).toContain(
       'shares some of this data with every product',
     );
+  });
+
+  it('previews what a staged list adds to and drops from the lane, before Save (AECI-2345)', async () => {
+    const acumatica = {
+      id: '00000000-0000-4000-8000-000000005303',
+      name: 'Summit Model Coordination ↔ Acumatica',
+      filed_on: MODULE.module_of!,
+      partner: { id: '00000000-0000-4000-8000-000000005313', slug: 'acumatica', name: 'Acumatica' },
+      data_objects: [{ slug: 'drawings', name: 'Drawings' }],
+    };
+    getSharedIntegrations.mockResolvedValue({
+      platform: MODULE.module_of,
+      shown: [],
+      hidden: [],
+      preview: {
+        data_object_slugs: ['drawings', 'punch-lists', 'rfis'],
+        added: [acumatica],
+        removed: [],
+      },
+    });
+    const f = await create(MODULE);
+    expect(el(f).querySelector('[data-testid="data-preview"]')).toBeNull();
+
+    box(f, 'Drawings').click();
+    f.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    await flush();
+    f.detectChanges();
+
+    expect(getSharedIntegrations).toHaveBeenCalledWith(MODULE.id, [
+      'drawings',
+      'punch-lists',
+      'rfis',
+    ]);
+    expect(updateProduct).not.toHaveBeenCalled();
+    const preview = el(f).querySelector('[data-testid="data-preview"]')!;
+    expect(preview.textContent).toContain(
+      'If you save this list, under "Through Summit Model Coordination" on your product page:',
+    );
+    expect(preview.querySelector('[data-testid="data-preview-added"]')?.textContent).toContain(
+      'Acumatica, from the integration filed on Summit Model Coordination',
+    );
+  });
+
+  it('asks for no preview on a platform', async () => {
+    const f = await create(PLATFORM);
+    box(f, 'Drawings').click();
+    f.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(getSharedIntegrations).not.toHaveBeenCalled();
   });
 
   it('reads only when the plan lacks product.listing.edit', async () => {

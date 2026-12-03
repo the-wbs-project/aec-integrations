@@ -10873,9 +10873,50 @@ calling vendor owns it (security review on AECI-2345). A dropped platform takes
 `platform_shared_data_objects` with it. The PATCH checks still read the hidden relation, and a
 `platform_wide` refusal then says "the platform" rather than its name.
 
-> **Specified, not yet built (AECI-2345, second half).** §14.7b adds
-> `GET /api/vendor/products/:id/shared-integrations`, the hidden-row warning. It waits for the lane's
-> match function (AECI-2344).
+#### `GET /api/vendor/products/:id/shared-integrations` (AECI-2345)
+
+The "Through {platform}" lane of a module the vendor owns, the rows a direct row hid, and a
+preview of a staged data list (`STAGE_1_5_SPEC.md` §14.7b). Behind `requireVendor()`, then
+ownership (`404` for a product the vendor does not own, before the query is read). A read, so
+never rate-limited, and outside the `GET /api/vendor/updates` cursor: the portal reads it when the
+Data tab mounts, after a save, and for each staged list. Source:
+`packages/shared/src/api/product-relations.ts`; handler `apps/api/src/routes/vendor-shared-integrations.ts`.
+
+```typescript
+// Query: ?data_object_slugs=a,b  (optional; absent = no preview; empty = preview of clearing)
+export const VendorSharedRowSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().min(1),
+  filed_on: VendorRelatedProductSchema,      // the platform or a sibling
+  partner: VendorRelatedProductSchema,
+  data_objects: z.array(DataObjectTermRefSchema), // the held terms it matched on
+});
+export const VendorSharedIntegrationsResponseSchema = z.object({
+  platform: VendorRelatedProductSchema.nullable(), // null: not a module of a visible platform
+  shown: z.array(VendorSharedRowSchema),           // the lane, as the public page shows it
+  hidden: z.array(VendorSharedRowSchema.extend({ hidden_by_integration_id: z.string().uuid() })),
+  preview: z.object({
+    data_object_slugs: z.array(z.string()),        // the staged effective list, sorted
+    added: z.array(VendorSharedRowSchema),         // would join the lane
+    removed: z.array(VendorSharedRowSchema),       // would leave it
+  }).nullable(),
+});
+```
+
+- **One match.** The candidates come from the lane's own SQL (`platformSharedCandidateQueries`) and
+  the decision from `matchPlatformSharedRows`, the function product detail uses. The portal and the
+  public page cannot disagree.
+- **Two waves.** The first `db.batch` reads the family, both lists and the module's direct rows in
+  both delivered-tier tables (ids only). The second reads the candidates on every term the stored
+  or staged list holds, at most the vocabulary's size in bound parameters.
+- **Effective lists.** Both the stored and the staged list lose the platform's terms first (§14.5),
+  so a staged platform-wide term is dropped, not refused.
+- **Refusals.** `400 VALIDATION_FAILED`, `field: 'data_object_slugs'`: a value that is not a slug,
+  more than 100 values, or (`details.reason: 'unknown'`, `details.slugs`) a slug the vocabulary
+  does not hold.
+- **What it may name.** Only products the public page shows: the lane SQL keeps live rows with no
+  hidden endpoint, and a hidden platform is no family, so the answer is `platform: null`.
+- **Nothing is written,** and nothing is stored, notified or emailed (§14.7b).
 
 #### "Looks right": `POST /api/vendor/profile/review`, `POST /api/vendor/products/:id/review`, `POST /api/vendor/products/:id/integrations/review`
 

@@ -393,6 +393,7 @@ import {
 } from './routes/vendor-thread-by-id';
 import { createListDataObjectsHandler } from './routes/vendor-data-objects';
 import { createListVendorProductConnectorsHandler } from './routes/vendor-connectors';
+import { createVendorSharedIntegrationsHandler } from './routes/vendor-shared-integrations';
 import { createListVendorDeliveredPairsHandler } from './routes/vendor-delivered-pairs';
 import { createVendorConnectorCatalogHandler } from './routes/vendor-connector-catalog';
 import {
@@ -1701,6 +1702,14 @@ authVendor.get(
   '/api/vendor/products/:id/connectors',
   requireVendor(),
   createListVendorProductConnectorsHandler(),
+);
+// AECI-2345 (`STAGE_1_5_SPEC.md` §14.7b): a module's "Through {platform}" lane, the rows
+// a direct row hid, and the preview of a staged data list. A read: ownership-checked,
+// never rate-limited, outside the `/api/vendor/updates` cursor.
+authVendor.get(
+  '/api/vendor/products/:id/shared-integrations',
+  requireVendor(),
+  createVendorSharedIntegrationsHandler(),
 );
 // AECI-2045: on a Sync Service product, the pairs delivered through it that another
 // company owns or nobody owns, for the "record us as the owner" request. A read.

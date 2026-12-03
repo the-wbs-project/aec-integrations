@@ -7,6 +7,8 @@ import {
   REMOVAL_REASON_LABELS,
 } from '@aeci/shared';
 import type {
+  VendorSharedIntegrationsResponse,
+  VendorSharedRow,
   FileVetoObjectionInput,
   RemovalReasonCode,
   VetoObjectionResponse,
@@ -174,6 +176,7 @@ import {
   VENDOR_CONTEST_NOTIFICATIONS_FIXTURE,
   VENDOR_CONTESTS_FIXTURE,
   VENDOR_DATA_OBJECTS_FIXTURE,
+  VENDOR_SHARED_ROWS_FIXTURE,
   VENDOR_ME_FIXTURE,
   VENDOR_PENDING_GRANT_FIXTURE,
   CONTEST_RECEIVED_CLOSED_ON_OWNED,
@@ -1506,6 +1509,46 @@ export class PreviewVendorApi extends VendorApi {
 
   override async listProductVersions(productId: string): Promise<ListProductVersionsResponse> {
     return { versions: clone([...(VENDOR_PRODUCT_VERSIONS_FIXTURE[productId] ?? [])]) };
+  }
+
+  /** AECI-2345: the lane and the hidden rows for the fixture module, matched on the
+   *  one data object each fixture row moves, and a staged list's preview. */
+  override async getSharedIntegrations(
+    productId: string,
+    staged?: readonly string[],
+  ): Promise<VendorSharedIntegrationsResponse> {
+    const product = this.me?.products.find((p) => p.id === productId);
+    if (!product) throw apiError(404, 'NOT_FOUND', 'Product not found');
+    if (!product.module_of) return { platform: null, shown: [], hidden: [], preview: null };
+    const shared = new Set(product.platform_shared_data_objects.map((t) => t.slug));
+    const strip = ({ hiddenBy: _hiddenBy, ...row }: (typeof VENDOR_SHARED_ROWS_FIXTURE)[number]) =>
+      clone(row) as VendorSharedRow;
+    const lane = (held: readonly string[]) =>
+      VENDOR_SHARED_ROWS_FIXTURE.filter(
+        (row) =>
+          row.data_objects.some((d) => held.includes(d.slug)) &&
+          !shared.has(row.data_objects[0]!.slug),
+      );
+    const stored = product.data_object_slugs;
+    const now = lane(stored);
+    const shown = now.filter((row) => row.hiddenBy === null);
+    let preview: VendorSharedIntegrationsResponse['preview'] = null;
+    if (staged) {
+      const next = lane(staged).filter((row) => row.hiddenBy === null);
+      preview = {
+        data_object_slugs: [...staged].filter((s) => !shared.has(s)).sort(),
+        added: next.filter((r) => !shown.some((n) => n.id === r.id)).map(strip),
+        removed: shown.filter((r) => !next.some((n) => n.id === r.id)).map(strip),
+      };
+    }
+    return {
+      platform: { ...product.module_of },
+      shown: shown.map(strip),
+      hidden: now
+        .filter((row) => row.hiddenBy !== null)
+        .map((row) => ({ ...strip(row), hidden_by_integration_id: row.hiddenBy! })),
+      preview,
+    };
   }
 
   override async listProductConnectors(

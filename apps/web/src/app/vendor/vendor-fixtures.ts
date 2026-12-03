@@ -13,6 +13,7 @@
  */
 import type {
   DataObjectOption,
+  VendorSharedRow,
   ListVendorIntegrationsResponse,
   OwnedIntegration,
   ProductVersion,
@@ -731,6 +732,11 @@ export const VENDOR_ME_LARGE_CATALOG_FIXTURE: VendorMeResponse = {
     slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
     name,
     is_primary: i === 0,
+    // AECI-2345: the last product was unlinked from its platform and kept its list, so
+    // the preview shows the leftover-list notice and its "Clear the list" button.
+    ...(i === LARGE_CATALOG_NAMES.length - 1
+      ? { module_of: null, modules: [], platform_shared_data_objects: [] }
+      : {}),
   })),
 };
 
@@ -985,6 +991,58 @@ export const VENDOR_PENDING_SEAT_CLAIMS_FIXTURE: readonly PendingSeatClaim[] = [
  * will reject. Note `issues` is deliberately NOT here: it is one of the five
  * terms the vocabulary holds out, so it is not seeded and would not resolve.
  */
+/**
+ * AECI-2345 (`STAGE_1_5_SPEC.md` §14.7b): the integrations filed on the fixture platform
+ * (Summit Model Coordination) that its module, Summit Field Issues, can show under
+ * "Through Summit Model Coordination". Each carries the one data object it moves, which
+ * the preview fake matches against a list. `hiddenBy` marks a row whose partner already
+ * has a direct row on the module, so ruling 10 hides it; the id is that direct row.
+ */
+export const VENDOR_SHARED_ROWS_FIXTURE: readonly (VendorSharedRow & {
+  hiddenBy: string | null;
+})[] = [
+  {
+    id: '00000000-0000-4000-8000-000000005301',
+    name: 'Summit Model Coordination ↔ Procore',
+    filed_on: {
+      id: '00000000-0000-4000-8000-000000005201',
+      slug: 'summit-model-coordination',
+      name: 'Summit Model Coordination',
+    },
+    partner: { id: '00000000-0000-4000-8000-000000005311', slug: 'procore', name: 'Procore' },
+    data_objects: [{ slug: 'rfis', name: 'RFIs' }],
+    hiddenBy: null,
+  },
+  {
+    id: '00000000-0000-4000-8000-000000005302',
+    name: 'Summit Model Coordination → Bluebeam Revu',
+    filed_on: {
+      id: '00000000-0000-4000-8000-000000005201',
+      slug: 'summit-model-coordination',
+      name: 'Summit Model Coordination',
+    },
+    partner: {
+      id: '00000000-0000-4000-8000-000000005312',
+      slug: 'bluebeam-revu',
+      name: 'Bluebeam Revu',
+    },
+    data_objects: [{ slug: 'punch-lists', name: 'Punch Lists' }],
+    hiddenBy: '00000000-0000-4000-8000-000000005320',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000005303',
+    name: 'Summit Model Coordination ↔ Acumatica',
+    filed_on: {
+      id: '00000000-0000-4000-8000-000000005201',
+      slug: 'summit-model-coordination',
+      name: 'Summit Model Coordination',
+    },
+    partner: { id: '00000000-0000-4000-8000-000000005313', slug: 'acumatica', name: 'Acumatica' },
+    data_objects: [{ slug: 'drawings', name: 'Drawings' }],
+    hiddenBy: null,
+  },
+];
+
 export const VENDOR_DATA_OBJECTS_FIXTURE: readonly DataObjectOption[] = [
   {
     slug: 'models',

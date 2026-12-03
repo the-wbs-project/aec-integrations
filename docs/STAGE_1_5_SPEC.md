@@ -3379,6 +3379,34 @@ what was hidden.
 - **The warning copy names the partner and the record the hidden row is filed on.** It asks the
   vendor to check that the two rows agree.
 
+**As built (AECI-2345, 2026-12-03).** The read, the warning, a save-time preview and a way to
+clear a leftover list.
+
+- **The read** is the route above, contract in `docs/API_CONTRACTS.md`. It reuses
+  `platformSharedCandidateQueries` (`apps/api/src/lib/product-module-read.ts`) and
+  `matchPlatformSharedRows` (`apps/api/src/lib/platform-shared-rows.ts`). There is no second copy
+  of the match or of the public-claim rule. `matchPlatformSharedRows` takes a direct row's id and
+  endpoint ids only (`DirectRowEnds`), so the portal passes ids from both delivered-tier tables.
+- **The warning** sits on the product's Data tab, below the editor, on a module only. One line
+  gives the lane's count: "N integrations show on your product page under "Through {platform}"."
+  When ruling 10 hid a row, a calm portal notice (`aecPortalNotice`) follows, headed "Hidden by
+  your own integrations". It says "Your page already lists an integration with each partner below,
+  so the matching integration filed on {platform} does not show under "Through {platform}". Check
+  that the two rows agree." Each item reads "{partner}: "{row name}", filed on {record}, is hidden
+  because your own row with this partner shows instead." It links "See the hidden row" and "See
+  your row", the two pair pages, each in a new tab.
+- **The preview** is the same read with the staged list. While a module's list has unsaved
+  changes, the editor asks for it 400 ms after the last change and shows: "If you save this list,
+  under "Through {platform}" on your product page:", then "Would show:" and "Would no longer
+  show:" lists of "{partner}, from the integration filed on {record}". With no change to the lane
+  it reads "Nothing changes. The same integrations show." Nothing is written until Save.
+- **A leftover list.** The Data tab also shows on a product with no family link that still stores
+  a list. A notice headed "A data list with no effect" says "{product} is no longer part of a
+  platform, so the data list still on its record does not change its product page. You can clear
+  it." Its "Clear the list" button sends `{ data_object_slugs: [] }`, which §14.7 allows only then.
+- **Visibility.** Every product the read names is one the public page shows, the rule the
+  security review of AECI-2345 set for `VendorProduct`.
+
 ### 14.8 The lane: which rows match
 
 Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§14.5).
