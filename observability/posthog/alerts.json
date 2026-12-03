@@ -217,7 +217,7 @@
         "datadogMonitor": "AECi — Auth sign-in error rate > 30% (15m)",
         "datadogQuery": "sum(last_15m):( sum:aeci.auth.signin{outcome:failed,env:production}.as_count() / sum:aeci.auth.signin{env:production}.as_count() ) * 100 > 30"
       },
-      "runbook": "docs/runbooks/alerts.md — 'Auth sign-in error-rate spike'. Check the `reason` breakdown on the Auth board: link_invalid / missing_code / auth_not_configured point at three different causes."
+      "runbook": "docs/runbooks/alerts.md — 'Auth sign-in error-rate spike'. Check the `reason` breakdown on the Auth board: link_invalid / provider_failed / missing_code / auth_not_configured point at four different causes."
     },
     {
       "key": "toxicity-outage",

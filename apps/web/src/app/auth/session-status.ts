@@ -63,8 +63,8 @@ export class SessionStatus {
 
   /**
    * The identity-provider profile photo, or `null` — which is the **normal**
-   * state, not a failure: only Google sign-ins carry one, and magic-link is the
-   * majority path. Consumers render an initial-letter fallback (AECI-850).
+   * state, not a failure: only Google and LinkedIn sign-ins carry one. Microsoft
+   * sends none, and magic-link is the majority path. Consumers render an initial-letter fallback (AECI-850).
    *
    * Same cache-neutral default and same one-probe origin as `email`, so it can
    * never disagree with the signed-in flag beside it. It also stays `null` for
@@ -76,7 +76,7 @@ export class SessionStatus {
   /**
    * The identity-provider display name, or `null`. `profiles.display_name` (from
    * `GET /api/account`, via `RoleStatus`) is the user-editable name and wins
-   * where both exist; this is the fallback that makes a Google account read as a
+   * where both exist; this is the fallback that makes a provider account read as a
    * person on first sign-in, before they have set anything on `/account`.
    */
   readonly fullName = this._fullName.asReadonly();

@@ -147,7 +147,7 @@ Stage 1.5 shipped the claim spine with **dormant** `vendor_a`/`vendor_b` attesta
 
 3. **Email — Resend replaced Loops (AECI-240).** Every Stage 2 notification (claim approved/denied, conflict alerts, billing receipts) sends through the Resend client `apps/api/src/lib/email.ts` (`docs/email.md`), fail-open, not Loops.
 
-4. **Auth — Supabase is Auth-only (ADR 0017).** One shared Supabase project across all environments; magic link + Google OAuth. `vendor_admin` provisioning is an **app-layer seam** (no `auth.users`↔`profiles` FK, AECI-254) — identical to how the admin role is granted. GDPR erasure remains an app-layer seam (AECI-254).
+4. **Auth — Supabase is Auth-only (ADR 0017).** One shared Supabase project across all environments; magic link + Microsoft, LinkedIn and Google OAuth. `vendor_admin` provisioning is an **app-layer seam** (no `auth.users`↔`profiles` FK, AECI-254) — identical to how the admin role is granted. GDPR erasure remains an app-layer seam (AECI-254).
 
 5. ~~**Real-time — Cloudflare Durable Objects, not a socket server.**~~ **Corrected 2026-08-19 (§8.6 / ADR 0023).** This bullet read §18's "WebSockets/SSE" and concluded that on Workers it is realized with Durable Objects (WebSocket hibernation). That was a translation of §18's assumption, not a decision, and it was **wrong about the destination**: the portal ships **no persistent socket at all**. The drift point that actually survives is narrower and still worth stating — *if* AECi ever needs push, the Workers-native answer is a Durable Object and not a standalone socket server, which is why ADR 0023's re-open trigger names DO WebSockets specifically. See §2.3.
 

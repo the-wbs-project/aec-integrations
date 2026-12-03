@@ -881,30 +881,38 @@ threshold, with a **≥5-attempt floor**. The floor is deliberate: at current vo
 sign-in out of two is 50% and would page.
 **Metric:** `aeci.auth.signin{outcome:failed}` / `aeci.auth.signin` (all) — the failed-completion ratio
 over 15m, `service:aeci-web` (AECI-206). `attempts = sum over outcomes`; failure `reason` ∈
-`link_invalid` / `missing_code` / `auth_not_configured`. The user lands on `/auth/login?error=<reason>`,
+`link_invalid` / `provider_failed` / `missing_code` / `auth_not_configured`. The user lands on `/auth/login?error=<reason>`,
 which shows a notice for each reason (AECI-1100), so a report of "it said my link expired" is `link_invalid`.
+A cancelled or refused Microsoft, LinkedIn or Google sign-in is `provider_failed` (AECI-2251, AECI-2252).
 
 **What it means:** A high share of sign-in *completions* at `/auth/callback` are failing. This is the
 **SSR Worker** (`apps/web`), not the API. It is usually a config/provider problem, not user error:
-a broken callback/redirect URL, a misconfigured or paused Supabase project, or a Google OAuth outage.
+a broken callback/redirect URL, a misconfigured or paused Supabase project, or an outage or credential problem at Microsoft, LinkedIn or Google.
 (Browser-side *initiation* — the magic-link send and the OAuth redirect-out — is a deferred RUM signal,
 so a user who never returns to the callback isn't counted here.)
 
 **First checks**
 
 1. Which method / reason? Pivot the "AECi Phase 5 — Auth/Reviews" dashboard sign-in widgets by `method`
-   (`google` / `magic_link`) and `reason`. A `google`-only spike points at OAuth (provider / client-id /
-   redirect-URI); a both-methods spike points at the callback handler or Supabase project itself.
+   (`google` / `microsoft` / `linkedin` / `magic_link`) and `reason`. A spike on one provider points at that
+   provider (client id, secret, redirect URI); a spike on every method points at the callback handler or
+   Supabase project itself. A `microsoft`-only spike that starts on one date is the client secret expiring
+   (the expiry is recorded in `docs/environments.md`, "Deployed Supabase Auth: Microsoft and LinkedIn providers").
 2. Read the failures: the logs, `service:aeci-web` around `/auth/callback`.
    - `reason:auth_not_configured` → the env has no Supabase config (`window.__AECI_SUPABASE__` / the
      server client). Check the SSR Worker's Supabase vars/secrets for that env.
-   - `reason:link_invalid` → expired/reused magic link, user-denied OAuth, or a failed PKCE
-     `exchangeCodeForSession` (clock skew, a rotated Supabase anon key, a redirect-URI mismatch).
+   - `reason:link_invalid` → an expired or reused magic link, or a failed PKCE `exchangeCodeForSession`
+     on an emailed link (clock skew, a rotated Supabase anon key, a redirect-URI mismatch).
+   - `reason:provider_failed` → a Microsoft, LinkedIn or Google sign-in the person cancelled, a provider
+     that refused, an account that shared no email address, or a failed code exchange on a provider
+     sign-in. A steady trickle is people cancelling. A spike on one `method` is a provider or credential
+     problem. Check the provider is still on with the `/authorize` curl in `docs/environments.md`
+     (302 is on, 400 is off) and, for `microsoft`, whether the client secret has expired.
    - `reason:missing_code` → callers hitting `/auth/callback` with no `code` (a broken redirect URL or a
      crawler) — confirm the configured Supabase redirect URLs match the deployed origin.
 3. Recent deploy? Correlate with `GET /_version` on the SSR Worker — an `apps/web` auth change
    (`auth.service.ts` / `auth-callback.ts`) or a changed redirect URL lines up with the step-change.
-4. Provider/platform: check Google Cloud OAuth consent/credentials and https://status.supabase.com.
+4. Provider/platform: check the Google Cloud OAuth consent and credentials, the Microsoft Entra app registration and its secret expiry, the LinkedIn app, and https://status.supabase.com.
 
 **Escalation:** a sustained spike not explained by a single expired-link burst is page-worthy — sign-in
 is the gate to every authenticated write (reviews, account, admin). Capture a failing `reason` from the

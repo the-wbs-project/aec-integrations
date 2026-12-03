@@ -823,7 +823,7 @@ describe('docs manifest', () => {
     // DELETE /api/account anonymizes reviews and clears the firm.
     expect(data).toContain('Your reviews stay, with no link to you.');
     const signIn = textOf('account', 'signing-in');
-    expect(signIn).toContain('Continue with Google');
+    expect(signIn).toContain('Sign in with Google');
     expect(signIn).toContain('Email me a sign-in link');
   });
 

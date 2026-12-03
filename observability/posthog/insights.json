@@ -328,7 +328,7 @@
       "previousNames": ["AECi — Auth — sign-ins by method and outcome"],
       "dashboard": "AECi — Sign-ins, reviews and moderation",
       "dashboardKey": "auth-reviews-moderation",
-      "description": "Completed sign-in attempts split by method (emailed link or Google) and outcome, with the reason attached to failures. Counts completions only: someone who asks for a link and never clicks it does not appear here at all.",
+      "description": "Completed sign-in attempts split by method (emailed link, Microsoft, LinkedIn or Google) and outcome, with the reason attached to failures. Counts completions only: someone who asks for a link and never clicks it does not appear here at all.",
       "notes": "Datadog parity: 'Sign-ins by outcome' + 'Sign-ins by method', merged. Emitted from the SSR Worker at /auth/callback, so these rows carry service=aeci-web, NOT aeci-api. 'Attempts' = the sum over outcomes (one per sign-in COMPLETION); browser-side initiation is not counted.",
       "tags": ["aeci", "managed-by:aeci-647", "aeci-key:auth-signins"],
       "display": "ActionsTable",
