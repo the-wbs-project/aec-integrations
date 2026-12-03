@@ -111,7 +111,17 @@
     <div [class]="accountRowClass">
       <dt [class]="labelClass" i18n="@@admin.vendors.billing.account.stripe">Stripe customer</dt>
       <dd [class]="accountValueClass" class="font-mono text-t-13">
-        @if (a.stripe_customer_id) { {{ a.stripe_customer_id }} } @else {
+        @if (a.stripe_customer_id) { @if (a.stripe_dashboard_url) {
+        <!-- AECI-1951: the customer in this tier's Stripe account, live or sandbox. -->
+        <a
+          [href]="a.stripe_dashboard_url"
+          target="_blank"
+          rel="noopener noreferrer"
+          [class]="inlineLinkClass"
+          data-testid="billing-stripe-link"
+          >{{ a.stripe_customer_id }} <aec-new-tab-icon
+        /></a>
+        } @else { {{ a.stripe_customer_id }} } } @else {
         <span class="text-(--text-tertiary)" aria-hidden="true">&ndash;</span>
         <span class="sr-only" i18n="@@admin.vendors.billing.account.stripeNone"
           >No Stripe customer</span

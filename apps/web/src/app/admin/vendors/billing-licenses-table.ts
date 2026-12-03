@@ -35,6 +35,7 @@ import {
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
 import { seatLabel } from '../seat-label';
 import { VENDOR_INLINE_LINK_CLASS, VENDOR_PANEL_CLASS } from './vendor-console-classes';
+import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 import {
   CONSOLE_FAILED_TEXT_CLASS,
   CONSOLE_LOAD_FAILED_CLASS,
@@ -302,7 +303,7 @@ export function toBillingLicenseRow(
 @Component({
   selector: 'aec-billing-licenses-table',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AecButton, Chip, NgTemplateOutlet, RouterLink],
+  imports: [AecButton, Chip, NewTabIcon, NgTemplateOutlet, RouterLink],
   // The vendor page's panel stack (`VENDOR_PANEL_STACK_CLASS`): 24px under the tab row
   // and between panels. On the host, so the plural messages keep their source depth.
   host: { class: 'mt-6 grid gap-6' },

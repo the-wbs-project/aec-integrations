@@ -120,6 +120,17 @@ three workflows and the four wrangler var blocks in step.
 | **Demo** | aeci-demo sandbox | `STRIPE_SECRET_KEY_DEMO`, `STRIPE_WEBHOOK_SECRET_DEMO` (`promote-to-demo.yml`) | `"true"` for sandbox checkout |
 | **Production** | live account | `STRIPE_SECRET_KEY_PRODUCTION`, `STRIPE_WEBHOOK_SECRET_PRODUCTION` (`promote-to-prod.yml`) | `"false"` |
 
+**The Dashboard account id (AECI-1951).** `STRIPE_DASHBOARD_ACCOUNT_ID` is a plain wrangler var,
+not a secret, declared in all four API var blocks. It holds the tier's sandbox account id
+(`acct_…`) so the admin billing tab links a customer at
+`https://dashboard.stripe.com/{acct}/test/customers/{id}` (`apps/api/src/lib/stripe-dashboard.ts`).
+Production ignores it and links the live account. All four are empty today. While empty, staging,
+local and demo link `/test/customers/{id}`, which opens the right customer only when the operator
+is signed in to that tier's sandbox. ⚠️ **Operator step:** read each sandbox's id with
+`GET https://api.stripe.com/v1/account` using that sandbox's key, and set the staging id in the
+base and `staging` blocks and the demo id in the `demo` block. `stripe-secrets-ci.spec.ts` checks
+each block declares it, empty or an `acct_` id.
+
 **The key is a restricted key (AECI-1985, 2026-11-20).** Each tier's `STRIPE_SECRET_KEY` is
 the account's restricted key (`rk_test_…` or `rk_live_…`), named `aeci-api-staging`,
 `aeci-api-demo` and `aeci-api-production` in the Dashboard. It is never the account's full

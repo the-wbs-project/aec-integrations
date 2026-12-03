@@ -46,9 +46,13 @@ import {
   groupNotices,
   updateBody,
 } from './dmca-notices';
+import { RECORD_PICKER_DEBOUNCE_MS } from '../console/record-picker';
+import { AdminUsersApi } from '../users/admin-users-api';
+import { AdminVendorsApi } from '../vendors/admin-vendors-api';
 
 const ADMIN = '49dd03ee-1111-4000-8000-000000000001';
 const ACCOUNT = '49dd03ee-1111-4000-8000-000000000002';
+const VENDOR = '49dd03ee-1111-4000-8000-000000000003';
 
 const row = (over: Partial<DmcaNotice> = {}): DmcaNotice => ({
   id: 'n-1',
@@ -152,6 +156,31 @@ async function setup(opts: Opts = {}) {
       provideZonelessChangeDetection(),
       provideRouter([]),
       { provide: AdminDmcaApi, useValue: api },
+      // AECI-1951: the account and vendor type-aheads search the admin lists.
+      {
+        provide: AdminUsersApi,
+        useValue: {
+          listUsers: vi.fn(async () => ({
+            data: [
+              { id: ACCOUNT, display_name: 'Uploader', auth: { email: 'up@x.test' }, seat: null },
+            ],
+            page: 1,
+            perPage: 10,
+            total: 1,
+          })),
+        },
+      },
+      {
+        provide: AdminVendorsApi,
+        useValue: {
+          listVendors: vi.fn(async () => ({
+            data: [{ id: VENDOR, company_name: 'Acme', slug: 'acme' }],
+            page: 1,
+            perPage: 10,
+            total: 1,
+          })),
+        },
+      },
       {
         provide: ActivatedRoute,
         useValue: { snapshot: { queryParamMap: convertToParamMap(opts.query ?? {}) } },
@@ -172,6 +201,21 @@ async function setup(opts: Opts = {}) {
     fixture.detectChanges();
   };
   return { fixture, api, el, rerender };
+}
+
+/** AECI-1951: type into a record picker and choose its first row. */
+async function pick(selector: string, value: string, rerender: () => Promise<void>) {
+  const input = document.querySelector<HTMLInputElement>(selector)!;
+  input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  input.value = value;
+  input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  await rerender();
+  await new Promise((r) => setTimeout(r, RECORD_PICKER_DEBOUNCE_MS + 30));
+  await rerender();
+  const row = document.querySelector<HTMLElement>('[data-record-option]')!;
+  row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  await rerender();
 }
 
 function type(el: HTMLElement, selector: string, value: string) {
@@ -345,6 +389,35 @@ describe('AdminDmcaNotices', () => {
     expect(el.querySelector('[data-testid="dmca-form"]')).toBeNull();
     // "Log a notice" was disabled during the save. It is enabled again in time to take focus.
     expect(document.activeElement?.id).toBe('admin-dmca-new');
+  });
+
+  it('records the account and vendor chosen in the type-aheads, not pasted ids (AECI-1951)', async () => {
+    const { el, api, rerender } = await setup();
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-new"]')!.click();
+    await rerender();
+    // No raw id box is left on the form.
+    expect(el.querySelector('#admin-dmca-account')?.getAttribute('role')).toBe('combobox');
+    await pick('#admin-dmca-account', 'Upl', rerender);
+    await pick('#admin-dmca-vendor', 'Acm', rerender);
+    expect(el.querySelector('[data-testid="dmca-form"]')?.textContent).toContain('Uploader');
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-save"]')!.click();
+    await rerender();
+    expect(api.create).toHaveBeenCalledWith(
+      expect.objectContaining({ account_id: ACCOUNT, vendor_id: VENDOR }),
+    );
+  });
+
+  it('an edit shows the saved account by name, and Remove clears it (AECI-1951)', async () => {
+    const { el, api, rerender } = await setup();
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-edit"]')!.click();
+    await rerender();
+    const chosen = el.querySelector('[data-record-picker-chosen]')!;
+    expect(text(chosen)).toContain('Uploader');
+    el.querySelector<HTMLButtonElement>('[data-record-picker-remove]')!.click();
+    await rerender();
+    el.querySelector<HTMLButtonElement>('[data-testid="dmca-save"]')!.click();
+    await rerender();
+    expect(api.update).toHaveBeenCalledWith('n-1', expect.objectContaining({ account_id: null }));
   });
 
   it('logs an incomplete notice: Save needs no name, contact or material', async () => {
@@ -666,6 +739,6 @@ describe('AdminDmcaNotices on the console recipe (AECI-2128)', () => {
     el.querySelector<HTMLButtonElement>('[data-testid="dmca-save"]')!.click();
     await rerender();
     expect(document.activeElement?.id).toBe('admin-dmca-form-error');
-    expect(text(document.activeElement)).toBe('No account has that id.');
+    expect(text(document.activeElement)).toBe('That account no longer exists. Choose another.');
   });
 });

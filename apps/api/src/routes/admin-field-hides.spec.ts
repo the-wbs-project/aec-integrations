@@ -694,23 +694,25 @@ describe('field_hide_decision_overdue (data quality)', () => {
 
   it('fires on an active hide past decide_due with no status reply, and only then', async () => {
     const set = await hide({ entityType: 'vendor', entityId: VENDOR_A, field: 'phone_number' });
-    expect(await checkFieldHideDecisionOverdue(t.db, EARLY)).toEqual({ lines: [] });
+    expect(await checkFieldHideDecisionOverdue(t.db, EARLY)).toEqual({ lines: [], links: [] });
     const finding = await checkFieldHideDecisionOverdue(t.db, LATE);
     expect(finding.lines).toEqual([
       `vendor ${VENDOR_A} field phone_number: decision was due 2026-11-17T05:00:00.000Z`,
     ]);
+    // AECI-1951: a company's hide links its vendor page, under Values under review.
+    expect(finding.links).toEqual([`/admin/vendors/${VENDOR_A}`]);
     // A status reply answers it.
     await statusReply(set.body.hide.id);
-    expect(await checkFieldHideDecisionOverdue(t.db, LATE)).toEqual({ lines: [] });
+    expect(await checkFieldHideDecisionOverdue(t.db, LATE)).toEqual({ lines: [], links: [] });
   });
 
   it('ignores a cleared hide', async () => {
     const set = await hide({ entityType: 'vendor', entityId: VENDOR_A, field: 'phone_number' });
     await restore(set.body.hide.id);
-    expect(await checkFieldHideDecisionOverdue(t.db, LATE)).toEqual({ lines: [] });
+    expect(await checkFieldHideDecisionOverdue(t.db, LATE)).toEqual({ lines: [], links: [] });
   });
 
   it('is clean on a database with no hides', async () => {
-    expect(await checkFieldHideDecisionOverdue(t.db, LATE)).toEqual({ lines: [] });
+    expect(await checkFieldHideDecisionOverdue(t.db, LATE)).toEqual({ lines: [], links: [] });
   });
 });
