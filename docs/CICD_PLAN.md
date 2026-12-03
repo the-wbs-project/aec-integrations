@@ -864,6 +864,18 @@ Every PR must pass these gates before merge:
 - ✓ Lighthouse scores meet budget (Performance / Accessibility / Best-Practices / SEO ≥ 90 mobile) — **partially enforced** (AECI-188): Accessibility / Best-Practices / SEO / TBT / the `/search` TTFB are error-level on the nightly run and the promote-to-demo gate (§11c); Performance / LCP / CLS / the JS budgets remain advisory pending the perf follow-up (see the note below)
 - ✓ At least one human reviewer approval
 
+**No AI attribution** (2026-12-03). `AGENTS.md` "Git workflow" bans AI attribution lines, and a squash merge copies the PR body into the commit on `main`. `scripts/check-ai-attribution.mjs` fails on the Claude Code tool footer ("Generated with" followed by the tool name) in any case, across line breaks, and in the Markdown link form. It runs in three places:
+
+| Where | Scans | Blocks |
+|---|---|---|
+| Root `pnpm lint`, both lanes of `Lint & typecheck` | every tracked text file | the merge (required check) |
+| [`ai-attribution-check.yml`](../.github/workflows/ai-attribution-check.yml), on PR open, edit and push | the PR title and body | nothing until `PR text has no AI attribution` is made a required check |
+| `Lint & typecheck` on push to `main` | every commit message since the last successful push run of `deploy.yml` | `deploy-staging` |
+
+The push scan does not stop at the pushed commits. A bad commit whose run failed stays in the range of every later push, so a clean follow-up push cannot carry it to staging. With no earlier successful run, or a base off `main`'s line, the scan reads all of `main`'s history. That history was clean on 2026-12-03.
+
+`main`'s history cannot be rewritten, so a bad commit there blocks every deploy. To accept it, set the repo variable `AI_ATTRIBUTION_SCAN_FROM` to its SHA. The scan then starts after that commit.
+
 [`legal-impact-check.yml`](../.github/workflows/legal-impact-check.yml) (2026-10-29) runs on every PR open, edit and push and reads the description for the `**Legal impact:**` line that `.github/pull_request_template.md` supplies. It goes red when the line is missing, still holds the template placeholder, names a verdict other than `none` / `text` / `decision` (trailing punctuation such as `none.` is tolerated), or gives no reason. It judges only the line's shape; whether the verdict is right is the reviewer's job (`docs/CODE_REVIEW_CHECKLIST.md` "Legal documents", `docs/LEGAL_IMPACT_REVIEW.md`). **Not a required check**: a red run is the signal and does not block the merge. The PR body reaches the script only through `env:`.
 
 [`classification-doc-check.yml`](../.github/workflows/classification-doc-check.yml) (AECI-1577) runs on every PR open, edit and push. It goes red when the PR changes a file in `WATCHED_FILES` (`scripts/ci/check-classification-doc.mjs`) and leaves `docs/BOT_TRAFFIC_CLASSIFICATION.md` alone, unless the description has the line `**Classification doc:** no rule impact — <reason>`. It runs apart from `deploy.yml` so that adding the line re-runs it. It has no path filter, so it always reports. **Not a required check**, for the same reason as the legal check. The PR body reaches the script only through `env:`.
