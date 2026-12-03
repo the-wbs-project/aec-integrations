@@ -3295,8 +3295,9 @@ validates and changes nothing.
 data_object_slugs: z.array(termSlug).max(DATA_OBJECT_VOCABULARY_SIZE).optional(),
 ```
 
-`DATA_OBJECT_VOCABULARY_SIZE` is new: the term count of the closed vocabulary, 27 today. The facet
-lists' cap of 10 is too small for a platform.
+`DATA_OBJECT_VOCABULARY_SIZE` is new: the term count of the closed vocabulary. A spec pins it to
+`docs/data-object-vocabulary.json`, so it moves with the vocabulary. The facet lists' cap of 10 is
+too small for a platform.
 
 - **It joins `FACETS` in `apps/api/src/routes/vendor.ts`,** as `trade_slugs` did. That brings the
   join rewrite, the AECI-1382 facet lock and the field-override path with it.
@@ -3313,6 +3314,10 @@ lists' cap of 10 is too small for a platform.
 - **Three refusals,** each a `400 VALIDATION_FAILED` with `field: 'data_object_slugs'`. A slug that
   is not in the vocabulary. On a module, a slug in its platform's list. A product with no family
 link.
+- **One exception to the last refusal** (orchestrator ruling on AECI-2345, 2026-12-03). An unlink
+  leaves the list stored (§14.7a). So a product with no family link may send `[]` while it still
+  stores a list, and the write clears it. A non-empty list, or `[]` with nothing stored, is still
+  refused.
 - **The vendor never sets the link.** A vendor that wants it changed sends a correction request
   through the existing queue (Listing Accuracy Policy, "Requesting a correction"). No new route.
 - **The portal editor shows a data-object picker on a module or a platform only.** A module's
@@ -3329,6 +3334,11 @@ link.
   through that lock. Adding it touches the admin corrections UI, the public caption and the vendor
   notices, so it is a follow-up issue (AECI-2353), not part of this edit. Until then AECi corrects a list by
   editing it in the review app and asking the vendor, or with a promote while the fence is open.
+- **The relation fields never name a hidden product another vendor owns** (security review on
+  AECI-2345). `module_of` and `modules` on `VendorProduct` list a related product only when the
+  public page would show it (`visibleProductWhere`) or the calling vendor owns it. A dropped
+  platform takes `platform_shared_data_objects` with it. The write's checks still read the hidden
+  relation, so a hidden platform's list still refuses a platform-wide term.
 - **Each refusal names its reason** in `details.reason`: `no_family`, `unknown` or
   `platform_wide` (`DATA_OBJECT_LIST_REFUSAL_REASONS` in `packages/shared/src/api/product-relations.ts`).
 

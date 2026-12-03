@@ -7,6 +7,7 @@
  * fence and its edit stamp, the audit row in the same batch, the purge and the mirror.
  */
 
+import { DATA_OBJECT_VOCABULARY_SIZE } from '@aeci/shared';
 import type { CachePurgeMessage } from '@aeci/shared/cache-purge';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -238,6 +239,20 @@ describe('PATCH /api/vendor/products/:id: data_object_slugs (AECI-2345)', () => 
     expect(await storedIds(LONE)).toEqual([]);
   });
 
+  it('lets a product in no family clear a leftover list, and nothing more', async () => {
+    // An unlink leaves the list stored (§14.7a). Orchestrator ruling on AECI-2345.
+    await t.db.insert(productDataObjects).values({ productId: LONE, dataObjectId: DO_RFIS });
+    const cleared = await patch(LONE, { data_object_slugs: [] });
+    expect(cleared.status).toBe(200);
+    expect(await storedIds(LONE)).toEqual([]);
+    expect((await row(LONE))?.dataObjectsSource).toBe('vendor');
+
+    // With nothing left to clear, `[]` is refused like any other list.
+    const again = await patch(LONE, { data_object_slugs: [] });
+    expect(again.status).toBe(400);
+    expect(again.body.error.details).toEqual({ reason: 'no_family' });
+  });
+
   it("lets a platform's own list hold any term", async () => {
     // The platform is the vendor's own product here, so it can edit it.
     await t.db
@@ -260,7 +275,7 @@ describe('PATCH /api/vendor/products/:id: data_object_slugs (AECI-2345)', () => 
   });
 
   it('rejects a list longer than the vocabulary at the schema', async () => {
-    const slugs = Array.from({ length: 28 }, (_, i) => `term-${i}`);
+    const slugs = Array.from({ length: DATA_OBJECT_VOCABULARY_SIZE + 1 }, (_, i) => `term-${i}`);
     const { status, body } = await patch(MODULE, { data_object_slugs: slugs });
     expect(status).toBe(400);
     expect(body.error.code).toBe('VALIDATION_FAILED');
@@ -284,5 +299,47 @@ describe('GET /api/vendor/me: the relation fields (AECI-2345)', () => {
       modules: [],
       platform_shared_data_objects: [],
     });
+  });
+});
+
+describe('the relation fields never name a hidden product another vendor owns (AECI-2345)', () => {
+  const ownPlatform = () =>
+    t.db
+      .update(productVendors)
+      .set({ vendorId: VENDOR })
+      .where(eq(productVendors.productId, PLATFORM));
+  const hide = (id: string) =>
+    t.db.update(products).set({ hiddenAt: '2026-11-30T00:00:00.000Z' }).where(eq(products.id, id));
+
+  it("drops a hidden module another vendor owns from a platform owner's list", async () => {
+    await ownPlatform();
+    await hide(SIBLING);
+    const { body } = await call('/api/vendor/me');
+    const platform = body.products.find((p: JsonBody) => p.slug === 'procore');
+    expect(platform.modules.map((m: JsonBody) => m.slug)).toEqual(['procore-quality-safety']);
+    expect(JSON.stringify(body)).not.toContain('procore-financials');
+  });
+
+  it('keeps a hidden module the calling vendor owns', async () => {
+    await ownPlatform();
+    await hide(MODULE);
+    const { body } = await call('/api/vendor/me');
+    const platform = body.products.find((p: JsonBody) => p.slug === 'procore');
+    expect(platform.modules.map((m: JsonBody) => m.slug)).toContain('procore-quality-safety');
+  });
+
+  it('drops a hidden platform another vendor owns from a module, with its shared list', async () => {
+    await hide(PLATFORM);
+    const { body } = await call('/api/vendor/me');
+    const module = body.products.find((p: JsonBody) => p.slug === 'procore-quality-safety');
+    expect(module).toMatchObject({ module_of: null, platform_shared_data_objects: [] });
+    expect(JSON.stringify(body)).not.toContain(PLATFORM);
+
+    // The write still applies the hidden platform's list, and the refusal does not name it.
+    const refused = await patch(MODULE, { data_object_slugs: ['projects'] });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details).toEqual({ reason: 'platform_wide', slugs: ['projects'] });
+    expect(refused.body.error.message).not.toContain('Procore');
+    expect(JSON.stringify(refused.body)).not.toContain(PLATFORM);
   });
 });

@@ -10825,8 +10825,8 @@ holds: a module's own data, or the data a platform shares with every product on 
 decides which platform integrations show on a module's page, in the "Through {platform}" lane.
 
 - **Full replacement.** Absent leaves the list alone. `[]` clears it. Capped at
-  `DATA_OBJECT_VOCABULARY_SIZE` (27, the closed vocabulary's term count, pinned to
-  `docs/data-object-vocabulary.json` by `product-relations.spec.ts` in `@aeci/shared`).
+  `DATA_OBJECT_VOCABULARY_SIZE`, the closed vocabulary's term count, pinned to
+  `docs/data-object-vocabulary.json` by `product-relations.spec.ts` in `@aeci/shared`.
 - **Find-only, by slug then alias,** with promote's resolver (`planDataObjectList` in
   `apps/api/src/lib/product-relations.ts`), so both writers store the same term.
 - **Three refusals,** each `400 VALIDATION_FAILED` with `field: 'data_object_slugs'` and
@@ -10835,7 +10835,7 @@ decides which platform integrations show on a module's page, in the "Through {pl
 
   | `details.reason` | When | `details.slugs` |
   |---|---|---|
-  | `no_family` | The product is not a module and has no modules, so it carries no list | absent |
+  | `no_family` | The product is not a module and has no modules, so it carries no list. One exception: `[]` while a list is still stored, left over from an unlink, clears it (orchestrator ruling on AECI-2345) | absent |
   | `unknown` | A value matches no vocabulary slug or alias | the misses, sorted |
   | `platform_wide` | On a module, a term its platform's list holds (§14.5). A platform's own list has no such check | the values, sorted |
 
@@ -10868,7 +10868,10 @@ Data tab, all defaulted so an older payload parses. Names follow `ProductDetail`
 | `platform_shared_data_objects` | `{ slug, name }[]`, default `[]` | On a module, the platform's own list, in `display_order` |
 
 All four come from one `db.batch` of three reads per 40 products (`loadVendorProductRelations`).
-Hidden products are not filtered, because this is the owner's view.
+A related product is listed only when the public page would show it (`visibleProductWhere`) or the
+calling vendor owns it (security review on AECI-2345). A dropped platform takes
+`platform_shared_data_objects` with it. The PATCH checks still read the hidden relation, and a
+`platform_wide` refusal then says "the platform" rather than its name.
 
 > **Specified, not yet built (AECI-2345, second half).** §14.7b adds
 > `GET /api/vendor/products/:id/shared-integrations`, the hidden-row warning. It waits for the lane's

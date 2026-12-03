@@ -27,7 +27,13 @@ import type {
 import { and, asc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
-import { productDataObjects, productExtensions, products, taxonomyDataObjects } from '../db/schema';
+import {
+  productDataObjects,
+  productExtensions,
+  products,
+  productVendors,
+  taxonomyDataObjects,
+} from '../db/schema';
 
 import type { BatchStmt } from './audit';
 import { textAsc } from './collation';
@@ -345,14 +351,28 @@ export async function moduleFamilySlugs(
   return rows.map((r) => r.slug);
 }
 
-/** What the vendor portal shows beside one product's data list (AECI-2345, §14.7). */
+/**
+ * A related product as the loader reads it. `listed` is whether the vendor portal may
+ * name it: the public page would show it (`visibleProductWhere`), or the calling vendor
+ * owns it.
+ */
+export interface RelatedProductRow extends VendorRelatedProduct {
+  listed: boolean;
+}
+
+/**
+ * A product's module link, modules and data lists (AECI-2345, §14.7), as stored. The
+ * PATCH checks read it whole, hidden relations included, so a hidden platform's list
+ * still refuses a platform-wide term. The portal reads it through
+ * {@link vendorRelationsView}, which drops what the vendor may not see.
+ */
 export interface VendorProductRelations {
   /** The stored list's slugs, in vocabulary `display_order`. */
   dataObjectSlugs: string[];
   /** The platform this product is a module of, or `null`. */
-  moduleOf: VendorRelatedProduct | null;
+  moduleOf: RelatedProductRow | null;
   /** This product's modules, A to Z by `textAsc`, then `id`. */
-  modules: VendorRelatedProduct[];
+  modules: RelatedProductRow[];
   /** On a module, its platform's own list (§14.5), in vocabulary `display_order`. */
   platformSharedDataObjects: DataObjectTermRef[];
 }
@@ -362,26 +382,68 @@ export function noProductRelations(): VendorProductRelations {
   return { dataObjectSlugs: [], moduleOf: null, modules: [], platformSharedDataObjects: [] };
 }
 
+/** The relation fields `VendorProduct` carries (§14.9 names, AECI-2345). */
+export interface VendorRelationsView {
+  dataObjectSlugs: string[];
+  moduleOf: VendorRelatedProduct | null;
+  modules: VendorRelatedProduct[];
+  platformSharedDataObjects: DataObjectTermRef[];
+}
+
+/**
+ * What the vendor portal may show of {@link VendorProductRelations}. A related product
+ * that the public page hides is dropped, unless the calling vendor owns it: its id,
+ * slug and name would otherwise reach a vendor that may not own it (security review on
+ * AECI-2345). A dropped platform takes its shared list with it, so the module reads as
+ * in no family and its portal shows no Data tab. The stored list itself is the
+ * vendor's own and always shows.
+ */
+export function vendorRelationsView(relations: VendorProductRelations): VendorRelationsView {
+  const strip = ({ id, slug, name }: RelatedProductRow): VendorRelatedProduct => ({
+    id,
+    slug,
+    name,
+  });
+  const platform = relations.moduleOf?.listed ? relations.moduleOf : null;
+  return {
+    dataObjectSlugs: relations.dataObjectSlugs,
+    moduleOf: platform ? strip(platform) : null,
+    modules: relations.modules.filter((m) => m.listed).map(strip),
+    platformSharedDataObjects: platform ? relations.platformSharedDataObjects : [],
+  };
+}
+
 /** Product ids per {@link loadVendorProductRelations} batch. The list statement binds
- *  each id twice, so 40 ids stay under D1's 100 bound parameters. */
+ *  each id twice and the two link statements once plus the vendor id, so 40 ids stay
+ *  under D1's 100 bound parameters. */
 const RELATIONS_CHUNK = 40;
+
+/** `products` is visible, or the vendor owns it: whether the portal may name it. */
+function listedFor(vendorId: string) {
+  return sql<number>`(${products.hiddenAt} IS NULL OR EXISTS (SELECT 1 FROM ${productVendors}
+    WHERE ${productVendors.productId} = ${products.id}
+      AND ${productVendors.vendorId} = ${vendorId}))`;
+}
 
 /**
  * The module link, the modules and the data lists of the given products, for
- * `VendorProduct` (`GET /api/vendor/me` and the PATCH echo, AECI-2345). Three reads in
- * one `db.batch` per 40 ids: the module rows with their platform, the module rows that
+ * `VendorProduct` (`GET /api/vendor/me` and the PATCH, AECI-2345). Three reads in one
+ * `db.batch` per 40 ids: the module rows with their platform, the module rows that
  * name these products as platform, and every list held by these products or by their
  * platforms. A platform the vendor does not own still appears, because the module's
- * picker needs its list (§14.7). Hidden products are not filtered: this is the owner's
- * view of its own record, and AECi sets the link.
+ * picker needs its list (§14.7). Each related product carries `listed` for
+ * `vendorId`, and {@link vendorRelationsView} applies it before anything reaches the
+ * wire.
  */
 export async function loadVendorProductRelations(
   db: Db,
   productIds: readonly string[],
+  vendorId: string,
 ): Promise<Map<string, VendorProductRelations>> {
   const out = new Map<string, VendorProductRelations>(
     productIds.map((id) => [id, noProductRelations()]),
   );
+  const listed = listedFor(vendorId);
   for (let i = 0; i < productIds.length; i += RELATIONS_CHUNK) {
     const ids = productIds.slice(i, i + RELATIONS_CHUNK);
     const [links, children, lists] = await db.batch([
@@ -391,6 +453,7 @@ export async function loadVendorProductRelations(
           id: products.id,
           slug: products.slug,
           name: products.name,
+          listed,
         })
         .from(productExtensions)
         .innerJoin(products, eq(products.id, productExtensions.hostProductId))
@@ -401,6 +464,7 @@ export async function loadVendorProductRelations(
           id: products.id,
           slug: products.slug,
           name: products.name,
+          listed,
         })
         .from(productExtensions)
         .innerJoin(products, eq(products.id, productExtensions.productId))
@@ -441,11 +505,16 @@ export async function loadVendorProductRelations(
     for (const link of links) {
       const entry = out.get(link.productId);
       if (!entry) continue;
-      entry.moduleOf = { id: link.id, slug: link.slug, name: link.name };
+      entry.moduleOf = { id: link.id, slug: link.slug, name: link.name, listed: !!link.listed };
       entry.platformSharedDataObjects = listOf.get(link.id) ?? [];
     }
     for (const child of children) {
-      out.get(child.platformId)?.modules.push({ id: child.id, slug: child.slug, name: child.name });
+      out.get(child.platformId)?.modules.push({
+        id: child.id,
+        slug: child.slug,
+        name: child.name,
+        listed: !!child.listed,
+      });
     }
   }
   return out;
