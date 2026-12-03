@@ -77,7 +77,12 @@ import {
 import { newProductEditStamps } from '../lib/field-captions';
 import { changedOneRowSentinel } from '../lib/license-release-requests';
 import { proposalVendorOwnedSentinel } from '../lib/product-proposals';
-import { dataObjectsReplaceStmts, isModuleRow, MODULE_KIND } from '../lib/product-relations';
+import {
+  dataObjectsReplaceStmts,
+  isModuleRow,
+  MODULE_KIND,
+  moduleNestingSentinel,
+} from '../lib/product-relations';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { productEditableData } from './promote';
 import { maintenanceTransferColumns } from './vendor-shared';
@@ -523,6 +528,9 @@ export function planProductInsert(db: Db, input: ProductInsertInput): BatchStmt[
   }
   // AECI-2343 (§14.6 order): the module insert after the extension insert, then the list.
   if (terms.platform) {
+    // The commit-time nesting check: aborts when the platform became a module since the
+    // read. The accept handler re-reads and answers 409 MODULE_LINK_REFUSED.
+    stmts.push(moduleNestingSentinel(db, pid, terms.platform.id));
     stmts.push(
       db
         .insert(productExtensions)

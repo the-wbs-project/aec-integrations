@@ -74,7 +74,7 @@ import { listingChangedError, prepareHiddenProductInsert } from '../lib/listing-
 import { changedOneRowSentinel, isReleaseRaceError } from '../lib/license-release-requests';
 import { dispatchOwnershipSync, dispatchOwnershipSyncToOwned } from '../lib/ownership-sync';
 import { openProposalsFor } from '../lib/product-proposals';
-import { moduleFamilySlugs } from '../lib/product-relations';
+import { moduleFamilySlugs, moduleLinkNestsNow } from '../lib/product-relations';
 import { chunked } from '../lib/promote-claims';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { generateSlug, isSlugUniqueViolation } from './promote';
@@ -501,6 +501,16 @@ export function createAcceptVendorProposalHandler(
         if (gone.length) throw vendorMissing(gone);
       }
       if (await hidden.stateChanged()) throw listingChangedError();
+      // AECI-2343: the nesting sentinel aborts the same way as the race sentinels. A
+      // platform that became a module since the read is the one that fired.
+      if (resolved.platform && (await moduleLinkNestsNow(db, productId, resolved.platform.id))) {
+        throw new ApiError(
+          409,
+          ApiErrorCode.MODULE_LINK_REFUSED,
+          'The platform this product is part of became a module of another product while you were accepting. Nothing was written. Reload the proposal.',
+          { details: { reason: 'platform_is_module' } },
+        );
+      }
       return nameRace(db, error, proposalId, vendorId);
     }
 

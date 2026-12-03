@@ -27,6 +27,7 @@ import { productDataObjects, productExtensions, products, taxonomyDataObjects } 
 
 import type { BatchStmt } from './audit';
 import type { DataObjectResolver, DataObjectTerm } from './data-object-vocabulary';
+import { ONE_ROW } from './integration-claims';
 
 /** `product_extensions.kind` for the module relation. */
 export const MODULE_KIND = 'module' as const;
@@ -157,6 +158,52 @@ export function moduleLinkStmts(
             .insert(productExtensions)
             .values({ productId, hostProductId: platformId, kind: MODULE_KIND }),
   };
+}
+
+/** The token {@link moduleNestingSentinel} raises. */
+export const MODULE_NESTING_ABORT = 'module-link-nesting';
+
+/**
+ * The commit-time half of the nesting checks (§14.3). A batch statement that ABORTS the
+ * batch when the link would nest: the platform has become a module, or the product has
+ * gained a module, since the planning read. The `json()` abort every sentinel uses
+ * (SQLite has no `RAISE()` outside triggers), selected FROM a one-row constant so it
+ * runs once. Every module-link writer pushes it just before its module insert: promote,
+ * a proposal accept and the admin route.
+ */
+export function moduleNestingSentinel(db: Db, productId: string, platformId: string): BatchStmt {
+  return db
+    .select({
+      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${productExtensions}
+          WHERE ${productExtensions.productId} = ${platformId}
+            AND ${productExtensions.kind} = ${MODULE_KIND})
+        OR EXISTS (SELECT 1 FROM ${productExtensions}
+          WHERE ${productExtensions.hostProductId} = ${productId}
+            AND ${productExtensions.kind} = ${MODULE_KIND})
+        THEN json(${MODULE_NESTING_ABORT}) END`,
+    })
+    .from(ONE_ROW);
+}
+
+/** Whether a link of `productId` under `platformId` would nest now. The re-read a writer
+ *  runs after {@link moduleNestingSentinel} aborted its batch, to name the cause. */
+export async function moduleLinkNestsNow(
+  db: Db,
+  productId: string,
+  platformId: string,
+): Promise<boolean> {
+  const [state, platform] = await Promise.all([
+    readModuleLinkState(db, productId),
+    readPlatformFacts(db, platformId),
+  ]);
+  return state.hasModules || (platform?.isModule ?? false);
+}
+
+/** `products.id = ? AND data_objects_source IS NULL`: the guard on the
+ *  `product.data_objects_updated` audit row promote writes, so a list the fence kept
+ *  out records no write (§14.6). For `auditInsertWhere` with `from: products`. */
+export function dataObjectsFenceOpenRow(productId: string): SQL {
+  return and(eq(products.id, productId), sql`${products.dataObjectsSource} IS NULL`) as SQL;
 }
 
 /** The product's stored data-object ids. */

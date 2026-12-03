@@ -23,7 +23,7 @@
  * `extensionOf` to `moduleOf` (§14.15).
  *
  * A promote or another admin can link the platform as a module, or link a module under
- * this product, between the read and the batch. {@link nestingSentinel} runs first in the
+ * this product, between the read and the batch. `moduleNestingSentinel` (`lib/product-relations.ts`) runs first in the
  * batch and aborts it then, so neither the link nor its audit row commits, and the caller
  * gets the 409 a fresh read would give. A second module row for the same product trips
  * the partial unique index `product_extensions_module_key` and fails the batch.
@@ -50,9 +50,9 @@ import {
   type AuditLogEntry,
   type ModuleLinkRefusalReason,
 } from '@aeci/shared';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
-import { getDb, type Db } from '../db/client';
+import { getDb } from '../db/client';
 import { productExtensions, products } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
@@ -61,14 +61,13 @@ import { productAuditStamp } from '../lib/audit-vendor';
 import { auditActorType } from '../lib/authz';
 import { isSentinelJsonAbort } from '../lib/field-overrides';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { ONE_ROW } from '../lib/integration-claims';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import {
   isExtensionRow,
-  MODULE_KIND,
   moduleFamilySlugs,
   moduleLinkRefusal,
   moduleLinkStmts,
+  moduleNestingSentinel,
   readModuleLinkState,
   readPlatformFacts,
 } from '../lib/product-relations';
@@ -76,25 +75,6 @@ import { parseJsonBody, purgeTags, type VendorContext } from './vendor-shared';
 
 /** The audit `source` facet and forward tag. */
 export const MODULE_OF_AUDIT_SOURCE = 'admin-panel';
-
-/**
- * A batch statement that ABORTS the batch when the link would nest: the platform has
- * become a module, or the product has gained a module, since the read. The same
- * `json()` abort every sentinel uses. Selected FROM a one-row constant so it runs once.
- */
-function nestingSentinel(db: Db, productId: string, platformId: string) {
-  return db
-    .select({
-      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${productExtensions}
-          WHERE ${productExtensions.productId} = ${platformId}
-            AND ${productExtensions.kind} = ${MODULE_KIND})
-        OR EXISTS (SELECT 1 FROM ${productExtensions}
-          WHERE ${productExtensions.hostProductId} = ${productId}
-            AND ${productExtensions.kind} = ${MODULE_KIND})
-        THEN json('module-link-nesting') END`,
-    })
-    .from(ONE_ROW);
-}
 
 function refusedError(reason: ModuleLinkRefusalReason): ApiError {
   const messages: Record<ModuleLinkRefusalReason, string> = {
@@ -177,7 +157,7 @@ export function createAdminSetModuleOfHandler(
     const link = moduleLinkStmts(db, id, next);
     try {
       const stmts: BatchStmt[] = [
-        ...(next === null ? [] : [nestingSentinel(db, id, next)]),
+        ...(next === null ? [] : [moduleNestingSentinel(db, id, next)]),
         link.remove,
         ...(link.insert ? [link.insert] : []),
         auditInsert(db, entry),

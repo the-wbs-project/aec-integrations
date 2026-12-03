@@ -580,6 +580,31 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
     ).toEqual([]);
   });
 
+  it('refuses with 409 when the platform becomes a module between the read and the batch', async () => {
+    const PLATFORM = u(40);
+    const PARENT = u(43);
+    await t.db.insert(products).values([
+      { id: PLATFORM, slug: 'itwin', name: 'iTwin', promotionStatus: 'promoted' },
+      { id: PARENT, slug: 'bentley-infra', name: 'Bentley Infra', promotionStatus: 'promoted' },
+    ]);
+    const id = await propose('p:recRace', {
+      name: 'iTwin Racer',
+      moduleOf: { supabaseId: PLATFORM },
+    });
+    const { status, body } = await accept(id, {
+      factory: raceBeforeDecision(() =>
+        t.db
+          .insert(productExtensions)
+          .values({ productId: PLATFORM, hostProductId: PARENT, kind: 'module' }),
+      ),
+    });
+    expect(status).toBe(409);
+    expect(body).toMatchObject({
+      error: { code: 'MODULE_LINK_REFUSED', details: { reason: 'platform_is_module' } },
+    });
+    expect((await proposalRow(id)).decision).toBeNull();
+  });
+
   // AECI-2198: the projection carries the summary, and it earns the stamp.
   it('creates the proposed summary with the description stamp', async () => {
     const id = await propose('p:recOpenRoads', {

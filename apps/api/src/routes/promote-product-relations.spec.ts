@@ -210,6 +210,53 @@ describe('promote moduleOf (§14.6)', () => {
     expect(await moduleRows()).toContainEqual({ productId: MODULE_A, host: PLATFORM });
   });
 
+  // §14.6: one pair holds one kind. The stored module row names the platform, the
+  // payload leaves moduleOf alone and lists the platform as a host.
+  it('skips an extensionOf host that is the stored platform, and keeps the module row', async () => {
+    const { response } = await ingest({
+      ref: 'p',
+      supabaseId: MODULE_B,
+      name: 'Keystone Financials',
+      extensionOf: [{ supabaseId: PLATFORM }, { supabaseId: HOST }],
+    });
+    expect(response.skipped).toEqual([
+      { ref: 'p', kind: 'extension', reason: expect.stringContaining('one pair holds one kind') },
+    ]);
+    expect(await moduleRows()).toEqual([{ productId: MODULE_B, host: PLATFORM }]);
+    expect(await extensionRows()).toEqual([{ productId: MODULE_B, host: HOST }]);
+  });
+
+  // The commit-time nesting sentinel: an admin links MODULE_A under PLATFORM_2 between
+  // the plan and the batch of a promote that makes PLATFORM_2 a module of PLATFORM.
+  it('fails the job when the platform-to-be gains a module between the plan and the batch', async () => {
+    const original = t.db.batch.bind(t.db);
+    let fired = false;
+    vi.spyOn(t.db, 'batch').mockImplementation(async (queries) => {
+      const sqlText = JSON.stringify(
+        queries.map((q) => (q as { toSQL?: () => unknown }).toSQL?.()),
+      );
+      if (!fired && sqlText.includes('promote_jobs')) {
+        fired = true;
+        await t.db
+          .insert(productExtensions)
+          .values({ productId: MODULE_A, hostProductId: PLATFORM_2, kind: 'module' });
+      }
+      return original(queries);
+    });
+    await expect(
+      ingest({
+        ref: 'p',
+        supabaseId: PLATFORM_2,
+        name: 'Forma',
+        moduleOf: { supabaseId: PLATFORM },
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'MODULE_LINK_CHANGED_DURING_PROMOTE' });
+    vi.restoreAllMocks();
+    // Nothing from the promote committed: no link, no audit row, no ledger row.
+    expect(await moduleRows()).not.toContainEqual({ productId: PLATFORM_2, host: PLATFORM });
+    expect(await actions()).toEqual([]);
+  });
+
   it.each([
     ['an unknown platform', MODULE_A, uuid(99), 'not found'],
     ['the product itself', MODULE_A, MODULE_A, 'the product itself'],
@@ -364,7 +411,7 @@ describe('promote dataObjects (§14.4, §14.6)', () => {
       }
       return original(queries);
     });
-    await ingest({
+    const { auditEntries } = await ingest({
       ref: 'p',
       supabaseId: MODULE_B,
       name: 'Keystone Financials',
@@ -372,6 +419,9 @@ describe('promote dataObjects (§14.4, §14.6)', () => {
     });
     vi.restoreAllMocks();
     expect(await listOf(MODULE_B)).toEqual(['budgets']);
+    // The audit row is gated on the same fence: no phantom row, and no forward.
+    expect(await actions()).toEqual(['product.updated']);
+    expect(auditEntries.map((e) => e.action)).not.toContain('product.data_objects_updated');
   });
 });
 
