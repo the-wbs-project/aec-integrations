@@ -659,6 +659,10 @@ curl returns `{"ok":true,"db":"ok",…}`. A broken one returns the raw string
 `Worker "aeci-api" not found. Make sure it is running locally.` — note
 that is **not** JSON, which is itself the tell.
 
+If the string names `"dev-registry-proxy"` instead of `"aeci-api"`, the registry is fine. That
+one followed a `workerd` crash restart on wrangler older than 4.156. A restart clears it, but
+the registry was not the cause. See [`local-dev.md`](./local-dev.md) §3.2a (AECI-2066).
+
 **Fix.** Kill the pair, clear this workspace's registry, and restart:
 
 ```bash

@@ -162,6 +162,30 @@ its own isolated dev registry, which is gitignored. Both Workers in a workspace 
 `env.API` service binding still resolves. No two workspaces share names, so there is no
 cross-workspace SIGTERM and no binding cross-talk.
 
+Wrangler reads `WRANGLER_REGISTRY_PATH` and falls back to `~/.config/.wrangler/registry` only
+when it is unset. `dev:agent` runs `dev:bound`, so two agent stacks in two workspaces never
+share a registry. Two stacks started from the same workspace do share one, and they collide on
+names. Use one stack per workspace.
+
+### 3.2a `Worker "dev-registry-proxy" not found` (AECI-2066)
+
+The symptom: the SSR Worker logs `[ServerApiError]: Worker "dev-registry-proxy" not found. Make
+sure it is running locally.` After that, `/api/health` answers 503 and pages fail with 404 or
+503. The stack does not recover on its own.
+
+The registry was not the cause. A wrangler older than 4.156 broke the binding after a `workerd`
+crash. Wrangler restarts a crashed `workerd` on its own. On that restart, its bundled miniflare
+routed the `env.API` binding to its own internal proxy Worker, named `dev-registry-proxy`,
+instead of to `aeci-api`. No Worker has that name, so every call failed until the stack was
+restarted. Upstream fixed it in miniflare `5.20261023.3-beta` (workers-sdk #16327), which ships
+with wrangler 4.156.0. The repo pins wrangler `^4.170.0`.
+
+- The crash itself is still possible on a loaded machine. Look for `The Workers runtime crashed
+  unexpectedly and is being restarted` in `.wrangler/dev-launch.log`.
+- With the fixed wrangler, the binding works again once the runtime has restarted.
+- If you still see the message, check the version with `pnpm --filter @aeci/web exec wrangler
+  --version`, then restart the stack.
+
 ### 3.3 Freshness (stale `dist`)
 
 `dev:bound` runs each app's `dev:preview`, which serves a prebuilt `dist/` with no build step.
@@ -190,7 +214,7 @@ After a `kill -9`, a stale `.wrangler/registry` folder breaks the service bindin
 
 ## 4. Local tracing
 
-Wrangler (pinned `^4.123.0`) captures OpenTelemetry traces for every local Worker invocation.
+Wrangler (pinned `^4.170.0`) captures OpenTelemetry traces for every local Worker invocation.
 They cover the handler lifecycle, outbound `fetch()`, and binding calls (D1, KV, R2, DO,
 Queues). There is no SDK, no config and no code change. The traces are exposed over a read-only
 SQL endpoint, so the debug loop for a local failure is to query the runtime rather than add a
