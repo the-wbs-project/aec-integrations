@@ -1833,6 +1833,7 @@ describe('GET /api/products/:slug — field captions (AECI-1614)', () => {
       profile: null,
       usefulness: null,
       managed: null,
+      data_objects: null,
       corrections: [],
     });
   });

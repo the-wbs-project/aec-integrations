@@ -27,10 +27,14 @@ import { MailingListSignup } from '../shared/mailing-list-signup/mailing-list-si
 import { SectionNav, type SectionNavItem } from '../shared/section-nav/section-nav';
 
 import { poweredNavLabel } from './connector-kind-labels';
-import { countLaneUnderReview, splitIntegrationLanes } from './connector-lane-grouping';
+import {
+  countLaneUnderReview,
+  rowUnderReviewFields,
+  splitIntegrationLanes,
+} from './connector-lane-grouping';
 import { groupPoweredIntegrations } from './powered-hub-grouping';
 import { ProductAbout } from './product-about';
-import { ProductExtensionsSection } from './product-extensions';
+import { ProductExtensionsSection, ProductModulesSection } from './product-extensions';
 import { ProductFactsCard } from './product-facts-card';
 import { ProductHero } from './product-hero';
 import { ProductIntegrationsSection } from './product-integrations-section';
@@ -42,7 +46,7 @@ import { ProductWhatItSyncs, hasWhatItSyncs } from './product-what-it-syncs';
 import { ProductWhoItIsFor, hasWhoItIsFor } from './product-who-it-is-for';
 
 /** A product field group, as the provenance panel names it (AECI-1666). */
-type ProductCaptionGroup = 'description' | 'profile' | 'usefulness' | 'managed';
+type ProductCaptionGroup = 'description' | 'profile' | 'usefulness' | 'managed' | 'dataObjects';
 
 /** The panel's name for each product field group: the page's own section names. */
 function groupLabel(group: ProductCaptionGroup): string {
@@ -55,6 +59,9 @@ function groupLabel(group: ProductCaptionGroup): string {
       return $localize`:@@products.detail.provenance.group.usefulness:How teams use it`;
     case 'managed':
       return $localize`:@@products.detail.provenance.group.managed:Audiences, trades, phases and resources`;
+    // AECI-2344 (section 14.14): the module's or platform's data list.
+    case 'dataObjects':
+      return $localize`:@@products.detail.provenance.group.dataObjects:Data it holds`;
   }
 }
 
@@ -129,6 +136,7 @@ const UNDER_REVIEW_MARKED_FIELDS = [
     ProductFactsCard,
     ProductHero,
     ProductIntegrationsSection,
+    ProductModulesSection,
     ProductPoweredHub,
     ProductReviews,
     ProductSimilarProducts,
@@ -265,6 +273,8 @@ const UNDER_REVIEW_MARKED_FIELDS = [
               [hosts]="p.extension_of"
               [product]="p"
               [poweredPairCount]="poweredView().pairCount"
+              [through]="p.integrations_through_platform"
+              [platform]="p.module_of"
             ></section>
           }
 
@@ -283,6 +293,22 @@ const UNDER_REVIEW_MARKED_FIELDS = [
               class="scroll-mt-20 space-y-4"
               [productName]="p.name"
               [extensions]="p.extensions"
+            ></section>
+          }
+
+          <!-- AECI-2344 (STAGE_1_5_SPEC.md section 14.10): a platform's modules, after
+               #integrations and #extensions, before #reviews. Modelled on the Extensions
+               section: not an integrations lane, and never counted. -->
+          @if (p.modules.length > 0) {
+            <section
+              aec-product-modules-section
+              id="modules"
+              aria-labelledby="modules-title"
+              class="scroll-mt-20 space-y-4"
+              data-testid="modules"
+              [productName]="p.name"
+              [modules]="p.modules"
+              [shared]="p.data_objects_held"
             ></section>
           }
 
@@ -423,7 +449,14 @@ export class ProductDetailPage {
     if (shown.profile) add(captions?.profile, groupLabel('profile'));
     if (shown.usefulness) add(captions?.usefulness, groupLabel('usefulness'));
     if (shown.managed) add(captions?.managed, groupLabel('managed'));
-    const rows = [...p.integrations_as_source, ...p.integrations_as_target];
+    // AECI-2344: the API sends the caption only while the list shows (`dataObjectsCaption`).
+    if (p.data_objects_held.length > 0) add(captions?.data_objects, groupLabel('dataObjects'));
+    // AECI-2344 (section 14.10): the "Through {platform}" rows count toward the note too.
+    const rows = [
+      ...p.integrations_as_source,
+      ...p.integrations_as_target,
+      ...(p.integrations_through_platform ?? []),
+    ];
     return {
       groups,
       corrections: correctionsInSlots(captions?.corrections, {
@@ -442,6 +475,11 @@ export class ProductDetailPage {
         countUnderReview(p.under_review, UNDER_REVIEW_MARKED_FIELDS) +
         countLaneUnderReview(
           splitIntegrationLanes(p.integrations_as_source, p.integrations_as_target),
+        ) +
+        // AECI-2344 (section 14.10): the Through lane's rows render their markers too.
+        (p.integrations_through_platform ?? []).reduce(
+          (n, row) => n + rowUnderReviewFields(row).length,
+          0,
         ),
       integrationsNote: rows.some((row) => !!row.caption || (row.corrections?.length ?? 0) > 0),
     };
@@ -528,7 +566,13 @@ export class ProductDetailPage {
     if (!p) return false;
     if (this.poweredView().pairCount === 0) return true;
     const endpointRows = p.integrations_as_source.length + p.integrations_as_target.length;
-    return endpointRows > 0 || p.extension_of.length > 0 || p.reachable_pair_count > 0;
+    // AECI-2344 (section 14.10): the section renders when only the Through lane has rows.
+    return (
+      endpointRows > 0 ||
+      p.extension_of.length > 0 ||
+      p.reachable_pair_count > 0 ||
+      p.integrations_through_platform.length > 0
+    );
   });
 
   /**
@@ -649,6 +693,15 @@ export class ProductDetailPage {
         id: 'extensions',
         label: $localize`:@@products.detail.nav.extensions:Extensions`,
         count: p.extensions.length,
+      });
+    }
+    // AECI-2344: gated on the same condition as "Products on {product}", which renders
+    // after Extensions. Its entry reads "Products", with the tile count as Extensions has.
+    if (p.modules.length > 0) {
+      items.push({
+        id: 'modules',
+        label: $localize`:@@products.detail.nav.modules:Products`,
+        count: p.modules.length,
       });
     }
     // Reviews always renders (its empty state still does), so it is always in

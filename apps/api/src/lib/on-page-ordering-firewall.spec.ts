@@ -60,6 +60,8 @@ import {
   integrations,
   productAudiences,
   productCategories,
+  productDataObjects,
+  productExtensions,
   productPhases,
   products,
   productTrades,
@@ -236,6 +238,20 @@ const SURFACES: readonly Surface[] = [
     status: 'covered',
     spec: 'web',
     order: 'Renders related_products in the API order (A to Z, R1); adds no sort, filter or cut',
+  },
+  {
+    key: 'product-integrations-through-lane',
+    status: 'covered',
+    spec: 'api',
+    order:
+      'New list (AECI-2344, STAGE_1_5_SPEC.md section 14.8): a module page lists the rows filed on its platform or a sibling that move data it holds, A to Z by partner name with compareText, integration id breaking a tie, none cut',
+  },
+  {
+    key: 'platform-products-on-grid',
+    status: 'covered',
+    spec: 'api',
+    order:
+      'New list (AECI-2344, section 14.9): a platform page lists its modules, A to Z by name with textAsc, id breaking a tie, none cut',
   },
   {
     key: 'product-page-what-it-syncs',
@@ -1337,6 +1353,193 @@ describe('on-page ordering firewall: the "What it syncs" block', () => {
   );
 });
 
+// ─── The module relation (AECI-2344, STAGE_1_5_SPEC.md section 14) ─────────────
+
+/**
+ * A platform (`plat`), the module whose page is read (`module`), and nine partners named
+ * as the related products are, so case and input order cannot decide the order. Each
+ * partner has one row filed on the platform that moves the module's data. The paid
+ * worlds load the Managed profile and both companies' confirmations onto the partners
+ * that sort last (or first), so an order that rewarded a plan would move.
+ */
+const THROUGH_ORDER = Object.entries(RELATED_NAME)
+  .sort(([an, a], [bn, b]) => compareText(a, b) || Number(an) - Number(bn))
+  .map(([n]) => u(200 + Number(n)));
+
+async function seedThrough(db: Db, world: World, renameLast = false) {
+  await seedFacetTerms(db);
+  await db.insert(taxonomyDataObjects).values({ id: u(71), slug: 'invoices', name: 'Invoices' });
+  await db.insert(products).values([
+    { id: u(1), slug: 'plat', name: 'Plat', promotionStatus: 'promoted' },
+    { id: u(11), slug: 'module', name: 'Module', promotionStatus: 'promoted' },
+    ...Object.entries(RELATED_NAME).map(([n, name]) => ({
+      id: u(100 + Number(n)),
+      slug: `p${n}`,
+      name: renameLast && n === '9' ? 'Aardvark' : name,
+      promotionStatus: 'promoted' as const,
+    })),
+  ]);
+  await db
+    .insert(productExtensions)
+    .values({ productId: u(11), hostProductId: u(1), kind: 'module' });
+  await db.insert(productDataObjects).values({ productId: u(11), dataObjectId: u(71) });
+  for (const n of Object.keys(RELATED_NAME).map(Number)) {
+    await db.insert(integrations).values({
+      id: u(200 + n),
+      name: `Plat to P${n}`,
+      sourceProductId: u(1),
+      targetProductId: u(100 + n),
+      mechanismKind: 'native',
+      direction: 'both',
+    });
+    await db.insert(claims).values({
+      id: u(300 + n),
+      integrationId: u(200 + n),
+      dataObjectId: u(71),
+      direction: 'both',
+    });
+  }
+  if (world === 'free') return;
+
+  await seedTwoVendors(db);
+  for (const n of RELATED_LOADED[world]) {
+    const vendorId = n % 2 === 0 ? GLOBEX : ACME;
+    await db.insert(productVendors).values({ productId: u(100 + n), vendorId, isPrimary: true });
+    await giveManagedProfile(db, u(100 + n), vendorId, n);
+    await db.insert(attestations).values([
+      {
+        id: u(400 + n),
+        claimId: u(300 + n),
+        source: 'vendor_a',
+        asserted: true,
+        attestedByVendorId: ACME,
+      },
+      {
+        id: u(500 + n),
+        claimId: u(300 + n),
+        source: 'vendor_b',
+        asserted: true,
+        attestedByVendorId: GLOBEX,
+      },
+    ]);
+  }
+}
+
+const moduleRoute: Route = {
+  path: '/api/products/:slug',
+  url: '/api/products/module',
+  handler: (t) => createProductDetailHandler(t.factory),
+};
+
+async function throughOrder(world: World, renameLast = false) {
+  const body = ProductDetailSchema.parse(
+    await readWorld((db) => seedThrough(db, world, renameLast), moduleRoute),
+  );
+  return body.integrations_through_platform.map((r) => r.id);
+}
+
+describe('on-page ordering firewall: the "Through {platform}" lane', () => {
+  it(
+    '[surface:product-integrations-through-lane] A to Z by partner name whatever the case, id breaking a tie, none cut',
+    async () => {
+      expect(await throughOrder('free')).toEqual(THROUGH_ORDER);
+    },
+    DB_TIMEOUT,
+  );
+
+  for (const world of ['last', 'first'] as const) {
+    it(
+      `[surface:product-integrations-through-lane] does not move when the paid inputs load the ${world} partners`,
+      async () => {
+        expect(await throughOrder(world)).toEqual(THROUGH_ORDER);
+      },
+      DB_TIMEOUT,
+    );
+  }
+
+  it(
+    'sees a move when an order input changes (the comparison is not vacuous)',
+    async () => {
+      expect((await throughOrder('free', true))[0]).toBe(u(209));
+    },
+    DB_TIMEOUT,
+  );
+});
+
+/** The platform page's modules, named as the related products are. */
+const MODULES_ORDER = Object.entries(RELATED_NAME)
+  .sort(([an, a], [bn, b]) => compareText(a, b) || Number(an) - Number(bn))
+  .map(([n]) => u(100 + Number(n)));
+
+async function seedModules(db: Db, world: World, renameLast = false) {
+  await seedFacetTerms(db);
+  await db.insert(products).values([
+    { id: u(1), slug: 'plat', name: 'Plat', promotionStatus: 'promoted' },
+    ...Object.entries(RELATED_NAME).map(([n, name]) => ({
+      id: u(100 + Number(n)),
+      slug: `m${n}`,
+      name: renameLast && n === '9' ? 'Aardvark' : name,
+      promotionStatus: 'promoted' as const,
+    })),
+  ]);
+  await db.insert(productExtensions).values(
+    Object.keys(RELATED_NAME).map((n) => ({
+      productId: u(100 + Number(n)),
+      hostProductId: u(1),
+      kind: 'module' as const,
+    })),
+  );
+  if (world === 'free') return;
+
+  await seedTwoVendors(db);
+  for (const n of RELATED_LOADED[world]) {
+    const vendorId = n % 2 === 0 ? GLOBEX : ACME;
+    await db.insert(productVendors).values({ productId: u(100 + n), vendorId, isPrimary: true });
+    await giveManagedProfile(db, u(100 + n), vendorId, n);
+  }
+}
+
+const platformRoute: Route = {
+  path: '/api/products/:slug',
+  url: '/api/products/plat',
+  handler: (t) => createProductDetailHandler(t.factory),
+};
+
+async function modulesOrder(world: World, renameLast = false) {
+  const body = ProductDetailSchema.parse(
+    await readWorld((db) => seedModules(db, world, renameLast), platformRoute),
+  );
+  return body.modules.map((m) => m.id);
+}
+
+describe('on-page ordering firewall: "Products on {platform}"', () => {
+  it(
+    '[surface:platform-products-on-grid] A to Z by name whatever the case, id breaking a tie, none cut',
+    async () => {
+      expect(await modulesOrder('free')).toEqual(MODULES_ORDER);
+    },
+    DB_TIMEOUT,
+  );
+
+  for (const world of ['last', 'first'] as const) {
+    it(
+      `[surface:platform-products-on-grid] does not move when the paid inputs load the ${world} modules`,
+      async () => {
+        expect(await modulesOrder(world)).toEqual(MODULES_ORDER);
+      },
+      DB_TIMEOUT,
+    );
+  }
+
+  it(
+    'sees a move when an order input changes (the comparison is not vacuous)',
+    async () => {
+      expect((await modulesOrder('free', true))[0]).toBe(u(109));
+    },
+    DB_TIMEOUT,
+  );
+});
+
 describe('on-page ordering firewall: related_products', () => {
   it(
     '[surface:related-products] A to Z by name whatever the case, id breaking a tie across the sixth place, six shown',
@@ -1733,6 +1936,9 @@ const PUBLIC_READ_LIB = [
   'listing-hide',
   'pair-mechanism-order',
   'what-it-syncs',
+  // AECI-2344: the module read and the "Through {platform}" lane's match and order.
+  'product-module-read',
+  'platform-shared-rows',
 ];
 
 interface OrderSite {
@@ -1833,6 +2039,20 @@ const ORDER_SITES: readonly OrderSite[] = [
     file: 'apps/api/src/lib/what-it-syncs.ts',
     count: 1,
     registered: ['product-page-what-it-syncs'],
+  },
+  {
+    // AECI-2344: the modules A to Z (the shared `orderBy` and its use), the sibling slugs
+    // by slug for a stable cache-tag list, and the data lists by display order.
+    file: 'apps/api/src/lib/product-module-read.ts',
+    count: 4,
+    registered: ['platform-products-on-grid'],
+    allowed: `sibling slugs for cache tags only, never rendered, and the data lists by display_order; ${NEVER_PLAN}`,
+  },
+  {
+    // AECI-2344: the lane's shown and hidden rows, by partner name then id.
+    file: 'apps/api/src/lib/platform-shared-rows.ts',
+    count: 2,
+    registered: ['product-integrations-through-lane'],
   },
   {
     file: 'apps/api/src/lib/pair-redirect.ts',

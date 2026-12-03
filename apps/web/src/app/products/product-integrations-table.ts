@@ -89,7 +89,8 @@ import type { IntegrationLaneRow } from './connector-lane-grouping';
               aec-product-integration-row
               [integration]="row.integration"
               [other]="row.other"
-              [contextSlug]="contextSlug()"
+              [contextSlug]="row.filedOn?.slug ?? contextSlug()"
+              [filedOnSibling]="row.filedOnSibling"
               [mergedMechanismKinds]="row.mechanismKinds"
               [mergedDirection]="row.direction"
               [mergedDataObjectSlugs]="row.dataObjectSlugs"
@@ -103,7 +104,8 @@ import type { IntegrationLaneRow } from './connector-lane-grouping';
                   aec-product-integration-row
                   [integration]="row.integration"
                   [other]="row.other"
-                  [contextSlug]="contextSlug()"
+                  [contextSlug]="row.filedOn?.slug ?? contextSlug()"
+                  [filedOnSibling]="row.filedOnSibling"
                   [mergedMechanismKinds]="row.mechanismKinds"
                   [mergedDirection]="row.direction"
                   [mergedDataObjectSlugs]="row.dataObjectSlugs"

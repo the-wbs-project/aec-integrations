@@ -3048,9 +3048,10 @@ they rest on:
 
 **Status:** partly built. Epic AECI-2340. Build issues anchor to the numbered subsections
 below. §14.16 maps them. AECI-2343 built the storage, the promote ingest, the admin link route
-and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). AECI-2345 built
-the vendor edit of §14.7, less the AECi lock (see "As built" there). The rest is specified, not
-built.
+and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). AECI-2344 built
+the public read, the lane and the cards (§14.5, §14.8, §14.9, §14.10, §14.12(a) and the §14.14
+caption). AECI-2345 built the vendor edit of §14.7, less the AECi lock (see "As built" there).
+The hidden-row warning (§14.7b) and the help text (§14.14) are specified, not built.
 
 **Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
 page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The
@@ -3412,6 +3413,12 @@ Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§1
   masks a shared row exactly as it masks a direct one.
 - **Order.** By partner name through `compareText`, then integration `id`. The sort runs in
   TypeScript after the match, because the match is in TypeScript.
+- **Where it lives (AECI-2344).** The SQL is `productModuleQueries` in
+  `apps/api/src/lib/product-module-read.ts`. Steps 6 and 7 and the order are
+  `matchPlatformSharedRows(input): { shown, hidden }` in `apps/api/src/lib/platform-shared-rows.ts`.
+  It is pure, and `hidden` names the direct row that hid each row, for §14.7b. A hidden platform is
+  no family: every family subquery names a visible platform only, so its modules read as ordinary
+  products. `products-through-platform.spec.ts` asserts the D1 limits on the emitted SQL.
 - **When both ends are platforms** (ruling 12), each side runs this independently. A Procore module
   matches against its own list, and an Autodesk Forma module against its own. The partner is shown
   as filed: the other platform, never one of its modules.
@@ -3438,7 +3445,28 @@ The lane's count is `integrations_through_platform.length`. No other field carri
 
 ### 14.10 The lane and the cards on the page
 
-**The lane.**
+**The lane.** Built by AECI-2344 in `apps/web/src/app/products/product-integrations-section.ts`.
+
+**As built (AECI-2344, kept by the epic's orchestrator on 2026-12-03).**
+
+1. **A Through lane is a second lane.** As on a page with a Via lane, a page with a Through lane
+   puts its direct rows in their own "Direct integrations" card (§13.3). That also turns off the
+   long-list category grouping on that page, as a Via lane does.
+2. **The "Products" nav entry carries the tile count,** as the "Extensions" entry does.
+3. **The lane takes no `@defer` cut.** Every row renders in both views. The lane is short, and the
+   cut is spent on the direct and Via rows only.
+4. **A hidden platform is no family on the public page.** Every family read names a visible
+   platform only. A module whose platform AECi hid shows no "Part of" card, no lane and no list, and
+   reads as an ordinary product.
+
+**The facts card at zero on a module (ruled by Chris on 2026-12-03).** A module with no rows filed
+on it whose lane has rows keeps the zero figure. The sentence "We have no integrations for
+{product} on record" is replaced by "No integrations are filed on {product}." and a link to the
+lane, `#integrations-through`: "{N} reach it through {platform name}." The singular and plural are
+two message ids, as the §13.7 reach line's are (`@@shared.figure.zero.integrations.through.one`,
+`@@shared.figure.zero.integrations.through`). The caveat stays. The sentence names the platform and
+never the word "platform". "Know of one?" stays off in this state. The meta description is
+unchanged. Built in `aec-figure` (`through` input) and `product-facts-card.ts`.
 
 - **Placement.** Inside `#integrations`, after the direct lane and every Via lane, before the §13.7
   reach line. Hidden when the array is empty.
@@ -3462,6 +3490,11 @@ The lane's count is `integrations_through_platform.length`. No other field carri
   when none pass.
 - **The under-review count counts the lane's markers.** `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8 makes
   that count equal the markers the page renders, and a hidden value in a shared row renders one.
+- **A lane row carries its corrections and counts toward the note (AECI-2344, orchestrator decision
+  on 2026-12-03).** A lane row behaves like a direct row. The `integrationCorrectionsQuery` key
+  widens to the module family as the hides key does, inside the same batch, so a lane row carries
+  AECi's still-true corrections. "About this listing" shows "Each integration's page says who
+  maintains it." when any direct, Via or lane row carries a caption or a correction.
 - **The section renders when only the lane has rows.** The "has integrations content" predicate in
   `apps/web/src/app/products/product-detail.ts` gains the lane.
 - **Copy.** Every string goes through `i18n` or `$localize`. Light theme only.
@@ -3496,7 +3529,9 @@ within" (§13.3b).
 - **Nothing in §13.5 changes.** `integration_count`, the vendor reach count, the owner count, the
   totals, the Algolia records and `LOCKSTEP_SITES` read no shared row. None reads the `kind` column.
   This addendum adds no lockstep site.
-- **The lane count is its own.** It is the length of one array, shown only on the lane card.
+- **The lane count is its own.** It is the length of one array, shown on the lane card and, on a
+  module at zero, in the facts card's link to the lane (ruled by Chris on 2026-12-03, §14.10). It is
+  never added to `integration_count` or to the facts-card figure, which stays 0.
 - **A shared row is counted once, on the record it is filed on.** That is ruling 5 seen from the
   counts. The platform's `integration_count` already includes the row.
 
@@ -3508,8 +3543,14 @@ Three parts. No new tag vocabulary.
   platform and for every sibling (`sibling_module_slugs`). For every shared row it pushes
   `integration:{id}`, the partner's `product:{slug}` and the partner's `vendor:{slug}`
   (`CACHE_STRATEGY.md` §3 rules 2 and 10). A platform page pushes `product:{slug}` for every
-  module tile. The API response cache tags every slug in the body (ADR 0060), which is why the body
-  carries the sibling slugs.
+  module tile. The API response cache tags the slugs in the body (ADR 0060). It reads `{ slug }`
+  objects, so `module_of`, `modules`, each `filed_on` and each partner are tagged as they stand.
+  `sibling_module_slugs` is a bare string list, so `apiCacheTags` tags it by name through the
+  `PRODUCT_SLUG_LISTS` exception in `apps/api/src/lib/api-cache.ts`. That is why the body carries
+  the sibling slugs.
+  **Known limit (AECI-2344).** `sibling_module_slugs` lists visible siblings only. When AECi unhides
+  a sibling, its restore purges `product:{sibling}`, but a cached module page does not carry that
+  tag yet. That page can miss the sibling's rows in its lane until its cache entry expires.
 - **(b) Writers of rows and claims need no fan-out code.** Each already purges the `product:{slug}`
   of both endpoints. Part (a) puts every family member's tag on every module page. So an endpoint
   purge on the platform or a sibling reaches every module page in the family. The build issue

@@ -253,7 +253,7 @@ const taxonomyLinkWithOrderColumns = { ...taxonomyLinkColumns, displayOrder: tru
  * categories are not reloaded per row. `/api/integrations`, the powered hub and the
  * pair read keep the bare {@link publicProductLinkConfig}.
  */
-const partnerProductLinkConfig = {
+export const partnerProductLinkConfig = {
   ...publicProductLinkConfig,
   // AECI-2018: which logo the integrations wheel may show (`publicLogoOf`). Internal:
   // `toProductLink` never emits either column.
@@ -1475,6 +1475,8 @@ export const productDetailConfig = {
     usefulnessEditedAt: true,
     managedEditedAt: true,
     managedEndedAt: true,
+    // AECI-2344: the "Data it holds" caption's stamp (§14.14). Never `updated_at`.
+    dataObjectsEditedAt: true,
     // AECI-2046: a Sync Service's three curated facts. Shown only while it is one.
     syncFrequency: true,
     syncSupport: true,
@@ -2194,6 +2196,8 @@ export interface RawProductDetailRow
   usefulnessEditedAt?: string | null;
   managedEditedAt?: string | null;
   managedEndedAt?: string | null;
+  /** AECI-2344: the "Data it holds" caption stamp. Optional for hand-built fixtures. */
+  dataObjectsEditedAt?: string | null;
   productAudiences: Array<{ audience: RawTaxonomyLink }>;
   productPhases: Array<{ phase: RawTaxonomyLinkWithOrder }>;
   productTrades: Array<{ trade: RawTaxonomyLinkWithOrder }>;
@@ -4140,6 +4144,9 @@ export function toProductDetail(
         managedEditedAt: raw.managedEditedAt ?? null,
         managedEndedAt: raw.managedEndedAt ?? null,
       }),
+      // AECI-2344: product detail sets it once the module read says the list shows
+      // (`dataObjectsCaption`).
+      data_objects: null,
       corrections: toFieldCorrections(corrections.get(raw.id) ?? [], {
         category_slugs: raw.productCategories.map((r) => r.category.slug),
         audience_slugs: raw.productAudiences.map((r) => r.audience.slug),
@@ -4147,6 +4154,14 @@ export function toProductDetail(
         trade_slugs: raw.productTrades.map((r) => r.trade.slug),
       }),
     },
+    // AECI-2344 (§14.9): the module relation. Product detail fills these from its own
+    // statements (`toProductModuleFields`); every other caller reads no family.
+    module_of: null,
+    modules: [],
+    sibling_module_slugs: [],
+    data_objects_held: [],
+    platform_shared_data_objects: [],
+    integrations_through_platform: [],
   };
 }
 
