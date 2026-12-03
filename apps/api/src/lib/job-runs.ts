@@ -267,6 +267,18 @@ export interface AnalyticsDigestSummary {
     topViews: number;
     topIdentities: number;
   } | null;
+  /**
+   * AECI-2364. The 24h figures the email's table led with, so a morning's email
+   * is reconstructible from `job_runs`. Null when that part's read failed.
+   */
+  summary24h?: {
+    newProducts: number | null;
+    listingRequests: number | null;
+    likelyPeople: number | null;
+    unclearVisitors: number | null;
+    googleCrawls: number | null;
+    newSignUps: number | null;
+  };
 }
 
 /**

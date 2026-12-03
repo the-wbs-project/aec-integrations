@@ -1,6 +1,17 @@
 /**
  * Daily operator analytics digest (AECI-526).
  *
+ * ─── What the email prints (AECI-2364) ───
+ *
+ * One table and one list. The table is six rows over 24h, 7d and 30d rolling
+ * windows ending with the reported day (`digest-summary.ts`). The list is
+ * "Needs you": open queues, a telemetry outage, and the Unresolved-client
+ * alert. Everything else below is still COLLECTED, because `/admin/overview`
+ * shares the collector and `job_runs.detail` keeps the figures, but the email
+ * no longer prints the class breakdown, the three Unresolved lists, the product
+ * and source tables or the crawler table. The rest of this header describes
+ * the collector.
+ *
  * A queue-less daily cron (`scheduled.ts` `runAnalyticsDigestJob`) summarizes the
  * prior UTC day's site activity and emails it to the operator. Two layers, mirroring
  * the §23.1 data-quality digest split (`data-quality.ts` collects, `data-quality-email.ts`
@@ -36,10 +47,9 @@
  * by the job through {@link readDigestUnresolvedClients}, outside the collector
  * `/admin/overview` shares, and passed in as an option. The section reports only.
  *
- * Two AECI-869 rules survive the residual. **{@link arrivalTelemetryDegraded}**
- * puts a telemetry outage in the subject line and above the tables, so a blind
- * day can never look like a quiet one; and **{@link trafficDaysNotComparable}**
- * suppresses the crawler delta across a telemetry boundary rather than hedging it.
+ * **{@link arrivalTelemetryDegraded}** (AECI-869) puts a telemetry outage in the
+ * subject line and at the top of "Needs you", so a blind day can never look like
+ * a quiet one.
  *
  * Internal traffic (AECI-575): every `page_views` read here excludes the
  * operator-only paths in `UNTRACKED_ROUTE_PREFIXES` (`/admin/*`, `/account`). The
@@ -56,8 +66,7 @@
  * DST off-by-one; the email labels the window as UTC. Sources:
  *   - human page views + top products: `page_views` where `is_bot IS NOT 1`, minus
  *     the operator-only paths (below). Top products also count the integration
- *     pair pages a product is an endpoint of (AECI-929), from
- *     {@link PAIR_ATTRIBUTION_STARTS_ON}.
+ *     pair pages a product is an endpoint of (AECI-929), from 2026-10-09.
  *   - crawler activity: `page_views` where `is_bot = 1`, grouped by `bot_name`.
  *   - new users: `profiles.created_at` (a profile row is created on first sign-in).
  *   - total users: cumulative `COUNT(profiles)`.
@@ -66,15 +75,13 @@
 
 import { and, asc, count, desc, eq, gte, isNotNull, lt, type SQL } from 'drizzle-orm';
 
-import type { AdminClassificationSummary, AdminTrafficClass } from '@aeci/shared';
+import type { AdminClassificationSummary } from '@aeci/shared';
 
 import type { Db } from '../db/client';
 import { pageViews, products, profiles, reviews } from '../db/schema';
 import {
   automationClassFilterForDay,
   type AutomationClassFilter,
-  classDeltaBlocker,
-  CLASSIFICATION_UNRESOLVED_SHARE_MAX,
   type ClassDeltaBlocker,
   readClassificationSeries,
   readClassificationSummary,
@@ -86,20 +93,23 @@ import {
   type TopUnresolvedClient,
   type TopUnresolvedIdentity,
   type TopUnresolvedNetworkGroup,
-  NETWORK_GROUP_MIN_IDENTITIES,
   UNRESOLVED_CLIENT_ALERT_SHARE,
 } from './admin-classification';
 import { textAsc } from './collation';
-import {
-  anyNotComparable,
-  collectionMethodSeam,
-  type CollectionMethodChange,
-} from './collection-method-changes';
+import { collectionMethodSeam, type CollectionMethodChange } from './collection-method-changes';
 import {
   ARRIVAL_CF_COVERAGE_MIN,
   readArrivalCfCoverage,
   type ArrivalCfCoverage,
 } from './arrival-coverage';
+import {
+  type DigestSummary,
+  LISTING_REQUEST_STALE_DAYS,
+  SUMMARY_WINDOWS,
+  type SummaryWindow,
+  type WindowCount,
+  type WindowCounts,
+} from './digest-summary';
 // The population predicates live in their own module (AECI-745) so that BOTH this
 // file and `swarm-detection.ts` can import them and neither has to import the other.
 import {
@@ -269,21 +279,6 @@ export interface DigestClassification {
 const TOP_PRODUCTS_LIMIT = 5;
 
 /**
- * The first UTC day whose `page_views` rows carry pair-page attribution
- * (AECI-929 / `ADMIN_PANEL_SPEC.md` §7.3). Before it, a view of an integration
- * pair page counted for neither endpoint, so a top-products table spanning it
- * compares two different populations. Both renderings print it under the table.
- *
- * Set to the production deploy date of migration 0067. The backfill
- * (`scripts/ops/2026-10-pair-page-view-backfill/`) can move earlier rows into the
- * population, but it has not run on production, so this date stands until it does.
- */
-export const PAIR_ATTRIBUTION_STARTS_ON = '2026-10-09';
-
-/** The caption both renderings print under the top-products table. */
-export const PAIR_ATTRIBUTION_NOTE = `Includes integration-page views from ${PAIR_ATTRIBUTION_STARTS_ON}.`;
-
-/**
  * Is this window's arrival telemetry too sparse for the network-based exclusions
  * to have meant anything (AECI-869)?
  *
@@ -309,27 +304,6 @@ export function arrivalTelemetryDegraded(coverage: ArrivalCfCoverage): boolean {
  */
 export const ARRIVAL_TELEMETRY_UNAVAILABLE_NOTE =
   'Arrival network telemetry unavailable for this day; network-based exclusions did not run.';
-
-/**
- * Is a day-over-day comparison of this window's `page_views` figures meaningless
- * because one of the two days was blind (AECI-869)?
- *
- * **Either** day, not both. A measured day beside a blind one is the case that
- * actually misleads: the blind day over-reports, so the morning the pipeline
- * breaks prints growth and the morning it is fixed prints a collapse. Two blind
- * days are also incomparable, but at least consistently so.
- *
- * Scoped to the page-view family: since AECI-1460 that is the crawler delta.
- * `newUsers` buckets `profiles.created_at` and
- * reads no network column at all, so its delta stays a real comparison on a blind
- * day and suppressing it would be a false alarm.
- */
-export function trafficDaysNotComparable(metrics: AnalyticsMetrics): boolean {
-  return (
-    arrivalTelemetryDegraded(metrics.arrivalCoverage) ||
-    arrivalTelemetryDegraded(metrics.priorArrivalCoverage)
-  );
-}
 
 /** `COUNT(*)` of human or bot `page_views` in `[startIso, endIso)`. */
 async function countPageViews(
@@ -665,6 +639,10 @@ export interface AnalyticsDigestOptions {
    * **Null means the read FAILED.** An empty list means there were none.
    */
   unresolvedNetworkGroups: TopUnresolvedNetworkGroup[] | null;
+  /** The table and the queue counts the email prints (AECI-2364). */
+  summary: DigestSummary;
+  /** The site origin for the admin links, `PUBLIC_SITE_URL`. Relative links when absent. */
+  siteUrl?: string;
   // AECI-1460 removed `posthog`, `posthogUnavailable`, `browserStarts` and
   // `browserStartsUnavailable`: the email prints no PostHog figure any more.
 }
@@ -683,8 +661,8 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function plural(n: number, singular: string): string {
-  return `${n} ${singular}${n === 1 ? '' : 's'}`;
+function plural(n: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${n} ${n === 1 ? singular : pluralForm}`;
 }
 
 /** The arithmetic behind {@link deltaText}, as structured data. */
@@ -718,47 +696,11 @@ export function computeDelta(c: DailyCount): Delta {
 }
 
 /**
- * Human day-over-day delta, e.g. `+8 (+18%) vs 45 prior day`, `-3 (-7%) vs 45 prior
- * day`, or `no change vs prior day`. Percentages are omitted when the prior day was 0
- * (division would be meaningless). ASCII only, so it renders cleanly in plain text.
- *
- * **`notComparable` suppresses the arithmetic entirely (AECI-869)**, rather than
- * printing it with a caveat attached. A delta is a single claim — "this moved by
- * N" — and a claim qualified underneath itself is still read as the claim; the
- * figure is what gets quoted. When one of the two days had no arrival network
- * telemetry, its exclusions did not run and its count is inflated by an unknown
- * amount, so the difference is not a measurement of anything. The correct output
- * is not a hedged number, it is no number.
- *
- * Passed by the caller rather than derived here because this function takes a
- * {@link DailyCount} and a count does not know which days it spans.
- */
-function deltaText(
-  c: DailyCount,
-  opts: { notComparable?: NotComparableReason | null } = {},
-): string {
-  if (opts.notComparable) return NOT_COMPARABLE_TEXT[opts.notComparable];
-  const { diff, pct } = computeDelta(c);
-  if (diff === 0) return 'no change vs prior day';
-  const magnitude = Math.abs(diff);
-  const sign = diff > 0 ? '+' : '-';
-  const pctText = pct === null ? '' : ` (${sign}${Math.abs(pct)}%)`;
-  return `${sign}${magnitude}${pctText} vs ${c.prior} prior day`;
-}
-
-/**
  * Why a day-over-day delta prints no arithmetic. `telemetry` is AECI-869's
  * blind-day rule. The other three are AECI-1346's class rules
  * ({@link classDeltaBlocker}), and `method` also covers the crawler delta.
  */
 export type NotComparableReason = 'telemetry' | Exclude<ClassDeltaBlocker, 'day_unclassified'>;
-
-const NOT_COMPARABLE_TEXT: Record<NotComparableReason, string> = {
-  telemetry: 'not comparable with the prior day (arrival network telemetry was unavailable)',
-  classifier: 'not comparable with the prior day (classifier changed)',
-  method: 'not comparable with the prior day (collection method changed)',
-  prior_unclassified: 'not comparable with the prior day (the prior day was not classified)',
-};
 
 /**
  * The §3d collection-method changes for this tier between the start of the prior
@@ -768,151 +710,6 @@ const NOT_COMPARABLE_TEXT: Record<NotComparableReason, string> = {
 export function digestMethodSeams(env: string, dayLabel: string): CollectionMethodChange[] {
   const w = windowsForDay(dayLabel);
   return collectionMethodSeam(env, { startIso: w.priorStartIso, endIso: w.endIso });
-}
-
-/**
- * Why the crawler page-view delta prints no arithmetic, or null. AECI-869's
- * telemetry rule first, then a non-comparable §3d row (AECI-1346), because both
- * change which rows the two days count.
- */
-function pageViewDeltaNotComparable(
-  metrics: AnalyticsMetrics,
-  methodRows: readonly CollectionMethodChange[],
-): NotComparableReason | null {
-  if (trafficDaysNotComparable(metrics)) return 'telemetry';
-  if (anyNotComparable(methodRows)) return 'method';
-  return null;
-}
-
-/** The four D19(b) classes, in reporting order, with the email's labels. */
-const CLASS_LABELS: ReadonlyArray<{ cls: AdminTrafficClass; label: string }> = [
-  { cls: 'identified_automation', label: 'Identified automation' },
-  { cls: 'suspected_automation', label: 'Suspected automation' },
-  { cls: 'browser_with_human_evidence', label: 'Browser activity with supporting human evidence' },
-  { cls: 'unresolved', label: 'Unresolved' },
-];
-
-/** The heuristic caveat, printed beside the human-evidence row, never in the footer. */
-const HEURISTIC_NOTE =
-  'This class is a heuristic. It means our app ran and nothing contradicted it. It does not prove a person was there.';
-
-const NOT_CLASSIFIED_NOTE = 'The classifier did not run for this day. No class counts are shown.';
-const CLASSES_UNREAD_NOTE =
-  'The traffic classes could not be read for this day. No class counts are shown.';
-
-/** `2026-10-21T10:38:00.000Z` as `2026-10-21 10:38 UTC`. */
-function utcMinute(iso: string): string {
-  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
-}
-
-/** One sentence per §3d row, naming the change and its treatment. */
-function methodSeamSentence(row: CollectionMethodChange): string {
-  return (
-    `Collection method changed at ${utcMinute(row.at)}: ${row.summary} (${row.issue}). ` +
-    (row.arrivalsComparable
-      ? 'Arrival counts stay comparable, so the changes vs the prior day stand.'
-      : 'Counts either side are not comparable, so the changes vs the prior day are not shown.')
-  );
-}
-
-/** One row of the class section, already computed for both renderings. */
-interface ClassRow {
-  label: string;
-  views: number;
-  visitors: number;
-  delta: string;
-  cls: AdminTrafficClass;
-}
-
-/**
- * Everything the class section prints, computed once for the subject, the text
- * and the HTML (AECI-1346). `state` separates the three cases that must never
- * look alike: classified, not classified, and a failed read.
- */
-interface ClassSection {
-  state: 'classified' | 'not_classified' | 'unread';
-  version: string | null;
-  rows: ClassRow[];
-  internalViews: number;
-  operatorLeak: number;
-  unresolvedShare: { unresolved: number; classified: number } | null;
-  versionSeam: AdminClassificationSummary['version_seam'];
-  methodRows: CollectionMethodChange[];
-}
-
-function classSection(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): ClassSection {
-  const methodRows = digestMethodSeams(opts.env, opts.dayLabel);
-  const c = metrics.classification;
-  const empty = {
-    version: null,
-    rows: [],
-    internalViews: 0,
-    operatorLeak: 0,
-    unresolvedShare: null,
-    versionSeam: null,
-    methodRows,
-  };
-  if (!c) return { state: 'unread', ...empty };
-  const summary = c.day.summary;
-  if (!summary.classifier_version) return { state: 'not_classified', ...empty };
-
-  const blocker = classDeltaBlocker(
-    summary.classifier_version,
-    c.prior?.version,
-    anyNotComparable(methodRows),
-  );
-  const reason = blocker === 'day_unclassified' ? null : blocker;
-  const rows = CLASS_LABELS.map(({ cls, label }) => {
-    const count = summary.counts.find((x) => x.class === cls);
-    const views = count?.views ?? 0;
-    return {
-      cls,
-      label,
-      views,
-      visitors: count?.visitors ?? 0,
-      delta: deltaText({ day: views, prior: c.prior?.views[cls] ?? 0 }, { notComparable: reason }),
-    };
-  });
-  return {
-    state: 'classified',
-    version: summary.classifier_version,
-    rows,
-    internalViews: summary.internal_excluded.views,
-    operatorLeak: summary.internal_excluded.operator_leak_inferred,
-    unresolvedShare: c.day.unresolvedShareExceeded
-      ? { unresolved: c.day.unresolved, classified: c.day.classified }
-      : null,
-    versionSeam: c.versionSeam,
-    methodRows,
-  };
-}
-
-/** The class section's warning and seam sentences, shared by both renderings. */
-function classSectionNotes(sec: ClassSection): string[] {
-  const out: string[] = [];
-  if (sec.versionSeam) {
-    out.push(
-      `Classifier changed from ${sec.versionSeam.from_version} to ${sec.versionSeam.to_version} ` +
-        `on ${sec.versionSeam.changed_on}. Each day is counted on its own version, so the changes ` +
-        'vs the prior day are not shown.',
-    );
-  }
-  out.push(...sec.methodRows.map(methodSeamSentence));
-  return out;
-}
-
-function unresolvedShareSentence(share: { unresolved: number; classified: number }): string {
-  return (
-    `More than ${CLASSIFICATION_UNRESOLVED_SHARE_MAX * 100}% of the classified requests are unresolved ` +
-    `(${share.unresolved} of ${share.classified}). Read the split as mostly unknown, not as a confident breakdown.`
-  );
-}
-
-function internalSentence(sec: ClassSection): string {
-  return (
-    `Internal traffic, excluded by identity: ${plural(sec.internalViews, 'view')}. ` +
-    `Operator-leak inference: ${plural(sec.operatorLeak, 'view')}. It is not a class, and no class above counts it.`
-  );
 }
 
 /** One listed client, with its share of the day's traffic. */
@@ -969,23 +766,7 @@ export function unresolvedClientsDetail(
   };
 }
 
-const UNRESOLVED_CLIENTS_TITLE = 'Top Unresolved clients (requests)';
-const UNRESOLVED_CLIENTS_UNREAD_NOTE = 'The Unresolved clients could not be read for this day.';
-const UNRESOLVED_CLIENTS_NONE_NOTE = 'No Unresolved clients on this day.';
 const ALERT_PERCENT = `${UNRESOLVED_CLIENT_ALERT_SHARE * 100}%`;
-
-function unresolvedClientsBasis(sec: UnresolvedClientsSection): string {
-  return (
-    `Grouped by user-agent hash and network. Each share is of the day's ${sec.classified} classified, ` +
-    'non-internal requests. Requests with no user agent are grouped by network. ' +
-    'Privacy-signal requests are not listed. ' +
-    'This list changes no class, no is_bot value and no network list.'
-  );
-}
-
-function clientIdentity(r: UnresolvedClientRow): string {
-  return r.hashPrefix ?? 'no user agent';
-}
 
 function clientNetwork(r: UnresolvedClientRow): string {
   const asn = r.cfAsn === null ? 'no ASN' : `AS${r.cfAsn}`;
@@ -996,61 +777,10 @@ function clientPercent(r: UnresolvedClientRow): string {
   return `${(r.share * 100).toFixed(1)}%`;
 }
 
-function clientFacts(r: UnresolvedClientRow): string {
-  const codes = r.reasonCodes.length > 0 ? r.reasonCodes.join(', ') : 'no codes';
-  return `${clientPercent(r)} · ${plural(r.distinctUrls, 'URL')} · ${codes}`;
-}
-
 function unresolvedClientAlertSentence(r: UnresolvedClientRow, classified: number): string {
   return (
     `${r.hashPrefix ? `Client ${r.hashPrefix}` : 'A client with no user agent'} on ${clientNetwork(r)} passed ${ALERT_PERCENT} of the day's traffic: ` +
     `${r.views} of ${classified} requests (${clientPercent(r)}).`
-  );
-}
-
-function unresolvedClientsText(sec: UnresolvedClientsSection): string[] {
-  if (sec.state === 'omitted') return [];
-  const t = ['', `== ${UNRESOLVED_CLIENTS_TITLE} ==`];
-  if (sec.state === 'unread') return [...t, UNRESOLVED_CLIENTS_UNREAD_NOTE];
-  if (sec.state === 'none') return [...t, UNRESOLVED_CLIENTS_NONE_NOTE];
-  t.push(unresolvedClientsBasis(sec));
-  for (const r of sec.rows.filter((x) => x.aboveLine)) {
-    t.push(`  ** ${unresolvedClientAlertSentence(r, sec.classified)}`);
-  }
-  sec.rows.forEach((r, i) =>
-    t.push(
-      `  ${i + 1}. ${clientIdentity(r)} ${clientNetwork(r)} — ${plural(r.views, 'view')} · ${clientFacts(r)}`,
-    ),
-  );
-  return t;
-}
-
-function unresolvedClientsHtml(sec: UnresolvedClientsSection): string {
-  if (sec.state === 'omitted') return '';
-  const title = sectionTitle(UNRESOLVED_CLIENTS_TITLE);
-  if (sec.state === 'unread') return title + emptyNote(UNRESOLVED_CLIENTS_UNREAD_NOTE);
-  if (sec.state === 'none') return title + emptyNote(UNRESOLVED_CLIENTS_NONE_NOTE);
-  const alerts = sec.rows
-    .filter((r) => r.aboveLine)
-    .map(
-      (r) =>
-        `<p style="margin:0 0 8px;padding:10px 12px;border-left:3px solid ${HTML.danger};background:#fef2f2;font-size:13px;color:${HTML.ink}">${escapeHtml(unresolvedClientAlertSentence(r, sec.classified))}</p>`,
-    )
-    .join('');
-  return (
-    title +
-    `<p style="margin:0 0 8px;font-size:13px;color:${HTML.muted}">${escapeHtml(unresolvedClientsBasis(sec))}</p>` +
-    alerts +
-    rankTable(
-      'Client',
-      'Views',
-      sec.rows.map((r) => ({
-        label:
-          `${escapeHtml(`${clientIdentity(r)} ${clientNetwork(r)}`)}` +
-          `<br><span style="color:${HTML.muted};font-size:12px">${escapeHtml(clientFacts(r))}</span>`,
-        count: r.views,
-      })),
-    )
   );
 }
 
@@ -1111,33 +841,12 @@ export function unresolvedIdentitiesDetail(
   };
 }
 
-// The copy is plain words for a reader who does not know the classifier. It is
-// kept in these constants and functions so a reader test can revise it in one place.
-// The lookup (`ops:identify-traffic-client`) needs a network as well as the reference, and
-// this list shows none, so the email points at the runbook steps instead (AECI-1644 reader test).
+// The alert lines point at the runbook steps, because the lookup
+// (`ops:identify-traffic-client`) needs more than the email prints (AECI-1644 reader test).
 const IDENTITIES_STEPS = 'POST_LAUNCH_MONITORING.md §3b';
-export const UNRESOLVED_IDENTITIES_TITLE = 'The same browser across many networks';
-export const UNRESOLVED_IDENTITIES_UNREAD_NOTE = 'This list could not be read for this day.';
-export const UNRESOLVED_IDENTITIES_NONE_NOTE =
-  'No unexplained visits came from any browser identity on this day.';
-export const UNRESOLVED_IDENTITIES_CAVEAT =
-  'A browser identity is the browser name and version a visitor reports. ' +
-  'Many real people can share a common one, so a high count here is a lead to look into, not a verdict. ' +
-  'Nothing is blocked or reclassified because of this list.';
-export const UNRESOLVED_IDENTITIES_REFERENCE_NOTE = `Reference: we keep only a scrambled code for each browser name, so this short code is how you look one up. The steps are in ${IDENTITIES_STEPS}.`;
 
 function visits(n: number): string {
   return n.toLocaleString('en-US');
-}
-
-function unresolvedIdentitiesBasis(sec: UnresolvedIdentitiesSection): string {
-  return (
-    'Some programs spread their visits across many home internet connections rented from proxy services. ' +
-    'A network here means one internet provider, such as a home broadband company. ' +
-    'Counted one network at a time, as in the list above, each part looks small. ' +
-    'This list adds up each browser identity across every network it used. ' +
-    `Shares are of the day's ${visits(sec.classified)} checked visits, leaving out our own traffic.`
-  );
 }
 
 function identityNetworks(r: UnresolvedIdentityRow): string {
@@ -1150,10 +859,6 @@ function identityPercent(r: UnresolvedIdentityRow): string {
   return `${(r.share * 100).toFixed(1)}%`;
 }
 
-function identityLine(r: UnresolvedIdentityRow): string {
-  return `${visits(r.views)} ${r.views === 1 ? 'visit' : 'visits'} (${identityPercent(r)}) ${identityNetworks(r)} · reference ${r.hashPrefix}`;
-}
-
 function unresolvedIdentityAlertSentence(r: UnresolvedIdentityRow, classified: number): string {
   const spread =
     r.networks > 1 ? 'That usually means one program using rented home connections. ' : '';
@@ -1162,54 +867,6 @@ function unresolvedIdentityAlertSentence(r: UnresolvedIdentityRow, classified: n
     `(${identityPercent(r)}), ${identityNetworks(r)}. ` +
     spread +
     `To find out what it is and what to do, look up the reference ${r.hashPrefix} using the steps in ${IDENTITIES_STEPS}.`
-  );
-}
-
-function unresolvedIdentitiesText(sec: UnresolvedIdentitiesSection): string[] {
-  if (sec.state === 'omitted') return [];
-  const t = ['', `== ${UNRESOLVED_IDENTITIES_TITLE} ==`];
-  if (sec.state === 'unread') return [...t, UNRESOLVED_IDENTITIES_UNREAD_NOTE];
-  if (sec.state === 'none') return [...t, UNRESOLVED_IDENTITIES_NONE_NOTE];
-  t.push(unresolvedIdentitiesBasis(sec), UNRESOLVED_IDENTITIES_CAVEAT);
-  const alerts = sec.rows.filter((x) => x.aboveLine);
-  if (alerts.length > 0) t.push('');
-  for (const r of alerts) t.push(`** ${unresolvedIdentityAlertSentence(r, sec.classified)}`);
-  t.push('');
-  sec.rows.forEach((r, i) => t.push(`  ${i + 1}. ${identityLine(r)}`));
-  t.push(UNRESOLVED_IDENTITIES_REFERENCE_NOTE);
-  return t;
-}
-
-function unresolvedIdentitiesHtml(sec: UnresolvedIdentitiesSection): string {
-  if (sec.state === 'omitted') return '';
-  const title = sectionTitle(UNRESOLVED_IDENTITIES_TITLE);
-  if (sec.state === 'unread') return title + emptyNote(UNRESOLVED_IDENTITIES_UNREAD_NOTE);
-  if (sec.state === 'none') return title + emptyNote(UNRESOLVED_IDENTITIES_NONE_NOTE);
-  const note = (text: string) =>
-    `<p style="margin:0 0 8px;font-size:13px;color:${HTML.muted}">${escapeHtml(text)}</p>`;
-  const alerts = sec.rows
-    .filter((r) => r.aboveLine)
-    .map(
-      (r) =>
-        `<p style="margin:0 0 8px;padding:10px 12px;border-left:3px solid ${HTML.danger};background:#fef2f2;font-size:13px;color:${HTML.ink}">${escapeHtml(unresolvedIdentityAlertSentence(r, sec.classified))}</p>`,
-    )
-    .join('');
-  return (
-    title +
-    note(unresolvedIdentitiesBasis(sec)) +
-    note(UNRESOLVED_IDENTITIES_CAVEAT) +
-    alerts +
-    rankTable(
-      'Browser identity',
-      'Visits',
-      sec.rows.map((r) => ({
-        label:
-          `${escapeHtml(`Reference ${r.hashPrefix}`)}` +
-          `<br><span style="color:${HTML.muted};font-size:12px">${escapeHtml(`${identityPercent(r)} ${identityNetworks(r)}`)}</span>`,
-        count: r.views,
-      })),
-    ) +
-    `<p style="margin:8px 0 0;font-size:12px;color:${HTML.muted}">${escapeHtml(UNRESOLVED_IDENTITIES_REFERENCE_NOTE)}</p>`
   );
 }
 
@@ -1265,22 +922,6 @@ export function unresolvedNetworkGroupsDetail(
 
 // Plain words, as for the list above. The network number is printed because the
 // lookup (`ops:identify-traffic-client --asn`) needs it and nothing else.
-export const UNRESOLVED_NETWORK_GROUPS_TITLE = 'Several browsers, one main network';
-export const UNRESOLVED_NETWORK_GROUPS_UNREAD_NOTE = 'This list could not be read for this day.';
-export const UNRESOLVED_NETWORK_GROUPS_NONE_NOTE = `No main network carried ${NETWORK_GROUP_MIN_IDENTITIES} or more browser identities on this day.`;
-export const UNRESOLVED_NETWORK_GROUPS_CAVEAT =
-  'Unrelated people on one large network can share a main network, so a group here is a lead to look into, not a verdict. ' +
-  'Nothing is blocked or reclassified because of this list.';
-export const UNRESOLVED_NETWORK_GROUPS_LOOKUP_NOTE = `To see which browser names a network sent, look up its network number with the steps in ${IDENTITIES_STEPS}.`;
-
-function unresolvedNetworkGroupsBasis(sec: UnresolvedNetworkGroupsSection): string {
-  return (
-    'Some programs keep changing the browser name and version they report, so each one looks small in the list above. ' +
-    "A browser identity's main network is its busiest one, the network that carried more of its visits than any other. " +
-    `This list groups browser identities that share a main network, ${NETWORK_GROUP_MIN_IDENTITIES} or more to a group, and adds up their visits on every network. ` +
-    `Shares are of the day's ${visits(sec.classified)} checked visits, leaving out our own traffic.`
-  );
-}
 
 function groupNetwork(r: UnresolvedNetworkGroupRow): string {
   const name = r.asOrganization ?? 'an unnamed network';
@@ -1289,14 +930,6 @@ function groupNetwork(r: UnresolvedNetworkGroupRow): string {
 
 function groupPercent(r: UnresolvedNetworkGroupRow): string {
   return `${(r.share * 100).toFixed(1)}%`;
-}
-
-function groupLine(r: UnresolvedNetworkGroupRow): string {
-  return (
-    `${visits(r.views)} ${r.views === 1 ? 'visit' : 'visits'} (${groupPercent(r)}) ` +
-    `from ${visits(r.identities)} browser identities · main network ${groupNetwork(r)}, ` +
-    `${visits(r.mainNetworkViews)} of the visits`
-  );
 }
 
 function unresolvedNetworkGroupAlertSentence(
@@ -1311,282 +944,344 @@ function unresolvedNetworkGroupAlertSentence(
   );
 }
 
-function unresolvedNetworkGroupsText(sec: UnresolvedNetworkGroupsSection): string[] {
-  if (sec.state === 'omitted') return [];
-  const t = ['', `== ${UNRESOLVED_NETWORK_GROUPS_TITLE} ==`];
-  if (sec.state === 'unread') return [...t, UNRESOLVED_NETWORK_GROUPS_UNREAD_NOTE];
-  if (sec.state === 'none') return [...t, UNRESOLVED_NETWORK_GROUPS_NONE_NOTE];
-  t.push(unresolvedNetworkGroupsBasis(sec), UNRESOLVED_NETWORK_GROUPS_CAVEAT);
-  const alerts = sec.rows.filter((x) => x.aboveLine);
-  if (alerts.length > 0) t.push('');
-  for (const r of alerts) t.push(`** ${unresolvedNetworkGroupAlertSentence(r, sec.classified)}`);
-  t.push('');
-  sec.rows.forEach((r, i) => t.push(`  ${i + 1}. ${groupLine(r)}`));
-  t.push(UNRESOLVED_NETWORK_GROUPS_LOOKUP_NOTE);
-  return t;
-}
-
-function unresolvedNetworkGroupsHtml(sec: UnresolvedNetworkGroupsSection): string {
-  if (sec.state === 'omitted') return '';
-  const title = sectionTitle(UNRESOLVED_NETWORK_GROUPS_TITLE);
-  if (sec.state === 'unread') return title + emptyNote(UNRESOLVED_NETWORK_GROUPS_UNREAD_NOTE);
-  if (sec.state === 'none') return title + emptyNote(UNRESOLVED_NETWORK_GROUPS_NONE_NOTE);
-  const note = (text: string) =>
-    `<p style="margin:0 0 8px;font-size:13px;color:${HTML.muted}">${escapeHtml(text)}</p>`;
-  const alerts = sec.rows
-    .filter((r) => r.aboveLine)
-    .map(
-      (r) =>
-        `<p style="margin:0 0 8px;padding:10px 12px;border-left:3px solid ${HTML.danger};background:#fef2f2;font-size:13px;color:${HTML.ink}">${escapeHtml(unresolvedNetworkGroupAlertSentence(r, sec.classified))}</p>`,
-    )
-    .join('');
-  return (
-    title +
-    note(unresolvedNetworkGroupsBasis(sec)) +
-    note(UNRESOLVED_NETWORK_GROUPS_CAVEAT) +
-    alerts +
-    rankTable(
-      'Main network',
-      'Visits',
-      sec.rows.map((r) => ({
-        label:
-          `${escapeHtml(groupNetwork(r))}` +
-          `<br><span style="color:${HTML.muted};font-size:12px">${escapeHtml(`${groupPercent(r)} from ${visits(r.identities)} browser identities, ${visits(r.mainNetworkViews)} of the visits from this network`)}</span>`,
-        count: r.views,
-      })),
-    ) +
-    `<p style="margin:8px 0 0;font-size:12px;color:${HTML.muted}">${escapeHtml(UNRESOLVED_NETWORK_GROUPS_LOOKUP_NOTE)}</p>`
-  );
-}
-
 export function buildAnalyticsDigest(
   metrics: AnalyticsMetrics,
   opts: AnalyticsDigestOptions,
 ): EmailDigest {
+  const view = digestView(metrics, opts);
   return {
-    subject: buildSubject(metrics, opts),
-    text: buildText(metrics, opts),
-    html: buildHtml(metrics, opts),
+    subject: buildSubject(view, opts),
+    text: buildText(view, opts),
+    html: buildHtml(view, opts),
   };
 }
 
-function buildSubject(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): string {
-  const { botPageViews: bot, newUsers, topProducts } = metrics;
-  const topName = topProducts[0]?.name;
-  // AECI-1346 made the classes lead. AECI-1460 removed the residual fallback, so
-  // a day with no classes carries no traffic count at all, only the reason. A
-  // missing classifier run is still visible before the email is opened.
-  // `automation` is identified plus suspected.
-  const sec = classSection(metrics, opts);
-  const views = (cls: AdminTrafficClass) => sec.rows.find((r) => r.cls === cls)?.views ?? 0;
-  const headline =
-    sec.state === 'classified'
-      ? `${views('browser_with_human_evidence')} with human evidence · ` +
-        `${views('unresolved')} unresolved · ` +
-        `${views('identified_automation') + views('suspected_automation')} automation (${sec.version})`
-      : sec.state === 'unread'
-        ? 'CLASSES UNAVAILABLE'
-        : 'NOT CLASSIFIED';
-  // The telemetry outage goes in the SUBJECT, not only the body. A four-day
-  // outage read as a good week because every surface that could have reported it
-  // was one the operator had to open first.
-  const blind = arrivalTelemetryDegraded(metrics.arrivalCoverage) ? ' · NO NETWORK TELEMETRY' : '';
+// ── the summary view (AECI-2364) ──
+//
+// The email is one table and one list. Everything else the digest used to print
+// lives on `/admin/overview`. Both renderings read this one view, so the text and
+// the HTML cannot drift.
+
+const WINDOW_HEADS: Record<SummaryWindow, string> = { 1: '24h', 7: '7d', 30: '30d' };
+
+/** One cell: the figure and, only when the change is large, an arrow. */
+interface SummaryCell {
+  value: string;
+  arrow: string | null;
+}
+
+interface SummaryRow {
+  label: string;
+  /** Null when the row's read failed. */
+  cells: Record<SummaryWindow, SummaryCell> | null;
+}
+
+/** One "Needs you" line, with the admin path that works it when there is one. */
+interface NeedsYouLine {
+  text: string;
+  path: string | null;
+  /** The alert lines are styled loudest. */
+  alert: boolean;
+}
+
+interface DigestView {
+  rows: SummaryRow[];
+  /** Sentences printed under the table. */
+  notes: string[];
+  needsYou: NeedsYouLine[];
+  /** True when any Unresolved list crossed the line. Drives the subject marker. */
+  clientAlert: boolean;
+  blind: boolean;
+}
+
+/** A change is flagged only when it is at least this share of the prior figure. */
+export const SUMMARY_ARROW_MIN_SHARE = 0.5;
+/** ...and at least this many units, so 1 → 2 is not news. */
+export const SUMMARY_ARROW_MIN_UNITS = 5;
+
+/**
+ * The arrow for a window, or null when the change is small. A rise from zero
+ * prints an arrow with no percentage, because the percentage is undefined.
+ */
+export function summaryArrow(c: WindowCount): string | null {
+  const diff = c.current - c.prior;
+  if (Math.abs(diff) < SUMMARY_ARROW_MIN_UNITS) return null;
+  if (c.prior === 0) return '▲';
+  const share = diff / c.prior;
+  if (Math.abs(share) < SUMMARY_ARROW_MIN_SHARE) return null;
+  return `${diff > 0 ? '▲' : '▼'} ${Math.round(Math.abs(share) * 100)}%`;
+}
+
+function compact(n: number): string {
+  if (n < 10_000) return n.toLocaleString('en-US');
+  return `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)}k`;
+}
+
+/**
+ * The three cells of one row. `comparable` is false for a window whose prior
+ * period is not a like-for-like baseline: a prior day that was not classified
+ * would count as zero, a classifier version change moves rows between classes,
+ * and a §3d collection-method change moves arrivals. Such a window prints no
+ * arrow rather than a false one.
+ */
+function cells(
+  counts: WindowCounts,
+  opts: {
+    unclassified?: Record<SummaryWindow, number>;
+    comparable?: Record<SummaryWindow, boolean>;
+  } = {},
+) {
+  const out = {} as Record<SummaryWindow, SummaryCell>;
+  for (const w of SUMMARY_WINDOWS) {
+    const short = (opts.unclassified?.[w] ?? 0) > 0;
+    const comparable = opts.comparable?.[w] ?? true;
+    out[w] = {
+      value: `${compact(counts[w].current)}${short ? '*' : ''}`,
+      arrow: short || !comparable ? null : summaryArrow(counts[w]),
+    };
+  }
+  return out;
+}
+
+/**
+ * Both class rows' arrows also stop at a §3d seam and at a day with degraded
+ * network telemetry (AECI-869), in either period. Google crawls stop only at the
+ * §3d seam: Googlebot is named from its user agent, not its network.
+ */
+function classComparable(
+  c: { comparable: Record<SummaryWindow, boolean> },
+  summary: {
+    methodSeam: Record<SummaryWindow, boolean>;
+    telemetrySeam: Record<SummaryWindow, boolean>;
+  },
+): Record<SummaryWindow, boolean> {
+  const { methodSeam, telemetrySeam } = summary;
+  const ok = (w: SummaryWindow) => c.comparable[w] && !methodSeam[w] && !telemetrySeam[w];
+  return { 1: ok(1), 7: ok(7), 30: ok(30) };
+}
+
+export const SUMMARY_UNREAD_NOTE = 'A row with dashes could not be read this morning.';
+export const SUMMARY_SHORT_NOTE =
+  '* Some days in this window are not classified yet, so the figure is low.';
+export const LIKELY_PEOPLE_NOTE =
+  'Likely people: our app ran in the browser and nothing said it was a bot. Unclear visitors: we could not tell.';
+
+/**
+ * Why the Unresolved-client checks could not run, or null when all three ran.
+ * The classes are the denominator, so a failed or missing class read stops all
+ * three. Otherwise each failed list read is named.
+ */
+function unresolvedChecksNotRun(
+  metrics: AnalyticsMetrics,
+  ...sections: Array<{ state: 'listed' | 'none' | 'unread' | 'omitted' }>
+): string | null {
+  if (metrics.classification === null) return 'the traffic classes could not be read';
+  if (!metrics.classification.day.summary.classifier_version) {
+    return 'the day has no traffic classes';
+  }
+  const names = ['the per-network list', 'the cross-network list', 'the shared-network list'];
+  const failed = sections.flatMap((sec, i) => (sec.state === 'unread' ? [names[i]!] : []));
+  return failed.length > 0 ? `${failed.join(', ')} could not be read` : null;
+}
+
+function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): DigestView {
+  const { counts, classes, queues, methodSeam } = opts.summary;
+  const notSeam = { 1: !methodSeam[1], 7: !methodSeam[7], 30: !methodSeam[30] };
+  const rows: SummaryRow[] = [
+    { label: 'New products', cells: counts ? cells(counts.newProducts) : null },
+    { label: 'Listing requests', cells: counts ? cells(counts.listingRequests) : null },
+    {
+      label: 'Likely people',
+      cells: classes
+        ? cells(classes.likelyPeople.counts, {
+            unclassified: classes.likelyPeople.unclassifiedDays,
+            comparable: classComparable(classes.likelyPeople, opts.summary),
+          })
+        : null,
+    },
+    {
+      label: 'Unclear visitors',
+      cells: classes
+        ? cells(classes.unclear.counts, {
+            unclassified: classes.unclear.unclassifiedDays,
+            comparable: classComparable(classes.unclear, opts.summary),
+          })
+        : null,
+    },
+    {
+      label: 'Google crawls',
+      cells: counts ? cells(counts.googleCrawls, { comparable: notSeam }) : null,
+    },
+    { label: 'New sign-ups', cells: counts ? cells(counts.newSignUps) : null },
+  ];
+
+  const blind = arrivalTelemetryDegraded(metrics.arrivalCoverage);
+  const notes: string[] = [LIKELY_PEOPLE_NOTE];
+  if (rows.some((r) => r.cells?.[30].value.endsWith('*'))) notes.push(SUMMARY_SHORT_NOTE);
+  if (rows.some((r) => r.cells === null)) notes.push(SUMMARY_UNREAD_NOTE);
+
+  const needsYou: NeedsYouLine[] = [];
+  const line = (text: string, path: string | null = null, alert = false) =>
+    needsYou.push({ text, path, alert });
+
+  // The loudest lines first. AECI-869: a blind day means the traffic rows had no
+  // network input. AECI-1579/1644/1647: the Unresolved-client alert has no other
+  // delivery until AECI-2365 moves it to PostHog.
+  if (blind) {
+    const { arrivals, arrivalsWithAsn } = metrics.arrivalCoverage;
+    line(
+      `${ARRIVAL_TELEMETRY_UNAVAILABLE_NOTE} Only ${arrivalsWithAsn} of ${arrivals} arrivals carried a network, so the traffic rows are not reliable.`,
+      '/admin/system',
+      true,
+    );
+  }
+  const clientsSec = unresolvedClientsSection(metrics, opts);
+  const identitiesSec = unresolvedIdentitiesSection(metrics, opts);
+  const groupsSec = unresolvedNetworkGroupsSection(metrics, opts);
+  const steps = ` What to do: ${IDENTITIES_STEPS}.`;
+  const alerts = [
+    ...clientsSec.rows
+      .filter((x) => x.aboveLine)
+      .map((r) => unresolvedClientAlertSentence(r, clientsSec.classified)),
+    ...identitiesSec.rows
+      .filter((x) => x.aboveLine)
+      .map((r) => unresolvedIdentityAlertSentence(r, identitiesSec.classified)),
+    ...groupsSec.rows
+      .filter((x) => x.aboveLine)
+      .map((r) => unresolvedNetworkGroupAlertSentence(r, groupsSec.classified)),
+  ];
+  for (const a of alerts) line(a + steps, null, true);
+  const clientAlert = alerts.length > 0;
+  // This email is the alert's only delivery, so a check that could not run must
+  // say so. Silence would read as "no client above the line".
+  const unchecked = unresolvedChecksNotRun(metrics, clientsSec, identitiesSec, groupsSec);
+  if (unchecked) {
+    line(
+      `The check for one client above ${ALERT_PERCENT} of traffic did not run: ${unchecked}. ` +
+        `A client above the line would not be reported today.${steps}`,
+      null,
+      true,
+    );
+  }
+
+  if (queues === null) {
+    line('The queues could not be read this morning. Open /admin to check them.', '/admin');
+  } else {
+    if (queues.openListingRequests > 0) {
+      const stale = queues.staleListingRequests;
+      line(
+        `${plural(queues.openListingRequests, 'listing request')} open` +
+          (stale > 0 ? `, ${stale} older than ${LISTING_REQUEST_STALE_DAYS} days` : ''),
+      );
+    }
+    if (queues.pending_reviews > 0) {
+      line(`${plural(queues.pending_reviews, 'review')} waiting for moderation`, '/admin/reviews');
+    }
+    if (queues.pending_review_responses > 0) {
+      line(
+        `${plural(queues.pending_review_responses, 'vendor reply', 'vendor replies')} waiting for moderation`,
+        '/admin/review-responses',
+      );
+    }
+    if (queues.pending_review_updates > 0) {
+      line(
+        `${plural(queues.pending_review_updates, 'review update')} waiting for moderation`,
+        '/admin/review-updates',
+      );
+    }
+    if (queues.pending_claims > 0) {
+      line(`${plural(queues.pending_claims, 'vendor claim')} open`, '/admin/claims');
+    }
+    if (queues.pending_contests > 0) {
+      line(
+        `${plural(queues.pending_contests, 'contest or protest', 'contests or protests')} open`,
+        '/admin/contests',
+      );
+    }
+    if (queues.pending_requests > 0) {
+      line(`${plural(queues.pending_requests, 'vendor request')} open`, '/admin/requests');
+    }
+  }
+
+  return { rows, notes, needsYou, clientAlert, blind };
+}
+
+function buildSubject(view: DigestView, opts: AnalyticsDigestOptions): string {
+  const { counts, classes } = opts.summary;
+  const parts: string[] = [];
+  if (counts) parts.push(plural(counts.newProducts[1].current, 'new product'));
+  // A day the classifier has not run reads zero in the summary. The subject must
+  // not print that zero as a count, so it names the gap instead, as the
+  // pre-AECI-2364 subject did.
+  if (!classes) {
+    parts.push('likely people UNAVAILABLE');
+  } else if (classes.likelyPeople.unclassifiedDays[1] > 0) {
+    parts.push('likely people NOT CLASSIFIED');
+  } else {
+    parts.push(plural(classes.likelyPeople.counts[1].current, 'likely person', 'likely people'));
+  }
+  if (counts) parts.push(plural(counts.listingRequests[1].current, 'listing request'));
+  // Every line is something to look at, the alert and the failed checks included.
+  const work = view.needsYou.length;
+  // AECI-869: a telemetry outage goes in the subject, not only the body.
+  const blind = view.blind ? ' · NO NETWORK TELEMETRY' : '';
   // AECI-1579. The marker never names the client: the job copies this subject into
   // PostHog Logs, and a hash there would be a new stream of visitor data.
-  // AECI-1644. One marker for both lists: it fires when either crosses the line,
-  // and the body callout says which.
-  const clientAlert =
-    unresolvedClientsSection(metrics, opts).rows.some((r) => r.aboveLine) ||
-    unresolvedIdentitiesSection(metrics, opts).rows.some((r) => r.aboveLine) ||
-    unresolvedNetworkGroupsSection(metrics, opts).rows.some((r) => r.aboveLine)
-      ? ` · UNRESOLVED CLIENT ABOVE ${ALERT_PERCENT}`
-      : '';
+  const clientAlert = view.clientAlert ? ` · UNRESOLVED CLIENT ABOVE ${ALERT_PERCENT}` : '';
   return (
-    `AECi daily digest (${opts.env}) — ${opts.dayLabel}: ` +
-    `${headline}, ${plural(newUsers.day, 'new user')}` +
-    (topName ? ` · top: ${topName}` : '') +
-    (bot.day > 0 ? ` · ${plural(bot.day, 'crawl')}` : '') +
+    `AECi daily, ${opts.dayLabel}: ${parts.length > 0 ? parts.join(', ') : 'summary unavailable'}` +
+    (work > 0 ? ` · ${work} need you` : '') +
     blind +
     clientAlert
   );
 }
 
+function adminUrl(opts: AnalyticsDigestOptions, path: string): string {
+  return `${(opts.siteUrl ?? '').replace(/\/$/, '')}${path}`;
+}
+
 // ── plain text ──
 
-/**
- * The table headings and the note an unclassified day carries (AECI-1460).
- * One source for both renderings, so the text and the HTML cannot drift.
- */
-export const TABLES_UNCLASSIFIED_NOTE =
-  'This day has no traffic classes, so the product and source tables are not filtered for automation.';
-
-function productsHeading(metrics: AnalyticsMetrics): string {
-  return metrics.tablesUnclassified
-    ? 'Most viewed products (not filtered by class)'
-    : 'Most viewed products (excluding classed automation)';
-}
-
-function sourcesHeading(metrics: AnalyticsMetrics): string {
-  return metrics.tablesUnclassified
-    ? 'Traffic sources (not filtered by class)'
-    : 'Traffic sources (excluding classed automation)';
-}
-
-/** The AECI-869 blind-day sentences. They sit above the tables, because when
- *  they fire the classifier's network inputs had nothing to read. */
-function telemetrySentences(metrics: AnalyticsMetrics): string[] {
-  if (!arrivalTelemetryDegraded(metrics.arrivalCoverage)) return [];
-  const { arrivals, arrivalsWithAsn } = metrics.arrivalCoverage;
-  return [
-    ARRIVAL_TELEMETRY_UNAVAILABLE_NOTE,
-    `Only ${arrivalsWithAsn} of ${arrivals} full-document arrivals carried a network (ASN), so the ` +
-      'datacentre classification, both automation groupings and the operator retro-join had no ' +
-      'input. This day is not comparable with a day that has telemetry.',
-  ];
-}
-
-/** The footer both renderings print. */
-const FOOTER_LINES = [
-  'Human vs. bot is classified at capture from User-Agent + network (ASN) — a maintained heuristic, not exact.',
-  'Traffic sources come from the Referer header (best-effort — privacy tools strip it, so external sources are under-counted; stripped arrivals fall into Direct).',
-  'Report-only: counts are read from the app database; the window is the full prior UTC day.',
-];
-
-function buildText(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): string {
-  const { botPageViews: bot, newUsers, totalUsers, pendingModeration } = metrics;
-  const { topProducts, referrers, botActivity } = metrics;
-  const notComparable = pageViewDeltaNotComparable(
-    metrics,
-    digestMethodSeams(opts.env, opts.dayLabel),
-  );
-
+function buildText(view: DigestView, opts: AnalyticsDigestOptions): string {
+  const labelWidth = Math.max(...view.rows.map((r) => r.label.length)) + 2;
+  const colWidth = 14;
+  const pad = (s: string) => s.padStart(colWidth);
   const t: string[] = [
-    'AECi daily analytics digest',
-    `Environment: ${opts.env}`,
-    `Day (UTC): ${opts.dayLabel}`,
-    `Generated: ${opts.generatedAt.toISOString()}`,
+    `AECi daily, ${opts.dayLabel} (UTC). Windows end with that day.`,
     '',
-    ...classSectionText(metrics, opts),
-    ...telemetrySentences(metrics).map((n) => `  ** ${n}`),
-    ...unresolvedClientsText(unresolvedClientsSection(metrics, opts)),
-    ...unresolvedIdentitiesText(unresolvedIdentitiesSection(metrics, opts)),
-    ...unresolvedNetworkGroupsText(unresolvedNetworkGroupsSection(metrics, opts)),
-    '',
-    `== ${productsHeading(metrics)} ==`,
+    ''.padEnd(labelWidth) + SUMMARY_WINDOWS.map((w) => pad(WINDOW_HEADS[w])).join(''),
   ];
-  if (metrics.tablesUnclassified) t.push(`  ** ${TABLES_UNCLASSIFIED_NOTE}`);
-  if (topProducts.length > 0) {
-    topProducts.forEach((p, i) =>
-      t.push(`  ${i + 1}. ${p.name} — ${plural(p.views, 'view')} (/${p.slug})`),
-    );
-    // AECI-929. Under the list, because it qualifies every number in it.
-    t.push(`  (${PAIR_ATTRIBUTION_NOTE})`);
-  } else {
-    t.push('(no product page views)');
+  for (const r of view.rows) {
+    const cols = SUMMARY_WINDOWS.map((w) => {
+      const c = r.cells?.[w];
+      if (!c) return pad('-');
+      return pad(c.arrow ? `${c.value} ${c.arrow}` : c.value);
+    });
+    t.push(r.label.padEnd(labelWidth) + cols.join(''));
   }
+  t.push('', ...view.notes);
 
-  t.push('', `== ${sourcesHeading(metrics)} ==`);
-  if (referrers.length > 0) {
-    referrers.forEach((r, i) => t.push(`  ${i + 1}. ${r.source} — ${plural(r.views, 'view')}`));
+  t.push('', 'Needs you');
+  if (view.needsYou.length === 0) {
+    t.push('Nothing is waiting.');
   } else {
-    t.push('(no referrer data yet)');
+    for (const l of view.needsYou) {
+      t.push(`- ${l.alert ? '** ' : ''}${l.text}${l.path ? ` ${adminUrl(opts, l.path)}` : ''}`);
+    }
   }
-
-  t.push(
-    '',
-    '== Sign-ins ==',
-    `New sign-ins (new accounts): ${newUsers.day} (${deltaText(newUsers)})`,
-    `Total sign-ins (registered users): ${totalUsers}`,
-    '',
-    '== Moderation ==',
-    pendingModeration > 0
-      ? `Reviews awaiting moderation: ${pendingModeration} — see /admin/reviews`
-      : 'Reviews awaiting moderation: 0',
-    '',
-    '== Crawler activity ==',
-  );
-  if (botActivity.length > 0) {
-    t.push(
-      `Bot/crawler page views: ${bot.day} (${deltaText(bot, { notComparable })}) from ${plural(botActivity.length, 'source')}`,
-    );
-    botActivity.forEach((b, i) => t.push(`  ${i + 1}. ${b.name} — ${plural(b.crawls, 'crawl')}`));
-  } else {
-    t.push('No bot/crawler activity.');
-  }
-
-  t.push('', ...FOOTER_LINES);
+  t.push('', `Full detail: ${adminUrl(opts, '/admin/overview')}`, `Environment: ${opts.env}`);
   return t.join('\n');
 }
 
-/**
- * The class section as plain text (AECI-1346). First in the email. Every figure
- * names its basis (D19(a)), internal traffic is its own line (D19(b)), and a
- * seam is flagged, never blended (D19(c)).
- */
-function classSectionText(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): string[] {
-  const sec = classSection(metrics, opts);
-  const t: string[] = ['== Traffic by class (requests) =='];
-  const notes = classSectionNotes(sec).map((n) => `  ** ${n}`);
-  if (sec.state !== 'classified') {
-    t.push(sec.state === 'unread' ? CLASSES_UNREAD_NOTE : NOT_CLASSIFIED_NOTE, ...notes);
-    return t;
-  }
-  t.push(`Classifier ${sec.version}. Counts are requests, not people.`, ...notes);
-  for (const r of sec.rows) {
-    t.push(
-      `${r.label}: ${plural(r.views, 'view')} from ${plural(r.visitors, 'visitor')} (${r.delta})`,
-    );
-    if (r.cls === 'browser_with_human_evidence') t.push(`  ${HEURISTIC_NOTE}`);
-    if (r.cls === 'unresolved' && sec.unresolvedShare) {
-      t.push(`  ** ${unresolvedShareSentence(sec.unresolvedShare)}`);
-    }
-  }
-  t.push(internalSentence(sec));
-  return t;
-}
-
-/** The class section as HTML (AECI-1346). Same facts and sentences as the text. */
-function classSectionHtml(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): string {
-  const sec = classSection(metrics, opts);
-  const callout = (text: string) =>
-    `<p style="margin:10px 0 0;padding:10px 12px;border-left:3px solid ${HTML.accent};background:${HTML.accentSoft};font-size:13px;color:${HTML.ink}">${escapeHtml(text)}</p>`;
-  const notes = classSectionNotes(sec).map(callout).join('');
-  const title = sectionTitle('Traffic by class (requests)');
-  if (sec.state !== 'classified') {
-    return (
-      title + emptyNote(sec.state === 'unread' ? CLASSES_UNREAD_NOTE : NOT_CLASSIFIED_NOTE) + notes
-    );
-  }
-  const muted = `font-weight:400;color:${HTML.muted}`;
-  const rows = sec.rows.flatMap((r) => {
-    const out = [
-      kvRow(
-        r.label,
-        `${r.views} <span style="${muted}">· ${escapeHtml(plural(r.visitors, 'visitor'))} · ${escapeHtml(r.delta)}</span>`,
-      ),
-    ];
-    if (r.cls === 'browser_with_human_evidence') {
-      out.push(
-        `<tr><td colspan="2" style="padding:0 0 7px;font-size:12px;color:${HTML.muted}">${escapeHtml(HEURISTIC_NOTE)}</td></tr>`,
-      );
-    }
-    if (r.cls === 'unresolved' && sec.unresolvedShare) {
-      out.push(
-        `<tr><td colspan="2" style="padding:0 0 7px;font-size:12px;color:${HTML.danger}">${escapeHtml(unresolvedShareSentence(sec.unresolvedShare))}</td></tr>`,
-      );
-    }
-    return out;
-  });
-  return (
-    title +
-    `<p style="margin:0 0 6px;font-size:13px;color:${HTML.muted}">Classifier <strong style="color:${HTML.ink}">${escapeHtml(sec.version ?? '')}</strong>. Counts are requests, not people.</p>` +
-    notes +
-    kvTable(rows) +
-    `<p style="margin:10px 0 0;padding-top:8px;border-top:1px solid ${HTML.border};font-size:13px;color:${HTML.muted}">${escapeHtml(internalSentence(sec))}</p>`
-  );
-}
-
 // ── html ──
+
+/**
+ * The note `/admin/overview` prints when its product and source tables are not
+ * filtered by class (AECI-1460). The email stopped printing those tables in
+ * AECI-2364; the overview still reads the note from here.
+ */
+export const TABLES_UNCLASSIFIED_NOTE =
+  'This day has no traffic classes, so the product and source tables are not filtered for automation.';
 
 const HTML = {
   ink: '#27272a',
@@ -1603,145 +1298,82 @@ function sectionTitle(label: string): string {
   return `<h3 style="margin:28px 0 10px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${HTML.accent}">${escapeHtml(label)}</h3>`;
 }
 
-/** A label:value row for the compact key/value tables (sign-ins, moderation). */
-function kvRow(label: string, value: string, emphasize = false): string {
-  const valColor = emphasize ? HTML.danger : HTML.ink;
-  return (
-    `<tr><td style="padding:7px 0;color:${HTML.muted};font-size:14px">${escapeHtml(label)}</td>` +
-    `<td style="padding:7px 0;text-align:right;color:${valColor};font-weight:600;font-size:14px">${value}</td></tr>`
-  );
-}
-
-function kvTable(rows: string[]): string {
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${rows.join('')}</table>`;
-}
-
-/** A ranked data table: `#`, a left label, and a right-aligned count. */
-function rankTable(
-  labelHead: string,
-  countHead: string,
-  rows: ReadonlyArray<{ label: string; count: number }>,
-): string {
-  const th = `padding:6px 0;border-bottom:2px solid ${HTML.border};color:${HTML.muted};font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em`;
-  const body = rows
-    .map((r, i) => {
-      const td = `padding:9px 0;border-bottom:1px solid ${HTML.border}`;
-      return (
-        `<tr><td style="${td};color:${HTML.muted};width:28px">${i + 1}</td>` +
-        `<td style="${td};padding-left:8px;color:${HTML.ink}">${r.label}</td>` +
-        `<td style="${td};text-align:right;color:${HTML.ink};font-weight:600">${r.count}</td></tr>`
-      );
+function summaryTableHtml(view: DigestView): string {
+  const th = `padding:6px 0;border-bottom:2px solid ${HTML.border};color:${HTML.muted};font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em;text-align:right`;
+  const td = `padding:9px 0;border-bottom:1px solid ${HTML.border}`;
+  const head =
+    `<tr><td style="${th}"></td>` +
+    SUMMARY_WINDOWS.map((w) => `<th scope="col" style="${th}">${WINDOW_HEADS[w]}</th>`).join('') +
+    `</tr>`;
+  const body = view.rows
+    .map((r) => {
+      const cols = SUMMARY_WINDOWS.map((w) => {
+        const c = r.cells?.[w];
+        const inner = !c
+          ? `<span style="color:${HTML.muted}">-</span>`
+          : escapeHtml(c.value) +
+            (c.arrow
+              ? `<br><span style="font-size:11px;font-weight:400;color:${HTML.muted}">${escapeHtml(c.arrow)}</span>`
+              : '');
+        return `<td style="${td};text-align:right;font-weight:600;color:${HTML.ink}">${inner}</td>`;
+      }).join('');
+      return `<tr><th scope="row" style="${td};text-align:left;font-weight:400;color:${HTML.ink}">${escapeHtml(r.label)}</th>${cols}</tr>`;
     })
     .join('');
   return (
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px">` +
-    `<thead><tr><th style="${th};text-align:left;width:28px">#</th>` +
-    `<th style="${th};text-align:left;padding-left:8px">${escapeHtml(labelHead)}</th>` +
-    `<th style="${th};text-align:right">${escapeHtml(countHead)}</th></tr></thead>` +
-    `<tbody>${body}</tbody></table>`
+    `<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px">` +
+    `<thead>${head}</thead><tbody>${body}</tbody></table>`
   );
 }
 
-function emptyNote(text: string): string {
-  return `<p style="margin:8px 0 0;font-size:14px;color:${HTML.muted}">${escapeHtml(text)}</p>`;
+function needsYouHtml(view: DigestView, opts: AnalyticsDigestOptions): string {
+  if (view.needsYou.length === 0) {
+    return `<p style="margin:0;font-size:14px;color:${HTML.muted}">Nothing is waiting.</p>`;
+  }
+  const items = view.needsYou
+    .map((l) => {
+      const text = escapeHtml(l.text);
+      const body = l.path
+        ? `<a href="${escapeHtml(adminUrl(opts, l.path))}" style="color:${l.alert ? HTML.danger : HTML.accent}">${text}</a>`
+        : text;
+      const style = l.alert
+        ? `margin:0 0 8px;padding:10px 12px;border-left:3px solid ${HTML.danger};background:#fef2f2;color:${HTML.ink}`
+        : `margin:0 0 6px;color:${HTML.ink}`;
+      return `<li style="${style}">${body}</li>`;
+    })
+    .join('');
+  return `<ul style="margin:0;padding:0 0 0 18px;font-size:14px;line-height:1.5">${items}</ul>`;
 }
 
-function buildHtml(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): string {
-  const { botPageViews: bot, newUsers, totalUsers, pendingModeration } = metrics;
-  const { topProducts, referrers, botActivity } = metrics;
-  const notComparable = pageViewDeltaNotComparable(
-    metrics,
-    digestMethodSeams(opts.env, opts.dayLabel),
-  );
-
+function buildHtml(view: DigestView, opts: AnalyticsDigestOptions): string {
   const header =
     `<div style="border-top:4px solid ${HTML.accent};background:${HTML.accentSoft};padding:20px 24px">` +
-    `<div style="font-size:18px;font-weight:700;color:${HTML.ink}">AECi daily analytics digest</div>` +
-    `<div style="margin-top:6px;font-size:13px;color:${HTML.muted}">` +
-    `<span style="display:inline-block;background:${HTML.accent};color:#fff;border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;letter-spacing:.03em">${escapeHtml(opts.env)}</span>` +
-    `&nbsp; · &nbsp;${escapeHtml(opts.dayLabel)} (UTC)&nbsp; · &nbsp;generated ${escapeHtml(opts.generatedAt.toISOString())}</div></div>`;
-
-  // AECI-869. Styled as the loudest thing in the email, because it does not
-  // qualify a figure, it says the classifier's network inputs were empty.
-  const [telemetryHead, telemetryBody] = telemetrySentences(metrics);
-  const telemetryLine = telemetryHead
-    ? `<p style="margin:10px 0 0;padding:10px 12px;border-left:3px solid ${HTML.danger};background:#fef2f2;font-size:13px;color:${HTML.ink}">` +
-      `<strong style="color:${HTML.danger}">${escapeHtml(telemetryHead)}</strong> ${escapeHtml(telemetryBody ?? '')}</p>`
-    : '';
-  const unclassifiedLine = metrics.tablesUnclassified
-    ? `<p style="margin:0 0 8px;font-size:13px;color:${HTML.muted}">${escapeHtml(TABLES_UNCLASSIFIED_NOTE)}</p>`
-    : '';
-
-  const productLabel = (p: TopProduct): string =>
-    `${escapeHtml(p.name)} <span style="color:${HTML.muted};font-size:12px">/${escapeHtml(p.slug)}</span>`;
-  const productsSection =
-    sectionTitle(productsHeading(metrics)) +
-    unclassifiedLine +
-    (topProducts.length > 0
-      ? rankTable(
-          'Product',
-          'Views',
-          topProducts.map((p) => ({ label: productLabel(p), count: p.views })),
-        ) +
-        // AECI-929. Under the table, because it qualifies every number in it.
-        `<p style="margin:6px 0 0;font-size:13px;color:${HTML.muted}">${escapeHtml(PAIR_ATTRIBUTION_NOTE)}</p>`
-      : emptyNote('No product page views.'));
-
-  const referrersSection =
-    sectionTitle(sourcesHeading(metrics)) +
-    (referrers.length > 0
-      ? rankTable(
-          'Source',
-          'Views',
-          referrers.map((r) => ({ label: escapeHtml(r.source), count: r.views })),
-        )
-      : emptyNote('No referrer data yet.'));
-
-  const signIns =
-    sectionTitle('Sign-ins') +
-    kvTable([
-      kvRow(
-        'New sign-ins (new accounts)',
-        `${newUsers.day} <span style="font-weight:400;color:${HTML.muted}">(${escapeHtml(deltaText(newUsers))})</span>`,
-      ),
-      kvRow('Total registered users', String(totalUsers)),
-    ]);
-
-  const moderation =
-    sectionTitle('Moderation') +
-    kvTable([
-      pendingModeration > 0
-        ? kvRow('Reviews awaiting moderation', `${pendingModeration} · /admin/reviews`, true)
-        : kvRow('Reviews awaiting moderation', '0'),
-    ]);
-
-  const crawlers =
-    sectionTitle('Crawler activity') +
-    (botActivity.length > 0
-      ? `<p style="margin:0 0 8px;font-size:14px;color:${HTML.muted}">${bot.day} bot/crawler page view${bot.day === 1 ? '' : 's'} <span style="color:${HTML.ink}">(${escapeHtml(deltaText(bot, { notComparable }))})</span> from ${botActivity.length} source${botActivity.length === 1 ? '' : 's'}.</p>` +
-        rankTable(
-          'Bot / crawler',
-          'Crawls',
-          botActivity.map((b) => ({ label: escapeHtml(b.name), count: b.crawls })),
-        )
-      : emptyNote('No bot/crawler activity.'));
-
-  // Same prose as the plain-text footer, from the same constant.
-  const footer = escapeHtml(FOOTER_LINES.join(' '));
-
+    `<div style="font-size:18px;font-weight:700;color:${HTML.ink}">AECi daily</div>` +
+    `<div style="margin-top:6px;font-size:13px;color:${HTML.muted}">${escapeHtml(opts.dayLabel)} (UTC). Windows end with that day.</div></div>`;
+  const notes = view.notes
+    .map((n) => `<p style="margin:8px 0 0;font-size:12px;color:${HTML.muted}">${escapeHtml(n)}</p>`)
+    .join('');
+  const footer =
+    `<a href="${escapeHtml(adminUrl(opts, '/admin/overview'))}" style="color:${HTML.accent}">Full detail on /admin/overview</a>` +
+    ` · ${escapeHtml(opts.env)}`;
   return (
     `<!doctype html><html lang="en"><head>` +
     `<meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="color-scheme" content="light">` +
-    `<title>AECi daily analytics digest — ${escapeHtml(opts.dayLabel)}</title>` +
+    `<title>AECi daily, ${escapeHtml(opts.dayLabel)}</title>` +
     `</head>` +
     `<body style="margin:0;padding:0;background:${HTML.pageBg}">` +
     `<div style="max-width:640px;margin:0 auto;padding:24px 12px">` +
     `<div style="background:#fff;border:1px solid ${HTML.border};border-radius:10px;overflow:hidden;font-family:${FONT};color:${HTML.ink}">` +
     header +
-    `<div style="padding:4px 24px 24px">${classSectionHtml(metrics, opts)}${telemetryLine}${unresolvedClientsHtml(unresolvedClientsSection(metrics, opts))}${unresolvedIdentitiesHtml(unresolvedIdentitiesSection(metrics, opts))}${unresolvedNetworkGroupsHtml(unresolvedNetworkGroupsSection(metrics, opts))}${productsSection}${referrersSection}${signIns}${moderation}${crawlers}</div>` +
-    `</div>` +
+    `<div style="padding:4px 24px 24px">` +
+    sectionTitle('Last 24 hours, 7 days and 30 days') +
+    summaryTableHtml(view) +
+    notes +
+    sectionTitle('Needs you') +
+    needsYouHtml(view, opts) +
+    `</div></div>` +
     `<div style="max-width:640px;margin:12px auto 0;padding:0 4px;font-size:12px;line-height:1.5;color:${HTML.muted};font-family:${FONT}">${footer}</div>` +
     `</div></body></html>`
   );

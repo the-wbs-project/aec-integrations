@@ -636,7 +636,62 @@ effects, not manual-ness). Running a digest *for real* stays deferred.
 The analytics digest summarizes the **prior complete UTC day** as a styled HTML email
 (with a plain-text fallback).
 
-**Since AECI-1346 it leads with the four traffic classes** (`ADMIN_PANEL_SPEC.md` §13 **D19**,
+**As-built 2026-12-03 (AECI-2364): the email is a short summary.** It prints one table and one
+list. The sections described under "History" below are no longer in the email. The collector still
+reads them, because `/admin/overview` shares it and `job_runs.detail` records them.
+
+- **Subject.** `AECi daily, <day>: N new products, N likely people, N listing requests`. When the
+  reported day has no classes, the people part reads `likely people NOT CLASSIFIED`. When the class
+  read failed, it reads `likely people UNAVAILABLE`. A zero is never printed in their place. Then
+  ` · N need you` when work is waiting. Then the unchanged ` · NO NETWORK TELEMETRY` and
+  ` · UNRESOLVED CLIENT ABOVE 5%` suffixes. The second suffix still never names the client.
+- **The table.** Six rows over rolling 24h, 7d and 30d windows. Every window ends with the last full
+  UTC day (`lib/digest-summary.ts`, `collectDigestSummary`).
+
+  | Row | Source |
+  |---|---|
+  | New products | `products.promoted_at`, the first promote |
+  | Listing requests | `listing_requests.created_at` |
+  | Likely people | class `browser_with_human_evidence`, non-internal, from `readClassificationSeries` |
+  | Unclear visitors | class `unresolved` |
+  | Google crawls | `page_views` with `is_bot = 1` and `bot_name = 'Googlebot'`, `NOT_INTERNAL_BEFORE_RETRO_JOIN`. Google-InspectionTool is excluded |
+  | New sign-ups | `profiles.created_at` |
+
+  An arrow shows only when the change against the previous window of the same length is at least
+  50% and at least 5 units. A `*` marks a window that holds unclassified days. A part that failed to
+  read prints dashes, and a note says so. Zero is never printed in place of a failed read.
+
+  An arrow also needs a like-for-like baseline. The two class rows print none when any day of the
+  current or prior window is unclassified, or when the classifier version changes across them. The
+  class rows and Google crawls print none when a §3d collection-method change that breaks
+  comparability falls in either window (`summaryMethodSeams`). The class rows also print none when
+  any day in either period had degraded network telemetry (AECI-869, `summaryTelemetrySeams`), or
+  when that coverage could not be read. Google crawls keep their arrow there, because Googlebot is
+  named from its user agent. The catalog rows keep their arrows.
+
+  The class read covers 60 days. It runs in chunks of `CLASS_SERIES_CHUNK_DAYS` (15) because each
+  classified day binds two parameters, and D1 refuses a statement with more than 100.
+- **"Needs you".** One line per item, each shown only when non-zero. In order: the telemetry outage
+  line (AECI-869), the Unresolved-client alert sentences (one line per row above 5%, ending
+  "What to do: POST_LAUNCH_MONITORING.md §3b"), then a line saying the check did not run when it
+  could not. That happens when the classes failed to read, the day has no classes, or any of the three
+  list reads failed. The email is the alert's only delivery, so silence would read as clear. Then open
+  listing requests with the count older than 2 days, reviews pending, vendor replies pending
+  (`/admin/review-responses`), review updates pending (`/admin/review-updates`), open claims, open
+  contests and protests, and open vendor requests. Every line counts toward ` · N need you`. The queue counts come from `readAdminQueueCounts`. A link to
+  `/admin/overview` follows, built from `PUBLIC_SITE_URL`.
+- **`job_runs.detail.metrics`** keeps every earlier field and adds `summary24h`, the six 24h figures
+  (null where that part failed to read).
+- **Not emailed any more.** The class breakdown, the three Unresolved lists, the top products and
+  traffic sources tables, the sign-ins and moderation sections and the crawler table. The Unresolved
+  lists are recorded as counts in `job_runs` and shown nowhere else yet. AECI-2365 moves the
+  Unresolved-client alert to PostHog. Until then this email is its only delivery.
+
+**History: the layout from AECI-1346 to AECI-2363.** The notes below describe what the email
+printed before AECI-2364. They stay because the collector, the screen and the audit steps still
+refer to these figures.
+
+**Since AECI-1346 it led with the four traffic classes** (`ADMIN_PANEL_SPEC.md` §13 **D19**,
 Phase 3). The section order is:
 
 1. **Traffic by class (requests).** The classifier version, and "Counts are requests, not
@@ -723,7 +778,7 @@ when the read failed), counts only. Since AECI-1644 it records `unresolvedIdenti
 it records `unresolvedNetworkGroups` (`listed`, `aboveLine`, `topViews`, `topIdentities`, or null
 when the read failed), counts only.
 
-The email also carries top products, a **Traffic sources** breakdown (human arrivals grouped by
+Until AECI-2364 the email also carried top products, a **Traffic sources** breakdown (human arrivals grouped by
 `referrer_source` — LinkedIn / Twitter/X / Google / other search engines / Direct /
 Other), new sign-ins (`profiles` created) + total registered users, the live
 pending-moderation depth (`reviews` where `status='pending'`), and a **Crawler
@@ -798,10 +853,11 @@ is the whole of AECI-869 and why the D19 classes put such rows in Unresolved. Se
 §3b for the weekly audit and the widen/backfill procedure. The detector thresholds are in
 `BOT_TRAFFIC_CLASSIFICATION.md` §2.15.
 `/admin/overview` renders the same numbers from the same collector, so the screen and the
-05:00 email cannot disagree. The top Unresolved clients list (AECI-1579), the cross-network
-browser identity list (AECI-1644), the main-network group list (AECI-1647) and their alert are
-the one exception: they sit outside the
-collector and only the email shows them. Report-only reads; fail-open (absent key/recipient →
+05:00 email cannot disagree on the figures they share. The top Unresolved clients list (AECI-1579), the cross-network
+browser identity list (AECI-1644) and the main-network group list (AECI-1647) sit outside the
+collector. Until AECI-2364 only the email showed them. Since then nothing shows them, and only
+their alert sentences are emailed (AECI-2365 moves the alert to PostHog). The six-row table in
+the email comes from `lib/digest-summary.ts`, not from the collector. Report-only reads; fail-open (absent key/recipient →
 `skipped`). The cron runs in **every** deploy env (staging/demo/production)
 for liveness. The analytics digest sends from **production only** (`envRule:
 'production-only'`, AECI-1220). The data-quality digest sends from **production and demo**
