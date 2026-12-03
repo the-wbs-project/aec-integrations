@@ -3291,8 +3291,8 @@ lists' cap of 10 is too small for a platform.
   Paid Tiers spec applies: a correction is never bought (`STAGE_2_PAID_TIERS_SPEC.md`, the
   AECI-2038 amendment). The list says what a product holds. That is accuracy, not promotion.
 - **No new capability, so no Plans version bump.** The Plans snapshot is keyed on capabilities, and
-  this field maps to one that Free already holds. §14.17 records one copy question about the Plans
-  page.
+  this field maps to one that Free already holds. §14.17 rules that the Plans page does not name
+  the list.
 - **Three refusals,** each a `400 VALIDATION_FAILED` with `field: 'data_object_slugs'`. A slug that
   is not in the vocabulary. On a module, a slug in its platform's list. A product with no family
 link.
@@ -3402,8 +3402,12 @@ The lane's count is `integrations_through_platform.length`. No other field carri
 - **Outside every count.** The lane is not in the §13.3 lane sum or the "Showing n of m" line. It is
   not in the facts-card figure, the wheel, the meta description, closest matches (§11.3) or
   `LOCKSTEP_SITES`. This is the §13.7 reach line's carve-out, applied to a list.
-- **The filter panel does not act on the lane in v1.** Its controls are computed from the direct and
-  Via rows only (§14.17, question 1).
+- **The filter panel narrows the lane as it narrows every other lane.** Chris ruled this on
+  2026-12-03 under the Same-Behavior Rule (`DESIGN.md`). A shared row is tested by the same
+  predicates as a direct row. The panel's options are still computed from the direct and Via rows
+  only, so a shared row adds no option. The "Showing n of m" line still counts the direct and Via
+  rows only. The lane card shows its own count of the rows that pass the filter, and the lane hides
+  when none pass.
 - **The under-review count counts the lane's markers.** `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8 makes
   that count equal the markers the page renders, and a hidden value in a shared row renders one.
 - **The section renders when only the lane has rows.** The "has integrations content" predicate in
@@ -3535,14 +3539,13 @@ This addendum's PR edits no legal or help content.
 | §14.2, §14.15 | AECI-2347, `REVIEW - `: playbook and seed | review |
 | §14.2 (classification) | AECI-2349, `REVIEW - `: AI helper, later | review |
 
-### 14.17 Open questions
+### 14.17 Rulings on the questions this addendum raised
 
-1. **Does the filter panel act on the lane?** v1 says no (§14.10). That differs from the other
-   lanes, so the Same-Behavior Rule (`DESIGN.md`) sends it to Chris. Recommended: no in v1, so the
-   "Showing n of m" line stays the direct and Via count.
-2. **Two shared rows to the same partner,** one filed on the platform and one on a sibling. v1 shows
-   both, one card per row, as the direct lane does. Recommended: keep both, because each is a
-   different record with its own pair page.
-3. **Should the Plans page name the list?** Its Free bullet reads "each product's description,
-   summary, website, logo and categories". The list is not on it. Adding it is a Plans version bump.
-   Recommended: leave the Plans page alone. The help page in §14.14 lists every editable field.
+1. **The filter panel acts on the lane.** Ruled by Chris on 2026-12-03 (§14.10).
+2. **Two shared rows to the same partner,** one filed on the platform and one on a sibling, both
+   show, one card per row, as the direct lane does. Each is a different record with its own pair
+   page. Decided in AECI-2341.
+3. **The Plans page does not name the list.** Its Free bullet stays as it is, so no Plans version
+   bump is needed. The help page in §14.14 lists every editable field. Decided in AECI-2341.
+4. **Proposal accept applies `moduleOf` and `dataObjects`,** so a proposed module does not land
+   unlinked. Decided in AECI-2341.
