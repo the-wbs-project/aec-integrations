@@ -87,6 +87,9 @@ const FORBIDDEN = [
   'managedEditedAt',
   'vendor_edited_at',
   'vendorEditedAt',
+  // AECI-2343: the data list's caption stamp (`STAGE_1_5_SPEC.md` §14.4).
+  'data_objects_edited_at',
+  'dataObjectsEditedAt',
   // AECI-1621: the plan-change ranking evidence. It reads plan state by design, so no
   // ranking module may read it back (ADR 0056).
   'plan_change_snapshots',

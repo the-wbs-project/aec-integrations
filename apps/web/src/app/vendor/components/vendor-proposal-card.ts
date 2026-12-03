@@ -54,6 +54,8 @@ const FACET_ORDER: readonly ProposalTermFacet[] = [
   'trade',
   'usefulness',
   'extension',
+  'module',
+  'data_object',
 ];
 
 function facetLabel(facet: ProposalTermFacet): string {
@@ -70,6 +72,10 @@ function facetLabel(facet: ProposalTermFacet): string {
       return $localize`:@@vendor.proposals.facet.usefulness:How teams use it`;
     case 'extension':
       return $localize`:@@vendor.proposals.facet.extension:Built on`;
+    case 'module':
+      return $localize`:@@vendor.proposals.facet.module:Part of`;
+    case 'data_object':
+      return $localize`:@@vendor.proposals.facet.dataObject:Data it holds`;
   }
 }
 

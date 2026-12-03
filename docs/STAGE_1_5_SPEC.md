@@ -3046,8 +3046,10 @@ they rest on:
 
 ## 14. Addendum D: Product relations and integrations shared through a platform (AECI-2341, 2026-12-03)
 
-**Status:** specified, not built. Epic AECI-2340. Build issues anchor to the numbered subsections
-below. §14.16 maps them.
+**Status:** partly built. Epic AECI-2340. Build issues anchor to the numbered subsections
+below. §14.16 maps them. AECI-2343 built the storage, the promote ingest, the admin link route
+and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). The rest is
+specified, not built.
 
 **Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
 page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The

@@ -66,6 +66,9 @@
 import {
   CACHE_PURGE_QUEUE_MAX_TAGS,
   isSyncService,
+  PRODUCT_DATA_OBJECTS_UPDATED_ACTION,
+  PRODUCT_MODULE_LINKED_ACTION,
+  PRODUCT_MODULE_UNLINKED_ACTION,
   type PromotePayload,
   type EntityRef,
   type PromoteEntityResult,
@@ -175,6 +178,19 @@ import {
 } from '../lib/recrawl-causes';
 import { enqueueGscRecrawlUrls } from '../lib/gsc-recrawl-queue';
 import { extensionHostSlugs } from '../lib/product-extensions';
+import {
+  dataObjectsReplaceStmts,
+  isExtensionRow,
+  moduleLinkRefusal,
+  moduleLinkRefusalMessage,
+  moduleLinkStmts,
+  planDataObjectList,
+  readDataObjectIds,
+  readModuleLinkState,
+  readPlatformFacts,
+  sameIdSet,
+  type ModuleLinkState,
+} from '../lib/product-relations';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { recomputeProductCounts } from '../lib/recompute-counts';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
@@ -2735,7 +2751,13 @@ export async function runPromoteIngest(
       ? await db.query.products.findFirst({
           // `usefulnessSource` rides the read the update branch already needed
           // (AECI-963), so the coexistence receipt below costs no extra query.
-          columns: { slug: true, maintainedBy: true, usefulnessSource: true },
+          // AECI-2343: `dataObjectsSource` rides it too, for the list's `preserved[]`.
+          columns: {
+            slug: true,
+            maintainedBy: true,
+            usefulnessSource: true,
+            dataObjectsSource: true,
+          },
           where: eq(products.id, p.supabaseId),
         })
       : undefined;
@@ -2845,6 +2867,82 @@ export async function runPromoteIngest(
     // Replace join rows to reflect the pushed state exactly. Deletes are no-ops
     // for a fresh product; on update they clear the prior joins.
     const pid = productId;
+
+    // ── Product relations (AECI-2343, `STAGE_1_5_SPEC.md` §14.6) ──────────────
+    // Planned here, written below in the §14.6 order. Every read is skipped when the
+    // payload omits both fields, so an older payload costs nothing and changes nothing.
+    const relationsTouched = p.moduleOf !== undefined || p.dataObjects !== undefined;
+    const linkState: ModuleLinkState =
+      relationsTouched && existing
+        ? await readModuleLinkState(db, pid)
+        : { platformId: null, hasModules: false };
+    // `undefined`: leave the link alone. `null`: clear it. A string: set it.
+    let moduleWrite: string | null | undefined;
+    if (p.moduleOf === null) {
+      if (linkState.platformId !== null) moduleWrite = null;
+    } else if (p.moduleOf) {
+      const platformId = p.moduleOf.supabaseId as string;
+      const refusal = moduleLinkRefusal({
+        productId: pid,
+        platformId,
+        platform: await readPlatformFacts(db, platformId),
+        productHasModules: linkState.hasModules,
+      });
+      if (refusal) {
+        skipped.push({
+          ref: p.ref,
+          kind: 'module',
+          reason: moduleLinkRefusalMessage(refusal, platformId),
+        });
+      } else if (platformId !== linkState.platformId) {
+        moduleWrite = platformId;
+      }
+    }
+    const platformAfter = moduleWrite === undefined ? linkState.platformId : moduleWrite;
+
+    // The list. A module carries the data it holds, a platform the data every module
+    // shares (§14.5), a product in no family carries none.
+    let dataObjectsWrite: { ids: string[]; slugs: string[] } | undefined;
+    if (p.dataObjects !== undefined) {
+      if (existing && existing.dataObjectsSource !== null) {
+        // AECI-2343: the same advisory receipt as usefulness. Nothing is planned, so
+        // nothing is audited; the fenced SQL below would refuse it anyway.
+        preserved.push({
+          ref: p.ref,
+          kind: 'data_objects',
+          reason: `the data-object list is ${existing.dataObjectsSource}-authored and is no longer promote-writable`,
+          count: 1,
+        });
+      } else if (platformAfter === null && !linkState.hasModules) {
+        skipped.push({
+          ref: p.ref,
+          kind: 'data_object',
+          reason:
+            'dataObjects is only stored on a module or a platform, and this product is neither; nothing was written',
+        });
+      } else {
+        const [resolve, platformList, stored] = await Promise.all([
+          loadDataObjectResolver(db),
+          platformAfter === null ? Promise.resolve([]) : readDataObjectIds(db, platformAfter),
+          existing ? readDataObjectIds(db, pid) : Promise.resolve([]),
+        ]);
+        const plan = planDataObjectList(p.dataObjects, resolve, platformList);
+        for (const miss of plan.misses) {
+          skipped.push({
+            ref: p.ref,
+            kind: 'data_object',
+            reason:
+              miss.reason === 'unknown'
+                ? `data object "${miss.value}" did not resolve to the seeded vocabulary`
+                : `data object "${miss.value}" is platform-wide: the platform's own list holds it`,
+          });
+        }
+        const ids = plan.terms.map((t) => t.id);
+        if (!sameIdSet(ids, stored)) {
+          dataObjectsWrite = { ids, slugs: plan.terms.map((t) => t.slug) };
+        }
+      }
+    }
     stmts.push(db.delete(productVendors).where(eq(productVendors.productId, pid)));
     // AECI-1897: a vendor this replace drops is not on `response.vendors`, but its
     // reach count moved, so the Algolia hook must re-index it. The pre-read above
@@ -2855,7 +2953,15 @@ export async function runPromoteIngest(
     stmts.push(db.delete(productAudiences).where(eq(productAudiences.productId, pid)));
     stmts.push(db.delete(productPhases).where(eq(productPhases.productId, pid)));
     stmts.push(db.delete(productTrades).where(eq(productTrades.productId, pid)));
-    stmts.push(db.delete(productExtensions).where(eq(productExtensions.productId, pid)));
+    // AECI-2343 (§14.3): scoped to `kind = 'extension'`. Unscoped, every push would
+    // silently drop the module link, which is written separately below.
+    stmts.push(
+      db.delete(productExtensions).where(and(eq(productExtensions.productId, pid), isExtensionRow)),
+    );
+    // §14.6 order: the scoped extension delete, the module delete, the extension insert,
+    // the module insert, then the list delete and insert.
+    const moduleStmts = moduleWrite === undefined ? null : moduleLinkStmts(db, pid, moduleWrite);
+    if (moduleStmts) stmts.push(moduleStmts.remove);
 
     if (payload.vendors.length) {
       stmts.push(
@@ -2930,6 +3036,30 @@ export async function runPromoteIngest(
         action: 'product.extension_created',
         entityType: 'product',
         entityId: pid,
+      });
+    }
+    if (moduleStmts?.insert) stmts.push(moduleStmts.insert);
+    if (moduleWrite !== undefined) {
+      // A restated link wrote nothing above, so it audits nothing (§14.6).
+      audit({
+        actorType: 'system',
+        action:
+          moduleWrite === null ? PRODUCT_MODULE_UNLINKED_ACTION : PRODUCT_MODULE_LINKED_ACTION,
+        entityType: 'product',
+        entityId: pid,
+        metadata: { platformId: moduleWrite ?? linkState.platformId },
+      });
+    }
+    if (dataObjectsWrite) {
+      stmts.push(
+        ...dataObjectsReplaceStmts(db, pid, dataObjectsWrite.ids, promotedAtIso, { fenced: true }),
+      );
+      audit({
+        actorType: 'system',
+        action: PRODUCT_DATA_OBJECTS_UPDATED_ACTION,
+        entityType: 'product',
+        entityId: pid,
+        metadata: { slugs: dataObjectsWrite.slugs },
       });
     }
   } else if (p && productBlocked) {

@@ -35,6 +35,7 @@ import {
   auditLog,
   productAudiences,
   productCategories,
+  productDataObjects,
   productExtensions,
   productProposals,
   productTrades,
@@ -43,6 +44,7 @@ import {
   profiles,
   taxonomyAudiences,
   taxonomyCategories,
+  taxonomyDataObjects,
   taxonomyPhases,
   taxonomyTrades,
   vendors,
@@ -493,6 +495,89 @@ describe('POST /api/vendor/proposals/:id/accept', () => {
       vendors: [OWNED, PARTNER],
       integrations: [],
     });
+  });
+
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.6, §14.17 ruling 4): an accept applies the module
+  // link and the data list with promote's checks, so a proposed module lands linked.
+  it('links a proposed module and writes its data list, dropping what promote would refuse', async () => {
+    const PLATFORM = u(40);
+    await t.db
+      .insert(products)
+      .values({ id: PLATFORM, slug: 'itwin', name: 'iTwin', promotionStatus: 'promoted' });
+    await t.db.insert(taxonomyDataObjects).values([
+      { id: u(41), slug: 'projects', name: 'Projects' },
+      { id: u(42), slug: 'models', name: 'Models', aliases: ['BIM'] },
+    ]);
+    await t.db.insert(productDataObjects).values({ productId: PLATFORM, dataObjectId: u(41) });
+    const id = await propose('p:recModule', {
+      name: 'iTwin Experience',
+      moduleOf: { supabaseId: PLATFORM },
+      dataObjects: ['BIM', 'projects', 'nope'],
+    });
+
+    const preview = (await list()).body.proposals[0].terms.filter(
+      (t: { facet: string }) => t.facet === 'module' || t.facet === 'data_object',
+    );
+    expect(preview).toEqual([
+      { facet: 'module', value: PLATFORM, name: 'iTwin', exists: true },
+      { facet: 'data_object', value: 'BIM', name: 'Models', exists: true },
+      { facet: 'data_object', value: 'projects', name: null, exists: false },
+      { facet: 'data_object', value: 'nope', name: null, exists: false },
+    ]);
+
+    const { status, body } = await accept(id);
+    expect(status).toBe(200);
+    expect(body.dropped).toEqual([
+      { facet: 'data_object', value: 'projects' },
+      { facet: 'data_object', value: 'nope' },
+    ]);
+    const pid = body.product.id as string;
+    expect(
+      await t.db.select().from(productExtensions).where(eq(productExtensions.productId, pid)),
+    ).toEqual([expect.objectContaining({ hostProductId: PLATFORM, kind: 'module' })]);
+    expect(
+      (
+        await t.db.select().from(productDataObjects).where(eq(productDataObjects.productId, pid))
+      ).map((r) => r.dataObjectId),
+    ).toEqual([u(42)]);
+    const [row] = await t.db.select().from(products).where(eq(products.id, pid));
+    expect(row!.dataObjectsEditedAt).not.toBeNull();
+    expect(row!.dataObjectsSource).toBeNull();
+    const actions = (await audits()).filter((a) => a.entityId === pid).map((a) => a.action);
+    expect(actions).toEqual(
+      expect.arrayContaining(['product.module_linked', 'product.data_objects_updated']),
+    );
+    // The platform's page lists the new module (§14.12(c)).
+    const tags = queueSend.mock.calls.flatMap(([m]) => (m as { tags: string[] }).tags);
+    expect(tags).toContain('product:itwin');
+  });
+
+  it('drops a module link to a platform that is itself a module, and the list with it', async () => {
+    const PLATFORM = u(40);
+    const PARENT = u(43);
+    await t.db.insert(products).values([
+      { id: PLATFORM, slug: 'itwin', name: 'iTwin', promotionStatus: 'promoted' },
+      { id: PARENT, slug: 'bentley-infra', name: 'Bentley Infra', promotionStatus: 'promoted' },
+    ]);
+    await t.db
+      .insert(productExtensions)
+      .values({ productId: PLATFORM, hostProductId: PARENT, kind: 'module' });
+    await t.db.insert(taxonomyDataObjects).values({ id: u(42), slug: 'models', name: 'Models' });
+    const id = await propose('p:recNested', {
+      name: 'iTwin Nested',
+      moduleOf: { supabaseId: PLATFORM },
+      dataObjects: ['models'],
+    });
+    const { status, body } = await accept(id);
+    expect(status).toBe(200);
+    expect(body.dropped).toEqual([
+      { facet: 'module', value: PLATFORM },
+      { facet: 'data_object', value: 'models' },
+    ]);
+    const pid = body.product.id as string;
+    expect(
+      await t.db.select().from(productExtensions).where(eq(productExtensions.productId, pid)),
+    ).toEqual([]);
   });
 
   // AECI-2198: the projection carries the summary, and it earns the stamp.

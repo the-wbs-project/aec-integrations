@@ -304,8 +304,8 @@ Omit it entirely for a vendor-only / integration-only push (§3.5). When present
 | `trades` | string[] | — | Trade names, slugs, **or aliases**. **Resolve-only, as are the three facets above.** See **`trades` resolution** below. |
 | `usefulness` | `{ audiences: UsefulnessGroup[]; phases: UsefulnessGroup[] }` \| null | — | Per-audience / per-phase narrative value. `UsefulnessGroup = { slug \| name, points: string[] }` (≥ 1 point). Omitting it leaves the stored value untouched; `null` clears it. **Not always yours to write (AECI-963)** — see the exception above and **`usefulness` resolution** below. |
 | `extensionOf` | `{ supabaseId }[]` | — | Host products this product is built within. **Must use `supabaseId`** (hosts are promoted separately). Like the other join sets, the stored hosts are **replaced** to match what you send, so omitting it clears them. Since AECI-710 the hosts render publicly ("Built within {host}", and the host's Extensions section, `STAGE_1_5_SPEC.md` §13.3b), and the post-commit purge also invalidates each named host's page. An extension is never an integration: do not also send an `integrations` edge between it and its host (review-side rubric I3). |
-| `moduleOf` | `{ supabaseId }` \| null | — | **Specified, not yet built (AECI-2343; sender AECI-2342).** The platform this product is a module of. Omitting it leaves the link untouched; `null` clears it. Never also in `extensionOf`. Contract: `STAGE_1_5_SPEC.md` §14.6. |
-| `dataObjects` | string[] | — | **Specified, not yet built (AECI-2343).** Data-object slugs the module or platform holds. Omitting it leaves the list untouched. Find-only; a miss goes to `skipped[]`. Fenced once a vendor writes the list (`preserved[]`). Contract: `STAGE_1_5_SPEC.md` §14.6. |
+| `moduleOf` | `{ supabaseId }` \| null | — | **AECI-2343 (sender AECI-2342).** The platform this product is a module of ("Part of {platform}"). Omitting it leaves the link untouched; `null` clears it; a value sets or moves it. **Must use `supabaseId`**, and never also in `extensionOf`: both are a `400 VALIDATION_FAILED` before any job starts. A value that does not resolve, names this product, names a product that is itself a module, or is sent for a product that has modules goes to `skipped[]` with `kind: "module"`, and the stored link stays. A restated link writes nothing. A set or move audits `product.module_linked`, a clear `product.module_unlinked`. Unlike `extensionOf` it is not replaced on every push, so a push that omits it keeps the link. To convert an extension into a module, drop the parent from `extensionOf` and send it as `moduleOf` in the same push. Contract: `STAGE_1_5_SPEC.md` §14.6. |
+| `dataObjects` | string[] | — | **AECI-2343.** The data objects the module or platform holds: slugs or aliases of the `data_object` vocabulary, resolved find-only by slug then alias, as a claim's `dataObject` is. Omitting it leaves the list untouched; a value **replaces** it with the values that resolve (`[]` clears it); `null` is refused. A miss goes to `skipped[]` with `kind: "data_object"`. On a module, a value its platform's own list holds goes there too, with a "platform-wide" reason (§14.5). A product that is neither a module nor a platform after the push skips the whole field in one entry. **Fenced once a vendor or AECi edits the list** (`products.data_objects_source`): the list is not written and `preserved[]` gains `{ ref: <product ref>, kind: "data_objects" }`, advisory exactly as `usefulness` is. A restated list writes nothing; a change audits `product.data_objects_updated` with the slugs. Contract: `STAGE_1_5_SPEC.md` §14.6. |
 | `lastReviewedAt` | ISO-8601 string \| null | — | **The review signal (AECI-616).** Refused on a vendor-maintained record (§3.6a). Send ONLY when a human actually re-checked this record. **Omitting it leaves the stored value untouched.** See §3.6. |
 | `description`, `website`, `toolIntegrationsUrl`, `apiDocsUrl`, `logoUrl` | string \| null | — | |
 | `summary` | string \| null | — | **AECI-2198.** The one-line summary the product hero shows. **Omitting it leaves the stored value untouched**, and `null` clears it. Promote trims it, collapses every run of whitespace (line breaks included) to one space, and stores an empty result as `null`. Over **155** characters after that, the whole payload is refused with `400 VALIDATION_FAILED` before any job starts, as for any other field violation. It is never truncated. `NULL` makes the hero show the clamped first paragraph of `description`. The review app does not send it yet (a `REVIEW -` issue). |
@@ -1129,7 +1129,9 @@ The `result` object in full:
   integration's `ref`), or could **not** resolve a trade against the seeded
   `trade` vocabulary (`kind: "trade"`, `ref` = the product's `ref`), or could **not** resolve a
   category, audience or phase against the seeded vocabulary (`kind: "category"`,
-  `"audience"` or `"phase"`, `ref` = the product's `ref`, AECI-1048). It is not an
+  `"audience"` or `"phase"`, `ref` = the product's `ref`, AECI-1048), or could **not**
+  apply a `moduleOf` (`kind: "module"`) or a `dataObjects` value (`kind: "data_object"`),
+  both with `ref` = the product's `ref` (AECI-2343, §3 above). It is not an
   error: re-push after promoting the other product, after the referenced taxonomy
   term exists, or with a recognized `dataObject` / trade value. For the three
   facet kinds the term exists only once it is in `apps/api/seed/taxonomy.sql` on
@@ -1143,7 +1145,7 @@ The `result` object in full:
   claims and attestations that were **not** in your payload and survived anyway,
   because a vendor owns them (§5.2). It is a receipt, not a problem: an entry means
   coexistence worked. Entries are `{ ref, kind: "claim" | "attestation" |
-  "usefulness", reason, count }`, aggregated per reason, with `ref` set to the
+  "usefulness" | "data_objects", reason, count }`, aggregated per reason, with `ref` set to the
   enclosing integration's `ref`. For the ordinary promote of an unclaimed product it
   is always `[]`. Log it if you want operator visibility; never treat it as an error.
 - **`kind: "usefulness"` is the one entry that is about something you DID send
@@ -1781,7 +1783,15 @@ ownership reaches you as the derived `publicPrivate`.
 **Product content.** `name`, `productRole`, `description`, `website`, `toolIntegrationsUrl`,
 `apiDocsUrl`, `logoUrl`, `usefulness`, `categories`, `audiences`, `phases`, `trades`
 (slugs), `lastReviewedAt`, and live-only `slug`, `maintainedBy` and `versions`
-(`[{ label, releasedAt, sunsetAt }]` in release order).
+(`[{ label, releasedAt, sunsetAt }]` in release order). AECI-2343 adds `dataObjects`, the data
+a module or a platform holds, as slugs (the promote field of §3). **Absent means none**: the
+live app leaves the key out when the list is empty, so the record and `recordHash` of every
+vendor whose products carry no list are exactly as before. No owned product carries a list
+when AECI-2343 deploys, so the deploy moves no hash and needs no backfill. The first list
+written on an owned product (the vendor PATCH, AECI-2345) moves that vendor's hash on its own
+delivery. A receiver that does not know the key must accept the record and ignore it, as for
+rule 9, and store the `recordHash` it received. The module link is not mirrored: it is not
+vendor-editable, and you are its source.
 
 **Integration content**, either table. `name`, `sourceProduct`, `targetProduct`,
 `builtByVendor`, `poweredByProduct` (each `{ supabaseId }` or `null`), `mechanismKind`,
@@ -1825,7 +1835,8 @@ field that is neither a promote field nor listed live-only.
 Canonical JSON sorts object keys by UTF-16 code unit at every depth, drops `undefined`, and
 keeps array order. Before hashing, the set-like arrays are sorted: products, integrations and
 proposals by id, claim slots by natural key, owner flows by `{ dataObject, direction }`
-(AECI-2039), vendor links by product and kind, and the four taxonomy slug lists. Product versions and usefulness groups keep their order, because a reader
+(AECI-2039), vendor links by product and kind, the four taxonomy slug lists, and `dataObjects`
+when present (AECI-2343). Product versions and usefulness groups keep their order, because a reader
 sees it. You may recompute it to check a body. You must store the value you received.
 
 **Rules for a v2 receiver**, on top of rules 1 to 4 below:

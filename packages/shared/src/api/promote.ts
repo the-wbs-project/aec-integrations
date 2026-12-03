@@ -362,6 +362,25 @@ export const PromoteProductSchema = z.object({
   // products with trade-SPECIFIC value; horizontal platforms send none.
   trades: z.array(z.string().min(1)).default([]),
   extensionOf: z.array(EntityRefSchema).default([]),
+  /**
+   * The platform this product is a module of (AECI-2343, `STAGE_1_5_SPEC.md` §14.6).
+   * Absent leaves the stored link untouched, `null` deletes it, a value sets it. The
+   * platform must already be promoted, so it is named by `supabaseId` (the
+   * `superRefine` refuses a `ref`), and it may not also be in `extensionOf`: one pair
+   * holds one kind. A value that does not resolve, names this product, names a module,
+   * or is sent for a product that has modules goes to `skipped[]` with
+   * `kind: 'module'`, and the stored link stays (the AECI-730 rule).
+   */
+  moduleOf: EntityRefSchema.nullish(),
+  /**
+   * The data objects this module or platform holds (AECI-2343, §14.4 and §14.6). Slugs
+   * or aliases of the closed `taxonomy_data_objects` vocabulary, resolved find-only as a
+   * claim's `dataObject` is. Absent leaves the list untouched; a value replaces it with
+   * the values that resolve. `null` is not accepted. Fenced by
+   * `products.data_objects_source`: once a vendor or AECi edits the list, promote stops
+   * writing it and reports `preserved[]` with `kind: 'data_objects'`.
+   */
+  dataObjects: z.array(z.string().min(1)).optional(),
   /** See {@link ReviewSignalSchema}. Absent leaves the stored value untouched — so
    *  a re-promote that changed a description does not re-advertise the record as
    *  freshly reviewed. */
@@ -563,6 +582,26 @@ export const PromotePayloadSchema = z
       }
     });
 
+    // AECI-2343 (§14.6): the same rule for the platform, and one kind per pair. A
+    // `moduleOf` that is also in `extensionOf` would ask for two rows on one primary key.
+    if (product?.moduleOf) {
+      if (product.moduleOf.ref) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'moduleOf must reference a platform product by `supabaseId`, not `ref`',
+          path: ['product', 'moduleOf', 'ref'],
+        });
+      }
+      const platformId = product.moduleOf.supabaseId;
+      if (platformId && product.extensionOf.some((host) => host.supabaseId === platformId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'moduleOf names a product that extensionOf also names; one pair holds one kind',
+          path: ['product', 'moduleOf', 'supabaseId'],
+        });
+      }
+    }
+
     payload.integrations.forEach((intg, i) => {
       const checkProductRef = (endpoint: EntityRef, field: string) => {
         if (!endpoint.ref) return;
@@ -738,7 +777,15 @@ export interface PromoteSkipped {
     // **Actionable, not an error.** Re-sending will not clear it. If the record
     // genuinely needs an AECi review date, the vendor has to stop maintaining it
     // first. See `REVIEW_APP_PROMOTE_API.md` §3.6a.
-    | 'review-signal';
+    | 'review-signal'
+    // ── Product relations (AECI-2343, `STAGE_1_5_SPEC.md` §14.6) ──────────────
+    // `ref` is the product's `ref`. `module`: a `moduleOf` value promote refused (it
+    // did not resolve, named the product itself or a module, or the product has
+    // modules); the stored link is unchanged. `data_object`: a `dataObjects` value that
+    // did not resolve to the vocabulary, or that is in the platform's own list (the
+    // "platform-wide" reason), or the whole field when the product has no family.
+    | 'module'
+    | 'data_object';
   reason: string;
   /**
    * The EXISTING app-DB row that caused the skip, when there is one to name.
@@ -794,7 +841,11 @@ export interface PromoteSkipped {
  */
 export interface PromotePreserved {
   ref: string;
-  kind: 'claim' | 'attestation' | 'usefulness';
+  /** `data_objects` (AECI-2343, §14.6): the product's data-object list is vendor- or
+   *  admin-authored (`products.data_objects_source`), so the `dataObjects` sent was not
+   *  written. `ref` is the product's `ref`. Advisory exactly as `usefulness` is: the
+   *  fence is enforced inside the SQL. */
+  kind: 'claim' | 'attestation' | 'usefulness' | 'data_objects';
   reason: string;
   count: number;
 }

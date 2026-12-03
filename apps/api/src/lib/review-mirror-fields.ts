@@ -105,7 +105,7 @@ const VENDOR_FIELDS: readonly MirrorField<VendorCol>[] = [
   { column: 'maintainedBy', wire: 'maintainedBy' },
 ];
 
-type ProductJoined = 'categories' | 'audiences' | 'phases' | 'trades' | 'versions';
+type ProductJoined = 'categories' | 'audiences' | 'phases' | 'trades' | 'dataObjects' | 'versions';
 
 const PRODUCT_FIELDS: readonly MirrorField<ProductCol | ProductJoined>[] = [
   { column: 'name', wire: 'name' },
@@ -140,6 +140,18 @@ const PRODUCT_FIELDS: readonly MirrorField<ProductCol | ProductJoined>[] = [
     wire: 'trades',
     joined: 'product_trades -> taxonomy_trades.slug',
     inputs: ['trade_slugs'],
+  },
+  /**
+   * AECI-2343 (`STAGE_1_5_SPEC.md` §14.4): the data a module or a platform holds. The
+   * builder leaves the key out when the list is empty, so a record with no list hashes
+   * as it did before the field existed (the `deliveredPairs[]` rule). The module link
+   * itself is not mirrored: it is not vendor-editable, and the review app is its source.
+   */
+  {
+    column: 'dataObjects',
+    wire: 'dataObjects',
+    joined: 'product_data_objects -> taxonomy_data_objects.slug',
+    inputs: ['data_object_slugs'],
   },
   { column: 'lastReviewedAt', wire: 'lastReviewedAt' },
   { column: 'maintainedBy', wire: 'maintainedBy' },

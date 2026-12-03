@@ -20,7 +20,10 @@ import { z } from 'zod';
  */
 
 /** The facets a proposal names values in. `usefulness` is a "How teams use it" group
- *  keyed on an audience or phase; `extension` is a host product the proposal extends. */
+ *  keyed on an audience or phase; `extension` is a host product the proposal extends.
+ *  AECI-2343 (`STAGE_1_5_SPEC.md` §14.6, ruling 4 of §14.17): `module` is the platform
+ *  the proposed product is part of, `data_object` one value of the data it holds. An
+ *  accept applies both with promote's checks, so a value they refuse is dropped. */
 export const PROPOSAL_TERM_FACETS = [
   'category',
   'audience',
@@ -28,6 +31,8 @@ export const PROPOSAL_TERM_FACETS = [
   'trade',
   'usefulness',
   'extension',
+  'module',
+  'data_object',
 ] as const;
 export type ProposalTermFacet = (typeof PROPOSAL_TERM_FACETS)[number];
 

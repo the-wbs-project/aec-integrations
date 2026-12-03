@@ -6,7 +6,7 @@
  * integration edge. It never joins `integrations_as_*`, and it never reaches
  * `integration_count` or any §13.5 lockstep site. This module is its only reader.
  */
-import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { productExtensions, products } from '../db/schema';
@@ -14,6 +14,7 @@ import { productExtensions, products } from '../db/schema';
 import { textAsc } from './collation';
 import { productListConfig } from './drizzle-helpers';
 import { visibleProductWhere } from './listing-visibility';
+import { isExtensionRow, isModuleRow } from './product-relations';
 
 /**
  * Both directions for `productId`, each sorted by name through `textAsc` with the
@@ -39,7 +40,7 @@ export function productExtensionQueries(db: Db, productId: string | SQL) {
           db
             .select({ id: productExtensions.hostProductId })
             .from(productExtensions)
-            .where(eq(productExtensions.productId, productId)),
+            .where(and(eq(productExtensions.productId, productId), isExtensionRow)),
         ),
       ),
       orderBy,
@@ -53,7 +54,7 @@ export function productExtensionQueries(db: Db, productId: string | SQL) {
           db
             .select({ id: productExtensions.productId })
             .from(productExtensions)
-            .where(eq(productExtensions.hostProductId, productId)),
+            .where(and(eq(productExtensions.hostProductId, productId), isExtensionRow)),
         ),
       ),
       orderBy,
@@ -62,14 +63,43 @@ export function productExtensionQueries(db: Db, productId: string | SQL) {
 }
 
 /**
- * Slugs of the hosts `productId` names NOW, for the promote cache-purge hook
- * (`CACHE_STRATEGY.md` §3 rule 7). Read post-commit, so it is the pushed set.
+ * Slugs of the parents `productId` names NOW, of every kind, plus a module's siblings,
+ * for the promote cache-purge hook (`CACHE_STRATEGY.md` §3 rule 7, `STAGE_1_5_SPEC.md`
+ * §14.12(c)). Read post-commit, so it is the pushed set.
+ *
+ * - An extension's host lists it under "Extensions built within".
+ * - A module's platform lists it under "Products on {platform}" (AECI-2344).
+ * - A module's siblings show the rows filed on it in their "Through {platform}" lane. A
+ *   NEWLY linked module is the one case their embedded tags cannot reach, because
+ *   their cached pages do not carry its tag yet.
+ *
+ * Two statements in one round trip. The name is kept from §13.3b so the promote hook
+ * and the proposal accept stay one call each.
  */
 export async function extensionHostSlugs(db: Db, productId: string): Promise<string[]> {
-  const rows = await db
-    .select({ slug: products.slug })
-    .from(productExtensions)
-    .innerJoin(products, eq(products.id, productExtensions.hostProductId))
-    .where(eq(productExtensions.productId, productId));
-  return rows.map((r) => r.slug);
+  const [parents, siblings] = await db.batch([
+    db
+      .select({ slug: products.slug })
+      .from(productExtensions)
+      .innerJoin(products, eq(products.id, productExtensions.hostProductId))
+      .where(eq(productExtensions.productId, productId)),
+    db
+      .select({ slug: products.slug })
+      .from(productExtensions)
+      .innerJoin(products, eq(products.id, productExtensions.productId))
+      .where(
+        and(
+          isModuleRow,
+          ne(productExtensions.productId, productId),
+          inArray(
+            productExtensions.hostProductId,
+            db
+              .select({ id: productExtensions.hostProductId })
+              .from(productExtensions)
+              .where(and(eq(productExtensions.productId, productId), isModuleRow)),
+          ),
+        ),
+      ),
+  ]);
+  return [...new Set([...parents, ...siblings].map((r) => r.slug))];
 }
