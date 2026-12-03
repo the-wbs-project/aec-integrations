@@ -114,7 +114,7 @@ describe('How ranking works versions', () => {
  * The current version, 1.3 (AECI-2346), is provisional: the byte-for-byte check
  * against the live page above holds it, and its hash is recorded here once a later
  * version supersedes it. 1.2 was provisional until 1.3 superseded it. It reached
- * production on November 30, 2026, so its file is a public record and is frozen.
+ * production on November 30, 2026, and Chris approved freezing it on 2026-12-03.
  */
 const PROVISIONAL: ReadonlySet<string> = new Set(['1.3']);
 

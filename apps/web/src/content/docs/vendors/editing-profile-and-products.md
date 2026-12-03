@@ -115,7 +115,7 @@ Our catalog updates never change these points. When the product's subscription e
 
 ### The data a product holds
 
-Some products are part of a larger product and work in its account, such as a module of Procore. We call the larger product the platform. On such a product, and on its platform, the product's tabs include **Data**. Other products do not have the tab. The list is editable on every plan.
+Some products are part of a larger product and work in its account. We call the larger product the platform. On such a product, and on its platform, the product's tabs include **Data**. Other products do not have the tab. The list is editable on every plan.
 
 On a product that is part of a platform, the tab opens with "Part of" and the platform's name. Under **Data it holds**, tick the types of data the product keeps for its users. Pick only what it holds, not everything it can read. Data the platform shares with every product on it is not offered, and a line above the choices names it.
 

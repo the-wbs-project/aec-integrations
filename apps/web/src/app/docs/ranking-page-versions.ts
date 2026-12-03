@@ -33,7 +33,8 @@ export const RANKING_PAGE_RECORDED_ON: Readonly<Record<string, string>> = {
   '1.0': 'November 16, 2026',
   '1.1': 'November 18, 2026',
   // AECI-1894: Chris set 1.2's recorded date to November 30, 2026 on 2026-11-28, the day
-  // the redesign was promoted to production. 1.3 superseded it, so its file is frozen.
+  // the redesign was promoted to production. 1.3 superseded it, and Chris approved
+  // freezing its file on 2026-12-03 (AECI-2346).
   '1.2': 'November 30, 2026',
   // AECI-2346: the "Through {platform}" group, "Products on {product}" and the "Data it
   // holds" list (STAGE_1_5_SPEC.md section 14.14). A new version, not a fold into 1.2,

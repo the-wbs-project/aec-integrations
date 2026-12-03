@@ -3611,8 +3611,8 @@ This addendum's PR edits no legal or help content.
 
 **As built (AECI-2346, 2026-12-03).** Every AECI-2346 row above is built, and the Terms of Service text is unchanged.
 
-- **The help page** is `/docs/getting-started/extensions-and-modules`, "Extensions, modules and shared integrations", a General page. It names Member as a kind we do not link, never as a live "Included in" label. No public surface links it yet: the product page has no help-link pattern (see below).
-- **`/docs/trust/how-ranking-works` is version 1.3,** not a fold into 1.2, because 1.2 reached production on 2026-11-30. 1.3 states the order of the lane, of "Products on {product}" and of the "Data it holds" chips. It says the wheel and the long-list category groups leave out the lane, and that the data list never changes where a listing appears. 1.2's file is frozen by hash.
+- **The help page** is `/docs/getting-started/extensions-and-modules`, "Extensions, modules and shared integrations", a General page. It names Member as a kind we do not link, never as a live "Included in" label. It names no product as a module until AECI-2347 seeds the first links (Chris, 2026-12-03). No public surface links it yet: the product page has no help-link pattern (see below).
+- **`/docs/trust/how-ranking-works` is version 1.3,** not a fold into 1.2, because 1.2 reached production on 2026-11-30. 1.3 states the order of the lane, of "Products on {product}" and of the "Data it holds" chips. It says the wheel and the long-list category groups leave out the lane, and that the data list never changes where a listing appears. 1.2's file is frozen by hash, which Chris approved on 2026-12-03.
 - **`/methodology`** gains the lane paragraph under "What we list", "Data it holds" as a caption group, and the data list beside the Free-plan edit list.
 - **`reading-an-integration-page`** describes the lane under "On a product's page".
 - **The vendor guide** gains "The data a product holds" on `editing-profile-and-products` and the Data tab on `your-dashboard`.

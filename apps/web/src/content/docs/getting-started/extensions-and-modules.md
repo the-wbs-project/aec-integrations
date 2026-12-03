@@ -20,7 +20,7 @@ We ask three questions, in this order. The first "yes" decides the kind. A produ
 
 **Extension.** An extension cannot run without its host. EVOLVE Mechanical and Trimble SysQue are both built within Autodesk Revit. Each one's page says "Built within Autodesk Revit". Revit's page lists them under "Extensions built within Autodesk Revit". An extension does not share its host's integrations.
 
-**Module.** A module runs on a larger product's API, in the customer's account there, on the same projects. We call the larger product the platform. Procore Quality & Safety is part of Procore. Autodesk Forma Takeoff is part of Autodesk Forma. A module's page says "Part of" and names its platform. The platform's page lists its modules under "Products on" and its own name. A module shows some of its platform's integrations, as the next section explains.
+**Module.** A module runs on a larger product's API, in the customer's account there, on the same projects. We call the larger product the platform. To tell, ask whether the product runs on the platform's API, in the same customer account. A module's page says "Part of" and names its platform. The platform's page lists its modules under "Products on" and its own name. A module shows some of its platform's integrations, as the next section explains.
 
 **Member.** Some products are sold together or under one brand, but each one runs on its own. The apps in Microsoft 365 and the apps in Google Workspace are examples. We do not link them. Each keeps its own page and its own integrations, and none shows another's.
 
@@ -28,7 +28,7 @@ We ask three questions, in this order. The first "yes" decides the kind. A produ
 
 ## Integrations "Through" a platform
 
-On a module's page, the Integrations section can have a group titled "Through" and the platform's name, such as "Through Procore". It comes after the module's own integrations.
+On a module's page, the Integrations section can have a group titled "Through" and the platform's name. It comes after the module's own integrations.
 
 **Where the rows come from.** We record each integration once, between the two products at its ends. Many integrations that matter to a module's users are recorded on the platform, because that is where the other vendor documents them. When such an integration moves a type of data the module holds, the module's page lists it under "Through" the platform.
 
