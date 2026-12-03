@@ -5755,10 +5755,9 @@ the batch runs. This is **not** §26.1's scheduled-deletion exception, which all
 summary row per run: that allowance is for crons, and an operator clicking a button
 falls under the ordinary per-write invariant.
 
-**No `rateLimit()`**, matching every other `requireAdmin()` write
-(`waf-rate-limits.md` §6.2). The role is hand-granted with no anonymous path to it,
-and every write audits in-batch, so a limiter would add no protection while risking a
-429 partway through the burst this screen exists to support.
+**`rateLimit('write')` after the guard** since AECI-1950, like every other admin write
+(`waf-rate-limits.md` §6.2). The bucket is 30 per 60 s per admin. The screen clears one
+row per dialog confirm, so an operator working down the list stays well under it.
 
 No cache purge and no `workflow_instances` row. No public surface reads this table,
 and clearing a worklist row is not a workflow transition.

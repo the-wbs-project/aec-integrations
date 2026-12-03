@@ -1,9 +1,12 @@
 /**
- * AECI-1950 — the admin decision PATCHes for claims, corrections and product
- * requests are mounted on the REAL Worker with `requireAdmin()` then
- * `rateLimit('write')`, like the contest, protest and early-unassign decisions
- * already were. Their queue reads carry NO limiter (`docs/waf-rate-limits.md`
- * §6.2, §6.3; ADR 0026).
+ * AECI-1950 — admin writes that had no limiter are mounted on the REAL Worker with
+ * `requireAdmin()` then `rateLimit('write')`, like the contest, protest and
+ * early-unassign decisions already were: the decision PATCHes for claims,
+ * corrections and product requests, then the claim note, the connector-catalogue
+ * cutoff, AECi-side mapping authoring and the re-crawl Done. Their reads carry NO
+ * limiter, and neither does `POST /api/admin/email/sends/search`, a read that
+ * uses POST to keep the address out of the URL (`docs/waf-rate-limits.md` §6.2,
+ * §6.3; ADR 0026).
  *
  * Same technique as `admin-reviews.registration.spec.ts`: `requireAdmin` is swapped
  * for a stub that signs an admin in, and a refusing write limiter must answer 429
@@ -66,7 +69,7 @@ async function hit(
   return worker.fetch(
     new Request(`https://api${path}`, {
       method,
-      body: method === 'GET' ? undefined : '{"action":"reject"}',
+      body: method === 'GET' || method === 'DELETE' ? undefined : '{"action":"reject"}',
       headers: {
         'content-type': 'application/json',
         ...(authed ? { authorization: 'Bearer test' } : {}),
@@ -77,31 +80,40 @@ async function hit(
   );
 }
 
-const DECISIONS = [
-  `/api/admin/claims/${ID}`,
-  `/api/admin/requests/${ID}`,
-  `/api/admin/product-requests/${ID}`,
-];
+const WRITES = [
+  ['PATCH', `/api/admin/claims/${ID}`],
+  ['PATCH', `/api/admin/requests/${ID}`],
+  ['PATCH', `/api/admin/product-requests/${ID}`],
+  ['PATCH', `/api/admin/claims/${ID}/notes`],
+  ['PATCH', `/api/admin/connector-catalogs/${ID}`],
+  ['PATCH', `/api/admin/connector-stub-mappings/${ID}`],
+  ['DELETE', '/api/admin/reindex/1'],
+] as const;
 
 const READS = [
   '/api/admin/claims',
   `/api/admin/claims/${ID}`,
   '/api/admin/requests',
   '/api/admin/product-requests',
+  '/api/admin/connector-catalogs',
+  '/api/admin/reindex',
 ];
 
-describe('admin decision route registration (AECI-1950)', () => {
-  it.each(DECISIONS)('PATCH %s carries the write limiter, after the admin guard', async (path) => {
-    const limiter = refusingLimiter();
-    const res = await hit('PATCH', path, limiter);
-    expect(res.status).toBe(429);
-    expect(limiter.keys).toHaveLength(1);
-    expect(limiter.keys[0]).toContain(ADMIN_USER);
-  });
+describe('admin write route registration (AECI-1950)', () => {
+  it.each(WRITES)(
+    '%s %s carries the write limiter, after the admin guard',
+    async (method, path) => {
+      const limiter = refusingLimiter();
+      const res = await hit(method, path, limiter);
+      expect(res.status).toBe(429);
+      expect(limiter.keys).toHaveLength(1);
+      expect(limiter.keys[0]).toContain(ADMIN_USER);
+    },
+  );
 
-  it.each(DECISIONS)('PATCH %s never reaches the limiter without a session', async (path) => {
+  it.each(WRITES)('%s %s never reaches the limiter without a session', async (method, path) => {
     const limiter = refusingLimiter();
-    const res = await hit('PATCH', path, limiter, false);
+    const res = await hit(method, path, limiter, false);
     expect(res.status).toBe(401);
     expect(limiter.keys).toEqual([]);
   });
@@ -111,6 +123,13 @@ describe('admin decision route registration (AECI-1950)', () => {
     const res = await hit('GET', path, limiter);
     // No D1 binding here, so the handler itself fails. What matters is that the
     // limiter was never asked.
+    expect(res.status).not.toBe(429);
+    expect(limiter.keys).toEqual([]);
+  });
+
+  it('POST /api/admin/email/sends/search is a read and is never rate-limited', async () => {
+    const limiter = refusingLimiter();
+    const res = await hit('POST', '/api/admin/email/sends/search', limiter);
     expect(res.status).not.toBe(429);
     expect(limiter.keys).toEqual([]);
   });
