@@ -136,7 +136,7 @@ If your work touches a topic below, that document is the truth, not your prior k
 - **Database:** Cloudflare D1 via Drizzle over the `DB` binding (ADR 0016). Supabase is Auth only.
   Lead capture lives in D1 (`/api/feedback`, `/api/subscribe`, tokenized soft-delete unsubscribe);
   `docs/email.md`.
-- **Search:** Algolia + InstantSearch Angular. **Auth:** Supabase Auth (email, Microsoft, LinkedIn, Google).
+- **Search:** Algolia + InstantSearch Angular. **Auth:** Supabase Auth: email, Microsoft, LinkedIn, Google.
 - **Observability:** PostHog only (ADR 0024). No observability secret in Workers; the `phc_` key
   is a committed per-env wrangler var. `docs/OBSERVABILITY.md`.
 - **Issue tracker:** Linear. **i18n:** `@angular/localize`, en-US only at launch.
