@@ -672,6 +672,16 @@ no redirect. Contract: `STAGE_1_5_SPEC.md` §7.2a.
    would have to be added to both and kept in lockstep across the AECI-888 cross-table
    move. Both arms write this one table.
 
+**A product slug rename rewrites these rows (AECI-1960).** The old pair URL first 301s to
+the renamed slug through `slug_redirects`, and the empty pair there looks up its moves
+under the new slug. So `ops:rename-slug` rewrites the old slug to the new one in both slug
+columns, in the same batch as the rename and before its audit row. CASE expressions keep
+each pair canonical, so a row whose order flips swaps its columns and the CHECK holds. A
+row whose rewrite already exists for the same edge would break the primary key, and one
+pairing the new slug with itself would break the CHECK. Both are deleted first, and the
+audit row's `metadata.endpoint_moves` records the rewritten and dropped counts. The AECI-1495
+and AECI-1574 renames ran before this, without the rewrite.
+
 **There is no `moved_to`, deliberately.** The destination is resolved at read time from
 the moved edge's **live** row (`apps/api/src/lib/pair-redirect.ts`). That makes a chain
 of moves resolve to its end with no chain-walking code, makes a deleted edge produce no

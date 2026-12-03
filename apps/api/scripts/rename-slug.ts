@@ -40,7 +40,10 @@ import { spawnSync } from 'node:child_process';
 import { discardResponseBody } from '@aeci/shared/response-drain';
 
 import {
+  buildEndpointMovesCountSql,
   buildPreflightSql,
+  formatRenamePlan,
+  parseEndpointMovesCount,
   buildQueuedUrlSql,
   buildRenameStatements,
   buildVerifySql,
@@ -232,6 +235,16 @@ export async function main(argv: string[]): Promise<number> {
       ? preflight.row.ownedAt !== null
       : preflight.vendors.some((v) => v.ownedAt !== null);
   const tags = renameCacheTags(args.entity, oldSlug, args.newSlug);
+  // A product rename also rewrites its old slug in integration_endpoint_moves.
+  const endpointMoves =
+    args.entity === 'product'
+      ? parseEndpointMovesCount(
+          runD1<{ touching: number; dropped: number }>(
+            target,
+            buildEndpointMovesCountSql(oldSlug, args.newSlug),
+          )[0]?.results[0],
+        )
+      : undefined;
   const auditId = randomUUID();
   const statements = buildRenameStatements({
     entity: args.entity,
@@ -242,25 +255,19 @@ export async function main(argv: string[]): Promise<number> {
     operator: args.operator,
     issue: args.issue,
     reason: args.reason,
+    endpointMoves,
   });
 
-  console.log('Plan');
-  console.log(`  ${args.entity.padEnd(11)}: ${preflight.row.name} (${preflight.row.id})`);
-  console.log(`  slug       : ${oldSlug} → ${args.newSlug}`);
-  console.log(`  redirect   : ${args.entity} ${oldSlug} → ${args.newSlug}`);
-  if (preflight.redirectFromNew) {
-    console.log(
-      `  removes    : the redirect ${args.newSlug} → ${preflight.redirectFromNew} (the new slug is live)`,
-    );
+  for (const line of formatRenamePlan({
+    entity: args.entity,
+    preflight,
+    newSlug: args.newSlug,
+    owned,
+    tags,
+    endpointMoves,
+  })) {
+    console.log(line);
   }
-  if (preflight.redirectFromOld) {
-    console.log(`  replaces   : the stale redirect ${oldSlug} → ${preflight.redirectFromOld}`);
-  }
-  if (args.entity === 'product') {
-    console.log(`  vendors    : ${preflight.vendors.map((v) => v.slug).join(', ') || '(none)'}`);
-  }
-  console.log(`  owned      : ${owned ? 'yes, promote skips the vendor row' : 'no'}`);
-  console.log(`  cache tags : ${tags.join(', ')}`);
   console.log('');
   console.log('Statements (one batch)');
   for (const s of statements) console.log(`  ${s}`);

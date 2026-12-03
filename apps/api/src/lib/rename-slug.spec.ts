@@ -8,7 +8,10 @@ import { describe, expect, it } from 'vitest';
 import { makeTestDb } from '../test/d1';
 
 import {
+  buildEndpointMovesCountSql,
   buildPreflightSql,
+  formatRenamePlan,
+  parseEndpointMovesCount,
   buildQueuedUrlSql,
   buildRenameStatements,
   buildVerifySql,
@@ -56,6 +59,15 @@ function preflight(t: TestDb, entity: RenameEntity, id: string, newSlug: string)
 function apply(t: TestDb, entity: RenameEntity, id: string, newSlug: string, auditId = AUDIT_ID) {
   const p = preflight(t, entity, id, newSlug);
   if (!p) throw new Error('no row');
+  const endpointMoves =
+    entity === 'product'
+      ? parseEndpointMovesCount(
+          t.raw.prepare(buildEndpointMovesCountSql(p.row.slug, newSlug)).get() as {
+            touching: number;
+            dropped: number;
+          },
+        )
+      : undefined;
   const statements = buildRenameStatements({
     entity,
     preflight: p,
@@ -65,9 +77,24 @@ function apply(t: TestDb, entity: RenameEntity, id: string, newSlug: string, aud
     operator: 'ops@example.com',
     issue: 'AECI-1960',
     reason: "O'Brien rebrand",
+    endpointMoves,
   });
   t.raw.transaction(() => t.raw.exec(statements.join('\n')))();
-  return { p, statements };
+  return { p, statements, endpointMoves };
+}
+
+function moves(t: TestDb) {
+  return t.raw
+    .prepare(
+      'SELECT integration_id, from_product_a_slug AS a, from_product_b_slug AS b FROM integration_endpoint_moves ORDER BY integration_id, a, b',
+    )
+    .all() as { integration_id: string; a: string; b: string }[];
+}
+
+function addMove(t: TestDb, id: string, a: string, b: string) {
+  t.raw.exec(
+    `INSERT INTO integration_endpoint_moves (integration_id, from_product_a_slug, from_product_b_slug, moved_at) VALUES ('${id}', '${a}', '${b}', ${TS})`,
+  );
 }
 
 /** The redirects these tests touch. Migrations 0039 and 0112 seed others. */
@@ -319,6 +346,142 @@ describe('buildRenameStatements against the migrated schema', () => {
       ['old-coda', 'coda'],
     ]);
     t.dispose();
+  });
+});
+
+describe('integration_endpoint_moves rewrite on a product rename', () => {
+  it('rewrites the old slug in place when the pair order holds', async () => {
+    const t = await seeded();
+    addMove(t, 'e1', 'claude', 'coda');
+    addMove(t, 'e2', 'coda', 'zeta');
+    addMove(t, 'e9', 'alpha', 'beta');
+    const { endpointMoves } = apply(t, 'product', 'p1', 'superhuman-docs');
+    expect(endpointMoves).toEqual({ rewritten: 2, dropped: 0 });
+    expect(moves(t)).toEqual([
+      { integration_id: 'e1', a: 'claude', b: 'superhuman-docs' },
+      { integration_id: 'e2', a: 'superhuman-docs', b: 'zeta' },
+      { integration_id: 'e9', a: 'alpha', b: 'beta' },
+    ]);
+    const meta = t.raw.prepare(`SELECT metadata FROM audit_log WHERE id = '${AUDIT_ID}'`).get() as {
+      metadata: string;
+    };
+    expect(JSON.parse(meta.metadata).endpoint_moves).toEqual({ rewritten: 2, dropped: 0 });
+    t.dispose();
+  });
+
+  it('swaps the columns when the new slug sorts past the other side', async () => {
+    const t = await seeded();
+    addMove(t, 'e1', 'coda', 'procore');
+    apply(t, 'product', 'p1', 'zz-docs');
+    expect(moves(t)).toEqual([{ integration_id: 'e1', a: 'procore', b: 'zz-docs' }]);
+    t.dispose();
+  });
+
+  it('drops a row whose rewrite already exists for the edge, and a would-be self-pair', async () => {
+    const t = await seeded();
+    addMove(t, 'e1', 'coda', 'procore');
+    addMove(t, 'e1', 'procore', 'superhuman-docs');
+    addMove(t, 'e2', 'coda', 'superhuman-docs');
+    addMove(t, 'e3', 'coda', 'okta');
+    const { endpointMoves } = apply(t, 'product', 'p1', 'superhuman-docs');
+    expect(endpointMoves).toEqual({ rewritten: 1, dropped: 2 });
+    expect(moves(t)).toEqual([
+      { integration_id: 'e1', a: 'procore', b: 'superhuman-docs' },
+      { integration_id: 'e3', a: 'okta', b: 'superhuman-docs' },
+    ]);
+    t.dispose();
+  });
+
+  it('leaves the table alone on a vendor rename', async () => {
+    const t = await seeded();
+    addMove(t, 'e1', 'claude', 'coda');
+    const { statements } = apply(t, 'vendor', 'v1', 'superhuman');
+    expect(statements.join('\n')).not.toContain('integration_endpoint_moves');
+    expect(moves(t)).toEqual([{ integration_id: 'e1', a: 'claude', b: 'coda' }]);
+    t.dispose();
+  });
+
+  it('puts the rewrite in the batch after the redirect and before the audit row', () => {
+    const p = {
+      row: { id: 'p1', slug: 'coda', name: 'Coda', ownedAt: null },
+      taken: null,
+      redirectFromNew: null,
+      redirectFromOld: null,
+      vendors: [],
+    };
+    const statements = buildRenameStatements({
+      entity: 'product',
+      preflight: p,
+      newSlug: 'superhuman-docs',
+      auditId: AUDIT_ID,
+      now: 'x',
+      operator: undefined,
+      issue: undefined,
+      reason: undefined,
+      endpointMoves: { rewritten: 0, dropped: 0 },
+    });
+    const at = (needle: string) => statements.findIndex((s) => s.startsWith(needle));
+    expect(at('INSERT INTO "slug_redirects"')).toBeLessThan(
+      at('DELETE FROM "integration_endpoint_moves"'),
+    );
+    expect(at('DELETE FROM "integration_endpoint_moves"')).toBeLessThan(
+      at('UPDATE "integration_endpoint_moves"'),
+    );
+    expect(at('UPDATE "integration_endpoint_moves"')).toBeLessThan(at('INSERT INTO "audit_log"'));
+  });
+});
+
+describe('formatRenamePlan (the dry-run plan)', () => {
+  const p = {
+    row: { id: 'p1', slug: 'coda', name: 'Coda', ownedAt: null },
+    taken: null,
+    redirectFromNew: null,
+    redirectFromOld: null,
+    vendors: [{ id: 'v1', slug: 'coda', name: 'Coda', ownedAt: null }],
+  };
+  const tags = ['product:coda', 'product:superhuman-docs', 'route:404'];
+
+  it('reports the moved-pair rows a product rename rewrites and drops', () => {
+    const lines = formatRenamePlan({
+      entity: 'product',
+      preflight: p,
+      newSlug: 'superhuman-docs',
+      owned: false,
+      tags,
+      endpointMoves: { rewritten: 3, dropped: 1 },
+    });
+    expect(lines).toContain(
+      '  pair moves : 3 integration_endpoint_moves row(s) rewritten to the new slug, 1 dropped as duplicates or self-pairs',
+    );
+    expect(lines).toContain('  slug       : coda → superhuman-docs');
+    expect(lines).toContain('  vendors    : coda');
+  });
+
+  it('reads the count from the database for the dry run', async () => {
+    const t = await seeded();
+    addMove(t, 'e1', 'claude', 'coda');
+    const count = parseEndpointMovesCount(
+      t.raw.prepare(buildEndpointMovesCountSql('coda', 'superhuman-docs')).get() as {
+        touching: number;
+        dropped: number;
+      },
+    );
+    expect(count).toEqual({ rewritten: 1, dropped: 0 });
+    expect(moves(t)).toEqual([{ integration_id: 'e1', a: 'claude', b: 'coda' }]);
+    t.dispose();
+  });
+
+  it('prints no pair-moves line for a vendor rename', () => {
+    const lines = formatRenamePlan({
+      entity: 'vendor',
+      preflight: { ...p, vendors: [] },
+      newSlug: 'superhuman',
+      owned: true,
+      tags,
+      endpointMoves: undefined,
+    });
+    expect(lines.some((l) => l.includes('pair moves'))).toBe(false);
+    expect(lines).toContain('  owned      : yes, promote skips the vendor row');
   });
 });
 

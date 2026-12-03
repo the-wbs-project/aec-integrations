@@ -19,7 +19,11 @@
  *      (`a` to `b`, later `b` to `a`) would otherwise leave a two-row cycle.
  *   3. The `slug_redirects` row old to new (`DATABASE_SCHEMA.md` §4.3b). The detail
  *      resolvers and, for a product, the pair route then 301 the old URLs.
- *   4. The §26.1 audit row: `vendor.updated` or `product.updated`, actor `system`,
+ *   4. For a product only, the rewrite of the old slug in `integration_endpoint_moves`
+ *      ({@link buildEndpointMovesStatements}). That table keys a moved edge's old pair
+ *      page on two product slugs. Without the rewrite, the chain "old slug 301s to new
+ *      slug, empty pair looks up its moves" finds no row under the new slug.
+ *   5. The §26.1 audit row: `vendor.updated` or `product.updated`, actor `system`,
  *      the slug in `before_state` and `after_state`, the operator in `metadata`.
  *
  * Pure: no I/O. `scripts/rename-slug.ts` owns wrangler, fetch and `console`.
@@ -256,6 +260,84 @@ export interface RenamePlanInput {
   operator: string | undefined;
   issue: string | undefined;
   reason: string | undefined;
+  /** Product rename only: the endpoint-move rows the dry run counted. Recorded in the
+   *  audit row's metadata. */
+  endpointMoves?: EndpointMovesCount;
+}
+
+// ─── integration_endpoint_moves (product renames only) ───────────────────────
+
+/** What a product rename does to `integration_endpoint_moves`, as read before the write. */
+export interface EndpointMovesCount {
+  /** Rows that name the old slug and are rewritten to the new one. */
+  rewritten: number;
+  /** Rows that name the old slug and are dropped. The rewritten row already exists for
+   *  the same edge (the primary key), or the rewrite would pair the new slug with itself
+   *  (the `a < b` CHECK). */
+  dropped: number;
+}
+
+/** The pair's other slug, on a moves row with one side equal to `oldSlug`. */
+function otherSide(oldSlug: string, alias = ''): string {
+  const a = `${alias}"from_product_a_slug"`;
+  const b = `${alias}"from_product_b_slug"`;
+  return `CASE WHEN ${a} = ${oldSlug} THEN ${b} ELSE ${a} END`;
+}
+
+/**
+ * The moves rows a rewrite cannot keep, as a predicate on alias `m`. A row pairing the old
+ * slug with the new one would become a self-pair, which the canonical CHECK forbids and no
+ * URL can name. A row whose rewritten pair already exists for the same edge would break
+ * the primary key, and the row already there redirects the same way.
+ */
+function droppedMovesPredicate(oldSlug: string, newSlug: string): string {
+  const other = otherSide(oldSlug, 'm.');
+  return (
+    `(m."from_product_a_slug" = ${oldSlug} OR m."from_product_b_slug" = ${oldSlug}) AND (` +
+    `${other} = ${newSlug} OR EXISTS (SELECT 1 FROM "integration_endpoint_moves" x ` +
+    `WHERE x."integration_id" = m."integration_id" ` +
+    `AND x."from_product_a_slug" = CASE WHEN ${newSlug} < ${other} THEN ${newSlug} ELSE ${other} END ` +
+    `AND x."from_product_b_slug" = CASE WHEN ${newSlug} < ${other} THEN ${other} ELSE ${newSlug} END))`
+  );
+}
+
+/** The dry-run read behind {@link EndpointMovesCount}. One row: `touching`, `dropped`. */
+export function buildEndpointMovesCountSql(oldSlug: string, newSlug: string): string {
+  const o = lit(oldSlug);
+  return (
+    `SELECT (SELECT count(*) FROM "integration_endpoint_moves" WHERE "from_product_a_slug" = ${o} OR "from_product_b_slug" = ${o}) AS touching, ` +
+    `(SELECT count(*) FROM "integration_endpoint_moves" m WHERE ${droppedMovesPredicate(o, lit(newSlug))}) AS dropped;`
+  );
+}
+
+export function parseEndpointMovesCount(
+  row: { touching?: number | null; dropped?: number | null } | undefined,
+): EndpointMovesCount {
+  const touching = Number(row?.touching ?? 0);
+  const dropped = Number(row?.dropped ?? 0);
+  return { rewritten: touching - dropped, dropped };
+}
+
+/**
+ * The two statements that move a renamed product's old slug to its new one in
+ * `integration_endpoint_moves` (`DATABASE_SCHEMA.md` §4.3a). First the DELETE of the rows
+ * a rewrite cannot keep, then the UPDATE. The UPDATE keeps each pair canonical
+ * (`from_product_a_slug < from_product_b_slug`). Each column is a CASE on how the new slug
+ * sorts against the other side, so a row whose order flips swaps its columns. SQLite
+ * evaluates every SET expression against the row as it was, so both CASEs read the old
+ * values.
+ */
+export function buildEndpointMovesStatements(oldSlug: string, newSlug: string): string[] {
+  const o = lit(oldSlug);
+  const n = lit(newSlug);
+  const other = otherSide(o);
+  return [
+    `DELETE FROM "integration_endpoint_moves" AS m WHERE ${droppedMovesPredicate(o, n)};`,
+    `UPDATE "integration_endpoint_moves" SET ` +
+      `"from_product_a_slug" = CASE WHEN ${n} < ${other} THEN ${n} ELSE ${other} END, ` +
+      `"from_product_b_slug" = CASE WHEN ${n} < ${other} THEN ${other} ELSE ${n} END ` +
+      `WHERE "from_product_a_slug" = ${o} OR "from_product_b_slug" = ${o};`,
+  ];
 }
 
 /** The redirect row's `reason`, which is operator prose and rendered nowhere. */
@@ -291,6 +373,7 @@ export function buildRenameStatements(i: RenamePlanInput): string[] {
     ...(i.preflight.redirectFromNew
       ? { removed_redirect: { from: i.newSlug, to: i.preflight.redirectFromNew } }
       : {}),
+    ...(i.entity === 'product' && i.endpointMoves ? { endpoint_moves: i.endpointMoves } : {}),
   };
 
   return [
@@ -302,6 +385,9 @@ export function buildRenameStatements(i: RenamePlanInput): string[] {
     `INSERT INTO "slug_redirects" ("entity", "from_slug", "to_slug", "reason", "created_at") ` +
       `VALUES (${lit(i.entity)}, ${oldSlug}, ${newSlug}, ${lit(redirectReason(i))}, ${lit(i.now)}) ` +
       `ON CONFLICT ("entity", "from_slug") DO UPDATE SET "to_slug" = excluded."to_slug", "reason" = excluded."reason";`,
+    ...(i.entity === 'product'
+      ? buildEndpointMovesStatements(i.preflight.row.slug, i.newSlug)
+      : []),
     `INSERT INTO "audit_log" ("id", "actor_type", "action", "entity_type", "entity_id", "before_state", "after_state", "metadata", "vendor_id", "product_id", "created_at") ` +
       `VALUES (${lit(i.auditId)}, 'system', '${i.entity}.updated', ${lit(i.entity)}, ${id}, ` +
       `${lit(JSON.stringify({ slug: i.preflight.row.slug }))}, ${lit(JSON.stringify({ slug: i.newSlug }))}, ` +
@@ -318,6 +404,45 @@ export function isPreconditionAbort(output: string): boolean {
 export const PRECONDITION_ABORT_MESSAGE =
   '✗ Aborted before any write: the row no longer has the slug the dry run read, or another\n' +
   '  row took the new slug since. Nothing was written. Re-run the dry run to see why.';
+
+export interface RenamePlanView {
+  entity: RenameEntity;
+  preflight: Preflight;
+  newSlug: string;
+  owned: boolean;
+  tags: readonly string[];
+  endpointMoves: EndpointMovesCount | undefined;
+}
+
+/** The "Plan" block the dry run and the apply both print, as lines. */
+export function formatRenamePlan(v: RenamePlanView): string[] {
+  const { entity, preflight: p, newSlug } = v;
+  const lines = [
+    'Plan',
+    `  ${entity.padEnd(11)}: ${p.row.name} (${p.row.id})`,
+    `  slug       : ${p.row.slug} → ${newSlug}`,
+    `  redirect   : ${entity} ${p.row.slug} → ${newSlug}`,
+  ];
+  if (p.redirectFromNew) {
+    lines.push(
+      `  removes    : the redirect ${newSlug} → ${p.redirectFromNew} (the new slug is live)`,
+    );
+  }
+  if (p.redirectFromOld) {
+    lines.push(`  replaces   : the stale redirect ${p.row.slug} → ${p.redirectFromOld}`);
+  }
+  if (entity === 'product') {
+    lines.push(`  vendors    : ${p.vendors.map((x) => x.slug).join(', ') || '(none)'}`);
+    const m = v.endpointMoves ?? { rewritten: 0, dropped: 0 };
+    lines.push(
+      `  pair moves : ${m.rewritten} integration_endpoint_moves row(s) rewritten to the new slug` +
+        (m.dropped > 0 ? `, ${m.dropped} dropped as duplicates or self-pairs` : ''),
+    );
+  }
+  lines.push(`  owned      : ${v.owned ? 'yes, promote skips the vendor row' : 'no'}`);
+  lines.push(`  cache tags : ${v.tags.join(', ')}`);
+  return lines;
+}
 
 /** The verify read after the write: the row's slug and stamp, the redirect, the audit row. */
 export function buildVerifySql(
