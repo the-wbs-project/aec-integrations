@@ -22,9 +22,8 @@
  * the next 08:00 run sweep that entity's whole membership, without clearing the
  * index — so search keeps serving throughout, which `POST /api/reindex` cannot
  * promise. That is the right repair for a positive drift whose rows are simply
- * older than every window that has ever run. See
- * `scripts/ops/2026-09-algolia-integration-watermark-reset/` and
- * `docs/SEARCH_RANKING.md` §1.2.
+ * older than every window that has ever run. See `db:algolia-reset-watermark`
+ * (`scripts/algolia-reset-watermark.ts`, AECI-1960) and `docs/SEARCH_RANKING.md` §1.2.
  *
  * Default is a DRY-RUN (report only, delete nothing). `--apply` removes orphans;
  * the core's safety cap refuses an unexpectedly large purge unless `--force`.

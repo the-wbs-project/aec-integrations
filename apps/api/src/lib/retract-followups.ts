@@ -96,13 +96,13 @@ function cacheStep(o: FollowUpOptions, everyTier: boolean): string[] {
   ];
 }
 
-/** Both reconcilers target local, staging and production only. Demo has no step. */
-function reconcilerReaches(target: RetractCliTarget): boolean {
+/** The count reconciler targets local, staging and production only. The Algolia drift
+ *  reconciler reaches every tier, demo included since AECI-2023. */
+function countsReconcilerReaches(target: RetractCliTarget): boolean {
   return !target.remote || target.label === 'staging' || target.label === 'production';
 }
 
 function algoliaStep(o: FollowUpOptions, lead?: string): string[] {
-  if (!reconcilerReaches(o.target)) return [];
   const where = o.target.remote ? `--env ${o.target.label}` : '--local';
   const guard = o.target.label === 'production' ? ' --allow-production' : '';
   return [
@@ -122,7 +122,7 @@ function productAlgoliaLead(o: ProductFollowUpOptions): string {
 }
 
 function countsStep(o: ProductFollowUpOptions): string[] {
-  if (!reconcilerReaches(o.target)) return [];
+  if (!countsReconcilerReaches(o.target)) return [];
   const { label, remote } = o.target;
   const cmd = remote
     ? `RECONCILE_ENV=${label} pnpm --filter @aeci/api db:reconcile-counts`

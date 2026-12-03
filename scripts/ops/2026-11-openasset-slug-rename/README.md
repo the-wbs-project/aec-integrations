@@ -1,5 +1,8 @@
 # 2026-11 OpenAsset slug rename (AECI-1574)
 
+> **Run record only. Do not copy this folder.** A live slug rename is now one command,
+> `ops:rename-slug` (AECI-1960). The procedure is `docs/runbooks/catalog.md` "Rename a live slug".
+
 **Status: COMPLETE 2026-11-10.** Update this line at each step.
 
 | Step | State |

@@ -420,8 +420,8 @@ For a production product it is:
    `confirm_retractions` on the journal entry the delete opened. For a vendor, clear the record's
    `supabase_vendor_id`, then delete it.
 
-Demo has no reconciler steps, because neither reconciler targets demo. Only production runs have an
-upstream step.
+Demo has the drift step but no count step: the drift reconciler takes `--env demo` since AECI-2023,
+and the count reconciler does not (AECI-1960). Only production runs have an upstream step.
 
 **Vendor search counts refresh at the next 08:00 sync (AECI-2193).** A product retract stamps
 `vendors.updated_at` for every vendor whose products sit on an edge it deletes or detaches. That
@@ -770,26 +770,41 @@ The vendor can always edit a hidden field. A save that changes it ends the hide 
 
 ## Rename a live slug
 
-Not an alert. This is the procedure for changing the slug of a vendor or product that stays live, for example after a rebrand. First used for AECI-1495 (Coda to Superhuman, 2026-10-28). Used again for AECI-1574 (`openasset-connector` to `openasset-source`, product only, `scripts/ops/2026-11-openasset-slug-rename/`). Retiring a row is a different case: it seeds only the redirect.
+Not an alert. This is the procedure for changing the slug of a vendor or product that stays live, for example after a rebrand. Retiring a row is a different case: it seeds only the redirect.
 
-Slugs are immutable by default (`STAGE_1_PHASE_2_SPEC.md` §6.2). Promote never sends or changes one. Its update branch keeps the stored slug, so a rename has to be done on the app side. There is no admin action for it.
+Slugs are immutable by default (`STAGE_1_PHASE_2_SPEC.md` §6.2). Promote never sends or changes one. Its update branch keeps the stored slug, so a rename is done on the app side with `ops:rename-slug` (AECI-1960). There is no admin action for it. It is an ops command, not a migration: a rename touches rows that exist only on one tier, and as a migration its redirect rows would land on every fresh database pointing at nothing (ruled 2026-10-28).
 
-**Use an ops script, not a migration.** A migration only changes data that migrations created. A rename touches rows that exist only in production, and as a migration its redirect rows would land on every fresh database pointing at nothing (ruled 2026-10-28). Copy `scripts/ops/2026-10-coda-slug-rename/`: an `apply.sql`, a `rollback.sql`, and a README with the commands in run order. The SQL does four things, keyed on the production ids:
+**What `--apply` does.** One `wrangler d1 execute` batch, so it lands whole or not at all:
 
-1. Updates `slug` in place, guarded so it cannot collide with an existing slug.
-2. Sets `updated_at` by hand in the same UPDATE. Raw SQL skips Drizzle's `$onUpdate`, and the Algolia sync is a delta on `updated_at`. Without this the search records keep the old slug.
-3. Seeds one `slug_redirects` row per old slug (`DATABASE_SCHEMA.md` §4.3b). The detail resolvers and the pair route then 301 the old URLs. Since AECI-979 a taxonomy term (`category`, `audience`, `phase`, `trade`) can be mapped the same way, and the browse resolver 301s it.
-4. Writes a `vendor.updated` / `product.updated` audit row with the slug in `before_state` and `after_state`, once, and only where the rename landed.
+1. A sentinel that aborts the batch if the row no longer has the old slug, or another row took the new one, since the dry run.
+2. The `slug` update, with `updated_at` stamped by the database clock and never at or behind the Algolia watermark. The 08:00 UTC sync then rewrites the record.
+3. The removal of any redirect from the new slug. The sitemap leaves out every redirected slug, and a rename back would otherwise leave a cycle.
+4. One `slug_redirects` row from the old slug to the new one (`DATABASE_SCHEMA.md` §4.3b). The detail resolvers and the pair route then 301 the old URLs.
+5. For a product only, the rewrite of the old slug in `integration_endpoint_moves` (`DATABASE_SCHEMA.md` §4.3a). That table keys a moved edge's old pair page on two product slugs. An old pair URL 301s to the new slug first, and the empty pair there looks up its moves under the new slug. Without the rewrite it finds nothing, and the reader lands on an empty `noindex` page. Each pair stays in slug order, so a row whose order flips swaps its columns. A row whose rewrite already exists for the same edge, or that would pair the new slug with itself, is dropped. The dry run prints both counts as "pair moves", and the audit row records them. A vendor rename does not touch the table.
+6. One `vendor.updated` / `product.updated` audit row with the slug in `before_state` and `after_state`, actor `system`, and `--operator`, `--issue` and `--reason` in `metadata`.
 
-Test both files on a scratch database built from every migration before running them: apply twice, then rollback twice. Production D1 is reached from `/tmp` as `aeci-app-production-us`. The README holds the full commands.
+It then reads the result back, calls `POST /admin/purge` on the tier with `vendor:` or `product:` for the old and the new slug plus `route:404`, and marks the sitemap dirty. The purge needs `ADMIN_PURGE_TOKEN` in the shell, and on staging and demo also `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. Without them it prints the call as a follow-up. Detail pages cache for 900 s, so a missed purge only delays the change.
 
-After the SQL runs, in run order:
+**Run it.** Dry run first, on staging, then production. The dry run prints the plan, the statements, and the follow-ups that would remain. The vendor or product id comes from `/admin` or the preflight read. Production needs Chris's go-ahead.
 
-1. **Purge the edge, if needed.** The SQL purges nothing, and editing the map has no purge hook (`CACHE_STRATEGY.md` §3 rule 6). Detail pages cache for 900 s, so a stale copy expires by itself. If one must go sooner, run `POST /admin/purge` with the `ADMIN_PURGE_TOKEN` bearer (GitHub secrets, not an admin session) and `{ "tags": [...] }` naming `vendor:` or `product:` with each old and each new slug. A product's old `product:` tag also covers its pair pages.
-2. **Promote the product from the review app, if the display name has not arrived yet.** For AECI-1495 it already had. It also purges the new-slug tags and marks the sitemap dirty. If the vendor has `owned_at` set, promote skips the vendor row, so check that in the preflight read.
-3. **Check the review app's copy of the slug.** Read the review record's `supabaseSlug` with the `aeci-review` read tools. No tool writes it directly. The review app stores the slug a promote returns, so a promote in step 2 is what fixes it. Run that promote even when the name has already arrived.
-4. **Check the discovery queues.** URLs already in `gsc_recrawl_queue` and `indexnow_queue` under the old slug were queued before the mapping existed, and now only 301. The IndexNow drain drops its own copies before sending (`indexnow-drain.ts`), so only the Google queue keeps them. Report them. Do not delete them without a ruling. For AECI-1574 Chris ruled to delete them, once the promote had queued the new-slug URLs. `scripts/ops/2026-11-openasset-slug-rename/delete-queued-old-slug.sql` is the template. It matches with `substr` because D1 rejects a long LIKE pattern as too complex.
-5. **Verify.** With a browser user agent (the WAF answers curl's default with 403), `curl -sI` the old vendor URL, the old product URL and one old pair URL on `www.aecintegrations.com`. Each should return `301` with `location` on the new slug.
+```bash
+pnpm --filter @aeci/api ops:rename-slug -- --vendor VENDOR_UUID --to new-slug --env production
+pnpm --filter @aeci/api ops:rename-slug -- --vendor VENDOR_UUID --to new-slug --env production --apply --allow-production --operator you@thewbsproject.com --issue AECI-N
+```
+
+Use `--product PRODUCT_UUID` for a product. The new slug must be in canonical form (lowercase letters, digits, single hyphens), not reserved, and not held by another row. `--local` runs it on the seeded local D1.
+
+**What stays manual.** The command prints these last, in run order, and leaves out the ones that do not apply:
+
+1. **The sitemap or the purge**, only if the command's own write or call failed.
+2. **Promote from the review app** (production). The review app stores the slug a promote returns, and no tool writes its `supabase_slug` directly. Then read `supabaseSlug` back with the `aeci-review` read tools. If the vendor has `owned_at` set, promote skips the vendor row, and the review app's vendor copy needs a look by hand.
+3. **Optional: rewrite the dependent search records.** Product records carry the vendor slug, and integration records carry product slugs. The nightly sync rewrites only rows whose `updated_at` moved, so those cards link the old URL, which 301s. The step prints the `db:algolia-reset-watermark` command for `products` (vendor rename) or `integrations` (product rename).
+4. **Report queued old-slug URLs.** The command lists the `gsc_recrawl_queue` rows that name the old slug. They were queued before the redirect existed and now only 301. The IndexNow drain drops its own copies before sending (`indexnow-drain.ts`). Do not delete queue rows without a ruling. For AECI-1574 Chris ruled to delete them, once the promote had queued the new-slug URLs. `scripts/ops/2026-11-openasset-slug-rename/delete-queued-old-slug.sql` is the template. It matches with `substr` because D1 rejects a long LIKE pattern as too complex.
+5. **Check the old URLs.** With a browser user agent (the WAF answers curl's default with 403), `curl -sI` each URL the step names. Each should return `301` with `location` on the new slug.
+
+**Rollback** is the same command with the old slug as `--to`. It removes the redirect from the slug it restores and writes its own audit row.
+
+**History.** AECI-1495 (Coda to Superhuman, 2026-10-28) and AECI-1574 (`openasset-connector` to `openasset-source`, 2026-11-10) ran as hand-edited SQL folders, `scripts/ops/2026-10-coda-slug-rename/` and `scripts/ops/2026-11-openasset-slug-rename/`. Those folders are run records now. Do not copy them.
 
 ## After a new Algolia record field
 
@@ -803,7 +818,11 @@ In run order, per environment (staging, then demo, then production):
 
 1. **Check the deploy.** The environment's settings apply step must have run (`SEARCH_RANKING.md` §1.1). Without it the facet returns no counts. In GitHub Actions, open the latest run for the environment: `deploy.yml` "Deploy staging", `promote-to-demo.yml` or `promote-to-prod.yml`. The step "Update Algolia … index settings" must be green, on a commit that carries the field.
 2. **Pick the path.** The cheapest is the watermark reset for `products` (`SEARCH_RANKING.md` §1.2). It schedules a full products sweep at the next 08:00 UTC run and never empties the index. The datatool full reindex is faster but clears the index, so search returns nothing while it runs. Use it only off-peak.
-3. **Reset the `products` watermark** with the script in `scripts/ops/2026-09-algolia-integration-watermark-reset/`, `--entity products`. Run the dry run first, then `--apply`. Production also needs `--allow-production`. The README there holds the commands.
+3. **Reset the `products` watermark.** Run the dry run first, then add `--apply`. Production also needs `--allow-production`. Swap `--env` for each tier.
+
+   ```bash
+   pnpm --filter @aeci/api db:algolia-reset-watermark -- --env staging --entity products
+   ```
 4. **Verify after the next 08:00 UTC run.** Check the field the deploy added:
    - `connector_kind` (AECI-1662): open `/search`, filter "Sync Service", and check that the known Sync Services appear with their chip. The filter lists only products whose kind an admin has set, on that environment. If it shows nothing, check that at least one kind is set ("Promoting a connector and its pairs", step 2) before suspecting the sweep. Production did not have the field on 2026-11-28 (AECI-2248).
    - `connected_product_names` (AECI-2090): search `/search` for two products a known Sync Service connects, such as "Procore Acumatica". The Sync Services that deliver the pair must appear.
