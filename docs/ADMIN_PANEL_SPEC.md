@@ -4419,6 +4419,17 @@ measured the grid colour at 1.22:1 (WCAG 1.4.11). Below the medium container wid
 label runs down the band instead of hiding, so there is a text cue at every width. Both changes
 are inside the band's own loop, so a chart with no band renders as before.
 
+**5. The time-series axes fit a narrow chart without measuring it (AECI-2091).** Both
+`line-chart` and `stacked-series-chart` lay out as a grid. The value-axis column shares a row
+with the SVG only, so it is exactly as tall as the SVG and each label sits on its gridline. The
+date row is the grid's second row. Before this, the column also took the date row's height and
+the lower labels sat up to 20px below their gridlines. The date row is a CSS size container.
+`categoryLabels` in `axis.ts` works out, for each container-width tier, which dates fit at the
+tier's narrowest width. It estimates each label's width from its length. A date that does not
+fit carries the class that hides it in that tier. The newest date shows at every width, and
+every label is clamped inside the row so the newest is never cut off. All of it is pure code
+plus CSS, so the SSR HTML is the finished chart and the "no DOM measurement" rule holds.
+
 **Also shipped:** a hover crosshair/tooltip on the time-series charts, per the
 skill's default. It is `aria-hidden` (the data table carries the values) and its
 one `getBoundingClientRect` is inside a pointer handler — it feeds no geometry,

@@ -19,7 +19,16 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { buildTimeAxis, type TimeAxisOptions } from './axis';
+import {
+  LABEL_GAP_PX,
+  LABEL_TIERS,
+  buildTimeAxis,
+  categoryLabels,
+  clampedCentrePx,
+  fittingLabels,
+  labelWidthPx,
+  type TimeAxisOptions,
+} from './axis';
 import type { ChartBox } from './geometry';
 
 const BOX: ChartBox = {
@@ -188,5 +197,195 @@ describe('awkward series (ADMIN_PANEL_SPEC §11)', () => {
     const gappy = axis({ count: 30, series: [[5, 3]] });
     expect(gappy.bands).toHaveLength(30);
     expect(gappy.labelled.at(-1)!.index).toBe(29);
+  });
+});
+
+// ─── AECI-2091 ───────────────────────────────────────────────────────────────
+
+/** The box both time-series charts draw in (`line-chart.ts`, `stacked-series-chart.ts`). */
+const CHART_BOX: ChartBox = {
+  width: 720,
+  height: 220,
+  padding: { top: 12, right: 12, bottom: 8, left: 8 },
+};
+
+/** `count` day labels shaped like the real ones ("3 Dec"), newest last. */
+function dayLabels(count: number, text = (i: number) => `${(i % 28) + 1} Dec`): string[] {
+  return Array.from({ length: count }, (_, i) => text(i));
+}
+
+function chartAxis(count: number) {
+  return buildTimeAxis({
+    box: CHART_BOX,
+    count,
+    series: [Array.from({ length: count }, (_, i) => i)],
+    stacked: false,
+  });
+}
+
+/** The px spans of the kept labels in a row `rowPx` wide, left to right. */
+function keptSpans(count: number, texts: string[], rowPx: number) {
+  const { labelled } = chartAxis(count);
+  return fittingLabels(labelled, texts, rowPx).map((i) => {
+    const label = labelled[i]!;
+    const width = labelWidthPx(texts[label.index]!);
+    const centre = clampedCentrePx(label.pct, width, rowPx);
+    return { start: centre - width / 2, end: centre + width / 2 };
+  });
+}
+
+describe('value-axis label alignment (AECI-2091)', () => {
+  // A tick label's top is `pct` of its column's height. The gridline is drawn at
+  // `y` user units in an SVG scaled to its rendered height. The two meet only
+  // when the column is exactly the SVG's height, so the column must not also
+  // hold the date row.
+  const rendered = (svgPx: number, columnPx: number) =>
+    chartAxis(30).ticks.map((tick) => ({
+      label: (tick.pct / 100) * columnPx,
+      gridline: tick.y * (svgPx / CHART_BOX.height),
+    }));
+
+  it('puts every label on its gridline when the column is the SVG height', () => {
+    for (const svgPx of [49, 70, 156, 347]) {
+      for (const { label, gridline } of rendered(svgPx, svgPx)) {
+        expect(label).toBeCloseTo(gridline, 6);
+      }
+    }
+  });
+
+  it('misses by a share of the date row when the column also holds it', () => {
+    // The fault as found: the 20px date row (h-4 + mt-1) inside the column put
+    // the zero label 19px below the zero line.
+    const bottom = rendered(70, 70 + 20).sort((a, b) => b.gridline - a.gridline)[0]!;
+    expect(bottom.label - bottom.gridline).toBeGreaterThan(19);
+  });
+});
+
+describe('date label thinning (AECI-2091)', () => {
+  it('keeps every label when the row is wide enough', () => {
+    const { labelled } = chartAxis(30);
+    expect(fittingLabels(labelled, dayLabels(30), 1100)).toEqual(labelled.map((_, i) => i));
+  });
+
+  it('always keeps the newest label, at every tier and window length', () => {
+    for (const count of [1, 2, 7, 12, 30, 90]) {
+      const { labelled } = chartAxis(count);
+      for (const tier of LABEL_TIERS) {
+        expect(fittingLabels(labelled, dayLabels(count), tier.minPx).at(-1)).toBe(
+          labelled.length - 1,
+        );
+      }
+    }
+  });
+
+  it('never overlaps two kept labels at a tier width, for short and long labels', () => {
+    const shapes = [(i: number) => `${(i % 28) + 1} Dec`, (i: number) => `Week of ${i + 1} Dec`];
+    for (const text of shapes) {
+      for (let count = 1; count <= 95; count++) {
+        for (const tier of LABEL_TIERS) {
+          const spans = keptSpans(count, dayLabels(count, text), tier.minPx);
+          for (let j = 1; j < spans.length; j++) {
+            expect(spans[j]!.start - spans[j - 1]!.end).toBeGreaterThanOrEqual(LABEL_GAP_PX);
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps every label inside the row, so the newest date is never cut off', () => {
+    for (const count of [7, 12, 30, 90]) {
+      for (const tier of LABEL_TIERS) {
+        for (const span of keptSpans(count, dayLabels(count), tier.minPx)) {
+          expect(span.start).toBeGreaterThanOrEqual(0);
+          expect(span.end).toBeLessThanOrEqual(tier.minPx);
+        }
+      }
+    }
+  });
+
+  it('spaces the kept labels evenly, apart from the newest', () => {
+    // 30 days: the base set is days 0, 5, 10, 15, 20, 25, 29. A phone keeps fewer.
+    const { labelled } = chartAxis(30);
+    const kept = fittingLabels(labelled, dayLabels(30), 160);
+    expect(kept.at(-1)).toBe(6);
+    expect(kept.length).toBeLessThan(labelled.length);
+    const days = kept.map((i) => labelled[i]!.index);
+    const steps = days.slice(1, -1).map((d, j) => d - days[j]!);
+    expect(new Set(steps).size).toBeLessThanOrEqual(1);
+  });
+
+  it('drops a crowded second-to-last label rather than halving the rest', () => {
+    // 12 weeks: the base set is weeks 0, 2, 4, 6, 8, 10, 11. At 448px weeks 10
+    // and 11 collide, and every other pair fits. Dropping week 10 keeps six.
+    const { labelled } = chartAxis(12);
+    const kept = fittingLabels(labelled, dayLabels(12), 448).map((i) => labelled[i]!.index);
+    expect(kept).toEqual([0, 2, 4, 6, 8, 11]);
+  });
+
+  it('falls back to the newest label alone when nothing else fits', () => {
+    const { labelled } = chartAxis(7);
+    expect(
+      fittingLabels(
+        labelled,
+        dayLabels(7, () => 'A very long label'),
+        160,
+      ),
+    ).toEqual([6]);
+  });
+
+  it('returns nothing for an empty axis', () => {
+    expect(fittingLabels([], [], 320)).toEqual([]);
+    expect(categoryLabels([], [])).toEqual([]);
+  });
+});
+
+describe('clampedCentrePx (AECI-2091)', () => {
+  it('centres a label on its point when there is room', () => {
+    expect(clampedCentrePx(50, 40, 200)).toBe(100);
+  });
+
+  it('pulls an edge label inside the row', () => {
+    expect(clampedCentrePx(99, 40, 200)).toBe(180);
+    expect(clampedCentrePx(1, 40, 200)).toBe(20);
+  });
+
+  it('starts a label wider than the row at its left edge, as CSS clamp() does', () => {
+    expect(clampedCentrePx(90, 300, 200)).toBe(150);
+  });
+});
+
+describe('categoryLabels (AECI-2091)', () => {
+  it('hides a label only in the tiers where it does not fit', () => {
+    const texts = dayLabels(30);
+    const { labelled } = chartAxis(30);
+    const labels = categoryLabels(labelled, texts);
+    expect(labels.map((l) => l.index)).toEqual(labelled.map((l) => l.index));
+    for (const tier of LABEL_TIERS) {
+      const kept = new Set(fittingLabels(labelled, texts, tier.minPx));
+      labels.forEach((label, i) => {
+        expect(label.hide.split(' ').includes(tier.hide)).toBe(!kept.has(i));
+      });
+    }
+  });
+
+  it('never hides the newest label', () => {
+    for (const count of [1, 7, 12, 30, 90]) {
+      const labels = categoryLabels(chartAxis(count).labelled, dayLabels(count));
+      expect(labels.at(-1)!.hide).toBe('');
+    }
+  });
+
+  it('shows every label on a desktop-width chart', () => {
+    const widest = LABEL_TIERS.at(-1)!.hide;
+    for (const label of categoryLabels(chartAxis(30).labelled, dayLabels(30))) {
+      expect(label.hide.split(' ')).not.toContain(widest);
+    }
+  });
+
+  it('clamps each label centre inside the row by half its estimated width', () => {
+    const first = categoryLabels(chartAxis(30).labelled, dayLabels(30))[0]!;
+    const half = labelWidthPx('1 Dec') / 2;
+    expect(first.left.startsWith(`clamp(${half}px, `)).toBe(true);
+    expect(first.left.endsWith(`%, calc(100% - ${half}px))`)).toBe(true);
   });
 });
