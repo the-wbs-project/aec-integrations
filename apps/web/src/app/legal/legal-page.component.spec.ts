@@ -274,6 +274,35 @@ describe('LegalPage', () => {
     expect(article.textContent).not.toContain(OLD_ONE_DIRECTIONAL);
   });
 
+  it('the ToS carries the AECI-2355 sections and sentences (ruling 84)', () => {
+    const article = render('terms').host.querySelector('article.aec-prose')!;
+    const headings = h2s(article);
+    // Suspension sits after Copyright complaints, General terms before Contact.
+    expect(headings.indexOf('Suspending or closing your account')).toBe(
+      headings.indexOf('Copyright complaints') + 1,
+    );
+    expect(headings.indexOf('General terms')).toBe(headings.indexOf('Contact') - 1);
+    const text = (article.textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain('at our sole discretion and without prior notice,');
+    expect(text).not.toContain('sole discretion and without notice');
+    expect(text).toContain('except that you may crawl the pages our robots.txt file allows');
+    expect(text).toContain('Our Privacy Policy explains how we handle personal data.');
+    expect(text).not.toMatch(/Privacy Policy[^.]*part of these terms/);
+    expect(text).not.toContain('in place of');
+    // Q35: no shortened limitation period. Ruling 13: no jury waiver or arbitration here.
+    expect(text).not.toMatch(/within one year|limitation period/i);
+    expect(text.toLowerCase()).not.toContain('arbitrat');
+    expect(text.toLowerCase()).not.toContain('class action');
+    // Plain hrefs to the static files, never a router link.
+    expect(article.querySelector('a[href="/third-party-notices.txt"]')).not.toBeNull();
+    expect(article.querySelector('a[href="/robots.txt"]')).not.toBeNull();
+    expect(article.querySelector('a[href="/legal/privacy"]')).not.toBeNull();
+    // The repeat-infringer sentence stays in Copyright complaints.
+    expect(text).toContain(
+      'We will terminate the accounts of repeat infringers in appropriate circumstances',
+    );
+  });
+
   describe.each(['vendor-terms', 'managed-plan-agreement'] as const)(
     '%s (AECI-1359/1360)',
     (slug) => {
