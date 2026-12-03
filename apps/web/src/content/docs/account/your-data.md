@@ -54,6 +54,8 @@ When you confirm:
 - We send a confirmation to your email address.
 - If you sent messages to another company in a private conversation, they stay with the conversation for 2 years after its last message, with your name removed. The text may still identify you. The page and the confirmation both say so before you confirm.
 
+If we have suspended your account, you cannot delete it here. Ask us to delete your data as the [Privacy Policy](/legal/privacy) describes. The [Terms of Service](/legal/terms) say what a suspension means.
+
 If you hold a seat on a vendor account, read the Your seat page in the For vendors guide before you delete your account.
 
 To ask for anything else, such as a copy of your data or the removal of a review you wrote, follow the [Privacy Policy](/legal/privacy).
