@@ -1275,30 +1275,38 @@ describe('ReviewQueue', () => {
       return buttonByText(group, label);
     }
 
+    type WithdrawInstance = {
+      withdrawTarget: () => AdminReview | null;
+      withdrawNoteModel: { set: (v: { reason: string }) => void };
+      confirmWithdraw: () => Promise<void>;
+    };
+
+    /** Open the dialog from the card, give the note, confirm. */
     async function withdrawWithNote(
-      fixture: { detectChanges(): void },
+      fixture: { detectChanges(): void; componentInstance: unknown },
       el: HTMLElement,
       product: string,
       note: string,
     ) {
       buttonByText(cardFor(el, product), "Withdraw at the reviewer's request").click();
       fixture.detectChanges();
-      const card = cardFor(el, product);
-      const ta = card.querySelector(
-        '[data-testid="withdraw-form"] textarea',
-      ) as HTMLTextAreaElement;
-      ta.value = note;
-      ta.dispatchEvent(new Event('input'));
-      fixture.detectChanges();
-      (card.querySelector('[data-testid="withdraw-form"] form') as HTMLFormElement).dispatchEvent(
-        new Event('submit'),
-      );
       await settle();
       fixture.detectChanges();
-      buttonByText(cardFor(el, product), 'Withdraw permanently').click();
+      const instance = fixture.componentInstance as WithdrawInstance;
+      expect(instance.withdrawTarget()?.product.name).toBe(product);
+      expect(document.querySelector('[data-testid="withdraw-dialog"]')?.textContent).toContain(
+        'Withdraw this review?',
+      );
+      instance.withdrawNoteModel.set({ reason: note });
+      await settle();
+      await instance.confirmWithdraw();
       await settle();
       fixture.detectChanges();
     }
+
+    afterEach(() => {
+      document.querySelectorAll('.cdk-overlay-container').forEach((n) => n.replaceChildren());
+    });
 
     it('a published review: note, confirm, PATCH withdraw; the pending badge does not move', async () => {
       const api = makeApiMock();
@@ -1314,6 +1322,9 @@ describe('ReviewQueue', () => {
       ctx.fixture.detectChanges();
 
       await withdrawWithNote(ctx.fixture, ctx.el, 'Published', '  Ticket 4127 ');
+      expect(
+        (ctx.fixture.componentInstance as unknown as WithdrawInstance).withdrawTarget(),
+      ).toBeNull();
       expect(api.moderate).toHaveBeenCalledWith('pub', {
         action: 'withdraw',
         rejection_reason: 'Ticket 4127',
@@ -1336,6 +1347,19 @@ describe('ReviewQueue', () => {
         rejection_reason: 'Ticket 9',
       });
       expect(store.decrement).toHaveBeenCalledWith('reviews');
+    });
+
+    it('a blank note sends nothing and keeps the dialog open', async () => {
+      const { el, api, fixture } = await setup();
+      buttonByText(cardFor(el, 'Alpha'), "Withdraw at the reviewer's request").click();
+      fixture.detectChanges();
+      await settle();
+      const instance = fixture.componentInstance as unknown as WithdrawInstance;
+      instance.withdrawNoteModel.set({ reason: '   ' });
+      await instance.confirmWithdraw();
+      await settle();
+      expect(api.moderate).not.toHaveBeenCalled();
+      expect(instance.withdrawTarget()).not.toBeNull();
     });
 
     it('a withdrawn card shows its date and the internal note, and no actions', async () => {

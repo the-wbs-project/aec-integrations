@@ -205,6 +205,18 @@ export async function loadVendorPendingReplies(db: Db, vendorId: string): Promis
   return rows.map(toPendingReply);
 }
 
+/**
+ * Every pending reply to one review (AECI-2339). A withdrawal rejects these in its
+ * own batch, because a reply to a withdrawn review can never show.
+ */
+export async function loadReviewPendingReplies(db: Db, reviewId: string): Promise<PendingReply[]> {
+  const rows = await pendingRepliesSelect(
+    db,
+    and(eq(reviewResponses.reviewId, reviewId), eq(reviewResponses.status, 'pending')),
+  );
+  return rows.map(toPendingReply);
+}
+
 /** A key that changes when the set of pending replies, or any reply's version, moves. */
 export function pendingRepliesFingerprint(replies: readonly PendingReply[]): string {
   return pendingFingerprint({ reviews: [], updates: [], responses: [...replies] });
@@ -299,6 +311,9 @@ export async function rejectRepliesStatements(
     now: string;
     source: string;
     extraMetadata: Record<string, unknown>;
+    /** The stored reason. Default {@link BAN_REJECTION_REASON}. A withdrawal
+     *  (AECI-2339) passes its own. */
+    reason?: string;
   },
 ): Promise<ModerationBatch> {
   const out: ModerationBatch = { stmts: [], audits: [], transitions: [] };
@@ -316,7 +331,7 @@ export async function rejectRepliesStatements(
       responseId: response.id,
       decision: {
         decision: 'reject',
-        reason: BAN_REJECTION_REASON,
+        reason: ctx.reason ?? BAN_REJECTION_REASON,
         expected_updated_at: response.updatedAt,
       },
       vendorId: response.vendorId,

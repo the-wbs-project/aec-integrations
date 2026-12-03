@@ -262,6 +262,15 @@ export type AdminReview = z.infer<typeof AdminReviewSchema>;
 export const ListPendingReviewsResponseSchema = paginatedResponseSchema(AdminReviewSchema);
 export type ListPendingReviewsResponse = z.infer<typeof ListPendingReviewsResponseSchema>;
 
+/**
+ * AECI-2339: the `rejection_reason` stored on each pending update and pending vendor
+ * reply that a withdrawal closes, in the withdrawal's own batch. Neither can ever
+ * show once its review is withdrawn. The vendor's portal notice shows it, so it
+ * names no person. Stored data, not UI copy.
+ */
+export const WITHDRAWN_REVIEW_REJECTION_REASON =
+  'Declined because the reviewer withdrew the review it belongs to.';
+
 /** The longest reason an admin may give on a reject, a remove or a withdraw. */
 export const REVIEW_REASON_MAX = 500;
 

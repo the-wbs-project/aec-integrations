@@ -3,7 +3,7 @@ title: Replying to reviews
 description: How your company posts a public reply to a review of one of its products, how we check it, and how to edit or withdraw it.
 section: vendors
 order: 10
-last_updated: November 17, 2026
+last_updated: December 3, 2026
 ---
 
 Your company can post one public reply to each published review of a product it owns. The reply shows under the review on the product page. We check every reply before anyone sees it. A reply never changes the review.
@@ -15,6 +15,8 @@ Anyone with a seat on your vendor account can reply, owner or member. Your compa
 Replying is open to every company that has claimed its listing, on every plan, Free included. You can still withdraw a reply you posted at any time.
 
 You can reply only to a review that is published. You cannot see reviews that are still waiting for us or that we turned down.
+
+If a reviewer withdraws a published review, it and any replies come off the product page. Your company gets a notice in the portal. A reply still waiting for our review is declined, and the notice tells you why.
 
 ## Write a reply
 

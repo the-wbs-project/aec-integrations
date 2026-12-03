@@ -2551,17 +2551,31 @@ write, not a new §2 exception. AECI-1643 added the `remove` action to it.
     The handler writes it to `reviews.withdrawal_note`. It names the request, for example the support
     ticket or email reference. The reviewer never sees it, on `/account` or in the email. The form's
     help text says so. The queue shows it to operators on a withdrawn row.
-  - **The button is a danger action with a second confirm,** the same inline two-step as Remove.
+  - **A dialog, not a form on the card.** The card carries a secondary "Withdraw at the reviewer's
+    request" button. It opens an alert dialog with the review's title and product, what the
+    withdrawal does, the required note and "Withdraw permanently". A failure keeps the dialog open
+    with an alert. A lost race closes it and drops the row.
   - **One batch.** The guarded `UPDATE` of `status`, `withdrawn_at` and `withdrawal_note`, the
     `changes()` sentinel, the `review.withdrawn` audit row (`metadata`: `source`, `product_id`,
     `from_status`, `withdrawal_note`), the workflow instance moved to `withdrawn` with its transition,
     and, for a published review, one feed row per vendor that has claimed the product. A published
     review keeps `final_outcome = 'approved'`. A pending review completes as `cancelled`. A lost race
     rolls back whole and answers `409 REVIEW_ALREADY_MODERATED`.
-  - **Counts and purge, published reviews only.** After commit the product's counts are recomputed and
-    `product:{slug}` is purged with source `moderation`. A pending review never counted and was never
-    on the page. Its updates and any vendor reply stop rendering, because the review is no longer
-    `approved`. They are hidden, not deleted (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.11).
+  - **Pending children close in the same batch, published reviews only.** Each pending update and
+    each pending vendor reply on the review is rejected with the manual reject's builder and the
+    stored reason `WITHDRAWN_REVIEW_REJECTION_REASON`, `metadata.source = 'admin-withdraw'`. Neither
+    could ever show again, and an approve later would announce it as published. Each reply's vendor
+    gets the reject's portal notice. The reviewer gets no update email: the withdrawal confirmation
+    covers it. The batch then ends on a guard that fails if any pending update or reply is left, so
+    one submitted between the read and the batch aborts the withdrawal with `409`.
+  - **Counts in the batch, purge after, published reviews only.** The product's review count and
+    averages are recomputed by the last statement of the batch (`productReviewCountsRecomputeStmt`),
+    not after commit. A post-commit recompute that failed left the review withdrawn but cached, with
+    no email, and a retry was refused. In the batch a failure rolls the withdrawal back and a retry
+    works. After commit `product:{slug}` is purged with source `moderation`. A pending review never
+    counted and was never on the page. Its published updates and any published vendor reply stop
+    rendering, because the review is no longer `approved`. They are hidden, not deleted
+    (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.11).
   - **The vendor notice.** Every vendor that has claimed the product gets one `notification.sent` feed
     row with registry id `portal-review-withdrawn`, whether or not it replied. A review withdrawn while
     pending writes none, because no vendor saw it. No vendor email

@@ -239,6 +239,32 @@ export async function recomputeProductCounts(db: Db, productIds: Iterable<string
 }
 
 /**
+ * The in-batch form of {@link recomputeProductCounts} for ONE product's review
+ * aggregates (`review_count` and both averages), for a write that must commit the
+ * counts WITH its mutation (AECI-2339).
+ *
+ * A review withdrawal pushes it into its own `db.batch`, after the status change.
+ * The post-commit recompute could fail after the withdrawal committed, and the
+ * handler then threw before the cache purge and the reviewer's email, while a retry
+ * was refused because the review was already withdrawn. Inside the batch a failed
+ * recompute rolls the withdrawal back, and the operator can simply retry.
+ *
+ * The same expressions as {@link recomputeProductCounts} (lockstep site 1). A
+ * derived write (ADR 0022), so no audit row. `integration_count` cannot change on a
+ * review write, so it is left alone.
+ */
+export function productReviewCountsRecomputeStmt(db: Db, productId: string) {
+  return db
+    .update(products)
+    .set({
+      reviewCount: sql<number>`(SELECT COUNT(*) FROM ${reviews} WHERE ${outerApproved})`,
+      ratingOverallAvg: roundedApprovedAvgSql('overall'),
+      ratingOnboardingAvg: roundedApprovedAvgSql('onboarding'),
+    })
+    .where(eq(products.id, productId));
+}
+
+/**
  * The in-batch form of the `integration_count` rule (lockstep site 1), for a write
  * that must commit the count WITH its mutation rather than after it.
  *

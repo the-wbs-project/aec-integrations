@@ -54,6 +54,7 @@ import {
   ModerateReviewSchema,
   REPEAT_OFFENDER_THRESHOLD,
   REVIEW_DECISIONS,
+  WITHDRAWN_REVIEW_REJECTION_REASON,
   reviewDecisionAccepts,
   type ListPendingReviewsResponse,
   type ModerateReviewResponse,
@@ -63,14 +64,14 @@ import {
 } from '@aeci/shared';
 import { type AuditLogEntry } from '@aeci/shared/audit-log';
 import { type WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
-import { and, asc, count, desc, eq } from 'drizzle-orm';
+import { and, asc, count, desc, eq, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
 import { getDb } from '../db/client';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import type { Db } from '../db/client';
-import { reviews, workflowInstances } from '../db/schema';
+import { reviewResponses, reviewUpdates, reviews, workflowInstances } from '../db/schema';
 import { logToPosthog, submitCount } from '../posthog';
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
@@ -95,11 +96,15 @@ import {
   sendReviewWithdrawnEmail,
 } from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
-import { recomputeProductCounts } from '../lib/recompute-counts';
+import { loadReviewPendingReplies, rejectRepliesStatements } from '../lib/ban-reject-pending';
+import { ONE_ROW } from '../lib/integration-claims';
+import { productReviewCountsRecomputeStmt, recomputeProductCounts } from '../lib/recompute-counts';
 import {
   isReviewRaceError,
   reviewDecisionStatements,
   reviewStillInStateSentinel,
+  reviewUpdateDecisionStatements,
+  type ModerationBatch,
 } from '../lib/review-moderation';
 import {
   emailOwnersOfApprovedReview,
@@ -267,7 +272,6 @@ export function createModerateReviewHandler(
     if (payload.action === 'withdraw') {
       return withdrawReview(c, db, existing, payload.rejection_reason as string, {
         fetchEmails,
-        recompute,
       });
     }
 
@@ -582,22 +586,32 @@ async function removeReview(
  *
  * One batch: the UPDATE guarded on the state just read, the sentinel, the
  * `review.withdrawn` audit row, the workflow instance moved to `withdrawn`, the
- * transition, and, for a published review, one `portal-review-withdrawn` feed row
- * per vendor that has claimed the product. A lost race rolls the whole batch back
- * and answers `409 REVIEW_ALREADY_MODERATED`.
+ * transition. For a published review the same batch also:
  *
- * After commit, for a published review only: recompute the product's counts and
- * purge `product:{slug}`. Its updates and any vendor reply stop rendering because
- * the review is no longer `approved` (§11c.11). The rows are kept. Then forward the
- * audit batch and email the reviewer a confirmation (`review-withdrawn`), which
- * fails open like the removal email.
+ *   - recomputes the product's review count and averages, so nothing that can
+ *     fail is left between the commit and the purge (a post-commit recompute that
+ *     threw stranded a withdrawn review in the cache, and a retry was refused);
+ *   - rejects the review's pending updates and pending vendor replies with
+ *     {@link WITHDRAWN_REVIEW_REJECTION_REASON}, using the manual reject's
+ *     builders, so none can later be approved and announced as published. Each
+ *     reply's vendor gets the reject's portal notice. The reviewer gets no update
+ *     email: the withdrawal confirmation covers it;
+ *   - ends on a sentinel that fails if any pending update or reply is left, so one
+ *     submitted between the read and the batch cannot slip through;
+ *   - writes one `portal-review-withdrawn` feed row per vendor that has claimed
+ *     the product.
+ *
+ * A lost race anywhere rolls the whole batch back and answers
+ * `409 REVIEW_ALREADY_MODERATED`. After commit: purge `product:{slug}` (published
+ * only), forward the audit batch, and email the reviewer a confirmation
+ * (`review-withdrawn`), which fails open like the removal email.
  */
 async function withdrawReview(
   c: AdminContext,
   db: Db,
   existing: RawAdminReviewRow,
   note: string,
-  seams: { fetchEmails: FetchReviewerEmails; recompute: RecomputeFn },
+  seams: { fetchEmails: FetchReviewerEmails },
 ): Promise<Response> {
   const session = c.get('auth');
   const { userId } = session;
@@ -618,8 +632,42 @@ async function withdrawReview(
   });
   const workflowId = existingWf?.id ?? crypto.randomUUID();
 
-  // Only a published review was ever shown to the product's vendors.
+  // Only a published review was ever shown to the product's vendors, and only a
+  // published review can carry updates or replies.
   const owners = wasPublished ? await loadReviewOwners(db, existing.product.id) : [];
+  const pendingUpdates = wasPublished
+    ? await db
+        .select({ id: reviewUpdates.id })
+        .from(reviewUpdates)
+        .where(and(eq(reviewUpdates.reviewId, id), eq(reviewUpdates.status, 'pending')))
+        .orderBy(asc(reviewUpdates.id))
+    : [];
+  const pendingReplies = wasPublished ? await loadReviewPendingReplies(db, id) : [];
+  const closeChildren: ModerationBatch = { stmts: [], audits: [], transitions: [] };
+  const childCtx = {
+    actor,
+    source: WITHDRAW_SOURCE,
+    extraMetadata: { review_withdrawn: true },
+  };
+  for (const update of pendingUpdates) {
+    const batch = reviewUpdateDecisionStatements(db, {
+      ...childCtx,
+      updateId: update.id,
+      decision: { action: 'reject', reason: WITHDRAWN_REVIEW_REJECTION_REASON },
+      reviewId: id,
+      productId: existing.product.id,
+      now: withdrawnAt,
+    });
+    closeChildren.stmts.push(...batch.stmts);
+    closeChildren.audits.push(...batch.audits);
+  }
+  const replies = await rejectRepliesStatements(db, pendingReplies, {
+    ...childCtx,
+    now: withdrawnAt,
+    reason: WITHDRAWN_REVIEW_REJECTION_REASON,
+  });
+  closeChildren.stmts.push(...replies.stmts);
+  closeChildren.audits.push(...replies.audits);
   const notifications = reviewWithdrawnNotifications(actor, owners, {
     id,
     title: existing.title,
@@ -680,10 +728,19 @@ async function withdrawReview(
         }),
     workflowTransitionInsert(db, workflowEntry),
     ...notifications.map((entry) => auditInsert(db, entry)),
+    ...(wasPublished
+      ? [
+          ...closeChildren.stmts,
+          noPendingChildrenSentinel(db, id),
+          productReviewCountsRecomputeStmt(db, existing.product.id),
+        ]
+      : []),
   ];
   try {
     await db.batch(stmts as BatchTuple);
   } catch (error) {
+    // Every sentinel in the batch raises "malformed JSON": the review's, a child's,
+    // and the no-pending-children guard. Each means another write moved first.
     if (!isReviewRaceError(error)) throw error;
     emitModeration(c, 'withdraw', 'invalid_state');
     throw new ApiError(
@@ -693,14 +750,11 @@ async function withdrawReview(
     );
   }
 
-  if (wasPublished) {
-    await seams.recompute(db, [existing.product.id]);
-  }
   emitModeration(c, 'withdraw', 'ok');
   if (wasPublished && c.env.CACHE_PURGE_QUEUE) {
     c.executionCtx.waitUntil(purgeProductTag(c, existing.product.slug));
   }
-  forwardAuditBatch(c, [auditEntry, ...notifications], [workflowEntry]);
+  forwardAuditBatch(c, [auditEntry, ...notifications, ...closeChildren.audits], [workflowEntry]);
 
   const emailByReviewerId = await seams.fetchEmails(
     c.env,
@@ -727,6 +781,23 @@ async function withdrawReview(
     ModerateReviewResponseSchema.parse(body);
   });
   return json(body);
+}
+
+/** `audit_log.metadata.source` on each pending child a withdrawal rejects. */
+const WITHDRAW_SOURCE = 'admin-withdraw';
+
+/**
+ * The withdrawal batch's last guard (AECI-2339): raises when the review still has a
+ * pending update or a pending reply after the rejects above it. One submitted after
+ * the handler's read would otherwise stay approvable on a withdrawn review. Same
+ * "malformed JSON" failure as every other sentinel in the batch.
+ */
+function noPendingChildrenSentinel(db: Db, reviewId: string) {
+  return db
+    .select({
+      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${reviewUpdates} WHERE ${reviewUpdates.reviewId} = ${reviewId} AND ${reviewUpdates.status} = 'pending') OR EXISTS (SELECT 1 FROM ${reviewResponses} WHERE ${reviewResponses.reviewId} = ${reviewId} AND ${reviewResponses.status} = 'pending') THEN json('review-children-pending') END`,
+    })
+    .from(ONE_ROW);
 }
 
 /** AECI-218 repeat-offender prompt: reject-only, identified reviewers, ≥ threshold

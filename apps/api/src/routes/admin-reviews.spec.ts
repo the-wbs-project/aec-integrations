@@ -5,7 +5,7 @@
  * email lookup (injected).
  */
 
-import type { CachePurgeMessage } from '@aeci/shared';
+import { WITHDRAWN_REVIEW_REJECTION_REASON, type CachePurgeMessage } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1215,6 +1215,138 @@ describe("PATCH /api/admin/reviews/:id — withdraw at the reviewer's request (A
     expect(batch!.filter((q) => /^insert into "audit_log"/.test(q))).toHaveLength(2);
     expect(batch!.some((q) => /^update "workflow_instances"/.test(q))).toBe(true);
     expect(batch!.some((q) => /^insert into "workflow_transitions"/.test(q))).toBe(true);
+    // The counts commit with the withdrawal, last, after the no-pending guard.
+    expect(batch!.at(-1)).toMatch(/^update "products"/);
+    expect(batch!.at(-2)).toMatch(/review-children-pending/);
+  });
+
+  it('a failed batch leaves the review published, sends nothing and purges nothing', async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    const failing = wrappedFactory(t.factory, async () => {
+      throw new Error('D1_ERROR: storage reset');
+    });
+    const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
+    a.onError(errorHandler());
+    a.use('*', async (c, next) => {
+      c.set('auth', {
+        userId: ADMIN,
+        email: undefined,
+        role: 'admin',
+        vendorId: null,
+        entitlementTier: 'unclaimed',
+        entitlement: null,
+      });
+      await next();
+    });
+    a.patch('/api/admin/reviews/:id', createModerateReviewHandler(failing, emails));
+    const send = vi.fn();
+    const res = await a.request(
+      `/api/admin/reviews/${u(11)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'withdraw', rejection_reason: 'Ticket 1' }),
+        headers: { 'content-type': 'application/json' },
+      },
+      { ...TEST_ENV, CACHE_PURGE_QUEUE: { send } as unknown as Env['CACHE_PURGE_QUEUE'] },
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(500);
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('approved');
+    expect((await t.db.select().from(products))[0]!.reviewCount).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendReviewWithdrawnEmail).not.toHaveBeenCalled();
+    // A retry then works: nothing was half-done.
+    expect((await withdraw(u(11))).res.status).toBe(200);
+  });
+
+  it("rejects the review's pending update and pending reply in the same batch", async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    const now = '2026-12-03T00:00:00.000Z';
+    await t.db.insert(reviewUpdates).values({
+      id: u(410),
+      reviewId: u(11),
+      body: 'Pending update.',
+      status: 'pending',
+    });
+    await t.db.insert(reviewResponses).values({
+      id: u(411),
+      reviewId: u(11),
+      vendorId: VENDOR,
+      body: 'Pending reply.',
+      status: 'pending',
+      updatedAt: now,
+    });
+
+    expect((await withdraw(u(11))).res.status).toBe(200);
+
+    const [update] = await t.db.select().from(reviewUpdates);
+    expect(update).toMatchObject({
+      status: 'rejected',
+      rejectionReason: WITHDRAWN_REVIEW_REJECTION_REASON,
+    });
+    const [reply] = await t.db.select().from(reviewResponses);
+    expect(reply).toMatchObject({
+      status: 'rejected',
+      rejectionReason: WITHDRAWN_REVIEW_REJECTION_REASON,
+    });
+    const audits = await t.db.select().from(auditLog);
+    expect(audits.map((x) => x.action)).toEqual(
+      expect.arrayContaining(['review_update.rejected', 'review_response.rejected']),
+    );
+    // The reply's vendor is told it was declined, with the stored reason.
+    const replyNotice = audits.find(
+      (x) =>
+        x.action === 'notification.sent' &&
+        (x.metadata as { kind?: string } | null)?.kind === 'review_response',
+    );
+    expect(replyNotice!.metadata).toMatchObject({
+      event: 'rejected',
+      reason: WITHDRAWN_REVIEW_REJECTION_REASON,
+    });
+  });
+
+  it('a pending update that lands after the read aborts the withdrawal with 409', async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    const racing = wrappedFactory(t.factory, async (_attempt, run) => {
+      await t.db.insert(reviewUpdates).values({
+        id: u(412),
+        reviewId: u(11),
+        body: 'Late update.',
+        status: 'pending',
+      });
+      return run();
+    });
+    const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
+    a.onError(errorHandler());
+    a.use('*', async (c, next) => {
+      c.set('auth', {
+        userId: ADMIN,
+        email: undefined,
+        role: 'admin',
+        vendorId: null,
+        entitlementTier: 'unclaimed',
+        entitlement: null,
+      });
+      await next();
+    });
+    a.patch('/api/admin/reviews/:id', createModerateReviewHandler(racing, emails));
+    const res = await a.request(
+      `/api/admin/reviews/${u(11)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'withdraw', rejection_reason: 'Ticket 1' }),
+        headers: { 'content-type': 'application/json' },
+      },
+      TEST_ENV,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(409);
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('approved');
+    expect((await t.db.select().from(reviewUpdates))[0]!.status).toBe('pending');
+    expect(sendReviewWithdrawnEmail).not.toHaveBeenCalled();
   });
 
   it('requires a note', async () => {

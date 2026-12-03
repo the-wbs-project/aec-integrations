@@ -448,25 +448,20 @@
                       Withdraw only when the reviewer asked us to, from the address on their
                       account. It is not a removal: the reviewer gets a confirmation, not a reason.
                     </p>
-                    <aec-admin-danger-action
-                      class="block"
-                      data-testid="withdraw-form"
-                      [openerLabel]="withdrawCopy.opener"
-                      [confirmLabel]="withdrawCopy.confirm"
-                      [busyLabel]="withdrawCopy.busy"
-                      [reasonLabel]="withdrawCopy.label"
-                      [reasonHelp]="withdrawCopy.help"
-                      [reasonRequired]="withdrawCopy.missing"
-                      [maxLength]="reasonMax"
-                      [confirmStep]="withdrawStep"
-                      [cancelLabel]="withdrawCopy.cancel"
-                      [openerDescribedBy]="'review-' + r.id + '-withdraw-help'"
-                      [openerDisabled]="pendingActionId() === r.id && withdrawingId() !== r.id"
-                      [busy]="busyWith(r.id, 'withdraw')"
-                      [open]="withdrawingId() === r.id"
-                      (openChange)="onWithdrawOpen(r.id, $event)"
-                      (confirmed)="confirmWithdraw(r, $event)"
-                    />
+                    <div>
+                      <button
+                        aecButton
+                        variant="secondary"
+                        compact
+                        type="button"
+                        data-testid="withdraw-open"
+                        [attr.aria-describedby]="'review-' + r.id + '-withdraw-help'"
+                        [disabled]="pendingActionId() === r.id"
+                        (click)="openWithdraw(r)"
+                      >
+                        {{ withdrawCopy.opener }}
+                      </button>
+                    </div>
                   </div>
                   } } @if (failedAction()?.id === r.id) {
                   <p
@@ -504,7 +499,7 @@
        required reason mirrors the reject form. Opened from the click handler
        (`openBan()`), never from an effect; the backdrop/Escape `closed` output keeps
        state in sync. It opens on its title (AECI-1861). -->
-  <brn-dialog [role]="'alertdialog'" [autoFocus]="'first-heading'" (closed)="closeBan()">
+  <brn-dialog #banDialog [role]="'alertdialog'" [autoFocus]="'first-heading'" (closed)="closeBan()">
     <ng-template brnDialogContent>
       @if (banTarget(); as t) {
       <div
@@ -621,6 +616,121 @@
               (click)="closeBan()"
               [disabled]="banSubmitting()"
               i18n="@@admin.reviews.ban.dialog.cancel"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      </div>
+      }
+    </ng-template>
+  </brn-dialog>
+
+  <!-- AECI-2339 withdraw dialog: opened from a card's "Withdraw at the reviewer's
+       request". Not a moderation decision, so it is a dialog of its own with the
+       operator's internal note, never shown to the reviewer. -->
+  <brn-dialog
+    #withdrawDialog
+    [role]="'alertdialog'"
+    [autoFocus]="'first-heading'"
+    (closed)="closeWithdraw()"
+  >
+    <ng-template brnDialogContent>
+      @if (withdrawTarget(); as w) {
+      <div
+        class="aec-dialog fixed left-1/2 top-1/2 z-50 w-[min(92vw,32rem)] -translate-x-1/2 -translate-y-1/2 p-6"
+        data-testid="withdraw-dialog"
+      >
+        <h2
+          brnDialogTitle
+          tabindex="-1"
+          class="text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3"
+          i18n="@@admin.reviews.withdraw.dialog.title"
+        >
+          Withdraw this review?
+        </h2>
+        <p
+          brnDialogDescription
+          [class]="noticeClass"
+          class="mt-4"
+          i18n="@@admin.reviews.withdraw.dialog.description"
+        >
+          "{{ w.title }}", a review of {{ w.product.name }}. Withdraw only when the request came
+          from the address on the reviewer's account. A withdrawal is final. A published review
+          comes off the product page with its updates and vendor replies, and its ratings stop
+          counting. Each company that claimed the product is told. The reviewer gets a confirmation
+          and cannot post a new review of this product.
+        </p>
+
+        <form method="dialog" novalidate (aecSubmit)="confirmWithdraw()" class="mt-4 grid gap-2">
+          <label
+            for="withdraw-note"
+            [class]="labelClass"
+            i18n="@@admin.reviews.withdraw.dialog.label"
+          >
+            The reviewer's request
+          </label>
+          <p id="withdraw-note-help" [class]="helpClass" i18n="@@admin.reviews.withdraw.noteHelp">
+            Name the support email or ticket. This note stays internal. The reviewer is not shown
+            it.
+          </p>
+          <textarea
+            id="withdraw-note"
+            rows="3"
+            [formField]="withdrawForm.reason"
+            [attr.aria-invalid]="
+              withdrawForm.reason().touched() && withdrawForm.reason().invalid() ? 'true' : null
+            "
+            [attr.aria-describedby]="
+              withdrawForm.reason().touched() && withdrawForm.reason().getError('standardSchema')
+                ? 'withdraw-note-help withdraw-note-error'
+                : 'withdraw-note-help'
+            "
+            [class]="inputClass"
+            class="min-h-24 resize-y py-3"
+          ></textarea>
+          @if (withdrawForm.reason().touched() && withdrawForm.reason().getError('standardSchema'))
+          {
+          <p
+            id="withdraw-note-error"
+            [class]="errorClass"
+            role="alert"
+            i18n="@@admin.reviews.withdraw.missing"
+          >
+            Name the request in 1 to 500 characters before you confirm.
+          </p>
+          } @if (withdrawFailed()) {
+          <p
+            id="withdraw-failed"
+            tabindex="-1"
+            [class]="failedClass"
+            role="alert"
+            i18n="@@admin.reviews.withdraw.dialog.failed"
+          >
+            Something went wrong. Nothing was withdrawn. Please try again.
+          </p>
+          }
+          <div class="mt-2 flex flex-wrap gap-3">
+            <button
+              aecButton
+              variant="danger"
+              compact
+              type="submit"
+              [disabled]="withdrawSubmitting()"
+            >
+              @if (withdrawSubmitting()) {
+              <span i18n="@@admin.reviews.withdrawing">Withdrawing…</span>
+              } @else {
+              <span i18n="@@admin.reviews.withdrawConfirm.confirm">Withdraw permanently</span>
+              }
+            </button>
+            <button
+              aecButton
+              variant="ghost"
+              type="button"
+              (click)="closeWithdraw()"
+              [disabled]="withdrawSubmitting()"
+              i18n="@@admin.reviews.withdraw.cancel"
             >
               Cancel
             </button>
