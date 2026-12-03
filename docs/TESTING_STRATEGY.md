@@ -236,6 +236,7 @@ Alongside them, per issue: the second-seat no-op matrix against the in-memory D1
 | `apps/web/src/app/legal/legal-archive-freeze.spec.ts`, `app/docs/ranking-page-versions.spec.ts` | unit | Archived legal versions and ranking page versions keep their published bytes |
 | `apps/web/src/app/shared/form-field/early-input-coverage.spec.ts` | unit | Every component that binds a text field, select or radio imports `AecEarlyInput`, and every consent box carries `aecConsent` |
 | `scripts/check-conflict-markers.mjs` | `pnpm lint` | No tracked file holds git conflict markers (`ANGULAR_STYLE_GUIDE.md` §24) |
+| `scripts/check-ai-attribution.mjs` | `pnpm lint`, `ai-attribution-check.yml`, push to `main` | No tracked file, PR title or body, or commit message since the last successful push run holds the AI attribution footer (`docs/CICD_PLAN.md`) |
 | `apps/web/e2e/serif-floor.spec.ts` | e2e | No rendered Source Serif text is under 20px (AECI-1928) |
 | `apps/web/e2e/first-paint.spec.ts`, `font-loading.spec.ts` | e2e | First paint matches final paint, and fallback fonts take the same space (`ANGULAR_STYLE_GUIDE.md` §20b) |
 | `apps/web/e2e/hydration-class-recipe.spec.ts` | e2e | Nothing resolves an `aecButton` or `aecCard` style while hydration has it without its recipe (AECI-1937) |
