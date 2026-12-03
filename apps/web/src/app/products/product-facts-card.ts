@@ -20,7 +20,7 @@ import { companySizeLabel, ownershipTypeLabel } from '../shared/company-facts/co
 import { correctionLabel } from '../shared/field-caption/correction-labels';
 import { isUnderReview } from '../shared/field-caption/field-caption-facts';
 import { UnderReviewMarker } from '../shared/field-caption/under-review';
-import { AecFigure } from '../shared/figure/figure';
+import { AecFigure, type FigureThroughLane } from '../shared/figure/figure';
 import { AecIcon } from '../shared/icon/icon';
 import { LogoOrInitial, logoAlt } from '../shared/logo-or-initial/logo-or-initial';
 import { NewTabIcon } from '../shared/new-tab-icon/new-tab-icon';
@@ -113,6 +113,7 @@ const FOCUS_RING =
             [label]="countNoun()"
             zero="integrations-not-on-record"
             [product]="p.name"
+            [through]="throughLane()"
           >
             <!-- Mock-up 8 .f-stat: at zero the figure's projected slot points to the
                  Integrations section's own "Know of one?" block, where the reader can
@@ -432,6 +433,23 @@ export class ProductFactsCard {
       (p.reachable_pair_count ?? 0) === 0 &&
       (p.integrations_through_platform ?? []).length === 0
     );
+  });
+
+  /**
+   * AECI-2344 (ruled by Chris on 2026-12-03, `STAGE_1_5_SPEC.md` §14.10): at zero, on a
+   * module whose "Through {platform}" lane has rows, the figure says nothing is filed on
+   * the product and how many rows reach it through the platform, linking the lane. The
+   * figure and every count stay as they are: the lane's number is its own.
+   */
+  protected readonly throughLane = computed<FigureThroughLane | null>(() => {
+    const p = this.product();
+    const count = (p.integrations_through_platform ?? []).length;
+    if (!p.module_of || count === 0) return null;
+    return {
+      count,
+      platform: p.module_of.name,
+      href: '/products/' + p.slug + '#integrations-through',
+    };
   });
 
   /** The printed count. `aec-figure` never formats. */

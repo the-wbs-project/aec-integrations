@@ -32,6 +32,36 @@ export function integrationsZeroHeading(product: string): string {
   return $localize`:@@shared.figure.zero.integrations.heading:We have no integrations for ${product}:PRODUCT: on record`;
 }
 
+/**
+ * The zero sentence on a module whose platform shares rows (AECI-2344, ruled by Chris on
+ * 2026-12-03, `STAGE_1_5_SPEC.md` §14.10): nothing is filed on the module itself. It
+ * replaces {@link integrationsZeroHeading} in that state only. The figure stays 0.
+ */
+export function integrationsNoneFiledHeading(product: string): string {
+  return $localize`:@@shared.figure.zero.integrations.noneFiled:No integrations are filed on ${product}:PRODUCT:.`;
+}
+
+/**
+ * The link after it, to the "Through {platform}" lane: how many rows reach the module
+ * through its platform. Its own figure, never added to the count. Singular and plural
+ * are two message ids, as the reach line's are. Names the platform, never the word.
+ */
+export function integrationsThroughLinkLabel(count: number, platform: string): string {
+  return count === 1
+    ? $localize`:@@shared.figure.zero.integrations.through.one:1 reaches it through ${platform}:PLATFORM:.`
+    : $localize`:@@shared.figure.zero.integrations.through:${count}:COUNT: reach it through ${platform}:PLATFORM:.`;
+}
+
+/** The "Through {platform}" lane, for a zero figure on a module (AECI-2344). */
+export interface FigureThroughLane {
+  /** The lane's row count: its own figure, never added to the count. */
+  readonly count: number;
+  /** The platform's name. */
+  readonly platform: string;
+  /** The lane's anchor on this page. */
+  readonly href: string;
+}
+
 /** The legal caveat that always sits with `integrationsZeroHeading` (`PLAN.md` §5.2). */
 export function integrationsZeroCaveat(): string {
   return $localize`:@@shared.figure.zero.integrations.caveat:Not on record means we have not found one. It is not proof that none exists.`;
@@ -55,7 +85,9 @@ export function integrationsZeroCaveat(): string {
  * legal heading "We have no integrations for {product} on record" and the
  * caveat "Not on record means we have not found one. It is not proof that none
  * exists." The numeral is `aria-hidden`, so a screen reader hears the sentence
- * once. Projected content (the "Know of one?" link) follows the text. A zero
+ * once. With `through` set (AECI-2344, ruled 2026-12-03), the heading becomes "No
+ * integrations are filed on {product}." and a link to the "Through {platform}" lane; the
+ * numeral stays 0 and the caveat stays. Projected content (the "Know of one?" link) follows the text. A zero
  * with no zero mode logs an error in dev mode and, in production, renders as an
  * ordinary figure with the caller's `label` and `text`, never as nothing.
  */
@@ -66,7 +98,23 @@ export function integrationsZeroCaveat(): string {
     <div class="flex flex-col gap-1">
       @if (zeroState()) {
         <span class="aec-figure-value {{ numeralClass() }}" aria-hidden="true">{{ text() }}</span>
-        <p class="text-t-16 {{ labelClass() }}">{{ zeroHeading() }}</p>
+        @if (through(); as lane) {
+          <!-- AECI-2344 (ruled 2026-12-03): a module with no rows of its own whose
+               platform shares some. The zero and the caveat stay. The lane's count is
+               its own figure, in the link, never the numeral. -->
+          <p class="text-t-16 {{ labelClass() }}" data-testid="figure-zero-through">
+            {{ noneFiledHeading() }}
+            <a
+              [href]="lane.href"
+              data-smooth-scroll
+              data-testid="figure-zero-through-link"
+              class="text-(--accent-primary) underline underline-offset-2"
+              >{{ throughLinkLabel() }}</a
+            >
+          </p>
+        } @else {
+          <p class="text-t-16 {{ labelClass() }}">{{ zeroHeading() }}</p>
+        }
         <p class="text-t-14 {{ supportClass() }}">{{ zeroCaveat() }}</p>
       } @else {
         <span class="flex items-baseline gap-1">
@@ -102,6 +150,11 @@ export class AecFigure {
   readonly zero = input<FigureZeroMode | null>(null);
   /** The product name for the zero heading. */
   readonly product = input<string | null>(null);
+  /**
+   * AECI-2344: on a module whose "Through {platform}" lane has rows, the zero heading
+   * names the lane instead (`integrationsNoneFiledHeading`). `null` keeps the legal one.
+   */
+  readonly through = input<FigureThroughLane | null>(null);
 
   protected readonly isZero = computed(() => this.value() === 0);
   protected readonly zeroState = computed(
@@ -110,6 +163,13 @@ export class AecFigure {
 
   protected readonly zeroHeading = computed(() => integrationsZeroHeading(this.product() ?? ''));
   protected readonly zeroCaveat = computed(() => integrationsZeroCaveat());
+  protected readonly noneFiledHeading = computed(() =>
+    integrationsNoneFiledHeading(this.product() ?? ''),
+  );
+  protected readonly throughLinkLabel = computed(() => {
+    const lane = this.through();
+    return lane ? integrationsThroughLinkLabel(lane.count, lane.platform) : '';
+  });
 
   protected readonly numeralClass = computed(
     () =>

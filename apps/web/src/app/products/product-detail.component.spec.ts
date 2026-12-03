@@ -3013,10 +3013,37 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
     expect(el.querySelectorAll('[data-testid="product-hero-wheel-tile"]')).toHaveLength(1);
   });
 
-  it('keeps the zero figure on a module whose only rows are shared', () => {
+  // Ruled by Chris on 2026-12-03: the zero stays, the sentence names the lane.
+  it('keeps the zero figure on a module whose only rows are shared, and names the lane', () => {
     const { el } = setup(module());
     const figure = el.querySelector('[data-testid="product-facts-count"]')!;
-    expect(figure.textContent).toContain('We have no integrations');
+    expect(figure.querySelector('.aec-figure-value')!.textContent!.trim()).toBe('0');
+    expect(figure.textContent).not.toContain('We have no integrations');
+    const line = figure.querySelector('[data-testid="figure-zero-through"]')!;
+    expect(line.textContent).toContain('No integrations are filed on Keystone Quality.');
+    const link = line.querySelector('a')!;
+    expect(link.textContent!.trim()).toBe('2 reach it through Keystone.');
+    expect(link.getAttribute('href')).toBe('/products/keystone-quality#integrations-through');
+    expect(line.textContent).not.toMatch(/platform/i);
+    // The caveat stays, and "Know of one?" is off.
+    expect(figure.textContent).toContain('Not on record means we have not found one.');
+    expect(el.querySelector('[data-testid="product-facts-know-of-one"]')).toBeNull();
+  });
+
+  it('uses the singular message for one shared row', () => {
+    const { el } = setup(
+      module({ integrations_through_platform: [shared(platform, closeout, ['photos'])] }),
+    );
+    expect(el.querySelector('[data-testid="figure-zero-through-link"]')!.textContent!.trim()).toBe(
+      '1 reaches it through Keystone.',
+    );
+  });
+
+  it('keeps the legal zero sentence on a product with no lane', () => {
+    const { el } = setup(buildProduct({ integration_count: 0 }));
+    const figure = el.querySelector('[data-testid="product-facts-count"]')!;
+    expect(figure.textContent).toContain('We have no integrations for Procore on record');
+    expect(figure.querySelector('[data-testid="figure-zero-through"]')).toBeNull();
   });
 
   it('lists the "Data it holds" caption in "About this listing" while the list shows', () => {

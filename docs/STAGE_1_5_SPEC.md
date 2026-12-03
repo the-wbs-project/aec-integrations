@@ -3459,6 +3459,15 @@ The lane's count is `integrations_through_platform.length`. No other field carri
    platform only. A module whose platform AECi hid shows no "Part of" card, no lane and no list, and
    reads as an ordinary product.
 
+**The facts card at zero on a module (ruled by Chris on 2026-12-03).** A module with no rows filed
+on it whose lane has rows keeps the zero figure. The sentence "We have no integrations for
+{product} on record" is replaced by "No integrations are filed on {product}." and a link to the
+lane, `#integrations-through`: "{N} reach it through {platform name}." The singular and plural are
+two message ids, as the §13.7 reach line's are (`@@shared.figure.zero.integrations.through.one`,
+`@@shared.figure.zero.integrations.through`). The caveat stays. The sentence names the platform and
+never the word "platform". "Know of one?" stays off in this state. The meta description is
+unchanged. Built in `aec-figure` (`through` input) and `product-facts-card.ts`.
+
 - **Placement.** Inside `#integrations`, after the direct lane and every Via lane, before the §13.7
   reach line. Hidden when the array is empty.
 - **Shape.** One `IntegrationGroupCard`, as a Via lane uses. The heading is "Through {platform
@@ -3515,7 +3524,9 @@ within" (§13.3b).
 - **Nothing in §13.5 changes.** `integration_count`, the vendor reach count, the owner count, the
   totals, the Algolia records and `LOCKSTEP_SITES` read no shared row. None reads the `kind` column.
   This addendum adds no lockstep site.
-- **The lane count is its own.** It is the length of one array, shown only on the lane card.
+- **The lane count is its own.** It is the length of one array, shown on the lane card and, on a
+  module at zero, in the facts card's link to the lane (ruled by Chris on 2026-12-03, §14.10). It is
+  never added to `integration_count` or to the facts-card figure, which stays 0.
 - **A shared row is counted once, on the record it is filed on.** That is ruling 5 seen from the
   counts. The platform's `integration_count` already includes the row.
 
