@@ -469,7 +469,7 @@ records `outcome = 'ok'`; read `error.type` / `http.response.status_code` out of
 
 ## References
 
-- `CLAUDE.md` §"Build and dev workflow" — the short version and the port rules
+- `AGENTS.md` §"Build and dev workflow" — the short version and the port rules
 - `docs/OBSERVABILITY.md` — the production PostHog pipes
 - [Local Explorer](https://developers.cloudflare.com/workers/local-development/local-explorer/) ·
   [Your agent can now debug Workers with local tracing](https://blog.cloudflare.com/local-tracing/)

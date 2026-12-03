@@ -601,7 +601,7 @@ async function sendOperatorCopy(
 }
 
 // ─── Per-template helpers ──────────────────────────────────────────────────────
-// en-US plain copy (emails are not i18n'd at launch — the CLAUDE.md i18n rule is
+// en-US plain copy (emails are not i18n'd at launch — the AGENTS.md i18n rule is
 // for rendered `apps/web` templates). Each builds subject/text/html and returns the
 // `EmailOutcome` from the low-level send.
 
@@ -3784,7 +3784,7 @@ function subjectReasonSuffix(rows: readonly StuckRequestSummary[]): string {
 // The operator "new signup / new feedback" emails for `/api/subscribe` and
 // `/api/feedback`. Recipient is `SUPPORT_EMAIL`. Fired via `ctx.waitUntil` from
 // `routes/landing-forms.ts`, fail-open like every send. Internal ops mail, en-US: the
-// CLAUDE.md i18n rule is for rendered `apps/web` templates.
+// AGENTS.md i18n rule is for rendered `apps/web` templates.
 
 /**
  * Operator alert: a fresh mailing-list signup (`POST /api/subscribe`, on a real

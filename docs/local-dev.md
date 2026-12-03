@@ -26,7 +26,7 @@ pnpm build
 | `pnpm install` | Install dependencies. |
 | `pnpm dev` | Boots the AECi app: SSR Worker on `:8788` and private API Worker on `:8787`, bound. Alias for `pnpm dev:bound`. Uses `.dev.vars` for secrets. |
 | `pnpm typecheck` | Type check across the monorepo. |
-| `pnpm lint` | The `CLAUDE.md` size gate (`scripts/check-claude-md-size.mjs`), the `NOTIFICATIONS.md` drift check, the `alerts.json` runbook-pointer gate (`scripts/check-alert-runbook-pointers.mjs`), ESLint across all packages, the `apps/web` source-constraint guards, and Prettier `--check`. |
+| `pnpm lint` | The `AGENTS.md` size gate (`scripts/check-agents-md-size.mjs`), the `NOTIFICATIONS.md` drift check, the `alerts.json` runbook-pointer gate (`scripts/check-alert-runbook-pointers.mjs`), ESLint across all packages, the `apps/web` source-constraint guards, and Prettier `--check`. |
 | `pnpm lint:fix` | ESLint `--fix` across all packages plus Prettier `--write`. |
 | `pnpm format` | Prettier `--write .` |
 | `pnpm format:check` | Prettier `--check .` |
@@ -311,7 +311,7 @@ and CI agents, get them automatically. Commit any changes under `.agents/skills/
   - Check (step 4.5, AECI-550): once a plan exists, it reviews the plan against that contract
     before any code is written. Findings are rated CRITICAL, MAJOR or MINOR. It is advisory,
     not blocking.
-  - Two rules keep it usable rather than noisy. The precedence chain is `CLAUDE.md`
+  - Two rules keep it usable rather than noisy. The precedence chain is `AGENTS.md`
     constraints, then ADRs, then the superseding spec, then the companion doc, then
     `STAGE_1_SPEC.md` last. Verify-before-flag means every finding must cite a doc and a code
     artifact, so a stale doc yields an advisory MINOR instead of a false blocker.

@@ -2,7 +2,7 @@
 
 **Version:** 1.7
 **Date:** September 2026
-**Status:** Shipped — Stage 1 is live in production (apex cutover 2026-07, AECI-247/277). This document is retained as the build contract and as the record of what was built. Where a later document supersedes a section, the section says so; the `CLAUDE.md` source-of-truth table is the index.
+**Status:** Shipped — Stage 1 is live in production (apex cutover 2026-07, AECI-247/277). This document is retained as the build contract and as the record of what was built. Where a later document supersedes a section, the section says so; the `AGENTS.md` source-of-truth table is the index.
 
 ---
 
@@ -26,11 +26,11 @@ Stage 1 is a public, read-only directory of AEC software products, vendors, and 
 
 ## 1a. Companion Documents
 
-**The index is the `CLAUDE.md` "Documents that are source of truth" table.** It has one row per topic and is kept current as documents are added, which is why `CLAUDE.md` calls it the complete index.
+**The index is the `AGENTS.md` "Documents that are source of truth" table.** It has one row per topic and is kept current as documents are added, which is why `AGENTS.md` calls it the complete index.
 
 A second index used to live here, and it drifted. It listed 13 of the 59 documents in `docs/`, marked `SEARCH_RANKING.md` "Pending" long after it shipped, and pointed at an `OPERATIONAL_RUNBOOKS.md` that was never created under that name — it shipped as `docs/runbooks/alerts.md`. Maintaining two indexes of the same set is what produced that, so this section now points at the one that is maintained instead of repeating it.
 
-Companion documents live in `docs/`, with three exceptions: `PRODUCT.md`, `DESIGN.md` and `ANGULAR_STYLE_GUIDE.md` sit at the repo root beside `CLAUDE.md`, and the logo construction spec sits at `branding/logo-construction.md`. Architecture Decision Records are indexed separately in `docs/adr/README.md`.
+Companion documents live in `docs/`, with three exceptions: `PRODUCT.md`, `DESIGN.md` and `ANGULAR_STYLE_GUIDE.md` sit at the repo root beside `AGENTS.md`, and the logo construction spec sits at `branding/logo-construction.md`. Architecture Decision Records are indexed separately in `docs/adr/README.md`.
 
 When a section of this spec references one of these documents, the companion document is the source of truth for that area. This spec describes the architecture and intent; companion documents describe the implementation detail. Where the two disagree, the companion document is right — and where a later document supersedes a section of this spec outright, the section says so inline.
 
@@ -2240,7 +2240,7 @@ An `audit_log` or `workflow_transitions` entry is **also** forwarded to the obse
 
 **Batch the forwards when a single write produces many entries (AECI-666).** A promote commits one `audit_log` row per created/updated entity, and the post-commit tail used to issue one observability request *per row*, all dispatched simultaneously. A Worker invocation may hold only a bounded number of open connections, so a fat bundle exhausted that budget; the runtime then cancelled the stalled responses, and a cancelled `fetch` returns a promise that **never settles** — no resolve, no reject, so the transport's own `catch` never fired. The forwards were lost silently and the invocation was eventually killed as hung, taking the other post-commit hooks (Algolia, cache purge, IndexNow) with it.
 
-Use `logBatchToPosthog` (`apps/api/src/posthog.ts`) for any caller with N related entries: the logs intake accepts an array, so N entries cost **one** request. Never loop `logToPosthog` over a collection, and never put two single-row forwards in a `Promise.all`. A request handler forwards through `forwardAuditBatch` (`apps/api/src/lib/moderation-forward.ts`): every audit row and transition the write committed, in one request, tagged with the handler's `source` (AECI-1112). That holds for writes that commit one or two rows today, so a handler that later gains rows cannot run past the connection limit. The promote paths (`routes/promote.ts`, `routes/promote-connector.ts`), `lib/attestation-notify.ts` and `routes/vendor-shared.ts` build their own batch with `logBatchToPosthog`. The entitlement-expiry cron collects its warned rows and forwards them once per sweep. Every transport must also release its response body — see the `CLAUDE.md` constraint, `packages/shared/src/response-drain.ts`, and ADR 0021's 2026-08-27 amendment.
+Use `logBatchToPosthog` (`apps/api/src/posthog.ts`) for any caller with N related entries: the logs intake accepts an array, so N entries cost **one** request. Never loop `logToPosthog` over a collection, and never put two single-row forwards in a `Promise.all`. A request handler forwards through `forwardAuditBatch` (`apps/api/src/lib/moderation-forward.ts`): every audit row and transition the write committed, in one request, tagged with the handler's `source` (AECI-1112). That holds for writes that commit one or two rows today, so a handler that later gains rows cannot run past the connection limit. The promote paths (`routes/promote.ts`, `routes/promote-connector.ts`), `lib/attestation-notify.ts` and `routes/vendor-shared.ts` build their own batch with `logBatchToPosthog`. The entitlement-expiry cron collects its warned rows and forwards them once per sweep. Every transport must also release its response body — see the `AGENTS.md` constraint, `packages/shared/src/response-drain.ts`, and ADR 0021's 2026-08-27 amendment.
 
 **Implementation.** `forwardAuditLog()` (`packages/shared/src/audit-log.ts`) and `forwardWorkflowTransition()` (`packages/shared/src/workflow-transition.ts`) take an **injected forwarder**, so they were already transport-agnostic before this migration — re-targeting them was a wiring change at the injection site, not a rewrite of the audit path. The single-row forwarders survive only on paths that forward exactly one entry per invocation: `admin-connector-catalogs.ts`, `admin-reindex.ts`, the profile self-heal, the Linear sync transition and the retention-prune summary row. Each builds its own forwarder, which returns `undefined` when `POSTHOG_PROJECT_KEY` is unset. `forwardAuditBatch` needs no forwarder: `logBatchToPosthog` self-gates on the key.
 

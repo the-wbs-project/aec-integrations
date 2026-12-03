@@ -43,7 +43,7 @@ const PACKAGE_PATH = /^(apps|packages)\/[^/]+\//;
 
 /**
  * Returns the files that force the full lane. Markdown outside a package changes no
- * lint, typecheck or unit outcome: the lite lint still runs the CLAUDE.md size gate,
+ * lint, typecheck or unit outcome: the lite lint still runs the AGENTS.md size gate,
  * the NOTIFICATIONS.md drift check and a whole-repo Prettier check. Every other
  * root-level file (lockfile, root package.json, tsconfig, ESLint or Prettier config,
  * .github/**, scripts/**, docs/*.json read by the API specs) can change any package.

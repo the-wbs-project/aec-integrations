@@ -38,7 +38,7 @@
 #        nothing in Supabase: auth is the single shared project (ADR 0017).
 #      - Deploys API FIRST, then SSR (so any brief mismatch lands API-ahead-of-SSR);
 #        both `wrangler deploy` lines pass `--var COMMIT_SHA --var DEPLOYED_AT`
-#        per CLAUDE.md non-negotiable, then pushes the Worker runtime secrets.
+#        per AGENTS.md non-negotiable, then pushes the Worker runtime secrets.
 #      - Polls `www.aecintegrations.com` — the canonical served host — until BOTH
 #        Workers report the chosen SHA AND `/api/health` is `db:ok`. The smoke
 #        step still passes the `aeci-gh-actions`

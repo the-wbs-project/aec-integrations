@@ -13,7 +13,7 @@
  * a write that commits while a build runs then stays newer, and the next tick
  * rebuilds again rather than losing it.
  *
- * These keys are derived state. They carry no `audit_log` row (CLAUDE.md
+ * These keys are derived state. They carry no `audit_log` row (AGENTS.md
  * §"Audit logging"). Every key has no TTL: a stored build is replaced, never
  * expired, so a sitemap never falls back to the slow path on its own.
  */

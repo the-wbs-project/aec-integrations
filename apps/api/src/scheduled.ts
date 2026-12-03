@@ -1589,7 +1589,7 @@ async function runAcceptanceChainJob(
     const result = await runAcceptanceChainExport(db, env.UPLOADS, { now: new Date() });
     // ONE warning per run, however many seqs failed. A DigiCert outage fails the night's
     // file and every backfilled one together; a log per seq would fan out up to ten
-    // concurrent PostHog requests against the Worker's connection limit (CLAUDE.md
+    // concurrent PostHog requests against the Worker's connection limit (AGENTS.md
     // "Release every fetch body… and batch fan-out").
     if (result.tsaFailures.length > 0) {
       logToPosthog(ctx, env, req, {

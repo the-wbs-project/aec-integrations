@@ -15,7 +15,7 @@ with).
 - Mailboxes are **Microsoft 365** (`@thewbsproject.com` / `@aecintegrations.com`).
 - One provider, one verified domain, one mental model beats adding a second vendor.
 
-No Loops client was ever written. The docs (§11.1, `CLAUDE.md`, `CICD_PLAN.md`,
+No Loops client was ever written. The docs (§11.1, `AGENTS.md`, `CICD_PLAN.md`,
 `API_CONTRACTS.md`) were corrected to Resend in this issue. This file is the
 decision record; no separate ADR.
 
@@ -607,7 +607,7 @@ rather than an archive. Both sends are unchanged and still fire, fail-open, on t
 same conditions (`ADMIN_PANEL_SPEC.md` §13 **D2** — push and pull are complementary).
 
 Copy is en-US, built inline in `lib/email.ts` (emails are not i18n'd at launch — the
-CLAUDE.md i18n rule is for rendered `apps/web` templates). Migrated templates render
+AGENTS.md i18n rule is for rendered `apps/web` templates). Migrated templates render
 through the house layout above; the rest are still plain text + minimal HTML.
 
 ## Cron digests (the low-level `sendEmail` layer)

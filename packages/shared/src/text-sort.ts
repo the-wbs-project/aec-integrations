@@ -18,7 +18,7 @@
  * browser, workerd's default under SSR. For any list SSR renders sorted and the
  * client re-sorts after hydration, an unpinned collation is a **server/client
  * mismatch**, not merely a cosmetic difference. The app is en-US only at launch
- * (`@angular/localize`, CLAUDE.md), so pinning costs nothing and removes the
+ * (`@angular/localize`, AGENTS.md), so pinning costs nothing and removes the
  * divergence. `apps/web/src/app/taxonomy/taxonomy-index.ts` reached this
  * conclusion first; this module generalizes it.
  *

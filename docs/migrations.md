@@ -26,7 +26,7 @@ How to write, test, and ship a schema change in this repo.
 
 The legacy migration system below is **Supabase CLI**, now scoped to the Supabase Auth project. Migration files live in `supabase/migrations/` as numbered SQL files; the live one is the auth-only baseline. The app database's drift gate is the D1/Drizzle check (`drift-check.yml`, AECI-264) described in [§0](#0-d1--drizzle-the-target-workflow); there is no longer a Postgres `schema.prisma` drift gate.
 
-This document is the source of truth for the workflow. The constraints in [`CLAUDE.md`](../CLAUDE.md) ("Constraints that aren't negotiable") incorporate the rules below by reference.
+This document is the source of truth for the workflow. The constraints in [`AGENTS.md`](../AGENTS.md) ("Constraints that aren't negotiable") incorporate the rules below by reference.
 
 ---
 

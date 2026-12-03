@@ -17,7 +17,7 @@
  * every failure is a structured result, so one failed call cannot stop the run's
  * other calls. Every response whose body is not read goes through
  * `discardResponseBody`, because a Worker holds about six open connections and an
- * unread body keeps one (CLAUDE.md, the connection-limit rule).
+ * unread body keeps one (AGENTS.md, the connection-limit rule).
  *
  * Quota: Search Analytics allows 1,200 queries a minute per site. The weekly run
  * makes a handful. A 429 is therefore not retried: it means something else spent

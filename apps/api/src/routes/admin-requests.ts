@@ -18,7 +18,7 @@
  * On resolve/reject: a preload-gate (status), then one atomic `db.batch` — the
  * guarded `UPDATE … WHERE status IN ('open','in_review')` + the `audit_log` + the
  * `workflow_transitions` row (`open|in_review → resolved|rejected`) + the workflow
- * instance update (CLAUDE.md / §26.1: every state-changing write logs; failure
+ * instance update (AGENTS.md / §26.1: every state-changing write logs; failure
  * rolls back). Like `admin-reviews`, the guarded WHERE makes a two-admin race a
  * no-op update that still writes its audit — accepted under the §26.3 lean
  * relaxation (the preload covers the common case). Then the **site → Linear sync**

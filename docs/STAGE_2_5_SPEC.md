@@ -81,7 +81,7 @@ Two items moved forward to Stage 2.1 on 2026-08-31 (both are vendor-portal polis
 
 ## 6. Docs & process de-stale sweep
 
-Per the standing review finding — most code-review noise is stale docs. One focused sweep: **AECI-598** (de-stale `STAGE_1_SPEC.md` — §26 audit, the RLS self-contradiction, the §1a companion index; High), **AECI-599** (purge the remaining `appendAuditLog()` references), **AECI-600** (duplicate ADR number 0010 + CICD_PLAN's dark-theme a11y claim), **AECI-601** (Spec-section line missing on 40% of recent issues; `ADMIN_PANEL_SPEC.md` invisible from `stage-2`). *Optional rider:* AECI-620 (slim root `CLAUDE.md`, nested per-app files) — admit only if the sweep has room; otherwise Stage 3.
+Per the standing review finding — most code-review noise is stale docs. One focused sweep: **AECI-598** (de-stale `STAGE_1_SPEC.md` — §26 audit, the RLS self-contradiction, the §1a companion index; High), **AECI-599** (purge the remaining `appendAuditLog()` references), **AECI-600** (duplicate ADR number 0010 + CICD_PLAN's dark-theme a11y claim), **AECI-601** (Spec-section line missing on 40% of recent issues; `ADMIN_PANEL_SPEC.md` invisible from `stage-2`). *Optional rider:* AECI-620 (slim root `AGENTS.md`, nested per-app files) — admit only if the sweep has room; otherwise Stage 3.
 
 ## 7. Public trust and answer-surface artifacts
 

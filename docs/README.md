@@ -68,7 +68,7 @@ This directory holds the planning, architecture, and operational documentation f
 | [`design/LESSONS.md`](./design/LESSONS.md) | Log | Append-only log of design-workflow lessons from ported screens. |
 | [`design/vendor-performance-direction.md`](./design/vendor-performance-direction.md) | Discovery record | The vendor performance proposal and the 2026-09-14 repository verification that shaped it (pair-page attribution gap, traffic scale, crawler labelling, console data). The build contract is `VENDOR_PERFORMANCE_SPEC.md`. |
 
-> Visual-system tokens live in the repo-root `DESIGN.md`; product/brand strategy in `PRODUCT.md`; Angular/TypeScript conventions in `ANGULAR_STYLE_GUIDE.md`; logo construction in `branding/logo-construction.md`. The root `CLAUDE.md` source-of-truth table is the complete index, including these root-level docs.
+> Visual-system tokens live in the repo-root `DESIGN.md`; product/brand strategy in `PRODUCT.md`; Angular/TypeScript conventions in `ANGULAR_STYLE_GUIDE.md`; logo construction in `branding/logo-construction.md`. The root `AGENTS.md` source-of-truth table is the complete index, including these root-level docs.
 
 ### Validation and reference
 

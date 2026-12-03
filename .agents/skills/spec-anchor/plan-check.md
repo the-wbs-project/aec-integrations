@@ -8,9 +8,9 @@ Runs once a plan exists — after step 4, before any file is edited. If there's 
 
 The docs in this repo are not uniformly current. Resolve which source actually governs, in this order, before judging anything:
 
-1. **`CLAUDE.md` §"Constraints that aren't negotiable"** — the live constraint list.
+1. **`AGENTS.md` §"Constraints that aren't negotiable"** — the live constraint list.
 2. **`docs/adr/`** — the dated decision record, including reversals (ADR 0020 reverses ADR 0028's mechanism; ADR 0016 retires Prisma).
-3. **The superseding doc named in the `CLAUDE.md` source-of-truth table** — the phase specs, `STAGE_1_5_SPEC.md`, `STAGE_2_VENDOR_PORTAL_SPEC.md`, `CACHE_STRATEGY.md`.
+3. **The superseding doc named in the `AGENTS.md` source-of-truth table** — the phase specs, `STAGE_1_5_SPEC.md`, `STAGE_2_VENDOR_PORTAL_SPEC.md`, `CACHE_STRATEGY.md`.
 4. **The companion doc for its topic** (the spec's own §1a rule).
 5. **`docs/STAGE_1_SPEC.md` §X.Y — last**, and only where nothing above contradicts it.
 
@@ -58,11 +58,11 @@ Two limits on it. The deferral must be named **in the plan under review** — a 
 
    The grep is what finds second-order dependents; the source-of-truth table won't, because its row labels describe *scope*, not *mechanism*. `docs/STAGE_1_PHASE_2_SPEC.md` is listed as "Phase 2 scope and spec" — unreachable from that label even though its §8.4 was the live description of `POST /admin/purge`. Walk the table **second**, as a coverage check on the grep.
 
-   Each surviving match is either an **explicit step in the plan** (path + section) or an explicitly named deferral. "Update docs" is not a step. **Phase specs and `STAGE_1_SPEC.md` count** — a section can be historically scoped and still be the only place a mechanism is written down. A new governing `docs/*.md` needs a `CLAUDE.md` table row in the same PR (AECI-106).
+   Each surviving match is either an **explicit step in the plan** (path + section) or an explicitly named deferral. "Update docs" is not a step. **Phase specs and `STAGE_1_SPEC.md` count** — a section can be historically scoped and still be the only place a mechanism is written down. A new governing `docs/*.md` needs a `AGENTS.md` table row in the same PR (AECI-106).
 2. **Spec contradiction.** The plan does something the governing section forbids or specifies differently. Quote the sentence; never paraphrase.
 3. **Missing contract element.** Zod schema and error code; audit row in the same batch; `Cache-Tag`; queue purge; a migration for a schema change; a new locale in both registries.
 4. **Superseded-anchor trap.** The plan builds on a section that has been superseded (see the trap list above).
-5. **Scope, phase, and base branch.** The plan exceeds or misses the issue's stated scope; Stage 2 work inside a Stage 1 issue (`CLAUDE.md` §"What's NOT in scope"); base branch wrong per ADR 0019 — **`main` is the only line.** `stage-2` merged into `main` and was deleted on 2026-09-03 (ADR 0019's 2026-09-03 amendment), so branch everything from `main` and merge back to `main`. `admin-panel` merged into `main` on 2026-08-14 and is retired too. A plan that names `stage-2` or `admin-panel` as its base is citing a branch that does not exist.
+5. **Scope, phase, and base branch.** The plan exceeds or misses the issue's stated scope; Stage 2 work inside a Stage 1 issue (`AGENTS.md` §"What's NOT in scope"); base branch wrong per ADR 0019 — **`main` is the only line.** `stage-2` merged into `main` and was deleted on 2026-09-03 (ADR 0019's 2026-09-03 amendment), so branch everything from `main` and merge back to `main`. `admin-panel` merged into `main` on 2026-08-14 and is retired too. A plan that names `stage-2` or `admin-panel` as its base is citing a branch that does not exist.
 
    **Then check the base branch is actually gated. A correct base is not a tested base.** `branches:` on a `pull_request` trigger filters by **base** branch, so a workflow pinned to `main` runs *nothing* on a PR into `stage-2`, `admin-panel`, or an epic branch — and it fails **green**: the checks are absent rather than red, so nothing looks wrong. **Open every `.github/workflows/*.yml` and read its `on: pull_request:` block against the base the plan states.** Do not substitute `docs/CICD_PLAN.md` for this. If the plan states no base branch, resolve it from the current branch's upstream, and failing that assume `main` — then say which you assumed. (The `stage-2` and `admin-panel` names in this paragraph are the historical cases the rule was learned from. Both branches are retired, so today the rule matters for epic branches.) A plan that omits its base is the case most likely to inherit an ungated one silently, so this is exactly when not to skip the check. That is precisely how it was missed on the 13,591-line AECI-513 epic: `CICD_PLAN.md` §3.1 was titled "On every PR push" and ADR 0019 asserted "No CI/CD workflow changes", while `deploy.yml` and `integration-db-tests.yml` both carried `branches: [main]` on their `pull_request` trigger. The doc was confidently wrong and only the YAML disproved it. (Cite the trigger block, not a line number — that filter was removed in `fd994483`, and a stale line number in this file would be the same failure it warns about.)
 
@@ -92,7 +92,7 @@ Don't dispatch a subagent. The load-bearing checks are evidentiary (`Grep` for a
 **Legal impact:** none — no personal data, no vendor, billing or moderation behaviour; purge mechanics only
 
 🔴 CRITICAL
-- `P4` — "write the claim row, then append the audit entry" — the audit_log row must go in the SAME db.batch([...]) as the mutation. D1 has no interactive transactions, so the second statement can commit alone and the §26.1 invariant breaks silently. Use auditInsert. (CLAUDE.md §Constraints; apps/api/src/lib/audit.ts:42)
+- `P4` — "write the claim row, then append the audit entry" — the audit_log row must go in the SAME db.batch([...]) as the mutation. D1 has no interactive transactions, so the second statement can commit alone and the §26.1 invariant breaks silently. Use auditInsert. (AGENTS.md §Constraints; apps/api/src/lib/audit.ts:42)
 
 🟡 MAJOR
 - `P9` — "set vendors.verified = true" — flips a value rendered on cached vendor and product pages, but the plan enqueues no purge. Add the CACHE_PURGE_QUEUE enqueue for vendor:{slug}, each product:{slug}, and index:products, post-commit inside ctx.waitUntil. (CACHE_STRATEGY.md §5; apps/api/src/routes/admin-claims.ts:118)

@@ -47,7 +47,7 @@ test('package files and Markdown keep the lite lane', () => {
       'packages/shared/src/api/x.ts',
       'apps/web/src/content/docs/vendors/your-seat.md',
       'docs/API_CONTRACTS.md',
-      'CLAUDE.md',
+      'AGENTS.md',
       '',
     ]),
     [],
@@ -112,7 +112,7 @@ test('a docs/ change brings apps/api into scope', () => {
   assert.deepEqual(withHiddenReaders([], ['docs/STAGE_2_SPEC.md']), ['@aeci/api']);
   assert.deepEqual(withHiddenReaders(['@aeci/web'], ['docs/x.md']), ['@aeci/web', '@aeci/api']);
   assert.deepEqual(withHiddenReaders(['@aeci/api'], ['docs/x.md']), ['@aeci/api']);
-  assert.deepEqual(withHiddenReaders(['@aeci/web'], ['CLAUDE.md']), ['@aeci/web']);
+  assert.deepEqual(withHiddenReaders(['@aeci/web'], ['AGENTS.md']), ['@aeci/web']);
 });
 
 test('an apps/datatool change brings apps/agent and apps/api into scope', () => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Source-constraint guard for `apps/web/src` — the half of CLAUDE.md
+ * Source-constraint guard for `apps/web/src` — the half of AGENTS.md
  * §"Constraints that aren't negotiable" that ESLint structurally cannot see.
  *
  * Division of labour (AECI-549). ESLint owns the TypeScript AST: imports,
@@ -128,7 +128,7 @@ const RULES = [
     hint:
       '  Stage 1 ships a single light theme (AECI-226) — no `dark:` variants.\n' +
       '  Dark returns with the Stage 2 vendor portal as a semantic-token block,\n' +
-      '  not as scattered utilities. See CLAUDE.md "Light only (Stage 1)".',
+      '  not as scattered utilities. See AGENTS.md "Light only (Stage 1)".',
   },
   {
     id: 'no-dark-theme-css',
@@ -143,7 +143,7 @@ const RULES = [
       '  Stage 1 has one theme and no system-preference detection (AECI-226).\n' +
       '  No `.theme-dark` block, no `@custom-variant dark`, no\n' +
       '  `prefers-color-scheme: dark`, no `[data-theme]` switching.\n' +
-      '  See CLAUDE.md "Light only (Stage 1)".',
+      '  See AGENTS.md "Light only (Stage 1)".',
   },
   {
     id: 'no-hex-color',

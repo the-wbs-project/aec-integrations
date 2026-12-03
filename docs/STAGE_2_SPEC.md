@@ -18,7 +18,7 @@ Stage 1 shipped a **public, read-only** directory: AECi curates every product, v
 
 **Primary new user:** a **vendor** (software publisher) who — through a **paid account with active AECi access** (§8.1(3)) — wants to claim their product, correct its data, attest to its integrations, and unlock a richer profile.
 
-**The trust invariant is unchanged and non-negotiable:** **no pay-for-placement.** Paid tiers affect *profile richness and portal capability only, never ranking position* (`STAGE_1_SPEC.md` §1 principles; `CLAUDE.md` constraints). Search stays purely algorithmic.
+**The trust invariant is unchanged and non-negotiable:** **no pay-for-placement.** Paid tiers affect *profile richness and portal capability only, never ranking position* (`STAGE_1_SPEC.md` §1 principles; `AGENTS.md` constraints). Search stays purely algorithmic.
 
 **Out of scope for Stage 2 (still later stages):** rich media profiles (Stage 4), trust scoring beyond basic anti-abuse (Stage 3), a public write API product.
 

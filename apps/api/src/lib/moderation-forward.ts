@@ -9,7 +9,7 @@
  * contests back carries one row per contest, so the count grows with the vendor's
  * data, and a Worker invocation holds only about six open connections. Past that the
  * runtime cancels the stalled responses into `fetch` promises that never settle, and
- * the forwards vanish with no error (CLAUDE.md, "Release every `fetch` body you
+ * the forwards vanish with no error (AGENTS.md, "Release every `fetch` body you
  * don't read, and batch fan-out").
  *
  * The events are the same the per-row forwarders sent (`audit {action} {id}` and

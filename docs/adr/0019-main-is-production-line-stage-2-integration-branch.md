@@ -155,7 +155,7 @@ resume if no further parallel-stage work is outstanding.
 > | Reads above | Actually |
 > |---|---|
 > | "Merge `main → stage-2` regularly (after every hotfix, at least weekly)" (Decision) | There is nothing to merge into. |
-> | "Stage 2 workspaces branch from `stage-2`. Agents must pick the base branch by the nature of the work." (Consequences) | **Branch everything from `main` and merge back to `main`.** There is no base-branch question left, only a scope question — see `CLAUDE.md` §Scope. |
+> | "Stage 2 workspaces branch from `stage-2`. Agents must pick the base branch by the nature of the work." (Consequences) | **Branch everything from `main` and merge back to `main`.** There is no base-branch question left, only a scope question — see `AGENTS.md` §Scope. |
 > | "Before merging `stage-2 → main`, re-run `db:generate` and reconcile the Drizzle journal" (Consequences) | Done once, at the merge. Not a standing step. |
 >
 > **What survives.** `main` HEAD must stay always-promotable; staging auto-tracks it and it is the

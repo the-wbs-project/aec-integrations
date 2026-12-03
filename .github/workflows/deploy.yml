@@ -266,7 +266,7 @@ jobs:
         run: node scripts/ci/lane-plan.mjs
       - run: pnpm install --frozen-lockfile
       # The lite branch is root `pnpm run lint` with only the per-package ESLint
-      # pass narrowed. The CLAUDE.md size gate, the NOTIFICATIONS.md drift check, the
+      # pass narrowed. The AGENTS.md size gate, the NOTIFICATIONS.md drift check, the
       # alerts.json runbook-pointer gate and the whole-repo Prettier check stay
       # unconditional because they are cheap.
       - name: Lint
@@ -278,7 +278,7 @@ jobs:
             pnpm run lint
             exit 0
           fi
-          node scripts/check-claude-md-size.mjs
+          node scripts/check-agents-md-size.mjs
           pnpm run docs:notifications:check
           node scripts/check-alert-runbook-pointers.mjs
           if [ -n "$LINT_FILTER" ]; then

@@ -58,7 +58,7 @@ Wave 3   §6.4 close-out (632) — last; needs 629 + 630 + 631 on the branch
 
 ### 1.2 Schema readiness — **no migration**
 
-This epic ships **zero migrations**, and that is a checkable claim rather than an aspiration: §2 is a **read**, and every column it reads already exists and is already indexed for the handler it mirrors (§2.2). §3–§6 are browser-side. If a sub-issue finds itself reaching for `pnpm db:generate`, it has left the contract — raise it (`CLAUDE.md` "When the spec is wrong") rather than adding a table.
+This epic ships **zero migrations**, and that is a checkable claim rather than an aspiration: §2 is a **read**, and every column it reads already exists and is already indexed for the handler it mirrors (§2.2). §3–§6 are browser-side. If a sub-issue finds itself reaching for `pnpm db:generate`, it has left the contract — raise it (`AGENTS.md` "When the spec is wrong") rather than adding a table.
 
 The deliberate contrast is with `STAGE_2_PAID_TIERS_SPEC.md` §1.2 ("ONE migration required") and `STAGE_2_ATTESTATIONS_SPEC.md` §1.2 ("three deliberate migrations"). Both of those epics *needed* new state. This one needs only to **report the age of state that already exists**, which is why the cursor is six `MAX()`/`updated_at` reads and not a new `vendor_revisions` table. A revision table would have to be maintained by every writer in three epics — precisely the fan-out coupling ADR 0023 declined to take on for the socket.
 

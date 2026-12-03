@@ -2555,7 +2555,7 @@ html[data-consent-reserve]
    so the sizes are restated here on purpose. The measure stays a utility on the
    wrapper, in rem (42rem, about 65ch of Atkinson), because a `ch` measure
    re-wraps when the web font swaps in (DESIGN.md §3 "How the fonts load").
-   Logical properties keep it RTL-ready (CLAUDE.md "i18n from day one"). The
+   Logical properties keep it RTL-ready (AGENTS.md "i18n from day one"). The
    table rules below are what the methodology page's agreement-state table
    renders through. */
 .aec-prose {

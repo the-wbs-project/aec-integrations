@@ -4,7 +4,7 @@
  * SSR Worker scaffolded in AECI-21. Hono handles `/api/*`; everything else
  * falls through to Angular SSR (`@angular/ssr`). `nodejs_compat` is required
  * for the SSR runtime (Node polyfills used by `@angular/ssr`); see
- * `CLAUDE.md` and `docs/CICD_PLAN.md` §4.1.
+ * `AGENTS.md` and `docs/CICD_PLAN.md` §4.1.
  *
  * Tiers (promotion order): staging → demo → production. The top-level block is
  * the local-dev config; the per-PR preview tier retired on 2026-10-10 (AECI-1268).

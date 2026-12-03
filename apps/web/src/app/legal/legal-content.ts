@@ -11,7 +11,7 @@
  * Parsing is **pure and deterministic** and runs once at module init (a `Map`
  * memoised per isolate), so the rendered HTML is byte-identical on the SSR
  * Worker and in the browser — a hard requirement for hydration stability and the
- * cache-neutral SSR contract (CLAUDE.md). The frontmatter splitter lives in
+ * cache-neutral SSR contract (AGENTS.md). The frontmatter splitter lives in
  * `legal-frontmatter.ts` (a pure, `.md`-free module so it is unit-testable under
  * plain Vitest); we avoid `gray-matter`/`js-yaml` (they pull `Buffer`, unsafe on
  * the `platform: neutral` SSR build).

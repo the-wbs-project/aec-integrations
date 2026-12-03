@@ -14,7 +14,7 @@
  * No `auth` option overrides: the library defaults (PKCE flow + cookie
  * storage) are exactly what the OAuth/magic-link callback (Phase 5.4) needs.
  *
- * Cache interaction (CLAUDE.md "visitor-state-neutral HTML"): the session
+ * Cache interaction (AGENTS.md "visitor-state-neutral HTML"): the session
  * cookie must NOT join `VISITOR_STATE_COOKIES` — it is a session credential,
  * not render-affecting visitor state.
  *

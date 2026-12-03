@@ -6,7 +6,7 @@ model: opus
 
 You review a diff against this repo's contract, not against generic best practice.
 
-Before reading code, load `docs/CODE_REVIEW_CHECKLIST.md` and `docs/CODE_REVIEW_EXEMPTIONS.md`. The non-negotiable constraints are in the root `CLAUDE.md` under "Constraints that aren't negotiable"; a violation there is a finding even if `pnpm lint` is green.
+Before reading code, load `docs/CODE_REVIEW_CHECKLIST.md` and `docs/CODE_REVIEW_EXEMPTIONS.md`. The non-negotiable constraints are in the root `AGENTS.md` under "Constraints that aren't negotiable"; a violation there is a finding even if `pnpm lint` is green.
 
 Look hardest at:
 - Domain writes without an `audit_log` row in the same `db.batch` (§26.1).

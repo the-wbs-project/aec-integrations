@@ -75,7 +75,7 @@ These are the strategic anchors that drive everything in `DESIGN.md`. The exact 
 
 ## Constraints
 
-Strategic constraints that shape every design decision. Implementation detail lives in `CLAUDE.md` and `docs/STAGE_1_SPEC.md`.
+Strategic constraints that shape every design decision. Implementation detail lives in `AGENTS.md` and `docs/STAGE_1_SPEC.md`.
 
 - **Angular 21+ with SSR on Cloudflare Workers.** SSR Worker (with `nodejs_compat`) calls a private API Worker via service binding. SSR responses for cacheable routes must render visitor-state-neutral HTML — the edge cache is keyed by URL, the worker strips visitor cookies before forwarding to SSR, and the client reconciles after hydration. **Implication for design:** any visitor-state-driven UI (locale, region, auth state) must hydrate after first paint, not be baked into SSR HTML.
 - **Zoneless change detection.** No `zone.js`. **Implication for design:** animations driven by signals or RxJS, not Zone-tracked timers.

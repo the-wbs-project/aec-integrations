@@ -43,7 +43,7 @@ export const ignores = {
 const TEST_FILES = ['**/*.spec.ts', '**/*.harness.ts', '**/e2e/**'];
 
 /**
- * AECI-549 — the mechanically-checkable half of CLAUDE.md §"Constraints that
+ * AECI-549 — the mechanically-checkable half of AGENTS.md §"Constraints that
  * aren't negotiable". These were prose, so compliance depended on an agent
  * having read the right file; anything statically expressible belongs in the
  * linter instead. See ANGULAR_STYLE_GUIDE.md §24 for the rule-to-constraint map.
@@ -72,13 +72,13 @@ const NO_PRISMA_OR_PG = [
   {
     selector: 'Identifier[name=/^(getPrisma|prismaFor|PrismaClient)$/]',
     message:
-      'No Prisma. DB access is Drizzle over the D1 `DB` binding via getDb(env). See ADR 0016 / CLAUDE.md.',
+      'No Prisma. DB access is Drizzle over the D1 `DB` binding via getDb(env). See ADR 0016 / AGENTS.md.',
   },
   {
     selector:
       'MemberExpression[property.name=/^(DATABASE_URL|DIRECT_URL)$/], Literal[value=/^(DATABASE_URL|DIRECT_URL)$/]',
     message:
-      'No Postgres connection vars. The Worker reaches D1 through its native `DB` binding. See ADR 0016 / CLAUDE.md.',
+      'No Postgres connection vars. The Worker reaches D1 through its native `DB` binding. See ADR 0016 / AGENTS.md.',
   },
 ];
 
@@ -105,12 +105,12 @@ const NO_DARK_THEME = [
   {
     selector: `Literal[value=/${DARK_VARIANT}/], TemplateElement[value.raw=/${DARK_VARIANT}/]`,
     message:
-      'No `dark:` variants. Stage 1 ships one light theme (AECI-226). See CLAUDE.md "Light only (Stage 1)".',
+      'No `dark:` variants. Stage 1 ships one light theme (AECI-226). See AGENTS.md "Light only (Stage 1)".',
   },
   {
     selector: String.raw`Literal[value=/\.theme-dark\b/], TemplateElement[value.raw=/\.theme-dark\b/]`,
     message:
-      'No `.theme-dark` block. Stage 1 ships one light theme (AECI-226). See CLAUDE.md "Light only (Stage 1)".',
+      'No `.theme-dark` block. Stage 1 ships one light theme (AECI-226). See AGENTS.md "Light only (Stage 1)".',
   },
 ];
 
@@ -242,7 +242,7 @@ export const MIRROR_WRITE_EXEMPT = [
 ];
 
 /**
- * Decommissioned and forbidden dependencies (CLAUDE.md): Prisma / Accelerate and
+ * Decommissioned and forbidden dependencies (AGENTS.md): Prisma / Accelerate and
  * every pg adapter (ADR 0016 — the Worker reaches D1 natively), plus zone.js and
  * the two `@angular/core` symbols that would silently re-enable zone-based
  * change detection under the zoneless constraint.
