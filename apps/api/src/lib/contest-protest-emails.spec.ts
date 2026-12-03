@@ -389,7 +389,9 @@ describe('filing a protest (AECI-1205)', () => {
 // ─── Submitting a contest (AECI-1942) ────────────────────────────────────────
 
 describe('submitting a contest (AECI-1942)', () => {
-  beforeEach(() => aeciAlert.mockClear());
+  beforeEach(() => {
+    aeciAlert.mockClear();
+  });
 
   const submittedRow = async () => {
     const [row] = await t.db.select().from(integrationFieldChallenges);

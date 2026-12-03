@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import {
   createPosthogClient,
@@ -60,7 +60,7 @@ function makeEnv(overrides: Partial<PosthogEnv> = {}): PosthogEnv {
 }
 
 function makeCtx(): {
-  ctx: { waitUntil: ReturnType<typeof vi.fn> };
+  ctx: { waitUntil: Mock<(promise: Promise<unknown>) => void> };
   promises: Promise<unknown>[];
 } {
   const promises: Promise<unknown>[] = [];

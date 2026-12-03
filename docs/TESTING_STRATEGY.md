@@ -1226,16 +1226,18 @@ Defined in `vitest.config.ts` `coverage.exclude`.
 ```json
 {
   "devDependencies": {
-    "vitest": "^2.0.0",
-    "@analogjs/vitest-angular": "latest",
-    "@testing-library/angular": "^17.0.0",
+    "vitest": "^4.1.12",
+    "@vitest/coverage-v8": "^4.1.12",
     "@playwright/test": "^1.64.1",
     "@axe-core/playwright": "^4.10.2",
-    "@lhci/cli": "latest",
-    "miniflare": "^3.0.0"
+    "@lhci/cli": "^0.16.1"
   }
 }
 ```
+
+Every workspace package runs the same Vitest major. `apps/web` has no `*.integration.spec.ts`
+yet, so it does not install `miniflare` (AECI-1933). Add `miniflare` as a dev dependency with
+the first spec that uses the §6.2 pattern.
 
 Playwright has a floor. CI runs on the `ubuntu-26.04` runner image, and Playwright supports Ubuntu
 26.04 from 1.61. Below that, `playwright install --with-deps chromium` fails and the e2e lane never

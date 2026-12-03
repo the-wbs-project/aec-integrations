@@ -10,7 +10,7 @@
 
 import { AdminDataQualityStatusSchema } from '@aeci/shared';
 import { asc, eq } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import {
   auditLog,
@@ -368,8 +368,8 @@ describe('scheduled (cron producer)', () => {
     const bindingMissingCalls = () =>
       vi.mocked(logToPosthog).mock.calls.filter((c) => c[3].message === BINDING_MISSING);
 
-    let info: ReturnType<typeof vi.spyOn>;
-    let warn: ReturnType<typeof vi.spyOn>;
+    let info: MockInstance<typeof console.info>;
+    let warn: MockInstance<typeof console.warn>;
     beforeEach(() => {
       info = vi.spyOn(console, 'info').mockImplementation(() => {});
       warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -379,7 +379,7 @@ describe('scheduled (cron producer)', () => {
       warn.mockRestore();
     });
 
-    const dispatchLines = (spy: ReturnType<typeof vi.spyOn>) =>
+    const dispatchLines = (spy: MockInstance<typeof console.info>) =>
       spy.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('scheduled: '));
 
     it('logs a queue-less job at info level on production, with no warning or error', async () => {

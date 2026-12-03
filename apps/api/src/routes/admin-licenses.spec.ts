@@ -15,7 +15,7 @@ import {
 } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import {
   agreementAcceptances,
@@ -36,6 +36,7 @@ import { requireAdmin, type AuthzVariables } from '../lib/authz';
 import { URL_NAMESPACE, uuidv5 } from '../lib/uuidv5';
 import type { DbFactory } from '../lib/handler-utils';
 import { recipientHash } from '../lib/hash';
+import type { FetchSeatEmails } from '../lib/vendor-seat-recipients';
 import { logToPosthog } from '../posthog';
 import { makeTestJwks, type TestJwks } from '../test/auth';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -79,12 +80,12 @@ const END = '2027-06-30';
 const END_ISO = '2027-06-30T00:00:00.000Z';
 
 let t: TestDb;
-let fetchSeatEmails: ReturnType<typeof vi.fn>;
+let fetchSeatEmails: Mock<FetchSeatEmails>;
 let sendGranted: ReturnType<typeof vi.fn>;
 let sendPending: ReturnType<typeof vi.fn>;
 let sendEnded: ReturnType<typeof vi.fn>;
-let queueSend: ReturnType<typeof vi.fn>;
-let queueSendBatch: ReturnType<typeof vi.fn>;
+let queueSend: Mock<(...a: unknown[]) => Promise<undefined>>;
+let queueSendBatch: Mock<(...a: unknown[]) => Promise<undefined>>;
 
 beforeEach(async () => {
   t = await makeTestDb();
