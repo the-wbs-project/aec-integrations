@@ -1,0 +1,162 @@
+# AEC Integrations — weekly production launch checks (AECI-2366).
+#
+# Runbook: docs/POST_LAUNCH_MONITORING.md §2, item 1. CI record: docs/CICD_PLAN.md §11a-quinquies.
+#
+# The launch-cutover runbook's §5 listed the signals that prove the site is still served the
+# way it was launched. The weekly pass used to re-check them by hand. This job runs the ones a
+# runner can prove from outside, against the public production host:
+#
+#   1. Both Workers report the same build. /api/version is the API Worker, /_version the SSR
+#      Worker (AECI-92). scripts/verify-version.sh asserts both equal EXPECTED_SHA; here
+#      EXPECTED_SHA is whatever /api/version reports, so the check is "the two agree".
+#   2. /api/health answers {"ok":true,"db":"ok"} (scripts/verify-health.sh).
+#   3. The bare apex 301s to https://www.aecintegrations.com/ (ADR 0011 amendment 2026-07-05).
+#   4. The home page is indexable: 200, no `x-robots-tag: noindex`, canonical on www.
+#   5. robots.txt answers 200, does not block the site for every crawler, and names the www
+#      sitemap.
+#   6. sitemap.xml answers 200 with at least one <loc>, and every <loc> is on www.
+#
+# Uses no secrets. Production is public, so neither probe needs the Access service token;
+# verify-version.sh and verify-health.sh send it only when the env vars are set, and here
+# they are not. Plain curl is fine: the zone's scraper rule challenges curl only on
+# /products and /vendors (docs/waf-rate-limits.md §2), and no step here reads those paths.
+#
+# Each check is its own step and runs even when an earlier one failed, so one red run lists
+# every broken signal. The job fails if any step failed. Do not add continue-on-error: a check
+# that cannot fail is decoration (the same rule as posthog-liveness-sweep.yml).
+#
+# Each step retries 3 times, 20 s apart, before it fails. A promote in flight can leave the two
+# Workers on different builds for a minute, and one transient 5xx is not a finding.
+#
+# Triggers are `schedule` + `workflow_dispatch` only, and no event payload reaches a `run:`
+# block, so there is no injection surface here.
+
+name: launch-checks
+
+on:
+  schedule:
+    # Mondays 07:00 UTC. GitHub's cron uses Unix day-of-week (1 = Monday), unlike the
+    # Cloudflare crons in apps/api/wrangler.jsonc (1 = Sunday).
+    - cron: '0 7 * * 1'
+  workflow_dispatch: {}
+
+concurrency:
+  group: launch-checks
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  HOST: https://www.aecintegrations.com
+  APEX: https://aecintegrations.com
+
+jobs:
+  checks:
+    name: Production launch signals
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            scripts/verify-version.sh
+            scripts/verify-health.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Both Workers report the same build
+        if: ${{ !cancelled() }}
+        run: |
+          for attempt in 1 2 3; do
+            EXPECTED_SHA="$(curl -fsS --max-time 20 "$HOST/api/version" | jq -r '.sha // empty')" || EXPECTED_SHA=""
+            if [ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" != "unknown" ] \
+              && EXPECTED_SHA="$EXPECTED_SHA" bash scripts/verify-version.sh; then
+              exit 0
+            fi
+            echo "attempt $attempt: /api/version reported '${EXPECTED_SHA}'"
+            [ "$attempt" -lt 3 ] && sleep 20
+          done
+          echo "::error::/api/version and /_version on $HOST do not report the same build, or one is unreachable. A stale SSR or API deploy. Compare them on /admin/system."
+          exit 1
+
+      - name: API health (D1 answers)
+        if: ${{ !cancelled() }}
+        run: |
+          for attempt in 1 2 3; do
+            if bash scripts/verify-health.sh; then exit 0; fi
+            [ "$attempt" -lt 3 ] && sleep 20
+          done
+          echo "::error::$HOST/api/health is not {ok:true,db:ok}. See docs/runbooks/alerts.md \"High Worker error rate\"."
+          exit 1
+
+      - name: Apex redirects to www
+        if: ${{ !cancelled() }}
+        run: |
+          for attempt in 1 2 3; do
+            out="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}' "$APEX/")" || out=""
+            if [ "$out" = "301 $HOST/" ]; then
+              echo "apex ok: $out"
+              exit 0
+            fi
+            echo "attempt $attempt: apex answered '$out', expected '301 $HOST/'"
+            [ "$attempt" -lt 3 ] && sleep 20
+          done
+          echo "::error::$APEX/ does not 301 to $HOST/. The SSR Worker owns this redirect (apps/web/src/server-runtime.ts)."
+          exit 1
+
+      - name: Home page is indexable
+        if: ${{ !cancelled() }}
+        run: |
+          for attempt in 1 2 3; do
+            headers="$(mktemp)"
+            body="$(curl -sS --max-time 30 -D "$headers" "$HOST/")" || body=""
+            status="$(head -n 1 "$headers" | awk '{print $2}')"
+            noindex="$(grep -ci '^x-robots-tag:.*noindex' "$headers" || true)"
+            canonical="$(printf '%s' "$body" | grep -c "<link rel=\"canonical\" href=\"$HOST/\"" || true)"
+            if [ "$status" = "200" ] && [ "$noindex" = "0" ] && [ "$canonical" -ge 1 ]; then
+              echo "home ok: status=200, no noindex, canonical on www"
+              exit 0
+            fi
+            echo "attempt $attempt: status='$status' noindex_headers=$noindex canonical_tags=$canonical"
+            [ "$attempt" -lt 3 ] && sleep 20
+          done
+          echo "::error::$HOST/ is not indexable: it needs 200, no x-robots-tag noindex, and a canonical on www. Check ALLOW_INDEXING on aeci-web-production."
+          exit 1
+
+      - name: robots.txt allows crawling and names the sitemap
+        if: ${{ !cancelled() }}
+        run: |
+          for attempt in 1 2 3; do
+            robots="$(curl -fsS --max-time 20 "$HOST/robots.txt")" || robots=""
+            # The `User-agent: *` group must not hold a bare `Disallow: /`.
+            blocked="$(printf '%s\n' "$robots" | awk '
+              /^[Uu]ser-agent:/ { star = ($2 == "*") }
+              star && /^[Dd]isallow:[[:space:]]*\/[[:space:]]*$/ { n++ }
+              END { print n + 0 }')"
+            sitemap="$(printf '%s\n' "$robots" | grep -c "^Sitemap: $HOST/sitemap.xml" || true)"
+            if [ -n "$robots" ] && [ "$blocked" = "0" ] && [ "$sitemap" -ge 1 ]; then
+              echo "robots ok"
+              exit 0
+            fi
+            echo "attempt $attempt: fetched=$([ -n "$robots" ] && echo yes || echo no) blocked_for_all=$blocked sitemap_lines=$sitemap"
+            [ "$attempt" -lt 3 ] && sleep 20
+          done
+          echo "::error::$HOST/robots.txt is missing, blocks every crawler, or does not name $HOST/sitemap.xml."
+          exit 1
+
+      - name: sitemap.xml lists www URLs only
+        if: ${{ !cancelled() }}
+        run: |
+          for attempt in 1 2 3; do
+            sitemap="$(curl -fsS --max-time 60 "$HOST/sitemap.xml")" || sitemap=""
+            total="$(printf '%s' "$sitemap" | grep -o '<loc>[^<]*</loc>' | wc -l || true)"
+            offhost="$(printf '%s' "$sitemap" | grep -o '<loc>[^<]*</loc>' | grep -vc "^<loc>$HOST/" || true)"
+            if [ "$total" -gt 0 ] && [ "$offhost" = "0" ]; then
+              echo "sitemap ok: $total URLs, all on $HOST"
+              exit 0
+            fi
+            echo "attempt $attempt: urls=$total off_host=$offhost"
+            [ "$attempt" -lt 3 ] && sleep 20
+          done
+          echo "::error::$HOST/sitemap.xml is missing, empty, or lists a URL on another host. See docs/runbooks/alerts.md \"Sitemap is stale\"."
+          exit 1

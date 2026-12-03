@@ -1502,7 +1502,7 @@ describe('checkLandingCfCoverage', () => {
     const spec = CHECKS.find((c) => c.id === 'landing_cf_coverage');
     expect(spec).toBeDefined();
     // `error` would route this to the ERROR alert (POST_LAUNCH_MONITORING §1 row
-    // 5a). The column's only reader is the `/admin/audience` ASN breakdown, so a
+    // 1). The column's only reader is the `/admin/audience` ASN breakdown, so a
     // failure is a lost
     // attribute rather than an unusable day.
     expect(spec!.severity).toBe('warn');

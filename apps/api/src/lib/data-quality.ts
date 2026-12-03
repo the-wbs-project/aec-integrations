@@ -1409,7 +1409,7 @@ export async function checkArrivalCfCoverage(db: Db, now: Date): Promise<CheckFi
  *   split that no other figure is built on. A failure here is a lost attribute,
  *   not an invalidated number, and `warn` routes it to the
  *   dashboard and the digest rather than to an alert
- *   (`POST_LAUNCH_MONITORING.md` §1 row 5a). It still shows as *failing* on
+ *   (`POST_LAUNCH_MONITORING.md` §1 row 1). It still shows as *failing* on
  *   `GET /api/admin/system`, which is what AECI-876 asked for: `admin-status.ts`
  *   keys "failing" on `count > 0`, not on severity.
  * - **Thirty days and a minimum denominator**, per
