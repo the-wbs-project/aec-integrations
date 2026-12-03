@@ -21,7 +21,7 @@ import {
   type RemovalElectionResponse,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 
 import { getDb, type Db } from '../db/client';
 import { auditLog, billingAccounts, licenses, products } from '../db/schema';
@@ -69,15 +69,6 @@ const FIELD_COLUMN = {
   'description' | 'summary' | 'usefulness' | 'toolIntegrationsUrl' | 'apiDocsUrl'
 >;
 
-/** The scalar columns the audit trail can prove a vendor wrote, with their wire names
- *  (a vendor create's audit row lists wire names, not values). */
-const AUTHORED_COLUMNS = [
-  ['description', 'description'],
-  ['summary', 'summary'],
-  ['toolIntegrationsUrl', 'tool_integrations_url'],
-  ['apiDocsUrl', 'api_docs_url'],
-] as const;
-
 function utcDay(iso: string): number {
   const at = new Date(iso);
   return Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
@@ -114,73 +105,20 @@ async function electionClosesAt(
 }
 
 /** A vendor seat wrote it, and what is stored now is what that seat wrote (AECI-1912).
- *  The proof on the record is the hash in `vendor_authored_hashes`. Until the provenance
- *  backfill has run on every tier, the audit history counts too: a field either one
- *  proves qualifies. */
+ *  The proof is the hash in `vendor_authored_hashes`. The audit history no longer counts
+ *  (AECI-2333): the backfill moved it onto the record on every tier. */
 async function vendorAuthoredColumns(db: Db, productId: string): Promise<Set<string>> {
-  const [byHash, byAudit] = await Promise.all([
-    db.query.products
-      .findFirst({
-        columns: {
-          description: true,
-          summary: true,
-          toolIntegrationsUrl: true,
-          apiDocsUrl: true,
-          vendorAuthoredHashes: true,
-        },
-        where: eq(products.id, productId),
-      })
-      .then((row) => (row ? authoredColumnsByHash(row) : new Set<string>())),
-    vendorAuthoredColumnsFromAudit(db, productId),
-  ]);
-  return new Set<string>([...byHash, ...byAudit]);
-}
-
-/** The audit-history half of {@link vendorAuthoredColumns}. Read newest first, so a later
- *  edit by AECi or promote stops the field qualifying. Retire it once the backfill in
- *  `scripts/ops/2026-12-vendor-provenance-backfill/` has run on production: the audit
- *  rows it reads start to age out in late 2030 (ADR 0058). */
-async function vendorAuthoredColumnsFromAudit(db: Db, productId: string): Promise<Set<string>> {
-  const rows = await db
-    .select({ action: auditLog.action, after: auditLog.afterState, source: auditLog.metadata })
-    .from(auditLog)
-    .where(
-      and(
-        eq(auditLog.entityType, 'product'),
-        eq(auditLog.entityId, productId),
-        eq(auditLog.actorType, 'user'),
-        inArray(auditLog.action, ['product.updated', 'product.created']),
-      ),
-    )
-    .orderBy(desc(auditLog.createdAt), desc(auditLog.id));
-  const current = await db.query.products.findFirst({
+  const row = await db.query.products.findFirst({
     columns: {
       description: true,
       summary: true,
       toolIntegrationsUrl: true,
       apiDocsUrl: true,
+      vendorAuthoredHashes: true,
     },
     where: eq(products.id, productId),
   });
-  const authored = new Set<string>();
-  if (!current) return authored;
-  for (const [column, wire] of AUTHORED_COLUMNS) {
-    for (const row of rows) {
-      if ((row.source as { source?: unknown } | null)?.source !== AUDIT_SOURCE) continue;
-      const after = (row.after ?? {}) as Record<string, unknown>;
-      if (row.action === 'product.updated' && column in after) {
-        if (after[column] === current[column]) authored.add(column);
-        break;
-      }
-      // A vendor-created product (AECI-1424): the create row lists wire fields, no values.
-      const created = Array.isArray(after.fields) ? (after.fields as unknown[]) : [];
-      if (row.action === 'product.created' && (column === 'description' || column === 'summary')) {
-        if (created.includes(wire)) authored.add(column);
-        break;
-      }
-    }
-  }
-  return authored;
+  return row ? authoredColumnsByHash(row) : new Set<string>();
 }
 
 async function eligibleFields(db: Db, owned: OwnedProduct): Promise<RemovalElectionField[]> {
