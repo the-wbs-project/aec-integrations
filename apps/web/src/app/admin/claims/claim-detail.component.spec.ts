@@ -11,6 +11,10 @@
  * AECI-1276 adds the audit trail: it loads after the claim, refetches after a
  * note save, is skipped on 404/422, and fails soft without hiding the claim.
  *
+ * AECI-1947 adds the decision: the queue's Grant and Reject on this page, through
+ * the shared `<aec-claim-decision>`. Asserted here: the PATCH, the outcome shown
+ * after it, the nav badge, the refusals, and no controls on a decided claim.
+ *
  * **404 and 422 are asserted separately on purpose.** The API distinguishes an
  * unknown id from a `kind='correction'` id, and a page that collapsed both into
  * "not found" would send an operator looking for a row that exists.
@@ -31,6 +35,7 @@ import type {
   ClaimDuplicateSibling,
 } from '@aeci/shared';
 
+import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminClaimsApi } from './admin-claims-api';
 import { ClaimDetail } from './claim-detail';
 
@@ -103,6 +108,7 @@ interface ApiMock {
   getClaim: ReturnType<typeof vi.fn>;
   saveNotes: ReturnType<typeof vi.fn>;
   listAudit: ReturnType<typeof vi.fn>;
+  moderate: ReturnType<typeof vi.fn>;
 }
 
 const ADMIN_ID = '00000000-0000-4000-8000-0000000000aa';
@@ -151,6 +157,14 @@ function makeApiMock(
     saveNotes: vi.fn(async (_id: string, notes: string | null) =>
       structuredClone({ ...detail, admin_notes: notes }),
     ),
+    moderate: vi.fn(async (_id: string, input: { action: 'approve' | 'reject' }) => ({
+      request: {
+        ...structuredClone(detail),
+        status: input.action === 'approve' ? 'resolved' : 'rejected',
+        resolved_at: '2026-06-02T00:00:00.000Z',
+      },
+      grant: null,
+    })),
   };
 }
 
@@ -171,12 +185,13 @@ async function setup(api: ApiMock, id: string = CLAIM_ID) {
       },
     ],
   });
+  const store = TestBed.inject(AdminSummaryStore);
   const fixture = TestBed.createComponent(ClaimDetail);
   fixture.detectChanges();
   await fixture.whenStable();
   await settle();
   fixture.detectChanges();
-  return { fixture, api, el: fixture.nativeElement as HTMLElement };
+  return { fixture, api, store, el: fixture.nativeElement as HTMLElement };
 }
 
 function noteField(el: HTMLElement): HTMLTextAreaElement {
@@ -304,7 +319,7 @@ describe('ClaimDetail', () => {
     });
   });
 
-  // AECI-1420: the same red box the queue shows, with no Grant to disable here.
+  // AECI-1420: the same red box the queue shows, through the shared decision (AECI-1947).
   describe('account conflict box', () => {
     const OTHER = { id: 'v-other', slug: 'other-co', name: 'Other Co' };
 
@@ -316,10 +331,15 @@ describe('ClaimDetail', () => {
       expect(box?.textContent).toContain('This address already holds a seat on');
       expect(box?.textContent).toContain('Other Co');
       expect(box?.textContent).toContain('Reject it.');
-      expect(box?.id).toBe('claim-account-conflict');
+      expect(box?.id).toBe(`claim-account-conflict-${CLAIM_ID}`);
       expect(
         box?.querySelector('[data-testid="claim-account-conflict-vendor"]')?.getAttribute('href'),
       ).toBe('/admin/vendors/v-other');
+      // Grant is blocked and points at the box; Reject stays enabled (the queue's rule).
+      const grant = buttonByText(el, 'Grant vendor account');
+      expect(grant.disabled).toBe(true);
+      expect(grant.getAttribute('aria-describedby')).toContain(box?.id);
+      expect(buttonByText(el, 'Reject').disabled).toBe(false);
     });
 
     it('says a site admin account cannot hold a vendor seat', async () => {
@@ -730,6 +750,158 @@ describe('ClaimDetail', () => {
     );
   });
 
+  // ── Decision (AECI-1947) ───────────────────────────────────────────────────
+  describe('decision (AECI-1947)', () => {
+    async function decide(
+      ctx: Awaited<ReturnType<typeof setup>>,
+      opener: string,
+      confirm: string,
+      reason?: string,
+    ): Promise<void> {
+      buttonByText(ctx.el, opener).click();
+      ctx.fixture.detectChanges();
+      await settle();
+      if (reason !== undefined) {
+        const field = ctx.el.querySelector<HTMLTextAreaElement>(`#claim-reason-${CLAIM_ID}`)!;
+        field.value = reason;
+        field.dispatchEvent(new Event('input'));
+        ctx.fixture.detectChanges();
+      }
+      buttonByText(ctx.el, confirm).click();
+      await settle();
+      ctx.fixture.detectChanges();
+      await settle();
+      ctx.fixture.detectChanges();
+    }
+
+    it('offers the queue controls on an open claim, described by the heading', async () => {
+      const { el } = await setup(makeApiMock(makeDetail()));
+      const grant = buttonByText(el, 'Grant vendor account');
+      expect(grant.disabled).toBe(false);
+      expect(grant.getAttribute('aria-describedby')).toBe('admin-claim-heading');
+      expect(buttonByText(el, 'Reject').getAttribute('aria-describedby')).toBe(
+        'admin-claim-heading',
+      );
+      expect(el.querySelector('[data-testid="claim-detail-outcome"]')).toBeNull();
+    });
+
+    it('grants through the confirm step, then shows the outcome and no controls', async () => {
+      const detail = makeDetail();
+      const api = makeApiMock(detail);
+      const ctx = await setup(api);
+      ctx.store.seed({ claims: 3 });
+      api.getClaim.mockResolvedValueOnce(
+        makeDetail({ status: 'resolved', granted: true, resolved_at: '2026-06-02T00:00:00.000Z' }),
+      );
+      await decide(ctx, 'Grant vendor account', 'Confirm grant');
+
+      expect(api.moderate).toHaveBeenCalledWith(CLAIM_ID, { action: 'approve' });
+      const outcome = ctx.el.querySelector<HTMLElement>('[data-testid="claim-detail-outcome"]');
+      expect(outcome?.textContent).toContain('Approved. A vendor account was granted.');
+      expect(document.activeElement).toBe(outcome);
+      const labels = [...ctx.el.querySelectorAll('button')].map((b) => b.textContent?.trim());
+      expect(labels).not.toContain('Grant vendor account');
+      expect(labels).not.toContain('Reject');
+      expect(ctx.el.querySelector('[role="status"]')?.textContent).toContain('Free plan');
+      // The open-claims badge ticks down, as the queue's does.
+      expect(ctx.store.pendingClaims()).toBe(2);
+      // The claim and its trail reload, so the decision row shows.
+      expect(api.getClaim).toHaveBeenCalledTimes(2);
+      expect(api.listAudit).toHaveBeenCalledTimes(2);
+    });
+
+    it('rejects with the optional internal reason', async () => {
+      const api = makeApiMock(makeDetail());
+      const ctx = await setup(api);
+      api.getClaim.mockResolvedValueOnce(makeDetail({ status: 'rejected' }));
+      await decide(ctx, 'Reject', 'Confirm rejection', '  Not the vendor.  ');
+      expect(api.moderate).toHaveBeenCalledWith(CLAIM_ID, {
+        action: 'reject',
+        reason: 'Not the vendor.',
+      });
+      expect(ctx.el.querySelector('[data-testid="claim-detail-outcome"]')?.textContent).toContain(
+        'Rejected.',
+      );
+    });
+
+    it('sends no reason when the field is left empty', async () => {
+      const api = makeApiMock(makeDetail());
+      const ctx = await setup(api);
+      await decide(ctx, 'Reject', 'Confirm rejection');
+      expect(api.moderate).toHaveBeenCalledWith(CLAIM_ID, { action: 'reject' });
+    });
+
+    it('leaves the badge alone when the claim was in review', async () => {
+      const api = makeApiMock(makeDetail({ status: 'in_review' }));
+      const ctx = await setup(api);
+      ctx.store.seed({ claims: 3 });
+      await decide(ctx, 'Reject', 'Confirm rejection');
+      expect(api.moderate).toHaveBeenCalled();
+      expect(ctx.store.pendingClaims()).toBe(3);
+    });
+
+    it('keeps the form and focuses the message on a 409 identity conflict', async () => {
+      const api = makeApiMock(makeDetail());
+      api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 409 }));
+      const ctx = await setup(api);
+      await decide(ctx, 'Grant vendor account', 'Confirm grant');
+      const alert = ctx.el.querySelector<HTMLElement>(`#claim-${CLAIM_ID}-failed`);
+      expect(alert?.getAttribute('role')).toBe('alert');
+      expect(alert?.textContent).toContain('already claims a different vendor');
+      expect(document.activeElement).toBe(alert);
+      expect(buttonByText(ctx.el, 'Confirm grant')).toBeTruthy();
+      expect(ctx.el.querySelector('[data-testid="claim-detail-outcome"]')).toBeNull();
+    });
+
+    it('shows the decision that won when someone else decided first, without decrementing', async () => {
+      const api = makeApiMock(makeDetail());
+      api.moderate.mockRejectedValueOnce(
+        new HttpErrorResponse({
+          status: 409,
+          error: { error: { code: 'CLAIM_ALREADY_DECIDED', message: 'decided' } },
+        }),
+      );
+      const ctx = await setup(api);
+      ctx.store.seed({ claims: 3 });
+      api.getClaim.mockResolvedValueOnce(makeDetail({ status: 'rejected' }));
+      await decide(ctx, 'Grant vendor account', 'Confirm grant');
+      expect(ctx.el.querySelector('[data-testid="claim-detail-outcome"]')?.textContent).toContain(
+        'Rejected.',
+      );
+      expect(ctx.el.querySelector('[role="status"]')?.textContent).toContain('already decided');
+      expect(ctx.store.pendingClaims()).toBe(3);
+    });
+
+    it.each([
+      ['resolved', { status: 'resolved' as const, granted: true }, 'Approved.'],
+      [
+        'resolved without a grant',
+        { status: 'resolved' as const, granted: false },
+        'Resolved without a grant.',
+      ],
+      ['rejected', { status: 'rejected' as const }, 'Rejected.'],
+    ])('a %s claim shows its outcome and no controls', async (_label, over, text) => {
+      const { el } = await setup(makeApiMock(makeDetail(over)));
+      expect(el.querySelector('[data-testid="claim-detail-outcome"]')?.textContent).toContain(text);
+      const labels = [...el.querySelectorAll('button')].map((b) => b.textContent?.trim());
+      expect(labels).not.toContain('Grant vendor account');
+      expect(labels).not.toContain('Reject');
+    });
+
+    it('shows the connector flag and the owner routing beside the controls, as the queue does', async () => {
+      const { el } = await setup(
+        makeApiMock(
+          makeDetail({
+            is_pure_connector_vendor: true,
+            routed_to_owners_at: '2026-06-01T00:00:00.000Z',
+          }),
+        ),
+      );
+      expect(el.querySelector('[data-testid="claim-connector-flag"]')).not.toBeNull();
+      expect(el.querySelector('[data-testid="claim-owner-routed"]')).not.toBeNull();
+    });
+  });
+
   describe('structural a11y', () => {
     it('keeps heading order h2 → h3 with no skips, one h3 per panel (AECI-2111)', async () => {
       const { el } = await setup(makeApiMock(makeDetail({ duplicate_siblings: [makeSibling()] })));
@@ -737,6 +909,7 @@ describe('ClaimDetail', () => {
       expect([...el.querySelectorAll('h3')].map((h) => h.textContent?.trim())).toEqual([
         'Claim',
         'Verification signals',
+        'Decision',
         'Operator note',
         'Duplicate signal',
         'Audit trail',

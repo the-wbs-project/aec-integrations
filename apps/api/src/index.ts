@@ -881,16 +881,20 @@ authAdmin.get('/api/admin/requests', requireAdmin(), createAdminRequestsListHand
 // Phase 6.6 / AECI-213: wire the real site → Linear sync (issue transition +
 // comment + site-originated `workflow_transition`) into the resolve/reject seam.
 // `pushRequestResolutionToLinear` is a silent no-op without `LINEAR_API_KEY`.
+// AECI-1950: a decision write, so `rateLimit('write')` after the guard, like every
+// other admin decision route (`docs/waf-rate-limits.md` §6.2).
 authAdmin.patch(
   '/api/admin/requests/:id',
   requireAdmin(),
+  rateLimit('write'),
   createModerateRequestHandler(getDb, pushRequestResolutionToLinear),
 );
 // AECI-1705 removed the listing request queue (`GET` and `PATCH
 // /api/admin/listing-requests`). The `listing-request-alert` email is the record.
 // AECI-1377 (§4.7.6): the product request queue on /admin/requests. A decision is
 // one batch with a race sentinel, its audit row and the vendor's portal row; the
-// decision email goes after commit. No limiter, like the requests PATCH above.
+// decision email goes after commit. The PATCH is limited like the requests PATCH
+// above (AECI-1950); the GET is a read and never is.
 authAdmin.get(
   '/api/admin/product-requests',
   requireAdmin(),
@@ -899,6 +903,7 @@ authAdmin.get(
 authAdmin.patch(
   '/api/admin/product-requests/:id',
   requireAdmin(),
+  rateLimit('write'),
   createDecideProductRequestHandler(),
 );
 // AECI-1373 (E4.4, ADMIN_PANEL_SPEC.md §5.17): early-unassign requests, the fourth
@@ -930,17 +935,26 @@ authAdmin.get('/api/admin/claims/:id/audit', requireAdmin(), createAdminClaimAud
 authAdmin.get('/api/admin/audit', requireAdmin(), createAdminAuditLogHandler());
 // Stage 2 / AECI-739: the operator note (§5.2 step 6) — a sub-resource, not a third
 // `ModerateClaimSchema.action`, because a note changes no status and is writable at
-// all four of them. One `db.batch` carrying the UPDATE + its audit row.
-authAdmin.patch('/api/admin/claims/:id/notes', requireAdmin(), createSaveClaimNotesHandler());
+// all four of them. One `db.batch` carrying the UPDATE + its audit row. A write, so
+// `rateLimit('write')` after the guard (AECI-1950).
+authAdmin.patch(
+  '/api/admin/claims/:id/notes',
+  requireAdmin(),
+  rateLimit('write'),
+  createSaveClaimNotesHandler(),
+);
 // Stage 2 / AECI-519: the claim → verified-account grant. `resolveClaimantIdentity`
 // reports `unavailable` (→503) wherever `SUPABASE_SERVICE_ROLE_KEY` is absent, which
 // is local dev (CI pushes it on staging, demo and production).
 // AECI-528 injects the real claim-decision email sender (`sendClaimDecisionEmail`,
 // `lib/email.ts`) into the post-commit seam; it fail-opens to `'skipped'` without
 // `RESEND_API_KEY`/`EMAIL_FROM`.
+// AECI-1950: a decision write, so `rateLimit('write')` after the guard. Since
+// AECI-1947 both `/admin/claims` and `/admin/claims/:id` call it.
 authAdmin.patch(
   '/api/admin/claims/:id',
   requireAdmin(),
+  rateLimit('write'),
   createModerateClaimHandler(
     getDb,
     resolveClaimantIdentity,
@@ -1390,10 +1404,12 @@ authAdmin.get('/api/admin/users/:id/audit', requireAdmin(), createAdminUserAudit
 // `workflow_instances` row (that CHECK is closed, §1.2) and NO cache purge: only the
 // uncacheable /admin surface reads `connector_catalogs`. The flag is reversible; what is
 // one-way is the DATA direction, which the promote refusal delivers. Grants no seat
-// (`STAGE_2_SPEC.md` §8.9(2)/(3)).
+// (`STAGE_2_SPEC.md` §8.9(2)/(3)). A write, so `rateLimit('write')` after the guard
+// (AECI-1950).
 authAdmin.patch(
   '/api/admin/connector-catalogs/:id',
   requireAdmin(),
+  rateLimit('write'),
   createSetConnectorCatalogManagementHandler(),
 );
 // AECI-722: the connector admin surface (§5.9), five GETs over the connector tables.
@@ -1430,9 +1446,11 @@ authAdmin.get(
 // the exact complement of the promote refusal, so the sync and this route never write
 // the same row. Audit row in the same batch (filed under the catalogue), purge of the
 // reach line's `product:*` tags post-commit. The seat holder's twin is on `authVendor`.
+// A write, so `rateLimit('write')` after the guard (AECI-1950).
 authAdmin.patch(
   '/api/admin/connector-stub-mappings/:id',
   requireAdmin(),
+  rateLimit('write'),
   createAdminUpdateConnectorStubMappingHandler(),
 );
 // Admin panel reads (AECI-574 onward). Pure reads: no audit row, no `rateLimit()`.
@@ -1446,11 +1464,10 @@ authAdmin.get('/api/admin/audience', requireAdmin(), createAdminAudienceHandler(
 authAdmin.get('/api/admin/feedback', requireAdmin(), createAdminFeedbackHandler());
 authAdmin.get('/api/admin/subscribers', requireAdmin(), createAdminSubscribersHandler());
 
-// §5.11 / AECI-946 — the Google re-crawl worklist. The GET is a plain admin read;
-// the DELETE is the Done button and carries NO `rateLimit()`, matching every other
-// `requireAdmin()` write (`waf-rate-limits.md` §6.2: hand-granted role, no
-// anonymous path, and every write audits in-batch — a limiter would only risk
-// 429-ing the burst this screen exists to support).
+// §5.11 / AECI-946 — the Google re-crawl worklist. The GET is a plain admin read.
+// The DELETE is the Done button. Since AECI-1950 it carries `rateLimit('write')` after
+// the guard, like every other admin write (`waf-rate-limits.md` §6.2). The bucket is 30
+// per 60 s per admin, well above one operator working down the list.
 authAdmin.get('/api/admin/reindex', requireAdmin(), createAdminReindexListHandler());
 // AECI-1188 — the submission history. A read: no audit row, no `rateLimit()`. The
 // literal path never meets `/:id`, which is registered for DELETE only.
@@ -1459,7 +1476,12 @@ authAdmin.get(
   requireAdmin(),
   createAdminReindexSubmissionsHandler(),
 );
-authAdmin.delete('/api/admin/reindex/:id', requireAdmin(), createClearReindexRowHandler());
+authAdmin.delete(
+  '/api/admin/reindex/:id',
+  requireAdmin(),
+  rateLimit('write'),
+  createClearReindexRowHandler(),
+);
 // §5.24 / AECI-818, AECI-823 — the search console, Panels 1 to 3. Three READS: no
 // audit row, no `rateLimit()` (ADR 0026, reads are never limited).
 authAdmin.get('/api/admin/seo/queue', requireAdmin(), createAdminSeoQueueHandler());
