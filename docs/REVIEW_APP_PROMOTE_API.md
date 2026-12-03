@@ -306,7 +306,7 @@ Omit it entirely for a vendor-only / integration-only push (§3.5). When present
 | `extensionOf` | `{ supabaseId }[]` | — | Host products this product is built within. **Must use `supabaseId`** (hosts are promoted separately). Like the other join sets, the stored hosts are **replaced** to match what you send, so omitting it clears them. Since AECI-710 the hosts render publicly ("Built within {host}", and the host's Extensions section, `STAGE_1_5_SPEC.md` §13.3b), and the post-commit purge also invalidates each named host's page. An extension is never an integration: do not also send an `integrations` edge between it and its host (review-side rubric I3). |
 | `lastReviewedAt` | ISO-8601 string \| null | — | **The review signal (AECI-616).** Refused on a vendor-maintained record (§3.6a). Send ONLY when a human actually re-checked this record. **Omitting it leaves the stored value untouched.** See §3.6. |
 | `description`, `website`, `toolIntegrationsUrl`, `apiDocsUrl`, `logoUrl` | string \| null | — | |
-| `summary` | string \| null | — | **AECI-2198.** The one-line summary the product hero shows. **Omitting it leaves the stored value untouched**, and `null` clears it. Promote trims it, collapses every run of whitespace (line breaks included) to one space, and stores an empty result as `null`. Over **155** characters after that, the whole payload is refused with `400 VALIDATION_FAILED` before any job starts, as for any other field violation. It is never truncated. `NULL` makes the hero show the clamped first paragraph of `description`. The review app does not send it yet (a `REVIEW -` issue). |
+| `summary` | string \| null | — | **AECI-2198.** The one-line summary the product hero shows. **Omitting it leaves the stored value untouched**, and `null` clears it. Promote trims it, collapses every run of whitespace (line breaks included) to one space, and stores an empty result as `null`. Over **155** characters after that, the whole payload is refused with `400 VALIDATION_FAILED` before any job starts, as for any other field violation. It is never truncated. `NULL` makes the hero show the clamped first paragraph of `description`. The review app sends it since AECI-2200 (2026-12-01). It also comes back to you in the §4d ownership mirror (AECI-2201). |
 | `hasApiDocs` | boolean | — | **Accepted and ignored since AECI-534 (2026-11-09).** The column left the product, so a value is validated and then dropped. Stop sending it at your convenience; there is no lockstep deploy. |
 | `researchStatus` | `"pending"` \| `"in_progress"` \| `"done"` \| `"blocked"` \| null | — | Stored. The admin catalog coverage page shows its distribution. |
 | `priorityTier` | `"tier_1"` … `"tier_5"` \| null | — | |
@@ -1630,10 +1630,12 @@ the content of every vendor-owned record, so the review app's copy becomes a rea
 mirror. The live producer sends it only where `REVIEW_APP_MIRROR_SCHEMA` is `"2"` (below).
 Production sends v2 since AECI-1455 (2026-10-27). Staging, demo and local send v1.
 
-**`products.summary` (AECI-2198) is not in the mirror yet.** The v2 product
-content key list is required on the wire, so the review app's receiver must accept the
-key before the producer sends it. Until that `REVIEW -` issue ships and the AECi follow-up
-adds the key, the mirror's copy of a vendor-owned product omits its summary.
+**`products.summary` joined the v2 product content in AECI-2201.** The review app's
+receiver accepted the key first (AECI-2200, deployed 2026-12-01). The receiver treats it as
+optional. The live app always sends it, `null` when the column is empty, like every other
+content key. Adding it moved every owned vendor's `recordHash`. So the production promote
+that carries AECI-2201 needs the full ownership re-send before the next 04:00 UTC run
+(`docs/environments.md`, "After the promote").
 
 This is the one call that runs the other way. Everything above is the review app calling
 AECi. Here the AECi API Worker calls the review app, to say who owns one vendor's records
@@ -1776,7 +1778,7 @@ v2 (production only today) needs a full `ops:backfill-ownership-sync` after the 
 before the next 04:00 UTC run, or `review_mirror_drift` pages. `ownershipType` is not mirrored. A vendor's
 ownership reaches you as the derived `publicPrivate`.
 
-**Product content.** `name`, `productRole`, `description`, `website`, `toolIntegrationsUrl`,
+**Product content.** `name`, `productRole`, `description`, `summary`, `website`, `toolIntegrationsUrl`,
 `apiDocsUrl`, `logoUrl`, `usefulness`, `categories`, `audiences`, `phases`, `trades`
 (slugs), `lastReviewedAt`, and live-only `slug`, `maintainedBy` and `versions`
 (`[{ label, releasedAt, sunsetAt }]` in release order).
