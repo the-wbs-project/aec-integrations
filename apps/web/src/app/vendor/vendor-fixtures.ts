@@ -544,6 +544,9 @@ export const VENDOR_ME_CONNECTOR_SEAT_FIXTURE: VendorMeResponse = withProductPla
       has_connector_catalog: true,
       // AECI-2206: handed to the vendor, so the Catalog tab shows.
       connector_catalog_managed_by: 'vendor',
+      // AECI-2345: a connector is in no platform family, so it has no Data tab.
+      data_object_slugs: [],
+      modules: [],
       integration_count: 0,
       review_count: 0,
     },
