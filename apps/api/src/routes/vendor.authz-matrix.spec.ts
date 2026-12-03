@@ -155,6 +155,7 @@ import {
   createVendorSeatsHandler,
 } from './vendor';
 import { createListVendorProductConnectorsHandler } from './vendor-connectors';
+import { createVendorSharedIntegrationsHandler } from './vendor-shared-integrations';
 import { createListVendorDeliveredPairsHandler } from './vendor-delivered-pairs';
 import { createListVendorNotificationsHandler } from './vendor-notifications';
 import {
@@ -497,6 +498,12 @@ function makeApp() {
     '/api/vendor/products/:id/connectors',
     requireVendor(guard),
     createListVendorProductConnectorsHandler(t.factory),
+  );
+  // AECI-2345, registered where `index.ts` registers it.
+  app.get(
+    '/api/vendor/products/:id/shared-integrations',
+    requireVendor(guard),
+    createVendorSharedIntegrationsHandler(t.factory),
   );
   // AECI-2045, registered where `index.ts` registers it.
   app.get(
@@ -965,6 +972,7 @@ const ROUTES: ReadonlyArray<{ path: string; method: string; body?: unknown; ok?:
   },
   { path: `/api/vendor/products/${PRODUCT_A}/versions`, method: 'GET' },
   { path: `/api/vendor/products/${PRODUCT_A}/connectors`, method: 'GET' },
+  { path: `/api/vendor/products/${PRODUCT_A}/shared-integrations`, method: 'GET' },
   { path: `/api/vendor/products/${PRODUCT_A}/delivered-pairs`, method: 'GET' },
   {
     path: `/api/vendor/products/${PRODUCT_A}/versions`,
@@ -1874,6 +1882,16 @@ describe('/api/vendor/* — cross-vendor isolation', () => {
     );
     expect(status).toBe(200);
     expect(body.pairs).toEqual([]);
+  });
+
+  it('GET /shared-integrations on another vendor’s product → 404, even with a bad slug (AECI-2345)', async () => {
+    const { status, body } = await call(
+      `/api/vendor/products/${PRODUCT_B}/shared-integrations?data_object_slugs=NOT%20A%20SLUG`,
+      'GET',
+      SEAT_A,
+    );
+    expect(status).toBe(404);
+    expect(body.error.code).toBe(ApiErrorCode.NOT_FOUND);
   });
 
   it('GET /connectors on another vendor’s product → 404 (AECI-1013)', async () => {

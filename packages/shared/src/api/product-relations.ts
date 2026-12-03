@@ -99,3 +99,50 @@ export type DataObjectTermRef = z.infer<typeof DataObjectTermRefSchema>;
  */
 export const DATA_OBJECT_LIST_REFUSAL_REASONS = ['no_family', 'unknown', 'platform_wide'] as const;
 export type DataObjectListRefusalReason = (typeof DATA_OBJECT_LIST_REFUSAL_REASONS)[number];
+
+// ─── GET /api/vendor/products/:id/shared-integrations (AECI-2345, §14.7b) ─────
+
+/**
+ * One "Through {platform}" row as the vendor portal names it: the integration, the
+ * record it is filed on (the platform or a sibling), its partner, and the held data
+ * objects it matched on (§14.8 step 6), in vocabulary order. Every product named here
+ * is one the public page shows, because the read reuses the lane's SQL.
+ */
+export const VendorSharedRowSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().min(1),
+  filed_on: VendorRelatedProductSchema,
+  partner: VendorRelatedProductSchema,
+  data_objects: z.array(DataObjectTermRefSchema),
+});
+export type VendorSharedRow = z.infer<typeof VendorSharedRowSchema>;
+
+/** A row ruling 10 hid, with the module's own row to the same partner that hid it. */
+export const VendorHiddenSharedRowSchema = VendorSharedRowSchema.extend({
+  /** The id of the module's direct row (either delivered-tier table). Its partner is
+   *  this row's partner, and it is filed on the module. */
+  hidden_by_integration_id: z.string().uuid(),
+});
+export type VendorHiddenSharedRow = z.infer<typeof VendorHiddenSharedRowSchema>;
+
+/**
+ * The read's response. `platform` is `null` when the product is not a module of a
+ * visible platform, and then every list is empty. `preview` is set only when the
+ * request named a staged list: the rows that list would add to the lane and the rows
+ * it would drop from it, against the stored list. Nothing is written.
+ */
+export const VendorSharedIntegrationsResponseSchema = z.object({
+  platform: VendorRelatedProductSchema.nullable(),
+  shown: z.array(VendorSharedRowSchema),
+  hidden: z.array(VendorHiddenSharedRowSchema),
+  preview: z
+    .object({
+      data_object_slugs: z.array(z.string()),
+      added: z.array(VendorSharedRowSchema),
+      removed: z.array(VendorSharedRowSchema),
+    })
+    .nullable(),
+});
+export type VendorSharedIntegrationsResponse = z.infer<
+  typeof VendorSharedIntegrationsResponseSchema
+>;

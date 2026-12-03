@@ -36,8 +36,18 @@ export interface PlatformSharedRowsInput {
    * The module's direct rows: everything in its `integrations_as_source` and
    * `integrations_as_target`, both delivered-tier tables (§14.8 step 7).
    */
-  directRows: readonly ProductIntegrationItem[];
+  directRows: readonly DirectRowEnds[];
 }
+
+/**
+ * What step 7 reads of a direct row: its id and both endpoint ids. Product detail passes
+ * whole `ProductIntegrationItem`s. The vendor's shared-integrations read (AECI-2345)
+ * passes the ids alone, from both delivered-tier tables.
+ */
+export type DirectRowEnds = Pick<ProductIntegrationItem, 'id'> & {
+  source: { id: string };
+  target: { id: string };
+};
 
 /** A matched row that ruling 10 hid, with the direct row that hid it. */
 export interface HiddenSharedRow {

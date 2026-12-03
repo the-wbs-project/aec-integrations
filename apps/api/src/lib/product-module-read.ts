@@ -143,6 +143,7 @@ function sharedSideWhere(
   productId: string | SQL,
   filedOn: EndpointColumn,
   partner: EndpointColumn,
+  heldDataObjectIds?: readonly string[],
 ): SQL {
   const platforms = () => platformIdsOf(db, productId);
   const siblings = () => siblingIdsOf(db, productId);
@@ -166,11 +167,55 @@ function sharedSideWhere(
         .where(
           and(
             eq(claims.integrationId, integrations.id),
-            inArray(claims.dataObjectId, heldDataObjectIdsOf(db, productId)),
+            // The stored effective list, or (the vendor preview, AECI-2345) the ids the
+            // caller names. Either way TypeScript's step 6 decides.
+            heldDataObjectIds
+              ? inArray(claims.dataObjectId, [...heldDataObjectIds])
+              : inArray(claims.dataObjectId, heldDataObjectIdsOf(db, productId)),
           ),
         ),
     ),
   ) as SQL;
+}
+
+/**
+ * The lane's two superset statements (§14.8), one per side. Product detail takes them
+ * through {@link productModuleQueries}. The vendor's shared-integrations read
+ * (AECI-2345, §14.7b) takes them directly, with `heldDataObjectIds` naming every term
+ * it will match on: the stored effective list, plus a staged list for the save-time
+ * preview. At most the vocabulary's size, so the bound parameters stay under D1's 100.
+ */
+export function platformSharedCandidateQueries(
+  db: Db,
+  productId: string | SQL,
+  heldDataObjectIds?: readonly string[],
+) {
+  // Filed on the source: the partner is the target, and only it loads categories and
+  // its vendor, as on the direct relations (AECI-1781).
+  return {
+    sharedAsSource: db.query.integrations.findMany({
+      ...productDetailIntegrationConfig,
+      with: { ...productDetailIntegrationConfig.with, targetProduct: partnerProductLinkConfig },
+      where: sharedSideWhere(
+        db,
+        productId,
+        integrations.sourceProductId,
+        integrations.targetProductId,
+        heldDataObjectIds,
+      ),
+    }),
+    sharedAsTarget: db.query.integrations.findMany({
+      ...productDetailIntegrationConfig,
+      with: { ...productDetailIntegrationConfig.with, sourceProduct: partnerProductLinkConfig },
+      where: sharedSideWhere(
+        db,
+        productId,
+        integrations.targetProductId,
+        integrations.sourceProductId,
+        heldDataObjectIds,
+      ),
+    }),
+  };
 }
 
 /** The six statements. Unbounded on purpose, like the direct lists: a cap would render
@@ -217,28 +262,7 @@ export function productModuleQueries(db: Db, productId: string | SQL) {
           inArray(productDataObjects.productId, platformIdsOf(db, productId)),
         ),
       ),
-    // Filed on the source: the partner is the target, and only it loads categories and
-    // its vendor, as on the direct relations (AECI-1781).
-    sharedAsSource: db.query.integrations.findMany({
-      ...productDetailIntegrationConfig,
-      with: { ...productDetailIntegrationConfig.with, targetProduct: partnerProductLinkConfig },
-      where: sharedSideWhere(
-        db,
-        productId,
-        integrations.sourceProductId,
-        integrations.targetProductId,
-      ),
-    }),
-    sharedAsTarget: db.query.integrations.findMany({
-      ...productDetailIntegrationConfig,
-      with: { ...productDetailIntegrationConfig.with, sourceProduct: partnerProductLinkConfig },
-      where: sharedSideWhere(
-        db,
-        productId,
-        integrations.targetProductId,
-        integrations.sourceProductId,
-      ),
-    }),
+    ...platformSharedCandidateQueries(db, productId),
   };
 }
 
@@ -278,7 +302,7 @@ function toTerms(rows: readonly Term[]): { slug: string; name: string }[] {
 }
 
 /** A lane row, framed relative to the record it is filed on (§14.9). */
-function toShared(
+export function toShared(
   raw: RawProductIntegrationRow,
   filedOnIsSource: boolean,
   corrections: CorrectionsById,

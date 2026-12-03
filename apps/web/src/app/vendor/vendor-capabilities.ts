@@ -134,6 +134,7 @@ export function showsCatalogTab(product: CatalogueProductFields): boolean {
 export interface ProductFamilyFields {
   readonly module_of?: unknown;
   readonly modules?: readonly unknown[] | null;
+  readonly data_object_slugs?: readonly string[] | null;
 }
 
 /**
@@ -178,4 +179,13 @@ export function vendorIsCatalogueSeat(store: VendorPortalStore): Signal<boolean>
     const me = store.me();
     return me ? isCatalogueSeat(me.entitlement.status, me.products) : false;
   });
+}
+
+/**
+ * Does the product row show the Data tab (AECI-2345)? On a product in a family
+ * ({@link hasProductFamily}), and on one that still stores a list an unlink left
+ * behind, so its vendor can clear it.
+ */
+export function showsDataTab(product: ProductFamilyFields): boolean {
+  return hasProductFamily(product) || (product.data_object_slugs?.length ?? 0) > 0;
 }

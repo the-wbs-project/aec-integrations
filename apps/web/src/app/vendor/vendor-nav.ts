@@ -26,7 +26,7 @@
  */
 
 import {
-  hasProductFamily,
+  showsDataTab,
   showsCatalogTab,
   type CatalogueProductFields,
   type ProductFamilyFields,
@@ -124,7 +124,8 @@ export const VENDOR_PRODUCT_NAV_ITEMS: readonly VendorNavItem[] = [
   { path: 'audiences', label: $localize`:@@vendor.productNav.audiences:Audiences` },
   { path: 'phases', label: $localize`:@@vendor.productNav.phases:Phases` },
   // AECI-2345 (`STAGE_1_5_SPEC.md` §14.7): the data a module or a platform holds. Only
-  // on a product in a platform family ({@link hasProductFamily}).
+  // on a product in a platform family, or one still storing a leftover list
+  // ({@link showsDataTab}).
   { path: 'data', label: $localize`:@@vendor.productNav.data:Data` },
   { path: 'integrations', label: $localize`:@@vendor.productNav.integrations:Integrations` },
   // AECI-1179 (§11c.16): every product, every plan. A Free product reads its reviews too.
@@ -140,7 +141,7 @@ export const VENDOR_PRODUCT_NAV_ITEMS: readonly VendorNavItem[] = [
  *  whose `roles` exclude the product's `product_role`, minus the Catalog tab unless
  *  the product's catalogue has been handed to the vendor (AECI-2206, {@link showsCatalogTab}),
  *  and minus the Data tab unless the product is in a platform family (AECI-2345,
- *  {@link hasProductFamily}). A bare role string is read as a product with no kind, no
+ *  {@link showsDataTab}). A bare role string is read as a product with no kind, no
  *  catalogue and no family, so it has neither tab. */
 export function productNavItemsFor(
   product: (CatalogueProductFields & ProductFamilyFields) | string | null | undefined,
@@ -152,7 +153,7 @@ export function productNavItemsFor(
     (item) =>
       (!item.roles || (productRole != null && item.roles.includes(productRole))) &&
       (item.path !== 'catalogue' || showsCatalogTab(fields)) &&
-      (item.path !== 'data' || hasProductFamily(fields)),
+      (item.path !== 'data' || showsDataTab(fields)),
   );
 }
 
