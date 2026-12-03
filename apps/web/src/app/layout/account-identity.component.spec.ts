@@ -101,7 +101,7 @@ describe('AccountIdentity', () => {
   });
 
   it('falls back to an initial letter for a magic-link account with no photo', () => {
-    // The MAJORITY case, not an edge case: only Google sign-ins carry a photo.
+    // The MAJORITY case, not an edge case: only Google and LinkedIn sign-ins carry a photo.
     fullName.set(null);
     email.set('chris@example.com');
     const { root } = render();
@@ -110,6 +110,29 @@ describe('AccountIdentity', () => {
     const initial = root.querySelector('span[aria-hidden="true"]')!;
     expect(initial.textContent!.trim()).toBe('C');
     expect(initial.classList.contains('rounded-full')).toBe(true);
+  });
+
+  // AECI-2252: LinkedIn sends its photo as `picture`, which `AuthService` maps to avatarUrl.
+  it('shows a LinkedIn photo', () => {
+    avatarUrl.set('https://media.licdn.com/dms/image/v2/photo');
+    fullName.set('Pat Moore');
+    email.set('pat@example.com');
+    const { root } = render();
+    const img = root.querySelector('img')!;
+    expect(img.getAttribute('src')).toBe('https://media.licdn.com/dms/image/v2/photo');
+    expect(img.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(lines(root)).toEqual(['Pat Moore', 'pat@example.com']);
+  });
+
+  // AECI-2251: Microsoft sends a name but no photo, so the account shows its initial.
+  it('falls back to an initial letter for a Microsoft account, which has a name but no photo', () => {
+    avatarUrl.set(null);
+    fullName.set('Pat Moore');
+    email.set('pat@example.com');
+    const { root } = render();
+    expect(root.querySelector('img')).toBeNull();
+    expect(root.querySelector('span[aria-hidden="true"]')!.textContent!.trim()).toBe('P');
+    expect(lines(root)).toEqual(['Pat Moore', 'pat@example.com']);
   });
 
   it('promotes the email to the primary line and drops the second when there is no name', () => {

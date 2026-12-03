@@ -42,8 +42,8 @@ export type AuthenticatedUser = {
   /**
    * The identity provider's name for the user: the token's
    * `user_metadata.full_name`, else `user_metadata.name` (AECI-1296). Present
-   * only when one of them is a non-blank string. Google sign-ins carry it; a
-   * magic-link account usually does not. Informational: never an authorization
+   * only when one of them is a non-blank string. Google, Microsoft and LinkedIn
+   * sign-ins carry it; a magic-link account usually does not. Informational: never an authorization
    * input, and never written anywhere by the API. It only seeds a suggestion.
    */
   fullName?: string;

@@ -1,6 +1,7 @@
 /**
  * Browser-side Supabase auth entry points for the login page (AECI-194 /
- * Phase 5.3): magic-link email + Google OAuth, both redirecting back through
+ * Phase 5.3): magic-link email + Microsoft, LinkedIn and Google OAuth
+ * (AECI-2251 / AECI-2252), all redirecting back through
  * `/auth/callback?return=<path>` (the AECI-195 exchange surface).
  *
  * Uses `@supabase/ssr`'s `createBrowserClient` — NOT bare `supabase-js` — on
@@ -35,6 +36,19 @@ function hasSupabaseAuthCookie(): boolean {
   return /(?:^|;\s*)sb-[^=;]*-auth-token(?:\.\d+)?=/.test(document.cookie);
 }
 
+/** The Supabase OAuth providers the login page offers. */
+export type OAuthProvider = 'google' | 'azure' | 'linkedin_oidc';
+
+/** The method word each provider puts on the callback URL, for the
+ *  `aeci.auth.signin` metric (`server/routes/auth-callback.ts`). */
+export const OAUTH_METHOD = {
+  google: 'google',
+  azure: 'microsoft',
+  linkedin_oidc: 'linkedin',
+} as const satisfies Record<OAuthProvider, string>;
+
+type CallbackMethod = (typeof OAUTH_METHOD)[OAuthProvider] | 'magic_link';
+
 /** What a single cookie-derived session read yields. `email` is `null` when
  *  there's no session or the session carries no email claim. */
 export interface SessionSnapshot {
@@ -46,8 +60,9 @@ export interface SessionSnapshot {
    *  they are the same value. */
   readonly userId: string | null;
   /** The identity-provider profile photo (`user_metadata.avatar_url`), or `null`.
-   *  Only Google sign-ins carry one — a magic-link account has no photo at all,
-   *  which is the MAJORITY case, so every consumer must render an initial-letter
+   *  Google and LinkedIn sign-ins carry one. Microsoft sends none, and a
+   *  magic-link account has no photo at all, which is the MAJORITY case, so
+   *  every consumer must render an initial-letter
    *  fallback rather than treating the absence as an error (AECI-850). */
   readonly avatarUrl: string | null;
   /** The identity-provider display name (`user_metadata.full_name`/`name`), or
@@ -143,9 +158,9 @@ export class AuthService {
       signedIn: true,
       email: session.user.email ?? null,
       userId: session.user.id,
-      // Google sets `avatar_url`; some providers use `picture` instead. Reading
-      // both costs nothing and means the header does not silently lose the photo
-      // if a second provider is ever enabled.
+      // Google sets `avatar_url`. LinkedIn sets `picture` (and `name`, not
+      // `full_name`). Microsoft sets neither photo key, so its accounts show
+      // initials. Reading both pairs covers every provider we offer.
       avatarUrl: metadataString(metadata, 'avatar_url', 'picture'),
       fullName: metadataString(metadata, 'full_name', 'name'),
     };
@@ -214,16 +229,26 @@ export class AuthService {
   }
 
   /**
-   * Starts the Google OAuth flow — navigates the browser away to Google and
-   * back to `/auth/callback?return=<validated path>`. Resolves just before
-   * the redirect; throws on errors raised before navigation.
+   * Starts an OAuth flow (Google; Microsoft as Supabase's `azure`; LinkedIn as
+   * `linkedin_oidc`). Navigates the browser away to the provider and back to
+   * `/auth/callback?return=<validated path>`. Resolves just before the
+   * redirect; throws on errors raised before navigation.
+   *
+   * Scopes are `openid profile email` for every provider, which the Privacy
+   * Policy promises. Supabase asks Google and LinkedIn for those by default.
+   * For Azure it adds only `openid`, so `email profile` is passed here: a
+   * personal Microsoft account fails without `email`, and Microsoft sends no
+   * name without `profile`. Never read or keep `provider_token`.
    */
-  async signInWithGoogle(returnPath: string | null): Promise<void> {
+  async signInWithProvider(provider: OAuthProvider, returnPath: string | null): Promise<void> {
     const { error } = await (
       await this.requireClient()
     ).auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: this.callbackUrl(returnPath, 'google') },
+      provider,
+      options: {
+        redirectTo: this.callbackUrl(returnPath, OAUTH_METHOD[provider]),
+        ...(provider === 'azure' ? { scopes: 'email profile' } : {}),
+      },
     });
     if (error) throw error;
   }
@@ -249,7 +274,7 @@ export class AuthService {
    * `method` is carried so the callback can tag the `aeci.auth.signin` metric
    * by sign-in method (AECI-206) — it's observability only, never trusted.
    */
-  private callbackUrl(returnPath: string | null, method: 'magic_link' | 'google'): string {
+  private callbackUrl(returnPath: string | null, method: CallbackMethod): string {
     const url = new URL('/auth/callback', globalThis.location.origin);
     url.searchParams.set('return', safeReturnPath(returnPath));
     url.searchParams.set('method', method);

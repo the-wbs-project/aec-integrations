@@ -14,7 +14,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { z } from 'zod';
 
-import { AuthService } from './auth.service';
+import { AuthService, OAUTH_METHOD, type OAuthProvider } from './auth.service';
 import {
   type SignInMethod,
   readLastSignInMethod,
@@ -47,6 +47,7 @@ const MagicLinkSchema = z.object({
  */
 const CALLBACK_ERROR_CODES = [
   'link_invalid',
+  'provider_failed',
   'missing_code',
   'auth_not_configured',
   'profile_unavailable',
@@ -61,8 +62,9 @@ export function callbackErrorCode(raw: string | null): CallbackErrorCode | null 
 
 /**
  * `/auth/login` (AECI-194 / Phase 5.3) — the first user-facing auth surface:
- * magic-link email (Signal Forms, per ADR 0009) + Google OAuth, both
- * redirecting through `/auth/callback?return=<path>` (the AECI-195 exchange).
+ * magic-link email (Signal Forms, per ADR 0009) + Microsoft, LinkedIn and Google
+ * OAuth (AECI-2251 / AECI-2252), all redirecting through
+ * `/auth/callback?return=<path>` (the AECI-195 exchange).
  *
  * The `?return=` query param carries the visitor's pre-login location; it is
  * narrowed by `safeReturnPath` at this route boundary (and again inside
@@ -137,9 +139,11 @@ export class LoginPage {
   /**
    * Why `/auth/callback` bounced the visitor here, or `null` for a plain visit.
    * The template renders one notice per code:
-   * - `link_invalid` (AECI-1100): the magic link expired or was already used,
-   *   or the Google sign-in was cancelled. The common case: links expire, mail
-   *   scanners pre-open them, and people click twice.
+   * - `link_invalid` (AECI-1100): the magic link expired or was already used.
+   *   The common case: links expire, mail scanners pre-open them, and people
+   *   click twice.
+   * - `provider_failed` (AECI-2251): a Microsoft, LinkedIn or Google sign-in
+   *   came back failed. The person cancelled, or the account shared no email.
    * - `missing_code` (AECI-1100): the callback arrived without its sign-in code.
    * - `auth_not_configured` (AECI-1100): the server has no Supabase config. Same
    *   copy as the browser-side `unavailable()` notice, shown once.
@@ -177,8 +181,12 @@ export class LoginPage {
    */
   protected readonly lastMethod = signal<SignInMethod | null>(null);
 
-  /** Guards double-fires of the Google flow while the redirect is in flight. */
-  protected readonly googlePending = signal(false);
+  /**
+   * The OAuth provider whose redirect is in flight, or `null`. One signal for all
+   * three buttons: every one disables while any redirect is pending, so a second
+   * click cannot start a competing flow. The pending button shows "Redirecting…".
+   */
+  protected readonly oauthPending = signal<OAuthProvider | null>(null);
 
   /**
    * True while the silent-resume probe is in flight — see the class docblock.
@@ -264,17 +272,17 @@ export class LoginPage {
     });
   }
 
-  protected async onGoogle(): Promise<void> {
-    if (this.unavailable() || this.googlePending()) return;
+  protected async onOAuth(provider: OAuthProvider): Promise<void> {
+    if (this.unavailable() || this.oauthPending() !== null) return;
     this.submitFailed.set(false);
-    this.googlePending.set(true);
+    this.oauthPending.set(provider);
     try {
       // Written before the redirect: once it succeeds this page is gone.
-      writeLastSignInMethod('google');
-      await this.auth.signInWithGoogle(this.returnPath);
-      // Success = the browser is navigating away; keep the button disabled.
+      writeLastSignInMethod(OAUTH_METHOD[provider]);
+      await this.auth.signInWithProvider(provider, this.returnPath);
+      // Success = the browser is navigating away; keep the buttons disabled.
     } catch {
-      this.googlePending.set(false);
+      this.oauthPending.set(null);
       this.submitFailed.set(true);
     }
   }
