@@ -1009,10 +1009,11 @@ than the one you edited.
 
 ## Deployed Supabase Auth: Microsoft and LinkedIn providers (dashboard)
 
-> **Status, 2026-12-03 (AECI-2251, AECI-2252).** LinkedIn is **on** in the shared
-> project: `provider=linkedin_oidc` returned 302 on 2026-12-03. Microsoft is **not yet
-> on**: `provider=azure` returned 400 on 2026-12-03 while the Entra registration is
-> being done. Record the Microsoft date here when it flips.
+> **Status, 2026-12-03 (AECI-2251, AECI-2252).** Both providers are **on** in the shared
+> project. `provider=linkedin_oidc` and `provider=azure` both returned 302 on 2026-12-03.
+> Azure redirects to `login.microsoftonline.com/common`. Microsoft publisher verification
+> is **not yet done**: Entra answered "temporary problem with the service" on 2026-12-03,
+> so the consent screen still shows the app as unverified until it is retried.
 
 The login page offers Microsoft, LinkedIn and Google (`docs/AUTH_AND_RLS.md` §3.1c).
 Like Google, both new providers live in the Supabase dashboard of the one shared
@@ -1054,7 +1055,7 @@ registration), owned by The WBS Project tenant.
 
 | Secret | Expires | Rotation owner | Last rotated |
 |---|---|---|---|
-| Microsoft client secret | not yet created, record when the secret is created | Chris | n/a |
+| Microsoft client secret | 2027-12-03 (created 2026-12-03, 12 months). Renewal: AECI-2357, due 2027-11-13 | Chris | 2026-12-03 (first secret) |
 
 An expired secret turns Microsoft sign-in off with no deploy and no alert on the
 secret itself. It shows as a spike of `aeci.auth.signin{method:microsoft,reason:provider_failed}`
@@ -1099,7 +1100,7 @@ provider's consent screen and land back on `/auth/callback` with a session. Watc
 | Provider | Result | Date |
 |---|---|---|
 | `linkedin_oidc` | 302, on | 2026-12-03 |
-| `azure` | 400, off (Entra registration pending) | 2026-12-03 |
+| `azure` | 302, on | 2026-12-03 |
 
 ## Secrets
 
