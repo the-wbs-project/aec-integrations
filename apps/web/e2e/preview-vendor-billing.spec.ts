@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilAppStable } from './hydration';
 
@@ -15,7 +16,8 @@ import { untilAppStable } from './hydration';
  * the ended subscriptions opened, and Proposed products with each confirmation open.
  *
  * NOTHING IS PAID OR ACCEPTED. The preview's API is an in-page fake, so no request
- * leaves the page for billing. Even so, every Stripe host is aborted and every
+ * leaves the page for billing. Even so, the shared fixture (`fixtures.ts`) aborts every
+ * Stripe host with the rest of the outside world, and every
  * non-GET to `/api/vendor/billing*`, `/api/vendor/licen*`, `/api/vendor/license-grants*`
  * and `/api/vendor/proposals*` is refused with a 403, and no test presses "Continue to
  * Stripe", "Add subscriptions" (the dialog's submit), or a grant's "Accept".
@@ -25,19 +27,11 @@ const PROPOSALS = '/preview/vendor-dashboard/proposals';
 const WRITES = /\/api\/vendor\/(billing|licen|proposals)/;
 
 test.beforeEach(async ({ context }) => {
-  await context.route('**/*', (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    if (/stripe/i.test(url.hostname)) return route.abort();
-    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
-      if (WRITES.test(url.pathname) && req.method() !== 'GET') {
-        return route.fulfill({ status: 403, body: '{"error":{"code":"FORBIDDEN"}}' });
-      }
-      return route.continue();
-    }
-    if (/posthog/.test(url.hostname)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
+  await context.route(WRITES, (route) =>
+    route.request().method() === 'GET'
+      ? route.fallback()
+      : route.fulfill({ status: 403, body: '{"error":{"code":"FORBIDDEN"}}' }),
+  );
 });
 
 /** The dev-only fixture switcher is sticky and tall at 320px. Un-stick it. */

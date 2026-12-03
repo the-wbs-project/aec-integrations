@@ -359,16 +359,10 @@ function page<T>(data: T[], total = data.length): PaginatedResponse<T> {
 /**
  * Answer the three pages' browser-side reads with the rows above, and refuse every
  * other method (403), so a click can never change the local D1, reindex, write
- * Algolia, promote or send mail. PostHog is answered locally and any other outside
- * host is aborted.
+ * Algolia, promote or send mail. The shared fixture (`fixtures.ts`) keeps every
+ * outside host off the network.
  */
 export async function stubA3aCatalogOps(target: Page): Promise<void> {
-  await target.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.fallback();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
   await target.route(
     /\/api\/admin\/(connector-catalogs|connector-stub-mappings|reindex|vendors)(\/|\?|$)/,
     (route) => {

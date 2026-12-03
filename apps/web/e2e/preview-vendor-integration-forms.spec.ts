@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilAppStable } from './hydration';
 
@@ -18,21 +19,11 @@ import { untilAppStable } from './hydration';
  * us to add it", the owner edit form, the connector catalogue's match form, and "Add a
  * product". Since AECI-2132 also "Request a change" on a connector-delivered pair.
  *
- * Every request off the local stack is answered here: PostHog with an empty 200, the
- * rest aborted. Nothing is submitted.
+ * The shared fixture (`fixtures.ts`) keeps every request off the local stack. Nothing is submitted.
  */
 const PRODUCTS = '/preview/vendor-dashboard/products';
 const PROCORE = `${PRODUCTS}/summit-model-coordination/integrations/00000000-0000-4000-8000-000000005310`;
 const UNCLAIMED = `${PRODUCTS}/summit-field-issues/integrations/00000000-0000-4000-8000-000000005312`;
-
-test.beforeEach(async ({ context }) => {
-  await context.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.continue();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
-});
 
 /**
  * The dev-only fixture switcher is sticky and, at 320px, tall: it covers the page's

@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilAppStable } from './hydration';
 
@@ -16,20 +17,11 @@ import { untilAppStable } from './hydration';
  * - The save result is plain text in the bar, and the shell's one live region reads it.
  * - The facet editor shows the ticked terms as chips and holds its 10-term limit.
  *
- * Every request off the local stack is answered here: PostHog with an empty 200, the
- * rest aborted. The preview saves to an in-memory fake, never to an API.
+ * The shared fixture (`fixtures.ts`) keeps every request off the local stack. The
+ * preview saves to an in-memory fake, never to an API.
  */
 const PATH = '/preview/vendor-dashboard';
 const PRODUCT = `${PATH}/products/summit-model-coordination`;
-
-test.beforeEach(async ({ context }) => {
-  await context.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.continue();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
-});
 
 async function axeSerious(page: Page) {
   const result = await new AxeBuilder({ page })

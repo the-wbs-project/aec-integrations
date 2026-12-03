@@ -80,15 +80,16 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TRADE_PUBLISH_MIN_PRODUCTS } from '@aeci/shared';
-import { chromium, expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { isIgnorableConsole, waitForHydrationSettle } from './console-capture';
 import { E2E_BASE_URL as BASE_URL } from './base-url';
 import { untilAppStable } from './hydration';
 
 // `beforeAll` hooks don't receive the test-scoped fixtures, so the crawl takes
-// the origin from `./base-url` (the same source as the config) and launches its
-// own browser.
+// the origin from `./base-url` (the same source as the config) and opens its own
+// context on the worker's browser, which the shared fixture guards (`fixtures.ts`).
 
 // "≤ 3 hops": `/` is depth 0, header-nav indexes depth 1, details depth 2,
 // product-detail `TaxonomyBadge` links depth 3. We visit nodes up to depth 3
@@ -917,7 +918,7 @@ test.describe('internal-link graph — ≤3-hop reachability (AECI-64)', () => {
 
   let result: CrawlResult;
 
-  test.beforeAll(async () => {
+  test.beforeAll(async ({ browser }) => {
     // Cost is now bounded by page TYPE, not catalog size: the browser hydrates
     // only BROWSER_SAMPLE_PER_TYPE pages per type (reachability + console health
     // are per-type contracts), and every other discovered link is status-checked
@@ -931,7 +932,6 @@ test.describe('internal-link graph — ≤3-hop reachability (AECI-64)', () => {
     // materialise on the sampled pages; the lever for catalog growth is the
     // sample budget + HTTP sweep, not flakier settles.
     test.setTimeout(240_000);
-    const browser = await chromium.launch();
     const context = await browser.newContext({ baseURL: BASE_URL });
     try {
       const seed = await probeSeed(context.request);
@@ -939,7 +939,6 @@ test.describe('internal-link graph — ≤3-hop reachability (AECI-64)', () => {
       result = await crawlSite(page, context.request, seed, BASE_URL);
     } finally {
       await context.close();
-      await browser.close();
     }
     // Written before the assertions so the snapshot exists even if one fails.
     writeReport(result);

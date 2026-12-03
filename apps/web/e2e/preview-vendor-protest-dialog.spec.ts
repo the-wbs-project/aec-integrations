@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilAppStable } from './hydration';
 
@@ -10,8 +11,8 @@ import { untilAppStable } from './hydration';
  * draft and closes it, focus returns to the button that opened it, the next open starts
  * empty, and axe finds nothing serious with the dialog open, at 1440 and at 320.
  *
- * Driven on the ungated dev preview, so no vendor session is needed. Every request off
- * the local stack is answered here: PostHog with an empty 200, the rest aborted.
+ * Driven on the ungated dev preview, so no vendor session is needed. The shared
+ * fixture (`fixtures.ts`) keeps every request off the local stack.
  * Nothing is submitted.
  */
 const PROCORE =
@@ -19,15 +20,6 @@ const PROCORE =
 const DECLINED = '00000000-0000-4000-8000-000000005c14';
 const OPENER = `#vendor-protest-start-${DECLINED}`;
 const TITLE = 'Ask AEC Integrations to review this request';
-
-test.beforeEach(async ({ context }) => {
-  await context.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.continue();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
-});
 
 /** Click until the target shows: a click between SSR paint and hydration is dropped. */
 async function open(page: Page, trigger: string, shows: string): Promise<void> {

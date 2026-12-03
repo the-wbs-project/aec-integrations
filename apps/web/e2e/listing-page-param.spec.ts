@@ -11,7 +11,8 @@
  * order, so it holds on any seeded catalogue. A case self-skips when the
  * catalogue has too few pages.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilHydrated } from './hydration';
 
