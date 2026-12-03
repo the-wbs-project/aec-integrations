@@ -18,6 +18,8 @@ import {
   connectorStubs,
   integrations,
   licenses,
+  productDataObjects,
+  productExtensions,
   products,
   productTrades,
   productVendors,
@@ -703,6 +705,108 @@ describe('taxonomy_trades / product_trades (AECI-540)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Product relations (AECI-2343, `STAGE_1_5_SPEC.md` §14.3 and §14.4). The harness
+// applies the real migration files, so these assert the shipped DDL: the partial
+// unique index, the `kind` default, and both foreign-key actions of the data list.
+// ---------------------------------------------------------------------------
+describe('product relations: product_extensions.kind and product_data_objects (AECI-2343)', () => {
+  async function seedFamily(t: TestDb) {
+    await t.db.insert(products).values([
+      { id: 'plat', slug: 'procore', name: 'Procore' },
+      { id: 'plat2', slug: 'autodesk-forma', name: 'Autodesk Forma' },
+      { id: 'mod', slug: 'procore-quality-safety', name: 'Procore Quality & Safety' },
+    ]);
+    await t.db
+      .insert(taxonomyDataObjects)
+      .values({ id: 'd1', slug: 'inspections', name: 'Inspections', displayOrder: 10 });
+  }
+
+  it('defaults kind to extension, so pre-existing rows need no backfill', async () => {
+    const t = await makeTestDb();
+    await seedFamily(t);
+    await t.db.insert(productExtensions).values({ productId: 'mod', hostProductId: 'plat' });
+    const [row] = await t.db.select().from(productExtensions);
+    expect(row?.kind).toBe('extension');
+    t.dispose();
+  });
+
+  it('allows one module row per child and any number of extension rows', async () => {
+    const t = await makeTestDb();
+    await seedFamily(t);
+    await t.db
+      .insert(productExtensions)
+      .values({ productId: 'mod', hostProductId: 'plat', kind: 'module' });
+    // A second platform for the same module trips `product_extensions_module_key`.
+    await expect(
+      (async () =>
+        t.db
+          .insert(productExtensions)
+          .values({ productId: 'mod', hostProductId: 'plat2', kind: 'module' }))(),
+    ).rejects.toThrow();
+    // An extension row beside the module row is fine (§14.3).
+    await t.db
+      .insert(productExtensions)
+      .values({ productId: 'mod', hostProductId: 'plat2', kind: 'extension' });
+    expect(await t.db.select().from(productExtensions)).toHaveLength(2);
+    t.dispose();
+  });
+
+  it('carries no CHECK on kind: the enum lives in Zod, so a reserved kind needs no DDL', async () => {
+    const t = await makeTestDb();
+    const sqlText = (
+      t.raw
+        .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`)
+        .get('product_extensions') as { sql: string }
+    ).sql;
+    expect(sqlText).not.toMatch(/"?kind"?\s+IN\s*\(/i);
+    t.dispose();
+  });
+
+  it('cascades the product side and restricts the vocabulary side of product_data_objects', async () => {
+    const t = await makeTestDb();
+    await seedFamily(t);
+    await t.db.insert(productDataObjects).values({ productId: 'mod', dataObjectId: 'd1' });
+
+    const [row] = await t.db.query.products.findMany({
+      where: eq(products.id, 'mod'),
+      with: { productDataObjects: { with: { dataObject: true } } },
+    });
+    expect(row?.productDataObjects[0]?.dataObject.slug).toBe('inspections');
+
+    // The vocabulary is closed: deleting a term a list names fails loudly.
+    await expect(
+      (async () => t.db.delete(taxonomyDataObjects).where(eq(taxonomyDataObjects.id, 'd1')))(),
+    ).rejects.toThrow();
+
+    await t.db.delete(products).where(eq(products.id, 'mod'));
+    expect(await t.db.select().from(productDataObjects)).toHaveLength(0);
+    t.dispose();
+  });
+
+  it('pins every inbound foreign key of taxonomy_data_objects', async () => {
+    // Both children RESTRICT, so a recreate of `taxonomy_data_objects` fails rather than
+    // emptying them (`docs/migrations.md` §0). A CASCADE child here would make that
+    // recreate a silent data loss.
+    const t = await makeTestDb();
+    const inbound = t.raw
+      .prepare(
+        `SELECT m.name, f."from" AS col, f.on_delete AS onDelete
+           FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+          WHERE m.type = 'table'
+            AND m.name NOT LIKE 'sqlite_%'
+            AND f."table" = 'taxonomy_data_objects'
+          ORDER BY m.name, f."from"`,
+      )
+      .all();
+    expect(inbound).toEqual([
+      { name: 'claims', col: 'data_object_id', onDelete: 'RESTRICT' },
+      { name: 'product_data_objects', col: 'data_object_id', onDelete: 'RESTRICT' },
+    ]);
+    t.dispose();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Connector lane (AECI-714) — the constraints that exist ONLY in SQL.
 //
 // Everything here is unreachable from a Zod schema or a TypeScript type: partial
@@ -1361,6 +1465,8 @@ describe('connector lane (AECI-714)', () => {
       ['page_views', 'product_id', 'NO ACTION'],
       ['product_audiences', 'product_id', 'CASCADE'],
       ['product_categories', 'product_id', 'CASCADE'],
+      // AECI-2343 (0146): a module's or platform's data list goes with the product.
+      ['product_data_objects', 'product_id', 'CASCADE'],
       ['product_extensions', 'host_product_id', 'CASCADE'],
       ['product_extensions', 'product_id', 'CASCADE'],
       ['product_phases', 'product_id', 'CASCADE'],

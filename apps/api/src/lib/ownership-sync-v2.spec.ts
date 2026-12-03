@@ -22,6 +22,7 @@ import {
   integrationVendorLinks,
   ownershipSyncDeliveries,
   productCategories,
+  productDataObjects,
   productProposals,
   productTrades,
   productVendors,
@@ -297,6 +298,22 @@ describe('buildOwnershipRecordV2', () => {
       },
     });
     expect(mine.content).not.toHaveProperty('adminNotes');
+  });
+
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.4): absent means none, so a product with no list
+  // hashes as it did before the field existed. A list goes out as sorted slugs.
+  it('leaves dataObjects out when the list is empty, and sends a list sorted', async () => {
+    const before = await build();
+    expect(before.products.find((p) => p.id === P_MINE)!.content).not.toHaveProperty('dataObjects');
+    await t.db.insert(productDataObjects).values([
+      { productId: P_MINE, dataObjectId: DO_RFIS },
+      { productId: P_MINE, dataObjectId: DO_DRAWINGS },
+    ]);
+    const after = await build();
+    const content = after.products.find((p) => p.id === P_MINE)!.content!;
+    expect([...content.dataObjects!].sort()).toEqual(['drawings', 'rfis']);
+    expect(after.recordHash).not.toBe(before.recordHash);
+    expect(after.recordHash).toBe(await computeOwnershipRecordHash(after));
   });
 
   it('projects an integration with refs, mechanismKind and sorted vendor links', async () => {

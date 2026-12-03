@@ -3046,8 +3046,10 @@ they rest on:
 
 ## 14. Addendum D: Product relations and integrations shared through a platform (AECI-2341, 2026-12-03)
 
-**Status:** specified, not built. Epic AECI-2340. Build issues anchor to the numbered subsections
-below. §14.16 maps them.
+**Status:** partly built. Epic AECI-2340. Build issues anchor to the numbered subsections
+below. §14.16 maps them. AECI-2343 built the storage, the promote ingest, the admin link route
+and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). The rest is
+specified, not built.
 
 **Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
 page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The
@@ -3261,10 +3263,24 @@ validates and changes nothing.
   module delete, the extension insert, the module insert, then the list delete and insert. The
   module insert has no `ON CONFLICT DO NOTHING`. Zod and the planning checks make a conflict
   impossible, so a conflict is a bug, and failing the job is the right answer.
+- **An `extensionOf` host that is the product's platform is refused** (AECI-2343). When the payload
+  omits `moduleOf`, or restates it, and the stored module row names a host that `extensionOf` also
+  names, that host goes to `skipped[]` with `kind: 'extension'` and a reason saying one pair holds
+  one kind. The module link stays. Without this the extension insert's `ON CONFLICT DO NOTHING`
+  would drop the host silently.
+- **Nesting is checked again at commit.** Promote and a proposal accept push the commit-time
+  nesting sentinel (`moduleNestingSentinel`, `apps/api/src/lib/product-relations.ts`) just before
+  the module insert, as the admin route does. It aborts the batch when the platform became a module,
+  or the product gained a module, after the planning read. In promote the job fails with
+  `409 MODULE_LINK_CHANGED_DURING_PROMOTE`, the way the ownership sentinels fail it: nothing is
+  written, the ledger insert is untouched, and a re-push refuses the link into `skipped[]`. A
+  proposal accept answers `409 MODULE_LINK_REFUSED` with `reason: platform_is_module`.
 - **Audit rows go in the same batch.** `product.extension_created` stays as it is. Add
   `product.module_linked` with metadata `{ platformId }` when the link is set or changed. Add
   `product.module_unlinked` with the same metadata when it is cleared. Add
-  `product.data_objects_updated` with metadata `{ slugs }` when the list is written. A push that
+  `product.data_objects_updated` with metadata `{ slugs }` when the list is written. That row is an
+  `INSERT … SELECT` gated on the same fence as the list write, so a vendor edit between the plan and
+  the commit leaves neither the list change nor its audit row. A push that
   restates the same link or list writes no row. Each action gets a label in
   `apps/web/src/app/admin/audit/audit-action-labels.ts`.
 - **Proposal accept applies both fields with the same checks.** A proposal is a promote that the
@@ -3311,6 +3327,10 @@ direct write.
 - It runs promote's checks. The platform exists and is visible. It is not the product and not a
   module. The product has no modules. It writes the same audit actions. It is rate-limited after
   the authz guard, as every admin write is.
+- It also refuses a pair that already holds an `extension` row (`pair_is_extension`), because one
+  pair holds one kind. Promote converts such a pair in one push (§14.15).
+- An unlink leaves the product's data list as stored. Readers show a list only inside a family
+  (§14.4). Orchestrator decision on AECI-2343.
 - After commit it purges the §14.12(c) set.
 
 #### 14.7b The hidden-row warning
@@ -3472,6 +3492,9 @@ Three parts. No new tag vocabulary.
   | Retraction | `retract-product.ts` and the retraction consumer |
 
   A writer that does not purge both endpoint tags is fixed in that writer, not worked around here.
+  AECI-2343 fixed `retract-product.ts`, which purged the other endpoint only for evidenced pairs.
+  **One exception stands:** the retraction consumer in `scripts/ops/2026-09-retraction-consumer`
+  enqueues no purge. It prints the tags for the operator to purge by hand. Tracked in AECI-2352.
 - **(c) A link or list change purges the family.** A promote that writes a product purges its
   post-commit parents of every kind. For a module it also purges the siblings, through the widened
   `extensionHostSlugs` (§14.3). The admin link route (§14.7a) purges the old platform, the new one,

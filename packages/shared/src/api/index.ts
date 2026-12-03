@@ -23,6 +23,7 @@ export * from './agreement-schemas';
 export * from './common';
 export * from './connector-kind';
 export * from './connector-kind-schema';
+export * from './product-relations';
 export * from './owner-flow-rule';
 export * from './sync-service';
 export * from './summary';

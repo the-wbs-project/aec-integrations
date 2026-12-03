@@ -48,6 +48,7 @@ const SEED = [
   'connector-fixtures.sql',
   'extension-fixtures.sql',
   'long-list-fixtures.sql',
+  'product-relations-fixtures.sql',
   'connector-lists-fixtures.sql',
 ];
 

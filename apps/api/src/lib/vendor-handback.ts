@@ -724,6 +724,9 @@ export async function planVendorHandback(db: Db, p: HandbackParams): Promise<Ven
           profileEditedAt: null,
           managedEditedAt: null,
           usefulnessEditedAt: sql`CASE WHEN "usefulness_source" IS NULL THEN NULL ELSE "usefulness_edited_at" END`,
+          // AECI-2343 (`STAGE_1_5_SPEC.md` §14.4): the data list's stamp, by the same
+          // one-way fence, `data_objects_source`.
+          dataObjectsEditedAt: sql`CASE WHEN "data_objects_source" IS NULL THEN NULL ELSE "data_objects_edited_at" END`,
         })
         .where(and(eq(products.id, product.id), eq(products.maintainedBy, 'vendor'))),
     );

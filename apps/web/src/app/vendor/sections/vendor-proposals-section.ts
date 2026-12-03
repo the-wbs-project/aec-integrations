@@ -46,6 +46,10 @@ function facetNoun(facet: ProposalTermFacet): string {
       return $localize`:@@vendor.proposals.dropped.usefulness:How teams use it`;
     case 'extension':
       return $localize`:@@vendor.proposals.dropped.extension:Built on`;
+    case 'module':
+      return $localize`:@@vendor.proposals.dropped.module:Part of`;
+    case 'data_object':
+      return $localize`:@@vendor.proposals.dropped.dataObject:Data it holds`;
   }
 }
 

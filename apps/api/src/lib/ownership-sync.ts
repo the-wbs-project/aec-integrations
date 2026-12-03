@@ -75,6 +75,7 @@ import {
   productPhases,
   productProposals,
   products,
+  productDataObjects,
   productTrades,
   productVendors,
   productVersions,
@@ -711,7 +712,7 @@ async function readProductContent(
 ): Promise<Map<string, OwnershipProductContent>> {
   const out = new Map<string, OwnershipProductContent>();
   for (const ids of chunk(productIds)) {
-    const [rows, categories, audiences, phases, trades, versions] = await db.batch([
+    const [rows, categories, audiences, phases, trades, dataObjects, versions] = await db.batch([
       db.select().from(products).where(inArray(products.id, ids)),
       db
         .select({ productId: productCategories.productId, slug: taxonomyCategories.slug })
@@ -733,6 +734,12 @@ async function readProductContent(
         .from(productTrades)
         .innerJoin(taxonomyTrades, eq(taxonomyTrades.id, productTrades.tradeId))
         .where(inArray(productTrades.productId, ids)),
+      // AECI-2343: the data list, `STAGE_1_5_SPEC.md` §14.4.
+      db
+        .select({ productId: productDataObjects.productId, slug: taxonomyDataObjects.slug })
+        .from(productDataObjects)
+        .innerJoin(taxonomyDataObjects, eq(taxonomyDataObjects.id, productDataObjects.dataObjectId))
+        .where(inArray(productDataObjects.productId, ids)),
       db
         .select({
           productId: productVersions.productId,
@@ -748,6 +755,7 @@ async function readProductContent(
     const auds = slugsByProduct(audiences);
     const phs = slugsByProduct(phases);
     const trs = slugsByProduct(trades);
+    const dobs = slugsByProduct(dataObjects);
     const vers = new Map<string, OwnershipProductContent['versions']>();
     for (const v of versions) {
       const list = vers.get(v.productId) ?? [];
@@ -764,8 +772,11 @@ async function readProductContent(
         audiences: auds.get(id) ?? [],
         phases: phs.get(id) ?? [],
         trades: trs.get(id) ?? [],
+        dataObjects: dobs.get(id) ?? [],
         versions: vers.get(id) ?? [],
       });
+      // AECI-2343: absent means none, so an empty list leaves the record's hash alone.
+      if ((dobs.get(id) ?? []).length === 0) delete projected.dataObjects;
       out.set(id, OwnershipProductContentSchema.parse(projected));
     }
   }

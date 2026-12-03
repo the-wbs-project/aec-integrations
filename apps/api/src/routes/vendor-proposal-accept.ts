@@ -11,6 +11,10 @@
  *     `skipped[]` (AECI-1048). Neither path ever mints a term. "How teams use it" groups
  *     resolve against every stored audience and phase, as in promote, and an unresolved
  *     group is dropped and listed too. An `extensionOf` host must be a live product.
+ *     AECI-2343 (§14.17 ruling 4): a `moduleOf` platform passes promote's link checks
+ *     (it exists and is not itself a module), and each `dataObjects` value resolves
+ *     find-only and is not in the platform's own list. A refused value is dropped and
+ *     listed, under the `module` or `data_object` facet.
  *   - {@link planProposalAccept}: the one batch. The guarded decision UPDATE and the
  *     sentinel that aborts the batch when it matched no row (another owner or tab
  *     decided first), the sentinel that aborts it when the addressed vendor stopped
@@ -46,10 +50,11 @@ import type {
   UsefulnessGroup,
   VendorProposalTerm,
 } from '@aeci/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import {
+  productDataObjects,
   productAudiences,
   productCategories,
   productExtensions,
@@ -64,10 +69,20 @@ import {
   taxonomyTrades,
 } from '../db/schema';
 import type { BatchStmt } from '../lib/audit';
-import { safeSlugify } from '../lib/data-object-vocabulary';
+import {
+  loadDataObjectResolver,
+  safeSlugify,
+  type DataObjectResolver,
+} from '../lib/data-object-vocabulary';
 import { newProductEditStamps } from '../lib/field-captions';
 import { changedOneRowSentinel } from '../lib/license-release-requests';
 import { proposalVendorOwnedSentinel } from '../lib/product-proposals';
+import {
+  dataObjectsReplaceStmts,
+  isModuleRow,
+  MODULE_KIND,
+  moduleNestingSentinel,
+} from '../lib/product-relations';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { productEditableData } from './promote';
 import { maintenanceTransferColumns } from './vendor-shared';
@@ -85,6 +100,16 @@ export interface ProposalTermIndex {
   audiences: Map<string, StoredTerm>;
   phases: Map<string, StoredTerm>;
   trades: Map<string, StoredTerm>;
+  /** AECI-2343: the data-object vocabulary, the claim resolver's slug-then-alias rule. */
+  dataObjects: DataObjectResolver;
+}
+
+/** What the accept needs to know about a `moduleOf` platform (AECI-2343, §14.6). */
+export interface ProposalPlatformFacts {
+  /** The platform is itself a module: nesting is refused. */
+  isModule: boolean;
+  /** The platform's own list. A proposed module may not repeat it (§14.5). */
+  dataObjectIds: readonly string[];
 }
 
 /** Promote's two passes (AECI-970): every row's slug first, then `slugify(name)`, so a
@@ -117,7 +142,21 @@ function tradeIndex(
 
 /** One read per facet table, in one round trip. The vocabularies are small and closed. */
 export async function loadProposalTermIndex(db: Db): Promise<ProposalTermIndex> {
-  const [categories, audiences, phases, trades] = await db.batch([
+  const [[categories, audiences, phases, trades], dataObjects] = await Promise.all([
+    loadFacetRows(db),
+    loadDataObjectResolver(db),
+  ]);
+  return {
+    categories: facetIndex(categories),
+    audiences: facetIndex(audiences),
+    phases: facetIndex(phases),
+    trades: tradeIndex(trades),
+    dataObjects,
+  };
+}
+
+function loadFacetRows(db: Db) {
+  return db.batch([
     db
       .select({
         id: taxonomyCategories.id,
@@ -144,12 +183,41 @@ export async function loadProposalTermIndex(db: Db): Promise<ProposalTermIndex> 
       })
       .from(taxonomyTrades),
   ]);
-  return {
-    categories: facetIndex(categories),
-    audiences: facetIndex(audiences),
-    phases: facetIndex(phases),
-    trades: tradeIndex(trades),
-  };
+}
+
+/** The platform id a proposal's `moduleOf` names, if any (AECI-2343). Loaded with the
+ *  `extensionOf` hosts, so it resolves through the same live-product map. */
+export function proposalPlatformIds(product: PromoteProduct): string[] {
+  return product.moduleOf?.supabaseId ? [product.moduleOf.supabaseId] : [];
+}
+
+/** For each named platform: whether it is itself a module, and its own data list. One
+ *  round trip. A platform that does not exist is simply absent. */
+export async function loadProposalPlatformFacts(
+  db: Db,
+  platformIds: readonly string[],
+): Promise<Map<string, ProposalPlatformFacts>> {
+  const ids = [...new Set(platformIds)];
+  const out = new Map<string, ProposalPlatformFacts>();
+  if (ids.length === 0) return out;
+  const [moduleRows, listRows] = await db.batch([
+    db
+      .select({ id: productExtensions.productId })
+      .from(productExtensions)
+      .where(and(inArray(productExtensions.productId, ids), isModuleRow)),
+    db
+      .select({ id: productDataObjects.productId, dataObjectId: productDataObjects.dataObjectId })
+      .from(productDataObjects)
+      .where(inArray(productDataObjects.productId, ids)),
+  ]);
+  const modules = new Set(moduleRows.map((r) => r.id));
+  for (const id of ids) {
+    out.set(id, {
+      isModule: modules.has(id),
+      dataObjectIds: listRows.filter((r) => r.id === id).map((r) => r.dataObjectId),
+    });
+  }
+  return out;
 }
 
 /** The host product ids an `extensionOf` list names by id. A payload-local `ref` can
@@ -166,6 +234,10 @@ export interface ResolvedProposalTerms {
   /** `undefined`: the payload sent none, so the column is left at its default. */
   usefulness: { audiences: UsefulnessGroup[]; phases: UsefulnessGroup[] } | null | undefined;
   hosts: StoredTerm[];
+  /** AECI-2343: the platform the product becomes a module of, or `null`. */
+  platform: StoredTerm | null;
+  /** AECI-2343: the data objects the product holds. Empty without a platform. */
+  dataObjects: StoredTerm[];
   /** Every value the proposal names, in payload order, with whether it resolves. */
   terms: VendorProposalTerm[];
   /** The values an accept drops: `terms` with `exists: false`. */
@@ -181,6 +253,7 @@ export function resolveProposalTerms(
   product: PromoteProduct,
   index: ProposalTermIndex,
   hosts: ReadonlyMap<string, StoredTerm>,
+  platforms: ReadonlyMap<string, ProposalPlatformFacts> = new Map(),
 ): ResolvedProposalTerms {
   const terms: VendorProposalTerm[] = [];
   const note = (facet: ProposalTermFacet, value: string, found: StoredTerm | undefined) =>
@@ -250,6 +323,28 @@ export function resolveProposalTerms(
     if (found && !hostTerms.some((h) => h.id === found.id)) hostTerms.push(found);
   }
 
+  // AECI-2343: promote's module-link checks. A new product has no modules and is never
+  // its own platform, so what is left is "exists" and "is not itself a module".
+  let platform: StoredTerm | null = null;
+  const platformId = product.moduleOf?.supabaseId;
+  if (platformId) {
+    const found = hosts.get(platformId);
+    const facts = platforms.get(platformId);
+    const ok = found !== undefined && facts !== undefined && !facts.isModule;
+    note('module', platformId, ok ? found : undefined);
+    if (ok) platform = found;
+  }
+  // The list is stored only on a module or a platform. A new product cannot be a
+  // platform yet, so without a platform every value is dropped.
+  const platformWide = new Set(platformId ? (platforms.get(platformId)?.dataObjectIds ?? []) : []);
+  const dataObjects: StoredTerm[] = [];
+  for (const value of product.dataObjects ?? []) {
+    const term = platform ? index.dataObjects(value) : undefined;
+    const ok = term !== undefined && !platformWide.has(term.id);
+    note('data_object', value, ok ? term : undefined);
+    if (ok && !dataObjects.some((d) => d.id === term.id)) dataObjects.push(term);
+  }
+
   return {
     categories,
     audiences,
@@ -257,6 +352,8 @@ export function resolveProposalTerms(
     trades,
     usefulness,
     hosts: hostTerms,
+    platform,
+    dataObjects,
     terms,
     dropped: terms.filter((t) => !t.exists).map(({ facet: f, value }) => ({ facet: f, value })),
   };
@@ -335,7 +432,8 @@ export interface ProductInsertInput {
    *  projected `lastReviewedAt` never survives. */
   columns: Partial<typeof products.$inferInsert>;
   links: ReadonlyArray<{ vendorId: string; isPrimary: boolean }>;
-  terms: Pick<ResolvedProposalTerms, 'categories' | 'audiences' | 'phases' | 'trades' | 'hosts'>;
+  terms: Pick<ResolvedProposalTerms, 'categories' | 'audiences' | 'phases' | 'trades' | 'hosts'> &
+    Partial<Pick<ResolvedProposalTerms, 'platform' | 'dataObjects'>>;
 }
 
 /**
@@ -378,6 +476,9 @@ export function planProductInsert(db: Db, input: ProductInsertInput): BatchStmt[
         },
         input.now,
       ),
+      // AECI-2343: the data list's caption stamp, as the groups above get theirs. The
+      // source stays NULL, as `usefulness_source` does on an accept.
+      ...(terms.dataObjects?.length ? { dataObjectsEditedAt: input.now } : {}),
     }),
   ];
   if (input.links.length) {
@@ -423,6 +524,28 @@ export function planProductInsert(db: Db, input: ProductInsertInput): BatchStmt[
       db
         .insert(productExtensions)
         .values(terms.hosts.map((h) => ({ productId: pid, hostProductId: h.id }))),
+    );
+  }
+  // AECI-2343 (§14.6 order): the module insert after the extension insert, then the list.
+  if (terms.platform) {
+    // The commit-time nesting check: aborts when the platform became a module since the
+    // read. The accept handler re-reads and answers 409 MODULE_LINK_REFUSED.
+    stmts.push(moduleNestingSentinel(db, pid, terms.platform.id));
+    stmts.push(
+      db
+        .insert(productExtensions)
+        .values({ productId: pid, hostProductId: terms.platform.id, kind: MODULE_KIND }),
+    );
+  }
+  if (terms.dataObjects?.length) {
+    stmts.push(
+      ...dataObjectsReplaceStmts(
+        db,
+        pid,
+        terms.dataObjects.map((d) => d.id),
+        input.now,
+        { fenced: false },
+      ),
     );
   }
   return stmts;

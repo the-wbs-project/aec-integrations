@@ -1768,6 +1768,22 @@ describe('GET /api/products/:slug — extensions (AECI-710 / §13.3b)', () => {
     expect(detail.extension_of).toEqual([]);
   });
 
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.3): a module row is not an extension. Unscoped,
+  // it would render as "Built within" on both pages.
+  it('leaves a module row out of both extension lists', async () => {
+    await t.db
+      .insert(productExtensions)
+      .values({ productId: u(5), hostProductId: u(1), kind: 'module' });
+    const host = ProductDetailSchema.parse(
+      await (await get(detailApp(), '/api/products/revit')).json(),
+    );
+    expect(host.extensions.map((p) => p.slug)).toEqual(['augmenta', 'ideatura']);
+    const module = ProductDetailSchema.parse(
+      await (await get(detailApp(), '/api/products/unrelated')).json(),
+    );
+    expect(module.extension_of).toEqual([]);
+  });
+
   it('lists the hosts an extension is built within, as full list rows', async () => {
     const detail = ProductDetailSchema.parse(
       await (await get(detailApp(), '/api/products/augmenta')).json(),

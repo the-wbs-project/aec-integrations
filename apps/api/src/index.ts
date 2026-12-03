@@ -68,6 +68,7 @@ import {
 } from './routes/admin-claims';
 import { createSetConnectorCatalogManagementHandler } from './routes/admin-connector-catalogs';
 import { createAdminSetConnectorKindHandler } from './routes/admin-connector-kind';
+import { createAdminSetModuleOfHandler } from './routes/admin-module-of';
 import { createAdminSetSyncFactsHandler } from './routes/admin-sync-facts';
 import {
   createAdminDeliveredPairsHandler,
@@ -1103,6 +1104,14 @@ authAdmin.patch(
   requireAdmin(),
   rateLimit('write'),
   createAdminSetConnectorKindHandler(),
+);
+// AECI-2343: set or clear the platform a product is a module of (`STAGE_1_5_SPEC.md`
+// §14.7a). A write, so `rateLimit('write')` after the guard.
+authAdmin.put(
+  '/api/admin/products/:id/module-of',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminSetModuleOfHandler(),
 );
 // AECI-2046: a Sync Service's three curated facts (frequency, support, setup), for its
 // "What it syncs" block (`STAGE_1_5_SPEC.md` §13.13). A write: `rateLimit('write')`.
