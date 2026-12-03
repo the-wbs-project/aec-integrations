@@ -57,12 +57,30 @@ file restores the claims but does not re-attach a thread, because a close never 
 
 **Since AECI-2193 it stamps the vendors of every affected product.** Each delete batch opens
 with an UPDATE of `vendors.updated_at` for the vendors of the products on its rows. It is in the
-delete batch, not the step-7 count repair, so a run that stops after a batch commits cannot lose
+delete batch, so a run that stops after a batch commits cannot lose
 it: a re-run reads those rows as already gone and never re-plans them. The value is the database
 clock at the write, never at or behind the stored `vendors` watermark (`VENDOR_FRESHNESS_STAMP_SQL`
-in `apps/api/src/lib/retract-product.ts`, copied here and pinned by its spec). A vendor's search count is its reach over every edge that
+in `apps/api/src/lib/retract-product.ts`, copied into `derived-repair.mjs` and pinned by its spec). A vendor's search count is its reach over every edge that
 touches its products (AECI-1897). Without the stamp the 08:00 Algolia sync skips a vendor whose
 row did not change, and its search count stays high until something else touches it.
+
+**Since AECI-2224 the product count repair is in the delete batch too.** After its deletes, each
+batch recomputes `products.integration_count` on the products of its rows and stamps their
+`updated_at`. Before AECI-2224 this ran in a separate step 7, after every batch. A run that
+stopped between a batch and step 7 lost the repair for good, because the re-run planned only the
+rows still live. The stamp is now
+the database clock at the write, never at or behind the stored `products` watermark
+(`PRODUCT_FRESHNESS_STAMP_SQL`, copied into `derived-repair.mjs` and pinned the same way). The
+old stamp was one timestamp taken in the script before the writes, and the 08:00 sync could step
+past it. `apps/api/src/test/retraction-consumer-repair.spec.ts` runs the repair against the
+migrated schema. Both are derived writes under ADR 0022, so no `audit_log` row.
+
+The stored taxonomy term recount (AECI-2257) is not per batch. It rebuilds the whole table from
+live rows, so it runs once, after the last batch, and also after a batch that fails. A failure
+of that recount is logged and does not hide a batch error. If a run stops before it, a re-run
+repairs it, because a re-run with an empty plan still reaches that step. So does the next
+catalog write, and the daily `taxonomy_count_drift` check at 04:00 UTC flags any count left
+stale.
 
 Unlike the four retraction lanes before it, this one is **re-runnable and not row-specific**.
 It takes whatever the feed holds. It stays here rather than becoming a `pnpm ops:*` CLI

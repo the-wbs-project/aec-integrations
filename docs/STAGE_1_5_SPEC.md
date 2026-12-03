@@ -2154,7 +2154,7 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   | X2    | `algolia-reindex.ts` `buildIntegrationRecords` full rebuild (**deletes**)                                                          | scan                                                    |
   | X3    | `packages/shared/src/taxonomy-counts.ts` `termIntegrationCountSql` (stored taxonomy term counts since AECI-2257; `integrations` arm only, the gap below) | executed                                                |
   | X4    | `admin-analytics.ts` `CATALOG_NET_SOURCE` net series (both tables since AECI-1074)                                                 | executed                                                |
-  | X5    | `scripts/ops/2026-09-retraction-consumer/consume.mjs` recount                                                                      | scan                                                    |
+  | X5    | `scripts/ops/2026-09-retraction-consumer/derived-repair.mjs` recount (in each delete batch since AECI-2224)                        | scan                                                    |
   | X6    | `apps/agent/src/tools/count-integrations.ts` `COUNT_SQL`                                                                           | scan                                                    |
   | X7    | `apps/agent/src/lib/corpus.ts` `EDGES_SQL`                                                                                         | scan                                                    |
   | X8    | `retract-vendor.ts` footprint                                                                                                      | excluded: a foreign-key blocker must count retired rows |
