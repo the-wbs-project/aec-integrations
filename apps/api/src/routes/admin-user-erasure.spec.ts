@@ -450,16 +450,39 @@ describe('POST /api/admin/users/:id/erase', () => {
     expect(await t.db.select().from(auditLog)).toEqual([]);
   });
 
-  it('erases with no address when the account has no auth row, leaving address-matched rows', async () => {
+  it.each([
+    ['has no sign-in record', {}],
+    ['has a sign-in record with no email', { [TARGET]: null }],
+  ])(
+    'refuses an account that %s, writing nothing (422)',
+    async (_label, records: Record<string, string | null>) => {
+      await seedPerson(t.db);
+      await seedBan(t.db);
+      const before = await snapshot(t.db);
+      const res = await erase(
+        createAdminEraseUserHandler(t.factory, knows(records), okAuthDelete()),
+      );
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        'ERASURE_ADDRESS_UNKNOWN',
+      );
+      // The address-matched rows and the profile a retry needs are all still there.
+      expect(await snapshot(t.db)).toEqual(before);
+      expect(await t.db.select().from(auditLog)).toEqual([]);
+    },
+  );
+
+  it('fences sign-in: the erased id cannot get a profile back (AECI-2356)', async () => {
     await seedPerson(t.db);
     await seedBan(t.db);
-    const res = await erase(createAdminEraseUserHandler(t.factory, knows({}), okAuthDelete()));
+    const res = await erase(createAdminEraseUserHandler(t.factory, knows(), okAuthDelete()));
     expect(res.status).toBe(200);
-    const after = await snapshot(t.db);
-    expect(after.profiles).toEqual([ADMIN]);
-    // As a session with no email: nothing to match the address on.
-    expect(after.billing).toEqual([[u(40), EMAIL]]);
-    expect(after.confirmations).toEqual([u(50)]);
+    // The auth id survives off production. The callback's ensure must not revive it.
+    const { ensureProfileRow } = await import('../lib/profile-provisioning');
+    await expect(ensureProfileRow(t.db, TARGET, 'auth-callback')).rejects.toMatchObject({
+      status: 403,
+    });
+    expect((await snapshot(t.db)).profiles).toEqual([ADMIN]);
   });
 
   it('rolls back everything when the ban is lifted between the read and the batch (422)', async () => {

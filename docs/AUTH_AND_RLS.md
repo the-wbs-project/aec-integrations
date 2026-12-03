@@ -1368,6 +1368,31 @@ actor, with `metadata.operator_run: true` and the request note (step 3). Its bat
 that aborts unless the target is still banned and not an admin. Its batch closes the person's
 `reviewer_ban` workflow instance as `erased`, with one `banned → erased` transition. Unlike
 `DELETE /api/account` it is rate-limited, because the caller is an admin acting on someone else.
+It also refuses with `422 ERASURE_ADDRESS_UNKNOWN` when GoTrue has no sign-in record for the
+account, or one with no email: running without the address would leave the address-matched rows,
+report success, and delete the profile a retry needs.
+
+**An operator-erased id does not get a profile back (AECI-2356).** The ban lived on the deleted row,
+so a re-created profile would be the same person, unbanned. The auth id outlives the erasure in
+four cases: a failed or skipped auth-user delete until `alerts.md` cleans it up, the moment between
+the batch and the delete, an unexpired access token for up to an hour, and always on staging, demo
+and local, which keep the shared login. So `ensureProfileRow` (`lib/profile-provisioning.ts`) runs
+its insert in one batch behind a fence that aborts when an `account.deleted` row with
+`metadata.operator_run = true` names the id. `POST /api/auth/profile/ensure` then answers 403 and the
+callback signs the browser out. The claim grant (`PATCH /api/admin/claims/:id`) and the admin seat
+provision (`POST /api/admin/vendors/:id/seats`) also insert a `profiles` row on a resolved auth id.
+Both refuse an operator-erased id with 422 before planning (`wasOperatorErased`), and put the same
+fence first in their batch. The self-heal already refused every erased id (`wasErased`). The fence lasts as long as the `account.deleted` row: the legal retention prune keeps it four years, or six years and longer while a Terms acceptance names the profile (`lib/legal-retention-prune.ts`). A
+self-erased id is not fenced at sign-in: the person chose to leave, and a later sign-in on a tier
+that kept the login starts a fresh account, as before. The consequence: on production, where the
+auth user is deleted, the same address signs up again under a new id, fresh and unbanned. On
+staging and demo the same address keeps the same id, so it cannot sign in there again.
+
+**A reinstate cannot reopen an erased account's ban.** `PATCH /api/admin/reviewers/:id` now aborts
+its batch when its guarded profile UPDATE matched no row, and re-reads the profile to answer 404
+(erased) or 422 (already in that state). Before, a reinstate that read the banned profile before an
+erasure committed would still write `reviewer.unbanned` and move the closed workflow back to
+`active`.
 `apps/api/src/routes/admin-user-erasure.spec.ts` erases the same fixture both ways and asserts the
 rows left behind are identical.
 

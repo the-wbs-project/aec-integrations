@@ -72,8 +72,14 @@ person's account when they ask, and that a banned person does not delete their o
 - On production their sign-in record is deleted too. On staging and demo it is kept, because one
   sign-in service backs every environment.
 - The audit record `account.deleted` names you as the actor and keeps your note.
-- **They can sign up again with the same address.** The new account starts fresh and unbanned. We do
-  not block it. If they break the Terms again, ban the new account.
+- **On production they can sign up again with the same address.** The sign-in record was deleted, so
+  the new sign-in makes a new account. It starts fresh and unbanned. We do not block it. If they
+  break the Terms again, ban the new account.
+- **The old sign-in cannot bring the erased account back.** Sign-in refuses an id an operator erased,
+  so an unexpired session or a sign-in record left behind cannot restore it without its ban. A
+  claim approval or a seat provision for that id is refused too, with a message saying why. On
+  staging and demo, which keep the shared sign-in record, that address cannot sign in again. The
+  refusal lasts as long as the erasure's audit record, at least four years.
 - If they held a seat on a vendor account, the erasure is a seat loss, as a revoke is. The vendor
   page needs nothing more.
 
@@ -87,6 +93,9 @@ Nothing is erased when it fails. The page says so.
   times. Try again.
 - `422`: the account is no longer banned. Someone reinstated it. Ask why before going further. If
   the person is active, they delete their own account.
+- `422 ERASURE_ADDRESS_UNKNOWN`: the account has no sign-in record, or one with no email address.
+  The data that matches the address cannot be found, so nothing was erased. Tell Chris. Do not
+  erase it by hand.
 - `503`: the sign-in service could not be read, so the account's address is unknown. Try again
   later. Erasing without the address would leave rows that match it.
 

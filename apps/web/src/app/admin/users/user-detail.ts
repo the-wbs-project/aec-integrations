@@ -20,7 +20,7 @@ import type {
   AdminUserDetail,
   AdminUserPendingInvite,
 } from '@aeci/shared';
-import { ADMIN_ERASE_NOTE_MAX } from '@aeci/shared';
+import { ADMIN_ERASE_NOTE_MAX, ApiErrorCode } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 
 import { AdminBreadcrumbStore } from '../admin-breadcrumb.store';
@@ -554,7 +554,13 @@ export class UserDetail {
       );
       this.focusAfterRender(() => this.erasedStatus()?.nativeElement);
     } catch (err) {
-      if (isStatus(err, 422)) {
+      if (isStatus(err, 422) && eraseErrorCode(err) === ApiErrorCode.ERASURE_ADDRESS_UNKNOWN) {
+        // No sign-in record with an address: the erasure would leave the rows that
+        // match it. Nothing was erased, and the runbook says what to do next.
+        this.eraseFailed.set(
+          $localize`:@@admin.users.erase.error.addressUnknown:This account has no sign-in record with an email address, so the data that matches its address cannot be found. Nothing was erased. Ask Chris before going further.`,
+        );
+      } else if (isStatus(err, 422)) {
         // No longer banned: show the truth, then say why nothing happened.
         this.eraseFormOpen.set(false);
         await this.load();
@@ -694,6 +700,11 @@ export class UserDetail {
         return this.user()?.role ?? '';
     }
   }
+}
+
+/** The `error.code` of an API refusal, read structurally (the admin bundle is lazily chunked). */
+function eraseErrorCode(err: unknown): unknown {
+  return (err as { error?: { error?: { code?: unknown } } } | null)?.error?.error?.code;
 }
 
 /** The longest request note the erasure accepts (`ADMIN_ERASE_NOTE_MAX`). */

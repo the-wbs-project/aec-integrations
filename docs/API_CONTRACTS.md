@@ -403,6 +403,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `DMCA_NOTICE_CHANGED` | 409 | `PATCH /api/admin/dmca-notices/:id` (AECI-1665) when the row's `updated_at` is not the `expected_updated_at` the page sent: another tab or admin saved it first, or an account deletion cleared its account. Checked on read and again by a sentinel in the write batch. Nothing is written. Reload and edit again |
 | `LITIGATION_HOLD_EXISTS` | 409 | `POST /api/admin/litigation-holds` (AECI-1638) when an open hold of that scope already exists: the one open global hold, or an open hold for that vendor. The early read and the partial unique index both answer it. Nothing was written. |
 | `LITIGATION_HOLD_RELEASED` | 409 | `POST /api/admin/litigation-holds/:id/release` (AECI-1638) when the hold was already released, on read or by the batch's sentinel. Nothing was written. |
+| `ERASURE_ADDRESS_UNKNOWN` | 422 | `POST /api/admin/users/:id/erase` (AECI-2356) when GoTrue has no sign-in record for the account, or one with no email. The address-matched statements could not run, so nothing was erased. |
 | `PRODUCT_REQUEST_EXISTS` | 409 | `POST /api/vendor/product-requests` when the caller's vendor already has an OPEN request whose `name` matches, trimmed and case-insensitive (AECI-1377, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.6). `details.request_id` names it. A decided request does not block a new one. Also the loser of two seats asking at once: the batch rolls back and answers the same code. Nothing is written |
 | `PRODUCT_NOT_PROMOTED` | 422 | `PATCH /api/admin/product-requests/:id` with `outcome: 'added'` or `'already_listed'` whose `product_id` is not a promoted product, or names no product (AECI-1377). Create and promote the product first. `field` is `product_id`. Nothing is written |
 | `LICENSE_NOT_ASSIGNED` | 409 | `POST /api/vendor/licenses/:id/release-request` (AECI-1373) on a subscription that is ended or on no product: there is nothing to free. Also `PATCH /api/admin/license-release-requests/:id` with `action: 'approve'` when the subscription ended, was unassigned or moved to another product since the owner asked, including a change that lands between the read and the batch. Nothing is written. Decline the request instead |
@@ -2175,7 +2176,7 @@ export type EnsureProfileResponse = {
 };
 ```
 
-Errors: `UNAUTHENTICATED`, `RATE_LIMITED` (429 — AECI-773 `write` burst cap keyed on the verified JWT `sub`, `Retry-After: 60`). This is the last hop of every sign-in and one sign-in spends exactly one unit of the loosest bucket in the set, so a legitimate visitor never meets it.
+Errors: `UNAUTHENTICATED`, `FORBIDDEN` (403, AECI-2356: an operator erased this id, and the fenced insert refuses to re-create it; the callback signs the browser out), `RATE_LIMITED` (429 — AECI-773 `write` burst cap keyed on the verified JWT `sub`, `Retry-After: 60`). This is the last hop of every sign-in and one sign-in spends exactly one unit of the loosest bucket in the set, so a legitimate visitor never meets it.
 
 **The sign-in Terms acceptance (AECI-1637).** Signing in is the acceptance of the Terms of
 Service (Chris's ruling of 2026-11-13, `AUTH_AND_RLS.md` §3.1b). After the profile exists, this
@@ -5204,8 +5205,15 @@ export const AdminEraseUserResponseSchema = z.object({
 - **The ban.** The `reviewer_ban` workflow instance moves to `erased`, completed, with one
   `banned → erased` transition, in the same batch. `banned_at` goes with the profile row.
 - **The address.** Read from GoTrue by id. A seam that cannot answer refuses the erasure, so
-  the address-matched statements never silently skip. An account with no `auth.users` row is
-  erased with no address, as a session with no email is.
+  the address-matched statements never silently skip. An account with no `auth.users` row,
+  or one with no email, is refused with `422 ERASURE_ADDRESS_UNKNOWN` for the same reason: the
+  erasure would report success with those rows left, and the profile a retry needs would be gone.
+- **No resurrection.** Sign-in does not re-create a profile whose `account.deleted` row has
+  `operator_run: true`. `ensureProfileRow` fences its insert in the same batch, so
+  `POST /api/auth/profile/ensure` answers 403 for that id. The claim grant and the admin seat
+  provision refuse that id with `422 INVALID_STATE_TRANSITION` and fence their batch too. The
+  fence lasts as long as the audit row: four years, or six and longer while a Terms acceptance
+  names the profile (`AUTH_AND_RLS.md` §8).
 - **A race.** The batch's first statement aborts it unless the target still exists, is banned
   and is not an admin. The handler re-reads the target and answers with what is true now.
 
@@ -5218,6 +5226,7 @@ export const AdminEraseUserResponseSchema = z.object({
 | 404 | `NOT_FOUND` | No such profile, or another erasure won the race |
 | 409 | `VENDOR_SEATS_CHANGED` | A vendor seat's batch lost the seat race three times |
 | 422 | `INVALID_STATE_TRANSITION` | The account is not banned, or was reinstated mid-request |
+| 422 | `ERASURE_ADDRESS_UNKNOWN` | GoTrue has no sign-in record for the account, or one with no email. Nothing written |
 | 503 | `DEPENDENCY_FAILURE` | GoTrue could not be read, so the address is unknown. Nothing written |
 
 #### `GET /api/admin/reviewers`
@@ -5296,6 +5305,13 @@ export type BanReviewerResponse = z.infer<typeof BanReviewerResponseSchema>;
 (`active ↔ banned`; no terminal `final_outcome`). No cache invalidation — a ban
 changes no cacheable page (a banned reviewer's approved reviews stay visible, flagged
 internally only, §22.3).
+
+**A lost race writes nothing (AECI-2356).** The batch aborts when its guarded profile `UPDATE`
+matched no row. The handler re-reads the profile: gone answers `404 NOT_FOUND` (an operator erasure
+won), and already in the asked-for state answers `422 INVALID_STATE_TRANSITION` (a double-click).
+Before, a non-seat batch still wrote its audit row and moved the workflow, so a reinstate racing an
+erasure could reopen the erased account's closed `reviewer_ban` workflow. The workflow's states are
+now `active ↔ banned`, and `erased` (completed) after `POST /api/admin/users/:id/erase`.
 
 **Stage 2 (AECI-524):** the ban `UPDATE` is role-agnostic (the `FORBIDDEN` guardrail
 exempts only admin accounts and self), so this same endpoint bans a **`vendor_admin`

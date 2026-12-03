@@ -61,6 +61,11 @@
  */
 
 import {
+  operatorErasedFence,
+  operatorErasedSeatError,
+  wasOperatorErased,
+} from '../lib/profile-provisioning';
+import {
   AdminClaimAuditQuerySchema,
   AdminClaimAuditResponseSchema,
   AdminClaimDetailSchema,
@@ -479,6 +484,13 @@ async function approveClaim(
 
   // `resolution` is now `linked | invited`.
   const { userId, email } = resolution;
+  // AECI-2356: a banned account an operator erased keeps its sign-in id where the
+  // auth-user delete did not run. Granting it a seat would bring the person back
+  // unbanned, so refuse before planning. The grant's batch fences it again.
+  if (await wasOperatorErased(db, userId)) {
+    emitClaimModeration(c, 'approve', 'invalid_state');
+    throw operatorErasedSeatError();
+  }
   const identityOutcome = resolution.outcome;
   const profileBefore = resolution.outcome === 'linked' ? resolution.profile : null;
   const seatCreated = profileBefore === null;
@@ -630,6 +642,10 @@ async function approveClaim(
     );
 
     const stmts: BatchStmt[] = [
+      // AECI-2356: the commit-time half of the operator-erased refusal above. It fires
+      // only when an erasure lands between that read and this batch. Like every
+      // sentinel it surfaces as the route's race error, and a retry gets the 422.
+      operatorErasedFence(db, userId),
       ...grant.stmts,
       // AECI-1415 (ADR 0042): approval flips ownership to the vendor, in this batch.
       // Guarded on `owned_at IS NULL`, so a second claimant changes nothing here.

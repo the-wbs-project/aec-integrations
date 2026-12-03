@@ -32,8 +32,9 @@
  * GoTrue by-id read. When the seam cannot answer, the erasure is refused with 503
  * and nothing is written: running without the address would silently skip the
  * address-matched statements (billing email, pending confirmations, found-via
- * text). An account with no `auth.users` row runs with no address, as a session
- * with no email does.
+ * text). An account with no `auth.users` row, or one with no email, is refused
+ * with 422 for the same reason: the erasure would report success with those rows
+ * left behind, and the profile a retry needs would be gone.
  *
  * ── A LEGAL HOLD DOES NOT BLOCK IT ───────────────────────────────────────────
  * Ruling 45: a reviewer's own deletion is never blocked or delayed by a hold. This
@@ -72,7 +73,13 @@ const ERASURE_TARGET_CHANGED_TOKEN = 'account-erasure-target-changed';
 /** The `reviewer_ban` workflow state an erasure closes the ban in. */
 export const BAN_ERASED_STATE = 'erased';
 
-type Outcome = 'ok' | 'not_found' | 'forbidden' | 'invalid_state' | 'auth_unavailable';
+type Outcome =
+  | 'ok'
+  | 'not_found'
+  | 'forbidden'
+  | 'invalid_state'
+  | 'auth_unavailable'
+  | 'address_unknown';
 
 function emitErase(c: AdminContext, outcome: Outcome): void {
   submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.admin.account_erasure', 1, [
@@ -191,7 +198,18 @@ export function createAdminEraseUserHandler(
         'The account service cannot be read, so the address on this account is unknown. Nothing was erased. Try again later.',
       );
     }
+    // No sign-in record, or one with no address: refuse. Erasing without the address
+    // would skip the billing email, the pending confirmations and the found-via text
+    // that match it, report success, and delete the profile a retry would need.
     const email = lookup.records.get(id)?.email ?? undefined;
+    if (!email) {
+      emitErase(c, 'address_unknown');
+      throw new ApiError(
+        422,
+        ApiErrorCode.ERASURE_ADDRESS_UNKNOWN,
+        'This account has no sign-in record with an email address, so its address-matched data cannot be found. Nothing was erased.',
+      );
+    }
 
     const actorType = auditActorType(session);
     const auditEntry: AuditLogEntry = {

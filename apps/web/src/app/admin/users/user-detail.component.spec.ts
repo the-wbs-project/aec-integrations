@@ -873,6 +873,23 @@ describe('UserDetail', () => {
       expect(active()).toBe(alert);
     });
 
+    it('a 422 ERASURE_ADDRESS_UNKNOWN keeps the account and says why, without a reload', async () => {
+      const api = makeApiMock(BANNED);
+      api.eraseUser.mockRejectedValueOnce(
+        Object.assign(httpError(422), { error: { error: { code: 'ERASURE_ADDRESS_UNKNOWN' } } }),
+      );
+      const { el, fixture } = await setup(api);
+      await click(fixture, buttonByText(el, 'Erase this account')!);
+      typeNote(fixture, el, 'Emailed 2026-12-03');
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      expect(api.getUser).toHaveBeenCalledTimes(1);
+      expect(el.textContent).not.toContain('Account erased.');
+      expect(el.textContent).toContain('no sign-in record with an email address');
+      expect(active()?.textContent).toContain('Nothing was erased.');
+    });
+
     it('a 422 reloads the page and says the account is no longer banned', async () => {
       const api = makeApiMock(BANNED);
       api.eraseUser.mockRejectedValueOnce(httpError(422));

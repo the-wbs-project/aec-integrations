@@ -97,6 +97,56 @@ const patch = (id: string, body: unknown, factory?: DbFactory) =>
   );
 
 describe('PATCH /api/admin/reviewers/:id', () => {
+  it('a reinstate that loses the race to an erasure writes nothing (404, AECI-2356)', async () => {
+    await t.db
+      .insert(profiles)
+      .values({ id: u(1), bannedAt: '2026-01-01T00:00:00.000Z', banReason: 'x' });
+    await t.db.insert(workflowInstances).values({
+      id: u(70),
+      workflowType: 'reviewer_ban',
+      entityId: u(1),
+      currentState: 'banned',
+    });
+    // The erasure commits between the reinstate's read and its batch.
+    const real = t.db.batch.bind(t.db);
+    const batch = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+      await t.db.update(workflowInstances).set({
+        currentState: 'erased',
+        finalOutcome: 'completed',
+        completedAt: '2026-12-03T00:00:00Z',
+      });
+      await t.db.delete(profiles).where(eq(profiles.id, u(1)));
+      return real(stmts);
+    }) as never);
+    const res = await patch(u(1), { action: 'unban' });
+    batch.mockRestore();
+
+    expect(res.status).toBe(404);
+    const [wf] = await t.db.select().from(workflowInstances);
+    expect(wf).toMatchObject({ currentState: 'erased', finalOutcome: 'completed' });
+    expect(await t.db.select().from(workflowTransitions)).toEqual([]);
+    expect(
+      (await t.db.select().from(auditLog)).filter((a) => a.action === 'reviewer.unbanned'),
+    ).toEqual([]);
+  });
+
+  it('a second ban that loses a double-click race writes nothing (422)', async () => {
+    await t.db.insert(profiles).values({ id: u(1) });
+    const real = t.db.batch.bind(t.db);
+    const batch = vi.spyOn(t.db, 'batch').mockImplementationOnce((async (stmts: never) => {
+      await t.db
+        .update(profiles)
+        .set({ bannedAt: '2026-12-03T00:00:00.000Z', banReason: 'first click' });
+      return real(stmts);
+    }) as never);
+    const res = await patch(u(1), { action: 'ban', reason: 'second click' });
+    batch.mockRestore();
+
+    expect(res.status).toBe(422);
+    expect(await t.db.select().from(auditLog)).toEqual([]);
+    expect(await t.db.select().from(workflowInstances)).toEqual([]);
+  });
+
   it('bans an active reviewer (sets banned_at, audits, opens the workflow)', async () => {
     await t.db.insert(profiles).values({ id: u(1) });
     const res = await patch(u(1), { action: 'ban', reason: 'Repeated spam reviews.' });
