@@ -13,7 +13,8 @@ import { AdminReasonSchema } from './admin-reason';
  *
  * An open hold stops the legal retention prune (`apps/api/src/lib/legal-retention-prune.ts`).
  * A vendor hold keeps that vendor's `audit_log` rows (`auditRowOfVendor` says which rows are
- * a vendor's) and its acceptance and grant records. Every other row goes on schedule (ruling
+ * a vendor's), its acceptance and grant records, and every copyright notice matter in which a
+ * notice or counter-notice names it (AECI-1905). Every other row goes on schedule (ruling
  * 55, AECI-1970). A global hold keeps everything. Never public.
  */
 
@@ -30,6 +31,14 @@ export const ACCEPTANCE_RETENTION_YEARS_AFTER_ACCOUNT_END = 6;
 
 /** A grant and its acceptance are kept for five calendar years after the grant ends. */
 export const GRANT_RETENTION_YEARS_AFTER_END = 5;
+
+/**
+ * A copyright notice and its counter-notices are kept for three calendar years after the
+ * matter closes (`dmca_notices.closed_at`, AECI-1905): the limitation period for a civil
+ * copyright claim, 17 U.S.C. 507(b). Counsel confirmed it on 2026-11-19 (`LEGAL_COUNSEL_RECORD.md`
+ * Q64). Change this and the Privacy Policy line together.
+ */
+export const DMCA_NOTICE_RETENTION_YEARS_AFTER_CLOSE = 3;
 
 /**
  * A hold open longer than this many days gets a reminder to the operator (AECI-1638), so a

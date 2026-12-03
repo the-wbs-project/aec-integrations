@@ -2893,8 +2893,9 @@ export const legalVersions = sqliteTable(
  * `kind` is `notice` or `counter_notice`. A counter-notice names the notice it answers in
  * `notice_id`. A notice has none. `action` is `pending`, `removed`, `disabled` or
  * `no_action`. The restore clock of a counter-notice is computed by the API from
- * `received_at`, never stored. `closed_at` starts the three-year retention, whose sweep is
- * the named follow-up AECI-1905.
+ * `received_at`, never stored. `closed_at` starts the three-year retention. The legal
+ * retention prune (`lib/legal-retention-prune.ts`, AECI-1905) deletes a notice and its
+ * counter-notices together three years after the last of them closed.
  *
  * No CHECK on `kind`, `action` or `restore_outcome`, the house rule for enum-like text
  * (`legal_versions.document` above): Zod owns the vocabulary, and a CHECK change on D1 is a

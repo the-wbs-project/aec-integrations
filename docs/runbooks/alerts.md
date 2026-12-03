@@ -1798,7 +1798,9 @@ also deletes a Terms of Service acceptance (`terms_acceptances`) six years after
 deleted, dated by the account's `account.deleted` row, which goes in the same batch as the
 account's last Terms acceptance. Since AECI-1913 it also deletes workflow history four years after
 the action: a `workflow_transitions` row once it is four years old, and a `workflow_instances` row,
-with its transitions, once its latest action is. Since AECI-1971 (ruling 60) the exempt
+with its transitions, once its latest action is. Since AECI-1905 it also deletes a copyright
+notice and its counter-notices (`dmca_notices`) together, three years after the last of them
+closed, unless a vendor hold names a vendor on one of them. Since AECI-1971 (ruling 60) the exempt
 `agreement.*` and `terms.*` rows end too: one that no acceptance names any more, because its
 acceptance was already gone or its id list is empty, malformed or names no live row, goes four
 years after the action. These orphans go first in the batch, and only a global hold keeps an
@@ -1818,12 +1820,12 @@ Nothing falls due before about 2030.
   went out, and the next night plans from scratch. `failed` is only ever a crash.
 - `aeci.legal_retention.rows_deleted{table}`: rows removed from `audit_log`,
   `agreement_acceptances`, `license_grants`, `litigation_holds` (holds released four years
-  ago), `terms_acceptances`, `workflow_instances` and `workflow_transitions` (cascaded rows
-  included), every run, zeros included.
+  ago), `terms_acceptances`, `workflow_instances`, `workflow_transitions` (cascaded rows
+  included) and `dmca_notices` (counter-notices included), every run, zeros included.
 - `aeci.legal_retention.prune.truncated{table}`: the run stopped at its cap (10,000 audit rows, and
   10,000 more for the orphan part, 200 acceptances, 200 grants, 200 Terms acceptances, 200
   workflow instances, 200 direct workflow
-  transitions). The next night continues.
+  transitions, 200 copyright notice matters). The next night continues.
 
 **Skipped is expected while a global hold is open.** Check `/admin/legal` "Litigation holds". If no
 matter needs the hold any more, release it there (`docs/runbooks/legal.md` "Litigation hold

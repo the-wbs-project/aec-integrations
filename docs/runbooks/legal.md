@@ -271,7 +271,7 @@ The Terms promise four things here. We promptly notify the person who posted the
 6. **Forward it to the person who sent the notice, promptly.** Send them a copy. Say we will restore the material in 10 business days unless they tell us they have filed a court action seeking to restrain the poster. Stamp `forwarded_at` on the counter-notice.
 7. **Watch the clock.** Before business day 10 the page shows "Restore window opens" with the day-10 date. From day 10 it shows "Restore by" with the day-14 date. A forwarded counter-notice past day 14 with no outcome shows "Overdue". Until you stamp `forwarded_at`, it shows "Waiting to be forwarded" through day 14, and "Not forwarded. Restore was due by" the day-14 date after it. Either kind of late row sorts first on the page (AECI-2226). If the sender of the notice tells us they have filed a court action before we restore, stamp `court_action_at`, keep the material down, and record `not_restored`. A counter-notice stays on the Overview's "Copyright restores" count and fails the `dmca_restore_due` data-quality check from the day it is logged until it is forwarded, and again from business day 10 until it has an outcome or a court action. Clear it by doing the step, never by stamping a date you did not act on. Closing the row does not clear it either: a counter-notice closed with no outcome stays on the count, and the digest line says "closed with no outcome recorded".
 8. **Restore, or record why not.** With no court action, put the material back between business day 10 and business day 14, never before day 10. Then set `restore_outcome` to `restored` with its date. A takedown restored this way no longer counts against the account. A removed review has no restore route in the panel. Tell Chris by business day 10, because putting it back needs an ops script.
-9. **Close the notice.** Stamp `closed_at` on each row when nothing more will happen: a `no_action` notice once you have replied, a counter-notice once its outcome is recorded, a notice once its counter-notice is closed. A takedown with no counter-notice can still draw one, so close it when you judge nothing more will come, and say why in `notes`. The three-year retention counts from `closed_at`. The job that deletes rows after three years is AECI-1905, not built yet. No row can fall due before late 2029.
+9. **Close the notice.** Stamp `closed_at` on each row when nothing more will happen: a `no_action` notice once you have replied, a counter-notice once its outcome is recorded, a notice once its counter-notice is closed. A takedown with no counter-notice can still draw one, so close it when you judge nothing more will come, and say why in `notes`. The three-year retention counts from `closed_at`. The nightly legal retention prune deletes a notice and all its counter-notices together once every one of them closed three years ago (AECI-1905). Leave a row's `closed_at` empty while anything is still pending on it. If a copyright claim or dispute is pending when a notice nears its three years, place a litigation hold (see "Litigation hold notice"): a vendor hold when the notice or a counter-notice names a vendor, otherwise a global hold. No row can fall due before late 2029.
 
 **Repeat infringers**
 
@@ -439,7 +439,8 @@ records four years after the action and acceptance records six years after a ven
 after the claim was rejected, an acceptance with no company or claim six years after it was given,
 and the acceptances of a deleted company six years after the deletion. Since AECI-1971 it also
 deletes, four years after the action, an acceptance audit record that no acceptance names any
-more. A litigation hold is its off switch, and the only one any job has.
+more. Since AECI-1905 it also deletes a copyright notice and its counter-notices three years after
+the matter closed. A litigation hold is its off switch, and the only one any job has.
 
 1. Open `/admin/legal` and scroll to **Litigation holds**. Choose **Place a hold**.
 2. Pick the scope. For any real legal process, start with **Everything (global)**. Narrow it to
@@ -465,7 +466,9 @@ more. A litigation hold is its off switch, and the only one any job has.
    it. An evidence-removed audit record whose acceptances are gone names no company either, so
    only a global hold keeps it (AECI-1971). A vendor hold also keeps that company's workflow history, the record of who moved its
    claims, contests, review moderation and seat bans, by the same kind of ties (AECI-1913,
-   `docs/DATABASE_SCHEMA.md` §8.4). A global hold keeps everything: the
+   `docs/DATABASE_SCHEMA.md` §8.4). It also keeps every copyright notice matter in which the
+   notice or a counter-notice names that vendor (AECI-1905). A notice that names no vendor is
+   kept only by a global hold. A global hold keeps everything: the
    nightly run records `skipped`. Check the next morning: `/admin/system` shows the
    `legal-retention-prune` row as `ok` for a vendor hold, with other records still deleted and the
    run metric tagged `audit:scoped`, or as `skipped` for a global hold.
