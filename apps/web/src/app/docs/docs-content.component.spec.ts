@@ -85,6 +85,7 @@ const GETTING_STARTED_SLUGS = [
   'reading-an-integration-page',
   'checking-before-you-buy',
   'taxonomy',
+  'extensions-and-modules',
 ];
 
 const TRUST_SLUGS = ['how-ranking-works', 'agreement-states', 'listing-submissions'];

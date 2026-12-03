@@ -3,7 +3,7 @@ title: How listings are classified
 description: The four ways every product is classified, the kinds of integration, and the types of data an integration can carry.
 section: getting-started
 order: 4
-last_updated: November 24, 2026
+last_updated: December 3, 2026
 ---
 
 Every product on AEC Integrations is classified four ways. Each way uses a fixed list of terms that we maintain, not free-form tags. That keeps similar products comparable, whoever wrote their listing.
@@ -72,5 +72,6 @@ If a product has a term it should not, or is missing one, use **Suggest a correc
 ## Related
 
 - Previous: [Checking an integration before you buy](/docs/getting-started/checking-before-you-buy).
+- Next: [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules).
 - [How ranking works](/docs/trust/how-ranking-works), including why a trade gives no ranking boost.
 - [How we research listings](/methodology).

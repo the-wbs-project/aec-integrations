@@ -3051,7 +3051,7 @@ below. §14.16 maps them. AECI-2343 built the storage, the promote ingest, the a
 and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). AECI-2344 built
 the public read, the lane and the cards (§14.5, §14.8, §14.9, §14.10, §14.12(a) and the §14.14
 caption). AECI-2345 built the vendor edit of §14.7, less the AECi lock (see "As built" there).
-The hidden-row warning (§14.7b) and the help text (§14.14) are specified, not built.
+AECI-2346 built the help text of §14.14 (see "As built" there). The hidden-row warning (§14.7b) is specified, not built.
 
 **Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
 page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The
@@ -3636,6 +3636,15 @@ Each step below belongs to a build issue. Code and text merge together, or the c
 | `docs/vendors/editing-profile-and-products.md` | It lists every editable field | Add the list | AECI-2346 |
 
 This addendum's PR edits no legal or help content.
+
+**As built (AECI-2346, 2026-12-03).** Every AECI-2346 row above is built, and the Terms of Service text is unchanged.
+
+- **The help page** is `/docs/getting-started/extensions-and-modules`, "Extensions, modules and shared integrations", a General page. It names Member as a kind we do not link, never as a live "Included in" label. It names no product as a module until AECI-2347 seeds the first links (Chris, 2026-12-03). No public surface links it yet: the product page has no help-link pattern (see below).
+- **`/docs/trust/how-ranking-works` is version 1.3,** not a fold into 1.2, because 1.2 reached production on 2026-11-30. 1.3 states the order of the lane, of "Products on {product}" and of the "Data it holds" chips. It says the wheel and the long-list category groups leave out the lane, and that the data list never changes where a listing appears. 1.2's file is frozen by hash, which Chris approved on 2026-12-03.
+- **`/methodology`** gains the lane paragraph under "What we list", "Data it holds" as a caption group, and the data list beside the Free-plan edit list.
+- **`reading-an-integration-page`** describes the lane under "On a product's page".
+- **The vendor guide** gains "The data a product holds" on `editing-profile-and-products` and the Data tab on `your-dashboard`.
+- **No portal or public link to the help page.** The public product page has no help-link pattern to follow. The portal's `aec-vendor-docs-link` belongs on the Data tab, whose page AECI-2345 is still editing for §14.7b. Both are follow-ups.
 
 ### 14.15 Scope today and known data state
 
