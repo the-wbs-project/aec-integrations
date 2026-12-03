@@ -27,6 +27,7 @@ import {
   vendors,
 } from '../db/schema';
 import { auditInsert, type BatchTuple } from '../lib/audit';
+import { safeSlugify } from '../lib/data-object-vocabulary';
 import { productListConfig } from '../lib/drizzle-helpers';
 import { findProductCountDrift } from '../lib/recompute-counts';
 import {
@@ -442,7 +443,7 @@ describe('claims / attestations spine (AECI-293)', () => {
     t.dispose();
   });
 
-  it('seed/data-objects.sql materialises exactly the 27-term vocabulary from the JSON mirror', async () => {
+  it('seed/data-objects.sql materialises exactly the 30-term vocabulary from the JSON mirror', async () => {
     const t = await makeTestDb();
     // Applying the real seed also proves it is valid against the migrated schema.
     const seedSql = readFileSync(join(process.cwd(), 'seed', 'data-objects.sql'), 'utf8');
@@ -455,8 +456,35 @@ describe('claims / attestations spine (AECI-293)', () => {
 
     const seeded = (await t.db.select().from(taxonomyDataObjects)).map((row) => row.slug).sort();
     expect(seeded).toEqual(expected);
-    expect(seeded).toHaveLength(27);
+    expect(seeded).toHaveLength(30);
     t.dispose();
+  });
+
+  // The resolver keys every slug, name and alias through `safeSlugify` and the first
+  // write wins (`loadDataObjectResolver`). A key shared by two terms therefore resolves
+  // silently to whichever row loads first. Each vocabulary expansion must keep every key
+  // pointing at one term (DATA_OBJECT_VOCABULARY.md §2.2).
+  it('no slug, name or alias in the vocabulary resolves to two different terms', () => {
+    const vocab = JSON.parse(
+      readFileSync(join(process.cwd(), '..', '..', 'docs', 'data-object-vocabulary.json'), 'utf8'),
+    ) as { terms: Array<{ slug: string; name: string; aliases: string[] }> };
+
+    const owners = new Map<string, Set<string>>();
+    for (const term of vocab.terms) {
+      for (const value of [term.slug, term.name, ...term.aliases]) {
+        const key = safeSlugify(value);
+        expect(key, `"${value}" on ${term.slug} slugifies to nothing`).not.toBeNull();
+        if (key === null) continue;
+        const slugs = owners.get(key) ?? new Set<string>();
+        slugs.add(term.slug);
+        owners.set(key, slugs);
+      }
+    }
+
+    const collisions = [...owners.entries()]
+      .filter(([, slugs]) => slugs.size > 1)
+      .map(([key, slugs]) => `${key}: ${[...slugs].join(', ')}`);
+    expect(collisions).toEqual([]);
   });
 });
 

@@ -1142,7 +1142,7 @@ Decisions taken at build that §6 did not pre-specify:
   (Projects & Jobs → Models → … → Compliance Documents) is the information in them. The picker is
   **searched**: the vendor already knows they want "Submittals", and `AecSelect` is a non-editable
   Aria combobox with no type-to-filter, so an unfamiliar semantic order makes finding a known label
-  a 27-item linear scan with no anchor. *(Since 2026-09-17 the picker is a native `<select>`, not
+  a 30-item linear scan with no anchor. *(Since 2026-09-17 the picker is a native `<select>`, not
   `AecSelect`. The alphabetical sort still holds for the same reason.)* Sorted client-side on the rendered `name` via `compareText`
   (`@aeci/shared/text-sort`) rather than in SQL, because the terms are translatable copy and the
   rendered label is what the vendor scans. That comparator pins its locale to `'en'` instead of
