@@ -3475,8 +3475,9 @@ create unique index terms_acceptances_profile_document_version_key
   `profile_id`, and the latest `account.deleted` audit row for that profile (`entity_type =
   'profile'`, `entity_id` = the profile id) is six calendar years old. Ruling 1: that audit row
   dates the end of the account, so the table has no end-date column. `DELETE /api/account`
-  writes it in the batch that deletes the profile, and that is the only path that deletes a
-  profile. A profile that exists again keeps its rows. Ruling 2: a row whose profile is gone with
+  writes it in the batch that deletes the profile. The operator erasure
+  (`POST /api/admin/users/:id/erase`, AECI-2356) runs the same batch and writes the same row. Those
+  are the only paths that delete a profile. A profile that exists again keeps its rows. Ruling 2: a row whose profile is gone with
   no `account.deleted` row is kept, and the `acceptance_without_retention_date` data-quality
   check counts it. In the same batch, after the row delete, the prune deletes its
   `terms.accepted` row (`entity_id` = the acceptance id), every `terms.evidence_removed` row

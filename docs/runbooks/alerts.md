@@ -1347,7 +1347,8 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > (AECI-1914). It is a count only (ruling 50): its one line gives the number of acceptance rows and
 > grant rows whose vendor has no `vendors` row and no `vendor.deleted` audit row. A second line
 > (AECI-1718) gives the number of Terms acceptances whose profile has no `profiles` row and no
-> `account.deleted` audit row. Only `DELETE /api/account` deletes a profile and it writes that
+> `account.deleted` audit row. Only `DELETE /api/account` and the operator erasure
+> `POST /api/admin/users/:id/erase` (AECI-2356) delete a profile, and both write that
 > row, so look for a hand delete. Write the missing `account.deleted` row by an ops script, with
 > `entity_type = 'profile'`, `entity_id` = the profile id and the best known deletion date. To find the vendor
 > ids, run the same test in D1 against `agreement_acceptances.vendor_id` and `license_grants.vendor_id`. The prune dates a deleted company's records from that audit
@@ -2135,8 +2136,9 @@ label column names the outcome: `skipped_no_creds`, `failed`, or both. Each eras
 an error log on the API Worker. The message starts `account.deleted: auth.users delete`, and
 its `user_id` field is the id to clean up.
 
-**What it means:** someone deleted their account. `DELETE /api/account` erased their D1 data,
-then could not delete their Supabase `auth.users` row (seam #3, `AUTH_AND_RLS.md` §8 step 4).
+**What it means:** someone's account was erased. `DELETE /api/account`, or the operator erasure
+`POST /api/admin/users/:id/erase` (AECI-2356, the error log's `source` is `admin`), erased their D1
+data, then could not delete their Supabase `auth.users` row (seam #3, `AUTH_AND_RLS.md` §8 step 4).
 Their email, provider links and sign-in history are still held, and the sign-in itself still
 works. The erasure is not complete until the row is gone.
 

@@ -444,3 +444,48 @@ export const AdminUserAuditResponseSchema = paginatedResponseSchema(AdminAuditRo
   actor_emails_available: z.boolean(),
 });
 export type AdminUserAuditResponse = z.infer<typeof AdminUserAuditResponseSchema>;
+
+// ─── POST /api/admin/users/:id/erase (AECI-2356) ─────────────────────────────
+
+/** The longest request note an operator erasure accepts. */
+export const ADMIN_ERASE_NOTE_MAX = 500;
+
+/**
+ * An operator erasure of a banned account, done when the person emailed to ask
+ * (`ADMIN_PANEL_SPEC.md` §5.8, `AUTH_AND_RLS.md` §8). `note` records the request,
+ * such as the date of the email or a ticket id. It is stored in the
+ * `account.deleted` audit row's `metadata`, which outlives the account (the
+ * PostHog forward carries no metadata), so it must not hold the person's address:
+ * a note with `@` is refused.
+ */
+export const AdminEraseUserSchema = z.object({
+  note: z
+    .string()
+    .trim()
+    .min(1, 'note is required')
+    .max(ADMIN_ERASE_NOTE_MAX)
+    .refine((value) => !value.includes('@'), {
+      message: 'note must not contain an email address',
+    }),
+});
+export type AdminEraseUserInput = z.infer<typeof AdminEraseUserSchema>;
+
+/**
+ * What happened to the person's `auth.users` row after the D1 erasure
+ * (`AUTH_AND_RLS.md` §8 step 4). Only production deletes it, so every other tier
+ * reports `skipped_non_production`. `skipped_no_creds` and `failed` leave the
+ * sign-in behind, and `docs/runbooks/alerts.md` says how to clean it up.
+ */
+export const AdminEraseAuthOutcomeSchema = z.enum([
+  'deleted',
+  'already_gone',
+  'skipped_no_creds',
+  'failed',
+  'skipped_non_production',
+]);
+
+export const AdminEraseUserResponseSchema = z.object({
+  erased: z.literal(true),
+  auth_delete: AdminEraseAuthOutcomeSchema,
+});
+export type AdminEraseUserResponse = z.infer<typeof AdminEraseUserResponseSchema>;

@@ -14,11 +14,13 @@ import {
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import type {
+  AdminEraseUserResponse,
   AdminAuditRow,
   AdminUserAuditScope,
   AdminUserDetail,
   AdminUserPendingInvite,
 } from '@aeci/shared';
+import { ADMIN_ERASE_NOTE_MAX } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 
 import { AdminBreadcrumbStore } from '../admin-breadcrumb.store';
@@ -89,8 +91,16 @@ import { USER_CLASSES } from './user-console-classes';
  *
  * **Edit the role, the trust tier, or anything else.** No writer exists for any
  * of them; granting `admin` is the per-environment SQL runbook in
- * `docs/environments.md` §10.7. Admin-triggered GDPR erasure waits on AECI-531's
- * silent-skip telemetry.
+ * `docs/environments.md` §10.7.
+ *
+ * ── ERASE A BANNED ACCOUNT (AECI-2356) ───────────────────────────────────────
+ * A banned person cannot delete their own account, so when they email to ask, an
+ * operator erases it here. The action calls `POST /api/admin/users/:id/erase`,
+ * which runs the `DELETE /api/account` erasure. It shows only on a banned,
+ * non-admin account. It is the ban form's inline decision form with a required
+ * note, a cannot-be-undone warning and a danger confirm, as Terminate's is. After
+ * it succeeds the account no longer exists, so the page shows only the outcome
+ * and a link back to the list.
  *
  * ── AUDIT TRAIL (AECI-693) ───────────────────────────────────────────────────
  * The last section is the person's audit trail, through the shared
@@ -225,6 +235,29 @@ export class UserDetail {
   private readonly bannedStatus = viewChild<ElementRef<HTMLElement>>('bannedStatus');
   private readonly lastSeatAlert = viewChild<ElementRef<HTMLElement>>('lastSeatAlert');
   private readonly failedAlert = viewChild<ElementRef<HTMLElement>>('failedAlert');
+
+  // ── Erase (AECI-2356) ──────────────────────────────────────────────────────
+
+  protected readonly eraseFormOpen = signal(false);
+  protected readonly eraseNote = signal('');
+  protected readonly erasePending = signal(false);
+  protected readonly eraseFailed = signal('');
+  /** Set once the erasure committed: what happened to the sign-in record. */
+  protected readonly erased = signal<AdminEraseUserResponse['auth_delete'] | null>(null);
+  /** Only a banned account that is not an admin can be erased here. */
+  protected readonly canErase = computed(() => {
+    const u = this.user();
+    return Boolean(u?.banned_at) && u?.role !== 'admin';
+  });
+  /** The sign-in record outlived the erasure: the operator has a runbook step. */
+  protected readonly signInLeftBehind = computed(() => {
+    const outcome = this.erased();
+    return outcome === 'failed' || outcome === 'skipped_no_creds';
+  });
+  private readonly eraseButton = viewChild<ElementRef<HTMLButtonElement>>('eraseButton');
+  private readonly eraseNoteInput = viewChild<ElementRef<HTMLTextAreaElement>>('eraseNoteInput');
+  private readonly erasedStatus = viewChild<ElementRef<HTMLElement>>('erasedStatus');
+  private readonly eraseFailedAlert = viewChild<ElementRef<HTMLElement>>('eraseFailedAlert');
 
   // ── Audit trail (AECI-693) ─────────────────────────────────────────────────
   // Page-owned state, the same set the claim and vendor pages keep. The trail
@@ -466,6 +499,93 @@ export class UserDetail {
       : $localize`:@@admin.users.ban.error.alreadyActive:This account was not banned. Showing the current state.`;
   }
 
+  // ── Erase (AECI-2356) ──────────────────────────────────────────────────────
+
+  protected openEraseForm(): void {
+    this.eraseFailed.set('');
+    this.eraseNote.set('');
+    this.eraseFormOpen.set(true);
+    this.focusAfterRender(() => this.eraseNoteInput()?.nativeElement);
+  }
+
+  protected closeEraseForm(): void {
+    this.eraseFormOpen.set(false);
+    this.focusAfterRender(() => this.eraseButton()?.nativeElement);
+  }
+
+  /** Escape closes the form, as Cancel does, except while the erasure runs. */
+  protected onEraseFormEscape(): void {
+    if (!this.erasePending()) this.closeEraseForm();
+  }
+
+  protected onEraseNoteInput(event: Event): void {
+    this.eraseNote.set((event.target as HTMLTextAreaElement).value);
+  }
+
+  /**
+   * Erase. The note is required and must not hold an address, because it is kept
+   * in the audit record after the account is gone. Both are checked here so the
+   * operator gets the message beside the field rather than a 400.
+   */
+  protected async confirmErase(): Promise<void> {
+    const id = this.userId();
+    const note = this.eraseNote().trim();
+    if (!id || this.erasePending()) return;
+    const problem = !note
+      ? $localize`:@@admin.users.erase.error.noteRequired:Record the request before you erase, such as the date they emailed or the ticket id.`
+      : note.includes('@')
+        ? $localize`:@@admin.users.erase.error.noteEmail:Leave the email address out of the note. The note is kept after the account is gone.`
+        : note.length > ERASE_NOTE_MAX
+          ? $localize`:@@admin.users.erase.error.noteLong:Keep the note to ${ERASE_NOTE_MAX}:MAX: characters.`
+          : '';
+    if (problem) {
+      this.eraseFailed.set(problem);
+      this.focusAfterRender(() => this.eraseNoteInput()?.nativeElement);
+      return;
+    }
+    this.erasePending.set(true);
+    this.eraseFailed.set('');
+    try {
+      const result = await this.api.eraseUser(id, note);
+      this.eraseFormOpen.set(false);
+      this.erased.set(result.auth_delete);
+      this.liveMessage.set(
+        $localize`:@@admin.users.erase.announce.done:Account erased. Their profile and personal data are deleted.`,
+      );
+      this.focusAfterRender(() => this.erasedStatus()?.nativeElement);
+    } catch (err) {
+      if (isStatus(err, 422)) {
+        // No longer banned: show the truth, then say why nothing happened.
+        this.eraseFormOpen.set(false);
+        await this.load();
+        this.eraseFailed.set(
+          $localize`:@@admin.users.erase.error.notBanned:This account is no longer banned, so nothing was erased. An active person deletes their own account from the account page.`,
+        );
+      } else {
+        this.eraseFailed.set(this.eraseErrorMessage(err));
+      }
+      this.focusAfterRender(() => this.eraseFailedAlert()?.nativeElement);
+    } finally {
+      this.erasePending.set(false);
+    }
+  }
+
+  private eraseErrorMessage(err: unknown): string {
+    if (isStatus(err, 403)) {
+      return $localize`:@@admin.users.erase.error.forbidden:You can't erase this account here. Admin accounts can't be erased, and you can't erase your own.`;
+    }
+    if (isStatus(err, 404)) {
+      return $localize`:@@admin.users.erase.error.gone:That account no longer exists. It may already have been erased. Reload the list.`;
+    }
+    if (isStatus(err, 503)) {
+      return $localize`:@@admin.users.erase.error.unavailable:The account service can't be read right now, so the address on this account is unknown. Nothing was erased. Try again later.`;
+    }
+    if (isStatus(err, 400)) {
+      return $localize`:@@admin.users.erase.error.invalid:The note was not accepted. Give the date or ticket id, with no email address, in 500 characters or fewer.`;
+    }
+    return $localize`:@@admin.users.erase.error.failed:Something went wrong. Nothing was erased. Please try again.`;
+  }
+
   // ── Audit trail (AECI-693) ─────────────────────────────────────────────────
 
   protected setScope(scope: AdminUserAuditScope): void {
@@ -575,6 +695,9 @@ export class UserDetail {
     }
   }
 }
+
+/** The longest request note the erasure accepts (`ADMIN_ERASE_NOTE_MAX`). */
+const ERASE_NOTE_MAX = ADMIN_ERASE_NOTE_MAX;
 
 /** Rows per audit page, the size the claim and vendor trails use. */
 const AUDIT_PAGE_SIZE = 25;

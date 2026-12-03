@@ -315,7 +315,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `INTEGRATION_ALREADY_CLAIMED` | 409 | The integration is already claimed. Also the answer to the loser of two racing claims, whose batch rolls back entirely |
 | `INTEGRATION_RETIRED` | 409 | `POST /api/vendor/integrations/:id/retire` or `POST /api/admin/integrations/:id/retire` (AECI-1046) on a row already retired, and any other vendor write on a retired row: a new data-flow claim, an attestation upsert, a contest submit (including one whose batch lost a race with the retire), the owner edit `PATCH /api/vendor/integrations/:id` (AECI-1006, including one whose batch lost that race), and a per-side link `PUT` or `DELETE` (AECI-1007). Withdrawing an attestation is still allowed (AECI-1010) |
 | `INTEGRATION_NOT_RETIRED` | 409 | `POST /api/vendor/integrations/:id/restore` or `POST /api/admin/integrations/:id/restore` on a live row (AECI-1010, AECI-1046) |
-| `VENDOR_SEATS_CHANGED` | 409 | `DELETE /api/admin/vendors/:id/seats/:userId`, `PATCH /api/admin/reviewers/:id`, or (after three attempts, AECI-1106) `DELETE /api/account` on a vendor seat whose batch lost a race with another seat write on the same vendor: a double-click, a seat provisioned mid-request, or two seats removed at once. Nothing was written. Reload and try again (AECI-989). A vendor-seat ban with `reject_pending: true` answers it only when the re-read finds the person's pending items unchanged. When they moved, it answers `BAN_PENDING_CHANGED` instead (AECI-1949). Also `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1415) when a seat landed, or a double-click already returned the records, between its read and its batch. Also the claim grant (`PATCH /api/admin/claims/:id`), the admin seat provision (`POST /api/admin/vendors/:id/seats`) and the invite accept (`POST /api/seat-invites/:token/accept`) when the seat grant's batch returned contests a seat lapse had moved to AECi, and another writer (a second grant, say) moved one of those contests first (`contestRowChangedSentinel`). Until AECI-1663 (ruling 14, 2026-11-09) a subscription revoke that ended the vendor's last live subscription between the read and the batch answered it too (`ownerEntitlementActiveSentinel`, now deleted). Nothing was written. Try again. The invite accept also returns it when the invite was revoked or spent between its read and its batch (`inviteSpentSentinel`, AECI-1374). Nothing was written, and a retry gets the ordinary `422 INVALID_STATE_TRANSITION`. The claim grant and the admin seat provision also return it when a last-seat ban committed between their read and their batch and left `vendor-banned` subscription flags the grant did not plan to clear (`vendorBannedFlagsRaceSentinel`, AECI-1374 E4.5). Nothing was written, and the retry clears the flags. Also `POST /api/admin/vendors/:id/suspension/terminate` and `/suspend` and `/stage-2` (AECI-1623). Terminate answers it when a seat or invite landed mid-request. The rest of this sentence is AECI-1589's, moved from the last-seat ban of `PATCH /api/admin/reviewers/:id`, which AECI-1623 refuses: Terminate answers it when a subscription was granted to the vendor between its read and its batch (`noLiveLicenseSentinel`): the termination would leave a live subscription on a banned vendor, so nothing is written. The same when a lapse or a Stripe cancel ended one of the vendor's subscriptions in that window (a `changedOneRowSentinel` after each subscription UPDATE). Reload and terminate again. Also `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589) when a terminate committed between its seat read and its batch (`unbannedSeatExistsSentinel`). Nothing was granted. The same for the generic grant `POST /api/admin/vendors/:id/licenses` (AECI-1589, ruled 2026-11-03), whose sentinel runs with `allowNoSeats`: it aborts only when the vendor has seats and every one is now banned |
+| `VENDOR_SEATS_CHANGED` | 409 | `DELETE /api/admin/vendors/:id/seats/:userId`, `PATCH /api/admin/reviewers/:id`, or (after three attempts, AECI-1106) `DELETE /api/account` or `POST /api/admin/users/:id/erase` (AECI-2356) on a vendor seat whose batch lost a race with another seat write on the same vendor: a double-click, a seat provisioned mid-request, or two seats removed at once. Nothing was written. Reload and try again (AECI-989). A vendor-seat ban with `reject_pending: true` answers it only when the re-read finds the person's pending items unchanged. When they moved, it answers `BAN_PENDING_CHANGED` instead (AECI-1949). Also `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1415) when a seat landed, or a double-click already returned the records, between its read and its batch. Also the claim grant (`PATCH /api/admin/claims/:id`), the admin seat provision (`POST /api/admin/vendors/:id/seats`) and the invite accept (`POST /api/seat-invites/:token/accept`) when the seat grant's batch returned contests a seat lapse had moved to AECi, and another writer (a second grant, say) moved one of those contests first (`contestRowChangedSentinel`). Until AECI-1663 (ruling 14, 2026-11-09) a subscription revoke that ended the vendor's last live subscription between the read and the batch answered it too (`ownerEntitlementActiveSentinel`, now deleted). Nothing was written. Try again. The invite accept also returns it when the invite was revoked or spent between its read and its batch (`inviteSpentSentinel`, AECI-1374). Nothing was written, and a retry gets the ordinary `422 INVALID_STATE_TRANSITION`. The claim grant and the admin seat provision also return it when a last-seat ban committed between their read and their batch and left `vendor-banned` subscription flags the grant did not plan to clear (`vendorBannedFlagsRaceSentinel`, AECI-1374 E4.5). Nothing was written, and the retry clears the flags. Also `POST /api/admin/vendors/:id/suspension/terminate` and `/suspend` and `/stage-2` (AECI-1623). Terminate answers it when a seat or invite landed mid-request. The rest of this sentence is AECI-1589's, moved from the last-seat ban of `PATCH /api/admin/reviewers/:id`, which AECI-1623 refuses: Terminate answers it when a subscription was granted to the vendor between its read and its batch (`noLiveLicenseSentinel`): the termination would leave a live subscription on a banned vendor, so nothing is written. The same when a lapse or a Stripe cancel ended one of the vendor's subscriptions in that window (a `changedOneRowSentinel` after each subscription UPDATE). Reload and terminate again. Also `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589) when a terminate committed between its seat read and its batch (`unbannedSeatExistsSentinel`). Nothing was granted. The same for the generic grant `POST /api/admin/vendors/:id/licenses` (AECI-1589, ruled 2026-11-03), whose sentinel runs with `allowNoSeats`: it aborts only when the vendor has seats and every one is now banned |
 | ~~`ENTITLEMENT_CHANGED`~~ | 409 | **Retired 2026-10-17 (AECI-1358).** Removed from `ApiErrorCode` with its only raiser, the entitlement activate. Subscriptions replaced it, and no route raises a race code of this kind. |
 | `LICENSE_SOURCE_STRIPE` | 409 | `PATCH /api/admin/licenses/:id` (AECI-1371) `extend` or `reference` on a subscription whose `source` is `stripe`. Stripe owns that subscription's term and its invoice; change them in Stripe. Nothing was written. A `revoke` of a paid subscription (by card) is allowed |
 | `LICENSE_GRANT_CONFLICT` | 409 | `POST /api/admin/vendors/:id/licenses` (AECI-1370) with a `grant_id` whose subscriptions already exist but do not match this request: another quantity, source, end date, reference, start or billing account. Also the loser of two identical grants racing past the pre-read, whose batch trips the `licenses` primary key. Nothing was written. An exact repeat is a 200 replay, never this. Reopen the form, which mints a new `grant_id`. *Since AECI-1615 (2026-11-10)* the stored grant is the `license_grants` row, and a race trips its primary key. A `grant_id` whose subscriptions were written before AECI-1615 also answers this. Same for `POST /api/admin/vendors/:id/licenses/ban-term` |
@@ -5173,6 +5173,52 @@ Errors:
   account 404s too, because its profile row is gone. Without the gate an unknown id would
   return an empty page, which reads as "no history" rather than "no such person".
 - Plus the shared `requireAdmin()` 401/403.
+
+
+#### `POST /api/admin/users/:id/erase` (AECI-2356)
+
+**Erase a banned account at the person's request.** A banned session cannot call
+`DELETE /api/account` (`requireAuth()` answers 403), so when a banned person emails support to
+ask for deletion, an operator erases the account from `/admin/users/:id`. Behind
+`requireAdmin()`, then `rateLimit('write')`. Source of truth:
+`packages/shared/src/api/admin-users.ts` and `apps/api/src/routes/admin-user-erasure.ts`.
+
+```typescript
+export const AdminEraseUserSchema = z.object({
+  note: z.string().trim().min(1).max(500) // the request: email date or ticket id
+    .refine((v) => !v.includes('@')),     // never the person's address
+});
+export const AdminEraseUserResponseSchema = z.object({
+  erased: z.literal(true),
+  auth_delete: z.enum(['deleted', 'already_gone', 'skipped_no_creds', 'failed', 'skipped_non_production']),
+});
+```
+
+- **The same erasure.** The handler calls `runAccountErasure` in `apps/api/src/routes/account.ts`,
+  the code `DELETE /api/account` runs. The batch, the seat lapse, the production-only auth-user
+  delete, the `aeci.account.erasure.auth_delete` metric and the confirmation email are the same
+  (`AUTH_AND_RLS.md` §8).
+- **The audit row.** The same `account.deleted` row, with `actor_id` = the admin, `actor_type =
+  'admin'` and `metadata = { source: 'admin', initiated_by_self: false, operator_run: true,
+  request_note }`.
+- **The ban.** The `reviewer_ban` workflow instance moves to `erased`, completed, with one
+  `banned → erased` transition, in the same batch. `banned_at` goes with the profile row.
+- **The address.** Read from GoTrue by id. A seam that cannot answer refuses the erasure, so
+  the address-matched statements never silently skip. An account with no `auth.users` row is
+  erased with no address, as a session with no email is.
+- **A race.** The batch's first statement aborts it unless the target still exists, is banned
+  and is not an admin. The handler re-reads the target and answers with what is true now.
+
+| Status | Code | When |
+|---|---|---|
+| 200 | | Erased. `auth_delete` says what happened to the sign-in record |
+| 400 | `VALIDATION_FAILED` | Blank note, a note over 500 characters, or a note with `@` |
+| 400 | `MALFORMED_REQUEST` | The body is not `application/json`, or not valid JSON. JSON only, so a cross-site form post with the admin's cookie cannot reach the handler |
+| 403 | `FORBIDDEN` | The target is the acting admin or any admin |
+| 404 | `NOT_FOUND` | No such profile, or another erasure won the race |
+| 409 | `VENDOR_SEATS_CHANGED` | A vendor seat's batch lost the seat race three times |
+| 422 | `INVALID_STATE_TRANSITION` | The account is not banned, or was reinstated mid-request |
+| 503 | `DEPENDENCY_FAILURE` | GoTrue could not be read, so the address is unknown. Nothing written |
 
 #### `GET /api/admin/reviewers`
 
