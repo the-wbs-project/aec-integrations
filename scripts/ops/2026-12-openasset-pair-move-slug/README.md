@@ -4,15 +4,15 @@
 > rewrites move rows itself since AECI-1960. This folder repairs the one row left behind by
 > the AECI-1574 rename, which ran before that.
 
-**Status: NOT RUN.** Update this line at each step.
+**Status: COMPLETE 2026-12-03.**
 
 | Step | State |
 |---|---|
 | 1. Preflight read | **done 2026-12-03**: one row, below |
-| 2. `apply.sql` against production | not run |
-| 3. Verify read | not run |
-| 4. Edge purge | not run |
-| 5. URL check | not run |
+| 2. `apply.sql` against production | **done 2026-12-03 03:15 UTC**: 2 changes (the move row and its audit row) |
+| 3. Verify read | **done**: the row names `openasset-source`. Audit row `c4305098-baff-4d61-be1e-f73e01a6ca4c`. The integration is live on `procore` ↔ `openasset-source` |
+| 4. Edge purge | **not run**: no `ADMIN_PURGE_TOKEN` in the shell. The cached empty pages, stored 22 s after the write, expired at 900 s |
+| 5. URL check | **done 03:31 UTC**: both pair orientations 301 to `/products/openasset-source/integrations/procore` and `/products/procore/integrations/openasset-source`. The old `openasset-connector` URL reaches the live page in two hops, 200, indexable |
 
 ## What this changes
 
