@@ -79,7 +79,14 @@ const REVIEW_RESPONSE = {
 
 describe('the review feed members (AECI-1180 / §11c.12)', () => {
   it('parses both and keeps their kind through the union', () => {
-    expect(VendorReviewNotificationSchema.parse(REVIEW)).toEqual(REVIEW);
+    // AECI-2339: a row with no event is a publish, so the parse fills the default.
+    expect(VendorReviewNotificationSchema.parse(REVIEW)).toEqual({ ...REVIEW, event: 'published' });
+    expect(VendorReviewNotificationSchema.parse({ ...REVIEW, event: 'withdrawn' }).event).toBe(
+      'withdrawn',
+    );
+    expect(VendorReviewNotificationSchema.safeParse({ ...REVIEW, event: 'removed' }).success).toBe(
+      false,
+    );
     expect(VendorReviewResponseNotificationSchema.parse(REVIEW_RESPONSE)).toEqual(REVIEW_RESPONSE);
     expect(VendorNotificationSchema.parse(REVIEW).kind).toBe('review');
     expect(VendorNotificationSchema.parse(REVIEW_RESPONSE).kind).toBe('review_response');

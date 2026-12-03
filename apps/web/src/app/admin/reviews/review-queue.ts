@@ -216,10 +216,13 @@ export class ReviewQueue {
     { key: 'approved', label: $localize`:@@admin.reviews.filter.approved:Approved` },
     { key: 'rejected', label: $localize`:@@admin.reviews.filter.rejected:Rejected` },
     { key: 'removed', label: $localize`:@@admin.reviews.filter.removed:Removed` },
+    { key: 'withdrawn', label: $localize`:@@admin.reviews.filter.withdrawn:Withdrawn` },
   ];
   protected readonly reasonMax = REVIEW_REASON_MAX;
   /** Id of the review whose remove form is open (one at a time). */
   protected readonly removingId = signal<string | null>(null);
+  /** Id of the review whose withdraw form is open (AECI-2339). */
+  protected readonly withdrawingId = signal<string | null>(null);
 
   /** Reject's words. One message covers both of its rules (empty, over 500). */
   protected readonly rejectCopy = {
@@ -248,6 +251,26 @@ export class ReviewQueue {
     title: $localize`:@@admin.reviews.removeConfirm.title:Remove this review permanently?`,
     body: $localize`:@@admin.reviews.removeConfirm.body:Removal is final. The review comes off the product page with its vendor replies and updates, and its ratings stop counting in the product's averages. The reviewer cannot post a new review of this product. Nobody can undo it from this screen.`,
     editLabel: $localize`:@@admin.reviews.removeConfirm.edit:Edit the reason`,
+  };
+
+  /** Withdraw's words (AECI-2339, ruling 83). The reviewer asked support to take
+   *  their review down. It is not a moderation decision, so its note is ours. */
+  protected readonly withdrawCopy = {
+    opener: $localize`:@@admin.reviews.withdraw:Withdraw at the reviewer's request`,
+    label: $localize`:@@admin.reviews.withdraw.label:The reviewer's request (required)`,
+    help: $localize`:@@admin.reviews.withdraw.noteHelp:Name the support email or ticket. This note stays internal. The reviewer is not shown it.`,
+    missing: $localize`:@@admin.reviews.withdraw.missing:Name the request before you confirm.`,
+    confirm: $localize`:@@admin.reviews.withdrawConfirm.confirm:Withdraw permanently`,
+    busy: $localize`:@@admin.reviews.withdrawing:Withdrawing…`,
+    cancel: $localize`:@@admin.reviews.withdraw.cancel:Cancel`,
+  } as const;
+
+  /** A withdrawal is final too, so it takes the same second step as a removal. */
+  protected readonly withdrawStep: AdminDangerConfirmStep = {
+    continueLabel: $localize`:@@admin.reviews.withdraw.continue:Continue to withdrawal`,
+    title: $localize`:@@admin.reviews.withdrawConfirm.title:Withdraw this review permanently?`,
+    body: $localize`:@@admin.reviews.withdrawConfirm.body:Withdraw only when the request came from the address on the reviewer's account. A withdrawal is final. A published review comes off the product page with its vendor replies and updates, and its ratings stop counting. Each company that claimed the product is told. The reviewer gets a confirmation and cannot post a new review of this product.`,
+    editLabel: $localize`:@@admin.reviews.withdrawConfirm.edit:Edit the note`,
   };
 
   /** Last failed action, keyed to a row so the alert renders inline. */
@@ -448,6 +471,7 @@ export class ReviewQueue {
     this.page.set(1);
     this.rejectingId.set(null);
     this.removingId.set(null);
+    this.withdrawingId.set(null);
     this.failedAction.set(null);
     this.liveMessage.set('');
     void this.load();
@@ -482,6 +506,10 @@ export class ReviewQueue {
     return this.decisionsFor(r).includes('remove');
   }
 
+  protected canWithdraw(r: AdminReview): boolean {
+    return this.decisionsFor(r).includes('withdraw');
+  }
+
   protected setSort(key: SortKey): void {
     this.sortKey.set(key);
     this.page.set(1);
@@ -503,6 +531,8 @@ export class ReviewQueue {
         return adminStatusTone('rejected');
       case 'removed':
         return adminStatusTone('removed');
+      case 'withdrawn':
+        return adminStatusTone('withdrawn');
     }
   }
 
@@ -700,6 +730,46 @@ export class ReviewQueue {
       );
     } catch (err) {
       if (isAlreadyModerated(err)) this.removingId.set(null);
+      this.onModerateError(id, err);
+    } finally {
+      this.pendingActionId.set(null);
+      this.pendingDecision.set(null);
+    }
+  }
+
+  // ── AECI-2339 withdraw at the reviewer's request ───────────────────────────
+
+  /** The withdraw form opened or closed. As for Remove. */
+  protected onWithdrawOpen(id: string, open: boolean): void {
+    if (open) {
+      this.failedAction.set(null);
+      this.withdrawingId.set(id);
+    } else if (this.withdrawingId() === id) {
+      this.withdrawingId.set(null);
+    }
+  }
+
+  /** Step two's "Withdraw permanently". Only this press sends. A pending review
+   *  leaves the pending count, so the badge moves; a published one does not. */
+  protected async confirmWithdraw(r: AdminReview, note: string): Promise<void> {
+    if (this.pendingActionId()) return;
+    const { id } = r;
+    const wasPending = r.status === 'pending';
+    this.failedAction.set(null);
+    this.pendingActionId.set(id);
+    this.pendingDecision.set('withdraw');
+    try {
+      await this.api.moderate(id, { action: 'withdraw', rejection_reason: note });
+      this.withdrawingId.set(null);
+      const announcement = $localize`:@@admin.reviews.announce.withdrawn:Review withdrawn. We email the reviewer a confirmation.`;
+      if (wasPending) {
+        this.onModerated(id, announcement);
+      } else {
+        this.removeRow(id);
+        this.liveMessage.set(announcement);
+      }
+    } catch (err) {
+      if (isAlreadyModerated(err)) this.withdrawingId.set(null);
       this.onModerateError(id, err);
     } finally {
       this.pendingActionId.set(null);

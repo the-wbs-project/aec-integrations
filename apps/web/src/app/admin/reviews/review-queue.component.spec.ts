@@ -1138,12 +1138,14 @@ describe('ReviewQueue', () => {
         'Approved',
         'Rejected',
         'Removed',
+        'Withdrawn',
       ]);
       expect(tabs[0]!.getAttribute('aria-pressed')).toBe('true');
       for (const [label, status] of [
         ['Approved', 'approved'],
         ['Rejected', 'rejected'],
         ['Removed', 'removed'],
+        ['Withdrawn', 'withdrawn'],
         ['Pending', 'pending'],
       ] as const) {
         statusTab(el, label).click();
@@ -1154,14 +1156,17 @@ describe('ReviewQueue', () => {
       }
     });
 
-    it('an approved card carries Remove only; a pending card never does', async () => {
+    it('an approved card carries Remove and Withdraw; a pending card never carries Remove', async () => {
       const { el } = await setup();
       const pendingCard = cardFor(el, 'Alpha');
       expect(() => buttonByText(pendingCard, 'Remove from the page')).toThrow();
+      // AECI-2339: a review in moderation can be withdrawn at the reviewer's request.
+      expect(buttonByText(pendingCard, "Withdraw at the reviewer's request")).toBeTruthy();
 
       const ctx = await onApprovedTab();
       const card = cardFor(ctx.el, 'Published');
       expect(buttonByText(card, 'Remove from the page')).toBeTruthy();
+      expect(buttonByText(card, "Withdraw at the reviewer's request")).toBeTruthy();
       expect(() => buttonByText(card, 'Approve')).toThrow();
       expect(() => buttonByText(card, 'Reject')).toThrow();
       const status = rowFor(ctx.el, 'Published').querySelector('[data-testid="review-status"]');
@@ -1252,6 +1257,112 @@ describe('ReviewQueue', () => {
       expect(
         [...ctx.el.querySelectorAll('thead th')].map((th) => th.textContent?.trim()),
       ).toContain('Decided');
+    });
+  });
+
+  describe("AECI-2339 withdraw at the reviewer's request", () => {
+    const PUBLISHED = makeReview({
+      id: 'pub',
+      product: { id: 'p-pub', name: 'Published', slug: 'published' },
+      status: 'approved',
+      moderated_at: '2026-06-05T00:00:00.000Z',
+    });
+
+    function statusTab(el: HTMLElement, label: string): HTMLButtonElement {
+      const group = el.querySelector(
+        '[aria-labelledby="admin-reviews-status-label"]',
+      ) as HTMLElement;
+      return buttonByText(group, label);
+    }
+
+    async function withdrawWithNote(
+      fixture: { detectChanges(): void },
+      el: HTMLElement,
+      product: string,
+      note: string,
+    ) {
+      buttonByText(cardFor(el, product), "Withdraw at the reviewer's request").click();
+      fixture.detectChanges();
+      const card = cardFor(el, product);
+      const ta = card.querySelector(
+        '[data-testid="withdraw-form"] textarea',
+      ) as HTMLTextAreaElement;
+      ta.value = note;
+      ta.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      (card.querySelector('[data-testid="withdraw-form"] form') as HTMLFormElement).dispatchEvent(
+        new Event('submit'),
+      );
+      await settle();
+      fixture.detectChanges();
+      buttonByText(cardFor(el, product), 'Withdraw permanently').click();
+      await settle();
+      fixture.detectChanges();
+    }
+
+    it('a published review: note, confirm, PATCH withdraw; the pending badge does not move', async () => {
+      const api = makeApiMock();
+      const ctx = await setup(api);
+      ctx.store.decrement = vi.fn();
+      api.listPending.mockResolvedValue({ data: [PUBLISHED], page: 1, perPage: 100, total: 1 });
+      api.moderate.mockResolvedValue({
+        review: { ...PUBLISHED, status: 'withdrawn' },
+        repeat_offender: null,
+      });
+      statusTab(ctx.el, 'Approved').click();
+      await settle();
+      ctx.fixture.detectChanges();
+
+      await withdrawWithNote(ctx.fixture, ctx.el, 'Published', '  Ticket 4127 ');
+      expect(api.moderate).toHaveBeenCalledWith('pub', {
+        action: 'withdraw',
+        rejection_reason: 'Ticket 4127',
+      });
+      expect(productOrder(ctx.el)).toEqual([]);
+      expect(ctx.store.decrement).not.toHaveBeenCalled();
+      expect(ctx.el.querySelector('[role="status"]')?.textContent).toContain('Review withdrawn');
+    });
+
+    it('a pending review: the row leaves the queue and the pending badge drops', async () => {
+      const { el, api, fixture, store } = await setup();
+      store.decrement = vi.fn();
+      api.moderate.mockImplementation(async (id: string) => ({
+        review: { ...PUBLISHED, id, status: 'withdrawn' },
+        repeat_offender: null,
+      }));
+      await withdrawWithNote(fixture, el, 'Alpha', 'Ticket 9');
+      expect(api.moderate).toHaveBeenCalledWith(expect.any(String), {
+        action: 'withdraw',
+        rejection_reason: 'Ticket 9',
+      });
+      expect(store.decrement).toHaveBeenCalledWith('reviews');
+    });
+
+    it('a withdrawn card shows its date and the internal note, and no actions', async () => {
+      const api = makeApiMock();
+      const ctx = await setup(api);
+      api.listPending.mockResolvedValue({
+        data: [
+          {
+            ...PUBLISHED,
+            status: 'withdrawn',
+            withdrawn_at: '2026-12-03T00:00:00.000Z',
+            withdrawal_note: 'Ticket 4127',
+          },
+        ],
+        page: 1,
+        perPage: 100,
+        total: 1,
+      });
+      statusTab(ctx.el, 'Withdrawn').click();
+      await settle();
+      ctx.fixture.detectChanges();
+      const card = cardFor(ctx.el, 'Published');
+      expect(card.querySelector('[data-testid="review-reason"]')?.textContent).toContain(
+        'Ticket 4127',
+      );
+      expect(card.textContent).toContain('(internal)');
+      expect(card.querySelectorAll('button').length).toBe(0);
     });
   });
 

@@ -3,10 +3,12 @@
  * AECI-254).
  *
  *   GET   /api/admin/reviews     — the moderation queue (status filter, paginated).
- *   PATCH /api/admin/reviews/:id — approve / reject a *pending* review, or remove an
- *                                  *approved* one (AECI-1643).
+ *   PATCH /api/admin/reviews/:id — approve / reject a *pending* review, remove an
+ *                                  *approved* one (AECI-1643), or withdraw a
+ *                                  pending or approved one at the reviewer's
+ *                                  request (AECI-2339).
  *
- * `REVIEW_DECISIONS` (`@aeci/shared`) gives each action exactly one from-state. A
+ * `REVIEW_DECISIONS` (`@aeci/shared`) lists the states each action accepts. A
  * review in any other state is `422 INVALID_STATE_TRANSITION`.
  *
  * Moderation is one atomic `db.batch`: the guarded `UPDATE … WHERE status='pending'`
@@ -31,6 +33,14 @@
  * `moderated_by` keep the approve stamp; `removed_at` / `removal_reason` record the
  * removal.
  *
+ * A withdraw (AECI-2339, ruling 83) is the reviewer's own request, relayed by an
+ * operator. It is NOT a removal: its own status (`withdrawn`), its own columns
+ * (`withdrawn_at`, `withdrawal_note`), its own audit action (`review.withdrawn`) and
+ * its own email (`review-withdrawn`), so our removal record stays a record of
+ * moderation only. It accepts a `pending` or an `approved` review. A published one
+ * also leaves the counts and the cached page, and each vendor that has claimed the
+ * product gets a `portal-review-withdrawn` feed row in the same batch.
+ *
  * `reviewer_email` (admin-only, lives in `auth.users`) is read via the GoTrue
  * Admin API (seam #2, `lib/supabase-admin.ts`), injected for tests and degrading
  * to `reviewer_email: null` — the queue must stay usable, never 500.
@@ -44,10 +54,12 @@ import {
   ModerateReviewSchema,
   REPEAT_OFFENDER_THRESHOLD,
   REVIEW_DECISIONS,
+  reviewDecisionAccepts,
   type ListPendingReviewsResponse,
   type ModerateReviewResponse,
   type RepeatOffenderPrompt,
   type ReviewDecision,
+  type ReviewStatus,
 } from '@aeci/shared';
 import { type AuditLogEntry } from '@aeci/shared/audit-log';
 import { type WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
@@ -80,6 +92,7 @@ import {
   sendReviewApprovedEmail,
   sendReviewRejectedEmail,
   sendReviewRemovedEmail,
+  sendReviewWithdrawnEmail,
 } from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { recomputeProductCounts } from '../lib/recompute-counts';
@@ -92,6 +105,7 @@ import {
   emailOwnersOfApprovedReview,
   loadReviewOwners,
   reviewApprovedNotifications,
+  reviewWithdrawnNotifications,
 } from '../lib/review-notifications';
 import { fetchAuthUserEmails } from '../lib/supabase-admin';
 
@@ -99,6 +113,9 @@ type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
 /** `review-removed:{reviewId}`: one removal email per review, ever (AECI-2331). */
 export const reviewRemovedKey = (reviewId: string) => `review-removed:${reviewId}`;
+
+/** `review-withdrawn:{reviewId}`: one withdrawal email per review, ever (AECI-2339). */
+export const reviewWithdrawnKey = (reviewId: string) => `review-withdrawn:${reviewId}`;
 
 /** Injected reviewer-email seam (seam #2). Default hits the GoTrue Admin API. */
 export type FetchReviewerEmails = (
@@ -234,15 +251,24 @@ export function createModerateReviewHandler(
     })) as RawAdminReviewRow | undefined;
     if (!existing) throw notFoundError('review', { id });
     const decision = REVIEW_DECISIONS[payload.action];
-    if (existing.status !== decision.from) {
+    if (!reviewDecisionAccepts(payload.action, existing.status as ReviewStatus)) {
       emitModeration(c, payload.action, 'invalid_state');
       throw new ApiError(
         422,
         ApiErrorCode.INVALID_STATE_TRANSITION,
         payload.action === 'remove'
           ? `Review is ${existing.status}; only approved reviews can be removed.`
-          : `Review is ${existing.status}; only pending reviews can be moderated.`,
+          : payload.action === 'withdraw'
+            ? `Review is ${existing.status}; only pending or approved reviews can be withdrawn.`
+            : `Review is ${existing.status}; only pending reviews can be moderated.`,
       );
+    }
+
+    if (payload.action === 'withdraw') {
+      return withdrawReview(c, db, existing, payload.rejection_reason as string, {
+        fetchEmails,
+        recompute,
+      });
     }
 
     if (payload.action === 'remove') {
@@ -441,7 +467,8 @@ async function removeReview(
   const { id } = existing;
   const removedAt = new Date().toISOString();
   const removalReason = reason.trim();
-  const { from, to, purges } = REVIEW_DECISIONS.remove;
+  const { to, purges } = REVIEW_DECISIONS.remove;
+  const from = 'approved';
 
   const existingWf = await db.query.workflowInstances.findFirst({
     columns: { id: true },
@@ -539,6 +566,161 @@ async function removeReview(
   );
   const body: ModerateReviewResponse = {
     review: toAdminReview({ ...existing, status: to, removedAt, removalReason }, emailByReviewerId),
+    repeat_offender: null,
+  };
+  validateResponseInDev(c.env, () => {
+    ModerateReviewResponseSchema.parse(body);
+  });
+  return json(body);
+}
+
+/**
+ * `pending | approved → withdrawn` (AECI-2339, ruling 83). The reviewer asked
+ * support, and an operator records the request here. Called once the state gate
+ * has passed. `note` is the operator's record of the request (the support ticket):
+ * it is stored in `withdrawal_note`, audited, and never shown to the reviewer.
+ *
+ * One batch: the UPDATE guarded on the state just read, the sentinel, the
+ * `review.withdrawn` audit row, the workflow instance moved to `withdrawn`, the
+ * transition, and, for a published review, one `portal-review-withdrawn` feed row
+ * per vendor that has claimed the product. A lost race rolls the whole batch back
+ * and answers `409 REVIEW_ALREADY_MODERATED`.
+ *
+ * After commit, for a published review only: recompute the product's counts and
+ * purge `product:{slug}`. Its updates and any vendor reply stop rendering because
+ * the review is no longer `approved` (§11c.11). The rows are kept. Then forward the
+ * audit batch and email the reviewer a confirmation (`review-withdrawn`), which
+ * fails open like the removal email.
+ */
+async function withdrawReview(
+  c: AdminContext,
+  db: Db,
+  existing: RawAdminReviewRow,
+  note: string,
+  seams: { fetchEmails: FetchReviewerEmails; recompute: RecomputeFn },
+): Promise<Response> {
+  const session = c.get('auth');
+  const { userId } = session;
+  const { id } = existing;
+  const withdrawnAt = new Date().toISOString();
+  const withdrawalNote = note.trim();
+  const from = existing.status as ReviewStatus;
+  const { to } = REVIEW_DECISIONS.withdraw;
+  const wasPublished = from === 'approved';
+  const actor = { actorId: userId, actorType: auditActorType(session) };
+
+  const existingWf = await db.query.workflowInstances.findFirst({
+    columns: { id: true },
+    where: and(
+      eq(workflowInstances.workflowType, 'review_moderation'),
+      eq(workflowInstances.entityId, id),
+    ),
+  });
+  const workflowId = existingWf?.id ?? crypto.randomUUID();
+
+  // Only a published review was ever shown to the product's vendors.
+  const owners = wasPublished ? await loadReviewOwners(db, existing.product.id) : [];
+  const notifications = reviewWithdrawnNotifications(actor, owners, {
+    id,
+    title: existing.title,
+    product: existing.product,
+  });
+
+  const metadata = {
+    source: 'admin-moderation',
+    product_id: existing.product.id,
+    from_status: from,
+    withdrawal_note: withdrawalNote,
+  };
+  const auditEntry: AuditLogEntry = {
+    ...actor,
+    action: 'review.withdrawn',
+    entityType: 'review',
+    entityId: id,
+    productId: existing.product.id,
+    metadata,
+  };
+  const workflowEntry: WorkflowTransitionEntry = {
+    workflowId,
+    fromState: from,
+    toState: to,
+    actorId: userId,
+    reason: withdrawalNote,
+    metadata,
+  };
+
+  const stmts: BatchStmt[] = [
+    db
+      .update(reviews)
+      .set({ status: to, withdrawnAt, withdrawalNote })
+      .where(and(eq(reviews.id, id), eq(reviews.status, from))),
+    // Directly after the UPDATE: `changes()` must read the guarded write.
+    reviewStillInStateSentinel(db),
+    auditInsert(db, auditEntry),
+    // A published review's instance completed on approve: only its state moves, and
+    // `final_outcome` keeps `approved`, as on a removal. A pending review's instance
+    // was still open: it completes now as `cancelled`, the closest outcome its CHECK
+    // admits. A review that predates the AECI-210 retrofit gets a closed instance.
+    existingWf
+      ? db
+          .update(workflowInstances)
+          .set(
+            wasPublished
+              ? { currentState: to }
+              : { currentState: to, completedAt: withdrawnAt, finalOutcome: 'cancelled' },
+          )
+          .where(eq(workflowInstances.id, workflowId))
+      : db.insert(workflowInstances).values({
+          id: workflowId,
+          workflowType: 'review_moderation',
+          entityId: id,
+          currentState: to,
+          completedAt: withdrawnAt,
+          ...(wasPublished ? {} : { finalOutcome: 'cancelled' }),
+        }),
+    workflowTransitionInsert(db, workflowEntry),
+    ...notifications.map((entry) => auditInsert(db, entry)),
+  ];
+  try {
+    await db.batch(stmts as BatchTuple);
+  } catch (error) {
+    if (!isReviewRaceError(error)) throw error;
+    emitModeration(c, 'withdraw', 'invalid_state');
+    throw new ApiError(
+      409,
+      ApiErrorCode.REVIEW_ALREADY_MODERATED,
+      'Another moderator changed this review first. Nothing was changed.',
+    );
+  }
+
+  if (wasPublished) {
+    await seams.recompute(db, [existing.product.id]);
+  }
+  emitModeration(c, 'withdraw', 'ok');
+  if (wasPublished && c.env.CACHE_PURGE_QUEUE) {
+    c.executionCtx.waitUntil(purgeProductTag(c, existing.product.slug));
+  }
+  forwardAuditBatch(c, [auditEntry, ...notifications], [workflowEntry]);
+
+  const emailByReviewerId = await seams.fetchEmails(
+    c.env,
+    existing.reviewerId ? [existing.reviewerId] : [],
+  );
+  c.executionCtx.waitUntil(
+    sendReviewWithdrawnEmail(c, {
+      to: existing.reviewerId ? emailByReviewerId.get(existing.reviewerId) : undefined,
+      productName: existing.product.name,
+      reviewTitle: existing.title,
+      wasPublished,
+      dedupeKey: reviewWithdrawnKey(id),
+      entity: { type: 'review', id },
+    }),
+  );
+  const body: ModerateReviewResponse = {
+    review: toAdminReview(
+      { ...existing, status: to, withdrawnAt, withdrawalNote },
+      emailByReviewerId,
+    ),
     repeat_offender: null,
   };
   validateResponseInDev(c.env, () => {

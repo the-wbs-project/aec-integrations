@@ -532,6 +532,8 @@ function toReviewNotification(row: {
   return {
     kind: 'review',
     id: row.id,
+    // AECI-2339: a row with no event predates withdrawals and is a publish.
+    event: meta.event === 'withdrawn' ? 'withdrawn' : 'published',
     review_id: meta.reviewId,
     product,
     review_title: meta.reviewTitle,

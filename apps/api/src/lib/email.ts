@@ -857,6 +857,52 @@ export function sendReviewRemovedEmail(
 }
 
 /**
+ * Confirms to a reviewer that we withdrew their review at their request (AECI-2339,
+ * ruling 83). Not a removal: it carries no moderator reason, and the operator's
+ * note of the request is never sent. `wasPublished` says whether the review had
+ * reached the product page. A review withdrawn while still in moderation never did.
+ */
+export function sendReviewWithdrawnEmail(
+  c: EmailContext,
+  opts: {
+    to: string | undefined;
+    productName: string;
+    reviewTitle: string;
+    wasPublished: boolean;
+  } & SendDedupe,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const guidelines = base ? `${base}/legal/review-guidelines` : null;
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const name = escapeHtml(opts.productName);
+  const title = escapeHtml(opts.reviewTitle);
+  const where = opts.wasPublished
+    ? 'It no longer appears on the product page or in its ratings.'
+    : 'It will not be published.';
+  const opening = `As you asked, we withdrew your review of ${opts.productName}, "${opts.reviewTitle}". ${where}`;
+  const openingHtml = `As you asked, we withdrew your review of <strong>${name}</strong>, "${title}". ${where}`;
+  const kept =
+    'We keep a record of it, unpublished, to prevent abuse. It is still your one review of this product, so you cannot post a new one.';
+  const reply = 'If you did not ask for this, reply to this email.';
+  const shared = (link: LinkTagger) => ({
+    preheader: `We withdrew your review of ${opts.productName}.`,
+    heading: `Your review of ${opts.productName} was withdrawn`,
+    ...(guidelines ? { cta: { label: 'Read the review guidelines', url: link(guidelines) } } : {}),
+  });
+  const text = support ? [opening, kept, reply] : [opening, kept];
+  const html = support ? [openingHtml, kept, reply] : [openingHtml, kept];
+  return sendTransactionalEmail(c, {
+    to: opts.to ?? '',
+    template: 'review-withdrawn',
+    subject: `Your review of ${opts.productName} was withdrawn`,
+    render: (link) => houseBody(shared(link), text, html),
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+    ...(support ? { replyTo: support } : {}),
+  });
+}
+
+/**
  * What the reviewer submitted as an update to a published review (AECI-1613), as the
  * submit route holds it after the commit. Feeds both the reviewer's receipt and the
  * operator's alert, so the two can never describe different updates.

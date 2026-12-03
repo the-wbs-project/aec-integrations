@@ -315,10 +315,28 @@
                       <dd class="text-(--text-primary)">{{ r.removed_at | date: 'medium' }}</dd>
                     </div>
                   </dl>
+                  } @if (r.withdrawn_at) {
+                  <dl [class]="factsClass" class="mt-4">
+                    <div class="flex flex-wrap gap-x-2">
+                      <dt [class]="labelClass" i18n="@@admin.reviews.meta.withdrawn">Withdrawn</dt>
+                      <dd class="text-(--text-primary)">{{ r.withdrawn_at | date: 'medium' }}</dd>
+                    </div>
+                  </dl>
                   }
 
-                  <!-- The reason the reviewer was given, on a decided review -->
-                  @if (r.status === 'removed' && r.removal_reason) {
+                  <!-- The reason the reviewer was given, on a decided review. A
+                       withdrawal's note is ours: the reviewer is never shown it. -->
+                  @if (r.status === 'withdrawn' && r.withdrawal_note) {
+                  <div
+                    class="mt-4 border-t border-(--border-default) pt-4"
+                    data-testid="review-reason"
+                  >
+                    <p [class]="labelClass" i18n="@@admin.reviews.reason.withdrawn.heading">
+                      The reviewer's request (internal)
+                    </p>
+                    <p [class]="bodyClass" class="mt-2">{{ r.withdrawal_note }}</p>
+                  </div>
+                  } @else if (r.status === 'removed' && r.removal_reason) {
                   <div
                     class="mt-4 border-t border-(--border-default) pt-4"
                     data-testid="review-reason"
@@ -364,6 +382,15 @@
                     Removing takes the review off the product page and its ratings out of the
                     averages. It is final. We email the reviewer your reason, and they also see it
                     on their account page.
+                  </p>
+                  } @if (canWithdraw(r)) {
+                  <p
+                    [id]="'review-' + r.id + '-withdraw-help'"
+                    [class]="helpClass"
+                    i18n="@@admin.reviews.withdraw.help"
+                  >
+                    Withdraw only when the reviewer asked us to, from the address on their account.
+                    It is not a removal: the reviewer gets a confirmation, not a reason.
                   </p>
                   }
                   <div class="flex flex-wrap items-start gap-3">
@@ -415,6 +442,26 @@
                       [open]="removingId() === r.id"
                       (openChange)="onRemoveOpen(r.id, $event)"
                       (confirmed)="confirmRemove(r.id, $event)"
+                    />
+                    } @if (canWithdraw(r)) {
+                    <aec-admin-danger-action
+                      class="min-w-0 flex-1"
+                      data-testid="withdraw-form"
+                      [openerLabel]="withdrawCopy.opener"
+                      [confirmLabel]="withdrawCopy.confirm"
+                      [busyLabel]="withdrawCopy.busy"
+                      [reasonLabel]="withdrawCopy.label"
+                      [reasonHelp]="withdrawCopy.help"
+                      [reasonRequired]="withdrawCopy.missing"
+                      [maxLength]="reasonMax"
+                      [confirmStep]="withdrawStep"
+                      [cancelLabel]="withdrawCopy.cancel"
+                      [openerDescribedBy]="'review-' + r.id + '-withdraw-help'"
+                      [openerDisabled]="pendingActionId() === r.id && withdrawingId() !== r.id"
+                      [busy]="busyWith(r.id, 'withdraw')"
+                      [open]="withdrawingId() === r.id"
+                      (openChange)="onWithdrawOpen(r.id, $event)"
+                      (confirmed)="confirmWithdraw(r, $event)"
                     />
                     }
                   </div>

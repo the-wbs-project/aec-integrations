@@ -27,7 +27,18 @@ import type {
   ReviewResponseStatus,
   VendorReviewResponse,
 } from '@aeci/shared';
-import { and, asc, eq, inArray, isNotNull, ne, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+  type SQLWrapper,
+} from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { productVendors, reviewResponses, reviews, vendors } from '../db/schema';
@@ -74,7 +85,8 @@ export function vendorReviewsWhere(db: Db, vendorId: string): SQL | undefined {
 }
 
 /**
- * Removed reviews of the caller's owned products (AECI-1657). Cursor-only: the
+ * Removed reviews of the caller's owned products (AECI-1657), and since AECI-2339
+ * withdrawn ones that had been published. Cursor-only: the
  * `reviews` cursor scope takes `MAX(removed_at)` under it, so an admin removal
  * (AECI-1643) refreshes an open portal even when the removed review was not the
  * newest approved one. The list never reads it.
@@ -88,7 +100,14 @@ export function vendorReviewsWhere(db: Db, vendorId: string): SQL | undefined {
  */
 export function vendorRemovedReviewsWhere(db: Db, vendorId: string): SQL | undefined {
   return and(
-    eq(reviews.status, 'removed'),
+    // AECI-2339: a withdrawn review that had been published leaves the list too.
+    // `moderated_at` is set only by a moderation decision, and the only decided
+    // state a withdraw accepts is `approved`, so a review withdrawn while still in
+    // moderation, which no vendor ever saw, stays out.
+    or(
+      eq(reviews.status, 'removed'),
+      and(eq(reviews.status, 'withdrawn'), isNotNull(reviews.moderatedAt)),
+    ),
     inArray(reviews.productId, ownedProductIds(db, vendorId)),
   );
 }
