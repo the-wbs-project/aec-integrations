@@ -2716,6 +2716,11 @@ and (post-commit, best-effort) push the change to the linked Linear issue (§6.5
 Errors: `NOT_FOUND` (unknown id); `INVALID_STATE_TRANSITION` (422) if the request is
 a claim, or is not `open`/`in_review` (already terminal, or a concurrent action moved it).
 
+*Since AECI-1950 (2026-12-03):* the `/admin/requests` panel always sends a `reason` with
+`reject` and sends none with `resolve` (`ADMIN_PANEL_SPEC.md` §5.17a). The schema still
+accepts a reject with no reason. Requiring it here is a refinement, not a one-line change,
+so the client is the only check today.
+
 *As built 2026-10-15 (AECI-1322):* this endpoint refuses every claim row
 (`kind = 'claim'`) with 422 `INVALID_STATE_TRANSITION`, for both `resolve` and
 `reject` and at any status. The message tells the operator to use Grant or Reject on

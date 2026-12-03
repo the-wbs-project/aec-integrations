@@ -29,6 +29,10 @@ const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStar
 export const CLAIM_OPEN_ID = uuid(9101);
 export const CLAIM_CONFLICT_ID = uuid(9102);
 export const THREAD_ID = uuid(9301);
+/** AECI-1950: the first open row of each /admin/requests section. */
+export const CORRECTION_ID = uuid(9201);
+export const PRODUCT_REQUEST_ID = uuid(9211);
+export const LICENSE_RELEASE_ID = uuid(9221);
 
 /** The Procore product and the vendor that makes it, so a product claim's resolved
  *  vendor (`entitlement_vendor`) is the product's own maker. */
@@ -189,7 +193,7 @@ export const CLAIM_AUDIT = {
 
 export const CORRECTIONS = [
   {
-    id: uuid(9201),
+    id: CORRECTION_ID,
     kind: 'correction',
     status: 'open',
     target_type: 'product',
@@ -244,7 +248,7 @@ const SUMMIT_MC = { id: uuid(9012), name: 'Summit Model Coordination', slug: 'su
 
 export const PRODUCT_REQUESTS = [
   {
-    id: uuid(9211),
+    id: PRODUCT_REQUEST_ID,
     status: 'open',
     vendor_id: SUMMIT.id,
     vendor: SUMMIT,
@@ -265,7 +269,7 @@ export const PRODUCT_REQUESTS = [
 
 export const LICENSE_RELEASES = [
   {
-    id: uuid(9221),
+    id: LICENSE_RELEASE_ID,
     status: 'open',
     license_id: 'lic_1',
     vendor_id: SUMMIT.id,

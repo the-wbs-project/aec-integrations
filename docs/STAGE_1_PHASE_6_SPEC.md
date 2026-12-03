@@ -256,6 +256,10 @@ Under the Phase 5 admin shell (AECI-203). Lists claims/corrections with: submitt
 > requests", and a successful resolve/reject decrements the nav badge. The API
 > (`ListVendorRequestsQuerySchema`, §8.1) is unchanged and still accepts any `kind`.
 > "Both themes" is also stale repo-wide — AECI-226 made the site light-only.
+>
+> **Superseded in part by AECI-1950 (2026-12-03).** Resolve and reject both open a confirm
+> panel, a reject needs a reason, the tabs read Open · Accepted · Declined, and a decided
+> row stays in the list. `ADMIN_PANEL_SPEC.md` §5.17a is the contract.
 
 ---
 

@@ -24,6 +24,9 @@ import { mintSessionCookies } from './auth-session';
 import {
   CLAIM_CONFLICT_ID,
   CLAIM_OPEN_ID,
+  CORRECTION_ID,
+  LICENSE_RELEASE_ID,
+  PRODUCT_REQUEST_ID,
   THREAD_ID,
   stubAdminA1bApi,
 } from './admin-claims-requests-threads.fixtures';
@@ -112,6 +115,60 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
       });
     }
   }
+
+  test('/admin/requests: every decision opens a confirm panel first, with zero axe violations (AECI-1950)', async ({
+    page,
+    context,
+  }) => {
+    await context.addCookies(cookies!);
+    await stubAdminA1bApi(page);
+    await page.goto('/admin/requests');
+    await expect(page.getByText('Trimble Connect').first()).toBeVisible();
+    await openEveryRow(page);
+
+    // Each section offers the page's one tab set.
+    for (const labelId of [
+      'admin-requests-status-label',
+      'admin-product-requests-status-label',
+      'admin-license-releases-status-label',
+    ]) {
+      await expect(page.locator(`[aria-labelledby="${labelId}"] button`)).toHaveText([
+        'Open',
+        'Accepted',
+        'Declined',
+      ]);
+    }
+
+    // An accept opens its panel with focus on what it does. Escape returns focus.
+    const resolve = page.locator(`#request-${CORRECTION_ID}-resolve`);
+    await resolve.click();
+    await expect(page.locator(`#request-${CORRECTION_ID}-summary`)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(resolve).toBeFocused();
+
+    // A decline in every section, each panel open at once, then axe over all three.
+    await page.locator(`#request-${CORRECTION_ID}-reject`).click();
+    await expect(page.locator(`#request-${CORRECTION_ID}-reason`)).toBeFocused();
+    await page.locator(`#product-request-${PRODUCT_REQUEST_ID}-declined`).click();
+    await expect(page.locator(`#product-request-${PRODUCT_REQUEST_ID}-reason`)).toBeFocused();
+    await page.locator(`#license-release-${LICENSE_RELEASE_ID}-decline`).click();
+    await expect(page.locator(`#license-release-${LICENSE_RELEASE_ID}-reason`)).toBeFocused();
+    await expect(page.locator('[data-testid="request-decision-panel"]')).toHaveCount(3);
+
+    // An empty reason is refused in place, before any request.
+    await page.locator('[data-testid="request-decision-confirm"]').first().click();
+    await expect(page.locator(`#request-${CORRECTION_ID}-error`)).toContainText('Enter a reason');
+    await expect(page.locator(`#request-${CORRECTION_ID}-reason`)).toBeFocused();
+
+    const results = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    expect(
+      results.violations.map(
+        (v) => `${v.impact} ${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
 
   test('a claim row opens, moves focus into Reject, and Escape returns it', async ({
     page,

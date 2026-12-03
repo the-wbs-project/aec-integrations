@@ -11,12 +11,16 @@ import {
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
-import type { AdminProductRequest, ProductRequestStatus } from '@aeci/shared';
+import type {
+  AdminProductRequest,
+  DecideProductRequest,
+  ListProductRequestsResponse,
+  ProductRequestStatus,
+} from '@aeci/shared';
 
 import { AecButton } from '../../shared/button/button';
 import { Chip } from '../../shared/chip/chip';
-import { FIELD_HINT_CLASS, FIELD_INPUT_CLASS } from '../../shared/form-field/form-field-classes';
-import { AecIcon } from '../../shared/icon/icon';
+import { FIELD_HINT_CLASS } from '../../shared/form-field/form-field-classes';
 import { LogoOrInitial } from '../../shared/logo-or-initial/logo-or-initial';
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 import {
@@ -26,8 +30,6 @@ import {
 } from '../../shared/product-combobox/product-combobox';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminRequestsApi } from './admin-requests-api';
-import { isReplayedEvent } from '../../core/event-replay';
-import { CONSOLE_FILTER } from '../console/console-filter';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
@@ -39,49 +41,64 @@ import {
   QUEUE_BODY_CLASS,
   QUEUE_DETAIL_GRID_CLASS,
   QUEUE_FACTS_CLASS,
-  QUEUE_FAILED_CLASS,
-  QUEUE_FORM_CLASS,
 } from '../reviews/queue-classes';
-import { queueFocusAfterRemoval } from '../reviews/queue-focus';
 import { CONSOLE_FOREST_LINK_CLASS } from '../console/console-detail';
+import {
+  RequestDecision,
+  type RequestDecisionChoice,
+  type RequestDecisionOption,
+} from './request-decision';
+import { RequestStatusTabs, type RequestTab } from './request-status-tabs';
 
 /** One request covers the backlog. The API caps `perPage` at 100. */
 const PAGE_SIZE = 100;
 
-/** The decision form open on one row. */
+/** The three decisions on an open row. */
 type Decision = 'added' | 'already_listed' | 'declined';
 
-/** What the API's refusal means for the open form. */
+/** What the API's refusal means for the open panel. */
 type Refusal = 'not_promoted' | 'gone' | 'failed';
+
+/** Each tab's API statuses (AECI-1950): Added and Already listed are both Accepted. */
+const TAB_STATUSES: Record<RequestTab, readonly ProductRequestStatus[]> = {
+  open: ['open'],
+  accepted: ['added', 'already_listed'],
+  declined: ['declined'],
+};
 
 /**
  * Product requests from vendors (AECI-1377, `docs/ADMIN_PANEL_SPEC.md` §5.16 and
- * `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.6): the third section of `/admin/requests`.
+ * `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.6): the second section of `/admin/requests`.
  * A seated vendor asked us to add the OTHER product of an integration, because the
  * catalog does not list it.
  *
- * Each open row has three decisions. **Added** and **Already listed** each take a
+ * Each open row has three decisions, through the page's one decision panel
+ * (`RequestDecision`, AECI-1950, §5.17a). **Added** and **Already listed** each take a
  * catalog product, chosen with the shared `aec-product-combobox` over the public
- * `GET /api/products`, which lists promoted products only. The order for Added is
- * create, promote, then decide, so the picker cannot offer a product that is not
- * there yet, and the route's `422 PRODUCT_NOT_PROMOTED` says so if it is raced.
- * **Decline** takes a required reason, which the vendor is shown.
+ * `GET /api/products`, which lists promoted products only. The picker is projected
+ * into the panel. The order for Added is create, promote, then decide, so the picker
+ * cannot offer a product that is not there yet, and the route's
+ * `422 PRODUCT_NOT_PROMOTED` says so if it is raced. **Decline** takes a required
+ * reason, which the vendor is shown.
  *
- * A decided row (`422 INVALID_STATE_TRANSITION`, or a `404`) leaves the open list
- * with an announcement, the listing-request precedent. The section keeps its own
- * polite region, like the two sections above it.
+ * The Accepted tab reads two API statuses, `added` and `already_listed`, and merges
+ * them newest first in the web layer, so the API keeps its one-status filter. A
+ * decided row stays in the list with its outcome chip and line. A request another
+ * admin decided first (`422 INVALID_STATE_TRANSITION`, or a `404`) reloads the
+ * section with an announcement, as the early-unassign section does.
  */
 @Component({
   selector: 'aec-product-request-queue',
   imports: [
     AdminDisclosureButton,
     AecButton,
-    AecIcon,
     Chip,
     DatePipe,
     LogoOrInitial,
     NewTabIcon,
     ProductCombobox,
+    RequestDecision,
+    RequestStatusTabs,
     RouterLink,
   ],
   host: { class: 'mt-14 block' },
@@ -100,31 +117,12 @@ type Refusal = 'not_promoted' | 'gone' | 'failed';
         create it in the review app and promote it, then mark it Added here.
       </p>
 
-      <div [class]="f.toolbar">
-        <div [class]="f.group">
-          <span
-            id="admin-product-requests-status-label"
-            [class]="f.label"
-            i18n="@@admin.requests.filter.status.label"
-            >Status</span
-          >
-          <div role="group" aria-labelledby="admin-product-requests-status-label" [class]="f.seg">
-            @for (opt of statusOptions; track opt.key) {
-              <button
-                type="button"
-                (click)="setStatus(opt.key)"
-                [attr.aria-pressed]="status() === opt.key"
-                [class]="f.option"
-              >
-                @if (status() === opt.key) {
-                  <aec-icon name="check" decorative [size]="4" />
-                }
-                {{ opt.label }}
-              </button>
-            }
-          </div>
-        </div>
-      </div>
+      <!-- AECI-1950: the page's one tab set. Accepted is Added plus Already listed. -->
+      <aec-request-status-tabs
+        labelId="admin-product-requests-status-label"
+        [value]="tab()"
+        (changed)="setTab($event)"
+      />
 
       <p class="sr-only" role="status" aria-live="polite">{{ liveMessage() }}</p>
 
@@ -277,53 +275,31 @@ type Refusal = 'not_promoted' | 'gone' | 'failed';
 
                         <div class="grid min-w-0 content-start gap-4">
                           @if (r.status !== 'open') {
+                            <!-- AECI-1950: a decided row stays, and focus lands here after its decision. -->
                             <p
-                              class="text-t-14 text-(--text-primary)"
+                              [id]="'product-request-' + r.id + '-outcome'"
+                              tabindex="-1"
+                              class="text-t-14 text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3"
                               data-testid="product-request-outcome"
                             >
                               {{ outcomeLine(r) }}
                             </p>
-                          } @else if (openId() === r.id && decision(); as kind) {
-                            <form
-                              method="dialog"
-                              [class]="formClass"
-                              novalidate
-                              (submit)="submit($event, r)"
-                              (keydown.escape)="onEscape($event, r)"
-                              [attr.aria-label]="formLabel(kind, r)"
-                              data-testid="product-request-decision"
+                          } @else {
+                            <aec-request-decision
+                              [idBase]="'product-request-' + r.id"
+                              [describedBy]="'product-request-' + r.id"
+                              [options]="decisionOptions().get(r.id) ?? []"
+                              [reasonHint]="reasonHint"
+                              [reasonMaxLength]="reasonMaxLength"
+                              [busy]="pendingId() === r.id"
+                              [error]="errorFor(r.id)"
+                              [held]="openId() === null || openId() === r.id"
+                              (opened)="onOpened(r.id, $event)"
+                              (cancelled)="onClosed()"
+                              (confirmed)="decide(r, $event)"
                             >
-                              @if (kind === 'declined') {
-                                <label
-                                  [for]="'product-request-reason-' + r.id"
-                                  [class]="labelClass"
-                                  i18n="@@admin.productRequests.reason.label"
-                                  >Reason</label
-                                >
-                                <textarea
-                                  [id]="'product-request-reason-' + r.id"
-                                  rows="3"
-                                  maxlength="1000"
-                                  [value]="reason()"
-                                  (input)="onReason($event)"
-                                  aria-required="true"
-                                  [attr.aria-invalid]="formError() ? 'true' : null"
-                                  [attr.aria-describedby]="
-                                    'product-request-reason-hint-' +
-                                    r.id +
-                                    (formError() ? ' product-request-error-' + r.id : '')
-                                  "
-                                  [class]="inputClass"
-                                  class="min-h-24 resize-y py-3"
-                                ></textarea>
-                                <p
-                                  [id]="'product-request-reason-hint-' + r.id"
-                                  [class]="hintClass"
-                                  i18n="@@admin.productRequests.reason.hint"
-                                >
-                                  The vendor sees this reason.
-                                </p>
-                              } @else {
+                              <!-- The product picker, projected into Added and Already listed. -->
+                              @if (openId() === r.id && decision() !== 'declined') {
                                 @if (chosen(); as product) {
                                   <p [class]="labelClass">
                                     <span i18n="@@admin.productRequests.product.label"
@@ -373,11 +349,11 @@ type Refusal = 'not_promoted' | 'gone' | 'failed';
                                     class="max-w-sm"
                                     [inputId]="'product-request-search-' + r.id"
                                     [search]="search"
-                                    [invalid]="!!formError()"
+                                    [invalid]="!!errorFor(r.id)"
                                     [describedBy]="
                                       'product-request-search-hint-' +
                                       r.id +
-                                      (formError() ? ' product-request-error-' + r.id : '')
+                                      (errorFor(r.id) ? ' product-request-' + r.id + '-error' : '')
                                     "
                                     (picked)="onPicked($event)"
                                     (announce)="liveMessage.set($event)"
@@ -391,54 +367,7 @@ type Refusal = 'not_promoted' | 'gone' | 'failed';
                                   </p>
                                 }
                               }
-                              @if (formError(); as message) {
-                                <p
-                                  [id]="'product-request-error-' + r.id"
-                                  tabindex="-1"
-                                  role="alert"
-                                  [class]="failedClass"
-                                >
-                                  {{ message }}
-                                </p>
-                              }
-                              <div class="mt-2 flex flex-wrap items-center gap-3">
-                                <button
-                                  aecButton
-                                  [variant]="kind === 'declined' ? 'danger' : 'primary'"
-                                  compact
-                                  type="submit"
-                                  [disabled]="pending()"
-                                  [attr.aria-describedby]="'product-request-' + r.id"
-                                  data-testid="product-request-confirm"
-                                >
-                                  {{ confirmLabel(kind) }}
-                                </button>
-                                <button
-                                  aecButton
-                                  variant="ghost"
-                                  (click)="dismiss(r)"
-                                  [disabled]="pending()"
-                                  i18n="@@admin.productRequests.cancel"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </form>
-                          } @else {
-                            <div class="flex flex-wrap items-center gap-3">
-                              @for (opt of decisionOptions; track opt.key) {
-                                <button
-                                  aecButton
-                                  variant="secondary"
-                                  [id]="'product-request-' + r.id + '-' + opt.key"
-                                  (click)="start(r, opt.key)"
-                                  [attr.data-decision]="opt.key"
-                                  [attr.aria-describedby]="'product-request-' + r.id"
-                                >
-                                  {{ opt.label }}
-                                </button>
-                              }
-                            </div>
+                            </aec-request-decision>
                           }
                         </div>
                       </div>
@@ -461,19 +390,18 @@ export class ProductRequestQueue {
 
   // AECI-2111: the console recipe and the queues' shared detail-row classes.
   protected readonly t = CONSOLE_TABLE;
-  protected readonly f = CONSOLE_FILTER;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;
-  protected readonly inputClass = FIELD_INPUT_CLASS;
   protected readonly hintClass = FIELD_HINT_CLASS;
   protected readonly inlineLinkClass = CONSOLE_FOREST_LINK_CLASS;
   protected readonly detailGridClass = QUEUE_DETAIL_GRID_CLASS;
   protected readonly bodyClass = QUEUE_BODY_CLASS;
   protected readonly factsClass = QUEUE_FACTS_CLASS;
-  protected readonly formClass = QUEUE_FORM_CLASS;
-  protected readonly failedClass = QUEUE_FAILED_CLASS;
   /** Disclosure, product, vendor, their product, submitted, status. */
   protected readonly columnCount = 6;
+  /** The API's maximum for a decline reason. */
+  protected readonly reasonMaxLength = 1000;
+  protected readonly reasonHint = $localize`:@@admin.productRequests.reason.hint:The vendor sees this reason.`;
 
   /** The rows whose detail is open. */
   private readonly openIds = signal<ReadonlySet<string>>(new Set());
@@ -482,40 +410,28 @@ export class ProductRequestQueue {
   protected readonly total = signal(0);
   protected readonly truncated = computed(() => this.total() > this.rows().length);
   private loadSeq = 0;
-  protected readonly status = signal<ProductRequestStatus>('open');
+  protected readonly tab = signal<RequestTab>('open');
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
   protected readonly liveMessage = signal('');
 
-  /** The row whose decision form is open, and which decision. One at a time. */
+  /** The row whose panel is open, and which decision. One at a time. */
   protected readonly openId = signal<string | null>(null);
   protected readonly decision = signal<Decision | null>(null);
   protected readonly chosen = signal<ProductComboboxItem | null>(null);
-  protected readonly reason = signal('');
-  protected readonly pending = signal(false);
+  /** The row whose decision is running. */
+  protected readonly pendingId = signal<string | null>(null);
+  /** The row whose last decision was refused, and the refusal. */
+  protected readonly errorId = signal<string | null>(null);
   protected readonly formError = signal<string | null>(null);
 
   /** The public product search, A to Z: promoted products only. */
   protected readonly search: ProductComboboxSearch = (query) => this.api.searchProducts(query);
 
-  protected readonly statusOptions: ReadonlyArray<{ key: ProductRequestStatus; label: string }> = [
-    { key: 'open', label: $localize`:@@admin.requests.filter.status.open:Open` },
-    { key: 'added', label: $localize`:@@admin.productRequests.filter.added:Added` },
-    {
-      key: 'already_listed',
-      label: $localize`:@@admin.productRequests.filter.alreadyListed:Already listed`,
-    },
-    { key: 'declined', label: $localize`:@@admin.productRequests.filter.declined:Declined` },
-  ];
-
-  protected readonly decisionOptions: ReadonlyArray<{ key: Decision; label: string }> = [
-    { key: 'added', label: $localize`:@@admin.productRequests.action.added:Added` },
-    {
-      key: 'already_listed',
-      label: $localize`:@@admin.productRequests.action.alreadyListed:Already listed`,
-    },
-    { key: 'declined', label: $localize`:@@admin.productRequests.action.decline:Decline` },
-  ];
+  /** Each row's decisions, built once per list so the panel's input stays stable. */
+  protected readonly decisionOptions = computed(
+    () => new Map(this.rows().map((r) => [r.id, this.buildOptions(r)])),
+  );
 
   constructor() {
     afterNextRender(() => void this.load());
@@ -526,14 +442,15 @@ export class ProductRequestQueue {
     this.loading.set(true);
     this.loadFailed.set(false);
     try {
-      const res = await this.api.listProductRequests({
-        status: this.status(),
-        page: 1,
-        perPage: PAGE_SIZE,
-      });
+      const pages = await Promise.all(
+        TAB_STATUSES[this.tab()].map((status) =>
+          this.api.listProductRequests({ status, page: 1, perPage: PAGE_SIZE }),
+        ),
+      );
       if (seq !== this.loadSeq) return;
-      this.rows.set(res.data);
-      this.total.set(res.total);
+      const merged = mergeNewestFirst(pages);
+      this.rows.set(merged.rows);
+      this.total.set(merged.total);
     } catch {
       if (seq === this.loadSeq) this.loadFailed.set(true);
     } finally {
@@ -541,123 +458,90 @@ export class ProductRequestQueue {
     }
   }
 
-  protected setStatus(status: ProductRequestStatus): void {
-    if (this.status() === status) return;
-    this.status.set(status);
-    this.cancel();
+  protected setTab(tab: RequestTab): void {
+    if (this.tab() === tab) return;
+    this.tab.set(tab);
+    this.onClosed();
     void this.load();
   }
 
-  protected start(row: AdminProductRequest, kind: Decision): void {
-    this.openId.set(row.id);
-    this.decision.set(kind);
+  protected onOpened(id: string, key: string): void {
+    this.openId.set(id);
+    this.decision.set(key as Decision);
     this.chosen.set(null);
-    this.reason.set('');
-    this.formError.set(null);
-    // The opener leaves the DOM with the form open, so move focus into its field.
-    this.focusAfterRender(
-      kind === 'declined' ? `product-request-reason-${row.id}` : `product-request-search-${row.id}`,
-    );
+    this.clearError();
   }
 
-  /** Cancel: close the form and return focus to the decision that opened it. */
-  protected dismiss(row: AdminProductRequest): void {
-    if (this.pending()) return;
-    const kind = this.decision();
-    this.cancel();
-    if (kind) this.focusAfterRender(`product-request-${row.id}-${kind}`);
-  }
-
-  /** Escape closes the form, unless it was closing the product picker's open list. */
-  protected onEscape(event: Event, row: AdminProductRequest): void {
-    const target = event.target as HTMLElement | null;
-    if (
-      target?.hasAttribute('data-product-combobox-input') &&
-      target.getAttribute('aria-expanded') === 'true'
-    ) {
-      return;
-    }
-    this.dismiss(row);
-  }
-
-  protected cancel(): void {
+  protected onClosed(): void {
     this.openId.set(null);
     this.decision.set(null);
     this.chosen.set(null);
-    this.reason.set('');
-    this.formError.set(null);
+    this.clearError();
   }
 
   protected onPicked(product: ProductComboboxItem): void {
     this.chosen.set(product);
-    this.formError.set(null);
+    this.clearError();
   }
 
-  protected onReason(event: Event): void {
-    this.reason.set((event.target as HTMLTextAreaElement).value);
-    this.formError.set(null);
+  /** The row's refusal, for its panel and its picker. */
+  protected errorFor(id: string): string | null {
+    return this.errorId() === id ? this.formError() : null;
   }
 
-  protected async submit(event: Event, row: AdminProductRequest): Promise<void> {
-    if (isReplayedEvent(event)) return;
-    event.preventDefault();
-    const kind = this.decision();
-    if (!kind || this.pending()) return;
-    this.formError.set(null);
+  protected async decide(row: AdminProductRequest, choice: RequestDecisionChoice): Promise<void> {
+    if (this.pendingId()) return;
+    const kind = choice.key as Decision;
 
-    let body;
+    let body: DecideProductRequest;
     if (kind === 'declined') {
-      const reason = this.reason().trim();
-      if (reason === '') {
-        this.formError.set(
-          $localize`:@@admin.productRequests.error.reason:Enter a reason. The vendor sees it.`,
-        );
-        return;
-      }
-      body = { outcome: kind, reason } as const;
+      body = { outcome: kind, reason: choice.reason };
     } else {
       const product = this.chosen();
       if (!product) {
+        // Refused before any request: the picker is the field to fix.
+        this.errorId.set(row.id);
         this.formError.set(
           $localize`:@@admin.productRequests.error.product:Choose the product in the catalog.`,
         );
+        this.focusAfterRender(`product-request-search-${row.id}`);
         return;
       }
-      body = { outcome: kind, product_id: product.id } as const;
+      body = { outcome: kind, product_id: product.id };
     }
 
-    this.pending.set(true);
+    this.clearError();
+    this.pendingId.set(row.id);
     try {
-      await this.api.decideProductRequest(row.id, body);
-      this.drop(row.id);
+      const decided = await this.api.decideProductRequest(row.id, body);
+      this.onClosed();
+      this.settle(decided);
       this.summaryStore.decrement('requests');
       this.liveMessage.set(this.doneMessage(kind, row.name));
-      this.cancel();
     } catch (err) {
       switch (refusalOf(err)) {
         case 'not_promoted':
-          this.formError.set(
+          this.fail(
+            row.id,
             $localize`:@@admin.productRequests.error.notPromoted:That product is not promoted yet. Promote it from the review app, then try again.`,
           );
           break;
         case 'gone':
-          // Another admin decided it first. The row leaves the open list.
-          this.drop(row.id);
-          this.cancel();
+          // Another admin decided it first. The badge is theirs to have decremented.
+          this.onClosed();
           this.liveMessage.set(
-            $localize`:@@admin.productRequests.announce.alreadyDecided:That request was already decided.`,
+            $localize`:@@admin.productRequests.announce.alreadyDecidedReloaded:Already decided. The list has been reloaded.`,
           );
+          void this.load();
           break;
         default:
-          this.formError.set(
+          this.fail(
+            row.id,
             $localize`:@@admin.requests.action.failed:Something went wrong. Please try again.`,
           );
       }
-      // A refused decision moves focus to its message. (A form refused before the
-      // request, for a missing reason or product, keeps focus where it was.)
-      if (this.formError()) this.focusAfterRender(`product-request-error-${row.id}`);
     } finally {
-      this.pending.set(false);
+      this.pendingId.set(null);
     }
   }
 
@@ -674,29 +558,6 @@ export class ProductRequestQueue {
       }
       default:
         return '';
-    }
-  }
-
-  protected formLabel(kind: Decision, row: AdminProductRequest): string {
-    const name = row.name;
-    switch (kind) {
-      case 'added':
-        return $localize`:@@admin.productRequests.form.added:Mark ${name}:NAME: as added`;
-      case 'already_listed':
-        return $localize`:@@admin.productRequests.form.alreadyListed:Mark ${name}:NAME: as already listed`;
-      case 'declined':
-        return $localize`:@@admin.productRequests.form.declined:Decline ${name}:NAME:`;
-    }
-  }
-
-  protected confirmLabel(kind: Decision): string {
-    switch (kind) {
-      case 'added':
-        return $localize`:@@admin.productRequests.confirm.added:Mark as added`;
-      case 'already_listed':
-        return $localize`:@@admin.productRequests.confirm.alreadyListed:Mark as already listed`;
-      case 'declined':
-        return $localize`:@@admin.productRequests.confirm.declined:Decline request`;
     }
   }
 
@@ -735,9 +596,18 @@ export class ProductRequestQueue {
     return adminStatusTone(key);
   }
 
-  /** The status in words: the filter's own labels. */
+  /** The exact outcome in words, for the row's chip. */
   protected statusLabel(status: ProductRequestStatus): string {
-    return this.statusOptions.find((o) => o.key === status)?.label ?? status;
+    switch (status) {
+      case 'open':
+        return $localize`:@@admin.requests.filter.status.open:Open`;
+      case 'added':
+        return $localize`:@@admin.productRequests.filter.added:Added`;
+      case 'already_listed':
+        return $localize`:@@admin.productRequests.filter.alreadyListed:Already listed`;
+      case 'declined':
+        return $localize`:@@admin.productRequests.filter.declined:Declined`;
+    }
   }
 
   protected isOpen(id: string): boolean {
@@ -760,38 +630,98 @@ export class ProductRequestQueue {
     return $localize`:@@admin.productRequests.row.label:Product request for ${name}:name: from ${vendor}:vendor:`;
   }
 
-  /** Drop a decided row, then move focus by the queues' one rule (AECI-2102). */
-  private drop(id: string): void {
-    const index = this.rows().findIndex((r) => r.id === id);
-    this.rows.update((list) => list.filter((r) => r.id !== id));
-    this.total.update((n) => Math.max(0, n - 1));
-    this.openIds.update((ids) => {
-      if (!ids.has(id)) return ids;
-      const next = new Set(ids);
-      next.delete(id);
-      return next;
-    });
-    const target = queueFocusAfterRemoval(index, 1, 1, this.rows());
-    if (target.kind === 'none') return;
-    this.focusAfterRender(
-      target.kind === 'heading' ? 'admin-product-requests-heading' : undefined,
-      target.kind === 'row'
-        ? `[aria-controls="product-request-${target.row.id}-detail"]`
-        : undefined,
-    );
+  private buildOptions(row: AdminProductRequest): readonly RequestDecisionOption[] {
+    const name = row.name;
+    return [
+      {
+        key: 'added',
+        kind: 'accept',
+        label: $localize`:@@admin.productRequests.action.added:Added`,
+        formLabel: $localize`:@@admin.productRequests.form.added:Mark ${name}:NAME: as added`,
+        summary: $localize`:@@admin.productRequests.added.summary:Choose the product you added. The request is marked Added and the vendor is told it can now list its integration.`,
+        confirmLabel: $localize`:@@admin.productRequests.confirm.added:Mark as added`,
+        busyLabel: $localize`:@@admin.productRequests.saving:Saving…`,
+      },
+      {
+        key: 'already_listed',
+        kind: 'accept',
+        label: $localize`:@@admin.productRequests.action.alreadyListed:Already listed`,
+        formLabel: $localize`:@@admin.productRequests.form.alreadyListed:Mark ${name}:NAME: as already listed`,
+        summary: $localize`:@@admin.productRequests.alreadyListed.summary:Choose the product the catalog already lists. The request is marked Already listed and the vendor is told which product it is.`,
+        confirmLabel: $localize`:@@admin.productRequests.confirm.alreadyListed:Mark as already listed`,
+        busyLabel: $localize`:@@admin.productRequests.saving:Saving…`,
+      },
+      {
+        key: 'declined',
+        kind: 'decline',
+        label: $localize`:@@admin.productRequests.action.decline:Decline`,
+        formLabel: $localize`:@@admin.productRequests.form.declined:Decline ${name}:NAME:`,
+        summary: $localize`:@@admin.productRequests.declined.summary:The request is declined and the vendor is told the reason.`,
+        confirmLabel: $localize`:@@admin.productRequests.confirm.declined:Decline request`,
+        busyLabel: $localize`:@@admin.productRequests.declining:Declining…`,
+      },
+    ];
+  }
+
+  private clearError(): void {
+    this.errorId.set(null);
+    this.formError.set(null);
+  }
+
+  /** Show a refusal in the row's open panel and move focus to it. */
+  private fail(id: string, message: string): void {
+    this.errorId.set(id);
+    this.formError.set(message);
+    this.focusAfterRender(`product-request-${id}-error`);
+  }
+
+  /** The decided row stays in the list (AECI-1950). Its chip and outcome line change in
+   *  place, and focus moves to the outcome line, because the panel it was in is gone. */
+  private settle(decided: AdminProductRequest): void {
+    this.rows.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
+    this.focusAfterRender(`product-request-${decided.id}-outcome`);
   }
 
   /** Focus an element of this section once the next render lands. */
-  private focusAfterRender(elementId: string | undefined, selector?: string): void {
-    const query = selector ?? `[id="${elementId}"]`;
+  private focusAfterRender(elementId: string): void {
     afterNextRender(
-      { write: () => this.host.nativeElement.querySelector<HTMLElement>(query)?.focus() },
+      {
+        write: () =>
+          this.host.nativeElement.querySelector<HTMLElement>(`[id="${elementId}"]`)?.focus(),
+      },
       { injector: this.injector },
     );
   }
 }
 
-/** Map a failed decision to what the form does next. */
+/**
+ * One list from the tab's pages, in the API's own order: `created_at DESC, id ASC`.
+ * Timestamps and ids compare as code points, which is the API's `BINARY` order. A
+ * row is kept once. Past one page the note reports the summed total.
+ */
+function mergeNewestFirst(pages: readonly ListProductRequestsResponse[]): {
+  rows: AdminProductRequest[];
+  total: number;
+} {
+  if (pages.length === 1) return { rows: [...pages[0]!.data], total: pages[0]!.total };
+  const seen = new Set<string>();
+  const rows: AdminProductRequest[] = [];
+  for (const page of pages) {
+    for (const row of page.data) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      rows.push(row);
+    }
+  }
+  rows.sort((a, b) => {
+    if (a.created_at !== b.created_at) return a.created_at < b.created_at ? 1 : -1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  const total = pages.reduce((sum, page) => sum + page.total, 0);
+  return { rows: rows.slice(0, PAGE_SIZE), total };
+}
+
+/** Map a failed decision to what the panel does next. */
 function refusalOf(err: unknown): Refusal {
   if (!(err instanceof HttpErrorResponse)) return 'failed';
   const code = (err.error as { error?: { code?: unknown } } | null)?.error?.code;

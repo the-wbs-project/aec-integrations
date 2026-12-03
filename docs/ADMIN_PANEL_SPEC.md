@@ -419,7 +419,7 @@ counter-notice has a counterparty and a statutory deadline (§5.1, §5.23).
 
 **The two-step rules.** Step one's button is secondary and reads `continueLabel`. It checks the reason and emits nothing. Step two locks the reason in place, read-only on the sunken fill, still described by the warning. Focus moves to the step's box, a `role="group"` named by its title and described by its body. It does not move to the danger button, so the operator hears the consequence first and a held or repeated Enter cannot fire it. A press that lands before step two has rendered emits nothing. "Edit the reason" returns to step one with the reason kept and focused. A parent `error` on step two keeps the operator there, with the reason locked and focus on the alert, so they can retry or edit.
 
-**What it does not cover.** A dialog (the review queue's ban, the email switches, legal publish, re-index Done). A form whose confirm is decided by several fields (suspend's three reasons and its radio, listing hide and field hide with their summary step, terminate's refund amounts). A form that also approves (claims, product and licence-release requests). Those keep their own forms.
+**What it does not cover.** A dialog (the review queue's ban, the email switches, legal publish, re-index Done). A form whose confirm is decided by several fields (suspend's three reasons and its radio, listing hide and field hide with their summary step, terminate's refund amounts). A form that also approves (claims, product and licence-release requests). Those keep their own forms. The three sections of `/admin/requests` share their own panel since AECI-1950 (§5.17a).
 
 **How the queues use it (AECI-2104 part 2).** Each opener sits in the decision row beside Approve or Accept, and its form opens under it. The queue keeps which row's form is open, passes its in-flight id as `busy`, and keeps the row-level failure alert that Approve shares, so a refused write focuses that alert as before. A form is `busy` only while its own decision runs, so an Approve pressed beside an open Reject never reads as "Rejecting…". A row's help line sits above its buttons, so its warning is read before any confirm (ruled 2026-11-24). Reject on `/admin/reviews` passes its one message to `reasonRequired` and `lengthMessage` with `maxLength` 500. The remove forms and the update and reply Reject pass `maxLength` alone, a native cap. Remove is two-step, and the reply's step body is a template because it names the vendor. Decline passes `reasonRequired` null and a 2000 cap. Every confirm is danger: none of these decisions has a reverse in its state machine. Three queue forms keep their own markup: Accept on a contest (several fields, and it approves), the appeal answers (one form serves both answers, and "Agree with the submitter" approves), and the review queue's ban (a dialog).
 
@@ -2158,7 +2158,10 @@ decision forms and the badge.
 - **Where.** A section of `/admin/requests`
   (`admin/requests/product-request-queue.ts`), after the corrections (after "Listing requests"
   until AECI-1705 removed that section), with its own `h2`
-  "Product requests from vendors" and its own Open / Added / Already listed / Declined filter.
+  "Product requests from vendors" and the page's one Open / Accepted / Declined tab set
+  (§5.17a). Accepted reads `added` and `already_listed`: two list calls, merged newest first
+  in the web layer, so the API keeps its one-status filter. Until AECI-1950 this section had
+  its own Open / Added / Already listed / Declined filter.
   It loads the first 100 rows and says "Showing the first N of M product requests" past
   that. A filter change ignores any response for a filter the admin already left.
 - **A row.** The typed product name as the heading, and the date. Then the maker, the vendor
@@ -2166,10 +2169,11 @@ decision forms and the badge.
   product"), the website as text plus a new-tab link (`rel="noopener nofollow"`,
   the listing-request posture) when there is one, and the note. A vendor or product that is
   gone reads "No longer on record", because the table has no foreign keys. A decided row
-  shows its outcome ("Added as …", "Already listed as …", "Declined. Reason: …") and no
-  actions.
+  shows its exact outcome as a chip (Added, Already listed, Declined) and a line ("Added as
+  …", "Already listed as …", "Declined. Reason: …"), and no actions.
 - **The three decisions.** Each open row has **Added**, **Already listed** and **Decline**.
-  Each opens one inline form on that row, one row at a time.
+  Each opens the page's one confirm panel on that row, one row at a time (§5.17a). The panel
+  opens with a sentence on what the decision does.
   - **Added** and **Already listed** take "The product in the catalog", picked with the
     shared `aec-product-combobox` over the public `GET /api/products?sort=name`, which lists
     promoted products only. The chosen product shows with its logo, vendor and Change.
@@ -2179,8 +2183,9 @@ decision forms and the badge.
   - **Decline** takes a required reason (1 to 1,000), with the helper text "The vendor sees
     this reason." An empty reason sends nothing.
 - **A lost race.** A `422 INVALID_STATE_TRANSITION` (another admin decided it first) or a
-  `404` drops the row and announces "That request was already decided." The badge is not
-  touched, because the winner already decremented it.
+  `404` reloads the section and announces "Already decided. The list has been reloaded."
+  (since AECI-1950, as the other two sections do). The badge is not touched, because the
+  winner already decremented it.
 - **The badge.** `pending_requests` counts open product requests with the corrections and the
   early-unassign requests (§5.0c). Open listing requests left the count with AECI-1705. A
   committed decision decrements it.
@@ -2189,10 +2194,10 @@ decision forms and the badge.
 - **Preview.** `/preview/admin-product-requests` renders the section over a fixture-backed
   fake API (`preview/admin-product-requests/`). The catalogue product "Unpromoted" answers
   `422 PRODUCT_NOT_PROMOTED`, so that message can be reviewed.
-- **Tests.** `product-request-queue.component.spec.ts`: the row, each outcome form, the
-  required product and reason, the `422` for an unpromoted product, the lost race, a decided
-  row, and the filter. `request-queue.component.spec.ts` pins the three `h2`s and filter
-  groups on the screen.
+- **Tests.** `product-request-queue.component.spec.ts`: the row, each outcome panel, the
+  required product and reason, the `422` for an unpromoted product, the lost race reload, a
+  decided row that stays with its chip, and the tabs, Accepted reading both statuses.
+  `request-queue.component.spec.ts` pins the three `h2`s and filter groups on the screen.
 
 ### 5.17 Early-unassign requests on `/admin/requests` (AECI-1373, 2026-10-15)
 
@@ -2206,22 +2211,24 @@ table. Recorded here for the screen, the decisions and the badge.
   option of the "Release subscription" dialog on the portal's Billing tab (AECI-1391, `STAGE_2_VENDOR_PORTAL_SPEC.md`
   §6.21). The `license-release-request-alert` email goes to `SUPPORT_EMAIL`, reply-to the seat.
   Rows live in `license_release_requests`.
-- **Where.** The fourth section of `/admin/requests` (`admin/requests/license-release-queue.ts`
+- **Where.** The third section of `/admin/requests` (`admin/requests/license-release-queue.ts`
   and `.html`), after "Product requests from vendors", with its own `h2` "Early-unassign
-  requests" and its own Open / Approved / Declined filter. It loads the first 100 rows and
+  requests" and the page's one Open / Accepted / Declined tab set (§5.17a). Accepted reads
+  `approved`. It loads the first 100 rows and
   says "Showing the first N of M early-unassign requests" past that. A filter change ignores
   any response for a filter the admin already left.
 - **A row.** The product the subscription was on as the heading, and the date asked. Then the vendor
   (a link to `/admin/vendors/:id?tab=billing`), the subscription term ("Term ends …", "Monthly,
   renews until cancelled" for a paid subscription with no end, or "No end date" for any other
   source with none), and "Their reason". A product that is gone reads "A product no
-  longer on record". A decided row shows "Approved. The subscription went back to the vendor's
-  pool." or "Declined. Reason: …", and no actions.
+  longer on record". A decided row shows its exact outcome as a chip (Approved, Declined) and
+  "Approved. The subscription went back to the vendor's pool." or "Declined. Reason: …", and
+  no actions.
 - **The subscription moved.** When the subscription is no longer live on that product, the row says so,
   and **Approve** is disabled. The operator declines it. The route refuses the approve anyway
   with `409 LICENSE_NOT_ASSIGNED`, and the form then says "The subscription is no longer on this
   product. Decline the request instead."
-- **Approve.** Opens an inline confirmation that says what it does: the subscription comes off the
+- **Approve.** Opens the page's confirm panel (§5.17a), which says what it does: the subscription comes off the
   product now, goes back to the vendor's pool, stays live, keeps its term dates, and the
   product is on Free until a subscription is assigned to it. "Approve and free the subscription" sends
   `{ action: 'approve' }`. The route unassigns through `unassignLicenseStatements` with the
@@ -2242,9 +2249,60 @@ table. Recorded here for the screen, the decisions and the badge.
   ones at this screen (§5.7, `GET /api/admin/vendors/:id/billing` `release_requests`).
 - **Tests.** `license-release-queue.component.spec.ts`: the row, the approve confirmation, the
   required reason, the badge decrement, the "Already decided" reload without a decrement, the
-  subscription-moved refusal, a decided row and the filter. `request-queue.component.spec.ts` pins
-  the four `h2`s and filter groups. API: `admin-license-release-requests.spec.ts`,
-  `vendor-license-release.spec.ts`, `lib/admin-queue-counts.spec.ts`.
+  subscription-moved refusal, a decided row that stays with its chip, and the tabs.
+  `request-queue.component.spec.ts` pins the three `h2`s and filter groups. API:
+  `admin-license-release-requests.spec.ts`, `vendor-license-release.spec.ts`,
+  `lib/admin-queue-counts.spec.ts`.
+
+### 5.17a One decision pattern on `/admin/requests` (AECI-1950, ruled 2026-12-03)
+
+The three sections of `/admin/requests` used to decide three ways. Corrections resolved on one
+click and took an optional reject reason. Product requests and early-unassign requests opened a
+form, each with its own filter labels. That broke `DESIGN.md` "The Same-Behavior Rule". Chris
+ruled option A, "every decision confirms", on the issue on 2026-12-03. The rate-limit half of
+the issue is `docs/waf-rate-limits.md` §6.2 (AECI-1947's PR).
+
+| Rule | Corrections | Product requests | Early-unassign |
+| -- | -- | -- | -- |
+| Openers | Resolve, Reject | Added, Already listed, Decline | Approve, Decline |
+| Tab "Accepted" reads | `resolved` | `added` and `already_listed` | `approved` |
+| Tab "Declined" reads | `rejected` | `declined` | `declined` |
+| Decided row's chip | Resolved, Rejected | Added, Already listed, Declined | Approved, Declined |
+| Reason cap | 500 | 1,000 | 1,000 |
+| Who sees the reason | The audit log only | The vendor | The vendor |
+
+- **Every decision confirms.** Each opener is a secondary button. It swaps the openers for one
+  inline panel, `<aec-request-decision>` (`admin/requests/request-decision.ts`). The panel opens
+  with a sentence on what the decision does. Then comes any field the section projects into it
+  (the product picker), then the reason on a decline, then the confirm and Cancel. An accept's
+  confirm is primary and a decline's is danger. Nothing acts on one click.
+- **A decline always needs a reason.** An empty reason sends nothing, shows "Enter a reason. A
+  decline always needs one." and keeps focus on the field. On corrections the API still accepts
+  a reject with no reason (`ModerateRequestSchema`, `API_CONTRACTS.md` §6.10), so the panel is
+  the only check.
+- **Who sees the reason does not change.** A correction's reason goes to the audit log and the
+  workflow transition, as before, and the Linear sync comment. Its help line reads "Recorded in
+  the audit log, not shared with the sender." No notification was added. Showing the reason to
+  the sender would be a new notification, which needs its own legal check.
+- **One tab set.** Every section shows Open · Accepted · Declined through
+  `<aec-request-status-tabs>`. Each section maps the tab to its API statuses in the web layer. No
+  API changed. The tab is the section's state, not the URL, like every console queue's status
+  filter: three sections share the page.
+- **A decided row stays.** After a committed decision the row stays in the list. Its chip names
+  the exact outcome and its detail shows the outcome line. Focus moves to that line, because the
+  panel it was in is gone, and the section's polite region announces the outcome. The row leaves
+  the Open tab on the next load.
+- **Focus.** An accept opens with focus on its sentence, so the consequence is heard before the
+  confirm. A decline opens with focus on the reason, which the sentence and the help line
+  describe. Cancel and Escape close the panel and return focus to its opener. Escape that closes
+  the product picker's open list is left to the list. A refusal from the API shows in the panel
+  and takes focus. One panel is open per section: opening another row's panel closes the first.
+- **A lost race.** In every section, a decision another admin made first reloads the section and
+  announces "Already decided. The list has been reloaded." The badge is not touched.
+- **Tests.** `request-decision.component.spec.ts` pins the panel and the tabs. Each section's
+  component spec pins the confirm step, the required reason, the tabs and the outcome chip after
+  a decision. `e2e/admin-claims-requests-threads.spec.ts` opens a decline panel in all three
+  sections and runs axe over them.
 
 ### 5.18 Audit log — SHIPPED (AECI-653, 2026-10-23)
 

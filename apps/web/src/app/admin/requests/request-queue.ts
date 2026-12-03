@@ -13,8 +13,6 @@ import { RouterLink } from '@angular/router';
 
 import { AecButton } from '../../shared/button/button';
 import { Chip } from '../../shared/chip/chip';
-import { FIELD_INPUT_CLASS } from '../../shared/form-field/form-field-classes';
-import { AecIcon } from '../../shared/icon/icon';
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 
 import type { AdminVendorRequest, ListVendorRequestsQuery } from '@aeci/shared';
@@ -23,8 +21,6 @@ import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminRequestsApi } from './admin-requests-api';
 import { LicenseReleaseQueue } from './license-release-queue';
 import { ProductRequestQueue } from './product-request-queue';
-import { AecFormSubmit } from '../../shared/form-field/form-submit';
-import { CONSOLE_FILTER } from '../console/console-filter';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
@@ -36,17 +32,28 @@ import {
   QUEUE_BODY_CLASS,
   QUEUE_DETAIL_GRID_CLASS,
   QUEUE_FACTS_CLASS,
-  QUEUE_FAILED_CLASS,
-  QUEUE_FORM_CLASS,
 } from '../reviews/queue-classes';
-import { queueFocusAfterRemoval } from '../reviews/queue-focus';
 import { CONSOLE_FOREST_LINK_CLASS } from '../console/console-detail';
+import {
+  RequestDecision,
+  type RequestDecisionChoice,
+  type RequestDecisionOption,
+} from './request-decision';
+import { RequestStatusTabs, type RequestTab } from './request-status-tabs';
 
 /** One request covers a launch-scale moderation backlog. The API caps `perPage`
  *  at 100; we load the max and surface a note if the server reports more. */
 const QUEUE_PAGE_SIZE = 100;
 
-type StatusFilter = 'open' | 'resolved' | 'rejected';
+/** Each tab's API status (AECI-1950): Resolved is Accepted, Rejected is Declined. */
+const TAB_STATUS: Record<RequestTab, ListVendorRequestsQuery['status']> = {
+  open: 'open',
+  accepted: 'resolved',
+  declined: 'rejected',
+};
+
+/** The two decisions on an open correction. */
+type Decision = 'resolve' | 'reject';
 
 /**
  * AECI-217 / Phase 6.10 — the admin vendor-request moderation queue, rendered in
@@ -59,12 +66,19 @@ type StatusFilter = 'open' | 'resolved' | 'rejected';
  * carries the session cookie, which the API Worker's `requireAdmin()` verifies. It
  * never reads cookies or session state directly.
  *
- * The `status` filter is a query param re-fetched server-side (newest-first, with
- * `is_duplicate` / `target` hydration computed by the API). Resolve is a
- * one-click `PATCH`; reject reveals an OPTIONAL reason (the 6.9 API makes it
- * optional for both actions, unlike reviews). A successful action drops the row
- * (it leaves the `open` view) and decrements `AdminSummaryStore`, so the nav
- * badge ticks down without a round-trip.
+ * The status tab maps to the API's `status` query param, re-fetched server-side
+ * (newest-first, with `is_duplicate` / `target` hydration computed by the API):
+ * Accepted is `resolved` and Declined is `rejected` (AECI-1950).
+ *
+ * ── ONE DECISION PATTERN (AECI-1950) ─────────────────────────────────────────
+ * Chris's ruling of 2026-12-03 (option A, `ADMIN_PANEL_SPEC.md` §5.17a): the three
+ * sections decide alike, through `RequestDecision`. Resolve and Reject each open the
+ * inline confirm panel; nothing acts on one click. Reject needs a reason. The API
+ * still accepts a reject without one (`ModerateRequestSchema`), so the panel is what
+ * enforces it. Who sees the reason does not change: it goes to the audit log and the
+ * workflow transition only, and nothing is sent to the submitter. A decided row stays
+ * in the list with its chip and outcome line. A committed decision on an `open` row
+ * decrements `AdminSummaryStore`, so the nav badge ticks down without a round-trip.
  *
  * ── THIS QUEUE IS CORRECTIONS ONLY (AECI-922) ────────────────────────────────
  * It carried a `kind` filter — All kinds / Claims / Corrections — defaulting to
@@ -100,13 +114,13 @@ type StatusFilter = 'open' | 'resolved' | 'rejected';
   imports: [
     AdminDisclosureButton,
     AecButton,
-    AecFormSubmit,
-    AecIcon,
     Chip,
     DatePipe,
     LicenseReleaseQueue,
     NewTabIcon,
     ProductRequestQueue,
+    RequestDecision,
+    RequestStatusTabs,
     RouterLink,
   ],
   templateUrl: './request-queue.html',
@@ -119,54 +133,53 @@ export class RequestQueue {
 
   // AECI-2111: the console recipe and the queues' shared detail-row classes.
   protected readonly t = CONSOLE_TABLE;
-  protected readonly f = CONSOLE_FILTER;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;
-  protected readonly inputClass = FIELD_INPUT_CLASS;
   protected readonly inlineLinkClass = CONSOLE_FOREST_LINK_CLASS;
   protected readonly detailGridClass = QUEUE_DETAIL_GRID_CLASS;
   protected readonly bodyClass = QUEUE_BODY_CLASS;
   protected readonly factsClass = QUEUE_FACTS_CLASS;
-  protected readonly formClass = QUEUE_FORM_CLASS;
-  protected readonly failedClass = QUEUE_FAILED_CLASS;
   /** Disclosure, listing, submitter, submitted, status. */
   protected readonly columnCount = 5;
   protected readonly tone = adminStatusTone;
+  /** `ModerateRequestSchema`'s maximum for the reason. */
+  protected readonly reasonMaxLength = 500;
+  protected readonly reasonHint = $localize`:@@admin.requests.reject.hint:Recorded in the audit log, not shared with the sender.`;
 
   /** The rows whose detail is open. */
   private readonly openIds = signal<ReadonlySet<string>>(new Set());
 
   /** The loaded requests (server order: newest-first). */
   private readonly requests = signal<readonly AdminVendorRequest[]>([]);
-  /** Total matching the current filter reported by the server (may exceed loaded). */
+  /** Total matching the current tab reported by the server (may exceed loaded). */
   protected readonly total = signal(0);
+  /** Bumped per `load()`, so a response for an earlier tab never lands last. */
+  private loadSeq = 0;
 
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
 
-  /** Id of the request whose action is in flight (disables its buttons). */
-  protected readonly pendingActionId = signal<string | null>(null);
-  /** Id of the request whose reject form is open (one at a time). */
-  protected readonly rejectingId = signal<string | null>(null);
-  /** The optional reject reason (the API stores it in the audit/transition only). */
-  protected readonly rejectReason = signal('');
-  /** Id of the request whose last action failed (inline retryable alert). */
-  protected readonly failedAction = signal<string | null>(null);
-  /** Polite live-region message — the row vanishes on success, so announce it. */
+  /** Id of the request whose panel is open. One at a time. */
+  protected readonly openId = signal<string | null>(null);
+  /** Id of the request whose decision is in flight. */
+  protected readonly pendingId = signal<string | null>(null);
+  /** Id of the request whose last decision failed, and the refusal. */
+  protected readonly errorId = signal<string | null>(null);
+  protected readonly formError = signal<string | null>(null);
+  /** Polite live-region message: the outcome of each decision. */
   protected readonly liveMessage = signal('');
 
-  protected readonly statusFilter = signal<StatusFilter>('open');
-
-  protected readonly statusOptions: ReadonlyArray<{ key: StatusFilter; label: string }> = [
-    { key: 'open', label: $localize`:@@admin.requests.filter.status.open:Open` },
-    { key: 'resolved', label: $localize`:@@admin.requests.filter.status.resolved:Resolved` },
-    { key: 'rejected', label: $localize`:@@admin.requests.filter.status.rejected:Rejected` },
-  ];
+  protected readonly tab = signal<RequestTab>('open');
 
   protected readonly visibleRequests = computed(() => this.requests());
   protected readonly loadedCount = computed(() => this.requests().length);
   /** True when the server reports more rows than we loaded (note shown). */
   protected readonly truncated = computed(() => this.total() > this.requests().length);
+
+  /** Each row's decisions, built once per list so the panel's input stays stable. */
+  protected readonly decisionOptions = computed(
+    () => new Map(this.requests().map((r) => [r.id, this.buildOptions(r)])),
+  );
 
   constructor() {
     afterNextRender(() => {
@@ -175,22 +188,24 @@ export class RequestQueue {
   }
 
   private async load(): Promise<void> {
+    const seq = ++this.loadSeq;
     this.loadFailed.set(false);
     this.loading.set(true);
     const query: Partial<ListVendorRequestsQuery> = {
       kind: 'correction',
-      status: this.statusFilter(),
+      status: TAB_STATUS[this.tab()],
       page: 1,
       perPage: QUEUE_PAGE_SIZE,
     };
     try {
       const res = await this.api.listRequests(query);
+      if (seq !== this.loadSeq) return;
       this.requests.set(res.data);
       this.total.set(res.total);
     } catch {
-      this.loadFailed.set(true);
+      if (seq === this.loadSeq) this.loadFailed.set(true);
     } finally {
-      this.loading.set(false);
+      if (seq === this.loadSeq) this.loading.set(false);
     }
   }
 
@@ -198,11 +213,32 @@ export class RequestQueue {
     void this.load();
   }
 
-  protected setStatus(status: StatusFilter): void {
-    if (this.statusFilter() === status) return;
-    this.statusFilter.set(status);
-    this.closeReject();
+  protected setTab(tab: RequestTab): void {
+    if (this.tab() === tab) return;
+    this.tab.set(tab);
+    this.onClosed();
     void this.load();
+  }
+
+  /** A panel opened: it closes any other, and an earlier refusal no longer applies. */
+  protected onOpened(id: string): void {
+    this.openId.set(id);
+    this.clearError();
+  }
+
+  protected onClosed(): void {
+    this.openId.set(null);
+    this.clearError();
+  }
+
+  private clearError(): void {
+    this.errorId.set(null);
+    this.formError.set(null);
+  }
+
+  /** The row's refusal, for its panel. */
+  protected errorFor(id: string): string | null {
+    return this.errorId() === id ? this.formError() : null;
   }
 
   /** Only open / in-review rows can be moderated; terminal rows are read-only. */
@@ -221,6 +257,7 @@ export class RequestQueue {
     return $localize`:@@admin.requests.age.days:${days}:COUNT: d`;
   }
 
+  /** The exact outcome in words, for the row's chip. */
   protected statusLabel(status: AdminVendorRequest['status']): string {
     switch (status) {
       case 'open':
@@ -252,6 +289,13 @@ export class RequestQueue {
         break;
     }
     return adminStatusTone(key);
+  }
+
+  /** A decided row's outcome line, under its decision column. */
+  protected outcomeLine(r: AdminVendorRequest): string {
+    return r.status === 'rejected'
+      ? $localize`:@@admin.requests.outcome.rejected:Rejected. The reason is in the audit log.`
+      : $localize`:@@admin.requests.outcome.resolved:Resolved.`;
   }
 
   protected isOpen(id: string): boolean {
@@ -287,122 +331,91 @@ export class RequestQueue {
     return r.target_type === 'product' ? ['/products', r.target.slug] : ['/vendors', r.target.slug];
   }
 
-  // ── Moderation actions ─────────────────────────────────────────────────────
+  // ── Decisions ──────────────────────────────────────────────────────────────
 
-  protected async resolve(id: string): Promise<void> {
-    await this.moderate(
-      id,
-      { action: 'resolve' },
-      $localize`:@@admin.requests.announce.resolved:Request resolved.`,
-    );
-  }
-
-  /** Open the inline reject form for a row (clears the shared optional-reason field). */
-  protected openReject(id: string): void {
-    this.failedAction.set(null);
-    this.rejectReason.set('');
-    this.rejectingId.set(id);
-    // Reject disables itself, so move focus into the form it opened.
-    this.focusAfterRender(`reject-reason-${id}`);
-  }
-
-  /** Cancel or Escape in the reject form: close it and return focus to Reject. */
-  protected cancelReject(id: string): void {
-    if (this.pendingActionId() === id) return;
-    this.closeReject();
-    this.focusAfterRender(`request-${id}-reject`);
-  }
-
-  protected closeReject(): void {
-    this.rejectingId.set(null);
-    this.rejectReason.set('');
-  }
-
-  protected onReasonInput(event: Event): void {
-    this.rejectReason.set((event.target as HTMLTextAreaElement).value);
-  }
-
-  protected async confirmReject(id: string): Promise<void> {
-    const reason = this.rejectReason().trim();
-    await this.moderate(
-      id,
-      { action: 'reject', ...(reason ? { reason } : {}) },
-      $localize`:@@admin.requests.announce.rejected:Request rejected.`,
-    );
-  }
-
-  /** Shared resolve/reject path: PATCH, then drop the moderated row (it leaves the
-   *  `open` view), decrement the nav badge and announce. A 422 means another admin
-   *  moderated it first — drop the row WITHOUT decrementing, since that admin's own
-   *  action already did (and the count resyncs on the next full visit). Anything
-   *  else is a retryable inline failure. */
-  private async moderate(
-    id: string,
-    input: { action: 'resolve' | 'reject'; reason?: string },
-    announcement: string,
-  ): Promise<void> {
-    if (this.pendingActionId()) return;
-    // Read the status BEFORE the row is dropped. `pending_requests` counts `open`
-    // corrections (with product and early-unassign requests), and `isActionable` also admits `in_review` — a status this
-    // screen's filter cannot currently select, but decrementing on one would walk
-    // the badge below the real backlog with nothing to resync it until the next
-    // full visit to /admin.
-    const wasOpen = this.requests().find((r) => r.id === id)?.status === 'open';
-    this.failedAction.set(null);
-    this.pendingActionId.set(id);
+  /** Resolve or reject through the confirm panel. Success keeps the row with its
+   *  outcome, decrements the badge for an `open` row and announces. A 422 or 404 means
+   *  another admin decided it first: reload without decrementing, since that admin's
+   *  own decision already did. Anything else is a retryable failure in the panel. */
+  protected async decide(r: AdminVendorRequest, choice: RequestDecisionChoice): Promise<void> {
+    if (this.pendingId()) return;
+    const kind = choice.key as Decision;
+    // `pending_requests` counts `open` corrections only. `isActionable` also admits
+    // `in_review`, a status no tab selects, and decrementing on one would walk the
+    // badge below the real backlog until the next full visit to /admin.
+    const wasOpen = r.status === 'open';
+    this.clearError();
+    this.pendingId.set(r.id);
     try {
-      await this.api.moderate(id, input);
-      this.rejectingId.set(null);
-      this.rejectReason.set('');
-      this.removeRow(id);
+      const decided = await this.api.moderate(
+        r.id,
+        kind === 'reject' ? { action: 'reject', reason: choice.reason } : { action: 'resolve' },
+      );
+      this.openId.set(null);
+      this.settle(decided);
       if (wasOpen) this.summaryStore.decrement('requests');
-      this.liveMessage.set(announcement);
+      this.liveMessage.set(
+        kind === 'reject'
+          ? $localize`:@@admin.requests.announce.rejected:Request rejected.`
+          : $localize`:@@admin.requests.announce.resolved:Request resolved.`,
+      );
     } catch (err) {
-      if (err instanceof HttpErrorResponse && err.status === 422) {
-        this.removeRow(id);
-        this.rejectingId.set(null);
-        this.failedAction.set(null);
+      if (err instanceof HttpErrorResponse && (err.status === 422 || err.status === 404)) {
+        this.openId.set(null);
         this.liveMessage.set(
-          $localize`:@@admin.requests.announce.alreadyModerated:That request was already moderated.`,
+          $localize`:@@admin.requests.announce.alreadyDecided:Already decided. The list has been reloaded.`,
         );
+        void this.load();
       } else {
-        this.failedAction.set(id);
-        // A failed decision moves focus to its message.
-        this.focusAfterRender(`request-${id}-failed`);
+        this.errorId.set(r.id);
+        this.formError.set(
+          $localize`:@@admin.requests.action.failed:Something went wrong. Please try again.`,
+        );
+        this.focusAfterRender(`request-${r.id}-error`);
       }
     } finally {
-      this.pendingActionId.set(null);
+      this.pendingId.set(null);
     }
   }
 
-  /** Drop a decided row, then move focus by the queues' one rule
-   *  (`queueFocusAfterRemoval`, AECI-2102): the row that took its place, the new last
-   *  row, the heading, or nowhere when the row was not on screen. */
-  private removeRow(id: string): void {
-    const index = this.visibleRequests().findIndex((r) => r.id === id);
-    this.requests.update((list) => list.filter((r) => r.id !== id));
-    this.total.update((n) => Math.max(0, n - 1));
-    this.openIds.update((ids) => {
-      if (!ids.has(id)) return ids;
-      const next = new Set(ids);
-      next.delete(id);
-      return next;
-    });
-    // One unpaged list of up to 100, so the page never changes.
-    const target = queueFocusAfterRemoval(index, 1, 1, this.visibleRequests());
-    if (target.kind === 'none') return;
-    this.focusAfterRender(
-      target.kind === 'heading' ? 'admin-requests-heading' : undefined,
-      target.kind === 'row' ? `[aria-controls="request-${target.row.id}-detail"]` : undefined,
-    );
+  private buildOptions(r: AdminVendorRequest): readonly RequestDecisionOption[] {
+    const target = r.target?.name ?? this.targetFallbackLabel(r.target_type);
+    return [
+      {
+        key: 'resolve',
+        kind: 'accept',
+        label: $localize`:@@admin.requests.resolve:Resolve`,
+        formLabel: $localize`:@@admin.requests.form.resolve:Resolve the correction on ${target}:target:`,
+        summary: $localize`:@@admin.requests.resolve.summary:Resolve this once the listing is corrected, or nothing needed changing. The request is marked Resolved and its Linear issue, if it has one, moves to Done. The sender is not emailed.`,
+        confirmLabel: $localize`:@@admin.requests.resolve.confirm:Confirm resolve`,
+        busyLabel: $localize`:@@admin.requests.resolving2:Resolving…`,
+      },
+      {
+        key: 'reject',
+        kind: 'decline',
+        label: $localize`:@@admin.requests.reject:Reject`,
+        formLabel: $localize`:@@admin.requests.form.reject:Reject the correction on ${target}:target:`,
+        summary: $localize`:@@admin.requests.reject.summary:The request is marked Rejected and its Linear issue, if it has one, moves to Canceled. The sender is not emailed.`,
+        confirmLabel: $localize`:@@admin.requests.reject.confirm:Confirm rejection`,
+        busyLabel: $localize`:@@admin.requests.rejecting:Rejecting…`,
+      },
+    ];
   }
 
-  /** Focus an element of this queue once the next render lands: by id, or by a
-   *  selector when the id is not known. */
-  private focusAfterRender(elementId: string | undefined, selector?: string): void {
-    const query = selector ?? `[id="${elementId}"]`;
+  /** The decided row stays in the list (AECI-1950). Its chip and outcome line change in
+   *  place, and focus moves to the outcome line, because the panel it was in is gone. */
+  private settle(decided: AdminVendorRequest): void {
+    this.requests.update((list) => list.map((r) => (r.id === decided.id ? decided : r)));
+    this.focusAfterRender(`request-${decided.id}-outcome`);
+  }
+
+  /** Focus an element of this queue once the next render lands. */
+  private focusAfterRender(elementId: string): void {
     afterNextRender(
-      { write: () => this.host.nativeElement.querySelector<HTMLElement>(query)?.focus() },
+      {
+        write: () =>
+          this.host.nativeElement.querySelector<HTMLElement>(`[id="${elementId}"]`)?.focus(),
+      },
       { injector: this.injector },
     );
   }
