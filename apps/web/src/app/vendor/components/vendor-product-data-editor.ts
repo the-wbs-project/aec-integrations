@@ -475,8 +475,10 @@ export class VendorProductDataEditor {
         this.preview.set(null);
         this.previewFailed.set(false);
       });
-      if (!shown || staged === undefined) return;
+      // Bumped before the early return too, so an answer still in flight for an
+      // earlier draft is dropped when the vendor reverts to the saved list.
       const seq = ++this.previewSeq;
+      if (!shown || staged === undefined) return;
       const timer = setTimeout(() => void this.loadPreview(seq, staged), 400);
       onCleanup(() => clearTimeout(timer));
     });

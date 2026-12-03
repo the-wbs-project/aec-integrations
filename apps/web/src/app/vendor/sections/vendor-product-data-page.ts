@@ -6,6 +6,7 @@ import { PRODUCT_FIELD_CAPABILITIES } from '@aeci/shared/entitlements';
 import { RequestTrigger } from '../../requests/request-trigger';
 import { AecButton } from '../../shared/button/button';
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
+import { VendorDocsLink } from '../components/vendor-docs-link';
 import { VendorProductDataEditor } from '../components/vendor-product-data-editor';
 import { VendorSharedRows } from '../components/vendor-shared-rows';
 import { IN_TEXT_LINK } from '../integration-detail/integration-detail-styles';
@@ -51,6 +52,7 @@ import { vendorProductContext } from './vendor-product-context';
   selector: 'aec-vendor-product-data-page',
   imports: [
     AecButton,
+    VendorDocsLink,
     VendorProductDataEditor,
     VendorSharedRows,
     RequestTrigger,
@@ -59,6 +61,8 @@ import { vendorProductContext } from './vendor-product-context';
   ],
   template: `
     @if (product(); as p) {
+      <!-- The vendor guide's section on this tab, as the Profile tab links its own. -->
+      <p class="mb-4"><aec-vendor-docs-link page="editing-profile-and-products" /></p>
       <div class="mt-4 space-y-8">
         @if (!family() && p.data_object_slugs.length > 0) {
           <section

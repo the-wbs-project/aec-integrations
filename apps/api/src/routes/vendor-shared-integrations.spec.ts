@@ -10,17 +10,18 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { VendorSharedIntegrationsResponseSchema } from '@aeci/shared';
+import { ProductDetailSchema, VendorSharedIntegrationsResponseSchema } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { integrations, productDataObjects, products } from '../db/schema';
+import { connectorEvidencedPairs, integrations, productDataObjects, products } from '../db/schema';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
 import { makeTestDb, type TestDb } from '../test/d1';
-import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
+import { TEST_ENV, buildAppWithHandler, fakeExecutionContext } from '../test/helpers';
+import { createProductDetailHandler } from './products';
 import { createVendorSharedIntegrationsHandler } from './vendor-shared-integrations';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -134,6 +135,35 @@ describe('the lane and the hidden rows (§14.7b)', () => {
     const { body } = await read(QUALITY);
     expect(body.platform).toBeNull();
     expect(JSON.stringify(body)).not.toContain(KEYSTONE);
+  });
+});
+
+describe('a direct row in the connector lane hides a shared row too (§14.8 step 7)', () => {
+  it('agrees with the public page, so the two direct-row builders cannot drift', async () => {
+    // Quality & Safety ↔ SiteCam as a connector-evidenced pair: a direct row on the
+    // module from the other delivered-tier table. Canonical order: a < b.
+    await t.db.insert(connectorEvidencedPairs).values({
+      id: id(2391),
+      connectorProductId: id(2321),
+      productAId: QUALITY,
+      productBId: SITECAM,
+      name: 'Quality & Safety and SiteCam via LedgerLine',
+      direction: 'a_to_b',
+    });
+
+    const { body } = await read(QUALITY);
+    expect(ids(body.shown)).toEqual([CLOSEOUT_ROW]);
+    expect(body.hidden).toEqual([
+      expect.objectContaining({ id: SITECAM_ROW, hidden_by_integration_id: id(2391) }),
+    ]);
+
+    const res = await buildAppWithHandler({
+      method: 'get',
+      path: '/api/products/:slug',
+      handler: createProductDetailHandler(t.factory),
+    }).request('/api/products/fixture-keystone-quality', {}, TEST_ENV, fakeExecutionContext());
+    const detail = ProductDetailSchema.parse(await res.json());
+    expect(detail.integrations_through_platform.map((r) => r.id)).toEqual(ids(body.shown));
   });
 });
 

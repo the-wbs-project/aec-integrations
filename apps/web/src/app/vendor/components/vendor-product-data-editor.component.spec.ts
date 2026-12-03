@@ -186,6 +186,33 @@ describe('VendorProductDataEditor', () => {
     );
   });
 
+  it('drops a preview still in flight when the vendor reverts to the saved list', async () => {
+    let answer!: (value: unknown) => void;
+    getSharedIntegrations.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const f = await create(MODULE);
+
+    box(f, 'Drawings').click();
+    f.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(getSharedIntegrations).toHaveBeenCalledTimes(1);
+
+    // Back to the saved list, then the old answer lands.
+    box(f, 'Drawings').click();
+    f.detectChanges();
+    answer({
+      platform: MODULE.module_of,
+      shown: [],
+      hidden: [],
+      preview: { data_object_slugs: ['drawings'], added: [], removed: [] },
+    });
+    await flush();
+    f.detectChanges();
+
+    const editor = f.componentInstance as unknown as { preview: () => unknown };
+    expect(editor.preview()).toBeNull();
+    expect(el(f).querySelector('[data-testid="data-preview"]')).toBeNull();
+  });
+
   it('asks for no preview on a platform', async () => {
     const f = await create(PLATFORM);
     box(f, 'Drawings').click();

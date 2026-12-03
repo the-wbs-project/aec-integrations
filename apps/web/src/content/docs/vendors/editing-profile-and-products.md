@@ -115,13 +115,19 @@ Our catalog updates never change these points. When the product's subscription e
 
 ### The data a product holds
 
-Some products are part of a larger product and work in its account. We call the larger product the platform. On such a product, and on its platform, the product's tabs include **Data**. Other products do not have the tab. The list is editable on every plan.
+Some products are part of a larger product and work in its account. We call the larger product the platform. On such a product, and on its platform, the product's tabs include **Data**. Other products do not have the tab, except one that still holds a list from when it was part of a platform. The list is editable on every plan.
 
 On a product that is part of a platform, the tab opens with "Part of" and the platform's name. Under **Data it holds**, tick the types of data the product keeps for its users. Pick only what it holds, not everything it can read. Data the platform shares with every product on it is not offered, and a line above the choices names it.
 
 On the platform, the tab first lists the products on it. Under **Data it holds**, tick the data every one of those products shares, such as projects or the company directory. Each of them then leaves that data off its own list.
 
 **Save changes** saves the list. The page says "List saved. Your product page shows the change now." If the platform's shared data changed while you were editing, or the product is no longer part of a platform, nothing is saved and the page says why.
+
+**Before you save.** On a product that is part of a platform, the tab shows what an unsaved change would do. It reads "If you save this list, under "Through (platform)" on your product page:". It then lists the integrations that "Would show:" and those that "Would no longer show:". Each line names the other product and the product the integration is recorded on. If the change moves no integration, it reads "Nothing changes. The same integrations show." Nothing is saved until you choose **Save changes**.
+
+**Hidden by your own integrations.** Under the list, one line says how many integrations show on your product page under "Through" and the platform's name. When your product already lists its own integration with a product, an integration recorded on the platform with that same product does not show under "Through". A notice headed "Hidden by your own integrations" lists each one that is held back. Each line names the other product, the hidden integration and the product it is recorded on. **See the hidden row** and **See your row** open the two integration pages in a new tab. Check that the two rows agree, for example that they list the same data. Nothing is wrong just because a row is hidden. If one of the two is wrong, [Requesting changes and appeals](/docs/vendors/requesting-changes-and-appeals) explains how to ask for a fix.
+
+**A product no longer part of a platform.** If AEC Integrations removes a product's "Part of" link, the product keeps its list, but the list no longer changes its page. Its **Data** tab stays while the list is there, with a notice headed "A data list with no effect". It reads "(Product) is no longer part of a platform, so the data list still on its record does not change its product page. You can clear it." Choose **Clear the list** to empty it. The tab then goes away.
 
 What the list changes on your public pages:
 
