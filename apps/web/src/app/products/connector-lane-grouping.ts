@@ -7,6 +7,7 @@ import type {
   IntegrationTerm,
   ProductIntegrationItem,
   ProductLink,
+  SharedIntegrationItem,
 } from '@aeci/shared';
 import { integrationAgreement } from '@aeci/shared/agreement';
 import { compareText } from '@aeci/shared/text-sort';
@@ -76,6 +77,17 @@ export interface IntegrationLaneRow {
   readonly agreement: AgreementState | null;
   /** Edges collapsed into this row. `> 1` means duplicates or several mechanisms. */
   readonly edgeCount: number;
+  /**
+   * A "Through {platform}" row only (AECI-2344, `STAGE_1_5_SPEC.md` §14.10): the record
+   * the row is filed on. The row's pair link uses its slug, not the page's (ruling 11),
+   * and every relative fact on the row reads from it. Absent on a direct or Via row.
+   */
+  readonly filedOn?: ProductLink;
+  /**
+   * The same record when it is a sibling module, not the platform: the row then adds
+   * the muted line "On {sibling}", because the lane title names only the platform.
+   */
+  readonly filedOnSibling?: ProductLink;
 }
 
 /** One "Via {connector}" group. */
@@ -306,6 +318,43 @@ export function splitIntegrationLanes(
     via,
     rowCount: directRows.length + via.reduce((n, g) => n + g.rows.length, 0),
   };
+}
+
+/**
+ * The "Through {platform}" lane's rows (AECI-2344, `STAGE_1_5_SPEC.md` §14.10): one row
+ * per edge, as the direct lane keeps them, in the server's order (partner name, then id,
+ * §14.8). Each row is framed relative to the record it is filed on: the partner is the
+ * endpoint that is not `filed_on`, and `context_direction` already reads from it. A row
+ * filed on a sibling carries `filedOnSibling`, so it can say where it lives.
+ *
+ * Not part of {@link IntegrationLaneView}: the lane is outside the §13.3 lane sum, the
+ * "Showing n of m" line and every count (§14.10, §14.11).
+ */
+export function throughPlatformRows(
+  items: readonly SharedIntegrationItem[],
+  platformId: string | null,
+): IntegrationLaneRow[] {
+  return items.map((integration) => {
+    const filedOn = integration.filed_on;
+    const other = integration.source.id === filedOn.id ? integration.target : integration.source;
+    const row = freeze(seed(integration, other, 'through'));
+    return {
+      ...row,
+      filedOn,
+      ...(platformId !== null && filedOn.id !== platformId ? { filedOnSibling: filedOn } : {}),
+    };
+  });
+}
+
+/**
+ * The muted line a "Through {platform}" row filed on a sibling adds: "On {sibling}"
+ * (AECI-2344, §14.10). `null` for every other row. One builder, so the card and the
+ * table row word it alike.
+ */
+export function filedOnLabel(sibling: ProductLink | undefined): string | null {
+  if (!sibling) return null;
+  const name = sibling.name;
+  return $localize`:@@products.detail.body.integrations.lane.through.filedOn:On ${name}:NAME:`;
 }
 
 /**

@@ -3048,8 +3048,10 @@ they rest on:
 
 **Status:** partly built. Epic AECI-2340. Build issues anchor to the numbered subsections
 below. §14.16 maps them. AECI-2343 built the storage, the promote ingest, the admin link route
-and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). The rest is
-specified, not built.
+and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). AECI-2344 built
+the public read, the lane and the cards (§14.5, §14.8, §14.9, §14.10, §14.12(a) and the §14.14
+caption). The vendor edit and warning (§14.7, §14.7b) and the help text (§14.14) are specified,
+not built.
 
 **Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
 page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The
@@ -3380,6 +3382,12 @@ Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§1
   masks a shared row exactly as it masks a direct one.
 - **Order.** By partner name through `compareText`, then integration `id`. The sort runs in
   TypeScript after the match, because the match is in TypeScript.
+- **Where it lives (AECI-2344).** The SQL is `productModuleQueries` in
+  `apps/api/src/lib/product-module-read.ts`. Steps 6 and 7 and the order are
+  `matchPlatformSharedRows(input): { shown, hidden }` in `apps/api/src/lib/platform-shared-rows.ts`.
+  It is pure, and `hidden` names the direct row that hid each row, for §14.7b. A hidden platform is
+  no family: every family subquery names a visible platform only, so its modules read as ordinary
+  products. `products-through-platform.spec.ts` asserts the D1 limits on the emitted SQL.
 - **When both ends are platforms** (ruling 12), each side runs this independently. A Procore module
   matches against its own list, and an Autodesk Forma module against its own. The partner is shown
   as filed: the other platform, never one of its modules.
@@ -3406,7 +3414,10 @@ The lane's count is `integrations_through_platform.length`. No other field carri
 
 ### 14.10 The lane and the cards on the page
 
-**The lane.**
+**The lane.** Built by AECI-2344 in `apps/web/src/app/products/product-integrations-section.ts`.
+A Through lane is a second lane, as a Via lane is, so a page that has one puts its direct rows in
+their own "Direct integrations" card (§13.3). That also turns off the long-list category grouping
+on that page, as a Via lane does.
 
 - **Placement.** Inside `#integrations`, after the direct lane and every Via lane, before the §13.7
   reach line. Hidden when the array is empty.

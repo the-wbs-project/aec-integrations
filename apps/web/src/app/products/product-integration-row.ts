@@ -22,6 +22,7 @@ import { forwardRowClick } from '../shared/row-link/row-link-click';
 
 import { AgreementBadge } from './agreement-badge';
 import {
+  filedOnLabel,
   routeIntegrationLane,
   rowUnderReviewFields,
   visibleAgreement,
@@ -137,6 +138,12 @@ import { Chip } from '../shared/chip/chip';
           <!-- AECI-1720: the partner's vendor, as the card prints it (mock-up 6). -->
           @if (vendorLine(); as line) {
             <span class="text-xs font-normal text-(--text-secondary)" data-testid="row-vendor">{{
+              line
+            }}</span>
+          }
+          <!-- AECI-2344 (§14.10): "On {sibling}" on a Through row filed on a sibling. -->
+          @if (filedOnLine(); as line) {
+            <span class="text-xs font-normal text-(--text-secondary)" data-testid="row-filed-on">{{
               line
             }}</span>
           }
@@ -317,6 +324,10 @@ export class ProductIntegrationRow {
   readonly mergedDataObjectSlugs = input<readonly string[] | undefined>(undefined);
   /** The collapsed edges' agreement (`IntegrationLaneRow.agreement`). Same sentinel. */
   readonly mergedAgreement = input<AgreementState | null | undefined>(undefined);
+  /** AECI-2344: a Through row's sibling module, for its "On {sibling}" line. */
+  readonly filedOnSibling = input<ProductLink | undefined>(undefined);
+
+  protected readonly filedOnLine = computed(() => filedOnLabel(this.filedOnSibling()));
 
   /**
    * The agreement label the card shows for the same row: every state except

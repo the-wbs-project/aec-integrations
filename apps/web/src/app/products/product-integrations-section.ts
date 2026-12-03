@@ -6,6 +6,7 @@ import type {
   ProductDetail,
   ProductIntegrationItem,
   ProductListItem,
+  SharedIntegrationItem,
 } from '@aeci/shared';
 
 import type { ExternalLinkContext } from '../analytics/analytics';
@@ -29,7 +30,9 @@ import {
   applyDeferCut,
   INTEGRATIONS_ABOVE_FOLD,
   splitIntegrationLanes,
+  throughPlatformRows,
   type ConnectorLaneGroup,
+  type IntegrationLaneRow,
 } from './connector-lane-grouping';
 import { IntegrationArrangementToggle } from './integration-arrangement-toggle';
 import {
@@ -46,6 +49,7 @@ import {
   dataObjectOptions,
   directionOptions,
   filterIntegrationLanes,
+  filterIntegrationRows,
   INTEGRATION_SEARCH_MIN_ROWS,
   INTEGRATION_VIEW_TOGGLE_MIN_ROWS,
   chipsThatNarrow,
@@ -698,7 +702,27 @@ import { ProductIntegrationsTable } from './product-integrations-table';
             @if (builtWithinLine(); as line) {
               <p>{{ line }}</p>
             }
-            @if (!powersPairs()) {
+            @if (!powersPairs() && throughRows().length > 0 && platform(); as pl) {
+              <!-- AECI-2344 (section 14.10): a module with no rows of its own whose
+                   platform shares some. The first sentence replaces "No integrations
+                   recorded yet", and the correction link stays. -->
+              <p
+                data-testid="integrations-empty-through"
+                i18n="@@products.detail.body.integrations.empty.through"
+              >
+                No integrations are recorded for {{ productName() }} itself. The ones below run
+                through {{ pl.name }}. Vendor data is curated; if you know of one,
+                <a
+                  aecRequestTrigger
+                  [entity]="'product'"
+                  [kind]="'correction'"
+                  [slug]="slug()"
+                  [href]="'/products/' + slug() + '/correction'"
+                  class="text-(--accent-primary) underline underline-offset-2"
+                  >suggest a correction</a
+                >.
+              </p>
+            } @else if (!powersPairs()) {
               <p i18n="@@products.detail.body.integrations.empty">
                 No integrations recorded yet. Vendor data is curated; if you know of one,
                 <a
@@ -714,13 +738,14 @@ import { ProductIntegrationsTable } from './product-integrations-table';
             }
           </div>
         }
+        <ng-container [ngTemplateOutlet]="throughLane" />
         <ng-container [ngTemplateOutlet]="reachLine" />
       }
     } @else {
       <!-- A page with no connector edges renders exactly what it always did:
              one unheaded table, named by the section heading. The lane structure
              appears only when there is a second lane to distinguish. -->
-      @if (lanes().via.length === 0) {
+      @if (!multiLane()) {
         @if (filteredLanes().rowCount > 0) {
           @if (view() === 'cards' && long()) {
             <!-- AECI-1783: a long list, grouped by default, or one list by choice. -->
@@ -830,7 +855,11 @@ import { ProductIntegrationsTable } from './product-integrations-table';
         }
       }
 
-      @if (filteredLanes().rowCount === 0) {
+      <!-- AECI-2344 (section 14.10): after the direct lane and every Via lane, before
+           the reach line. -->
+      <ng-container [ngTemplateOutlet]="throughLane" />
+
+      @if (filteredLanes().rowCount + filteredThrough().length === 0) {
         <!-- Chips, with or without a search, take the filters message (approved
              2026-11-16). A search alone keeps the search message. -->
         <p
@@ -884,6 +913,53 @@ import { ProductIntegrationsTable } from './product-integrations-table';
          where that note is the caveat covering everything in the section. Two
          outlets rather than two copies of the sentence, because a duplicated
          $localize id is a translation bug waiting to happen. -->
+    <!-- The "Through {platform}" lane (AECI-2344, STAGE_1_5_SPEC.md section 14.10): rows
+         filed on the platform or a sibling module that move data this product holds. One
+         group card, as a Via lane uses, with its own count. Outside every other count:
+         not in the "Showing n of m" line, the facts card, the wheel or the meta
+         description. The filter panel narrows it like every other lane (ruled
+         2026-12-03), and it hides when no row passes. Every row is rendered: the lane is
+         short, so it takes no defer cut. -->
+    <ng-template #throughLane>
+      @if (platform(); as pl) {
+        @if (filteredThrough().length > 0) {
+          <aec-integration-group-card
+            headingId="integrations-through"
+            [heading]="throughHeading()"
+            [logo]="{ src: pl.logo_url, name: pl.name, claimStatus: 'server-filtered' }"
+            [countLabel]="countLabel(filteredThrough().length, throughRows().length)"
+            [link]="'/products/' + pl.slug"
+            i18n-linkLabel="@@products.detail.group.link"
+            linkLabel="View product"
+            [linkAriaLabel]="throughLinkAriaLabel()"
+            [expanded]="isExpanded('integrations-through')"
+            (toggled)="toggle('integrations-through')"
+            data-testid="integrations-through"
+          >
+            @if (view() === 'cards') {
+              <aec-product-integration-cards
+                class="p-4 md:p-6"
+                [above]="filteredThrough()"
+                [deferred]="noRows"
+                [contextSlug]="slug()"
+                ariaLabelledby="integrations-through"
+                [headingLevel]="4"
+                [nested]="true"
+              />
+            } @else {
+              <aec-product-integrations-table
+                [above]="filteredThrough()"
+                [deferred]="noRows"
+                [contextSlug]="slug()"
+                ariaLabelledby="integrations-through"
+                [nested]="true"
+              />
+            }
+          </aec-integration-group-card>
+        }
+      }
+    </ng-template>
+
     <ng-template #reachLine>
       @if (reachableCount() > 0) {
         <p class="text-sm text-(--text-secondary)">{{ reachLabel() }}</p>
@@ -932,6 +1008,50 @@ export class ProductIntegrationsSection {
    */
   readonly poweredPairCount = input(0);
 
+  /**
+   * AECI-2344 (section 14.9, 14.10): the "Through {platform}" lane's rows
+   * (`ProductDetail.integrations_through_platform`), and the platform the lane title
+   * names (`module_of`). Both default to empty, so a caller without them renders no lane.
+   */
+  readonly through = input<readonly SharedIntegrationItem[]>([]);
+  readonly platform = input<ProductListItem | null>(null);
+
+  /** The lane's rows, each framed relative to the record it is filed on. */
+  protected readonly throughRows = computed(() => {
+    const platform = this.platform();
+    return platform ? throughPlatformRows(this.through(), platform.id) : [];
+  });
+
+  /** The lane with the reader's filter applied: the same predicates as a direct row. */
+  protected readonly filteredThrough = computed(() =>
+    filterIntegrationRows(this.throughRows(), this.filterState()),
+  );
+
+  /** The lane's empty deferred half: it takes no defer cut. */
+  protected readonly noRows: readonly IntegrationLaneRow[] = [];
+
+  /**
+   * Whether the section shows lane cards. A Via lane or the Through lane is a second
+   * lane to tell apart from the direct one (section 13.3), so the direct rows take their
+   * own "Direct integrations" card. Read from the unfiltered rows, so a filter never
+   * flips the layout.
+   */
+  protected readonly multiLane = computed(
+    () => this.lanes().via.length > 0 || this.throughRows().length > 0,
+  );
+
+  /** "Through {platform name}" (section 14.10). A fixed template that never says "platform". */
+  protected readonly throughHeading = computed(() => {
+    const name = this.platform()?.name ?? '';
+    return $localize`:@@products.detail.body.integrations.lane.through.named:Through ${name}:NAME:`;
+  });
+
+  /** The trailing link's name, as a Via lane's: the visible words, then the product. */
+  protected readonly throughLinkAriaLabel = computed(() => {
+    const name = this.platform()?.name ?? '';
+    return $localize`:@@products.detail.group.link.name:View product: ${name}:NAME:`;
+  });
+
   /** Whether the page lists at least one pair under "Integrations it powers". */
   protected readonly powersPairs = computed(() => this.poweredPairCount() > 0);
 
@@ -944,7 +1064,8 @@ export class ProductIntegrationsSection {
    */
   protected readonly zero = computed(() => {
     const p = this.product();
-    if (!p || this.reachableCount() > 0) return null;
+    // AECI-2344: a module whose platform shares rows is not a page with nothing on it.
+    if (!p || this.reachableCount() > 0 || this.throughRows().length > 0) return null;
     return hasNoIntegrationsOnRecord(p) ? p : null;
   });
 

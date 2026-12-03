@@ -95,7 +95,18 @@ function kindFor(
   return 'product';
 }
 
+/**
+ * Bare product-slug lists in a body. The walker below reads `{ slug }` objects, so a
+ * list of plain strings needs naming here. `sibling_module_slugs` exists only so this
+ * read carries every family member's tag (`STAGE_1_5_SPEC.md` §14.12(a), AECI-2344).
+ */
+const PRODUCT_SLUG_LISTS = new Set(['sibling_module_slugs']);
+
 function collectSlugTags(value: unknown, key: string, out: Set<string>): void {
+  if (PRODUCT_SLUG_LISTS.has(key) && Array.isArray(value)) {
+    for (const slug of value) if (typeof slug === 'string') out.add(`product:${slug}`);
+    return;
+  }
   if (Array.isArray(value)) {
     for (const item of value) collectSlugTags(item, key, out);
     return;

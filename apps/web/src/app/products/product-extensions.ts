@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
-import type { ProductListItem } from '@aeci/shared';
+import type { IntegrationTerm, ProductListItem } from '@aeci/shared';
+
+import { formatNameList } from '../core/meta.helpers';
 
 import { RatingSummary } from '../reviews/rating-summary';
 import { AecCard, CARD_GRID_CLASS } from '../shared/card/card';
@@ -220,5 +222,249 @@ export class ProductExtensionsSection {
   protected readonly lead = computed(() => {
     const name = this.productName();
     return $localize`:@@products.detail.body.extensions.lead:Add-ins and apps that run inside ${name}:name: rather than connecting to it.`;
+  });
+}
+
+/**
+ * The platform's shared data as prose: "Projects and Directory & contacts". The names
+ * keep the vocabulary's own case. Every name is listed: the list is short by design
+ * (`STAGE_1_5_SPEC.md` section 14.5).
+ */
+function sharedDataNames(terms: readonly IntegrationTerm[]): string {
+  return formatNameList(
+    terms.map((term) => term.name),
+    terms.length,
+  );
+}
+
+/**
+ * "Part of {platform}" (AECI-2344, `STAGE_1_5_SPEC.md` section 14.5, 14.10): on a module
+ * page, in the facts card under "Built within" when both show. A module runs on its
+ * platform's API and tenant, so this is what the product IS, the same kind of fact as
+ * "Built within", and it takes the same card. Never an integration and never counted.
+ *
+ * - The label "Part of", then one linked platform card in the "Built within" shape.
+ * - "Data it holds": the module's effective list as chips, omitted when empty.
+ * - One line naming the platform's shared data, linking the platform's integrations,
+ *   omitted when the platform has no list.
+ *
+ * Anchor site: Faire, as for "Built within" (`DESIGN.md`, the Anchor-Site Rule): its
+ * "Shop more from {brand}" parent strip. No new anchor.
+ *
+ * Attribute selector on the page's own `<section>`, like "Built within". The parent
+ * mounts it only when the product is a module.
+ */
+@Component({
+  // eslint-disable-next-line @angular-eslint/component-selector
+  selector: 'section[aec-product-part-of]',
+  imports: [RouterLink, Chip, LogoOrInitial],
+  template: `
+    <h2
+      id="part-of-title"
+      class="aec-overline text-(--text-secondary)"
+      i18n="@@products.detail.metadata.partOf"
+    >
+      Part of
+    </h2>
+    <a
+      [routerLink]="['/products', platform().slug]"
+      [class]="cardClass"
+      class="bg-(--surface-base) lg:bg-(--surface-raised) lg:p-4"
+      data-testid="part-of-platform"
+    >
+      <aec-logo-or-initial
+        [claimStatus]="'server-filtered'"
+        [src]="platform().logo_url"
+        [name]="platform().name"
+        alt=""
+        size="sm"
+      />
+      <span class="min-w-0">
+        <span class="block break-words font-semibold text-(--text-primary)">{{
+          platform().name
+        }}</span>
+        @if (platform().vendor; as v) {
+          <span class="block break-words text-sm text-(--text-secondary)">{{ v.name }}</span>
+        }
+      </span>
+    </a>
+    @if (held().length > 0) {
+      <div class="space-y-2" data-testid="part-of-held">
+        <!-- The size sits on the span: the unlayered heading rules beat a text-* utility
+             on the heading itself (the Unlayered-Heading Rule). -->
+        <h3 id="part-of-held-title">
+          <span
+            class="font-body text-t-13 font-semibold text-(--text-secondary)"
+            i18n="@@products.detail.metadata.dataItHolds"
+            >Data it holds</span
+          >
+        </h3>
+        <ul class="m-0 flex list-none flex-wrap gap-2 p-0" aria-labelledby="part-of-held-title">
+          @for (term of held(); track term.slug) {
+            <li>
+              <aec-chip density="dense">{{ term.name }}</aec-chip>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+    @if (sharedLine(); as line) {
+      <p
+        class="text-t-13 leading-normal text-pretty text-(--text-secondary)"
+        data-testid="part-of-shared"
+      >
+        {{ line }}
+        <a
+          [routerLink]="['/products', platform().slug]"
+          fragment="integrations"
+          class="text-(--accent-primary) underline underline-offset-2"
+          >{{ seeIntegrationsLabel() }}</a
+        >
+      </p>
+    }
+  `,
+})
+export class ProductPartOf {
+  /** The platform this product is a module of (`ProductDetail.module_of`). */
+  readonly platform = input.required<ProductListItem>();
+  /** The module's effective list (`data_objects_held`). */
+  readonly held = input<readonly IntegrationTerm[]>([]);
+  /** The platform's list, the data every module shares (`platform_shared_data_objects`). */
+  readonly shared = input<readonly IntegrationTerm[]>([]);
+  protected readonly cardClass = CARD_CLASS;
+
+  /** "Shares {names} with every {platform} product." or `null` with no shared list. */
+  protected readonly sharedLine = computed(() => {
+    const terms = this.shared();
+    if (terms.length === 0) return null;
+    const names = sharedDataNames(terms);
+    const platform = this.platform().name;
+    return $localize`:@@products.detail.metadata.partOf.shares:Shares ${names}:NAMES: with every ${platform}:PLATFORM: product.`;
+  });
+
+  /** "See {platform}'s integrations.", the line's link to the platform's section. */
+  protected readonly seeIntegrationsLabel = computed(() => {
+    const platform = this.platform().name;
+    return $localize`:@@products.detail.metadata.partOf.seeIntegrations:See ${platform}:PLATFORM:'s integrations.`;
+  });
+}
+
+/**
+ * "Products on {product}" (AECI-2344, `STAGE_1_5_SPEC.md` section 14.10): a platform's
+ * modules, as a body section after Integrations and Extensions, before Reviews. Modelled
+ * on "Extensions built within" (section 13.3b): the same tile grid and card, so it cannot
+ * read as an integrations lane. The tiles keep the API's order, A to Z by name then id.
+ * No count in the heading. One sentence says what the products are, in the reader's
+ * words, and never says "platform". A second names the data they share, when the
+ * platform has a list.
+ *
+ * Anchor site: Faire's brand tile row, as for the Extensions grid (`DESIGN.md`).
+ */
+@Component({
+  // eslint-disable-next-line @angular-eslint/component-selector
+  selector: 'section[aec-product-modules-section]',
+  imports: [RouterLink, AecCard, AecIcon, LogoOrInitial, RatingSummary],
+  template: `
+    <div>
+      <p
+        aria-hidden="true"
+        class="aec-overline mb-3 text-(--text-secondary)"
+        i18n="@@products.detail.modules.kicker"
+      >
+        Products
+      </p>
+      <h2 id="modules-title">
+        <span
+          class="font-display text-t-36 leading-[1.1] font-semibold tracking-[-0.02em] text-(--text-primary)"
+          >{{ heading() }}</span
+        >
+      </h2>
+      <p
+        class="mt-4 max-w-[38em] text-t-16 leading-relaxed text-(--text-secondary)"
+        data-testid="modules-lead"
+      >
+        {{ lead() }}
+        @if (sharedLine(); as line) {
+          {{ line }}
+        }
+      </p>
+    </div>
+    <ul role="list" [class]="gridClass" [attr.data-columns]="columns()" data-testid="modules-grid">
+      @for (module of modules(); track module.id) {
+        <li class="group/card">
+          <a
+            aecCard
+            interactive
+            [routerLink]="['/products', module.slug]"
+            class="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 p-6 no-underline"
+          >
+            <aec-logo-or-initial
+              [claimStatus]="'server-filtered'"
+              [src]="module.logo_url"
+              [name]="module.name"
+              alt=""
+              size="sm"
+            />
+            <span class="min-w-0">
+              <span
+                class="block font-display text-t-20 leading-tight font-semibold break-words text-(--text-primary) transition-colors group-hover/card:text-(--accent-primary)"
+                >{{ module.name }}</span
+              >
+              @if (module.vendor; as v) {
+                <span
+                  class="mt-1 block text-t-13 break-words text-(--text-secondary)"
+                  i18n="@@products.detail.extensions.byline"
+                  >by {{ v.name }}</span
+                >
+              }
+              <aec-rating-summary
+                class="mt-2 flex"
+                variant="inline"
+                [ratingOverall]="module.rating_overall_avg"
+                [reviewCount]="module.review_count"
+              />
+            </span>
+            <span
+              class="grid size-8 place-items-center rounded-full bg-(--surface-sunken) text-(--text-secondary) transition-colors group-hover/card:text-(--text-primary)"
+              aria-hidden="true"
+            >
+              <aec-icon name="arrow-right" decorative [size]="4" />
+            </span>
+          </a>
+        </li>
+      }
+    </ul>
+  `,
+})
+export class ProductModulesSection {
+  /** The page product's name: the product every listed module runs on. */
+  readonly productName = input.required<string>();
+  readonly modules = input.required<readonly ProductListItem[]>();
+  /** The platform's own list (`data_objects_held` on the platform page). */
+  readonly shared = input<readonly IntegrationTerm[]>([]);
+  protected readonly gridClass = CARD_GRID_CLASS;
+
+  /** The Extensions grid's rule (ruling 35): one or two tiles share the row equally. */
+  protected readonly columns = computed<1 | 2 | 3>(() => {
+    const n = this.modules().length;
+    return n <= 2 ? (Math.max(n, 1) as 1 | 2) : 3;
+  });
+
+  protected readonly heading = computed(() => {
+    const name = this.productName();
+    return $localize`:@@products.detail.body.modules.heading:Products on ${name}:name:`;
+  });
+
+  protected readonly lead = computed(() => {
+    const name = this.productName();
+    return $localize`:@@products.detail.body.modules.lead:Products sold as part of ${name}:name:. Each one works in the same account, on the same projects.`;
+  });
+
+  /** "They all share {names}." when the product has a shared list, else `null`. */
+  protected readonly sharedLine = computed(() => {
+    const terms = this.shared();
+    if (terms.length === 0) return null;
+    const names = sharedDataNames(terms);
+    return $localize`:@@products.detail.body.modules.shares:They all share ${names}:NAMES:.`;
   });
 }

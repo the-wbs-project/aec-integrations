@@ -77,6 +77,13 @@ export const ProductFieldCaptionsSchema = z.object({
   profile: FieldCaptionSchema.nullable(),
   usefulness: FieldCaptionSchema.nullable(),
   managed: FieldCaptionSchema.nullable(),
+  /**
+   * AECI-2344 (`STAGE_1_5_SPEC.md` §14.14): the "Data it holds" list on a module or a
+   * platform, read from `products.data_objects_edited_at`. Never `until`: the list is a
+   * Free-plan field (§14.7). `null` without a vendor write or with no list shown.
+   * Optional for deploy skew: absent reads as no caption.
+   */
+  data_objects: FieldCaptionSchema.nullable().optional(),
   corrections: FieldCorrectionsSchema,
 });
 export type ProductFieldCaptions = z.infer<typeof ProductFieldCaptionsSchema>;

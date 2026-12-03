@@ -132,6 +132,11 @@ export function maskProductDetail(body: ProductDetail, hides: HidesByEntity): Pr
     integrations_as_connector: body.integrations_as_connector.map((r) =>
       maskIntegrationListItem(r, hides),
     ),
+    // AECI-2344 (§14.8 "Hides apply"): a shared row is masked as a direct one is.
+    integrations_through_platform: (body.integrations_through_platform ?? []).map((r) => ({
+      ...maskProductIntegrationItem(r, hides),
+      filed_on: r.filed_on,
+    })),
     captions:
       body.captions && hidden.length
         ? {

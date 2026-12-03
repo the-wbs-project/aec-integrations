@@ -237,6 +237,26 @@ export const productDetailResolver = createDetailResolver<ProductDetail>({
     for (const extension of product.extensions) {
       ctx.embedded.push({ type: 'product', slug: extension.slug });
     }
+    // AECI-2344 (STAGE_1_5_SPEC.md §14.12(a)). A module page carries the tag of every
+    // family member: the platform it names in "Part of" and the lane title, and every
+    // sibling, whose rows its lane may show. So an endpoint purge on any of them reaches
+    // this page with no fan-out code in the writers. Each shared row adds its own tag,
+    // its partner's and its partner's vendor's, as a direct row does. A platform page
+    // tags every "Products on" tile.
+    if (product.module_of) ctx.embedded.push({ type: 'product', slug: product.module_of.slug });
+    for (const slug of product.sibling_module_slugs ?? []) {
+      ctx.embedded.push({ type: 'product', slug });
+    }
+    for (const i of product.integrations_through_platform ?? []) {
+      ctx.embedded.push({ type: 'integration', id: i.id });
+      ctx.embedded.push({ type: 'product', slug: i.filed_on.slug });
+      const partner = i.source.id === i.filed_on.id ? i.target : i.source;
+      ctx.embedded.push({ type: 'product', slug: partner.slug });
+      pushPartnerVendor(ctx.embedded, i);
+    }
+    for (const module of product.modules ?? []) {
+      ctx.embedded.push({ type: 'product', slug: module.slug });
+    }
     // AECI-1785: every "Similar products" card renders that product's name and logo.
     for (const related of product.related_products) {
       ctx.embedded.push({ type: 'product', slug: related.slug });

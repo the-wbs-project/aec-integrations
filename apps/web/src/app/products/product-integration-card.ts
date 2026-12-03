@@ -26,6 +26,7 @@ import {
   matchChipIcon,
 } from './match-card-recipe';
 import {
+  filedOnLabel,
   routeIntegrationLane,
   rowUnderReviewFields,
   visibleAgreement,
@@ -131,6 +132,16 @@ import {
               <p
                 class="mt-1 break-words text-t-13 text-(--text-secondary)"
                 data-testid="integration-card-vendor"
+              >
+                {{ line }}
+              </p>
+            }
+            <!-- AECI-2344 (§14.10): a "Through {platform}" row filed on a sibling says
+                 where it lives, because the lane title names only the platform. -->
+            @if (filedOnLine(); as line) {
+              <p
+                class="mt-1 break-words text-t-13 text-(--text-secondary)"
+                data-testid="integration-card-filed-on"
               >
                 {{ line }}
               </p>
@@ -334,9 +345,13 @@ export class ProductIntegrationCard {
   protected readonly categoriesLabel = $localize`:@@search.facet.categories:Categories`;
   protected readonly dataTypesLabel = $localize`:@@products.detail.body.integrations.dataTypes:Types of data`;
 
+  /**
+   * The pair page. A "Through {platform}" row links the pair of the record it is filed
+   * on (AECI-2344, ruling 11), so no pair page is added.
+   */
   protected readonly pairLink = computed(() => [
     '/products',
-    this.contextSlug(),
+    this.row().filedOn?.slug ?? this.contextSlug(),
     'integrations',
     this.row().other.slug,
   ]);
@@ -355,6 +370,9 @@ export class ProductIntegrationCard {
   protected readonly mechanism = computed(() =>
     mechanismDisplay(this.mechanismKindLabels(), this.row().integration.mechanism_name),
   );
+
+  /** "On {sibling}" (AECI-2344, §14.10), or `null` on every other row. */
+  protected readonly filedOnLine = computed(() => filedOnLabel(this.row().filedOnSibling));
 
   /** "by {vendor}" (mock-up 6), or `null` when the partner has no vendor on record. */
   protected readonly vendorLine = computed(() => {

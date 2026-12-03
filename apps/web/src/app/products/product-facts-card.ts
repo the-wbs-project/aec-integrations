@@ -31,7 +31,7 @@ import { integrationsOnRecordCount } from './integrations-on-record';
 import { integrationNoun } from './integration-stat';
 import { hasNoIntegrationsOnRecord } from './integrations-on-record';
 import { groupPoweredIntegrations } from './powered-hub-grouping';
-import { ProductBuiltWithin } from './product-extensions';
+import { ProductBuiltWithin, ProductPartOf } from './product-extensions';
 
 /**
  * One column of the top row. From `xl` every column after the stat panel carries the
@@ -89,6 +89,7 @@ const FOCUS_RING =
     LogoOrInitial,
     NewTabIcon,
     ProductBuiltWithin,
+    ProductPartOf,
     RequestTrigger,
     RouterLink,
     TaxonomyBadge,
@@ -182,6 +183,21 @@ const FOCUS_RING =
               aria-labelledby="built-within-title"
               class="space-y-3"
               [hosts]="p.extension_of"
+            ></section>
+          }
+
+          <!-- AECI-2344 (STAGE_1_5_SPEC.md section 14.10): the platform this product is a
+               module of, under "Built within" when both show. The same kind of fact:
+               what the product IS. Never an integration, never counted. -->
+          @if (p.module_of; as platform) {
+            <section
+              aec-product-part-of
+              aria-labelledby="part-of-title"
+              class="space-y-3"
+              data-testid="part-of"
+              [platform]="platform"
+              [held]="p.data_objects_held"
+              [shared]="p.platform_shared_data_objects"
             ></section>
           }
         </div>
@@ -410,7 +426,12 @@ export class ProductFactsCard {
    */
   protected readonly showKnowOfOne = computed(() => {
     const p = this.product();
-    return hasNoIntegrationsOnRecord(p) && (p.reachable_pair_count ?? 0) === 0;
+    // AECI-2344: the section has no "Know of one?" block while the Through lane has rows.
+    return (
+      hasNoIntegrationsOnRecord(p) &&
+      (p.reachable_pair_count ?? 0) === 0 &&
+      (p.integrations_through_platform ?? []).length === 0
+    );
   });
 
   /** The printed count. `aec-figure` never formats. */

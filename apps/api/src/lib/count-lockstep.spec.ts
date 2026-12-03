@@ -1714,3 +1714,53 @@ describe('the vendor rules: reach for the public count, built-by for ownership (
     expect(windowHasArm(builder, 'evidenced')).toBe(true);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// AECI-2344 (`STAGE_1_5_SPEC.md` §14.11): the "Through {platform}" lane adds no lockstep
+// site. Its rows are counted once, on the record they are filed on, by the sites above.
+// The list is pinned here, so a change to it is a deliberate edit to this test.
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('the shared lane adds no lockstep site (AECI-2344, §14.11)', () => {
+  it('LOCKSTEP_SITES is unchanged', () => {
+    expect(LOCKSTEP_SITES.map((site) => `${site.id} ${site.file}`)).toEqual([
+      '1 src/lib/recompute-counts.ts',
+      '2 scripts/reconcile-product-counts.ts',
+      '3 scripts/reconcile-product-counts.ts',
+      '4 ../datatool/src/prune-integrations.ts',
+      '5 src/lib/algolia-transforms.ts',
+      '6a src/lib/algolia-transforms.ts',
+      '6b ../datatool/src/algolia-reindex.ts',
+      '7 ../datatool/src/algolia-reindex.ts',
+      '8a src/lib/home-stats.ts',
+      '8b src/lib/home-stats.ts',
+      '8c src/lib/home-stats.ts',
+      '9 src/lib/admin-catalog.ts',
+      '10 src/lib/metrics-snapshot.ts',
+      '11 src/routes/admin-overview.ts',
+      '12 src/lib/admin-catalog.ts',
+      '13 src/lib/algolia-drift-deps.ts',
+      '14a src/lib/drizzle-helpers.ts',
+      '14b src/lib/vendor-owned-integrations.ts',
+      '15 src/lib/algolia-drift-deps.ts',
+      '16 scripts/reconcile-algolia-drift.ts',
+      'X1 src/lib/algolia-sync.ts',
+      'X2 ../datatool/src/algolia-reindex.ts',
+      'X3 ../../packages/shared/src/taxonomy-counts.ts',
+      'X4 src/lib/admin-analytics.ts',
+      'X5 ../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs',
+      'X6 ../agent/src/tools/count-integrations.ts',
+      'X7 ../agent/src/lib/corpus.ts',
+      'X8 src/lib/retract-vendor.ts',
+      'X9 ../../scripts/ops/2026-09-polycam-retraction/retract.mjs',
+    ]);
+  });
+
+  it('no counting site reads the lane, its read or the relation kind', async () => {
+    for (const site of LOCKSTEP_SITES) {
+      const window = windowAfter(await readRaw(site.file), site.marker)!;
+      expect(window, site.id).not.toMatch(
+        /integrations_through_platform|productModuleQueries|matchPlatformSharedRows|product_extensions|productExtensions/,
+      );
+    }
+  });
+});
