@@ -108,6 +108,12 @@ export const VENDOR_SECTION_ROUTES: Routes = [
         loadComponent: () =>
           import('./sections/vendor-product-facet-page').then((m) => m.VendorProductFacetPage),
       })),
+      // AECI-2345 (`STAGE_1_5_SPEC.md` §14.7): the data a module or a platform holds.
+      {
+        path: 'data',
+        loadComponent: () =>
+          import('./sections/vendor-product-data-page').then((m) => m.VendorProductDataPage),
+      },
       {
         path: 'integrations',
         loadComponent: () =>

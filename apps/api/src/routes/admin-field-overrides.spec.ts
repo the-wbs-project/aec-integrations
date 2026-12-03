@@ -984,15 +984,22 @@ describe('a product facet lock (AECI-1382)', () => {
     factory = (env) => {
       const handle = t.factory(env);
       const batch = handle.db.batch.bind(handle.db);
+      // One-shot: the lock lands on the handler's first batch after its lock read. Since
+      // AECI-2345 that is the relation read of the pre-write wave, so the write batch's
+      // sentinel is what refuses the save.
+      let landed = false;
       handle.db.batch = (async (stmts: Parameters<typeof batch>[0]) => {
-        await t.db.insert(fieldOverrides).values({
-          entityType: 'product',
-          entityId: P_REVIT,
-          field: 'category_slugs',
-          value: ['bim'],
-          reason: REASON,
-          setAt: CLAIMED_AT,
-        });
+        if (!landed) {
+          landed = true;
+          await t.db.insert(fieldOverrides).values({
+            entityType: 'product',
+            entityId: P_REVIT,
+            field: 'category_slugs',
+            value: ['bim'],
+            reason: REASON,
+            setAt: CLAIMED_AT,
+          });
+        }
         return batch(stmts);
       }) as unknown as typeof handle.db.batch;
       return handle;

@@ -62,6 +62,7 @@ import { assertStoredLogo } from './logos';
 
 import {
   type ConnectorManagedBy,
+  type DataObjectListRefusalReason,
   type OwnershipType,
   type VendorEntitlementBlock,
   ListVendorSeatsResponseSchema,
@@ -171,6 +172,16 @@ import { fetchAuthUserEmails } from '../lib/supabase-admin';
 import { inviteResendState, liveInvitesFor } from '../lib/vendor-seat-invites';
 import { connectorCatalogManagedBy } from '../lib/vendor-connector-catalog';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
+import {
+  dataObjectsReplaceStmts,
+  loadVendorProductRelations,
+  noProductRelations,
+  planDataObjectList,
+  sameIdSet,
+  vendorRelationsView,
+  type VendorProductRelations,
+} from '../lib/product-relations';
+import { loadDataObjectResolver } from '../lib/data-object-vocabulary';
 import { authoredHashesOnSave, logoUploadInsert } from '../lib/vendor-provenance';
 import {
   afterVendorWrite,
@@ -386,6 +397,16 @@ export function entitlementBlock(
  * `plan` is this product's plan (§13.7): its own license since AECI-1355, built by
  * the caller with `entitlementBlock(session, product.id)`.
  */
+/** The four `VendorProduct` relation fields, from the vendor view (AECI-2345). */
+function relationFields(view: ReturnType<typeof vendorRelationsView>) {
+  return {
+    data_object_slugs: view.dataObjectSlugs,
+    module_of: view.moduleOf,
+    modules: view.modules,
+    platform_shared_data_objects: view.platformSharedDataObjects,
+  };
+}
+
 function toVendorProduct(
   row: ProductRow,
   isPrimary: boolean,
@@ -395,6 +416,7 @@ function toVendorProduct(
   hidden: VendorListingHidden | null = null,
   hiddenFields: HiddenField[] = [],
   catalogManagedBy: ReadonlyMap<string, ConnectorManagedBy> = new Map(),
+  relations: VendorProductRelations = noProductRelations(),
 ): VendorProduct {
   return {
     // AECI-1237: as on the vendor, the product fields AECi locked.
@@ -421,6 +443,9 @@ function toVendorProduct(
     audience_slugs: tax.audiences,
     phase_slugs: tax.phases,
     trade_slugs: tax.trades,
+    // AECI-2345 (`STAGE_1_5_SPEC.md` §14.7, names from §14.9). Through the vendor view,
+    // so a hidden related product another vendor owns is never named.
+    ...relationFields(vendorRelationsView(relations)),
     product_role: row.productRole,
     // AECI-2036: AECi's classification, read-only here.
     connector_kind: connectorKindFor(row.productRole, row.connectorKind),
@@ -854,6 +879,7 @@ export function createVendorMeHandler(
       vendorHides,
       productHides,
       catalogManagedBy,
+      relations,
     ] = await Promise.all([
       productIds.length
         ? db.query.products.findMany({
@@ -898,6 +924,9 @@ export function createVendorMeHandler(
       // AECI-2044 / AECI-2206: which connector products have a catalogue, and who
       // maintains each, for the Catalog tab and the plan panel.
       connectorCatalogManagedBy(db, vendorId),
+      // AECI-2345 (`STAGE_1_5_SPEC.md` §14.7): the data list and the module link, for
+      // the Data tab. One batch of three reads.
+      loadVendorProductRelations(db, productIds, vendorId),
     ]);
 
     // AECI-1238: the hide banner. Reads nothing unless something is hidden.
@@ -922,6 +951,7 @@ export function createVendorMeHandler(
           hidden.get(row.id) ?? null,
           productHides.get(row.id),
           catalogManagedBy,
+          relations.get(row.id),
         ),
       ),
       requests: requestRows.map(
@@ -1288,7 +1318,7 @@ export function createUpdateVendorProfileHandler(
  *  The taxonomy arrays are NOT here — they are join rewrites handled by
  *  `FACETS`, and gated per field in the handler from the same shared table. */
 export const PRODUCT_COLUMN_MAP: VendorColumnMap = columnMap<
-  Exclude<ProductEditableField, (typeof FACETS)[number]['field']>
+  Exclude<ProductEditableField, (typeof FACETS)[number]['field'] | 'data_object_slugs'>
 >(
   {
     description: 'description',
@@ -1309,6 +1339,96 @@ function columnKeys(map: VendorColumnMap): Readonly<Record<string, string>> {
 }
 const VENDOR_HIDE_COLUMNS = columnKeys(VENDOR_COLUMN_MAP);
 const PRODUCT_HIDE_COLUMNS = columnKeys(PRODUCT_COLUMN_MAP);
+
+/** The vendor's data list, checked and resolved before the batch opens (AECI-2345). */
+interface PlannedDataObjectList {
+  /** The term ids to store. */
+  ids: string[];
+  /** Their canonical slugs, sorted, for the audit row. */
+  slugs: string[];
+  /** The stored list before the write: its slugs (display order) and ids. */
+  beforeSlugs: string[];
+  beforeIds: string[];
+}
+
+/** A `400 VALIDATION_FAILED` on `data_object_slugs` (§14.7). */
+function dataObjectListRefusal(
+  reason: DataObjectListRefusalReason,
+  message: string,
+  slugs?: readonly string[],
+): ApiError {
+  return new ApiError(400, 'VALIDATION_FAILED', message, {
+    field: 'data_object_slugs',
+    details: { reason, ...(slugs ? { slugs: [...new Set(slugs)].sort() } : {}) },
+  });
+}
+
+/**
+ * Check and resolve a vendor's data list (`STAGE_1_5_SPEC.md` §14.7). Three refusals,
+ * each a `400 VALIDATION_FAILED` with `field: 'data_object_slugs'` and a `reason`:
+ *
+ * 1. `no_family`: the product is neither a module nor a platform, so it carries no list
+ *    (§14.4). Checked first, because it refuses the whole field. One exception: `[]`
+ *    on a product that still stores a list, left over from an unlink, clears it.
+ * 2. `unknown`: a slug the closed vocabulary does not hold. Resolution is promote's,
+ *    by slug then alias (`planDataObjectList`), so both writers store the same term.
+ * 3. `platform_wide`: on a module, a slug its platform's list holds (§14.5). A
+ *    platform's own list has no such check.
+ *
+ * Unlike promote, nothing is skipped: the vendor picked from a list we rendered, so a
+ * miss is a stale picker or a tampered request and the vendor must be told.
+ */
+async function planVendorDataObjectList(
+  db: Db,
+  relations: VendorProductRelations,
+  values: readonly string[],
+): Promise<PlannedDataObjectList> {
+  const resolve = await loadDataObjectResolver(db);
+  const idsOf = (slugs: readonly string[]) =>
+    slugs.flatMap((slug) => {
+      const term = resolve(slug);
+      return term ? [term.id] : [];
+    });
+  const before = {
+    beforeSlugs: relations.dataObjectSlugs,
+    beforeIds: idsOf(relations.dataObjectSlugs),
+  };
+  if (!relations.moduleOf && relations.modules.length === 0) {
+    // Orchestrator ruling on AECI-2345: an unlink leaves the list stored (§14.7a), so a
+    // product in no family may clear a leftover list with `[]`. Anything else is refused.
+    if (values.length === 0 && relations.dataObjectSlugs.length > 0) {
+      return { ids: [], slugs: [], ...before };
+    }
+    throw dataObjectListRefusal(
+      'no_family',
+      'This product is not part of a platform and has none, so it carries no data list',
+    );
+  }
+  const platformIds = idsOf(relations.platformSharedDataObjects.map((term) => term.slug));
+  const plan = planDataObjectList(values, resolve, platformIds);
+  const unknown = plan.misses.filter((miss) => miss.reason === 'unknown').map((m) => m.value);
+  if (unknown.length > 0) {
+    throw dataObjectListRefusal(
+      'unknown',
+      `Unknown data object(s): ${[...new Set(unknown)].sort().join(', ')}`,
+      unknown,
+    );
+  }
+  const shared = plan.misses.map((miss) => miss.value);
+  if (shared.length > 0) {
+    throw dataObjectListRefusal(
+      'platform_wide',
+      // A hidden platform another vendor owns is not named (`vendorRelationsView`).
+      `Already shared by every product on ${relations.moduleOf?.listed ? relations.moduleOf.name : 'the platform'}: ${[...new Set(shared)].sort().join(', ')}`,
+      shared,
+    );
+  }
+  return {
+    ids: plan.terms.map((term) => term.id),
+    slugs: plan.terms.map((term) => term.slug).sort(),
+    ...before,
+  };
+}
 
 export function createUpdateVendorProductHandler(
   dbFor: DbFactory = getDb,
@@ -1394,6 +1514,7 @@ export function createUpdateVendorProductHandler(
           (await vendorListingHiddenMap(db, [before])).get(productId) ?? null,
           hides,
           await connectorCatalogManagedBy(db, vendorId),
+          (await loadVendorProductRelations(db, [productId], vendorId)).get(productId),
         ),
       };
       validateResponseInDev(c.env, () => UpdateVendorProductResponseSchema.parse(body));
@@ -1406,7 +1527,18 @@ export function createUpdateVendorProductHandler(
     // Now that the caller is known to own the row, the rest goes in one wave.
     // Term resolution happens BEFORE the batch opens, so an unknown slug is a
     // 400 rather than a half-applied edit.
-    const [beforeTaxonomy, usefulness, ...facetIds] = await Promise.all([
+    //
+    // AECI-2345 (§14.7): the data list rides the same wave. Its family read is also the
+    // response echo's, so it is read on every save, not only on a list save.
+    const relationsRead = loadVendorProductRelations(db, [productId], vendorId).then(
+      (m) => m.get(productId) ?? noProductRelations(),
+    );
+    const dataSlugs = payload.data_object_slugs;
+    const [relationsBefore, dataList, beforeTaxonomy, usefulness, ...facetIds] = await Promise.all([
+      relationsRead,
+      dataSlugs === undefined
+        ? Promise.resolve(null)
+        : relationsRead.then((relations) => planVendorDataObjectList(db, relations, dataSlugs)),
       preloadedTaxonomy ??
         loadTaxonomySlugs(db, [productId]).then((m) => m.get(productId) ?? NO_TAXONOMY),
       // AECI-963. Resolved here, in the SAME pre-batch wave and for the same
@@ -1436,6 +1568,9 @@ export function createUpdateVendorProductHandler(
       columns.usefulness = usefulness;
       columns.usefulnessSource = 'vendor';
     }
+    // AECI-2345 (§14.7, §14.4): the same one-way fence for the data list. Sending the
+    // field fences it even when the set is unchanged, as a usefulness save does.
+    if (dataList) columns.dataObjectsSource = 'vendor';
     // ALWAYS stamp `updated_at`, even for a taxonomy-only edit that touches no
     // `products` column. Two things depend on it and both fail silently and
     // permanently otherwise: the nightly Algolia sync selects rows by
@@ -1465,6 +1600,12 @@ export function createUpdateVendorProductHandler(
       afterFacets[facet.field] = slugs;
       afterTaxonomy[facet.bucket] = slugs;
     });
+    // AECI-2345: the data list's before and after, under its wire key like a facet.
+    const dataListMoved = dataList !== null && !sameIdSet(dataList.beforeIds, dataList.ids);
+    if (dataList) {
+      beforeFacets['data_object_slugs'] = [...dataList.beforeSlugs].sort();
+      afterFacets['data_object_slugs'] = dataList.slugs;
+    }
 
     // AECI-1614: a group's edit stamp moves only when a value in it changed, so an
     // unchanged resend keeps the public "updated {date}". Beside `updatedAt`, out of
@@ -1490,6 +1631,10 @@ export function createUpdateVendorProductHandler(
         groupValues({ ...before, ...columns }, afterTaxonomy),
         now,
       ),
+      // AECI-2345: the list's own edit stamp, the one its public caption reads
+      // (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8). Moves only when the set changed, as
+      // every group stamp does since AECI-1614.
+      ...(dataListMoved ? { dataObjectsEditedAt: now } : {}),
     };
 
     // AECI-1238 (§11d.7): as the profile handler, a changed hidden field ends its hide.
@@ -1559,6 +1704,11 @@ export function createUpdateVendorProductHandler(
         stmts.push(db.insert(facet.join).values(ids.map((id) => facet.row(productId, id))));
       }
     });
+    // AECI-2345 (§14.7): the data list's delete and INSERT … SELECT, unfenced. The
+    // vendor is the editor the fence protects, and the same batch sets it.
+    if (dataList) {
+      stmts.push(...dataObjectsReplaceStmts(db, productId, dataList.ids, now, { fenced: false }));
+    }
     stmts.push(auditInsert(db, vendorAuditEntry(c, auditEntry)), ...hideClear.stmts);
     // AECI-2257: a facet rewrite moves the stored taxonomy term counts. Last, so they
     // are computed over the joins as this batch leaves them.
@@ -1632,6 +1782,12 @@ export function createUpdateVendorProductHandler(
         (await vendorListingHiddenMap(db, [after])).get(productId) ?? null,
         withoutCleared(hides, hideClear.hides),
         await connectorCatalogManagedBy(db, vendorId),
+        // AECI-2345: a list save re-reads the list, so the echo carries it in vocabulary
+        // order. Any other save echoes the pre-batch read, which it did not change.
+        dataList
+          ? ((await loadVendorProductRelations(db, [productId], vendorId)).get(productId) ??
+              relationsBefore)
+          : relationsBefore,
       ),
     };
     validateResponseInDev(c.env, () => UpdateVendorProductResponseSchema.parse(body));

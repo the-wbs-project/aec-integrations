@@ -351,6 +351,18 @@ const PRIMARY_PRODUCT: VendorProduct = {
   // Sparse by design: a multidiscipline coordination tool is horizontal, so it
   // carries no trades. This is the COMMON case, and the fixture models it.
   trade_slugs: [],
+  // AECI-2345: a platform, so the preview's Data tab shows the platform view. Its own
+  // list is the data every product on it shares (`STAGE_1_5_SPEC.md` §14.5).
+  data_object_slugs: ['models', 'documents'],
+  module_of: null,
+  modules: [
+    {
+      id: '00000000-0000-4000-8000-000000005202',
+      slug: 'summit-field-issues',
+      name: 'Summit Field Issues',
+    },
+  ],
+  platform_shared_data_objects: [],
   product_role: 'application',
   connector_kind: null,
   has_connector_catalog: false,
@@ -380,6 +392,19 @@ const SECONDARY_PRODUCT: VendorProduct = {
   usefulness: null,
   // The uncommon case, so the chips render in at least one fixture path.
   trade_slugs: ['hvac-mechanical', 'electrical'],
+  // AECI-2345: a module of the primary product, so the preview's Data tab shows the
+  // "Part of" line and a picker without the platform's shared data.
+  data_object_slugs: ['punch-lists', 'rfis'],
+  module_of: {
+    id: '00000000-0000-4000-8000-000000005201',
+    slug: 'summit-model-coordination',
+    name: 'Summit Model Coordination',
+  },
+  modules: [],
+  platform_shared_data_objects: [
+    { slug: 'models', name: 'Models' },
+    { slug: 'documents', name: 'Documents' },
+  ],
   product_role: 'application',
   connector_kind: null,
   has_connector_catalog: false,
@@ -519,6 +544,9 @@ export const VENDOR_ME_CONNECTOR_SEAT_FIXTURE: VendorMeResponse = withProductPla
       has_connector_catalog: true,
       // AECI-2206: handed to the vendor, so the Catalog tab shows.
       connector_catalog_managed_by: 'vendor',
+      // AECI-2345: a connector is in no platform family, so it has no Data tab.
+      data_object_slugs: [],
+      modules: [],
       integration_count: 0,
       review_count: 0,
     },
