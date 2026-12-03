@@ -14,7 +14,7 @@
  * `vendor_requests.status`, and — when that changes the request — update the row,
  * mirror the `workflow_instance`, and append a `workflow_transitions` row
  * (`actor_type:'workflow'` recorded in metadata, since the table has no such
- * column) plus an `audit_log` row, all in one transaction (CLAUDE.md / §26.1:
+ * column) plus an `audit_log` row, all in one transaction (AGENTS.md / §26.1:
  * every state-changing write logs; failure rolls back).
  *
  * **Lean tracking (Stage-1 §26.3 relaxation, Phase 6 Spec §5):** transitions are

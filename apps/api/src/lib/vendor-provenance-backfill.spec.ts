@@ -226,6 +226,9 @@ describe('logo inventory', () => {
     await row({ afterState: { logoUrl: 'https://cdn.acme.test/a.png' }, metadata: portal });
     await row({ afterState: { logoUrl: '/api/logos/abc' }, metadata: portal });
     await row({ afterState: { logoUrl: `${logo('a')}/../x` }, metadata: portal });
+    await row({ afterState: { logoUrl: logo('A') }, metadata: portal });
+    await row({ afterState: { logoUrl: logo('g') }, metadata: portal });
+    await row({ afterState: { logoUrl: `/api/logoz/${'a'.repeat(64)}` }, metadata: portal });
     await t.db
       .update(products)
       .set({ logoUrl: logo('e'), logoSource: 'admin' })

@@ -300,6 +300,8 @@ export class ReviewUpdateQueue {
         return $localize`:@@admin.reviewUpdates.review.status.archived:Archived`;
       case 'removed':
         return $localize`:@@admin.reviewUpdates.review.status.removed:Removed`;
+      case 'withdrawn':
+        return $localize`:@@admin.reviewUpdates.review.status.withdrawn:Withdrawn`;
     }
   }
 

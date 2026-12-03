@@ -3,7 +3,7 @@ title: Writing a review
 description: How to review a product on AEC Integrations, what the form asks, how we check a review before it is published, and what readers see.
 section: reviewers
 order: 1
-last_updated: December 2, 2026
+last_updated: December 3, 2026
 ---
 
 A review on AEC Integrations scores a product on two separate measures. One is the product itself. The other is what getting started with it was like. A good product can be hard to adopt, and a weak one can be easy to start with. Keeping the two scores apart shows readers which is which.
@@ -65,7 +65,9 @@ Once a product has five published reviews, its page also shows the two averages,
 
 ## Changing or removing a review
 
-You cannot edit or withdraw a review from your account. Once a review is published, you can add an update to it from your account page, for example after the vendor fixed a problem you described. Your original review and its ratings stay as they were, and the update shows under it with its own date. An update can carry new ratings. If it does, the product's average scores use your newest ratings, and its review count does not change. We check every update before it is published, the same way we check reviews. Your account page lists every review you have sent, its updates, and where each one stands. For removing a review you wrote, see the [Privacy Policy](/legal/privacy). If you delete your account, your reviews stay on the site with no link to you. See [Your account and your data](/docs/account/your-data).
+You cannot edit or withdraw a review from your account. Once a review is published, you can add an update to it from your account page, for example after the vendor fixed a problem you described. Your original review and its ratings stay as they were, and the update shows under it with its own date. An update can carry new ratings. If it does, the product's average scores use your newest ratings, and its review count does not change. We check every update before it is published, the same way we check reviews. Your account page lists every review you have sent, its updates, and where each one stands.
+
+To withdraw a review, email [support@aecintegrations.com](mailto:support@aecintegrations.com) from the address on your account and name the review. We take it off the site with its updates and any vendor response, and it no longer counts in the product's ratings or review count. A withdrawn review still counts as your one review of that product. See the [Review Guidelines](/legal/review-guidelines). If you delete your account, your published reviews stay on the site with no link to you. See [Your account and your data](/docs/account/your-data).
 
 ## When the vendor replies
 

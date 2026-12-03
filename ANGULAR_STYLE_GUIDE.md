@@ -15,7 +15,7 @@ This guide governs every `.ts` and `.html` file under `apps/web/`. It defers to:
 - **`DESIGN.md`** (repo root) for color tokens, typography scales, component visual specs.
 - **`PRODUCT.md`** (repo root) for voice, tone, anti-references.
 - **`docs/design/v0-porting-rules.md`** for v0.dev → Angular porting mechanics.
-- **`CLAUDE.md`** (repo root) for stack-wide constraints (Drizzle/D1 data layer, cache invalidation, i18n, light theme only, no pay-for-placement).
+- **`AGENTS.md`** (repo root) for stack-wide constraints (Drizzle/D1 data layer, cache invalidation, i18n, light theme only, no pay-for-placement).
 - **`docs/STAGE_1_SPEC.md`** §2a.2 + §16 Phase 1 for the spec contract these rules implement.
 
 If a rule here contradicts one of those, the more-specific document wins.
@@ -309,7 +309,7 @@ The site runs on Cloudflare Workers with `@angular/ssr`. Server-side rendering e
 - Gate browser-only work with `isPlatformBrowser(inject(PLATFORM_ID))` and `afterNextRender(() => { … })`. Reference: `apps/web/src/app/theme.service.ts:49-58`, `apps/web/src/app/analytics/posthog.provider.ts`.
 - Browser-only third-party SDKs (`posthog-js`, anything touching `window` at module load) must be `import()`-ed dynamically inside an `afterNextRender` / `provideAppInitializer` browser-only branch — see `apps/web/src/app/analytics/` (`posthog.provider.ts` + `posthog-client.ts`) for the full pattern. *(`datadog.provider.ts` demonstrated the same pattern until AECI-651 deleted it.)*
 - `new Date()` is platform-dependent — server clock ≠ client clock. Don't call it during render. Freeze on the server, pass to the client.
-- Cached SSR routes must render visitor-state-neutral HTML (no cookie content baked in). See `CLAUDE.md` "Constraints" and `docs/STAGE_1_SPEC.md` §9.1a.
+- Cached SSR routes must render visitor-state-neutral HTML (no cookie content baked in). See `AGENTS.md` "Constraints" and `docs/STAGE_1_SPEC.md` §9.1a.
 
 Lint: 🟡 review-only.
 
@@ -463,10 +463,10 @@ Lint: 🟡 review-only. The e2e is the enforcement.
 
 ## 22. Cross-cutting constraints (don't restate — link)
 
-- **i18n from day one.** Every visible string wrapped in `i18n="@@unique.id"` (templates) or `$localize` (TS). See `CLAUDE.md` constraints and `docs/STAGE_1_SPEC.md` §7a.
-- **Light only (Stage 1).** One light theme: no `dark:` variants, no `.theme-dark` block, no toggle, no system-preference detection (AECI-226; supersedes the former "Both themes always" rule). Dark theme is not roadmapped — the Stage 2 reintroduction was dropped (`docs/STAGE_2_SPEC.md` §9); light-only is the standing direction. See `CLAUDE.md` constraints and `docs/CODE_REVIEW_CHECKLIST.md` "Theming". Lint: ✅ (AECI-549).
-- **Data layer is Drizzle over D1.** The Worker reaches the app DB through its `DB` binding via `getDb(env)` — no Prisma, no Accelerate, no pg adapter. See `CLAUDE.md` constraints and ADR 0016. Lint: ✅ (AECI-549).
-- **Cached SSR is visitor-state-neutral.** See `CLAUDE.md` constraints and `docs/STAGE_1_SPEC.md` §9.1a.
+- **i18n from day one.** Every visible string wrapped in `i18n="@@unique.id"` (templates) or `$localize` (TS). See `AGENTS.md` constraints and `docs/STAGE_1_SPEC.md` §7a.
+- **Light only (Stage 1).** One light theme: no `dark:` variants, no `.theme-dark` block, no toggle, no system-preference detection (AECI-226; supersedes the former "Both themes always" rule). Dark theme is not roadmapped — the Stage 2 reintroduction was dropped (`docs/STAGE_2_SPEC.md` §9); light-only is the standing direction. See `AGENTS.md` constraints and `docs/CODE_REVIEW_CHECKLIST.md` "Theming". Lint: ✅ (AECI-549).
+- **Data layer is Drizzle over D1.** The Worker reaches the app DB through its `DB` binding via `getDb(env)` — no Prisma, no Accelerate, no pg adapter. See `AGENTS.md` constraints and ADR 0016. Lint: ✅ (AECI-549).
+- **Cached SSR is visitor-state-neutral.** See `AGENTS.md` constraints and `docs/STAGE_1_SPEC.md` §9.1a.
 - **No pay-for-placement.** Ranking is algorithmic. See `PRODUCT.md`.
 
 ### Operating notes (moved from CLAUDE.md, 2026-09-23)
@@ -481,7 +481,7 @@ Lint: 🟡 review-only. The e2e is the enforcement.
 - Visual tokens, colors, typography, spacing scales — see `DESIGN.md`.
 - Voice, tone, anti-references, strategic positioning — see `PRODUCT.md`.
 - v0 → Angular porting mechanics — see `docs/design/v0-porting-rules.md`.
-- Drizzle/D1, Worker, cache invalidation rules — see `CLAUDE.md` constraints and `docs/DATABASE_SCHEMA.md`.
+- Drizzle/D1, Worker, cache invalidation rules — see `AGENTS.md` constraints and `docs/DATABASE_SCHEMA.md`.
 - Testing patterns — see `docs/TESTING_STRATEGY.md` and `docs/UNIT_TESTING_GUIDE.md`.
 
 ---
@@ -494,7 +494,7 @@ Rules enforced by `pnpm lint`. Five layers, and knowing which is which matters w
 2. **`tsBase`** (same file, consumed by all four packages) — the cross-cutting constraint guards from AECI-549. These reach `apps/api`, `apps/datatool`, and `packages/shared` as well.
 3. **Package-local file-scoped blocks** (e.g. `packages/shared/eslint.config.mjs`) — a rule that applies to one file, not a tier. See "Package-local guards" below.
 4. **`apps/web/scripts/check-source-constraints.mjs`** — a line scanner for what ESLint structurally cannot read: Tailwind class strings inside external `.html` templates (the template processor parses them into a template AST, not lintable string literals) selectors in `.css` (nothing lints CSS here — there is no stylelint), and em dashes in external `.html` template copy (AECI-1915). Wired into `apps/web`'s `lint` script.
-5. **Root gates in `scripts/`**, run by the root `pnpm lint` before the package lints: `check-claude-md-size.mjs` (`CLAUDE.md` at most 30,000 bytes), `check-conflict-markers.mjs` (no tracked file holds git conflict markers, AECI-1720) and `pnpm docs:notifications:check` (`docs/NOTIFICATIONS.md` matches the registry). See "Root gates" below.
+5. **Root gates in `scripts/`**, run by the root `pnpm lint` before the package lints: `check-agents-md-size.mjs` (`AGENTS.md` at most 30,000 bytes), `check-conflict-markers.mjs` (no tracked file holds git conflict markers, AECI-1720), `check-ai-attribution.mjs` (no tracked file holds the AI attribution footer) and `pnpm docs:notifications:check` (`docs/NOTIFICATIONS.md` matches the registry). See "Root gates" below.
 
 A constraint that spans layers 1 and 4 keeps its patterns in a **shared leaf module** rather than spelling them twice. `eslint.color-patterns.mjs` (repo root, zero dependencies) is the worked example: the `dark:` rule predates the convention and *is* spelled twice, which is exactly the drift the connector-lane vocabulary hit before AECI-735 had to add lockstep tests. Root and dependency-free are both load-bearing — the scanner walks `apps/web/src` and each package lints from its own basePath, so a root file is outside every scanned tree and cannot flag its own source; and the scanner runs as a bare `node` process, so importing `eslint.config.base.mjs` would drag in typescript-eslint for four regexes.
 
@@ -598,8 +598,9 @@ The guard is unit-tested as of AECI-597 (`apps/web/src/source-constraints.spec.t
 
 | Gate | Scans | Fails on | Constraint |
 |---|---|---|---|
-| `check-claude-md-size.mjs` | `CLAUDE.md` | more than 30,000 bytes | `CLAUDE.md` stays a pointer file |
+| `check-agents-md-size.mjs` | `AGENTS.md` | more than 30,000 bytes | `AGENTS.md` stays a pointer file |
 | `check-conflict-markers.mjs` | every tracked text file | a line of seven `<` closed later by a line of seven `>`, each followed by a space or the line end. NUL-byte files are skipped | A merge must not leave markers, as one did in an archived ranking page (AECI-1720) |
+| `check-ai-attribution.mjs` | every tracked text file; with `--env`, the PR title and body. With `--commits`, the commit messages since the last successful push run | the AI tool footer phrase, any case, across line breaks, or in its Markdown link form. NUL-byte files are skipped | `AGENTS.md` bans AI attribution, and a squash merge copies the PR body onto `main` |
 | `docs:notifications:check` | `docs/NOTIFICATIONS.md` | a file that differs from the registry's output | The notification doc is generated (ADR 0038) |
 
 ### Spec-enforced guards from the redesign

@@ -246,7 +246,7 @@ Per-detail hydration rules:
 | `ProductIntegrationItem` | `partner_vendor_name` | `string \| null`, optional (AECI-1720): the company name of the partner's primary vendor, picked as the product list card picks its vendor (`pickPrimaryVendorRow`: `is_primary`, else the first). Printed as the card's and the table row's "by {vendor}" line. `null` for a partner with no vendor on record, and absent from an API that predates the field, so a client reads both as no line. Row data only: classified as a payload field by the ordering firewall, so no order, filter or count reads it. Read through the same partner-slot relation as `partner_categories`. |
 | `ProductIntegrationItem` | `partner_vendor_slug` | `string \| null`, optional (AECI-1720): the same vendor's slug. Not rendered. The product detail resolver pushes `vendor:{slug}` for it, because a vendor rename purges only that tag and the row prints the name (`CACHE_STRATEGY.md` §3). `null` with no vendor on record. Classified as a payload field by the ordering firewall. |
 | `ProductIntegrationItem` | `agreement` | `'unverified' \| 'single_source' \| 'confirmed' \| 'conflict' \| null` (AECI-1781). Ruling 2026-11-14 (Chris, asked on AECI-1781): "A", the weakest flow decides. The row's claims are rolled up by `integrationAgreement` (`packages/shared/src/agreement.ts`). Any `conflict` wins. Otherwise the weakest claim's state, in `unverified < single_source < confirmed`, so `confirmed` means every listed flow is confirmed by two companies. It covers the claims `data_objects` lists: public, not refuted. A claim marked `removed` on a versioned pair still counts, as in `data_object_slugs` since AECI-711. `null` when there are none. A flow every voting company denied is left out of the roll-up. A rolled-up `single_source` names no vendor, so its card says "Confirmed by one company". Row data only. No server order reads it, and a client sort or filter on it would be placement (`docs/design/mockups/redesign-2026-11/PLAN.md` §7.7). |
-| `CategoryDetail` / `AudienceDetail` / `PhaseDetail` / `TradeDetail` | `products` | `ProductListItem[]` |
+| `CategoryDetail` / `AudienceDetail` / `PhaseDetail` / `TradeDetail` | none | No embedded relation since AECI-2334. The term carries its counts only. Its products come from `GET /api/products?{kind}_slug=` (§6.4). |
 
 Each list endpoint returns the lean `*ListItem` shape; the corresponding `*Detail` shape (returned only by the `:slug` / `:id` endpoint) extends it with the heavier hydration.
 
@@ -1447,13 +1447,19 @@ export const TaxonomyTermWithCountSchema = LinkRefSchema.extend({
   integration_count: z.number().int().min(0).optional(),
 });
 
-// Each detail extends the term with the products carrying that term.
-// Kept as three distinct schemas (not aliases) so future divergence is cheap.
-export const CategoryDetailSchema = TaxonomyTermWithCountSchema.extend({
-  products: z.array(ProductListItemSchema),
-});
+// The detail is the term with its counts. It carries no product list (AECI-2334).
+// Four exported names so future divergence is cheap.
+export const CategoryDetailSchema = TaxonomyTermWithCountSchema;
 // `AudienceDetailSchema` / `PhaseDetailSchema` / `TradeDetailSchema` follow the same shape.
 ```
+
+**No product list (AECI-2334, 2026-12-03).** The detail used to embed every product carrying the
+term as `products: ProductListItem[]`, with no limit. The browse page has drawn its grid from
+`GET /api/products?{kind}_slug=` since AECI-1508, and tags only that grid page since AECI-2056, so
+nothing read the list. It still cost one D1 read per product and was serialized into every SSR
+render's TransferState: 307 products for the Construction phase on 2026-12-02. The field is gone,
+and the handler reads the term row only. A caller that needs a term's products pages them from
+`GET /api/products` with the `{kind}_slug` filter (§6.1), which applies the same hidden-listing rule.
 
 **`integration_count`** is the number of **distinct** integrations reachable through the products
 carrying the term — an integration counts once if **either** endpoint is tagged, and once only when
@@ -2085,7 +2091,7 @@ and the review-form guard (`STAGE_1_PHASE_5_SPEC.md` §5.5): a non-empty result
 `VALIDATION_FAILED` `400`. (Caveat: the endpoint applies no `status` filter, so
 the result equals the server's *non-archived* duplicate rule only because no
 review-archival flow exists yet — revisit the filter if one is added. A `removed`
-review, AECI-1643, is listed and counts, exactly as the duplicate rule counts it.)
+review, AECI-1643, and a `withdrawn` one, AECI-2339, are listed and count, exactly as the duplicate rule counts them.)
 
 ```typescript
 export const AccountReviewSchema = z.object({
@@ -2094,10 +2100,11 @@ export const AccountReviewSchema = z.object({
   rating_overall: z.number().int().min(1).max(5),
   rating_onboarding: z.number().int().min(1).max(5),
   title: z.string(),
-  status: ReviewStatusSchema,                   // 'pending' | 'approved' | 'rejected' | 'removed'
+  status: ReviewStatusSchema,                   // 'pending' | 'approved' | 'rejected' | 'removed' | 'withdrawn'
   rejection_reason: z.string().nullable(),      // non-null only when rejected
   removed_at: z.string().datetime().nullable().optional(), // AECI-1643: set only when removed
   removal_reason: z.string().nullable().optional(),        // AECI-1643: shown to the reviewer
+  withdrawn_at: z.string().datetime().nullable().optional(), // AECI-2339: set only when withdrawn; the date, never the operator's note
   created_at: z.string().datetime(),
   updates: z.array(AccountReviewUpdateSchema).default([]), // AECI-1613, every status, oldest first
 });
@@ -2548,7 +2555,7 @@ The header's caller is the shared `RoleStatus` probe (`apps/web/src/app/auth/rol
 
 ```typescript
 // `PageQuerySchema` (page/perPage), as in the code. `ReviewStatusSchema` is
-// pending | approved | rejected | removed (AECI-1643). `archived` is never listed.
+// pending | approved | rejected | removed (AECI-1643) | withdrawn (AECI-2339). `archived` is never listed.
 export const ListPendingReviewsQuerySchema = PageQuerySchema.extend({
   status: ReviewStatusSchema.default('pending'),
   sort: z.enum(['created_at', 'queue_age']).default('queue_age'),
@@ -2558,7 +2565,7 @@ export const ListPendingReviewsQuerySchema = PageQuerySchema.extend({
 });
 
 export type AdminReview = Review & {
-  status: 'pending' | 'approved' | 'rejected' | 'removed';
+  status: 'pending' | 'approved' | 'rejected' | 'removed' | 'withdrawn';
   toxicity_score: number | null;   // from the toxicity scorer (Claude), 0–100
   product: ProductRef;
   reviewer_id?: string | null;     // AECI-1949: for the link to /admin/users/:id; null once erased
@@ -2569,6 +2576,8 @@ export type AdminReview = Review & {
   moderated_at: string | null;     // the approve or reject stamp; a remove keeps it
   removed_at?: string | null;      // AECI-1643: set only on a removed review
   removal_reason?: string | null;  // AECI-1643: set only on a removed review
+  withdrawn_at?: string | null;    // AECI-2339: set only on a withdrawn review
+  withdrawal_note?: string | null; // AECI-2339: the operator's internal note, admin-only
 };
 
 export type ListPendingReviewsResponse = PaginatedResponse<AdminReview>;
@@ -2580,18 +2589,22 @@ export type ListPendingReviewsResponse = PaginatedResponse<AdminReview>;
 // `rejection_reason` is THE REASON for reject and remove alike: required and
 // non-blank on both, at most 500 characters (refine keyed to `rejection_reason`,
 // `400 VALIDATION_FAILED`). On remove the handler stores it as `removal_reason`.
+// On withdraw (AECI-2339) it is the operator's note of the reviewer's request,
+// stored as `withdrawal_note` and never shown to the reviewer.
 export const ModerateReviewSchema = z.object({
-  action: z.enum(['approve', 'reject', 'remove']),
+  action: z.enum(['approve', 'reject', 'remove', 'withdraw']),
   rejection_reason: z.string().max(500).optional(),
 });
 
-// The state machine as data (AECI-1643). The admin queue reads `from` to pick a
-// card's buttons. `purges`: recompute the product's counts and purge
-// `product:{slug}` after commit.
+// The state machine as data (AECI-1643). `from` is a list since AECI-2339.
+// `reviewDecisionAccepts(action, status)` tests it. The admin queue reads it to
+// pick a card's buttons. `purges`: recompute the product's counts and purge
+// `product:{slug}` after commit. A withdraw purges only when the review was approved.
 export const REVIEW_DECISIONS = {
-  approve: { from: 'pending', to: 'approved', purges: true },
-  reject: { from: 'pending', to: 'rejected', purges: false },
-  remove: { from: 'approved', to: 'removed', purges: true },
+  approve: { from: ['pending'], to: 'approved', purges: true },
+  reject: { from: ['pending'], to: 'rejected', purges: false },
+  remove: { from: ['approved'], to: 'removed', purges: true },
+  withdraw: { from: ['pending', 'approved'], to: 'withdrawn', purges: true }, // AECI-2339
 } as const;
 
 // AECI-218 (Phase 6.11): the response is an ENVELOPE — the moderated review plus
@@ -2617,7 +2630,9 @@ export type ModerateReviewResponse = z.infer<typeof ModerateReviewResponseSchema
 
 **Remove (AECI-1643, `ADMIN_PANEL_SPEC.md` §5.21).** `approved → removed`, final. One batch: the guarded `UPDATE … WHERE status = 'approved'` setting `status`, `removed_at` and `removal_reason`, the `changes()` sentinel, the `review.removed` audit row (`metadata: { source: 'admin-moderation', product_id, removal_reason }`), the `review_moderation` workflow instance moved to `current_state = 'removed'`, and the `approved → removed` transition. `moderated_at` / `moderated_by` keep the approve stamp. After commit: the product's counts are recomputed and `product:{slug}` is purged with source `moderation`. After commit the reviewer gets the `review-removed` email with the reason, under the send-ledger key `review-removed:{reviewId}` (AECI-2331). A review with no reviewer or no address is a `skipped` send, and a failed send never changes the response. No vendor email, no `notification.sent` row, and `repeat_offender` is always `null`. The request and response shapes are unchanged.
 
-Errors: `NOT_FOUND`; `INVALID_STATE_TRANSITION` (422) if the review is not in the action's `from` state when the handler reads it (`pending` for approve and reject, `approved` for remove); `409 REVIEW_ALREADY_MODERATED` if another moderator moved it out of that state between that read and this batch, which then rolls back entirely (AECI-1203); `409 AUTHOR_BANNED` on an approve whose reviewer is banned, nothing written (AECI-2232). The route carries `rateLimit('write')` after `requireAdmin()` (AECI-1643); the `GET` does not. The reviewer's decision email (`review-approved` or `review-rejected`) carries the send-ledger key `review-decision:{reviewId}`, so a review gets one decision email. A remove sends `review-removed` under its own key `review-removed:{reviewId}` (AECI-2331).
+**Withdraw (AECI-2339, ruling 83, `ADMIN_PANEL_SPEC.md` §5.21).** `pending | approved → withdrawn`, final. The reviewer asked support to take the review down, and an operator records it. `rejection_reason` is required (at most 500 characters) and is stored as `withdrawal_note`. It is internal and never shown to the reviewer. One batch: the guarded `UPDATE` of `status`, `withdrawn_at` and `withdrawal_note`, the `changes()` sentinel, the `review.withdrawn` audit row (`metadata: { source: 'admin-moderation', product_id, from_status, withdrawal_note }`), the `review_moderation` workflow instance moved to `current_state = 'withdrawn'` with its transition, and, for a published review only, one `notification.sent` row per vendor that has claimed the product (`metadata.kind = 'review'`, `metadata.event = 'withdrawn'`, registry id `portal-review-withdrawn`). A published review keeps `final_outcome = 'approved'`. A pending review completes as `cancelled`. `removed_at` and `removal_reason` stay null, so a withdrawal is not a removal. For a published review the same batch also rejects each pending update and pending vendor reply on the review with `WITHDRAWN_REVIEW_REJECTION_REASON` (the manual rejects' builders, `metadata.source = 'admin-withdraw'`, the reply's vendor gets its reject notice), ends on a guard that fails if any pending child is left, and recomputes the product's review count and averages as its last statement. Any of those failing rolls the whole withdrawal back. After commit, for a published review only, `product:{slug}` is purged. Then the reviewer gets the `review-withdrawn` email under the send-ledger key `review-withdrawn:{reviewId}`, with no reason. A review with no reviewer or no address is a `skipped` send, and a failed send never changes the response. No vendor email. `repeat_offender` is always `null`. The request and response shapes are unchanged.
+
+Errors: `NOT_FOUND`; `INVALID_STATE_TRANSITION` (422) if the review is not in a state the action accepts when the handler reads it (`pending` for approve and reject, `approved` for remove, `pending` or `approved` for withdraw); `409 REVIEW_ALREADY_MODERATED` if another moderator moved it out of that state between that read and this batch, which then rolls back entirely (AECI-1203), and on a withdraw also if one of the review's pending updates or replies was decided, or a new one submitted, in that window; `409 AUTHOR_BANNED` on an approve whose reviewer is banned, nothing written (AECI-2232). The route carries `rateLimit('write')` after `requireAdmin()` (AECI-1643); the `GET` does not. The reviewer's decision email (`review-approved` or `review-rejected`) carries the send-ledger key `review-decision:{reviewId}`, so a review gets one decision email. A remove sends `review-removed` under its own key `review-removed:{reviewId}` (AECI-2331). A withdraw sends `review-withdrawn` under `review-withdrawn:{reviewId}` (AECI-2339).
 
 #### `GET /api/admin/requests`
 
@@ -5517,7 +5532,7 @@ export const AdminReviewResponseSchema = z.object({
   product: ProductLinkSchema,                // { id, slug, name }
   review: z.object({
     id: z.string().uuid(),
-    status: z.enum(['pending', 'approved', 'rejected', 'archived', 'removed']), // removed: AECI-1643
+    status: z.enum(['pending', 'approved', 'rejected', 'archived', 'removed', 'withdrawn']), // removed: AECI-1643, withdrawn: AECI-2339
     title: z.string(),
     body: z.string(),
     rating_overall: z.number().int().min(1).max(5),
@@ -5594,7 +5609,7 @@ export const AdminReviewUpdateSchema = z.object({
   product: ProductLinkSchema,                // { id, slug, name, logo_url }
   review: z.object({                         // the original review, exactly as published
     id: z.string().uuid(),
-    status: z.enum(['pending', 'approved', 'rejected', 'archived', 'removed']), // removed: AECI-1643
+    status: z.enum(['pending', 'approved', 'rejected', 'archived', 'removed', 'withdrawn']), // removed: AECI-1643, withdrawn: AECI-2339
     title: z.string(),
     body: z.string(),
     rating_overall: z.number().int().min(1).max(5),
@@ -10377,6 +10392,7 @@ export const VendorReviewNotificationSchema = z.object({          // AECI-1180
   review_id: z.string().uuid(),
   product: NotificationProductRefSchema,  // { slug, name } at approval time
   review_title: z.string(),
+  event: z.enum(['published', 'withdrawn']).default('published'), // AECI-2339: a withdrawal of a published review
   created_at: z.string(),
 });
 export const VendorReviewResponseNotificationSchema = z.object({  // AECI-1180
@@ -10392,6 +10408,8 @@ export const VendorReviewResponseNotificationSchema = z.object({  // AECI-1180
 ```
 
 Both join `VendorNotificationSchema` ahead of the attestation member, beside `integration_create` and `claim_added`, which the union block above predates.
+
+**`kind: 'review'` with `event: 'withdrawn'` (AECI-2339, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.12).** When an operator withdraws a published review at the reviewer's request, every vendor that has claimed the product gets one feed row, primary or not, with registry id `portal-review-withdrawn`. It shares the `review` kind with the publish notice, so `event` tells them apart and defaults to `published` for rows written before. The row carries the review title and the product, and no reviewer data and no reason. No email goes to the vendor.
 
 **`kind: 'review_update'` (AECI-1613, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.12).** Written per owning vendor, primary or not and on every plan, in the batch that approves a reviewer's update to a review of its product. Registry id `portal-review-update`. No reviewer data and no update text. `isAttestationNotification` names it.
 
@@ -10592,7 +10610,7 @@ export const VendorRevisionsSchema = z.object({
                                          // over submitted ∪ received, under vendorContestsWhere
   catalogue: z.string().nullable().default(null), // AECI-1083: MAX(updated_at) over the caller's connector
                                          // catalogues ∪ their stubs ∪ their mapping rows, under ownedConnectorCatalogIds
-  reviews: z.string().nullable().default(null), // AECI-1176: MAX(reviews.updated_at) under vendorReviewsWhere; AECI-1657 adds MAX(removed_at) of removed reviews
+  reviews: z.string().nullable().default(null), // AECI-1176: MAX(reviews.updated_at) under vendorReviewsWhere; AECI-1657 adds MAX(coalesce(removed_at, withdrawn_at)) of removed and withdrawn reviews (AECI-2339)
                                          // ∪ MAX(review_responses.updated_at) over the caller's own replies
   threads: z.string().nullable().default(null), // AECI-1538: MAX(COALESCE(deleted_at, created_at)) over messages
                                          // ∪ MAX(closed_at) ∪ MAX(help_requested_at) over threads where the caller is vendor_a or vendor_b
@@ -10622,7 +10640,7 @@ Mechanics: twelve SELECTs for ten scopes in one `db.batch([...])` = one D1 round
 
 Errors: none beyond the guard's. A seat whose vendor row has since been deleted gets `200` with `profile: null` rather than the `404` `GET /api/vendor/me` answers — a cursor that threw would take the poll loop down with it.
 
-**The ninth scope, `reviews`, specified by AECI-1174 and built by AECI-1176** (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.13). It reports the larger of `MAX(reviews.updated_at)` over approved reviews of the caller's owned products, under `vendorReviewsWhere`, and `MAX(review_responses.updated_at)` over the caller's own replies. AECI-1613 added `MAX(review_updates.updated_at)` over approved and removed reviewer updates on those reviews. AECI-1657 added `MAX(reviews.removed_at)` over removed reviews of the caller's owned products, under `vendorRemovedReviewsWhere`, so an admin removal always moves the cursor. `.default(null)` for deploy skew. It maps to the store's `reviews` revision tick. **Co-owners' replies are not a term.** A co-owner's pending write must not move this vendor's cursor, because the timestamp would leak that it happened. The cost: a co-owner's reply being published or withdrawn does not, by itself, refresh this vendor's `other_responses`. The next own write or newly approved review does.
+**The ninth scope, `reviews`, specified by AECI-1174 and built by AECI-1176** (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.13). It reports the larger of `MAX(reviews.updated_at)` over approved reviews of the caller's owned products, under `vendorReviewsWhere`, and `MAX(review_responses.updated_at)` over the caller's own replies. AECI-1613 added `MAX(review_updates.updated_at)` over approved and removed reviewer updates on those reviews. AECI-1657 added `MAX(reviews.removed_at)` over removed reviews of the caller's owned products, under `vendorRemovedReviewsWhere`, so an admin removal always moves the cursor. AECI-2339 widened the term to `MAX(coalesce(removed_at, withdrawn_at))`, and the predicate to withdrawn reviews with `moderated_at` set, so a withdrawal of a published review moves it too. `.default(null)` for deploy skew. It maps to the store's `reviews` revision tick. **Co-owners' replies are not a term.** A co-owner's pending write must not move this vendor's cursor, because the timestamp would leak that it happened. The cost: a co-owner's reply being published or withdrawn does not, by itself, refresh this vendor's `other_responses`. The next own write or newly approved review does.
 
 #### `GET /api/vendor/recrawl-submissions` (AECI-1187)
 
@@ -11374,7 +11392,7 @@ export const OwnedIntegrationSchema = z.object({
 
 **`data_object` is find-only.** The slug or alias resolves against the frozen, closed `taxonomy_data_objects` vocabulary (`docs/DATA_OBJECT_VOCABULARY.md`) — a vendor cannot mint a term any more than promote can. Unlike promote, which lands a miss in `skipped[]` because it is a batch job, an unmatched term here is a **`VALIDATION_FAILED` naming the field**. Both callers share one matcher (`apps/api/src/lib/data-object-vocabulary.ts`).
 
-**`GET /api/vendor/data-objects`** (AECI-606) serves that closed vocabulary to the dashboard, so the §6 picker offers the list rather than a text input and a vendor never submits a term the resolver will reject. Ordered by `display_order` then `slug`, **NULLs last** — the same ordering the claim lists use, so the picker's rows and the tab's lanes agree. Never paginated: a frozen 27-term list.
+**`GET /api/vendor/data-objects`** (AECI-606) serves that closed vocabulary to the dashboard, so the §6 picker offers the list rather than a text input and a vendor never submits a term the resolver will reject. Ordered by `display_order` then `slug`, **NULLs last** — the same ordering the claim lists use, so the picker's rows and the tab's lanes agree. Never paginated: a frozen 33-term list.
 
 It is the **one `/api/vendor/*` route with no `vendor_id` filter**, and that is a contract rather than an omission: `taxonomy_data_objects` is AECi-curated, has no `vendor_id` column and no vendor-owned rows, so the filter would be *vacuous*. Every caller gets a byte-identical body by construction, and a spec pins that sameness so a later "restore the missing scope filter" edit fails loudly instead of reading as a fix. `AUTH_AND_RLS.md` §4.4 carries the matching carve-out. It is not account-access-gated either — 403-ing the vocabulary would leave the read-only tab unable to label its own claims.
 

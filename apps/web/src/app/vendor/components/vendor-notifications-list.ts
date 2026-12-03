@@ -453,6 +453,9 @@ export class VendorNotificationsList {
     // AECI-1180: a review row names the product and quotes the headline. A
     // reply-decision row names the product; its reason is the note.
     if (notification.kind === 'review') {
+      // AECI-2339: a withdrawn review is named by its product only. Its reviewer
+      // took it down, so the feed does not keep quoting it.
+      if (notification.event === 'withdrawn') return [notification.product.name];
       const title = notification.review_title;
       return [
         notification.product.name,
@@ -615,8 +618,10 @@ function titleOf(notification: VendorNotification): string {
     return $localize`:@@vendor.thread.notify.title:${company}:company: sent a message about ${data}:data:`;
   }
   if (notification.kind === 'review') {
-    // AECI-1180 / `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.12.
-    return $localize`:@@vendor.reviews.notify.title:A new review of your product was published`;
+    // AECI-1180 / `STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.12. AECI-2339: or withdrawn.
+    return notification.event === 'withdrawn'
+      ? $localize`:@@vendor.reviews.notify.withdrawn.title:A reviewer withdrew their review of your product`
+      : $localize`:@@vendor.reviews.notify.title:A new review of your product was published`;
   }
   if (notification.kind === 'review_update') {
     // AECI-1613: the reviewer's update was approved and shows under the review.
@@ -787,7 +792,9 @@ function noteOf(
     case 'claim_added':
       return $localize`:@@vendor.claimAdded.notify.note:Tell them whether it is right on the integration page.`;
     case 'review':
-      return $localize`:@@vendor.reviews.notify.note:It is live on your product's public page.`;
+      return notification.event === 'withdrawn'
+        ? $localize`:@@vendor.reviews.notify.withdrawn.note:It is off your product's public page and no longer counts in its ratings. Any reply you posted to it is no longer shown.`
+        : $localize`:@@vendor.reviews.notify.note:It is live on your product's public page.`;
     case 'review_update':
       return notification.rerated
         ? $localize`:@@vendor.reviews.notify.update.note.rerated:It shows under the original review with its own date. Its new ratings now count in your product's averages.`

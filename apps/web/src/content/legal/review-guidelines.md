@@ -2,7 +2,7 @@
 title: Review Guidelines
 version: 1.1
 effective_date:
-last_updated: December 2, 2026
+last_updated: December 3, 2026
 counsel_approved_by: not approved; final attorney read waived by Chris Walton (ruling 78)
 counsel_approved_on: not approved; waived December 2, 2026
 linear_issue: AECI-308
@@ -49,6 +49,10 @@ You may add a dated update to a review of yours that we have published, for exam
 - **New ratings are optional.** An update may carry new ratings. The latest approved ratings count toward the product's averages. Your original ratings stay on the review.
 - **It is not a new review.** A product's review count does not change.
 - **The same rules apply.** We check every update against these guidelines before it is published. We may decline an update, or remove a published one, and we tell you why. You may add a new update after we decide.
+
+## Withdrawing your review
+
+You can withdraw a review of yours, whether it is published or still in moderation. Email [support@aecintegrations.com](mailto:support@aecintegrations.com) from the address on your account and name the review. We take it off the site and out of the product's ratings and review count. Any updates to it and any vendor response come down with it. If the review was published and the vendor has claimed the product, we tell the vendor that a review was withdrawn. We keep the withdrawn review, unpublished, to prevent abuse. A withdrawn review is still your one review of that product, so you cannot post a new one.
 
 ## Vendor responses
 

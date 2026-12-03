@@ -10,7 +10,7 @@ metadata:
 
 # Spec Anchor
 
-Anchor every AECI implementation task to the spec **before** touching code, then check the plan against that anchor while changing it is still cheap. `CLAUDE.md` says the spec is the contract; this skill is how that contract gets loaded — and how a plan gets held to it.
+Anchor every AECI implementation task to the spec **before** touching code, then check the plan against that anchor while changing it is still cheap. `AGENTS.md` says the spec is the contract; this skill is how that contract gets loaded — and how a plan gets held to it.
 
 ## When to run this
 
@@ -32,10 +32,10 @@ Run automatically at the start of a turn when any of these are true:
 
 ### 1. Fetch the Linear issue
 
-Use the Linear MCP. The repo's team prefix is `AECI`.
+Use the Linear MCP's `get_issue` tool, whatever your harness names it. The repo's team prefix is `AECI`.
 
 ```
-mcp__claude_ai_Linear__get_issue(issueId: "AECI-N")
+get_issue(issueId: "AECI-N")
 ```
 
 **Resolving the issue ID when the user didn't give one:** read it from the branch with `(?i)(?:^|/)aeci-(\d+)`. The leading-segment match is required — real branches carry an author prefix (`chris/aeci-550-…`), not just the documented `aeci-{N}-…` form.
@@ -48,7 +48,7 @@ From the returned `description`, take the first line beginning `**Spec section:*
 (?:docs\/)?[A-Za-z0-9_.\-\/]*[A-Za-z0-9_\-]\.md
 ```
 
-Run it `g`-globally. `CLAUDE.md`, `DESIGN.md`, `PRODUCT.md` and `ANGULAR_STYLE_GUIDE.md` resolve at the repo root; every other bare name resolves under `docs/`.
+Run it `g`-globally. `CLAUDE.md` is a one-line import of `AGENTS.md`, so an anchor that names `CLAUDE.md` (issues filed before December 2026 do) resolves against `AGENTS.md`. `AGENTS.md`, `DESIGN.md`, `PRODUCT.md` and `ANGULAR_STYLE_GUIDE.md` resolve at the repo root; every other bare name resolves under `docs/`.
 
 **Pass B — collect every section anchor on the line.**
 
@@ -135,7 +135,7 @@ Use the `offset` + `limit` parameters of `Read` once you know the line range —
 
 ### 3. Follow cross-references into companion docs
 
-Within the loaded section, look for explicit pointers and load whichever apply. The canonical companion docs (per the `CLAUDE.md` source-of-truth table, which is the complete index — the spec's own §1a points back at it) are:
+Within the loaded section, look for explicit pointers and load whichever apply. The canonical companion docs (per the `AGENTS.md` source-of-truth table, which is the complete index — the spec's own §1a points back at it) are:
 
 | Topic in section | Load |
 |---|---|
@@ -168,9 +168,9 @@ Within the loaded section, look for explicit pointers and load whichever apply. 
 | WAF zone rules, bot settings, the in-Worker limiter | `docs/waf-rate-limits.md` |
 | Promote payload, the async job protocol, connector pages | `docs/REVIEW_APP_PROMOTE_API.md` |
 
-Treat companion docs as authoritative for their topic. If the spec section and a companion doc disagree, the companion doc wins for its topic — but flag the conflict to the user (CLAUDE.md: "if the spec contradicts itself, raise it, don't silently work around").
+Treat companion docs as authoritative for their topic. If the spec section and a companion doc disagree, the companion doc wins for its topic — but flag the conflict to the user (AGENTS.md: "if the spec contradicts itself, raise it, don't silently work around").
 
-This table is a lookup, not a reading list. **Don't load more than four companion docs.** If the section seems to pull in more, the anchor is probably too broad — say so. When a doc you need isn't here, the `CLAUDE.md` source-of-truth table is the complete index and this is a convenience subset of it.
+This table is a lookup, not a reading list. **Don't load more than four companion docs.** If the section seems to pull in more, the anchor is probably too broad — say so. When a doc you need isn't here, the `AGENTS.md` source-of-truth table is the complete index and this is a convenience subset of it.
 
 ### 4. Summarize the contract
 
@@ -197,8 +197,8 @@ When step 1 found no `**Spec section:**` line, or it reads `n/a`, resolve the go
 1. **Re-run step 1's Pass A over the rest of the line.** Harvest every `.md` path, plus every `§X.Y` and `§"…"` anchor beside it, **regardless of the lead-in phrase.** The canonical form is `n/a — <reason>. Governing docs: \`docs/A.md\` §X` — AECI-550's own line reads `n/a — dev tooling. Governing docs: CLAUDE.md §"Where to start", .agents/skills/spec-anchor/` — but do not key on the colon. Requiring a literal `Governing docs:` is what made this rung fire on **zero** of the five `n/a` issues in the 2026-09-10/11 sample: they wrote "Governing docs **are**", "Governing **context** today is", and "**governed by**". Those are the same statement. Read them all.
 
    A path outside `docs/` counts — `.agents/skills/spec-anchor/`, `apps/api/src/lib/email.ts`, `DESIGN.md` at the root. A bare directory means "the thing that governs is this code"; load its entry point and say so.
-2. **Map the plan's touched paths against the `CLAUDE.md` source-of-truth table.** `apps/api/src/db/**` → `DATABASE_SCHEMA.md` + ADR 0016 · `.github/workflows/**` → `CICD_PLAN.md` · `apps/web/src/server*` → `CACHE_STRATEGY.md` · `.agents/skills/**` → `CLAUDE.md` §Skills.
-3. **Always add `CLAUDE.md` §"Constraints that aren't negotiable".** These bind every plan regardless of anchor. This rung never fails, but on its own it supports CRITICAL-tier checks only.
+2. **Map the plan's touched paths against the `AGENTS.md` source-of-truth table.** `apps/api/src/db/**` → `DATABASE_SCHEMA.md` + ADR 0016 · `.github/workflows/**` → `CICD_PLAN.md` · `apps/web/src/server*` → `CACHE_STRATEGY.md` · `.agents/skills/**` → `AGENTS.md` §Skills.
+3. **Always add `AGENTS.md` §"Constraints that aren't negotiable".** These bind every plan regardless of anchor. This rung never fails, but on its own it supports CRITICAL-tier checks only.
 
 In n/a mode: **MINOR is suppressed entirely**, the cap is **three findings total**, and the header must print `**Mode:** n/a — MINOR suppressed, max 3` alongside an explicit `**Reviewed against:**` list. If only rung 3 fires and the plan touches nothing the constraints cover, emit the `⚪` terminator with one line on what was tried. Silence is never an acceptable output — a check that examined nothing has to say so.
 
@@ -207,8 +207,8 @@ In n/a mode: **MINOR is suppressed entirely**, the cap is **three findings total
 Once the contract is on screen, the plan check is clean (or its findings are folded in), and the user hasn't redirected:
 
 - A `decision` legal verdict is not a hand-off. Post the plan with the verdict first, and wait for Chris to rule (scale back, rethink, defer, or accept the legal text change). A `text` verdict means the legal issue and text change are steps in the plan, not a follow-up.
-- For UI-touching work, fold in the "Design checklist" from `CLAUDE.md` (critique → anchor reference → craft/refine → polish → impeccable detect → axe). Stage 1 is **light theme only** — no `dark:` variants, no toggle (AECI-226).
-- For write paths, the §26.1 invariant from `CLAUDE.md`: every state-changing write emits its `audit_log` (and `workflow_transitions`) row into the **same** `db.batch([...])` as the mutation, via the `auditInsert` / `workflowTransitionInsert` builders in `apps/api/src/lib/audit.ts`. D1 has no interactive transactions, so a separate statement is not atomic. The §26.5 forward runs post-commit in `ctx.waitUntil`, to **PostHog Logs** — Datadog was deleted in AECI-651 (ADR 0024).
+- For UI-touching work, fold in the "Design checklist" from `AGENTS.md` (critique → anchor reference → craft/refine → polish → impeccable detect → axe). Stage 1 is **light theme only** — no `dark:` variants, no toggle (AECI-226).
+- For write paths, the §26.1 invariant from `AGENTS.md`: every state-changing write emits its `audit_log` (and `workflow_transitions`) row into the **same** `db.batch([...])` as the mutation, via the `auditInsert` / `workflowTransitionInsert` builders in `apps/api/src/lib/audit.ts`. D1 has no interactive transactions, so a separate statement is not atomic. The §26.5 forward runs post-commit in `ctx.waitUntil`, to **PostHog Logs** — Datadog was deleted in AECI-651 (ADR 0024).
 - For writes that affect cached pages, invalidation is a post-commit `CACHE_PURGE_QUEUE` enqueue inside `ctx.waitUntil`; the SSR consumer delegates `ctx.cache.purge()` into the cached `Renderer` entrypoint (`CACHE_STRATEGY.md` §5, ADR 0020).
 - For DB code, ADR 0016 applies: Drizzle over the D1 `DB` binding via `getDb(env)`. No Prisma, no Accelerate, no pg adapter, no `DATABASE_URL` — Prisma was fully removed in AECI-278.
 
@@ -218,7 +218,7 @@ Then proceed with the task normally. Don't re-run steps 1–4 on the same anchor
 
 - **Don't paraphrase the spec.** Quote load-bearing sentences. Paraphrase is how we drift.
 - **Don't load every companion doc.** Only the ones the section actually pulls in, four at most.
-- **Don't proceed past step 4 with open questions.** "I'll assume…" is exactly the failure CLAUDE.md tells you to avoid.
+- **Don't proceed past step 4 with open questions.** "I'll assume…" is exactly the failure AGENTS.md tells you to avoid.
 - **Don't flag a plan for contradicting a doc without checking the code.** The docs are stale in known places; a doc-only citation is a MINOR stale-doc finding, never a blocker.
 - **Don't treat a missing `**Spec section:**` line as a dead end.** Use the n/a ladder. It is no longer the majority path, but it is still the right one.
 - **Don't let a resolution succeed silently against the wrong doc.** This is the failure the step-1 scan exists to stop. The old single regex could match the section number and *miss* the doc name, and a missed doc fell through to `docs/STAGE_1_SPEC.md` — which has its own §6.2, §9.6 and §4, so the check printed a confident header over an unrelated contract. Six of twenty-one recent issues resolved that way (AECI-601). **An anchor that will not resolve is a reportable state, not a fallback.** Print `heading not found` and use the ladder.

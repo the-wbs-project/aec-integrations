@@ -2,7 +2,7 @@
 
 **Audience:** LLMs and humans performing pre-merge code review.
 **Scope:** All changes in this branch against the base branch.
-**Companion documents:** `STAGE_1_SPEC.md` (intent), `API_CONTRACTS.md` (contracts), `DATABASE_SCHEMA.md` (data layer), `CLAUDE.md` (stack constraints), `ANGULAR_STYLE_GUIDE.md` (Angular + TypeScript conventions, lint enforcement), `UNIT_TESTING_GUIDE.md` (test standards), `CODE_REVIEW_EXEMPTIONS.md` (findings the team has consciously accepted or deferred).
+**Companion documents:** `STAGE_1_SPEC.md` (intent), `API_CONTRACTS.md` (contracts), `DATABASE_SCHEMA.md` (data layer), `AGENTS.md` (stack constraints), `ANGULAR_STYLE_GUIDE.md` (Angular + TypeScript conventions, lint enforcement), `UNIT_TESTING_GUIDE.md` (test standards), `CODE_REVIEW_EXEMPTIONS.md` (findings the team has consciously accepted or deferred).
 
 **Pre-implementation half:** this document reviews a **diff**. The **plan** gets reviewed earlier, by step 4.5 of the `spec-anchor` skill (`.agents/skills/spec-anchor/plan-check.md`), which rates findings 🔴 CRITICAL / 🟡 MAJOR / 🔵 MINOR against the same governing docs. The vocabulary is deliberately different so you can tell at a glance which reviewer produced a block.
 
@@ -33,11 +33,11 @@ The most distinctive concern for this codebase. Code that diverges from the spec
 
 - Does the diff implement what the linked spec section describes?
 - If the diff modifies behavior covered by a spec section, does the spec get updated in the same PR?
-- If the PR adds or renames a `docs/*.md` (or root doc) that governs work, is it added to the `CLAUDE.md` source-of-truth table in the same PR? (No orphaned governing docs — see AECI-106.)
+- If the PR adds or renames a `docs/*.md` (or root doc) that governs work, is it added to the `AGENTS.md` source-of-truth table in the same PR? (No orphaned governing docs — see AECI-106.)
 - If the diff changes how traffic is classified, does `docs/BOT_TRAFFIC_CLASSIFICATION.md` change in the same PR, including Part 1 where it is affected? `classification-doc-check.yml` goes red when a watched file (`WATCHED_FILES` in `scripts/ci/check-classification-doc.mjs`) changes without the doc, but it cannot judge the edit or the opt-out. Missing, or a `**Classification doc:** no rule impact` line on a change that has one, is a **MAJOR**.
 - If the diff changes a surface the product docs describe (`apps/web/src/content/docs/**`, rendered at `/docs/*`), does the matching docs page change in the same PR? The vendor guide names portal controls by their labels, so a relabelled button makes it wrong. This is the sync rule of `STAGE_2_PRODUCT_DOCS_SPEC.md` §4 (added with the vendor tranche, AECI-1104).
 - Does the code use the entity types, error codes, and field names defined in `API_CONTRACTS.md` and `DATABASE_SCHEMA.md`?
-- Does the code respect the constraints in `CLAUDE.md` (DB access is Drizzle over the D1 `DB` binding via `getDb(env)` — no Prisma, no Accelerate, no pg adapter; atomic writes use `db.batch([...])`; cacheable SSR responses set `Cache-Tag` via the AECI-56 helper; zoneless; light theme only; no pay-for-placement; i18n strings wrapped)? `Lint: ✅` for the statically-checkable half — no Prisma / Accelerate / pg adapter / connection vars, no `zone.js` or `NgZone`, no `dark:` variant or `.theme-dark` block, no forbidden `Vary` (AECI-549). The rest — `db.batch([...])` atomicity, `Cache-Tag` emission, no pay-for-placement, i18n wrapping — is `Lint: 🟡 review-only` and still needs your eyes.
+- Does the code respect the constraints in `AGENTS.md` (DB access is Drizzle over the D1 `DB` binding via `getDb(env)` — no Prisma, no Accelerate, no pg adapter; atomic writes use `db.batch([...])`; cacheable SSR responses set `Cache-Tag` via the AECI-56 helper; zoneless; light theme only; no pay-for-placement; i18n strings wrapped)? `Lint: ✅` for the statically-checkable half — no Prisma / Accelerate / pg adapter / connection vars, no `zone.js` or `NgZone`, no `dark:` variant or `.theme-dark` block, no forbidden `Vary` (AECI-549). The rest — `db.batch([...])` atomicity, `Cache-Tag` emission, no pay-for-placement, i18n wrapping — is `Lint: 🟡 review-only` and still needs your eyes.
 
 - Does a page the diff touches behave like the other pages with the same pattern (paging, filters, sort, view toggle, empty/loading/error states)? A difference nobody has ruled on is **MAJOR**: raise it with Chris rather than fixing or accepting it silently. `DESIGN.md` "The Same-Behavior Rule".
 

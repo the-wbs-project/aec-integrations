@@ -54,11 +54,48 @@
       ]
     },
     {
+      "slug": "quantities",
+      "name": "Quantities & Takeoffs",
+      "description": "Measured areas, lengths, volumes and counts taken from drawings and models, as distinct from the files measured.",
+      "display_order": 25,
+      "aliases": [
+        "Quantity",
+        "Takeoff",
+        "Takeoffs",
+        "Take-off",
+        "Take-offs",
+        "Quantity Takeoff",
+        "Quantity Takeoffs",
+        "QTO",
+        "Measurements",
+        "Bill of Quantities",
+        "BoQ",
+        "BOQ"
+      ]
+    },
+    {
       "slug": "specifications",
       "name": "Specifications",
       "description": "Specification sections defining materials, products, and execution standards.",
       "display_order": 30,
       "aliases": ["Specification", "Specs", "Spec", "Spec Sections", "CSI Specs", "Project Manual"]
+    },
+    {
+      "slug": "estimates",
+      "name": "Estimates",
+      "description": "Priced cost estimates and their line items, prepared before a project budget is approved.",
+      "display_order": 35,
+      "aliases": [
+        "Estimate",
+        "Cost Estimate",
+        "Cost Estimates",
+        "Estimating",
+        "Estimate Line Items",
+        "Cost Plan",
+        "Cost Plans",
+        "Conceptual Estimate",
+        "Pricing"
+      ]
     },
     {
       "slug": "bids-tenders",
@@ -208,6 +245,25 @@
       ]
     },
     {
+      "slug": "issues",
+      "name": "Issues & Observations",
+      "description": "Coordination and field issues tracked to closure, as distinct from RFIs, punch items and inspections.",
+      "display_order": 105,
+      "aliases": [
+        "Issue",
+        "Coordination Issues",
+        "Clash",
+        "Clashes",
+        "Clash Issues",
+        "BCF",
+        "BCF Topics",
+        "Observation",
+        "Observations",
+        "Field Issues",
+        "Issue Tracking"
+      ]
+    },
+    {
       "slug": "rfis",
       "name": "RFIs",
       "description": "Requests for Information and their responses.",
@@ -225,6 +281,23 @@
       "description": "Submittal packages (shop drawings, product data, samples) and their review.",
       "display_order": 120,
       "aliases": ["Submittal", "Submittal Package", "Shop Drawings", "Product Data", "Samples"]
+    },
+    {
+      "slug": "correspondence",
+      "name": "Correspondence & Transmittals",
+      "description": "Formal project correspondence and document transmittals logged against a project, as distinct from everyday email.",
+      "display_order": 125,
+      "aliases": [
+        "Correspondence",
+        "Project Correspondence",
+        "Transmittals",
+        "Transmittal",
+        "Document Transmittals",
+        "Project Mail",
+        "Mail Register",
+        "Correspondence Register",
+        "Letters"
+      ]
     },
     {
       "slug": "meetings",
@@ -267,6 +340,32 @@
       "description": "Punch / snag lists tracking deficiencies to close out.",
       "display_order": 170,
       "aliases": ["Punch List", "Punchlist", "Snag List", "Snags", "Deficiency List", "Punch Items"]
+    },
+    {
+      "slug": "materials",
+      "name": "Materials & Inventory",
+      "description": "Material lists, bills of materials, stock and parts inventory, supplier catalogs and deliveries, as distinct from the purchase orders that buy them.",
+      "display_order": 175,
+      "aliases": [
+        "Material",
+        "Inventory",
+        "Stock",
+        "Stock Items",
+        "Material Lists",
+        "Material List",
+        "Bill of Materials",
+        "Bills of Materials",
+        "BOM",
+        "Parts Inventory",
+        "Spare Parts",
+        "Product Catalog",
+        "Price Lists",
+        "Price Book",
+        "Material Deliveries",
+        "Materials Deliveries",
+        "Deliveries",
+        "Delivery Tickets"
+      ]
     },
     {
       "slug": "time-labor",
@@ -356,6 +455,24 @@
         "W-9",
         "Subcontractor Compliance",
         "Compliance Codes"
+      ]
+    },
+    {
+      "slug": "work-orders",
+      "name": "Work Orders",
+      "description": "Maintenance and service work orders and requests tracked to completion, as distinct from punch items at closeout.",
+      "display_order": 220,
+      "aliases": [
+        "Work Order",
+        "WO",
+        "Maintenance Work Orders",
+        "Service Work Orders",
+        "Maintenance Requests",
+        "Maintenance Request",
+        "Service Requests",
+        "Service Request",
+        "Preventive Maintenance",
+        "PM Work Orders"
       ]
     }
   ]

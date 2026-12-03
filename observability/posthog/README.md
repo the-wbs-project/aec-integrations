@@ -628,7 +628,7 @@ Nothing below is missing silently — each is a TODO with its recreate recipe.
 
 6. **Non-email alert delivery is not wired.** `subscribed_users` (email) is the only
    channel `apply.sh` configures. Slack/Discord/webhook delivery is a separate
-   `cdp-functions` object. Deliberately skipped: AECi has no Slack (CLAUDE.md), and email
+   `cdp-functions` object. Deliberately skipped: AECi has no Slack (AGENTS.md), and email
    to the operator is the established channel. If that changes: look up the channel with
    `integrations-channels-retrieve`, then create a cdp-function filtered on the alert id.
 

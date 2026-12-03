@@ -5,7 +5,7 @@ and is promoted, before production. Derived from the actual tree delta
 `origin/main..origin/stage-2` (760 files) at `4c23496a`, not from the issue list.
 
 **Status:** working checklist for the Stage 2 promote. Delete or archive once demo is signed
-off — this is not a source-of-truth doc and is deliberately absent from the `CLAUDE.md` table.
+off — this is not a source-of-truth doc and is deliberately absent from the `AGENTS.md` table.
 
 **The shape of the risk.** Stage 2 is a **dark launch**: the vendor portal ships live but inert
 behind three locks (session → admin-approved seat → admin-set entitlements). So the vendor

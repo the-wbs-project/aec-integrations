@@ -1020,6 +1020,28 @@ describe('VendorNotificationsList', () => {
     expect(el(fixture).querySelector('summary')?.textContent).toContain('(1)');
   });
 
+  it('renders a withdrawn-review row without quoting the review (AECI-2339)', async () => {
+    getNotifications.mockResolvedValue({
+      notifications: [
+        {
+          kind: 'review',
+          event: 'withdrawn',
+          id: '00000000-0000-4000-8000-00000000d1b1',
+          review_id: '00000000-0000-4000-8000-00000000d1a2',
+          product: { slug: 'revit', name: 'Revit' },
+          review_title: 'Solid for coordination',
+          created_at: '2026-12-03T12:00:00.000Z',
+        },
+      ],
+    });
+    const fixture = await create();
+    const row = el(fixture).querySelector('li')!;
+    expect(row.textContent).toContain('A reviewer withdrew their review of your product');
+    expect(row.textContent).toContain('Revit');
+    expect(row.textContent).not.toContain('Solid for coordination');
+    expect(row.textContent).toContain('Any reply you posted to it is no longer shown.');
+  });
+
   it.each([
     [false, 'It shows under the original review with its own date.'],
     [true, "Its new ratings now count in your product's averages."],

@@ -48,7 +48,7 @@
  *      hot path: the lookup fires only on a request already headed for a 404.
  *   2. **It is `RESPONSE_INIT`, not `RedirectCommand`** — the same reasoning
  *      AECI-953 wrote out in `products-pair.resolver.ts`: Angular's own redirect
- *      path sets `Vary: X-Forwarded-Prefix`, which `CLAUDE.md` forbids, and
+ *      path sets `Vary: X-Forwarded-Prefix`, which `AGENTS.md` forbids, and
  *      `applySeoHeaders` (the thing that strips it) does not run on a 3xx.
  *   3. **It is OPT-IN per route, not automatic.** `/products/:slug/review` reuses
  *      this scaffold with the same fetch and the same `entityKind`, and a redirect

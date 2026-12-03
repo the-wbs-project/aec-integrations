@@ -2,7 +2,7 @@
 
 Private Cloudflare Worker exposing the AEC Integrations API. Reads and writes the
 application database — Cloudflare D1 (SQLite) — through its `DB` binding via
-Drizzle ORM (ADR 0016, `docs/DATABASE_SCHEMA.md`, `CLAUDE.md` "Constraints").
+Drizzle ORM (ADR 0016, `docs/DATABASE_SCHEMA.md`, `AGENTS.md` "Constraints").
 
 Reached only over a Cloudflare service binding — the SSR Worker's `env.API`, and
 the landing Worker's `env.API` for lead-capture — so it has no public ingress.

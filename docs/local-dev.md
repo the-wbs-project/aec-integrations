@@ -26,7 +26,7 @@ pnpm build
 | `pnpm install` | Install dependencies. |
 | `pnpm dev` | Boots the AECi app: SSR Worker on `:8788` and private API Worker on `:8787`, bound. Alias for `pnpm dev:bound`. Uses `.dev.vars` for secrets. |
 | `pnpm typecheck` | Type check across the monorepo. |
-| `pnpm lint` | The `CLAUDE.md` size gate (`scripts/check-claude-md-size.mjs`), the `NOTIFICATIONS.md` drift check, the `alerts.json` runbook-pointer gate (`scripts/check-alert-runbook-pointers.mjs`), ESLint across all packages, the `apps/web` source-constraint guards, and Prettier `--check`. |
+| `pnpm lint` | The `AGENTS.md` size gate (`scripts/check-agents-md-size.mjs`), the `NOTIFICATIONS.md` drift check, the `alerts.json` runbook-pointer gate (`scripts/check-alert-runbook-pointers.mjs`), ESLint across all packages, the `apps/web` source-constraint guards, and Prettier `--check`. |
 | `pnpm lint:fix` | ESLint `--fix` across all packages plus Prettier `--write`. |
 | `pnpm format` | Prettier `--write .` |
 | `pnpm format:check` | Prettier `--check .` |
@@ -162,6 +162,30 @@ its own isolated dev registry, which is gitignored. Both Workers in a workspace 
 `env.API` service binding still resolves. No two workspaces share names, so there is no
 cross-workspace SIGTERM and no binding cross-talk.
 
+Wrangler reads `WRANGLER_REGISTRY_PATH` and falls back to `~/.config/.wrangler/registry` only
+when it is unset. `dev:agent` runs `dev:bound`, so two agent stacks in two workspaces never
+share a registry. Two stacks started from the same workspace do share one, and they collide on
+names. Use one stack per workspace.
+
+### 3.2a `Worker "dev-registry-proxy" not found` (AECI-2066)
+
+The symptom: the SSR Worker logs `[ServerApiError]: Worker "dev-registry-proxy" not found. Make
+sure it is running locally.` After that, `/api/health` answers 503 and pages fail with 404 or
+503. The stack does not recover on its own.
+
+The registry was not the cause. A wrangler older than 4.156 broke the binding after a `workerd`
+crash. Wrangler restarts a crashed `workerd` on its own. On that restart, its bundled miniflare
+routed the `env.API` binding to its own internal proxy Worker, named `dev-registry-proxy`,
+instead of to `aeci-api`. No Worker has that name, so every call failed until the stack was
+restarted. Upstream fixed it in miniflare `5.20261023.3-beta` (workers-sdk #16327), which ships
+with wrangler 4.156.0. The repo pins wrangler `^4.170.0`.
+
+- The crash itself is still possible on a loaded machine. Look for `The Workers runtime crashed
+  unexpectedly and is being restarted` in `.wrangler/dev-launch.log`.
+- With the fixed wrangler, the binding works again once the runtime has restarted.
+- If you still see the message, check the version with `pnpm --filter @aeci/web exec wrangler
+  --version`, then restart the stack.
+
 ### 3.3 Freshness (stale `dist`)
 
 `dev:bound` runs each app's `dev:preview`, which serves a prebuilt `dist/` with no build step.
@@ -190,7 +214,7 @@ After a `kill -9`, a stale `.wrangler/registry` folder breaks the service bindin
 
 ## 4. Local tracing
 
-Wrangler (pinned `^4.123.0`) captures OpenTelemetry traces for every local Worker invocation.
+Wrangler (pinned `^4.170.0`) captures OpenTelemetry traces for every local Worker invocation.
 They cover the handler lifecycle, outbound `fetch()`, and binding calls (D1, KV, R2, DO,
 Queues). There is no SDK, no config and no code change. The traces are exposed over a read-only
 SQL endpoint, so the debug loop for a local failure is to query the runtime rather than add a
@@ -311,7 +335,7 @@ and CI agents, get them automatically. Commit any changes under `.agents/skills/
   - Check (step 4.5, AECI-550): once a plan exists, it reviews the plan against that contract
     before any code is written. Findings are rated CRITICAL, MAJOR or MINOR. It is advisory,
     not blocking.
-  - Two rules keep it usable rather than noisy. The precedence chain is `CLAUDE.md`
+  - Two rules keep it usable rather than noisy. The precedence chain is `AGENTS.md`
     constraints, then ADRs, then the superseding spec, then the companion doc, then
     `STAGE_1_SPEC.md` last. Verify-before-flag means every finding must cite a doc and a code
     artifact, so a stale doc yields an advisory MINOR instead of a false blocker.

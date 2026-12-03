@@ -20,6 +20,8 @@ import { Chip, type ChipTone } from '../shared/chip/chip';
  * (taken off the product page by AECi). It wears the `rejected` treatment.
  * Since AECI-1643 a review can be `removed` too, with the same label: an `approved`
  * review AECi later took down. The parent card shows the reason.
+ * AECI-2339 adds `withdrawn`: the reviewer asked us to take the review down. It is
+ * their own choice, not a penalty, so it wears the neutral chip.
  */
 @Component({
   selector: 'aec-review-status-badge',
@@ -38,6 +40,8 @@ export class ReviewStatusBadge {
         return $localize`:@@account.reviews.status.rejected:Not published`;
       case 'removed':
         return $localize`:@@account.reviews.status.removed:Removed`;
+      case 'withdrawn':
+        return $localize`:@@account.reviews.status.withdrawn:Withdrawn`;
       default:
         return $localize`:@@account.reviews.status.pending:Pending review`;
     }

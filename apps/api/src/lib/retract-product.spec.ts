@@ -1304,7 +1304,7 @@ describe('the delete plan re-checks vendor-held at write time (AECI-1088 review)
       reviewResponsesTable: false,
       // AECI-1613: nor 0108's `review_updates`.
       reviewUpdatesTable: false,
-      // AECI-2343: nor 0146's `product_data_objects`.
+      // AECI-2343: nor 0147's `product_data_objects`.
       productDataObjectsTable: false,
       // AECI-929: nor 0067's `page_views` pair columns.
       pageViewPairColumns: false,

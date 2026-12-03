@@ -8,11 +8,19 @@ migration 0144. Live writers keep them true from then on.
 - `products.vendor_authored_hashes` holds the SHA-256 of each text field a vendor last
   saved. The removal election reads it (`STAGE_2_5_SPEC.md` §12.2).
 
-Both readers still read the audit history too. That half can go once this has run on
-production. The audit rows it reads start to age out in late 2030 (ADR 0058).
+**Run on staging, demo and production on 2026-12-03 (AECI-2333).** Each re-run reported
+zero to write. The readers no longer read the audit history, so a new tier must run this
+before it serves vendor data from before migration 0144.
 
-**Not run on staging or production in AECI-1912.** Each tier waits for Chris's go-ahead.
-Until it runs, the audit half of each reader keeps them working.
+| Tier | Logo rows | Hash keys |
+|---|---|---|
+| staging | 0 | 1 |
+| demo | 1 | 0 |
+| production | 1 | 4 |
+
+The first remote dry run failed. D1 caps a compound SELECT at five terms and rejects a
+long GLOB pattern, and local SQLite has neither limit. `plan.mjs` now nests the union and
+tests the path with a length check and a short GLOB.
 
 The dry run below reads the local D1 and writes nothing.
 
@@ -49,6 +57,7 @@ is purged.
 
 ## How to undo
 
-Delete the inventory rows and set `vendor_authored_hashes` back to NULL. Live writes made
-since the deploy are lost too, and the audit half of each reader covers them until late
-2030. There is no rollback flag.
+Do not. The readers no longer fall back to the audit history, so deleting the inventory
+rows or the hashes takes those fields and logos out of the election and the removal job.
+Live writes since the deploy would be lost too. Re-run this script instead: it only fills
+what is missing. There is no rollback flag.

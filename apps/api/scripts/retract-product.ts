@@ -409,7 +409,7 @@ export async function main(argv: string[]): Promise<number> {
   // AECI-1613: the same for migration 0108's reviewer-update table.
   const reviewUpdatesTable =
     (runD1<{ name: string }>(target, REVIEW_UPDATES_TABLE_SQL)[0]?.results.length ?? 0) > 0;
-  // AECI-2343: the same for migration 0146's data-object list table.
+  // AECI-2343: the same for migration 0147's data-object list table.
   const productDataObjectsTable =
     (runD1<{ name: string }>(target, PRODUCT_DATA_OBJECTS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
   // AECI-1536: the same for migration 0100's private-thread table.

@@ -901,7 +901,7 @@ export const taxonomyTrades = sqliteTable(
 // `data_object` controlled vocabulary (Stage 1.5 — STAGE_1_5_SPEC.md §6.1). Mirrors
 // `taxonomyCategories` and adds `aliases`: resolver metadata (JSON array of alternate
 // names) the promote ingest matches a claim's `dataObject` against, find-only by slug
-// then alias (§6.2, AECI-297). Closed 27-term list; seeded from
+// then alias (§6.2, AECI-297). Closed 33-term list; seeded from
 // `apps/api/seed/data-objects.sql` (UUIDv5-by-slug, idempotent upsert).
 export const taxonomyDataObjects = sqliteTable(
   'taxonomy_data_objects',
@@ -1811,6 +1811,14 @@ export const reviews = sqliteTable(
     /** Why the review was removed. Required on remove, shown to the reviewer on
      *  `/account`. Null on every other status. */
     removalReason: text('removal_reason'),
+    /** Stamped when an operator withdraws a review at its reviewer's request
+     *  (AECI-2339, ruling 83, `STAGE_1_SPEC.md` §22.1). Set together with
+     *  `status = 'withdrawn'` and `withdrawal_note`. */
+    withdrawnAt: text('withdrawn_at'),
+    /** The operator's internal note on a withdrawal: the support request it
+     *  answers. Required on withdraw. Admin-only: never on `/account` or any
+     *  public or vendor read. Null on every other status. */
+    withdrawalNote: text('withdrawal_note'),
 
     locale: text('locale').notNull().default('en-US'),
 
@@ -1839,9 +1847,12 @@ export const reviews = sqliteTable(
     // re-post, as a rejected one does (§22.4). Widening this CHECK is a recreate
     // of `reviews`, which cascades into `review_responses` and `review_updates`:
     // see `migrations/0109_*.sql` and `docs/migrations.md` §3.3a.
+    // `withdrawn` (AECI-2339, ruling 83) is an operator withdrawal at the
+    // reviewer's request. It also keeps blocking a re-post. Added by the second
+    // recreate, `migrations/0146_*.sql`.
     check(
       'reviews_status_check',
-      sql`"status" IN ('pending', 'approved', 'rejected', 'archived', 'removed')`,
+      sql`"status" IN ('pending', 'approved', 'rejected', 'archived', 'removed', 'withdrawn')`,
     ),
   ],
 );

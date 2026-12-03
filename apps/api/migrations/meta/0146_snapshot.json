@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "704c04ee-97a6-4b24-a311-d9899dd57843",
+  "id": "189724f4-0060-4b7a-854c-c82dc2bddddd",
   "prevId": "fb760217-c2b3-428a-b220-4e944141c6a9",
   "tables": {
     "acceptance_chain_exports": {
@@ -7500,80 +7500,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "product_data_objects": {
-      "name": "product_data_objects",
-      "columns": {
-        "product_id": {
-          "name": "product_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "data_object_id": {
-          "name": "data_object_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "product_data_objects_data_object_idx": {
-          "name": "product_data_objects_data_object_idx",
-          "columns": [
-            "data_object_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "product_data_objects_product_id_products_id_fk": {
-          "name": "product_data_objects_product_id_products_id_fk",
-          "tableFrom": "product_data_objects",
-          "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "product_data_objects_data_object_id_taxonomy_data_objects_id_fk": {
-          "name": "product_data_objects_data_object_id_taxonomy_data_objects_id_fk",
-          "tableFrom": "product_data_objects",
-          "tableTo": "taxonomy_data_objects",
-          "columnsFrom": [
-            "data_object_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "product_data_objects_product_id_data_object_id_pk": {
-          "columns": [
-            "product_id",
-            "data_object_id"
-          ],
-          "name": "product_data_objects_product_id_data_object_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "product_extensions": {
       "name": "product_extensions",
       "columns": {
@@ -7591,14 +7517,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'extension'"
-        },
         "created_at": {
           "name": "created_at",
           "type": "text",
@@ -7614,14 +7532,6 @@
             "host_product_id"
           ],
           "isUnique": false
-        },
-        "product_extensions_module_key": {
-          "name": "product_extensions_module_key",
-          "columns": [
-            "product_id"
-          ],
-          "isUnique": true,
-          "where": "\"kind\" = 'module'"
         }
       },
       "foreignKeys": {
@@ -8326,13 +8236,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "data_objects_source": {
-          "name": "data_objects_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "vendor_authored_hashes": {
           "name": "vendor_authored_hashes",
           "type": "text",
@@ -8516,13 +8419,6 @@
         },
         "usefulness_edited_at": {
           "name": "usefulness_edited_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "data_objects_edited_at": {
-          "name": "data_objects_edited_at",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -9928,6 +9824,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "withdrawn_at": {
+          "name": "withdrawn_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "withdrawal_note": {
+          "name": "withdrawal_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "locale": {
           "name": "locale",
           "type": "text",
@@ -10048,7 +9958,7 @@
         },
         "reviews_status_check": {
           "name": "reviews_status_check",
-          "value": "\"status\" IN ('pending', 'approved', 'rejected', 'archived', 'removed')"
+          "value": "\"status\" IN ('pending', 'approved', 'rejected', 'archived', 'removed', 'withdrawn')"
         }
       }
     },

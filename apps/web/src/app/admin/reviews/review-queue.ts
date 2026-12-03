@@ -94,7 +94,8 @@ const SCREEN_PAGE_SIZE = 25;
 type SortKey = 'toxicity' | 'queue_age' | 'product' | 'reviewer';
 
 /** Ban-reason rule (AECI-218). Same shape/limits as the reject reason; the API
- *  enforces the same via `BanReviewerSchema`'s refine. */
+ *  enforces the same via `BanReviewerSchema`'s refine. The withdraw note
+ *  (AECI-2339) uses it too: `ModerateReviewSchema` caps it at 500. */
 const BanReasonSchema = z.object({
   reason: z.string().trim().min(1).max(500),
 });
@@ -216,6 +217,7 @@ export class ReviewQueue {
     { key: 'approved', label: $localize`:@@admin.reviews.filter.approved:Approved` },
     { key: 'rejected', label: $localize`:@@admin.reviews.filter.rejected:Rejected` },
     { key: 'removed', label: $localize`:@@admin.reviews.filter.removed:Removed` },
+    { key: 'withdrawn', label: $localize`:@@admin.reviews.filter.withdrawn:Withdrawn` },
   ];
   protected readonly reasonMax = REVIEW_REASON_MAX;
   /** Id of the review whose remove form is open (one at a time). */
@@ -249,6 +251,13 @@ export class ReviewQueue {
     body: $localize`:@@admin.reviews.removeConfirm.body:Removal is final. The review comes off the product page with its vendor replies and updates, and its ratings stop counting in the product's averages. The reviewer cannot post a new review of this product. Nobody can undo it from this screen.`,
     editLabel: $localize`:@@admin.reviews.removeConfirm.edit:Edit the reason`,
   };
+
+  /** Withdraw's words (AECI-2339, ruling 83). The reviewer asked support to take
+   *  their review down. It is not a moderation decision, so it opens a dialog of its
+   *  own rather than a reason form on the card, and its note is ours. */
+  protected readonly withdrawCopy = {
+    opener: $localize`:@@admin.reviews.withdraw:Withdraw at the reviewer's request`,
+  } as const;
 
   /** Last failed action, keyed to a row so the alert renders inline. */
   protected readonly failedAction = signal<{ id: string; reason: 'generic' | 'already' } | null>(
@@ -333,7 +342,19 @@ export class ReviewQueue {
     validateStandardSchema(p, BanReasonSchema);
   });
 
-  private readonly banDialog = viewChild(BrnDialog);
+  private readonly banDialog = viewChild('banDialog', { read: BrnDialog });
+
+  // ── AECI-2339 withdraw dialog ──────────────────────────────────────────────
+  /** The review being withdrawn (non-null → the dialog is open). */
+  protected readonly withdrawTarget = signal<AdminReview | null>(null);
+  protected readonly withdrawSubmitting = signal(false);
+  protected readonly withdrawFailed = signal(false);
+  /** The operator's note: the support ticket or email. Same 1–500 rule as a reason. */
+  private readonly withdrawNoteModel = signal<{ reason: string }>({ reason: '' });
+  protected readonly withdrawForm = form(this.withdrawNoteModel, (p) => {
+    validateStandardSchema(p, BanReasonSchema);
+  });
+  private readonly withdrawDialog = viewChild('withdrawDialog', { read: BrnDialog });
 
   /** Exposed so the legend can name the high-toxicity band without hard-coding 70. */
   protected readonly highToxicityThreshold = HIGH_TOXICITY_THRESHOLD;
@@ -482,6 +503,10 @@ export class ReviewQueue {
     return this.decisionsFor(r).includes('remove');
   }
 
+  protected canWithdraw(r: AdminReview): boolean {
+    return this.decisionsFor(r).includes('withdraw');
+  }
+
   protected setSort(key: SortKey): void {
     this.sortKey.set(key);
     this.page.set(1);
@@ -503,6 +528,8 @@ export class ReviewQueue {
         return adminStatusTone('rejected');
       case 'removed':
         return adminStatusTone('removed');
+      case 'withdrawn':
+        return adminStatusTone('withdrawn');
     }
   }
 
@@ -705,6 +732,76 @@ export class ReviewQueue {
       this.pendingActionId.set(null);
       this.pendingDecision.set(null);
     }
+  }
+
+  // ── AECI-2339 withdraw at the reviewer's request ───────────────────────────
+
+  /** Open the withdraw dialog for one review (resets the note). Imperative, as for
+   *  the ban dialog: `BrnDialog.open()` cannot run inside an effect. */
+  protected openWithdraw(r: AdminReview): void {
+    this.failedAction.set(null);
+    this.withdrawFailed.set(false);
+    this.withdrawNoteModel.set({ reason: '' });
+    this.withdrawForm.reason().reset();
+    this.withdrawTarget.set(r);
+    this.withdrawDialog()?.open();
+  }
+
+  /** Close the withdraw dialog (Cancel, backdrop or Escape). Focus returns to the
+   *  opener through the dialog's own restore. */
+  protected closeWithdraw(): void {
+    if (this.withdrawSubmitting()) return;
+    this.withdrawTarget.set(null);
+    this.withdrawNoteModel.set({ reason: '' });
+    this.withdrawForm.reason().reset();
+    this.withdrawDialog()?.close();
+  }
+
+  /** "Withdraw permanently". A pending review leaves the pending count, so the badge
+   *  moves; a published one does not. A failure keeps the dialog open with an alert,
+   *  except a lost race, which closes it and drops the row like any other queue. */
+  protected async confirmWithdraw(): Promise<void> {
+    if (this.withdrawSubmitting()) return;
+    const r = this.withdrawTarget();
+    if (!r) return;
+    this.withdrawFailed.set(false);
+    await submit(this.withdrawForm, async (f) => {
+      const note = f().value().reason.trim();
+      const wasPending = r.status === 'pending';
+      this.withdrawSubmitting.set(true);
+      this.pendingActionId.set(r.id);
+      this.pendingDecision.set('withdraw');
+      try {
+        await this.api.moderate(r.id, { action: 'withdraw', rejection_reason: note });
+        this.withdrawSubmitting.set(false);
+        this.closeWithdraw();
+        const announcement = $localize`:@@admin.reviews.announce.withdrawn:Review withdrawn. We email the reviewer a confirmation.`;
+        if (wasPending) {
+          this.onModerated(r.id, announcement);
+        } else {
+          this.removeRow(r.id);
+          this.liveMessage.set(announcement);
+        }
+      } catch (err) {
+        this.withdrawSubmitting.set(false);
+        if (isAlreadyModerated(err)) {
+          this.closeWithdraw();
+          this.onModerateError(r.id, err);
+        } else {
+          this.withdrawFailed.set(true);
+          // The dialog is in the CDK overlay, outside this host.
+          afterNextRender(
+            { write: () => this.document.getElementById('withdraw-failed')?.focus() },
+            { injector: this.injector },
+          );
+        }
+      } finally {
+        this.withdrawSubmitting.set(false);
+        this.pendingActionId.set(null);
+        this.pendingDecision.set(null);
+      }
+      return undefined;
+    });
   }
 
   /** Focus an element of this queue once the next render lands: by id, or by a

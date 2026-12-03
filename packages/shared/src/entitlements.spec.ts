@@ -42,7 +42,7 @@ import {
  *
  * The first three describe blocks are **invariant tests** (§10): they encode a
  * decision, not behaviour. Do not delete or weaken one without reopening the
- * spec. Their job is to make *no pay-for-placement* — a `CLAUDE.md` /
+ * spec. Their job is to make *no pay-for-placement* — an `AGENTS.md` /
  * `SEARCH_RANKING.md` §1 promise that has until now been prose — a property
  * that is **proved**. Both vocabularies are pure data in this package, so the
  * claim is checkable rather than merely documented:

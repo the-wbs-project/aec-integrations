@@ -90,7 +90,7 @@ The Review-app lane (290 → 292 → 295/296) and the OPS re-curation (299) run 
 
 ## 2. `data_object` vocabulary
 
-The `data_object` controlled vocabulary is **frozen** and lives in **`docs/DATA_OBJECT_VOCABULARY.md`** (with a generated machine-readable mirror, `docs/data-object-vocabulary.json`). **That document is the source of truth — this spec references it and does not duplicate the 27-term table** (one source of truth; the table drifts the moment it is copied).
+The `data_object` controlled vocabulary is **frozen** and lives in **`docs/DATA_OBJECT_VOCABULARY.md`** (with a generated machine-readable mirror, `docs/data-object-vocabulary.json`). **That document is the source of truth — this spec references it and does not duplicate the 33-term table** (one source of truth; the table drifts the moment it is copied).
 
 A `data_object` is the **noun that flows between two integrated products** — the _what_ of an integration (RFIs, Budgets, Models…). It is the load-bearing middle term of claim identity (§3.1). The vocabulary mirrors the existing taxonomy vocabularies (`taxonomy_categories` / `taxonomy_audiences` / `taxonomy_phases`) in shape — `slug` / `name` / `description` / `display_order` — and adds one field, **`aliases`**.
 
@@ -512,7 +512,7 @@ The cause is structural rather than a defect in the promote: an edge's identity 
 
 **Orientation is preserved, not canonicalised.** The endpoint that did not move stays in the reader's frame, so `/products/procore-project-management/integrations/okta` lands on `/products/procore/integrations/okta` rather than flipping to the alphabetical context. §7.1's alphabetical rule is a `<link rel=canonical>` concern and the destination page applies it itself; a redirect that also changed the frame would read as two changes.
 
-**The 301 is emitted from the resolver via `RESPONSE_INIT`, not via Angular's `RedirectCommand`.** `@angular/ssr`'s `createRedirectResponse` unconditionally sets `Vary: X-Forwarded-Prefix`; `CLAUDE.md` permits no `Vary` value but `Accept-Language`, and the SSR Worker's `applySeoHeaders` — the thing that strips a forbidden one — runs on 2xx and 404 only. The Worker drops the rendered body on any 3xx, so the redirect ships bodyless. On a client-side navigation the equivalent is a `replaceUrl` navigation, so Back does not land on the page that just redirected.
+**The 301 is emitted from the resolver via `RESPONSE_INIT`, not via Angular's `RedirectCommand`.** `@angular/ssr`'s `createRedirectResponse` unconditionally sets `Vary: X-Forwarded-Prefix`; `AGENTS.md` permits no `Vary` value but `Accept-Language`, and the SSR Worker's `applySeoHeaders` — the thing that strips a forbidden one — runs on 2xx and 404 only. The Worker drops the rendered body on any 3xx, so the redirect ships bodyless. On a client-side navigation the equivalent is a `replaceUrl` navigation, so Back does not land on the page that just redirected.
 
 **Cache.** The 301 carries its own `public, max-age=3600, s-maxage=86400` — the same directive the SSR Worker's other permanent redirects use — plus the **old** pair's `pair:{min}__{max}` tag. `withCacheHeaders` applies neither a route TTL nor a path-derived tag to a 3xx, so without them the mapping would be `private, no-store` with no purge handle. The promote purges that same tag, which is how the old page stops serving its cached 200. See `CACHE_STRATEGY.md` §2 and §3 rule 4.
 

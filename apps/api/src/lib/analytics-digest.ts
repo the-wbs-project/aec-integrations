@@ -701,7 +701,7 @@ export interface Delta {
 /**
  * Period-over-period delta. Extracted from {@link deltaText} so the admin panel
  * (AECI-574) can return the SAME numbers as structured JSON: the panel must
- * localize its own prose (CLAUDE.md's i18n rule is unconditional), but it must
+ * localize its own prose (AGENTS.md's i18n rule is unconditional), but it must
  * not re-derive the semantics — "identical to that day's digest email" is an
  * acceptance criterion, and sharing this function is what makes it true by
  * construction rather than by inspection.

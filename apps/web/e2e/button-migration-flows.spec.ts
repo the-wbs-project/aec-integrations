@@ -4,7 +4,7 @@
  * 44px height, a 12px radius or a fill. Three representative migrated buttons:
  *
  * - the contact page's "Email us" (a primary link at the foot of a card),
- * - the sign-in page's "Continue with Google" (a secondary, full-width button),
+ * - the sign-in page's three provider buttons (secondary, full width, AECI-2251),
  * - the mailing-list page's "Join the mailing list" (a primary submit).
  *
  * Paths are `baseURL`-relative: never hardcode a port.
@@ -59,23 +59,25 @@ test.describe('content-page buttons on aecButton (AECI-1760)', () => {
     expect(s.boxShadow).toBe('none');
   });
 
-  test('sign-in "Continue with Google": a 44px secondary button, full width', async ({ page }) => {
-    await page.goto('/auth/login');
-    const button = page.getByRole('button', { name: /Continue with Google|Redirecting/ });
-    await expect(button).toBeVisible();
-    const form = await page
-      .locator('#login-email')
-      .locator('xpath=ancestor::form[1]')
-      .boundingBox();
-    const s = await style(button);
-    expect(s.height).toBe(44);
-    expect(s.radius).toBe('12px');
-    expect(s.background).not.toBe(FOREST);
-    expect(s.borderColor).toBe(BORDER_STRONG);
-    expect(s.boxShadow).toBe('none');
-    expect(Math.round(s.width)).toBe(Math.round(form!.width));
-    await expect(button).toHaveAttribute('type', 'button');
-  });
+  for (const label of ['Sign in with Microsoft', 'Sign in with LinkedIn', 'Sign in with Google']) {
+    test(`sign-in "${label}": a 44px secondary button, full width`, async ({ page }) => {
+      await page.goto('/auth/login');
+      const button = page.getByRole('button', { name: label });
+      await expect(button).toBeVisible();
+      const form = await page
+        .locator('#login-email')
+        .locator('xpath=ancestor::form[1]')
+        .boundingBox();
+      const s = await style(button);
+      expect(s.height).toBe(44);
+      expect(s.radius).toBe('12px');
+      expect(s.background).not.toBe(FOREST);
+      expect(s.borderColor).toBe(BORDER_STRONG);
+      expect(s.boxShadow).toBe('none');
+      expect(Math.round(s.width)).toBe(Math.round(form!.width));
+      await expect(button).toHaveAttribute('type', 'button');
+    });
+  }
 
   test('updates "Join the mailing list": a 44px primary submit', async ({ page }) => {
     await page.goto('/updates');

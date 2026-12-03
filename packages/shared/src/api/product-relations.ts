@@ -70,7 +70,7 @@ export const PRODUCT_DATA_OBJECTS_UPDATED_ACTION = 'product.data_objects_updated
  * the vocabulary, so the facet lists' cap of 10 is too small. A spec pins it to the JSON
  * mirror, so a vocabulary change that forgets this number fails CI.
  */
-export const DATA_OBJECT_VOCABULARY_SIZE = 27;
+export const DATA_OBJECT_VOCABULARY_SIZE = 33;
 
 /** A product the vendor portal names beside the data list (AECI-2345): the platform a
  *  module is part of, or one of a platform's modules. */

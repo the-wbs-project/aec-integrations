@@ -6,7 +6,7 @@ handler lifecycle, outbound `fetch()`, and **binding calls (D1, KV, R2, Durable 
 Queues)**; Miniflare assembles them into a SQLite-backed trace store and exposes a
 **read-only SQL endpoint** over the Local Explorer API.
 
-This repo pins **wrangler ^4.123.0** (AECI-548), which additionally brings batched trace
+This repo pins **wrangler ^4.170.0** (^4.123.0 since AECI-548), which additionally brings batched trace
 writes (4.120.0 — lower per-request overhead) and the improved Local Explorer Observability
 views, including trace lookup by ID (4.119.0).
 
@@ -469,7 +469,7 @@ records `outcome = 'ok'`; read `error.type` / `http.response.status_code` out of
 
 ## References
 
-- `CLAUDE.md` §"Build and dev workflow" — the short version and the port rules
+- `AGENTS.md` §"Build and dev workflow" — the short version and the port rules
 - `docs/OBSERVABILITY.md` — the production PostHog pipes
 - [Local Explorer](https://developers.cloudflare.com/workers/local-development/local-explorer/) ·
   [Your agent can now debug Workers with local tracing](https://blog.cloudflare.com/local-tracing/)

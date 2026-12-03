@@ -38,7 +38,7 @@ geolocation, so we read it widely: a name with an IP address or any other locati
 |---|---|
 | Email addresses with live magic-link tokens | Yes |
 | Email addresses with live session tokens (the `sb-*-auth-token` cookie, a Supabase refresh token) | Yes |
-| Email addresses with stored Google OAuth tokens | Yes. We hold none server-side; see the recorded checks |
+| Email addresses with stored Google, Microsoft or LinkedIn OAuth tokens | Yes. We hold none server-side; see the recorded checks |
 | Email addresses alone | No |
 | A name together with an IP address or any location. Today that is a claim or grant acceptance inside its 90 days, and any record that holds both a name and a place | Yes (ruling 67) |
 | Names and work emails with no IP address and no location | No |
@@ -152,13 +152,24 @@ sent, so a breach of logged links older than that is not notifiable. The dashboa
 can set more, which Supabase strongly discourages. The same setting governs every Supabase email link:
 magic link, signup confirmation, recovery, email change, invite. Counsel: keep it short.
 
-**Google provider tokens (checked 2026-11-11).** None are stored server-side. Supabase docs: "Provider
-tokens are intentionally not stored in your project's database"
-([social sign-in](https://supabase.com/docs/guides/auth/social-sign-in)). Our sign-in asks Google for
-default scopes only, with no offline access (`signInWithGoogle` in `apps/web/src/app/auth/auth.service.ts`),
-so no Google refresh token is issued, and no code of ours reads or saves `provider_token`. A short-lived
-Google access token can sit in the user's own session cookie after sign-in. That is on their device, not
-in any store of ours.
+**Provider tokens: Google, Microsoft and LinkedIn (Google checked 2026-11-11; Microsoft and LinkedIn added 2026-12-03 from the code and Supabase's docs, not yet re-checked against a live sign-in).**
+None are stored server-side. Supabase docs: "Provider tokens are intentionally not stored in your
+project's database" ([social sign-in](https://supabase.com/docs/guides/auth/social-sign-in)). Our sign-in
+asks each provider for `openid profile email` only, with no offline access (`signInWithProvider` in
+`apps/web/src/app/auth/auth.service.ts`), so no refresh token is issued. No code of ours reads or saves
+`provider_token`. A short-lived provider access token can sit in the user's own session cookie after
+sign-in. That is on their device, not in any store of ours. D1 holds only the sign-in email (the Terms
+acceptance record) and a display name the person confirms. No photo, provider id, locale or other claim
+is copied into D1. Microsoft and LinkedIn set up in AECI-2251 and AECI-2252 (`docs/environments.md`).
+
+**Provider data on erasure (2026-12-03).** The name and photo a provider sent live on the `auth.users`
+row in the shared Supabase Auth project, not in D1. `DELETE /api/account` deletes that row through
+`deleteAuthUser` (`apps/api/src/lib/supabase-admin.ts`, called from `apps/api/src/routes/account.ts`),
+so a LinkedIn member's data is gone with the account. The deletion runs on production only
+(`erasesSharedAuthIdentity`: `ENV === 'production'`). Staging, demo and local dev share the one auth
+project (ADR 0017), so they keep the row on purpose and count `skipped_non_production`
+(`AUTH_AND_RLS.md` §3.1 seam #3). Never test an erasure against a real person's login on a non-production tier
+and expect the identity to go.
 
 **Processor notice channels (set 2026-11-26).** Chris confirmed the owner or admin email on the
 Supabase, Cloudflare and Resend accounts is a mailbox he reads, subscribed to both status pages

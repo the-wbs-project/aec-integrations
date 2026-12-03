@@ -330,7 +330,7 @@ create table products (
   -- Narrative content
   usefulness text, -- JSON: slug-based {audiences,phases} narrative; shape in API_CONTRACTS §5.1
   usefulness_source text, -- NULL: promote-owned; vendor/admin: locally managed (AECI-963)
-  data_objects_source text, -- AECI-2343 (0146): the product_data_objects fence, as usefulness_source. Bare ADD COLUMN, no CHECK
+  data_objects_source text, -- AECI-2343 (0147): the product_data_objects fence, as usefulness_source. Bare ADD COLUMN, no CHECK
   vendor_authored_hashes text, -- AECI-1912 (0144): JSON {column: sha256 of the value a vendor last saved}. Bare ADD COLUMN, no CHECK
 
   -- Classification
@@ -427,12 +427,12 @@ Not indexed: it is read with the row, never filtered on.
 | `profile_edited_at` | a vendor write changes `website` or the set of categories | as `description_edited_at` |
 | `usefulness_edited_at` | a vendor write changes `usefulness` | return to AECi, only while `usefulness_source` is NULL (a proposal accept). A set source is one-way (ADR 0033) |
 | `managed_edited_at` | a vendor write changes `tool_integrations_url` or `api_docs_url`, or the set of trades, audiences or phases | as `description_edited_at` |
-| `data_objects_edited_at` | AECI-2343 (0146, `STAGE_1_5_SPEC.md` §14.4): a vendor write changes the data-object list (AECI-2345), or a proposal accept writes one | return to AECi, only while `data_objects_source` is NULL, as `usefulness_edited_at` |
+| `data_objects_edited_at` | AECI-2343 (0147, `STAGE_1_5_SPEC.md` §14.4): a vendor write changes the data-object list (AECI-2345), or a proposal accept writes one | return to AECi, only while `data_objects_source` is NULL, as `usefulness_edited_at` |
 | `managed_ended_at` | the product loses its last live license: an end, or an early unassign, which dates it at the unassign | a live license reaches it |
 
 A stamp moves only on a real change, so an unchanged resend leaves it. The vendor writers are `PATCH /api/vendor/products/:id` and the shared product insert behind the owner's create and a proposal accept. AECi corrections, including a facet lock's trim of `usefulness`, never stamp. Stamps stay out of the audit before and after, as `updated_at` does. `managed_ended_at` is written by the license builders in the license's own batch (`reconcileManagedMirror`, `lib/license.ts`). It pins `updated_at`, so a plan event never reaches the Algolia watermark or a public sort. A carried product does not move. The §13.4 firewall bars ranking from all four, and `plan_end_mirror_drift` compares the mirror with `licenses`. The backfill is `scripts/ops/2026-11-field-caption-backfill/`.
 
-**Vendor-authored hashes (AECI-1912, migration `0144_vendor_provenance.sql`).** `vendor_authored_hashes` is JSON that maps a column name to the SHA-256 of the value a vendor seat last saved there. The keys are `description`, `summary`, `tool_integrations_url` and `api_docs_url`. It holds no copy of the text. The vendor product edit and the vendor create write it in the same batch as the save, with `json_set` and `json_remove` in SQL so two saves keep each other's keys. A save that clears a field drops its key. The removal election reads it (`STAGE_2_5_SPEC.md` §12.2): a field is the vendor's while the hash of the stored value matches, so any AECi or promote write ends that with no write here. The election drops the keys of the fields it blanks. It stays out of the audit before and after state. The helpers are `apps/api/src/lib/vendor-provenance.ts`. The column must stay a bare `ADD COLUMN` (`docs/migrations.md` §0). Until the backfill in `scripts/ops/2026-12-vendor-provenance-backfill/` has run on production, the election also reads the audit history.
+**Vendor-authored hashes (AECI-1912, migration `0144_vendor_provenance.sql`).** `vendor_authored_hashes` is JSON that maps a column name to the SHA-256 of the value a vendor seat last saved there. The keys are `description`, `summary`, `tool_integrations_url` and `api_docs_url`. It holds no copy of the text. The vendor product edit and the vendor create write it in the same batch as the save, with `json_set` and `json_remove` in SQL so two saves keep each other's keys. A save that clears a field drops its key. The removal election reads it (`STAGE_2_5_SPEC.md` §12.2): a field is the vendor's while the hash of the stored value matches, so any AECi or promote write ends that with no write here. The election drops the keys of the fields it blanks. It stays out of the audit before and after state. The helpers are `apps/api/src/lib/vendor-provenance.ts`. The column must stay a bare `ADD COLUMN` (`docs/migrations.md` §0). The backfill in `scripts/ops/2026-12-vendor-provenance-backfill/` filled it for earlier saves on every tier on 2026-12-03 (AECI-2333), so the election no longer reads the audit history.
 
 ### 4.2a `vendor_logo_uploads` (AECI-1912, migration 0144)
 
@@ -917,7 +917,7 @@ create index taxonomy_data_objects_slug_idx on taxonomy_data_objects(slug);
 ```
 
 - **D1 specifics.** `id` is `TEXT` (deterministic UUIDv5 of the `slug`); `aliases` is `TEXT` in JSON mode (a JSON array of strings). Seeded from `apps/api/seed/data-objects.sql` (idempotent `ON CONFLICT(slug) DO UPDATE`, applied to every env).
-- **Source of truth** for the vocabulary is `docs/DATA_OBJECT_VOCABULARY.md` (§4) / its hand-maintained mirror `docs/data-object-vocabulary.json` — a frozen, closed 27-term list (20 at Stage 1.5; seven added 2026-09-06, AECI-793).
+- **Source of truth** for the vocabulary is `docs/DATA_OBJECT_VOCABULARY.md` (§4) / its hand-maintained mirror `docs/data-object-vocabulary.json` — a frozen, closed 33-term list (20 at Stage 1.5; seven added 2026-09-06, AECI-793; three added 2026-12 for AECI-2335 and three for AECI-2351).
 - **`aliases`** is resolver metadata: the promote ingest (AECI-297) resolves a claim's `dataObject` find-only by slug **then** alias (`STAGE_1_5_SPEC.md` §6.2). It never drives ranking or display.
 
 ---
@@ -1311,7 +1311,7 @@ reserved, and no code writes it.
 create table product_extensions (
   product_id uuid not null references products(id) on delete cascade, -- the child
   host_product_id uuid not null references products(id) on delete cascade, -- the parent: host or platform
-  kind text not null default 'extension', -- 'extension' | 'module' (AECI-2343, 0146). No CHECK
+  kind text not null default 'extension', -- 'extension' | 'module' (AECI-2343, 0147). No CHECK
   constraint product_extensions_differ check (product_id <> host_product_id),
   created_at timestamptz not null default now(),
   primary key (product_id, host_product_id)
@@ -1322,7 +1322,7 @@ create index product_extensions_host_idx on product_extensions(host_product_id);
 create unique index product_extensions_module_key on product_extensions(product_id) where kind = 'module';
 ```
 
-**`kind` (migration `0146_product_relations.sql`).** A bare `ALTER TABLE … ADD` with the default,
+**`kind` (migration `0147_product_relations.sql`).** A bare `ALTER TABLE … ADD` with the default,
 plus the partial unique index. No recreate, no backfill: every pre-existing row reads `extension`
 through the default. The Drizzle `enum` emits no SQL CHECK and the column must never gain one (a
 CHECK recreates the table, `docs/migrations.md` §0). `PRODUCT_RELATION_KINDS` in
@@ -1355,7 +1355,7 @@ expression reads this table.
 ### 6.5a `product_data_objects`
 
 The data objects a module or a platform holds (`STAGE_1_5_SPEC.md` §14.4, AECI-2343, migration
-`0146_product_relations.sql`). A module's list is the data it holds. A platform's list is the data
+`0147_product_relations.sql`). A module's list is the data it holds. A platform's list is the data
 every one of its modules shares (§14.5). A product in no family carries none, and every writer
 refuses one.
 
@@ -1577,13 +1577,19 @@ create table reviews (
   -- `removed` (AECI-1643, migration 0109): an admin took an approved review down
   -- (STAGE_1_SPEC.md §22.1, ADMIN_PANEL_SPEC.md §5.21). Final. Not `archived`, which
   -- §17 reserves for reviews of a later-rejected product.
-  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'archived', 'removed')),
+  -- `withdrawn` (AECI-2339, ruling 83, migration 0146): an operator withdrew a pending
+  -- or approved review at its reviewer's request. Final. Not a removal: `removed_at` and
+  -- `removal_reason` stay null. The unique index below ignores only `archived`, so a
+  -- withdrawn review still blocks a re-post.
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'archived', 'removed', 'withdrawn')),
   rejection_reason text,
   moderated_at timestamptz, -- the approve or reject stamp; a remove keeps it
   moderated_by uuid references profiles(id),
   toxicity_score smallint, -- from the toxicity scorer (Claude), populated on submission
   removed_at timestamptz, -- AECI-1643: set with status = 'removed'; the vendor `reviews` cursor reads it (AECI-1657)
   removal_reason text,    -- AECI-1643: required on remove, shown to the reviewer on /account
+  withdrawn_at timestamptz, -- AECI-2339: set with status = 'withdrawn'; the vendor `reviews` cursor reads it, and /account shows the date
+  withdrawal_note text,     -- AECI-2339: required on withdraw. The operator's internal record of the request. Admin-only: never on /account or any vendor read
 
   -- verified_work_email: no code ever set it, so its "Verified reviewer" label never
   -- rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
@@ -1667,8 +1673,8 @@ create index review_responses_vendor_updated_idx on review_responses(vendor_id, 
   (`products` → `reviews` → `review_responses`). **This was the first cascade child of `reviews`.
   Since AECI-1613 there are two: this table and `review_updates` (§7.4).** A future rebuild of
   `reviews` in drizzle-kit's generated order would delete every reply and every reviewer update.
-  The first rebuild of `reviews` is AECI-1643's `0109`, which carries both children through
-  `__carry_*` tables (`docs/migrations.md` §3.3a). (Earlier text here said `reviews` was rebuilt in
+  The first rebuild of `reviews` is AECI-1643's `0109`, and the second is AECI-2339's `0146`.
+  Both carry both children through `__carry_*` tables (`docs/migrations.md` §3.3a). (Earlier text here said `reviews` was rebuilt in
   `0027`. It was not: `0027` rebuilt `integrations`.) AECI-1175 added this table to the
   cascade-children assertion in `apps/api/src/test/d1.spec.ts`, and AECI-1613 added the second.
 - **Two more inbound FKs to `profiles`.** `author_profile_id` and `moderated_by` are both
@@ -6895,7 +6901,7 @@ The onboarding average uses the same term on `rating_onboarding`. Three sites ca
 
 **Drift protection.** The drift rule lives once in `apps/api/src/lib/recompute-counts.ts` — `diffProductCounts()` (the pure comparison) and `findProductCountDrift()` (over a live Db). `scripts/reconcile-product-counts.ts` is the CLI/CI caller: it recomputes the expected values from the source rows against the **deployed D1** via `wrangler d1 execute --remote` and flags any product whose stored columns disagree (run via `RECONCILE_ENV=<staging|production> CLOUDFLARE_API_TOKEN=… pnpm --filter @aeci/api db:reconcile-counts`; `--fix` repairs in place and stamps each repaired product's `updated_at` so the 08:00 Algolia sync refreshes its search record, AECI-2299; `--local` targets the seeded local D1). A scheduled CI job (`.github/workflows/reconcile-counts.yml`) runs the check report-only against staging/prod daily and alerts on drift via the `aeci.product_counts.drift` gauge. A unit test (`src/lib/recompute-counts.spec.ts`) covers the comparison rule.
 
-Database triggers on the source tables are **reserved for Phase 2** if write performance becomes an issue; Stage 1 deliberately keeps this at the application layer. (The `invalidateForEntity()` helper referenced by earlier drafts was never built and is superseded — cache invalidation now goes through the Cache-Tag strategy, a separate concern from count maintenance; see CLAUDE.md "Cache invalidation".)
+Database triggers on the source tables are **reserved for Phase 2** if write performance becomes an issue; Stage 1 deliberately keeps this at the application layer. (The `invalidateForEntity()` helper referenced by earlier drafts was never built and is superseded — cache invalidation now goes through the Cache-Tag strategy, a separate concern from count maintenance; see AGENTS.md "Cache invalidation".)
 
 ### 11.3 Slug generation
 
@@ -7097,7 +7103,7 @@ Migrations are generated by **drizzle-kit** from the Drizzle schema and applied 
 
 ## 18. Transactional writes with audit log
 
-Every write that changes **domain state** must emit its `audit_log` (+ `workflow_transitions` where applicable) row (`STAGE_1_SPEC.md` §26.1, `CLAUDE.md` §"Audit logging and the observability forward"). Failure to log is a transactional failure — the mutation must not commit without its audit entry.
+Every write that changes **domain state** must emit its `audit_log` (+ `workflow_transitions` where applicable) row (`STAGE_1_SPEC.md` §26.1, `AGENTS.md` §"Audit logging and the observability forward"). Failure to log is a transactional failure — the mutation must not commit without its audit entry.
 
 **Scope (ADR 0022).** "Domain state" is the catalog, users and profiles, reviews and moderation, claims and attestations, requests and workflows. **Derived and log-class writes are exempt**: `page_views`, `mailing_list`, `feedback` (`API_CONTRACTS.md` §6.9/§6.13), `stats_cache`, the Algolia watermark, the denormalized product counters (§14.2), and the cron-written `metrics_daily` (§9.3 — **shipped**, AECI-581) and `job_runs` (§9.4 — **shipped**, AECI-583) tables (`ADMIN_PANEL_SPEC.md` §7.1/§7.2). `notification_sends` (§9.9), `notification_delivery_events` (§9.9a, AECI-1222), the Stripe webhook ledger `stripe_events` (§8.6g, AECI-1500), the traffic classification record `page_view_classifications` (§9.7, AECI-1345), the daily per-vendor snapshot `vendor_activity_daily` (§9.12), and the per-user service log `user_activity_daily` (§9.11, ADR 0022's 2026-10-02 amendment) are exempt too. So is the search-engine submission log `recrawl_submissions` (§9.6a), an append-only evidence log under ADR 0022's 2026-10-04 amendment: never updated, never deleted, written only by the IndexNow drain and the admin reindex clear, each batch tied to an audited row by `batch_id`. Its cause table `recrawl_submission_causes` (§9.6b, AECI-1184) is on the same footing, and the transient `recrawl_queue_causes` is ordinary derived log class. The test is **entity class, not actor class** — a `system`/cron actor writing domain state still audits — and **scheduled `DELETE`s are never exempt**: they emit one summary row per run (`action='retention.pruned'`). That exception is live as of AECI-584 (§9.1/§9.4): the 03:00 retention prune is the only cron that writes an `audit_log` row, and it writes exactly one per run — `actor_type='system'`, `entity_type='retention'`, `metadata={rowsDeleted, tables:[{table, cutoff, rowsDeleted}]}` — inside the same atomic `db.batch` as every chunked `DELETE`. A run that deletes nothing writes none: the exception exists because a deletion's fact is unrecoverable afterwards, and a non-deletion has no such fact.
 

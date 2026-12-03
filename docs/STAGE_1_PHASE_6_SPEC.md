@@ -299,7 +299,7 @@ Parity with AECI-66 / AECI-141 / AECI-180 / AECI-206. Metrics (`aeci.*`): reques
 - **§22.1** — Slack alert line → Linear + email (no Slack).
 - **§26.3** — note the Stage-1 lean relaxation (recorded transitions, not a guarded FSM).
 - **§16 Phase 6** — expand to the 6.1–6.13 breakdown.
-- **`CLAUDE.md`** — index the Phase 6 spec; correct the "Workflow automation: n8n" stack line.
+- **`AGENTS.md`** — index the Phase 6 spec; correct the "Workflow automation: n8n" stack line.
 
 ---
 
@@ -313,7 +313,7 @@ Phase 6 leaves for Phase 7: **Resend** transactional email (the permanent home o
 
 | # | Issue | Depends on |
 |---|---|---|
-| 6.1 | Write this spec + reconcile §12 / §22.1 / §26.3 / §16 / CLAUDE.md | — |
+| 6.1 | Write this spec + reconcile §12 / §22.1 / §26.3 / §16 / AGENTS.md | — |
 | 6.2 | Lean workflow tracking — `workflowTransitionInsert()` + instances on request/review submit | 6.1 |
 | 6.3 | Retrofit `review_moderation` transitions onto Phase-5 review submit + moderation | 6.2, (Phase 5 AECI-197/204) |
 | 6.4 | Linear client + issue creation on submit (templates, labels, assignee, idempotent) + failure handling | 6.2 |

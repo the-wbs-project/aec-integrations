@@ -280,6 +280,34 @@ reduces rights (counsel Q63, ruling 53, 2026-11-19, step 6).
 
 The `GET /api/account` self-heal does not record an acceptance. Only a completed sign-in does.
 
+### 3.1c Sign-in methods (AECI-2251, AECI-2252)
+
+`/auth/login` offers four ways in, in this order: Microsoft, LinkedIn, Google, then an emailed magic
+link. All four end at the same `/auth/callback` exchange, the same profile ensure (§3.1a) and the same
+Terms acceptance (§3.1b). The Supabase provider ids are `azure`, `linkedin_oidc` and `google`.
+
+1. **The callback `method` word.** The login page puts `method=google|microsoft|linkedin` on the
+   callback URL, and an emailed link carries none (`magic_link`). A missing or unknown value reads
+   `unknown`. It is only a label for the `aeci.auth.signin` metric and the failure notice. It grants
+   nothing.
+2. **Scopes.** Every provider is asked for `openid profile email` and nothing else. Supabase adds those
+   for Google and LinkedIn. For Azure it adds only `openid`, so the page passes `scopes: 'email profile'`.
+   No provider token is read or stored (`docs/runbooks/legal.md`, "Provider tokens").
+3. **What lands in D1.** The sign-in email and a display name the person confirms. No photo, provider
+   id, locale or other claim. LinkedIn sets `picture` and `name` on the Supabase session and Microsoft
+   sets neither, so a Microsoft account shows initials.
+4. **Failures.** A failed Microsoft, LinkedIn or Google sign-in redirects to
+   `/auth/login?error=provider_failed`, on both a Supabase `error` parameter and a failed code exchange.
+   An emailed-link failure, or a callback with no known `method`, stays `link_invalid`. The code is
+   chosen by the `method` word, never by matching Supabase's error text.
+5. **Not a verification.** A provider sign-in proves control of an email address. It does not verify who
+   the person is, who employs them or that they speak for a vendor. Vendor authority still comes only
+   from a claim, a seat or an invite (§3.2). No page or email may describe a Microsoft or LinkedIn
+   sign-in as verifying anyone.
+6. **Microsoft email trust.** Microsoft can return an email address it has not verified (the nOAuth
+   attack). The Entra app registration therefore adds the `xms_edov` optional claim, which tells
+   Supabase whether the email is verified. Setup is in `docs/environments.md`.
+
 ### 3.2 Role exclusivity & the vendor grant
 
 `vendor_admin` is granted **app-side on vendor-claim approval** — the same app-layer seam as
@@ -1119,7 +1147,7 @@ The retired RLS surface deliberately left these out:
 
 Enforced at the **Worker layer** (Layer 1) — the only authorization layer for app tables under D1. (The Layer-3 RLS path described below is historical, dead for app tables.)
 
-**Worker (primary):** the `requireAuth()` / `requireAdmin()` guards (`apps/api/src/lib/authz.ts`) check `bannedAt` against D1 before any protected action. Banned users get `403` (with `banReason` if set; review writes pass `ApiErrorCode.REVIEW_BANNED`). Banned users cannot submit reviews, claim vendors, file corrections, or modify their account. They can still read public data — the public read endpoints don't run the auth guard.
+**Worker (primary):** the `requireAuth()` / `requireAdmin()` guards (`apps/api/src/lib/authz.ts`) check `bannedAt` against D1 before any protected action. Banned users get `403` with the message "Account suspended" (`apps/api/src/lib/ban-message.ts`, AECI-1973: the reason an admin types is never sent; a seat Terminate banned reads "This company's vendor account has ended."). Review writes pass `ApiErrorCode.REVIEW_BANNED`. Banned users cannot submit reviews, claim vendors, file corrections, modify their account, or delete it (`DELETE /api/account` sits behind the same guard). They can still read public data — the public read endpoints don't run the auth guard. A ban sends the person no email. The Terms of Service section "Suspending or closing your account" states this behaviour (AECI-2355), so a change here is a legal trigger (`docs/LEGAL_IMPACT_REVIEW.md` §3).
 
 **RLS (historical defense in depth, dead for app tables):** the former `public.is_active_user()` helper returned false for banned users, and the `reviews: owner read own` policy used it so a banned user couldn't read their own pending reviews via PostgREST. That policy lived on Postgres; under D1 the equivalent visibility is enforced in the Worker's review-read handler. Approved reviews stay readable — banning does not retroactively hide past content.
 

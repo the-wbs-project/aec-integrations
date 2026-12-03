@@ -2,7 +2,7 @@
 
 **Version:** 1.7
 **Date:** September 2026
-**Status:** Shipped — Stage 1 is live in production (apex cutover 2026-07, AECI-247/277). This document is retained as the build contract and as the record of what was built. Where a later document supersedes a section, the section says so; the `CLAUDE.md` source-of-truth table is the index.
+**Status:** Shipped — Stage 1 is live in production (apex cutover 2026-07, AECI-247/277). This document is retained as the build contract and as the record of what was built. Where a later document supersedes a section, the section says so; the `AGENTS.md` source-of-truth table is the index.
 
 ---
 
@@ -26,11 +26,11 @@ Stage 1 is a public, read-only directory of AEC software products, vendors, and 
 
 ## 1a. Companion Documents
 
-**The index is the `CLAUDE.md` "Documents that are source of truth" table.** It has one row per topic and is kept current as documents are added, which is why `CLAUDE.md` calls it the complete index.
+**The index is the `AGENTS.md` "Documents that are source of truth" table.** It has one row per topic and is kept current as documents are added, which is why `AGENTS.md` calls it the complete index.
 
 A second index used to live here, and it drifted. It listed 13 of the 59 documents in `docs/`, marked `SEARCH_RANKING.md` "Pending" long after it shipped, and pointed at an `OPERATIONAL_RUNBOOKS.md` that was never created under that name — it shipped as `docs/runbooks/alerts.md`. Maintaining two indexes of the same set is what produced that, so this section now points at the one that is maintained instead of repeating it.
 
-Companion documents live in `docs/`, with three exceptions: `PRODUCT.md`, `DESIGN.md` and `ANGULAR_STYLE_GUIDE.md` sit at the repo root beside `CLAUDE.md`, and the logo construction spec sits at `branding/logo-construction.md`. Architecture Decision Records are indexed separately in `docs/adr/README.md`.
+Companion documents live in `docs/`, with three exceptions: `PRODUCT.md`, `DESIGN.md` and `ANGULAR_STYLE_GUIDE.md` sit at the repo root beside `AGENTS.md`, and the logo construction spec sits at `branding/logo-construction.md`. Architecture Decision Records are indexed separately in `docs/adr/README.md`.
 
 When a section of this spec references one of these documents, the companion document is the source of truth for that area. This spec describes the architecture and intent; companion documents describe the implementation detail. Where the two disagree, the companion document is right — and where a later document supersedes a section of this spec outright, the section says so inline.
 
@@ -49,7 +49,7 @@ When a section of this spec references one of these documents, the companion doc
 | Database | Cloudflare D1 (SQLite) — the application DB (ADR 0016); Supabase retained for **Auth only** |
 | ORM | Drizzle (`drizzle-orm/d1`) over the API Worker's native `DB` binding — no Prisma, no Accelerate, no `nodejs_compat` for the DB path; see `DATABASE_SCHEMA.md` §1a |
 | Search | Algolia + InstantSearch Angular |
-| Auth | Supabase Auth (magic link + Google OAuth) |
+| Auth | Supabase Auth (magic link + Microsoft, LinkedIn and Google OAuth) |
 | Email | Resend (transactional) + Microsoft 365 (mailboxes) |
 | Issue tracking | Linear (with GitHub integration via API) |
 | Design | Figma |
@@ -231,7 +231,7 @@ A Figma file ("AEC Integrations — Design System") maintains canonical color st
 
 | Path | Description |
 |---|---|
-| `/auth/login` | Magic link or Google OAuth login |
+| `/auth/login` | Magic link, or Microsoft, LinkedIn or Google OAuth login |
 | `/auth/callback` | OAuth/magic link callback handler |
 | `/account` | Minimal account page — review history, delete account |
 | `/products/:slug/review` | Submit a review (auth required) |
@@ -407,7 +407,7 @@ Same layout pattern for all four (trades became the fourth facet in AECI-544 —
 **Flow:**
 1. User clicks "Submit a review" on product page
 2. If not authenticated, redirect to `/auth/login?return=/products/:slug/review`
-3. Magic link or Google OAuth
+3. Magic link, or Microsoft, LinkedIn or Google OAuth
 4. Returned to review form
 5. Form fields:
    - Overall rating (1–5 stars, required)
@@ -463,7 +463,7 @@ Both submit to a Cloudflare Worker endpoint, which posts to an n8n webhook, whic
 
 **Signed-in email prefill.** Both forms stay **public** — an anonymous visitor can submit either one, and neither endpoint requires auth. But when the visitor *does* have a session, the email field is **pre-filled** from it (`SessionStatus.email()`, the same JWT claim `GET /api/account` reports) so nobody retypes an address the site already knows. Two constraints on how:
 
-- **Prefill, never lock.** The claim form asks for a *work* email, which may differ from the account's (a Google sign-in on a personal address is normal), and that address is what §7.1 (docs/STAGE_1_PHASE_6_SPEC.md)'s `domain_match` compares against the target vendor's website. Forcing the account email would break that signal, so the field stays editable and a visitor edit always wins over a later-resolving probe.
+- **Prefill, never lock.** The claim form asks for a *work* email, which may differ from the account's (a Google, Microsoft or LinkedIn sign-in on a personal address is normal), and that address is what §7.1 (docs/STAGE_1_PHASE_6_SPEC.md)'s `domain_match` compares against the target vendor's website. Forcing the account email would break that signal, so the field stays editable and a visitor edit always wins over a later-resolving probe.
 - **Post-hydration only.** `SessionStatus.email()` is `null` during SSR and until the browser probe resolves, so the server-rendered HTML stays visitor-state-neutral and `/products|vendors/:slug/{claim,correction}` remains safe to edge-cache (§8).
 
 ---
@@ -857,9 +857,11 @@ Angular's per-locale build emits a single `server.mjs` Worker entry that dispatc
 
 1. User clicks "Submit a review" on a product page (or any auth-gated CTA)
 2. If not authenticated, redirect to `/auth/login?return=<original-path>`
-3. Login page offers two options:
+3. Login page offers four options, in this order:
+   - **Microsoft, LinkedIn and Google OAuth**: standard Supabase OAuth flow (provider ids `azure`, `linkedin_oidc` and `google`). No provider token is read or stored.
    - **Magic link**: enter email → Supabase sends link → user clicks → returns to `/auth/callback?return=<path>`
-   - **Google OAuth**: standard Supabase OAuth flow
+
+   A Microsoft or LinkedIn sign-in proves control of an email address. It does not verify who the person is or where they work (AECI-2251, AECI-2252; `AUTH_AND_RLS.md` §3.1c).
 4. On successful auth:
    - Check if `profiles` row exists; if not, create one with `role='reviewer'`
    - Redirect to original return path
@@ -1330,7 +1332,7 @@ Decomposed into AECI Phase 4.1–4.12 (planned 2026-06-10). The `stats_cache` an
 
 Governed by `docs/STAGE_1_PHASE_5_SPEC.md` (decomposed into AECI Phase 5.1–5.16, planned 2026-06-10). The data layer already exists (profiles, reviews + all moderation columns, workflow tables, audit log) — Phase 5 is app code, ~zero migrations. The Postgres-era pieces that used to appear in this list — RLS policies, the `handle_new_user` trigger, `is_admin()`/`is_active_user()` — have no D1 equivalent and were re-expressed as app-layer guards plus `POST /api/auth/profile/ensure` (ADR 0016; §5.3). **Moderation boundary:** Phase 5 ships *functional* review moderation (queue, approve/reject, toxicity-flag, ban enforcement on submit); the workflow-FSM, Slack alerts, Linear sync, and ban-management UI move to **Phase 6** (Phase-5 spec §3.2).
 
-- [ ] Supabase Auth (magic link + Google OAuth): `/auth/login`, `/auth/callback`, SSR session read, sign-out
+- [ ] Supabase Auth (magic link + Microsoft, LinkedIn and Google OAuth): `/auth/login`, `/auth/callback`, SSR session read, sign-out
 - [ ] API Worker authz middleware (JWT verify + role/ban; `AUTH_AND_RLS.md` §4)
 - [ ] `POST /api/reviews` (dedup, banned rejection, locale) + Claude toxicity flagging
 - [ ] `GET /api/products/:slug/reviews` (public, approved-only) + ProductDetail summary + ≥5 threshold
@@ -1752,8 +1754,9 @@ Brand tokens validated against WCAG AA contrast ratios:
   - One-click approve / reject buttons
   - Rejection reason field (required on reject)
 - Sortable by queue age, product, reviewer
-- Status tabs: Pending (the default), Approved, Rejected, Removed (AECI-1643)
+- Status tabs: Pending (the default), Approved, Rejected, Removed (AECI-1643), Withdrawn (AECI-2339)
 - **Remove a published review** (AECI-1643, ruled 2026-11-09). An admin may move an `approved` review to `removed`, as the Review Guidelines promise. A reason is required, the screen asks for a second confirm, and removal is final. The review leaves the product page with its vendor replies and updates, and the product's counts are recomputed. After commit the reviewer is emailed the reason (`review-removed`, AECI-2331, ruled 2026-12-02), which the Review Guidelines promise. A reviewer with no account or no address is skipped. No vendor is emailed. The reviewer also sees "Removed" and the reason on `/account`. `removed` is not `archived` (§17). `ADMIN_PANEL_SPEC.md` §5.21 is the contract
+- **Withdraw a review at the reviewer's request** (AECI-2339, ruling 83, 2026-12-03). A reviewer who emails support can have their own review taken down. An admin moves a `pending` or `approved` review to `withdrawn`, with a required internal note that names the request. The note is never shown to the reviewer. The reviewer is emailed a confirmation with no reason (`review-withdrawn`), and `/account` shows "Withdrawn" with the date. A published review leaves the product page with its replies and updates, its pending updates and replies are rejected, the counts are recomputed in the same batch, and each vendor that has claimed the product gets a feed notice. A withdrawal is not a removal: `removed_at` and `removal_reason` stay empty, so the removal record covers moderation only. `ADMIN_PANEL_SPEC.md` §5.21 is the contract
 - "Pending count" badge visible in admin nav. **AECI-922 widened this to one badge per Operations queue** — pending reviews, open correction requests, open vendor claims — with their sum on the closed Operations category and on the header account menu. The Re-index queue added later badges its own entry only (2026-11-04). `ADMIN_PANEL_SPEC.md` §5.0c is the contract; the sum is only honest because `/admin/requests` became corrections-only, corrections and claims being two `kind`s of one `vendor_requests` table
 - ~~Slack alert on each new submission to a dedicated `#moderation` channel~~ — **no Slack (Phase 6 decision, 2026-06-10).** New claim/correction requests create a Linear issue (Vendor Requests project) → Linear's native email notifications; new reviews surface via the admin pending badge. See `STAGE_1_PHASE_6_SPEC.md` §10.
 
@@ -1778,7 +1781,7 @@ Brand tokens validated against WCAG AA contrast ratios:
 ### 22.4 Review duplicate detection
 
 - `POST /api/reviews` rejects a submission when the reviewer already has a review of the same product. The answer is `409 REVIEW_DUPLICATE` (`API_CONTRACTS.md` §6.6). There is no edit path.
-- Every status except `archived` counts, so a `rejected` review also blocks a second one (AECI-1257), and so does a `removed` one (AECI-1643). The reviewer reads the rejection or removal reason on `/account`.
+- Every status except `archived` counts, so a `rejected` review also blocks a second one (AECI-1257), and so does a `removed` one (AECI-1643) and a `withdrawn` one (AECI-2339). The reviewer reads the rejection or removal reason on `/account`. A withdrawn review cannot be re-posted, because the unique index is unchanged.
 - An app-level pre-check catches the common case. The partial unique index `reviews_unique_per_user_product` catches a race, and its UNIQUE violation also maps to the 409.
 - The web app checks first, in the browser after hydration. The review CTA reads "You've already reviewed this" and links to `/account`. The review form shows a "You've already reviewed this product" notice with a link to `/account` instead of the form. The 409 is the backstop when that check fails or is skipped.
 - An approved review is never edited. Its author adds a dated, pre-moderated update instead, and the original stays as published (§4.7a, AECI-1613).
@@ -1887,7 +1890,7 @@ Output: email summary to Chris and Bill at 04:30 UTC. No automatic remediation �
 
 ### 23.3 Soft-delete and audit trail
 
-- Reviews are never hard-deleted. A review of a later-rejected product becomes `status='archived'` (§17). An admin takedown of a published review becomes `status='removed'`, with `removed_at` and `removal_reason` (AECI-1643, §22.1)
+- Reviews are never hard-deleted. A review of a later-rejected product becomes `status='archived'` (§17). An admin takedown of a published review becomes `status='removed'`, with `removed_at` and `removal_reason` (AECI-1643, §22.1). A review withdrawn at the reviewer's request becomes `status='withdrawn'`, with `withdrawn_at` and `withdrawal_note` (AECI-2339, §22.1)
 - Profiles deleted via account deletion flow are hard-deleted, but their reviews persist with `reviewer_id=null` (GDPR-compliant anonymization)
 - Vendor data changes are not versioned in Stage 1 — added in Stage 2 when vendors edit their own data
 - Admin actions (review approval, ban application) logged with admin user ID and timestamp
@@ -2239,7 +2242,7 @@ An `audit_log` or `workflow_transitions` entry is **also** forwarded to the obse
 
 **Batch the forwards when a single write produces many entries (AECI-666).** A promote commits one `audit_log` row per created/updated entity, and the post-commit tail used to issue one observability request *per row*, all dispatched simultaneously. A Worker invocation may hold only a bounded number of open connections, so a fat bundle exhausted that budget; the runtime then cancelled the stalled responses, and a cancelled `fetch` returns a promise that **never settles** — no resolve, no reject, so the transport's own `catch` never fired. The forwards were lost silently and the invocation was eventually killed as hung, taking the other post-commit hooks (Algolia, cache purge, IndexNow) with it.
 
-Use `logBatchToPosthog` (`apps/api/src/posthog.ts`) for any caller with N related entries: the logs intake accepts an array, so N entries cost **one** request. Never loop `logToPosthog` over a collection, and never put two single-row forwards in a `Promise.all`. A request handler forwards through `forwardAuditBatch` (`apps/api/src/lib/moderation-forward.ts`): every audit row and transition the write committed, in one request, tagged with the handler's `source` (AECI-1112). That holds for writes that commit one or two rows today, so a handler that later gains rows cannot run past the connection limit. The promote paths (`routes/promote.ts`, `routes/promote-connector.ts`), `lib/attestation-notify.ts` and `routes/vendor-shared.ts` build their own batch with `logBatchToPosthog`. The entitlement-expiry cron collects its warned rows and forwards them once per sweep. Every transport must also release its response body — see the `CLAUDE.md` constraint, `packages/shared/src/response-drain.ts`, and ADR 0021's 2026-08-27 amendment.
+Use `logBatchToPosthog` (`apps/api/src/posthog.ts`) for any caller with N related entries: the logs intake accepts an array, so N entries cost **one** request. Never loop `logToPosthog` over a collection, and never put two single-row forwards in a `Promise.all`. A request handler forwards through `forwardAuditBatch` (`apps/api/src/lib/moderation-forward.ts`): every audit row and transition the write committed, in one request, tagged with the handler's `source` (AECI-1112). That holds for writes that commit one or two rows today, so a handler that later gains rows cannot run past the connection limit. The promote paths (`routes/promote.ts`, `routes/promote-connector.ts`), `lib/attestation-notify.ts` and `routes/vendor-shared.ts` build their own batch with `logBatchToPosthog`. The entitlement-expiry cron collects its warned rows and forwards them once per sweep. Every transport must also release its response body — see the `AGENTS.md` constraint, `packages/shared/src/response-drain.ts`, and ADR 0021's 2026-08-27 amendment.
 
 **Implementation.** `forwardAuditLog()` (`packages/shared/src/audit-log.ts`) and `forwardWorkflowTransition()` (`packages/shared/src/workflow-transition.ts`) take an **injected forwarder**, so they were already transport-agnostic before this migration — re-targeting them was a wiring change at the injection site, not a rewrite of the audit path. The single-row forwarders survive only on paths that forward exactly one entry per invocation: `admin-connector-catalogs.ts`, `admin-reindex.ts`, the profile self-heal, the Linear sync transition and the retention-prune summary row. Each builds its own forwarder, which returns `undefined` when `POSTHOG_PROJECT_KEY` is unset. `forwardAuditBatch` needs no forwarder: `logBatchToPosthog` self-gates on the key.
 

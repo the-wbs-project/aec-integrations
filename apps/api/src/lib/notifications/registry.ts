@@ -195,6 +195,20 @@ export const NOTIFICATIONS = {
     summary: "Tells a reviewer their published review was removed, with the moderator's reason.",
     note: 'Always on: the Review Guidelines promise the reason for a removal (AECI-2331, ruling 79). Skipped when the review has no reviewer (account deleted) or the address lookup finds none.',
   },
+  'review-withdrawn': {
+    channel: 'email',
+    audience: 'external',
+    trigger: { kind: 'route', ref: 'PATCH /api/admin/reviews/:id (routes/admin-reviews.ts)' },
+    envRule: 'production-external',
+    dedupe:
+      'Key review-withdrawn:{reviewId}: one withdrawal email per review. A losing concurrent decision gets 409 REVIEW_ALREADY_MODERATED and sends nothing.',
+    ledger: ['notification_sends'],
+    optOut: 'none',
+    pausable: false,
+    doc: CATALOGUE,
+    summary: 'Confirms to a reviewer that we withdrew their review at their request.',
+    note: "Always on: it confirms the reviewer's own request (AECI-2339, ruling 83). It is not a removal and carries no reason; the operator's note stays internal. Skipped when the review has no reviewer (account deleted) or the address lookup finds none.",
+  },
   'review-update-submitted': {
     channel: 'email',
     audience: 'external',
@@ -1570,6 +1584,20 @@ export const NOTIFICATIONS = {
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11c.12',
     summary: 'Tells each owning vendor that a review of its product was approved.',
     note: 'Written for a vendor with no seat too, so the feed is complete once it is seated. A reject writes none. Not pausable: a portal row, not email.',
+  },
+  'portal-review-withdrawn': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: { kind: 'route', ref: 'PATCH /api/admin/reviews/:id (routes/admin-reviews.ts)' },
+    envRule: 'any-tier',
+    dedupe: 'One row per owning vendor, in the withdraw batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11c.12',
+    summary:
+      'Tells each vendor that has claimed the product that a published review of it was withdrawn by its reviewer.',
+    note: 'The Review Guidelines promise it (AECI-2339, ruling 83). Written only when the review was published: a review withdrawn in moderation was never shown to the vendor. Same feed kind as portal-review, with metadata.event withdrawn. No email. Not pausable: a portal row, not email.',
   },
   'portal-review-response': {
     channel: 'portal',

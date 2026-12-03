@@ -105,7 +105,7 @@ One screen. Only the display name is required. "Skip for now" is always availabl
 
 | # | Question | Input | Asked of | Stored in |
 |---|---|---|---|---|
-| 1 | Display name | Text, 1 to 80 characters, pre-filled from the Google name | Everyone | `profiles.display_name` |
+| 1 | Display name | Text, 1 to 80 characters, pre-filled from the provider name (Google, Microsoft and LinkedIn each supply one) | Everyone | `profiles.display_name` |
 | 2 | Where do you work? | Single choice in three groups (§2.1) | Everyone | `profile_details.company_type` |
 | 3 | Your role | Single choice. The review-form role list, or the software company role list (§2.2) | Everyone | `profile_details.primary_role` |
 | 4 | Company size | Single choice (§2.1) | Not a software company | `profile_details.company_size` |

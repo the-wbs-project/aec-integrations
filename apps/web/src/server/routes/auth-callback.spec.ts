@@ -16,6 +16,7 @@ import { ServerApiError, type ServerApiClient } from '../../server-api-client';
 import { submitCount } from '../../server-posthog';
 import {
   createAuthCallbackHandler,
+  failedSignInCode,
   isTransientEnsureError,
   normalizeAuthMethod,
   PROFILE_ENSURE_ATTEMPTS,
@@ -60,12 +61,31 @@ beforeEach(() => {
 describe('normalizeAuthMethod', () => {
   it.each([
     ['google', 'google'],
+    ['microsoft', 'microsoft'],
+    ['linkedin', 'linkedin'],
     ['magic_link', 'magic_link'],
     [null, 'unknown'],
+    [undefined, 'unknown'],
     ['', 'unknown'],
     ['facebook', 'unknown'],
+    ['azure', 'unknown'],
+    ['linkedin_oidc', 'unknown'],
+    ['Microsoft', 'unknown'],
   ])('maps %s → %s', (raw, expected) => {
     expect(normalizeAuthMethod(raw)).toBe(expected);
+  });
+});
+
+// AECI-2251 (ruling D4): a provider sign-in that fails gets its own notice.
+describe('failedSignInCode', () => {
+  it.each([
+    ['google', 'provider_failed'],
+    ['microsoft', 'provider_failed'],
+    ['linkedin', 'provider_failed'],
+    ['magic_link', 'link_invalid'],
+    ['unknown', 'link_invalid'],
+  ] as const)('maps %s → %s', (method, expected) => {
+    expect(failedSignInCode(method)).toBe(expected);
   });
 });
 
@@ -286,6 +306,44 @@ describe('createAuthCallbackHandler', () => {
     const res = await request('?error=access_denied&error_description=expired');
     expect(res.headers.get('Location')).toBe('/auth/login?error=link_invalid');
     expect(exchangeCalls).toHaveLength(0);
+  });
+
+  // AECI-2251 (ruling D4): both failure branches send provider_failed for an OAuth method.
+  it.each(['google', 'microsoft', 'linkedin'])(
+    'redirects a %s error param to provider_failed, without exchanging',
+    async (method) => {
+      const { request, exchangeCalls } = makeHarness({});
+      const res = await request(
+        `?error=access_denied&error_description=denied&method=${method}&return=%2Fproducts%2Ffoo`,
+      );
+      expect(res.status).toBe(303);
+      expect(res.headers.get('Location')).toBe(
+        `/auth/login?error=provider_failed&return=${encodeURIComponent('/products/foo')}`,
+      );
+      expect(exchangeCalls).toHaveLength(0);
+    },
+  );
+
+  it.each(['google', 'microsoft', 'linkedin'])(
+    'redirects a failed %s code exchange to provider_failed',
+    async (method) => {
+      const { request } = makeHarness({
+        exchange: () => ({ data: { session: null }, error: { message: 'no email' } }),
+      });
+      const res = await request(`?code=pkce-123&method=${method}`);
+      expect(res.headers.get('Location')).toBe('/auth/login?error=provider_failed');
+    },
+  );
+
+  it('keeps link_invalid for a failed emailed link on both branches', async () => {
+    const failing = makeHarness({
+      exchange: () => ({ data: { session: null }, error: { message: 'expired' } }),
+    });
+    const exchanged = await failing.request('?code=stale&method=magic_link');
+    expect(exchanged.headers.get('Location')).toBe('/auth/login?error=link_invalid');
+    const { request } = makeHarness({});
+    const errored = await request('?error=access_denied&method=magic_link');
+    expect(errored.headers.get('Location')).toBe('/auth/login?error=link_invalid');
   });
 
   it('redirects to /auth/login with missing_code when no code is present', async () => {
@@ -535,13 +593,35 @@ describe('aeci.auth.signin metric (AECI-206)', () => {
     ]);
   });
 
-  it('emits reason:link_invalid on a provider error param', async () => {
+  it('emits reason:link_invalid on an error param for an emailed link', async () => {
     const { request } = makeHarness({});
-    await request('?error=access_denied&method=google');
+    await request('?error=access_denied&method=magic_link');
     expect(signinMetrics()).toEqual([
-      { value: 1, tags: ['method:google', 'outcome:failed', 'reason:link_invalid'] },
+      { value: 1, tags: ['method:magic_link', 'outcome:failed', 'reason:link_invalid'] },
     ]);
   });
+
+  it.each(['google', 'microsoft', 'linkedin'])(
+    'emits reason:provider_failed on an error param for %s (AECI-2251)',
+    async (method) => {
+      const { request } = makeHarness({});
+      await request(`?error=access_denied&method=${method}`);
+      expect(signinMetrics()).toEqual([
+        { value: 1, tags: [`method:${method}`, 'outcome:failed', 'reason:provider_failed'] },
+      ]);
+    },
+  );
+
+  it.each(['microsoft', 'linkedin'])(
+    'emits outcome:success tagged method:%s (AECI-2251)',
+    async (method) => {
+      const { request } = makeHarness({});
+      await request(`?code=pkce-123&method=${method}`);
+      expect(signinMetrics()).toEqual([
+        { value: 1, tags: [`method:${method}`, 'outcome:success'] },
+      ]);
+    },
+  );
 
   it('emits reason:missing_code with method:unknown when no method hint is present', async () => {
     const { request } = makeHarness({});

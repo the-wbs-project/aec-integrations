@@ -601,7 +601,7 @@ async function sendOperatorCopy(
 }
 
 // ─── Per-template helpers ──────────────────────────────────────────────────────
-// en-US plain copy (emails are not i18n'd at launch — the CLAUDE.md i18n rule is
+// en-US plain copy (emails are not i18n'd at launch — the AGENTS.md i18n rule is
 // for rendered `apps/web` templates). Each builds subject/text/html and returns the
 // `EmailOutcome` from the low-level send.
 
@@ -849,6 +849,52 @@ export function sendReviewRemovedEmail(
     to: opts.to ?? '',
     template: 'review-removed',
     subject: `Your review of ${opts.productName} was removed`,
+    render: (link) => houseBody(shared(link), text, html),
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+    ...(support ? { replyTo: support } : {}),
+  });
+}
+
+/**
+ * Confirms to a reviewer that we withdrew their review at their request (AECI-2339,
+ * ruling 83). Not a removal: it carries no moderator reason, and the operator's
+ * note of the request is never sent. `wasPublished` says whether the review had
+ * reached the product page. A review withdrawn while still in moderation never did.
+ */
+export function sendReviewWithdrawnEmail(
+  c: EmailContext,
+  opts: {
+    to: string | undefined;
+    productName: string;
+    reviewTitle: string;
+    wasPublished: boolean;
+  } & SendDedupe,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const guidelines = base ? `${base}/legal/review-guidelines` : null;
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const name = escapeHtml(opts.productName);
+  const title = escapeHtml(opts.reviewTitle);
+  const where = opts.wasPublished
+    ? 'It no longer appears on the product page or in its ratings.'
+    : 'It will not be published.';
+  const opening = `As you asked, we withdrew your review of ${opts.productName}, "${opts.reviewTitle}". ${where}`;
+  const openingHtml = `As you asked, we withdrew your review of <strong>${name}</strong>, "${title}". ${where}`;
+  const kept =
+    'We keep a record of it, unpublished, to prevent abuse. It is still your one review of this product, so you cannot post a new one.';
+  const reply = 'If you did not ask for this, reply to this email.';
+  const shared = (link: LinkTagger) => ({
+    preheader: `We withdrew your review of ${opts.productName}.`,
+    heading: `Your review of ${opts.productName} was withdrawn`,
+    ...(guidelines ? { cta: { label: 'Read the review guidelines', url: link(guidelines) } } : {}),
+  });
+  const text = support ? [opening, kept, reply] : [opening, kept];
+  const html = support ? [openingHtml, kept, reply] : [openingHtml, kept];
+  return sendTransactionalEmail(c, {
+    to: opts.to ?? '',
+    template: 'review-withdrawn',
+    subject: `Your review of ${opts.productName} was withdrawn`,
     render: (link) => houseBody(shared(link), text, html),
     dedupeKey: opts.dedupeKey,
     entity: opts.entity,
@@ -3738,7 +3784,7 @@ function subjectReasonSuffix(rows: readonly StuckRequestSummary[]): string {
 // The operator "new signup / new feedback" emails for `/api/subscribe` and
 // `/api/feedback`. Recipient is `SUPPORT_EMAIL`. Fired via `ctx.waitUntil` from
 // `routes/landing-forms.ts`, fail-open like every send. Internal ops mail, en-US: the
-// CLAUDE.md i18n rule is for rendered `apps/web` templates.
+// AGENTS.md i18n rule is for rendered `apps/web` templates.
 
 /**
  * Operator alert: a fresh mailing-list signup (`POST /api/subscribe`, on a real

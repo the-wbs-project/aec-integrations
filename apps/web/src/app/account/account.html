@@ -373,6 +373,26 @@
             </div>
             }
 
+            <!-- AECI-2339: withdrawn at the reviewer's own request. No reason: it was theirs. -->
+            @if (r.status === 'withdrawn') {
+            <div
+              class="mt-3 rounded-(--radius-sm) border border-(--border-default) bg-(--surface-sunken) p-3 text-xs text-(--text-secondary)"
+              data-testid="account-review-withdrawn"
+            >
+              @if (r.withdrawn_at) {
+              <p i18n="@@account.reviews.withdrawn.on">
+                We withdrew this review at your request on {{ r.withdrawn_at | date: 'mediumDate'
+                }}. It is not on the site, and it is still your one review of this product.
+              </p>
+              } @else {
+              <p i18n="@@account.reviews.withdrawn.lead">
+                We withdrew this review at your request. It is not on the site, and it is still your
+                one review of this product.
+              </p>
+              }
+            </div>
+            }
+
             <aec-review-update-panel [review]="r" (submitted)="onUpdateSubmitted(r.id, $event)" />
           </li>
           }

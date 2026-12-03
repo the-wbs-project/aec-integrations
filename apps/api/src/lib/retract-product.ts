@@ -219,7 +219,7 @@ export const PRODUCT_FK_HANDLING: Readonly<Record<string, FkOutcome>> = {
   'product_audiences.product_id': 'facet',
   'product_phases.product_id': 'facet',
   'product_trades.product_id': 'facet',
-  // AECI-2343 (0146): a module's or platform's data list (`STAGE_1_5_SPEC.md` §14.4).
+  // AECI-2343 (0147): a module's or platform's data list (`STAGE_1_5_SPEC.md` §14.4).
   'product_data_objects.product_id': 'facet',
   'product_extensions.product_id': 'facet',
   'product_extensions.host_product_id': 'facet',
@@ -390,7 +390,7 @@ export const REVIEW_RESPONSES_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WH
 export const REVIEW_UPDATES_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'review_updates';`;
 
 /** AECI-2343: does the data-object list table exist on this tier yet? One row when it
- *  does, none when migration 0146 has not reached it. */
+ *  does, none when migration 0147 has not reached it. */
 export const PRODUCT_DATA_OBJECTS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'product_data_objects';`;
 
 /** AECI-1536: does the private-thread table exist on this tier yet? One row when it
@@ -522,7 +522,7 @@ export function buildFootprintSql(
     pageViewPairColumns?: boolean;
     /** AECI-1350: `licenses` exists (migration 0073). */
     licensesTable?: boolean;
-    /** AECI-2343: `product_data_objects` exists (migration 0146). */
+    /** AECI-2343: `product_data_objects` exists (migration 0147). */
     productDataObjectsTable?: boolean;
   } = {},
 ): string {
@@ -910,7 +910,7 @@ export interface ProductDeleteArgs {
    *  Defaults to true; the CLI passes its {@link REVIEW_UPDATES_TABLE_SQL}. */
   reviewUpdatesTable?: boolean;
   /** AECI-2343: whether `product_data_objects` exists on the target tier (migration
-   *  0146). Defaults to true; the CLI passes its {@link PRODUCT_DATA_OBJECTS_TABLE_SQL}. */
+   *  0147). Defaults to true; the CLI passes its {@link PRODUCT_DATA_OBJECTS_TABLE_SQL}. */
   productDataObjectsTable?: boolean;
   /** AECI-929: whether `page_views` has migration 0067's pair columns on the target
    *  tier. Defaults to true; the CLI passes its {@link PAGE_VIEWS_DDL_SQL} probe. */

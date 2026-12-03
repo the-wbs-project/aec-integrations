@@ -14,7 +14,7 @@ AECi runs three deployed tiers plus local. The per-PR preview tier was retired o
 | --- | --- | --- | --- | --- |
 | **Local** | `wrangler dev` / `pnpm dev:bound` | Shared auth project (or local `supabase start`) | `http://localhost:8788` | None (loopback) |
 | **Staging** | `aeci-{api,web}-staging` | Shared auth project | `https://staging.aecintegrations.com` | Cloudflare Access — service token for CI, OTP-to-email for humans |
-| **Demo** | `aeci-{api,web}-demo` | Shared auth project | `https://demo.aecintegrations.com` | Cloudflare Access since 2026-10-29 (AECI-1530, pending the operator step), same app and allowlist as staging. `/api/webhooks/*` is bypassed by a separate app so the Stripe and Resend webhooks still arrive (`access.md`) |
+| **Demo** | `aeci-{api,web}-demo` | Shared auth project | `https://demo.aecintegrations.com` | Cloudflare Access since 2026-10-29 (AECI-1530, verified 2026-12-03), same app and allowlist as staging. `/api/webhooks/*` is bypassed by a separate app so the Stripe and Resend webhooks still arrive (`access.md`) |
 | **Production** | `aeci-{api,web}-production` | Shared auth project | `https://www.aecintegrations.com` (+ the apex, which 301s to it) | Public |
 
 > **There is no `stage2` tier.** A temporary fifth (`stage2.aecintegrations.com`, AECI-637) existed 2026-08-20 → 2026-09 because staging auto-tracks `main` (ADR 0019), so the completed Stage 2 build on the `stage-2` branch had no deployed surface. That reason expired on 2026-09-03 when `stage-2` merged into `main` and was retired, and the tier was torn down under **AECI-808**: both Workers, its D1 (`aeci-app-stage2`), both KV namespaces, the Access destination and the Supabase redirect entry are gone, along with the `env.stage2` config blocks and every `stage2` member of the `ENV` / `PosthogEnv` / `AlgoliaEnv` unions. Old commits, PRs and issues that reference it are reading a tier that no longer exists. The bootstrap procedure it used is still worth having if a future throwaway tier is ever wanted — see **§10**.
@@ -398,7 +398,7 @@ What happens, in order:
 
 1. Fail unless dispatched from `main`. Checkout `main`; install pnpm + Node.
 2. Apply pending D1 migrations and reconcile the reference seeds on `aeci-app-staging` via `scripts/d1-apply-migrations.sh`. Usually a no-op, because `deploy.yml` already migrated on the push. It matters when that push's migrate step failed.
-3. Deploy `aeci-api-staging` then `aeci-web-staging` via `wrangler-action`, passing `--var COMMIT_SHA:${{ github.sha }} --var DEPLOYED_AT:<shared timestamp>` per the CLAUDE.md non-negotiable.
+3. Deploy `aeci-api-staging` then `aeci-web-staging` via `wrangler-action`, passing `--var COMMIT_SHA:${{ github.sha }} --var DEPLOYED_AT:<shared timestamp>` per the AGENTS.md non-negotiable.
 4. Smoke test `https://staging.aecintegrations.com/api/health` with Cloudflare Access headers; then via `scripts/verify-version.sh` poll until **both** `/api/version` (API Worker) and `/_version` (SSR Worker, AECI-92) report the workflow's commit SHA (60-second budget). `/api/version` is proxied raw to the API Worker, so on its own it can't catch a stale SSR deploy.
 
 **When to press it:**
@@ -488,7 +488,7 @@ What happens, in order:
 - **Pre-promotion checks (unattended, ~2 min)** — `pre-promotion-checks` job. First it refuses a run not dispatched from `main`. GitHub runs the workflow file at the dispatched ref, so another branch could carry an old gate. Then it picks the commit: a blank `commit_sha` resolves to the SHA both demo Workers report, and a pasted one must be a full 40-char lowercase hex SHA (a short SHA, a branch name, or an uppercased SHA is rejected here rather than failing further down). Later steps and the deploy job read the chosen SHA from the job's `sha` output. It then runs `scripts/require-secrets.sh` (refuses to promote — **before** the approval gate — if a required prod secret is missing), then via `scripts/verify-version.sh` asserts the **demo** SHA matches the chosen SHA on **both** `demo.aecintegrations.com/api/version` (API Worker) and `/_version` (SSR Worker, AECI-92) — demo is behind Cloudflare Access since 2026-10-29 (AECI-1530), so the service-token headers are required — refusing to continue unless both match. `/api/version` is proxied raw to the API Worker, so on its own it can't catch a stale SSR deploy. Last, it writes the approver's summary: production's current SHA (best-effort, `unknown` if unreadable), the chosen SHA, and a compare link.
 - **Approval pause** — the `deploy-prod-workers` job enters the `production` GH Environment, whose required reviewer is Chris (AECI-1239). It blocks **before any mutation** (queue/D1/deploy) and the UI shows "Waiting for review" until Chris approves. Rejecting it, or letting it time out, ships nothing.
 - **After approval (~5 min)** — provisions the prod scheduled-job queues, then applies the **app DB migrations to Cloudflare D1** (`wrangler d1 migrations apply aeci-app-production --remote`), reconciles the D1 taxonomy seed (`wrangler d1 execute … --file=seed/taxonomy.sql`), and purges the taxonomy cache tags. This is the **only** data migration: the app DB is D1 (ADR 0016) and auth is the single shared Supabase project (ADR 0017) whose auth-only baseline is maintained out of band, so the promote touches **no** Supabase Postgres — there is no pg_dump → R2 snapshot, no `supabase db push`, no drift/RLS gate (mirrors `promote-to-demo.yml`, the post-D1 template — AECI-256/278).
-- **Worker deploys** — API first (`aeci-api-production`), SSR second (`aeci-web-production`). Each `wrangler deploy` line passes `--var COMMIT_SHA:${{ needs.pre-promotion-checks.outputs.sha }} --var DEPLOYED_AT:<shared timestamp>` per the CLAUDE.md non-negotiable, then pushes the Worker runtime secrets.
+- **Worker deploys** — API first (`aeci-api-production`), SSR second (`aeci-web-production`). Each `wrangler deploy` line passes `--var COMMIT_SHA:${{ needs.pre-promotion-checks.outputs.sha }} --var DEPLOYED_AT:<shared timestamp>` per the AGENTS.md non-negotiable, then pushes the Worker runtime secrets.
 - **Deploy marker + smoke** — the PostHog marker (`scripts/ci/posthog-deploy-marker.sh`, AECI-640), best-effort — a project annotation plus a queryable `deployment` event carrying `env`/`service`/`version`/`deploy_kind`. The prod rollback path emits a PostHog marker too, with `deploy_kind: auto_rollback`. Then via `scripts/verify-version.sh` + `scripts/verify-health.sh` polls until **both** `https://www.aecintegrations.com/api/version` (API Worker) and `/_version` (SSR Worker, AECI-92) report `sha: "<input>"` **and** `/api/health` is `db:ok`. (It polled the internal `prod.aecintegrations.com` until AECI-807 retired that hostname; the smoke step still passes the Access service-token headers, which are inert on a public host and mean re-gating production behind Access would need no workflow change.) Fails after a 60-second budget; a smoke failure auto-rolls-back both Workers.
 - **Crawler check** (AECI-840) — after the Algolia steps, `scripts/check-ssr-listings.sh https://www.aecintegrations.com` asks whether five listing pages ship product links in the raw HTML. Exit 1 fails the promote at once. Exit 2 (a page never answered) is retried 3 times first. It does **not** trigger the auto-rollback. `CICD_PLAN.md` §9.2.
 
@@ -658,6 +658,10 @@ A healthy binding logs `env.API (aeci-api) … local [connected]` and the
 curl returns `{"ok":true,"db":"ok",…}`. A broken one returns the raw string
 `Worker "aeci-api" not found. Make sure it is running locally.` — note
 that is **not** JSON, which is itself the tell.
+
+If the string names `"dev-registry-proxy"` instead of `"aeci-api"`, the registry is fine. That
+one followed a `workerd` crash restart on wrangler older than 4.156. A restart clears it, but
+the registry was not the cause. See [`local-dev.md`](./local-dev.md) §3.2a (AECI-2066).
 
 **Fix.** Kill the pair, clear this workspace's registry, and restart:
 
@@ -1001,11 +1005,106 @@ at the provider callback. So a 302 here does not prove your port is allow-listed
 
 No Worker deploy is needed — it's project config, not a Worker secret. Verify from
 `/auth/login` on any origin already in the redirect allow-list (e.g. `localhost:8788`
-or staging): "Continue with Google" should now reach the Google consent screen and
+or staging): "Sign in with Google" should now reach the Google consent screen and
 land back on `/auth/callback` with a session (watch `aeci.auth.signin{method:google}`
 in PostHog, per `docs/OBSERVABILITY.md`). If it still 400s with "provider is not
 enabled", the toggle didn't save or `SUPABASE_URL` is pointed at a different project
 than the one you edited.
+
+## Deployed Supabase Auth: Microsoft and LinkedIn providers (dashboard)
+
+> **Status, 2026-12-03 (AECI-2251, AECI-2252).** Both providers are **on** in the shared
+> project. `provider=linkedin_oidc` and `provider=azure` both returned 302 on 2026-12-03.
+> Azure redirects to `login.microsoftonline.com/common`. Microsoft publisher verification
+> is **not yet done**: Entra answered "temporary problem with the service" on 2026-12-03,
+> so the consent screen still shows the app as unverified until it is retried.
+
+The login page offers Microsoft, LinkedIn and Google (`docs/AUTH_AND_RLS.md` §3.1c).
+Like Google, both new providers live in the Supabase dashboard of the one shared
+project (ADR 0017), not in `supabase/config.toml`. The `[auth.external.azure]` and
+`[auth.external.linkedin_oidc]` blocks in `config.toml` are disabled and exist only for
+the local stack. Turning a provider on in the dashboard turns it on for every
+environment at once. A button whose provider is off fails before any redirect with the
+same 400 as the Google section above.
+
+### Microsoft Entra app registration
+
+Register one app in the Microsoft Entra admin center (App registrations → New
+registration), owned by The WBS Project tenant.
+
+1. **Supported account types:** "Accounts in any organizational directory and personal
+   Microsoft accounts". Work accounts and personal accounts both need to sign in.
+2. **Redirect URI:** platform **Web**, exactly
+   `https://ktuhnlypztujpsseujzx.supabase.co/auth/v1/callback`. For a local Supabase
+   stack also add `http://127.0.0.1:54321/auth/v1/callback`.
+3. **Token configuration → optional claims.** Add `email` and `xms_edov` on the **ID
+   token**, and `xms_edov` on the **access token**. `xms_edov` says whether Microsoft
+   has verified the email. Without it Supabase treats any email Microsoft returns as
+   verified. Microsoft lets a tenant admin set an email that was never verified, so
+   this is the nOAuth account-takeover path: a stranger's unverified address is linked
+   onto an existing account that uses the same address. Do not skip this step.
+4. **API permissions:** Microsoft Graph delegated `openid`, `profile` and `email`. The
+   default `User.Read` can be removed, because the sign-in requests only the three scopes
+   above and we read no Graph data. If the first real Microsoft sign-in fails after its
+   removal, add it back and record why here.
+5. **Publisher verification.** Enroll in the Microsoft AI Cloud Partner Program, verify
+   `aecintegrations.com` in the tenant, set it as the app's publisher domain, then mark
+   the publisher verified with the Partner Global Account (PGA) ID. Without it the
+   consent screen says "Unverified", and tenants that allow only verified publishers
+   block the sign-in outright.
+6. **Client secret.** Create one with a 12-month lifetime and copy the **Value** at once
+   (it is shown once). Rotate with two slots: create the new secret while the old one
+   is still valid, paste the new Value into Supabase, verify a Microsoft sign-in, then
+   delete the old secret. Put a reminder in the calendar one month before expiry.
+
+| Secret | Expires | Rotation owner | Last rotated |
+|---|---|---|---|
+| Microsoft client secret | 2027-12-03 (created 2026-12-03, 12 months). Renewal: AECI-2357, due 2027-11-13 | Chris | 2026-12-03 (first secret) |
+
+An expired secret turns Microsoft sign-in off with no deploy and no alert on the
+secret itself. It shows as a spike of `aeci.auth.signin{method:microsoft,reason:provider_failed}`
+(`docs/runbooks/alerts.md`, "Auth sign-in error-rate spike").
+
+### LinkedIn app
+
+1. Create the app at the LinkedIn developer portal on **The WBS Project company page**.
+   A page admin must verify the link between the app and the page.
+2. Products tab: add **Sign In with LinkedIn using OpenID Connect**.
+3. Auth tab: Authorized redirect URL
+   `https://ktuhnlypztujpsseujzx.supabase.co/auth/v1/callback`. Privacy policy URL
+   `https://www.aecintegrations.com/legal/privacy`.
+4. Scopes: `openid profile email` only. Ask for nothing else.
+5. A member can revoke access at Settings › Data privacy › Other applications ›
+   Permitted services. Their next sign-in asks for consent again.
+
+### Supabase dashboard
+
+`ktuhnlypztujpsseujzx` → **Authentication → Providers**:
+
+- **Azure:** enable, paste the Entra **Application (client) ID** and the secret
+  **Value**. Leave **Azure Tenant URL blank**, which means the `common` endpoint
+  (work and personal accounts). A tenant-specific URL would lock out everyone else.
+- **LinkedIn (OIDC):** enable, paste the LinkedIn **Client ID** and **Client Secret**.
+- Leave "Allow users without an email" **off** on both. A sign-in that shares no email
+  must fail with `provider_failed`, because the account is keyed on the email.
+
+**Verifying without a browser.** Same request as the Google section, with the provider
+changed. A 302 means the provider is on. A 400 "provider is not enabled" means it is off.
+
+```bash
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' \
+  "https://ktuhnlypztujpsseujzx.supabase.co/auth/v1/authorize?provider=azure&redirect_to=http%3A%2F%2Flocalhost%3A8790%2Fauth%2Fcallback&apikey=$(grep '^SUPABASE_ANON_KEY=' apps/web/.dev.vars | cut -d= -f2-)"
+```
+
+For LinkedIn use `provider=linkedin_oidc` in the same URL. Then try the button on
+`/auth/login`: "Sign in with Microsoft" or "Sign in with LinkedIn" should reach the
+provider's consent screen and land back on `/auth/callback` with a session. Watch
+`aeci.auth.signin{method:microsoft}` or `{method:linkedin}` in PostHog.
+
+| Provider | Result | Date |
+|---|---|---|
+| `linkedin_oidc` | 302, on | 2026-12-03 |
+| `azure` | 302, on | 2026-12-03 |
 
 ## Secrets
 
@@ -1947,7 +2046,7 @@ Cross-references:
 - [`docs/CICD_PLAN.md`](./CICD_PLAN.md) — the canonical CI/CD plan (this file is its operational companion).
 - [`docs/access.md`](./access.md) — Cloudflare Access setup and service-token rotation.
 - [`docs/migrations.md`](./migrations.md) — D1/Drizzle migration workflow (§0); the legacy Supabase-CLI body is auth-project-only history.
-- [`CLAUDE.md`](../CLAUDE.md) — non-negotiable constraints (Drizzle over the D1 binding, `nodejs_compat` scope, `--var COMMIT_SHA` mandate, etc.).
+- [`AGENTS.md`](../AGENTS.md) — non-negotiable constraints (Drizzle over the D1 binding, `nodejs_compat` scope, `--var COMMIT_SHA` mandate, etc.).
 
 ## Logo storage deployment (AECI-955)
 

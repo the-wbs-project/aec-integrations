@@ -302,7 +302,7 @@ AECI-940 adds every "new" code to `AdminNoteCodeSchema` too, so the vendor set s
 
 ### 5.4 Design — wireframes first (decision 9) — AECI-939
 
-Before any component is written: `/impeccable critique` of the existing portal for the baseline, then a Mobbin search for the anchor site of *this* surface (an analytics or performance dashboard inside a B2B product that reads restrained and evidence-first), recorded on AECI-939 under the Anchor-Site Rule. Wireframes for sections 1–7 and every §5.3 state, on desktop and a narrow viewport, reviewed by the operator before AECI-941 starts. Design work then runs the `CLAUDE.md` design checklist: build via Impeccable, `npx impeccable detect` against the running route (never a file path), axe locally, light theme only.
+Before any component is written: `/impeccable critique` of the existing portal for the baseline, then a Mobbin search for the anchor site of *this* surface (an analytics or performance dashboard inside a B2B product that reads restrained and evidence-first), recorded on AECI-939 under the Anchor-Site Rule. Wireframes for sections 1–7 and every §5.3 state, on desktop and a narrow viewport, reviewed by the operator before AECI-941 starts. Design work then runs the `AGENTS.md` design checklist: build via Impeccable, `npx impeccable detect` against the running route (never a file path), axe locally, light theme only.
 
 ### 5.5 Accessibility and i18n
 
@@ -386,7 +386,7 @@ Amend `STAGE_2_5_SPEC.md` §7.1 point 5 in the same PR so the prohibition it sta
 | AECI-940 | `API_CONTRACTS.md` §6.14, `AUTH_AND_RLS.md` §4 (the capability consumer), `DATABASE_SCHEMA.md` §9.7 "Read by" list and the `admin-classification.ts` docblock (the window class filter, §2.2), the `AdminNoteCodeSchema` table for the §4.4 codes it adds |
 | AECI-941 | `STAGE_2_VENDOR_PORTAL_SPEC.md` §6 (an as-built subsection), `DESIGN.md` (the surface entry and its anchor site), `docs/design/LESSONS.md` |
 | AECI-942 | `privacy-policy.md`, `/methodology` content, `STAGE_2_5_SPEC.md` §7.1 |
-| all | this document's as-built subsections; `CLAUDE.md` source-of-truth row if the description changes |
+| all | this document's as-built subsections; `AGENTS.md` source-of-truth row if the description changes |
 
 ## 10. Cross-references
 

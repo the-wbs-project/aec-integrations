@@ -5,7 +5,7 @@
  * Angular. The Worker entry (`server.ts`) imports `createApp` from here and
  * supplies the Angular renderer.
  *
- * Two contracts pinned in `CLAUDE.md` and `docs/CACHE_STRATEGY.md` govern this
+ * Two contracts pinned in `AGENTS.md` and `docs/CACHE_STRATEGY.md` govern this
  * module. Get either wrong and the production edge cache breaks in ways that are
  * hard to detect from staging:
  *

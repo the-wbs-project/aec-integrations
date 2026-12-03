@@ -5,7 +5,7 @@
  * email lookup (injected).
  */
 
-import type { CachePurgeMessage } from '@aeci/shared';
+import { WITHDRAWN_REVIEW_REJECTION_REASON, type CachePurgeMessage } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,6 +29,7 @@ import {
   sendReviewApprovedEmail,
   sendReviewRejectedEmail,
   sendReviewRemovedEmail,
+  sendReviewWithdrawnEmail,
   sendVendorReviewPublishedEmail,
 } from '../lib/email';
 import type { DbFactory } from '../lib/handler-utils';
@@ -48,6 +49,7 @@ vi.mock('../lib/email', async (importOriginal) => ({
   sendReviewRejectedEmail: vi.fn(() => Promise.resolve('sent')),
   // AECI-2331: the removal email.
   sendReviewRemovedEmail: vi.fn(() => Promise.resolve('sent')),
+  sendReviewWithdrawnEmail: vi.fn(() => Promise.resolve('sent')),
   // AECI-1180: the owning vendors' notice. Never a real Resend call.
   sendVendorReviewPublishedEmail: vi.fn(() => Promise.resolve('sent')),
 }));
@@ -61,6 +63,7 @@ beforeEach(async () => {
   vi.mocked(sendReviewApprovedEmail).mockClear();
   vi.mocked(sendReviewRejectedEmail).mockClear();
   vi.mocked(sendReviewRemovedEmail).mockClear();
+  vi.mocked(sendReviewWithdrawnEmail).mockClear();
   vi.mocked(sendVendorReviewPublishedEmail).mockClear();
   t = await makeTestDb();
   await t.db.insert(profiles).values([{ id: ADMIN, role: 'admin' }, { id: REVIEWER }]);
@@ -602,6 +605,7 @@ describe('PATCH /api/admin/reviews/:id — owning-vendor notifications (AECI-118
     const expected = {
       kind: 'review',
       id: expect.any(String),
+      event: 'published',
       review_id: u(11),
       product: { slug: 'revit', name: 'Revit' },
       review_title: 'T',
@@ -1025,5 +1029,477 @@ describe('PATCH /api/admin/reviews/:id — a banned reviewer (AECI-2232)', () =>
     );
     const body = (await res.json()) as { data: Array<{ author_banned?: boolean }> };
     expect(body.data[0]!.author_banned).toBe(true);
+  });
+});
+
+describe("PATCH /api/admin/reviews/:id — withdraw at the reviewer's request (AECI-2339)", () => {
+  const VENDOR = u(220);
+  const UNCLAIMED_NEIGHBOUR = u(221);
+
+  async function withdraw(id: string, note = 'Support ticket 4127') {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const env: Env = {
+      ...TEST_ENV,
+      CACHE_PURGE_QUEUE: { send } as unknown as Env['CACHE_PURGE_QUEUE'],
+    };
+    const execCtx = fakeExecutionContext();
+    const res = await moderateApp().request(
+      `/api/admin/reviews/${id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'withdraw', rejection_reason: note }),
+        headers: { 'content-type': 'application/json' },
+      },
+      env,
+      execCtx,
+    );
+    await Promise.all(vi.mocked(execCtx.waitUntil).mock.calls.map((c) => c[0]));
+    return { res, send };
+  }
+
+  async function seedApproved(id: string) {
+    await seedReview(id, 'pending');
+    expect((await patch(id, { action: 'approve' })).status).toBe(200);
+    vi.mocked(sendReviewApprovedEmail).mockClear();
+    vi.mocked(sendVendorReviewPublishedEmail).mockClear();
+  }
+
+  async function seedOwner() {
+    await t.db.insert(vendors).values([
+      { id: VENDOR, slug: 'autodesk', companyName: 'Autodesk' },
+      { id: UNCLAIMED_NEIGHBOUR, slug: 'other', companyName: 'Other' },
+    ]);
+    await t.db
+      .insert(productVendors)
+      .values({ productId: u(1), vendorId: VENDOR, isPrimary: true });
+  }
+
+  const withdrawnFeedRows = async () =>
+    (await t.db.select().from(auditLog)).filter(
+      (a) =>
+        a.action === 'notification.sent' &&
+        (a.metadata as { notificationId?: string } | null)?.notificationId ===
+          'portal-review-withdrawn',
+    );
+
+  it('withdraws a published review: own status and stamp, audit, counts, purge, vendor row, confirmation email', async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    expect((await t.db.select().from(products))[0]!.reviewCount).toBe(1);
+
+    const { res, send } = await withdraw(u(11), '  Support ticket 4127  ');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      review: { status: string; withdrawal_note: string; withdrawn_at: string };
+    };
+    expect(body.review.status).toBe('withdrawn');
+    expect(body.review.withdrawal_note).toBe('Support ticket 4127');
+
+    const [row] = await t.db.select().from(reviews);
+    expect(row).toMatchObject({
+      status: 'withdrawn',
+      withdrawnAt: body.review.withdrawn_at,
+      withdrawalNote: 'Support ticket 4127',
+      // A withdrawal is not a removal: the removal columns stay empty.
+      removedAt: null,
+      removalReason: null,
+    });
+
+    const actions = (await t.db.select().from(auditLog)).map((a) => a.action);
+    expect(actions).toContain('review.withdrawn');
+    expect(actions).not.toContain('review.removed');
+    const audit = (await t.db.select().from(auditLog)).find((a) => a.action === 'review.withdrawn');
+    expect(audit!.metadata).toEqual({
+      source: 'admin-moderation',
+      product_id: u(1),
+      from_status: 'approved',
+      withdrawal_note: 'Support ticket 4127',
+    });
+    const [wf] = await t.db.select().from(workflowInstances);
+    expect(wf).toMatchObject({ currentState: 'withdrawn', finalOutcome: 'approved' });
+    expect(
+      (await t.db.select().from(workflowTransitions)).map((tr) => [tr.fromState, tr.toState]),
+    ).toEqual([
+      ['pending', 'approved'],
+      ['approved', 'withdrawn'],
+    ]);
+
+    const [product] = await t.db.select().from(products);
+    expect(product!.reviewCount).toBe(0);
+    expect(product!.ratingOverallAvg).toBeNull();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0] as CachePurgeMessage).toEqual({
+      tags: ['product:revit'],
+      source: 'moderation',
+    });
+
+    // One feed row, to the company that claimed the product, none to anyone else.
+    const feed = await withdrawnFeedRows();
+    expect(feed).toHaveLength(1);
+    expect(feed[0]).toMatchObject({ vendorId: VENDOR, entityType: 'review', entityId: u(11) });
+    expect(feed[0]!.metadata).toMatchObject({ kind: 'review', event: 'withdrawn' });
+
+    expect(sendReviewRemovedEmail).not.toHaveBeenCalled();
+    expect(sendReviewWithdrawnEmail).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendReviewWithdrawnEmail).mock.calls[0]![1]).toEqual({
+      to: 'rev@example.com',
+      productName: 'Revit',
+      reviewTitle: 'T',
+      wasPublished: true,
+      dedupeKey: `review-withdrawn:${u(11)}`,
+      entity: { type: 'review', id: u(11) },
+    });
+  });
+
+  it('withdraws a review still in moderation: no recompute, no purge, no vendor row', async () => {
+    await seedOwner();
+    await seedReview(u(11), 'pending');
+    // The submit route opens the instance; mirror it so the close is exercised.
+    await t.db.insert(workflowInstances).values({
+      id: u(500),
+      workflowType: 'review_moderation',
+      entityId: u(11),
+      currentState: 'pending',
+    });
+    const { res, send } = await withdraw(u(11));
+    expect(res.status).toBe(200);
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('withdrawn');
+    expect(send).not.toHaveBeenCalled();
+    expect(await withdrawnFeedRows()).toHaveLength(0);
+    const [wf] = await t.db.select().from(workflowInstances);
+    expect(wf).toMatchObject({ currentState: 'withdrawn', finalOutcome: 'cancelled' });
+    expect(wf!.completedAt).not.toBeNull();
+    expect(vi.mocked(sendReviewWithdrawnEmail).mock.calls[0]![1].wasPublished).toBe(false);
+  });
+
+  it('writes the audit row, the transition and the vendor row in the SAME batch as the update', async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    const batches: string[][] = [];
+    const spying = wrappedFactory(t.factory, async (_attempt, run, stmts) => {
+      batches.push(
+        (stmts as unknown as Array<{ toSQL: () => { sql: string } }>).map((st) => st.toSQL().sql),
+      );
+      return run();
+    });
+    const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
+    a.onError(errorHandler());
+    a.use('*', async (c, next) => {
+      c.set('auth', {
+        userId: ADMIN,
+        email: undefined,
+        role: 'admin',
+        vendorId: null,
+        entitlementTier: 'unclaimed',
+        entitlement: null,
+      });
+      await next();
+    });
+    a.patch('/api/admin/reviews/:id', createModerateReviewHandler(spying, emails));
+    const res = await a.request(
+      `/api/admin/reviews/${u(11)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'withdraw', rejection_reason: 'Ticket 1' }),
+        headers: { 'content-type': 'application/json' },
+      },
+      TEST_ENV,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(200);
+    expect(batches).toHaveLength(1);
+    const [batch] = batches;
+    expect(batch![0]).toMatch(/^update "reviews"/);
+    expect(batch![1]).toMatch(/changes\(\)/);
+    // The withdraw audit row plus the one vendor feed row.
+    expect(batch!.filter((q) => /^insert into "audit_log"/.test(q))).toHaveLength(2);
+    expect(batch!.some((q) => /^update "workflow_instances"/.test(q))).toBe(true);
+    expect(batch!.some((q) => /^insert into "workflow_transitions"/.test(q))).toBe(true);
+    // The counts commit with the withdrawal, last, after the no-pending guard.
+    expect(batch!.at(-1)).toMatch(/^update "products"/);
+    expect(batch!.at(-2)).toMatch(/review-children-pending/);
+  });
+
+  it('a failed batch leaves the review published, sends nothing and purges nothing', async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    const failing = wrappedFactory(t.factory, async () => {
+      throw new Error('D1_ERROR: storage reset');
+    });
+    const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
+    a.onError(errorHandler());
+    a.use('*', async (c, next) => {
+      c.set('auth', {
+        userId: ADMIN,
+        email: undefined,
+        role: 'admin',
+        vendorId: null,
+        entitlementTier: 'unclaimed',
+        entitlement: null,
+      });
+      await next();
+    });
+    a.patch('/api/admin/reviews/:id', createModerateReviewHandler(failing, emails));
+    const send = vi.fn();
+    const res = await a.request(
+      `/api/admin/reviews/${u(11)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'withdraw', rejection_reason: 'Ticket 1' }),
+        headers: { 'content-type': 'application/json' },
+      },
+      { ...TEST_ENV, CACHE_PURGE_QUEUE: { send } as unknown as Env['CACHE_PURGE_QUEUE'] },
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(500);
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('approved');
+    expect((await t.db.select().from(products))[0]!.reviewCount).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendReviewWithdrawnEmail).not.toHaveBeenCalled();
+    // A retry then works: nothing was half-done.
+    expect((await withdraw(u(11))).res.status).toBe(200);
+  });
+
+  it("rejects the review's pending update and pending reply in the same batch", async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    const now = '2026-12-03T00:00:00.000Z';
+    await t.db.insert(reviewUpdates).values({
+      id: u(410),
+      reviewId: u(11),
+      body: 'Pending update.',
+      status: 'pending',
+    });
+    await t.db.insert(reviewResponses).values({
+      id: u(411),
+      reviewId: u(11),
+      vendorId: VENDOR,
+      body: 'Pending reply.',
+      status: 'pending',
+      updatedAt: now,
+    });
+
+    expect((await withdraw(u(11))).res.status).toBe(200);
+
+    const [update] = await t.db.select().from(reviewUpdates);
+    expect(update).toMatchObject({
+      status: 'rejected',
+      rejectionReason: WITHDRAWN_REVIEW_REJECTION_REASON,
+    });
+    const [reply] = await t.db.select().from(reviewResponses);
+    expect(reply).toMatchObject({
+      status: 'rejected',
+      rejectionReason: WITHDRAWN_REVIEW_REJECTION_REASON,
+    });
+    const audits = await t.db.select().from(auditLog);
+    expect(audits.map((x) => x.action)).toEqual(
+      expect.arrayContaining(['review_update.rejected', 'review_response.rejected']),
+    );
+    // The reply's vendor is told it was declined, with the stored reason.
+    const replyNotice = audits.find(
+      (x) =>
+        x.action === 'notification.sent' &&
+        (x.metadata as { kind?: string } | null)?.kind === 'review_response',
+    );
+    expect(replyNotice!.metadata).toMatchObject({
+      event: 'rejected',
+      reason: WITHDRAWN_REVIEW_REJECTION_REASON,
+    });
+  });
+
+  it('a pending update that lands after the read aborts the withdrawal with 409', async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    const racing = wrappedFactory(t.factory, async (_attempt, run) => {
+      await t.db.insert(reviewUpdates).values({
+        id: u(412),
+        reviewId: u(11),
+        body: 'Late update.',
+        status: 'pending',
+      });
+      return run();
+    });
+    const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
+    a.onError(errorHandler());
+    a.use('*', async (c, next) => {
+      c.set('auth', {
+        userId: ADMIN,
+        email: undefined,
+        role: 'admin',
+        vendorId: null,
+        entitlementTier: 'unclaimed',
+        entitlement: null,
+      });
+      await next();
+    });
+    a.patch('/api/admin/reviews/:id', createModerateReviewHandler(racing, emails));
+    const res = await a.request(
+      `/api/admin/reviews/${u(11)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'withdraw', rejection_reason: 'Ticket 1' }),
+        headers: { 'content-type': 'application/json' },
+      },
+      TEST_ENV,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(409);
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('approved');
+    expect((await t.db.select().from(reviewUpdates))[0]!.status).toBe('pending');
+    expect(sendReviewWithdrawnEmail).not.toHaveBeenCalled();
+  });
+
+  it('requires a note', async () => {
+    await seedApproved(u(11));
+    for (const body of [{ action: 'withdraw' }, { action: 'withdraw', rejection_reason: '  ' }]) {
+      expect((await patch(u(11), body)).status).toBe(400);
+    }
+    expect((await t.db.select().from(reviews))[0]!.status).toBe('approved');
+  });
+
+  it('refuses a rejected, removed or withdrawn review, and a withdrawn review is final', async () => {
+    await seedReview(u(11), 'rejected');
+    expect((await withdraw(u(11))).res.status).toBe(422);
+
+    // One review per reviewer and product, so clear the slot between cases.
+    await t.db.delete(reviews);
+    await seedApproved(u(12));
+    expect((await patch(u(12), { action: 'remove', rejection_reason: 'Breach.' })).status).toBe(
+      200,
+    );
+    expect((await withdraw(u(12))).res.status).toBe(422);
+
+    await t.db.delete(reviews);
+    await seedApproved(u(13));
+    expect((await withdraw(u(13))).res.status).toBe(200);
+    for (const body of [
+      { action: 'approve' },
+      { action: 'reject', rejection_reason: 'x' },
+      { action: 'remove', rejection_reason: 'x' },
+      { action: 'withdraw', rejection_reason: 'again' },
+    ]) {
+      const res = await patch(u(13), body);
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        'INVALID_STATE_TRANSITION',
+      );
+    }
+  });
+
+  it('two admins withdrawing at once: the loser rolls back and answers 409', async () => {
+    await seedApproved(u(11));
+    const original = t.db.batch.bind(t.db);
+    let releaseFirst!: () => void;
+    const firstMayRun = new Promise<void>((resolve) => (releaseFirst = resolve));
+    let calls = 0;
+    const spy = vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: never) => {
+      calls++;
+      if (calls === 1) {
+        await firstMayRun;
+        return original(stmts);
+      }
+      try {
+        return await original(stmts);
+      } finally {
+        releaseFirst();
+      }
+    }) as never);
+    const results = await Promise.all([
+      patch(u(11), { action: 'withdraw', rejection_reason: 'First.' }),
+      patch(u(11), { action: 'withdraw', rejection_reason: 'Second.' }),
+    ]);
+    spy.mockRestore();
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(
+      (await t.db.select().from(auditLog)).filter((a) => a.action === 'review.withdrawn'),
+    ).toHaveLength(1);
+    expect(sendReviewWithdrawnEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the review, its reply and its update off the public list, and keeps them', async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    const now = '2026-12-03T00:00:00.000Z';
+    await t.db.insert(reviewResponses).values({
+      id: u(400),
+      reviewId: u(11),
+      vendorId: VENDOR,
+      body: 'Thanks for the review.',
+      status: 'published',
+      publishedAt: now,
+    });
+    await t.db.insert(reviewUpdates).values({
+      id: u(401),
+      reviewId: u(11),
+      body: 'Six months on.',
+      status: 'approved',
+      publishedAt: now,
+    });
+    const read = async () => {
+      const a = new Hono<{ Bindings: Env }>();
+      a.onError(errorHandler());
+      a.get('/api/products/:slug/reviews', createProductReviewsListHandler(t.factory));
+      const res = await a.request(
+        '/api/products/revit/reviews',
+        {},
+        TEST_ENV,
+        fakeExecutionContext(),
+      );
+      return JSON.stringify(await res.json());
+    };
+    expect(await read()).toContain('Six months on.');
+    expect((await withdraw(u(11))).res.status).toBe(200);
+    const after = await read();
+    expect(after).not.toContain(u(11));
+    expect(after).not.toContain('Thanks for the review.');
+    expect(after).not.toContain('Six months on.');
+    expect(await t.db.select().from(reviewResponses)).toHaveLength(1);
+    expect(await t.db.select().from(reviewUpdates)).toHaveLength(1);
+  });
+
+  it('the claiming vendor reads a withdrawn notice on GET /api/vendor/notifications', async () => {
+    await seedOwner();
+    await seedApproved(u(11));
+    expect((await withdraw(u(11))).res.status).toBe(200);
+    const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
+    a.onError(errorHandler());
+    a.use('*', async (c, next) => {
+      c.set('auth', {
+        userId: ADMIN,
+        email: undefined,
+        role: 'vendor_admin',
+        vendorId: VENDOR,
+        entitlementTier: 'unclaimed',
+        entitlement: null,
+      });
+      await next();
+    });
+    a.get('/api/vendor/notifications', createListVendorNotificationsHandler(t.factory));
+    const res = await a.request('/api/vendor/notifications', {}, TEST_ENV, fakeExecutionContext());
+    const { notifications } = (await res.json()) as {
+      notifications: Array<{ kind: string; event?: string }>;
+    };
+    expect(notifications.map((n) => [n.kind, n.event])).toEqual([
+      ['review', 'withdrawn'],
+      ['review', 'published'],
+    ]);
+  });
+
+  it('lists withdrawn reviews under ?status=withdrawn with the date and the note', async () => {
+    await seedApproved(u(11));
+    await withdraw(u(11), 'Ticket 9');
+    const res = await listApp().request(
+      '/api/admin/reviews?status=withdrawn',
+      {},
+      TEST_ENV,
+      fakeExecutionContext(),
+    );
+    const body = (await res.json()) as {
+      total: number;
+      data: Array<{ id: string; withdrawal_note: string; withdrawn_at: string | null }>;
+    };
+    expect(body.total).toBe(1);
+    expect(body.data[0]).toMatchObject({ id: u(11), withdrawal_note: 'Ticket 9' });
+    expect(body.data[0]!.withdrawn_at).not.toBeNull();
   });
 });

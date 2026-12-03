@@ -6,9 +6,9 @@
  * `STAGE_2_5_SPEC.md` §12.2) offers a field only while the stored value is what a vendor
  * saved. The brand asset removal job (`lib/brand-asset-removal.ts`, §11, ADR 0051) deletes
  * a vendor's replaced uploads after its claim ends. Both used to read only the audit
- * history, which the four-year prune (ADR 0058) empties from late 2030. Both still read it
- * too, until the backfill in `scripts/ops/2026-12-vendor-provenance-backfill/` has run on
- * every tier. Dropping that half is the follow-up.
+ * history, which the four-year prune (ADR 0058) empties from late 2030. The backfill in
+ * `scripts/ops/2026-12-vendor-provenance-backfill/` filled both stores on every tier, and
+ * the audit half of each reader is gone (AECI-2333).
  *
  * - `products.vendor_authored_hashes` maps a column name to the SHA-256 of the value the
  *   last vendor save put there. It holds no copy of the text. A field is the vendor's while

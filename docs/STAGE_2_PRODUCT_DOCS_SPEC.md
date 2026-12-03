@@ -269,7 +269,7 @@ sidebar toggle, with disjoint URL spaces.
 │  ├─ writing-a-review               — dual reviews: product quality vs onboarding experience
 │  └─ requests-and-corrections       — requesting an integration, correcting a listing
 ├─ account/                          — SHIPPED (AECI-1250), indexable
-│  ├─ signing-in                     — magic link + Google, common failure modes, an expired session
+│  ├─ signing-in                     — magic link + Microsoft, LinkedIn and Google, common failure modes, an expired session
 │  └─ your-data                      — links /legal/privacy; deletion/erasure path
 └─ faq                               — AECI-1254 (Stage 2.5 since 2026-10-13): seeded from real pilot-vendor questions, not invented
 ```

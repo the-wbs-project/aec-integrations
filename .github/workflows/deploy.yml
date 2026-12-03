@@ -146,6 +146,8 @@ concurrency:
 # Least privilege. Every job here only checks out code, so the default is
 # read-only contents. Jobs that need more grant it themselves:
 #   changes  pull-requests: read, for dorny/paths-filter's PR file list.
+#   lint-and-types  actions: read, for the push-only AI attribution scan's
+#                   last-successful-run lookup.
 # Artifacts and actions/cache use the runner's own runtime token, not
 # GITHUB_TOKEN, so they need no `actions` scope. Cloudflare and Supabase calls
 # use repo secrets, not GITHUB_TOKEN.
@@ -248,6 +250,10 @@ jobs:
   lint-and-types:
     name: Lint & typecheck
     runs-on: ubuntu-26.04
+    # `actions: read` lets the push-only attribution scan find the last successful run.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -266,7 +272,7 @@ jobs:
         run: node scripts/ci/lane-plan.mjs
       - run: pnpm install --frozen-lockfile
       # The lite branch is root `pnpm run lint` with only the per-package ESLint
-      # pass narrowed. The CLAUDE.md size gate, the NOTIFICATIONS.md drift check, the
+      # pass narrowed. The AGENTS.md size gate, the NOTIFICATIONS.md drift check, the
       # alerts.json runbook-pointer gate and the whole-repo Prettier check stay
       # unconditional because they are cheap.
       - name: Lint
@@ -278,7 +284,8 @@ jobs:
             pnpm run lint
             exit 0
           fi
-          node scripts/check-claude-md-size.mjs
+          node scripts/check-agents-md-size.mjs
+          node scripts/check-ai-attribution.mjs
           pnpm run docs:notifications:check
           node scripts/check-alert-runbook-pointers.mjs
           if [ -n "$LINT_FILTER" ]; then
@@ -286,6 +293,39 @@ jobs:
             pnpm "${FILTER[@]}" run lint
           fi
           pnpm run format:check
+      # AI attribution in a commit message (AGENTS.md "Git workflow"). A squash merge
+      # copies the PR body into the commit on `main`. `deploy-staging` needs this job,
+      # so a hit blocks the deploy. The scan covers every commit since the last
+      # SUCCESSFUL push run of this workflow, not just this push. A bad commit whose run
+      # failed is therefore re-scanned by every later push, so a clean follow-up push
+      # cannot carry it to staging. No earlier success, or a base off main's line,
+      # scans all of main's history (clean as of 2026-12-03).
+      #
+      # Recovery: main's history cannot be rewritten. Once the bad commit is judged
+      # acceptable, set the repo variable AI_ATTRIBUTION_SCAN_FROM to its SHA. The scan
+      # then starts after it. docs/CICD_PLAN.md "No AI attribution".
+      - name: No AI attribution in commit messages since the last successful push run
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCAN_FROM: ${{ vars.AI_ATTRIBUTION_SCAN_FROM }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet --unshallow origin "$GITHUB_REF"
+          base="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy.yml \
+            --branch main --event push --status success --limit 1 \
+            --json headSha --jq '.[0].headSha // empty')"
+          if [ -n "$base" ] && ! git merge-base --is-ancestor "$base" "$GITHUB_SHA" 2>/dev/null; then
+            echo "::warning::Last successful run $base is not on main's line. Scanning all history."
+            base=""
+          fi
+          if [ -n "$SCAN_FROM" ] && git merge-base --is-ancestor "$SCAN_FROM" "$GITHUB_SHA" 2>/dev/null; then
+            if [ -z "$base" ] || git merge-base --is-ancestor "$base" "$SCAN_FROM"; then
+              base="$SCAN_FROM"
+            fi
+          fi
+          if [ -n "$base" ]; then range="$base..$GITHUB_SHA"; else range="$GITHUB_SHA"; fi
+          node scripts/check-ai-attribution.mjs --commits "$range"
       # AECI-1689: a reminder, never a gate. An upcoming legal version more than 14 days
       # past its effective moment still waits for its bump-day cleanup. The site already
       # switched on the date, so nothing is wrong for readers. The script always exits 0

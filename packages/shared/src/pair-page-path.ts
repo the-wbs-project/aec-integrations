@@ -43,7 +43,7 @@ export function parsePairPagePath(path: string): PairPageSlugs | null {
  * Put two endpoint product ids into the stored order: the lower id first.
  *
  * The order is BINARY on the id (`<`), never `compareText` / `localeCompare`. An
- * id ordering is not an alphabetical display order, and CLAUDE.md keeps every
+ * id ordering is not an alphabetical display order, and AGENTS.md keeps every
  * id ordering `BINARY` so SQL (`min`/`max` in the backfill) and JS agree on it.
  *
  * When only one side resolved it goes in the first slot. Readers never rely on
