@@ -12,9 +12,8 @@ admin/connectors/managed-by-control.html 1
 admin/contests/contest-queue.html 4
 admin/email/email-activity.html 1
 admin/reindex/reindex-list.html 1
-admin/requests/license-release-queue.html 1
-admin/requests/product-request-queue.ts 1
-admin/requests/request-queue.html 1
+# Kept: the shared status filter toggles (aria-pressed segments) for the three request sections, moved here by AECI-1950.
+admin/requests/request-status-tabs.ts 1
 admin/review-responses/review-response-queue.html 1
 admin/review-updates/review-update-queue.html 1
 admin/reviews/review-queue.html 2
