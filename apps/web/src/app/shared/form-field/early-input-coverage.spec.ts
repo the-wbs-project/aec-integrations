@@ -103,6 +103,11 @@ const NON_CONSENT_BOXES: readonly { file: string; tag: string; why: string }[] =
     tag: 'row.checked',
     why: 'portal: taxonomy terms of a product',
   },
+  {
+    file: 'vendor/components/vendor-product-data-editor.ts',
+    tag: 'row.checked',
+    why: 'portal: the data a module or platform holds (AECI-2345)',
+  },
 ];
 
 /** The component's template: the inline one, plus its `templateUrl` file if any. */

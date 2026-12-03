@@ -3048,8 +3048,9 @@ they rest on:
 
 **Status:** partly built. Epic AECI-2340. Build issues anchor to the numbered subsections
 below. §14.16 maps them. AECI-2343 built the storage, the promote ingest, the admin link route
-and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). The rest is
-specified, not built.
+and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). AECI-2345 built
+the vendor edit of §14.7, less the AECi lock (see "As built" there). The rest is specified, not
+built.
 
 **Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
 page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The
@@ -3294,8 +3295,9 @@ validates and changes nothing.
 data_object_slugs: z.array(termSlug).max(DATA_OBJECT_VOCABULARY_SIZE).optional(),
 ```
 
-`DATA_OBJECT_VOCABULARY_SIZE` is new: the term count of the closed vocabulary, 27 today. The facet
-lists' cap of 10 is too small for a platform.
+`DATA_OBJECT_VOCABULARY_SIZE` is new: the term count of the closed vocabulary. A spec pins it to
+`docs/data-object-vocabulary.json`, so it moves with the vocabulary. The facet lists' cap of 10 is
+too small for a platform.
 
 - **It joins `FACETS` in `apps/api/src/routes/vendor.ts`,** as `trade_slugs` did. That brings the
   join rewrite, the AECI-1382 facet lock and the field-override path with it.
@@ -3312,10 +3314,40 @@ lists' cap of 10 is too small for a platform.
 - **Three refusals,** each a `400 VALIDATION_FAILED` with `field: 'data_object_slugs'`. A slug that
   is not in the vocabulary. On a module, a slug in its platform's list. A product with no family
 link.
+- **One exception to the last refusal** (orchestrator ruling on AECI-2345, 2026-12-03). An unlink
+  leaves the list stored (§14.7a). So a product with no family link may send `[]` while it still
+  stores a list, and the write clears it. A non-empty list, or `[]` with nothing stored, is still
+  refused.
 - **The vendor never sets the link.** A vendor that wants it changed sends a correction request
   through the existing queue (Listing Accuracy Policy, "Requesting a correction"). No new route.
 - **The portal editor shows a data-object picker on a module or a platform only.** A module's
   picker leaves out the platform's list and says why in one line.
+
+**As built (AECI-2345, 2026-12-03).** Three departures from the text above.
+
+- **It does not join `FACETS`.** `FACETS` entries are uniform term tables. They feed the taxonomy
+  count recompute, the browse-page purge tags, the recrawl list and the AECI-1382 lock. The data
+  list has alias resolution, family refusals and its own fence columns, and no browse page. So
+  `data_object_slugs` is its own block beside `FACETS` in `apps/api/src/routes/vendor.ts`, with the
+  same set-replacement semantics, the same pre-batch resolution and the same audit shape.
+- **The AECI-1382 lock does not cover the list yet.** §14.4 says an AECi correction writes it
+  through that lock. Adding it touches the admin corrections UI, the public caption and the vendor
+  notices, so it is a follow-up issue (AECI-2353), not part of this edit. Until then AECi corrects a list by
+  editing it in the review app and asking the vendor, or with a promote while the fence is open.
+- **The relation fields never name a hidden product another vendor owns** (security review on
+  AECI-2345). `module_of` and `modules` on `VendorProduct` list a related product only when the
+  public page would show it (`visibleProductWhere`) or the calling vendor owns it. A dropped
+  platform takes `platform_shared_data_objects` with it. The write's checks still read the hidden
+  relation, so a hidden platform's list still refuses a platform-wide term.
+- **Each refusal names its reason** in `details.reason`: `no_family`, `unknown` or
+  `platform_wide` (`DATA_OBJECT_LIST_REFUSAL_REASONS` in `packages/shared/src/api/product-relations.ts`).
+
+The portal puts the editor on its own product tab, "Data", shown only on a module or a platform.
+The tab also carries the read-only "Part of {platform}" line, with a correction link, or a
+platform's list of its modules. `VendorProduct` gains `data_object_slugs`, `module_of`, `modules`
+and `platform_shared_data_objects`, named as in §14.9 (`docs/API_CONTRACTS.md`, the vendor product
+PATCH). A module whose stored list holds a term its platform's list later gained seeds the editor
+without that term, so the next save drops it rather than answering `platform_wide`.
 
 #### 14.7a The admin link route
 

@@ -188,6 +188,10 @@ export const PRODUCT_FIELD_CAPABILITIES = {
   audience_slugs: 'product.taxonomy.edit',
   phase_slugs: 'product.taxonomy.edit',
   trade_slugs: 'product.taxonomy.edit',
+  // AECI-2345 (`STAGE_1_5_SPEC.md` §14.7). The data a module or platform holds. Free: a
+  // correction is never bought (the AECI-2038 amendment), and no new capability means
+  // no Plans version bump.
+  data_object_slugs: 'product.listing.edit',
 } as const satisfies Record<string, Capability>;
 
 /** One vendor-editable product field. */

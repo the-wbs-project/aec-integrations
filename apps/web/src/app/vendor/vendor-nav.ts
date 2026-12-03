@@ -25,7 +25,12 @@
  * history entry the URL now produces.
  */
 
-import { showsCatalogTab, type CatalogueProductFields } from './vendor-capabilities';
+import {
+  hasProductFamily,
+  showsCatalogTab,
+  type CatalogueProductFields,
+  type ProductFamilyFields,
+} from './vendor-capabilities';
 
 /**
  * One nav entry. `path` is relative to the route that renders the row: the
@@ -118,6 +123,9 @@ export const VENDOR_PRODUCT_NAV_ITEMS: readonly VendorNavItem[] = [
   { path: 'trades', label: $localize`:@@vendor.productNav.trades:Trades` },
   { path: 'audiences', label: $localize`:@@vendor.productNav.audiences:Audiences` },
   { path: 'phases', label: $localize`:@@vendor.productNav.phases:Phases` },
+  // AECI-2345 (`STAGE_1_5_SPEC.md` §14.7): the data a module or a platform holds. Only
+  // on a product in a platform family ({@link hasProductFamily}).
+  { path: 'data', label: $localize`:@@vendor.productNav.data:Data` },
   { path: 'integrations', label: $localize`:@@vendor.productNav.integrations:Integrations` },
   // AECI-1179 (§11c.16): every product, every plan. A Free product reads its reviews too.
   { path: 'reviews', label: $localize`:@@vendor.productNav.reviews:Reviews` },
@@ -129,20 +137,22 @@ export const VENDOR_PRODUCT_NAV_ITEMS: readonly VendorNavItem[] = [
 ];
 
 /** The product row for one product: {@link VENDOR_PRODUCT_NAV_ITEMS} minus any tab
- *  whose `roles` exclude the product's `product_role`, and minus the Catalog tab unless
- *  the product's catalogue has been handed to the vendor (AECI-2206, {@link showsCatalogTab}).
- *  A bare role string is read as a product with no kind and no catalogue, so it has no
- *  Catalog tab. */
+ *  whose `roles` exclude the product's `product_role`, minus the Catalog tab unless
+ *  the product's catalogue has been handed to the vendor (AECI-2206, {@link showsCatalogTab}),
+ *  and minus the Data tab unless the product is in a platform family (AECI-2345,
+ *  {@link hasProductFamily}). A bare role string is read as a product with no kind, no
+ *  catalogue and no family, so it has neither tab. */
 export function productNavItemsFor(
-  product: CatalogueProductFields | string | null | undefined,
+  product: (CatalogueProductFields & ProductFamilyFields) | string | null | undefined,
 ): readonly VendorNavItem[] {
-  const fields: CatalogueProductFields =
+  const fields: CatalogueProductFields & ProductFamilyFields =
     typeof product === 'string' || product == null ? { product_role: product } : product;
   const productRole = fields.product_role;
   return VENDOR_PRODUCT_NAV_ITEMS.filter(
     (item) =>
       (!item.roles || (productRole != null && item.roles.includes(productRole))) &&
-      (item.path !== 'catalogue' || showsCatalogTab(fields)),
+      (item.path !== 'catalogue' || showsCatalogTab(fields)) &&
+      (item.path !== 'data' || hasProductFamily(fields)),
   );
 }
 
