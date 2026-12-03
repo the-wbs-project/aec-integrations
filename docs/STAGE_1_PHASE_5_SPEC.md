@@ -48,7 +48,7 @@ Phase 5 is **app code**. The data layer and authorization model shipped in earli
 
 ### 3.1 In scope (Phase 5)
 
-1. **Auth**: Supabase Auth (magic link + Google OAuth), `/auth/login`, `/auth/callback`, session read in the SSR Worker, sign-out, signed-in header state, return-path handling.
+1. **Auth**: Supabase Auth (magic link + Microsoft, LinkedIn and Google OAuth), `/auth/login`, `/auth/callback`, session read in the SSR Worker, sign-out, signed-in header state, return-path handling.
 2. **Worker authz middleware**: JWT verify + role/ban check on the API Worker for every write endpoint (AUTH_AND_RLS §4).
 3. **Reviews — submit**: `POST /api/reviews` (auth-gated; duplicate rejection; banned rejection; locale capture; `status='pending'`), the `/products/:slug/review` form, and **Anthropic Claude toxicity scoring** (flag, never auto-reject).
 4. **Reviews — display**: `GET /api/products/:slug/reviews` (paginated, approved-only) + the reviews section + ratings summary on the product detail page, with the **≥5 threshold** and **"Be the first to review"** empty state.
@@ -86,8 +86,8 @@ Implements `STAGE_1_SPEC.md` §8 and `AUTH_AND_RLS.md` §3–§4.
 ### 4.2 Flow
 
 1. An auth-gated CTA (e.g. "Submit a review") on an unauthenticated session links to `/auth/login?return=<path>`. The header and mobile-menu "Sign in" links do the same with the current page (`signInQueryParams` in `apps/web/src/app/auth/return-path.ts`). They omit `return` on `/` and `/auth/*`. The server render uses the path alone, because the edge cache key drops most of the query (`CACHE_STRATEGY.md` §4a), so a cached render stays visitor-neutral. After hydration the link carries the visitor's full URL (`apps/web/src/app/auth/sign-in-link.ts`).
-2. `/auth/login` offers **magic link** (email → Supabase sends link) and **Google OAuth** (Supabase OAuth).
-3. Callback returns to `/auth/callback?return=<path>`; the handler exchanges the code for a session (PKCE), sets the session cookie, ensures the D1 `profiles` row exists (no trigger creates it under ADR 0016, so this call is the primary creator; it is retried and fatal, and a failure signs the user out to `/auth/login?error=profile_unavailable` — AECI-770, `AUTH_AND_RLS.md` §3.1a), and redirects to `return` (validated to be a same-origin path — no open redirect). Every failure redirects to `/auth/login?error=<code>`, and the login page shows one notice per code (AECI-1100): `link_invalid` (the link expired or was already used, or OAuth was cancelled; request a new one), `missing_code` (try again), `auth_not_configured` (sign-in is temporarily unavailable) and `profile_unavailable` (AECI-770). An unknown code renders nothing.
+2. `/auth/login` offers **Microsoft**, **LinkedIn** and **Google** OAuth (Supabase OAuth, in that order, as "Sign in with …" buttons) and then **magic link** (email → Supabase sends link). Microsoft and LinkedIn were added by AECI-2251 and AECI-2252 (2026-12-03). The provider setup is in `docs/environments.md`.
+3. Callback returns to `/auth/callback?return=<path>`; the handler exchanges the code for a session (PKCE), sets the session cookie, ensures the D1 `profiles` row exists (no trigger creates it under ADR 0016, so this call is the primary creator; it is retried and fatal, and a failure signs the user out to `/auth/login?error=profile_unavailable` — AECI-770, `AUTH_AND_RLS.md` §3.1a), and redirects to `return` (validated to be a same-origin path — no open redirect). Every failure redirects to `/auth/login?error=<code>`, and the login page shows one notice per code (AECI-1100): `link_invalid` (an emailed link expired, was already used, or failed to exchange; request a new one), `provider_failed` (a Microsoft, LinkedIn or Google sign-in was cancelled, refused or failed; AECI-2251, AECI-2252), `missing_code` (try again), `auth_not_configured` (sign-in is temporarily unavailable) and `profile_unavailable` (AECI-770). An unknown code renders nothing.
 4. Session token in an HTTP-only, `Secure`, `SameSite=Lax` cookie (Supabase default).
 
 ### 4.3 Session model & cache-neutrality
@@ -249,7 +249,7 @@ Phase 6 ("Requests & moderation") inherits: the review-moderation **FSM** (`work
 |---|---|---|
 | 5.1 | Write this spec + reconcile AUTH_AND_RLS/CLAUDE/API_CONTRACTS (reviews-list endpoint) | — |
 | 5.2 | Supabase Auth spike + client wiring (`@supabase/ssr` + API JWT verify; deps; secrets) | 5.1 |
-| 5.3 | `/auth/login` (magic link + Google OAuth, return-path) | 5.2 |
+| 5.3 | `/auth/login` (magic link + Microsoft, LinkedIn and Google OAuth, return-path) | 5.2 |
 | 5.4 | `/auth/callback` handler (code exchange, session cookie, profile-ensure, safe redirect) | 5.2 |
 | 5.5 | API Worker authz middleware (JWT verify + role/ban; AUTH_AND_RLS §4) | 5.2 |
 | 5.6 | `POST /api/reviews` (dedup, banned, locale, pending) | 5.5 |

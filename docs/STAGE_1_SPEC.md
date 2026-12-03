@@ -49,7 +49,7 @@ When a section of this spec references one of these documents, the companion doc
 | Database | Cloudflare D1 (SQLite) — the application DB (ADR 0016); Supabase retained for **Auth only** |
 | ORM | Drizzle (`drizzle-orm/d1`) over the API Worker's native `DB` binding — no Prisma, no Accelerate, no `nodejs_compat` for the DB path; see `DATABASE_SCHEMA.md` §1a |
 | Search | Algolia + InstantSearch Angular |
-| Auth | Supabase Auth (magic link + Google OAuth) |
+| Auth | Supabase Auth (magic link + Microsoft, LinkedIn and Google OAuth) |
 | Email | Resend (transactional) + Microsoft 365 (mailboxes) |
 | Issue tracking | Linear (with GitHub integration via API) |
 | Design | Figma |
@@ -231,7 +231,7 @@ A Figma file ("AEC Integrations — Design System") maintains canonical color st
 
 | Path | Description |
 |---|---|
-| `/auth/login` | Magic link or Google OAuth login |
+| `/auth/login` | Magic link, or Microsoft, LinkedIn or Google OAuth login |
 | `/auth/callback` | OAuth/magic link callback handler |
 | `/account` | Minimal account page — review history, delete account |
 | `/products/:slug/review` | Submit a review (auth required) |
@@ -407,7 +407,7 @@ Same layout pattern for all four (trades became the fourth facet in AECI-544 —
 **Flow:**
 1. User clicks "Submit a review" on product page
 2. If not authenticated, redirect to `/auth/login?return=/products/:slug/review`
-3. Magic link or Google OAuth
+3. Magic link, or Microsoft, LinkedIn or Google OAuth
 4. Returned to review form
 5. Form fields:
    - Overall rating (1–5 stars, required)
@@ -463,7 +463,7 @@ Both submit to a Cloudflare Worker endpoint, which posts to an n8n webhook, whic
 
 **Signed-in email prefill.** Both forms stay **public** — an anonymous visitor can submit either one, and neither endpoint requires auth. But when the visitor *does* have a session, the email field is **pre-filled** from it (`SessionStatus.email()`, the same JWT claim `GET /api/account` reports) so nobody retypes an address the site already knows. Two constraints on how:
 
-- **Prefill, never lock.** The claim form asks for a *work* email, which may differ from the account's (a Google sign-in on a personal address is normal), and that address is what §7.1 (docs/STAGE_1_PHASE_6_SPEC.md)'s `domain_match` compares against the target vendor's website. Forcing the account email would break that signal, so the field stays editable and a visitor edit always wins over a later-resolving probe.
+- **Prefill, never lock.** The claim form asks for a *work* email, which may differ from the account's (a Google, Microsoft or LinkedIn sign-in on a personal address is normal), and that address is what §7.1 (docs/STAGE_1_PHASE_6_SPEC.md)'s `domain_match` compares against the target vendor's website. Forcing the account email would break that signal, so the field stays editable and a visitor edit always wins over a later-resolving probe.
 - **Post-hydration only.** `SessionStatus.email()` is `null` during SSR and until the browser probe resolves, so the server-rendered HTML stays visitor-state-neutral and `/products|vendors/:slug/{claim,correction}` remains safe to edge-cache (§8).
 
 ---
@@ -857,9 +857,11 @@ Angular's per-locale build emits a single `server.mjs` Worker entry that dispatc
 
 1. User clicks "Submit a review" on a product page (or any auth-gated CTA)
 2. If not authenticated, redirect to `/auth/login?return=<original-path>`
-3. Login page offers two options:
+3. Login page offers four options, in this order:
+   - **Microsoft, LinkedIn and Google OAuth**: standard Supabase OAuth flow (provider ids `azure`, `linkedin_oidc` and `google`). No provider token is read or stored.
    - **Magic link**: enter email → Supabase sends link → user clicks → returns to `/auth/callback?return=<path>`
-   - **Google OAuth**: standard Supabase OAuth flow
+
+   A Microsoft or LinkedIn sign-in proves control of an email address. It does not verify who the person is or where they work (AECI-2251, AECI-2252; `AUTH_AND_RLS.md` §3.1c).
 4. On successful auth:
    - Check if `profiles` row exists; if not, create one with `role='reviewer'`
    - Redirect to original return path
@@ -1330,7 +1332,7 @@ Decomposed into AECI Phase 4.1–4.12 (planned 2026-06-10). The `stats_cache` an
 
 Governed by `docs/STAGE_1_PHASE_5_SPEC.md` (decomposed into AECI Phase 5.1–5.16, planned 2026-06-10). The data layer already exists (profiles, reviews + all moderation columns, workflow tables, audit log) — Phase 5 is app code, ~zero migrations. The Postgres-era pieces that used to appear in this list — RLS policies, the `handle_new_user` trigger, `is_admin()`/`is_active_user()` — have no D1 equivalent and were re-expressed as app-layer guards plus `POST /api/auth/profile/ensure` (ADR 0016; §5.3). **Moderation boundary:** Phase 5 ships *functional* review moderation (queue, approve/reject, toxicity-flag, ban enforcement on submit); the workflow-FSM, Slack alerts, Linear sync, and ban-management UI move to **Phase 6** (Phase-5 spec §3.2).
 
-- [ ] Supabase Auth (magic link + Google OAuth): `/auth/login`, `/auth/callback`, SSR session read, sign-out
+- [ ] Supabase Auth (magic link + Microsoft, LinkedIn and Google OAuth): `/auth/login`, `/auth/callback`, SSR session read, sign-out
 - [ ] API Worker authz middleware (JWT verify + role/ban; `AUTH_AND_RLS.md` §4)
 - [ ] `POST /api/reviews` (dedup, banned rejection, locale) + Claude toxicity flagging
 - [ ] `GET /api/products/:slug/reviews` (public, approved-only) + ProductDetail summary + ≥5 threshold

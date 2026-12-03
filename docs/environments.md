@@ -1001,11 +1001,105 @@ at the provider callback. So a 302 here does not prove your port is allow-listed
 
 No Worker deploy is needed — it's project config, not a Worker secret. Verify from
 `/auth/login` on any origin already in the redirect allow-list (e.g. `localhost:8788`
-or staging): "Continue with Google" should now reach the Google consent screen and
+or staging): "Sign in with Google" should now reach the Google consent screen and
 land back on `/auth/callback` with a session (watch `aeci.auth.signin{method:google}`
 in PostHog, per `docs/OBSERVABILITY.md`). If it still 400s with "provider is not
 enabled", the toggle didn't save or `SUPABASE_URL` is pointed at a different project
 than the one you edited.
+
+## Deployed Supabase Auth: Microsoft and LinkedIn providers (dashboard)
+
+> **Status, 2026-12-03 (AECI-2251, AECI-2252).** LinkedIn is **on** in the shared
+> project: `provider=linkedin_oidc` returned 302 on 2026-12-03. Microsoft is **not yet
+> on**: `provider=azure` returned 400 on 2026-12-03 while the Entra registration is
+> being done. Record the Microsoft date here when it flips.
+
+The login page offers Microsoft, LinkedIn and Google (`docs/AUTH_AND_RLS.md` §3.1c).
+Like Google, both new providers live in the Supabase dashboard of the one shared
+project (ADR 0017), not in `supabase/config.toml`. The `[auth.external.azure]` and
+`[auth.external.linkedin_oidc]` blocks in `config.toml` are disabled and exist only for
+the local stack. Turning a provider on in the dashboard turns it on for every
+environment at once. A button whose provider is off fails before any redirect with the
+same 400 as the Google section above.
+
+### Microsoft Entra app registration
+
+Register one app in the Microsoft Entra admin center (App registrations → New
+registration), owned by The WBS Project tenant.
+
+1. **Supported account types:** "Accounts in any organizational directory and personal
+   Microsoft accounts". Work accounts and personal accounts both need to sign in.
+2. **Redirect URI:** platform **Web**, exactly
+   `https://ktuhnlypztujpsseujzx.supabase.co/auth/v1/callback`. For a local Supabase
+   stack also add `http://127.0.0.1:54321/auth/v1/callback`.
+3. **Token configuration → optional claims.** Add `email` and `xms_edov` on the **ID
+   token**, and `xms_edov` on the **access token**. `xms_edov` says whether Microsoft
+   has verified the email. Without it Supabase treats any email Microsoft returns as
+   verified. Microsoft lets a tenant admin set an email that was never verified, so
+   this is the nOAuth account-takeover path: a stranger's unverified address is linked
+   onto an existing account that uses the same address. Do not skip this step.
+4. **API permissions:** Microsoft Graph delegated `openid`, `profile` and `email`. The
+   default `User.Read` can be removed, because the sign-in requests only the three scopes
+   above and we read no Graph data. If the first real Microsoft sign-in fails after its
+   removal, add it back and record why here.
+5. **Publisher verification.** Enroll in the Microsoft AI Cloud Partner Program, verify
+   `aecintegrations.com` in the tenant, set it as the app's publisher domain, then mark
+   the publisher verified with the Partner Global Account (PGA) ID. Without it the
+   consent screen says "Unverified", and tenants that allow only verified publishers
+   block the sign-in outright.
+6. **Client secret.** Create one with a 12-month lifetime and copy the **Value** at once
+   (it is shown once). Rotate with two slots: create the new secret while the old one
+   is still valid, paste the new Value into Supabase, verify a Microsoft sign-in, then
+   delete the old secret. Put a reminder in the calendar one month before expiry.
+
+| Secret | Expires | Rotation owner | Last rotated |
+|---|---|---|---|
+| Microsoft client secret | not yet created, record when the secret is created | Chris | n/a |
+
+An expired secret turns Microsoft sign-in off with no deploy and no alert on the
+secret itself. It shows as a spike of `aeci.auth.signin{method:microsoft,reason:provider_failed}`
+(`docs/runbooks/alerts.md`, "Auth sign-in error-rate spike").
+
+### LinkedIn app
+
+1. Create the app at the LinkedIn developer portal on **The WBS Project company page**.
+   A page admin must verify the link between the app and the page.
+2. Products tab: add **Sign In with LinkedIn using OpenID Connect**.
+3. Auth tab: Authorized redirect URL
+   `https://ktuhnlypztujpsseujzx.supabase.co/auth/v1/callback`. Privacy policy URL
+   `https://www.aecintegrations.com/legal/privacy`.
+4. Scopes: `openid profile email` only. Ask for nothing else.
+5. A member can revoke access at Settings › Data privacy › Other applications ›
+   Permitted services. Their next sign-in asks for consent again.
+
+### Supabase dashboard
+
+`ktuhnlypztujpsseujzx` → **Authentication → Providers**:
+
+- **Azure:** enable, paste the Entra **Application (client) ID** and the secret
+  **Value**. Leave **Azure Tenant URL blank**, which means the `common` endpoint
+  (work and personal accounts). A tenant-specific URL would lock out everyone else.
+- **LinkedIn (OIDC):** enable, paste the LinkedIn **Client ID** and **Client Secret**.
+- Leave "Allow users without an email" **off** on both. A sign-in that shares no email
+  must fail with `provider_failed`, because the account is keyed on the email.
+
+**Verifying without a browser.** Same request as the Google section, with the provider
+changed. A 302 means the provider is on. A 400 "provider is not enabled" means it is off.
+
+```bash
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' \
+  "https://ktuhnlypztujpsseujzx.supabase.co/auth/v1/authorize?provider=azure&redirect_to=http%3A%2F%2Flocalhost%3A8790%2Fauth%2Fcallback&apikey=$(grep '^SUPABASE_ANON_KEY=' apps/web/.dev.vars | cut -d= -f2-)"
+```
+
+For LinkedIn use `provider=linkedin_oidc` in the same URL. Then try the button on
+`/auth/login`: "Sign in with Microsoft" or "Sign in with LinkedIn" should reach the
+provider's consent screen and land back on `/auth/callback` with a session. Watch
+`aeci.auth.signin{method:microsoft}` or `{method:linkedin}` in PostHog.
+
+| Provider | Result | Date |
+|---|---|---|
+| `linkedin_oidc` | 302, on | 2026-12-03 |
+| `azure` | 400, off (Entra registration pending) | 2026-12-03 |
 
 ## Secrets
 

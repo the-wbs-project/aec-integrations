@@ -12,7 +12,7 @@ Your account page shows your email address, your display name and your reviews. 
 
 **Email** is the address you sign in with. You cannot change it on this page. To use a different address, sign in with that address. That is a separate account. See [Signing in](/docs/account/signing-in).
 
-**Display name** is the name your account menu shows. Enter one between 1 and 80 characters and choose **Save**. If you have not set one and you signed in with Google, the menu shows your Google name.
+**Display name** is the name your account menu shows. Enter one between 1 and 80 characters and choose **Save**. If you have not set one and you signed in with Google, Microsoft or LinkedIn, the menu shows the name that provider sent.
 
 Published reviews never show your display name, your email address or your firm.
 
