@@ -87,7 +87,7 @@ We may update these terms from time to time. Material changes are versioned and 
 
 These terms, with the Listing Accuracy Policy and the Review Guidelines, are the whole agreement between you and us about the service. If you claim a company, the Vendor Terms and, where you hold subscriptions, the Managed Plan Agreement are part of that agreement too, and the opening of these terms says which wins where they conflict.
 
-Your account is personal to you. You may not transfer it or these terms to anyone else. We may transfer these terms if we sell or reorganize the service, and we will tell you if we do.
+Your account is personal to you. You may not transfer it or these terms to anyone else. We may transfer these terms if we sell or reorganize the service, and we will tell account holders if we do.
 
 If any part of these terms cannot be enforced, the rest still applies. If we do not enforce a term on one occasion, we may still enforce it later.
 

@@ -287,6 +287,9 @@ describe('LegalPage', () => {
     expect(text).not.toContain('sole discretion and without notice');
     expect(text).toContain('except that you may crawl the pages our robots.txt file allows');
     expect(text).toContain('Our Privacy Policy explains how we handle personal data.');
+    // We cannot reach an anonymous reader, so a transfer is told to account holders only.
+    expect(text).toContain('and we will tell account holders if we do.');
+    expect(text).not.toContain('and we will tell you if we do.');
     expect(text).not.toMatch(/Privacy Policy[^.]*part of these terms/);
     expect(text).not.toContain('in place of');
     // Q35: no shortened limitation period. Ruling 13: no jury waiver or arbitration here.
