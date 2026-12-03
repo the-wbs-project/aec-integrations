@@ -37,7 +37,7 @@ Phase 5 is **app code**. The data layer and authorization model shipped in earli
 - **`auditInsert()` / `workflowTransitionInsert()`** (`apps/api/src/lib/audit.ts`) — batch builders used by every state-changing write. Each returns an insert statement that the caller puts in the same `db.batch([...])` as the mutation (ADR 0016). The post-commit forward is `forwardAuditLog` in `packages/shared/src/audit-log.ts`.
 - **Cache-neutrality** (`apps/web/src/server-runtime.ts`): `/auth/*`, `/account*`, `/api/*`, `/search` are **non-cacheable** and pass cookies through unchanged; only the `theme` cookie is stripped on cacheable routes. The Supabase session cookie therefore survives by design.
 - **Forms**: Signal Forms is the standard (ADR 0009, AECI-128); `apps/web/src/app/requests/request-form.ts` is the exemplar (model `signal()` + `form()` + `validateStandardSchema(p, ZodSchema)` against a shared `@aeci/shared` schema). Angular Aria for select/combobox/radio (ADR 0010 **Accepted**; AECI-133 — the first-Aria-form issue — was delivered by the AECI-200 review form, now the reference Aria-in-forms impl). Note: Aria@22 ships no `radio`/`select`, so those are realised via listbox/combobox, and discrete-choice controls bridge into Signal Forms via `[(value)]`+`(valueChange)` rather than `[formField]` (native inputs only).
-- **Authorization model**: `AUTH_AND_RLS.md` is **complete** (not a placeholder — CLAUDE.md note corrected). It already specifies the three-layer model and, critically for Phase 5, the **Worker authorization layer** (§4: JWT verify → hard fail; role + ban check before Prisma; audit inside the transaction; endpoint-by-endpoint expectations; GDPR auth→public sync). Phase 5 **implements** AUTH_AND_RLS §4 — it does not redesign it.
+- **Authorization model**: `AUTH_AND_RLS.md` is **complete** (not a placeholder — AGENTS.md note corrected). It already specifies the three-layer model and, critically for Phase 5, the **Worker authorization layer** (§4: JWT verify → hard fail; role + ban check before Prisma; audit inside the transaction; endpoint-by-endpoint expectations; GDPR auth→public sync). Phase 5 **implements** AUTH_AND_RLS §4 — it does not redesign it.
 - **API contracts already specified** in `API_CONTRACTS.md`: `POST /api/reviews` (§6.6), `DELETE /api/account` (§6.8), `GET /api/admin/reviews` + `PATCH /api/admin/reviews/:id` (§6.10). Phase 5 implements these. **Gap filled by this spec:** a public reviews-list endpoint (§5.4) — added to API_CONTRACTS as part of Phase 5.1.
 
 **Net:** Phase 5 ships **zero or near-zero migrations**. The work is auth wiring, two API write paths, one public read path, the admin moderation API+UI, and the front-end (login, review form, review display, account, admin queue).
@@ -231,7 +231,7 @@ Parity with AECI-66 (Phase 2) / AECI-141 (Phase 3) / AECI-180 (Phase 4). Metrics
 
 ## 11. Companion-doc reconciliations (land with Phase 5.1)
 
-- **`CLAUDE.md`**: correct the source-of-truth row — `AUTH_AND_RLS.md` is **complete**, not a placeholder; add `STAGE_1_PHASE_5_SPEC.md` to the index.
+- **`AGENTS.md`**: correct the source-of-truth row — `AUTH_AND_RLS.md` is **complete**, not a placeholder; add `STAGE_1_PHASE_5_SPEC.md` to the index.
 - **`API_CONTRACTS.md`**: add the public `GET /api/products/:slug/reviews` shape (§5.4) and note the `ProductDetail` reviews-summary embed.
 - **`STAGE_1_SPEC.md` §16 Phase 5**: expanded to the 5.1–5.16 breakdown + the Phase 5/6 moderation boundary (§3.2).
 

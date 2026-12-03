@@ -35,7 +35,7 @@ import { FoundViaSchema, StoredFoundViaSchema } from './found-via';
  * *that* window. The `code` is the contract; `message` is an untranslated
  * operator fallback. The UI renders localized prose keyed off `code` + `params`
  * — which is how "machine-readable notes rather than the UI hardcoding prose"
- * coexists with CLAUDE.md's unconditional i18n rule.
+ * coexists with AGENTS.md's unconditional i18n rule.
  *
  * The bias flags are **derived from the window**, never from a hardcoded
  * calendar date: `bot_classification_incomplete` fires because the window

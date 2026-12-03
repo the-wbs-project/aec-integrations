@@ -162,7 +162,7 @@ Permanent design-workflow artifacts (this file, the porting rules, the system pr
 
 1. **They survive across workspaces.** A new agent in a fresh Conductor workspace can read `docs/design/v0-porting-rules.md` and start porting. They cannot read a file that exists only in some other workspace's gitignored directory.
 2. **They show up in PR review.** Changes to the porting contract should be reviewable like any other doc change. Drift in a gitignored file is invisible.
-3. **They live in the same tracked tree as `docs/STAGE_1_SPEC.md`** and the rest of the source-of-truth documents listed in [`CLAUDE.md`](../../CLAUDE.md). Future agents that read the spec hierarchy find the design workflow alongside it, not in a hidden parallel directory.
+3. **They live in the same tracked tree as `docs/STAGE_1_SPEC.md`** and the rest of the source-of-truth documents listed in [`AGENTS.md`](../../AGENTS.md). Future agents that read the spec hierarchy find the design workflow alongside it, not in a hidden parallel directory.
 
 The split is:
 

@@ -2,7 +2,7 @@
 
 **Audience:** LLMs writing or updating unit tests for this repository.
 **Scope:** Branch-scoped only. Test only what changed.
-**Companion documents:** `TESTING_STRATEGY.md` (tooling, coverage, philosophy), `STAGE_1_SPEC.md` (what the code is supposed to do), `API_CONTRACTS.md` (schema contracts), `CLAUDE.md` (stack constraints).
+**Companion documents:** `TESTING_STRATEGY.md` (tooling, coverage, philosophy), `STAGE_1_SPEC.md` (what the code is supposed to do), `API_CONTRACTS.md` (schema contracts), `AGENTS.md` (stack constraints).
 
 ---
 

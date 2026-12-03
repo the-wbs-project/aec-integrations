@@ -680,7 +680,7 @@ two distinct vendors.
   removed from the `ClaimProvenance` popover (see below). The timeline route still runs, with no web
   consumer, and it carries no note either.
 
-**UI-touching, so the `CLAUDE.md` design checklist applies:** critique → the pair page's existing
+**UI-touching, so the `AGENTS.md` design checklist applies:** critique → the pair page's existing
 Mobbin anchor site (the anchor-site rule — do not introduce a second site for badge states) →
 craft/refine → polish → `npx impeccable detect` zero P0 → **light theme only** (no `dark:`
 variants) → axe pass. All copy through `$localize` / `i18n` attributes.
@@ -1884,7 +1884,7 @@ retired. No column is added.
 | Written by | `POST /api/vendor/claims`, **in the same `db.batch`** as the claim, its attestations and their audit rows |
 | Row | `audit_log` `action = 'notification.sent'`, `entity_type = 'claim'`, `entity_id` = the claim id, `metadata { kind: 'claim_added', vendorId: <recipient>, addedByVendorId, integrationId, claimId, dataObject: { slug, name }, direction, counterpartProduct: { slug, name }, integrationName, pairSlugs }`. Every field is a snapshot, as §7.5 requires of the ledger. `direction` is framed against the recipient's own product. |
 | Recipients | Every vendor holding the **other** endpoint's product through `product_vendors`, minus the vendor that added the row. A caller holding both endpoints tells nobody, the same no-counterparty cases §7.5 lists for `claim-denied`. A product with no `product_vendors` row tells nobody. |
-| Never carried | **The note.** The added row's note is private to the other company and AEC Integrations (§5.2), and `audit_log` rows are forwarded to PostHog Logs (`CLAUDE.md` §"Audit logging"). The page reads the note live from `counterparty.note`. |
+| Never carried | **The note.** The added row's note is private to the other company and AEC Integrations (§5.2), and `audit_log` rows are forwarded to PostHog Logs (`AGENTS.md` §"Audit logging"). The page reads the note live from `counterparty.note`. |
 | Connector-powered edges | Nothing to write: `POST` is refused there before the batch (§14). |
 | Email | None. The portal feed is the whole delivery, as for contest rows (§7.5). `silent-counterparty` still emails the silent side after 14 days, unchanged. |
 | The detector sweep | Unaffected. `loadSuppressed` skips any ledger row without a `detector`, so a `claim_added` row neither suppresses a nudge nor is suppressed. `runAttestationDetectors` reads claims, not the ledger, and needs no change. |
@@ -2661,7 +2661,7 @@ signal to keep distinct here. AECI-1264 deleted the component on 2026-10-09.
 - [x] The marker renders a date only for records that have one.
 - [x] No migration backfills `last_reviewed_at` from any existing timestamp column.
 - [x] `DATABASE_SCHEMA.md`, `REVIEW_APP_PROMOTE_API.md`, `STAGE_2_SPEC.md` §2.4, `API_CONTRACTS.md`,
-      `DESIGN.md`, and `CLAUDE.md` updated.
+      `DESIGN.md`, and `AGENTS.md` updated.
 
 ### 13.8 As built (AECI-616 — 2026-08-18)
 
@@ -3813,7 +3813,7 @@ included.
 "Unread" needs a read marker. The schema PR adds `claim_thread_reads (thread_id, profile_id,
 read_at)`, written when a seat opens the thread. It is a derived service write, exempt from audit
 under ADR 0022 like `user_activity_daily`. The schema PR records the exemption in ADR 0022 and
-in the `CLAUDE.md` exempt list. `CLAUDE.md` sits within a few bytes of its 30,000-byte gate, so that
+in the `AGENTS.md` exempt list. `AGENTS.md` sits within a few bytes of its 30,000-byte gate, so that
 PR trims a line elsewhere to make room.
 
 ### 15.9 Live updates
@@ -3941,7 +3941,7 @@ refuse on a tier with threads, so no delete path closes a thread without telling
 - Received contests drop the line, since contests get no thread (§15.2).
 - A closed thread shows its messages with no composer, and one sentence on why it closed.
 - Every string uses `i18n` or `$localize`.
-- The `CLAUDE.md` design checklist applies to the build.
+- The `AGENTS.md` design checklist applies to the build.
 
 **As built (AECI-1539).** The thread is its own component, `aec-integration-row-thread`
 (`apps/web/src/app/vendor/integration-detail/integration-row-thread.ts`). It sits at the end of each

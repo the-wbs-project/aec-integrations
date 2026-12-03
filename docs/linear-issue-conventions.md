@@ -27,7 +27,7 @@ plan check has.
 **Spec section:** §X.Y, §X.Z (docs/SPEC_NAME.md)
 **Spec section:** §X.Y (docs/A.md); §P.Q (docs/B.md)
 **Spec section:** docs/SPEC_NAME.md (whole document)
-**Spec section:** n/a — <reason>. Governing docs: `docs/A.md` §X, `CLAUDE.md` §"Section title"
+**Spec section:** n/a — <reason>. Governing docs: `docs/A.md` §X, `AGENTS.md` §"Section title"
 ```
 
 Real examples, all of which resolve:
@@ -37,7 +37,7 @@ Real examples, all of which resolve:
 **Spec section:** §6.2, §6.4a (docs/STAGE_1_PHASE_6_SPEC.md)
 **Spec section:** §4a (docs/CACHE_STRATEGY.md, cache key normalization / WC-4)
 **Spec section:** §3 (docs/POST_LAUNCH_MONITORING.md); §13 (docs/ADMIN_PANEL_SPEC.md)
-**Spec section:** n/a — process / tooling. Governing docs: `CLAUDE.md` §"Where to start"
+**Spec section:** n/a — process / tooling. Governing docs: `AGENTS.md` §"Where to start"
 ```
 
 ### Rules
@@ -61,7 +61,7 @@ For work with no spec contract — tooling, process, a PostHog dashboard setting
 action, a live defect found incidentally.
 
 ```
-**Spec section:** n/a — <one clause saying why>. Governing docs: `docs/A.md` §X, `CLAUDE.md` §"Title"
+**Spec section:** n/a — <one clause saying why>. Governing docs: `docs/A.md` §X, `AGENTS.md` §"Title"
 ```
 
 **Name at least one governing doc.** `n/a` alone drops the review to "constraints only", which
@@ -98,7 +98,7 @@ must renumber, grep Linear for the old anchor first and update the issues in the
 ## 3. Which repo, and how to route it
 
 AECi spans three GitHub repos, and Linear issues for all three are filed on the **AECI** team. The
-routing signal is the title prefix and the project, not the team. This mirrors `CLAUDE.md`
+routing signal is the title prefix and the project, not the team. This mirrors `AGENTS.md`
 §"Sibling repos"; that table is the source of truth.
 
 | Repo | Title prefix | Project |

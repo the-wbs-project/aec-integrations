@@ -32,7 +32,7 @@
  *
  *   1. **It is `RESPONSE_INIT`, not `RedirectCommand`.** Angular's own redirect path
  *      (`@angular/ssr`'s `createRedirectResponse`) unconditionally sets
- *      `Vary: X-Forwarded-Prefix`. `CLAUDE.md` forbids any `Vary` value but
+ *      `Vary: X-Forwarded-Prefix`. `AGENTS.md` forbids any `Vary` value but
  *      `Accept-Language`, and `withCacheHeaders` runs `applySeoHeaders` — the thing
  *      that strips a forbidden `Vary` — on 2xx and 404 only, so a 3xx would carry it
  *      to the edge. The same call also discards the headers set here.

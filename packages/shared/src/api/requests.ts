@@ -15,7 +15,7 @@ import { HttpsUrlSchema } from './https-url';
  * correction}`. Where `docs/API_CONTRACTS.md` §6.7 used a different field
  * vocabulary (`entity_type/entity_id/what_is_wrong/what_should_it_say`), these
  * schemas align to the real columns instead — the doc drift is flagged for
- * reconciliation (the table is the contract per CLAUDE.md).
+ * reconciliation (the table is the contract per AGENTS.md).
  *
  * Two-layer shape per form:
  *   - `*FormSchema` — the user-entered fields only. The Angular form validates

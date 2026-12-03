@@ -13,7 +13,7 @@ import { Chip } from '../shared/chip/chip';
  * English operator fallback for curl and logs and is deliberately **untranslated**
  * on the wire. So this component localizes from `code` + `params`, and renders
  * `message` only for a code it has no prose for — which is how "machine-readable
- * notes rather than the UI hardcoding prose" coexists with CLAUDE.md's
+ * notes rather than the UI hardcoding prose" coexists with AGENTS.md's
  * unconditional i18n rule (§9.4).
  *
  * {@link NOTE_PROSE} is typed `Record<AdminNoteCode, …>`, so adding a code to the

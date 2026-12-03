@@ -17,7 +17,7 @@
 
 **The launch model is concierge.** AECi reviews every claim by hand. There is no auto-grant (`STAGE_2_SPEC.md` §8.1). Approval seats the claimant on a Free vendor account. Free costs nothing and every product starts there. Managed is bought later as per-product subscriptions (`VENDOR_SIGNUP_PROCESS.md` §1, ADR 0048). A connector vendor is approved like any other, with a flag (§5.2). A pure connector vendor's catalogue-maintenance seat (`STAGE_2_SPEC.md` §8.9) holds no subscription, so it never turns `vendors.verified` on. Seats are **multi-seat, flat** (several admins per vendor, for example Autodesk and Deltek). It deliberately does not scale. Vendor volume at launch is low, and staffing help comes in if it grows.
 
-**The trust invariant is unchanged and non-negotiable: no pay-for-placement.** Verified is a **capability + profile-richness** gate, never a ranking, placement, or badge-trust gate. Search stays purely algorithmic (`STAGE_1_SPEC.md` §1 principles; `CLAUDE.md` constraints). The reader-facing model is unaffected by what a vendor pays to participate.
+**The trust invariant is unchanged and non-negotiable: no pay-for-placement.** Verified is a **capability + profile-richness** gate, never a ranking, placement, or badge-trust gate. Search stays purely algorithmic (`STAGE_1_SPEC.md` §1 principles; `AGENTS.md` constraints). The reader-facing model is unaffected by what a vendor pays to participate.
 
 ### 1.1 Issue map & critical path
 
@@ -1036,7 +1036,7 @@ The signed-in vendor's home, backed by `/api/vendor/*` (§4). **Multi-seat, flat
 - **Account-status display** — show paid vendor access as a neutral public account label; the legacy `vendors.verified` mirror is AECi-controlled, not vendor-toggled. _(Removed 2026-10-09 (AECI-1264, marketing review B1). No public page shows a label for paid access. See §8.)_
 - **Seat list** — read-only roster of the vendor's seats at launch.
 
-Design work runs the `apps/web` UI checklist (`CLAUDE.md` §"Design checklist"): critique the surface, pick a Mobbin anchor, build via Impeccable, run axe locally. **Light theme only** — dark theme is not roadmapped (the Stage 2 reintroduction was dropped; see `STAGE_2_SPEC.md` §9).
+Design work runs the `apps/web` UI checklist (`AGENTS.md` §"Design checklist"): critique the surface, pick a Mobbin anchor, build via Impeccable, run axe locally. **Light theme only** — dark theme is not roadmapped (the Stage 2 reintroduction was dropped; see `STAGE_2_SPEC.md` §9).
 
 ### 6.1 As built (AECI-522 — 2026-07-25)
 
@@ -1196,7 +1196,7 @@ What changed (copy only — no route, no payload, no behaviour):
   `layout/user-menu.ts` + `layout/nav-menu.ts`. The i18n id moved with it,
   `@@app.header.vendorDashboard` → `@@app.header.vendorPortal`, so id and source
   text cannot disagree (English-only at launch; `messages.xlf` is deliberately
-  stale per `CLAUDE.md`).
+  stale per `AGENTS.md`).
 - **Page title.** `@@vendor.metaTitle` → "Vendor portal · AEC Integrations".
 - **The shell's nav landmark.** `aria-label` "Dashboard sections" → **"Portal
   sections"** (`vendor-dashboard-tabbed.ts`). `apps/web/e2e/vendor-dashboard.spec.ts`
@@ -2710,10 +2710,10 @@ The page never says attestation, claim, provenance, data object, contest, counte
 - **Focus.** A nav jump focuses the section heading. A flag or "Things that need you" jump focuses the target item. A form focuses its first control when it opens and returns focus to its trigger when it closes. Since AECI-2133 that holds for the request form opened from a row's "Request a change" and for a change request's reason form: Cancel returns to the button that opened it, where it used to land on the section heading or the item. A form in a dialog opens on the dialog's title instead (DESIGN.md "The Title-First Dialog Rule", AECI-1861). After a save, focus returns to the control that opened the editor. Programmatic focus targets carry `tabindex="-1"`.
 - **Escape is Cancel** (AECI-2133, ruled 2026-11-25). In every portal nested form, inline and not in a dialog, Escape does exactly what the form's Cancel does: the same draft handling and the same focus return. It is ignored while the form's request is in flight, during an input-method composition, and when a control inside the form already spent it: an open combobox or `aec-select` list, an open native `<select>` list (`:open`, because Chromium still sends that Escape to the page), or an open tooltip. The form stops the Escape there, so a parent row or panel does not also close. The shared piece is `aecCloseOnEscape` (`vendor/shared/close-on-escape.ts`). A form inside a dialog leaves Escape to the dialog.
 - **Announcements.** Outcomes go through `VendorPortalAnnouncer`, the portal's one live region (`STAGE_2_REALTIME_SPEC.md` §6.3). No second `role="status"`. Errors are `role="alert"` beside their form.
-- **Scroll.** Jump targets clear the sticky bar with `scroll-mt-*`. Never a global `ViewportScroller.setOffset()` (`ANGULAR_STYLE_GUIDE.md`, `CLAUDE.md`). Section jumps are native fragment anchors, so `provideScrollMarginViewportScroller()` and `InitialFragmentScroller` handle them. Programmatic scrolls are instant, so `prefers-reduced-motion` is respected.
+- **Scroll.** Jump targets clear the sticky bar with `scroll-mt-*`. Never a global `ViewportScroller.setOffset()` (`ANGULAR_STYLE_GUIDE.md`, `AGENTS.md`). Section jumps are native fragment anchors, so `provideScrollMarginViewportScroller()` and `InitialFragmentScroller` handle them. Programmatic scrolls are instant, so `prefers-reduced-motion` is respected.
 - **Structure.** Headings are `h2` (title), `h3` (sections), `h4` (groups and Open / Closed), under the shell's product `h1`. Rows are `<dl>`. Data is a `<table>` with a caption and `th scope`. Toggles use `aria-pressed`. Disclosures use `aria-expanded` and `aria-controls`.
 - **Colour.** No state is carried by colour alone. Every pill has a text label, and `Disputed` keeps its glyph.
-- **Verification.** axe on the rendered page at 1280 and 375 px wide, every section open and with a form open, zero errors and zero `serious`. `npx impeccable detect` against the rendered page with `pnpm dev:agent` running, zero P0. The `CLAUDE.md` design checklist applies to AECI-1149 to AECI-1153.
+- **Verification.** axe on the rendered page at 1280 and 375 px wide, every section open and with a form open, zero errors and zero `serious`. `npx impeccable detect` against the rendered page with `pnpm dev:agent` running, zero P0. The `AGENTS.md` design checklist applies to AECI-1149 to AECI-1153.
 
 #### 6.17.10 What it replaces (AECI-1156)
 

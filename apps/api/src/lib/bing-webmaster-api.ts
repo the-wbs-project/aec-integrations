@@ -31,7 +31,7 @@
  * status-only classifier would call a routine throttle a refused key. A 400 body
  * is therefore read, and its `ErrorCode` decides the kind. Every other non-200 body
  * goes through `discardResponseBody`, because a Worker holds about six open
- * connections and an unread body keeps one (CLAUDE.md, the connection-limit rule).
+ * connections and an unread body keeps one (AGENTS.md, the connection-limit rule).
  *
  * ─── The key is in the URL, so the URL is never recorded ────────────────────
  *

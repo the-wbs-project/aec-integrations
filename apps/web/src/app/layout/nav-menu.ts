@@ -25,7 +25,7 @@
  *
  * **The page behind does not scroll.** `overflow: hidden` on the root element,
  * set on open and removed on close. The lock itself never moves the page and
- * never touches the router's scroll restoration (CLAUDE.md, "Router scroll
+ * never touches the router's scroll restoration (AGENTS.md, "Router scroll
  * restoration is already solved"). Focus can: opening focuses "All products"
  * and closing focuses the toggle, and the browser scrolls a focused element
  * into view if it is off screen. The panel scrolls inside itself and does not
