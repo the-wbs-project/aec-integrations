@@ -1314,12 +1314,22 @@ create table product_extensions (
 create index product_extensions_host_idx on product_extensions(host_product_id);
 ```
 
-**Writer and readers.** Promote is the only writer: it deletes the product's rows and re-inserts
-the payload's `extensionOf` hosts in the same batch (`REVIEW_APP_PROMOTE_API.md` §3). The public
+**Writers and readers.** Promote deletes the product's rows and re-inserts the payload's
+`extensionOf` hosts in the same batch (`REVIEW_APP_PROMOTE_API.md` §3). It is not the only writer
+(corrected 2026-12-03). A product proposal accept inserts the new product's hosts
+(`vendor-proposal-accept.ts`, §8.6f), and a retraction deletes every row on either side
+(`retract-product.ts`). The public
 reader is product detail (AECI-710, `STAGE_1_5_SPEC.md` §13.3b): `productExtensionQueries` builds
 both directions as two statements of the detail read's one `db.batch` (AECI-1507), using the
 primary key for hosts and `product_extensions_host_idx` for extensions. An extension is **not** an
 integration, so no `integration_count` expression reads this table.
+
+> **Specified, not yet built (AECI-2343).** `STAGE_1_5_SPEC.md` §14.3 adds a `kind` column
+> (`'extension' | 'module'`, default `'extension'`, no CHECK) and a partial unique index on
+> `product_id WHERE kind = 'module'`. Every reader and the promote delete must then filter by kind.
+> §14.4 adds the `product_data_objects` join table and two `products` columns,
+> `data_objects_source` and `data_objects_edited_at`. Until AECI-2343 merges, the DDL above is
+> current.
 
 ---
 
