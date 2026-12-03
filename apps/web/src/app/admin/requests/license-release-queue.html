@@ -14,30 +14,12 @@
     subscription back in their pool and moves the product to Free.
   </p>
 
-  <div [class]="f.toolbar">
-    <div [class]="f.group">
-      <span
-        id="admin-license-releases-status-label"
-        [class]="f.label"
-        i18n="@@admin.requests.filter.status.label"
-        >Status</span
-      >
-      <div role="group" aria-labelledby="admin-license-releases-status-label" [class]="f.seg">
-        @for (opt of statusOptions; track opt.key) {
-        <button
-          type="button"
-          (click)="setStatus(opt.key)"
-          [attr.aria-pressed]="status() === opt.key"
-          [class]="f.option"
-        >
-          @if (status() === opt.key) {
-          <aec-icon name="check" decorative [size]="4" />
-          } {{ opt.label }}
-        </button>
-        }
-      </div>
-    </div>
-  </div>
+  <!-- AECI-1950: the page's one tab set. Accepted is Approved here. -->
+  <aec-request-status-tabs
+    labelId="admin-license-releases-status-label"
+    [value]="tab()"
+    (changed)="setTab($event)"
+  />
 
   <p class="sr-only" role="status" aria-live="polite">{{ liveMessage() }}</p>
 
@@ -163,124 +145,29 @@
                     the request.
                   </p>
                   } @if (r.status !== 'open') {
-                  <p class="text-t-14 text-(--text-primary)" data-testid="license-release-outcome">
+                  <!-- AECI-1950: a decided row stays, and focus lands here after its decision. -->
+                  <p
+                    [id]="'license-release-' + r.id + '-outcome'"
+                    tabindex="-1"
+                    class="text-t-14 text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3"
+                    data-testid="license-release-outcome"
+                  >
                     {{ outcomeLine(r) }}
                   </p>
-                  } @else if (openId() === r.id && decision(); as kind) {
-                  <form
-                    method="dialog"
-                    [class]="formClass"
-                    novalidate
-                    (submit)="submit($event, r)"
-                    (keydown.escape)="dismiss(r)"
-                    [attr.aria-label]="formLabel(kind, r)"
-                    data-testid="license-release-decision"
-                  >
-                    @if (kind === 'decline') {
-                    <label
-                      [for]="'license-release-reason-' + r.id"
-                      [class]="labelClass"
-                      i18n="@@admin.licenseReleases.reason.label"
-                      >Reason</label
-                    >
-                    <textarea
-                      [id]="'license-release-reason-' + r.id"
-                      rows="3"
-                      maxlength="1000"
-                      [value]="reason()"
-                      (input)="onReason($event)"
-                      aria-required="true"
-                      [attr.aria-invalid]="formError() ? 'true' : null"
-                      [attr.aria-describedby]="
-                        'license-release-reason-hint-' +
-                        r.id +
-                        (formError() ? ' license-release-error-' + r.id : '')
-                      "
-                      [class]="inputClass"
-                      class="min-h-24 resize-y py-3"
-                    ></textarea>
-                    <p
-                      [id]="'license-release-reason-hint-' + r.id"
-                      [class]="hintClass"
-                      i18n="@@admin.licenseReleases.reason.hint"
-                    >
-                      The vendor sees this reason. The subscription stays on the product until
-                      renewal.
-                    </p>
-                    } @else {
-                    <p
-                      [id]="'license-release-summary-' + r.id"
-                      tabindex="-1"
-                      class="max-w-xl text-t-14 text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3"
-                      data-testid="license-release-summary"
-                    >
-                      {{ approveSummary(r) }}
-                    </p>
-                    } @if (formError(); as message) {
-                    <p
-                      [id]="'license-release-error-' + r.id"
-                      tabindex="-1"
-                      role="alert"
-                      [class]="failedClass"
-                    >
-                      {{ message }}
-                    </p>
-                    }
-                    <div class="mt-2 flex flex-wrap items-center gap-3">
-                      <button
-                        aecButton
-                        [variant]="kind === 'decline' ? 'danger' : 'primary'"
-                        compact
-                        type="submit"
-                        [disabled]="pending()"
-                        [attr.aria-describedby]="'license-release-' + r.id"
-                        data-testid="license-release-confirm"
-                      >
-                        @if (kind === 'approve') {
-                        <span i18n="@@admin.licenseReleases.confirm.approve"
-                          >Approve and free the subscription</span
-                        >
-                        } @else {
-                        <span i18n="@@admin.licenseReleases.confirm.decline">Decline request</span>
-                        }
-                      </button>
-                      <button
-                        aecButton
-                        variant="ghost"
-                        (click)="dismiss(r)"
-                        [disabled]="pending()"
-                        i18n="@@admin.productRequests.cancel"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
                   } @else {
-                  <div class="flex flex-wrap items-center gap-3">
-                    <button
-                      aecButton
-                      variant="secondary"
-                      [id]="'license-release-' + r.id + '-approve'"
-                      (click)="start(r, 'approve')"
-                      data-decision="approve"
-                      [disabled]="licenseMoved(r)"
-                      [attr.aria-describedby]="'license-release-' + r.id"
-                      i18n="@@admin.licenseReleases.action.approve"
-                    >
-                      Approve
-                    </button>
-                    <button
-                      aecButton
-                      variant="secondary"
-                      [id]="'license-release-' + r.id + '-decline'"
-                      (click)="start(r, 'decline')"
-                      data-decision="decline"
-                      [attr.aria-describedby]="'license-release-' + r.id"
-                      i18n="@@admin.licenseReleases.action.decline"
-                    >
-                      Decline
-                    </button>
-                  </div>
+                  <aec-request-decision
+                    [idBase]="'license-release-' + r.id"
+                    [describedBy]="'license-release-' + r.id"
+                    [options]="decisionOptions().get(r.id) ?? []"
+                    [reasonHint]="reasonHint"
+                    [reasonMaxLength]="reasonMaxLength"
+                    [busy]="pendingId() === r.id"
+                    [error]="errorFor(r.id)"
+                    [held]="openId() === null || openId() === r.id"
+                    (opened)="onOpened(r.id)"
+                    (cancelled)="onClosed()"
+                    (confirmed)="decide(r, $event)"
+                  />
                   }
                 </div>
               </div>

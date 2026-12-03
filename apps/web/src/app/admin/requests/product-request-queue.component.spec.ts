@@ -60,7 +60,7 @@ function apiError(status: number, code: string): HttpErrorResponse {
 async function setup(rows: AdminProductRequest[], decide = vi.fn(async () => row())) {
   TestBed.resetTestingModule();
   const api = {
-    listProductRequests: vi.fn(async () => ({
+    listProductRequests: vi.fn(async (_query?: { status?: string }) => ({
       data: rows,
       page: 1,
       perPage: 100,
@@ -142,7 +142,7 @@ describe('ProductRequestQueue', () => {
     }
     action(el, 'declined').click();
     await render(fixture);
-    const confirm = el.querySelector<HTMLElement>('[data-testid="product-request-confirm"]')!;
+    const confirm = el.querySelector<HTMLElement>('[data-testid="request-decision-confirm"]')!;
     expect(describedBy(el, confirm)).toContain('Procore Cloud');
   });
 
@@ -154,14 +154,17 @@ describe('ProductRequestQueue', () => {
     const reason = el.querySelector<HTMLTextAreaElement>('textarea')!;
     expect(document.activeElement).toBe(reason);
 
-    // Refused before any request: no reason. Focus stays on the confirm.
+    // Refused before any request: no reason. Focus goes back to the field to fix
+    // (AECI-1950), which the refusal now describes.
     const confirmButton = el.querySelector<HTMLButtonElement>(
-      '[data-testid="product-request-confirm"]',
+      '[data-testid="request-decision-confirm"]',
     )!;
     confirmButton.focus();
     await confirm(fixture, el);
     expect(text(el.querySelector('[role="alert"]'))).toContain('Enter a reason');
-    expect(document.activeElement).toBe(confirmButton);
+    expect(document.activeElement).toBe(reason);
+    expect(reason.getAttribute('aria-invalid')).toBe('true');
+    expect(describedBy(el, reason)).toContain('Enter a reason');
 
     el.querySelector('form')!.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
@@ -197,19 +200,43 @@ describe('ProductRequestQueue', () => {
   });
 
   it('marks a request Added with the product chosen in the picker, and decrements the badge', async () => {
-    const { fixture, el, api, decrement } = await setup([row()]);
+    const decide = vi.fn(async () =>
+      row({
+        status: 'added',
+        resolved_product: {
+          id: PROCORE.id,
+          slug: PROCORE.slug,
+          name: PROCORE.name,
+          logo_url: null,
+        },
+      }),
+    );
+    const { fixture, el, api, decrement } = await setup([row()], decide);
+    document.body.appendChild(el);
     action(el, 'added').click();
     await render(fixture);
+    // AECI-1950: the panel says what Added does, first, and nothing is sent yet.
+    expect(text(el.querySelector('[data-testid="request-decision-summary"]'))).toContain(
+      'marked Added',
+    );
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('request-decision-summary');
     await pickProcore(fixture, el);
     expect(text(el.querySelector('[data-testid="product-request-chosen"]'))).toContain('Procore');
+    expect(api.decideProductRequest).not.toHaveBeenCalled();
     await confirm(fixture, el);
     expect(api.decideProductRequest).toHaveBeenCalledWith(row().id, {
       outcome: 'added',
       product_id: PROCORE.id,
     });
-    expect(el.querySelector('tbody[data-product-request]')).toBeNull();
+    // The decided row stays, with its exact outcome as a chip and a line.
+    const card = el.querySelector<HTMLElement>('tbody[data-product-request]')!;
+    expect(text(card.querySelector('aec-chip'))).toBe('Added');
+    const outcome = card.querySelector<HTMLElement>('[data-testid="product-request-outcome"]')!;
+    expect(text(outcome)).toBe('Added as Procore.');
+    expect(document.activeElement).toBe(outcome);
     expect(decrement).toHaveBeenCalledWith('requests');
     expect(text(el.querySelector('[role="status"]'))).toContain('marked as added');
+    el.remove();
   });
 
   it('marks a request Already listed with the chosen product', async () => {
@@ -267,11 +294,11 @@ describe('ProductRequestQueue', () => {
     expect(decrement).not.toHaveBeenCalled();
   });
 
-  it('drops a request another admin already decided, without touching the badge', async () => {
+  it('reloads a request another admin already decided, without touching the badge', async () => {
     const decide = vi.fn(async () => {
       throw apiError(422, 'INVALID_STATE_TRANSITION');
     });
-    const { fixture, el, decrement } = await setup([row()], decide);
+    const { fixture, el, api, decrement } = await setup([row()], decide);
     action(el, 'declined').click();
     await render(fixture);
     const reason = el.querySelector<HTMLTextAreaElement>('textarea')!;
@@ -279,8 +306,10 @@ describe('ProductRequestQueue', () => {
     reason.dispatchEvent(new Event('input'));
     await render(fixture);
     await confirm(fixture, el);
-    expect(el.querySelector('tbody[data-product-request]')).toBeNull();
-    expect(text(el.querySelector('[role="status"]'))).toContain('already decided');
+    expect(api.listProductRequests).toHaveBeenCalledTimes(2);
+    expect(text(el.querySelector('[role="status"]'))).toBe(
+      'Already decided. The list has been reloaded.',
+    );
     expect(decrement).not.toHaveBeenCalled();
   });
 
@@ -302,5 +331,37 @@ describe('ProductRequestQueue', () => {
       page: 1,
       perPage: 100,
     });
+  });
+
+  it('reads Added and Already listed under Accepted, newest first, each with its own chip (AECI-1950)', async () => {
+    const { fixture, el, api } = await setup([]);
+    const tabs = [...el.querySelectorAll('[role="group"] button')].map((b) => text(b));
+    expect(tabs).toEqual(['Open', 'Accepted', 'Declined']);
+    const added = row({ id: 'a-1', status: 'added', created_at: '2026-10-10T08:00:00.000Z' });
+    const listed = row({
+      id: 'l-1',
+      status: 'already_listed',
+      created_at: '2026-10-12T08:00:00.000Z',
+    });
+    api.listProductRequests.mockImplementation(async (query?: { status?: string }) => {
+      const data = query?.status === 'added' ? [added] : [listed];
+      return { data, page: 1, perPage: 100, total: 1 };
+    });
+    el.querySelector<HTMLButtonElement>('[data-tab="accepted"]')!.click();
+    await render(fixture);
+    expect(api.listProductRequests).toHaveBeenCalledWith({
+      status: 'added',
+      page: 1,
+      perPage: 100,
+    });
+    expect(api.listProductRequests).toHaveBeenCalledWith({
+      status: 'already_listed',
+      page: 1,
+      perPage: 100,
+    });
+    const chips = [...el.querySelectorAll('tbody[data-product-request] aec-chip')].map((c) =>
+      text(c),
+    );
+    expect(chips).toEqual(['Already listed', 'Added']);
   });
 });

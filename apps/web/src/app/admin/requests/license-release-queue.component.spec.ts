@@ -124,7 +124,7 @@ describe('LicenseReleaseQueue', () => {
     el.querySelector<HTMLButtonElement>('[data-decision="decline"]')!.click();
     fixture.detectChanges();
     await fixture.whenStable();
-    const confirm = el.querySelector<HTMLElement>('[data-testid="license-release-confirm"]')!;
+    const confirm = el.querySelector<HTMLElement>('[data-testid="request-decision-confirm"]')!;
     expect(describedBy(el, confirm)).toBe('Summit Coordination');
   });
 
@@ -153,15 +153,30 @@ describe('LicenseReleaseQueue', () => {
     const { fixture, el, decrement } = await setup([row()], decide);
     action(el, 'approve').click();
     await render(fixture);
-    expect(text(el.querySelector('[data-testid="license-release-summary"]'))).toContain(
+    expect(text(el.querySelector('[data-testid="request-decision-summary"]'))).toContain(
       'stays live and its term dates do not change',
     );
     expect(decide).not.toHaveBeenCalled();
     await confirm(fixture, el);
     expect(decide).toHaveBeenCalledWith(row().id, { action: 'approve' });
     expect(decrement).toHaveBeenCalledWith('requests');
-    expect(el.querySelectorAll('tbody[data-license-release]')).toHaveLength(0);
+    // AECI-1950: the decided row stays, with its exact outcome as a chip and a line.
+    const card = el.querySelector<HTMLElement>('tbody[data-license-release]')!;
+    expect(text(card.querySelector('aec-chip'))).toBe('Approved');
+    const outcome = card.querySelector<HTMLElement>('[data-testid="license-release-outcome"]')!;
+    expect(text(outcome)).toContain('Approved. The subscription went back');
+    expect(document.activeElement).toBe(outcome);
+    expect(el.querySelector('[data-decision]')).toBeNull();
     expect(live(el)).toContain('Subscription freed from Summit Coordination');
+  });
+
+  it('acts on no click until the panel is confirmed (AECI-1950)', async () => {
+    const decide = vi.fn(async () => row({ status: 'approved' }));
+    const { fixture, el } = await setup([row()], decide);
+    action(el, 'approve').click();
+    await render(fixture);
+    expect(decide).not.toHaveBeenCalled();
+    expect(el.querySelector('[data-testid="request-decision-panel"]')).not.toBeNull();
   });
 
   it('requires a decline reason, then sends it trimmed', async () => {
@@ -171,7 +186,9 @@ describe('LicenseReleaseQueue', () => {
     await render(fixture);
     await confirm(fixture, el);
     expect(decide).not.toHaveBeenCalled();
-    expect(text(el.querySelector('[role="alert"]'))).toBe('Enter a reason. The vendor sees it.');
+    expect(text(el.querySelector('[role="alert"]'))).toBe(
+      'Enter a reason. A decline always needs one.',
+    );
 
     await typeReason(fixture, el, '  Not before renewal.  ');
     await confirm(fixture, el);
@@ -180,6 +197,7 @@ describe('LicenseReleaseQueue', () => {
       reason: 'Not before renewal.',
     });
     expect(decrement).toHaveBeenCalledWith('requests');
+    expect(text(el.querySelector('tbody[data-license-release] aec-chip'))).toBe('Declined');
   });
 
   it('announces "Already decided" and reloads without decrementing on RELEASE_REQUEST_NOT_OPEN', async () => {
@@ -256,17 +274,25 @@ describe('LicenseReleaseQueue', () => {
     );
     expect(el.querySelector('[data-decision]')).toBeNull();
 
-    const approved = [...el.querySelectorAll('[role="group"] button')].find(
-      (b) => text(b) === 'Approved',
-    ) as HTMLButtonElement;
-    approved.click();
+    // AECI-1950: the page's one tab set. Accepted reads the `approved` status.
+    const tabs = [...el.querySelectorAll('[role="group"] button')].map((b) => text(b));
+    expect(tabs).toEqual(['Open', 'Accepted', 'Declined']);
+    const accepted = el.querySelector<HTMLButtonElement>('[data-tab="accepted"]')!;
+    accepted.click();
     await render(fixture);
     expect(api.listLicenseReleaseRequests).toHaveBeenLastCalledWith({
       status: 'approved',
       page: 1,
       perPage: 100,
     });
-    expect(approved.getAttribute('aria-pressed')).toBe('true');
+    expect(accepted.getAttribute('aria-pressed')).toBe('true');
+    el.querySelector<HTMLButtonElement>('[data-tab="declined"]')!.click();
+    await render(fixture);
+    expect(api.listLicenseReleaseRequests).toHaveBeenLastCalledWith({
+      status: 'declined',
+      page: 1,
+      perPage: 100,
+    });
   });
 
   it('says so when nothing matches the filter', async () => {

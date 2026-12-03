@@ -3,9 +3,11 @@
  *
  * The live axe pass runs in Playwright / static-serve on rendered routes (the
  * repo's component-level a11y convention — cf. `review-queue.component.spec.ts`).
- * Here we assert the moderation logic (load, status filter re-fetch, target link +
- * fallback, duplicate flag, resolve one-click, reject with/without an optional
- * reason, the badge decrement, the 422 race drop, the retryable error) and the
+ * Here we assert the moderation logic (load, the Open / Accepted / Declined tabs and
+ * their API statuses, target link + fallback, duplicate flag, the AECI-1950 confirm
+ * panel on Resolve and Reject, the required reject reason, the decided row that
+ * stays with its outcome, the badge decrement, the 422 race reload, the retryable
+ * error) and the
  * structural invariants axe relies on (heading order, the filter group's accessible
  * name, the polite live region).
  *
@@ -128,6 +130,18 @@ function buttonByText(root: HTMLElement, text: string): HTMLButtonElement {
   const btn = [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
   if (!btn) throw new Error(`No button "${text}"`);
   return btn as HTMLButtonElement;
+}
+
+async function render(fixture: { detectChanges(): void }): Promise<void> {
+  fixture.detectChanges();
+  await settle();
+  fixture.detectChanges();
+}
+
+/** Submit a row's open decision panel. */
+async function submitPanel(fixture: { detectChanges(): void }, card: HTMLElement): Promise<void> {
+  card.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  await render(fixture);
 }
 
 function filterButton(el: HTMLElement, labelId: string, text: string): HTMLButtonElement {
@@ -253,11 +267,16 @@ describe('RequestQueue', () => {
     expect(card.textContent).toContain('Tracked in Linear');
   });
 
-  it('refetches with the status filter, and keeps the kind pinned across it', async () => {
+  it('offers the page tab set and maps it to the API statuses, kind pinned (AECI-1950)', async () => {
     const { el, fixture, api } = await setup(makeApiMock([makeRequest({ id: 'r1' })]));
-    filterButton(el, 'admin-requests-status-label', 'Resolved').click();
-    await settle();
-    fixture.detectChanges();
+    const group = el.querySelector('[aria-labelledby="admin-requests-status-label"]')!;
+    expect([...group.querySelectorAll('button')].map((b) => b.textContent?.trim())).toEqual([
+      'Open',
+      'Accepted',
+      'Declined',
+    ]);
+    filterButton(el, 'admin-requests-status-label', 'Accepted').click();
+    await render(fixture);
     expect(api.listRequests).toHaveBeenLastCalledWith({
       kind: 'correction',
       status: 'resolved',
@@ -265,107 +284,180 @@ describe('RequestQueue', () => {
       perPage: 100,
     });
     expect(
-      filterButton(el, 'admin-requests-status-label', 'Resolved').getAttribute('aria-pressed'),
+      filterButton(el, 'admin-requests-status-label', 'Accepted').getAttribute('aria-pressed'),
     ).toBe('true');
+    filterButton(el, 'admin-requests-status-label', 'Declined').click();
+    await render(fixture);
+    expect(api.listRequests).toHaveBeenLastCalledWith({
+      kind: 'correction',
+      status: 'rejected',
+      page: 1,
+      perPage: 100,
+    });
   });
 
-  it('resolves a request one-click: calls the API and drops the row', async () => {
+  it('resolves only after the confirm panel, keeps the row with its outcome, and decrements', async () => {
     const api = makeApiMock([
       makeRequest({ id: 'r1' }),
       makeRequest({ id: 'r2', target: { id: 't2', name: 'Bluebeam', slug: 'bluebeam' } }),
     ]);
     const { el, fixture, store } = await setup(api);
+    document.body.appendChild(el);
     store.seed({ requests: 3 });
     buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await settle();
-    fixture.detectChanges();
+    await render(fixture);
+    // AECI-1950: nothing acts on one click. The panel says what Resolve does, first.
+    expect(api.moderate).not.toHaveBeenCalled();
+    const summary = cardFor(el, 'Procore').querySelector<HTMLElement>(
+      '[data-testid="request-decision-summary"]',
+    )!;
+    expect(summary.textContent).toContain('marked Resolved');
+    expect(document.activeElement).toBe(summary);
+    await submitPanel(fixture, cardFor(el, 'Procore'));
     expect(api.moderate).toHaveBeenCalledWith('r1', { action: 'resolve' });
-    expect(el.querySelectorAll(RECORD)).toHaveLength(1);
-    expect(el.textContent).toContain('Bluebeam');
-    // AECI-922: the nav badge ticks down without a round-trip, as the reviews
-    // queue has always done.
+    // The decided row stays, with its exact outcome as a chip and a line.
+    expect(el.querySelectorAll(RECORD)).toHaveLength(2);
+    const card = cardFor(el, 'Procore');
+    expect(card.querySelector('aec-chip')?.textContent?.trim()).toBe('Resolved');
+    const outcome = card.querySelector<HTMLElement>('[data-testid="request-outcome"]')!;
+    expect(outcome.textContent?.trim()).toBe('Resolved.');
+    expect(document.activeElement).toBe(outcome);
+    expect(card.querySelector('[data-decision]')).toBeNull();
+    expect(el.querySelector('[role="status"]')?.textContent).toContain('Request resolved.');
+    // AECI-922: the nav badge ticks down without a round-trip.
     expect(store.pendingRequests()).toBe(2);
+    el.remove();
   });
 
-  it('rejects with an optional reason: passes the reason and drops the row', async () => {
+  it('rejects only with a reason (AECI-1950): an empty one sends nothing', async () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     const { el, fixture } = await setup(api);
+    document.body.appendChild(el);
     buttonByText(cardFor(el, 'Procore'), 'Reject').click();
-    fixture.detectChanges();
+    await render(fixture);
     const textarea = cardFor(el, 'Procore').querySelector('textarea') as HTMLTextAreaElement;
-    textarea.value = '  Not a real claim.  ';
+    expect(document.activeElement).toBe(textarea);
+    // Who sees the reason does not change: the audit log, never the sender.
+    expect(cardFor(el, 'Procore').textContent).toContain(
+      'Recorded in the audit log, not shared with the sender.',
+    );
+    await submitPanel(fixture, cardFor(el, 'Procore'));
+    expect(api.moderate).not.toHaveBeenCalled();
+    expect(cardFor(el, 'Procore').querySelector('[role="alert"]')?.textContent).toContain(
+      'Enter a reason',
+    );
+    expect(textarea.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(textarea);
+
+    textarea.value = '  Not a real error.  ';
     textarea.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-    buttonByText(cardFor(el, 'Procore'), 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
+    await render(fixture);
+    await submitPanel(fixture, cardFor(el, 'Procore'));
     expect(api.moderate).toHaveBeenCalledWith('r1', {
       action: 'reject',
-      reason: 'Not a real claim.',
+      reason: 'Not a real error.',
     });
-    expect(el.querySelector(RECORD)).toBeNull();
+    const card = cardFor(el, 'Procore');
+    expect(card.querySelector('aec-chip')?.textContent?.trim()).toBe('Rejected');
+    expect(card.querySelector('[data-testid="request-outcome"]')?.textContent?.trim()).toBe(
+      'Rejected. The reason is in the audit log.',
+    );
+    el.remove();
   });
 
-  it('rejects without a reason: omits the reason field', async () => {
-    const api = makeApiMock([makeRequest({ id: 'r1' })]);
+  it('Cancel and Escape close the panel and return focus to its opener', async () => {
+    const { el, fixture, api } = await setup(makeApiMock([makeRequest({ id: 'r1' })]));
+    document.body.appendChild(el);
+    buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
+    await render(fixture);
+    cardFor(el, 'Procore')
+      .querySelector('form')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await render(fixture);
+    expect(cardFor(el, 'Procore').querySelector('form')).toBeNull();
+    expect(document.activeElement?.id).toBe('request-r1-resolve');
+    buttonByText(cardFor(el, 'Procore'), 'Reject').click();
+    await render(fixture);
+    buttonByText(cardFor(el, 'Procore'), 'Cancel').click();
+    await render(fixture);
+    expect(document.activeElement?.id).toBe('request-r1-reject');
+    expect(api.moderate).not.toHaveBeenCalled();
+    el.remove();
+  });
+
+  it('keeps one panel open at a time: opening another row closes the first', async () => {
+    const api = makeApiMock([
+      makeRequest({ id: 'r1' }),
+      makeRequest({ id: 'r2', target: { id: 't2', name: 'Bluebeam', slug: 'bluebeam' } }),
+    ]);
     const { el, fixture } = await setup(api);
     buttonByText(cardFor(el, 'Procore'), 'Reject').click();
-    fixture.detectChanges();
-    buttonByText(cardFor(el, 'Procore'), 'Confirm rejection').click();
-    await settle();
-    fixture.detectChanges();
-    expect(api.moderate).toHaveBeenCalledWith('r1', { action: 'reject' });
+    await render(fixture);
+    expect(cardFor(el, 'Procore').querySelector('form')).not.toBeNull();
+    buttonByText(cardFor(el, 'Bluebeam'), 'Resolve').click();
+    await render(fixture);
+    expect(cardFor(el, 'Procore').querySelector('form')).toBeNull();
+    expect(cardFor(el, 'Bluebeam').querySelector('form')).not.toBeNull();
+    expect(el.querySelectorAll('form')).toHaveLength(1);
   });
 
-  it('hides moderation actions on terminal (resolved/rejected) rows', async () => {
+  it('shows the outcome on decided (resolved/rejected) rows, with no actions', async () => {
     const { el } = await setup(makeApiMock([makeRequest({ id: 'r1', status: 'resolved' })]));
     const cardButtons = [...cardFor(el, 'Procore').querySelectorAll('button')].map((b) =>
       b.textContent?.trim(),
     );
     expect(cardButtons).not.toContain('Resolve');
     expect(cardButtons).not.toContain('Reject');
+    expect(
+      cardFor(el, 'Procore').querySelector('[data-testid="request-outcome"]')?.textContent?.trim(),
+    ).toBe('Resolved.');
   });
 
-  it('handles a 422 (already moderated) by dropping the row without decrementing', async () => {
+  it('handles a 422 (already decided) by reloading without decrementing', async () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 422 }));
     const { el, fixture, store } = await setup(api);
     store.seed({ requests: 3 });
     buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await settle();
-    fixture.detectChanges();
-    expect(el.querySelector(RECORD)).toBeNull();
-    expect(el.querySelector('[role="status"]')?.textContent).toContain('already moderated');
+    await render(fixture);
+    await submitPanel(fixture, cardFor(el, 'Procore'));
+    expect(api.listRequests).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('[role="status"]')?.textContent).toContain(
+      'Already decided. The list has been reloaded.',
+    );
     // The admin who raced us already decremented; the count resyncs on the next
     // full visit to /admin.
     expect(store.pendingRequests()).toBe(3);
   });
 
   // `pending_requests` counts `open` corrections. `isActionable` also admits
-  // `in_review`, a status this screen's filter cannot select today — but if it
-  // ever can, moderating one must not walk the badge below the real backlog.
-  it('does not decrement when the moderated row was in_review, not open', async () => {
+  // `in_review`, a status no tab selects today — but if it ever can, deciding one
+  // must not walk the badge below the real backlog.
+  it('does not decrement when the decided row was in_review, not open', async () => {
     const api = makeApiMock([makeRequest({ id: 'r1', status: 'in_review' })]);
     const { el, fixture, store } = await setup(api);
     store.seed({ requests: 3 });
     buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await settle();
-    fixture.detectChanges();
+    await render(fixture);
+    await submitPanel(fixture, cardFor(el, 'Procore'));
     expect(api.moderate).toHaveBeenCalledWith('r1', { action: 'resolve' });
     expect(store.pendingRequests()).toBe(3);
   });
 
-  it('keeps the row and shows a retryable alert on a generic failure', async () => {
+  it('keeps the row and the panel, with a retryable alert, on a generic failure', async () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }));
     const { el, fixture } = await setup(api);
+    document.body.appendChild(el);
     buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
-    await settle();
-    fixture.detectChanges();
-    expect(el.querySelector(RECORD)).not.toBeNull();
-    expect(cardFor(el, 'Procore').querySelector('[role="alert"]')?.textContent).toContain(
-      'Something went wrong',
-    );
+    await render(fixture);
+    await submitPanel(fixture, cardFor(el, 'Procore'));
+    const card = cardFor(el, 'Procore');
+    expect(card.querySelector('form')).not.toBeNull();
+    const alert = card.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(alert.textContent).toContain('Something went wrong');
+    expect(document.activeElement).toBe(alert);
+    el.remove();
   });
 
   it('renders the empty state when nothing matches', async () => {
@@ -394,8 +486,15 @@ describe('RequestQueue', () => {
       expect(described(buttonByText(card, 'Resolve'))).toBe('Procore');
       expect(described(buttonByText(card, 'Reject'))).toBe('Procore');
       buttonByText(card, 'Reject').click();
-      fixture.detectChanges();
+      await render(fixture);
       expect(described(buttonByText(card, 'Confirm rejection'))).toBe('Procore');
+      // The reason is described by what Reject does and who sees the reason.
+      const reason = card.querySelector('textarea')!;
+      const ids = (reason.getAttribute('aria-describedby') ?? '').split(' ');
+      expect(ids).toEqual(['request-r1-summary', 'request-r1-reason-hint']);
+      expect(card.querySelector('form')?.getAttribute('aria-label')).toBe(
+        'Reject the correction on Procore',
+      );
     });
 
     it('uses one h2 per section and a console table row per request (AECI-2111)', async () => {
