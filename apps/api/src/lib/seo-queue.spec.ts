@@ -113,11 +113,38 @@ describe('crawlNotes', () => {
     ).toEqual(['crawl_coverage_is_gateway_arrivals', 'crawler_label_includes_inspection_tool']);
   });
 
-  it('counts every window as unsplit until the production date is recorded', () => {
-    // AECI-2061. Flip this when INSPECTION_TOOL_SPLIT_SINCE is set.
-    expect(INSPECTION_TOOL_SPLIT_SINCE).toBeNull();
-    expect(reachesUnsplitLabel('2099-01-01T00:00:00.000Z')).toBe(true);
+  it('records the production instant AECI-2061 reached prod', () => {
+    // AECI-2222: DEPLOYED_AT of prod promote run 46329652653 (312c6ace).
+    expect(INSPECTION_TOOL_SPLIT_SINCE).toBe('2026-11-30T00:35:56.000Z');
+    expect(reachesUnsplitLabel('2026-11-30T00:35:55.999Z')).toBe(true);
+    expect(reachesUnsplitLabel('2026-11-30T00:35:56.000Z')).toBe(false);
+    expect(reachesUnsplitLabel('2099-01-01T00:00:00.000Z')).toBe(false);
+  });
+
+  it('still counts every window as unsplit when no date is passed', () => {
+    expect(reachesUnsplitLabel('2099-01-01T00:00:00.000Z', null)).toBe(true);
+  });
+
+  it('fires the Inspection Tool note only for a window that starts before the split', () => {
+    const notesFor = (to: string) => {
+      const w = crawlWindow(new Date(to));
+      return crawlNotes({
+        reachesUnverified: w.reachesUnverified,
+        reachesUnsplit: w.reachesUnsplit,
+      });
+    };
+    // NOW's window starts 2026-10-27, before the split.
     expect(crawlWindow(NOW).reachesUnsplit).toBe(true);
+    const before = notesFor('2026-12-28T00:35:55.000Z'); // starts 2026-11-30T00:35:55Z
+    const note = before.find((n) => n.code === 'crawler_label_includes_inspection_tool');
+    expect(note?.params).toEqual({ since: '2026-11-30T00:35:56.000Z' });
+    // A window starting at or after the split carries no note.
+    expect(notesFor('2026-12-28T00:35:56.000Z').map((n) => n.code)).not.toContain(
+      'crawler_label_includes_inspection_tool',
+    );
+    expect(notesFor('2027-02-01T00:00:00.000Z').map((n) => n.code)).not.toContain(
+      'crawler_label_includes_inspection_tool',
+    );
   });
 
   describe('once the split date is recorded', () => {

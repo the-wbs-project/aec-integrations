@@ -3102,11 +3102,12 @@ Two limits of this predicate, stated rather than hidden:
   stores it as its own `bot_name`, `Google-InspectionTool`, so the `= 'Googlebot'` predicate
   above no longer counts an operator's live test in URL Inspection. Rows written before the split
   still carry `Googlebot`. The raw UA is discarded at ingest, so they cannot be split. AECI-2222
-  records the production date as `INSPECTION_TOOL_SPLIT_SINCE` in `lib/seo-queue.ts`
-  (`POST_LAUNCH_MONITORING.md` §3, "Search console tunables"). A window that reaches before it
-  carries the `crawler_label_includes_inspection_tool` note. Until the date is recorded, every
-  window does. AECI-824's clean data starts at that date. `storebot-google`, `google-extended`
-  and `apis-google` stay under `Googlebot`. Whether they should leave it is not verified.
+  recorded the production date as `INSPECTION_TOOL_SPLIT_SINCE` in `lib/seo-queue.ts`. Its value,
+  `2026-11-30T00:35:56.000Z`, is the `DEPLOYED_AT` of the first prod promote that carried
+  AECI-2061 (`POST_LAUNCH_MONITORING.md` §3, "Search console tunables"). A window that reaches
+  before it carries the `crawler_label_includes_inspection_tool` note. AECI-824's clean data
+  starts at that date. `storebot-google`, `google-extended` and `apis-google` stay under
+  `Googlebot`. Whether they should leave it is not verified.
 - **Verification has a start date.** `cf_verified_bot_category` is populated only on rows written
   after AECI-1301 reached production. A window that reaches before that date uses the UA label
   alone for the earlier rows, and the response carries the `crawler_label_unverified` note.
