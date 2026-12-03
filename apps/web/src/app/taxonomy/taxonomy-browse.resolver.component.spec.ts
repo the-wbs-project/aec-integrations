@@ -67,7 +67,6 @@ function buildTerm(overrides: Partial<TaxonomyTermDetail> = {}): TaxonomyTermDet
     description: 'Tools that coordinate construction projects.',
     display_order: 1,
     product_count: 2,
-    products: [],
     ...overrides,
   };
 }
@@ -245,13 +244,16 @@ describe('categoryBrowseResolver — server path', () => {
   // AECI-2056 — a term page tags the cards it draws, not every product in the term.
   // A term past about 520 products could not carry the whole list, so it went
   // uncached (`CACHE_STRATEGY.md` §3 rule 11). The tag list is now one grid page
-  // long whatever the term's size.
+  // long whatever the term's size. Since AECI-2334 the term response carries no
+  // product list, so the grid page is the only product source the resolver has.
   it('tags only the grid page shown, however many products the term holds', async () => {
-    const termProducts = Array.from({ length: 600 }, (_, i) =>
-      buildProduct(`term-product-${i}`, `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`),
+    const shown = Array.from({ length: 24 }, (_, i) =>
+      buildProduct(
+        `term-product-${i + 24}`,
+        `00000000-0000-4000-8000-${String(i + 24).padStart(12, '0')}`,
+      ),
     );
-    const term = buildTerm({ product_count: 600, products: termProducts });
-    const shown = termProducts.slice(24, 48);
+    const term = buildTerm({ product_count: 600 });
     const ctx = createRequestContext(
       buildClient(async (path) => answerFor(path, term, gridPage(shown, 2, 600))),
     );
@@ -273,9 +275,7 @@ describe('categoryBrowseResolver — server path', () => {
   });
 
   it('tags no card when the grid prefetch failed, because the HTML draws none', async () => {
-    const term = buildTerm({
-      products: [buildProduct('procore-platform', '00000000-0000-4000-8000-000000020001')],
-    });
+    const term = buildTerm();
     const ctx = createRequestContext(
       buildClient(async (path) => {
         if (path.startsWith('/api/products')) {

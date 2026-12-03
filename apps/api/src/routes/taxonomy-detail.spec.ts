@@ -63,7 +63,7 @@ const get = async (app: ReturnType<typeof categoryApp>, url: string) => {
 };
 
 describe('GET /api/categories/:slug', () => {
-  it('hydrates the term, its product_count, and embedded products', async () => {
+  it('returns the term and its product_count, with no product list (AECI-2334)', async () => {
     await t.db
       .insert(taxonomyCategories)
       .values({ id: u(1), slug: 'bim', name: 'BIM', displayOrder: 10 });
@@ -74,10 +74,12 @@ describe('GET /api/categories/:slug', () => {
 
     const res = await get(categoryApp(), '/api/categories/bim');
     expect(res.status).toBe(200);
-    const body = CategoryDetailSchema.parse(await res.json());
+    // Asserted on the raw JSON: the Zod parse strips unknown keys, so it would hide a list.
+    const raw = await res.json();
+    expect(raw).not.toHaveProperty('products');
+    const body = CategoryDetailSchema.parse(raw);
     expect(body.slug).toBe('bim');
     expect(body.product_count).toBe(1);
-    expect(body.products.map((p) => p.slug)).toEqual(['revit']);
   });
 
   it('404s an unknown slug', async () => {
@@ -95,16 +97,15 @@ describe('GET /api/audiences/:slug', () => {
       .values({ id: u(11), slug: 'revit', name: 'Revit', promotionStatus: 'promoted' });
     await t.db.insert(productAudiences).values({ productId: u(11), audienceId: u(1) });
 
-    const body = AudienceDetailSchema.parse(
-      await (await get(audienceApp(), '/api/audiences/arch')).json(),
-    );
-    expect(body.products.map((p) => p.slug)).toEqual(['revit']);
+    const raw = await (await get(audienceApp(), '/api/audiences/arch')).json();
+    expect(raw).not.toHaveProperty('products');
+    expect(AudienceDetailSchema.parse(raw).product_count).toBe(1);
   });
 });
 
 // AECI-541 — §5.5a. `taxonomy_trades.description` is NOT NULL, so fixtures set it.
 describe('GET /api/trades/:slug', () => {
-  it('hydrates the term, its product_count, and embedded products', async () => {
+  it('returns the term and its product_count, with no product list (AECI-2334)', async () => {
     await t.db.insert(taxonomyTrades).values({
       id: u(1),
       slug: 'electrical',
@@ -119,13 +120,14 @@ describe('GET /api/trades/:slug', () => {
 
     const res = await get(tradeApp(), '/api/trades/electrical');
     expect(res.status).toBe(200);
-    const body = TradeDetailSchema.parse(await res.json());
+    const raw = await res.json();
+    expect(raw).not.toHaveProperty('products');
+    const body = TradeDetailSchema.parse(raw);
     expect(body.slug).toBe('electrical');
     expect(body.product_count).toBe(1);
-    expect(body.products.map((p) => p.slug)).toEqual(['accubid']);
   });
 
-  it('resolves a sub-floor term with an empty product list (no publication gate)', async () => {
+  it('resolves a sub-floor term with a zero count (no publication gate)', async () => {
     await t.db.insert(taxonomyTrades).values({
       id: u(1),
       slug: 'paving-asphalt',
@@ -138,7 +140,6 @@ describe('GET /api/trades/:slug', () => {
     expect(res.status).toBe(200);
     const body = TradeDetailSchema.parse(await res.json());
     expect(body.product_count).toBe(0);
-    expect(body.products).toEqual([]);
   });
 
   it('404s an unknown slug with resource "trade"', async () => {
