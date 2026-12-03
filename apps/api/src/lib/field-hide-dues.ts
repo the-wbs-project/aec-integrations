@@ -7,16 +7,17 @@
 
 import { FIELD_HIDE_DECIDE_BUSINESS_DAYS, FIELD_HIDE_DUE_BUSINESS_DAYS } from '@aeci/shared';
 
-import { businessWindowEnd } from './business-days';
+import { businessWindowEnd, newYorkDayStart } from './business-days';
 
 /**
  * The instant to count from. The admin form sends a bare date (`2026-11-06`), which
  * `Date` reads as UTC midnight: the evening BEFORE in New York, where business days are
- * counted, so every due would land a day early. A bare date is read as noon Eastern on
- * that day instead. An instant passes through.
+ * counted, so every due would land a day early. A bare date is read as the start of that
+ * New York day instead (`newYorkDayStart`). The start day never counts, so any instant on
+ * that New York date gives the same dues. An instant passes through.
  */
 export function receivedInstant(receivedAt: string): string {
-  return /^\d{4}-\d{2}-\d{2}$/.test(receivedAt) ? `${receivedAt}T17:00:00.000Z` : receivedAt;
+  return /^\d{4}-\d{2}-\d{2}$/.test(receivedAt) ? newYorkDayStart(receivedAt) : receivedAt;
 }
 
 /** The two dues of a hide, from when AECi received the request. */

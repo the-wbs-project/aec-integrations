@@ -137,6 +137,7 @@ Use Miniflare for integration tests. For pure handler logic, extract and test as
 - Cache headers: assert exact `Cache-Control` and `Cache-Tag` for each route class; assert non-cacheable responses are `private, no-store`
 - Gateway normalization: assert `cacheKeyFor()` strips tracking noise, retains only content-affecting parameters, canonicalizes order, and is passed to `ctx.exports.Renderer.fetch()` as `cf.cacheKey` — **and that the rest of `request.cf` is still there beside it.** A supplied `cf` replaces `request.cf` on the loopback, so a test that asserts only the key passes while six `page_views` columns go NULL on every arrival; that is exactly what AECI-868 was. Assert the whole merged object, for GET and for HEAD (`CACHE_STRATEGY.md` §4a.1)
 - Native cache boundaries: do not mock `caches.default`; front-of-Worker HIT/MISS is deployed-only
+- `Temporal` (AECI-2336): the API Worker turns it on with the `temporal` compatibility flag, and `apps/api/src/lib/business-days.ts` uses it. The API unit lane runs in Node. Node 24 keeps `Temporal` behind `--harmony-temporal`, so `apps/api/vitest.config.ts` passes that flag to its `forks` workers when the running Node lacks it. Node 22 has no usable `Temporal`, so the API unit lane needs Node 24 or later (`.nvmrc`). Do not add a polyfill. Do not use `Temporal` in `apps/web` or `packages/shared`: they also run in browsers.
 
 ### Async operations
 

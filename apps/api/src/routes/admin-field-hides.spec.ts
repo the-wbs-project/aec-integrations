@@ -227,7 +227,8 @@ describe('the business-day dues', () => {
   });
 
   it('reads a bare date as that New York day, not the evening before', () => {
-    expect(receivedInstant(RECEIVED)).toBe('2026-11-06T17:00:00.000Z');
+    // The start of Friday 6 November in New York: midnight EST is 05:00Z.
+    expect(receivedInstant(RECEIVED)).toBe('2026-11-06T05:00:00.000Z');
     expect(receivedInstant('2026-11-06T03:00:00.000Z')).toBe('2026-11-06T03:00:00.000Z');
   });
 });
@@ -302,6 +303,21 @@ describe('POST /api/admin/field-hides', () => {
       expect.objectContaining({ source: 'moderation', tags: ['vendor:autodesk'] }),
     );
     expect(syncSpy).toHaveBeenCalledWith({ products: [], vendors: [VENDOR_A], integrations: [] });
+  });
+
+  it('returns dues at midnight EDT, 04:00 UTC, for a summer request (AECI-2336)', async () => {
+    // Fri 7 Aug 2026: hide by the end of Tue 11, decide by the end of Fri 14.
+    const res = await hide({
+      entityType: 'vendor',
+      entityId: VENDOR_A,
+      field: 'phone_number',
+      receivedAt: '2026-08-07',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.hide).toMatchObject({
+      hide_due: '2026-08-12T04:00:00.000Z',
+      decide_due: '2026-08-15T04:00:00.000Z',
+    });
   });
 
   it('hides a product description, stamping the product', async () => {
