@@ -230,14 +230,21 @@ shape, which is the AECI-888 signature.
 
 **Repair**
 
-Every bucket's recipe lives in `scripts/ops/2026-08-promote-strand-audit/README.md` §Healing.
-That lane is **retired** — its `audit.mjs` was deleted on 2026-09-08 — but the README is kept
-precisely for this section, and the reasoning survives the transport change. Its bucket *names*
-are the old five; map `stray` onto `integrationSourceGone` / `productDeletedUpstream` as you
-read. The audit itself has no `--apply` and never writes. Two things worth repeating here:
+The audit itself has no `--apply` and never writes. Each bucket's repair:
 
-- **A stranded row is a curation judgement, not a mechanical delete.** Adopt (recreate the
-  upstream record carrying the existing uuid) or delete (datatool `POST /api/prune-integrations`).
+| Bucket | Repair |
+|---|---|
+| `integrationSourceGone` | Find the ruling first (First checks 2). **Adopt** if the edge is real: recreate the upstream record carrying the existing uuid, then re-promote. The push goes out with that `supabaseId`, so it must come back `updated`, not `created`. **Delete** if it is residue or a retraction: datatool `POST /api/prune-integrations` (`apps/datatool/README.md`) |
+| `evidencedPairSourceGone` | The retraction consumer, route A or B above. Never the datatool prune, which cannot touch `connector_evidenced_pairs` |
+| `integrationEndpointStranded` | Nothing of its own. Repair the stranded endpoint, connector or builder row, and the edge falls out with it |
+| `productDeletedUpstream` | Adopt as for an edge (recreate the upstream record with the existing uuid, re-promote, expect `updated`), or retract with `ops:retract-product` ("Retracting a product or vendor by hand" below) |
+| `productRejectedUpstream` | Read the ruling (First checks 3). Usually `ops:retract-product` |
+| `vendorSourceGone`, `vendorNoLiveProducts` | `ops:retract-vendor` once the vendor owns no product. It refuses a vendor that still has one, so move or retract the products first |
+| `pendingRetractions` | The next section |
+
+Two things apply to every delete:
+
+- **A stranded row is a curation judgement, not a mechanical delete.**
   **A tripped guard is not evidence in either direction.** `orphansWithoutATwin` matches on
   `(source_product_id, target_product_id, mechanism_name)` and is orientation-blind, so it reports
   "no twin" on a reverse-orientation duplicate that plainly has one; `claimsUniqueToOrphans`
@@ -249,6 +256,11 @@ read. The audit itself has no `--apply` and never writes. Two things worth repea
   read high until the next promote of any product triggers the debounced home-stats refresh
   (about a minute later, AECI-1509) or the 07:00 UTC cron runs. Harmless and self-healing; only
   chase it if no promote is expected soon.
+
+Re-run the audit after any repair. A green run is the proof.
+
+The 2026-08 Airtable-era lane, `scripts/ops/2026-08-promote-strand-audit/README.md`, is history
+only. Its bucket names are the old five, and its script was deleted on 2026-09-08.
 
 **Root cause, and why this job exists:** promote can create and update but **never retracts**
 (`docs/REVIEW_APP_PROMOTE_API.md` §5.1) — it deletes only rows a payload names by id, never rows

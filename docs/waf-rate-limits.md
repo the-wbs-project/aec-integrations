@@ -1577,7 +1577,8 @@ recorded-state table carries its own date for that reason.
 **When a new public hostname starts serving the app, it needs adding to all three
 host-scoped expressions in the same change.** DNS alone does not carry these rules — that omission at
 the apex cutover is exactly what AECI-659 fixed, and it went unnoticed for months because
-the observability metric reads ~0 either way. `docs/runbooks/launch-cutover.md` §3 now
-carries the action step, and
-[`scripts/ops/2026-09-waf-host-scope/`](../scripts/ops/2026-09-waf-host-scope/README.md)
-is the mechanism (edit its `NEW_HOSTS` and re-run).
+the observability metric reads ~0 either way. The procedure is `docs/runbooks/hosts-and-keys.md`
+"Add or remove a hostname in the WAF rules" (AECI-2368). Each change is a new dated directory
+under `scripts/ops/`, copied from the newest one
+([`scripts/ops/2026-09-waf-prod-host-removal/`](../scripts/ops/2026-09-waf-prod-host-removal/README.md)),
+whose `before` is the previous directory's `after`. Do not edit an older directory and re-run it.
