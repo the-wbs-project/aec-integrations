@@ -159,12 +159,21 @@ describe('consume.mjs writes the repair in the delete batch (AECI-2224)', () => 
   );
 
   it('pushes the repair after the deletes and before the batch write', () => {
-    const deletes = source.indexOf("table: 'connector_evidenced_pairs',\n          anchorColumn");
+    const deletes = source.search(/table: 'connector_evidenced_pairs',\s+anchorColumn/);
     const repair = source.indexOf('sql.push(...productCountRepairSql(batchProducts');
     const write = source.indexOf('scratch, `delete-${i}`);');
     expect(deletes).toBeGreaterThan(0);
     expect(repair).toBeGreaterThan(deletes);
     expect(write).toBeGreaterThan(repair);
+  });
+
+  it('runs the taxonomy term recount once, in a finally after the batch loop', () => {
+    const loopEnd = source.indexOf('} finally {');
+    const recount = source.indexOf("d1Write(target, termRecountSql, scratch, 'taxonomy-counts')");
+    expect(loopEnd).toBeGreaterThan(source.indexOf('scratch, `delete-${i}`);'));
+    expect(recount).toBeGreaterThan(loopEnd);
+    // Never pushed into a batch.
+    expect(source).not.toContain('sql.push(termRecountSql)');
   });
 
   it('has no separate count write and no script-side updated_at', () => {

@@ -1366,8 +1366,11 @@ async function main() {
   });
   // AECI-2257: the stored taxonomy term counts count live integrations too. The same
   // recompute the API batches carry, from the seed file pinned to it, once the tier has
-  // migration 0140's columns. A whole-table recompute, so every batch runs it and the
-  // last one to commit leaves the counts right.
+  // migration 0140's columns. It rebuilds the whole table from live rows, so it runs once,
+  // after the last batch, and not in every batch. If a run stops partway, a later catalog
+  // write, a re-run (an empty plan still reaches this step) or the daily
+  // `taxonomy_count_drift` check repairs it. The per-product repair stays per batch because
+  // nothing else would find those products again.
   const hasStoredTermCounts =
     d1Read(
       target,
@@ -1387,75 +1390,91 @@ async function main() {
         metadata: { source: 'ops-cli', issue: 'AECI-1542', tool: TOOL_PATH },
       }
     : undefined;
-  for (const [i, batch] of batches.entries()) {
-    const sql = [];
-    // AECI-2193: stamp the vendors of every product on these rows, in the SAME write as
-    // their deletes (`vendorStampSql`, database clock, never at or behind the stored
-    // `vendors` watermark).
-    const batchProducts = [
-      ...new Set(batch.flatMap((p) => affectedByEntry.get(p.entry.supabaseId) ?? [])),
-    ];
-    const vendorStamp = vendorStampSql(batchProducts);
-    if (vendorStamp) sql.push(vendorStamp);
-    for (const p of batch) {
-      sql.push(
-        buildAuditInsert({
-          entry: p.entry,
-          table: p.table,
-          row: p.row,
-          cascade: {
-            claims: num(p.row.claims),
-            attestations: num(p.row.attestations),
-            vendorLinks: num(p.row.vendorLinks),
-          },
-          affectedProductIds: affectedByEntry.get(p.entry.supabaseId) ?? [],
-          ruling,
-        }),
+  try {
+    for (const [i, batch] of batches.entries()) {
+      const sql = [];
+      // AECI-2193: stamp the vendors of every product on these rows, in the SAME write as
+      // their deletes (`vendorStampSql`, database clock, never at or behind the stored
+      // `vendors` watermark).
+      const batchProducts = [
+        ...new Set(batch.flatMap((p) => affectedByEntry.get(p.entry.supabaseId) ?? [])),
+      ];
+      const vendorStamp = vendorStampSql(batchProducts);
+      if (vendorStamp) sql.push(vendorStamp);
+      for (const p of batch) {
+        sql.push(
+          buildAuditInsert({
+            entry: p.entry,
+            table: p.table,
+            row: p.row,
+            cascade: {
+              claims: num(p.row.claims),
+              attestations: num(p.row.attestations),
+              vendorLinks: num(p.row.vendorLinks),
+            },
+            affectedProductIds: affectedByEntry.get(p.entry.supabaseId) ?? [],
+            ruling,
+          }),
+        );
+      }
+      // Child → parent, per table. Explicit because D1 does not guarantee FK enforcement is
+      // on for a given `wrangler d1 execute`, so this works the same with cascades on or off.
+      const intIds = batch.filter((p) => p.table === 'integrations').map((p) => p.entry.supabaseId);
+      const pairIds = batch
+        .filter((p) => p.table === 'connector_evidenced_pairs')
+        .map((p) => p.entry.supabaseId);
+      // AECI-1005 review, and AECI-1088 for pairs: every statement is scoped to the rows
+      // that are still not vendor-held AT WRITE TIME, so a claim landing after the plan
+      // keeps the row, its claims and its attestations. `verifyDeleted` then reports the
+      // survivor. Before AECI-1088 the pair DELETEs carried no guard at all.
+      if (intIds.length) {
+        sql.push(
+          ...guardedAnchorDeleteSql({
+            table: 'integrations',
+            anchorColumn: 'integration_id',
+            ph: sqlIdList(intIds),
+            keep: integrationsDeletable,
+            threadDetach,
+          }),
+        );
+      }
+      if (pairIds.length) {
+        sql.push(
+          ...guardedAnchorDeleteSql({
+            table: 'connector_evidenced_pairs',
+            anchorColumn: 'connector_evidenced_pair_id',
+            ph: sqlIdList(pairIds),
+            keep: pairsDeletable,
+            threadDetach,
+          }),
+        );
+      }
+      // AECI-2224: after the deletes, in the same write, repair `integration_count` on the
+      // products of these rows and stamp their `updated_at` with the database clock, never
+      // at or behind the stored `products` watermark, so the 08:00 Algolia sync re-indexes
+      // them.
+      sql.push(...productCountRepairSql(batchProducts, repairFilters));
+      d1Write(target, `${sql.join('\n')}\n`, scratch, `delete-${i}`);
+      deleted.push(...batch);
+      console.log(
+        `  batch ${i + 1}/${batches.length}: ${batch.length} rows (${deleted.length} total)`,
       );
     }
-    // Child → parent, per table. Explicit because D1 does not guarantee FK enforcement is
-    // on for a given `wrangler d1 execute`, so this works the same with cascades on or off.
-    const intIds = batch.filter((p) => p.table === 'integrations').map((p) => p.entry.supabaseId);
-    const pairIds = batch
-      .filter((p) => p.table === 'connector_evidenced_pairs')
-      .map((p) => p.entry.supabaseId);
-    // AECI-1005 review, and AECI-1088 for pairs: every statement is scoped to the rows
-    // that are still not vendor-held AT WRITE TIME, so a claim landing after the plan
-    // keeps the row, its claims and its attestations. `verifyDeleted` then reports the
-    // survivor. Before AECI-1088 the pair DELETEs carried no guard at all.
-    if (intIds.length) {
-      sql.push(
-        ...guardedAnchorDeleteSql({
-          table: 'integrations',
-          anchorColumn: 'integration_id',
-          ph: sqlIdList(intIds),
-          keep: integrationsDeletable,
-          threadDetach,
-        }),
-      );
+  } finally {
+    // Once, after the last batch, and also after a batch that threw: the batches that did
+    // commit moved the term counts. Best effort. A failure here is logged and never
+    // replaces the error a batch threw.
+    if (termRecountSql) {
+      try {
+        console.log('Recomputing the stored taxonomy term counts…');
+        d1Write(target, termRecountSql, scratch, 'taxonomy-counts');
+      } catch (err) {
+        console.error(
+          `\nThe taxonomy term recount failed: ${err?.message ?? err}\n` +
+            'A re-run, the next catalog write or the daily taxonomy_count_drift check repairs it.',
+        );
+      }
     }
-    if (pairIds.length) {
-      sql.push(
-        ...guardedAnchorDeleteSql({
-          table: 'connector_evidenced_pairs',
-          anchorColumn: 'connector_evidenced_pair_id',
-          ph: sqlIdList(pairIds),
-          keep: pairsDeletable,
-          threadDetach,
-        }),
-      );
-    }
-    // AECI-2224: after the deletes, in the same write, repair `integration_count` on the
-    // products of these rows and stamp their `updated_at` with the database clock, never
-    // at or behind the stored `products` watermark, so the 08:00 Algolia sync re-indexes
-    // them. Then the taxonomy term counts.
-    sql.push(...productCountRepairSql(batchProducts, repairFilters));
-    if (termRecountSql) sql.push(termRecountSql);
-    d1Write(target, `${sql.join('\n')}\n`, scratch, `delete-${i}`);
-    deleted.push(...batch);
-    console.log(
-      `  batch ${i + 1}/${batches.length}: ${batch.length} rows (${deleted.length} total)`,
-    );
   }
 
   // ─── 7. Count repair + updated_at bump: moved into step 6 (AECI-2224) ─────
