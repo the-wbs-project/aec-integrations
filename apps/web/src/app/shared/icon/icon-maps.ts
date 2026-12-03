@@ -19,7 +19,9 @@ export const DATA_OBJECT_SLUGS = [
   'projects',
   'models',
   'drawings',
+  'quantities',
   'specifications',
+  'estimates',
   'bids-tenders',
   'commitments',
   'prime-contracts',
@@ -30,6 +32,7 @@ export const DATA_OBJECT_SLUGS = [
   'invoices-payments',
   'general-ledger',
   'schedules',
+  'issues',
   'rfis',
   'submittals',
   'meetings',
@@ -49,13 +52,15 @@ export type DataObjectSlug = (typeof DATA_OBJECT_SLUGS)[number];
 
 /**
  * The mock-ups drew 15 data-object icons (17 names, two of which, markups and
- * observations, are not vocabulary terms). The other 12 terms have no drawing.
+ * observations, are not vocabulary terms). The other 15 terms have no drawing.
  */
 export const DATA_OBJECT_ICONS: Record<DataObjectSlug, AecIconName | null> = {
   projects: null,
   models: 'cube',
   drawings: 'sheet-grid',
+  quantities: null,
   specifications: null,
+  estimates: null,
   'bids-tenders': null,
   commitments: 'clasped-hands',
   'prime-contracts': null,
@@ -66,6 +71,7 @@ export const DATA_OBJECT_ICONS: Record<DataObjectSlug, AecIconName | null> = {
   'invoices-payments': 'receipt',
   'general-ledger': null,
   schedules: 'gantt',
+  issues: null,
   rfis: 'chat-question',
   submittals: 'layers-triple',
   meetings: null,

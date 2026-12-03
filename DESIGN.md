@@ -1819,7 +1819,7 @@ Chris ruled NEW on clash 34 and left no note: the new design wins, and "Lucide i
 
 - **Every icon is decorative or labelled.** The selector is `aec-icon[label], aec-icon[decorative]`, so an icon with neither fails to compile. An icon beside text that says the same thing is decorative and hidden from assistive technology. An icon that is the only carrier of meaning takes a localised label. An icon-only button still needs its own accessible name.
 - **Direction.** Arrows and chevrons that point along the line mirror in right-to-left text.
-- **Named for what they show,** not where they are used. Typed maps tie data-object slugs and facets to icons. 12 of the 27 data-object slugs have no icon yet (AECI-1753).
+- **Named for what they show,** not where they are used. Typed maps tie data-object slugs and facets to icons. 15 of the 30 data-object slugs have no icon yet (AECI-1753).
 - **No icon implies endorsement.** The no-verification-iconography rule in "Badges" stands.
 - **Portal and admin page bodies draw every icon with `aec-icon`** since the redesign slices (AECI-1729, the last one AECI-2132), which removed every inline icon AECI-1756 and AECI-1757 covered. The shared header, footer and button render there with `aec-icon`. Since AECI-2083 the registry has a glyph for every shape those bodies draw inline (it added `check-circle` and `exclamation`). Two portal shapes map to a near match, not the same drawing, so the swap is visible: Lucide's arrow-right-left becomes `two-way` and its pencil-line becomes `pen`. Also, `src/inline-icon-svg.guard.spec.ts` holds their inline `<svg>` at zero with no allowlist since AECI-2132, when the last one moved to `aec-icon`. `admin/charts/` is data, not icons, and is not counted.
 

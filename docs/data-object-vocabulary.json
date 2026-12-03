@@ -54,11 +54,48 @@
       ]
     },
     {
+      "slug": "quantities",
+      "name": "Quantities & Takeoffs",
+      "description": "Measured areas, lengths, volumes and counts taken from drawings and models, as distinct from the files measured.",
+      "display_order": 25,
+      "aliases": [
+        "Quantity",
+        "Takeoff",
+        "Takeoffs",
+        "Take-off",
+        "Take-offs",
+        "Quantity Takeoff",
+        "Quantity Takeoffs",
+        "QTO",
+        "Measurements",
+        "Bill of Quantities",
+        "BoQ",
+        "BOQ"
+      ]
+    },
+    {
       "slug": "specifications",
       "name": "Specifications",
       "description": "Specification sections defining materials, products, and execution standards.",
       "display_order": 30,
       "aliases": ["Specification", "Specs", "Spec", "Spec Sections", "CSI Specs", "Project Manual"]
+    },
+    {
+      "slug": "estimates",
+      "name": "Estimates",
+      "description": "Priced cost estimates and their line items, prepared before a project budget is approved.",
+      "display_order": 35,
+      "aliases": [
+        "Estimate",
+        "Cost Estimate",
+        "Cost Estimates",
+        "Estimating",
+        "Estimate Line Items",
+        "Cost Plan",
+        "Cost Plans",
+        "Conceptual Estimate",
+        "Pricing"
+      ]
     },
     {
       "slug": "bids-tenders",
@@ -205,6 +242,25 @@
         "Activities",
         "P6",
         "Programme"
+      ]
+    },
+    {
+      "slug": "issues",
+      "name": "Issues & Observations",
+      "description": "Coordination and field issues tracked to closure, as distinct from RFIs, punch items and inspections.",
+      "display_order": 105,
+      "aliases": [
+        "Issue",
+        "Coordination Issues",
+        "Clash",
+        "Clashes",
+        "Clash Issues",
+        "BCF",
+        "BCF Topics",
+        "Observation",
+        "Observations",
+        "Field Issues",
+        "Issue Tracking"
       ]
     },
     {

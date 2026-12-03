@@ -52,14 +52,14 @@ The list is **closed and frozen**. This is a deliberate constraint, not an overs
 - **`slug` is the immutable identity key.** Once a term ships, its `slug` never changes (renaming a
   slug would orphan existing claims). `name`, `description`, and `aliases` **may** be edited freely —
   they are presentation/matching metadata, not identity.
-- **Five terms that confirmed staff held out** of the closed set must clear this same bar to be
-  added: `issues` (Issues / Observations), `transmittals`, `materials-deliveries`,
-  `safety-incidents`, and `forms` (Forms / Checklists) were considered and **deliberately excluded**
-  from the Stage 1.5 freeze.
+- **Four terms that confirmed staff held out** of the closed set must clear this same bar to be
+  added: `transmittals`, `materials-deliveries`, `safety-incidents`, and `forms` (Forms /
+  Checklists) were considered and **deliberately excluded** from the Stage 1.5 freeze. A fifth,
+  `issues`, was held out with them and cleared the bar in 2026-12 (§2.2).
 - **Since AECI-606 the closure is visible to vendors as an exhaustive picker**, not only enforced
   server-side on free text. A vendor whose flow the list cannot express has **no in-product escape
   hatch** — the remedy is the vocabulary-change PR above, and the UI must never imply the vendor can
-  extend the list. Two consequences worth stating plainly: this raises the practical cost of the five
+  extend the list. Two consequences worth stating plainly: this raises the practical cost of the
   held-out terms, and `name` / `description` are now **user-facing copy** rather than only matching
   metadata (they are still freely editable, but they are read by vendors).
 
@@ -87,6 +87,47 @@ the candidates deliberately **not** added and why — is `docs/data-object-vocab
 the **`aec-integrations-review`** repo (commit `58bf69d`). The five Stage 1.5 held-out terms listed
 above were not revisited here and remain held out.
 
+### 2.2 Expansion, 2026-12 — 27 terms → 30 (AECI-2335)
+
+Three terms were added: `quantities`, `estimates` and `issues`. `issues` is the held-out Stage 1.5
+term, now admitted. The other four held-out terms stay out. Chris ruled on 2026-12-03 that
+estimates and quantities are two terms, not one.
+
+The evidence is the review app's own claims (read through the `aeci-review` MCP read tools on
+2026-12-03: every integration row and every claim, nothing truncated). Rows were counted when either
+end is in the Estimating & Takeoff category, and separately for the Revizto and Navisworks rows that
+sync coordination issues. "Promoted" means the row is live in this app.
+
+| Rows | All | Promoted |
+|---|---:|---:|
+| Either end in Estimating & Takeoff | 315 | 176 |
+| …with no claims | 45 | 26 |
+| …with a `budgets`, `cost-codes` or `bids-tenders` claim | 109 | 54 |
+| Revizto / Navisworks rows that sync issues | 12 | 10 |
+| …whose issue flow is unclaimed or borrowed | 12 | 10 |
+
+Curator notes on those claims say the term is missing in so many words ("the vocabulary has no term
+for a construction ESTIMATE or for takeoff quantities"). Forma Takeoff (AECI-2328) is the plainest
+case. Its Send-to-Cost row claims `budgets` and `cost-codes` for what is a takeoff quantity, and its
+row into Forma Estimate has no claim at all.
+
+The boundaries the descriptions encode:
+
+- **`estimates` vs `budgets`:** an estimate is the priced forecast prepared before award. The budget
+  is what the project approves from it. A row that pushes an estimate into a cost module carries
+  `estimates`, and `budgets` only if the target also creates the budget.
+- **`quantities` vs `models` / `drawings`:** a quantity is the measurement, not the file measured.
+  A takeoff tool that reads a model claims `models` inbound and `quantities` outbound.
+- **`issues` vs `rfis` / `punch-lists` / `inspections`:** an issue is a coordination or field
+  problem tracked to closure, including clash results and BCF topics. A formal question to the
+  design team is an RFI, a closeout deficiency is a punch item, and a scheduled check is an
+  inspection.
+
+They took the gaps 25, 35 and 105, so lanes read drawings → quantities → specifications →
+estimates → bids, and schedules → issues → RFIs. Nothing was renumbered. Aliases were checked under
+`safeSlugify` across all 30 terms: no key resolves to two terms. That check is now a test
+(`apps/api/src/test/d1.spec.ts`), so the next expansion cannot skip it.
+
 ## 3. How `aliases` is used
 
 `aliases` is **new to this vocabulary** — none of the sibling taxonomy tables carry it. It is a list
@@ -107,14 +148,15 @@ curation strings ("ITB", "P6", "AP") rather than translatable copy. Contrast `ta
 aliases *are* dual-purpose (`TRADES_VOCABULARY.md` §"Aliases"); the difference is that only this
 vocabulary is rendered to vendors as a closed list.
 
-## 4. The frozen vocabulary (27 terms)
+## 4. The frozen vocabulary (30 terms)
 
 `display_order` runs in tens, slugs are kebab-case, names are Title Case with `&` for combined
 terms — matching the `taxonomy_*` convention. The "starter 18" from AECI-287, plus the two
-confirmed additions (`commitments`, `meetings`), plus the **seven added 2026-09-06** (see §2.1).
+confirmed additions (`commitments`, `meetings`), plus the **seven added 2026-09-06** (see §2.1),
+plus the **three added 2026-12** (see §2.2).
 
 Those seven took the **gaps** — 5, 55, 85, 95, 185, 205, 210 — which is exactly what "room to
-insert" was reserved for. **Nothing existing was renumbered**, and nothing existing may be: a term's
+insert" was reserved for. The 2026-12 three took 25, 35 and 105. **Nothing existing was renumbered**, and nothing existing may be: a term's
 `display_order` is presentation metadata, but shifting one silently reorders every claim lane on
 every product-PAIR page. Insert into a gap or open a new one at the end.
 
@@ -123,7 +165,9 @@ every product-PAIR page. Insert into a gap or open a new one at the end.
 | 5 | `projects` | Projects & Jobs | The project / job master record that every cost and field artifact is coded to. | Project, Job, Jobs, Sub Jobs, Subjobs, Job Setup, Project Setup, Project Master, Job Master, JC Jobs |
 | 10 | `models` | Models | BIM / 3D models exchanged between authoring and coordination tools. | Model, BIM, BIM Models, 3D Models, IFC, Revit Models, Federated Model, Coordination Model |
 | 20 | `drawings` | Drawings | 2D sheets and plans (DWG/PDF) shared across design and field tools. | Drawing, Sheets, 2D Drawings, Plans, Construction Drawings, DWG, CAD |
+| 25 | `quantities` | Quantities & Takeoffs | Measured areas, lengths, volumes and counts taken from drawings and models, as distinct from the files measured. | Quantity, Takeoff, Takeoffs, Take-off, Take-offs, Quantity Takeoff, Quantity Takeoffs, QTO, Measurements, Bill of Quantities, BoQ, BOQ |
 | 30 | `specifications` | Specifications | Specification sections defining materials, products, and execution standards. | Specification, Specs, Spec, Spec Sections, CSI Specs, Project Manual |
+| 35 | `estimates` | Estimates | Priced cost estimates and their line items, prepared before a project budget is approved. | Estimate, Cost Estimate, Cost Estimates, Estimating, Estimate Line Items, Cost Plan, Cost Plans, Conceptual Estimate, Pricing |
 | 40 | `bids-tenders` | Bids & Tenders | Bid / tender packages and procurement solicitations exchanged during buyout. | Bids, Bid, Tenders, Tender, Bid Packages, Tendering, ITB, Invitation to Bid, Procurement |
 | 50 | `commitments` | Commitments & Contracts | Executed commitments — subcontracts and purchase orders — that draw down the budget. | Commitment, Contracts, Contract, Subcontracts, Subcontract, Purchase Orders, PO, POs |
 | 55 | `prime-contracts` | Prime Contracts | Owner-side (revenue) contracts and their value, as distinct from cost-side commitments. | Prime Contract, Main Contract, Main Contracts, Owner Contract, Owner Contracts, Head Contract, Client Contract, Revenue Contract, Revenue Budget, Job Contracts |
@@ -134,6 +178,7 @@ every product-PAIR page. Insert into a gap or open a new one at the end.
 | 90 | `invoices-payments` | Invoices & Payments | Invoices, pay applications, and payment records. | Invoices, Invoice, Payments, Pay Applications, Pay App, Applications for Payment, Billings, AP |
 | 95 | `general-ledger` | General Ledger | Ledger accounts, journals, journal entries, and bank accounts behind the job cost ledger. | GL, Ledger, Ledger Accounts, Chart of Accounts, COA, Journal Entries, Journals, General Journal, Bank Accounts, Cost Centers |
 | 100 | `schedules` | Schedules | Project schedules (CPM / Gantt) and their activities. | Schedule, Project Schedule, Gantt, CPM Schedule, Activities, P6, Programme |
+| 105 | `issues` | Issues & Observations | Coordination and field issues tracked to closure, as distinct from RFIs, punch items and inspections. | Issue, Coordination Issues, Clash, Clashes, Clash Issues, BCF, BCF Topics, Observation, Observations, Field Issues, Issue Tracking |
 | 110 | `rfis` | RFIs | Requests for Information and their responses. | RFI, Requests for Information, Request for Information, Information Requests |
 | 120 | `submittals` | Submittals | Submittal packages (shop drawings, product data, samples) and their review. | Submittal, Submittal Package, Shop Drawings, Product Data, Samples |
 | 130 | `meetings` | Meetings & Minutes | Project meetings and their minutes, agendas, and action items. | Meeting, Meeting Minutes, Minutes, Meeting Notes, Meeting Agenda, Agendas |
@@ -167,7 +212,7 @@ identical.
   integration this is.
 - A **picker is searched.** The vendor arrives already knowing they want "Submittals". The picker
   is a native `<select>` (since 2026-09-17; it was an `AecSelect` combobox before). Scanning its open
-  list in an unfamiliar semantic order is a 27-item linear search with no anchor.
+  list in an unfamiliar semantic order is a 30-item linear search with no anchor.
 
 Two properties of that divergence matter to anyone editing it. It is **client-side only** — the wire
 order is unchanged and still pinned by `apps/api/src/routes/vendor-data-objects.spec.ts`, so a
@@ -190,7 +235,7 @@ When I8 / AECI-290 materialise this list, mirror the existing taxonomy pattern
   this file or the JSON mirror — they are derived from the `slug`.
 - **Idempotent UPSERT keyed on `slug`** (`ON CONFLICT(slug) DO UPDATE`) — re-seeding updates
   `name` / `description` / `display_order` / `aliases` in place; it never deletes.
-- **`display_order`** carried through verbatim (5, 10, 20, … 205, 210) — including the
+- **`display_order`** carried through verbatim (5, 10, 20, 25, … 205, 210) — including the
   in-gap values, which are meaningful, not placeholders.
 
 ## 6. Keeping the mirror in sync
@@ -202,7 +247,7 @@ then the JSON**, never the reverse. A row in §4 ⇔ an object in `terms`: same 
 `description`, `display_order`, and `aliases`.
 
 **There is no generator.** The table, the JSON mirror and `apps/api/seed/data-objects.sql` are
-hand-edited in lockstep; the `seed/data-objects.sql materialises exactly the 27-term vocabulary`
+hand-edited in lockstep; the `seed/data-objects.sql materialises exactly the 30-term vocabulary`
 test in `apps/api/src/test/d1.spec.ts` is what enforces that the seed and the JSON agree (it applies
 the seed to a migrated DB and diffs the slugs). It compares **slugs only** — a `name`,
 `description`, `display_order` or `aliases` edit applied to one file and not the others will not
