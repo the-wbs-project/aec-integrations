@@ -292,6 +292,8 @@ export class VendorDetail {
   /** The id the page last loaded for, so the load effect can tell its first run
    *  (load once, as before) from a move to another vendor (reset, then load). */
   private loadedVendorId: string | null = null;
+  /** AECI-1948: the first render of the vendor has landed the URL's `#section`. */
+  private fragmentHandled = false;
 
   // ── Tabs ───────────────────────────────────────────────────────────────────
 
@@ -458,6 +460,31 @@ export class VendorDetail {
       }
     });
 
+    // AECI-1948: `/admin/requests` links a correction here at
+    // `#admin-vendor-field-corrections`. The sections render only once the vendor
+    // loads, after the router's own fragment scroll (and `InitialFragmentScroller`)
+    // found nothing, so the page lands the fragment itself, once. The same gap
+    // `vendor-integration-detail-page.ts` closes: not a second scroll model.
+    effect(() => {
+      if (!this.vendor() || this.fragmentHandled) return;
+      this.fragmentHandled = true;
+      const hash = this.document.defaultView?.location.hash.replace(/^#/, '') ?? '';
+      if (!hash) return;
+      untracked(() =>
+        afterNextRender(
+          () => {
+            // The section the heading names, so its panel's top edge shows too.
+            const el = this.document.getElementById(hash);
+            (el?.closest('section') ?? el)?.scrollIntoView?.({
+              block: 'start',
+              behavior: 'instant',
+            });
+          },
+          { injector: this.injector },
+        ),
+      );
+    });
+
     // AECI-777 — feed the shell's breadcrumb. An effect rather than a line inside
     // `load()` so a refetch republishes too, and so the id travels with the label
     // (the store keys on it to reject a label left over from the last page).
@@ -475,6 +502,7 @@ export class VendorDetail {
    *  it stays on screen, or in a pending confirmation, once the route names another. */
   private resetVendorState(): void {
     this.vendor.set(null);
+    this.fragmentHandled = false;
     this.notFound.set(false);
     this.loadFailed.set(false);
     this.vendorRefreshFailed.set(false);

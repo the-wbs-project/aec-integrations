@@ -2641,15 +2641,15 @@ Source of truth: `packages/shared/src/api/admin-requests.ts` (Zod), `apps/api/sr
 // — this section was the "pending realignment" the §6 note flags.
 export const ListVendorRequestsQuerySchema = PageQuerySchema.extend({
   kind: z.enum(['claim', 'correction']).optional(),
-  status: z.enum(['open', 'resolved', 'rejected']).default('open'),
+  // `in_review` since AECI-1948, as the claims filter has since AECI-739.
+  status: z.enum(['open', 'in_review', 'resolved', 'rejected']).default('open'),
 });
 
 export const AdminVendorRequestSchema = z.object({
   id: z.string().uuid(),
   kind: z.enum(['claim', 'correction']),
-  // `in_review` (set by the inbound Linear webhook, §6.11) is a valid row status
-  // even though it is NOT a `status` filter value above — such rows are not
-  // reachable by any filter (known gap; the default `open` view excludes them).
+  // `in_review` is set by the inbound Linear webhook (§6.11). Until AECI-1948 it was
+  // not a filter value, so those rows were reachable by no filter.
   status: z.enum(['open', 'in_review', 'resolved', 'rejected']),
   target_type: z.enum(['product', 'vendor']),
   target_id: z.string().uuid(),
@@ -2659,6 +2659,13 @@ export const AdminVendorRequestSchema = z.object({
   // `target_type` discriminator stays on the row so the UI picks `/products`
   // vs `/vendors`.
   target: LinkRefSchema.nullable(),
+  // AECI-1828: the pair's other product on a pair correction, else null.
+  pair_product: LinkRefSchema.nullable().default(null),
+  // AECI-1948: the vendor whose admin page holds the fix ({ id, name, held }). A
+  // vendor target is itself; a product target is its owned vendor (primary first,
+  // then lowest id), else its primary vendor with `held: false` (AECi holds the
+  // record). Null for a claim, a missing target, or a product with no vendor.
+  record_vendor: RequestRecordVendorSchema.nullable().default(null),
   submitter_email: z.string(),
   submitter_name: z.string().nullable(),
   submitter_role: z.string().nullable(),
@@ -2732,9 +2739,15 @@ Errors: `NOT_FOUND` (unknown id); `INVALID_STATE_TRANSITION` (422) if the reques
 a claim, or is not `open`/`in_review` (already terminal, or a concurrent action moved it).
 
 *Since AECI-1950 (2026-12-03):* the `/admin/requests` panel always sends a `reason` with
-`reject` and sends none with `resolve` (`ADMIN_PANEL_SPEC.md` §5.17a). The schema still
-accepts a reject with no reason. Requiring it here is a refinement, not a one-line change,
-so the client is the only check today.
+`reject` (`ADMIN_PANEL_SPEC.md` §5.17a). The schema still accepts a reject with no reason.
+Requiring it here is a refinement, not a one-line change, so the client is the only check
+today.
+
+*Since AECI-1948 (2026-12-03):* `resolve` may carry the optional note as `reason`. After the
+commit, a request whose guarded UPDATE moved the row (it now `RETURNING`s the id) emails the
+submitter `correction-decided` in `waitUntil`, with the trimmed `reason` as the note, under
+the key `correction-decided:{requestId}`. A lost two-admin race sends nothing. A failed send
+does not undo the decision (`ADMIN_PANEL_SPEC.md` §5.17b).
 
 *As built 2026-10-15 (AECI-1322):* this endpoint refuses every claim row
 (`kind = 'claim'`) with 422 `INVALID_STATE_TRANSITION`, for both `resolve` and

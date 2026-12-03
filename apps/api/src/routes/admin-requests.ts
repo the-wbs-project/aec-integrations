@@ -21,7 +21,10 @@
  * instance update (AGENTS.md / §26.1: every state-changing write logs; failure
  * rolls back). Like `admin-reviews`, the guarded WHERE makes a two-admin race a
  * no-op update that still writes its audit — accepted under the §26.3 lean
- * relaxation (the preload covers the common case). Then the **site → Linear sync**
+ * relaxation (the preload covers the common case). Since AECI-1948 the UPDATE
+ * returns its row, and only a request that moved it emails the sender
+ * (`correction-decided`, `lib/correction-replies.ts`) in `waitUntil` after the commit,
+ * with the operator's note. Then the **site → Linear sync**
  * (§6.5) fires post-commit as an injectable, best-effort seam: its GraphQL
  * internals are owned by AECI-213 (out of scope here) — the default is a no-op.
  *
@@ -82,7 +85,10 @@ import {
   type RawAdminVendorRequestRow,
 } from '../lib/drizzle-helpers';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
+import { emailCorrectionDecision, type SendCorrectionReply } from '../lib/correction-replies';
+import { sendCorrectionReplyEmail } from '../lib/email';
 import { dispatchRequestResolution, type LinearResolutionInput } from '../lib/linear';
+import { resolveRequestRecordVendors } from '../lib/request-record-vendors';
 import { fetchAuthAccountsByEmail } from '../lib/supabase-admin';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
@@ -233,9 +239,11 @@ export function createAdminRequestsListHandler(
     // zero GoTrue requests — and run in parallel so the fan-out adds no serial
     // latency. Keep the claim gate in step with `toAdminVendorRequest`.
     const claimEmails = rows.filter((r) => r.kind === 'claim').map((r) => r.submitterEmail);
-    const [targets, authAccountByEmail] = await Promise.all([
+    // AECI-1948: and the vendor whose admin page holds each correction's fix.
+    const [targets, authAccountByEmail, recordVendors] = await Promise.all([
       resolveRequestTargets(db, withPairProducts(rows)),
       fetchAuthAccounts(c.env, claimEmails),
+      resolveRequestRecordVendors(db, rows),
     ]);
 
     const body: ListVendorRequestsResponse = {
@@ -246,6 +254,7 @@ export function createAdminRequestsListHandler(
           targets.get(row.targetId) ?? null,
           authAccountByEmail,
           pairProductOf(row, targets),
+          recordVendors.get(row.targetId) ?? null,
         ),
       ),
       page: query.page,
@@ -266,6 +275,8 @@ export function createAdminRequestsListHandler(
 export function createModerateRequestHandler(
   dbFor: DbFactory = getDb,
   syncToLinear: SyncRequestToLinear = noopSyncToLinear,
+  /** AECI-1948: the `correction-decided` sender, injectable for tests. */
+  sendCorrectionReply: SendCorrectionReply = sendCorrectionReplyEmail,
 ): (c: AdminContext) => Promise<Response> {
   return async (c) => {
     const session = c.get('auth');
@@ -312,7 +323,8 @@ export function createModerateRequestHandler(
 
     const newStatus: 'resolved' | 'rejected' =
       payload.action === 'resolve' ? 'resolved' : 'rejected';
-    // No DB column for the reason — it's recorded in the transition + audit only.
+    // No DB column for the reason. It is recorded in the transition + audit, and
+    // since AECI-1948 it is the note in the sender's outcome email.
     const reason = payload.reason?.trim() ? payload.reason.trim() : null;
     const resolvedAt = new Date().toISOString();
     const fromState = existing.status; // 'open' | 'in_review' — the real prior state.
@@ -361,13 +373,16 @@ export function createModerateRequestHandler(
     // change safe under a concurrent moderation; the preload gate covers the common
     // case (a rare two-admin race leaves a no-op update with its audit — accepted
     // under the §26.3 lean relaxation). Audit + workflow are atomic with it.
+    // `.returning` says whether this UPDATE moved the row. A lost two-admin race
+    // returns no row, and then nothing is emailed: the winner's email is the one.
     const stmts: BatchStmt[] = [
       db
         .update(vendorRequests)
         .set({ status: newStatus, resolvedById: userId, resolvedAt })
         .where(
           and(eq(vendorRequests.id, id), inArray(vendorRequests.status, ['open', 'in_review'])),
-        ),
+        )
+        .returning({ id: vendorRequests.id }),
       auditInsert(db, auditEntry),
       existingWf
         ? db
@@ -388,7 +403,7 @@ export function createModerateRequestHandler(
           }),
       workflowTransitionInsert(db, workflowEntry),
     ];
-    await db.batch(stmts as BatchTuple);
+    const [moved] = (await db.batch(stmts as BatchTuple)) as unknown as [Array<{ id: string }>];
 
     // Committed: one `aeci.request.moderation.action{outcome:ok}` per resolve/reject.
     emitRequestModeration(c, payload.action, 'ok');
@@ -417,13 +432,38 @@ export function createModerateRequestHandler(
     // `is_duplicate` is `false` on the single-row confirmation (the dashboard
     // re-fetches the list, which recomputes it). Hydrate the target `LinkRef`
     // (AECI-217) from the one row's `(target_type, target_id)`.
-    const targets = await resolveRequestTargets(db, withPairProducts([existing]));
+    const [targets, recordVendors] = await Promise.all([
+      resolveRequestTargets(db, withPairProducts([existing])),
+      resolveRequestRecordVendors(db, [existing]),
+    ]);
+    const target = targets.get(existing.targetId) ?? null;
+
+    // AECI-1948: tell the sender, with the operator's note, after the commit and only
+    // when this request moved the row. A failed send never undoes the decision.
+    if (moved.length > 0) {
+      c.executionCtx.waitUntil(
+        emailCorrectionDecision(
+          c,
+          {
+            requestId: id,
+            submitterEmail: existing.submitterEmail,
+            sentAt: existing.createdAt,
+            targetType: existing.targetType as 'product' | 'vendor',
+            target,
+            reply: { kind: newStatus, note: reason },
+          },
+          sendCorrectionReply,
+        ),
+      );
+    }
+
     const body: ModerateRequestResponse = toAdminVendorRequest(
       { ...existing, status: newStatus, resolvedById: userId, resolvedAt },
       false,
-      targets.get(existing.targetId) ?? null,
+      target,
       new Map(),
       pairProductOf(existing, targets),
+      recordVendors.get(existing.targetId) ?? null,
     );
 
     validateResponseInDev(c.env, () => {

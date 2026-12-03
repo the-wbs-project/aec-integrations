@@ -481,6 +481,25 @@ export const NOTIFICATIONS = {
       'Tells the seat that asked whether AECi added the product, found it already listed, or declined it with the reason.',
     note: 'Always on: a decision, like claim-rejected and the review decisions. One template with three outcome variants. Not sent when the seat is gone, and the portal row is then the record.',
   },
+  // AECI-1948: the outcome of a correction, to the address typed on the form.
+  'correction-decided': {
+    channel: 'email',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'PATCH /api/admin/requests/:id (routes/admin-requests.ts)',
+    },
+    envRule: 'production-external',
+    dedupe:
+      'Key correction-decided:{requestId}. A correction is decided once, so one email per request. A lost two-admin race changes no row and sends nothing.',
+    ledger: ['notification_sends'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/ADMIN_PANEL_SPEC.md §5.17b',
+    summary:
+      'Tells the person who sent a correction that AECi resolved or rejected it, with the operator note when one was written.',
+    note: 'Always on: a decision, like product-request-decided. The note is the optional note on a resolve or the reason on a reject, and the panel says it is sent. The address is typed, not verified, but only an admin decision sends, once per request. Sent after commit in waitUntil, so a failed send never undoes the decision. Reply-to is SUPPORT_EMAIL. AECI-1195 reuses the sender for its reply box under its own id.',
+  },
   // AECI-1373 (E4.4): an owner seat asks AECi to take a license off its product early.
   'license-release-request-alert': {
     channel: 'email',
