@@ -16,7 +16,7 @@ describe('fetchTaxonomyTermBySlug', () => {
     ['phase', '/api/phases/design-development'],
   ] as const)('hits the %s endpoint and returns the parsed detail', async (kind, expectedPath) => {
     const slug = expectedPath.split('/').pop()!;
-    const term = { id: 't1', slug, name: slug, products: [] } as const;
+    const term = { id: 't1', slug, name: slug } as const;
     const client = stubClient(async () => term as unknown);
 
     const result = await fetchTaxonomyTermBySlug(client, kind, slug);

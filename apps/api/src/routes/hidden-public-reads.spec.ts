@@ -335,8 +335,17 @@ describe('a hidden listing renders on no public read (AECI-1238)', () => {
       ),
     );
     expect(res.status).toBe(200);
-    expect(res.body.products.map((p: { slug: string }) => p.slug)).toEqual(['procore']);
     expect(res.body.product_count).toBe(1);
+    // AECI-2334: the term response lists no products. The page's grid reads them
+    // from `/api/products?category_slug=`, so that is the list the hide must reach.
+    expect(res.body).not.toHaveProperty('products');
+    const grid = await get(
+      '/api/products',
+      '/api/products?category_slug=pm',
+      createProductsListHandler(t.factory),
+    );
+    expect(grid.body.data.map((p: { slug: string }) => p.slug)).toEqual(['procore']);
+    expect(grid.body.total).toBe(1);
   });
 
   it('the sitemap leaves out the hidden product, company and pair', async () => {

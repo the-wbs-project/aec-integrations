@@ -21,21 +21,6 @@ const validTerm = {
   product_count: 42,
 };
 
-const validProductListItem = {
-  id: uuid(2),
-  slug: 'procore-platform',
-  name: 'Procore Platform',
-  logo_url: null,
-  product_role: 'application' as const,
-  vendor: { id: uuid(3), name: 'Procore', slug: 'procore', logo_url: null },
-  integration_count: 12,
-  review_count: 5,
-  rating_overall_avg: 4.2,
-  rating_onboarding_avg: 3.8,
-  created_at: '2026-01-01T00:00:00.000Z',
-  updated_at: '2026-01-02T00:00:00.000Z',
-};
-
 describe('TaxonomyTermWithCountSchema', () => {
   it('parses a valid term', () => {
     const parsed = TaxonomyTermWithCountSchema.parse(validTerm);
@@ -65,27 +50,26 @@ describe('TaxonomyTermWithCountSchema', () => {
 });
 
 describe('CategoryDetailSchema / AudienceDetailSchema / PhaseDetailSchema / TradeDetailSchema', () => {
-  it('parse with an empty products array', () => {
-    const detail = { ...validTerm, products: [] };
-    expect(CategoryDetailSchema.parse(detail).products).toEqual([]);
-    expect(AudienceDetailSchema.parse(detail).products).toEqual([]);
-    expect(PhaseDetailSchema.parse(detail).products).toEqual([]);
-    expect(TradeDetailSchema.parse(detail).products).toEqual([]);
+  it('parse a bare term: the detail carries no product list (AECI-2334)', () => {
+    for (const schema of [
+      CategoryDetailSchema,
+      AudienceDetailSchema,
+      PhaseDetailSchema,
+      TradeDetailSchema,
+    ]) {
+      expect(schema.parse(validTerm)).toEqual(validTerm);
+    }
+  });
+
+  it('drop a stray products key rather than carry it', () => {
+    expect(CategoryDetailSchema.parse({ ...validTerm, products: [] })).not.toHaveProperty(
+      'products',
+    );
   });
 
   it('TradeDetailSchema accepts a sub-publication-floor term (the API is ungated)', () => {
-    const parsed = TradeDetailSchema.parse({ ...validTerm, product_count: 0, products: [] });
+    const parsed = TradeDetailSchema.parse({ ...validTerm, product_count: 0 });
     expect(parsed.product_count).toBe(0);
-  });
-
-  it('parse with hydrated products', () => {
-    const detail = { ...validTerm, products: [validProductListItem] };
-    expect(CategoryDetailSchema.parse(detail).products).toHaveLength(1);
-  });
-
-  it('reject when products is missing', () => {
-    const result = CategoryDetailSchema.safeParse(validTerm);
-    expect(result.success).toBe(false);
   });
 });
 

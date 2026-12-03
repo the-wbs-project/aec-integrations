@@ -34,7 +34,6 @@ const TERM = {
   name: 'Project Management',
   description: 'Tools that run the job.',
   product_count: 2,
-  products: [],
 };
 
 const fixtureResponse: ProductsListResponse = {

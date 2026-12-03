@@ -283,7 +283,8 @@ function createTaxonomyBrowseResolver(kind: TaxonomyKind): ResolveFn<TaxonomyTer
 
     // Embedded cache-tag entities: the products on the grid page shown, and their
     // vendors (CACHE_STRATEGY.md §3 rule 2, AECI-2056). Before AECI-2056 this tagged
-    // every product in the term, read off `term.products`. A term past about 520
+    // every product in the term, read off `term.products`, a list the term response
+    // no longer carries (AECI-2334). A term past about 520
     // products could not carry that list, so it went uncached, every `?page=N` with
     // it (rule 11). A write to a product off this page changes this HTML only when it
     // moves that product onto the page by sort, and that waits for the 5-minute TTL

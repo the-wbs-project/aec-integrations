@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 import { LinkRefSchema } from './common';
-import { ProductListItemSchema } from './products';
 
 /**
  * A taxonomy term (category / audience / phase / trade) with the counts of
@@ -69,13 +68,13 @@ export type CategoriesListResponse = z.infer<typeof CategoriesListResponseSchema
 
 /**
  * Detail responses for `GET /api/categories/:slug`, `/audiences/:slug`,
- * `/phases/:slug`, `/trades/:slug`. Embed the products that carry the term as
- * `ProductListItem[]` per Phase 2 Spec §7.2. Four distinct schemas (not
- * aliases) so future divergence — e.g. audience-specific fields — is cheap.
+ * `/phases/:slug`, `/trades/:slug`: the term with its counts, and no product
+ * list (AECI-2334). The browse page draws its products from
+ * `GET /api/products?{kind}_slug=`, and Phase 2 Spec §7.2 hydrates only what a
+ * page displays. Four exported names (not one) so future divergence — e.g.
+ * audience-specific fields — is cheap.
  */
-const taxonomyDetailShape = TaxonomyTermWithCountSchema.extend({
-  products: z.array(ProductListItemSchema),
-});
+const taxonomyDetailShape = TaxonomyTermWithCountSchema;
 
 export const CategoryDetailSchema = taxonomyDetailShape;
 export type CategoryDetail = z.infer<typeof CategoryDetailSchema>;

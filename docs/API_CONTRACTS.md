@@ -245,7 +245,7 @@ Per-detail hydration rules:
 | `ProductIntegrationItem` | `partner_vendor_name` | `string \| null`, optional (AECI-1720): the company name of the partner's primary vendor, picked as the product list card picks its vendor (`pickPrimaryVendorRow`: `is_primary`, else the first). Printed as the card's and the table row's "by {vendor}" line. `null` for a partner with no vendor on record, and absent from an API that predates the field, so a client reads both as no line. Row data only: classified as a payload field by the ordering firewall, so no order, filter or count reads it. Read through the same partner-slot relation as `partner_categories`. |
 | `ProductIntegrationItem` | `partner_vendor_slug` | `string \| null`, optional (AECI-1720): the same vendor's slug. Not rendered. The product detail resolver pushes `vendor:{slug}` for it, because a vendor rename purges only that tag and the row prints the name (`CACHE_STRATEGY.md` §3). `null` with no vendor on record. Classified as a payload field by the ordering firewall. |
 | `ProductIntegrationItem` | `agreement` | `'unverified' \| 'single_source' \| 'confirmed' \| 'conflict' \| null` (AECI-1781). Ruling 2026-11-14 (Chris, asked on AECI-1781): "A", the weakest flow decides. The row's claims are rolled up by `integrationAgreement` (`packages/shared/src/agreement.ts`). Any `conflict` wins. Otherwise the weakest claim's state, in `unverified < single_source < confirmed`, so `confirmed` means every listed flow is confirmed by two companies. It covers the claims `data_objects` lists: public, not refuted. A claim marked `removed` on a versioned pair still counts, as in `data_object_slugs` since AECI-711. `null` when there are none. A flow every voting company denied is left out of the roll-up. A rolled-up `single_source` names no vendor, so its card says "Confirmed by one company". Row data only. No server order reads it, and a client sort or filter on it would be placement (`docs/design/mockups/redesign-2026-11/PLAN.md` §7.7). |
-| `CategoryDetail` / `AudienceDetail` / `PhaseDetail` / `TradeDetail` | `products` | `ProductListItem[]` |
+| `CategoryDetail` / `AudienceDetail` / `PhaseDetail` / `TradeDetail` | none | No embedded relation since AECI-2334. The term carries its counts only. Its products come from `GET /api/products?{kind}_slug=` (§6.4). |
 
 Each list endpoint returns the lean `*ListItem` shape; the corresponding `*Detail` shape (returned only by the `:slug` / `:id` endpoint) extends it with the heavier hydration.
 
@@ -1444,13 +1444,19 @@ export const TaxonomyTermWithCountSchema = LinkRefSchema.extend({
   integration_count: z.number().int().min(0).optional(),
 });
 
-// Each detail extends the term with the products carrying that term.
-// Kept as three distinct schemas (not aliases) so future divergence is cheap.
-export const CategoryDetailSchema = TaxonomyTermWithCountSchema.extend({
-  products: z.array(ProductListItemSchema),
-});
+// The detail is the term with its counts. It carries no product list (AECI-2334).
+// Four exported names so future divergence is cheap.
+export const CategoryDetailSchema = TaxonomyTermWithCountSchema;
 // `AudienceDetailSchema` / `PhaseDetailSchema` / `TradeDetailSchema` follow the same shape.
 ```
+
+**No product list (AECI-2334, 2026-12-03).** The detail used to embed every product carrying the
+term as `products: ProductListItem[]`, with no limit. The browse page has drawn its grid from
+`GET /api/products?{kind}_slug=` since AECI-1508, and tags only that grid page since AECI-2056, so
+nothing read the list. It still cost one D1 read per product and was serialized into every SSR
+render's TransferState: 307 products for the Construction phase on 2026-12-02. The field is gone,
+and the handler reads the term row only. A caller that needs a term's products pages them from
+`GET /api/products` with the `{kind}_slug` filter (§6.1), which applies the same hidden-listing rule.
 
 **`integration_count`** is the number of **distinct** integrations reachable through the products
 carrying the term — an integration counts once if **either** endpoint is tagged, and once only when
