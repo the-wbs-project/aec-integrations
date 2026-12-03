@@ -1,9 +1,9 @@
 ---
 title: Editing your profile and products
-description: Editing your company details, logos and each product's descriptions, links, categories and "How teams use it", adding a product, what each plan can edit, and when a change shows.
+description: Editing your company details, logos and each product's descriptions, links, categories, "How teams use it" and the data it holds, adding a product, what each plan can edit, and when a change shows.
 section: vendors
 order: 5
-last_updated: November 26, 2026
+last_updated: December 3, 2026
 ---
 
 Anyone with a seat can edit your company's details and each product's listing. Owners and members can edit the same things. Only owners can add a product or decide a proposed one. Some product fields need the Managed plan, and each one says so in the portal.
@@ -113,6 +113,26 @@ If you untick a term that has points, the points stay until you remove them, and
 
 Our catalog updates never change these points. When the product's subscription ends, your points stay published just as you left them, and the line changes to "Maintained by" your company name "until" the date the subscription ended. If you want to change them in the future, you will need to purchase a subscription to do so. For 30 days an owner seat can instead remove them, from the product's plan panel.
 
+### The data a product holds
+
+Some products are part of a larger product and work in its account. We call the larger product the platform. On such a product, and on its platform, the product's tabs include **Data**. Other products do not have the tab. The list is editable on every plan.
+
+On a product that is part of a platform, the tab opens with "Part of" and the platform's name. Under **Data it holds**, tick the types of data the product keeps for its users. Pick only what it holds, not everything it can read. Data the platform shares with every product on it is not offered, and a line above the choices names it.
+
+On the platform, the tab first lists the products on it. Under **Data it holds**, tick the data every one of those products shares, such as projects or the company directory. Each of them then leaves that data off its own list.
+
+**Save changes** saves the list. The page says "List saved. Your product page shows the change now." If the platform's shared data changed while you were editing, or the product is no longer part of a platform, nothing is saved and the page says why.
+
+What the list changes on your public pages:
+
+- **On a product that is part of a platform**, the list shows as "Data it holds" in the "Part of" box. It also decides which integrations recorded on the platform, or on another product on it, appear under "Through" and the platform's name. An integration appears there when it moves at least one type of data on the list. One that moves only the platform's shared data stays on the platform's page.
+- **On the platform**, its list is named under "Products on" and the platform's name, and in the "Part of" box on each product on it.
+- **On both**, once you change the list, the page's "About this listing" panel says "Data it holds: Maintained by", your company name and the date you last changed the list.
+
+The list never changes where a product appears in search or in any list. It never changes an integration count either. An integration under "Through" is counted once, on the two products it is recorded between.
+
+**The "Part of" link.** AEC Integrations sets which platform a product is part of. You cannot change it in the portal. If it is wrong, choose **request a correction** in the "Part of" box on the **Data** tab. It opens the correction form with a first line filled in. Tell us why the link is wrong, with a public source if you have one. On the platform, ask from **Suggest a correction** on its public page. [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules) explains the links for buyers.
+
 ## When a change shows
 
 Your listing shows a saved change straight away. Search on AEC Integrations picks it up within a day, after the nightly search update.
@@ -127,8 +147,8 @@ Your headquarters, founded year, company size, ownership, parent company and fun
 
 Each product page has one "About this listing" panel. It sits at the end of the page. On a narrow screen it is closed until a reader opens it. Its first line reads "AEC Integrations maintained" until you edit the listing or mark it as checked. Then it reads "Vendor maintained · Updated (date)". After it, one line per group of fields says who wrote it:
 
-- **"Maintained by (your company) · updated (date)"** covers your product description and summary, your website and categories, "How teams use it", and the Managed group (trades, audiences, phases and the two links under Resources). Each line names its group. The date is the last time you changed a value in that group. Saving without changing anything does not move it, and neither does "Looks right".
-- **"Maintained by (your company) until (date)"** replaces it on "How teams use it" and the Managed group when the product's subscription ends. Your descriptions, website and categories stay on "updated", because you can still edit them on Free.
+- **"Maintained by (your company) · updated (date)"** covers your product description and summary, your website and categories, "How teams use it", "Data it holds", and the Managed group (trades, audiences, phases and the two links under Resources). Each line names its group. The date is the last time you changed a value in that group. Saving without changing anything does not move it, and neither does "Looks right".
+- **"Maintained by (your company) until (date)"** replaces it on "How teams use it" and the Managed group when the product's subscription ends. Your descriptions, website, categories and "Data it holds" stay on "updated", because you can still edit them on Free.
 - **No line** means you have not changed that group yet.
 
 The line says the words are yours. It does not say we checked them. Your company page carries no such line. Its "About this listing" panel holds the first line and our corrections only. Your integrations' lines are on each integration's page, not on the product page. If you return your records to AEC Integrations, the lines on your description, the Managed group and your integrations go away, because our catalog updates can then write those fields again.
@@ -150,3 +170,4 @@ If something is wrong in a field you cannot edit, request a correction and we fi
 - [Plans](/docs/vendors/plans).
 - [Your checklists](/docs/vendors/checklists).
 - [Taxonomy](/docs/getting-started/taxonomy).
+- [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules).
