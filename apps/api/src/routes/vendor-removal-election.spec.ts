@@ -82,20 +82,19 @@ const code = async (res: Response) =>
 const product = async () =>
   (await t.db.select().from(products).where(eq(products.id, PRODUCT)))[0]!;
 
-/** A vendor seat's save, as `PATCH /api/vendor/products/:id` records it. */
-async function vendorWrote(after: Record<string, unknown>, id = 200) {
-  await t.db.insert(auditLog).values({
-    id: u(id),
-    actorId: OWNER,
-    actorType: 'user',
-    action: 'product.updated',
-    entityType: 'product',
-    entityId: PRODUCT,
-    afterState: after,
-    metadata: { source: 'vendor-portal', vendorId: VENDOR, fields: Object.keys(after) },
-    createdAt: `2026-09-01T00:00:${String(id % 60).padStart(2, '0')}.000Z`,
-  });
+/** A vendor seat's save, as `PATCH /api/vendor/products/:id` records it: the hash of each
+ *  value lands in `vendor_authored_hashes`, beside the keys earlier saves left. */
+async function vendorWrote(after: Record<string, string>) {
+  const current = (await product()).vendorAuthoredHashes ?? {};
+  await t.db
+    .update(products)
+    .set({ vendorAuthoredHashes: { ...current, ...(await authoredHashesOnCreate(after)) } })
+    .where(eq(products.id, PRODUCT));
 }
+
+/** No vendor save is on the record. */
+const forgetVendorSaves = () =>
+  t.raw.prepare('UPDATE products SET vendor_authored_hashes = NULL').run();
 
 beforeEach(async () => {
   t = await makeTestDb();
@@ -259,7 +258,7 @@ describe('POST: who and what', () => {
       .update(products)
       .set({ summary: 'One line we wrote.' })
       .where(eq(products.id, PRODUCT));
-    await vendorWrote({ summary: 'One line we wrote.' }, 201);
+    await vendorWrote({ summary: 'One line we wrote.' });
     const res = await post();
     expect(((await res.json()) as { removed_fields: string[] }).removed_fields).toContain(
       'summary',
@@ -276,8 +275,8 @@ describe('POST: who and what', () => {
     expect((await product()).summary).toBe('AECi wrote this line.');
   });
 
-  it('leaves a promote-written field alone: no vendor row wrote it', async () => {
-    t.raw.prepare('DELETE FROM audit_log').run();
+  it('leaves a promote-written field alone: no vendor save wrote it', async () => {
+    forgetVendorSaves();
     await vendorWrote({ apiDocsUrl: 'https://acme.example/api' });
     await post();
     expect(await product()).toMatchObject({
@@ -378,6 +377,7 @@ describe('POST: the proof on the record, with no audit history (AECI-1912)', () 
 
   beforeEach(() => {
     t.raw.prepare('DELETE FROM audit_log').run();
+    forgetVendorSaves();
   });
 
   it('blanks a field whose stored value matches the stored hash, and drops its hash', async () => {

@@ -159,7 +159,9 @@ describe('the first run after a claim ends', () => {
     expect(bucket.keys()).toContain(hash('b'));
   });
 
-  it('deletes a replaced upload found in the audit history, and not an AECi before-state', async () => {
+  // AECI-2333: the upload list is the only record. An upload the audit history alone names
+  // is not attributed, because the backfill listed every earlier vendor save.
+  it('keeps an upload only the audit history names', async () => {
     await store('d', 'e');
     await t.db.insert(auditLog).values([
       {
@@ -181,7 +183,7 @@ describe('the first run after a claim ends', () => {
       },
     ]);
     await run(day(1));
-    expect(bucket.keys()).toEqual([hash('c'), hash('e')]);
+    expect(bucket.keys()).toEqual([hash('c'), hash('d'), hash('e')]);
   });
 
   // AECI-1912: the upload list outlives the audit rows (ADR 0058's four-year prune).

@@ -1,7 +1,7 @@
 // The vendor-provenance backfill's one definition (AECI-1912). It fills the two durable
-// stores from the audit history, by the same rules the audit readers in
+// stores from the audit history, by the rules the audit readers in
 // `apps/api/src/routes/vendor-removal-election.ts` and `apps/api/src/lib/brand-asset-removal.ts`
-// apply today. `run.mjs` runs it. `apps/api/src/lib/vendor-provenance-backfill.spec.ts`
+// applied until AECI-2333 removed them. `run.mjs` runs it. `apps/api/src/lib/vendor-provenance-backfill.spec.ts`
 // runs it for real against the migrations.
 //
 // The logo inventory is filled in SQL, with `INSERT OR IGNORE`. The text hashes are not:
@@ -10,8 +10,10 @@
 
 const VENDOR_WRITE = `json_extract(a.metadata, '$.source') = 'vendor-portal'`;
 
-/** The shape `LogoPathSchema` accepts: `/api/logos/` and 64 lowercase hex characters. */
-const LOGO_GLOB = `'/api/logos/${'[0-9a-f]'.repeat(64)}'`;
+/** The shape `LogoPathSchema` accepts: `/api/logos/` and 64 lowercase hex characters.
+ *  D1 rejects a long GLOB pattern, so the test is the length, the prefix, and a short
+ *  GLOB that no non-hex character may match. */
+const LOGO_PATH_MATCHES = `length(path) = 75 AND substr(path, 1, 11) = '/api/logos/' AND substr(path, 12) NOT GLOB '*[^0-9a-f]*'`;
 
 /** Each `(vendor_id, path)` pair a vendor seat saved, from the audit history and the
  *  current records. Wrapped so the GLOB applies once to every source. */
@@ -28,7 +30,13 @@ const LOGO_SOURCES = [
   `SELECT pv.vendor_id AS vendor_id, p.logo_url AS path FROM products p JOIN product_vendors pv ON pv.product_id = p.id WHERE p.logo_source = 'vendor'`,
 ];
 
-const LOGO_ROWS = `SELECT DISTINCT vendor_id, path FROM (${LOGO_SOURCES.join(' UNION ALL ')}) WHERE vendor_id IS NOT NULL AND path GLOB ${LOGO_GLOB}`;
+/** D1 caps a compound SELECT at five terms (local SQLite allows 500), so the six sources
+ *  run as two nested compounds of three. Each nested compound counts on its own. */
+const LOGO_UNION = [LOGO_SOURCES.slice(0, 3), LOGO_SOURCES.slice(3)]
+  .map((group) => `SELECT vendor_id, path FROM (${group.join(' UNION ALL ')})`)
+  .join(' UNION ALL ');
+
+const LOGO_ROWS = `SELECT DISTINCT vendor_id, path FROM (${LOGO_UNION}) WHERE vendor_id IS NOT NULL AND ${LOGO_PATH_MATCHES}`;
 
 /** The dry-run SELECT for the logo inventory. */
 export const logoProjectionSql = `SELECT COUNT(*) AS would_write FROM (${LOGO_ROWS}) s WHERE NOT EXISTS (SELECT 1 FROM vendor_logo_uploads u WHERE u.vendor_id = s.vendor_id AND u.path = s.path);`;

@@ -255,45 +255,13 @@ export async function deleteUnreferencedLogos(
 
 /** Stored logos this vendor set, plus whether an earlier run of this job already cleared
  *  rows (its purges may still be owed). The record is `vendor_logo_uploads` (AECI-1912).
- *  Until the provenance backfill has run on every tier, the vendor's audit history counts
- *  too. Retire that half once it has run on production: the rows age out from late 2030
- *  (ADR 0058). */
+ *  The vendor's edit history no longer counts (AECI-2333): the backfill moved it onto the
+ *  record on every tier. */
 async function vendorLogoHistory(
   db: Db,
   vendorId: string,
-  productIds: readonly string[],
 ): Promise<{ urls: string[]; priorRemoval: boolean }> {
-  const hasLogo = sql`(json_extract(${auditLog.afterState}, '$.logoUrl') LIKE '/api/logos/%' OR json_extract(${auditLog.beforeState}, '$.logoUrl') LIKE '/api/logos/%')`;
-  const edits = and(
-    eq(auditLog.actorType, 'user'),
-    inArray(auditLog.action, ['vendor.updated', 'product.updated']),
-    hasLogo,
-  );
-  const select = () => ({ before: auditLog.beforeState, after: auditLog.afterState });
-  const rows = (
-    await Promise.all([
-      db
-        .select(select())
-        .from(auditLog)
-        .where(and(eq(auditLog.entityType, 'vendor'), eq(auditLog.entityId, vendorId), edits)),
-      ...chunk(productIds).map((ids) =>
-        db
-          .select(select())
-          .from(auditLog)
-          .where(and(eq(auditLog.entityType, 'product'), inArray(auditLog.entityId, ids), edits)),
-      ),
-    ])
-  ).flat();
   const urls: string[] = await vendorUploadedLogoPaths(db, vendorId);
-  for (const row of rows) {
-    const after = row.after as { logoUrl?: unknown } | null;
-    const before = row.before as { logoUrl?: unknown; logoSource?: unknown } | null;
-    if (typeof after?.logoUrl === 'string') urls.push(after.logoUrl);
-    // A before-state is the vendor's only when the vendor had set it.
-    if (before?.logoSource === 'vendor' && typeof before.logoUrl === 'string') {
-      urls.push(before.logoUrl);
-    }
-  }
   // A retry's rows are clean already, so what it cleared comes from its own audit row.
   const removals = await db
     .select({ metadata: auditLog.metadata })
@@ -394,11 +362,7 @@ export async function runBrandAssetRemoval(
     try {
       const plan = await planBrandAssetRows(db, vendor);
       counts.coOwnedSkipped += plan.skippedProductIds.length;
-      const history = await vendorLogoHistory(
-        db,
-        vendor.id,
-        plan.productSlugs.map((row) => row.id),
-      );
+      const history = await vendorLogoHistory(db, vendor.id);
       if (plan.rows.length > 0) {
         const entry: AuditLogEntry = {
           actorId: null,
