@@ -17,6 +17,7 @@ import {
   attestations,
   claims,
   fieldHides,
+  fieldOverrides,
   integrations,
   products,
   taxonomyDataObjects,
@@ -211,6 +212,33 @@ describe('the lane rules (§14.8)', () => {
     const row = p.integrations_through_platform.find((r) => r.id === SITECAM_ROW)!;
     expect(row.mechanism_name).toBeNull();
     expect(row.under_review).toEqual(['mechanism_name']);
+  });
+});
+
+describe('corrections on a shared row (§14.10)', () => {
+  it('carries an AECi correction on a lane row, as a direct row does', async () => {
+    await t.db.insert(fieldOverrides).values({
+      id: id(2394),
+      entityType: 'integration',
+      entityId: SITECAM_ROW,
+      field: 'mechanism_name',
+      value: 'Keystone App Marketplace',
+      sourceUrl: 'https://example.com/correction',
+      reason: 'Fixed the name.',
+      setAt: '2026-12-01T00:00:00.000Z',
+    });
+    const p = await detail('fixture-keystone-quality');
+    const row = p.integrations_through_platform.find((r) => r.id === SITECAM_ROW)!;
+    expect(row.corrections).toEqual([
+      {
+        field: 'mechanism_name',
+        date: '2026-12-01T00:00:00.000Z',
+        source_url: 'https://example.com/correction',
+        cleared: false,
+      },
+    ]);
+    const other = p.integrations_through_platform.find((r) => r.id === CLOSEOUT_ROW)!;
+    expect(other.corrections).toEqual([]);
   });
 });
 

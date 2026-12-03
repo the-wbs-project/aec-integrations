@@ -260,6 +260,10 @@ export function createProductDetailHandler(
         or(
           eq(integrations.sourceProductId, productId),
           eq(integrations.targetProductId, productId),
+          // §14.10 (AECI-2344): a "Through {platform}" row carries its corrections as a
+          // direct row does, so the key widens to the family as the hides key does.
+          inModuleFamilyOf(db, productId, integrations.sourceProductId),
+          inModuleFamilyOf(db, productId, integrations.targetProductId),
         ),
       ),
       evidencedPairCorrectionsQuery(
@@ -319,6 +323,11 @@ export function createProductDetailHandler(
 
     if (!row) throw notFoundError('product', { slug });
 
+    const corrections = groupCorrections(
+      productCorrections,
+      integrationCorrections,
+      evidencedCorrections,
+    );
     const unmasked = toProductDetail(
       row,
       relatedProducts,
@@ -329,12 +338,12 @@ export function createProductDetailHandler(
       ),
       toReachablePartnerIds(reachRows),
       { hosts: extensionHosts, extensions },
-      groupCorrections(productCorrections, integrationCorrections, evidencedCorrections),
+      corrections,
     );
     // §14.5, §14.8, §14.9, §14.14 (AECI-2344): the module relation, the lane and the
     // "Data it holds" caption, applied before the hides so a shared row is masked too.
     const detail = maskProductDetail(
-      withProductModuleFields(unmasked, row, {
+      withProductModuleFields(unmasked, row, corrections, {
         moduleOf: moduleOfRows,
         modules: moduleRows,
         siblings: siblingRows,

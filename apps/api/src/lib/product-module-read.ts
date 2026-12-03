@@ -59,7 +59,7 @@ import {
   type RawProductIntegrationRow,
   type RawProductListRow,
 } from './drizzle-helpers';
-import { dataObjectsCaption } from './field-captions';
+import { dataObjectsCaption, type CorrectionRow } from './field-captions';
 import { liveIntegrationWhere } from './live-integration';
 import { visibleProductWhere } from './listing-visibility';
 import { matchPlatformSharedRows } from './platform-shared-rows';
@@ -270,14 +270,22 @@ export type ProductModuleFields = Pick<
 
 type Term = ProductModuleRows['dataObjects'][number];
 
+/** AECi's corrections by entity id, as `groupCorrections` returns them. */
+type CorrectionsById = ReadonlyMap<string, readonly CorrectionRow[]>;
+
 function toTerms(rows: readonly Term[]): { slug: string; name: string }[] {
   return [...rows].sort(compareTermsByDisplayOrder).map(({ slug, name }) => ({ slug, name }));
 }
 
 /** A lane row, framed relative to the record it is filed on (§14.9). */
-function toShared(raw: RawProductIntegrationRow, filedOnIsSource: boolean): SharedIntegrationItem {
+function toShared(
+  raw: RawProductIntegrationRow,
+  filedOnIsSource: boolean,
+  corrections: CorrectionsById,
+): SharedIntegrationItem {
   return {
-    ...toProductIntegrationItem(raw, filedOnIsSource),
+    // §14.10 (AECI-2344): a lane row carries its corrections as a direct row does.
+    ...toProductIntegrationItem(raw, filedOnIsSource, corrections),
     filed_on: toProductLink(filedOnIsSource ? raw.sourceProduct : raw.targetProduct),
   };
 }
@@ -295,6 +303,8 @@ function toShared(raw: RawProductIntegrationRow, filedOnIsSource: boolean): Shar
 export function toProductModuleFields(
   detail: Pick<ProductDetail, 'id' | 'integrations_as_source' | 'integrations_as_target'>,
   rows: ProductModuleRows,
+  /** AECi's corrections by entity id (`groupCorrections`), the lane rows' included. */
+  corrections: CorrectionsById = new Map(),
 ): ProductModuleFields {
   const platform = rows.moduleOf[0] ?? null;
   const modules: ProductListItem[] = rows.modules.map(toProductListItem);
@@ -318,8 +328,8 @@ export function toProductModuleFields(
     familyProductIds: [platform.id, ...rows.siblings.map((row) => row.id)],
     heldDataObjectSlugs: held.map((term) => term.slug),
     candidates: [
-      ...rows.sharedAsSource.map((raw) => toShared(raw, true)),
-      ...rows.sharedAsTarget.map((raw) => toShared(raw, false)),
+      ...rows.sharedAsSource.map((raw) => toShared(raw, true, corrections)),
+      ...rows.sharedAsTarget.map((raw) => toShared(raw, false, corrections)),
     ],
     directRows: [...detail.integrations_as_source, ...detail.integrations_as_target],
   });
@@ -343,9 +353,10 @@ export function toProductModuleFields(
 export function withProductModuleFields(
   detail: ProductDetail,
   raw: { dataObjectsEditedAt?: string | null },
+  corrections: CorrectionsById,
   rows: ProductModuleRows,
 ): ProductDetail {
-  const fields = toProductModuleFields(detail, rows);
+  const fields = toProductModuleFields(detail, rows, corrections);
   return {
     ...detail,
     ...fields,

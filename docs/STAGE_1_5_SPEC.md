@@ -3490,6 +3490,11 @@ unchanged. Built in `aec-figure` (`through` input) and `product-facts-card.ts`.
   when none pass.
 - **The under-review count counts the lane's markers.** `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8 makes
   that count equal the markers the page renders, and a hidden value in a shared row renders one.
+- **A lane row carries its corrections and counts toward the note (AECI-2344, orchestrator decision
+  on 2026-12-03).** A lane row behaves like a direct row. The `integrationCorrectionsQuery` key
+  widens to the module family as the hides key does, inside the same batch, so a lane row carries
+  AECi's still-true corrections. "About this listing" shows "Each integration's page says who
+  maintains it." when any direct, Via or lane row carries a caption or a correction.
 - **The section renders when only the lane has rows.** The "has integrations content" predicate in
   `apps/web/src/app/products/product-detail.ts` gains the lane.
 - **Copy.** Every string goes through `i18n` or `$localize`. Light theme only.

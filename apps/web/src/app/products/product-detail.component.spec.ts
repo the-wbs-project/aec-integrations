@@ -3046,6 +3046,26 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
     expect(figure.querySelector('[data-testid="figure-zero-through"]')).toBeNull();
   });
 
+  it('shows the integrations note when only a lane row carries a correction (§14.10)', () => {
+    const note = "Each integration's page says who maintains it.";
+    const panel = (el: HTMLElement) =>
+      el.querySelector('[data-testid="listing-provenance"]')!.textContent!;
+    expect(panel(setup(module()).el)).not.toContain(note);
+    TestBed.resetTestingModule();
+    const corrected: SharedIntegrationItem = {
+      ...shared(platform, closeout, ['photos']),
+      corrections: [
+        {
+          field: 'mechanism_name',
+          date: '2026-12-01T00:00:00.000Z',
+          source_url: null,
+          cleared: false,
+        },
+      ],
+    };
+    expect(panel(setup(module({ integrations_through_platform: [corrected] })).el)).toContain(note);
+  });
+
   it('lists the "Data it holds" caption in "About this listing" while the list shows', () => {
     const caption = {
       form: 'updated' as const,

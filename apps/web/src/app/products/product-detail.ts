@@ -451,7 +451,12 @@ export class ProductDetailPage {
     if (shown.managed) add(captions?.managed, groupLabel('managed'));
     // AECI-2344: the API sends the caption only while the list shows (`dataObjectsCaption`).
     if (p.data_objects_held.length > 0) add(captions?.data_objects, groupLabel('dataObjects'));
-    const rows = [...p.integrations_as_source, ...p.integrations_as_target];
+    // AECI-2344 (section 14.10): the "Through {platform}" rows count toward the note too.
+    const rows = [
+      ...p.integrations_as_source,
+      ...p.integrations_as_target,
+      ...(p.integrations_through_platform ?? []),
+    ];
     return {
       groups,
       corrections: correctionsInSlots(captions?.corrections, {
