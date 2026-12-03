@@ -10769,6 +10769,8 @@ export const UpdateVendorProductSchema = z
     audience_slugs: termSlugList.optional(),
     phase_slugs: termSlugList.optional(),
     trade_slugs: termSlugList.optional(),      // AECI-665, the fourth facet
+    // AECI-2345: the data a module or platform holds. Max 27, the vocabulary's size
+    data_object_slugs: z.array(termSlug).max(DATA_OBJECT_VOCABULARY_SIZE).optional(),
   })
   .superRefine(/* at least one field must be present */);
 
@@ -10803,6 +10805,7 @@ It is gated on its own **`product.usefulness.edit`** capability rather than `pro
 | `tool_integrations_url`, `api_docs_url` | `product.edit` | Managed |
 | `trade_slugs`, `audience_slugs`, `phase_slugs` | `product.taxonomy.edit` | Managed |
 | `usefulness` | `product.usefulness.edit` | Managed |
+| `data_object_slugs` (AECI-2345) | `product.listing.edit` | every plan |
 
 A body naming any field the tier lacks is refused **whole** — the allowed fields are not applied either. `details.fields` lists every denied field, sorted, and `details.capability` is the first one's.
 
@@ -10817,13 +10820,59 @@ Two consequences that do **not** follow the sibling pattern:
 
 Errors: `NOT_FOUND` (unknown id **or** a product owned by another vendor — deliberately indistinguishable), `VALIDATION_FAILED` (empty body, unknown taxonomy slug, malformed URL/slug), `MALFORMED_REQUEST`, `ENTITLEMENT_REQUIRED` (403 — the tier lacks the capability of at least one sent field, per the table above; `details.fields` names every denied field and nothing is written; a denied facet carrying an unknown slug still answers 403, not 400), `RATE_LIMITED` (429 — AECI-773 `write` burst cap, `Retry-After: 60`; this write purges cache tags post-commit, so an unbounded loop here is an edge-cache purge loop). **`ENTITLEMENT_REQUIRED` is raised only after ownership settles**, so a non-owner still gets the flat 404.
 
-> **Specified, not yet built (AECI-2345).** `STAGE_1_5_SPEC.md` §14.7 adds
-> `data_object_slugs`, the data a module or platform holds. It joins `FACETS`, maps to
-> `product.listing.edit` (every plan) and sets `products.data_objects_source = 'vendor'`. §14.7b adds
-> `GET /api/vendor/products/:id/shared-integrations`. Neither exists yet. The checks and the
-> join write it will reuse are built (AECI-2343): `planDataObjectList` and
-> `dataObjectsReplaceStmts` with `fenced: false` in `apps/api/src/lib/product-relations.ts`. The
-> admin link route of §14.7a is built: `PUT /api/admin/products/:id/module-of` below.
+**`data_object_slugs` (AECI-2345, `STAGE_1_5_SPEC.md` §14.7)** is the data a module or a platform
+holds: a module's own data, or the data a platform shares with every product on it (§14.5). It
+decides which platform integrations show on a module's page, in the "Through {platform}" lane.
+
+- **Full replacement.** Absent leaves the list alone. `[]` clears it. Capped at
+  `DATA_OBJECT_VOCABULARY_SIZE` (27, the closed vocabulary's term count, pinned to
+  `docs/data-object-vocabulary.json` by `product-relations.spec.ts` in `@aeci/shared`).
+- **Find-only, by slug then alias,** with promote's resolver (`planDataObjectList` in
+  `apps/api/src/lib/product-relations.ts`), so both writers store the same term.
+- **Three refusals,** each `400 VALIDATION_FAILED` with `field: 'data_object_slugs'` and
+  `details.reason`, checked after ownership and the field gate and before the batch, in this
+  order:
+
+  | `details.reason` | When | `details.slugs` |
+  |---|---|---|
+  | `no_family` | The product is not a module and has no modules, so it carries no list | absent |
+  | `unknown` | A value matches no vocabulary slug or alias | the misses, sorted |
+  | `platform_wide` | On a module, a term its platform's list holds (§14.5). A platform's own list has no such check | the values, sorted |
+
+- **One-way fence.** Sending the field sets `products.data_objects_source = 'vendor'`, even when
+  the set is unchanged, as a `usefulness` save does. Promote then stops writing the list
+  (`REVIEW_APP_PROMOTE_API.md`, `preserved[]` with `kind: 'data_objects'`). Nothing clears it.
+- **Edit stamp.** `products.data_objects_edited_at` moves only when the set changed (the AECI-1614
+  rule). The public caption reads it (AECI-2344).
+- **One batch.** The delete and `INSERT … SELECT` (`dataObjectsReplaceStmts`, unfenced), the column
+  patch and the `product.updated` audit row commit together. The audit row carries
+  `data_object_slugs` in `before_state` and `after_state` as sorted slug arrays, beside
+  `dataObjectsSource`.
+- **After commit.** The purge is the route's usual set, which includes `product:{slug}` (§14.12(c)).
+  The ownership mirror (ADR 0044) re-sends an owned record, whose v2 product content carries
+  `dataObjects`. No search record, count or sitemap reads the list (§14.11, §14.13).
+- **Not lockable yet.** AECi's field-correction lock (AECI-1382) does not cover the list. §14.7
+  says it joins the facet lock. That is not built (AECI-2353). See `STAGE_1_5_SPEC.md` §14.7, "As built".
+- **The link is read-only.** No route lets a vendor set or clear the module link. AECi sets it with
+  `PUT /api/admin/products/:id/module-of`. The vendor asks for a change through the
+  correction drawer.
+
+`VendorProduct` (on `GET /api/vendor/me` and this route's echo) carries four read fields for the
+Data tab, all defaulted so an older payload parses. Names follow `ProductDetail` (§14.9):
+
+| Field | Shape | Meaning |
+|---|---|---|
+| `data_object_slugs` | `string[]`, default `[]` | The stored list, in vocabulary `display_order` |
+| `module_of` | `{ id, slug, name } \| null`, default `null` | The platform this product is a module of |
+| `modules` | `{ id, slug, name }[]`, default `[]` | This product's modules, A to Z by `textAsc`, then `id` |
+| `platform_shared_data_objects` | `{ slug, name }[]`, default `[]` | On a module, the platform's own list, in `display_order` |
+
+All four come from one `db.batch` of three reads per 40 products (`loadVendorProductRelations`).
+Hidden products are not filtered, because this is the owner's view.
+
+> **Specified, not yet built (AECI-2345, second half).** §14.7b adds
+> `GET /api/vendor/products/:id/shared-integrations`, the hidden-row warning. It waits for the lane's
+> match function (AECI-2344).
 
 #### "Looks right": `POST /api/vendor/profile/review`, `POST /api/vendor/products/:id/review`, `POST /api/vendor/products/:id/integrations/review`
 

@@ -62,3 +62,40 @@ export type AdminSetModuleOfResponse = z.infer<typeof AdminSetModuleOfResponseSc
 export const PRODUCT_MODULE_LINKED_ACTION = 'product.module_linked';
 export const PRODUCT_MODULE_UNLINKED_ACTION = 'product.module_unlinked';
 export const PRODUCT_DATA_OBJECTS_UPDATED_ACTION = 'product.data_objects_updated';
+
+/**
+ * The number of terms in the closed `data_object` vocabulary
+ * (`docs/DATA_OBJECT_VOCABULARY.md`, mirrored in `docs/data-object-vocabulary.json`).
+ * It caps the vendor's data list (`STAGE_1_5_SPEC.md` §14.7): a platform may hold most of
+ * the vocabulary, so the facet lists' cap of 10 is too small. A spec pins it to the JSON
+ * mirror, so a vocabulary change that forgets this number fails CI.
+ */
+export const DATA_OBJECT_VOCABULARY_SIZE = 27;
+
+/** A product the vendor portal names beside the data list (AECI-2345): the platform a
+ *  module is part of, or one of a platform's modules. */
+export const VendorRelatedProductSchema = z.object({
+  id: z.string().uuid(),
+  slug: z.string().min(1),
+  name: z.string().min(1),
+});
+export type VendorRelatedProduct = z.infer<typeof VendorRelatedProductSchema>;
+
+/** One data-object term with its display name (`STAGE_1_5_SPEC.md` §14.9). */
+export const DataObjectTermRefSchema = z.object({
+  slug: z.string().min(1),
+  name: z.string().min(1),
+});
+export type DataObjectTermRef = z.infer<typeof DataObjectTermRefSchema>;
+
+/**
+ * Why the vendor PATCH refused `data_object_slugs` (§14.7), in
+ * `details.reason` of the `400 VALIDATION_FAILED`:
+ *
+ * - `no_family`: the product is not a module and has no modules, so it carries no list.
+ * - `unknown`: a slug is not in the vocabulary. `details.slugs` names them.
+ * - `platform_wide`: on a module, a slug its platform's list already holds (§14.5).
+ *   `details.slugs` names them.
+ */
+export const DATA_OBJECT_LIST_REFUSAL_REASONS = ['no_family', 'unknown', 'platform_wide'] as const;
+export type DataObjectListRefusalReason = (typeof DATA_OBJECT_LIST_REFUSAL_REASONS)[number];

@@ -3048,8 +3048,9 @@ they rest on:
 
 **Status:** partly built. Epic AECI-2340. Build issues anchor to the numbered subsections
 below. §14.16 maps them. AECI-2343 built the storage, the promote ingest, the admin link route
-and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). The rest is
-specified, not built.
+and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and (c)). AECI-2345 built
+the vendor edit of §14.7, less the AECi lock (see "As built" there). The rest is specified, not
+built.
 
 **Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
 page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The
@@ -3316,6 +3317,27 @@ link.
   through the existing queue (Listing Accuracy Policy, "Requesting a correction"). No new route.
 - **The portal editor shows a data-object picker on a module or a platform only.** A module's
   picker leaves out the platform's list and says why in one line.
+
+**As built (AECI-2345, 2026-12-03).** Three departures from the text above.
+
+- **It does not join `FACETS`.** `FACETS` entries are uniform term tables. They feed the taxonomy
+  count recompute, the browse-page purge tags, the recrawl list and the AECI-1382 lock. The data
+  list has alias resolution, family refusals and its own fence columns, and no browse page. So
+  `data_object_slugs` is its own block beside `FACETS` in `apps/api/src/routes/vendor.ts`, with the
+  same set-replacement semantics, the same pre-batch resolution and the same audit shape.
+- **The AECI-1382 lock does not cover the list yet.** §14.4 says an AECi correction writes it
+  through that lock. Adding it touches the admin corrections UI, the public caption and the vendor
+  notices, so it is a follow-up issue (AECI-2353), not part of this edit. Until then AECi corrects a list by
+  editing it in the review app and asking the vendor, or with a promote while the fence is open.
+- **Each refusal names its reason** in `details.reason`: `no_family`, `unknown` or
+  `platform_wide` (`DATA_OBJECT_LIST_REFUSAL_REASONS` in `packages/shared/src/api/product-relations.ts`).
+
+The portal puts the editor on its own product tab, "Data", shown only on a module or a platform.
+The tab also carries the read-only "Part of {platform}" line, with a correction link, or a
+platform's list of its modules. `VendorProduct` gains `data_object_slugs`, `module_of`, `modules`
+and `platform_shared_data_objects`, named as in §14.9 (`docs/API_CONTRACTS.md`, the vendor product
+PATCH). A module whose stored list holds a term its platform's list later gained seeds the editor
+without that term, so the next save drops it rather than answering `platform_wide`.
 
 #### 14.7a The admin link route
 

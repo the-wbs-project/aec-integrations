@@ -19,13 +19,19 @@
  *
  * Every read here is a narrow point read. None is rate-limited or cached.
  */
-import type { ModuleLinkRefusalReason } from '@aeci/shared';
-import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import type {
+  DataObjectTermRef,
+  ModuleLinkRefusalReason,
+  VendorRelatedProduct,
+} from '@aeci/shared';
+import { and, asc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import { productDataObjects, productExtensions, products, taxonomyDataObjects } from '../db/schema';
 
 import type { BatchStmt } from './audit';
+import { textAsc } from './collation';
+import { displayOrderAsc } from './display-order';
 import type { DataObjectResolver, DataObjectTerm } from './data-object-vocabulary';
 import { ONE_ROW } from './integration-claims';
 
@@ -337,4 +343,110 @@ export async function moduleFamilySlugs(
       ),
     );
   return rows.map((r) => r.slug);
+}
+
+/** What the vendor portal shows beside one product's data list (AECI-2345, §14.7). */
+export interface VendorProductRelations {
+  /** The stored list's slugs, in vocabulary `display_order`. */
+  dataObjectSlugs: string[];
+  /** The platform this product is a module of, or `null`. */
+  moduleOf: VendorRelatedProduct | null;
+  /** This product's modules, A to Z by `textAsc`, then `id`. */
+  modules: VendorRelatedProduct[];
+  /** On a module, its platform's own list (§14.5), in vocabulary `display_order`. */
+  platformSharedDataObjects: DataObjectTermRef[];
+}
+
+/** No relation and no list: what a product in no family reads as. */
+export function noProductRelations(): VendorProductRelations {
+  return { dataObjectSlugs: [], moduleOf: null, modules: [], platformSharedDataObjects: [] };
+}
+
+/** Product ids per {@link loadVendorProductRelations} batch. The list statement binds
+ *  each id twice, so 40 ids stay under D1's 100 bound parameters. */
+const RELATIONS_CHUNK = 40;
+
+/**
+ * The module link, the modules and the data lists of the given products, for
+ * `VendorProduct` (`GET /api/vendor/me` and the PATCH echo, AECI-2345). Three reads in
+ * one `db.batch` per 40 ids: the module rows with their platform, the module rows that
+ * name these products as platform, and every list held by these products or by their
+ * platforms. A platform the vendor does not own still appears, because the module's
+ * picker needs its list (§14.7). Hidden products are not filtered: this is the owner's
+ * view of its own record, and AECi sets the link.
+ */
+export async function loadVendorProductRelations(
+  db: Db,
+  productIds: readonly string[],
+): Promise<Map<string, VendorProductRelations>> {
+  const out = new Map<string, VendorProductRelations>(
+    productIds.map((id) => [id, noProductRelations()]),
+  );
+  for (let i = 0; i < productIds.length; i += RELATIONS_CHUNK) {
+    const ids = productIds.slice(i, i + RELATIONS_CHUNK);
+    const [links, children, lists] = await db.batch([
+      db
+        .select({
+          productId: productExtensions.productId,
+          id: products.id,
+          slug: products.slug,
+          name: products.name,
+        })
+        .from(productExtensions)
+        .innerJoin(products, eq(products.id, productExtensions.hostProductId))
+        .where(and(inArray(productExtensions.productId, ids), isModuleRow)),
+      db
+        .select({
+          platformId: productExtensions.hostProductId,
+          id: products.id,
+          slug: products.slug,
+          name: products.name,
+        })
+        .from(productExtensions)
+        .innerJoin(products, eq(products.id, productExtensions.productId))
+        .where(and(inArray(productExtensions.hostProductId, ids), isModuleRow))
+        .orderBy(textAsc(products.name), asc(products.id)),
+      db
+        .select({
+          productId: productDataObjects.productId,
+          slug: taxonomyDataObjects.slug,
+          name: taxonomyDataObjects.name,
+        })
+        .from(productDataObjects)
+        .innerJoin(taxonomyDataObjects, eq(taxonomyDataObjects.id, productDataObjects.dataObjectId))
+        .where(
+          or(
+            inArray(productDataObjects.productId, ids),
+            sql`${productDataObjects.productId} IN (SELECT ${productExtensions.hostProductId}
+              FROM ${productExtensions}
+              WHERE ${productExtensions.kind} = ${MODULE_KIND}
+                AND ${inArray(productExtensions.productId, ids)})`,
+          ),
+        )
+        .orderBy(
+          ...displayOrderAsc(taxonomyDataObjects.displayOrder),
+          textAsc(taxonomyDataObjects.name),
+          asc(taxonomyDataObjects.slug),
+        ),
+    ]);
+    const listOf = new Map<string, DataObjectTermRef[]>();
+    for (const row of lists) {
+      const list = listOf.get(row.productId) ?? [];
+      list.push({ slug: row.slug, name: row.name });
+      listOf.set(row.productId, list);
+    }
+    for (const id of ids) {
+      out.get(id)!.dataObjectSlugs = (listOf.get(id) ?? []).map((term) => term.slug);
+    }
+    for (const link of links) {
+      const entry = out.get(link.productId);
+      if (!entry) continue;
+      entry.moduleOf = { id: link.id, slug: link.slug, name: link.name };
+      entry.platformSharedDataObjects = listOf.get(link.id) ?? [];
+    }
+    for (const child of children) {
+      out.get(child.platformId)?.modules.push({ id: child.id, slug: child.slug, name: child.name });
+    }
+  }
+  return out;
 }
