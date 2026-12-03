@@ -14,7 +14,7 @@ How `staging.aecintegrations.com`, `aeci-*.thewbsproject.workers.dev` Workers, a
 
 - **Gated:** `staging.aecintegrations.com`, any Worker on `aeci-*.thewbsproject.workers.dev` (the per-PR preview Workers were retired 2026-10-10, AECI-1268), and — **until launch (ADR 0017)** — web production `demo.aecintegrations.com`. A temporary `stage2.aecintegrations.com` destination existed on this app 2026-08 → 2026-09 (AECI-637) and was removed at teardown (AECI-808). Any such hostname goes on **this same app as a new destination**, never a new app: per "Locked decisions" below, splitting the app per-surface has been observed to break Worker requests.
 - **Not gated:** the landing site (`aecintegrations.com` + `www.`), public by design. Web production becomes public **at launch**, when its Access destination is removed.
-- **Demo is gated again (ruled 2026-10-29, Chris, AECI-1530).** `demo.aecintegrations.com` goes back on the `AECi Non-Prod` app as a destination, so Turnstile can be tested there by allowlisted visitors only (ADR 0049). A second self-hosted app, `AECi Demo webhooks (bypass)`, covers `demo.aecintegrations.com/api/webhooks/*` with one policy, Bypass for Everyone, so the Stripe and Resend webhooks still reach the Worker. This is the one deliberate exception to "one app": see "Resend delivery webhook" below. Pending the operator step in AECI-1530.
+- **Demo is gated again (ruled 2026-10-29, Chris, AECI-1530).** `demo.aecintegrations.com` goes back on the `AECi Non-Prod` app as a destination, so Turnstile can be tested there by allowlisted visitors only (ADR 0049). A second self-hosted app, `AECi Demo webhooks (bypass)`, covers `demo.aecintegrations.com/api/webhooks/*` with one policy, Bypass for Everyone, so the Stripe and Resend webhooks still reach the Worker. This is the one deliberate exception to "one app": see "Resend delivery webhook" below. Both apps are in place, and the checks passed on 2026-12-03 (AECI-1530).
 
 > **The catalog-agent spike Worker needs no new Access app or destination (ADR 0034).** `apps/agent` runs with `workers_dev: true` on both its tiers, so it answers on `aeci-agent.thewbsproject.workers.dev` and `aeci-agent-production.thewbsproject.workers.dev`. Both match the existing `aeci-*.thewbsproject.workers.dev` destination on the `AECi Non-Prod` app recorded in §1, so they are already gated — including the production-named one, because the wildcard is a hostname pattern and carries no tier semantics. Do **not** add a second app for it: per "Locked decisions" above, splitting the app per-surface has been observed to break Worker requests. That Worker also runs its **own** in-Worker gate on every route (a byte-for-byte copy of `apps/datatool`'s), so a direct origin hit still fails closed; it reads the same `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN` values recorded in §1, and accepts an `Authorization: Bearer <TOOL_TOKEN>` fallback for `curl`. A scripted call must satisfy **both** layers: the `aeci-gh-actions` service-token headers for Access, plus the bearer token for the Worker.
 
@@ -70,6 +70,13 @@ narrowly:
 - **Rollback.** If Worker requests on any gated host break after the change, delete the bypass
   app first. Then, if demo's webhooks must work, remove demo's destination from `AECi Non-Prod`
   instead, which makes demo public again.
+- **Verified 2026-12-03 (AECI-1530).** A browser request to demo gets the Access login. An
+  unsigned `POST` to `/api/webhooks/stripe` or `/api/webhooks/resend` gets the Worker's 401
+  signature rejection. A real Stripe test-mode event was delivered with a 2xx. The
+  `promote-to-demo` smoke and the `promote-to-prod` demo version check pass with the service
+  token. Demo `page_views` rows carry Turnstile `pass` verdicts. No Worker request broke.
+- **Undo.** When demo goes public, or is retired (AECI-1968), delete both demo's destination
+  and the bypass app.
 
 **Ruled 2026-10-27 for the Stripe webhook (AECI-1339, E9).** `POST /api/webhooks/stripe` takes
 the cheap answer above. Production is not an Access destination, so its Stripe endpoint needs
@@ -93,7 +100,7 @@ The Cloudflare resources as deployed. If any of these change, update this sectio
 | Allow policy | `One Time Pin`, reusable, id `cbc91dab-355c-4a5d-8b94-8f21e86f2be1` (`AECi allowlist` on the old org). Identity provider: One-time PIN, id `55c57483-2202-4157-960d-49166c71c151`. Read 2026-10-05. The old ids (`4c6b7bbd-…`, `c31649de-…`) are dead |
 | Service Auth policy | `GitHub Actions`, reusable, decision `non_identity`, id `3e414a01-fcbe-49f2-879a-df8701336e5f`. Includes service token `a0591e50-04a7-46dc-a51c-95e458ae05ff` (`aeci-gh-actions`) |
 | Service token | `aeci-gh-actions` (Client ID + Secret in GitHub repo secrets as `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`) |
-| Destinations | `aeci-*.thewbsproject.workers.dev` and `staging.aecintegrations.com`. Staging was added 2026-10-05, after the cutover left it public for about a day (AECI-1166). `demo.aecintegrations.com` added back 2026-10-29 (AECI-1530, pending the operator step) so Turnstile can be tested there. Separate app `AECi Demo webhooks (bypass)` on `demo.aecintegrations.com/api/webhooks/*`, policy Bypass / Everyone, same date, same pending step |
+| Destinations | `aeci-*.thewbsproject.workers.dev` and `staging.aecintegrations.com`. Staging was added 2026-10-05, after the cutover left it public for about a day (AECI-1166). `demo.aecintegrations.com` added back 2026-10-29 (AECI-1530) so Turnstile can be tested there. Separate app `AECi Demo webhooks (bypass)` on `demo.aecintegrations.com/api/webhooks/*`, policy Bypass / Everyone, same date. Both verified 2026-12-03 |
 | Session duration | `24h` |
 | Allowlist emails | `chrisw@thewbsproject.com`, `billh@thewbsproject.com` |
 
