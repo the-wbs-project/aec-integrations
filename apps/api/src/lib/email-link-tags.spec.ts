@@ -32,6 +32,7 @@ import {
   sendReviewUpdateApprovedEmail,
   sendReviewUpdateRejectedEmail,
   sendReviewRemovedEmail,
+  sendReviewWithdrawnEmail,
   sendReviewUpdateRemovedEmail,
   sendReviewUpdateSubmittedAlert,
   sendReviewUpdateSubmittedEmail,
@@ -240,6 +241,16 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         productName: 'Revit',
         reviewTitle: 'T',
         reason: 'Names an employee',
+      }),
+  },
+  'review-withdrawn': {
+    links: true,
+    send: (c) =>
+      sendReviewWithdrawnEmail(c, {
+        to: 'r@example.com',
+        productName: 'Revit',
+        reviewTitle: 'T',
+        wasPublished: true,
       }),
   },
   'review-update-submitted': {

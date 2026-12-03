@@ -1512,13 +1512,19 @@ create table reviews (
   -- `removed` (AECI-1643, migration 0109): an admin took an approved review down
   -- (STAGE_1_SPEC.md §22.1, ADMIN_PANEL_SPEC.md §5.21). Final. Not `archived`, which
   -- §17 reserves for reviews of a later-rejected product.
-  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'archived', 'removed')),
+  -- `withdrawn` (AECI-2339, ruling 83, migration 0146): an operator withdrew a pending
+  -- or approved review at its reviewer's request. Final. Not a removal: `removed_at` and
+  -- `removal_reason` stay null. The unique index below ignores only `archived`, so a
+  -- withdrawn review still blocks a re-post.
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'archived', 'removed', 'withdrawn')),
   rejection_reason text,
   moderated_at timestamptz, -- the approve or reject stamp; a remove keeps it
   moderated_by uuid references profiles(id),
   toxicity_score smallint, -- from the toxicity scorer (Claude), populated on submission
   removed_at timestamptz, -- AECI-1643: set with status = 'removed'; the vendor `reviews` cursor reads it (AECI-1657)
   removal_reason text,    -- AECI-1643: required on remove, shown to the reviewer on /account
+  withdrawn_at timestamptz, -- AECI-2339: set with status = 'withdrawn'; the vendor `reviews` cursor reads it, and /account shows the date
+  withdrawal_note text,     -- AECI-2339: required on withdraw. The operator's internal record of the request. Admin-only: never on /account or any vendor read
 
   -- verified_work_email: no code ever set it, so its "Verified reviewer" label never
   -- rendered on production. AECI-1258 removed it from schema.ts, the API and the UI
@@ -1602,8 +1608,8 @@ create index review_responses_vendor_updated_idx on review_responses(vendor_id, 
   (`products` → `reviews` → `review_responses`). **This was the first cascade child of `reviews`.
   Since AECI-1613 there are two: this table and `review_updates` (§7.4).** A future rebuild of
   `reviews` in drizzle-kit's generated order would delete every reply and every reviewer update.
-  The first rebuild of `reviews` is AECI-1643's `0109`, which carries both children through
-  `__carry_*` tables (`docs/migrations.md` §3.3a). (Earlier text here said `reviews` was rebuilt in
+  The first rebuild of `reviews` is AECI-1643's `0109`, and the second is AECI-2339's `0146`.
+  Both carry both children through `__carry_*` tables (`docs/migrations.md` §3.3a). (Earlier text here said `reviews` was rebuilt in
   `0027`. It was not: `0027` rebuilt `integrations`.) AECI-1175 added this table to the
   cascade-children assertion in `apps/api/src/test/d1.spec.ts`, and AECI-1613 added the second.
 - **Two more inbound FKs to `profiles`.** `author_profile_id` and `moderated_by` are both

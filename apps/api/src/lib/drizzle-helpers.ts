@@ -1596,6 +1596,8 @@ export const adminReviewConfig = {
     moderatedAt: true,
     removedAt: true,
     removalReason: true,
+    withdrawnAt: true,
+    withdrawalNote: true,
     createdAt: true,
   },
   with: {
@@ -1619,6 +1621,7 @@ export const accountReviewConfig = {
     rejectionReason: true,
     removedAt: true,
     removalReason: true,
+    withdrawnAt: true,
     createdAt: true,
   },
   with: { product: { columns: { id: true, name: true, slug: true } } },
@@ -2233,6 +2236,8 @@ export interface RawAccountReviewRow {
   rejectionReason: string | null;
   removedAt: string | null;
   removalReason: string | null;
+  /** AECI-2339. Optional so older fixtures still type. */
+  withdrawnAt?: string | null;
   createdAt: string;
   product: { id: string; name: string; slug: string };
 }
@@ -2255,6 +2260,9 @@ export interface RawAdminReviewRow {
   moderatedAt: string | null;
   removedAt: string | null;
   removalReason: string | null;
+  /** AECI-2339. Optional so older fixtures still type. */
+  withdrawnAt?: string | null;
+  withdrawalNote?: string | null;
   createdAt: string;
   product: { id: string; name: string; slug: string };
   /** AECI-2232: the author's ban stamp. Absent when the review has no author. */
@@ -3543,13 +3551,21 @@ export function toAdminReview(
     moderated_at: raw.moderatedAt,
     removed_at: raw.removedAt,
     removal_reason: raw.removalReason,
+    withdrawn_at: raw.withdrawnAt ?? null,
+    withdrawal_note: raw.withdrawalNote ?? null,
     created_at: raw.createdAt,
   };
 }
 
-/** Every status `/account` can show. `removed` (AECI-1643) must be here, or a
- *  removed review would read "Pending" to its author. */
-const VALID_REVIEW_STATUS = new Set<ReviewStatus>(['pending', 'approved', 'rejected', 'removed']);
+/** Every status `/account` can show. `removed` (AECI-1643) and `withdrawn`
+ *  (AECI-2339) must be here, or either would read "Pending" to its author. */
+const VALID_REVIEW_STATUS = new Set<ReviewStatus>([
+  'pending',
+  'approved',
+  'rejected',
+  'removed',
+  'withdrawn',
+]);
 
 /** Shape an own-review row (`accountReviewConfig`) into `AccountReview` (§5.11).
  *  An off-contract `status` degrades to `'pending'`; no PII/admin columns.
@@ -3569,6 +3585,8 @@ export function toAccountReview(
     rejection_reason: raw.rejectionReason,
     removed_at: raw.removedAt,
     removal_reason: raw.removalReason,
+    // AECI-2339: the date only. The operator's `withdrawal_note` is admin-only.
+    withdrawn_at: raw.withdrawnAt ?? null,
     created_at: raw.createdAt,
     updates,
   };

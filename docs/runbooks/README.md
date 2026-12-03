@@ -12,6 +12,7 @@ them by name.
 | [`subscriptions.md`](./subscriptions.md) | A Stripe refund, opt-out, webhook or reconcile issue, a pilot or granted term, or a vendor must be suspended or ended |
 | [`legal.md`](./legal.md) | A data breach, an accessibility barrier report or demand letter, a copyright notice or counter-notice, a subpoena for a reviewer's identity, a matter that needs a litigation hold, a request to show a plan did not change a product's ranking or that an acceptance was not edited, a legal change notice that did not go out, a check that the day-of notice went out when the first versions took effect, a company stuck on the acceptance screen, or a digest report about a legal version |
 | [`listing-submissions.md`](./listing-submissions.md) | Someone asked to be listed: who may list what, identity proof, reply templates; a Sync Service integration veto that arrives by email (§6b) |
+| [`review-withdrawal.md`](./review-withdrawal.md) | A reviewer emailed to take down their own review |
 | [`gsc-reindex.md`](./gsc-reindex.md) | Working the Google Search Console re-crawl queue |
 | [`launch-cutover.md`](./launch-cutover.md) | A DNS or launch cutover |
 

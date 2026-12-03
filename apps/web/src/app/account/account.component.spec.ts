@@ -405,6 +405,39 @@ describe('AccountPage', () => {
     ).toBe(false);
   });
 
+  it('shows a withdrawn review as Withdrawn, with the date, no reason and no update button (AECI-2339)', async () => {
+    const api = makeApiMock();
+    api.listReviews.mockResolvedValue(
+      reviewsPage([
+        {
+          id: 'review-4',
+          product: { id: 'prod-4', name: 'Procore', slug: 'procore' },
+          rating_overall: 4,
+          rating_onboarding: 4,
+          title: 'Changed my mind',
+          status: 'withdrawn',
+          rejection_reason: null,
+          removed_at: null,
+          removal_reason: null,
+          withdrawn_at: '2026-12-03T12:00:00.000Z',
+          created_at: '2026-10-01T00:00:00.000Z',
+          updates: [],
+        },
+      ]),
+    );
+    const { el } = await setup(api);
+    const row = el.querySelector('#your-reviews li.py-4') as HTMLElement;
+    expect(row.querySelector('aec-review-status-badge')?.textContent?.trim()).toBe('Withdrawn');
+    const notice = row.querySelector('[data-testid="account-review-withdrawn"]');
+    expect(notice?.textContent).toContain('We withdrew this review at your request on');
+    expect(notice?.textContent).toContain('Dec 3, 2026');
+    expect(notice?.textContent).toContain('still your one review of this product');
+    expect(row.querySelector('[data-testid="account-review-removed"]')).toBeNull();
+    expect(
+      [...row.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Add an update'),
+    ).toBe(false);
+  });
+
   it('shows no removal notice on a review that was not removed', async () => {
     const { el } = await setup();
     expect(el.querySelector('[data-testid="account-review-removed"]')).toBeNull();

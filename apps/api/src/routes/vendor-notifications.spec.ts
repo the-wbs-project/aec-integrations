@@ -502,6 +502,7 @@ describe('GET /api/vendor/notifications — review rows (AECI-1180 / §11c.12)',
       {
         kind: 'review',
         id: expect.any(String),
+        event: 'published',
         review_id: uuid(41),
         product: { slug: 'revit', name: 'Revit' },
         review_title: 'Solid',

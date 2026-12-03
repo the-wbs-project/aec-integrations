@@ -69,12 +69,20 @@ export type SubmitReviewResponse = {
  * The moderation lifecycle of a review. A submitted review enters `pending`;
  * an admin moves it to `approved` or `rejected` (§7.2), and may later take an
  * `approved` review down to `removed` (AECI-1643, `STAGE_1_SPEC.md` §22.1).
- * `removed` is final. Extracted here so the admin queue, the account-reviews
+ * `removed` is final. Since AECI-2339 (ruling 83) an operator may also move a
+ * `pending` or `approved` review to `withdrawn` at its reviewer's request. That is
+ * final too, and it is not a moderation removal. Extracted here so the admin queue, the account-reviews
  * list, and the frontend status badge all share one source of truth rather than
  * re-declaring the enum inline. The D1 CHECK also admits `archived`, which no
  * route writes and no surface lists (§17).
  */
-export const ReviewStatusSchema = z.enum(['pending', 'approved', 'rejected', 'removed']);
+export const ReviewStatusSchema = z.enum([
+  'pending',
+  'approved',
+  'rejected',
+  'removed',
+  'withdrawn',
+]);
 export type ReviewStatus = z.infer<typeof ReviewStatusSchema>;
 
 /**
@@ -242,6 +250,10 @@ export const AdminReviewSchema = z.object({
   /** Set only on a `removed` review (AECI-1643). Optional for deploy skew. */
   removed_at: z.string().datetime().nullable().optional(),
   removal_reason: z.string().nullable().optional(),
+  /** Set only on a `withdrawn` review (AECI-2339). Optional for deploy skew. The
+   *  note is the operator's own record of the request, never shown to the reviewer. */
+  withdrawn_at: z.string().datetime().nullable().optional(),
+  withdrawal_note: z.string().nullable().optional(),
   created_at: z.string().datetime(),
 });
 export type AdminReview = z.infer<typeof AdminReviewSchema>;
@@ -250,7 +262,16 @@ export type AdminReview = z.infer<typeof AdminReviewSchema>;
 export const ListPendingReviewsResponseSchema = paginatedResponseSchema(AdminReviewSchema);
 export type ListPendingReviewsResponse = z.infer<typeof ListPendingReviewsResponseSchema>;
 
-/** The longest reason an admin may give on a reject or a remove. */
+/**
+ * AECI-2339: the `rejection_reason` stored on each pending update and pending vendor
+ * reply that a withdrawal closes, in the withdrawal's own batch. Neither can ever
+ * show once its review is withdrawn. The vendor's portal notice shows it, so it
+ * names no person. Stored data, not UI copy.
+ */
+export const WITHDRAWN_REVIEW_REJECTION_REASON =
+  'Declined because the reviewer withdrew the review it belongs to.';
+
+/** The longest reason an admin may give on a reject, a remove or a withdraw. */
 export const REVIEW_REASON_MAX = 500;
 
 /**
@@ -260,11 +281,13 @@ export const REVIEW_REASON_MAX = 500;
  * surfaces as the canonical `VALIDATION_FAILED` envelope keyed to
  * `rejection_reason`. The wire name stays for both, to avoid a deploy-skew
  * rename. On `remove` the handler writes it to `reviews.removal_reason`
- * (AECI-1643). The from-state each action needs is in {@link REVIEW_DECISIONS}.
+ * (AECI-1643). On `withdraw` it is the operator's note of the reviewer's request,
+ * written to `reviews.withdrawal_note` and never shown to the reviewer (AECI-2339).
+ * The from-states each action accepts are in {@link REVIEW_DECISIONS}.
  */
 export const ModerateReviewSchema = z
   .object({
-    action: z.enum(['approve', 'reject', 'remove']),
+    action: z.enum(['approve', 'reject', 'remove', 'withdraw']),
     rejection_reason: z.string().max(REVIEW_REASON_MAX).optional(),
   })
   .superRefine((value, ctx) => {
@@ -276,7 +299,9 @@ export const ModerateReviewSchema = z
         message:
           value.action === 'reject'
             ? 'rejection_reason is required when rejecting a review'
-            : 'rejection_reason is required when removing a review',
+            : value.action === 'withdraw'
+              ? 'rejection_reason is required when withdrawing a review'
+              : 'rejection_reason is required when removing a review',
       });
     }
   });
@@ -285,27 +310,36 @@ export type ReviewDecision = ModerateReviewInput['action'];
 
 /**
  * The admin half of the review state machine, as data (AECI-1643), shaped like
- * `REVIEW_UPDATE_DECISIONS`. Each action has exactly one from-state. A review in
- * any other state is `422 INVALID_STATE_TRANSITION`; a review that leaves `from`
+ * `REVIEW_UPDATE_DECISIONS`. Each action lists the states it accepts: one for
+ * approve, reject and remove, two for withdraw (AECI-2339: a reviewer may withdraw
+ * a review that is published or still in moderation). A review in any other state
+ * is `422 INVALID_STATE_TRANSITION`; a review that leaves its read state
  * between the read and the write is `409 REVIEW_ALREADY_MODERATED`. `purges` says
- * whether the public page changes, so whether the product's counts are recomputed
- * and `product:{slug}` purged after commit. The admin queue reads `from` to decide
+ * whether the public page can change, so whether the product's counts are
+ * recomputed and `product:{slug}` purged after commit. A withdraw purges only when
+ * the review was `approved`. The admin queue reads `from` to decide
  * which buttons a card carries, so the screen and the API cannot disagree.
  */
 export const REVIEW_DECISIONS = {
-  approve: { from: 'pending', to: 'approved', purges: true },
-  reject: { from: 'pending', to: 'rejected', purges: false },
-  remove: { from: 'approved', to: 'removed', purges: true },
+  approve: { from: ['pending'], to: 'approved', purges: true },
+  reject: { from: ['pending'], to: 'rejected', purges: false },
+  remove: { from: ['approved'], to: 'removed', purges: true },
+  withdraw: { from: ['pending', 'approved'], to: 'withdrawn', purges: true },
 } as const satisfies Record<
   ReviewDecision,
-  { from: ReviewStatus; to: ReviewStatus; purges: boolean }
+  { from: readonly ReviewStatus[]; to: ReviewStatus; purges: boolean }
 >;
 
-/** The actions an admin may take on a review in `status`. Empty for `rejected`
- *  and `removed`, which are final. */
+/** Does `action` accept a review in `status`? */
+export function reviewDecisionAccepts(action: ReviewDecision, status: ReviewStatus): boolean {
+  return (REVIEW_DECISIONS[action].from as readonly ReviewStatus[]).includes(status);
+}
+
+/** The actions an admin may take on a review in `status`. Empty for `rejected`,
+ *  `removed` and `withdrawn`, which are final. */
 export function reviewDecisionsFor(status: ReviewStatus): readonly ReviewDecision[] {
-  return (Object.keys(REVIEW_DECISIONS) as ReviewDecision[]).filter(
-    (d) => REVIEW_DECISIONS[d].from === status,
+  return (Object.keys(REVIEW_DECISIONS) as ReviewDecision[]).filter((d) =>
+    reviewDecisionAccepts(d, status),
   );
 }
 

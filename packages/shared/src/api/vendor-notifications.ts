@@ -210,6 +210,9 @@ export const VendorReviewNotificationSchema = z.object({
   kind: z.literal('review'),
   /** The `audit_log` row id. */
   id: z.string().uuid(),
+  /** `published` (an approve) or `withdrawn` (AECI-2339: the reviewer withdrew a
+   *  published review, registry id `portal-review-withdrawn`). Defaults for skew. */
+  event: z.enum(['published', 'withdrawn']).default('published'),
   review_id: z.string().uuid(),
   product: NotificationProductRefSchema,
   review_title: z.string(),

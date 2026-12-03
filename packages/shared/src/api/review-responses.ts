@@ -130,6 +130,7 @@ export const AdminReviewResponseReviewStatusSchema = z.enum([
   'rejected',
   'archived',
   'removed',
+  'withdrawn',
 ]);
 
 /**
