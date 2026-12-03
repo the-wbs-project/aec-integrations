@@ -3,7 +3,7 @@ title: Reading an integration page
 description: What each part of an integration page tells you, from the two products at the top to the agreement label on each type of data.
 section: getting-started
 order: 2
-last_updated: November 30, 2026
+last_updated: December 3, 2026
 ---
 
 Every pair of products that work together has one integration page. Its heading reads "How (one product) and (the other) exchange data". You reach it from the Integrations section of either product's page.
@@ -80,6 +80,8 @@ If no integration is recorded between two products, the page says "We have no in
 
 A product's Integrations section lists its integrations in groups. Integrations delivered through a connector are grouped under "Via" and the connector's name, or "Via a connector". The rest sit under "Direct integrations".
 
+A product that is part of a larger product, such as a module of Procore, can also have a group titled "Through" and the larger product's name. It comes after the other groups. It lists integrations recorded on the larger product, or on another of its modules, that move data this product holds. Each row opens the page of the two products it is recorded between. The group has its own count and is not part of the product's integration count. See [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules).
+
 A row does not say who maintains it. Open the integration page: its "About this listing" panel does.
 
 Some products also show a line such as "3 more pairs reachable via connectors". That is a count only. Those pairs have no integration page yet.
@@ -89,5 +91,6 @@ Some products also show a line such as "3 more pairs reachable via connectors". 
 - Previous: [About AEC Integrations](/docs/getting-started/about-aec-integrations).
 - Next: [Checking an integration before you buy](/docs/getting-started/checking-before-you-buy).
 - [How listings are classified](/docs/getting-started/taxonomy).
+- [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules).
 - [Agreement states](/docs/trust/agreement-states).
 - [How we research listings](/methodology).

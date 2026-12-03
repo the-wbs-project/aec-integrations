@@ -123,6 +123,7 @@ test.describe('/docs shell — AECI-1248', () => {
     ['/docs/getting-started/reading-an-integration-page', 'Reading an integration page'],
     ['/docs/getting-started/checking-before-you-buy', 'Checking an integration before you buy'],
     ['/docs/getting-started/taxonomy', 'How listings are classified'],
+    ['/docs/getting-started/extensions-and-modules', 'Extensions, modules and shared integrations'],
     ['/docs/trust/how-ranking-works', 'How ranking works'],
     ['/docs/trust/agreement-states', 'Agreement states'],
     ['/docs/trust/listing-submissions', 'Listing submissions'],
@@ -369,11 +370,12 @@ test.describe('/docs and /legal in the new language — AECI-1803, AECI-1804', (
   }
 
   // AECI-1918: a table wider than a phone scrolls in its own box, never the page.
-  // Every page whose Markdown holds a table: the six live docs articles, the two
+  // Every page whose Markdown holds a table: the seven live docs articles, the two
   // recorded Plans versions and the methodology page. A new table page joins here.
   const TABLE_PATHS = [
     '/docs/getting-started/checking-before-you-buy',
     '/docs/getting-started/taxonomy',
+    '/docs/getting-started/extensions-and-modules',
     '/docs/vendors/editing-profile-and-products',
     '/docs/vendors/notifications-and-messages',
     '/docs/vendors/confirming-integration-data',

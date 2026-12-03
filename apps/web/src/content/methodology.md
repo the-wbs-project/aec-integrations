@@ -1,6 +1,6 @@
 ---
 title: How we research listings
-last_updated: December 2, 2026
+last_updated: December 3, 2026
 ---
 
 AEC Integrations is an independent directory of the software integrations that architecture, engineering, and construction teams depend on. This page sets out how the catalog is built: what we list, where the data comes from, what confirmation does and does not mean here, and how to challenge anything on the site. It describes how the site works today, and the standards we hold ourselves to.
@@ -12,6 +12,8 @@ We catalog software products used in AEC work, the vendors behind them, and the 
 We classify every product four ways: what the software does, who uses it, which project phases it supports, and which specialty trades it serves. Each of the four draws on a fixed set of terms we maintain rather than free-form tags, so similar products can be compared consistently. [How listings are classified](/docs/getting-started/taxonomy) shows the terms in use.
 
 An integration appears only when both products at its ends are listed here. An entry naming a product we had never assessed would be a claim we could not stand behind. If an integration you rely on is missing, tell us.
+
+We record each integration once, between the two products at its ends. A product that runs inside a larger product's account, such as a module of Procore, can also show the larger product's integrations that move data it holds. They sit in their own group, titled "Through" and the larger product's name, and they never count toward the module's integrations. [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules) explains when a row appears there.
 
 ## Where the data comes from
 
@@ -54,7 +56,7 @@ Two rules govern that table.
 
 **Who maintains a page** is a separate marker, and it is easy to confuse with confirmation. Every page has an "About this listing" panel, and its first line says who maintains the page. It reads "AEC Integrations maintained" until a vendor acts on the record through its own account. Then it reads "Vendor maintained". On a product or vendor page, the company edited it, so the words on the page are theirs rather than ours. On an integration page, a vendor at one end has claimed it, edited it, confirmed one of its claims, or added its own links. The marker does not say which vendor owns the integration. The "Offered by" line does that. A date appears with the marker on product and vendor pages only where a person actually touched the record, and the wording says which person: we write "Reviewed" when we re-checked it, and "Updated" when a vendor acted on it. On an integration page the date sits on each integration instead, as "Last checked". Most records carry no date at all, because nobody has been back to them yet. We will not manufacture one from a bulk update, and a routine catalog sync on our side never stamps a date onto a record a vendor maintains.
 
-**Who wrote a group of fields** is a line in the same panel, named for its group, such as "How teams use it". "Maintained by (vendor) · updated (date)" means that vendor wrote those fields and last changed them on that date. They publish without review by us, and the line does not mean we checked them. "Maintained by (vendor) until (date)" means the vendor wrote them and its plan for that product ended on that date, so they stay as the vendor left them. "Corrected by AEC Integrations on (date)" names a value we corrected ourselves, followed by a link to our source when we recorded one. "Removed by AEC Integrations on (date)" names a value we removed. Pressing "Looks right" in a vendor account, and our own catalog updates, never move these dates.
+**Who wrote a group of fields** is a line in the same panel, named for its group, such as "How teams use it" or "Data it holds". "Maintained by (vendor) · updated (date)" means that vendor wrote those fields and last changed them on that date. They publish without review by us, and the line does not mean we checked them. "Maintained by (vendor) until (date)" means the vendor wrote them and its plan for that product ended on that date, so they stay as the vendor left them. "Corrected by AEC Integrations on (date)" names a value we corrected ourselves, followed by a link to our source when we recorded one. "Removed by AEC Integrations on (date)" names a value we removed. Pressing "Looks right" in a vendor account, and our own catalog updates, never move these dates.
 
 ## Who owns an integration
 
@@ -88,7 +90,7 @@ A contest stays with whoever was deciding when it was sent. A contest is a reque
 
 Payment never changes the order in which products are listed or returned in search. A paid plan lets a vendor edit more of its own listing, such as the trades, audiences and phases tagged on its product, which can help it match more searches and appear on more category pages. There is no sponsored placement, no promoted tier, and no arrangement under which a payment moves a product up. [How ranking works](/docs/trust/how-ranking-works) names what does decide the order.
 
-Every claimed vendor can edit its company details and its products' description, website, logo and categories, on any plan. So a product's description may be in the vendor's own words. These details feed search, and no payment is needed to edit them. Every claimed vendor can also confirm or dispute the data its integrations move, on any plan. A Managed plan affects one further thing, and this is the complete list:
+Every claimed vendor can edit its company details and its products' description, website, logo and categories, on any plan. So a product's description may be in the vendor's own words. These details feed search, and no payment is needed to edit them. A product that is part of a larger product, and the larger product itself, carry a list of the data they hold. Every claimed vendor can edit that list too, on any plan. It decides which of the larger product's integrations a module's page shows. It feeds neither search nor any order. Every claimed vendor can also confirm or dispute the data its integrations move, on any plan. A Managed plan affects one further thing, and this is the complete list:
 
 - which other product details a vendor may edit.
 
