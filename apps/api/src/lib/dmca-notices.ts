@@ -67,6 +67,7 @@ export function restoreClock(
     opens_on: opensOn.toISOString().slice(0, 10),
     due_on: dueOn.toISOString().slice(0, 10),
     state: clockState(row, now, earliest, latest),
+    past_deadline: now.getTime() >= Date.parse(latest),
   };
 }
 
@@ -98,12 +99,23 @@ const URGENCY: Record<DmcaRestoreClockState, number> = {
 };
 
 /**
+ * A clock's rank, lower first. A counter-notice past business day 14 with no outcome and no
+ * court action ranks with `overdue`, forwarded or not (AECI-2226), as {@link readRestoresDue}
+ * does. An outcome or a court action keeps its own rank: the deadline no longer runs.
+ */
+function urgency(clock: DmcaRestoreClock | null): number {
+  if (!clock) return 4;
+  if (clock.past_deadline && clock.state === 'awaiting_forward') return URGENCY.overdue;
+  return URGENCY[clock.state];
+}
+
+/**
  * The list order: most urgent restore clock first, then `received_at` newest first, then
  * `id`. Timestamps and ids compare as plain strings (BINARY), never by locale.
  */
 export function compareDmcaNotices(a: DmcaNotice, b: DmcaNotice): number {
-  const ua = a.restore_clock ? URGENCY[a.restore_clock.state] : 4;
-  const ub = b.restore_clock ? URGENCY[b.restore_clock.state] : 4;
+  const ua = urgency(a.restore_clock);
+  const ub = urgency(b.restore_clock);
   if (ua !== ub) return ua - ub;
   if (a.received_at !== b.received_at) return a.received_at < b.received_at ? 1 : -1;
   if (a.id === b.id) return 0;
@@ -182,13 +194,13 @@ export async function readRestoresDue(db: Db, now: Date): Promise<DmcaRestoreDue
       noticeId: row.noticeId,
       receivedAt: row.receivedAt,
       closedAt: row.closedAt,
-      pastDeadline: now.getTime() >= Date.parse(clock.latest),
+      pastDeadline: clock.past_deadline,
       clock: { ...clock, state: clock.state },
     });
   }
   // Past the deadline ranks first in any state, so an unforwarded counter-notice past day
   // 14 sits with the overdue rows. A stable sort keeps the oldest-first SQL order within.
-  const rank = (d: DmcaRestoreDue) => (d.pastDeadline ? 0 : URGENCY[d.clock.state]);
+  const rank = (d: DmcaRestoreDue) => urgency(d.clock);
   return due.sort((a, b) => rank(a) - rank(b));
 }
 

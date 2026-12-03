@@ -8082,6 +8082,7 @@ export const DmcaNoticeSchema = z.object({
     due_on: z.string(),     // YYYY-MM-DD, the New York date of business day 14
     state: z.enum(['awaiting_forward', 'waiting', 'restore_window_open', 'overdue',
       'court_action', 'restored', 'not_restored']),
+    past_deadline: z.boolean(), // now >= latest, whatever the state (AECI-2226)
   }).nullable(),
 });
 
@@ -8089,7 +8090,8 @@ export const DmcaNoticeSchema = z.object({
 export const DmcaNoticesResponseSchema = z.object({
   generated_at: z.string(),
   // Every matching row, unpaginated: the log gets a handful of rows a year.
-  notices: z.array(DmcaNoticeSchema),  // most urgent clock, then received_at DESC, then id
+  notices: z.array(DmcaNoticeSchema),  // most urgent clock (awaiting_forward past_deadline ranks
+                                       // with overdue), then received_at DESC, then id
   // Only with ?account_id=. The same two statements GET /api/admin/users/:id runs.
   account_counts: z.object({ dmca_takedowns: z.number(), dmca_counter_notices: z.number() }).nullable(),
 });
@@ -8117,7 +8119,9 @@ export const UpdateDmcaNoticeRequestSchema = z.object({
 counted on New York dates (`apps/api/src/lib/business-days.ts`). The receipt day never counts.
 `state` is the outcome when one is recorded, else `court_action` when `court_action_at` is set,
 else `awaiting_forward` until `forwarded_at` is set, else `waiting` before `earliest`,
-`restore_window_open` before `latest`, and `overdue` after it.
+`restore_window_open` before `latest`, and `overdue` after it. `past_deadline` is true once
+`latest` has passed, whatever the state, so an unforwarded counter-notice past business day 14 keeps
+`awaiting_forward` and still reads as late (AECI-2226).
 
 **The counts.** `dmca_takedowns` counts notices with this `account_id` whose `action` is
 `removed` or `disabled`, with no counter-notice to them whose `restore_outcome` is `restored`.

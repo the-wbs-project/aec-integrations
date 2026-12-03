@@ -32,7 +32,7 @@ import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { DmcaNotice, DmcaNoticesResponse } from '@aeci/shared';
+import type { DmcaNotice, DmcaNoticesResponse, DmcaRestoreClock } from '@aeci/shared';
 
 import { AecSelect } from '../../shared/aec-select/aec-select';
 import { AdminDmcaApi } from './admin-dmca-api';
@@ -95,6 +95,7 @@ const counter = (over: Partial<DmcaNotice> = {}): DmcaNotice =>
       opens_on: '2026-12-07',
       due_on: '2026-12-11',
       state: 'waiting',
+      past_deadline: false,
     },
     ...over,
   });
@@ -276,6 +277,33 @@ describe('AdminDmcaNotices', () => {
     const { el } = await setup({ data: { ...LIST, notices: [overdue, row()] } });
     expect(text(el.querySelector('[data-testid="dmca-clock"]'))).toBe(
       'Overdue. Restore was due by 11 Dec 2026',
+    );
+  });
+
+  it('states the missed deadline on an unforwarded counter-notice past day 14 (AECI-2226)', async () => {
+    const late = counter({
+      forwarded_at: null,
+      restore_clock: {
+        ...counter().restore_clock!,
+        state: 'awaiting_forward',
+        past_deadline: true,
+      },
+    });
+    const { el } = await setup({ data: { ...LIST, notices: [late, row()] } });
+    const clock = el.querySelector('[data-testid="dmca-clock"]');
+    expect(clock?.getAttribute('data-state')).toBe('awaiting_forward');
+    expect(text(clock)).toBe('Not forwarded. Restore was due by 11 Dec 2026');
+    expect(clock?.querySelector('.aec-chip')?.getAttribute('data-tone')).toBe('critical');
+  });
+
+  it('keeps "Waiting to be forwarded" before day 14 ends', async () => {
+    const early = counter({
+      forwarded_at: null,
+      restore_clock: { ...counter().restore_clock!, state: 'awaiting_forward' },
+    });
+    const { el } = await setup({ data: { ...LIST, notices: [early, row()] } });
+    expect(text(el.querySelector('[data-testid="dmca-clock"]'))).toBe(
+      'Waiting to be forwarded to the complainant',
     );
   });
 
@@ -555,13 +583,16 @@ describe('AdminDmcaNotices on the console recipe (AECI-2128)', () => {
     target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
   it('maps every clock state to its ruled console status', () => {
-    expect(clockStatusKey('awaiting_forward')).toBe('waitingToForward');
-    expect(clockStatusKey('waiting')).toBe('restoreWindowOpens');
-    expect(clockStatusKey('restore_window_open')).toBe('restoreBy');
-    expect(clockStatusKey('overdue')).toBe('overdue');
-    expect(clockStatusKey('court_action')).toBe('courtActionReported');
-    expect(clockStatusKey('restored')).toBe('restored');
-    expect(clockStatusKey('not_restored')).toBe('notRestored');
+    const key = (state: DmcaRestoreClock['state'], past_deadline = false) =>
+      clockStatusKey({ ...counter().restore_clock!, state, past_deadline });
+    expect(key('awaiting_forward')).toBe('waitingToForward');
+    expect(key('awaiting_forward', true)).toBe('overdue');
+    expect(key('waiting')).toBe('restoreWindowOpens');
+    expect(key('restore_window_open')).toBe('restoreBy');
+    expect(key('overdue', true)).toBe('overdue');
+    expect(key('court_action')).toBe('courtActionReported');
+    expect(key('restored')).toBe('restored');
+    expect(key('not_restored')).toBe('notRestored');
   });
 
   it('draws the restore clock as a dense chip in the waiting tone', async () => {
