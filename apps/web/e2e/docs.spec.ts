@@ -323,6 +323,7 @@ test.describe('/docs shell — AECI-1248', () => {
     '/docs/vendors/billing',
     '/docs/vendors/connector-vendors',
     '/docs/getting-started/checking-before-you-buy',
+    '/docs/getting-started/extensions-and-modules',
     '/docs/trust/how-ranking-works',
   ]) {
     test(`${path} has zero axe violations at WCAG AA and a clean console`, async ({ page }) => {
