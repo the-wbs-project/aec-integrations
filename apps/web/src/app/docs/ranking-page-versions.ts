@@ -43,7 +43,7 @@ export const RANKING_PAGE_RECORDED_ON: Readonly<Record<string, string>> = {
   // entry, the live page's frontmatter `last_updated` and its `## Versions` line
   // (docs/trust/how-ranking-works.md), and the archive copy's `recorded_on`
   // (docs/trust/versions/how-ranking-works/v1.3.md).
-  '1.3': 'December 3, 2026',
+  '1.3': 'December 4, 2026',
 };
 
 /** One version's archive page: `/docs/trust/how-ranking-works/v<version>`. */
