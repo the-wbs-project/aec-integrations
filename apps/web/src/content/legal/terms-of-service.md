@@ -2,7 +2,7 @@
 title: Terms of Service
 version: 1.1
 effective_date:
-last_updated: December 3, 2026
+last_updated: December 4, 2026
 counsel_approved_by: pending sign-off
 counsel_approved_on: pending sign-off
 linear_issue: AECI-308
@@ -38,7 +38,8 @@ When you use the service, including submitting a review, request or correction, 
 - impersonate any person or organization, or misrepresent your affiliation;
 - submit reviews in exchange for compensation, or otherwise attempt to manipulate ratings or ranking;
 - share another company's private messages outside the private thread they were sent in (a private thread is a message exchange between two companies about an integration), or use a thread to harass or to solicit;
-- attempt to disrupt, overload, scrape, crawl or extract data in bulk by automated means without our written permission, reverse-engineer, or gain unauthorized access to the service, except that you may crawl the pages our [robots.txt](/robots.txt) file allows; or
+- attempt to disrupt, overload, scrape, crawl or extract data in bulk by automated means without our written permission, reverse-engineer, or gain unauthorized access to the service, except that a crawler that follows our [robots.txt](/robots.txt) file may crawl the pages it allows, so that search and answer engines can read and cite them;
+- copy our listings in bulk to build another directory or dataset, even from pages our robots.txt file allows; or
 - use the service in violation of any applicable law.
 
 You retain ownership of content you submit, but you grant the operator a non-exclusive, worldwide, royalty-free, irrevocable license to host, store, reproduce, format, excerpt, resize, crop, compress, index, make accessible and display that content in connection with operating the service, and to moderate it under our policies. You also authorize our service providers to do these things on our behalf. The license does not let us reword what you wrote. Content a vendor publishes through its vendor account, including product and integration details it edits or adds, is content it submits for the purposes of these terms, and the vendor is responsible for it.
@@ -63,9 +64,9 @@ If your content was removed and you believe it was removed by mistake, you may s
 
 ## Suspending or closing your account
 
-We may suspend or close your account if you break these terms or the policies that are part of them. Closing an account means suspending it for good. While your account is suspended or closed, you can still read the public site, but nothing that needs you to be signed in will work. Reviews you have already published stay on the site unless we remove them under the [Review Guidelines](/legal/review-guidelines). A review, update or reply you submitted that we have not yet published is not published while your account is suspended or closed, and we may reject it. If you hold a seat on a company's vendor account, the [Vendor Terms](/legal/vendor-terms) say how we suspend or end that company's account.
+We may suspend or close your account if you break these terms or the policies that are part of them, or if we reasonably need to do so to protect the service or the people who use it, or to comply with the law. Closing an account means suspending it for good. While your account is suspended or closed, you can still read the public site, but nothing that needs you to be signed in will work. Reviews you have already published stay on the site unless we remove them under the [Review Guidelines](/legal/review-guidelines). A review, update or reply you submitted that we have not yet published is not published while your account is suspended or closed, and we may reject it. If you hold a seat on a company's vendor account, the [Vendor Terms](/legal/vendor-terms) say how we suspend or end that company's account.
 
-You may delete your account at any time from your account page, unless it is suspended or closed. If it is, our [Privacy Policy](/legal/privacy) says how to ask us to delete your personal data. When your account is deleted, reviews you published stay online as written, no longer linked to your account. To take a review down, withdraw it as the [Review Guidelines](/legal/review-guidelines) describe. Our [Privacy Policy](/legal/privacy) says what else we keep.
+You may delete your account at any time from your account page, unless it is suspended or closed. If it is, our [Privacy Policy](/legal/privacy) says how to ask us to delete your personal data. When your account is deleted, reviews you published stay online as written, no longer linked to your account. To take a review down, withdraw it as the [Review Guidelines](/legal/review-guidelines) describe. Withdraw a review before you delete your account, because after that we may not be able to confirm it is yours. Our [Privacy Policy](/legal/privacy) says what else we keep.
 
 ## Disclaimers and limitation of liability
 
@@ -75,7 +76,7 @@ You may delete your account at any time from your account page, unless it is sus
 
 If you believe a listing or review is inaccurate or breaches these terms, please contact us first so we can review it; most issues are resolved this way. Corrections follow the process in our [Listing Accuracy Policy](/legal/listing-accuracy); review concerns follow our [Review Guidelines](/legal/review-guidelines). If you ask us to identify a user, we disclose identifying information only in response to legal process, and we tell the user first where the law permits, in time for them to object where practicable.
 
-Before either of us starts a court action about these terms or the service, that party gives the other 30 days' written notice describing the problem and a chance to resolve it. This does not apply where a law gives you a claim that cannot be delayed, or where either of us needs urgent court relief to prevent harm that notice could not undo.
+Before either of us starts a court action about these terms or the service, that party gives the other 30 days' written notice describing the problem and a chance to resolve it. You send notice to us by email to [support@aecintegrations.com](mailto:support@aecintegrations.com), or by post to the notice address in the opening of these terms. We send notice to you at the email address on your account. This does not apply where a law gives you a claim that cannot be delayed, or where either of us needs urgent court relief to prevent harm that notice could not undo.
 
 These terms are governed by the laws of the State of Florida, without regard to its conflict-of-laws rules. Any dispute arising from these terms or the service shall be brought exclusively in the state courts in Martin County, Florida, or in the United States District Court for the Southern District of Florida where that court has jurisdiction. You consent to that jurisdiction and venue and waive any objection to venue there, except where applicable consumer law provides otherwise.
 
@@ -87,9 +88,11 @@ We may update these terms from time to time. Material changes are versioned and 
 
 These terms, with the Listing Accuracy Policy and the Review Guidelines, are the whole agreement between you and us about the service. If you claim a company, the Vendor Terms and, where you hold subscriptions, the Managed Plan Agreement are part of that agreement too, and the opening of these terms says which wins where they conflict.
 
-Your account is personal to you. You may not transfer it or these terms to anyone else. We may transfer these terms if we sell or reorganize the service, and we will tell account holders if we do.
+Your account is personal to you. You may not transfer it or these terms to anyone else. We may transfer these terms if we sell, merge or reorganize the service, and we will tell account holders if we do.
 
 If any part of these terms cannot be enforced, the rest still applies. If we do not enforce a term on one occasion, we may still enforce it later.
+
+The content license under Acceptable use, the Disclaimers and limitation of liability section and the Disputes section still apply after your account is closed or deleted.
 
 ## Contact
 

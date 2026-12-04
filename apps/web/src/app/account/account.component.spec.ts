@@ -596,6 +596,23 @@ describe('AccountPage', () => {
     );
   });
 
+  // ── AECI-2383 (ruling 86): withdraw a review before deleting the account ──
+  it('tells the reader, on the page and in the dialog, to withdraw a review before deleting', async () => {
+    const { fixture, el } = await setup();
+    const withdraw =
+      "If you want a review taken down, ask us to withdraw it before you delete your account. After that, we may not be able to confirm it's yours.";
+    const line = el.querySelector('#delete-account [data-testid="account-delete-withdraw"]');
+    expect(line?.textContent?.replace(/\s+/g, ' ').trim()).toBe(withdraw);
+    const trigger = Array.from(el.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Delete account',
+    ) as HTMLButtonElement;
+    trigger.click();
+    await settle();
+    fixture.detectChanges();
+    const dialogLine = document.querySelector('[data-testid="account-delete-dialog-withdraw"]');
+    expect(dialogLine?.textContent?.replace(/\s+/g, ' ').trim()).toBe(withdraw);
+  });
+
   // ── AECI-1637: the sign-in Terms acceptance record is kept ────────────
   it('says, before the confirmation, that the Terms acceptance record is kept for 6 years', async () => {
     const { fixture, el } = await setup();
