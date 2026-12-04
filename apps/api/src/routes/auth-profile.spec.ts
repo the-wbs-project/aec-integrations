@@ -62,6 +62,35 @@ function post(opts: { deps?: EnsureProfileDeps; headers?: Record<string, string>
 }
 
 describe('POST /api/auth/profile/ensure', () => {
+  // AECI-2356: an operator erasure deletes a banned account, and the ban with it.
+  // The auth id can outlive the erasure, so a sign-in must not bring the row back.
+  const erasedBy = (metadata: Record<string, unknown>) =>
+    t.db.insert(auditLog).values({
+      actorType: 'admin',
+      action: 'account.deleted',
+      entityType: 'profile',
+      entityId: USER,
+      metadata,
+    });
+
+  it('refuses to re-create a profile an operator erased, and records no acceptance', async () => {
+    await erasedBy({ source: 'admin', initiated_by_self: false, operator_run: true });
+    const res = await post();
+    expect(res.status).toBe(403);
+    expect(await t.db.select().from(profiles)).toEqual([]);
+    expect(await t.db.select().from(termsAcceptances)).toEqual([]);
+    expect(
+      (await t.db.select().from(auditLog)).filter((a) => a.action === 'profile.created'),
+    ).toEqual([]);
+  });
+
+  it('still re-creates a profile its owner erased, as before', async () => {
+    await erasedBy({ source: 'account', initiated_by_self: true });
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect((await t.db.select().from(profiles)).map((r) => r.id)).toEqual([USER]);
+  });
+
   it('creates the profile + a profile.created audit on first call', async () => {
     const res = await post();
     expect(res.status).toBe(200);
@@ -191,8 +220,13 @@ describe('POST /api/auth/profile/ensure: the sign-in Terms acceptance (AECI-1637
 
   it('a failed acceptance write never fails the ensure', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    // Every batch fails: the ensure's own insert is not a batch, so the profile is made.
-    const batch = vi.spyOn(t.db, 'batch').mockRejectedValue(new Error('D1 is down'));
+    // The first batch is the ensure's fenced insert (AECI-2356), so the profile is
+    // made. Every batch after it, the acceptance write included, fails.
+    const real = t.db.batch.bind(t.db);
+    const batch = vi
+      .spyOn(t.db, 'batch')
+      .mockImplementationOnce(real as never)
+      .mockRejectedValue(new Error('D1 is down'));
     const res = await post({ deps, headers: HEADERS });
     batch.mockRestore();
     expect(res.status).toBe(200);

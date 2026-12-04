@@ -493,6 +493,7 @@ Wrangler is the only deployment tool. Single source of truth for Worker configur
 - `wrangler.jsonc` per Worker package (e.g., `apps/web/wrangler.jsonc`, `apps/api/wrangler.jsonc`), with environment overrides under `env.staging`, `env.demo`, `env.production`. The top-level block is the local-dev config, run with no `--env`. JSONC is preferred over TOML because it allows comments and matches the validated pattern in `apps/web/wrangler.jsonc` and `apps/api/wrangler.jsonc`.
 - Compatibility date locked per environment to prevent surprise Worker runtime changes
 - SSR Worker requires `"compatibility_flags": ["nodejs_compat"]` — needed for `@angular/ssr` runtime Node polyfills. This is unrelated to database access; see `DATABASE_SCHEMA.md` §1a.
+- API Worker sets `"compatibility_flags": ["temporal"]` in all four blocks (AECI-2336). It turns on the `Temporal` API for `src/lib/business-days.ts` without moving the 2026-07-10 compatibility date. `src/lib/business-days.spec.ts` pins it.
 - API Worker does not need `nodejs_compat` for the DB path — it reaches Cloudflare D1 through its native `DB` binding (Drizzle), no pg adapter, no Accelerate (ADR 0016).
 - Custom domain routing uses `routes` with `"custom_domain": true` per the `apps/web/wrangler.jsonc:78-85` pattern, not zone-level `route` strings.
 

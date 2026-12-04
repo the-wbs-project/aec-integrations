@@ -65,6 +65,7 @@ function makeDetail(over: Partial<AdminClaimDetail> = {}): AdminClaimDetail {
     target_id: 't-1',
     target: { id: 't-1', name: 'Procore', slug: 'procore' },
     pair_product: null,
+    record_vendor: null,
     submitter_email: 'submitter@vendor.test',
     submitter_name: 'Sam Submitter',
     submitter_role: 'Product Manager',

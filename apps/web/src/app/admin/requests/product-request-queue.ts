@@ -48,7 +48,7 @@ import {
   type RequestDecisionChoice,
   type RequestDecisionOption,
 } from './request-decision';
-import { RequestStatusTabs, type RequestTab } from './request-status-tabs';
+import { RequestStatusTabs, type RequestTab, type SectionTab } from './request-status-tabs';
 
 /** One request covers the backlog. The API caps `perPage` at 100. */
 const PAGE_SIZE = 100;
@@ -60,7 +60,7 @@ type Decision = 'added' | 'already_listed' | 'declined';
 type Refusal = 'not_promoted' | 'gone' | 'failed';
 
 /** Each tab's API statuses (AECI-1950): Added and Already listed are both Accepted. */
-const TAB_STATUSES: Record<RequestTab, readonly ProductRequestStatus[]> = {
+const TAB_STATUSES: Record<SectionTab, readonly ProductRequestStatus[]> = {
   open: ['open'],
   accepted: ['added', 'already_listed'],
   declined: ['declined'],
@@ -410,7 +410,7 @@ export class ProductRequestQueue {
   protected readonly total = signal(0);
   protected readonly truncated = computed(() => this.total() > this.rows().length);
   private loadSeq = 0;
-  protected readonly tab = signal<RequestTab>('open');
+  protected readonly tab = signal<SectionTab>('open');
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
   protected readonly liveMessage = signal('');
@@ -459,6 +459,8 @@ export class ProductRequestQueue {
   }
 
   protected setTab(tab: RequestTab): void {
+    // This section shows no In review tab (AECI-1948), so the tab group never emits it.
+    if (tab === 'in_review') return;
     if (this.tab() === tab) return;
     this.tab.set(tab);
     this.onClosed();

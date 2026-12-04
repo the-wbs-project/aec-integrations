@@ -4,6 +4,11 @@
   "account_id": "004dc1af737b22a8aa83b3550fa9b9d3",
   "main": "src/index.ts",
   "compatibility_date": "2026-07-10",
+  // `temporal` (AECI-2336): the `Temporal` date-time API, which `src/lib/business-days.ts`
+  // uses for exact New York business-day clocks. It is on by default only from
+  // compatibility date 2026-12-01, so this flag turns it on without moving the date.
+  // Repeated in the staging, demo and production envs (`business-days.spec.ts` pins all four).
+  "compatibility_flags": ["temporal"],
   // The API Worker is PRIVATE. It is reachable only via the SSR Worker's
   // `API` service binding (see `apps/web/wrangler.jsonc`). No `routes:` and
   // `workers_dev: false` for every published env so there is no public
@@ -314,6 +319,9 @@
     "STRIPE_PORTAL_CONFIG_ANNUAL": "bpc_1USUHUQn1Dn3MGrP1bksUZFx",
     "STRIPE_PORTAL_CONFIG_MONTHLY": "bpc_1USUHpQn1Dn3MGrPnsBlzugb",
     "STRIPE_CHECKOUT_ENABLED": "true",
+    // AECI-1951: the Stripe sandbox account (acct_…) the admin billing tab links into.
+    // Empty = unknown: links fall back to /test/customers/{id}. Ignored on production.
+    "STRIPE_DASHBOARD_ACCOUNT_ID": "acct_1USTpuQn1Dn3MGrP",
     // AECI-1553: the private row threads release switch (STAGE_2_ATTESTATIONS_SPEC.md
     // §15.16). Only "true" turns them on; absent or anything else is off, and every
     // vendor thread route answers 404. "true" on local dev only. Staging, demo and
@@ -481,6 +489,8 @@
   "env": {
     "staging": {
       "name": "aeci-api-staging",
+      // AECI-2336: the `temporal` flag, as at the top level.
+      "compatibility_flags": ["temporal"],
       "workers_dev": false,
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
       // entrypoint. The default entrypoint stays uncached: it handles every write and
@@ -533,6 +543,9 @@
         "STRIPE_PORTAL_CONFIG_ANNUAL": "bpc_1USUHUQn1Dn3MGrP1bksUZFx",
         "STRIPE_PORTAL_CONFIG_MONTHLY": "bpc_1USUHpQn1Dn3MGrPnsBlzugb",
         "STRIPE_CHECKOUT_ENABLED": "true",
+        // AECI-1951: the Stripe sandbox account (acct_…) the admin billing tab links into.
+        // Empty = unknown: links fall back to /test/customers/{id}. Ignored on production.
+        "STRIPE_DASHBOARD_ACCOUNT_ID": "acct_1USTpuQn1Dn3MGrP",
         // AECI-1553: threads off for now (see the base-config note).
         "THREADS_ENABLED": "false",
         // AECI-1688: legal publish on (see the base-config note).
@@ -818,6 +831,8 @@
     },
     "demo": {
       "name": "aeci-api-demo",
+      // AECI-2336: the `temporal` flag, as at the top level.
+      "compatibility_flags": ["temporal"],
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
       // entrypoint. The default entrypoint stays uncached: it handles every write and
       // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
@@ -868,6 +883,9 @@
         "STRIPE_PORTAL_CONFIG_ANNUAL": "bpc_1USXyuH3zp7gNZbr7U8MuNJB",
         "STRIPE_PORTAL_CONFIG_MONTHLY": "bpc_1USXzYH3zp7gNZbrSE9UwOrt",
         "STRIPE_CHECKOUT_ENABLED": "true",
+        // AECI-1951: the Stripe sandbox account (acct_…) the admin billing tab links into.
+        // Empty = unknown: links fall back to /test/customers/{id}. Ignored on production.
+        "STRIPE_DASHBOARD_ACCOUNT_ID": "acct_1USTqWH3zp7gNZbr",
         // AECI-1553: threads off for now (see the base-config note).
         "THREADS_ENABLED": "false",
         // AECI-1688: legal publish off while demo mirrors production.
@@ -1131,6 +1149,8 @@
     },
     "production": {
       "name": "aeci-api-production",
+      // AECI-2336: the `temporal` flag, as at the top level.
+      "compatibility_flags": ["temporal"],
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
       // entrypoint. The default entrypoint stays uncached: it handles every write and
       // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
@@ -1197,6 +1217,9 @@
         "STRIPE_PORTAL_CONFIG_ANNUAL": "bpc_1UV5f6QjYyilC49gRYsZF57S",
         "STRIPE_PORTAL_CONFIG_MONTHLY": "bpc_1UV5fMQjYyilC49gtxqN3ggH",
         "STRIPE_CHECKOUT_ENABLED": "false",
+        // AECI-1951: the Stripe sandbox account (acct_…) the admin billing tab links into.
+        // Empty = unknown: links fall back to /test/customers/{id}. Ignored on production.
+        "STRIPE_DASHBOARD_ACCOUNT_ID": "",
         // AECI-1553: threads OFF until the legal drafts are in force (§15.15).
         "THREADS_ENABLED": "false",
         // AECI-1688: legal publish OFF until the gate list in the legal README has

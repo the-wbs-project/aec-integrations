@@ -50,6 +50,14 @@
  * The `account.deleted` audit row MUST have `actorId: null` — the profile is
  * deleted in the same batch and `audit_log.actor_id` is NO ACTION.
  *
+ * ── Two entry points, one erasure (AECI-2356) ───────────────────────────────────
+ * The erasure lives in `runAccountErasure`. `DELETE /api/account` calls it for the
+ * signed-in person. `POST /api/admin/users/:id/erase` (`routes/admin-user-erasure.ts`)
+ * calls it when an operator erases a banned account at the person's request: a
+ * banned session never reaches this route. That caller names the admin as the
+ * audit actor and adds a guard and the ban's closure to the same batch. Any new
+ * erasure statement goes in `erasureStatements`, so both callers get it.
+ *
  * ── A vendor's last seat freezes the record (AECI-1106, AECI-1415) ────────────
  * A `vendor_admin` seat IS a `profiles` row, so erasing it is a seat loss, the same
  * as the admin revoke. When the erased seat leaves the vendor with no unbanned seat,
@@ -79,6 +87,7 @@ import type {
   UpdateAccountInput,
 } from '@aeci/shared';
 import { type AuditLogEntry } from '@aeci/shared/audit-log';
+import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
 import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
@@ -502,15 +511,18 @@ interface ErasureSeatPlan {
  * `null` unless the profile being erased is a `vendor_admin` seat on a vendor.
  * Otherwise the same decision the admin revoke makes (`routes/admin-vendors.ts`):
  * no unbanned seat left moves the owner's contests to AECi, stamped, and an
- * unbanned seat left changes nothing. Nothing is handed back (AECI-1415). The
- * erased user cannot be banned, because `requireAuth()` rejects a banned session.
- * Read fresh on every attempt, so a retry plans against the seats a lost race left
- * behind.
+ * unbanned seat left changes nothing. Nothing is handed back (AECI-1415). A
+ * self-erased user is never banned, because `requireAuth()` rejects a banned
+ * session. An operator erasure (AECI-2356) erases only a banned seat, which
+ * `seatLossOutcome` already excludes, so the decision is about the other seats; a
+ * vendor that already lapsed re-plans to a no-op. Read fresh on every attempt, so a
+ * retry plans against the seats a lost race left behind.
  */
 async function planErasureSeatLoss(
   db: DbContext['db'],
   userId: string,
-  session: AuthzVariables['auth'],
+  actor: ErasureActor,
+  source: ErasureSource,
 ): Promise<ErasureSeatPlan | null> {
   const profile = await db.query.profiles.findFirst({
     columns: { role: true, vendorId: true },
@@ -521,10 +533,10 @@ async function planErasureSeatLoss(
   const outcome = await seatLossOutcome(db, vendorId, userId);
   const params = {
     vendorId,
-    actorId: null,
-    actorType: auditActorType(session),
+    actorId: actor.id,
+    actorType: actor.type,
     now: new Date().toISOString(),
-    source: 'account',
+    source,
     claimEndCause: CLAIM_END_CAUSES.accountErased,
   };
   const follow = outcome === 'none' ? null : await planOwnerSeatLapse(db, params);
@@ -603,6 +615,388 @@ export function foundViaDetailErasure(db: Db, email: string): BatchStmt[] {
   ];
 }
 
+/** Who an erasure is attributed to: `null` when the person erased themselves. */
+export interface ErasureActor {
+  id: string | null;
+  type: AuditLogEntry['actorType'];
+}
+
+/** `metadata.source` on the erasure's audit rows: self-service or an operator. */
+export type ErasureSource = 'account' | 'admin';
+
+/**
+ * One erasure request. Both entry points build one and hand it to
+ * {@link runAccountErasure}, so `DELETE /api/account` and the operator erasure
+ * (`POST /api/admin/users/:id/erase`, AECI-2356) run the same statements.
+ */
+export interface AccountErasureRequest {
+  userId: string;
+  /** The person's sign-in address, for the address-matched statements and the
+   *  confirmation email. `undefined` leaves those statements out. */
+  email: string | undefined;
+  /** The `account.deleted` row. Its actor must not be `userId`: the profile is
+   *  deleted in the same batch and `audit_log.actor_id` is NO ACTION. */
+  auditEntry: AuditLogEntry;
+  /** The seat lapse's actor and source (AECI-1106). */
+  actor: ErasureActor;
+  source: ErasureSource;
+  /** Guards placed first in the batch. A guard that aborts rolls back everything. */
+  leadStmts?: (db: Db) => BatchStmt[];
+  /** Extra writes placed after the erasure, in the same batch. */
+  tailStmts?: (db: Db) => BatchStmt[];
+  /** Workflow transitions the tail writes, for the post-commit forward. */
+  tailTransitions?: readonly WorkflowTransitionEntry[];
+  /**
+   * Classifies a batch failure before the seat-race retry sees it. Throw to
+   * answer with your own error. Return to let the seat logic decide. Needed
+   * because every `json()` sentinel fails with the same "malformed JSON" error.
+   */
+  onBatchError?: (error: unknown) => Promise<void>;
+}
+
+/**
+ * Every statement of the erasure, in order, ending with the audit row and the
+ * profile delete (`AUTH_AND_RLS.md` §8). Built fresh per attempt.
+ */
+function erasureStatements(
+  db: Db,
+  userId: string,
+  email: string | undefined,
+  auditEntry: AuditLogEntry,
+): BatchStmt[] {
+  // One atomic unit: null every inbound reference (five NO ACTION + the ten SET NULL
+  // refs — `reviews.reviewer_id`, `vendor_seat_invites.invited_by_id`, the five
+  // contest/protest columns, the two reply columns and the thread message author
+  // (AECI-1536) — made explicit), plus the two no-FK actor columns
+  // `billing_accounts.created_by` and `licenses.granted_by`, plus any
+  // `billing_accounts.billing_email` equal to the person's address → PII-free audit
+  // → delete the profile.
+  //
+  // `page_views` is deliberately absent (AECI-585 / §13 D7). It used to be nulled
+  // here, but `page_views.user_id` was never written by any code path and has now
+  // been dropped along with `session_id` and `profile_role`. That strengthens this
+  // handler rather than weakening it: the table can no longer hold user linkage at
+  // all, so there is nothing here to erase (`AUTH_AND_RLS.md` §8).
+  return [
+    db
+      .update(reviews)
+      // Stamp `anonymized_at` in the same statement that nulls the reviewer ref
+      // so the pair is atomic — a null `reviewer_id` always carries its
+      // anonymization timestamp (the §23.1 / AECI-241 data-quality invariant).
+      // Also null the free-text `reviewer_firm` (AECI-284): the firm is more
+      // identifying than the generic role enum, so erasure clears it (and it
+      // drops out of the contributing-firms count).
+      .set({ reviewerId: null, reviewerFirm: null, anonymizedAt: new Date().toISOString() })
+      .where(eq(reviews.reviewerId, userId)),
+    db.update(reviews).set({ moderatedBy: null }).where(eq(reviews.moderatedBy, userId)),
+    db
+      .update(vendorRequests)
+      .set({ resolvedById: null })
+      .where(eq(vendorRequests.resolvedById, userId)),
+    db
+      .update(workflowInstances)
+      .set({ initiatedBy: null })
+      .where(eq(workflowInstances.initiatedBy, userId)),
+    db
+      .update(workflowTransitions)
+      .set({ actorId: null })
+      .where(eq(workflowTransitions.actorId, userId)),
+    db.update(auditLog).set({ actorId: null }).where(eq(auditLog.actorId, userId)),
+    // AECI-1350: two actor columns with NO FK to `profiles`, so SQLite would leave
+    // the erased id on them and nothing else would clear it. Nulled here for the
+    // same reason `user_activity_daily` is deleted: erasure must leave no linkage.
+    // The ACCOUNT and the LICENSE survive (they are the vendor's commercial
+    // record), and `updated_at` is pinned to itself so `$onUpdate` does not make
+    // an erasure look like a commercial change.
+    db
+      .update(billingAccounts)
+      .set({ createdBy: null, updatedAt: sql`${billingAccounts.updatedAt}` })
+      .where(eq(billingAccounts.createdBy, userId)),
+    db
+      .update(licenses)
+      .set({ grantedBy: null, updatedAt: sql`${licenses.updatedAt}` })
+      .where(eq(licenses.grantedBy, userId)),
+    // AECI-1389 (ruling 2026-10-16): a billing email equal to the erased person's
+    // address is personal data on a vendor's record, so it is nulled. Any vendor's
+    // account, not only the person's own seat: an owner may name anyone. The
+    // ACCOUNT survives; an owner sets a new address on the Billing tab. Matched
+    // case-insensitively (the writer stores it lower-cased, the JWT may not).
+    // `updated_at` pinned, as above. No session email, nothing to match.
+    ...(email
+      ? [
+          db
+            .update(billingAccounts)
+            .set({ billingEmail: null, updatedAt: sql`${billingAccounts.updatedAt}` })
+            .where(sql`lower(${billingAccounts.billingEmail}) = ${email.trim().toLowerCase()}`),
+        ]
+      : []),
+    // AECI-1435: the person's pending claim and listing confirmations. A pending row
+    // holds the typed address and the whole request body, and nothing about it is
+    // anyone else's record, so it is deleted, not nulled. Matched on the stored
+    // lowercased address. No session email, nothing to match.
+    ...(email
+      ? [
+          db
+            .delete(requestConfirmations)
+            .where(eq(requestConfirmations.submitterEmail, email.trim().toLowerCase())),
+        ]
+      : []),
+    // AECI-1063 (ruling 2026-10-29, `docs/ANALYTICS.md` §11b): the free-text answer
+    // to "How did you find AEC Integrations?" is the person's own words, so it is
+    // nulled on every row whose address is theirs. The channel enum stays, so the
+    // counts survive. Matched case-insensitively: these columns keep the address as
+    // typed. No session email, nothing to match.
+    ...(email ? foundViaDetailErasure(db, email.trim().toLowerCase()) : []),
+    // AECI-1373: the two actor columns of an early-unassign request, no FK either.
+    // The REQUEST survives (the vendor's commercial record); only who asked and who
+    // decided are severed. `updated_at` pinned, as above.
+    db
+      .update(licenseReleaseRequests)
+      .set({ requestedBy: null, updatedAt: sql`${licenseReleaseRequests.updatedAt}` })
+      .where(eq(licenseReleaseRequests.requestedBy, userId)),
+    db
+      .update(licenseReleaseRequests)
+      .set({ decidedBy: null, updatedAt: sql`${licenseReleaseRequests.updatedAt}` })
+      .where(eq(licenseReleaseRequests.decidedBy, userId)),
+    // AECI-1416: the deciding owner seat of a product proposal, no FK either. The
+    // PROPOSAL survives (the vendor's record of what AECi sent it); only who decided
+    // it is severed. `updated_at` pinned, as above.
+    db
+      .update(productProposals)
+      .set({ decidedBy: null, updatedAt: sql`${productProposals.updatedAt}` })
+      .where(eq(productProposals.decidedBy, userId)),
+    // AECI-664: another of the sixteen (`AUTH_AND_RLS.md` §8), same treatment and same
+    // reason. The INVITE survives its sender's erasure — a pending invite is the
+    // invitee's to redeem, and deleting it would silently break a colleague's link
+    // because someone else closed their account. Only the sender's link is severed.
+    db
+      .update(vendorSeatInvites)
+      .set({ invitedById: null })
+      .where(eq(vendorSeatInvites.invitedById, userId)),
+    // AECI-1008: two more of the sixteen, both `ON DELETE SET NULL` and nulled
+    // explicitly for the same reason. The CONTEST survives: it is a vendor's
+    // record, not the person's. Only who filed or decided it is severed.
+    db
+      .update(integrationFieldChallenges)
+      .set({ submittedBy: null })
+      .where(eq(integrationFieldChallenges.submittedBy, userId)),
+    db
+      .update(integrationFieldChallenges)
+      .set({ decidedBy: null })
+      .where(eq(integrationFieldChallenges.decidedBy, userId)),
+    // AECI-1009: three more on the same row, under the same rule. The PROTEST
+    // survives; only who filed, replied to or decided it is severed.
+    db
+      .update(integrationFieldChallenges)
+      .set({ protestedBy: null })
+      .where(eq(integrationFieldChallenges.protestedBy, userId)),
+    db
+      .update(integrationFieldChallenges)
+      .set({ protestRepliedBy: null })
+      .where(eq(integrationFieldChallenges.protestRepliedBy, userId)),
+    db
+      .update(integrationFieldChallenges)
+      .set({ protestDecidedBy: null })
+      .where(eq(integrationFieldChallenges.protestDecidedBy, userId)),
+    // AECI-2042: the Sync Service pair reports and vetoes, under the same rule. Each
+    // column is `ON DELETE SET NULL` and nulled here too. The report and the veto
+    // survive: they are the vendor's record. A veto stays in force, because a seat
+    // leaving does not withdraw its company's decision.
+    db
+      .update(syncServicePairContests)
+      .set({ submittedBy: null })
+      .where(eq(syncServicePairContests.submittedBy, userId)),
+    db
+      .update(syncServicePairContests)
+      .set({ decidedBy: null })
+      .where(eq(syncServicePairContests.decidedBy, userId)),
+    db
+      .update(syncServicePairContests)
+      .set({ protestedBy: null })
+      .where(eq(syncServicePairContests.protestedBy, userId)),
+    db
+      .update(syncServicePairContests)
+      .set({ protestDecidedBy: null })
+      .where(eq(syncServicePairContests.protestDecidedBy, userId)),
+    db
+      .update(syncServicePairContests)
+      .set({ protestRepliedBy: null })
+      .where(eq(syncServicePairContests.protestRepliedBy, userId)),
+    db
+      .update(syncServicePairVetoes)
+      .set({ filedBy: null })
+      .where(eq(syncServicePairVetoes.filedBy, userId)),
+    db
+      .update(syncServicePairVetoes)
+      .set({ endedBy: null })
+      .where(eq(syncServicePairVetoes.endedBy, userId)),
+    // AECI-2192: an objection to a removal, under the same rule. The objection
+    // survives as the Sync Service's record.
+    db
+      .update(syncServiceVetoObjections)
+      .set({ filedBy: null })
+      .where(eq(syncServiceVetoObjections.filedBy, userId)),
+    db
+      .update(syncServiceVetoObjections)
+      .set({ decidedBy: null })
+      .where(eq(syncServiceVetoObjections.decidedBy, userId)),
+    // AECI-2139: AECi's flow corrections, under the same rule. The correction
+    // survives: it is AECi's record of a public source, not the person's.
+    db
+      .update(claimAeciCorrections)
+      .set({ createdBy: null })
+      .where(eq(claimAeciCorrections.createdBy, userId)),
+    db
+      .update(claimAeciCorrections)
+      .set({ retractedBy: null })
+      .where(eq(claimAeciCorrections.retractedBy, userId)),
+    // AECI-1175: two more, `ON DELETE SET NULL` and nulled explicitly under the
+    // same rule. The REPLY survives: it is the vendor's record, not the person's
+    // (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.11). `updated_at` is pinned to itself
+    // so `$onUpdate` does not restamp it. On a pending reply it is the queue age
+    // (`review_responses_status_updated_idx`), and an erasure must not reorder it.
+    db
+      .update(reviewResponses)
+      .set({ authorProfileId: null, updatedAt: sql`${reviewResponses.updatedAt}` })
+      .where(eq(reviewResponses.authorProfileId, userId)),
+    db
+      .update(reviewResponses)
+      .set({ moderatedBy: null, updatedAt: sql`${reviewResponses.updatedAt}` })
+      .where(eq(reviewResponses.moderatedBy, userId)),
+    // AECI-1613: one more, `ON DELETE SET NULL` and nulled explicitly under the same
+    // rule. The UPDATE survives, like the anonymized review it belongs to.
+    // `updated_at` is pinned to itself so the vendor `reviews` cursor does not move.
+    db
+      .update(reviewUpdates)
+      .set({ moderatedBy: null, updatedAt: sql`${reviewUpdates.updatedAt}` })
+      .where(eq(reviewUpdates.moderatedBy, userId)),
+    // AECI-1536 (`STAGE_2_ATTESTATIONS_SPEC.md` §15.5): one more, `ON DELETE SET
+    // NULL` and nulled explicitly under the same rule. The MESSAGE survives with its
+    // body and `author_vendor_id`: it is both companies' record, and the thread reads
+    // "Former member of {Company}". The person's read markers are not deleted here:
+    // `claim_thread_reads.profile_id` is `ON DELETE CASCADE`, like the other per-user
+    // FK children (`profile_details`, `notification_preferences`), and goes with the
+    // profile DELETE below.
+    db
+      .update(claimThreadMessages)
+      .set({ authorProfileId: null })
+      .where(eq(claimThreadMessages.authorProfileId, userId)),
+    // AECI-1616 (§15.17): the acknowledging seat on a first-use acknowledgment, the
+    // same rule. The row survives: it is the company's record that it accepted the
+    // private-thread rules.
+    db
+      .update(claimThreadAcknowledgments)
+      .set({ profileId: null })
+      .where(eq(claimThreadAcknowledgments.profileId, userId)),
+    // AECI-1208: the per-user service log is erased with the account
+    // (`AUTH_AND_RLS.md` §8). It has no FK, so it is deleted explicitly. The
+    // activity middleware never writes on this request, and both of its writers
+    // gate on the profile existing, so a racing request cannot bring a row back.
+    db.delete(userActivityDaily).where(eq(userActivityDaily.userId, userId)),
+    // AECI-1665 (ruling 1A of 2026-11-17, `AUTH_AND_RLS.md` §8): a copyright notice or
+    // counter-notice that names the account keeps its row, with the account cleared. It
+    // is evidence for a copyright claim and is kept three years after it closes
+    // (`DATABASE_SCHEMA.md` §8.14). No FK, so it is nulled explicitly. `updated_at`
+    // moves, so an edit form opened before the erasure gets a 409 and reloads.
+    db.update(dmcaNotices).set({ accountId: null }).where(eq(dmcaNotices.accountId, userId)),
+    auditInsert(db, auditEntry),
+    db.delete(profiles).where(eq(profiles.id, userId)),
+  ];
+}
+
+/**
+ * The erasure itself (AECI-202, AECI-2356). Runs the D1 batch with the seat-race
+ * retry, then the production-only auth-user delete, the metric and error log, the
+ * audit forward, the confirmation email and the claim-end purge. Returns what
+ * happened to the `auth.users` row. Shared by both entry points: a copy would
+ * drift the first time a new FK lands.
+ */
+export async function runAccountErasure(
+  c: AuthContext,
+  db: Db,
+  deleteAuthUser: typeof deleteAuthUserDefault,
+  req: AccountErasureRequest,
+): Promise<AuthDeleteOutcome> {
+  const { userId, auditEntry } = req;
+  const email = req.email?.trim().toLowerCase() || undefined;
+
+  // AECI-1106: a vendor seat's erasure is a seat loss. Plan it, then run the batch
+  // with the AECI-989 race guards straight after the profile delete. A lost race
+  // re-plans against the seats that are really there: an erasure must not fail
+  // because a colleague's seat changed at the same moment (§8). Only a race lost
+  // on every attempt answers 409, and nothing is written then.
+  let seat: ErasureSeatPlan | null;
+  for (let attempt = 1; ; attempt += 1) {
+    seat = await planErasureSeatLoss(db, userId, req.actor, req.source);
+    const stmts = [
+      ...(req.leadStmts?.(db) ?? []),
+      ...erasureStatements(db, userId, email, auditEntry),
+      ...(seat
+        ? [...seatRaceSentinels(db, seat.vendorId, seat.outcome), ...(seat.follow?.stmts ?? [])]
+        : []),
+      ...(req.tailStmts?.(db) ?? []),
+    ];
+    try {
+      await db.batch(stmts as BatchTuple);
+      break;
+    } catch (error) {
+      await req.onBatchError?.(error);
+      if (!seat || !isSeatsChangedError(error)) throw error;
+      if (attempt >= ERASURE_SEAT_ATTEMPTS) throw seatsChangedError();
+    }
+  }
+
+  // Seam #3: delete the auth.users row over the GoTrue Admin API, on production
+  // only. The login is shared across tiers (ADR 0017), so staging, demo and local
+  // dev keep it and count `skipped_non_production`, a healthy outcome (AECI-1468).
+  // The D1 data is already erased, so nothing here is fatal. On production a skip
+  // or a failure leaves the sign-in identity behind, so both log at error and
+  // every outcome is counted (AECI-531). The log carries the user id, the same id
+  // the `account.deleted` audit row holds: it is the orphan list `docs/runbooks/alerts.md`
+  // cleans up from. The metric carries no id. No email or display name goes to either.
+  const authResult = erasesSharedAuthIdentity(c.env) ? await deleteAuthUser(c.env, userId) : null;
+  const authOutcome: AuthDeleteOutcome = authResult
+    ? authDeleteOutcome(authResult)
+    : 'skipped_non_production';
+  submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.account.erasure.auth_delete', 1, [
+    `outcome:${authOutcome}`,
+  ]);
+  if (authResult && (authOutcome === 'skipped_no_creds' || authOutcome === 'failed')) {
+    logToPosthog(c.executionCtx, c.env, c.req.raw, {
+      level: 'error',
+      message:
+        authOutcome === 'skipped_no_creds'
+          ? 'account.deleted: auth.users delete skipped, no service-role key (D1 data already erased)'
+          : 'account.deleted: auth.users delete failed (D1 data already erased)',
+      source: req.source,
+      user_id: userId,
+      outcome: authOutcome,
+      status: authResult.status,
+      reason: authResult.error,
+    });
+  }
+
+  // §26.5 forward + the §11.1 deletion confirmation, fire-and-forget after the
+  // erasure. The email fails open (absent key/email → silent skip) and never
+  // affects the response — the data is already gone.
+  // The seat lapse adds an audit row and a transition per contest, so the
+  // forwards go in ONE request. One `fetch` per row ran past the Worker's
+  // connection limit on a vendor with many contests (AECI-666, AECI-1112).
+  const follow = seat?.follow ?? null;
+  forwardAuditBatch(
+    c,
+    [auditEntry, ...(follow?.audits ?? [])],
+    [...(follow?.transitions ?? []), ...(req.tailTransitions ?? [])],
+    req.source,
+  );
+  c.executionCtx.waitUntil(sendAccountDeletionEmail(c, { to: req.email }));
+  // AECI-1618: an erasure of the last seat ends the claim, so the listing's pages repaint.
+  if (follow?.purgeTags.length) {
+    c.executionCtx.waitUntil(purgeTags(c, follow.purgeTags, 'moderation'));
+  }
+  return authOutcome;
+}
+
 export function createDeleteAccountHandler(
   dbFor: DbFactory = getDb,
   deleteAuthUser: typeof deleteAuthUserDefault = deleteAuthUserDefault,
@@ -610,333 +1004,27 @@ export function createDeleteAccountHandler(
   return async (c) => {
     const session = c.get('auth');
     const { userId } = session;
-    // Capture the recipient BEFORE erasure — the auth.users row (the email's home)
-    // is deleted below, so the §11.1 confirmation must read it up front.
-    const recipientEmail = session.email;
     const { db } = writeDb(c, dbFor);
+    const actorType = auditActorType(session);
 
-    const auditEntry: AuditLogEntry = {
-      // actorId MUST be null — the profile is deleted in this same batch.
-      actorId: null,
-      actorType: auditActorType(session),
-      action: 'account.deleted',
-      entityType: 'profile',
-      entityId: userId,
-      metadata: { source: 'account', initiated_by_self: true },
-    };
-
-    // One atomic unit: null every inbound reference (five NO ACTION + the ten SET NULL
-    // refs — `reviews.reviewer_id`, `vendor_seat_invites.invited_by_id`, the five
-    // contest/protest columns, the two reply columns and the thread message author
-    // (AECI-1536) — made explicit), plus the two no-FK actor columns
-    // `billing_accounts.created_by` and `licenses.granted_by`, plus any
-    // `billing_accounts.billing_email` equal to the person's address → PII-free audit
-    // → delete the profile.
-    //
-    // `page_views` is deliberately absent (AECI-585 / §13 D7). It used to be nulled
-    // here, but `page_views.user_id` was never written by any code path and has now
-    // been dropped along with `session_id` and `profile_role`. That strengthens this
-    // handler rather than weakening it: the table can no longer hold user linkage at
-    // all, so there is nothing here to erase (`AUTH_AND_RLS.md` §8).
-    const erasureStmts = (): BatchStmt[] => [
-      db
-        .update(reviews)
-        // Stamp `anonymized_at` in the same statement that nulls the reviewer ref
-        // so the pair is atomic — a null `reviewer_id` always carries its
-        // anonymization timestamp (the §23.1 / AECI-241 data-quality invariant).
-        // Also null the free-text `reviewer_firm` (AECI-284): the firm is more
-        // identifying than the generic role enum, so erasure clears it (and it
-        // drops out of the contributing-firms count).
-        .set({ reviewerId: null, reviewerFirm: null, anonymizedAt: new Date().toISOString() })
-        .where(eq(reviews.reviewerId, userId)),
-      db.update(reviews).set({ moderatedBy: null }).where(eq(reviews.moderatedBy, userId)),
-      db
-        .update(vendorRequests)
-        .set({ resolvedById: null })
-        .where(eq(vendorRequests.resolvedById, userId)),
-      db
-        .update(workflowInstances)
-        .set({ initiatedBy: null })
-        .where(eq(workflowInstances.initiatedBy, userId)),
-      db
-        .update(workflowTransitions)
-        .set({ actorId: null })
-        .where(eq(workflowTransitions.actorId, userId)),
-      db.update(auditLog).set({ actorId: null }).where(eq(auditLog.actorId, userId)),
-      // AECI-1350: two actor columns with NO FK to `profiles`, so SQLite would leave
-      // the erased id on them and nothing else would clear it. Nulled here for the
-      // same reason `user_activity_daily` is deleted: erasure must leave no linkage.
-      // The ACCOUNT and the LICENSE survive (they are the vendor's commercial
-      // record), and `updated_at` is pinned to itself so `$onUpdate` does not make
-      // an erasure look like a commercial change.
-      db
-        .update(billingAccounts)
-        .set({ createdBy: null, updatedAt: sql`${billingAccounts.updatedAt}` })
-        .where(eq(billingAccounts.createdBy, userId)),
-      db
-        .update(licenses)
-        .set({ grantedBy: null, updatedAt: sql`${licenses.updatedAt}` })
-        .where(eq(licenses.grantedBy, userId)),
-      // AECI-1389 (ruling 2026-10-16): a billing email equal to the erased person's
-      // address is personal data on a vendor's record, so it is nulled. Any vendor's
-      // account, not only the person's own seat: an owner may name anyone. The
-      // ACCOUNT survives; an owner sets a new address on the Billing tab. Matched
-      // case-insensitively (the writer stores it lower-cased, the JWT may not).
-      // `updated_at` pinned, as above. No session email, nothing to match.
-      ...(recipientEmail
-        ? [
-            db
-              .update(billingAccounts)
-              .set({ billingEmail: null, updatedAt: sql`${billingAccounts.updatedAt}` })
-              .where(
-                sql`lower(${billingAccounts.billingEmail}) = ${recipientEmail.trim().toLowerCase()}`,
-              ),
-          ]
-        : []),
-      // AECI-1435: the person's pending claim and listing confirmations. A pending row
-      // holds the typed address and the whole request body, and nothing about it is
-      // anyone else's record, so it is deleted, not nulled. Matched on the stored
-      // lowercased address. No session email, nothing to match.
-      ...(recipientEmail
-        ? [
-            db
-              .delete(requestConfirmations)
-              .where(eq(requestConfirmations.submitterEmail, recipientEmail.trim().toLowerCase())),
-          ]
-        : []),
-      // AECI-1063 (ruling 2026-10-29, `docs/ANALYTICS.md` §11b): the free-text answer
-      // to "How did you find AEC Integrations?" is the person's own words, so it is
-      // nulled on every row whose address is theirs. The channel enum stays, so the
-      // counts survive. Matched case-insensitively: these columns keep the address as
-      // typed. No session email, nothing to match.
-      ...(recipientEmail ? foundViaDetailErasure(db, recipientEmail.trim().toLowerCase()) : []),
-      // AECI-1373: the two actor columns of an early-unassign request, no FK either.
-      // The REQUEST survives (the vendor's commercial record); only who asked and who
-      // decided are severed. `updated_at` pinned, as above.
-      db
-        .update(licenseReleaseRequests)
-        .set({ requestedBy: null, updatedAt: sql`${licenseReleaseRequests.updatedAt}` })
-        .where(eq(licenseReleaseRequests.requestedBy, userId)),
-      db
-        .update(licenseReleaseRequests)
-        .set({ decidedBy: null, updatedAt: sql`${licenseReleaseRequests.updatedAt}` })
-        .where(eq(licenseReleaseRequests.decidedBy, userId)),
-      // AECI-1416: the deciding owner seat of a product proposal, no FK either. The
-      // PROPOSAL survives (the vendor's record of what AECi sent it); only who decided
-      // it is severed. `updated_at` pinned, as above.
-      db
-        .update(productProposals)
-        .set({ decidedBy: null, updatedAt: sql`${productProposals.updatedAt}` })
-        .where(eq(productProposals.decidedBy, userId)),
-      // AECI-664: another of the sixteen (`AUTH_AND_RLS.md` §8), same treatment and same
-      // reason. The INVITE survives its sender's erasure — a pending invite is the
-      // invitee's to redeem, and deleting it would silently break a colleague's link
-      // because someone else closed their account. Only the sender's link is severed.
-      db
-        .update(vendorSeatInvites)
-        .set({ invitedById: null })
-        .where(eq(vendorSeatInvites.invitedById, userId)),
-      // AECI-1008: two more of the sixteen, both `ON DELETE SET NULL` and nulled
-      // explicitly for the same reason. The CONTEST survives: it is a vendor's
-      // record, not the person's. Only who filed or decided it is severed.
-      db
-        .update(integrationFieldChallenges)
-        .set({ submittedBy: null })
-        .where(eq(integrationFieldChallenges.submittedBy, userId)),
-      db
-        .update(integrationFieldChallenges)
-        .set({ decidedBy: null })
-        .where(eq(integrationFieldChallenges.decidedBy, userId)),
-      // AECI-1009: three more on the same row, under the same rule. The PROTEST
-      // survives; only who filed, replied to or decided it is severed.
-      db
-        .update(integrationFieldChallenges)
-        .set({ protestedBy: null })
-        .where(eq(integrationFieldChallenges.protestedBy, userId)),
-      db
-        .update(integrationFieldChallenges)
-        .set({ protestRepliedBy: null })
-        .where(eq(integrationFieldChallenges.protestRepliedBy, userId)),
-      db
-        .update(integrationFieldChallenges)
-        .set({ protestDecidedBy: null })
-        .where(eq(integrationFieldChallenges.protestDecidedBy, userId)),
-      // AECI-2042: the Sync Service pair reports and vetoes, under the same rule. Each
-      // column is `ON DELETE SET NULL` and nulled here too. The report and the veto
-      // survive: they are the vendor's record. A veto stays in force, because a seat
-      // leaving does not withdraw its company's decision.
-      db
-        .update(syncServicePairContests)
-        .set({ submittedBy: null })
-        .where(eq(syncServicePairContests.submittedBy, userId)),
-      db
-        .update(syncServicePairContests)
-        .set({ decidedBy: null })
-        .where(eq(syncServicePairContests.decidedBy, userId)),
-      db
-        .update(syncServicePairContests)
-        .set({ protestedBy: null })
-        .where(eq(syncServicePairContests.protestedBy, userId)),
-      db
-        .update(syncServicePairContests)
-        .set({ protestDecidedBy: null })
-        .where(eq(syncServicePairContests.protestDecidedBy, userId)),
-      db
-        .update(syncServicePairContests)
-        .set({ protestRepliedBy: null })
-        .where(eq(syncServicePairContests.protestRepliedBy, userId)),
-      db
-        .update(syncServicePairVetoes)
-        .set({ filedBy: null })
-        .where(eq(syncServicePairVetoes.filedBy, userId)),
-      db
-        .update(syncServicePairVetoes)
-        .set({ endedBy: null })
-        .where(eq(syncServicePairVetoes.endedBy, userId)),
-      // AECI-2192: an objection to a removal, under the same rule. The objection
-      // survives as the Sync Service's record.
-      db
-        .update(syncServiceVetoObjections)
-        .set({ filedBy: null })
-        .where(eq(syncServiceVetoObjections.filedBy, userId)),
-      db
-        .update(syncServiceVetoObjections)
-        .set({ decidedBy: null })
-        .where(eq(syncServiceVetoObjections.decidedBy, userId)),
-      // AECI-2139: AECi's flow corrections, under the same rule. The correction
-      // survives: it is AECi's record of a public source, not the person's.
-      db
-        .update(claimAeciCorrections)
-        .set({ createdBy: null })
-        .where(eq(claimAeciCorrections.createdBy, userId)),
-      db
-        .update(claimAeciCorrections)
-        .set({ retractedBy: null })
-        .where(eq(claimAeciCorrections.retractedBy, userId)),
-      // AECI-1175: two more, `ON DELETE SET NULL` and nulled explicitly under the
-      // same rule. The REPLY survives: it is the vendor's record, not the person's
-      // (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11c.11). `updated_at` is pinned to itself
-      // so `$onUpdate` does not restamp it. On a pending reply it is the queue age
-      // (`review_responses_status_updated_idx`), and an erasure must not reorder it.
-      db
-        .update(reviewResponses)
-        .set({ authorProfileId: null, updatedAt: sql`${reviewResponses.updatedAt}` })
-        .where(eq(reviewResponses.authorProfileId, userId)),
-      db
-        .update(reviewResponses)
-        .set({ moderatedBy: null, updatedAt: sql`${reviewResponses.updatedAt}` })
-        .where(eq(reviewResponses.moderatedBy, userId)),
-      // AECI-1613: one more, `ON DELETE SET NULL` and nulled explicitly under the same
-      // rule. The UPDATE survives, like the anonymized review it belongs to.
-      // `updated_at` is pinned to itself so the vendor `reviews` cursor does not move.
-      db
-        .update(reviewUpdates)
-        .set({ moderatedBy: null, updatedAt: sql`${reviewUpdates.updatedAt}` })
-        .where(eq(reviewUpdates.moderatedBy, userId)),
-      // AECI-1536 (`STAGE_2_ATTESTATIONS_SPEC.md` §15.5): one more, `ON DELETE SET
-      // NULL` and nulled explicitly under the same rule. The MESSAGE survives with its
-      // body and `author_vendor_id`: it is both companies' record, and the thread reads
-      // "Former member of {Company}". The person's read markers are not deleted here:
-      // `claim_thread_reads.profile_id` is `ON DELETE CASCADE`, like the other per-user
-      // FK children (`profile_details`, `notification_preferences`), and goes with the
-      // profile DELETE below.
-      db
-        .update(claimThreadMessages)
-        .set({ authorProfileId: null })
-        .where(eq(claimThreadMessages.authorProfileId, userId)),
-      // AECI-1616 (§15.17): the acknowledging seat on a first-use acknowledgment, the
-      // same rule. The row survives: it is the company's record that it accepted the
-      // private-thread rules.
-      db
-        .update(claimThreadAcknowledgments)
-        .set({ profileId: null })
-        .where(eq(claimThreadAcknowledgments.profileId, userId)),
-      // AECI-1208: the per-user service log is erased with the account
-      // (`AUTH_AND_RLS.md` §8). It has no FK, so it is deleted explicitly. The
-      // activity middleware never writes on this request, and both of its writers
-      // gate on the profile existing, so a racing request cannot bring a row back.
-      db.delete(userActivityDaily).where(eq(userActivityDaily.userId, userId)),
-      // AECI-1665 (ruling 1A of 2026-11-17, `AUTH_AND_RLS.md` §8): a copyright notice or
-      // counter-notice that names the account keeps its row, with the account cleared. It
-      // is evidence for a copyright claim and is kept three years after it closes
-      // (`DATABASE_SCHEMA.md` §8.14). No FK, so it is nulled explicitly. `updated_at`
-      // moves, so an edit form opened before the erasure gets a 409 and reloads.
-      db.update(dmcaNotices).set({ accountId: null }).where(eq(dmcaNotices.accountId, userId)),
-      auditInsert(db, auditEntry),
-      db.delete(profiles).where(eq(profiles.id, userId)),
-    ];
-
-    // AECI-1106: a vendor seat's erasure is a seat loss. Plan it, then run the batch
-    // with the AECI-989 race guards straight after the profile delete. A lost race
-    // re-plans against the seats that are really there: an erasure must not fail
-    // because a colleague's seat changed at the same moment (§8). Only a race lost
-    // on every attempt answers 409, and nothing is written then.
-    let seat: ErasureSeatPlan | null;
-    for (let attempt = 1; ; attempt += 1) {
-      seat = await planErasureSeatLoss(db, userId, session);
-      const stmts = [
-        ...erasureStmts(),
-        ...(seat
-          ? [...seatRaceSentinels(db, seat.vendorId, seat.outcome), ...(seat.follow?.stmts ?? [])]
-          : []),
-      ];
-      try {
-        await db.batch(stmts as BatchTuple);
-        break;
-      } catch (error) {
-        if (!seat || !isSeatsChangedError(error)) throw error;
-        if (attempt >= ERASURE_SEAT_ATTEMPTS) throw seatsChangedError();
-      }
-    }
-
-    // Seam #3: delete the auth.users row over the GoTrue Admin API, on production
-    // only. The login is shared across tiers (ADR 0017), so staging, demo and local
-    // dev keep it and count `skipped_non_production`, a healthy outcome (AECI-1468).
-    // The D1 data is already erased, so nothing here is fatal. On production a skip
-    // or a failure leaves the sign-in identity behind, so both log at error and
-    // every outcome is counted (AECI-531). The log carries the user id, the same id
-    // the `account.deleted` audit row holds: it is the orphan list `docs/runbooks/alerts.md`
-    // cleans up from. The metric carries no id. No email or display name goes to either.
-    const authResult = erasesSharedAuthIdentity(c.env) ? await deleteAuthUser(c.env, userId) : null;
-    const authOutcome: AuthDeleteOutcome = authResult
-      ? authDeleteOutcome(authResult)
-      : 'skipped_non_production';
-    submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.account.erasure.auth_delete', 1, [
-      `outcome:${authOutcome}`,
-    ]);
-    if (authResult && (authOutcome === 'skipped_no_creds' || authOutcome === 'failed')) {
-      logToPosthog(c.executionCtx, c.env, c.req.raw, {
-        level: 'error',
-        message:
-          authOutcome === 'skipped_no_creds'
-            ? 'account.deleted: auth.users delete skipped, no service-role key (D1 data already erased)'
-            : 'account.deleted: auth.users delete failed (D1 data already erased)',
-        source: 'account',
-        user_id: userId,
-        outcome: authOutcome,
-        status: authResult.status,
-        reason: authResult.error,
-      });
-    }
-
-    // §26.5 forward + the §11.1 deletion confirmation, fire-and-forget after the
-    // erasure. The email fails open (absent key/email → silent skip) and never
-    // affects the response — the data is already gone.
-    // The seat lapse adds an audit row and a transition per contest, so the
-    // forwards go in ONE request. One `fetch` per row ran past the Worker's
-    // connection limit on a vendor with many contests (AECI-666, AECI-1112).
-    const follow = seat?.follow ?? null;
-    forwardAuditBatch(
-      c,
-      [auditEntry, ...(follow?.audits ?? [])],
-      follow?.transitions ?? [],
-      'account',
-    );
-    c.executionCtx.waitUntil(sendAccountDeletionEmail(c, { to: recipientEmail }));
-    // AECI-1618: an erasure of the last seat ends the claim, so the listing's pages repaint.
-    if (follow?.purgeTags.length) {
-      c.executionCtx.waitUntil(purgeTags(c, follow.purgeTags, 'moderation'));
-    }
+    await runAccountErasure(c, db, deleteAuthUser, {
+      userId,
+      // Capture the recipient BEFORE erasure — the auth.users row (the email's home)
+      // is deleted after the batch, so the §11.1 confirmation reads it up front.
+      email: session.email,
+      auditEntry: {
+        // actorId MUST be null — the profile is deleted in this same batch.
+        actorId: null,
+        actorType,
+        action: 'account.deleted',
+        entityType: 'profile',
+        entityId: userId,
+        metadata: { source: 'account', initiated_by_self: true },
+      },
+      // The seat lapse rows carry a null actor too, for the same reason.
+      actor: { id: null, type: actorType },
+      source: 'account',
+    });
 
     const body: DeleteAccountResponse = {
       message: 'Your account and personal data have been deleted.',

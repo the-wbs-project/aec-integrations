@@ -16,7 +16,7 @@ import {
 } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { auditLog, productRequests, products, profiles, vendors } from '../db/schema';
 import type { Env } from '../env';
@@ -26,6 +26,7 @@ import { NOTIFICATION_SENT_ACTION } from '../lib/attestation-notify';
 import type { AuthzVariables } from '../lib/authz';
 import type { DbFactory } from '../lib/handler-utils';
 import type { SendProductRequestDecided } from '../lib/product-requests';
+import type { FetchSeatEmails } from '../lib/vendor-seat-recipients';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { racingFactory } from '../test/racing-factory';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
@@ -73,7 +74,7 @@ const SEAT_AUTH: AuthzVariables['auth'] = {
 };
 
 let t: TestDb;
-let fetchSeatEmails: ReturnType<typeof vi.fn>;
+let fetchSeatEmails: Mock<FetchSeatEmails>;
 let sendDecided: ReturnType<typeof vi.fn>;
 
 beforeEach(async () => {

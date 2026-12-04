@@ -142,6 +142,12 @@ describe('AECI-1499: Stripe vars in every wrangler block', () => {
     expect(vars?.STRIPE_CHECKOUT_ENABLED).toBe(enabled);
   });
 
+  // AECI-1951: the admin billing tab's Dashboard link. Declared in every block, because a
+  // var is not inherited across wrangler environments. Empty or a real account id, never a key.
+  it.each(VAR_BLOCKS)('$label declares STRIPE_DASHBOARD_ACCOUNT_ID', ({ vars }) => {
+    expect(vars?.STRIPE_DASHBOARD_ACCOUNT_ID).toMatch(/^(|acct_[A-Za-z0-9]+)$/);
+  });
+
   it('never commits a Stripe secret as a var', () => {
     expect(RAW).not.toMatch(/\b(sk|rk)_(test|live)_[A-Za-z0-9]/);
     expect(RAW).not.toMatch(/whsec_[A-Za-z0-9]/);

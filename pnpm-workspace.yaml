@@ -28,6 +28,20 @@ overrides:
   # (rule.nodes === undefined guard). Drop this when Angular pins >= 0.5.5.
   beasties: 0.5.5
   'posthog-js>dompurify': ^3.4.17
+  # AECI-1933: miniflare 4.x and 5.x pin ws to exactly 8.21.0 and
+  # @cloudflare/vite-plugin 1.70.2 pins it to exactly 8.22.0. Both miss the
+  # fix for GHSA-37g9-w4hg-h9qr (pong memory exhaustion, fixed in 8.23.0).
+  # Dev tooling only. Drop these once miniflare and @cloudflare/vite-plugin
+  # pin ws >= 8.23.0.
+  'miniflare>ws': ^8.23.1
+  '@cloudflare/vite-plugin>ws': ^8.23.1
+  # AECI-1933: @flue/vite (apps/agent dev dep, every release through 2.3.1)
+  # declares agents ^0.20.1. agents 0.20.1 pins its @modelcontextprotocol/server
+  # peer to exactly 2.0.0, which misses GHSA-jm63-cq47-j5jp,
+  # GHSA-46jr-4wx8-v453 and GHSA-f897-62hf-6gxq (fixed in 2.3.0). This resolves
+  # the peer to the 2.3.1 that @angular/cli already installs. Drop it once
+  # @flue/vite accepts agents >= 0.34 (which pins server 2.4.0).
+  'agents>@modelcontextprotocol/server': ^2.3.1
 # AECI-1854: beasties 0.5.5 still drops any rule whose selector is wholly
 # `:where(...)` or `:is(...)`. Its normaliser strips pseudo-classes and the
 # selector becomes empty. Tailwind v4 writes space-*, divide-* and similar that

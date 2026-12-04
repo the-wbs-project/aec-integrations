@@ -12,7 +12,8 @@
  * The shell checks need a real admin session (`auth-session.ts`), and skip without
  * one, like `authed-console.spec.ts`.
  */
-import { type Page, expect, test } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { mintSessionCookies } from './auth-session';
 import { E2E_BASE_URL as BASE_URL } from './base-url';

@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 /**
  * AECI-2083: the listing-hidden banner (AECI-1238, `STAGE_2_VENDOR_PORTAL_SPEC.md`
@@ -8,19 +9,9 @@ import { expect, test, type Page } from '@playwright/test';
  * product tab the product banner. It runs on the preview for the reason
  * `preview-vendor-portal-nav.spec.ts` gives: no vendor session, no `/vendor/` path.
  *
- * Every request off the local stack is answered here: PostHog with an empty 200, the
- * rest aborted. Nothing is submitted.
+ * The shared fixture (`fixtures.ts`) keeps every request off the local stack. Nothing is submitted.
  */
 const PATH = '/preview/vendor-dashboard';
-
-test.beforeEach(async ({ context }) => {
-  await context.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.continue();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
-});
 
 async function axeSerious(page: Page) {
   const result = await new AxeBuilder({ page })

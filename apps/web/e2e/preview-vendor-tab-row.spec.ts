@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilAppStable, untilHydrated } from './hydration';
 
@@ -13,8 +14,8 @@ import { untilAppStable, untilHydrated } from './hydration';
  *     down then up, with no retry: a retry would hide exactly that failure.
  *   - A tab reached with Tab is scrolled fully into the row.
  *
- * Runs on the ungated preview (no session, no `/vendor/` path). Every request off the
- * local stack is answered here: PostHog with an empty 200, the rest aborted.
+ * Runs on the ungated preview (no session, no `/vendor/` path). The shared fixture
+ * (`fixtures.ts`) keeps every request off the local stack.
  */
 const PATH = '/preview/vendor-dashboard';
 
@@ -23,15 +24,10 @@ test.use({ viewport: { width: 390, height: 844 } });
 test.beforeEach(async ({ context }) => {
   // AECI_E2E_BLOCK_FONTS=1 aborts the web fonts, so the tabs render in the fallback face.
   // The spec must pass both ways: it never depends on where a tab edge falls by chance.
-  const blockFonts = process.env['AECI_E2E_BLOCK_FONTS'] === '1';
-  await context.route('**/*', (route) => {
-    const request = route.request();
-    const host = new URL(request.url()).hostname;
-    if (blockFonts && request.resourceType() === 'font') return route.abort();
-    if (host === 'localhost' || host === '127.0.0.1') return route.continue();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
+  if (process.env['AECI_E2E_BLOCK_FONTS'] !== '1') return;
+  await context.route('**/*', (route) =>
+    route.request().resourceType() === 'font' ? route.abort() : route.fallback(),
+  );
 });
 
 const row = (page: Page) => page.getByRole('navigation', { name: 'Portal sections' }).locator('ul');

@@ -44,6 +44,8 @@ const SHARED = join(REPO_ROOT, 'packages', 'shared');
 const FIXTURE_FILES = {
   webSource: { cwd: WEB, file: join(WEB, 'src/app/home/home-hero.ts') },
   webTest: { cwd: WEB, file: join(WEB, 'src/server/seo-headers.spec.ts') },
+  /** An e2e spec: it must take `test` from the shared fixture (AECI-1996). */
+  webE2e: { cwd: WEB, file: join(WEB, 'e2e/smoke.spec.ts') },
   apiSource: { cwd: API, file: join(API, 'src/index.ts') },
   apiTest: { cwd: API, file: join(API, 'src/routes/vendors.spec.ts') },
   // AECI-609 sole-writer tier: the one exempt file (AECI-1352's license module; the
@@ -94,7 +96,7 @@ const resolved: Record<Target, CoreRules> = {} as Record<Target, CoreRules>;
 beforeAll(async () => {
   for (const [name, { cwd, file }] of Object.entries(FIXTURE_FILES)) {
     const config = await new ESLint({ cwd }).calculateConfigForFile(file);
-    const rules = (config.rules ?? {}) as Linter.RulesRecord;
+    const rules = (config?.rules ?? {}) as Linter.RulesRecord;
     resolved[name as Target] = {
       'no-restricted-syntax': rules['no-restricted-syntax'],
       'no-restricted-imports': rules['no-restricted-imports'],
@@ -402,6 +404,30 @@ describe('the capability registry is zod-free by lint (AECI-610)', () => {
 
   it('permits the registry its own legitimate imports (it has none today)', () => {
     expect(lint('sharedRegistry', 'import { INDEX_ENTITIES } from "./algolia";')).toEqual([]);
+  });
+});
+
+describe('e2e specs take `test` from the shared fixture (AECI-1996)', () => {
+  it("rejects Playwright's own `test` and its browser launchers", () => {
+    expect(lint('webE2e', 'import { test } from "@playwright/test";').join()).toContain(
+      "from './fixtures'",
+    );
+    expect(lint('webE2e', 'import { chromium } from "@playwright/test";').join()).toContain(
+      "from './fixtures'",
+    );
+  });
+
+  it('permits the fixture and the rest of Playwright', () => {
+    // The bare Linter parses JavaScript, so a `type` import cannot be written here.
+    expect(lint('webE2e', 'import { expect, test } from "./fixtures";')).toEqual([]);
+    expect(lint('webE2e', 'import { devices, request } from "@playwright/test";')).toEqual([]);
+  });
+
+  it('keeps the shared constraint bans through the restate', () => {
+    expect(lint('webE2e', 'import { PrismaClient } from "@prisma/client";').length).toBeGreaterThan(
+      0,
+    );
+    expect(lint('webE2e', 'import "zone.js";').length).toBeGreaterThan(0);
   });
 });
 

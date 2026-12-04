@@ -454,6 +454,12 @@ export const AdminDataQualityCheckSchema = z.object({
   severity: z.enum(['error', 'warn', 'info']),
   count: z.number().int().nonnegative(),
   sample: z.array(z.string()),
+  /**
+   * AECI-1951: the admin page of each sample line, by index (`/admin/vendors/:id`,
+   * `/admin/dmca`, …), or `null` where the record has no admin page. Absent when the
+   * check links nothing, and on a result stored before the field existed.
+   */
+  sample_links: z.array(z.string().nullable()).optional(),
   note: z.string().optional(),
   skipped: z.boolean().optional(),
   error: z.string().optional(),

@@ -56,11 +56,12 @@ import {
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { mapWithConcurrency, WORKER_CONNECTION_LIMIT } from '@aeci/shared/concurrency';
 import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
-import { and, asc, count, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
-import { getDb } from '../db/client';
+import { getDb, type Db } from '../db/client';
+import { ONE_ROW } from '../lib/integration-claims';
 import { profiles, vendors, workflowInstances } from '../db/schema';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { submitCount } from '../posthog';
@@ -240,6 +241,20 @@ export function createBannedReviewersListHandler(
 
 // ─── PATCH /api/admin/reviewers/:id ────────────────────────────────────────────
 
+/**
+ * Aborts the batch when the guarded profile UPDATE before it matched no row
+ * (AECI-2356). The row was deleted (an operator erasure won the race) or moved to the
+ * target state (a double-click). Without it the batch would still write the audit
+ * row and move the `reviewer_ban` workflow, so a reinstate racing an erasure would
+ * reopen the erased account's closed ban. A seat's batch gets the same check from
+ * `seatRaceSentinels`.
+ */
+function profileUpdateMatchedSentinel(db: Db): BatchStmt {
+  return db
+    .select({ guard: sql`CASE WHEN changes() = 0 THEN json('ban-profile-unmatched') END` })
+    .from(ONE_ROW);
+}
+
 export function createBanReviewerHandler(
   dbFor: DbFactory = getDb,
   fetchEmails: FetchReviewerEmails = fetchAuthUserEmails,
@@ -406,7 +421,9 @@ export function createBanReviewerHandler(
           and(eq(profiles.id, id), ban ? isNull(profiles.bannedAt) : isNotNull(profiles.bannedAt)),
         ),
       // Straight after the profile UPDATE: a lost race rolls the batch back whole.
-      ...(handbackParams ? seatRaceSentinels(db, handbackParams.vendorId, planned) : []),
+      ...(handbackParams
+        ? seatRaceSentinels(db, handbackParams.vendorId, planned)
+        : [profileUpdateMatchedSentinel(db)]),
       auditInsert(db, auditEntry),
       existingWf
         ? db
@@ -465,6 +482,31 @@ export function createBanReviewerHandler(
     try {
       await db.batch(stmts as BatchTuple);
     } catch (error) {
+      // AECI-2356: first, did the profile itself move? Gone means an erasure won, and
+      // a changed ban state means another ban or reinstate did. Either way nothing
+      // was written, and the answer is the one the preload would give now.
+      let current: { bannedAt: string | null } | undefined;
+      try {
+        current = await db.query.profiles.findFirst({
+          columns: { bannedAt: true },
+          where: eq(profiles.id, id),
+        });
+      } catch {
+        // A failed re-read must not hide the batch's own error.
+        throw error;
+      }
+      if (!current) {
+        emitBanAction(c, payload.action, seatRole, 'invalid_state');
+        throw notFoundError('profile', { id });
+      }
+      if (ban ? current.bannedAt !== null : current.bannedAt === null) {
+        emitBanAction(c, payload.action, seatRole, 'invalid_state');
+        throw new ApiError(
+          422,
+          ApiErrorCode.INVALID_STATE_TRANSITION,
+          ban ? 'Reviewer is already banned.' : 'Reviewer is not banned.',
+        );
+      }
       // Every sentinel fails as "malformed JSON", so the error alone cannot say which
       // one fired. A re-read can: the pending set moved, or the seats did.
       if (rejectPending && isSeatsChangedError(error)) {

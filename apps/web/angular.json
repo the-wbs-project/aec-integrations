@@ -304,7 +304,8 @@
             "buildTarget": "web:build:development",
             "tsConfig": "tsconfig.component-spec.json",
             "include": ["src/**/*.component.spec.ts"],
-            "isolate": true
+            "isolate": true,
+            "runnerConfig": "vitest.component.config.ts"
           }
         }
       }

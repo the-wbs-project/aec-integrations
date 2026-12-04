@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { snapshotOpenD1Calls, withD1QueryLog } from './d1-query-log';
 
@@ -22,7 +22,7 @@ function sessionFor(statement: ReturnType<typeof nativeStatement>, batchResult: 
 }
 
 describe('withD1QueryLog', () => {
-  let log: ReturnType<typeof vi.spyOn>;
+  let log: MockInstance<typeof console.log>;
 
   const messages = () => log.mock.calls.map((c) => (c[0] as { message: string }).message);
   const finishLine = () =>

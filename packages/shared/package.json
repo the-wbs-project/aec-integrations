@@ -175,8 +175,9 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^3.2.4",
+    "@types/node": "^24.12.4",
+    "@vitest/coverage-v8": "^4.1.12",
     "typescript": "~5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   }
 }

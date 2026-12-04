@@ -259,40 +259,28 @@
     </div>
     }
 
+    <!-- AECI-1951: type-aheads, not pasted ids. Each writes its id into the draft. -->
     <div [class]="c.grid">
-      <div [class]="c.field">
-        <label for="admin-dmca-account" [class]="labelClass" i18n="@@admin.dmca.form.account"
-          >Account id</label
-        >
-        <p id="admin-dmca-account-hint" [class]="c.hint" i18n="@@admin.dmca.form.accountHint">
-          The account that posted the material or sent the counter-notice. Copy it from the
-          account's page. Leave it empty when there is none.
-        </p>
-        <input
-          id="admin-dmca-account"
-          type="text"
-          aria-describedby="admin-dmca-account-hint"
-          [value]="draft().account_id"
-          (input)="onText('account_id', $event)"
-          [class]="c.inputMono"
-        />
-      </div>
-      <div [class]="c.field">
-        <label for="admin-dmca-vendor" [class]="labelClass" i18n="@@admin.dmca.form.vendor"
-          >Vendor id</label
-        >
-        <p id="admin-dmca-vendor-hint" [class]="c.hint" i18n="@@admin.dmca.form.vendorHint">
-          Only when the material is a vendor's logo or screenshot.
-        </p>
-        <input
-          id="admin-dmca-vendor"
-          type="text"
-          aria-describedby="admin-dmca-vendor-hint"
-          [value]="draft().vendor_id"
-          (input)="onText('vendor_id', $event)"
-          [class]="c.inputMono"
-        />
-      </div>
+      <aec-admin-record-picker
+        inputId="admin-dmca-account"
+        kind="account"
+        [label]="accountLabel"
+        [hint]="accountHint"
+        [clearable]="true"
+        [value]="accountPick()"
+        (valueChange)="onPick('account_id', $event)"
+        (announce)="liveMessage.set($event)"
+      />
+      <aec-admin-record-picker
+        inputId="admin-dmca-vendor"
+        kind="vendor"
+        [label]="vendorLabel"
+        [hint]="vendorHint"
+        [clearable]="true"
+        [value]="vendorPick()"
+        (valueChange)="onPick('vendor_id', $event)"
+        (announce)="liveMessage.set($event)"
+      />
     </div>
 
     <div [class]="c.grid">

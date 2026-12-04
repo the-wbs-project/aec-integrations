@@ -5,7 +5,8 @@
  *
  *  1. **Open holds are listed with their scope, reason and matter**, and an empty list
  *     says the prune runs as the Privacy Policy describes.
- *  2. **Place needs a reason, and a vendor hold needs a vendor id.** A missing field is
+ *  2. **Place needs a reason, and a vendor hold needs a vendor** chosen in the type-ahead
+ *     (AECI-1951), never a pasted id. A missing field is
  *     marked invalid and nothing is sent. A valid form sends the body the API parses.
  *  3. **A global hold cannot be placed twice**: the radio is disabled while one is open.
  *  4. **Release needs a reason** and sends it. A refused write shows its reason as an alert.
@@ -25,6 +26,8 @@ import type {
 
 import { AdminLegalApi } from './admin-legal-api';
 import { AdminLitigationHolds, holdErrorMessage } from './litigation-holds';
+import { RECORD_PICKER_DEBOUNCE_MS } from '../console/record-picker';
+import { AdminVendorsApi } from '../vendors/admin-vendors-api';
 
 const hold = (over: Partial<LitigationHold> = {}): LitigationHold => ({
   id: 'h-1',
@@ -66,6 +69,18 @@ async function setup(
       provideZonelessChangeDetection(),
       provideRouter([]),
       { provide: AdminLegalApi, useValue: api },
+      // AECI-1951: the vendor type-ahead searches the admin vendor list.
+      {
+        provide: AdminVendorsApi,
+        useValue: {
+          listVendors: vi.fn(async () => ({
+            data: [{ id: 'v-1', company_name: 'Acme', slug: 'acme' }],
+            page: 1,
+            perPage: 10,
+            total: 1,
+          })),
+        },
+      },
     ],
   });
   const fixture = TestBed.createComponent(AdminLitigationHolds);
@@ -105,7 +120,23 @@ async function setup(
     await rerender();
     await rerender();
   };
-  return { el, api, click, buttonByText, type, submit, rerender };
+  /** AECI-1951: type the company name and choose it, as the operator does. */
+  const pickVendor = async () => {
+    const input = el.querySelector<HTMLInputElement>('#admin-hold-vendor');
+    if (!input) throw new Error('no vendor picker');
+    input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    input.value = 'Acme';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await rerender();
+    await new Promise((r) => setTimeout(r, RECORD_PICKER_DEBOUNCE_MS + 30));
+    await rerender();
+    const row = document.querySelector<HTMLElement>('[data-record-option]');
+    if (!row) throw new Error('no vendor option');
+    row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await rerender();
+  };
+  return { el, api, click, buttonByText, type, submit, rerender, pickVendor };
 }
 
 const EMPTY: LitigationHoldsResponse = {
@@ -131,7 +162,7 @@ describe('AdminLitigationHolds', () => {
     );
   });
 
-  it('refuses to place a vendor hold with no vendor id or reason, and sends nothing', async () => {
+  it('refuses to place a vendor hold with no vendor or reason, and sends nothing', async () => {
     const { el, api, buttonByText, submit } = await setup(EMPTY);
     buttonByText('Place a hold')?.click();
     await settle();
@@ -146,10 +177,10 @@ describe('AdminLitigationHolds', () => {
   });
 
   it('places a vendor hold with the body the API parses, then re-reads the list', async () => {
-    const { api, buttonByText, type, submit, rerender } = await setup(EMPTY);
+    const { pickVendor, api, buttonByText, type, submit, rerender } = await setup(EMPTY);
     buttonByText('Place a hold')?.click();
     await rerender();
-    await type('#admin-hold-vendor', '  v-1 ');
+    await pickVendor();
     await type('#admin-hold-reason', 'Demand letter');
     await type('#admin-hold-matter', 'AECI-9999');
     await submit('[data-testid="hold-place-form"]');
@@ -163,7 +194,7 @@ describe('AdminLitigationHolds', () => {
     expect(api.litigationHolds).toHaveBeenCalledTimes(2);
   });
 
-  it('places a global hold with no vendor id', async () => {
+  it('places a global hold with no vendor', async () => {
     const { api, el, buttonByText, type, submit, rerender } = await setup(EMPTY);
     buttonByText('Place a hold')?.click();
     await rerender();
@@ -194,7 +225,7 @@ describe('AdminLitigationHolds', () => {
   });
 
   it('shows a refused place as an alert', async () => {
-    const { el, buttonByText, type, submit, rerender } = await setup(EMPTY, {
+    const { pickVendor, el, buttonByText, type, submit, rerender } = await setup(EMPTY, {
       place: new HttpErrorResponse({
         status: 409,
         error: { error: { code: 'LITIGATION_HOLD_EXISTS', message: 'exists' } },
@@ -202,7 +233,7 @@ describe('AdminLitigationHolds', () => {
     });
     buttonByText('Place a hold')?.click();
     await rerender();
-    await type('#admin-hold-vendor', 'v-1');
+    await pickVendor();
     await type('#admin-hold-reason', 'Demand');
     await submit('[data-testid="hold-place-form"]');
 
@@ -264,7 +295,7 @@ describe('AdminLitigationHolds focus and buttons (AECI-2128)', () => {
   });
 
   it('Escape does nothing while a place is in flight', async () => {
-    const { el, api, click, type, submit, rerender } = await setup(EMPTY);
+    const { pickVendor, el, api, click, type, submit, rerender } = await setup(EMPTY);
     let resolve!: () => void;
     api.placeHold.mockImplementationOnce(
       () =>
@@ -273,7 +304,7 @@ describe('AdminLitigationHolds focus and buttons (AECI-2128)', () => {
         }),
     );
     await click('#admin-hold-place-open');
-    await type('#admin-hold-vendor', 'v-1');
+    await pickVendor();
     await type('#admin-hold-reason', 'Demand');
     await submit('[data-testid="hold-place-form"]');
     escape(el.querySelector('#admin-hold-reason'));
@@ -285,11 +316,11 @@ describe('AdminLitigationHolds focus and buttons (AECI-2128)', () => {
   });
 
   it('a refused place moves focus to its error', async () => {
-    const { el, click, type, submit } = await setup(EMPTY, {
+    const { pickVendor, el, click, type, submit } = await setup(EMPTY, {
       place: new HttpErrorResponse({ status: 429 }),
     });
     await click('#admin-hold-place-open');
-    await type('#admin-hold-vendor', 'v-1');
+    await pickVendor();
     await type('#admin-hold-reason', 'Demand');
     await submit('[data-testid="hold-place-form"]');
     expect(document.activeElement?.id).toBe('admin-hold-place-failed');
