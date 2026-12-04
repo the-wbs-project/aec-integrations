@@ -9,8 +9,8 @@ const cloudflareWorkersStub = fileURLToPath(
 // AECI-2336: `src/lib/business-days.ts` uses `Temporal`, which the Worker turns on with the
 // `temporal` compatibility flag. Node 24 keeps it behind a V8 flag, so the test workers get
 // that flag when the running Node lacks `Temporal`. Node 26 ships it and gets no flag. Not a
-// polyfill: the tests run V8's own implementation. Node 22's V8 has none, so this lane
-// needs Node 24 or later (`.nvmrc`).
+// polyfill: the tests run V8's own implementation. `engines` requires Node 24 or later
+// (`.nvmrc`), because Node 22's V8 has no `Temporal`.
 const temporalExecArgv = 'Temporal' in globalThis ? [] : ['--harmony-temporal'];
 
 export default defineConfig({
