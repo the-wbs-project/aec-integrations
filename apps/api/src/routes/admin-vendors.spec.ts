@@ -1868,6 +1868,22 @@ describe('POST /api/admin/vendors/:id/seats', () => {
     expect(seat.seatOwner).toBe(true);
   });
 
+  it('refuses an id an operator erased, writing nothing (422, AECI-2356)', async () => {
+    await t.db.insert(auditLog).values({
+      actorType: 'admin',
+      action: 'account.deleted',
+      entityType: 'profile',
+      entityId: SEAT_A,
+      metadata: { source: 'admin', operator_run: true },
+    });
+    const res = await provision(
+      VENDOR,
+      identity({ outcome: 'invited', userId: SEAT_A, email: CLAIMANT_EMAIL } as never),
+    );
+    expect(res.status).toBe(422);
+    expect(await t.db.select().from(profiles).where(eq(profiles.id, SEAT_A))).toEqual([]);
+  });
+
   it('grants NO license and never lights the badge — the whole point', async () => {
     // §8.9(2). This is the assertion the endpoint exists for; if it ever fails,
     // a connector vendor has been handed the paid `verified` status the carve-out says

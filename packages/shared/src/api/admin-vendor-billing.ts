@@ -70,6 +70,12 @@ export const AdminBillingAccountSchema = z.object({
    *  does (decision 16). */
   billing_email: z.string().nullable(),
   stripe_customer_id: z.string().nullable(),
+  /**
+   * AECI-1951: the customer's Stripe Dashboard page in this tier's account: live on
+   * production, the tier's sandbox elsewhere (`lib/stripe-dashboard.ts`). `null` with no
+   * customer. Defaulted for deploy skew: an older API reads as no link.
+   */
+  stripe_dashboard_url: z.string().nullable().default(null),
   created_at: z.string(),
   owner_seats: z.array(AdminBillingOwnerSeatSchema),
   /** `false`: the GoTrue lookup could not run, so a `null` seat email says nothing. */

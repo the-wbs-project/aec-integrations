@@ -37,6 +37,11 @@
  */
 
 import {
+  operatorErasedFence,
+  operatorErasedSeatError,
+  wasOperatorErased,
+} from '../lib/profile-provisioning';
+import {
   AdminVendorAuditQuerySchema,
   AdminVendorAuditResponseSchema,
   AdminVendorDetailSchema,
@@ -1402,6 +1407,11 @@ export function createProvisionSeatHandler(
     }
 
     const { userId, email } = resolution;
+    // AECI-2356: the same refusal as the claim grant, for the same reason.
+    if (await wasOperatorErased(db, userId)) {
+      emitSeatProvision(c, 'conflict');
+      throw operatorErasedSeatError();
+    }
 
     // `ClaimantProfileSnapshot` carries `{ id, role, vendorId, bannedAt }` and NOT
     // `seat_owner`, which both the idempotency check and the audit before-state
@@ -1512,6 +1522,10 @@ export function createProvisionSeatHandler(
       );
 
       const stmts: BatchStmt[] = [
+        // AECI-2356: the commit-time half of the operator-erased refusal above. It fires
+        // only when an erasure lands between that read and this batch. Like every
+        // sentinel it surfaces as the route's race error, and a retry gets the 422.
+        operatorErasedFence(db, userId),
         ...batch.stmts,
         // AECI-1415 (ADR 0042): an owner seat makes the vendor owned, as the claim
         // approval does. Guarded on `owned_at IS NULL`: an owned vendor is untouched.

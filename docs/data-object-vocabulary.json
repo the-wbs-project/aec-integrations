@@ -283,6 +283,23 @@
       "aliases": ["Submittal", "Submittal Package", "Shop Drawings", "Product Data", "Samples"]
     },
     {
+      "slug": "correspondence",
+      "name": "Correspondence & Transmittals",
+      "description": "Formal project correspondence and document transmittals logged against a project, as distinct from everyday email.",
+      "display_order": 125,
+      "aliases": [
+        "Correspondence",
+        "Project Correspondence",
+        "Transmittals",
+        "Transmittal",
+        "Document Transmittals",
+        "Project Mail",
+        "Mail Register",
+        "Correspondence Register",
+        "Letters"
+      ]
+    },
+    {
       "slug": "meetings",
       "name": "Meetings & Minutes",
       "description": "Project meetings and their minutes, agendas, and action items.",
@@ -323,6 +340,32 @@
       "description": "Punch / snag lists tracking deficiencies to close out.",
       "display_order": 170,
       "aliases": ["Punch List", "Punchlist", "Snag List", "Snags", "Deficiency List", "Punch Items"]
+    },
+    {
+      "slug": "materials",
+      "name": "Materials & Inventory",
+      "description": "Material lists, bills of materials, stock and parts inventory, supplier catalogs and deliveries, as distinct from the purchase orders that buy them.",
+      "display_order": 175,
+      "aliases": [
+        "Material",
+        "Inventory",
+        "Stock",
+        "Stock Items",
+        "Material Lists",
+        "Material List",
+        "Bill of Materials",
+        "Bills of Materials",
+        "BOM",
+        "Parts Inventory",
+        "Spare Parts",
+        "Product Catalog",
+        "Price Lists",
+        "Price Book",
+        "Material Deliveries",
+        "Materials Deliveries",
+        "Deliveries",
+        "Delivery Tickets"
+      ]
     },
     {
       "slug": "time-labor",
@@ -412,6 +455,24 @@
         "W-9",
         "Subcontractor Compliance",
         "Compliance Codes"
+      ]
+    },
+    {
+      "slug": "work-orders",
+      "name": "Work Orders",
+      "description": "Maintenance and service work orders and requests tracked to completion, as distinct from punch items at closeout.",
+      "display_order": 220,
+      "aliases": [
+        "Work Order",
+        "WO",
+        "Maintenance Work Orders",
+        "Service Work Orders",
+        "Maintenance Requests",
+        "Maintenance Request",
+        "Service Requests",
+        "Service Request",
+        "Preventive Maintenance",
+        "PM Work Orders"
       ]
     }
   ]

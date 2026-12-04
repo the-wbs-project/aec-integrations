@@ -52,10 +52,11 @@ The list is **closed and frozen**. This is a deliberate constraint, not an overs
 - **`slug` is the immutable identity key.** Once a term ships, its `slug` never changes (renaming a
   slug would orphan existing claims). `name`, `description`, and `aliases` **may** be edited freely —
   they are presentation/matching metadata, not identity.
-- **Four terms that confirmed staff held out** of the closed set must clear this same bar to be
-  added: `transmittals`, `materials-deliveries`, `safety-incidents`, and `forms` (Forms /
-  Checklists) were considered and **deliberately excluded** from the Stage 1.5 freeze. A fifth,
-  `issues`, was held out with them and cleared the bar in 2026-12 (§2.2).
+- **Two terms that confirmed staff held out** of the closed set must clear this same bar to be
+  added: `safety-incidents` and `forms` (Forms / Checklists) were considered and **deliberately
+  excluded** from the Stage 1.5 freeze. Three more were held out with them and have since been
+  admitted: `issues` in 2026-12 (§2.2), and `transmittals` and `materials-deliveries` under the
+  wider slugs `correspondence` and `materials` (§2.3).
 - **Since AECI-606 the closure is visible to vendors as an exhaustive picker**, not only enforced
   server-side on free text. A vendor whose flow the list cannot express has **no in-product escape
   hatch** — the remedy is the vocabulary-change PR above, and the UI must never imply the vendor can
@@ -128,6 +129,52 @@ estimates → bids, and schedules → issues → RFIs. Nothing was renumbered. A
 `safeSlugify` across all 30 terms: no key resolves to two terms. That check is now a test
 (`apps/api/src/test/d1.spec.ts`), so the next expansion cannot skip it.
 
+### 2.3 Expansion, 2026-12 — 30 terms → 33 (AECI-2351)
+
+Three terms were added: `correspondence`, `materials` and `work-orders`. Chris ruled on 2026-12-03:
+
+1. **Generic office data stays out.** Email, chat, calendar events, tasks, identity accounts and
+   customer warehouse tables are not data objects. They move through every generic connector and
+   say nothing about construction. A Gmail or Outlook row whose payload is ordinary email gets no
+   claim.
+2. **The two held-out terms merge into wider ones.** `transmittals` became `correspondence`
+   (Correspondence & Transmittals). `materials-deliveries` became `materials` (Materials &
+   Inventory). Neither held-out slug ever shipped, so nothing was renamed.
+3. **Customers & Leads was considered and left out.** It would pull the vocabulary toward
+   residential service work. Rows that move customer records keep the claims they have.
+
+The evidence came from the review app's notes, read through the `aeci-review` MCP read tools on
+2026-12-03. Every integration row, every claim and the notes on 1,705 of 1,765 products were read.
+Curators had logged the missing nouns there. Rows were counted when their own description or notes
+name the object.
+
+| Term | Rows naming it | Live | With no claims |
+|---|---:|---:|---:|
+| `work-orders` | 47 | 16 | 12 |
+| `materials` | 97 | 39 | 19 |
+| `correspondence` | 17 | 15 | 4 |
+
+The boundaries the descriptions encode:
+
+- **`correspondence` vs `documents`:** correspondence is a managed project record, such as an
+  Aconex mail register entry, a Procore correspondence item or a transmittal. A raw email filed
+  into a document store stays `documents`.
+- **`materials` vs `commitments`:** the purchase order that buys material stays `commitments`. The
+  material itself is `materials`: the material list or bill of materials, stock and parts
+  inventory, a supplier's catalog and prices, and the delivery. A roofing supplier row that takes
+  an order and returns catalog prices claims both. Render textures and visual material libraries
+  are not construction materials.
+- **`work-orders` vs `punch-lists`:** a punch item is a closeout deficiency on a project. A work
+  order is maintenance or service work, usually on an asset in operation.
+
+Two logged gaps turned out to be covered already. Lien waivers are an alias of
+`compliance-documents`. Expenses and item receipts are aliases of `job-costs`. Those rows need
+re-claiming, not a new term.
+
+They took 125, 175 and a new slot at 220. Lanes read submittals → correspondence → meetings,
+punch lists → materials → time and labor → equipment, and the records group ends with work orders.
+Nothing was renumbered. The alias collision test passes across all 33 terms.
+
 ## 3. How `aliases` is used
 
 `aliases` is **new to this vocabulary** — none of the sibling taxonomy tables carry it. It is a list
@@ -148,15 +195,16 @@ curation strings ("ITB", "P6", "AP") rather than translatable copy. Contrast `ta
 aliases *are* dual-purpose (`TRADES_VOCABULARY.md` §"Aliases"); the difference is that only this
 vocabulary is rendered to vendors as a closed list.
 
-## 4. The frozen vocabulary (30 terms)
+## 4. The frozen vocabulary (33 terms)
 
 `display_order` runs in tens, slugs are kebab-case, names are Title Case with `&` for combined
 terms — matching the `taxonomy_*` convention. The "starter 18" from AECI-287, plus the two
 confirmed additions (`commitments`, `meetings`), plus the **seven added 2026-09-06** (see §2.1),
-plus the **three added 2026-12** (see §2.2).
+plus the **three added for AECI-2335** (see §2.2), plus the **three added for AECI-2351**
+(see §2.3).
 
 Those seven took the **gaps** — 5, 55, 85, 95, 185, 205, 210 — which is exactly what "room to
-insert" was reserved for. The 2026-12 three took 25, 35 and 105. **Nothing existing was renumbered**, and nothing existing may be: a term's
+insert" was reserved for. The AECI-2335 three took 25, 35 and 105. The AECI-2351 three took 125, 175 and 220. **Nothing existing was renumbered**, and nothing existing may be: a term's
 `display_order` is presentation metadata, but shifting one silently reorders every claim lane on
 every product-PAIR page. Insert into a gap or open a new one at the end.
 
@@ -181,17 +229,20 @@ every product-PAIR page. Insert into a gap or open a new one at the end.
 | 105 | `issues` | Issues & Observations | Coordination and field issues tracked to closure, as distinct from RFIs, punch items and inspections. | Issue, Coordination Issues, Clash, Clashes, Clash Issues, BCF, BCF Topics, Observation, Observations, Field Issues, Issue Tracking |
 | 110 | `rfis` | RFIs | Requests for Information and their responses. | RFI, Requests for Information, Request for Information, Information Requests |
 | 120 | `submittals` | Submittals | Submittal packages (shop drawings, product data, samples) and their review. | Submittal, Submittal Package, Shop Drawings, Product Data, Samples |
+| 125 | `correspondence` | Correspondence & Transmittals | Formal project correspondence and document transmittals logged against a project, as distinct from everyday email. | Correspondence, Project Correspondence, Transmittals, Transmittal, Document Transmittals, Project Mail, Mail Register, Correspondence Register, Letters |
 | 130 | `meetings` | Meetings & Minutes | Project meetings and their minutes, agendas, and action items. | Meeting, Meeting Minutes, Minutes, Meeting Notes, Meeting Agenda, Agendas |
 | 140 | `daily-logs` | Daily Logs | Daily field logs / site diaries (manpower, weather, progress). | Daily Log, Field Logs, Daily Reports, Site Diary, Field Reports |
 | 150 | `photos` | Photos | Site and progress photos. | Photo, Site Photos, Progress Photos, Images, Field Photos |
 | 160 | `inspections` | Inspections | Quality and field inspections and their results. | Inspection, Quality Inspections, Field Inspections, QA/QC Inspections |
 | 170 | `punch-lists` | Punch Lists | Punch / snag lists tracking deficiencies to close out. | Punch List, Punchlist, Snag List, Snags, Deficiency List, Punch Items |
+| 175 | `materials` | Materials & Inventory | Material lists, bills of materials, stock and parts inventory, supplier catalogs and deliveries, as distinct from the purchase orders that buy them. | Material, Inventory, Stock, Stock Items, Material Lists, Material List, Bill of Materials, Bills of Materials, BOM, Parts Inventory, Spare Parts, Product Catalog, Price Lists, Price Book, Material Deliveries, Materials Deliveries, Deliveries, Delivery Tickets |
 | 180 | `time-labor` | Time & Labor | Timesheets and labor hours. | Timesheets, Timesheet, Labor, Time Tracking, Timecards, Crew Hours, Manpower |
 | 185 | `equipment` | Equipment & Assets | Owned and rented equipment, plant, and tracked assets. | Equipments, Assets, Asset, Fleet, Plant, Machinery, Equipment Tracking, Asset Tracking, EM Equipment |
 | 190 | `documents` | Documents | General project documents and files under document management. | Document, Files, Project Documents, Document Management, Attachments |
 | 200 | `directory-contacts` | Directory & Contacts | The project / company directory of people and companies. | Directory, Contacts, Contact, Company Directory, Project Directory, People, Companies |
 | 205 | `employees` | Employees & Payroll | Employee master records and payroll data, as distinct from the project contact directory. | Employee, Payroll, Employee Records, Personnel, Workers, Crew, Human Resources, HR, Payroll Records, PR Employees |
 | 210 | `compliance-documents` | Compliance Documents | Insurance certificates, lien waivers, W-9s, and other vendor compliance documents tracked against a contract. | Compliance, Vendor Compliance, Vendor Compliances, Insurance Certificates, Certificates of Insurance, COI, Lien Waivers, W-9, Subcontractor Compliance, Compliance Codes |
+| 220 | `work-orders` | Work Orders | Maintenance and service work orders and requests tracked to completion, as distinct from punch items at closeout. | Work Order, WO, Maintenance Work Orders, Service Work Orders, Maintenance Requests, Maintenance Request, Service Requests, Service Request, Preventive Maintenance, PM Work Orders |
 
 ### 4.1 `display_order` is a *reading* order — the picker sorts alphabetically
 
@@ -212,7 +263,7 @@ identical.
   integration this is.
 - A **picker is searched.** The vendor arrives already knowing they want "Submittals". The picker
   is a native `<select>` (since 2026-09-17; it was an `AecSelect` combobox before). Scanning its open
-  list in an unfamiliar semantic order is a 30-item linear search with no anchor.
+  list in an unfamiliar semantic order is a 33-item linear search with no anchor.
 
 Two properties of that divergence matter to anyone editing it. It is **client-side only** — the wire
 order is unchanged and still pinned by `apps/api/src/routes/vendor-data-objects.spec.ts`, so a
@@ -235,7 +286,7 @@ When I8 / AECI-290 materialise this list, mirror the existing taxonomy pattern
   this file or the JSON mirror — they are derived from the `slug`.
 - **Idempotent UPSERT keyed on `slug`** (`ON CONFLICT(slug) DO UPDATE`) — re-seeding updates
   `name` / `description` / `display_order` / `aliases` in place; it never deletes.
-- **`display_order`** carried through verbatim (5, 10, 20, 25, … 205, 210) — including the
+- **`display_order`** carried through verbatim (5, 10, 20, 25, … 210, 220) — including the
   in-gap values, which are meaningful, not placeholders.
 
 ## 6. Keeping the mirror in sync
@@ -247,7 +298,7 @@ then the JSON**, never the reverse. A row in §4 ⇔ an object in `terms`: same 
 `description`, `display_order`, and `aliases`.
 
 **There is no generator.** The table, the JSON mirror and `apps/api/seed/data-objects.sql` are
-hand-edited in lockstep; the `seed/data-objects.sql materialises exactly the 30-term vocabulary`
+hand-edited in lockstep; the `seed/data-objects.sql materialises exactly the 33-term vocabulary`
 test in `apps/api/src/test/d1.spec.ts` is what enforces that the seed and the JSON agree (it applies
 the seed to a migrated DB and diffs the slugs). It compares **slugs only** — a `name`,
 `description`, `display_order` or `aliases` edit applied to one file and not the others will not

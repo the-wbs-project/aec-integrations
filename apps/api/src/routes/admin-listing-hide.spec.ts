@@ -459,7 +459,7 @@ describe('POST /api/admin/vendors/:id/restore', () => {
       where: eq(listingHides.id, shared.hiddenHideId!),
     });
     expect(rehomed).toMatchObject({ parentId: bHide.body.hide.id, restoredAt: null });
-    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [] });
+    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [], links: [] });
 
     await restoreVendor(VENDOR_B);
     expect(await product(P_SHARED)).toMatchObject({ hiddenAt: null, hiddenHideId: null });
@@ -511,7 +511,7 @@ describe('POST /api/admin/vendors/:id/restore', () => {
     for (const id of [P_REVIT, P_SHARED]) {
       expect(await product(id)).toMatchObject({ hiddenAt: null, hiddenHideId: null });
     }
-    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [] });
+    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [], links: [] });
   });
 
   it('aborts a restore whose hide gained a re-homed child after the read', async () => {
@@ -533,7 +533,7 @@ describe('POST /api/admin/vendors/:id/restore', () => {
     for (const id of [P_MICRO, P_SHARED]) {
       expect(await product(id)).toMatchObject({ hiddenAt: null, hiddenHideId: null });
     }
-    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [] });
+    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [], links: [] });
   });
 
   it('aborts a restore when a co-owner of a child was hidden after the read', async () => {
@@ -550,7 +550,7 @@ describe('POST /api/admin/vendors/:id/restore', () => {
     expect((await restoreVendor(VENDOR_A)).status).toBe(200);
     // The retry re-homes Shared under Bentley's hide.
     expect((await product(P_SHARED)).hiddenAt).not.toBeNull();
-    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [] });
+    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [], links: [] });
   });
 });
 
@@ -636,16 +636,18 @@ describe('the reads of the hide state', () => {
 describe('product_live_under_hidden_vendor (data quality)', () => {
   it('is clean after a hide, and flags a product a race left on the public site', async () => {
     await hideVendor();
-    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [] });
+    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [], links: [] });
     await t.db
       .update(products)
       .set({ hiddenAt: null, hiddenHideId: null })
       .where(and(eq(products.id, P_REVIT)));
     const finding = await checkProductLiveUnderHiddenVendor(t.db);
     expect(finding.lines).toEqual(['Revit (revit) under hidden vendor autodesk']);
+    // AECI-1951: the hidden vendor's page, where Listing visibility restores it.
+    expect(finding.links).toEqual([expect.stringMatching(/^\/admin\/vendors\/.+/)]);
     // A clean seed has no hidden vendor at all.
     const fresh = await makeTestDb();
-    expect(await checkProductLiveUnderHiddenVendor(fresh.db)).toEqual({ lines: [] });
+    expect(await checkProductLiveUnderHiddenVendor(fresh.db)).toEqual({ lines: [], links: [] });
     fresh.dispose();
     expect(await t.db.select().from(vendors).where(isNull(vendors.hiddenAt))).toHaveLength(1);
   });
@@ -654,7 +656,7 @@ describe('product_live_under_hidden_vendor (data quality)', () => {
     await hideVendor(VENDOR_A);
     const bHide = await hideVendor(VENDOR_B);
     await restoreVendor(VENDOR_A);
-    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [] });
+    expect(await checkProductLiveUnderHiddenVendor(t.db)).toEqual({ lines: [], links: [] });
     // Bentley comes back by hand, without its child rows: the state a lost race
     // with no sentinel would have left.
     t.raw
@@ -668,5 +670,7 @@ describe('product_live_under_hidden_vendor (data quality)', () => {
       'MicroStation (microstation) still hidden by a restored hide',
       'Shared (shared) still hidden by a restored hide',
     ]);
+    // An orphan row names no vendor to open.
+    expect(finding.links).toEqual([null, null]);
   });
 });

@@ -25,6 +25,7 @@ import { AecButton } from '../../shared/button/button';
 import { AecFormSubmit } from '../../shared/form-field/form-submit';
 import { FIELD_LABEL_CLASS } from '../../shared/form-field/form-field-classes';
 import { CONSOLE_LABEL_CLASS } from '../console/console-table';
+import { AdminRecordPicker, type AdminRecordOption } from '../console/record-picker';
 import { LEGAL_CLASSES } from './legal-classes';
 
 /** The message for a failed hold write, in plain words. */
@@ -68,7 +69,7 @@ type Load =
  */
 @Component({
   selector: 'aec-admin-litigation-holds',
-  imports: [AecButton, AecFormSubmit, DatePipe, RouterLink],
+  imports: [AdminRecordPicker, AecButton, AecFormSubmit, DatePipe, RouterLink],
   host: { class: 'block' },
   templateUrl: './litigation-holds.html',
 })
@@ -100,7 +101,11 @@ export class AdminLitigationHolds {
   // ── Place form ─────────────────────────────────────────────────────────────
   protected readonly placeOpen = signal(false);
   protected readonly scope = signal<LitigationHoldScope>('vendor');
-  protected readonly vendorId = signal('');
+  /** AECI-1951: the vendor chosen in the type-ahead, not a pasted id. */
+  protected readonly vendor = signal<AdminRecordOption | null>(null);
+  protected readonly vendorLabel = $localize`:@@admin.legal.holds.place.vendorPicker:Vendor (required)`;
+  protected readonly vendorHint = $localize`:@@admin.legal.holds.place.vendorPickerHint:Type the company name, then choose it from the list.`;
+  protected readonly vendorRequired = $localize`:@@admin.legal.holds.place.vendorPickerRequired:Choose the vendor.`;
   protected readonly reason = signal('');
   protected readonly matter = signal('');
   protected readonly placeShowErrors = signal(false);
@@ -157,7 +162,7 @@ export class AdminLitigationHolds {
 
   protected openPlace(): void {
     this.scope.set('vendor');
-    this.vendorId.set('');
+    this.vendor.set(null);
     this.reason.set('');
     this.matter.set('');
     this.placeShowErrors.set(false);
@@ -180,7 +185,7 @@ export class AdminLitigationHolds {
   }
 
   protected vendorMissing(): boolean {
-    return this.scope() === 'vendor' && !this.vendorId().trim();
+    return this.scope() === 'vendor' && !this.vendor();
   }
 
   protected async submitPlace(): Promise<void> {
@@ -197,7 +202,7 @@ export class AdminLitigationHolds {
       const scope = this.scope();
       await this.api.placeHold({
         scope,
-        vendor_id: scope === 'vendor' ? this.vendorId().trim() : null,
+        vendor_id: scope === 'vendor' ? (this.vendor()?.id ?? null) : null,
         reason,
         matter_reference: this.matter().trim() || null,
       });

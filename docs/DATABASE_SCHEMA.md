@@ -915,7 +915,7 @@ create index taxonomy_data_objects_slug_idx on taxonomy_data_objects(slug);
 ```
 
 - **D1 specifics.** `id` is `TEXT` (deterministic UUIDv5 of the `slug`); `aliases` is `TEXT` in JSON mode (a JSON array of strings). Seeded from `apps/api/seed/data-objects.sql` (idempotent `ON CONFLICT(slug) DO UPDATE`, applied to every env).
-- **Source of truth** for the vocabulary is `docs/DATA_OBJECT_VOCABULARY.md` (§4) / its hand-maintained mirror `docs/data-object-vocabulary.json` — a frozen, closed 30-term list (20 at Stage 1.5; seven added 2026-09-06, AECI-793; three added 2026-12, AECI-2335).
+- **Source of truth** for the vocabulary is `docs/DATA_OBJECT_VOCABULARY.md` (§4) / its hand-maintained mirror `docs/data-object-vocabulary.json` — a frozen, closed 33-term list (20 at Stage 1.5; seven added 2026-09-06, AECI-793; three added 2026-12 for AECI-2335 and three for AECI-2351).
 - **`aliases`** is resolver metadata: the promote ingest (AECI-297) resolves a claim's `dataObject` find-only by slug **then** alias (`STAGE_1_5_SPEC.md` §6.2). It never drives ranking or display.
 
 ---
@@ -3475,8 +3475,9 @@ create unique index terms_acceptances_profile_document_version_key
   `profile_id`, and the latest `account.deleted` audit row for that profile (`entity_type =
   'profile'`, `entity_id` = the profile id) is six calendar years old. Ruling 1: that audit row
   dates the end of the account, so the table has no end-date column. `DELETE /api/account`
-  writes it in the batch that deletes the profile, and that is the only path that deletes a
-  profile. A profile that exists again keeps its rows. Ruling 2: a row whose profile is gone with
+  writes it in the batch that deletes the profile. The operator erasure
+  (`POST /api/admin/users/:id/erase`, AECI-2356) runs the same batch and writes the same row. Those
+  are the only paths that delete a profile. A profile that exists again keeps its rows. Ruling 2: a row whose profile is gone with
   no `account.deleted` row is kept, and the `acceptance_without_retention_date` data-quality
   check counts it. In the same batch, after the row delete, the prune deletes its
   `terms.accepted` row (`entity_id` = the acceptance id), every `terms.evidence_removed` row
@@ -5346,7 +5347,10 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
 - The 05:00 analytics digest: the reported day and the prior day, read in
   `collectAnalyticsMetrics` (AECI-1346). The overview takes the day from the same read, so the two
   surfaces cannot differ.
-- The 05:00 analytics digest only: the day's top Unresolved clients (`readTopUnresolvedClients`,
+- The 05:00 analytics digest only (AECI-2364, 2026-12-03: the job still runs these reads, but the
+  email prints only the alert sentence for a row above 5%, and `job_runs.detail` keeps the counts.
+  The email's own table also reads `readClassificationSeries` for 30-day windows): the day's top
+  Unresolved clients (`readTopUnresolvedClients`,
   AECI-1579), and the same population grouped by `user_agent_hash` alone across networks
   (`readTopUnresolvedIdentities`, AECI-1644), and the same population grouped by each identity's
   main network (`readTopUnresolvedNetworkGroups`, AECI-1647). Each joins `page_views` for one day

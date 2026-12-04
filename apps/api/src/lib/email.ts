@@ -5834,6 +5834,108 @@ export function sendProductRequestDecidedEmail(
   });
 }
 
+/**
+ * What AECi tells the person who sent a correction (AECI-1948). `note` is the
+ * operator's text: the optional note on a resolve, the reason on a reject. It is
+ * written for the sender and is never an internal note.
+ *
+ * Built so AECI-1195's reply box can reuse it: that issue adds a `reply` variant here
+ * and its own registry id, chosen at the `template:` below, and keeps the rest.
+ */
+export type CorrectionReply =
+  | { kind: 'resolved'; note: string | null }
+  | { kind: 'rejected'; note: string | null };
+
+export interface CorrectionReplyEmail {
+  /** The address typed on the correction form (`vendor_requests.submitter_email`). */
+  to: string;
+  requestId: string;
+  /** The listing the correction was about, with its public path (`/products/{slug}`).
+   *  `null` when the row is gone: the email then names no listing and has no button. */
+  listing: { name: string; path: string } | null;
+  /** When the correction was sent (`vendor_requests.created_at`). */
+  sentAt: string;
+  reply: CorrectionReply;
+  /** `correction-decided:{requestId}`. The caller owns it. */
+  dedupeKey: string;
+}
+
+/**
+ * `correction-decided` (AECI-1948, `ADMIN_PANEL_SPEC.md` §5.17b): tells the person who
+ * sent a correction what AECi decided, with the operator's note when one was written.
+ *
+ *   - `resolved`: "We reviewed your correction to {listing}, sent on {date}, and
+ *     closed it." and "Our note: …" when there is one.
+ *   - `rejected`: "… and did not change the listing." and "Our reason: …" when there
+ *     is one.
+ *
+ * Reply-to is `SUPPORT_EMAIL`, so an answer reaches the support inbox, and only then
+ * does the email invite one. CTA "View the listing" when `PUBLIC_SITE_URL` is set and
+ * the listing still exists. The listing name and the note are escaped.
+ */
+export function sendCorrectionReplyEmail(
+  c: EmailContext,
+  opts: CorrectionReplyEmail,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const support = c.env.SUPPORT_EMAIL?.trim();
+  const { reply, listing } = opts;
+  const sentOn = new Date(opts.sentAt).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+  const what = listing ? `your correction to ${listing.name}` : 'the correction you sent us';
+  const whatHtml = listing
+    ? `your correction to <strong>${escapeHtml(listing.name)}</strong>`
+    : 'the correction you sent us';
+  const outcome = reply.kind === 'resolved' ? 'and closed it.' : 'and did not change the listing.';
+  const lead = `We reviewed ${what}, sent on ${sentOn}, ${outcome}`;
+  const leadHtml = `We reviewed ${whatHtml}, sent on ${sentOn}, ${outcome}`;
+  const label = reply.kind === 'resolved' ? 'Our note' : 'Our reason';
+  const text = [lead];
+  const html = [leadHtml];
+  if (reply.note) {
+    text.push(`${label}: ${reply.note}`);
+    html.push(`${label}: <em>${escapeHtml(reply.note)}</em>`);
+  }
+  if (support) {
+    const ask =
+      reply.kind === 'resolved'
+        ? 'If you have a question, reply to this email.'
+        : 'If you have a public source we have not seen, reply to this email.';
+    text.push(ask);
+    html.push(ask);
+  }
+  const name = listing ? subjectSafe(listing.name) : null;
+  const subject =
+    reply.kind === 'resolved'
+      ? name
+        ? `We reviewed your correction to ${name}`
+        : 'We reviewed your correction'
+      : name
+        ? `We did not change ${name} on AEC Integrations`
+        : 'We did not make your correction on AEC Integrations';
+  const heading =
+    reply.kind === 'resolved' ? 'We reviewed your correction' : 'We did not make your correction';
+  const url = base && listing ? `${base}${listing.path}` : null;
+  const shared = (link: LinkTagger) => ({
+    preheader: lead,
+    heading,
+    ...(url ? { cta: { label: 'View the listing', url: link(url) } } : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: opts.to,
+    template: 'correction-decided',
+    subject,
+    render: (link) => houseBody(shared(link), text, html),
+    dedupeKey: opts.dedupeKey,
+    entity: { type: 'vendor_request', id: opts.requestId },
+    ...(support ? { replyTo: support } : {}),
+  });
+}
+
 // ─── Low-level transport ───────────────────────────────────────────────────────────
 // Used by the two cron digests (`scheduled.ts`). Dependency-free with an injectable
 // fetch/logger. It holds no ExecutionContext, so it emits no metric itself: each digest

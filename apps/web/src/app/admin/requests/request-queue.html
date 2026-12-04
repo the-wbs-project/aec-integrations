@@ -18,10 +18,12 @@
     Correction requests
   </h2>
 
-  <!-- AECI-1950: the page's one tab set. Accepted is Resolved, Declined is Rejected. -->
+  <!-- AECI-1950: the page's one tab set. Accepted is Resolved, Declined is Rejected.
+       AECI-1948: corrections alone add In review, the status the Linear webhook sets. -->
   <aec-request-status-tabs
     labelId="admin-requests-status-label"
     [value]="tab()"
+    [inReview]="true"
     (changed)="setTab($event)"
   />
 
@@ -86,11 +88,36 @@
               (toggled)="toggleRow(r.id)"
             />
           </td>
-          <th scope="row" [id]="'request-' + r.id + '-target'" [class]="t.rowHead">
-            @if (targetRouterLink(r); as link) {
-            <a [routerLink]="link" [class]="t.link">{{ r.target?.name }}</a>
+          <th scope="row" [class]="t.rowHead">
+            <!-- AECI-1948: the admin vendor page, at Field corrections, where the fix is made. -->
+            @if (adminRecordLink(r); as link) {
+            <!-- The id names the listing for the decision buttons, so it sits on the name
+                 alone, not on the vendor and review-app lines below it. -->
+            <a
+              [id]="'request-' + r.id + '-target'"
+              [routerLink]="link"
+              [fragment]="fieldCorrectionsFragment"
+              [class]="t.link"
+              data-testid="request-admin-link"
+              >{{ r.target?.name }}</a
+            >
+            @if (r.target_type === 'product' && r.record_vendor; as vendor) {
+            <span [class]="t.sub" data-testid="request-record-vendor">
+              <span i18n="@@admin.requests.meta.recordVendor">Vendor</span>&ngsp;{{ vendor.name }}
+            </span>
+            } } @else if (r.target) {
+            <span [id]="'request-' + r.id + '-target'">{{ r.target.name }}</span>
             } @else {
-            <span class="text-(--text-secondary)">{{ targetFallbackLabel(r.target_type) }}</span>
+            <span [id]="'request-' + r.id + '-target'" class="text-(--text-secondary)"
+              >{{ targetFallbackLabel(r.target_type) }}</span
+            >
+            } @if (heldByAeci(r)) {
+            <span
+              [class]="t.sub"
+              data-testid="request-held-by-aeci"
+              i18n="@@admin.requests.heldByAeci"
+              >AEC Integrations holds this record. Make the fix in the review app.</span
+            >
             }
             <!-- AECI-1828: a correction sent from an empty pair page names both products. -->
             @if (r.pair_product; as pair) {
@@ -163,7 +190,7 @@
                     filter (AECI-922) — it was claim-only signalling, and a correction
                     identifies nobody, so it has no claimant domain to match.
                   -->
-                  @if (r.linear_issue_id || r.source_url) {
+                  @if (r.linear_issue_id || r.source_url || r.target) {
                   <p class="flex flex-wrap items-center gap-x-6 gap-y-2 text-t-14">
                     @if (r.linear_issue_id) { @if (r.linear_issue_url) {
                     <!-- AECI-261: the issue permalink is persisted, so this is a real deep link. -->
@@ -189,6 +216,14 @@
                       [class]="inlineLinkClass"
                       ><span i18n="@@admin.requests.sourceUrl">Source link</span> <aec-new-tab-icon
                     /></a>
+                    } @if (publicLink(r); as link) {
+                    <!-- AECI-1948: the public page, now the card opens the admin record. -->
+                    <a
+                      [routerLink]="link"
+                      [class]="inlineLinkClass"
+                      data-testid="request-public-link"
+                      ><span i18n="@@admin.requests.publicPage">Public page</span></a
+                    >
                     }
                   </p>
                   }

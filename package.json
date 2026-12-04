@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "engines": {
-    "node": "^22.22.3 || ^24.15.0 || >=26.0.0"
+    "node": "^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "postinstall": "pnpm --filter @aeci/api --filter @aeci/web run cf-typegen",
@@ -29,7 +29,7 @@
     "db:seed:local": "pnpm --filter @aeci/api run db:seed:local",
     "build": "pnpm -r --if-present run build",
     "build:web": "pnpm --filter @aeci/web build",
-    "lint": "node scripts/check-agents-md-size.mjs && node scripts/check-conflict-markers.mjs && pnpm run docs:notifications:check && node scripts/check-alert-runbook-pointers.mjs && pnpm -r run lint && pnpm run format:check",
+    "lint": "node scripts/check-agents-md-size.mjs && node scripts/check-conflict-markers.mjs && node scripts/check-ai-attribution.mjs && pnpm run docs:notifications:check && node scripts/check-alert-runbook-pointers.mjs && pnpm -r run lint && pnpm run format:check",
     "lint:fix": "pnpm -r run lint:fix && pnpm run format",
     "format": "prettier --write .",
     "docs:linear": "node scripts/mirror-docs-to-linear.mjs",

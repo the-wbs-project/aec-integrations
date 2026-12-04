@@ -37,7 +37,7 @@ import {
   type RequestDecisionChoice,
   type RequestDecisionOption,
 } from './request-decision';
-import { RequestStatusTabs, type RequestTab } from './request-status-tabs';
+import { RequestStatusTabs, type RequestTab, type SectionTab } from './request-status-tabs';
 
 /** One request covers the backlog. The API caps `perPage` at 100. */
 const PAGE_SIZE = 100;
@@ -49,7 +49,7 @@ type Decision = 'approve' | 'decline';
 type Refusal = 'decided' | 'license_moved' | 'failed';
 
 /** Each tab's API status (AECI-1950: Approved is Accepted). */
-const TAB_STATUS: Record<RequestTab, LicenseReleaseRequestStatus> = {
+const TAB_STATUS: Record<SectionTab, LicenseReleaseRequestStatus> = {
   open: 'open',
   accepted: 'approved',
   declined: 'declined',
@@ -116,7 +116,7 @@ export class LicenseReleaseQueue {
   protected readonly truncated = computed(() => this.total() > this.rows().length);
   /** Bumped per `load()`, so a response for an earlier tab never lands last. */
   private loadSeq = 0;
-  protected readonly tab = signal<RequestTab>('open');
+  protected readonly tab = signal<SectionTab>('open');
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
   protected readonly liveMessage = signal('');
@@ -159,6 +159,8 @@ export class LicenseReleaseQueue {
   }
 
   protected setTab(tab: RequestTab): void {
+    // This section shows no In review tab (AECI-1948), so the tab group never emits it.
+    if (tab === 'in_review') return;
     if (this.tab() === tab) return;
     this.tab.set(tab);
     this.onClosed();

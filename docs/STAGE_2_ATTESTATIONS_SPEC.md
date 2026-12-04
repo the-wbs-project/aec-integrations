@@ -1142,7 +1142,7 @@ Decisions taken at build that §6 did not pre-specify:
   (Projects & Jobs → Models → … → Compliance Documents) is the information in them. The picker is
   **searched**: the vendor already knows they want "Submittals", and `AecSelect` is a non-editable
   Aria combobox with no type-to-filter, so an unfamiliar semantic order makes finding a known label
-  a 30-item linear scan with no anchor. *(Since 2026-09-17 the picker is a native `<select>`, not
+  a 33-item linear scan with no anchor. *(Since 2026-09-17 the picker is a native `<select>`, not
   `AecSelect`. The alphabetical sort still holds for the same reason.)* Sorted client-side on the rendered `name` via `compareText`
   (`@aeci/shared/text-sort`) rather than in SQL, because the terms are translatable copy and the
   rendered label is what the vendor scans. That comparator pins its locale to `'en'` instead of
@@ -2985,8 +2985,12 @@ UPDATEs never made.
 **Account erasure is a seat loss too (AECI-1106, 2026-09-24).** A `vendor_admin` seat is
 a `profiles` row, so `DELETE /api/account` removes a seat. The erasure makes the revoke's
 decision with the same read (`seatLossOutcome`). Since AECI-1415 no unbanned seat left runs `planOwnerSeatLapse`, and an unbanned seat left changes nothing. Before it, no seat left at all ran `planVendorHandback`.
-The erased user is never banned, because `requireAuth()` rejects a banned session. It
-differs from the revoke in four ways:
+A self-erased user is never banned, because `requireAuth()` rejects a banned session. The
+operator erasure (`POST /api/admin/users/:id/erase`, AECI-2356) runs the same code on a **banned**
+seat at the person's request. `seatLossOutcome` excludes the erased seat, so the decision is about
+the other seats, and a vendor that already lapsed re-plans to a no-op. There the lapse rows carry the
+admin as actor and `metadata.source = 'admin'`, so the first bullet below holds for self-deletion
+only. It differs from the revoke in four ways:
 
 - **Every lapse audit row and contest transition has a `null` actor.** The actor's own
   profile is deleted in the same batch, and `audit_log.actor_id` and

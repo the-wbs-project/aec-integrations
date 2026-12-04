@@ -60,6 +60,7 @@ import type {
   IntegrationListItem,
   IntegrationMechanismKind,
   LinkRef,
+  RequestRecordVendor,
   Maintenance,
   PairClaimAttestation,
   PairVersionDiff,
@@ -3789,6 +3790,9 @@ export function toAdminVendorRequest(
   /** AECI-1828: the pair's other product on a pair correction, hydrated by the caller
    *  through `pairProductTargets`. `null` for every other row. */
   pairProduct: LinkRef | null = null,
+  /** AECI-1948: the vendor whose admin page holds the fix, from
+   *  `resolveRequestRecordVendors`. `null` for every claim. */
+  recordVendor: RequestRecordVendor | null = null,
 ): AdminVendorRequest {
   return {
     id: raw.id,
@@ -3798,6 +3802,7 @@ export function toAdminVendorRequest(
     target_id: raw.targetId,
     target,
     pair_product: raw.kind === 'correction' ? pairProduct : null,
+    record_vendor: raw.kind === 'correction' ? recordVendor : null,
     submitter_email: raw.submitterEmail,
     submitter_name: raw.submitterName,
     submitter_role: raw.submitterRole,

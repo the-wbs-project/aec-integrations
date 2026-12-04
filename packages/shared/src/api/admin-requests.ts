@@ -25,14 +25,24 @@ import { LinkRefSchema, PageQuerySchema, paginatedResponseSchema } from './commo
  */
 
 /** Moderation queue filter (`API_CONTRACTS.md` §6.10). `status` defaults to
- *  `open` (the working queue). The filter enum is `open|resolved|rejected` per
- *  the contract — note that `in_review` rows (set by the inbound Linear webhook,
- *  AECI-212) are not reachable by any filter value; see the row schema below. */
+ *  `open` (the working queue). Since AECI-1948 the enum carries all four statuses,
+ *  as the claims filter has since AECI-739: `in_review` rows (set by the inbound
+ *  Linear webhook, AECI-212) were reachable by no filter value until then, so they
+ *  vanished from `/admin/requests`. */
 export const ListVendorRequestsQuerySchema = PageQuerySchema.extend({
   kind: z.enum(['claim', 'correction']).optional(),
-  status: z.enum(['open', 'resolved', 'rejected']).default('open'),
+  status: z.enum(['open', 'in_review', 'resolved', 'rejected']).default('open'),
 });
 export type ListVendorRequestsQuery = z.infer<typeof ListVendorRequestsQuerySchema>;
+
+/** AECI-1948: the vendor whose admin page holds a correction's fix. */
+export const RequestRecordVendorSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  /** True when the vendor owns its record (`vendors.owned_at` set, ADR 0042). */
+  held: z.boolean(),
+});
+export type RequestRecordVendor = z.infer<typeof RequestRecordVendorSchema>;
 
 /**
  * Admin-only request row (`API_CONTRACTS.md` §6.10). Mirrors the `vendor_requests`
@@ -69,6 +79,17 @@ export const AdminVendorRequestSchema = z.object({
    * Defaulted for deploy skew: an older API reads as none.
    */
   pair_product: LinkRefSchema.nullable().default(null),
+  /**
+   * AECI-1948: the vendor whose admin page holds the fix, so the queue links to
+   * `/admin/vendors/:id` at Field corrections. A vendor target is itself. A product
+   * target is the vendor that holds it under the §11d.5 held test
+   * (`STAGE_2_VENDOR_PORTAL_SPEC.md`): an owned joined vendor, primary first, then the
+   * lowest id. With no owned vendor it is the product's primary vendor, then the
+   * lowest id. `held` is false when no vendor owns the record (AECi holds it), so the
+   * fix is made in the review app. `null` when the target is gone or the product has
+   * no vendor. Defaulted for deploy skew: an older API reads as none.
+   */
+  record_vendor: RequestRecordVendorSchema.nullable().default(null),
   submitter_email: z.string(),
   submitter_name: z.string().nullable(),
   submitter_role: z.string().nullable(),
@@ -113,7 +134,9 @@ export type ListVendorRequestsResponse = z.infer<typeof ListVendorRequestsRespon
  * Body for `PATCH /api/admin/requests/:id`. `reason` is optional for BOTH actions
  * (unlike `ModerateReviewSchema`, where reject requires one) — `vendor_requests`
  * has no rejection-reason column, so the reason is recorded in the
- * `workflow_transition.reason` + audit metadata, not stored on the row.
+ * `workflow_transition.reason` + audit metadata, not stored on the row. Since
+ * AECI-1948 it is also the operator's note in the `correction-decided` email to the
+ * submitter: the optional note on a resolve, the reason on a reject.
  */
 export const ModerateRequestSchema = z.object({
   action: z.enum(['resolve', 'reject']),

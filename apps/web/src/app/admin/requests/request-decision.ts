@@ -35,9 +35,17 @@ export interface RequestDecisionOption {
   readonly busyLabel: string;
   /** The opener is blocked; the row says why. */
   readonly disabled?: boolean;
+  /**
+   * An optional note on an accept (AECI-1948: the corrections section's Resolve, whose
+   * note is emailed to the sender). The panel then shows a textarea that may be left
+   * empty, under this label and hint, and emits the note as `reason`. Ignored on a
+   * decline, whose reason is always required.
+   */
+  readonly note?: { readonly label: string; readonly hint: string };
 }
 
-/** What `(confirmed)` emits: the decision and its trimmed reason (`''` on an accept). */
+/** What `(confirmed)` emits: the decision and its trimmed reason. On an accept it is
+ *  the optional note, `''` when none was written or the accept takes none. */
 export interface RequestDecisionChoice {
   readonly key: string;
   readonly reason: string;
@@ -64,7 +72,8 @@ export interface RequestDecisionChoice {
  * (the product picker on Added and Already listed). The parent keeps one panel open
  * per section: it passes `held` false to every other row, which closes theirs.
  * `(cancelled)` fires on Cancel and Escape. `(confirmed)` asks for the
- * decision. The parent sets `busy` while it runs, and on a refusal sets `error` and
+ * decision. An accept with a `note` shows an optional textarea before the confirm
+ * (AECI-1948). The parent sets `busy` while it runs, and on a refusal sets `error` and
  * moves focus to `{idBase}-error`. On success the row is decided, so the parent
  * stops rendering this component and shows the outcome instead.
  *
@@ -171,7 +180,7 @@ export class RequestDecision {
     event.preventDefault();
     const option = this.open();
     if (!option || this.busy()) return;
-    const reason = option.kind === 'decline' ? this.reason().trim() : '';
+    const reason = option.kind === 'decline' || option.note ? this.reason().trim() : '';
     if (option.kind === 'decline' && reason === '') {
       this.reasonError.set(
         $localize`:@@admin.requests.decision.reasonRequired:Enter a reason. A decline always needs one.`,

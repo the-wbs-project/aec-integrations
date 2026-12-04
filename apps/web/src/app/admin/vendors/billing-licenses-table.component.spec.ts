@@ -57,6 +57,7 @@ function makeBilling(over: Partial<AdminVendorBillingResponse> = {}): AdminVendo
       name: 'Autodesk, Inc.',
       billing_email: null,
       stripe_customer_id: null,
+      stripe_dashboard_url: null,
       created_at: '2026-10-01T00:00:00.000Z',
       owner_seats: [
         { user_id: 'u1', display_name: 'Ada', email: 'ada@autodesk.com', banned: false },
@@ -107,6 +108,39 @@ describe('BillingLicensesTable', () => {
     // No display name: the seat reads by its email (AECI-1277), and the ban shows.
     expect(account.textContent).toContain('bob@autodesk.com');
     expect(account.textContent).toContain('Banned');
+  });
+
+  it('links the Stripe customer to the Dashboard page the API names, in a new tab (AECI-1951)', () => {
+    const base = makeBilling();
+    const { el } = mount(
+      makeBilling({
+        billing_account: {
+          ...base.billing_account!,
+          stripe_customer_id: 'cus_ABC',
+          stripe_dashboard_url: 'https://dashboard.stripe.com/acct_1X/test/customers/cus_ABC',
+        },
+      }),
+    );
+    const link = el.querySelector<HTMLAnchorElement>('[data-testid="billing-stripe-link"]')!;
+    expect(link.getAttribute('href')).toBe(
+      'https://dashboard.stripe.com/acct_1X/test/customers/cus_ABC',
+    );
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.textContent).toContain('cus_ABC');
+    // The new-tab cue is part of the link's name.
+    expect(link.querySelector('aec-new-tab-icon')).not.toBeNull();
+  });
+
+  it('shows the Stripe customer as text when the API names no Dashboard page', () => {
+    const base = makeBilling();
+    const { el } = mount(
+      makeBilling({
+        billing_account: { ...base.billing_account!, stripe_customer_id: 'cus_ABC' },
+      }),
+    );
+    expect(el.querySelector('[data-testid="billing-stripe-link"]')).toBeNull();
+    expect(el.textContent).toContain('cus_ABC');
   });
 
   it('renders the stored legal name in its own row (AECI-1625)', () => {
