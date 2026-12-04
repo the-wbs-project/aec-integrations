@@ -4117,7 +4117,15 @@ Two consequences of the queue to know when reading the table:
 | `page_views_crawl_path_idx` | the crawler report (`INDEXED BY`) | the statement fails |
 | `page_views_dedupe_key_partial_idx` | the dedupe probe and the UNIQUE guard. The full `page_views_dedupe_key_idx` beside it was dropped by AECI-2269 (migration 0145) | correctness |
 
-`page_views_country_idx` was dropped: its 19 readers re-planned onto `page_views_bot_idx` with no scan and no measurable cost. Index entries written per insert on the synthetic table: 7.68 before, 7.13 with both dedupe indexes, 6.13 since AECI-2269 dropped the full one. Production measured 9.3 rows written per insert before (`wrangler d1 insights`, 24 h to 2026-11-28), the table row included. Re-measure after deploy.
+`page_views_country_idx` was dropped: its 19 readers re-planned onto `page_views_bot_idx` with no scan and no measurable cost. Index entries written per insert on the synthetic table: 7.68 before, 7.13 with both dedupe indexes, 6.13 since AECI-2269 dropped the full one. Production, rows written per insert with the table row included (`wrangler d1 insights` on `aeci-app-production-us`, every statement one row):
+
+| Indexes | Window | Inserts | Rows written per insert |
+|---|---|---|---|
+| Before AECI-2261 | 7 d to 2026-12-03 | 55,474 | 9.80 |
+| AECI-2261: both dedupe indexes, no country index | 1 d to 2026-12-03 | 4,262 | 9.06 |
+| AECI-2269: partial dedupe index only | 1 d to 2026-12-04 05:00 UTC | 8,847 | 8.38 |
+
+The drop of the full index should save exactly one entry per row, but the measured step was 0.68. The per-day mix of rows differs, and it decides which other partial indexes take an entry. 15.6% of the rows in the last window carried a `dedupe_key`.
 
 **Retention: 400 days** (`ADMIN_PANEL_SPEC.md` §7.4 / §13 **D5**), enforced since AECI-584 by the daily 03:00 UTC pruning cron (`apps/api/src/lib/retention-prune.ts`). Note what the number is protecting: storage was never the binding constraint (400 d ≈ 280 MB against D1's 10 GB limit), **irreversibility** is — D1 Time Travel recovers only ~30 days, so a prune past that is permanent, and 400 days is the first window that keeps year-over-year comparison possible. The cron cuts on **whole UTC days** (the cutoff is always a midnight), deletes in bounded chunks paged by `id`, and **refuses to run at all** if any day inside its cut window has no `metrics_daily` row — that aggregate is the only thing in D1 that survives the prune. Since AECI-1228 it also refuses any day the permanent R2 archive has not confirmed: the 03:00 job copies each day to `aeci-page-views-archive-<env>` at 371 days old and keeps it indefinitely (§9.15, ADR 0050). Given the 2026-06-23 data start it deletes nothing until ~2027-07. The window is a config constant (`PAGE_VIEWS_RETENTION_DAYS` in `@aeci/shared`) with an unset `PAGE_VIEWS_RETENTION_DAYS` env override, so it can be shortened without a migration; values below 30 days are ignored.
 
