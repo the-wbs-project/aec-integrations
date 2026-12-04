@@ -298,6 +298,43 @@ That import discipline is load-bearing rather than stylistic: add an `@angular/*
 import to `geometry.ts` and its spec stops running, with no error. If you touch
 those modules, check both runners report the file.
 
+### 4.3b The component lane's timeout is 15 s, and why (AECI-2138)
+
+`ng test` reads `apps/web/vitest.component.config.ts` (`angular.json` → `test.options.runnerConfig`),
+which sets `testTimeout: 15_000`. The plain runner keeps Vitest's 5 s default.
+
+**The cause was machine load.** A full lane failed 2 to 19 specs at 5 s on developer machines on
+2026-11-24 and 2026-11-25, and each passed alone. Measured on 2026-12-03 on a 4-core machine:
+
+| Run | Wall time | Timeouts at 5 s |
+|---|---|---|
+| Lane alone | 10 min 9 s | 0 |
+| Lane beside three busy CPU loops (another agent's lane) | 18 min 50 s | 1 |
+
+The slow tests are CPU-bound renders, not slow first compiles and not ordering. The lane is
+AOT-built, and only 3 of the 22 tests over 2 s under load ran first in their file. Each is slow
+alone, on a quiet machine:
+
+| Test | Alone | Under load |
+|---|---|---|
+| `docs-content` "only links to docs pages and app routes that exist" | 4.2 s | 10.0 s |
+| `on-page-ordering-firewall` "26 direct rows" | 3.9 s | 11.3 s |
+| `legal-page` "is the last section of every current page" | 3.3 s | 8.8 s (failed) |
+
+So the 5 s default left these tests about 1.5 times headroom, and any neighbouring lane used it up.
+Most of the lane's wall time is per-file setup (`isolate: true` builds a fresh jsdom for each of the
+380 files), but setup does not count toward a test's timeout. CI runs the lane alone: none of 32
+`main` runs from 2026-12-01 to 2026-12-03 timed out.
+
+The fix keeps a hang failing in seconds and absorbs one neighbouring lane. It does not make
+the lane immune to any amount of load. Two rules follow:
+
+- **Do not run a second test lane beside `pnpm test:component`** when the result has to be
+  trusted. A red run under load is re-run alone before it counts.
+- **A new test that takes over 3 s alone is too heavy.** Cut its work first, for example render
+  each page once rather than again. Give it its own `{ timeout }` with a comment only when the work
+  is the point of the test, as `docs-content` and the ordering firewall do (AECI-2067).
+
 ### 4.4 Pattern
 
 ```typescript
@@ -537,7 +574,7 @@ Four rules keep the suite cheap:
 ### 7.4 Pattern
 
 ```typescript
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 test('user can search and find a product', async ({ page }) => {
   await page.goto('/');
@@ -620,6 +657,49 @@ read from `process.env`; locally `playwright.config.ts` hydrates the four `SUPAB
 from `apps/web/.dev.vars`, and in CI they come from the Playwright step `env:` in
 `deploy.yml` (warn-and-skip when the secrets are absent). Remaining manual step to activate
 it in CI: set the `SUPABASE_TEST_USER_EMAIL` / `SUPABASE_TEST_USER_PASSWORD` GH secrets.
+
+### 7.6a Outside hosts: the shared fixture (AECI-1996, AECI-2092)
+
+Every e2e spec imports `test` and `expect` from `apps/web/e2e/fixtures.ts`, never from
+`@playwright/test`. The nightly accessibility lane (`e2e-a11y/`) does too. Types still come from
+`@playwright/test`. ESLint enforces the import for `e2e/**` and `e2e-a11y/**`, and it also bans
+`chromium`, `firefox` and `webkit` there
+(`apps/web/eslint.config.mjs`). A spec that needs its own browser uses the `browser` fixture.
+
+The fixture guards every browser context in the worker. That includes the default one and every
+context a spec opens with `browser.newContext()` or `browser.newPage()`. On each context:
+
+- A request to the stack under test passes. That is the `baseURL` origin plus `localhost`,
+  `127.0.0.1` and `[::1]` on any port.
+- A request to a PostHog host is answered locally: empty config, empty flags, `{"status":1}` for
+  anything else. CI boots `dev:bound` with the committed `phc_` key, so the PostHog client starts on
+  every page and asks for its config and flags. The key belongs to `aec-integrations-dev`
+  (project 525793), so before AECI-1996 every CI e2e run sent those calls there.
+- Every other `http(s)` request is aborted. No page load waits on a third party, and no spec calls
+  one by accident. Algolia, Supabase, Stripe, Turnstile and remote logo hosts are all outside.
+
+It also fails a test when a PostHog request carried a value the test typed. An init script records
+the value of each text field on every trusted `input` and `change` event, from document start. So
+answers typed before hydration count too. Once the test ends, the fixture looks for each field's last
+value in every PostHog request it answered. It reads the URL, the raw body, a gzip body and a base64
+`data=` field. A value shorter than 4 characters is not checked. Nor is a run of digits shorter
+than 8, because it turns up in timestamps and ids by chance.
+
+The fixture is the only place in `e2e/` that handles a PostHog host. Rules for a spec:
+
+- **Stub a host with `page.route()` or `context.route()` as before.** A spec's route runs before
+  the fixture's, because page routes win over context routes and later routes win over earlier
+  ones. `fake-algolia.ts` and the `logos.e2e.invalid` stubs work that way.
+- **A catch-all `**/*` route calls `route.fallback()` for anything it does not own.** It never
+  calls `route.abort()` or `route.continue()` for an outside origin. `fallback()` hands the request
+  to the fixture. `abort()` would skip the PostHog leak check, and `continue()` would send the
+  request to the network.
+- **Never answer a PostHog host in a spec.** Delete the handler and let the fixture answer it.
+
+The pure decisions live in `apps/web/e2e/outside-hosts.ts` and are pinned by
+`outside-hosts.unit.spec.ts`, which runs in the plain Vitest lane. One mode is not guarded: Playwright's reuse-context
+mode (`PW_TEST_REUSE_CONTEXT`, used by the VS Code extension) builds its context without
+`browser.newContext()`. CI and `pnpm test:e2e` never use it.
 
 ### 7.7 Cross-browser & real-device — none
 

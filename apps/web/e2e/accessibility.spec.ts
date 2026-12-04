@@ -15,7 +15,8 @@
  * which the issue asked to land here.
  */
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import {
   attachConsoleCapture,

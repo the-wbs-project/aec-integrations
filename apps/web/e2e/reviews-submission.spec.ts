@@ -25,13 +25,8 @@
  * `phase2-a11y.spec.ts`); the redirect case always runs.
  */
 import AxeBuilder from '@axe-core/playwright';
-import {
-  expect,
-  request as playwrightRequest,
-  test,
-  type BrowserContext,
-  type Page,
-} from '@playwright/test';
+import { request as playwrightRequest, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { E2E_BASE_URL as BASE_URL } from './base-url';
 
 const WCAG_AA_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];

@@ -10,11 +10,12 @@
  * only a browser shows: the server HTML, stepping, the title list, the keyboard, the
  * card, the lines, no-script, motion, layout shift and axe.
  *
- * Every request off the local stack is answered here: PostHog with an empty 200, the
- * rest aborted. Nothing is submitted and nothing signs in.
+ * The shared fixture (`fixtures.ts`) keeps every request off the local stack, in the
+ * contexts this spec opens too. Nothing is submitted and nothing signs in.
  */
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilHydrated } from './hydration';
 import { expectNoSidewaysScroll } from './no-sideways-scroll';
@@ -26,17 +27,6 @@ const ORDER_LINE = 'Shown A to Z. Position is not a ranking.';
 const LOGO_LINE =
   'Logos identify products only and imply no endorsement or affiliation. Listings may be unclaimed.';
 const DOTS_LINE = 'Too many to show as tiles. Each dot is one integration.';
-
-async function offline(context: BrowserContext): Promise<void> {
-  await context.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.continue();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
-}
-
-test.beforeEach(async ({ context }) => offline(context));
 
 const wheel = (page: Page) => page.getByTestId('product-hero-wheel');
 const tiles = (page: Page) => page.getByTestId('product-hero-wheel-tile');
@@ -250,7 +240,6 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
       [320, MANY, true],
     ] as const) {
       const ctx = await browser.newContext({ viewport: { width, height: 1200 } });
-      await offline(ctx);
       const page = await ctx.newPage();
       await page.goto(`/products/${slug}`);
       await live(page);
@@ -296,7 +285,6 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
       [414, 'one'],
     ] as const) {
       const ctx = await browser.newContext({ viewport: { width, height: 1200 } });
-      await offline(ctx);
       const page = await ctx.newPage();
       await page.goto(`/products/${MANY}`);
       await live(page);
@@ -324,7 +312,6 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
       viewport: { width: 320, height: 1200 },
       javaScriptEnabled: false,
     });
-    await offline(ctx);
     const page = await ctx.newPage();
     await page.goto(`/products/${LONG}`);
     await expect(page.getByTestId('product-hero-wheel-static-title')).toBeVisible();
@@ -357,7 +344,6 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
       viewport: { width: 320, height: 1200 },
       javaScriptEnabled: false,
     });
-    await offline(ctx);
     const page = await ctx.newPage();
     await page.goto(`/products/${MANY}`);
     const link = page.getByTestId('product-hero-wheel-see-all');
@@ -409,7 +395,6 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
         reducedMotion,
         viewport: { width: 1280, height: 900 },
       });
-      await offline(ctx);
       const page = await ctx.newPage();
       await page.goto(`/products/${LONG}`);
       const name = await page

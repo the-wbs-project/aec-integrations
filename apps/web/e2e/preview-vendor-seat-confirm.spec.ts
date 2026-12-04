@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilAppStable } from './hydration';
 
@@ -13,8 +14,8 @@ import { untilAppStable } from './hydration';
  *
  * NOTHING IS REMOVED OR REVOKED ON A SERVER. The preview's API is an in-page fake that
  * drops the row, so no write leaves the page. Even so, every non-GET to
- * `/api/vendor/seats*` is refused with a 403, and every host but the local stack is
- * aborted (PostHog is answered locally).
+ * `/api/vendor/seats*` is refused with a 403. The shared fixture (`fixtures.ts`) keeps
+ * every request off the local stack.
  *
  * The full focus contract (Cancel, next, previous, heading, refusal, busy) is in
  * `vendor-seat-roster.component.spec.ts`. This spec checks the rendered surface.
@@ -27,18 +28,11 @@ const AGENCY = '00000000-0000-4000-8000-0000000052c2';
 const RILEY = '00000000-0000-4000-8000-0000000052d1';
 
 test.beforeEach(async ({ context }) => {
-  await context.route('**/*', (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
-      if (/\/api\/vendor\/seats/.test(url.pathname) && req.method() !== 'GET') {
-        return route.fulfill({ status: 403, body: '{"error":{"code":"FORBIDDEN"}}' });
-      }
-      return route.continue();
-    }
-    if (/posthog/.test(url.hostname)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
+  await context.route(/\/api\/vendor\/seats/, (route) =>
+    route.request().method() === 'GET'
+      ? route.fallback()
+      : route.fulfill({ status: 403, body: '{"error":{"code":"FORBIDDEN"}}' }),
+  );
 });
 
 /** The dev-only fixture switcher is sticky and tall at 320px. Un-stick it. */

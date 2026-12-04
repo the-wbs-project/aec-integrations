@@ -806,13 +806,17 @@ describe('LegalPage', () => {
 
   describe('## Change history (AECI-1361)', () => {
     it('is the last section of every current page, and links each archived version', () => {
+      // One render per page: each is a full legal document, the slowest render in the lane
+      // (AECI-2138). The terms page is checked inside the loop rather than rendered again.
+      expect(LEGAL_SLUGS).toContain('terms');
       for (const slug of LEGAL_SLUGS) {
         const article = render(slug).host.querySelector('article.aec-prose')!;
         expect(h2s(article).at(-1), slug).toBe('Change history');
         expect(article.textContent, slug).toContain(`Version ${currentLegalVersion(slug)}`);
+        if (slug === 'terms') {
+          expect(article.querySelector('a[href="/legal/terms/v1.0"]')).not.toBeNull();
+        }
       }
-      const terms = render('terms').host.querySelector('article.aec-prose')!;
-      expect(terms.querySelector('a[href="/legal/terms/v1.0"]')).not.toBeNull();
     });
 
     it('the ToS "Changes to these terms" paragraph points at the on-page history', () => {

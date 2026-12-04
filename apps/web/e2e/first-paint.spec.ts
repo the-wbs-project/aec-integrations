@@ -22,7 +22,8 @@
  *
  * Paths are `baseURL`-relative: never hardcode a port.
  */
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { type Browser, type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 const STYLESHEET = /\/styles-[^/]+\.css(?:\?|$)/;
 
@@ -359,7 +360,6 @@ test.describe('no layout shift while the stylesheet is late (AECI-1854)', () => 
       test(`${path} at ${width}px`, async ({ browser, baseURL }) => {
         const context = await browser.newContext({ viewport: { width, height: 900 } });
         const page = await context.newPage();
-        await page.route(/posthog/, (route) => route.fulfill({ status: 200, body: '{}' }));
         await page.route(STYLESHEET, async (route) => {
           const response = await route.fetch();
           await new Promise((resolve) => setTimeout(resolve, 1500));

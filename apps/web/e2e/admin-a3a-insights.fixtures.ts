@@ -405,14 +405,8 @@ const FEEDBACK: AdminFeedbackResponse = {
 };
 
 /** Answers the two pages' browser-side reads, refuses every write with a 403, and
- *  keeps every off-site request (PostHog included) off the network. */
+ *  leaves every off-site request to the shared fixture (`fixtures.ts`). */
 export async function stubA3aInsights(target: Page): Promise<void> {
-  await target.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.fallback();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
   await target.route(
     /\/api\/admin\/(metrics\/timeseries|traffic\/breakdown|audience|feedback)(\/|\?|$)/,
     (route) => {

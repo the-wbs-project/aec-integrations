@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilAppStable } from './hydration';
 
@@ -12,8 +13,8 @@ import { untilAppStable } from './hydration';
  * page) leaves the form open, and so does Escape on an open tooltip. Once the list or
  * tooltip is closed, the next Escape closes the form.
  *
- * Driven on the ungated dev preview, so no vendor session is needed. Every request off
- * the local stack is answered here: PostHog with an empty 200, the rest aborted.
+ * Driven on the ungated dev preview, so no vendor session is needed. The shared
+ * fixture (`fixtures.ts`) keeps every request off the local stack.
  * Nothing is submitted.
  */
 const PRODUCTS = '/preview/vendor-dashboard/products';
@@ -22,15 +23,6 @@ const UNCLAIMED = `${PRODUCTS}/summit-field-issues/integrations/00000000-0000-40
 const LIST = `${PRODUCTS}/summit-model-coordination/integrations`;
 // The protest to AECi left this list with AECI-2110: it opens in a dialog now
 // (`preview-vendor-protest-dialog.spec.ts`).
-
-test.beforeEach(async ({ context }) => {
-  await context.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.continue();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
-});
 
 /** Click until the target shows: a click between SSR paint and hydration is dropped. */
 async function open(page: Page, trigger: string, shows: string): Promise<void> {
