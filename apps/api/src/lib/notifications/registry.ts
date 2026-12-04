@@ -312,7 +312,10 @@ export const NOTIFICATIONS = {
   'account-deleted': {
     channel: 'email',
     audience: 'external',
-    trigger: { kind: 'route', ref: 'DELETE /api/account (routes/account.ts)' },
+    trigger: {
+      kind: 'route',
+      ref: "DELETE /api/account (routes/account.ts), and POST /api/admin/users/:id/erase (routes/admin-user-erasure.ts) when an operator erases a banned account at its owner's request",
+    },
     envRule: 'production-external',
     dedupe: 'None.',
     ledger: ['notification_sends'],
@@ -320,7 +323,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: CATALOGUE,
     summary: 'Confirms to a user that their account was deleted.',
-    note: 'Always on: confirms an erasure, a legal obligation.',
+    note: 'Always on: confirms an erasure, a legal obligation. Both routes send it from runAccountErasure. The operator route reads the address from GoTrue before the erasure (AECI-2356).',
   },
   'mailing-list-welcome': {
     channel: 'email',

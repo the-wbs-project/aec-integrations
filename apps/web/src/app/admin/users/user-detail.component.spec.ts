@@ -84,6 +84,7 @@ function makeUser(over: Partial<AdminUserDetail> = {}): AdminUserDetail {
 interface ApiMock {
   getUser: ReturnType<typeof vi.fn>;
   listAudit: ReturnType<typeof vi.fn>;
+  eraseUser: ReturnType<typeof vi.fn>;
 }
 interface BansMock {
   listBanned: ReturnType<typeof vi.fn>;
@@ -128,6 +129,7 @@ function makeApiMock(
   return {
     getUser: vi.fn(async () => structuredClone(user)),
     listAudit: vi.fn(async () => structuredClone(audit)),
+    eraseUser: vi.fn(async () => ({ erased: true, auth_delete: 'skipped_non_production' })),
   };
 }
 
@@ -733,6 +735,217 @@ describe('UserDetail', () => {
 
       expect(active()?.getAttribute('role')).toBe('alert');
       expect(active()?.textContent).toContain('was not banned');
+    });
+  });
+
+  describe('erase a banned account (AECI-2356)', () => {
+    const BANNED = makeUser({ banned_at: '2026-11-30T00:00:00.000Z', ban_reason: 'Spam' });
+    const active = () => document.activeElement as HTMLElement | null;
+    const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
+
+    async function openForm() {
+      const ctx = await setup(makeApiMock(BANNED));
+      await click(ctx.fixture, buttonByText(ctx.el, 'Erase this account')!);
+      return ctx;
+    }
+
+    function typeNote(fixture: { detectChanges: () => void }, el: HTMLElement, note: string) {
+      const textarea = el.querySelector<HTMLTextAreaElement>('#admin-user-erase-note')!;
+      textarea.value = note;
+      textarea.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    }
+
+    it('is not offered on an active account', async () => {
+      const { el } = await setup();
+      expect(buttonByText(el, 'Erase this account')).toBeUndefined();
+    });
+
+    it('is not offered on a banned admin', async () => {
+      const { el } = await setup(makeApiMock(makeUser({ ...BANNED, role: 'admin' })));
+      expect(buttonByText(el, 'Erase this account')).toBeUndefined();
+    });
+
+    it('is offered on a banned account, as a secondary opener', async () => {
+      const { el } = await setup(makeApiMock(BANNED));
+      const opener = buttonByText(el, 'Erase this account')!;
+      expect(opener).toBeDefined();
+      expect(opener.getAttribute('variant')).toBe('secondary');
+    });
+
+    it('opens a form that warns it cannot be undone and focuses the note', async () => {
+      const { el } = await openForm();
+      const warning = el.querySelector('[role="note"]')!;
+      expect(warning.textContent).toContain('This cannot be undone.');
+      expect(active()?.id).toBe('admin-user-erase-note');
+      const confirm = buttonByText(el, 'Erase permanently')!;
+      expect(confirm.getAttribute('variant')).toBe('danger');
+      expect(confirm.type).toBe('submit');
+      // The note is labelled and described.
+      expect(el.querySelector('label[for="admin-user-erase-note"]')?.textContent).toContain(
+        "The person's request",
+      );
+      expect(el.querySelector('#admin-user-erase-note')?.getAttribute('aria-describedby')).toBe(
+        'admin-user-erase-note-help',
+      );
+    });
+
+    it('requires a note before it will call the endpoint', async () => {
+      const { el, fixture, api } = await openForm();
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      expect(api.eraseUser).not.toHaveBeenCalled();
+      expect(el.querySelector('[role="alert"]')?.textContent).toContain('Record the request');
+      expect(active()?.id).toBe('admin-user-erase-note');
+    });
+
+    it('refuses a note with an email address in it, before the endpoint', async () => {
+      const { el, fixture, api } = await openForm();
+      typeNote(fixture, el, 'From rita@acme.com');
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      expect(api.eraseUser).not.toHaveBeenCalled();
+      expect(el.querySelector('[role="alert"]')?.textContent).toContain('Leave the email address');
+    });
+
+    it('erases with the note, then shows only the outcome and focuses it', async () => {
+      const { el, fixture, api } = await openForm();
+      typeNote(fixture, el, '  Emailed 2026-12-03  ');
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      expect(api.eraseUser).toHaveBeenCalledWith(USER_ID, 'Emailed 2026-12-03', undefined);
+      expect(el.textContent).toContain('Account erased.');
+      expect(el.textContent).not.toContain('Moderation');
+      expect(el.textContent).not.toContain('sign-in record could not be deleted');
+      expect(active()?.textContent).toContain('Account erased.');
+      const back = [...el.querySelectorAll('a')].find(
+        (a) => a.textContent?.trim() === 'Back to users',
+      );
+      expect(back?.getAttribute('href')).toBe('/admin/users');
+      expect(el.querySelector('[role="status"]')?.textContent).toContain('Account erased.');
+    });
+
+    it('says when the sign-in record was left behind', async () => {
+      const api = makeApiMock(BANNED);
+      api.eraseUser.mockResolvedValueOnce({ erased: true, auth_delete: 'failed' });
+      const { el, fixture } = await setup(api);
+      await click(fixture, buttonByText(el, 'Erase this account')!);
+      typeNote(fixture, el, 'Emailed 2026-12-03');
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      expect(el.textContent).toContain('Their sign-in record could not be deleted.');
+    });
+
+    it('Cancel and Escape close the form and return focus to the opener', async () => {
+      const { el, fixture } = await openForm();
+      await click(fixture, buttonByText(el, 'Cancel')!);
+      expect(active()).toBe(buttonByText(el, 'Erase this account'));
+
+      await click(fixture, buttonByText(el, 'Erase this account')!);
+      el.querySelector('#admin-user-erase-note')!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+      await settle();
+      fixture.detectChanges();
+      expect(el.querySelector('#admin-user-erase-note')).toBeNull();
+      expect(active()).toBe(buttonByText(el, 'Erase this account'));
+    });
+
+    it.each([
+      [403, "You can't erase this account here."],
+      [404, 'That account no longer exists.'],
+      [503, "The account service can't be read right now"],
+      [500, 'Something went wrong. Nothing was erased.'],
+    ])('a %s keeps the account and focuses its message', async (status, text) => {
+      const api = makeApiMock(BANNED);
+      api.eraseUser.mockRejectedValueOnce(httpError(status));
+      const { el, fixture } = await setup(api);
+      await click(fixture, buttonByText(el, 'Erase this account')!);
+      typeNote(fixture, el, 'Emailed 2026-12-03');
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      expect(el.textContent).not.toContain('Account erased.');
+      const alert = [...el.querySelectorAll('[role="alert"]')].find((a) =>
+        a.textContent?.includes(text),
+      );
+      expect(alert).toBeDefined();
+      expect(active()).toBe(alert);
+    });
+
+    it('a 422 ERASURE_ADDRESS_UNKNOWN asks for the address, then sends it (no sign-in record)', async () => {
+      const unknown = () =>
+        Object.assign(httpError(422), { error: { error: { code: 'ERASURE_ADDRESS_UNKNOWN' } } });
+      const api = makeApiMock(BANNED);
+      api.eraseUser.mockRejectedValueOnce(unknown());
+      const { el, fixture } = await setup(api);
+      await click(fixture, buttonByText(el, 'Erase this account')!);
+      typeNote(fixture, el, 'Emailed 2026-12-03');
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      // No reload, nothing erased, and the form now asks for the address.
+      expect(api.getUser).toHaveBeenCalledTimes(1);
+      expect(el.textContent).not.toContain('Account erased.');
+      expect(active()?.textContent).toContain('no sign-in record');
+      const input = el.querySelector<HTMLInputElement>('#admin-user-erase-email')!;
+      expect(input).not.toBeNull();
+      expect(el.querySelector('label[for="admin-user-erase-email"]')).not.toBeNull();
+
+      // An empty address is refused before the endpoint.
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      expect(api.eraseUser).toHaveBeenCalledTimes(1);
+      expect(active()?.id).toBe('admin-user-erase-email');
+
+      input.value = 'rita@acme.com';
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      expect(api.eraseUser).toHaveBeenLastCalledWith(
+        USER_ID,
+        'Emailed 2026-12-03',
+        'rita@acme.com',
+      );
+      expect(el.textContent).toContain('Account erased.');
+    });
+
+    it('a second ERASURE_ADDRESS_UNKNOWN says the address is not one they signed in with', async () => {
+      const unknown = () =>
+        Object.assign(httpError(422), { error: { error: { code: 'ERASURE_ADDRESS_UNKNOWN' } } });
+      const api = makeApiMock(BANNED);
+      api.eraseUser.mockRejectedValueOnce(unknown()).mockRejectedValueOnce(unknown());
+      const { el, fixture } = await setup(api);
+      await click(fixture, buttonByText(el, 'Erase this account')!);
+      typeNote(fixture, el, 'Emailed 2026-12-03');
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      const input = el.querySelector<HTMLInputElement>('#admin-user-erase-email')!;
+      input.value = 'wrong@acme.com';
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      expect(el.textContent).toContain('not one this account signed in with');
+      expect(el.textContent).not.toContain('Account erased.');
+    });
+
+    it('a 422 reloads the page and says the account is no longer banned', async () => {
+      const api = makeApiMock(BANNED);
+      api.eraseUser.mockRejectedValueOnce(httpError(422));
+      const { el, fixture } = await setup(api);
+      api.getUser.mockResolvedValue(makeUser());
+      await click(fixture, buttonByText(el, 'Erase this account')!);
+      typeNote(fixture, el, 'Emailed 2026-12-03');
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      expect(api.getUser).toHaveBeenCalledTimes(2);
+      expect(el.textContent).toContain('no longer banned, so nothing was erased');
+      expect(buttonByText(el, 'Erase this account')).toBeUndefined();
     });
   });
 

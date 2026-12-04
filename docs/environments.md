@@ -1638,8 +1638,8 @@ This is the load-bearing part, and it is what made the idle tier a liability:
 - **`SUPABASE_SERVICE_ROLE_KEY`.** Under ADR 0017 one auth project backs **every** tier
   including production, and this is the project-wide GoTrue Admin key: it can enumerate
   every real user, mint a session for any address, and delete identities.
-  `DELETE /api/account` on a throwaway tier deletes the **real production** `auth.users`
-  row. Without it the seams degrade as documented — reviewer emails read `null`, the
+  Before AECI-1468, `DELETE /api/account` on a throwaway tier deleted the **real production**
+  `auth.users` row. Since then only a production erasure calls the delete. Without it the seams degrade as documented — reviewer emails read `null`, the
   admin claim queue's **Claimant account** signal reads "Account status unknown" for
   every row (`has_auth_account: null`, AECI-527 — the lookup is *skipped*, not a claim
   that no account exists), claim approval 503s, everything else works.
