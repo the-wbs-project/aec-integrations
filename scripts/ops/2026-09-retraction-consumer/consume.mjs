@@ -160,6 +160,13 @@ import {
 } from './derived-repair.mjs';
 import { listAll, openMcpSession } from './mcp-client.mjs';
 import {
+  purgeCommand,
+  purgeSlugsSql,
+  purgeTier,
+  retractionPurgeTags,
+  TIER_HOSTS,
+} from './purge-tags.mjs';
+import {
   guardedAnchorDeleteSql,
   notVendorHeldSql,
   tableDdlOrThrow,
@@ -769,6 +776,9 @@ consume.mjs — consume the review app's retraction feed (AECI-882).
                             resolves in neither table, or alongside --detect-only /
                             --confirm-already-gone. See this file's header for the format.
   -h, --help
+
+Env: ADMIN_PURGE_TOKEN lets an --apply run purge the edge cache itself (AECI-2352).
+     Without it the run prints the POST /admin/purge calls.
 
 Exit: 0 clean · 1 refusal or pending found · 2 could not check.
 `);
@@ -1502,6 +1512,34 @@ async function main() {
     return 1;
   }
 
+  // ─── 8a. Edge-cache purge (AECI-2352) ──────────────────────────────────────
+  //
+  // After the verify, so a purge never runs ahead of a delete that did not land, and
+  // before the confirm, so a confirm that throws cannot skip it. The products and
+  // vendors are read now, after the deletes: neither is ever deleted here.
+  // A failed or skipped purge is not a refusal. The data is right, and the pages expire
+  // on their own TTL. The calls that did not run are printed here.
+  const slugSql = purgeSlugsSql([...affected]);
+  const purgeTags = retractionPurgeTags(
+    deleted.map((d) => d.row),
+    slugSql ? d1Read(target, slugSql) : [],
+  );
+  let unpurged = [];
+  if (purgeTags.length && !TIER_HOSTS[envName]) {
+    console.log(`\nCache: --env ${envName} has no edge cache to purge.`);
+  } else if (purgeTags.length) {
+    if (!process.env.ADMIN_PURGE_TOKEN) {
+      console.warn('\n⚠  Cache: ADMIN_PURGE_TOKEN unset. The purge calls are in the report.');
+    }
+    unpurged = await purgeTier(envName, purgeTags);
+    const purgedCount = purgeTags.length - unpurged.flat().length;
+    if (purgedCount) console.log(`\n✓ Cache: purged ${purgedCount} of ${purgeTags.length} tags.`);
+    if (unpurged.length) {
+      console.log(`\nCache: run these to purge the ${unpurged.flat().length} tags left:`);
+      for (const group of unpurged) console.log(purgeCommand(envName, group));
+    }
+  }
+
   // ─── 9. Confirm — only now, and never in ruling mode ───────────────────────
   //
   // This is the one call site, and the `if` is the whole difference between the two modes.
@@ -1550,7 +1588,9 @@ async function main() {
   console.log(
     '  2. RECONCILE_ENV=production pnpm --filter @aeci/api db:reconcile-counts -- --fix --allow-production',
   );
-  console.log('  3. POST /admin/purge with the tags the README lists');
+  if (unpurged.length) {
+    console.log(`  3. run the purge calls printed above, for ${unpurged.flat().length} tags`);
+  }
   return 0;
 }
 
