@@ -1,5 +1,16 @@
 # Launch (DNS) Cutover Runbook — Stage 1 Go-Live
 
+> **Historical. Do not run this again as written (AECI-2368, 2026-12-03).** This is the record of
+> the one-time 2026-07 go-live. Its hosts, accounts and secrets have changed since. Two of its
+> steps are still live procedures, and they now have their own sections in
+> [`hosts-and-keys.md`](./hosts-and-keys.md):
+>
+> - Adding a hostname to the WAF rules (step 5 of §3 below): "Add or remove a hostname in the WAF rules".
+> - Rotating `INDEXNOW_KEY` (§2a below): "Rotate `INDEXNOW_KEY`".
+>
+> The §5 launch signals are checked every week by `.github/workflows/launch-checks.yml`
+> (`docs/POST_LAUNCH_MONITORING.md` §2).
+
 **Owner:** Chris · **Spec:** `STAGE_1_SPEC.md` §11.2 · **Executes:** Phase 7.13 / [AECI-247](https://linear.app/aec-integrations/issue/AECI-247) · **Gate:** Phase 7.12 / [AECI-246](https://linear.app/aec-integrations/issue/AECI-246) (this must be signed off first)
 **Companion docs:** `docs/environments.md` (tiers, promotion, DNS), `docs/email.md` (Resend + Supabase SMTP), `docs/waf-rate-limits.md`, `docs/PHASE_7_COMPLETION.md` (launch-readiness verdict + punts F1–F4).
 
@@ -80,44 +91,8 @@ These are unset pre-launch by design — the integrations fail-open/no-op until 
 
 ### 2a. Rotating `INDEXNOW_KEY` (AECI-826)
 
-Rotation is a normal operation, not a repair. IndexNow supports it by design — the engine
-verifies ownership by fetching `<key>.txt` from our host at submission time, so a new key
-becomes valid the moment the SSR Worker starts serving the new file.
-
-**Rotate when you need a key value you can actually read back.** That is the situation
-AECI-826 left us in: the 2026-07 key was provisioned correctly and its value was never
-recorded, and no store returns it. It is also the only way to test the key *at all* — a
-rate-limited submission returns HTTP 429 **before** IndexNow fetches `<key>.txt`, so a wrong
-key and a throttle are indistinguishable from our side.
-
-```
-openssl rand -hex 16
-gh secret set INDEXNOW_KEY_PRODUCTION
-gh workflow run promote-to-prod.yml
-```
-
-Then approve the run's `deploy-prod-workers` job in the Actions UI. It waits for Chris (AECI-1239).
-
-Then verify the file-serving half by hand — this is the check the key's unreadability used
-to make impossible:
-
-```
-curl -sI https://www.aecintegrations.com/<newkey>.txt
-```
-
-- [ ] Value recorded in the password manager **at the moment of generation**.
-- [ ] `promote-to-prod` run pushed it to **both** prod Workers (`aeci-api-production`,
-      `aeci-web-production`) — they must match, and they do only because both push steps read
-      the same `${{ secrets.INDEXNOW_KEY_PRODUCTION }}` in the same run.
-- [ ] `<key>.txt` returns `200` on `www.aecintegrations.com`.
-- [ ] `aeci.indexnow.submit{source:runner,outcome:ok}` goes non-zero after the next promote
-      and the next 00:20 UTC `indexnow-send` run (`source:cron` before AECI-1476).
-      **Nothing before this line proves the channel works.**
-
-**In-flight submissions are unaffected.** URLs live in the `indexnow_queue` D1 table until the
-daily send (00:20 UTC from a GitHub Actions runner since AECI-1476) takes them, and the batch route reads
-the key from the API Worker at that moment and hands it to the runner — so a rotation between a promote
-and the send simply sends under the new key. The runner holds no copy of the key.
+**Moved (AECI-2368).** The procedure is [`hosts-and-keys.md`](./hosts-and-keys.md) "Rotate
+`INDEXNOW_KEY`". This heading stays because other docs cite it.
 
 ---
 
@@ -129,7 +104,7 @@ Run top to bottom. Steps 1–3 are config on the prod Worker; step 4 is the DNS 
 2. [ ] **API points at `www.` in config.** The API Worker ships `PUBLIC_SITE_URL=https://www.aecintegrations.com` (canonical host is `www.` per the ADR 0011 amendment 2026-07-05) so promote-time IndexNow pings + canonical/OG absolute URLs use `www.`. Takes effect on the deploy below.
 3. [ ] **Merge the cutover PR, then run `promote-to-prod`** with the standard `COMMIT_SHA`/`DEPLOYED_AT` vars (AGENTS.md version-reporting rule). This deploy applies steps 1–2 **and** reconciles the apex + `www` custom domains onto `aeci-web-production` — **it is the DNS flip** (see step 4). Before it, **verify on the tier's existing served host** — at the time of the cutover this was the internal `prod.aecintegrations.com`, which was unaffected by the apex move; that host has since been retired (AECI-807), so a future re-run of this step has no pre-flip hostname to use and must verify on demo instead: home, search, a detail page, `/legal/*`, `/about`, `/contact` all render; dual version gate green; `robots`/canonical now indexable.
 4. [ ] **The apex + www move onto the app** as a side effect of step 3's deploy: `custom_domain: true` on the apex + `www` routes reassigns both hostnames off the (now retired) landing Worker onto `aeci-web-production`. The SSR Worker 301s the bare apex→`www` so the canonical host is `www.` (ADR 0011 amendment 2026-07-05). **After the flip deploys, purge the Cloudflare edge cache** so no stale `www`→apex 301 (≤24h `s-maxage`) lingers and loops against the new direction. (The `LANDING_CF_HEADERS` geo continuity was handled in AECI-275; the app home renders the closing-CTA capture + real OG card per AECI-277 parity.) If you must stage it separately from the code deploy, reassign the custom domains via the Cloudflare dashboard per `environments.md`.
-5. [ ] **Extend the WAF host set to the new production host.** The rate-limit and scraper rules on the `aecintegrations.com` zone are **host-scoped** (`docs/waf-rate-limits.md` → Scope) and **DNS does not carry them** — a hostname that starts serving the app is unprotected until its name is added to all three expressions. Run `scripts/ops/2026-09-waf-host-scope/` (snapshot → dry run → `--apply` → `verify.mjs`) and expect `403` scraper / `200` browser on every app host. **This step is the one the 2026-07 cutover omitted** (AECI-659): production ran with no rate limiting and no scraper block for months, and the §5 check below could not have caught it — `aeci.waf.ratelimit.blocked` reads ~0 for "no rules" exactly as it does for "no attacks". Do this before the broadcast, not after.
+5. [ ] **Extend the WAF host set to the new production host.** The rate-limit and scraper rules on the `aecintegrations.com` zone are **host-scoped** (`docs/waf-rate-limits.md` → Scope) and **DNS does not carry them** — a hostname that starts serving the app is unprotected until its name is added to all three expressions. The 2026-07 run used `scripts/ops/2026-09-waf-host-scope/`. That directory is now a record of one migration and will abort if re-run. A future host change follows [`hosts-and-keys.md`](./hosts-and-keys.md) "Add or remove a hostname in the WAF rules". **This step is the one the 2026-07 cutover omitted** (AECI-659): production ran with no rate limiting and no scraper block for months, and the §5 check below could not have caught it — `aeci.waf.ratelimit.blocked` reads ~0 for "no rules" exactly as it does for "no attacks". Do this before the broadcast, not after.
 6. [ ] **Send the waitlist broadcast** (§4) — one-time Resend broadcast to the entire `mailing_list` with the `?ref=waitlist&token=…` link that lights the welcome banner (AECI-243).
 
 ---

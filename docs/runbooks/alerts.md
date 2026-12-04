@@ -2273,7 +2273,7 @@ indistinguishable from our side. The `INDEXNOW_KEY` value is also **unrecoverabl
 `wrangler secret list` and `gh secret list` both return names only, and the SSR route serves
 the file solely at the exact `/{key}.txt` path, so the URL cannot be built without already
 knowing the key. **The Bing Webmaster Tools IndexNow panel is not a recovery route** either;
-IndexNow never requires registering a key with Bing (`docs/runbooks/launch-cutover.md` §2a).
+IndexNow never requires registering a key with Bing (`docs/runbooks/hosts-and-keys.md` "Rotate `INDEXNOW_KEY`").
 
 Rotation is the only way to a known value, and it is cheap — IndexNow supports it by design:
 
