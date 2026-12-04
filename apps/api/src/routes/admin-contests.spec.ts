@@ -73,6 +73,8 @@ const ADMIN: AuthzVariables['auth'] = {
 
 let t: TestDb;
 let claimed = false;
+/** The env `call` passes. The purge tests swap in a queue that records its sends. */
+let callEnv: Env = TEST_ENV as Env;
 const fileIssue = vi.fn();
 
 beforeEach(async () => {
@@ -137,7 +139,7 @@ async function call(
     body === undefined
       ? { method }
       : { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } };
-  const res = await app(auth).request(path, init, TEST_ENV as Env, execCtx);
+  const res = await app(auth).request(path, init, callEnv, execCtx);
   await Promise.all(vi.mocked(execCtx.waitUntil).mock.calls.map((c) => c[0]));
   return {
     status: res.status,
@@ -1253,5 +1255,52 @@ describe('PATCH /api/admin/contests/:id — threads close when the row becomes c
     expect(await closedRows()).toEqual([]);
     expect(await closeNotices()).toEqual([]);
     expect(fileIssue).not.toHaveBeenCalled();
+  });
+});
+
+describe('PATCH /api/admin/contests/:id — the cache purge (AECI-2352)', () => {
+  // A module page carries its platform's `product:` tag (`STAGE_1_5_SPEC.md` §14.12), so a
+  // purge that misses an endpoint leaves every module page of that platform stale.
+  const send = vi.fn();
+  beforeEach(() => {
+    send.mockReset().mockResolvedValue(undefined);
+    callEnv = { ...TEST_ENV, CACHE_PURGE_QUEUE: { send } } as unknown as Env;
+  });
+  afterEach(() => {
+    callEnv = TEST_ENV as Env;
+  });
+  const sentTags = () => send.mock.calls.flatMap((c) => (c[0] as { tags: string[] }).tags);
+
+  it('purges the pair and both endpoints when an accept writes the row here', async () => {
+    const id = await fileContest('name', 'Revit Link');
+    await setIntegration({ claimedAt: CLAIMED_AT, maintainedBy: 'vendor' });
+    send.mockClear();
+
+    expect((await accept(id)).status).toBe(200);
+
+    expect(sentTags()).toEqual(
+      expect.arrayContaining(['pair:microstation__revit', 'product:revit', 'product:microstation']),
+    );
+  });
+
+  it('purges both endpoints when an owner-unknown claim is approved', async () => {
+    await setIntegration({ builtByVendorId: null });
+    const id = await fileContest('owner', VENDOR_A);
+    send.mockClear();
+
+    expect((await accept(id)).status).toBe(200);
+
+    expect(sentTags()).toEqual(
+      expect.arrayContaining(['pair:microstation__revit', 'product:revit', 'product:microstation']),
+    );
+  });
+
+  it('purges nothing for an accept that writes nothing here', async () => {
+    const id = await fileContest('name', 'Revit Link');
+    send.mockClear();
+
+    expect((await accept(id)).status).toBe(200);
+
+    expect(send).not.toHaveBeenCalled();
   });
 });

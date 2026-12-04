@@ -328,6 +328,9 @@ it. You are executing a decision, not making one.
    ```
    node scripts/ops/2026-09-retraction-consumer/consume.mjs --env production --apply --allow-production --confirm-count <N>
    ```
+   Set `ADMIN_PURGE_TOKEN` in the shell first. After its verify, the run purges the edge cache
+   itself: both endpoints, the connector, their vendors and each deleted row's pair page
+   (AECI-2352). Without the token it prints the `POST /admin/purge` calls for you to run.
 4. Afterwards: `db:reconcile-algolia-drift -- --env production` to measure orphans (purge with
    `--apply --allow-production`), then `RECONCILE_ENV=production db:reconcile-counts` as an
    independent check on the count repair (repair with `-- --fix --allow-production`). The

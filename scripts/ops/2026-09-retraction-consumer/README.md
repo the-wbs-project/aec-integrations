@@ -2192,10 +2192,14 @@ filtering to those assumes the count you are checking.
 
 Exit codes are `0` clean, `1` refusal, `2` could-not-check — and 2 outranks 1.
 
-### The purge list after a run
+### The purge after a run
 
-The run's last line says to `POST /admin/purge` with the tags this README lists. For every
-deleted row, purge:
+Since AECI-2352 the run purges for itself (`purge-tags.mjs`). After the verify and before the
+confirm, it reads the slugs and calls `POST /admin/purge` on the tier, 100 tags a request. Set
+`ADMIN_PURGE_TOKEN` in the shell. On staging and demo also set `CF_ACCESS_CLIENT_ID` and
+`CF_ACCESS_CLIENT_SECRET`. Without the token, or for a request that fails, it prints the `curl`
+to run. A failed purge does not fail the run: the deletes are verified, and the pages expire on
+their TTL. For every deleted row it purges:
 
 - `product:{slug}` for both endpoints, and for the connector of a deleted pair;
 - `pair:{min}__{max}` for the pair page, slugs in alphabetical order;

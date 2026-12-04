@@ -23,6 +23,16 @@ import {
   vendorStampSql,
   // @ts-expect-error — plain-ESM ops module, deliberately untyped.
 } from '../../../../scripts/ops/2026-09-retraction-consumer/derived-repair.mjs';
+import {
+  pairTag,
+  purgeCommand,
+  purgeRequests,
+  purgeSlugsSql,
+  purgeTier,
+  retractionPurgeTags,
+  // @ts-expect-error — plain-ESM ops module, deliberately untyped.
+} from '../../../../scripts/ops/2026-09-retraction-consumer/purge-tags.mjs';
+import { pairCacheTag } from '../routes/promote-pair';
 import { makeTestDb, type TestDb } from './d1';
 
 const TS = '2026-09-01T00:00:00.000Z';
@@ -179,5 +189,108 @@ describe('consume.mjs writes the repair in the delete batch (AECI-2224)', () => 
   it('has no separate count write and no script-side updated_at', () => {
     expect(source).not.toContain('`counts-${i}`');
     expect(source).not.toMatch(/updated_at = '\$\{now\}'/);
+  });
+});
+
+describe('retraction consumer edge-cache purge (AECI-2352)', () => {
+  const V1 = '00000000-0000-4000-8000-0000000000b1';
+  const V2 = '00000000-0000-4000-8000-0000000000b2';
+
+  it('names both endpoints, the connector, their vendors and each pair page', async () => {
+    const t = await fixture();
+    t.raw
+      .prepare(
+        `INSERT INTO vendors (id, slug, company_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)`,
+      )
+      .run(V1, 'acme', 'Acme', TS, TS, V2, 'bolt', 'Bolt', TS, TS);
+    t.raw
+      .prepare(
+        `INSERT INTO product_vendors (product_id, vendor_id, created_at) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
+      )
+      .run(B, V1, TS, C, V1, TS, D, V2, TS);
+    // The pair B–C via connector D. The slugs equal the ids in this fixture.
+    runBatch(t, [B, C, D]);
+    const slugRows = t.raw.prepare(purgeSlugsSql([B, C, D])).all();
+
+    expect(retractionPurgeTags([{ aSlug: C, bSlug: B }], slugRows)).toEqual(
+      [
+        `pair:${B}__${C}`,
+        `product:${B}`,
+        `product:${C}`,
+        `product:${D}`,
+        'vendor:acme',
+        'vendor:bolt',
+      ].sort(),
+    );
+    t.dispose();
+  });
+
+  it('builds the pair tag the way the pair page does', () => {
+    for (const [a, b] of [
+      ['procore', 'autodesk-build'],
+      ['Zeta', 'alpha'],
+      ['same', 'same'],
+    ] as const) {
+      expect(pairTag(a, b)).toBe(pairCacheTag(a, b));
+    }
+  });
+
+  it('skips a row with a missing endpoint slug, and an empty product list', () => {
+    expect(retractionPurgeTags([{ aSlug: 'a', bSlug: null }], [])).toEqual([]);
+    expect(purgeSlugsSql([])).toBeNull();
+    expect(() => purgeSlugsSql(['not-a-uuid'])).toThrow(/Not a UUID/);
+  });
+
+  it('sends at most 100 tags a request', () => {
+    const tags = Array.from({ length: 250 }, (_, i) => `product:p${i}`);
+    expect(purgeRequests(tags).map((g: string[]) => g.length)).toEqual([100, 100, 50]);
+  });
+
+  it('purges on the tier and returns only the groups that failed', async () => {
+    const tags = Array.from({ length: 150 }, (_, i) => `product:p${i}`);
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response('{}', { status: calls.length === 1 ? 200 : 502 });
+    };
+
+    const failed = await purgeTier('production', tags, {
+      fetchImpl,
+      env: { ADMIN_PURGE_TOKEN: 'tok' },
+    });
+
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://www.aecintegrations.com/admin/purge?source=ops-retraction-consumer',
+      'https://www.aecintegrations.com/admin/purge?source=ops-retraction-consumer',
+    ]);
+    expect(calls[0]!.init.headers).toMatchObject({ authorization: 'Bearer tok' });
+    expect(JSON.parse(String(calls[0]!.init.body)).tags).toHaveLength(100);
+    expect(failed).toEqual([tags.slice(100)]);
+  });
+
+  it('calls nothing without ADMIN_PURGE_TOKEN, and prints a runnable call', async () => {
+    const fetchImpl = async () => {
+      throw new Error('must not be called');
+    };
+    const failed = await purgeTier('staging', ['vendor:acme'], { fetchImpl, env: {} });
+    expect(failed).toEqual([['vendor:acme']]);
+    expect(purgeCommand('staging', ['vendor:acme'])).toBe(
+      `curl -sS -X POST 'https://staging.aecintegrations.com/admin/purge?source=ops-retraction-consumer' ` +
+        `-H "authorization: Bearer $ADMIN_PURGE_TOKEN" -H 'content-type: application/json' ` +
+        `--data '{"tags":["vendor:acme"]}'`,
+    );
+  });
+
+  it('consume.mjs purges after the verify and before the confirm', () => {
+    const source = readFileSync(
+      join(process.cwd(), '..', '..', 'scripts/ops/2026-09-retraction-consumer/consume.mjs'),
+      'utf8',
+    );
+    const verify = source.indexOf('const verification = verifyDeleted(target, deleted);');
+    const purge = source.indexOf('await purgeTier(envName, purgeTags)');
+    const confirm = source.indexOf('await confirmRetractions(confirmToken);');
+    expect(verify).toBeGreaterThan(0);
+    expect(purge).toBeGreaterThan(verify);
+    expect(confirm).toBeGreaterThan(purge);
   });
 });

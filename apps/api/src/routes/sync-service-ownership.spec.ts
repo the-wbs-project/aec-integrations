@@ -453,9 +453,16 @@ describe('PUT /api/admin/integrations/:id/owner', () => {
       source: 'admin-owner-write',
       adminReason: 'Rivets sells it.',
     });
+    // Both endpoints and the connector (AECI-2352): a module page carries its platform's
+    // `product:` tag, so a missed endpoint leaves that platform's module pages stale.
     const tags = res.send.mock.calls.flatMap((c) => (c[0] as { tags: string[] }).tags);
     expect(tags).toEqual(
-      expect.arrayContaining(['pair:acumatica__procore', 'product:procore', 'product:sync']),
+      expect.arrayContaining([
+        'pair:acumatica__procore',
+        'product:procore',
+        'product:acumatica',
+        'product:sync',
+      ]),
     );
     expect(logBatchToPosthog).toHaveBeenCalled();
   });
@@ -468,6 +475,12 @@ describe('PUT /api/admin/integrations/:id/owner', () => {
     )[0]!;
     expect(row.builtByVendorId).toBe(VENDOR_R);
     expect(row.claimedAt).toBeNull();
+    // Both endpoints are purged (AECI-2352). The connector's page carries both endpoint
+    // tags for every row it powers (`CACHE_STRATEGY.md` §2 rule 4), so it repaints too.
+    const tags = res.send.mock.calls.flatMap((c) => (c[0] as { tags: string[] }).tags);
+    expect(tags).toEqual(
+      expect.arrayContaining(['pair:acumatica__procore', 'product:procore', 'product:acumatica']),
+    );
   });
 
   it('files a REVIEW - issue on an unclaimed row, and records its id (AECI-2110)', async () => {
