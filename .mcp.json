@@ -8,14 +8,14 @@
       ]
     },
     "aeci-review": {
-      "type": "http",
+      "type": "streamable-http",
       "url": "https://review.aecintegrations.com/mcp",
       "headers": {
         "Authorization": "Bearer ${AECI_MCP_TOKEN}"
       }
     },
     "linear": {
-      "type": "http",
+      "type": "streamable-http",
       "url": "https://mcp.linear.app/mcp",
       "headers": {
         "Authorization": "Bearer ${LINEAR_API_KEY}"
