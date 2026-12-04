@@ -3966,6 +3966,9 @@ export const AdminBillingAccountSchema = z.object({
   name: z.string(),
   billing_email: z.string().nullable(),        // null until an owner, AECi (AECI-1381) or checkout sets it (decision 16)
   stripe_customer_id: z.string().nullable(),
+  // AECI-1951: the customer's Stripe Dashboard page in this tier's account (live on
+  // production, the tier's sandbox elsewhere, lib/stripe-dashboard.ts). Null with no customer.
+  stripe_dashboard_url: z.string().nullable().default(null),
   created_at: z.string(),
   owner_seats: z.array(z.object({
     user_id: z.string(),
@@ -7006,6 +7009,11 @@ is where the answer can be **read** from, not what it costs to compute:
   'job_runs' | 'live'` and `computed_at` (the run's `finished_at`, never the
   response's own `generated_at`) so the UI cannot present a stored result as a
   fresh one. Still `null` where nothing has been stored yet.
+- **`sample_links` (AECI-1951).** Each check may carry `sample_links: (string | null)[]`
+  beside `sample`, by index: the admin path of each sample line (`/admin/vendors/:id`,
+  `/admin/vendors/:id?tab=billing`, `/admin/contests`, `/admin/dmca`, `/admin/legal`), or
+  `null`. Optional: a check that links nothing omits it, and so does a result stored before
+  the field existed (`ADMIN_PANEL_SPEC.md` §5.6).
 - **`algolia.drift` stays `null` by default.** The 09:00 run does store its drift
   rows, but serving them here would put two differently-aged drift numbers on one
   screen. Left to the recompute.

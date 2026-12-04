@@ -292,6 +292,13 @@ export type Env = {
   STRIPE_PORTAL_CONFIG_ANNUAL?: string;
   STRIPE_PORTAL_CONFIG_MONTHLY?: string;
   /**
+   * The tier's Stripe sandbox account id (`acct_…`, AECI-1951), so the admin billing tab
+   * links a customer in the right sandbox (`lib/stripe-dashboard.ts`). A plain var, not a
+   * secret. Empty means unknown: the link falls back to `/test/customers/{id}`. Unused on
+   * production, whose link is the live account's.
+   */
+  STRIPE_DASHBOARD_ACCOUNT_ID?: string;
+  /**
    * `"true"` lets a vendor start a Stripe purchase on this tier (AECI-1339 ruling,
    * 2026-10-28). `"false"` on production until the switch-on. Read only through
    * `stripeCheckoutAvailable` (`lib/stripe.ts`), which also needs `STRIPE_SECRET_KEY`.

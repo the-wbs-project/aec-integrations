@@ -64,6 +64,7 @@ function billing(grants: AdminLicenseGrant[]): AdminVendorBillingResponse {
       name: 'Summit BIM',
       billing_email: 'accounts@summitbim.example.com',
       stripe_customer_id: null,
+      stripe_dashboard_url: null,
       created_at: '2026-06-04T14:00:00.000Z',
       owner_seats: [
         {

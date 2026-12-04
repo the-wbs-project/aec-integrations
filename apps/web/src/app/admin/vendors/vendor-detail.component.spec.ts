@@ -137,6 +137,7 @@ function makeBilling(over: Partial<AdminVendorBillingResponse> = {}): AdminVendo
       name: 'Autodesk, Inc.',
       billing_email: null,
       stripe_customer_id: null,
+      stripe_dashboard_url: null,
       created_at: '2026-10-01T00:00:00.000Z',
       owner_seats: [],
       seat_emails_available: true,
