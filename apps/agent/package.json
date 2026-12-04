@@ -27,15 +27,15 @@
     "valibot": "^1.1.0"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.56.0",
+    "@cloudflare/vite-plugin": "1.70.2",
     "@cloudflare/workers-types": "^5.20260918.1",
     "@flue/vite": "2.1.0",
     "@types/better-sqlite3": "^7.6.13",
-    "@vitest/coverage-v8": "^3.2.4",
+    "@vitest/coverage-v8": "^4.1.12",
     "better-sqlite3": "^12.11.1",
     "typescript": "~5.9.2",
-    "vite": "8.3.0",
-    "vitest": "^3.2.4",
+    "vite": "8.4.1",
+    "vitest": "^4.1.12",
     "wrangler": "^4.170.0"
   }
 }

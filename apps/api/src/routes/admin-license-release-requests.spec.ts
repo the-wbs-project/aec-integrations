@@ -17,7 +17,7 @@ import {
 } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import {
   auditLog,
@@ -68,7 +68,7 @@ const ENDS = '2027-06-30T00:00:00.000Z';
 let t: TestDb;
 let licenseId: string;
 let accountId: string;
-let queueSend: ReturnType<typeof vi.fn>;
+let queueSend: Mock<(...a: unknown[]) => Promise<undefined>>;
 
 const ENV = () =>
   ({

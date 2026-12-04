@@ -139,7 +139,9 @@ function fakeContext(env: Partial<Env> = {}): EmailContext {
 
 const ok = () => new Response('{"id":"re_1"}', { status: 200 });
 
-beforeEach(() => vi.mocked(submitCount).mockClear());
+beforeEach(() => {
+  vi.mocked(submitCount).mockClear();
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe('sendTransactionalEmail (low-level)', () => {

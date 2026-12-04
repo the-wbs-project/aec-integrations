@@ -88,7 +88,9 @@ function makeCtx(env: Partial<Env> = {}, auth?: Partial<AuthzVariables['auth']>)
   return { c, execCtx, send, sendBatch };
 }
 
-beforeEach(() => vi.mocked(logBatchToPosthog).mockClear());
+beforeEach(() => {
+  vi.mocked(logBatchToPosthog).mockClear();
+});
 
 describe('afterVendorWrite', () => {
   it('forwards N audit entries in ONE batched call, not N', () => {

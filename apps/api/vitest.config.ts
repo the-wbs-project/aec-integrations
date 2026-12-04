@@ -28,9 +28,10 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.spec.ts'],
-    // The default `forks` pool: a worker thread cannot take a V8 flag.
+    // The default `forks` pool: a worker thread cannot take a V8 flag. Vitest 4 reads
+    // `execArgv` at the top level (it dropped `poolOptions`).
     pool: 'forks',
-    poolOptions: { forks: { execArgv: temporalExecArgv } },
+    execArgv: temporalExecArgv,
     // AECI-2073: any fetch to a host that is not this machine fails the test.
     // See src/test/network-guard.ts and docs/UNIT_TESTING_GUIDE.md "Mocking rules".
     setupFiles: ['src/test/setup-network-guard.ts'],

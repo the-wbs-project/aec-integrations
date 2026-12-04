@@ -94,7 +94,7 @@ const resolved: Record<Target, CoreRules> = {} as Record<Target, CoreRules>;
 beforeAll(async () => {
   for (const [name, { cwd, file }] of Object.entries(FIXTURE_FILES)) {
     const config = await new ESLint({ cwd }).calculateConfigForFile(file);
-    const rules = (config.rules ?? {}) as Linter.RulesRecord;
+    const rules = (config?.rules ?? {}) as Linter.RulesRecord;
     resolved[name as Target] = {
       'no-restricted-syntax': rules['no-restricted-syntax'],
       'no-restricted-imports': rules['no-restricted-imports'],
