@@ -24,7 +24,7 @@ We ask three questions, in this order. The first "yes" decides. A "yes" to the t
 | Module | Does it run on the other product's API, in the same customer account? | "Part of" and the other product |
 | Member | Is it only sold or branded together with other products? | Nothing. Each product keeps its own page |
 
-**Extension.** An extension cannot run without its host. EVOLVE Mechanical and Trimble SysQue are both built within Autodesk Revit. Each one's page says "Built within Autodesk Revit". Revit's page lists them under "Extensions built within Autodesk Revit". An extension does not share its host's integrations.
+**Extension.** An extension cannot run without its host. EVOLVE Mechanical and Trimble SysQue are both built within Autodesk Revit. Each one's page says "Built within Autodesk Revit". Revit's page lists them under "Products built within Autodesk Revit". An extension does not share its host's integrations.
 
 **Module.** A module runs on the other product's API, in the same customer account. We call that other product the platform. A product with its own public API is not part of another product, even when the same vendor makes both. Its integrations are its own, and an integration between the two is listed like any other. A module's page says "Part of" and names its platform. The platform's page lists its modules under "Products on" and its own name. A module shows some of its platform's integrations, as the next section explains.
 

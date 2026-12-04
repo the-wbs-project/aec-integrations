@@ -42,7 +42,9 @@ export const RANKING_PAGE_RECORDED_ON: Readonly<Record<string, string>> = {
   // batch's merge to main. If that day moves, change it in four places together: this
   // entry, the live page's frontmatter `last_updated` and its `## Versions` line
   // (docs/trust/how-ranking-works.md), and the archive copy's `recorded_on`
-  // (docs/trust/versions/how-ranking-works/v1.3.md).
+  // (docs/trust/versions/how-ranking-works/v1.3.md). AECI-2382: Chris ruled on 2026-12-04,
+  // the day 1.3 went live, that "Extensions built within" becomes "Products built within"
+  // in 1.3 in place, with no 1.4 and the same date (content/legal/README.md).
   '1.3': 'December 4, 2026',
 };
 

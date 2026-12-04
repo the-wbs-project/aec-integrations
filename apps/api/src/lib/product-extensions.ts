@@ -67,7 +67,7 @@ export function productExtensionQueries(db: Db, productId: string | SQL) {
  * for the promote cache-purge hook (`CACHE_STRATEGY.md` §3 rule 7, `STAGE_1_5_SPEC.md`
  * §14.12(c)). Read post-commit, so it is the pushed set.
  *
- * - An extension's host lists it under "Extensions built within".
+ * - An extension's host lists it under "Products built within".
  * - A module's platform lists it under "Products on {platform}" (AECI-2344).
  * - A module's siblings show the rows filed on it in their "Through {platform}" lane. A
  *   NEWLY linked module is the one case their embedded tags cannot reach, because
