@@ -131,6 +131,8 @@ import { ApiError } from '../errors';
 import { json } from '../http';
 import { readAdminQueueCounts, type AdminQueueCounts } from '../lib/admin-queue-counts';
 import { auditActorType, type AuthzVariables } from '../lib/authz';
+import { bannedAccountMessage } from '../lib/ban-message';
+import { ONE_ROW } from '../lib/integration-claims';
 import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { VENDOR_ADMIN_ROLE } from '../lib/claimed-vendors';
 import { purgeTags } from './vendor-shared';
@@ -997,6 +999,22 @@ export async function runAccountErasure(
   return authOutcome;
 }
 
+const SELF_ERASURE_BANNED_TOKEN = 'account-erasure-banned';
+
+/**
+ * AECI-2369: the self-deletion batch's first statement. `requireAuth()` read the
+ * profile unbanned, but a ban can commit before the batch runs. Erasing then would
+ * delete the ban with the profile, and the next sign-in would re-create an unbanned
+ * profile. So the batch aborts if the profile is banned now. A profile that is
+ * already gone passes, so a repeated `DELETE` stays a no-op.
+ */
+function selfErasureUnbannedGuard(db: Db, userId: string): BatchStmt {
+  const banned = sql`EXISTS (SELECT 1 FROM ${profiles} WHERE ${profiles.id} = ${userId} AND ${profiles.bannedAt} IS NOT NULL)`;
+  return db
+    .select({ guard: sql`CASE WHEN ${banned} THEN json(${SELF_ERASURE_BANNED_TOKEN}) END` })
+    .from(ONE_ROW);
+}
+
 export function createDeleteAccountHandler(
   dbFor: DbFactory = getDb,
   deleteAuthUser: typeof deleteAuthUserDefault = deleteAuthUserDefault,
@@ -1024,6 +1042,24 @@ export function createDeleteAccountHandler(
       // The seat lapse rows carry a null actor too, for the same reason.
       actor: { id: null, type: actorType },
       source: 'account',
+      leadStmts: (tx) => [selfErasureUnbannedGuard(tx, userId)],
+      onBatchError: async (error) => {
+        // Every `json()` sentinel fails the same way, so re-read the ban. A ban that
+        // landed mid-request answers the guard's own 403. A failed re-read must not
+        // hide the batch's error, and anything else goes on to the seat logic.
+        let ban: { bannedAt: string | null; banReason: string | null } | undefined;
+        try {
+          [ban] = await db
+            .select({ bannedAt: profiles.bannedAt, banReason: profiles.banReason })
+            .from(profiles)
+            .where(eq(profiles.id, userId));
+        } catch {
+          throw error;
+        }
+        if (ban?.bannedAt) {
+          throw new ApiError(403, ApiErrorCode.FORBIDDEN, bannedAccountMessage(ban.banReason));
+        }
+      },
     });
 
     const body: DeleteAccountResponse = {

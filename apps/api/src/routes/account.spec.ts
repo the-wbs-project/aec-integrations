@@ -41,6 +41,7 @@ import {
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
+import { BANNED_ACCOUNT_MESSAGE, TERMINATED_SEAT_BAN_REASON } from '../lib/ban-message';
 import { sendAccountDeletionEmail } from '../lib/email';
 import { logToPosthog, submitCount } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -1160,6 +1161,93 @@ const asState = (v: unknown): Record<string, unknown> =>
   typeof v === 'string'
     ? (JSON.parse(v) as Record<string, unknown>)
     : (v as Record<string, unknown>);
+
+describe('DELETE /api/account: a ban that lands mid-request (AECI-2369)', () => {
+  // `run()` signs the caller in unbanned, as `requireAuth()` did. The ban below then
+  // commits before the erasure batch, which is the race.
+  const BANNED_AT = '2026-12-04T10:00:00.000Z';
+
+  async function snapshot() {
+    return {
+      profiles: (await t.db.select().from(profiles)).map((p) => [p.id, p.bannedAt]),
+      audit: (await t.db.select().from(auditLog)).map((a) => a.action),
+    };
+  }
+
+  it('answers the ban 403, writes nothing and keeps the ban', async () => {
+    await t.db
+      .insert(profiles)
+      .values({ id: USER, displayName: 'Ada', bannedAt: BANNED_AT, banReason: 'spam ring' });
+    const deleteAuthUser = vi.fn(async () => ({ ok: true }));
+
+    const res = await runInProd(createDeleteAccountHandler(t.factory, deleteAuthUser), 'delete');
+
+    expect(res.status).toBe(403);
+    // The admin's reason stays internal (AECI-1973).
+    expect(await res.json()).toMatchObject({
+      error: { code: 'FORBIDDEN', message: BANNED_ACCOUNT_MESSAGE },
+    });
+    expect(await snapshot()).toEqual({ profiles: [[USER, BANNED_AT]], audit: [] });
+    expect(deleteAuthUser).not.toHaveBeenCalled();
+    expect(sendAccountDeletionEmail).not.toHaveBeenCalled();
+  });
+
+  it("shows Terminate's own reason, as the guard does", async () => {
+    await t.db
+      .insert(profiles)
+      .values({ id: USER, bannedAt: BANNED_AT, banReason: TERMINATED_SEAT_BAN_REASON });
+
+    const res = await run(
+      createDeleteAccountHandler(
+        t.factory,
+        vi.fn(async () => ({ ok: true })),
+      ),
+      'delete',
+    );
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: { message: TERMINATED_SEAT_BAN_REASON } });
+  });
+
+  it('refuses a banned vendor seat without a seat-race retry', async () => {
+    await t.db.insert(vendors).values({ id: u(2), slug: 'autodesk', companyName: 'Autodesk' });
+    await t.db.insert(profiles).values([
+      { id: USER, role: 'vendor_admin', vendorId: u(2), bannedAt: BANNED_AT },
+      { id: u(903), role: 'vendor_admin', vendorId: u(2) },
+    ]);
+    const batch = vi.spyOn(t.db, 'batch');
+
+    const res = await run(
+      createDeleteAccountHandler(
+        t.factory,
+        vi.fn(async () => ({ ok: true })),
+      ),
+      'delete',
+    );
+
+    expect(res.status).toBe(403);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect((await snapshot()).profiles).toEqual(
+      expect.arrayContaining([
+        [USER, BANNED_AT],
+        [u(903), null],
+      ]),
+    );
+    batch.mockRestore();
+  });
+
+  it('still erases an unbanned account, and a repeat call is a no-op', async () => {
+    await t.db.insert(profiles).values({ id: USER, displayName: 'Ada' });
+    const handler = createDeleteAccountHandler(
+      t.factory,
+      vi.fn(async () => ({ ok: true })),
+    );
+
+    expect((await run(handler, 'delete')).status).toBe(200);
+    expect((await snapshot()).profiles).toEqual([]);
+    expect((await run(handler, 'delete')).status).toBe(200);
+  });
+});
 
 describe('GET /api/account: onboarding state (AECI-1296)', () => {
   it('reports completed and the stored answers', async () => {

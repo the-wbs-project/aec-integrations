@@ -2066,7 +2066,10 @@ export interface DeleteAccountResponse {
 The record that signing in accepted the Terms of Service is kept after deletion for 6 years (`DATABASE_SCHEMA.md` §8.6k, AECI-1637), and the account screen says so.
 
 Errors: `UNAUTHENTICATED`. `409 VENDOR_SEATS_CHANGED` only when a vendor seat's erasure
-lost the seat race on all three attempts. Nothing is written then (AECI-1106).
+lost the seat race on all three attempts. Nothing is written then (AECI-1106). `403 FORBIDDEN` when the
+account is banned. `requireAuth()` answers it first. The batch also opens with a guard that aborts
+if a ban committed after that check (AECI-2369). The 403 is then the same one, with the same
+message, and nothing is written.
 
 #### `GET /api/account/reviews`
 
