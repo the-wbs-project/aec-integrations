@@ -316,7 +316,7 @@
     "STRIPE_CHECKOUT_ENABLED": "true",
     // AECI-1951: the Stripe sandbox account (acct_…) the admin billing tab links into.
     // Empty = unknown: links fall back to /test/customers/{id}. Ignored on production.
-    "STRIPE_DASHBOARD_ACCOUNT_ID": "",
+    "STRIPE_DASHBOARD_ACCOUNT_ID": "acct_1USTpuQn1Dn3MGrP",
     // AECI-1553: the private row threads release switch (STAGE_2_ATTESTATIONS_SPEC.md
     // §15.16). Only "true" turns them on; absent or anything else is off, and every
     // vendor thread route answers 404. "true" on local dev only. Staging, demo and
@@ -538,7 +538,7 @@
         "STRIPE_CHECKOUT_ENABLED": "true",
         // AECI-1951: the Stripe sandbox account (acct_…) the admin billing tab links into.
         // Empty = unknown: links fall back to /test/customers/{id}. Ignored on production.
-        "STRIPE_DASHBOARD_ACCOUNT_ID": "",
+        "STRIPE_DASHBOARD_ACCOUNT_ID": "acct_1USTpuQn1Dn3MGrP",
         // AECI-1553: threads off for now (see the base-config note).
         "THREADS_ENABLED": "false",
         // AECI-1688: legal publish on (see the base-config note).
@@ -876,7 +876,7 @@
         "STRIPE_CHECKOUT_ENABLED": "true",
         // AECI-1951: the Stripe sandbox account (acct_…) the admin billing tab links into.
         // Empty = unknown: links fall back to /test/customers/{id}. Ignored on production.
-        "STRIPE_DASHBOARD_ACCOUNT_ID": "",
+        "STRIPE_DASHBOARD_ACCOUNT_ID": "acct_1USTqWH3zp7gNZbr",
         // AECI-1553: threads off for now (see the base-config note).
         "THREADS_ENABLED": "false",
         // AECI-1688: legal publish off while demo mirrors production.

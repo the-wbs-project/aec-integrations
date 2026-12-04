@@ -124,11 +124,11 @@ three workflows and the four wrangler var blocks in step.
 not a secret, declared in all four API var blocks. It holds the tier's sandbox account id
 (`acct_…`) so the admin billing tab links a customer at
 `https://dashboard.stripe.com/{acct}/test/customers/{id}` (`apps/api/src/lib/stripe-dashboard.ts`).
-Production ignores it and links the live account. All four are empty today. While empty, staging,
-local and demo link `/test/customers/{id}`, which opens the right customer only when the operator
-is signed in to that tier's sandbox. ⚠️ **Operator step:** read each sandbox's id with
-`GET https://api.stripe.com/v1/account` using that sandbox's key, and set the staging id in the
-base and `staging` blocks and the demo id in the `demo` block. `stripe-secrets-ci.spec.ts` checks
+Production ignores it and links the live account, so its block stays empty. The base and `staging`
+blocks hold the aeci-staging sandbox id `acct_1USTpuQn1Dn3MGrP`. The `demo` block holds the aeci-demo
+sandbox id `acct_1USTqWH3zp7gNZbr`. Both ids were read from the Stripe Dashboard on 2026-12-04. If a
+block is ever empty, that tier links `/test/customers/{id}`, which opens the right customer only when
+the operator is signed in to that tier's sandbox. `stripe-secrets-ci.spec.ts` checks
 each block declares it, empty or an `acct_` id.
 
 **The key is a restricted key (AECI-1985, 2026-11-20).** Each tier's `STRIPE_SECRET_KEY` is
