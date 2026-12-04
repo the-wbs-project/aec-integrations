@@ -98,8 +98,10 @@ export class ProductBuiltWithin {
 }
 
 /**
- * "Extensions built within {product}": the products built within this one, as a
- * body section after Integrations. A grid of linked tiles, never table rows, so
+ * "Products built within {product}": the products built within this one, as a
+ * body section after Integrations. The heading read "Extensions built within" until
+ * Chris ruled on 2026-12-04 (AECI-2382) that it names the things, which are products.
+ * "Extension" stays the name of the kind, in code and on the help page. A grid of linked tiles, never table rows, so
  * it cannot read as a third integrations lane. Each tile is one `aecCard` that is
  * itself the link, so it keeps the link name it had: the name, then the vendor.
  * The tiles keep the API's order, A to Z by name then id
@@ -216,7 +218,7 @@ export class ProductExtensionsSection {
 
   protected readonly heading = computed(() => {
     const name = this.productName();
-    return $localize`:@@products.detail.body.extensions.heading:Extensions built within ${name}:name:`;
+    return $localize`:@@products.detail.body.extensions.heading:Products built within ${name}:name:`;
   });
 
   protected readonly lead = computed(() => {
@@ -352,7 +354,7 @@ export class ProductPartOf {
 /**
  * "Products on {product}" (AECI-2344, `STAGE_1_5_SPEC.md` section 14.10): a platform's
  * modules, as a body section before Integrations (ruled by Chris on 2026-12-04), where
- * Extensions sits after it. Modelled on "Extensions built within" (section 13.3b): the
+ * Extensions sits after it. Modelled on "Products built within" (section 13.3b): the
  * same tile grid and card, so it cannot read as an integrations lane. The tiles keep the
  * API's order, A to Z by name then id. No count in the heading. One sentence says what the products are, in the reader's
  * words, and never says "platform". A second names the data they share, when the

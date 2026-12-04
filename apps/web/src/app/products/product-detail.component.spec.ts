@@ -3009,6 +3009,14 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
     const nav = navIds(el);
     expect(nav.indexOf('modules')).toBe(nav.indexOf('integrations') - 1);
     expect(nav.indexOf('extensions')).toBeGreaterThan(nav.indexOf('integrations'));
+    // AECI-2382 (Chris, 2026-12-04): the two entries never share a label.
+    const label = (id: string) =>
+      el
+        .querySelector(`aec-section-nav a[href$="#${id}"]`)!
+        .textContent!.replace(/\s+/g, ' ')
+        .trim();
+    expect(label('modules')).toMatch(/^Products\b(?! built)/);
+    expect(label('extensions')).toMatch(/^Products built within\b/);
   });
 
   it('shows no module surface on a product in no family', () => {

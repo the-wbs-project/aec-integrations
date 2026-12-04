@@ -227,7 +227,7 @@ export const productDetailResolver = createDetailResolver<ProductDetail>({
       ctx.embedded.push({ type: 'product', slug: i.target.slug });
     }
     // §13.3b (AECI-710): every host in "Built within" and every tile in
-    // "Extensions built within {product}" renders that product's name and logo.
+    // "Products built within {product}" renders that product's name and logo.
     // The embedded tag also carries a REMOVED relation: the page that still
     // lists a dropped extension is purged by that extension's own promote.
     // (An ADDED extension is the promote hook's job — `product:{host}`.)

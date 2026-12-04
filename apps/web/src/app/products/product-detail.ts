@@ -698,11 +698,14 @@ export class ProductDetailPage {
       if (powered) items.push(powered);
     }
     // Gated on the same condition as the section, after every integrations
-    // entry because the section renders after them (§13.3b).
+    // entry because the section renders after them (§13.3b). AECI-2382 (Chris,
+    // 2026-12-04): the label is the heading without the host's name. It keeps
+    // "built within" so a page that is both a host and a platform never shows two
+    // "Products" entries.
     if (p.extensions.length > 0) {
       items.push({
         id: 'extensions',
-        label: $localize`:@@products.detail.nav.extensions:Extensions`,
+        label: $localize`:@@products.detail.nav.extensions:Products built within`,
         count: p.extensions.length,
       });
     }
