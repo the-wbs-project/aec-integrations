@@ -42,6 +42,7 @@ import { getDb } from './db/client';
 import type { Env } from './env';
 import { ApiError, errorHandler } from './errors';
 import { requireAdmin, requireAuth, requireVendor, type AuthzVariables } from './lib/authz';
+import { requireNonForgeableWrite } from './lib/same-origin';
 import { requireThreadsEnabled } from './lib/claim-threads';
 import { resolveClaimantIdentity } from './lib/claimant-identity';
 import { sendClaimDecisionEmail, sendSeatInvite } from './lib/email';
@@ -868,6 +869,10 @@ app.route('/', authActivity);
 //     `ADMIN_PANEL_SPEC.md` §9 item 7 forbids visitor-to-account correlation.
 const authAdmin = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
 authAdmin.onError(errorHandler());
+// AECI-2361 (`AUTH_AND_RLS.md` §4.6): a cookie-carrying admin write must be JSON or
+// same-origin, so a cross-site form cannot post one. One registration, ahead of every
+// route's guard. `admin-write-origin.registration.spec.ts` sweeps every admin write.
+authAdmin.use('/api/admin/*', requireNonForgeableWrite());
 authAdmin.get('/api/admin/summary', requireAdmin(), createAdminSummaryHandler());
 authAdmin.get('/api/admin/reviews', requireAdmin(), createAdminReviewsListHandler());
 // AECI-1643: approve, reject, or remove a published review. The write is

@@ -164,17 +164,8 @@ export function createAdminEraseUserHandler(
       });
     }
 
-    // A cross-site form can post `text/plain` with the session cookie and no CORS
-    // preflight, and `c.req.json()` would parse it. This write cannot be undone, so
-    // it takes JSON only: a browser sends that cross-site only after a preflight
-    // this API never grants. The admin SPA's HttpClient sends JSON.
-    if (!(c.req.header('content-type') ?? '').toLowerCase().startsWith('application/json')) {
-      throw new ApiError(
-        400,
-        ApiErrorCode.MALFORMED_REQUEST,
-        'This request must be sent as application/json.',
-      );
-    }
+    // A cross-site form post is refused by the admin router's guard before this runs
+    // (`requireNonForgeableWrite`, AECI-2361).
     let raw: unknown;
     try {
       raw = await c.req.json();

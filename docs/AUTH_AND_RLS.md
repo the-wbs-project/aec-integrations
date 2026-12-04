@@ -1014,6 +1014,27 @@ that `POST /api/promote` emits.
 
 Where role _is_ cached is the browser, for UI only: `AdminStatus` (`apps/web/src/app/admin/admin-status.ts`) keeps the last probed role in `sessionStorage` so the header's admin affordances paint without a round trip. That is a hint, not a grant — every destination behind it re-enters this layer (the `/admin` SSR redirect + resolver, `requireAdmin()` on `/api/admin/*`), so a forged or stale client-side role buys nothing.
 
+### 4.6 Cross-site forgery on cookie-authenticated writes (AECI-2361)
+
+The session rides on the Supabase cookie. `c.req.json()` ignores the content type. So a form on another site can post `text/plain` with a JSON-shaped body and the cookie attached. That is a "simple" request, so the browser sends no CORS preflight. SameSite=Lax stops it from another site. It does not stop it from another `*.aecintegrations.com` host.
+
+**The rule.** A write on `/api/admin/*` passes only when one of these holds:
+
+| Condition | Why it is safe |
+|---|---|
+| It carries an `Authorization` header | A browser sends one cross-origin only after a preflight. This API grants none. |
+| It carries no cookie | Nothing ambient authenticates it. `requireAdmin()` answers 401. |
+| Its `Origin` equals the request's own origin | Browsers send `Origin` on every non-GET request, same-origin included. |
+| It has no `Origin` and its content type is `application/json` | A browser sends JSON cross-origin only after a preflight. |
+
+A foreign `Origin` is refused even on JSON. The refusal is `403 FORBIDDEN`, "A same-origin request is required."
+
+**Where it is enforced.** `requireNonForgeableWrite()` in `apps/api/src/lib/same-origin.ts`, registered once with `authAdmin.use('/api/admin/*', …)` in `index.ts`. It runs before each route's `requireAdmin()` and before `rateLimit('write')`. `GET`, `HEAD` and `OPTIONS` pass untouched. `admin-write-origin.registration.spec.ts` reads every admin write from `index.ts` and sends each one a cross-site `text/plain` post. It also fails if any other router registers an `/api/admin` path.
+
+**The multipart exception.** A multipart body is form-safe, so content type proves nothing. The logo upload (`createUploadLogoHandler`) keeps its own check, `requireSameOrigin()`: the `Origin` must match, or be absent with a Bearer token. The vendor upload `POST /api/vendor/logo` relies on that check alone.
+
+**Not yet covered.** `/api/vendor/*` and `/api/account` writes are outside this guard. They carry the same exposure and a lower blast radius. AECI-2375 tracks them.
+
 ---
 
 ## 5. PostgREST GRANTs (Layer 2)
