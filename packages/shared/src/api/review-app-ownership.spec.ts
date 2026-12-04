@@ -152,6 +152,7 @@ const productContent: OwnershipProductContent = {
   slug: 'acme-plan',
   productRole: 'application',
   description: null,
+  summary: 'Plans the work for general contractors.',
   website: null,
   toolIntegrationsUrl: null,
   apiDocsUrl: null,
@@ -413,6 +414,33 @@ describe('OwnershipRecordSchema v2 (REVIEW_APP_PROMOTE_API.md §4d, ADR 0044)', 
   it('refuses content with a key missing, since every key is whole state', () => {
     const { website: _dropped, ...partial } = vendorContent;
     expect(OwnershipRecordSchema.safeParse({ ...ownedV2, vendor: partial }).success).toBe(false);
+  });
+
+  // AECI-2201: `.required()` makes the summary key mandatory on the wire, nullable like the
+  // other content keys, with the promote value rule (one line, 155 characters at most).
+  describe('product summary', () => {
+    const withSummary = (content: object) => ({
+      ...ownedV2,
+      products: [{ id: u(2), owner: 'vendor', fromProposalRef: null, content }],
+    });
+
+    it('carries the summary, or null when the live column is empty', () => {
+      const parsed = OwnershipRecordV2Schema.parse(ownedV2);
+      expect(parsed.products[0]?.content?.summary).toBe('Plans the work for general contractors.');
+      expect(
+        OwnershipRecordSchema.safeParse(withSummary({ ...productContent, summary: null })).success,
+      ).toBe(true);
+    });
+
+    it('refuses product content without the summary key', () => {
+      const { summary: _dropped, ...partial } = productContent;
+      expect(OwnershipRecordSchema.safeParse(withSummary(partial)).success).toBe(false);
+    });
+
+    it('refuses a summary over 155 characters', () => {
+      const long = { ...productContent, summary: 'x'.repeat(156) };
+      expect(OwnershipRecordSchema.safeParse(withSummary(long)).success).toBe(false);
+    });
   });
 });
 

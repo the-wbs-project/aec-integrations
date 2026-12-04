@@ -262,10 +262,15 @@ export type OwnershipProductVersion = z.infer<typeof OwnershipProductVersionSche
  * authors, `extensionOf`, which stays AECi's, `hasApiDocs`, which no product carries
  * since AECI-534, and the aggregates
  * (`integration_count`, `review_count`, rating averages), which no vendor edits.
+ *
+ * `summary` joined in AECI-2201, after the review app's receiver accepted it (AECI-2200).
+ * `.required()` makes the key mandatory here like every other content key. The value is
+ * `null` when the live column is empty.
  */
 export const OwnershipProductContentSchema = PromoteProductSchema.pick({
   name: true,
   description: true,
+  summary: true,
   website: true,
   toolIntegrationsUrl: true,
   apiDocsUrl: true,

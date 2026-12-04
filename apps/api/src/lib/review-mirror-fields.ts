@@ -112,6 +112,8 @@ const PRODUCT_FIELDS: readonly MirrorField<ProductCol | ProductJoined>[] = [
   { column: 'slug', wire: 'slug' },
   { column: 'productRole', wire: 'productRole' },
   { column: 'description', wire: 'description' },
+  // AECI-2201: the one-line hero summary (AECI-2198).
+  { column: 'summary', wire: 'summary' },
   { column: 'website', wire: 'website' },
   { column: 'toolIntegrationsUrl', wire: 'toolIntegrationsUrl' },
   { column: 'apiDocsUrl', wire: 'apiDocsUrl' },

@@ -523,6 +523,21 @@ describe('recordHash', () => {
     expect((await build()).recordHash).not.toBe(before.recordHash);
   });
 
+  it('carries the product summary and moves when a vendor edits it (AECI-2201)', async () => {
+    const before = await build();
+    const mine = () => before.products.find((p) => p.id === P_MINE);
+    expect(mine()?.content?.summary).toBeNull();
+    await t.db
+      .update(products)
+      .set({ summary: 'Plans the work for general contractors.' })
+      .where(eq(products.id, P_MINE));
+    const after = await build();
+    expect(after.products.find((p) => p.id === P_MINE)?.content?.summary).toBe(
+      'Plans the work for general contractors.',
+    );
+    expect(after.recordHash).not.toBe(before.recordHash);
+  });
+
   it('moves when a vendor edits its company size or funding stage (AECI-1633)', async () => {
     const before = await build();
     await t.db.update(vendors).set({ companySize: '201-1000' }).where(eq(vendors.id, V));
