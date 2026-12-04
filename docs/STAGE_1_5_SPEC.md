@@ -3545,8 +3545,11 @@ With no shared rows either, the empty state is today's.
 **The "Products on {platform}" section on a platform page.** It is modelled on "Extensions built
 within" (§13.3b).
 
-- `id="modules"`, after `#integrations` and `#extensions`, before `#reviews`. Its section-nav entry
-  reads "Products".
+- `id="modules"`, before every integrations section: after "How teams use it" and "What it syncs",
+  before `#powered-integrations` and `#integrations`. Its section-nav entry reads "Products" and
+  follows render order. Ruled by Chris on 2026-12-04: the products on a platform matter more than
+  the platform's integrations. This deliberately differs from `#extensions`, which stays after the
+  integrations sections (§13.3b). The section takes no `@defer`, as before.
 - The heading reads "Products on {product}". A grid of linked tiles shows logo, name and vendor, A
   to Z by `textAsc`, then `id`.
 - One sentence under the heading says what the products are, in the reader's terms. It never uses

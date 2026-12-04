@@ -351,10 +351,10 @@ export class ProductPartOf {
 
 /**
  * "Products on {product}" (AECI-2344, `STAGE_1_5_SPEC.md` section 14.10): a platform's
- * modules, as a body section after Integrations and Extensions, before Reviews. Modelled
- * on "Extensions built within" (section 13.3b): the same tile grid and card, so it cannot
- * read as an integrations lane. The tiles keep the API's order, A to Z by name then id.
- * No count in the heading. One sentence says what the products are, in the reader's
+ * modules, as a body section before Integrations (ruled by Chris on 2026-12-04), where
+ * Extensions sits after it. Modelled on "Extensions built within" (section 13.3b): the
+ * same tile grid and card, so it cannot read as an integrations lane. The tiles keep the
+ * API's order, A to Z by name then id. No count in the heading. One sentence says what the products are, in the reader's
  * words, and never says "platform". A second names the data they share, when the
  * platform has a list.
  *

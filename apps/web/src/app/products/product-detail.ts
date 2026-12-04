@@ -230,6 +230,23 @@ const UNDER_REVIEW_MARKED_FIELDS = [
             ></section>
           }
 
+          <!-- AECI-2344 (STAGE_1_5_SPEC.md section 14.10): a platform's modules, before
+               every integrations section. Ruled by Chris on 2026-12-04: the products on a
+               platform matter more than its integrations. #extensions stays after them.
+               Not an integrations lane, and never counted. -->
+          @if (p.modules.length > 0) {
+            <section
+              aec-product-modules-section
+              id="modules"
+              aria-labelledby="modules-title"
+              class="scroll-mt-20 space-y-4"
+              data-testid="modules"
+              [productName]="p.name"
+              [modules]="p.modules"
+              [shared]="p.data_objects_held"
+            ></section>
+          }
+
           <!-- Powered ("this product IS the connector") integrations, per Stage
                1.5 Addendum B. Distinct from the endpoint table: these edges name
                this product in powered_by_product_id, so it is neither endpoint and
@@ -293,22 +310,6 @@ const UNDER_REVIEW_MARKED_FIELDS = [
               class="scroll-mt-20 space-y-4"
               [productName]="p.name"
               [extensions]="p.extensions"
-            ></section>
-          }
-
-          <!-- AECI-2344 (STAGE_1_5_SPEC.md section 14.10): a platform's modules, after
-               #integrations and #extensions, before #reviews. Modelled on the Extensions
-               section: not an integrations lane, and never counted. -->
-          @if (p.modules.length > 0) {
-            <section
-              aec-product-modules-section
-              id="modules"
-              aria-labelledby="modules-title"
-              class="scroll-mt-20 space-y-4"
-              data-testid="modules"
-              [productName]="p.name"
-              [modules]="p.modules"
-              [shared]="p.data_objects_held"
             ></section>
           }
 
@@ -660,6 +661,16 @@ export class ProductDetailPage {
         label: $localize`:@@products.detail.nav.whatItSyncs:What it syncs`,
       });
     }
+    // AECI-2344: gated on the same condition as "Products on {product}", which renders
+    // before every integrations section (§14.10, ruled 2026-12-04). Its entry reads
+    // "Products", with the tile count as Extensions has.
+    if (p.modules.length > 0) {
+      items.push({
+        id: 'modules',
+        label: $localize`:@@products.detail.nav.modules:Products`,
+        count: p.modules.length,
+      });
+    }
     // AECI-2046: gated on the section's own condition, so the nav never links to it
     // when it is hidden.
     const integrations: SectionNavItem | null = this.showIntegrations()
@@ -693,15 +704,6 @@ export class ProductDetailPage {
         id: 'extensions',
         label: $localize`:@@products.detail.nav.extensions:Extensions`,
         count: p.extensions.length,
-      });
-    }
-    // AECI-2344: gated on the same condition as "Products on {product}", which renders
-    // after Extensions. Its entry reads "Products", with the tile count as Extensions has.
-    if (p.modules.length > 0) {
-      items.push({
-        id: 'modules',
-        label: $localize`:@@products.detail.nav.modules:Products`,
-        count: p.modules.length,
       });
     }
     // Reviews always renders (its empty state still does), so it is always in
