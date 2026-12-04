@@ -19,6 +19,10 @@
  * surface). Because it is a read, there is NO audit-log write and no cache
  * work.
  *
+ * The review app's Worker uses it the same way, across repos: it forwards the
+ * caller's bearer here and admits only a 200 (`AUTH_AND_RLS.md` §3.3a). Keep
+ * the 200 / 401 / 403 meanings stable and never let this route provision.
+ *
  * The full paginated queues (`GET /api/admin/reviews`, `/requests`, `/claims`)
  * live elsewhere — this endpoint deliberately exposes only the aggregate counts
  * the shell's nav needs.

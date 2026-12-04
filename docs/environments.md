@@ -915,6 +915,7 @@ magic link **point at localhost** — even though the request came from staging.
   - `https://*.thewbsproject.workers.dev/**` — Workers.dev SSR origins, now only `aeci-datatool` and `aeci-agent` (kept since the 2026-10-04 account move; the per-PR preview origins that needed it were retired 2026-10-10, AECI-1268, and step 10 of the operator checklist removes the preview entries; see [ADR 0036](./adr/0036-move-to-the-wbs-project-cloudflare-account.md). The old `https://*.aec-integrations.workers.dev/**` entry can go once the old account is deleted)
   - `http://localhost:8788/**` and `http://localhost:8790/**` — local dev (primary + agent workspaces; `globalThis.location.origin` is the SSR port)
   - `https://aecintegrations.com/**` — the public launch domain, when it lands
+  - `https://review.aecintegrations.com/**` — the review app (`aec-integrations-review`). It signs in against this same project with the same four methods, returning to `/auth/callback`. Only main-app admins get past its gate (`AUTH_AND_RLS.md` §3.3a).
 - **Site URL**: `https://demo.aecintegrations.com` — the deployed fallback (only used when a request omits/​mismatches `emailRedirectTo`).
 
 After editing the allow-list, re-request the magic link — the email's `redirect_to`

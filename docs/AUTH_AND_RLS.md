@@ -465,6 +465,30 @@ outside the app, so it emits **no `audit_log` row** — the §26.1 in-batch inva
 governs the Worker's write paths, not operator SQL. Record the grant in the issue
 or runbook you are working from.
 
+### 3.3a The review app admits production admins only
+
+The review app (`aec-integrations-review`, `review.aecintegrations.com`) signs in
+against the same shared Supabase project, with the same four methods as §3.1c. So
+any AECi account can sign in there. Its Worker then lets through only accounts
+that are `admin` in **this app's production D1**.
+
+It asks this app. Its `requireAdmin()` (review repo,
+`apps/review-app/server/middleware/auth.ts`) sends the caller's access token to
+`GET {AECI_API_BASE_URL}/api/admin/summary` and reads the status:
+
+| Status from this app | Review app answers |
+|---|---|
+| 200 | admin, the request runs |
+| 401 or 403 | 403 `not_admin`, and the SPA signs the person out |
+| anything else, or no answer | 503 `admin_check_unavailable`. It fails closed. |
+
+Each answer is cached per review-app isolate for 60 seconds. A revoke here
+therefore takes up to a minute to reach the review app.
+
+**`GET /api/admin/summary` is now a cross-repo contract.** Keep it a strict
+`requireAdmin()` read that never provisions a profile. A change to its status
+codes changes who can use the review app.
+
 ## 4. Worker authorization (Layer 1)
 
 This is where authorization is actually enforced. The patterns here are not optional — every protected endpoint follows them.
