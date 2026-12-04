@@ -2967,7 +2967,7 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
     expect(line.querySelector('a')!.getAttribute('href')).toBe('/products/keystone#integrations');
   });
 
-  it('shows "Products on {product}" on the platform page, after Extensions, before Reviews', () => {
+  it('shows "Products on {product}" on the platform page', () => {
     const { el } = setup(
       buildProduct({
         slug: platform.slug,
@@ -2977,9 +2977,6 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
         extensions: [listItem(link('addin', 'Addin'))],
       }),
     );
-    const order = bodySectionIds(el);
-    expect(order.indexOf('modules')).toBe(order.indexOf('extensions') + 1);
-    expect(order.indexOf('modules')).toBe(order.indexOf('reviews') - 1);
     expect(navIds(el)).toContain('modules');
     const section = el.querySelector('#modules')!;
     expect(section.querySelector('h2')!.textContent!.trim()).toBe('Products on Keystone');
@@ -2992,6 +2989,26 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
         a.getAttribute('href'),
       ),
     ).toEqual(['/products/keystone-financials', '/products/keystone-quality']);
+  });
+
+  // Ruled by Chris on 2026-12-04 (§14.10): a platform's products come before its
+  // integrations, in the DOM and in the nav. Extensions stays after Integrations.
+  it('puts "Products on {product}" before Integrations, and Extensions after it', () => {
+    const { el } = setup(
+      buildProduct({
+        slug: platform.slug,
+        name: platform.name,
+        modules: [listItem(sibling), listItem(self)],
+        extensions: [listItem(link('addin', 'Addin'))],
+      }),
+    );
+    const order = bodySectionIds(el);
+    expect(order.indexOf('modules')).toBeGreaterThan(-1);
+    expect(order.indexOf('modules')).toBe(order.indexOf('integrations') - 1);
+    expect(order.indexOf('extensions')).toBeGreaterThan(order.indexOf('integrations'));
+    const nav = navIds(el);
+    expect(nav.indexOf('modules')).toBe(nav.indexOf('integrations') - 1);
+    expect(nav.indexOf('extensions')).toBeGreaterThan(nav.indexOf('integrations'));
   });
 
   it('shows no module surface on a product in no family', () => {
