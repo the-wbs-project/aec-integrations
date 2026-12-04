@@ -56,6 +56,8 @@ export interface AxisCategory {
 export interface TimeAxis {
   box: ChartBox;
   plot: PlotArea;
+  /** The value range the y scale maps onto the plot: zero to the top tick, which is
+   *  at or above the data max (AECI-2371). */
   domain: Domain;
   bands: Band[];
   ticks: AxisTick[];
@@ -91,12 +93,20 @@ export function buildTimeAxis(options: TimeAxisOptions): TimeAxis {
   // tallest single series instead is the classic stacked-chart bug: the sum
   // exceeds the axis and the top segment is clipped.
   const domainValues = stacked ? stackTotals(series) : series.flatMap((s) => [...s]);
-  const domain = valueDomain(domainValues);
+  const data = valueDomain(domainValues);
+
+  // AECI-2371: the ticks run to the first round step at or above the data max.
+  // The scale must end on that top tick, not on the data max. Otherwise the top
+  // gridline and its label land above the plot, and the label can cover the
+  // legend or the panel above. A chart whose max is already a tick (a percent
+  // chart's 100%) does not move.
+  const tickValues = niceTicks(data, options.targetTicks ?? 4);
+  const domain: Domain = { min: data.min, max: Math.max(data.max, tickValues.at(-1) ?? data.max) };
 
   const y = linearScale(domain, plot.y + plot.height, plot.y);
   const bands = bandScale(count, plot.x, plot.width, options.gap ?? 0);
 
-  const ticks: AxisTick[] = niceTicks(domain, options.targetTicks ?? 4).map((value) => {
+  const ticks: AxisTick[] = tickValues.map((value) => {
     const py = y(value);
     return { value, y: py, pct: box.height > 0 ? (py / box.height) * 100 : 0 };
   });
