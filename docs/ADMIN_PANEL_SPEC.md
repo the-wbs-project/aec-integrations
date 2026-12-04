@@ -305,7 +305,8 @@ the screen does not show; and the §5.1 dashboard's moderation depths are alread
 `open`-only, so counting it would make the badge and the dashboard disagree about
 one backlog. *(Those depths were split by `kind` in the same change — see (6).)*
 The consequence for the
-client: `/admin/claims`'s **In review** tab can moderate a row that was never in
+client: `/admin/claims`'s **In review** tab, and since AECI-1948 the corrections
+section's (§5.17b), can moderate a row that was never in
 the count, so both queue screens read the row's status *before* dropping it and
 decrement only when it was `open`. Decrementing unconditionally would walk the
 badge below the real backlog with nothing to resync it until the next full visit.
@@ -2284,7 +2285,7 @@ the issue is `docs/waf-rate-limits.md` §6.2 (AECI-1947's PR).
 | Tab "Declined" reads | `rejected` | `declined` | `declined` |
 | Decided row's chip | Resolved, Rejected | Added, Already listed, Declined | Approved, Declined |
 | Reason cap | 500 | 1,000 | 1,000 |
-| Who sees the reason | The audit log only | The vendor | The vendor |
+| Who sees the reason | The sender, by email (AECI-1948) | The vendor | The vendor |
 
 - **Every decision confirms.** Each opener is a secondary button. It swaps the openers for one
   inline panel, `<aec-request-decision>` (`admin/requests/request-decision.ts`). The panel opens
@@ -2295,12 +2296,13 @@ the issue is `docs/waf-rate-limits.md` §6.2 (AECI-1947's PR).
   decline always needs one." and keeps focus on the field. On corrections the API still accepts
   a reject with no reason (`ModerateRequestSchema`, `API_CONTRACTS.md` §6.10), so the panel is
   the only check.
-- **Who sees the reason does not change.** A correction's reason goes to the audit log and the
-  workflow transition, as before, and the Linear sync comment. Its help line reads "Recorded in
-  the audit log, not shared with the sender." No notification was added. Showing the reason to
-  the sender would be a new notification, which needs its own legal check.
+- **Who sees the reason.** A correction's reason goes to the audit log and the workflow
+  transition, as before, and the Linear sync comment. *Since AECI-1948 (§5.17b) it also goes
+  to the sender in the `correction-decided` email, and Resolve takes an optional note that goes
+  the same way. The help line reads "Emailed to the sender with the outcome, and recorded in the
+  audit log." The legal check AECI-1950 asked for ran on AECI-1948: verdict `none`.*
 - **One tab set.** Every section shows Open · Accepted · Declined through
-  `<aec-request-status-tabs>`. Each section maps the tab to its API statuses in the web layer. No
+  `<aec-request-status-tabs>`. *Since AECI-1948 corrections add In review after Open (§5.17b).* Each section maps the tab to its API statuses in the web layer. No
   API changed. The tab is the section's state, not the URL, like every console queue's status
   filter: three sections share the page.
 - **A decided row stays.** After a committed decision the row stays in the list. Its chip names
@@ -2318,6 +2320,54 @@ the issue is `docs/waf-rate-limits.md` §6.2 (AECI-1947's PR).
   component spec pins the confirm step, the required reason, the tabs and the outcome chip after
   a decision. `e2e/admin-claims-requests-threads.spec.ts` opens a decline panel in all three
   sections and runs axe over them.
+
+### 5.17b Corrections: the admin record, the outcome email and In review (AECI-1948, ruled 2026-12-03)
+
+A read-only audit on 2026-11-18 found four gaps in the corrections section. All four were
+confirmed in code on 2026-12-03, and Chris ruled option A on the link and the email the same
+day. AECI-1195 (replying from the queue, `first_response_at`) is separate and adds no column
+here.
+
+- **The card opens the admin record.** The listing name links to `/admin/vendors/:id` at
+  `#admin-vendor-field-corrections`, where Field corrections (§5.7) makes the fix. It used to
+  open the public page, which stays one click away as "Public page" in the row's detail. The
+  vendor is the row's `record_vendor` (`API_CONTRACTS.md` §6.10): a vendor target is itself,
+  and a product target is the vendor that holds it under the §11d.5 held test
+  (`STAGE_2_VENDOR_PORTAL_SPEC.md`), an owned joined vendor, primary first, then the lowest
+  id. A product row also names that vendor under the link ("Vendor Acme"). The vendor page
+  renders its sections after a client fetch, so it lands the fragment itself, once, when the
+  vendor first renders (`vendor-detail.ts`), the way the vendor integration page does.
+- **AECi-held records.** When no vendor owns the record, AECi holds it, and Field corrections
+  refuses it, so the row adds "AEC Integrations holds this record. Make the fix in the review
+  app." The link then goes to the product's primary vendor, then the lowest id. A product with
+  no vendor at all has no link and shows the same line. No review-app URL is shown.
+- **Resolve takes an optional note.** The Resolve panel (§5.17a) adds "Note to the sender
+  (optional)". Reject keeps its required reason. Both are capped at 500 by
+  `ModerateRequestSchema` and recorded, as before, in the audit metadata and the workflow
+  transition.
+- **The sender is emailed the outcome.** After the batch commits, `PATCH
+  /api/admin/requests/:id` sends `correction-decided` (`docs/email.md`) to the address typed on
+  the form, in `waitUntil`. It carries the note on a resolve and the reason on a reject. The
+  UPDATE returns its row, so a request that lost a two-admin race sends nothing. A failed send
+  never undoes the decision, and the audit row stays in the same `db.batch` as the status
+  write. The key `correction-decided:{requestId}` allows one email per request. The panel's
+  summaries say the sender is emailed, and both help lines say the text is. The send is
+  `lib/correction-replies.ts` over `sendCorrectionReplyEmail`, which AECI-1195's reply box is
+  meant to reuse with a `reply` variant and its own registry id.
+- **In review is a tab.** The inbound Linear webhook moves a correction to `in_review` when its
+  issue starts, and no tab showed those rows. The section now shows Open · In review · Accepted
+  · Declined, as `/admin/claims` does, and `ListVendorRequestsQuerySchema.status` accepts
+  `in_review`. The badge still counts `open` only (§5.0c (2)), so a decision on an In review
+  row does not decrement it. The product request and early-unassign sections have no such
+  status and keep three tabs.
+- **Legal.** Verdict `none`. The Privacy Policy lists the email given to "report a correction",
+  and the Listing Accuracy Policy says "We aim to respond promptly." The correction form's
+  confirmation says "If we have questions, we'll email {address}." It never promised an outcome
+  email, so this adds a reply and changes no promise.
+- **Tests.** `admin-requests.spec.ts` pins `record_vendor`, the In review filter, the email and
+  its note, the audit row, a failed send that keeps the decision, and a lost race that sends
+  nothing. `email.spec.ts` pins the copy. The component specs pin the link, the held line, the
+  note, the tab and the fragment landing.
 
 ### 5.18 Audit log — SHIPPED (AECI-653, 2026-10-23)
 
@@ -3664,7 +3714,7 @@ All endpoints are admin-gated and register on the existing `authAdmin` sub-route
 | `PATCH /api/admin/reviews/:id` | §5.21 approve / reject / remove / withdraw — pre-existing (Phase 5.13; `remove` AECI-1643; `withdraw` AECI-2339; row added by AECI-1671) | **A moderation write on a review**, the write §5.21 drives — "the Phase 5.13 moderation write, not a new §2 exception" (§5.21). Approve and reject are Phase 5.13's; AECI-1643 added the final `remove` of an approved review with a required reason (`rejection_reason`, at most 500 characters, written to `removal_reason` and stamped `removed_at`). One `db.batch`: the guarded `UPDATE … WHERE status = 'approved'`, the `changes()` sentinel, the `review.removed` audit row, the workflow instance moved to `removed` with its transition; a lost race is `409 REVIEW_ALREADY_MODERATED`. Post-commit: the count recompute and the `product:{slug}` purge, source `moderation`. A remove emails the reviewer the reason (`review-removed`, AECI-2331), and no vendor. A withdraw (AECI-2339) moves a `pending` or `approved` review to `withdrawn` at the reviewer's request, with a required internal `withdrawal_note` the reviewer never sees, the `review.withdrawn` audit row, one `portal-review-withdrawn` feed row per claiming vendor for a published review, and the `review-withdrawn` email to the reviewer. Carries `rateLimit('write')` (AECI-1643); `GET /api/admin/reviews` is a read and carries none. That read takes an optional `?account_id=` since AECI-1949, and its rows carry `reviewer_id`. Contract in `API_CONTRACTS.md` §6.10 |
 | `PATCH /api/admin/review-responses/:id` | §5.13 approve / reject / remove — **SHIPPED (AECI-1177)** | **A moderation write on vendor-authored content** (the tenth §2 exception). Reason required for reject and remove. Audit row and the vendor's `notification.sent` (AECI-1180) ride one `db.batch` behind a `changes()` sentinel. Approve and remove purge `product:{slug}`. Carries `rateLimit('write')`. `409 REVIEW_RESPONSE_WRONG_STATE` |
 | `GET /api/admin/threads` · `GET /api/admin/threads/:id` | §5.19 row threads — **AECI-1539** | Read-only. The list is `PageQuerySchema` + `?help=all\|requested` (default `all`), ordered by the newest message then `id ASC`, bare `paginatedResponseSchema`. The detail returns every message oldest first, **the text of a soft-deleted message included** (`STAGE_2_ATTESTATIONS_SPEC.md` §15.3). `404` on an unknown id. Writes no audit row and no read marker. Contract in `packages/shared/src/api/admin-threads.ts` |
-| `PATCH /api/admin/requests/:id` | Phase 6.6 request resolve / reject — pre-existing (AECI-213; row added by AECI-1671) | **A decision write on a request** — the queue every later `/admin/requests` section grew beside. Body `ModerateRequestSchema`. One `db.batch`: the guarded UPDATE and its audit row; a two-admin race is a no-op UPDATE that still writes its audit row. Post-commit the Linear sync (`pushRequestResolutionToLinear`: issue transition, comment, site-originated `workflow_transition`) is a silent no-op without `LINEAR_API_KEY`. Carries `rateLimit('write')` (AECI-1950, `waf-rate-limits.md` §6.2). `422 INVALID_STATE_TRANSITION` on a decided row; a claim id is refused the same way (§5.10). Contract in `API_CONTRACTS.md` §6.10 |
+| `PATCH /api/admin/requests/:id` | Phase 6.6 request resolve / reject — pre-existing (AECI-213; row added by AECI-1671) | **A decision write on a request** — the queue every later `/admin/requests` section grew beside. Body `ModerateRequestSchema`. One `db.batch`: the guarded UPDATE and its audit row; a two-admin race is a no-op UPDATE that still writes its audit row. Post-commit the Linear sync (`pushRequestResolutionToLinear`: issue transition, comment, site-originated `workflow_transition`) is a silent no-op without `LINEAR_API_KEY`. Since AECI-1948 the UPDATE returns its row, and a request that moved it emails the sender `correction-decided` with the note or reason, in `waitUntil` (§5.17b). Carries `rateLimit('write')` (AECI-1950, `waf-rate-limits.md` §6.2). `422 INVALID_STATE_TRANSITION` on a decided row; a claim id is refused the same way (§5.10). Contract in `API_CONTRACTS.md` §6.10 |
 | `GET /api/admin/product-requests` | §5.16 queue — **AECI-1377** | `PageQuerySchema` + `?status=` (`open`, `added`, `already_listed`, `declined`; default `open`). Ordered `created_at DESC, id ASC`. Bare `paginatedResponseSchema`. Each row joins the vendor, the product the vendor asked from and, once decided, the linked product. Contract in `API_CONTRACTS.md` §6.10 |
 | `PATCH /api/admin/product-requests/:id` | §5.16 added / already listed / declined — **AECI-1377** | **A decision write on a request** (the eleventh §2 exception). Body discriminated on `outcome`: `{ outcome: 'added' \| 'already_listed', product_id }` (a promoted product, else `422 PRODUCT_NOT_PROMOTED`) or `{ outcome: 'declined', reason }` (1 to 1000, shown to the vendor). One `db.batch`: the guarded UPDATE, a `changes()` sentinel, the audit row and the vendor's portal row, so a lost race writes nothing (`422 INVALID_STATE_TRANSITION`). The decision email goes after commit. No purge. Carries `rateLimit('write')` (AECI-1950). `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.6 |
 | `GET /api/admin/license-release-requests` | §5.17 queue — **AECI-1373** | `PageQuerySchema` + `?status=` (`open`, `approved`, `declined`; default `open`). Ordered `created_at DESC, id ASC`. Bare `paginatedResponseSchema`. Each row joins the vendor, the request-time product and the subscription as it stands now. A read: no limiter, no audit. Contract in `API_CONTRACTS.md` §6.10 |

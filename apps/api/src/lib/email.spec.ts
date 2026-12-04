@@ -67,6 +67,7 @@ import {
   sendReviewRemovedEmail,
   sendReviewUpdateRemovedEmail,
   sendProductRequestDecidedEmail,
+  sendCorrectionReplyEmail,
   sendLicenseReleaseRequestAlert,
   sendLicensesGrantedEmail,
   sendPaymentFailedEmail,
@@ -3996,6 +3997,98 @@ describe('claimRoutedAlertLine (AECI-1366)', () => {
     expect(claimRoutedAlertLine('Acme', '2026-10-15T14:30:00.000Z')).toBe(
       'Sent to the owners at Acme; AECi steps in on Oct 22, 2026, 2:30 PM UTC.',
     );
+  });
+});
+
+describe('correction-decided (AECI-1948)', () => {
+  const base = {
+    to: 'sender@firm.example',
+    requestId: 'req-1',
+    listing: { name: 'Procore', path: '/products/procore' },
+    sentAt: '2026-11-30T10:00:00.000Z',
+    dedupeKey: 'correction-decided:req-1',
+  };
+  const site = {
+    PUBLIC_SITE_URL: 'https://www.aecintegrations.com',
+    SUPPORT_EMAIL: 'support@aecintegrations.com',
+  };
+
+  it('resolved: names the listing and date, carries the note, links the listing', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendCorrectionReplyEmail(fakeContext(site), {
+      ...base,
+      reply: { kind: 'resolved', note: 'We updated the file formats.' },
+    });
+    const body = lastBody(fetchSpy);
+    expect(body.subject).toBe('We reviewed your correction to Procore');
+    expect(String(body.text)).toContain(
+      'We reviewed your correction to Procore, sent on November 30, 2026, and closed it.',
+    );
+    expect(String(body.text)).toContain('Our note: We updated the file formats.');
+    expect(String(body.text)).toContain('If you have a question, reply to this email.');
+    expect(String(body.html)).toContain('View the listing');
+    expect(String(body.text)).toContain('https://www.aecintegrations.com/products/procore');
+    expect(body.reply_to).toBe('support@aecintegrations.com');
+  });
+
+  it('rejected: carries the reason, escaped', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendCorrectionReplyEmail(fakeContext(site), {
+      ...base,
+      listing: { name: 'Tool <b>', path: '/vendors/tool' },
+      reply: { kind: 'rejected', note: 'The source says <nothing>.' },
+    });
+    const body = lastBody(fetchSpy);
+    expect(body.subject).toBe('We did not change Tool <b> on AEC Integrations');
+    expect(String(body.text)).toContain('and did not change the listing.');
+    expect(String(body.text)).toContain('Our reason: The source says <nothing>.');
+    expect(String(body.html)).toContain('The source says &lt;nothing&gt;.');
+    expect(String(body.html)).not.toContain('<b>');
+    expect(String(body.text)).toContain(
+      'If you have a public source we have not seen, reply to this email.',
+    );
+  });
+
+  it('omits the note line when there is no note', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendCorrectionReplyEmail(fakeContext(site), {
+      ...base,
+      reply: { kind: 'resolved', note: null },
+    });
+    expect(String(lastBody(fetchSpy).text)).not.toContain('Our note');
+  });
+
+  it('names no listing and has no button when the listing is gone', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendCorrectionReplyEmail(fakeContext(site), {
+      ...base,
+      listing: null,
+      reply: { kind: 'rejected', note: null },
+    });
+    const body = lastBody(fetchSpy);
+    expect(body.subject).toBe('We did not make your correction on AEC Integrations');
+    expect(String(body.text)).toContain('We reviewed the correction you sent us');
+    expect(String(body.html)).not.toContain('View the listing');
+  });
+
+  it('invites no reply and sets no reply-to without SUPPORT_EMAIL', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendCorrectionReplyEmail(fakeContext({ PUBLIC_SITE_URL: site.PUBLIC_SITE_URL }), {
+      ...base,
+      reply: { kind: 'resolved', note: null },
+    });
+    const body = lastBody(fetchSpy);
+    expect(body.reply_to).toBeUndefined();
+    expect(String(body.text)).not.toContain('reply to this email');
+  });
+
+  it('uses no em dash in any variant', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    for (const kind of ['resolved', 'rejected'] as const) {
+      await sendCorrectionReplyEmail(fakeContext(site), { ...base, reply: { kind, note: 'n' } });
+      const body = lastBody(fetchSpy);
+      expect(`${String(body.subject)}${String(body.text)}`).not.toContain('\u2014');
+    }
   });
 });
 

@@ -468,6 +468,28 @@ describe('VendorDetail', () => {
     expect(el.querySelector('aec-plan-pricing-control')).toBeNull();
   });
 
+  it('lands a #admin-vendor-field-corrections link once the vendor renders (AECI-1948)', async () => {
+    const scrolled: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.getAttribute('aria-labelledby') ?? this.id);
+    };
+    window.history.replaceState(null, '', '#admin-vendor-field-corrections');
+    try {
+      const { fixture } = await setup(makeApiMock(makeVendor()));
+      await settle();
+      fixture.detectChanges();
+      expect(scrolled).toEqual(['admin-vendor-field-corrections']);
+      // Once per page: a later render does not pull the reader back.
+      fixture.detectChanges();
+      await settle();
+      expect(scrolled).toHaveLength(1);
+    } finally {
+      window.history.replaceState(null, '', window.location.pathname);
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('points at the Billing tab for licenses and grants (AECI-1375)', async () => {
     const { el } = await setup(makeApiMock(makeVendor()));
     const link = [...el.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Billing tab');

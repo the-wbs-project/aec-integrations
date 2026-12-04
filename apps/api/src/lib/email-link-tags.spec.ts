@@ -77,6 +77,7 @@ import {
   sendListingRequestAlert,
   sendProductRequestAlert,
   sendProductRequestDecidedEmail,
+  sendCorrectionReplyEmail,
   sendLandingSignupNotification,
   sendMailingListWelcomeEmail,
   sendProtestSubmittedAlert,
@@ -428,6 +429,18 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         contextProductSlug: 'microstation',
         decision: { outcome: 'added', productName: 'Field Notes', productSlug: 'field-notes' },
         dedupeKey: 'product-request-decided:pr-1',
+      }),
+  },
+  'correction-decided': {
+    links: true,
+    send: (c) =>
+      sendCorrectionReplyEmail(c, {
+        to: 'sender@firm.example',
+        requestId: 'req-1',
+        listing: { name: 'MicroStation', path: '/products/microstation' },
+        sentAt: '2026-11-30T10:00:00.000Z',
+        reply: { kind: 'resolved', note: 'We updated the file formats.' },
+        dedupeKey: 'correction-decided:req-1',
       }),
   },
   'claim-submitted-alert': {

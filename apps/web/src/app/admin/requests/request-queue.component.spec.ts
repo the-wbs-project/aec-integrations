@@ -47,6 +47,9 @@ function makeRequest(over: Partial<AdminVendorRequest> & { id: string }): AdminV
     target:
       'target' in over ? over.target! : { id: `t-${over.id}`, name: 'Procore', slug: 'procore' },
     pair_product: over.pair_product ?? null,
+    // AECI-1948: the vendor whose admin page holds the fix. Held by default.
+    record_vendor:
+      'record_vendor' in over ? over.record_vendor! : { id: 'v-1', name: 'Acme', held: true },
     submitter_email: over.submitter_email ?? 'submitter@vendor.test',
     submitter_name: over.submitter_name ?? 'Sam Submitter',
     submitter_role: over.submitter_role ?? 'Product Manager',
@@ -176,10 +179,19 @@ describe('RequestQueue', () => {
       c.textContent?.trim(),
     );
     expect(chips).not.toContain('Correction');
-    // The target links to its product detail page (hydrated slug).
-    expect(el.querySelector('th[scope="row"] a')?.getAttribute('href')).toContain(
-      '/products/procore',
+    // AECI-1948: the target opens the admin record, at Field corrections.
+    expect(el.querySelector('th[scope="row"] a')?.getAttribute('href')).toBe(
+      '/admin/vendors/v-1#admin-vendor-field-corrections',
     );
+    // The product names its vendor, and the public page stays one click away.
+    expect(
+      cardFor(el, 'Procore').querySelector('[data-testid="request-record-vendor"]')?.textContent,
+    ).toContain('Acme');
+    expect(
+      cardFor(el, 'Procore')
+        .querySelector('[data-testid="request-public-link"]')
+        ?.getAttribute('href'),
+    ).toBe('/products/procore');
   });
 
   it('offers no kind filter at all', async () => {
@@ -190,25 +202,57 @@ describe('RequestQueue', () => {
     expect(el.querySelector('h2')?.textContent?.trim()).toBe('Correction requests');
   });
 
-  it('links a vendor target to the vendor detail page', async () => {
+  it('links a vendor target to its admin page, with no vendor line (AECI-1948)', async () => {
     const { el } = await setup(
       makeApiMock([
         makeRequest({
           id: 'r1',
           target_type: 'vendor',
           target: { id: 'v1', name: 'Autodesk', slug: 'autodesk' },
+          record_vendor: { id: 'v1', name: 'Autodesk', held: true },
         }),
       ]),
     );
-    expect(el.querySelector('th[scope="row"] a')?.getAttribute('href')).toContain(
+    expect(el.querySelector('th[scope="row"] a')?.getAttribute('href')).toBe(
+      '/admin/vendors/v1#admin-vendor-field-corrections',
+    );
+    const card = cardFor(el, 'Autodesk');
+    expect(card.querySelector('[data-testid="request-record-vendor"]')).toBeNull();
+    expect(card.querySelector('[data-testid="request-held-by-aeci"]')).toBeNull();
+    expect(card.querySelector('[data-testid="request-public-link"]')?.getAttribute('href')).toBe(
       '/vendors/autodesk',
     );
+  });
+
+  it('says the fix is made in the review app when AECi holds the record (AECI-1948)', async () => {
+    const { el } = await setup(
+      makeApiMock([
+        makeRequest({ id: 'r1', record_vendor: { id: 'v-2', name: 'Acme', held: false } }),
+      ]),
+    );
+    const card = cardFor(el, 'Procore');
+    // Still the admin record: the vendor page is where an operator acts on a vendor.
+    expect(card.querySelector('th[scope="row"] a')?.getAttribute('href')).toBe(
+      '/admin/vendors/v-2#admin-vendor-field-corrections',
+    );
+    expect(card.querySelector('[data-testid="request-held-by-aeci"]')?.textContent).toContain(
+      'AEC Integrations holds this record. Make the fix in the review app.',
+    );
+  });
+
+  it('names a product with no vendor without a link, held by AECi (AECI-1948)', async () => {
+    const { el } = await setup(makeApiMock([makeRequest({ id: 'r1', record_vendor: null })]));
+    const card = cardFor(el, 'Procore');
+    expect(card.querySelector('th[scope="row"] a')).toBeNull();
+    expect(card.querySelector('[data-testid="request-held-by-aeci"]')).not.toBeNull();
   });
 
   it('renders a non-linked fallback when the target is missing', async () => {
     const { el } = await setup(makeApiMock([makeRequest({ id: 'r1', target: null })]));
     expect(el.querySelector('th[scope="row"] a')).toBeNull();
     expect(cardFor(el, 'Unknown product').textContent).toContain('Unknown product');
+    expect(el.querySelector('[data-testid="request-held-by-aeci"]')).toBeNull();
+    expect(el.querySelector('[data-testid="request-public-link"]')).toBeNull();
   });
 
   it('names the pair product of a correction sent from an empty pair page (AECI-1828)', async () => {
@@ -272,9 +316,19 @@ describe('RequestQueue', () => {
     const group = el.querySelector('[aria-labelledby="admin-requests-status-label"]')!;
     expect([...group.querySelectorAll('button')].map((b) => b.textContent?.trim())).toEqual([
       'Open',
+      'In review',
       'Accepted',
       'Declined',
     ]);
+    // AECI-1948: In review lists the rows the Linear webhook moved there.
+    filterButton(el, 'admin-requests-status-label', 'In review').click();
+    await render(fixture);
+    expect(api.listRequests).toHaveBeenLastCalledWith({
+      kind: 'correction',
+      status: 'in_review',
+      page: 1,
+      perPage: 100,
+    });
     filterButton(el, 'admin-requests-status-label', 'Accepted').click();
     await render(fixture);
     expect(api.listRequests).toHaveBeenLastCalledWith({
@@ -329,6 +383,29 @@ describe('RequestQueue', () => {
     el.remove();
   });
 
+  it('sends the optional Resolve note, trimmed, and says it is emailed (AECI-1948)', async () => {
+    const api = makeApiMock([makeRequest({ id: 'r1' })]);
+    const { el, fixture } = await setup(api);
+    buttonByText(cardFor(el, 'Procore'), 'Resolve').click();
+    await render(fixture);
+    const card = cardFor(el, 'Procore');
+    const note = card.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!;
+    expect(note).not.toBeNull();
+    expect(note.hasAttribute('aria-required')).toBe(false);
+    expect(card.querySelector(`label[for="${note.id}"]`)?.textContent).toContain(
+      'Note to the sender (optional)',
+    );
+    expect(card.textContent).toContain('The sender is emailed the outcome, with your note');
+    note.value = '  We updated the file formats.  ';
+    note.dispatchEvent(new Event('input'));
+    await render(fixture);
+    await submitPanel(fixture, cardFor(el, 'Procore'));
+    expect(api.moderate).toHaveBeenCalledWith('r1', {
+      action: 'resolve',
+      reason: 'We updated the file formats.',
+    });
+  });
+
   it('rejects only with a reason (AECI-1950): an empty one sends nothing', async () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     const { el, fixture } = await setup(api);
@@ -337,10 +414,11 @@ describe('RequestQueue', () => {
     await render(fixture);
     const textarea = cardFor(el, 'Procore').querySelector('textarea') as HTMLTextAreaElement;
     expect(document.activeElement).toBe(textarea);
-    // Who sees the reason does not change: the audit log, never the sender.
+    // AECI-1948: the reason is emailed to the sender, and the panel says so.
     expect(cardFor(el, 'Procore').textContent).toContain(
-      'Recorded in the audit log, not shared with the sender.',
+      'Emailed to the sender with the outcome, and recorded in the audit log.',
     );
+    expect(cardFor(el, 'Procore').textContent).toContain('emailed the outcome with your reason');
     await submitPanel(fixture, cardFor(el, 'Procore'));
     expect(api.moderate).not.toHaveBeenCalled();
     expect(cardFor(el, 'Procore').querySelector('[role="alert"]')?.textContent).toContain(

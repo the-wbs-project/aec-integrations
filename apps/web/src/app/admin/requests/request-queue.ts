@@ -45,12 +45,17 @@ import { RequestStatusTabs, type RequestTab } from './request-status-tabs';
  *  at 100; we load the max and surface a note if the server reports more. */
 const QUEUE_PAGE_SIZE = 100;
 
-/** Each tab's API status (AECI-1950): Resolved is Accepted, Rejected is Declined. */
+/** Each tab's API status (AECI-1950): Resolved is Accepted, Rejected is Declined.
+ *  In review (AECI-1948) is the status the Linear webhook sets when the issue starts. */
 const TAB_STATUS: Record<RequestTab, ListVendorRequestsQuery['status']> = {
   open: 'open',
+  in_review: 'in_review',
   accepted: 'resolved',
   declined: 'rejected',
 };
+
+/** The heading id of Field corrections on `/admin/vendors/:id`, where a fix is made. */
+export const FIELD_CORRECTIONS_FRAGMENT = 'admin-vendor-field-corrections';
 
 /** The two decisions on an open correction. */
 type Decision = 'resolve' | 'reject';
@@ -75,10 +80,18 @@ type Decision = 'resolve' | 'reject';
  * sections decide alike, through `RequestDecision`. Resolve and Reject each open the
  * inline confirm panel; nothing acts on one click. Reject needs a reason. The API
  * still accepts a reject without one (`ModerateRequestSchema`), so the panel is what
- * enforces it. Who sees the reason does not change: it goes to the audit log and the
- * workflow transition only, and nothing is sent to the submitter. A decided row stays
- * in the list with its chip and outcome line. A committed decision on an `open` row
- * decrements `AdminSummaryStore`, so the nav badge ticks down without a round-trip.
+ * enforces it. A decided row stays in the list with its chip and outcome line. A
+ * committed decision on an `open` row decrements `AdminSummaryStore`, so the nav badge
+ * ticks down without a round-trip.
+ *
+ * ── THE ADMIN RECORD, THE NOTE, THE EMAIL, IN REVIEW (AECI-1948) ─────────────
+ * Chris's ruling of 2026-12-03 (`ADMIN_PANEL_SPEC.md` §5.17b). Each card links to
+ * `/admin/vendors/:id` at Field corrections, where the fix is made: the vendor itself,
+ * or the vendor that holds the product (`record_vendor`). When no vendor owns the
+ * record, AECi holds it and the row says the fix is made in the review app. Resolve
+ * takes an optional note. The API emails the sender the outcome with the note on a
+ * resolve or the reason on a reject (`correction-decided`). The In review tab shows
+ * the rows the Linear webhook moved there.
  *
  * ── THIS QUEUE IS CORRECTIONS ONLY (AECI-922) ────────────────────────────────
  * It carried a `kind` filter — All kinds / Claims / Corrections — defaulting to
@@ -144,7 +157,9 @@ export class RequestQueue {
   protected readonly tone = adminStatusTone;
   /** `ModerateRequestSchema`'s maximum for the reason. */
   protected readonly reasonMaxLength = 500;
-  protected readonly reasonHint = $localize`:@@admin.requests.reject.hint:Recorded in the audit log, not shared with the sender.`;
+  /** AECI-1948: the note and the reason are both emailed to the sender. */
+  protected readonly reasonHint = $localize`:@@admin.requests.reject.hintSent:Emailed to the sender with the outcome, and recorded in the audit log.`;
+  protected readonly fieldCorrectionsFragment = FIELD_CORRECTIONS_FRAGMENT;
 
   /** The rows whose detail is open. */
   private readonly openIds = signal<ReadonlySet<string>>(new Set());
@@ -325,8 +340,20 @@ export class RequestQueue {
       : $localize`:@@admin.requests.target.unknownVendor:Unknown vendor`;
   }
 
-  /** Detail route base for a target — the discriminator picks products vs vendors. */
-  protected targetRouterLink(r: AdminVendorRequest): string[] | null {
+  /** AECI-1948: the admin vendor page where the fix is made, or null when there is no
+   *  vendor to open (the target is gone, or the product has no vendor). */
+  protected adminRecordLink(r: AdminVendorRequest): string[] | null {
+    return r.target && r.record_vendor ? ['/admin/vendors', r.record_vendor.id] : null;
+  }
+
+  /** True when no vendor owns the record, so AECi holds it and the fix is made in the
+   *  review app, then promoted. A product with no vendor at all is AECi's too. */
+  protected heldByAeci(r: AdminVendorRequest): boolean {
+    return r.target !== null && !r.record_vendor?.held;
+  }
+
+  /** The public page, kept as a secondary link in the detail. */
+  protected publicLink(r: AdminVendorRequest): string[] | null {
     if (!r.target) return null;
     return r.target_type === 'product' ? ['/products', r.target.slug] : ['/vendors', r.target.slug];
   }
@@ -341,15 +368,18 @@ export class RequestQueue {
     if (this.pendingId()) return;
     const kind = choice.key as Decision;
     // `pending_requests` counts `open` corrections only. `isActionable` also admits
-    // `in_review`, a status no tab selects, and decrementing on one would walk the
-    // badge below the real backlog until the next full visit to /admin.
+    // `in_review`, which the In review tab lists (AECI-1948) but the badge never
+    // counted, and decrementing on one would walk the badge below the real backlog
+    // until the next full visit to /admin.
     const wasOpen = r.status === 'open';
     this.clearError();
     this.pendingId.set(r.id);
     try {
       const decided = await this.api.moderate(
         r.id,
-        kind === 'reject' ? { action: 'reject', reason: choice.reason } : { action: 'resolve' },
+        kind === 'reject'
+          ? { action: 'reject', reason: choice.reason }
+          : { action: 'resolve', ...(choice.reason ? { reason: choice.reason } : {}) },
       );
       this.openId.set(null);
       this.settle(decided);
@@ -386,7 +416,11 @@ export class RequestQueue {
         kind: 'accept',
         label: $localize`:@@admin.requests.resolve:Resolve`,
         formLabel: $localize`:@@admin.requests.form.resolve:Resolve the correction on ${target}:target:`,
-        summary: $localize`:@@admin.requests.resolve.summary:Resolve this once the listing is corrected, or nothing needed changing. The request is marked Resolved and its Linear issue, if it has one, moves to Done. The sender is not emailed.`,
+        summary: $localize`:@@admin.requests.resolve.summaryEmailed:Resolve this once the listing is corrected, or nothing needed changing. The request is marked Resolved and its Linear issue, if it has one, moves to Done. The sender is emailed the outcome, with your note if you write one.`,
+        note: {
+          label: $localize`:@@admin.requests.resolve.noteLabel:Note to the sender (optional)`,
+          hint: this.reasonHint,
+        },
         confirmLabel: $localize`:@@admin.requests.resolve.confirm:Confirm resolve`,
         busyLabel: $localize`:@@admin.requests.resolving2:Resolving…`,
       },
@@ -395,7 +429,7 @@ export class RequestQueue {
         kind: 'decline',
         label: $localize`:@@admin.requests.reject:Reject`,
         formLabel: $localize`:@@admin.requests.form.reject:Reject the correction on ${target}:target:`,
-        summary: $localize`:@@admin.requests.reject.summary:The request is marked Rejected and its Linear issue, if it has one, moves to Canceled. The sender is not emailed.`,
+        summary: $localize`:@@admin.requests.reject.summaryEmailed:The request is marked Rejected and its Linear issue, if it has one, moves to Canceled. The sender is emailed the outcome with your reason.`,
         confirmLabel: $localize`:@@admin.requests.reject.confirm:Confirm rejection`,
         busyLabel: $localize`:@@admin.requests.rejecting:Rejecting…`,
       },

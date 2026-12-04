@@ -142,9 +142,11 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
     }
     await openEveryRow(page);
 
-    // Each section offers the page's one tab set.
+    // Each section offers the page's one tab set. Corrections add In review (AECI-1948).
+    await expect(page.locator('[aria-labelledby="admin-requests-status-label"] button')).toHaveText(
+      ['Open', 'In review', 'Accepted', 'Declined'],
+    );
     for (const labelId of [
-      'admin-requests-status-label',
       'admin-product-requests-status-label',
       'admin-license-releases-status-label',
     ]) {

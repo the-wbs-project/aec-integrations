@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   auditLog,
   products,
+  productVendors,
   profiles,
   vendors,
   vendorRequests,
@@ -35,6 +36,7 @@ import { logBatchToPosthog, logToPosthog, submitCount } from '../posthog';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
+import type { SendCorrectionReply } from '../lib/correction-replies';
 import type { fetchAuthAccountsByEmail } from '../lib/supabase-admin';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
@@ -718,5 +720,237 @@ describe('GET /api/admin/requests: the pair product of a pair correction (AECI-1
       slug: 'other-tool',
     });
     expect(parsed.data.find((r) => r.kind === 'claim')!.pair_product).toBeNull();
+  });
+});
+
+// ─── AECI-1948: the admin record, the outcome email and In review ────────────
+
+describe('AECI-1948: corrections link to the admin record', () => {
+  const OWNED_VENDOR = '55555555-5555-4555-8555-555555555555';
+  const AECI_VENDOR = '66666666-6666-4666-8666-666666666666';
+  const SECOND_VENDOR = '99999999-9999-4999-8999-999999999999';
+
+  beforeEach(async () => {
+    await t.db.insert(vendors).values([
+      {
+        id: OWNED_VENDOR,
+        slug: 'owned',
+        companyName: 'Owned Co',
+        ownedAt: '2026-11-01T00:00:00.000Z',
+      },
+      { id: AECI_VENDOR, slug: 'aeci-held', companyName: 'Held By AECi' },
+      { id: SECOND_VENDOR, slug: 'second', companyName: 'Second Co' },
+    ]);
+  });
+
+  it('names a vendor target itself, held when it owns its record', async () => {
+    await seed(
+      correctionRow({ targetType: 'vendor', targetId: OWNED_VENDOR }),
+      correctionRow({
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        targetType: 'vendor',
+        targetId: AECI_VENDOR,
+        createdAt: '2026-05-01T00:00:00.000Z',
+      }),
+    );
+    const parsed = ListVendorRequestsResponseSchema.parse(
+      await (await getList('?kind=correction')).json(),
+    );
+    expect(parsed.data.map((r) => r.record_vendor)).toEqual([
+      { id: OWNED_VENDOR, name: 'Owned Co', held: true },
+      { id: AECI_VENDOR, name: 'Held By AECi', held: false },
+    ]);
+  });
+
+  it('names the owned vendor of a product before its primary vendor', async () => {
+    await t.db.insert(products).values({ id: TARGET_ID, slug: 'tool', name: 'Tool' });
+    await t.db.insert(productVendors).values([
+      { productId: TARGET_ID, vendorId: AECI_VENDOR, isPrimary: true },
+      { productId: TARGET_ID, vendorId: OWNED_VENDOR, isPrimary: false },
+    ]);
+    await seed(correctionRow());
+    const parsed = ListVendorRequestsResponseSchema.parse(await (await getList()).json());
+    expect(parsed.data[0]!.record_vendor).toEqual({
+      id: OWNED_VENDOR,
+      name: 'Owned Co',
+      held: true,
+    });
+  });
+
+  it('names the primary vendor of a product AECi holds, with held false', async () => {
+    await t.db.insert(products).values({ id: TARGET_ID, slug: 'tool', name: 'Tool' });
+    await t.db.insert(productVendors).values([
+      { productId: TARGET_ID, vendorId: SECOND_VENDOR, isPrimary: false },
+      { productId: TARGET_ID, vendorId: AECI_VENDOR, isPrimary: true },
+    ]);
+    await seed(correctionRow());
+    const parsed = ListVendorRequestsResponseSchema.parse(await (await getList()).json());
+    expect(parsed.data[0]!.record_vendor).toEqual({
+      id: AECI_VENDOR,
+      name: 'Held By AECi',
+      held: false,
+    });
+  });
+
+  it('is null for a product with no vendor, a missing target and every claim', async () => {
+    await t.db.insert(products).values({ id: TARGET_ID, slug: 'tool', name: 'Tool' });
+    await seed(
+      correctionRow(),
+      correctionRow({
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        targetId: OTHER_TARGET,
+        createdAt: '2026-05-01T00:00:00.000Z',
+      }),
+      reqRow({
+        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        kind: 'claim',
+        targetType: 'vendor',
+        targetId: OWNED_VENDOR,
+        createdAt: '2026-04-01T00:00:00.000Z',
+      }),
+    );
+    const parsed = ListVendorRequestsResponseSchema.parse(await (await getList()).json());
+    expect(parsed.data.map((r) => r.record_vendor)).toEqual([null, null, null]);
+  });
+
+  it('returns record_vendor on the PATCH confirmation', async () => {
+    await seed(correctionRow({ targetType: 'vendor', targetId: OWNED_VENDOR }));
+    const res = await patchReq(moderateApp(), { action: 'resolve' });
+    const body = AdminVendorRequestSchema.parse(await res.json());
+    expect(body.record_vendor).toEqual({ id: OWNED_VENDOR, name: 'Owned Co', held: true });
+  });
+});
+
+describe('AECI-1948: the In review filter', () => {
+  it('lists in_review corrections, which no filter reached before', async () => {
+    await seed(
+      correctionRow({ status: 'in_review' }),
+      correctionRow({
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        status: 'open',
+        createdAt: '2026-05-01T00:00:00.000Z',
+      }),
+    );
+    const parsed = ListVendorRequestsResponseSchema.parse(
+      await (await getList('?kind=correction&status=in_review')).json(),
+    );
+    expect(parsed.total).toBe(1);
+    expect(parsed.data.map((r) => r.id)).toEqual([REQUEST_ID]);
+  });
+});
+
+describe('AECI-1948: the outcome email to the sender', () => {
+  /** A moderation app with the `correction-decided` sender injected, and the
+   *  execution context kept so the test can await what went to `waitUntil`. */
+  function emailApp(send: SendCorrectionReply) {
+    const app = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
+    app.onError(errorHandler());
+    app.use('/api/admin/requests/:id', async (c, next) => {
+      c.set('auth', ADMIN_AUTH);
+      await next();
+    });
+    app.patch('/api/admin/requests/:id', createModerateRequestHandler(t.factory, noopSync, send));
+    return app;
+  }
+
+  async function decide(send: SendCorrectionReply, body: unknown) {
+    const ctx = fakeExecutionContext();
+    const res = await emailApp(send).request(
+      `/api/admin/requests/${REQUEST_ID}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      TEST_ENV,
+      ctx,
+    );
+    await Promise.all(vi.mocked(ctx.waitUntil).mock.calls.map(([p]) => p));
+    return res;
+  }
+
+  beforeEach(async () => {
+    await t.db.insert(products).values({ id: TARGET_ID, slug: 'procore', name: 'Procore' });
+  });
+
+  it('emails the sender on resolve with the note, after the audit row commits', async () => {
+    await seed(correctionRow());
+    const send = vi.fn<SendCorrectionReply>(async () => 'sent');
+
+    const res = await decide(send, { action: 'resolve', reason: '  We fixed the formats.  ' });
+    expect(res.status).toBe(200);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![1]).toEqual({
+      to: 'submitter@vendor.com',
+      requestId: REQUEST_ID,
+      listing: { name: 'Procore', path: '/products/procore' },
+      sentAt: '2026-06-01T00:00:00.000Z',
+      reply: { kind: 'resolved', note: 'We fixed the formats.' },
+      dedupeKey: `correction-decided:${REQUEST_ID}`,
+    });
+
+    const audits = await t.db.select().from(auditLog);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.action).toBe('vendor_request.resolved');
+    expect(audits[0]!.metadata).toMatchObject({ reason: 'We fixed the formats.' });
+  });
+
+  it('emails the sender on reject with the reason', async () => {
+    await seed(correctionRow({ targetType: 'vendor', targetId: OTHER_TARGET }));
+    await t.db.insert(vendors).values({ id: OTHER_TARGET, slug: 'acme', companyName: 'Acme' });
+    const send = vi.fn<SendCorrectionReply>(async () => 'sent');
+
+    await decide(send, { action: 'reject', reason: 'The source does not say this.' });
+
+    expect(send.mock.calls[0]![1]).toMatchObject({
+      listing: { name: 'Acme', path: '/vendors/acme' },
+      reply: { kind: 'rejected', note: 'The source does not say this.' },
+    });
+  });
+
+  it('sends a null note when the operator wrote none', async () => {
+    await seed(correctionRow());
+    const send = vi.fn<SendCorrectionReply>(async () => 'sent');
+    await decide(send, { action: 'resolve', reason: '   ' });
+    expect(send.mock.calls[0]![1].reply).toEqual({ kind: 'resolved', note: null });
+  });
+
+  it('keeps the decision when the send fails', async () => {
+    await seed(correctionRow());
+    const send = vi.fn<SendCorrectionReply>(async () => 'failed');
+
+    const res = await decide(send, { action: 'reject', reason: 'No public source.' });
+    expect(res.status).toBe(200);
+    const [row] = await t.db.select().from(vendorRequests).where(eq(vendorRequests.id, REQUEST_ID));
+    expect(row!.status).toBe('rejected');
+    expect(await t.db.select().from(auditLog)).toHaveLength(1);
+  });
+
+  it('sends nothing when another admin decided first (a lost race)', async () => {
+    await seed(correctionRow());
+    const send = vi.fn<SendCorrectionReply>(async () => 'sent');
+    // The other admin's decision lands between this request's preload and its batch.
+    const batch = t.db.batch.bind(t.db);
+    const spy = vi.spyOn(t.db, 'batch').mockImplementationOnce(async (stmts) => {
+      await t.db
+        .update(vendorRequests)
+        .set({ status: 'resolved' })
+        .where(eq(vendorRequests.id, REQUEST_ID));
+      return batch(stmts);
+    });
+
+    const res = await decide(send, { action: 'reject', reason: 'Too late.' });
+    expect(res.status).toBe(200);
+    expect(send).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('sends nothing on a refused decision', async () => {
+    await seed(correctionRow({ status: 'resolved' }));
+    const send = vi.fn<SendCorrectionReply>(async () => 'sent');
+    const res = await decide(send, { action: 'resolve' });
+    expect(res.status).toBe(422);
+    expect(send).not.toHaveBeenCalled();
   });
 });
