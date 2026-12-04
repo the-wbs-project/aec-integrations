@@ -1126,7 +1126,7 @@ Version reporting (AECI-74):
 - The SSR Worker also serves its own `GET /_version` from `apps/web/src/server/routes/version.ts` (AECI-92). It has the same response shape but is not proxied, so it reports the SSR Worker's `COMMIT_SHA`.
 - Both endpoints exist because `/api/version` alone cannot catch a stale SSR deploy. The SSR Worker forwards `/api/*` untouched to the API Worker.
 - `/_version` has a browser reader as well (AECI-1493). Each SSR page carries its build as `<meta name="aeci-build">`, and `AppUpdateService` compares the two to notice a tab left open across a deploy. It checks when the tab becomes visible (at most once a minute), every 15 minutes while visible, and after a chunk-load failure. Keep `/_version` `private, no-store` and out of every rate limit.
-- The deploy gates that assert both endpoints equal the target commit via `scripts/verify-version.sh` are `deploy.yml`, `promote-to-prod.yml` and `refresh-staging.yml`.
+- The deploy gates that assert both endpoints equal the target commit via `scripts/verify-version.sh` are `deploy.yml`, `promote-to-prod.yml` and `refresh-staging.yml`. The weekly `launch-checks.yml` (§11a-quinquies) reuses it on production to assert that the two endpoints agree with each other.
 - `COMMIT_SHA` and `DEPLOYED_AT` are injected with `wrangler --var`. They override the `"unknown"` and epoch placeholders declared in each Worker's `wrangler.jsonc`: `apps/api/wrangler.jsonc`, and per env in `apps/web/wrangler.jsonc`.
 - Both Workers' `dev` and `dev:preview` scripts derive the two values from `git rev-parse HEAD` and `date -u +%Y-%m-%dT%H:%M:%S.000Z`.
 - Any new `wrangler dev` or `wrangler deploy` invocation that targets either Worker must pass both flags. Otherwise that Worker's version endpoint reports `sha: "unknown"`.
@@ -1482,6 +1482,18 @@ The PR e2e job in `deploy.yml` runs the default config, whose `testDir` is `./e2
 **Token scope.** As in §11c: the `suite` job's checkout sets `persist-credentials: false`, and only the
 two status steps receive the `statuses: write` token, as `GH_TOKEN`. Every action in the `alert` job is
 pinned to a full commit SHA, the same ones `lighthouse.yml` uses.
+
+---
+
+## 11a-quinquies. The weekly launch checks (AECI-2366)
+
+| Workflow | Trigger | What it checks | On red |
+|---|---|---|---|
+| [`launch-checks.yml`](../.github/workflows/launch-checks.yml) | `0 7 * * 1` (Mondays 07:00 UTC) + `workflow_dispatch` | Against `https://www.aecintegrations.com`, one step per check: `/api/version` and `/_version` report the same build (`scripts/verify-version.sh`, with the API Worker's SHA as `EXPECTED_SHA`), `/api/health` answers `db:ok` (`scripts/verify-health.sh`), the apex 301s to `www.`, the home page is indexable with a `www.` canonical, `robots.txt` does not block every crawler and names the sitemap, and every sitemap `<loc>` is on `www.`. Each step retries 3 times, 20 s apart. `contents: read`, no secrets | Each failed step prints its own `::error::`, and every step runs even after an earlier one failed. Runbook: `docs/POST_LAUNCH_MONITORING.md` §2 item 1. No `continue-on-error`: a check that cannot fail is decoration |
+
+**Why it needs no secrets.** Production is public. The two verify scripts send the Access service
+token only when its env vars are set, and this job sets none. No step reads `/products` or `/vendors`,
+the only paths the zone's scraper rule challenges `curl` on (`docs/waf-rate-limits.md` §2).
 
 ---
 
