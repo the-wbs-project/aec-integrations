@@ -1397,6 +1397,14 @@ ruling of 2026-12-04, `docs/runbooks/account-requests.md`): the operator sends t
 request came from, and the route uses it only if a `terms_acceptances` row of the account recorded
 it at a sign-in. The audit row then says `address_source: 'operator'`, never the address.
 
+**A ban that lands mid-request stops a self-erasure (AECI-2369).** `requireAuth()` reads the profile
+unbanned before `DELETE /api/account` runs. An admin's ban can commit before the batch does. Erasing
+then would delete the ban with the profile. The `account.deleted` row would carry no `operator_run`,
+so the sign-in fence below would not apply. The next sign-in would re-create an unbanned profile. So
+the self-erasure batch opens with a guard that aborts if the profile is banned now. The handler
+re-reads the ban and answers the guard's own 403. Nothing is written. A profile that is already
+gone passes the guard, so a repeated `DELETE` stays a no-op.
+
 **An operator-erased id does not get a profile back (AECI-2356).** The ban lived on the deleted row,
 so a re-created profile would be the same person, unbanned. The auth id outlives the erasure in
 four cases: a failed or skipped auth-user delete until `alerts.md` cleans it up, the moment between
