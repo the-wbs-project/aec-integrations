@@ -30,7 +30,7 @@ nil-to-negligible. The value is a known zero to accrue against.
 | Whether a "human" page view really is one | ⚠️ **partial, and now says so out loud** | `is_bot` is a hand-maintained ASN list written once at ingest. Since AECI-624 the panel annotates each row with what the network is *registered as* (`ADMIN_PANEL_SPEC.md` §7.6) without altering `is_bot` — but PeeringDB has no usable signal for ~25% of our traffic. Since **AECI-683** the digest and `/admin/overview` print a **corroborated floor** (named external referrer) beside the upper and lower bounds, and report what the operator-pair retro-join removed. On the one day decomposed so far, the honest figure was **8 views / 7 visitors against a headline of 102** — so this row is closer to answered than it has ever been, and the answer is that the headline is roughly an order of magnitude high. **AECI-743** then found the floor itself could be inflated by a double-fire — one arrival written twice — fixed at ingest from 2026-09-01, with two published days corrected in the entry below. **Since AECI-1460 (2026-10-23)** the floor and the bounds are retired from both surfaces. The D19 traffic classes answer this row now, and the operator-pair figure sits on their internal line |
 | Algolia query latency / error rate | ⚠️ live but low-sample, **and narrowing** | browser RUM `aeci.search.query` — **retiring** (ADR 0024 §3.9): `status` / `duration_ms` / `results_bucket` fold into the `search_performed` PostHog event, which is on the **consented** slice, where the RUM action saw every search |
 | **PostHog** pageviews + signup funnel | ✅ live | `__AECI_POSTHOG__` injected in prod HTML since 2026-08-12. Since **AECI-640** the `phc_` token is a committed wrangler var, not a secret — there is no provisioning step left to fail. Production is the only tier on project 354071 |
-| **RUM Core Web Vitals** (field LCP/CLS/INP) | ✅ live | `__AECI_DD__` injected in prod HTML since 2026-08-12. **Dual-run (ADR 0024):** PostHog `$web_vitals` is the successor and covers a *wider* sample (Tier 2 anonymous slice — every visitor, DNT/GPC included); Datadog RUM is deleted at AECI-651 |
+| **Field Core Web Vitals** (LCP/CLS/INP) | ✅ live | PostHog `$web_vitals` (ADR 0024), on the Tier 2 anonymous slice: every visitor, DNT and GPC included. It needs a project-settings toggle (`POST_LAUNCH_MONITORING.md` §0a). Datadog RUM and its `__AECI_DD__` global were removed at AECI-651 |
 | **Error tracking** (browser exceptions) | ⚠️ **not yet capturing** | PostHog error tracking is an **operator toggle that is still off on both projects** — a provisioning gap, not a code gap. Source maps already upload before every deploy (AECI-646) |
 
 ---
@@ -41,7 +41,7 @@ nil-to-negligible. The value is a known zero to accrue against.
 ## <YYYY-MM-DD> — <week N / first month>
 
 **Prod SHA / deploy:** <sha> · <deployedAt>
-**Analytics injection (§0 gate):** <output of `curl … | grep __AECI_(POSTHOG|DD)__`>
+**Analytics injection (§0 gate):** <output of `curl … | grep __AECI_POSTHOG__`>
 
 **Errors / APM:** <5xx rate; any spikes>
 **Edge cache hit rate:** <%; per route_class notes>
