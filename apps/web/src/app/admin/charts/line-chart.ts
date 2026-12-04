@@ -1,6 +1,6 @@
 import { Component, computed, input, signal } from '@angular/core';
 
-import { buildTimeAxis } from './axis';
+import { buildTimeAxis, categoryLabels } from './axis';
 import { ChartDataTable } from './chart-data-table';
 import { ChartLegend, slotNeedsRelief, type ChartLegendItem } from './chart-legend';
 import { areaPath, indexAtFraction, linePath } from './geometry';
@@ -39,9 +39,13 @@ const BOX = { width: 720, height: 220, padding: { top: 12, right: 12, bottom: 8,
       @if (isEmpty()) {
         <p class="py-10 text-center text-t-14 text-(--text-secondary)">{{ emptyLabel() }}</p>
       } @else {
-        <div class="flex gap-2">
+        <!-- AECI-2091: a grid, so the value axis is exactly as tall as the SVG.
+             Each tick's top is a percentage of the SVG's height. In a flex row
+             the column also took the date row's height, so every label sat up
+             to 20px below its gridline. The date row is the grid's second row. -->
+        <div class="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-2">
           <!-- Value axis: HTML labels, positioned by percentage of the plot box. -->
-          <div class="relative w-10 shrink-0" aria-hidden="true">
+          <div class="relative" aria-hidden="true">
             @for (tick of axis().ticks; track tick.value) {
               <span
                 class="absolute right-0 -translate-y-1/2 text-t-12 tabular-nums
@@ -52,7 +56,7 @@ const BOX = { width: 720, height: 220, padding: { top: 12, right: 12, bottom: 8,
             }
           </div>
 
-          <div class="relative min-w-0 flex-1">
+          <div class="relative min-w-0">
             <svg
               [attr.viewBox]="viewBox"
               preserveAspectRatio="xMidYMid meet"
@@ -195,18 +199,21 @@ const BOX = { width: 720, height: 220, padding: { top: 12, right: 12, bottom: 8,
                 }
               </div>
             }
+          </div>
 
-            <!-- Category axis: HTML, same percentage trick. -->
-            <div class="relative mt-1 h-4" aria-hidden="true">
-              @for (label of axis().labelled; track label.index) {
-                <span
-                  class="absolute -translate-x-1/2 text-t-12 whitespace-nowrap
-                    text-(--text-secondary)"
-                  [style.left.%]="label.pct"
-                  >{{ categories()[label.index] }}</span
-                >
-              }
-            </div>
+          <!-- Category axis: HTML, same percentage trick. The row is a size
+               container, so each label hides itself at the widths where it would
+               overlap a neighbour (AECI-2091, categoryLabels in axis.ts). -->
+          <div class="@container relative col-start-2 mt-1 h-4" aria-hidden="true">
+            @for (label of dateLabels(); track label.index) {
+              <span
+                class="absolute -translate-x-1/2 text-t-12 whitespace-nowrap
+                  text-(--text-secondary)"
+                [class]="label.hide"
+                [style.left]="label.left"
+                >{{ categories()[label.index] }}</span
+              >
+            }
           </div>
         </div>
       }
@@ -265,6 +272,11 @@ export class LineChart {
       stacked: false,
     });
   });
+
+  /** The date row's labels, thinned per container width (AECI-2091). */
+  protected readonly dateLabels = computed(() =>
+    categoryLabels(this.axis().labelled, this.categories()),
+  );
 
   /** The index left off the line because it is still open, or -1. */
   private readonly openIndex = computed(() =>

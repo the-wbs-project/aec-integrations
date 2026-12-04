@@ -110,7 +110,11 @@ describe.each([
   ['retract-vendor', retractVendor, ['--id', 'v-1', '--local'], VENDOR_FOOTPRINT],
 ] as const)('%s', (_name, main, baseArgs, footprint) => {
   const apply = [...baseArgs, '--apply', '--confirm-count', '1', '--skip-algolia'];
-  beforeEach(() => spawnSyncMock.mockImplementation(fakeWrangler(footprint)));
+  // A block body: Vitest runs a function returned from beforeEach as its teardown,
+  // and mockImplementation returns the mock itself (AECI-1933).
+  beforeEach(() => {
+    spawnSyncMock.mockImplementation(fakeWrangler(footprint));
+  });
 
   it('a dry run does not mark the sitemap dirty', async () => {
     expect(await main([...baseArgs])).toBe(0);

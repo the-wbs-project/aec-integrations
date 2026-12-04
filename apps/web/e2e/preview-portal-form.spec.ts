@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilAppStable } from './hydration';
 
@@ -9,19 +9,9 @@ import { untilAppStable } from './hydration';
  * so a field focused by Tab must never sit under it (WCAG 2.4.11, Focus Not Obscured).
  * `PORTAL_FORM_CLASS` gives each control a bottom scroll margin taller than the bar.
  *
- * Every request off the local stack is answered here: PostHog with an empty 200, the
- * rest aborted. The demo form saves nothing.
+ * The shared fixture (`fixtures.ts`) keeps every request off the local stack. The demo form saves nothing.
  */
 const PATH = '/preview/portal-form';
-
-test.beforeEach(async ({ context }) => {
-  await context.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.continue();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
-});
 
 for (const width of [1440, 320]) {
   test(`no field focused by Tab sits under the sticky save bar at ${width}px`, async ({ page }) => {

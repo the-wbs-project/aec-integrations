@@ -3,7 +3,8 @@
  *   - `dailyWindows` — the prior-complete-UTC-day windowing (+ delta baseline).
  *   - `collectAnalyticsMetrics` — the D1 aggregation, exercised against the in-memory
  *     D1 harness so the real Drizzle SQL (window range, product join, top-N) runs.
- *   - `buildAnalyticsDigest` — the pure formatter (subject / deltas / top-product list).
+ *   - `buildAnalyticsDigest` — the pure formatter: the AECI-2364 summary table and
+ *     "Needs you" list.
  *
  * AECI-1460 removed the residual, the automation exclusion and the PostHog lines.
  * The tables now filter by the classification record, which the D1 block below
@@ -22,13 +23,11 @@ import {
   collectAnalyticsMetrics,
   computeDelta,
   dailyWindows,
-  PAIR_ATTRIBUTION_NOTE,
-  PAIR_ATTRIBUTION_STARTS_ON,
-  TABLES_UNCLASSIFIED_NOTE,
-  trafficDaysNotComparable,
+  summaryArrow,
   windowsForDay,
   type AnalyticsMetrics,
 } from './analytics-digest';
+import type { DigestSummary } from './digest-summary';
 import type { ArrivalCfCoverage } from './arrival-coverage';
 
 /** A day whose arrival network telemetry arrived intact — the state every
@@ -719,226 +718,338 @@ describe('collectAnalyticsMetrics — the tables filter by class (AECI-1460)', (
   });
 });
 
-describe('buildAnalyticsDigest', () => {
+describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', () => {
   const base: AnalyticsMetrics = {
     pageViews: { day: 512, prior: 400 },
     botPageViews: { day: 260, prior: 300 },
     newUsers: { day: 8, prior: 5 },
     totalUsers: 143,
     pendingModeration: 3,
-    topProducts: [
-      { name: 'Revit', slug: 'revit', views: 120 },
-      { name: 'AutoCAD', slug: 'autocad', views: 90 },
-    ],
-    referrers: [
-      { source: 'Direct', views: 300 },
-      { source: 'Google', views: 120 },
-      { source: 'LinkedIn', views: 60 },
-      { source: 'Twitter/X', views: 32 },
-    ],
-    botActivity: [
-      { name: 'Bingbot', crawls: 150 },
-      { name: 'Googlebot', crawls: 80 },
-      { name: 'Datacenter (AWS)', crawls: 30 },
-    ],
+    topProducts: [{ name: 'Revit', slug: 'revit', views: 120 }],
+    referrers: [{ source: 'Direct', views: 300 }],
+    botActivity: [{ name: 'Bingbot', crawls: 150 }],
     tablesUnclassified: false,
     operatorLeakViews: 0,
     arrivalCoverage: HEALTHY_COVERAGE,
     priorArrivalCoverage: HEALTHY_COVERAGE,
     classification: null,
   };
-  const opts = {
-    env: 'production',
-    dayLabel: '2026-07-23',
-    generatedAt: new Date('2026-07-24T12:00:05.000Z'),
-    unresolvedClients: [],
-    unresolvedIdentities: [],
-    unresolvedNetworkGroups: [],
-  };
-
-  it('summarizes the class state + top product + crawl count in the subject', () => {
-    const d = buildAnalyticsDigest(base, opts);
-    // No residual fallback (AECI-1460): an unread day names the reason, no count.
-    expect(d.subject).toBe(
-      'AECi daily digest (production) — 2026-07-23: CLASSES UNAVAILABLE, 8 new users · top: Revit · 260 crawls',
-    );
+  const w = (c1: number, p1: number, c7: number, p7: number, c30: number, p30: number) => ({
+    1: { current: c1, prior: p1 },
+    7: { current: c7, prior: p7 },
+    30: { current: c30, prior: p30 },
   });
-
-  it('renders deltas and the top-product list in the text body', () => {
-    const { text } = buildAnalyticsDigest(base, opts);
-    expect(text).not.toContain('unresolved origin');
-    expect(text).toContain('== Most viewed products (excluding classed automation) ==');
-    expect(text).toContain('New sign-ins (new accounts): 8 (+3 (+60%) vs 5 prior day)');
-    expect(text).toContain('Total sign-ins (registered users): 143');
-    expect(text).toContain('1. Revit — 120 views (/revit)');
-    expect(text).toContain('2. AutoCAD — 90 views (/autocad)');
-    expect(text).toContain('Reviews awaiting moderation: 3 — see /admin/reviews');
-  });
-
-  it('lists human traffic sources in the Traffic sources section', () => {
-    const { text, html } = buildAnalyticsDigest(base, opts);
-    expect(text).toContain('== Traffic sources (excluding classed automation) ==');
-    expect(text).toContain('1. Direct — 300 views');
-    expect(text).toContain('2. Google — 120 views');
-    expect(text).toContain('3. LinkedIn — 60 views');
-    expect(text).toContain('4. Twitter/X — 32 views');
-    expect(html).toContain('Traffic sources (excluding classed automation)');
-    expect(html).toContain('Most viewed products (excluding classed automation)');
-    expect(html).toContain('LinkedIn');
-    expect(html).toContain('Twitter/X');
-  });
-
-  it('lists every crawler and its crawl count in the Crawler activity section', () => {
-    const { text } = buildAnalyticsDigest(base, opts);
-    expect(text).toContain('== Crawler activity ==');
-    expect(text).toContain(
-      'Bot/crawler page views: 260 (-40 (-13%) vs 300 prior day) from 3 sources',
-    );
-    expect(text).toContain('1. Bingbot — 150 crawls');
-    expect(text).toContain('2. Googlebot — 80 crawls');
-    expect(text).toContain('3. Datacenter (AWS) — 30 crawls');
-  });
-
-  it('renders a full HTML document with the crawler section and named bots', () => {
-    const { html } = buildAnalyticsDigest(base, opts);
-    expect(html.startsWith('<!doctype html>')).toBe(true);
-    expect(html).toContain('AECi daily analytics digest');
-    expect(html).not.toContain('unresolved origin');
-    expect(html).toContain('Crawler activity');
-    expect(html).toContain('Bingbot');
-    expect(html).toContain('Datacenter (AWS)');
-  });
-
-  it('handles a zero-prior day (omits the percentage) and a downward delta', () => {
-    const { text } = buildAnalyticsDigest(
-      { ...base, botPageViews: { day: 5, prior: 0 }, newUsers: { day: 3, prior: 10 } },
-      opts,
-    );
-    expect(text).toContain('Bot/crawler page views: 5 (+5 vs 0 prior day)');
-    expect(text).toContain('New sign-ins (new accounts): 3 (-7 (-70%) vs 10 prior day)');
-  });
-
-  it('reports "no change" and the empty / clean states (no humans, no bots)', () => {
-    const { subject, text, html } = buildAnalyticsDigest(
-      {
-        pageViews: { day: 40, prior: 40 },
-        botPageViews: { day: 0, prior: 0 },
-        newUsers: { day: 0, prior: 0 },
-        totalUsers: 0,
-        pendingModeration: 0,
-        topProducts: [],
-        referrers: [],
-        tablesUnclassified: false,
-        botActivity: [],
-        operatorLeakViews: 0,
-        arrivalCoverage: HEALTHY_COVERAGE,
-        priorArrivalCoverage: HEALTHY_COVERAGE,
-        classification: null,
+  const noGaps = { 1: 0, 7: 0, 30: 0 };
+  const allComparable = { 1: true, 7: true, 30: true };
+  const noSeam = { 1: false, 7: false, 30: false };
+  // A classified day, so the Unresolved-client checks can run.
+  const classified: AnalyticsMetrics['classification'] = {
+    day: {
+      summary: {
+        classifier_version: 'tc-1',
+        counts: [],
+        internal_excluded: { views: 0, operator_leak_inferred: 0 },
+        basis: 'requests',
+        version_seam: null,
+        method_seams: [],
       },
-      opts,
-    );
-    expect(subject).toBe(
-      'AECi daily digest (production) — 2026-07-23: CLASSES UNAVAILABLE, 0 new users',
-    );
-    expect(text).toContain('New sign-ins (new accounts): 0 (no change vs prior day)');
-    expect(text).toContain('(no product page views)');
-    expect(html).toContain('No product page views.');
-    expect(text).toContain('(no referrer data yet)');
-    expect(text).toContain('Reviews awaiting moderation: 0');
-    expect(text).toContain('No bot/crawler activity.');
-    expect(html).toContain('No referrer data yet.');
-    expect(html).toContain('No bot/crawler activity.');
-  });
-});
-
-describe('buildAnalyticsDigest — the tables (AECI-929, AECI-1460)', () => {
-  const metrics: AnalyticsMetrics = {
-    pageViews: { day: 48, prior: 40 },
-    botPageViews: { day: 734, prior: 700 },
-    newUsers: { day: 0, prior: 0 },
-    totalUsers: 3,
-    pendingModeration: 0,
-    topProducts: [{ name: 'Corpay', slug: 'corpay', views: 2 }],
-    referrers: [{ source: 'Direct', views: 48 }],
-    tablesUnclassified: false,
-    botActivity: [{ name: 'Bingbot', crawls: 173 }],
-    operatorLeakViews: 0,
-    arrivalCoverage: HEALTHY_COVERAGE,
-    priorArrivalCoverage: HEALTHY_COVERAGE,
-    classification: null,
+      unresolved: 0,
+      classified: 100,
+      unresolvedShareExceeded: false,
+    },
+    prior: null,
+    versionSeam: null,
   };
+  const zeroQueues = {
+    pending_reviews: 0,
+    pending_requests: 0,
+    pending_claims: 0,
+    pending_reindex: 0,
+    pending_contests: 0,
+    pending_review_responses: 0,
+    pending_review_updates: 0,
+    openListingRequests: 0,
+    staleListingRequests: 0,
+  };
+  const summary: DigestSummary = {
+    dayLabel: '2026-12-02',
+    methodSeam: noSeam,
+    telemetrySeam: noSeam,
+    counts: {
+      newProducts: w(3, 2, 11, 10, 38, 30),
+      listingRequests: w(1, 0, 4, 3, 9, 8),
+      googleCrawls: w(212, 200, 1400, 1300, 5900, 5800),
+      newSignUps: w(0, 0, 2, 2, 7, 6),
+    },
+    classes: {
+      likelyPeople: {
+        counts: w(41, 40, 260, 100, 980, 900),
+        unclassifiedDays: noGaps,
+        comparable: allComparable,
+      },
+      unclear: {
+        counts: w(18, 20, 130, 120, 510, 500),
+        unclassifiedDays: noGaps,
+        comparable: allComparable,
+      },
+    },
+    queues: { ...zeroQueues, openListingRequests: 1, staleListingRequests: 1, pending_reviews: 2 },
+  };
+  const day: AnalyticsMetrics = { ...base, classification: classified };
   const opts = {
     env: 'production',
-    dayLabel: '2026-08-23',
-    generatedAt: new Date('2026-08-24T05:00:00.000Z'),
+    dayLabel: '2026-12-02',
+    generatedAt: new Date('2026-12-03T05:00:05.000Z'),
     unresolvedClients: [],
     unresolvedIdentities: [],
     unresolvedNetworkGroups: [],
+    summary,
+    siteUrl: 'https://www.aecintegrations.com',
   };
 
-  it('says under the top-products table that pair views are included (AECI-929)', () => {
-    const { text, html } = buildAnalyticsDigest(metrics, opts);
-    expect(PAIR_ATTRIBUTION_NOTE).toContain(PAIR_ATTRIBUTION_STARTS_ON);
-    expect(text).toContain(`(${PAIR_ATTRIBUTION_NOTE})`);
-    expect(text.indexOf(PAIR_ATTRIBUTION_NOTE)).toBeGreaterThan(text.indexOf('Corpay'));
-    expect(html).toContain(PAIR_ATTRIBUTION_NOTE);
-    expect(html.indexOf(PAIR_ATTRIBUTION_NOTE)).toBeGreaterThan(html.indexOf('Corpay'));
-    // No table, no caption: there is nothing for it to qualify.
-    const empty = buildAnalyticsDigest({ ...metrics, topProducts: [] }, opts);
-    expect(empty.text).not.toContain(PAIR_ATTRIBUTION_NOTE);
-    expect(empty.html).not.toContain(PAIR_ATTRIBUTION_NOTE);
-  });
-
-  it('titles the tables "excluding classed automation" and prints no note on a classified day', () => {
-    const { text, html } = buildAnalyticsDigest(metrics, opts);
-    expect(text).toContain('== Most viewed products (excluding classed automation) ==');
-    expect(text).toContain('== Traffic sources (excluding classed automation) ==');
-    expect(text).not.toContain(TABLES_UNCLASSIFIED_NOTE);
-    expect(html).not.toContain(TABLES_UNCLASSIFIED_NOTE);
-    expect(text).not.toContain('after automation');
-  });
-
-  it('retitles the tables and prints the note once when they are unfiltered', () => {
-    const { text, html } = buildAnalyticsDigest({ ...metrics, tablesUnclassified: true }, opts);
-    expect(TABLES_UNCLASSIFIED_NOTE).toBe(
-      'This day has no traffic classes, so the product and source tables are not filtered for automation.',
+  it('leads the subject with new products, likely people, listing requests and the work count', () => {
+    expect(buildAnalyticsDigest(day, opts).subject).toBe(
+      'AECi daily, 2026-12-02: 3 new products, 41 likely people, 1 listing request · 2 need you',
     );
-    expect(text).toContain('== Most viewed products (not filtered by class) ==');
-    expect(text).toContain('== Traffic sources (not filtered by class) ==');
-    expect(text).not.toContain('excluding classed automation');
-    expect(text.split(TABLES_UNCLASSIFIED_NOTE)).toHaveLength(2);
-    expect(html.split(TABLES_UNCLASSIFIED_NOTE)).toHaveLength(2);
-    // The note sits above the products table.
-    expect(text.indexOf(TABLES_UNCLASSIFIED_NOTE)).toBeLessThan(text.indexOf('Corpay'));
+  });
+
+  it('prints the six rows over 24h, 7d and 30d, in order', () => {
+    const { text } = buildAnalyticsDigest(day, opts);
+    const labels = [
+      'New products',
+      'Listing requests',
+      'Likely people',
+      'Unclear visitors',
+      'Google crawls',
+      'New sign-ups',
+    ];
+    const at = labels.map((l) => text.indexOf(`\n${l} `));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    expect(text).toMatch(/\s+24h\s+7d\s+30d/);
+    expect(text).toMatch(/New products\s+3\s+11\s+38/);
+    expect(text).toMatch(/Google crawls\s+212\s+1,400\s+5,900/);
+  });
+
+  it('flags only a large change, with an arrow', () => {
+    const { text } = buildAnalyticsDigest(day, opts);
+    // 260 against 100 over 7 days is a 160% rise. Every other change is small.
+    expect(text).toMatch(/Likely people\s+41\s+260 ▲ 160%\s+980\n/);
+    expect(text.match(/[▲▼]/g)).toHaveLength(1);
+  });
+
+  it('lists the waiting work with admin links, and nothing for an empty queue', () => {
+    const { text, html } = buildAnalyticsDigest(day, opts);
+    expect(text).toContain('- 1 listing request open, 1 older than 2 days');
+    expect(text).toContain(
+      '- 2 reviews waiting for moderation https://www.aecintegrations.com/admin/reviews',
+    );
+    expect(text).not.toContain('vendor claim');
+    expect(text).not.toContain('contest');
+    expect(html).toContain('href="https://www.aecintegrations.com/admin/reviews"');
+    expect(text).toContain('Full detail: https://www.aecintegrations.com/admin/overview');
+  });
+
+  it('lists claims, contests, replies and requests when they are waiting', () => {
+    const { text, subject } = buildAnalyticsDigest(day, {
+      ...opts,
+      summary: {
+        ...summary,
+        queues: {
+          ...zeroQueues,
+          pending_claims: 1,
+          pending_contests: 2,
+          pending_review_responses: 1,
+          pending_review_updates: 2,
+          pending_requests: 3,
+        },
+      },
+    });
+    expect(text).toContain('- 1 vendor claim open');
+    expect(text).toContain('- 2 contests or protests open');
+    expect(text).toContain(
+      '- 1 vendor reply waiting for moderation https://www.aecintegrations.com/admin/review-responses',
+    );
+    expect(text).toContain(
+      '- 2 review updates waiting for moderation https://www.aecintegrations.com/admin/review-updates',
+    );
+    expect(text).toContain('- 3 vendor requests open');
+    expect(subject).toContain(' · 5 need you');
+  });
+
+  it('says nothing is waiting when every queue is empty', () => {
+    const { text, subject } = buildAnalyticsDigest(day, {
+      ...opts,
+      summary: { ...summary, queues: zeroQueues },
+    });
+    expect(text).toContain('Needs you\nNothing is waiting.');
+    expect(subject).not.toContain('need you');
+  });
+
+  it('prints dashes, not zeros, for a part whose read failed', () => {
+    const { text, subject } = buildAnalyticsDigest(day, {
+      ...opts,
+      summary: { ...summary, counts: null, queues: null },
+    });
+    expect(text).toMatch(/New products\s+-\s+-\s+-/);
+    expect(text).toMatch(/Likely people\s+41/);
+    expect(text).toContain('A row with dashes could not be read this morning.');
+    expect(text).toContain('The queues could not be read this morning.');
+    expect(subject).toBe('AECi daily, 2026-12-02: 41 likely people · 1 need you');
+  });
+
+  it('drops the arrow when the prior window is not a like-for-like baseline', () => {
+    // A 7d window whose prior had an unclassified day or a version change.
+    const notComparable = buildAnalyticsDigest(day, {
+      ...opts,
+      summary: {
+        ...summary,
+        classes: {
+          ...summary.classes!,
+          likelyPeople: {
+            ...summary.classes!.likelyPeople,
+            comparable: { 1: true, 7: false, 30: true },
+          },
+        },
+      },
+    });
+    expect(notComparable.text).toMatch(/Likely people\s+41\s+260\s+980\n/);
+    expect(notComparable.text).not.toMatch(/[▲▼]/);
+  });
+
+  it('drops traffic arrows, but not catalog arrows, across a §3d method change', () => {
+    const big = {
+      ...summary,
+      methodSeam: { 1: false, 7: true, 30: false },
+      counts: {
+        ...summary.counts!,
+        newProducts: w(3, 2, 40, 10, 38, 30),
+        googleCrawls: w(212, 200, 4000, 1300, 5900, 5800),
+      },
+    };
+    const { text } = buildAnalyticsDigest(day, { ...opts, summary: big });
+    expect(text).toMatch(/Likely people\s+41\s+260\s+980\n/);
+    expect(text).toMatch(/Google crawls\s+212\s+4,000\s+5,900\n/);
+    expect(text).toMatch(/New products\s+3\s+40 ▲ 300%/);
+  });
+
+  it('drops the class arrows, not the crawl arrow, around a telemetry outage', () => {
+    const big = {
+      ...summary,
+      telemetrySeam: { 1: false, 7: true, 30: false },
+      counts: { ...summary.counts!, googleCrawls: w(212, 200, 4000, 1300, 5900, 5800) },
+    };
+    const { text } = buildAnalyticsDigest(day, { ...opts, summary: big });
+    expect(text).toMatch(/Likely people\s+41\s+260\s+980\n/);
+    expect(text).toMatch(/Google crawls\s+212\s+4,000 ▲ 208%/);
+  });
+
+  it('never prints an unclassified day as zero people in the subject', () => {
+    const unclassified = buildAnalyticsDigest(day, {
+      ...opts,
+      summary: {
+        ...summary,
+        classes: {
+          likelyPeople: {
+            ...summary.classes!.likelyPeople,
+            counts: w(0, 40, 219, 100, 939, 900),
+            unclassifiedDays: { 1: 1, 7: 1, 30: 1 },
+          },
+          unclear: summary.classes!.unclear,
+        },
+      },
+    });
+    expect(unclassified.subject).toContain('likely people NOT CLASSIFIED');
+    expect(unclassified.subject).not.toContain('0 likely people');
+    const failed = buildAnalyticsDigest(day, { ...opts, summary: { ...summary, classes: null } });
+    expect(failed.subject).toContain('likely people UNAVAILABLE');
+  });
+
+  it('marks a window with unclassified days and drops its arrow', () => {
+    const { text } = buildAnalyticsDigest(day, {
+      ...opts,
+      summary: {
+        ...summary,
+        classes: {
+          likelyPeople: {
+            counts: w(41, 40, 260, 100, 980, 900),
+            unclassifiedDays: { 1: 0, 7: 1, 30: 1 },
+            comparable: { 1: true, 7: false, 30: false },
+          },
+          unclear: {
+            counts: w(18, 20, 130, 120, 510, 500),
+            unclassifiedDays: noGaps,
+            comparable: allComparable,
+          },
+        },
+      },
+    });
+    expect(text).toMatch(/Likely people\s+41\s+260\*\s+980\*\n/);
+    expect(text).toContain('Some days in this window are not classified yet');
+  });
+
+  it('explains the two traffic labels in plain words', () => {
+    const { text, html } = buildAnalyticsDigest(day, opts);
+    expect(text).toContain('Likely people: our app ran in the browser');
+    expect(html).toContain('Likely people: our app ran in the browser');
+  });
+
+  it('no longer prints the old sections', () => {
+    const { text } = buildAnalyticsDigest(day, opts);
+    for (const gone of [
+      'Traffic by class',
+      'Most viewed products',
+      'Traffic sources',
+      'Crawler activity',
+      'Bingbot',
+      'Revit',
+    ]) {
+      expect(text).not.toContain(gone);
+    }
+  });
+
+  it('renders a light-only HTML document with a real table header', () => {
+    const { html } = buildAnalyticsDigest(day, opts);
+    expect(html.startsWith('<!doctype html>')).toBe(true);
+    expect(html).toContain('<meta name="color-scheme" content="light">');
+    expect(html).toContain('<th scope="col"');
+    expect(html).toContain('<th scope="row"');
+    expect(html).toContain('Needs you');
+  });
+
+  it('uses relative links when the site URL is not set', () => {
+    const { text } = buildAnalyticsDigest(day, { ...opts, siteUrl: undefined });
+    expect(text).toContain('Full detail: /admin/overview');
   });
 });
 
-describe('buildAnalyticsDigest — the telemetry-health line (AECI-869)', () => {
-  /**
-   * **2026-09-10 as it actually was**, which is the whole point of this block.
-   *
-   * That morning's email led with "680 human page views after automation" and
-   * gave the operator no way to know that every one of the day's 2,736
-   * full-document arrivals had stored a NULL `cf_asn` (AECI-868). With no ASN,
-   * `countDistinct(cf_asn)` is zero, so both swarm ratios and the ASN-rotator
-   * grouping structurally cannot fire, and the AECI-683 operator-pair retro-join
-   * cannot match. 1,851 crawls were still caught by name, which is exactly why
-   * four blind days read as a good week rather than as an outage.
-   *
-   * The rest of this file tests the pieces; this one asserts the whole email a
-   * reader would have received, so the honest version is reproducible rather than
-   * asserted piecemeal.
-   */
+describe('summaryArrow (AECI-2364)', () => {
+  it('stays silent on a small change, in units or in share', () => {
+    expect(summaryArrow({ current: 4, prior: 1 })).toBeNull();
+    expect(summaryArrow({ current: 140, prior: 100 })).toBeNull();
+  });
+
+  it('flags a rise or a fall of half or more', () => {
+    expect(summaryArrow({ current: 150, prior: 100 })).toBe('▲ 50%');
+    expect(summaryArrow({ current: 40, prior: 100 })).toBe('▼ 60%');
+  });
+
+  it('prints no percentage for a rise from zero', () => {
+    expect(summaryArrow({ current: 5, prior: 0 })).toBe('▲');
+  });
+});
+
+describe('buildAnalyticsDigest — a telemetry outage (AECI-869)', () => {
   const SEP10: AnalyticsMetrics = {
     pageViews: { day: 878, prior: 900 },
     botPageViews: { day: 1851, prior: 1700 },
     newUsers: { day: 0, prior: 0 },
     totalUsers: 143,
     pendingModeration: 0,
-    topProducts: [{ name: 'Procore', slug: 'procore', views: 40 }],
-    referrers: [{ source: 'Direct', views: 640 }],
+    topProducts: [],
+    referrers: [],
     tablesUnclassified: true,
-    botActivity: [{ name: 'Googlebot', crawls: 1851 }],
+    botActivity: [],
     operatorLeakViews: 0,
     arrivalCoverage: BLIND_COVERAGE,
     priorArrivalCoverage: BLIND_COVERAGE,
@@ -951,81 +1062,32 @@ describe('buildAnalyticsDigest — the telemetry-health line (AECI-869)', () => 
     unresolvedClients: [],
     unresolvedIdentities: [],
     unresolvedNetworkGroups: [],
+    summary: {
+      dayLabel: '2026-09-10',
+      methodSeam: { 1: false, 7: false, 30: false },
+      telemetrySeam: { 1: false, 7: false, 30: false },
+      counts: null,
+      classes: null,
+      queues: null,
+    },
   };
 
-  it('reports 2026-09-10 honestly: telemetry missing, no residual, no arithmetic', () => {
-    const { subject, text, html } = buildAnalyticsDigest(SEP10, opts);
-
-    // 1. No residual figure anywhere (AECI-1460). The day was not classified, so
-    //    the subject names the reason and the outage, and carries no count.
-    expect(subject).toBe(
-      'AECi daily digest (production) — 2026-09-10: CLASSES UNAVAILABLE, 0 new users · top: Procore · 1851 crawls · NO NETWORK TELEMETRY',
-    );
-    expect(text).not.toContain('680');
-    expect(text).not.toContain('878');
-    expect(html).not.toContain('878');
-
-    // 2. The telemetry outage is unmissable: subject, body, and HTML, above the tables.
-    expect(text).toContain(
-      '  ** Arrival network telemetry unavailable for this day; network-based exclusions did not run.',
-    );
-    expect(text).toContain('Only 0 of 2736 full-document arrivals carried a network (ASN)');
-    expect(text.indexOf('Arrival network telemetry unavailable')).toBeLessThan(
-      text.indexOf('== Most viewed products'),
-    );
-    expect(html).toContain('Arrival network telemetry unavailable for this day');
-
-    // 3. The crawler line still reports what WAS caught by name.
-    expect(text).toContain('Bot/crawler page views: 1851');
+  it('puts the outage in the subject and first in "Needs you"', () => {
+    const { subject, text } = buildAnalyticsDigest(SEP10, opts);
+    expect(subject).toContain(' · NO NETWORK TELEMETRY');
+    const needs = text.slice(text.indexOf('Needs you'));
+    expect(needs.split('\n')[1]).toContain('Only 0 of 2736 arrivals carried a network');
   });
 
-  it('suppresses the day-over-day arithmetic across a telemetry boundary', () => {
-    // Both days blind here, but the rule is EITHER: a measured day beside a blind
-    // one is the case that actually misleads, because the blind day over-reports.
-    const { text } = buildAnalyticsDigest(SEP10, opts);
-    expect(text).toContain(
-      'not comparable with the prior day (arrival network telemetry was unavailable)',
-    );
-    // The number that would have been printed is absent, not merely hedged.
-    expect(text).not.toContain('vs 1700 prior day');
-  });
-
-  it('suppresses it when only the PRIOR day was blind', () => {
-    const { text } = buildAnalyticsDigest({ ...SEP10, arrivalCoverage: HEALTHY_COVERAGE }, opts);
-    expect(text).toContain('not comparable with the prior day');
-    // …and the health line is gone, because the reported day itself is fine.
-    expect(text).not.toContain('Arrival network telemetry unavailable for this day');
-  });
-
-  it('leaves the sign-in delta alone: it reads no network column', () => {
-    const { text } = buildAnalyticsDigest({ ...SEP10, newUsers: { day: 8, prior: 5 } }, opts);
-    expect(text).toContain('New sign-ins (new accounts): 8 (+3 (+60%) vs 5 prior day)');
-  });
-
-  it('says nothing at all when telemetry is healthy', () => {
-    const { subject, text, html } = buildAnalyticsDigest(
-      { ...SEP10, arrivalCoverage: HEALTHY_COVERAGE, priorArrivalCoverage: HEALTHY_COVERAGE },
-      opts,
-    );
-    expect(subject).not.toContain('NO NETWORK TELEMETRY');
-    expect(text).not.toContain('Arrival network telemetry unavailable');
-    expect(html).not.toContain('Arrival network telemetry unavailable');
-    // And the delta is a real comparison again.
-    expect(text).not.toContain('not comparable with the prior day');
-  });
-
-  it('stays silent on a quiet day, where coverage is 1 over zero arrivals', () => {
-    // `readArrivalCfCoverage` returns 1 for an empty window on purpose. Reporting
-    // an outage every quiet night is how a warning stops being read.
-    const { text } = buildAnalyticsDigest(
-      {
-        ...SEP10,
-        arrivalCoverage: { arrivals: 0, arrivalsWithAsn: 0, coverage: 1 },
-        priorArrivalCoverage: { arrivals: 0, arrivalsWithAsn: 0, coverage: 1 },
-      },
-      opts,
-    );
-    expect(text).not.toContain('Arrival network telemetry unavailable');
+  it('says nothing when telemetry is healthy, or on a quiet night', () => {
+    for (const cov of [HEALTHY_COVERAGE, { arrivals: 0, arrivalsWithAsn: 0, coverage: 1 }]) {
+      const { subject, text } = buildAnalyticsDigest(
+        { ...SEP10, arrivalCoverage: cov, priorArrivalCoverage: cov },
+        opts,
+      );
+      expect(subject).not.toContain('TELEMETRY');
+      expect(text).not.toContain('arrivals carried a network');
+    }
   });
 });
 
@@ -1061,13 +1123,11 @@ describe('collectAnalyticsMetrics — arrival telemetry coverage (AECI-869)', ()
     expect(arrivalTelemetryDegraded(m.arrivalCoverage)).toBe(true);
     expect(arrivalTelemetryDegraded(m.priorArrivalCoverage)).toBe(false);
     // Either day degraded is enough — the mixed case is the one that misleads.
-    expect(trafficDaysNotComparable(m)).toBe(true);
   });
 
   it('treats a day with no arrivals as healthy, not as blind', async () => {
     const m = await collectAnalyticsMetrics(t.db, window);
     expect(m.arrivalCoverage).toEqual({ arrivals: 0, arrivalsWithAsn: 0, coverage: 1 });
     expect(arrivalTelemetryDegraded(m.arrivalCoverage)).toBe(false);
-    expect(trafficDaysNotComparable(m)).toBe(false);
   });
 });

@@ -515,7 +515,7 @@ describe('pair_contest_retraction_overdue (AECI-2270)', () => {
   it('reports nothing up to the retract-by instant', async () => {
     const due = await acceptedWithAeciRow();
     const before = new Date(Date.parse(due) - 1);
-    expect(await checkPairContestRetractionOverdue(t.db, before)).toEqual({ lines: [] });
+    expect(await checkPairContestRetractionOverdue(t.db, before)).toEqual({ lines: [], links: [] });
   });
 
   it('reports the pair, the AECi-held listing and the days overdue, on the screen date', async () => {
@@ -539,9 +539,14 @@ describe('pair_contest_retraction_overdue (AECI-2270)', () => {
     expect(lines[0]).toMatch(/3 days overdue$/);
 
     // Strictly past, as the screen's chip: the instant itself is not yet overdue.
-    expect(await checkPairContestRetractionOverdue(t.db, new Date(due))).toEqual({ lines: [] });
+    expect(await checkPairContestRetractionOverdue(t.db, new Date(due))).toEqual({
+      lines: [],
+      links: [],
+    });
     const justPast = await checkPairContestRetractionOverdue(t.db, new Date(Date.parse(due) + 1));
     expect(justPast.lines[0]).toMatch(/1 day overdue$/);
+    // AECI-1951: the row is on /admin/contests, under "To retract in the review app".
+    expect(justPast.links).toEqual(['/admin/contests']);
   });
 
   it('reports nothing once the AECi-held listing is retracted', async () => {
@@ -551,13 +556,13 @@ describe('pair_contest_retraction_overdue (AECI-2270)', () => {
       .set({ retiredAt: due, retiredBy: 'aeci' })
       .where(eq(integrations.id, INT_AECI));
     const late = new Date(Date.parse(due) + 10 * DAY);
-    expect(await checkPairContestRetractionOverdue(t.db, late)).toEqual({ lines: [] });
+    expect(await checkPairContestRetractionOverdue(t.db, late)).toEqual({ lines: [], links: [] });
   });
 
   it('reports nothing when the accept left no AECi-held row', async () => {
     await accept(await file());
     const late = new Date(Date.now() + 30 * DAY);
-    expect(await checkPairContestRetractionOverdue(t.db, late)).toEqual({ lines: [] });
+    expect(await checkPairContestRetractionOverdue(t.db, late)).toEqual({ lines: [], links: [] });
   });
 });
 

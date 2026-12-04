@@ -239,7 +239,7 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   // ── Accounts ──────────────────────────────────────────────────────────────
   'profile.created': $localize`:@@admin.audit.action.profileCreated:Account profile created`,
   'profile.updated': $localize`:@@admin.audit.action.profileUpdated:Account profile updated`,
-  'account.deleted': $localize`:@@admin.audit.action.accountDeleted:Account deleted by its owner`,
+  'account.deleted': $localize`:@@admin.audit.action.accountDeleted2:Account deleted`,
 
   // ── Connector lane (AECI-720 flips, AECI-714 sync) ────────────────────────
   // The sync row is included deliberately: on `/admin/connectors/:id` it is the

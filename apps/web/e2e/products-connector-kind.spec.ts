@@ -8,7 +8,7 @@
  * What it proves in the served HTML: the hero's role chip names the kind. The
  * words come from `src/app/products/connector-kind-labels.ts`.
  */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 const CASES = [
   { slug: 'fx-mindcloud', label: 'Integration platform', kind: 'integration_platform' },

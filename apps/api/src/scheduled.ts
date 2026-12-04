@@ -91,6 +91,7 @@ import {
   unresolvedNetworkGroupsDetail,
   type AnalyticsMetrics,
 } from './lib/analytics-digest';
+import { collectDigestSummary, type DigestSummary } from './lib/digest-summary';
 import { refreshAsnRegistry } from './lib/asn-registry';
 import {
   ADMIN_CRON_JOB,
@@ -2276,6 +2277,18 @@ function digestClassificationDetail(
   };
 }
 
+/** The 24h column of the digest table, for `job_runs.detail` (AECI-2364). */
+function summary24hDetail(s: DigestSummary): AnalyticsDigestSummary['summary24h'] {
+  return {
+    newProducts: s.counts?.newProducts[1].current ?? null,
+    listingRequests: s.counts?.listingRequests[1].current ?? null,
+    likelyPeople: s.classes?.likelyPeople.counts[1].current ?? null,
+    unclearVisitors: s.classes?.unclear.counts[1].current ?? null,
+    googleCrawls: s.counts?.googleCrawls[1].current ?? null,
+    newSignUps: s.counts?.newSignUps[1].current ?? null,
+  };
+}
+
 function viewsOf(summary: AdminClassificationSummary, cls: AdminTrafficClass): number {
   return summary.counts.find((x) => x.class === cls)?.views ?? 0;
 }
@@ -2310,6 +2323,15 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
       unresolvedIdentities: await readDigestUnresolvedIdentities(db, window),
       // AECI-1647. The same population, grouped by each identity's main network.
       unresolvedNetworkGroups: await readDigestUnresolvedNetworkGroups(db, window),
+      // AECI-2364. The table and the "Needs you" counts the email leads with.
+      // Never throws: a part that fails is null and the email says so.
+      summary: await collectDigestSummary(
+        db,
+        window.dayLabel,
+        new Date(),
+        env.ENV ?? 'development',
+      ),
+      siteUrl: env.PUBLIC_SITE_URL,
     };
 
     const digest = buildAnalyticsDigest(metrics, digestOptions);
@@ -2382,6 +2404,8 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
           unresolvedIdentities: unresolvedIdentitiesDetail(metrics, digestOptions),
           // AECI-1647. Counts only, never a hash or a network.
           unresolvedNetworkGroups: unresolvedNetworkGroupsDetail(metrics, digestOptions),
+          // AECI-2364. The 24h column of the email's table.
+          summary24h: summary24hDetail(digestOptions.summary),
         },
       },
     };

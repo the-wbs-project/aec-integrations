@@ -86,11 +86,13 @@ export const EDGE_VERIFIED_SINCE = '2026-10-13T08:02:33.500Z';
  * user agent is gone, so they cannot be split. A window that reaches before it
  * carries `crawler_label_includes_inspection_tool`.
  *
- * A fact, not a tunable. `null` until the operator records the production date (AECI-2222)
- * (`POST_LAUNCH_MONITORING.md` §3, "Search console tunables"). While it is null,
- * every window counts as reaching before it. Never move it once set.
+ * A fact, not a tunable. It is the `DEPLOYED_AT` of prod promote run 46329652653
+ * (`312c6ace`), the first production promote that carried AECI-2061 (`84e0bdff`).
+ * Recorded by AECI-2222 (`POST_LAUNCH_MONITORING.md` §3, "Search console tunables").
+ * The helpers below still accept `null`, which counts every window as reaching
+ * before the split. Never move it.
  */
-export const INSPECTION_TOOL_SPLIT_SINCE: string | null = null;
+export const INSPECTION_TOOL_SPLIT_SINCE: string | null = '2026-11-30T00:35:56.000Z';
 
 /** Whether a row or window starting at `fromIso` is from before the split. */
 export function reachesUnsplitLabel(

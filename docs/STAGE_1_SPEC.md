@@ -1237,7 +1237,7 @@ Existing WAF rules in place (per current setup). Stage 1 additions:
 > runbook's Scope table — **not** DNS: a hostname that starts serving the app is
 > unprotected until it is added to all three expressions. That is what the apex cutover
 > missed, leaving live production (`www.`) with no rate limiting and no scraper block until
-> 2026-09. `docs/runbooks/launch-cutover.md` §3 now carries the action step.
+> 2026-09. `docs/runbooks/hosts-and-keys.md` "Add or remove a hostname in the WAF rules" carries the action step.
 >
 > **Rule A covers two endpoints beyond the four bullets above:** `POST /api/subscribe` and
 > `POST /api/feedback`. They postdate this section (they moved into the API Worker in

@@ -114,6 +114,8 @@ beforeEach(async () => {
 });
 afterEach(() => {
   t.dispose();
+  // Under Vitest 4, restoreAllMocks no longer clears this file's vi.fn() calls (AECI-1933).
+  vi.clearAllMocks();
   vi.restoreAllMocks();
 });
 

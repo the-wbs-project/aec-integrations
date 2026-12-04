@@ -25,7 +25,8 @@
  * green on `pnpm dev:bound` against an empty local DB.
  */
 import AxeBuilder from '@axe-core/playwright';
-import { expect, request as playwrightRequest, test } from '@playwright/test';
+import { request as playwrightRequest } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { E2E_BASE_URL as BASE_URL } from './base-url';
 import { untilHydrated } from './hydration';
 import { expectNoSidewaysScroll } from './no-sideways-scroll';
@@ -602,14 +603,6 @@ test.describe('product facts card claim button (AECI-1925)', () => {
  * vendor record, `fixture-procore` the claimed one.
  */
 test.describe('product page Unclaimed marking: in the hero, never in the stuck bar (AECI-2012)', () => {
-  test.beforeEach(async ({ page }) => {
-    // Any PostHog request is answered here, so nothing leaves the machine.
-    await page.route(
-      (url) => url.hostname === 'posthog.com' || url.hostname.endsWith('.posthog.com'),
-      (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }),
-    );
-  });
-
   for (const width of [1440, 390]) {
     for (const slug of ['revit', 'fixture-acme-connector', 'fixture-procore']) {
       test(`${slug} at ${width}px: the hero carries the note when unclaimed, the bar never`, async ({

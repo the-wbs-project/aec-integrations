@@ -40,7 +40,8 @@
  * `dev:bound` -> `db:seed:local`).
  */
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 import {
   attachConsoleCapture,
   expectConsoleClean,

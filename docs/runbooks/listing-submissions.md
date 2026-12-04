@@ -65,8 +65,10 @@ so reply to the submitter yourself.
 List the product when all three conditions hold. They are the public page's conditions, word for
 word in substance.
 
-A request from the listing form also starts a claim, so check that the submitter works for the
-company as well. The form's copy and receipt promise this check. It does not apply to a cold email.
+A request from the listing form is a request to be listed, not a claim (AECI-1705). It starts no
+claim, and the submitter claims the listing only after we add it. Still check that the submitter
+works for the company: the help-center page says the form "asks who you are, because we check that
+you work for the company". The check does not apply to a cold email.
 
 1. A live public website with a page about the product.
 2. A real legal entity behind it, which a public company register can confirm.

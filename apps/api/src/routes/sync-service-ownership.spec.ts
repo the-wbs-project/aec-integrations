@@ -267,7 +267,9 @@ const ownerIssue = vi.fn(
     issueUrl: 'https://linear.app/x/issue/AECI-9',
   }),
 );
-beforeEach(() => ownerIssue.mockClear());
+beforeEach(() => {
+  ownerIssue.mockClear();
+});
 
 // ─── The vendor read ─────────────────────────────────────────────────────────
 

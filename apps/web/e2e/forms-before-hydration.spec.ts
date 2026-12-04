@@ -12,13 +12,15 @@
  *
  * With JavaScript off the SSR HTML is all there is, which is exactly the window
  * before hydration. Each route below is loaded that way. Every request is routed:
- * the page's own same-origin GETs pass while it loads, then the test arms, and any
- * request at all after that is recorded and aborted. Nothing is ever sent.
+ * the page's own same-origin GETs pass while it loads (the shared fixture aborts other
+ * origins), then the test arms, and any request at all after that is recorded and
+ * aborted. Nothing is ever sent.
  *
  * A new form component gets one route in `INERT_FORM_ROUTES` (or `SEARCH_FORM_ROUTES`
  * for a no-JS GET search form). A new page that reuses a listed component needs none.
  */
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { type BrowserContext, type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilHydrated } from './hydration';
 
@@ -113,7 +115,8 @@ async function guardRequests(page: Page, origin: string) {
       sent.push(`${req.method()} ${req.url()}`);
       return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>stub</title>' });
     }
-    return sameOrigin ? route.continue() : route.abort();
+    // Off-origin requests go to the shared fixture (`fixtures.ts`), which aborts them.
+    return sameOrigin ? route.continue() : route.fallback();
   });
   return {
     sent,
@@ -301,7 +304,8 @@ test.describe('a press before hydration is dropped (AECI-1919)', () => {
       await page.route('**/*', async (route) => {
         const req = route.request();
         const url = new URL(req.url());
-        if (url.origin !== origin) return route.abort();
+        // The shared fixture (`fixtures.ts`) answers PostHog and aborts the rest.
+        if (url.origin !== origin) return route.fallback();
         if (req.method() !== 'GET') {
           if (url.pathname.startsWith('/api/')) writes.push(`${req.method()} ${url.pathname}`);
           return route.fulfill({ status: 204, body: '' });

@@ -239,7 +239,7 @@ Per §22.5: a correction request routes to Linear + the admin dashboard; the adm
 
 ### 8.1 `GET /api/admin/requests` + actions
 
-Per `API_CONTRACTS.md` §6.10. `requireAdmin` (Phase 5 / AECI-196). `ListVendorRequestsQuerySchema` (`kind?`, `status` `open|resolved|rejected`, paginated). Plus **resolve/reject actions** → set `status` + `resolved_by`/`resolved_at`, trigger the §6.5 site→Linear sync, write a `workflowTransitionInsert()` + `auditInsert()` in the same batch.
+Per `API_CONTRACTS.md` §6.10. `requireAdmin` (Phase 5 / AECI-196). `ListVendorRequestsQuerySchema` (`kind?`, `status` `open|resolved|rejected`, paginated; `in_review` added by AECI-1948). Plus **resolve/reject actions** → set `status` + `resolved_by`/`resolved_at`, trigger the §6.5 site→Linear sync, write a `workflowTransitionInsert()` + `auditInsert()` in the same batch.
 
 ### 8.2 `/admin/requests` UI
 

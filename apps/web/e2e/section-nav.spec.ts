@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { expectNoSidewaysScroll } from './no-sideways-scroll';
 
 import { untilHydrated } from './hydration';
@@ -764,12 +765,7 @@ test.describe('no Unclaimed tag in the stuck bar (AECI-2012)', () => {
   const UNCLAIMED = 'revit';
   const CLAIMED = 'fixture-procore';
 
-  test.beforeEach(async ({ page, request }) => {
-    // Any PostHog request is answered here, so nothing leaves the machine.
-    await page.route(
-      (url) => url.hostname === 'posthog.com' || url.hostname.endsWith('.posthog.com'),
-      (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }),
-    );
+  test.beforeEach(async ({ request }) => {
     const status = async (slug: string) => {
       const res = await request.get(`/api/products/${slug}`);
       if (!res.ok()) return null;

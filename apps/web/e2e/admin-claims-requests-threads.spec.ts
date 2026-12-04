@@ -18,7 +18,8 @@
  * `AECI_WEB_PORT=<web port> pnpm --filter web exec playwright test admin-claims-requests-threads`.
  */
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { mintSessionCookies } from './auth-session';
 import {
@@ -56,12 +57,23 @@ test.describe('claims, requests and threads — SSR auth gate (AECI-2111)', () =
 const NO_SESSION =
   'No admin session could be minted: SUPABASE_URL, SUPABASE_ANON_KEY or SUPABASE_TEST_USER_EMAIL/PASSWORD is unset, or sign-in failed. The axe, reflow and focus checks for these pages did NOT run.';
 
-/** Open every expandable row on the page, so axe sees the detail rows too. */
+/**
+ * Open every expandable row on the page, so axe sees the detail rows too.
+ *
+ * Reads every toggle's target first, then opens each by its own id and waits for it
+ * to report open. Clicking `toggles.first()` in a loop races the zoneless render: a
+ * click that lands before `aria-expanded` flips re-resolves to the same button and
+ * closes it again (same fix as `preview-admin-axe.spec.ts`).
+ */
 async function openEveryRow(page: Page): Promise<void> {
   const toggles = page.locator('aec-admin-disclosure-button button[aria-expanded="false"]');
-  const count = await toggles.count();
-  for (let i = 0; i < count; i++) {
-    await toggles.first().click();
+  const targets = await toggles.evaluateAll((els) =>
+    els.map((el) => el.getAttribute('aria-controls') ?? ''),
+  );
+  for (const target of targets) {
+    const button = page.locator(`aec-admin-disclosure-button button[aria-controls="${target}"]`);
+    await button.click();
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
   }
 }
 
@@ -123,12 +135,19 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
     await context.addCookies(cookies!);
     await stubAdminA1bApi(page);
     await page.goto('/admin/requests');
-    await expect(page.getByText('Trimble Connect').first()).toBeVisible();
+    // Each section fetches on its own. Wait for a row in all three before opening them.
+    for (const section of ['Correction', 'Product request', 'Early-unassign request']) {
+      await expect(
+        page.getByRole('button', { name: new RegExp(`^${section} (on|for) `) }).first(),
+      ).toBeVisible();
+    }
     await openEveryRow(page);
 
-    // Each section offers the page's one tab set.
+    // Each section offers the page's one tab set. Corrections add In review (AECI-1948).
+    await expect(page.locator('[aria-labelledby="admin-requests-status-label"] button')).toHaveText(
+      ['Open', 'In review', 'Accepted', 'Declined'],
+    );
     for (const labelId of [
-      'admin-requests-status-label',
       'admin-product-requests-status-label',
       'admin-license-releases-status-label',
     ]) {

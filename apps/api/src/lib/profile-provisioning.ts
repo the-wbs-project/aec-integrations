@@ -33,7 +33,7 @@ import {
   type AuditLogEntry,
   type AuditLogForwarder,
 } from '@aeci/shared/audit-log';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 
 import type { Db } from '../db/client';
@@ -41,7 +41,8 @@ import { auditLog, profiles } from '../db/schema';
 import type { Env } from '../env';
 import { ApiError } from '../errors';
 import { logToPosthog, submitCount } from '../posthog';
-import { auditInsert } from './audit';
+import { auditInsert, type BatchStmt, type BatchTuple } from './audit';
+import { ONE_ROW } from './integration-claims';
 
 /** The slice of a Hono context this module needs. Narrow on purpose, so every
  *  router's context (whatever its `Variables`) satisfies it. */
@@ -53,6 +54,55 @@ export type ProfileEnsureSource = 'auth-callback' | 'self-heal';
 /** The `aeci.auth.profile_ensure` count (AECI-770). `docs/OBSERVABILITY.md`. */
 export const PROFILE_ENSURE_METRIC = 'aeci.auth.profile_ensure';
 
+const OPERATOR_ERASED_TOKEN = 'profile-operator-erased';
+
+/**
+ * Aborts the batch when an operator erased this id (AECI-2356). That erasure is of a
+ * banned account, and the ban lived on the deleted row, so a re-created profile would
+ * be the same person, signed in on the same auth id, unbanned. The auth id survives
+ * where the auth-user delete failed (until `alerts.md` cleans it up), between the
+ * batch and the delete, for an hour on an unexpired access token, and always on
+ * staging, demo and local, which keep the shared login. A self-erased id is not
+ * fenced here: the person chose to leave, and a later sign-in on a tier that kept the
+ * login starts a fresh account, as before.
+ */
+export function operatorErasedFence(db: Db, userId: string): BatchStmt {
+  const erased = sql`EXISTS (SELECT 1 FROM ${auditLog} WHERE ${auditLog.entityType} = 'profile' AND ${auditLog.entityId} = ${userId} AND ${auditLog.action} = 'account.deleted' AND json_extract(${auditLog.metadata}, '$.operator_run') = 1)`;
+  return db
+    .select({ guard: sql`CASE WHEN ${erased} THEN json(${OPERATOR_ERASED_TOKEN}) END` })
+    .from(ONE_ROW);
+}
+
+/**
+ * Whether an operator erased this id (AECI-2356). The read half of
+ * {@link operatorErasedFence}, for a write that wants to refuse with a clear message
+ * before its batch. The fence in the batch is still the guarantee.
+ */
+export async function wasOperatorErased(db: Db, userId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: auditLog.id })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.entityType, 'profile'),
+        eq(auditLog.entityId, userId),
+        eq(auditLog.action, 'account.deleted'),
+        sql`json_extract(${auditLog.metadata}, '$.operator_run') = 1`,
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+/** The refusal a seat grant gives an operator-erased id (AECI-2356). */
+export function operatorErasedSeatError(): ApiError {
+  return new ApiError(
+    422,
+    ApiErrorCode.INVALID_STATE_TRANSITION,
+    "This person's account was erased at their request after a ban. A seat cannot be granted to that sign-in. Nothing was written.",
+  );
+}
+
 /**
  * Create the caller's `profiles` row if it is absent. Idempotent. Returns whether
  * this call created it, plus the audit entry to forward post-commit when it did.
@@ -62,11 +112,30 @@ export async function ensureProfileRow(
   userId: string,
   source: ProfileEnsureSource,
 ): Promise<{ created: boolean; auditEntry: AuditLogEntry | null }> {
-  const inserted = await db
-    .insert(profiles)
-    .values({ id: userId })
-    .onConflictDoNothing()
-    .returning({ id: profiles.id });
+  // The fence and the insert commit together, so no erasure can land between them.
+  let inserted: { id: string }[];
+  try {
+    const results = await db.batch([
+      operatorErasedFence(db, userId),
+      db
+        .insert(profiles)
+        .values({ id: userId })
+        .onConflictDoNothing()
+        .returning({ id: profiles.id }),
+    ] as unknown as BatchTuple);
+    inserted = (results as unknown[])[1] as { id: string }[];
+  } catch (error) {
+    // Same test as `isSeatsChangedError`: D1 reports the sentinel as malformed JSON.
+    const text = String((error as { message?: unknown }).message ?? error);
+    if (/malformed JSON/i.test(text) || text.includes(OPERATOR_ERASED_TOKEN)) {
+      throw new ApiError(
+        403,
+        ApiErrorCode.FORBIDDEN,
+        "This account was erased at its owner's request and cannot be signed in to.",
+      );
+    }
+    throw error;
+  }
   if (inserted.length === 0) return { created: false, auditEntry: null };
 
   const auditEntry: AuditLogEntry = {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type BrowserContext } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilAppStable } from './hydration';
 
@@ -20,8 +20,8 @@ import { untilAppStable } from './hydration';
  *   too, so the slice that fixed it deletes the line.
  * The failure prints the lines the route should have.
  *
- * Every request off the local stack is answered here: PostHog with an empty 200, the
- * rest aborted. Nothing is submitted and nothing signs in.
+ * The shared fixture (`fixtures.ts`) keeps every request off the local stack, in the
+ * contexts this spec opens too. Nothing is submitted and nothing signs in.
  */
 
 const ROUTES = [
@@ -68,15 +68,6 @@ function readAllowlist(): Map<string, Set<string>> {
   return out;
 }
 
-async function offline(context: BrowserContext): Promise<void> {
-  await context.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.continue();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
-}
-
 test.describe('axe on the admin previews, against a shrink-only allowlist (AECI-2083)', () => {
   test('the route list covers every /preview/admin-* route', () => {
     const routes = readFileSync(join(process.cwd(), 'src/app/preview/preview.routes.ts'), 'utf8');
@@ -106,7 +97,6 @@ test.describe('axe on the admin previews, against a shrink-only allowlist (AECI-
     test.setTimeout(90_000);
     for (const viewport of WIDTHS) {
       const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
-      await offline(context);
       const page = await context.newPage();
       const res = await page.goto('/preview/admin-contests');
       expect(res?.status(), 'the preview answers').toBe(200);
@@ -151,7 +141,6 @@ test.describe('axe on the admin previews, against a shrink-only allowlist (AECI-
       const seen = new Map<string, string[]>();
       for (const viewport of WIDTHS) {
         const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
-        await offline(context);
         const page = await context.newPage();
         const res = await page.goto(route);
         expect(res?.status(), `${route} answers`).toBe(200);

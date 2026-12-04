@@ -217,7 +217,7 @@ rule and the evidence for the vendor, and write the internal reason.
 
 **The clock.** The window of 7 business days starts at the first confirmed send of that stage's notice.
 Business days are Monday to Friday with US federal holidays excluded. The window ends at the end of the
-7th business day in New York, up to an hour late and never early. A failed send leaves the suspension
+7th business day in New York: midnight New York time, never early. A failed send leaves the suspension
 in place with no clock. The page says "not confirmed sent". Choose Re-send notice until it is
 confirmed. A timed-out send counts as not confirmed. Until one send is confirmed, each re-send goes to every address, so an address can get the notice twice. Once the clock runs, a re-send reaches only addresses not yet reached. On staging and preview the delivery rule
 withholds mail to outside addresses, and that counts as confirmed there so the flow can be tested.

@@ -2985,8 +2985,12 @@ UPDATEs never made.
 **Account erasure is a seat loss too (AECI-1106, 2026-09-24).** A `vendor_admin` seat is
 a `profiles` row, so `DELETE /api/account` removes a seat. The erasure makes the revoke's
 decision with the same read (`seatLossOutcome`). Since AECI-1415 no unbanned seat left runs `planOwnerSeatLapse`, and an unbanned seat left changes nothing. Before it, no seat left at all ran `planVendorHandback`.
-The erased user is never banned, because `requireAuth()` rejects a banned session. It
-differs from the revoke in four ways:
+A self-erased user is never banned, because `requireAuth()` rejects a banned session. The
+operator erasure (`POST /api/admin/users/:id/erase`, AECI-2356) runs the same code on a **banned**
+seat at the person's request. `seatLossOutcome` excludes the erased seat, so the decision is about
+the other seats, and a vendor that already lapsed re-plans to a no-op. There the lapse rows carry the
+admin as actor and `metadata.source = 'admin'`, so the first bullet below holds for self-deletion
+only. It differs from the revoke in four ways:
 
 - **Every lapse audit row and contest transition has a `null` actor.** The actor's own
   profile is deleted in the same batch, and `audit_log.actor_id` and

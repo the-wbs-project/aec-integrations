@@ -108,3 +108,146 @@ export function buildTimeAxis(options: TimeAxisOptions): TimeAxis {
 
   return { box, plot, domain, bands, ticks, labelled, y, isEmpty: count === 0 };
 }
+
+// ─── Date labels on a narrow chart (AECI-2091) ──────────────────────────────
+//
+// `labelled` caps the count at about seven, which fits a desktop chart. On a
+// phone the plot is about 160 to 250px wide and seven dates overlap. The fix
+// cannot measure anything (§8: no DOM measurement, no resize handler), so it
+// works from estimates and CSS container queries:
+//
+// 1. Each label's width is estimated from its character count.
+// 2. For each container-width tier below, the labels that fit at the tier's
+//    NARROWEST width are worked out here, in pure code.
+// 3. Each label carries the classes that hide it in the tiers where it does
+//    not fit. The date row is the `@container`, so the browser picks the tier.
+//
+// The newest date is kept in every tier. Each label is centred on its point
+// but clamped inside the row, so the newest date never runs off the right edge.
+
+/** Estimated width of one character of a 12px (`text-t-12`) date label. On the
+ *  high side on purpose: a wrong guess must leave a gap, never an overlap. */
+export const LABEL_CHAR_PX = 7;
+/** The smallest gap kept between two date labels. */
+export const LABEL_GAP_PX = 8;
+
+/**
+ * Container-width tiers for the date row, narrowest first. `minPx` is the
+ * narrowest plot width the tier covers, which is the width the fit is worked out
+ * at. `hide` hides a label in that tier only. The ranges follow Tailwind's
+ * container sizes: 16rem, 20rem, 24rem, 28rem, 36rem, 48rem. The first tier has
+ * no lower bound. 160px is the plot width at a 320px viewport, the WCAG 1.4.10
+ * reflow floor, so it is the narrowest width that is promised.
+ *
+ * The class strings are written out in full so Tailwind's scanner finds them.
+ */
+export const LABEL_TIERS: ReadonlyArray<{ minPx: number; hide: string }> = [
+  { minPx: 160, hide: '@max-3xs:hidden' },
+  { minPx: 256, hide: '@min-3xs:@max-xs:hidden' },
+  { minPx: 320, hide: '@min-xs:@max-sm:hidden' },
+  { minPx: 384, hide: '@min-sm:@max-md:hidden' },
+  { minPx: 448, hide: '@min-md:@max-xl:hidden' },
+  { minPx: 576, hide: '@min-xl:@max-3xl:hidden' },
+  { minPx: 768, hide: '@min-3xl:hidden' },
+];
+
+/** A date label ready to render. */
+export interface CategoryLabel {
+  index: number;
+  /** CSS `left` for the label's centre: its point, clamped inside the row. */
+  left: string;
+  /** Container-query classes that hide it where it would overlap. Empty when
+   *  it shows at every width. */
+  hide: string;
+}
+
+/** Estimated rendered width of a label, in px. */
+export function labelWidthPx(text: string): number {
+  return text.length * LABEL_CHAR_PX;
+}
+
+/**
+ * Where a label's centre lands in a row `rowPx` wide. Its point when there is
+ * room, else pulled in so the label stays inside the row. The same sum as the
+ * CSS `clamp()` in {@link categoryLabels}, so the fit is worked out where the
+ * label is drawn. In a row narrower than the label the lower bound wins, as it
+ * does in CSS, and the label starts at the row's left edge.
+ */
+export function clampedCentrePx(pct: number, widthPx: number, rowPx: number): number {
+  const half = widthPx / 2;
+  const centre = (pct / 100) * rowPx;
+  return Math.max(half, Math.min(centre, rowPx - half));
+}
+
+/**
+ * The labels that fit in a row `rowPx` wide, as indices into `labelled`.
+ *
+ * Counts back from the newest label and keeps every k-th one, for the smallest
+ * k at which no two kept labels overlap. Counting from the newest keeps it in
+ * every result and keeps the spacing even back from it. When nothing else fits,
+ * the result is the newest label alone.
+ *
+ * `axisLabelIndices` can leave the last two labels closer than its stride (it
+ * always labels the last day). Each k is also tried without that crowded
+ * second-to-last label, and the larger fitting set wins. Without that, one
+ * crowded pair would halve the labels on a chart that has room for the rest.
+ */
+export function fittingLabels(
+  labelled: readonly AxisCategory[],
+  texts: readonly string[],
+  rowPx: number,
+): number[] {
+  const n = labelled.length;
+  if (n === 0) return [];
+  const span = (i: number) => {
+    const label = labelled[i]!;
+    const width = labelWidthPx(texts[label.index] ?? '');
+    const centre = clampedCentrePx(label.pct, width, rowPx);
+    return { start: centre - width / 2, end: centre + width / 2 };
+  };
+  const fits = (kept: readonly number[]) =>
+    kept.every((i, j) => j === 0 || span(kept[j - 1]!).end + LABEL_GAP_PX <= span(i).start);
+  const everyKth = (base: readonly number[], k: number) =>
+    base.filter((_, j) => (base.length - 1 - j) % k === 0);
+
+  const all = labelled.map((_, i) => i);
+  const bases = [all];
+  const stride = n > 2 ? labelled[1]!.index - labelled[0]!.index : 0;
+  if (n > 2 && labelled[n - 1]!.index - labelled[n - 2]!.index < stride) {
+    bases.push(all.filter((i) => i !== n - 2));
+  }
+  let best: number[] = [n - 1];
+  for (let k = 1; k < n; k++) {
+    for (const base of bases) {
+      const kept = everyKth(base, k);
+      if (kept.length > best.length && fits(kept)) best = kept;
+    }
+  }
+  return best;
+}
+
+/**
+ * The date row's labels, each with its clamped position and the classes that
+ * hide it in the tiers where it does not fit. Pure, so the SSR HTML is the
+ * finished row.
+ */
+export function categoryLabels(
+  labelled: readonly AxisCategory[],
+  texts: readonly string[],
+): CategoryLabel[] {
+  const shown = LABEL_TIERS.map((tier) => new Set(fittingLabels(labelled, texts, tier.minPx)));
+  return labelled.map((label, i) => {
+    const half = labelWidthPx(texts[label.index] ?? '') / 2;
+    return {
+      index: label.index,
+      left: `clamp(${half}px, ${round2(label.pct)}%, calc(100% - ${half}px))`,
+      hide: LABEL_TIERS.filter((_, t) => !shown[t]!.has(i))
+        .map((tier) => tier.hide)
+        .join(' '),
+    };
+  });
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}

@@ -425,16 +425,10 @@ export const A3A_ROSTER_PAGES = [
 
 /**
  * Answers the three pages' browser-side reads. Every non-GET to `/api/admin/*` is
- * refused with 403. PostHog is answered locally and any other outside host is
- * aborted.
+ * refused with 403. The shared fixture (`fixtures.ts`) keeps every outside host off
+ * the network.
  */
 export async function stubA3aRoster(target: Page): Promise<void> {
-  await target.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.fallback();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
   await target.route(/\/api\/admin\//, (route) => {
     const req = route.request();
     if (req.method() !== 'GET') {

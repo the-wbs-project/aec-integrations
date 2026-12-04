@@ -230,38 +230,18 @@
     </fieldset>
 
     @if (scope() === 'vendor') {
-    <div [class]="c.field">
-      <label [class]="labelClass" for="admin-hold-vendor" i18n="@@admin.legal.holds.place.vendor">
-        Vendor id (required)
-      </label>
-      <p id="admin-hold-vendor-hint" [class]="c.hint" i18n="@@admin.legal.holds.place.vendorHint">
-        The id from the vendor's page under /admin/vendors.
-      </p>
-      <input
-        id="admin-hold-vendor"
-        type="text"
-        autocomplete="off"
-        [class]="c.inputMono"
-        aria-required="true"
-        [attr.aria-invalid]="placeShowErrors() && vendorMissing() ? 'true' : null"
-        [attr.aria-describedby]="
-          placeShowErrors() && vendorMissing()
-            ? 'admin-hold-vendor-hint admin-hold-vendor-error'
-            : 'admin-hold-vendor-hint'
-        "
-        [value]="vendorId()"
-        (input)="vendorId.set(textOf($event))"
-      />
-      @if (placeShowErrors() && vendorMissing()) {
-      <p
-        id="admin-hold-vendor-error"
-        [class]="c.error"
-        i18n="@@admin.legal.holds.place.vendorRequired"
-      >
-        Enter the vendor id.
-      </p>
-      }
-    </div>
+    <!-- AECI-1951: a vendor type-ahead, not a pasted id. A wrong paste put a hold on
+         the wrong company. -->
+    <aec-admin-record-picker
+      inputId="admin-hold-vendor"
+      kind="vendor"
+      [label]="vendorLabel"
+      [hint]="vendorHint"
+      [required]="true"
+      [error]="placeShowErrors() && vendorMissing() ? vendorRequired : null"
+      [(value)]="vendor"
+      (announce)="liveMessage.set($event)"
+    />
     }
 
     <div [class]="c.field">

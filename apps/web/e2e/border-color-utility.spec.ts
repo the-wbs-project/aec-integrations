@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // AECI-2088: a Tailwind border-colour utility applies. Until AECI-2088 the global
 // `* { border-color }` rule in `styles.css` sat outside any cascade layer, so it beat

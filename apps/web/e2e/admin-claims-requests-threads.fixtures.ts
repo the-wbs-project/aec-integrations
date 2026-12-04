@@ -53,6 +53,7 @@ function claim(over: Partial<AdminClaim> & Pick<AdminClaim, 'id'>): AdminClaim {
     target_id: PROCORE.id,
     target: PROCORE,
     pair_product: null,
+    record_vendor: null,
     submitter_email: 'sam@procore.example',
     submitter_name: 'Sam Rivera',
     submitter_role: null,
@@ -200,6 +201,8 @@ export const CORRECTIONS = [
     target_id: PROCORE.id,
     target: PROCORE,
     pair_product: { id: uuid(9010), name: 'Bluebeam Revu', slug: 'bluebeam-revu' },
+    // AECI-1948: AECi holds Procore here, so the row says the fix is in the review app.
+    record_vendor: { id: uuid(9020), name: 'Procore Technologies', held: false },
     submitter_email: 'pat@contractor.example',
     submitter_name: 'Pat Lowe',
     submitter_role: 'Project manager',
@@ -225,6 +228,7 @@ export const CORRECTIONS = [
     target_id: SUMMIT.id,
     target: SUMMIT,
     pair_product: null,
+    record_vendor: { id: SUMMIT.id, name: SUMMIT.name, held: true },
     submitter_email: 'dana@gc.example',
     submitter_name: null,
     submitter_role: null,
@@ -360,16 +364,10 @@ function page<T>(data: readonly T[], perPage = 100) {
 
 /**
  * Answer the five pages' browser-side reads with the rows above, and refuse every
- * write (`503`), so a click can never change the local D1. PostHog is answered
- * locally and any other outside host is aborted.
+ * write (`503`), so a click can never change the local D1. The shared fixture
+ * (`fixtures.ts`) keeps every outside host off the network.
  */
 export async function stubAdminA1bApi(target: Page): Promise<void> {
-  await target.route('**/*', (route) => {
-    const host = new URL(route.request().url()).hostname;
-    if (host === 'localhost' || host === '127.0.0.1') return route.fallback();
-    if (/posthog/.test(host)) return route.fulfill({ status: 200, body: '{}' });
-    return route.abort();
-  });
   await target.route(
     /\/api\/admin\/(claims|requests|product-requests|license-release-requests|threads)(\/|\?|$)/,
     (route) => {

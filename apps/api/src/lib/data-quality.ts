@@ -201,11 +201,21 @@ export function browserEvidenceCaptureEnabled(env: Pick<Env, 'BROWSER_EVIDENCE_E
 
 export type DataQualitySeverity = 'error' | 'warn' | 'info';
 
+/** AECI-1951: the admin vendor page a sample line is about. */
+export function adminVendorPath(id: string, tab?: 'billing'): string {
+  return tab ? `/admin/vendors/${id}?tab=${tab}` : `/admin/vendors/${id}`;
+}
+
 /** The raw finding a single check returns (before id/label/severity are attached). */
 export interface CheckFinding {
   /** One human-readable line per offending row/group (full set; the orchestrator
    *  caps the digest sample). */
   lines: string[];
+  /**
+   * AECI-1951: the admin page each line is about, by index, or `null` where none exists.
+   * The System page links the sample to it. Absent when the check links nothing.
+   */
+  links?: (string | null)[];
   /** Optional context for the digest (e.g. "sampled 20 of 120 logos"). */
   note?: string;
   /** True when the check was deliberately not run (e.g. drift with no creds). */
@@ -225,6 +235,9 @@ export interface DataQualityCheckResult {
   count: number;
   /** Up to {@link SAMPLE_LIMIT} sample lines. */
   sample: string[];
+  /** AECI-1951: the admin page of each sample line, by index, or `null`. Absent when the
+   *  check links nothing, and on a result stored before the field existed. */
+  sample_links?: (string | null)[];
   note?: string;
   skipped?: boolean;
   /** Set when the check itself threw — distinct from a clean `count: 0`. */
@@ -314,7 +327,12 @@ export async function checkProductsWithoutVendor(db: Db): Promise<CheckFinding> 
  */
 export async function checkProductLiveUnderHiddenVendor(db: Db): Promise<CheckFinding> {
   const rows = await db
-    .selectDistinct({ slug: products.slug, name: products.name, vendor: vendors.slug })
+    .selectDistinct({
+      slug: products.slug,
+      name: products.name,
+      vendor: vendors.slug,
+      vendorId: vendors.id,
+    })
     .from(products)
     .innerJoin(productVendors, eq(productVendors.productId, products.id))
     .innerJoin(vendors, eq(vendors.id, productVendors.vendorId))
@@ -338,6 +356,8 @@ export async function checkProductLiveUnderHiddenVendor(db: Db): Promise<CheckFi
       ...rows.map((r) => `${r.name} (${r.slug}) under hidden vendor ${r.vendor}`),
       ...orphans.map((r) => `${r.name} (${r.slug}) still hidden by a restored hide`),
     ],
+    // The hidden vendor's page, where Listing visibility restores it. An orphan has none.
+    links: [...rows.map((r) => adminVendorPath(r.vendorId)), ...orphans.map(() => null)],
   };
 }
 
@@ -379,14 +399,16 @@ export async function checkFieldHideDecisionOverdue(db: Db, now: Date): Promise<
     )
     .orderBy(asc(fieldHides.receivedAt), asc(fieldHides.id));
   const nowMs = now.getTime();
+  const overdue = rows.filter((r) => nowMs >= Date.parse(fieldHideDues(r.receivedAt).decideDue));
   return {
-    lines: rows.flatMap((r) => {
+    lines: overdue.map((r) => {
       const due = fieldHideDues(r.receivedAt).decideDue;
       const ended = r.masks ? '' : ' (the value has since changed: record the decision)';
-      return nowMs >= Date.parse(due)
-        ? [`${r.entityType} ${r.entityId} field ${r.field}: decision was due ${due}${ended}`]
-        : [];
+      return `${r.entityType} ${r.entityId} field ${r.field}: decision was due ${due}${ended}`;
     }),
+    // A company's hide is on its own page under Values under review. A product or
+    // integration hide names no vendor here, so it gets no link.
+    links: overdue.map((r) => (r.entityType === 'vendor' ? adminVendorPath(r.entityId) : null)),
   };
 }
 
@@ -404,23 +426,23 @@ export async function checkPairContestRetractionOverdue(db: Db, now: Date): Prom
   const nowMs = now.getTime();
   const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
   const name = (p: { name: string } | null): string => p?.name ?? '(missing product)';
-  return {
-    lines: (await listPendingRetractions(db)).flatMap((r) => {
-      const dueMs = Date.parse(r.retract_by!);
-      // Strictly past, as the screen's "Overdue" chip (`retractOverdue`).
-      if (nowMs <= dueMs) return [];
-      const days = Math.max(1, Math.ceil((nowMs - dueMs) / DAY_MS));
-      const listings = (r.key_rows ?? [])
-        .filter((k) => k.held === 'aeci' && !k.retired)
-        .map((k) => `${k.anchor} ${k.id}`)
-        .join(', ');
-      return [
-        `${name(r.pair.connector)} between ${name(r.pair.product_a)} and ${name(r.pair.product_b)}: ` +
-          `${listings}, retract by ${nyDate.format(new Date(dueMs - 1))}, ` +
-          `${days} ${days === 1 ? 'day' : 'days'} overdue`,
-      ];
-    }),
-  };
+  const lines = (await listPendingRetractions(db)).flatMap((r) => {
+    const dueMs = Date.parse(r.retract_by!);
+    // Strictly past, as the screen's "Overdue" chip (`retractOverdue`).
+    if (nowMs <= dueMs) return [];
+    const days = Math.max(1, Math.ceil((nowMs - dueMs) / DAY_MS));
+    const listings = (r.key_rows ?? [])
+      .filter((k) => k.held === 'aeci' && !k.retired)
+      .map((k) => `${k.anchor} ${k.id}`)
+      .join(', ');
+    return [
+      `${name(r.pair.connector)} between ${name(r.pair.product_a)} and ${name(r.pair.product_b)}: ` +
+        `${listings}, retract by ${nyDate.format(new Date(dueMs - 1))}, ` +
+        `${days} ${days === 1 ? 'day' : 'days'} overdue`,
+    ];
+  });
+  // Each row is listed under "To retract in the review app" on /admin/contests.
+  return { lines, links: lines.map(() => '/admin/contests') };
 }
 
 /**
@@ -507,7 +529,12 @@ export async function checkPromotionStatusInvariant(db: Db): Promise<CheckFindin
       .where(ne(products.promotionStatus, PROMOTED))
       .orderBy(textAsc(products.name)),
     db
-      .select({ slug: vendors.slug, name: vendors.companyName, status: vendors.promotionStatus })
+      .select({
+        id: vendors.id,
+        slug: vendors.slug,
+        name: vendors.companyName,
+        status: vendors.promotionStatus,
+      })
       .from(vendors)
       .where(ne(vendors.promotionStatus, PROMOTED))
       .orderBy(textAsc(vendors.companyName)),
@@ -517,6 +544,7 @@ export async function checkPromotionStatusInvariant(db: Db): Promise<CheckFindin
       ...badProducts.map((r) => `product "${r.name}" (${r.slug}) — ${r.status}`),
       ...badVendors.map((r) => `vendor "${r.name}" (${r.slug}) — ${r.status}`),
     ],
+    links: [...badProducts.map(() => null), ...badVendors.map((r) => adminVendorPath(r.id))],
   };
 }
 
@@ -524,11 +552,14 @@ export async function checkPromotionStatusInvariant(db: Db): Promise<CheckFindin
 export async function checkVendorsWithoutProducts(db: Db): Promise<CheckFinding> {
   const withProduct = db.select({ id: productVendors.vendorId }).from(productVendors);
   const rows = await db
-    .select({ slug: vendors.slug, name: vendors.companyName })
+    .select({ id: vendors.id, slug: vendors.slug, name: vendors.companyName })
     .from(vendors)
     .where(notInArray(vendors.id, withProduct))
     .orderBy(textAsc(vendors.companyName));
-  return { lines: rows.map((r) => `${r.name} (${r.slug})`) };
+  return {
+    lines: rows.map((r) => `${r.name} (${r.slug})`),
+    links: rows.map((r) => adminVendorPath(r.id)),
+  };
 }
 
 /** #5 — anonymized reviews (`reviewer_id IS NULL`) missing their `anonymized_at`
@@ -704,7 +735,7 @@ export async function checkDefaultMetaDescription(db: Db): Promise<CheckFinding>
       )
       .orderBy(textAsc(products.name), asc(products.id)),
     db
-      .select({ slug: vendors.slug, name: vendors.companyName })
+      .select({ id: vendors.id, slug: vendors.slug, name: vendors.companyName })
       .from(vendors)
       .where(and(blank(vendors.description), notInArray(vendors.id, withProduct)))
       .orderBy(textAsc(vendors.companyName), asc(vendors.id)),
@@ -714,6 +745,7 @@ export async function checkDefaultMetaDescription(db: Db): Promise<CheckFinding>
       ...productRows.map((r) => `product ${r.name} (${r.slug}): default meta description`),
       ...vendorRows.map((r) => `vendor ${r.name} (${r.slug}): default meta description`),
     ],
+    links: [...productRows.map(() => null), ...vendorRows.map((r) => adminVendorPath(r.id))],
   };
 }
 
@@ -875,7 +907,7 @@ const PRODUCT_HAS_OWNER_SQL = sql`EXISTS (SELECT 1 FROM product_vendors opv JOIN
  */
 export async function checkMaintainedByWithoutOwner(db: Db): Promise<CheckFinding> {
   const unownedVendors = await db
-    .select({ slug: vendors.slug, name: vendors.companyName })
+    .select({ id: vendors.id, slug: vendors.slug, name: vendors.companyName })
     .from(vendors)
     .where(and(eq(vendors.maintainedBy, 'vendor'), isNull(vendors.ownedAt)))
     .orderBy(textAsc(vendors.companyName), asc(vendors.slug));
@@ -915,6 +947,10 @@ export async function checkMaintainedByWithoutOwner(db: Db): Promise<CheckFindin
         (r) => `product ${r.name} (${r.slug}) is vendor-maintained but no vendor owns it`,
       ),
     ],
+    links: [
+      ...unownedVendors.map((r) => adminVendorPath(r.id)),
+      ...unownedProducts.map(() => null),
+    ],
     note: `${frozenVendors?.n ?? 0} vendor(s) and ${frozenProducts?.n ?? 0} product(s) frozen by a claim end (by design, ADR 0051)`,
   };
 }
@@ -941,6 +977,7 @@ export async function checkLicenseMirrorDrift(db: Db): Promise<CheckFinding> {
   const liveCount = liveLicenseCountSql();
   const rows = await db
     .select({
+      id: vendors.id,
       slug: vendors.slug,
       name: vendors.companyName,
       verified: vendors.verified,
@@ -956,6 +993,7 @@ export async function checkLicenseMirrorDrift(db: Db): Promise<CheckFinding> {
         ? `${r.name} (${r.slug}) — verified=1, no live license`
         : `${r.name} (${r.slug}) — verified=0, ${r.live} live license(s)`,
     ),
+    links: rows.map((r) => adminVendorPath(r.id, 'billing')),
   };
 }
 
@@ -1001,6 +1039,7 @@ export async function checkPlanEndMirrorDrift(db: Db): Promise<CheckFinding> {
   const [vendorRows, productRows] = await Promise.all([
     db
       .select({
+        id: vendors.id,
         slug: vendors.slug,
         name: vendors.companyName,
         planEndedAt: vendors.planEndedAt,
@@ -1035,6 +1074,10 @@ export async function checkPlanEndMirrorDrift(db: Db): Promise<CheckFinding> {
           : `product ${r.name} (${r.slug}) — managed_ended_at empty, no live license holds it`,
       ),
     ],
+    links: [
+      ...vendorRows.map((r) => adminVendorPath(r.id, 'billing')),
+      ...productRows.map(() => null),
+    ],
   };
 }
 
@@ -1047,6 +1090,7 @@ export async function checkPlanEndMirrorDrift(db: Db): Promise<CheckFinding> {
 export async function checkVendorSuspensionPastWindow(db: Db, now: Date): Promise<CheckFinding> {
   const rows = await db
     .select({
+      id: vendors.id,
       slug: vendors.slug,
       name: vendors.companyName,
       kind: vendorSuspensions.kind,
@@ -1062,17 +1106,18 @@ export async function checkVendorSuspensionPastWindow(db: Db, now: Date): Promis
   const nowMs = now.getTime();
   const windowPassed = (startedAt: string) =>
     nowMs >= Date.parse(businessWindowEnd(startedAt, VENDOR_SUSPENSION_WINDOW_BUSINESS_DAYS));
-  return {
-    lines: rows.flatMap((r) => {
-      const label = `${r.name} (${r.slug})`;
-      if (r.stage2Finding !== null) {
-        if (!r.stage2NoticeSentAt) return [`${label} — stage 2 notice not confirmed sent`];
-        return windowPassed(r.stage2NoticeSentAt) ? [`${label} — stage 2 window has passed`] : [];
-      }
-      if (!r.noticeSentAt) return [`${label} — notice not confirmed sent`];
-      return windowPassed(r.noticeSentAt) ? [`${label} — stage 1 window has passed`] : [];
-    }),
-  };
+  const found = rows.flatMap((r) => {
+    const label = `${r.name} (${r.slug})`;
+    const at = (line: string) => [{ line, link: adminVendorPath(r.id) }];
+    if (r.stage2Finding !== null) {
+      if (!r.stage2NoticeSentAt) return at(`${label} — stage 2 notice not confirmed sent`);
+      return windowPassed(r.stage2NoticeSentAt) ? at(`${label} — stage 2 window has passed`) : [];
+    }
+    if (!r.noticeSentAt) return at(`${label} — notice not confirmed sent`);
+    return windowPassed(r.noticeSentAt) ? at(`${label} — stage 1 window has passed`) : [];
+  });
+  // The vendor's page, where Suspension ends or advances the case.
+  return { lines: found.map((f) => f.line), links: found.map((f) => f.link) };
 }
 
 /**
@@ -1102,6 +1147,8 @@ export async function checkDmcaRestoreDue(db: Db, now: Date): Promise<CheckFindi
             : `${label} — not yet forwarded to the complainant, restore due by ${d.clock.due_on}`;
       }
     }),
+    // The copyright log, where the restore and the forward are recorded.
+    links: due.map(() => '/admin/dmca'),
   };
 }
 
@@ -1140,6 +1187,7 @@ export async function checkTerminationRefundUnsettled(db: Db, now: Date): Promis
   const cutoff = new Date(now.getTime() - 86_400_000).toISOString();
   const rows = await db
     .select({
+      id: vendors.id,
       slug: vendors.slug,
       name: vendors.companyName,
       status: vendorTerminationRefunds.status,
@@ -1157,6 +1205,7 @@ export async function checkTerminationRefundUnsettled(db: Db, now: Date): Promis
     .orderBy(textAsc(vendors.companyName), asc(vendorTerminationRefunds.id));
   return {
     lines: rows.map((r) => `${r.name} (${r.slug}) — ${r.status} refund of ${r.refundCents} cents`),
+    links: rows.map((r) => adminVendorPath(r.id, 'billing')),
   };
 }
 
@@ -1409,7 +1458,7 @@ export async function checkArrivalCfCoverage(db: Db, now: Date): Promise<CheckFi
  *   split that no other figure is built on. A failure here is a lost attribute,
  *   not an invalidated number, and `warn` routes it to the
  *   dashboard and the digest rather than to an alert
- *   (`POST_LAUNCH_MONITORING.md` §1 row 5a). It still shows as *failing* on
+ *   (`POST_LAUNCH_MONITORING.md` §1 row 1). It still shows as *failing* on
  *   `GET /api/admin/system`, which is what AECI-876 asked for: `admin-status.ts`
  *   keys "failing" on `count > 0`, not on severity.
  * - **Thirty days and a minimum denominator**, per
@@ -1623,6 +1672,7 @@ export async function checkOwnershipSyncUnknownVendor(db: Db): Promise<CheckFind
     lines: rows.map(
       (r) => `vendor ${r.vendorId}: the review app answered 404 (unknown vendor) at ${r.createdAt}`,
     ),
+    links: rows.map((r) => adminVendorPath(r.vendorId)),
   };
 }
 
@@ -1874,7 +1924,7 @@ export async function checkLegalAgreementUnpublished(
         days > 0 ? `takes effect in ${days} day${days === 1 ? '' : 's'}` : 'its moment has passed';
       return `${document} ${upcoming.version} (${upcoming.effectiveOn}) ${when} and is not published: it will not switch. Publish it on /admin/legal or move the date.`;
     });
-  return { lines };
+  return { lines, links: lines.map(() => '/admin/legal') };
 }
 
 /**
@@ -1912,7 +1962,7 @@ export async function checkLegalAgreementDateMoved(
       const published = new Date(r.effectiveAt).toISOString().slice(0, 10);
       return `${r.document} ${r.version} was published for ${published} but the upcoming entry says ${entry.upcoming.effectiveOn}: it will not take effect. Move the entry back, or make the new date a new version.`;
     });
-  return { lines };
+  return { lines, links: lines.map(() => '/admin/legal') };
 }
 
 /**
@@ -2276,13 +2326,14 @@ export async function runDataQualityChecks(
   const results: DataQualityCheckResult[] = [];
   for (const spec of CHECKS) {
     try {
-      const { lines, note, skipped, count } = await spec.run(deps);
+      const { lines, links, note, skipped, count } = await spec.run(deps);
       results.push({
         id: spec.id,
         label: spec.label,
         severity: spec.severity,
         count: skipped ? 0 : (count ?? lines.length),
         sample: lines.slice(0, SAMPLE_LIMIT),
+        ...(links ? { sample_links: links.slice(0, SAMPLE_LIMIT) } : {}),
         ...(note ? { note } : {}),
         ...(skipped ? { skipped } : {}),
       });

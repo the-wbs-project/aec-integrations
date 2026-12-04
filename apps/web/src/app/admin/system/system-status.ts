@@ -1,5 +1,6 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { Component, afterNextRender, computed, inject, signal } from '@angular/core';
+import { Router, RouterLink, type UrlTree } from '@angular/router';
 
 import { AecButton } from '../../shared/button/button';
 import { Chip, type ConsoleChipTone } from '../../shared/chip/chip';
@@ -22,6 +23,7 @@ import {
 } from '../console/console-table';
 import { adminStatusTone } from '../console/status-tones';
 import { AdminSystemApi } from './admin-system-api';
+import { CONSOLE_TEXT_LINK_CLASS } from '../console/console-detail';
 
 /** The sentinel both version endpoints return when `COMMIT_SHA` was never
  *  injected (`wrangler --var`). Comparing two sentinels is not a match, and
@@ -73,11 +75,23 @@ const UNKNOWN_SHA = 'unknown';
  */
 @Component({
   selector: 'aec-system-status',
-  imports: [DatePipe, DecimalPipe, AecButton, Chip, AdminNotes, NewTabIcon],
+  imports: [DatePipe, DecimalPipe, AecButton, Chip, AdminNotes, NewTabIcon, RouterLink],
   templateUrl: './system-status.html',
 })
 export class SystemStatus {
   private readonly api = inject(AdminSystemApi);
+  private readonly router = inject(Router);
+  protected readonly sampleLinkClass = CONSOLE_TEXT_LINK_CLASS;
+
+  /**
+   * AECI-1951: the admin page a data-quality sample is about (`sample_links`, by index),
+   * as a router tree so a `?tab=billing` survives. `null` where the record has no admin
+   * page, and for every line of a check or a stored run that carries no links.
+   */
+  protected sampleLink(check: { sample_links?: (string | null)[] }, index: number): UrlTree | null {
+    const path = check.sample_links?.[index];
+    return path && path.startsWith('/admin/') ? this.router.parseUrl(path) : null;
+  }
 
   /** The console recipe (AECI-1813). This page is its first real use. */
   protected readonly t = CONSOLE_TABLE;

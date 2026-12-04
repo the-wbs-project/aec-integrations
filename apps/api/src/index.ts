@@ -115,6 +115,7 @@ import {
   createAdminUserDetailHandler,
   createAdminUsersListHandler,
 } from './routes/admin-users';
+import { createAdminEraseUserHandler } from './routes/admin-user-erasure';
 import {
   createAdminRequestsListHandler,
   createModerateRequestHandler,
@@ -1408,6 +1409,16 @@ authAdmin.get('/api/admin/users', requireAdmin(), createAdminUsersListHandler())
 authAdmin.get('/api/admin/users/:id', requireAdmin(), createAdminUserDetailHandler());
 // AECI-693: the person's audit trail. A read, so no rate limit.
 authAdmin.get('/api/admin/users/:id/audit', requireAdmin(), createAdminUserAuditHandler());
+// AECI-2356: the operator erasure of a banned account, at the person's emailed
+// request. It runs the `DELETE /api/account` erasure (`runAccountErasure`). Unlike
+// that route it is rate-limited: the caller is an admin acting on someone else, so
+// the AECI-773 carve-out does not apply. The limiter sits after the guard.
+authAdmin.post(
+  '/api/admin/users/:id/erase',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminEraseUserHandler(),
+);
 // AECI-720: the per-iPaaS management cutoff. Flips `connector_catalogs.managed_by`,
 // which freezes the review lane for that catalogue: `POST /api/promote/connector-catalog`
 // then refuses every page for it with `CATALOG_VENDOR_MANAGED`. Audit-only, no

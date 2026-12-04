@@ -460,6 +460,10 @@ export const ApiErrorCode = {
   // was already released. Nothing is written on either.
   LITIGATION_HOLD_EXISTS: 'LITIGATION_HOLD_EXISTS',
   LITIGATION_HOLD_RELEASED: 'LITIGATION_HOLD_RELEASED',
+  // AECI-2356 operator erasure (`POST /api/admin/users/:id/erase`, `API_CONTRACTS.md` §4).
+  // `ERASURE_ADDRESS_UNKNOWN` (422): the account has no sign-in record, or one with no
+  // email. The address-matched statements could not run, so nothing is erased.
+  ERASURE_ADDRESS_UNKNOWN: 'ERASURE_ADDRESS_UNKNOWN',
   RATE_LIMITED: 'RATE_LIMITED',
   // AECI-770: a verified session has no `profiles` row and the self-heal could not
   // create one (503). Retryable. Distinct from UNAUTHENTICATED, which says "sign in

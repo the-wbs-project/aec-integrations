@@ -2027,7 +2027,9 @@ Rules that ride with it:
   reintroduction; Stage 1 ships no `dark:` variant.
 - **Responsive via `viewBox`, never a JS resize handler.** Axis labels are HTML
   positioned by percentage over the SVG, because `viewBox` scaling would shrink
-  SVG text to unreadable sizes in a narrow column.
+  SVG text to unreadable sizes in a narrow column. On a narrow chart the date
+  labels thin out by container query, and the newest date always shows
+  (AECI-2091, `ADMIN_PANEL_SPEC.md` §8.1 item 5).
 
 ### Navigation
 

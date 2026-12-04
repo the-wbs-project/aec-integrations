@@ -15,22 +15,20 @@
  *
  * Each test holds the app's entry bundle, acts on the server-rendered HTML, then
  * releases the bundle and checks the form once it is hydrated. Every request is
- * routed: the page's own same-origin GETs pass, other origins are aborted, the one
- * write each test makes is answered here, and any other write fails the test.
+ * routed: the page's own same-origin GETs pass, the one write each test makes is
+ * answered here, and any other write fails the test.
  *
- * Analytics. Where the stack serves a PostHog key (CI's `dev:bound` uses the committed
- * per-env `phc_` var), the client asks PostHog for its config and flags and may send
- * events. Those requests are answered here with empty payloads, so none leaves the
- * machine. Each one is decoded (URL, raw body, gzip, base64 `data=`) and checked: no
- * value a test types may appear in it, so the spec also proves analytics does not
- * receive form answers.
+ * Analytics and other origins are the shared fixture's (`fixtures.ts`, AECI-1996). It
+ * answers PostHog with empty payloads, aborts every other outside host, and fails the
+ * test if a PostHog request carries a value the test typed. The recorder it installs
+ * sees input from document start, so the answers typed before hydration are checked
+ * too.
  *
  * `AECI_CPU_THROTTLE=4` runs every test with the CPU slowed four times (CDP).
  */
-import { gunzipSync } from 'node:zlib';
-
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { untilHydrated } from './hydration';
 
@@ -54,54 +52,9 @@ test.beforeEach(async ({ page }) => {
 interface Guard {
   /** Bodies of the writes this test allows, answered with a stub. */
   readonly sent: { path: string; body: Record<string, unknown> }[];
-  /** Anything else: a write nobody allowed, or a request to another origin. */
+  /** Anything else: a write to the stack nobody allowed. */
   readonly unexpected: string[];
-  /** PostHog requests, answered here. Expected wherever the stack serves a key. */
-  readonly analytics: string[];
-  /** A typed test value found in a PostHog request: a leak of a form answer. */
-  readonly leaks: string[];
   release(): void;
-}
-
-/** PostHog's hosts: `us.i.posthog.com`, `us-assets.i.posthog.com` and the like. */
-function isPostHog(url: URL): boolean {
-  return url.hostname === 'posthog.com' || url.hostname.endsWith('.posthog.com');
-}
-
-/** Everything a PostHog request could carry, decoded as far as the client encodes it. */
-function analyticsText(req: Request): string {
-  const parts = [req.url()];
-  try {
-    parts.push(decodeURIComponent(req.url()));
-  } catch {
-    // A malformed escape: the raw URL is already in.
-  }
-  const body = req.postDataBuffer();
-  if (body) {
-    const raw = body.toString('utf8');
-    parts.push(raw);
-    try {
-      parts.push(gunzipSync(body).toString('utf8'));
-    } catch {
-      // Not gzip.
-    }
-    const data = new URLSearchParams(raw).get('data');
-    if (data) parts.push(Buffer.from(data, 'base64').toString('utf8'));
-  }
-  return parts.join('\n');
-}
-
-/** An empty answer for each PostHog endpoint the client calls. */
-function analyticsAnswer(url: URL): string {
-  if (url.pathname.includes('/flags')) {
-    return JSON.stringify({
-      featureFlags: {},
-      featureFlagPayloads: {},
-      errorsWhileComputingFlags: false,
-    });
-  }
-  if (url.pathname.includes('/config')) return '{}';
-  return JSON.stringify({ status: 1 });
 }
 
 /** Hold the entry bundle until `release()`, and route every request. */
@@ -110,27 +63,10 @@ async function holdScripts(page: Page, origin: string, allowWrite: string): Prom
   const held = new Promise<void>((resolve) => (release = resolve));
   const sent: Guard['sent'] = [];
   const unexpected: string[] = [];
-  const analytics: string[] = [];
-  const leaks: string[] = [];
   await page.route('**/*', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    if (isPostHog(url)) {
-      analytics.push(`${req.method()} ${url.origin}${url.pathname}`);
-      const text = analyticsText(req);
-      for (const value of TYPED_VALUES) {
-        if (text.includes(value)) leaks.push(`${value} in ${req.method()} ${url.pathname}`);
-      }
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: analyticsAnswer(url),
-      });
-    }
-    if (url.origin !== origin) {
-      unexpected.push(`${req.method()} ${url.origin}${url.pathname}`);
-      return route.abort();
-    }
+    if (url.origin !== origin) return route.fallback();
     if (req.method() !== 'GET' && req.method() !== 'HEAD') {
       if (url.pathname === allowWrite) {
         sent.push({ path: url.pathname, body: req.postDataJSON() });
@@ -150,13 +86,12 @@ async function holdScripts(page: Page, origin: string, allowWrite: string): Prom
     if (/\/main-[^/]+\.js$/.test(url.pathname)) await held;
     return route.continue();
   });
-  return { sent, unexpected, analytics, leaks, release };
+  return { sent, unexpected, release };
 }
 
-/** Nothing unexpected was sent, and no PostHog request carried a typed answer. */
+/** Nothing was written to the stack but the one allowed write. */
 function expectClean(guard: Guard): void {
-  expect(guard.unexpected, 'no request outside the app, its one write and analytics').toEqual([]);
-  expect(guard.leaks, 'no form answer reached analytics').toEqual([]);
+  expect(guard.unexpected, 'no write but the one this test allows').toEqual([]);
 }
 
 /** Open the page with the scripts held, and check it is not hydrated yet. */
@@ -197,15 +132,6 @@ const LIST_ANSWERS = {
   '#claim-dialog-name': 'Jane Example',
 } as const;
 const LATE_TITLE = 'Typed after the app took over';
-
-/** Every value a test here types. None may appear in a PostHog request. */
-const TYPED_VALUES: readonly string[] = [
-  ...Object.values(ANSWERS),
-  ...Object.values(LIST_ANSWERS),
-  'jane@procore.com',
-  'planner.example.com',
-  LATE_TITLE,
-];
 
 test.describe('early input survives hydration (AECI-1720)', () => {
   for (const r of CLAIM_PAGES) {

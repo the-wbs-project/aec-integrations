@@ -19,7 +19,8 @@
 import { join } from 'node:path';
 
 import AxeBuilder from '@axe-core/playwright';
-import { type Page, expect, test } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 import { waitForHydrationSettle } from './console-capture';
 

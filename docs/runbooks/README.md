@@ -13,8 +13,19 @@ them by name.
 | [`legal.md`](./legal.md) | A data breach, an accessibility barrier report or demand letter, a copyright notice or counter-notice, a subpoena for a reviewer's identity, a matter that needs a litigation hold, a request to show a plan did not change a product's ranking or that an acceptance was not edited, a legal change notice that did not go out, a check that the day-of notice went out when the first versions took effect, a company stuck on the acceptance screen, or a digest report about a legal version |
 | [`listing-submissions.md`](./listing-submissions.md) | Someone asked to be listed: who may list what, identity proof, reply templates; a Sync Service integration veto that arrives by email (§6b) |
 | [`review-withdrawal.md`](./review-withdrawal.md) | A reviewer emailed to take down their own review |
+| [`account-requests.md`](./account-requests.md) | A person we banned emailed to ask us to delete their account |
 | [`gsc-reindex.md`](./gsc-reindex.md) | Working the Google Search Console re-crawl queue |
-| [`launch-cutover.md`](./launch-cutover.md) | A DNS or launch cutover |
+| [`hosts-and-keys.md`](./hosts-and-keys.md) | A hostname starts or stops serving the app and must be added to or removed from the WAF rules, or `INDEXNOW_KEY` must be rotated |
+| [`launch-cutover.md`](./launch-cutover.md) | Historical. The record of the one-time 2026-07 go-live. Do not run it again as written |
+
+## Two procedures with no file of their own
+
+One lives beside the code it drives. The other is a section of a broader runbook.
+
+| What you need to do | Procedure |
+|---|---|
+| Publish a new version of a legal agreement or policy on `/admin/legal` | `apps/web/src/content/legal/README.md` "Publishing an upcoming agreement version (AECI-1688)", with "Publishing a Terms or Privacy version (AECI-1637)" and "Publishing a policy version (AECI-1969, counsel Q68, ruling 54)". Screen: `docs/ADMIN_PANEL_SPEC.md` §5.22 |
+| Retract a vendor by hand (`pnpm --filter @aeci/api ops:retract-vendor`) | `catalog.md` "Retracting a product or vendor by hand". It refuses a vendor that still has a product |
 
 ## Sync Service events
 

@@ -120,6 +120,17 @@ three workflows and the four wrangler var blocks in step.
 | **Demo** | aeci-demo sandbox | `STRIPE_SECRET_KEY_DEMO`, `STRIPE_WEBHOOK_SECRET_DEMO` (`promote-to-demo.yml`) | `"true"` for sandbox checkout |
 | **Production** | live account | `STRIPE_SECRET_KEY_PRODUCTION`, `STRIPE_WEBHOOK_SECRET_PRODUCTION` (`promote-to-prod.yml`) | `"false"` |
 
+**The Dashboard account id (AECI-1951).** `STRIPE_DASHBOARD_ACCOUNT_ID` is a plain wrangler var,
+not a secret, declared in all four API var blocks. It holds the tier's sandbox account id
+(`acct_…`) so the admin billing tab links a customer at
+`https://dashboard.stripe.com/{acct}/test/customers/{id}` (`apps/api/src/lib/stripe-dashboard.ts`).
+Production ignores it and links the live account, so its block stays empty. The base and `staging`
+blocks hold the aeci-staging sandbox id `acct_1USTpuQn1Dn3MGrP`. The `demo` block holds the aeci-demo
+sandbox id `acct_1USTqWH3zp7gNZbr`. Both ids were read from the Stripe Dashboard on 2026-12-04. If a
+block is ever empty, that tier links `/test/customers/{id}`, which opens the right customer only when
+the operator is signed in to that tier's sandbox. `stripe-secrets-ci.spec.ts` checks
+each block declares it, empty or an `acct_` id.
+
 **The key is a restricted key (AECI-1985, 2026-11-20).** Each tier's `STRIPE_SECRET_KEY` is
 the account's restricted key (`rk_test_…` or `rk_live_…`), named `aeci-api-staging`,
 `aeci-api-demo` and `aeci-api-production` in the Dashboard. It is never the account's full
@@ -1638,8 +1649,8 @@ This is the load-bearing part, and it is what made the idle tier a liability:
 - **`SUPABASE_SERVICE_ROLE_KEY`.** Under ADR 0017 one auth project backs **every** tier
   including production, and this is the project-wide GoTrue Admin key: it can enumerate
   every real user, mint a session for any address, and delete identities.
-  `DELETE /api/account` on a throwaway tier deletes the **real production** `auth.users`
-  row. Without it the seams degrade as documented — reviewer emails read `null`, the
+  Before AECI-1468, `DELETE /api/account` on a throwaway tier deleted the **real production**
+  `auth.users` row. Since then only a production erasure calls the delete. Without it the seams degrade as documented — reviewer emails read `null`, the
   admin claim queue's **Claimant account** signal reads "Account status unknown" for
   every row (`has_auth_account: null`, AECI-527 — the lookup is *skipped*, not a claim
   that no account exists), claim approval 503s, everything else works.

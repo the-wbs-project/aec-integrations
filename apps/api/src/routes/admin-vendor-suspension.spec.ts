@@ -58,9 +58,9 @@ const SUSPEND = {
 };
 
 // A notice sent on 2026-08-03 (a Monday) has its 7th business day on 2026-08-12, so its
-// window has fully passed at 2026-08-13T05:00Z.
+// window has fully passed at midnight EDT starting 2026-08-13, which is 04:00Z.
 const NOTICE_AT = '2026-08-03T17:00:00.000Z';
-const WINDOW_END = '2026-08-13T05:00:00.000Z';
+const WINDOW_END = '2026-08-13T04:00:00.000Z';
 const SUSPENDED_AT = '2026-02-01T09:30:00.000Z';
 
 let t: TestDb;
@@ -508,13 +508,13 @@ describe('POST /suspension/terminate: the window', () => {
       const started = await call('suspension/stage-2', { finding: 'The domain is not theirs.' });
       expect(started.res.status).toBe(200);
       expect(started.sent.notice.every((s) => s.stage === 2)).toBe(true);
-      expect(started.json!.suspension!.stage_2_ends_at).toBe('2026-08-25T05:00:00.000Z');
+      expect(started.json!.suspension!.stage_2_ends_at).toBe('2026-08-25T04:00:00.000Z');
 
-      vi.setSystemTime(Date.parse('2026-08-25T04:59:00.000Z'));
+      vi.setSystemTime(Date.parse('2026-08-25T03:59:00.000Z'));
       const early = await call('suspension/terminate', TERMINATE);
       expect(early.res.status).toBe(409);
 
-      vi.setSystemTime(Date.parse('2026-08-25T05:00:00.000Z'));
+      vi.setSystemTime(Date.parse('2026-08-25T04:00:00.000Z'));
       expect((await call('suspension/terminate', TERMINATE)).res.status).toBe(200);
     });
 

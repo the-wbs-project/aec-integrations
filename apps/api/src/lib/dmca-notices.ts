@@ -26,7 +26,7 @@ import { and, asc, count, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm
 
 import type { Db } from '../db/client';
 import { dmcaNotices } from '../db/schema';
-import { addBusinessDays, businessWindowEnd } from './business-days';
+import { addBusinessDays, businessWindowEnd, newYorkDayStart } from './business-days';
 
 export type DmcaNoticeRow = typeof dmcaNotices.$inferSelect;
 
@@ -37,14 +37,12 @@ export const DMCA_NOTICE_CREATED_ACTION = 'dmca_notice.created';
 /** `audit_log.action` of an edit. */
 export const DMCA_NOTICE_UPDATED_ACTION = 'dmca_notice.updated';
 
-const HOUR_MS = 3_600_000;
-
 /**
  * A counter-notice's restore clock, or null for a notice.
  *
- * `earliest` is the start of business day 10 after `received_at`, as 05:00 UTC of that New
- * York date. That is midnight EST and 1 am EDT, so it is never early. `latest` is
- * `businessWindowEnd(received_at, 14)`, the first moment safely past business day 14.
+ * `earliest` is the start of business day 10 after `received_at`: midnight of that New
+ * York date, in EST or EDT (`newYorkDayStart`). `latest` is
+ * `businessWindowEnd(received_at, 14)`, the start of the New York day after business day 14.
  * Business days skip weekends and observed US federal holidays (`business-days.ts`).
  */
 export function restoreClock(
@@ -59,7 +57,7 @@ export function restoreClock(
   if (Number.isNaN(received.getTime())) return null;
   const opensOn = addBusinessDays(received, DMCA_RESTORE_EARLIEST_BUSINESS_DAYS);
   const dueOn = addBusinessDays(received, DMCA_RESTORE_LATEST_BUSINESS_DAYS);
-  const earliest = new Date(opensOn.getTime() + 5 * HOUR_MS).toISOString();
+  const earliest = newYorkDayStart(opensOn);
   const latest = businessWindowEnd(row.receivedAt, DMCA_RESTORE_LATEST_BUSINESS_DAYS);
   return {
     earliest,

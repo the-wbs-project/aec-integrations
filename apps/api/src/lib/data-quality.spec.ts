@@ -331,6 +331,28 @@ describe('checkVendorsWithoutProducts', () => {
 
     expect((await checkVendorsWithoutProducts(t.db)).lines).toEqual(['Orphan (v2)']);
   });
+
+  it('links each sample line to its vendor admin page (AECI-1951)', async () => {
+    await seedVendor({ id: 'v2', companyName: 'Orphan' });
+    expect((await checkVendorsWithoutProducts(t.db)).links).toEqual(['/admin/vendors/v2']);
+  });
+
+  it('carries the links into the result, capped like the sample (AECI-1951)', async () => {
+    for (let i = 0; i < 12; i++) {
+      await seedVendor({ id: `v${String(i).padStart(2, '0')}`, companyName: `Orphan ${i}` });
+    }
+    const results = await runDataQualityChecks({ db: t.db, now: NOW });
+    const check = results.find((r) => r.id === 'vendors_without_products')!;
+    expect(check.sample).toHaveLength(10);
+    expect(check.sample_links).toHaveLength(10);
+    // Each link is the vendor its line names.
+    expect(check.sample_links![0]).toBe('/admin/vendors/v00');
+    expect(check.sample[0]).toBe('Orphan 0 (v00)');
+    // A check that links nothing carries no field at all.
+    expect(results.find((r) => r.id === 'taxonomy_missing_description')).not.toHaveProperty(
+      'sample_links',
+    );
+  });
 });
 
 // ── #5 anonymized reviews missing anonymized_at ────────────────────────────────
@@ -963,8 +985,10 @@ describe('checkLicenseMirrorDrift', () => {
 
   it('flags a verified vendor with no license at all', async () => {
     await seedVendor('v1', 'autodesk', true, []);
-    const { lines } = await checkLicenseMirrorDrift(t.db);
+    const { lines, links } = await checkLicenseMirrorDrift(t.db);
     expect(lines).toEqual(['autodesk (autodesk) — verified=1, no live license']);
+    // AECI-1951: the vendor's Billing tab, where its licenses are.
+    expect(links).toEqual(['/admin/vendors/v1?tab=billing']);
   });
 
   it('flags a verified vendor whose every license has ended', async () => {
@@ -1502,7 +1526,7 @@ describe('checkLandingCfCoverage', () => {
     const spec = CHECKS.find((c) => c.id === 'landing_cf_coverage');
     expect(spec).toBeDefined();
     // `error` would route this to the ERROR alert (POST_LAUNCH_MONITORING §1 row
-    // 5a). The column's only reader is the `/admin/audience` ASN breakdown, so a
+    // 1). The column's only reader is the `/admin/audience` ASN breakdown, so a
     // failure is a lost
     // attribute rather than an unusable day.
     expect(spec!.severity).toBe('warn');
