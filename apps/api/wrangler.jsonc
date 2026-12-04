@@ -4,6 +4,11 @@
   "account_id": "004dc1af737b22a8aa83b3550fa9b9d3",
   "main": "src/index.ts",
   "compatibility_date": "2026-07-10",
+  // `temporal` (AECI-2336): the `Temporal` date-time API, which `src/lib/business-days.ts`
+  // uses for exact New York business-day clocks. It is on by default only from
+  // compatibility date 2026-12-01, so this flag turns it on without moving the date.
+  // Repeated in the staging, demo and production envs (`business-days.spec.ts` pins all four).
+  "compatibility_flags": ["temporal"],
   // The API Worker is PRIVATE. It is reachable only via the SSR Worker's
   // `API` service binding (see `apps/web/wrangler.jsonc`). No `routes:` and
   // `workers_dev: false` for every published env so there is no public
@@ -484,6 +489,8 @@
   "env": {
     "staging": {
       "name": "aeci-api-staging",
+      // AECI-2336: the `temporal` flag, as at the top level.
+      "compatibility_flags": ["temporal"],
       "workers_dev": false,
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
       // entrypoint. The default entrypoint stays uncached: it handles every write and
@@ -824,6 +831,8 @@
     },
     "demo": {
       "name": "aeci-api-demo",
+      // AECI-2336: the `temporal` flag, as at the top level.
+      "compatibility_flags": ["temporal"],
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
       // entrypoint. The default entrypoint stays uncached: it handles every write and
       // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
@@ -1140,6 +1149,8 @@
     },
     "production": {
       "name": "aeci-api-production",
+      // AECI-2336: the `temporal` flag, as at the top level.
+      "compatibility_flags": ["temporal"],
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
       // entrypoint. The default entrypoint stays uncached: it handles every write and
       // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
