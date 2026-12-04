@@ -516,6 +516,14 @@ export type JobRunDetail =
       metrics: AnalyticsDigestSummary;
     }
   | {
+      job: 'd1-insights';
+      window: { startIso: string; endIso: string };
+      rowsRead: number;
+      rowsReadPrevious: number;
+      overBudget: number;
+      growth: number | null;
+    }
+  | {
       job: 'waf-poll';
       window: { startIso: string; endIso: string; host: string };
       groups: number;

@@ -1321,7 +1321,9 @@ rule change.
 
   **Token:** the poll needs `CF_ANALYTICS_API_TOKEN` — a Cloudflare token scoped to
   **`Zone Analytics: Read`** on `aecintegrations.com` (a narrow, read-only scope,
-  distinct from the retired `Zone.Cache Purge` purge token, so it is its own secret). It reuses the
+  distinct from the retired `Zone.Cache Purge` purge token, so it is its own secret). Since
+  2026-12-04 it also carries **`Account Analytics: Read`** for the weekly D1 query-cost report
+  (AECI-2264). It reuses the
   existing `CF_ZONE_ID` — which, until 2026-08-12, was a **manual** `wrangler secret
 put` that had never been placed on any API Worker, so the poll no-op'd even after
   `CF_ANALYTICS_API_TOKEN` was provisioned. `CF_ZONE_ID` is now CI-pushed by all three
