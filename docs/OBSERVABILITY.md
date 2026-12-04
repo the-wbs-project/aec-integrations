@@ -24,10 +24,10 @@ browser RUM SDK, the `observability/datadog/` monitor + dashboard JSON, every
 
 | Question | Where to look |
 |---|---|
-| "My phone buzzed — what fired?" | One of the 26 committed PostHog alerts. 25 were live in production on 2026-12-02; `cache-tags-truncated` (AECI-2025) goes live on the next `apply.sh` run. Production project only, hourly unless the alert says daily. The daily **config check** (`.github/workflows/posthog-config-verify.yml`, AECI-1958) goes red while any committed alert is missing or differs |
+| "My phone buzzed — what fired?" | One of the 28 committed PostHog alerts. 25 were live in production on 2026-12-02; `cache-tags-truncated` (AECI-2025) and the two AECI-2264 D1 query-cost alerts go live on the next `apply.sh` run. Production project only, hourly unless the alert says daily. The daily **config check** (`.github/workflows/posthog-config-verify.yml`, AECI-1958) goes red while any committed alert is missing or differs |
 | "Did the 08:00 cron actually run?" | The **CI liveness sweep** (`.github/workflows/posthog-liveness-sweep.yml`), every 3 h, all **thirty** cron jobs watched. A cron production has not run yet carries an `activeFrom` (today: `gsc-inspect`, AECI-1236, `claim-owner-fallback`, AECI-1368, `traffic-classify`, AECI-1345, `sitemap-rebuild`, AECI-1505, `vendor-claim-nudge`, AECI-1305, `brand-asset-removal`, AECI-1618, `acceptance-evidence-removal`, AECI-1636, `acceptance-chain`, AECI-1680, `legal-retention-prune`, AECI-1638, and `search-ingest`, AECI-820) and prints `PENDING` until then (AECI-1221). It runs OUTSIDE the Worker, which is what lets it detect a dead Worker |
 | "What does this metric mean?" | This document |
-| "Show me the graph" | PostHog — 8 dashboards, 62 committed insights, applied from `observability/posthog/insights.json` |
+| "Show me the graph" | PostHog — 8 dashboards, 64 committed insights, applied from `observability/posthog/insights.json` |
 | "Read the error log for this request" | The PostHog Logs explorer |
 | "Which person hit this 500?" | PostHog — `posthogDistinctId` is a log attribute (AECI-644) |
 | "Core Web Vitals in the field" | PostHog web vitals (`$web_vitals`), live on every tier since the project toggle was flipped 2026-08-26 |
@@ -655,6 +655,7 @@ production run at 2026-10-21 14:30 UTC. AECI-1680 removed it from `acceptance-ch
 | `11-59/15` plan-change snapshot sweep (minutes 11, 26, 41, 56; AECI-1621) | `plan-snapshot` | `aeci.plan_snapshot.run` (`trigger:cron`, `outcome:ok\|skipped\|failed`), emitted on **every** run, including the many with nothing due. Staleness allowance 90 min, the 15-minute house value. Its first production heartbeat came on 2026-11-18, so it has no `activeFrom`. Added by AECI-1621 |
 | `0 18 * * *` acceptance chain export (AECI-1680) | `acceptance-chain` | `aeci.acceptance_chain.run` (`trigger:cron`, `outcome:ok\|skipped\|failed`), emitted on **every** run, including a night with no changes. A failed DigiCert timestamp is a `warn` log, not a failed run. Staleness allowance 26 h. Carries an `activeFrom` until its first production heartbeat. Added by AECI-1680 |
 | `0 3 * * *` legal retention prune, queued by the retention tick (AECI-1638) | `legal-retention-prune` | `aeci.legal_retention.prune` (`trigger:cron`, `outcome:ok\|skipped\|failed`), emitted on **every** run. `skipped` means a global litigation hold is open, which is expected while it lasts. Staleness allowance 26 h. Carries an `activeFrom` until its first production heartbeat. Added by AECI-1638 |
+| `30 2 * * 2` D1 query-cost report, WEEKLY (AECI-2264) | `d1-insights` | `aeci.d1_insights.run` (`trigger:cron`, `outcome:ok\|failed\|skipped_no_creds`), emitted on **every** run. Staleness allowance 20520 min (14.25 days), the weekly value. Carries an `activeFrom` until its first production heartbeat. Added by AECI-2264 |
 | hourly WAF poll | `waf-poll` | `aeci.waf.poll` (`outcome:ok`) |
 
 Two vocabularies meet here on purpose: the dispatcher's internal `ScheduledJob` ids
@@ -691,13 +692,27 @@ On 2026-11-27 the taxonomy counts read twelve times the catalog per request, and
 
 The limit to know: SQLite plans the seeded database without `ANALYZE` statistics, so it assumes large tables. Production D1 has statistics and can choose differently. The `OR` that scanned `integrations` on production planned as a `MULTI-INDEX OR` here. So this check catches a missing index or a new unindexed predicate, not every planner choice. The run-time half catches the rest.
 
-**The run-time half: the weekly insights report (not built yet).** A weekly job is to read `d1QueriesAdaptiveGroups` for production (the dataset `wrangler d1 insights` reads). It will log the top queries by rows read to PostHog with average rows read per run, and alert when a read averages more than 5,000 rows per run or total rows read rise 50% week on week. It needs a Worker secret with Account Analytics: Read, which does not exist yet. `CF_READONLY_API_TOKEN` is an operator-local variable, not a Worker secret. Until it ships, run the report by hand:
+**The run-time half: the weekly insights report (built).** The `d1-insights` cron runs Mondays at 02:30 UTC (`scheduled.ts` `runD1InsightsJob`, `lib/d1-insights.ts`). It reads the seven whole UTC days before the run from Cloudflare's `d1QueriesAdaptiveGroups` and `d1AnalyticsAdaptiveGroups`, the datasets `wrangler d1 insights` reads, for the env's own database (`D1_INSIGHTS_DATABASE_ID`). It authenticates with `CF_ANALYTICS_API_TOKEN`, which carries Account Analytics: Read as well as Zone Analytics: Read since 2026-12-04. Queue-less, like the WAF poll.
+
+| Signal | Kind | Meaning |
+|---|---|---|
+| `aeci.d1_insights.run` | count, `outcome:ok\|failed\|skipped_no_creds`, `trigger:cron` | The heartbeat. On the liveness sweep at 14.25 days. |
+| `aeci.d1_insights.over_budget` | gauge | Read queries over budget this week. 0 on a clean week. |
+| `aeci.d1_insights.rows_read` | gauge, `week:current\|previous` | Total rows read on the env's database. |
+| `aeci.d1_insights.rows_read_growth` | gauge | This week's rows read over last week's. Not sent when last week read nothing. |
+| `aeci.d1_insights.over_budget`, `.top_query`, `.week` | PostHog Logs, source `d1-insights-cron` | One line per over-budget query, one per top-15 query by rows read, and the week's summary. One batched request. |
+
+A query is over budget when it is a read (`SELECT` or `WITH`), averages more than 5,000 rows per run, runs at least 5 times in the week, and is not on `D1_BUDGET_ALLOWLIST`. The stats carry SQL text only, never the request that ran it, so "public read" cannot be read off a query. The budget therefore holds every read and names its exceptions, each with its reason (Chris's ruling on AECI-2264, 2026-12-04). The exceptions are the operator and analytics tables (`page_views`, `page_view_classifications`, `audit_log`, `job_runs`), the sitemap build, the daily count reconciler and the admin catalog overview. The 5-run floor drops one-off operator queries and migrations.
+
+Two alerts, each on its own insight (`alert-d1-read-over-budget`, `alert-d1-rows-read-growth`), evaluate daily over a 1-day window, so a bad week sends one email: a read over budget (`over_budget_queries > 0`), and rows read up more than 50% on the week (`rows_read_growth > 1.5`). Triage is in `docs/runbooks/alerts.md` §"D1 query cost over budget".
+
+To read the same figures by hand:
 
 ```bash
 cd /tmp && CLOUDFLARE_ACCOUNT_ID=004dc1af737b22a8aa83b3550fa9b9d3 env -u CLOUDFLARE_API_TOKEN npx wrangler d1 insights aeci-app-production-us --timePeriod 7d --sort-by reads --sort-direction DESC --limit 30 --json
 ```
 
-Run it from `/tmp`, never from `apps/api`. The bare name `aeci-app-production` resolves to a retired copy.
+Name the database `aeci-app-production-us`, the one `wrangler.jsonc` binds by id. The retired copy named `aeci-app-production` was deleted on 2026-12-04.
 
 ## Measuring the D1 read-replication latency win (AECI-250)
 
@@ -1353,7 +1368,7 @@ design. Where each signal lives now:
 
 ## Dashboards
 
-**Eight PostHog dashboards, 62 committed insights.** They are applied from
+**Eight PostHog dashboards, 64 committed insights.** They are applied from
 `observability/posthog/insights.json` via `apply.sh`. Datadog's five boards were
 deleted with the rest of the plane at AECI-651.
 
@@ -1361,6 +1376,9 @@ deleted with the rest of the plane at AECI-651.
 > live in production, and 25 of the 26 alerts. The missing pair is `cache-tags-truncated` and its
 > source insight `alert-cache-tags-truncated` (AECI-2025). `apply.sh` is still run by hand. The
 > daily config check reports what it has not applied yet (see "Scheduled config check" below).
+> AECI-2264 then committed two more insights (`alert-d1-read-over-budget`,
+> `alert-d1-rows-read-growth`) and their two alerts, so the committed set is 64 and 28. They go live
+> on the next `apply.sh` run.
 
 > **The counts in this section describe LIVE state (43 insights, 13 alerts); the
 > committed set is 45 and 14 (AECI-826, 2026-09-09).** The two new insights

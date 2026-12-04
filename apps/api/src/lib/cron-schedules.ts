@@ -67,6 +67,16 @@ import type { ScheduledJob } from '../env';
  */
 export const ASN_REGISTRY_CRON = '0 2 * * 2';
 
+/**
+ * Weekly D1 query-cost report (AECI-2264, `docs/OBSERVABILITY.md` "D1 query cost").
+ * **Mondays 02:30 UTC** (Cloudflare day-of-week 2 = Monday, see
+ * {@link ASN_REGISTRY_CRON}). It reads the seven whole UTC days before the run's
+ * midnight, so the hour does not change the figures. 02:30 sits clear of the 02:00
+ * `asn-registry` expression. Queue-less, like `waf`: one read-only GraphQL call, and
+ * a missed week shows on the liveness sweep.
+ */
+export const D1_INSIGHTS_CRON = '30 2 * * 2';
+
 /** Daily `metrics_daily` snapshot (AECI-581 / `ADMIN_PANEL_SPEC.md` §7.1). **00:15
  *  UTC**, deliberately the first slot of the day: it captures the prior COMPLETE
  *  UTC day, mixing per-day flows with instantaneous stocks, and only a slot just
@@ -481,6 +491,7 @@ export const SEARCH_INGEST_CRON = '0 22 * * 1';
 export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
   'metrics-snapshot': SNAPSHOT_CRON,
   'asn-registry': ASN_REGISTRY_CRON,
+  'd1-insights': D1_INSIGHTS_CRON,
   'retention-prune': RETENTION_CRON,
   'data-quality': DATA_QUALITY_CRON,
   'analytics-digest': ANALYTICS_CRON,
@@ -529,6 +540,7 @@ export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
 export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
   snapshot: 'metrics-snapshot',
   asn_registry: 'asn-registry',
+  d1_insights: 'd1-insights',
   retention: 'retention-prune',
   data_quality: 'data-quality',
   analytics: 'analytics-digest',
@@ -577,6 +589,7 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'traffic-classify',
   'stripe-reconcile',
   'asn-registry',
+  'd1-insights',
   'retention-prune',
   'legal-retention-prune',
   'data-quality',

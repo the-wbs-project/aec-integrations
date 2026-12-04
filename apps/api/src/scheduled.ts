@@ -124,6 +124,7 @@ import {
   VENDOR_CLAIM_NUDGE_CRON,
   VENDOR_SNAPSHOT_CRON,
   WAF_CRON,
+  D1_INSIGHTS_CRON,
 } from './lib/cron-schedules';
 import { runVendorClaimNudgeSweep } from './lib/vendor-claim-nudge';
 import { isProductionTier } from './lib/notifications/delivery-policy';
@@ -251,6 +252,15 @@ import {
 } from './lib/legal-retention-prune';
 import { runLitigationHoldReminders } from './lib/litigation-hold-reminder';
 import { emitWafEventMetrics, previousHourWindow } from './lib/waf-metrics';
+import {
+  D1_INSIGHTS_REPORT_TOP,
+  D1_READ_BUDGET_ROWS,
+  D1_WEEKLY_GROWTH_LIMIT,
+  evaluateD1Insights,
+  fetchD1Insights,
+  previousWeekWindow,
+  queryForLog,
+} from './lib/d1-insights';
 import { deliverOwnershipSync, isOwnershipSyncQueue } from './lib/ownership-sync';
 import {
   deliverLegalNotice,
@@ -3405,6 +3415,129 @@ async function runWafMetricsJob(env: Env, ctx: ExecutionContext): Promise<JobRun
   };
 }
 
+/** Heartbeat for the weekly D1 query-cost report (AECI-2264). One count per run,
+ *  tagged `outcome:ok|failed|skipped_no_creds`, so its absence on the liveness sweep
+ *  means the job stopped. */
+const D1_INSIGHTS_RUN_METRIC = 'aeci.d1_insights.run';
+/** Read queries over the 5,000-rows-per-run budget this week. 0 on a clean week. */
+const D1_INSIGHTS_OVER_BUDGET_METRIC = 'aeci.d1_insights.over_budget';
+/** Total rows read on the env's database, tagged `week:current|previous`. */
+const D1_INSIGHTS_ROWS_READ_METRIC = 'aeci.d1_insights.rows_read';
+/** This week's rows read over last week's. Not emitted when last week read nothing. */
+const D1_INSIGHTS_GROWTH_METRIC = 'aeci.d1_insights.rows_read_growth';
+const D1_INSIGHTS_SOURCE = 'd1-insights-cron';
+
+/** Read the last seven whole UTC days of D1 query statistics for this env's database
+ *  and report query cost to PostHog (AECI-2264, `docs/OBSERVABILITY.md` "D1 query
+ *  cost"). Report-only and fail-safe like the WAF poll: missing credentials or a
+ *  Cloudflare error log and no-op, never throw. The two alerts read the
+ *  `over_budget` and `rows_read_growth` gauges. */
+async function runD1InsightsJob(env: Env, ctx: ExecutionContext): Promise<JobRunReport> {
+  const req = cronRequest('/cron/d1-insights');
+  const creds = {
+    apiToken: env.CF_ANALYTICS_API_TOKEN,
+    accountId: env.CF_ACCOUNT_ID,
+    databaseId: env.D1_INSIGHTS_DATABASE_ID,
+  };
+  if (!creds.apiToken || !creds.accountId || !creds.databaseId) {
+    submitCount(ctx, env, req, D1_INSIGHTS_RUN_METRIC, 1, [
+      'trigger:cron',
+      'outcome:skipped_no_creds',
+    ]);
+    logToPosthog(ctx, env, req, {
+      level: 'warn',
+      message: 'aeci.d1_insights.skipped_no_creds',
+      source: D1_INSIGHTS_SOURCE,
+    });
+    return { outcome: 'skipped', detail: { job: 'd1-insights', reason: 'no_creds' } };
+  }
+
+  const window = previousWeekWindow(new Date());
+  const outcome = await fetchD1Insights(fetch, creds, window);
+  if (!outcome.ok) {
+    submitCount(ctx, env, req, D1_INSIGHTS_RUN_METRIC, 1, ['trigger:cron', 'outcome:failed']);
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.d1_insights.failed',
+      source: D1_INSIGHTS_SOURCE,
+      reason: outcome.message,
+      window_start: window.startIso,
+      window_end: window.endIso,
+    });
+    return { outcome: 'failed', detail: { job: 'd1-insights', reason: outcome.message } };
+  }
+
+  const evaluation = evaluateD1Insights(outcome);
+  const { sink, flush } = batchedMetricSink(ctx, env, req);
+  sink.gauge(D1_INSIGHTS_OVER_BUDGET_METRIC, evaluation.overBudget.length, []);
+  sink.gauge(D1_INSIGHTS_ROWS_READ_METRIC, outcome.rowsReadThisWeek, ['week:current']);
+  sink.gauge(D1_INSIGHTS_ROWS_READ_METRIC, outcome.rowsReadLastWeek, ['week:previous']);
+  if (evaluation.growth !== null) {
+    sink.gauge(D1_INSIGHTS_GROWTH_METRIC, evaluation.growth, []);
+  }
+  sink.count(D1_INSIGHTS_RUN_METRIC, 1, ['trigger:cron', 'outcome:ok']);
+  flush();
+
+  // One log line per heavy query: the over-budget reads as warnings, then the top
+  // readers by total rows as info, then the week's summary. One `logBatchToPosthog`
+  // request for all of them: a Worker holds about six connections (AECI-666).
+  const lines: Parameters<typeof logBatchToPosthog>[3] = [];
+  for (const g of evaluation.overBudget) {
+    lines.push({
+      level: 'warn',
+      message: `aeci.d1_insights.over_budget avg_rows_read=${Math.round(g.avgRowsRead)} runs=${g.runs}`,
+      source: D1_INSIGHTS_SOURCE,
+      budget_rows: D1_READ_BUDGET_ROWS,
+      avg_rows_read: Math.round(g.avgRowsRead),
+      runs: g.runs,
+      rows_read: g.rowsRead,
+      duration_ms: Math.round(g.durationMs),
+      query: queryForLog(g.query),
+    });
+  }
+  for (const g of outcome.queries.slice(0, D1_INSIGHTS_REPORT_TOP)) {
+    lines.push({
+      level: 'info',
+      message: `aeci.d1_insights.top_query rows_read=${g.rowsRead} runs=${g.runs}`,
+      source: D1_INSIGHTS_SOURCE,
+      avg_rows_read: Math.round(g.avgRowsRead),
+      runs: g.runs,
+      rows_read: g.rowsRead,
+      rows_written: g.rowsWritten,
+      duration_ms: Math.round(g.durationMs),
+      query: queryForLog(g.query),
+    });
+  }
+  lines.push({
+    level: evaluation.overBudget.length > 0 || evaluation.growthOverLimit ? 'warn' : 'info',
+    message:
+      `aeci.d1_insights.week rows_read=${outcome.rowsReadThisWeek} ` +
+      `previous=${outcome.rowsReadLastWeek} over_budget=${evaluation.overBudget.length}`,
+    source: D1_INSIGHTS_SOURCE,
+    window_start: window.startIso,
+    window_end: window.endIso,
+    rows_read: outcome.rowsReadThisWeek,
+    rows_read_previous: outcome.rowsReadLastWeek,
+    read_queries: outcome.readQueriesThisWeek,
+    growth: evaluation.growth,
+    growth_limit: D1_WEEKLY_GROWTH_LIMIT,
+    over_budget: evaluation.overBudget.length,
+  });
+  logBatchToPosthog(ctx, env, req, lines);
+
+  return {
+    outcome: 'ok',
+    detail: {
+      job: 'd1-insights',
+      window: { startIso: window.startIso, endIso: window.endIso },
+      rowsRead: outcome.rowsReadThisWeek,
+      rowsReadPrevious: outcome.rowsReadLastWeek,
+      overBudget: evaluation.overBudget.length,
+      growth: evaluation.growth,
+    },
+  };
+}
+
 /** Marks a job that has no queue on purpose: it always runs inline (AECI-1423). */
 const QUEUE_LESS = 'queue_less' as const;
 
@@ -3570,6 +3703,10 @@ function queueForJob(
       // consumer dispatches on `message.job`, so nothing new is provisioned. A retry
       // re-pulls and re-upserts, which is safe.
       return env.RECONCILE_QUEUE;
+    case 'd1_insights':
+      // Queue-less like `waf` (AECI-2264): one read-only Cloudflare GraphQL call. A
+      // missed week is visible on the liveness sweep, and the next week re-reads.
+      return QUEUE_LESS;
   }
 }
 
@@ -3878,6 +4015,14 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
       source: LEGAL_RETENTION_SOURCE,
     };
   }
+  if (job === 'd1_insights') {
+    // Unreachable in practice (queue-less), kept so the mapping is total.
+    return {
+      path: '/cron/d1-insights',
+      message: 'aeci.d1_insights.enqueue_failed',
+      source: D1_INSIGHTS_SOURCE,
+    };
+  }
   if (job === 'search_ingest') {
     return {
       path: '/cron/search-ingest',
@@ -4016,6 +4161,8 @@ async function dispatchScheduledJob(
       return runDataQualityJob(env, ctx);
     case 'waf':
       return runWafMetricsJob(env, ctx);
+    case 'd1_insights':
+      return runD1InsightsJob(env, ctx);
     case 'attestation_notify':
       return runAttestationNotifyJob(env, ctx);
     case 'analytics':
@@ -4150,6 +4297,9 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
       return;
     case WAF_CRON:
       await enqueueOrRun(env, ctx, 'waf');
+      return;
+    case D1_INSIGHTS_CRON:
+      await enqueueOrRun(env, ctx, 'd1_insights');
       return;
     case ATTESTATION_NOTIFY_CRON:
       await enqueueOrRun(env, ctx, 'attestation_notify');

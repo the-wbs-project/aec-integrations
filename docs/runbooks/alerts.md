@@ -1842,6 +1842,52 @@ runbook below before touching a rule here.
 
 ---
 
+## D1 query cost over budget
+
+**Alerts:** `AECi — A D1 read query averages over 5,000 rows a run` and `AECi — D1 rows read rose over
+50% week on week` (PostHog, daily over a 1-day window). Each reads its own insight,
+`alert-d1-read-over-budget` and `alert-d1-rows-read-growth`. The source is the **weekly** `d1-insights` cron, Mondays 02:30 UTC
+(AECI-2264, `scheduled.ts` `runD1InsightsJob`). It reads the seven whole UTC days before the run
+from Cloudflare's `d1QueriesAdaptiveGroups` and `d1AnalyticsAdaptiveGroups`, the datasets
+`wrangler d1 insights` reads. A bad week sends one email. A missed week is caught by the CI liveness
+sweep (`d1-insights`, 14.25 days).
+
+**Metrics:**
+- `aeci.d1_insights.over_budget` (gauge): read queries over budget this week. 0 on a clean week.
+- `aeci.d1_insights.rows_read{week:current|previous}` (gauge): total rows read on the env's database.
+- `aeci.d1_insights.rows_read_growth` (gauge): this week over last week. Not sent when last week read nothing.
+- `aeci.d1_insights.run{outcome:ok|failed|skipped_no_creds}`: the heartbeat.
+
+**What "over budget" means.** A query is over budget when it is a read (`SELECT` or `WITH`), averages
+more than 5,000 rows per run, runs at least 5 times in the week, and is not on `D1_BUDGET_ALLOWLIST`
+in `lib/d1-insights.ts`. The stats carry SQL text only, never the request, so the budget holds every
+read and names its exceptions. Each exception says why it is not a public read. The 5-run floor
+drops one-off operator queries and migrations.
+
+**Triage:**
+
+1. In PostHog Logs, filter `source = d1-insights-cron`. Each `aeci.d1_insights.over_budget` line
+   names one query, with `avg_rows_read`, `runs` and the SQL.
+2. Find the code that builds it. Search the SQL's distinctive fragment in `apps/api/src`.
+3. Decide which case it is:
+   - **A public read that scans.** Fix it. Add an index, precompute the value, or cache the read.
+     AECI-2257 (stored taxonomy counts) is the worked example.
+   - **Not a public read** (a cron, an admin screen, an ops script). Add an allowlist entry with the
+     reason, in the same PR as any fix you make. Prefer fixing it if it runs often.
+4. **Rows read rose over 50%.** Compare the top-query lines of this week and last week. A new heavy
+   reader, a crawler burst, or a deploy that dropped an index are the usual causes.
+
+To read the same figures by hand:
+
+```
+npx wrangler d1 insights aeci-app-production-us --time-period 7d --sort-by reads --limit 30 --json
+```
+
+**Failed or skipped runs.** `outcome:failed` means Cloudflare refused the token or the query. The
+token is `CF_ANALYTICS_API_TOKEN`. It needs **Account Analytics: Read** on the account as well as Zone
+Analytics: Read. `skipped_no_creds` means the Worker lacks the token, `CF_ACCOUNT_ID` or
+`D1_INSIGHTS_DATABASE_ID`. The last two are vars in `wrangler.jsonc`.
+
 ## Scanner probes reaching the Worker
 
 **No alert of its own.** It shows up as a side effect: a `High p95 detail render` firing with no

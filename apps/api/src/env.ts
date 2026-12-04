@@ -44,7 +44,8 @@ export type ScheduledJob =
   | 'plan_snapshot'
   | 'acceptance_chain'
   | 'legal_retention'
-  | 'search_ingest';
+  | 'search_ingest'
+  | 'd1_insights';
 
 /**
  * Body of a message on a scheduled-job queue. The producer is the cron
@@ -431,7 +432,9 @@ export type Env = {
    * (`scheduled.ts` `runWafMetricsJob`, AECI-262 / §15.1) to read the zone's
    * `firewallEventsAdaptiveGroups` over the GraphQL Analytics API and emit the
    * `aeci.waf.ratelimit.blocked` count. Scope: `Zone Analytics: Read` on
-   * `aecintegrations.com`, a narrow read-only scope, so it is its own secret. One
+   * `aecintegrations.com`, a narrow read-only scope, so it is its own secret. Since
+   * 2026-12-04 it also carries `Account Analytics: Read` for the weekly D1 query-cost
+   * report (`runD1InsightsJob`, AECI-2264). One
    * un-suffixed GH secret covers the shared zone across all envs; CI pushes it per env (deploy.yml /
    * promote-to-demo.yml / promote-to-prod.yml — graceful warn-skip, no hard gate).
    * Optional + fail-safe: absent (with `CF_ZONE_ID`) → the poll logs
@@ -439,6 +442,15 @@ export type Env = {
    * `docs/waf-rate-limits.md` §5.
    */
   CF_ANALYTICS_API_TOKEN?: string;
+  /**
+   * AECI-2264: the Cloudflare account and the D1 database the weekly query-cost report
+   * (`lib/d1-insights.ts`) reads. Public values, set as vars in the staging, demo and
+   * production blocks of `wrangler.jsonc`. The report authenticates with
+   * `CF_ANALYTICS_API_TOKEN`, which also carries Account Analytics: Read since
+   * 2026-12-04. Absent (local) → the report logs `outcome:skipped_no_creds`.
+   */
+  CF_ACCOUNT_ID?: string;
+  D1_INSIGHTS_DATABASE_ID?: string;
   /**
    * PeeringDB API key for the weekly `asn_registry` refresh (AECI-661). Free
    * account, `Authorization: Api-Key <key>`.

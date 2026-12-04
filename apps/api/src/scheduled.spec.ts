@@ -139,6 +139,10 @@ vi.mock('./lib/license-lapse', () => ({ runLicenseLapse: vi.fn() }));
 // The WAF poll (AECI-262) reaches Cloudflare's GraphQL Analytics API; mock the
 // shared transport so the dispatch tests assert orchestration without a network call.
 vi.mock('@aeci/shared/cloudflare-analytics', () => ({ fetchWafFirewallEvents: vi.fn() }));
+vi.mock('./lib/d1-insights', async (importActual) => ({
+  ...(await importActual<typeof import('./lib/d1-insights')>()),
+  fetchD1Insights: vi.fn(),
+}));
 // The inline jobs (moderation snapshot, drift counter) call `getDb`; mock it to
 // hand back the in-memory D1 harness so the real Drizzle reads run on real SQL.
 vi.mock('./db/client', () => ({ getDb: vi.fn() }));
@@ -162,6 +166,7 @@ vi.mock('./lib/search-ingest-bing', async (importActual) => {
 });
 
 import { fetchWafFirewallEvents } from '@aeci/shared/cloudflare-analytics';
+import { fetchD1Insights } from './lib/d1-insights';
 
 import { getDb } from './db/client';
 import {
@@ -208,6 +213,7 @@ const DRIFT_CRON = '0 9 * * *';
 const RECONCILE_CRON = '*/15 * * * *';
 const DATA_QUALITY_CRON = '0 4 * * *';
 const WAF_CRON = '0 * * * *';
+const D1_INSIGHTS_CRON = '30 2 * * 2';
 const ANALYTICS_CRON = '0 5 * * *';
 const RETENTION_CRON = '0 3 * * *';
 const ATTESTATION_NOTIFY_CRON = '0 10 * * *';
@@ -861,6 +867,98 @@ describe('scheduled (cron producer)', () => {
       1,
       ['trigger:cron', 'outcome:skipped_no_creds'],
     );
+  });
+
+  describe('weekly D1 query-cost report (AECI-2264)', () => {
+    const creds = {
+      CF_ANALYTICS_API_TOKEN: 'cf-analytics',
+      CF_ACCOUNT_ID: 'acct',
+      D1_INSIGHTS_DATABASE_ID: 'db-1',
+    };
+    const heavyPublicRead = {
+      query: 'select "id", "slug" from "vendors" order by "name"',
+      runs: 66,
+      rowsRead: 652_026,
+      rowsWritten: 0,
+      durationMs: 900,
+      avgRowsRead: 9_879,
+    };
+
+    it('skips with the heartbeat, inline, when the account or database id is missing', async () => {
+      const send = vi.fn().mockResolvedValue(undefined);
+      await scheduled(
+        cronController(D1_INSIGHTS_CRON),
+        makeEnv({ CF_ANALYTICS_API_TOKEN: 'cf-analytics', RECONCILE_QUEUE: { send } as never }),
+        ctx,
+      );
+      expect(send).not.toHaveBeenCalled();
+      expect(fetchD1Insights).not.toHaveBeenCalled();
+      expect(submitCount).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        'aeci.d1_insights.run',
+        1,
+        ['trigger:cron', 'outcome:skipped_no_creds'],
+      );
+    });
+
+    it('emits both alert gauges and one batched log request', async () => {
+      vi.mocked(fetchD1Insights).mockResolvedValue({
+        ok: true,
+        queries: [heavyPublicRead],
+        rowsReadThisWeek: 380,
+        rowsReadLastWeek: 200,
+        readQueriesThisWeek: 9,
+      });
+
+      await scheduled(cronController(D1_INSIGHTS_CRON), makeEnv(creds), ctx);
+
+      expect(vi.mocked(fetchD1Insights).mock.calls[0]![1]).toEqual({
+        apiToken: 'cf-analytics',
+        accountId: 'acct',
+        databaseId: 'db-1',
+      });
+      const points = vi.mocked(submitMetricsBatch).mock.calls.flatMap((c) => c[3]);
+      expect(points).toEqual(
+        expect.arrayContaining([
+          { kind: 'gauge', metric: 'aeci.d1_insights.over_budget', value: 1, tags: [] },
+          { kind: 'gauge', metric: 'aeci.d1_insights.rows_read_growth', value: 1.9, tags: [] },
+          {
+            kind: 'count',
+            metric: 'aeci.d1_insights.run',
+            value: 1,
+            tags: ['trigger:cron', 'outcome:ok'],
+          },
+        ]),
+      );
+      expect(logBatchToPosthog).toHaveBeenCalledTimes(1);
+      const lines = vi.mocked(logBatchToPosthog).mock.calls[0]![3];
+      expect(lines[0]).toMatchObject({
+        level: 'warn',
+        avg_rows_read: 9_879,
+        runs: 66,
+        query: heavyPublicRead.query,
+      });
+      expect(lines.at(-1)).toMatchObject({ level: 'warn', over_budget: 1, growth: 1.9 });
+      expect(logToPosthog).not.toHaveBeenCalled();
+    });
+
+    it('records a Cloudflare refusal as failed', async () => {
+      vi.mocked(fetchD1Insights).mockResolvedValue({ ok: false, message: 'not authorized' });
+
+      await scheduled(cronController(D1_INSIGHTS_CRON), makeEnv(creds), ctx);
+
+      expect(submitCount).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        'aeci.d1_insights.run',
+        1,
+        ['trigger:cron', 'outcome:failed'],
+      );
+      expect(submitMetricsBatch).not.toHaveBeenCalled();
+    });
   });
 
   it('polls the previous hour and emits the blocked count per mitigation group (AECI-262)', async () => {
@@ -2566,6 +2664,7 @@ describe('job_runs bookkeeping (§7.2)', () => {
     [DRIFT_CRON, 'algolia-drift'],
     [RECONCILE_CRON, 'request-reconcile'],
     [WAF_CRON, 'waf-poll'],
+    [D1_INSIGHTS_CRON, 'd1-insights'],
     [RETENTION_CRON, 'retention-prune'],
     [ENTITLEMENT_EXPIRY_CRON, 'entitlement-expiry'],
     [ASN_REGISTRY_CRON, 'asn-registry'],
