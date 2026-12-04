@@ -174,7 +174,7 @@ Terms: **ASN** is the autonomous system number, which identifies a network's own
 | Late Turnstile verdict | Up to 10 minutes after an arrival | `POST /api/page-views/turnstile` | Sets `turnstile_verdict` on the arrival row, matched by `cf_ray`. Not read by the classifier. |
 | Browser report | At insert for an in-app row; up to 10 minutes after the page load otherwise | `POST /api/page-views/browser-evidence` (AECI-1713), posted by `PageViewTracker` (AECI-1714) | Sets `browser_evidence` on the row its `cf_ray` names, upgrade only: NULL, then `ran`, then `interacted`. A `browser-spa` row is written with `ran`. A landing view posts `ran` once the app starts, with the document's `Server-Timing: cfray` ray. Any view posts `interacted` on its first `pointerdown`, `keydown`, `wheel` or `touchstart`. An in-app view also posts `interacted` when a visitor's trusted click, tap or key press started its navigation, once its ray is known (AECI-1987). A landing view in a new tab posts `interacted` when the tab that opened it answers on a same-origin `BroadcastChannel` that it saw a trusted new-tab input on a link to that address moments before (AECI-1988, `ANALYTICS.md` §5). An in-app view's ray is the `cfray` stamp on its own beacon response. The browser posts only on a tier whose `BROWSER_EVIDENCE_ENABLED` is `"true"` (production is `"false"` until AECI-1715), with no DNT or GPC, and with no `geo` stamp. The API Worker reads its own var of that name: off, neither the insert nor the endpoint writes anything. Never on a privacy-signal or held-region row. Not read by the classifier. |
 | Nightly classification | Cron `45 0 * * *` for the prior UTC day, through queue `aeci-traffic-classify-{env}` | `lib/traffic-classification-writer.ts`, `lib/traffic-shadow.ts` | Append-only `page_view_classifications` rows |
-| Reporting | Digest 05:00 UTC, and on request in the admin panel | `lib/admin-classification.ts`, `lib/analytics-digest.ts` | Classes, notes and filtered tables |
+| Reporting | Digest 05:00 UTC (a short summary since AECI-2364), and on request in the admin panel | `lib/admin-classification.ts`, `lib/analytics-digest.ts` | Classes, notes and filtered tables |
 
 The cron runs at 00:45 because SPA follow-up evidence reads 30 minutes past the end of the day.
 
@@ -332,10 +332,20 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | Alarm | Trigger |
 |---|---|
 | `classification_unresolved_share` | Unresolved is strictly above 50% of classified, non-internal views |
-| Unresolved client above the line (digest subject and callout, not an `AdminNote`) | Any of the three lists has a row strictly above 5% of classified, non-internal views (`UNRESOLVED_CLIENT_ALERT_SHARE`): one `(user_agent_hash, cf_asn)` pair, one `user_agent_hash` summed across its networks (AECI-1644), or one main-network group of identities (AECI-1647). One subject suffix covers all three. The callout says which list crossed. |
+| Unresolved client above the line (digest subject and "Needs you" line, not an `AdminNote`) | Any of the three lists has a row strictly above 5% of classified, non-internal views (`UNRESOLVED_CLIENT_ALERT_SHARE`): one `(user_agent_hash, cf_asn)` pair, one `user_agent_hash` summed across its networks (AECI-1644), or one main-network group of identities (AECI-1647). One subject suffix covers all three. The "Needs you" line says which list crossed (a red callout until AECI-2364). |
 | `arrival_telemetry_unavailable` | Under 95% of arrivals carry `cf_asn` (`ARRIVAL_CF_COVERAGE_MIN`) |
 | `tables_unclassified` | The day has no classification rows, or the filter read failed. Tables show unfiltered. |
 | `collection_method_seam` | A `POST_LAUNCH_MONITORING.md` §3d row falls inside the 30-day chart window |
+
+**As-built 2026-12-03 (AECI-2364).** The 05:00 digest no longer prints the class lines, the top
+products and sources tables or the three Unresolved lists, so the "Digest" rows above describe the
+collector and `job_runs.detail`, not the email. The email prints six rows over 24h, 7d and 30d
+(`lib/digest-summary.ts`). Two of them read the classes: "Likely people" is
+`browser_with_human_evidence` and "Unclear visitors" is `unresolved`, both with `NOT_INTERNAL`
+and both from `readClassificationSeries`. A `*` marks a window with unclassified days. "Google
+crawls" is `is_bot = 1` with `bot_name = 'Googlebot'` and `NOT_INTERNAL`. The three Unresolved
+reads still run and still alert. The email shows only the alert sentence. AECI-2365 moves that
+alert to PostHog.
 
 ### 2.10 Changing a rule
 

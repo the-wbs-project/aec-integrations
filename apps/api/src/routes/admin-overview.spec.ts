@@ -41,6 +41,7 @@ import {
   TABLES_UNCLASSIFIED_NOTE,
   windowsForDay,
 } from '../lib/analytics-digest';
+import { collectDigestSummary } from '../lib/digest-summary';
 import { COLLECTION_METHOD_CHANGES } from '../lib/collection-method-changes';
 import { CHECKS } from '../lib/data-quality';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -211,6 +212,8 @@ describe('GET /api/admin/overview — digest parity (the AECI-574 acceptance cri
       unresolvedClients: [],
       unresolvedIdentities: [],
       unresolvedNetworkGroups: [],
+      // AECI-2364. The email's table and queue counts.
+      summary: await collectDigestSummary(t.db, DAY, NOW),
     });
 
     const body = await overview();
@@ -234,11 +237,20 @@ describe('GET /api/admin/overview — digest parity (the AECI-574 acceptance cri
       metrics.operatorLeakViews,
     );
 
-    // The fixture has no classes, so the email names that and carries no count,
-    // and both surfaces say the tables are unfiltered (AECI-1460).
+    // Since AECI-2364 the email prints a summary table, not these figures. Its one
+    // shared number is the moderation queue, which must agree with the overview.
+    const pending = body.status.moderation.pending_reviews;
+    if (pending > 0) {
+      expect(email.text).toContain(
+        `${pending} review${pending === 1 ? '' : 's'} waiting for moderation`,
+      );
+    } else {
+      expect(email.text).not.toContain('waiting for moderation');
+    }
+    // The fixture has no classes, so both surfaces say the tables are
+    // unfiltered (AECI-1460), and the email marks its class rows short.
     expect(metrics.tablesUnclassified).toBe(true);
-    expect(email.subject).toContain(': NOT CLASSIFIED,');
-    expect(email.subject).not.toContain('unresolved origin');
+    expect(email.text).toContain('Some days in this window are not classified yet');
     const tablesNote = body.notes.find((n) => n.code === 'tables_unclassified');
     expect(tablesNote).toMatchObject({ severity: 'info', message: TABLES_UNCLASSIFIED_NOTE });
   });

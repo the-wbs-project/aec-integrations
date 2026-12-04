@@ -5346,7 +5346,10 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
 - The 05:00 analytics digest: the reported day and the prior day, read in
   `collectAnalyticsMetrics` (AECI-1346). The overview takes the day from the same read, so the two
   surfaces cannot differ.
-- The 05:00 analytics digest only: the day's top Unresolved clients (`readTopUnresolvedClients`,
+- The 05:00 analytics digest only (AECI-2364, 2026-12-03: the job still runs these reads, but the
+  email prints only the alert sentence for a row above 5%, and `job_runs.detail` keeps the counts.
+  The email's own table also reads `readClassificationSeries` for 30-day windows): the day's top
+  Unresolved clients (`readTopUnresolvedClients`,
   AECI-1579), and the same population grouped by `user_agent_hash` alone across networks
   (`readTopUnresolvedIdentities`, AECI-1644), and the same population grouped by each identity's
   main network (`readTopUnresolvedNetworkGroups`, AECI-1647). Each joins `page_views` for one day

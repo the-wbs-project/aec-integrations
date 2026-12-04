@@ -223,7 +223,7 @@ function botScoreSampledOut(env: Env, botScore: number | null): boolean {
  * Returns `null` when the row must not participate in de-duplication at all:
  *
  * - **Bot-classified rows.** Crawler volume is a raw count that the digest's
- *   `== Crawler activity ==` table and the bot backfill audits both read literally;
+ *   "Google crawls" row (AECI-2364) and the bot backfill audits both read literally;
  *   silently collapsing a crawler's repeat fetches would rewrite that series to
  *   mean something else. A null key indexes as DISTINCT, so those rows are simply
  *   never constrained.

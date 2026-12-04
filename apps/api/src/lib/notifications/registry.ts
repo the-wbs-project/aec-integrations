@@ -1226,8 +1226,9 @@ export const NOTIFICATIONS = {
     optOut: 'none',
     pausable: true,
     doc: 'docs/email.md §Cron digests',
-    summary: "Sends SUPPORT_EMAIL the prior day's traffic digest.",
-    note: 'Production only: only production traffic is real. Pausable: operator digest. /admin/overview shows the same numbers, except the top Unresolved clients list (AECI-1579), the same browser across many networks list (AECI-1644), the several browsers on one main network list (AECI-1647) and their shared alert, which only this email delivers.',
+    summary:
+      'Sends SUPPORT_EMAIL a short daily summary: a six-row table over 24h, 7d and 30d, then what needs attention.',
+    note: 'Production only: only production traffic is real. Pausable: operator digest. Since AECI-2364 the email prints a six-row table and a "Needs you" list, not the traffic breakdown. /admin/overview still shows the traffic classes. The Unresolved-client alert (AECI-1579, AECI-1644, AECI-1647) is delivered only by this email until AECI-2365 moves it to PostHog.',
   },
 
   // ─── Supabase Auth email ──────────────────────────────────────────────────

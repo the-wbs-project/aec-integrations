@@ -263,7 +263,7 @@ replaced the single combined PostHog alert; "sweep" means the CI liveness sweep,
 | `0 3 * * *` | §7.4 retention prune (AECI-584 / `ADMIN_PANEL_SPEC.md` §7.4) — the system's only scheduled `DELETE`: `page_views` past 400 days (with their `page_view_classifications` rows, AECI-1345), `job_runs` past 90, in bounded chunks, with one `retention.pruned` audit row per run. Since AECI-1228 it first copies each `page_views` day to the permanent R2 archive at 371 days old (2 on staging), and refuses any `page_views` day the archive has not confirmed (ADR 0050). **Deletes nothing until ~2026-11 (`job_runs`) / ~2027-07 (`page_views`)**, so for now a healthy run is a zero-row run | `retention-prune` | prune-skipped / prune-runaway / prune-failed / prune-not-running (AECI-584) → **runaway stays its own alert** (unchanged 5,000 rows/table/day), failed → combined, not-running → sweep (26 h), **skipped → dashboard + digest, no alert**. The archive step has its own alert, `pageviews-archive-failed` (daily) |
 | `0 3 * * *` (same tick, queued) | Legal retention prune (AECI-1638 / ADR 0058 / `STAGE_1_SPEC.md` §26.6): the 03:00 tick enqueues it on `RECONCILE_QUEUE` after the §7.4 prune. Deletes `audit_log` rows older than four years outside the exempt actions, and agreement acceptances and grants six years after the vendor account ends, or five after a grant ends if later. Since AECI-1914 an acceptance with no vendor goes too, six years after its claim was rejected or after it was given, and one of a deleted company six years after its `vendor.deleted` row. One `retention.pruned` row per run. An open litigation hold on `/admin/legal` stops it. Nothing falls due before about 2030 | `legal-retention-prune` | **new, no Datadog monitor** → failed → **combined**, liveness → sweep (26 h, `activeFrom` until its first production run). `skipped` (a global hold) is expected and not alerted |
 | `0 4 * * *` | Data-quality suite (the §23.1 checks) + email digest | `data-quality` | check-error / check-warn / failed / not-running → **ERROR stays its own alert** (and now catches a check that *threw*), **WARN → dashboard + digest, no alert**, failed → combined, not-running → sweep (26 h) |
-| `0 5 * * *` | Operator analytics digest (AECI-526) — **human** page views + top products, sign-ins, moderation depth, and a Crawler-activity breakdown (human/bot split classified at ingest by UA + ASN) | `analytics-digest` | **today: nothing** (`aeci.analytics_digest.email` heartbeat only) → **combined + sweep** |
+| `0 5 * * *` | Operator analytics digest (AECI-526). Since AECI-2364 a short summary: six rows (new products, listing requests, likely people, unclear visitors, Google crawls, new sign-ups) over 24h, 7d and 30d, then a "Needs you" list of the telemetry outage, the Unresolved-client alert and the open queues. The collector still reads the traffic classes, which `/admin/overview` shows | `analytics-digest` | **today: nothing** (`aeci.analytics_digest.email` heartbeat only) → **combined + sweep** |
 | `0 6 * * *` | Moderation queue snapshot | `moderation-snapshot` | moderation-queue-age (threshold + no-data) → **the backlog threshold stops alerting** (dashboard read — daily checklist row 8), liveness → sweep (26 h) |
 | `0 7 * * *` | Home-stats compute | `home-stats` | stats-compute-failed / stats-not-running → **combined** (now including the per-key half Datadog's monitor missed, and trigger-agnostic so a failed `trigger:promote` refresh alerts) + sweep (26 h) |
 | `0 8 * * *` | Algolia incremental sync | `algolia-sync` | sync-failed / sync-not-running → **combined** + sweep (window **tightened 48 h → 26 h**) |
@@ -319,8 +319,11 @@ either in isolation.
    project-settings toggle first (§0a) — it gates `$web_vitals` server-side and there is no longer a
    Datadog RUM fallback.
 4. **Audit the digest's traffic classes** (§3b). The classes are only as good as the ASN table
-   behind them. Start from the week's "Top Unresolved clients" lists in the digest (AECI-1579), then
-   run the one query. Widen the list when it turns up hosting networks reading as human.
+   behind them. The digest no longer lists the Unresolved clients (AECI-2364), so the week's
+   candidates are not emailed anywhere. Until AECI-2365 moves the alert to PostHog, read the
+   week's "Needs you" alert lines in the digest, and use the census query in §3b for the rest. The
+   lists remain recorded as counts in `job_runs.detail`, and there is no screen for them yet.
+   Widen the list when it turns up hosting networks reading as human.
 5. **Read both search consoles** (see §2a for ownership and the full procedure). Four numbers off
    Google Search Console — indexed page count, the largest "why pages aren't indexed" reason,
    impressions, and average position — each compared against the AECI-799 baseline in
@@ -1123,7 +1126,16 @@ checks only the network's 100 busiest user agents that day, so a quiet client on
 miss the list. It says what a client sends, not who runs it. A generic user agent on rented addresses stays unnamed, and a
 name found this way is still not a reason to widen `DATACENTER_ASNS`.
 
-**Daily candidate list: the digest's "Top Unresolved clients" (AECI-1579).** The 05:00 email lists
+> **As-built 2026-12-03 (AECI-2364): the digest no longer prints these three lists.** The 05:00
+> email prints the alert sentence for each row above 5%, in its "Needs you" list, and nothing else
+> from them. The sentence carries the reference or network number and ends "What to do:
+> POST_LAUNCH_MONITORING.md §3b". The full lists are not emailed anywhere, and `job_runs.detail`
+> keeps their counts only. There is no screen for them yet. AECI-2365 moves the alert to PostHog.
+> The paragraphs below describe the lists as AECI-1579, AECI-1644 and AECI-1647 built them. The
+> reads (`readTopUnresolvedClients` and its two siblings) still run. The alert steps still work
+> from the sentence. The "callout" below is now a "Needs you" line.
+
+**Daily candidate list: the digest's "Top Unresolved clients" (AECI-1579).** Until AECI-2364 the 05:00 email listed
 the ten largest Unresolved clients of the prior UTC day: user-agent hash prefix, ASN, holder, views,
 share, distinct URLs and reason codes. A client is one `(user_agent_hash, cf_asn)` pair. Requests with
 no User-Agent header form one "no user agent" client per network. Privacy-signal rows are never
@@ -1133,8 +1145,8 @@ reports only. It writes no class, no `is_bot` and no `DATACENTER_ASNS` entry, an
 `audit_log` row (ADR 0022).
 
 **When the alert fires.** One client passed 5% of the day's classified, non-internal views
-(`UNRESOLVED_CLIENT_ALERT_SHARE`). The subject gains `· UNRESOLVED CLIENT ABOVE 5%` and the section
-names the client. The subject never carries the hash, because the job copies it into PostHog Logs.
+(`UNRESOLVED_CLIENT_ALERT_SHARE`). The subject gains `· UNRESOLVED CLIENT ABOVE 5%` and the alert
+line names the client. The subject never carries the hash, because the job copies it into PostHog Logs.
 `job_runs.detail.unresolvedClients` records counts only. Do this:
 
 1. Name the client from the hash and ASN with `ops:identify-traffic-client`, above. A "no user agent"
@@ -1650,11 +1662,11 @@ Each row gets one of two treatments, set by the last column:
 
 - **Arrivals comparable: no.** The same treatment as a classifier seam. On `/admin/overview` the
   class `delta_day` is null. Until AECI-1460 (2026-10-23) the residual's `delta_day` and `delta_7d`
-  were nulled too, when their days spanned the row. The 05:00 email prints "not comparable with the prior day (collection method
-  changed)" in place of those deltas. The chart draws a boundary.
-- **Arrivals comparable: yes.** Informational. The `collection_method_seam` note fires, the email
-  prints a line saying the counts stay comparable, and the chart draws a boundary labelled as
-  comparable. The deltas stand.
+  were nulled too, when their days spanned the row. Until AECI-2364 the 05:00 email printed "not comparable with the prior day (collection method
+  changed)" in place of those deltas. Since AECI-2364 the email suppresses arrows for windows
+  spanning the change. The chart draws a boundary.
+- **Arrivals comparable: yes.** Informational. The `collection_method_seam` note fires, and the
+  chart draws a boundary labelled as comparable. The deltas and email arrows remain eligible.
 
 Either way the note fires for every 30-day chart window that contains the row. So production's
 2026-10-22 row shows on the overview until 2026-11-21.
