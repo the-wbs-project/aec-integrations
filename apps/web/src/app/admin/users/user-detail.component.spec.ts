@@ -812,7 +812,7 @@ describe('UserDetail', () => {
       await click(fixture, buttonByText(el, 'Erase permanently')!);
       await settle();
       fixture.detectChanges();
-      expect(api.eraseUser).toHaveBeenCalledWith(USER_ID, 'Emailed 2026-12-03');
+      expect(api.eraseUser).toHaveBeenCalledWith(USER_ID, 'Emailed 2026-12-03', undefined);
       expect(el.textContent).toContain('Account erased.');
       expect(el.textContent).not.toContain('Moderation');
       expect(el.textContent).not.toContain('sign-in record could not be deleted');
@@ -873,21 +873,64 @@ describe('UserDetail', () => {
       expect(active()).toBe(alert);
     });
 
-    it('a 422 ERASURE_ADDRESS_UNKNOWN keeps the account and says why, without a reload', async () => {
+    it('a 422 ERASURE_ADDRESS_UNKNOWN asks for the address, then sends it (no sign-in record)', async () => {
+      const unknown = () =>
+        Object.assign(httpError(422), { error: { error: { code: 'ERASURE_ADDRESS_UNKNOWN' } } });
       const api = makeApiMock(BANNED);
-      api.eraseUser.mockRejectedValueOnce(
-        Object.assign(httpError(422), { error: { error: { code: 'ERASURE_ADDRESS_UNKNOWN' } } }),
-      );
+      api.eraseUser.mockRejectedValueOnce(unknown());
       const { el, fixture } = await setup(api);
       await click(fixture, buttonByText(el, 'Erase this account')!);
       typeNote(fixture, el, 'Emailed 2026-12-03');
       await click(fixture, buttonByText(el, 'Erase permanently')!);
       await settle();
       fixture.detectChanges();
+      // No reload, nothing erased, and the form now asks for the address.
       expect(api.getUser).toHaveBeenCalledTimes(1);
       expect(el.textContent).not.toContain('Account erased.');
-      expect(el.textContent).toContain('no sign-in record with an email address');
-      expect(active()?.textContent).toContain('Nothing was erased.');
+      expect(active()?.textContent).toContain('no sign-in record');
+      const input = el.querySelector<HTMLInputElement>('#admin-user-erase-email')!;
+      expect(input).not.toBeNull();
+      expect(el.querySelector('label[for="admin-user-erase-email"]')).not.toBeNull();
+
+      // An empty address is refused before the endpoint.
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      expect(api.eraseUser).toHaveBeenCalledTimes(1);
+      expect(active()?.id).toBe('admin-user-erase-email');
+
+      input.value = 'rita@acme.com';
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      expect(api.eraseUser).toHaveBeenLastCalledWith(
+        USER_ID,
+        'Emailed 2026-12-03',
+        'rita@acme.com',
+      );
+      expect(el.textContent).toContain('Account erased.');
+    });
+
+    it('a second ERASURE_ADDRESS_UNKNOWN says the address is not one they signed in with', async () => {
+      const unknown = () =>
+        Object.assign(httpError(422), { error: { error: { code: 'ERASURE_ADDRESS_UNKNOWN' } } });
+      const api = makeApiMock(BANNED);
+      api.eraseUser.mockRejectedValueOnce(unknown()).mockRejectedValueOnce(unknown());
+      const { el, fixture } = await setup(api);
+      await click(fixture, buttonByText(el, 'Erase this account')!);
+      typeNote(fixture, el, 'Emailed 2026-12-03');
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      const input = el.querySelector<HTMLInputElement>('#admin-user-erase-email')!;
+      input.value = 'wrong@acme.com';
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      await click(fixture, buttonByText(el, 'Erase permanently')!);
+      await settle();
+      fixture.detectChanges();
+      expect(el.textContent).toContain('not one this account signed in with');
+      expect(el.textContent).not.toContain('Account erased.');
     });
 
     it('a 422 reloads the page and says the account is no longer banned', async () => {

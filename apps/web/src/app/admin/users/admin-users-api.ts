@@ -63,10 +63,12 @@ export class AdminUsersApi {
 
   /** `POST /api/admin/users/:id/erase` — erase a banned account at the person's
    *  request (AECI-2356). `note` records the request and is kept in the audit row. */
-  eraseUser(id: string, note: string): Promise<AdminEraseUserResponse> {
+  eraseUser(id: string, note: string, email?: string): Promise<AdminEraseUserResponse> {
     return firstValueFrom(
       this.http.post<AdminEraseUserResponse>(`/api/admin/users/${encodeURIComponent(id)}/erase`, {
         note,
+        // Only after a `422 ERASURE_ADDRESS_UNKNOWN`: the account has no sign-in record.
+        ...(email ? { email } : {}),
       }),
     );
   }

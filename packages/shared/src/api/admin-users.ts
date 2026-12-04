@@ -467,6 +467,15 @@ export const AdminEraseUserSchema = z.object({
     .refine((value) => !value.includes('@'), {
       message: 'note must not contain an email address',
     }),
+  /**
+   * The address the person signed in with, entered by the operator. Read ONLY when
+   * GoTrue holds no address for the account (no sign-in record, or none with an
+   * email), and accepted only when it equals a `terms_acceptances.email` the account
+   * recorded at a sign-in. The runbook says how to check it against the request
+   * first (`docs/runbooks/account-requests.md`). Never stored: the audit row names
+   * only `address_source`.
+   */
+  email: z.string().trim().toLowerCase().email().max(320).optional(),
 });
 export type AdminEraseUserInput = z.infer<typeof AdminEraseUserSchema>;
 

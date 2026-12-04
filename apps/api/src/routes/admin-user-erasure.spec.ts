@@ -472,6 +472,51 @@ describe('POST /api/admin/users/:id/erase', () => {
     },
   );
 
+  it('with no sign-in record, erases with an entered address the account signed in with', async () => {
+    await seedPerson(t.db);
+    await seedBan(t.db);
+    const res = await erase(createAdminEraseUserHandler(t.factory, knows({}), okAuthDelete()), {
+      body: { note: NOTE, email: '  Me@Example.com ' },
+    });
+    expect(res.status).toBe(200);
+    const after = await snapshot(t.db);
+    expect(after.profiles).toEqual([ADMIN]);
+    // The address-matched rows went, as on the ordinary path.
+    expect(after.billing).toEqual([[u(40), null]]);
+    expect(after.confirmations).toEqual([]);
+    const [row] = (await t.db.select().from(auditLog)).filter(
+      (a) => a.action === 'account.deleted',
+    );
+    expect(row!.metadata).toMatchObject({ operator_run: true, address_source: 'operator' });
+    // The audit row names where the address came from, never the address.
+    expect(JSON.stringify(row)).not.toContain(EMAIL);
+  });
+
+  it('refuses an entered address the account never signed in with (422)', async () => {
+    await seedPerson(t.db);
+    await seedBan(t.db);
+    const before = await snapshot(t.db);
+    const res = await erase(createAdminEraseUserHandler(t.factory, knows({}), okAuthDelete()), {
+      body: { note: NOTE, email: 'someone-else@example.com' },
+    });
+    expect(res.status).toBe(422);
+    expect(await snapshot(t.db)).toEqual(before);
+  });
+
+  it("ignores an entered address when GoTrue has one: the sign-in record's address wins", async () => {
+    await seedPerson(t.db);
+    await seedBan(t.db);
+    const res = await erase(createAdminEraseUserHandler(t.factory, knows(), okAuthDelete()), {
+      body: { note: NOTE, email: 'someone-else@example.com' },
+    });
+    expect(res.status).toBe(200);
+    expect((await snapshot(t.db)).billing).toEqual([[u(40), null]]);
+    const [row] = (await t.db.select().from(auditLog)).filter(
+      (a) => a.action === 'account.deleted',
+    );
+    expect(row!.metadata).toMatchObject({ address_source: 'auth' });
+  });
+
   it('fences sign-in: the erased id cannot get a profile back (AECI-2356)', async () => {
     await seedPerson(t.db);
     await seedBan(t.db);

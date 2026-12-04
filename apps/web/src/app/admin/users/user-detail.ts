@@ -240,6 +240,10 @@ export class UserDetail {
 
   protected readonly eraseFormOpen = signal(false);
   protected readonly eraseNote = signal('');
+  /** Set by a `422 ERASURE_ADDRESS_UNKNOWN`: the account has no sign-in record, so the
+   *  form asks for the address the person signed in with (the runbook's procedure). */
+  protected readonly eraseNeedsAddress = signal(false);
+  protected readonly eraseEmail = signal('');
   protected readonly erasePending = signal(false);
   protected readonly eraseFailed = signal('');
   /** Set once the erasure committed: what happened to the sign-in record. */
@@ -256,6 +260,7 @@ export class UserDetail {
   });
   private readonly eraseButton = viewChild<ElementRef<HTMLButtonElement>>('eraseButton');
   private readonly eraseNoteInput = viewChild<ElementRef<HTMLTextAreaElement>>('eraseNoteInput');
+  private readonly eraseEmailInput = viewChild<ElementRef<HTMLInputElement>>('eraseEmailInput');
   private readonly erasedStatus = viewChild<ElementRef<HTMLElement>>('erasedStatus');
   private readonly eraseFailedAlert = viewChild<ElementRef<HTMLElement>>('eraseFailedAlert');
 
@@ -504,6 +509,8 @@ export class UserDetail {
   protected openEraseForm(): void {
     this.eraseFailed.set('');
     this.eraseNote.set('');
+    this.eraseNeedsAddress.set(false);
+    this.eraseEmail.set('');
     this.eraseFormOpen.set(true);
     this.focusAfterRender(() => this.eraseNoteInput()?.nativeElement);
   }
@@ -520,6 +527,10 @@ export class UserDetail {
 
   protected onEraseNoteInput(event: Event): void {
     this.eraseNote.set((event.target as HTMLTextAreaElement).value);
+  }
+
+  protected onEraseEmailInput(event: Event): void {
+    this.eraseEmail.set((event.target as HTMLInputElement).value);
   }
 
   /**
@@ -543,10 +554,18 @@ export class UserDetail {
       this.focusAfterRender(() => this.eraseNoteInput()?.nativeElement);
       return;
     }
+    const email = this.eraseNeedsAddress() ? this.eraseEmail().trim() : '';
+    if (this.eraseNeedsAddress() && !email.includes('@')) {
+      this.eraseFailed.set(
+        $localize`:@@admin.users.erase.error.emailRequired:Enter the address the person signed in with, checked against their request as the runbook says.`,
+      );
+      this.focusAfterRender(() => this.eraseEmailInput()?.nativeElement);
+      return;
+    }
     this.erasePending.set(true);
     this.eraseFailed.set('');
     try {
-      const result = await this.api.eraseUser(id, note);
+      const result = await this.api.eraseUser(id, note, email || undefined);
       this.eraseFormOpen.set(false);
       this.erased.set(result.auth_delete);
       this.liveMessage.set(
@@ -557,8 +576,14 @@ export class UserDetail {
       if (isStatus(err, 422) && eraseErrorCode(err) === ApiErrorCode.ERASURE_ADDRESS_UNKNOWN) {
         // No sign-in record with an address: the erasure would leave the rows that
         // match it. Nothing was erased, and the runbook says what to do next.
+        // The form stays open and asks for the address. The API accepts it only if
+        // the account signed in with it. A second refusal means it did not.
+        const retried = this.eraseNeedsAddress();
+        this.eraseNeedsAddress.set(true);
         this.eraseFailed.set(
-          $localize`:@@admin.users.erase.error.addressUnknown:This account has no sign-in record with an email address, so the data that matches its address cannot be found. Nothing was erased. Ask Chris before going further.`,
+          retried
+            ? $localize`:@@admin.users.erase.error.addressNotRecorded:That address is not one this account signed in with, so nothing was erased. Follow the runbook: decline the request and tell Chris.`
+            : $localize`:@@admin.users.erase.error.addressUnknown:This account has no sign-in record, so its address is unknown. Nothing was erased. Follow the runbook's procedure for an account with no sign-in record, then enter the address below.`,
         );
       } else if (isStatus(err, 422)) {
         // No longer banned: show the truth, then say why nothing happened.

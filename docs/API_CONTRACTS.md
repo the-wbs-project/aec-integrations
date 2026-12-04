@@ -403,7 +403,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `DMCA_NOTICE_CHANGED` | 409 | `PATCH /api/admin/dmca-notices/:id` (AECI-1665) when the row's `updated_at` is not the `expected_updated_at` the page sent: another tab or admin saved it first, or an account deletion cleared its account. Checked on read and again by a sentinel in the write batch. Nothing is written. Reload and edit again |
 | `LITIGATION_HOLD_EXISTS` | 409 | `POST /api/admin/litigation-holds` (AECI-1638) when an open hold of that scope already exists: the one open global hold, or an open hold for that vendor. The early read and the partial unique index both answer it. Nothing was written. |
 | `LITIGATION_HOLD_RELEASED` | 409 | `POST /api/admin/litigation-holds/:id/release` (AECI-1638) when the hold was already released, on read or by the batch's sentinel. Nothing was written. |
-| `ERASURE_ADDRESS_UNKNOWN` | 422 | `POST /api/admin/users/:id/erase` (AECI-2356) when GoTrue has no sign-in record for the account, or one with no email. The address-matched statements could not run, so nothing was erased. |
+| `ERASURE_ADDRESS_UNKNOWN` | 422 | `POST /api/admin/users/:id/erase` (AECI-2356) when GoTrue has no sign-in record for the account, or one with no email, and the request sent no `email`, or one the account never signed in with (`terms_acceptances.email`). The address-matched statements could not run, so nothing was erased. |
 | `PRODUCT_REQUEST_EXISTS` | 409 | `POST /api/vendor/product-requests` when the caller's vendor already has an OPEN request whose `name` matches, trimmed and case-insensitive (AECI-1377, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.6). `details.request_id` names it. A decided request does not block a new one. Also the loser of two seats asking at once: the batch rolls back and answers the same code. Nothing is written |
 | `PRODUCT_NOT_PROMOTED` | 422 | `PATCH /api/admin/product-requests/:id` with `outcome: 'added'` or `'already_listed'` whose `product_id` is not a promoted product, or names no product (AECI-1377). Create and promote the product first. `field` is `product_id`. Nothing is written |
 | `LICENSE_NOT_ASSIGNED` | 409 | `POST /api/vendor/licenses/:id/release-request` (AECI-1373) on a subscription that is ended or on no product: there is nothing to free. Also `PATCH /api/admin/license-release-requests/:id` with `action: 'approve'` when the subscription ended, was unassigned or moved to another product since the owner asked, including a change that lands between the read and the batch. Nothing is written. Decline the request instead |
@@ -5188,6 +5188,9 @@ ask for deletion, an operator erases the account from `/admin/users/:id`. Behind
 export const AdminEraseUserSchema = z.object({
   note: z.string().trim().min(1).max(500) // the request: email date or ticket id
     .refine((v) => !v.includes('@')),     // never the person's address
+  // Read only when GoTrue holds no address; accepted only if a terms_acceptances row
+  // of this account recorded it at a sign-in. Never stored.
+  email: z.string().trim().toLowerCase().email().max(320).optional(),
 });
 export const AdminEraseUserResponseSchema = z.object({
   erased: z.literal(true),
@@ -5208,6 +5211,10 @@ export const AdminEraseUserResponseSchema = z.object({
   the address-matched statements never silently skip. An account with no `auth.users` row,
   or one with no email, is refused with `422 ERASURE_ADDRESS_UNKNOWN` for the same reason: the
   erasure would report success with those rows left, and the profile a retry needs would be gone.
+  The operator may then send `email`, under the written procedure in
+  `docs/runbooks/account-requests.md` (Chris's ruling of 2026-12-04). It is accepted only if a
+  `terms_acceptances` row of the account recorded it, and the audit row says
+  `address_source: 'operator'` rather than `'auth'`. GoTrue's address, when present, always wins.
 - **No resurrection.** Sign-in does not re-create a profile whose `account.deleted` row has
   `operator_run: true`. `ensureProfileRow` fences its insert in the same batch, so
   `POST /api/auth/profile/ensure` answers 403 for that id. The claim grant and the admin seat
@@ -5226,7 +5233,7 @@ export const AdminEraseUserResponseSchema = z.object({
 | 404 | `NOT_FOUND` | No such profile, or another erasure won the race |
 | 409 | `VENDOR_SEATS_CHANGED` | A vendor seat's batch lost the seat race three times |
 | 422 | `INVALID_STATE_TRANSITION` | The account is not banned, or was reinstated mid-request |
-| 422 | `ERASURE_ADDRESS_UNKNOWN` | GoTrue has no sign-in record for the account, or one with no email. Nothing written |
+| 422 | `ERASURE_ADDRESS_UNKNOWN` | GoTrue has no sign-in record for the account, or one with no email, and no `email` was sent or the one sent is not an address the account signed in with. Nothing written |
 | 503 | `DEPENDENCY_FAILURE` | GoTrue could not be read, so the address is unknown. Nothing written |
 
 #### `GET /api/admin/reviewers`

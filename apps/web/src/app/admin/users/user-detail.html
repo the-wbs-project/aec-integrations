@@ -572,6 +572,36 @@
               [disabled]="erasePending()"
               [class]="inputClass"
             ></textarea>
+            @if (eraseNeedsAddress()) {
+            <label
+              for="admin-user-erase-email"
+              [class]="fieldLabelClass"
+              i18n="@@admin.users.erase.emailLabel"
+            >
+              The address they signed in with
+            </label>
+            <p
+              id="admin-user-erase-email-help"
+              [class]="fieldHintClass"
+              i18n="@@admin.users.erase.emailHelp"
+            >
+              This account has no sign-in record. Enter the address the request came from, once the
+              runbook's checks pass. It is used only if the account signed in with it, and it is not
+              kept.
+            </p>
+            <input
+              #eraseEmailInput
+              id="admin-user-erase-email"
+              type="email"
+              autocomplete="off"
+              aria-required="true"
+              aria-describedby="admin-user-erase-email-help"
+              [value]="eraseEmail()"
+              (input)="onEraseEmailInput($event)"
+              [disabled]="erasePending()"
+              [class]="inputClass"
+            />
+            }
             <div [class]="c.actions" class="mt-2">
               <button aecButton variant="danger" type="submit" [disabled]="erasePending()">
                 @if (erasePending()) {

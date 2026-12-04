@@ -15,7 +15,8 @@ person's account when they ask, and that a banned person does not delete their o
 1. **Find the account.** Open `/admin/users` and search for the sender's full email address. The
    search matches the whole address only.
 2. **Confirm the request came from the address on the account.** Open the account. The address
-   under the name must equal the sender's address. Then open the message details in Outlook and read
+   under the name must equal the sender's address. If the page shows **No account** there instead,
+   the account has no sign-in record: follow "The account has no sign-in record" below. Then open the message details in Outlook and read
    the `Authentication-Results` header. It must show `dkim=pass` or `spf=pass` for the sender's
    domain. A forwarded message, or a reply-to that differs from the sender, does not count.
 3. **If the address differs or the check fails, do not erase.** Reply and ask them to write from the
@@ -62,6 +63,37 @@ person's account when they ask, and that a banned person does not delete their o
 >
 > AEC Integrations
 
+## The account has no sign-in record
+
+The account page shows **No account** where the address should be, or the erase answers
+`422 ERASURE_ADDRESS_UNKNOWN`. The sign-in record is gone, so the account has no address on file.
+This happens on staging and demo once the person's production account was deleted, because one
+sign-in service backs every environment. On production it happens only after someone deleted the
+record by hand.
+
+The erasure still needs the address, to delete what matches it: a billing email, a pending claim
+confirmation and the free text of "How did you find us?". Chris ruled on 2026-12-04 that this case
+follows a written procedure, not a separate code path. The erasure runs the same way, and you supply
+the address.
+
+1. **Check the sender as in step 2 above**, without the address comparison: the
+   `Authentication-Results` header must pass for the sender's domain.
+2. **Do steps 4 to 6 above**: banned, legal hold, and the reply saying what is kept.
+3. **Erase with the address.** Choose **Erase this account** and **Erase permanently** as in step 7.
+   The page refuses and shows a field, **The address they signed in with**. Enter the sender's
+   address and choose **Erase permanently** again.
+4. **The address is checked against the account's own records.** It is used only if the account
+   recorded it at a sign-in. A sign-in records the address with its Terms of Service acceptance,
+   once a Terms version is in force (AECI-1637). If the page says
+   it is not one this account signed in with, nothing was erased. Decline the request, tell the
+   person we cannot match their address to the account, and tell Chris.
+5. **The audit record says the address came from you.** It records `address_source: 'operator'`,
+   not the address. Then do steps 8 and 9 above.
+
+An account that never signed in while a Terms version was in force has no recorded address, so
+step 4 always refuses it. Tell Chris. Do not erase it by hand: a hand erasure skips the audit record and the
+sign-in fence.
+
 ## What happens, so you can answer them
 
 - The profile and the personal data tied to it are deleted in one step, exactly as when a person
@@ -94,8 +126,7 @@ Nothing is erased when it fails. The page says so.
 - `422`: the account is no longer banned. Someone reinstated it. Ask why before going further. If
   the person is active, they delete their own account.
 - `422 ERASURE_ADDRESS_UNKNOWN`: the account has no sign-in record, or one with no email address.
-  The data that matches the address cannot be found, so nothing was erased. Tell Chris. Do not
-  erase it by hand.
+  Nothing was erased. Follow "The account has no sign-in record" above.
 - `503`: the sign-in service could not be read, so the account's address is unknown. Try again
   later. Erasing without the address would leave rows that match it.
 

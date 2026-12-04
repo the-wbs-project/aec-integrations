@@ -1370,7 +1370,10 @@ that aborts unless the target is still banned and not an admin. Its batch closes
 `DELETE /api/account` it is rate-limited, because the caller is an admin acting on someone else.
 It also refuses with `422 ERASURE_ADDRESS_UNKNOWN` when GoTrue has no sign-in record for the
 account, or one with no email: running without the address would leave the address-matched rows,
-report success, and delete the profile a retry needs.
+report success, and delete the profile a retry needs. The fallback is a written procedure (Chris's
+ruling of 2026-12-04, `docs/runbooks/account-requests.md`): the operator sends the address the
+request came from, and the route uses it only if a `terms_acceptances` row of the account recorded
+it at a sign-in. The audit row then says `address_source: 'operator'`, never the address.
 
 **An operator-erased id does not get a profile back (AECI-2356).** The ban lived on the deleted row,
 so a re-created profile would be the same person, unbanned. The auth id outlives the erasure in

@@ -49,7 +49,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 
 import { getDb, type Db } from '../db/client';
-import { profiles, workflowInstances } from '../db/schema';
+import { profiles, termsAcceptances, workflowInstances } from '../db/schema';
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
@@ -181,7 +181,7 @@ export function createAdminEraseUserHandler(
     } catch {
       throw new ApiError(400, ApiErrorCode.MALFORMED_REQUEST, 'Request body is not valid JSON');
     }
-    const { note } = AdminEraseUserSchema.parse(raw);
+    const { note, email: enteredEmail } = AdminEraseUserSchema.parse(raw);
 
     const { db } = writeDb(c, dbFor);
     const refused = refusal(c, await readTarget(db, id), id, actorId);
@@ -198,17 +198,41 @@ export function createAdminEraseUserHandler(
         'The account service cannot be read, so the address on this account is unknown. Nothing was erased. Try again later.',
       );
     }
-    // No sign-in record, or one with no address: refuse. Erasing without the address
-    // would skip the billing email, the pending confirmations and the found-via text
-    // that match it, report success, and delete the profile a retry would need.
-    const email = lookup.records.get(id)?.email ?? undefined;
-    if (!email) {
-      emitErase(c, 'address_unknown');
-      throw new ApiError(
-        422,
-        ApiErrorCode.ERASURE_ADDRESS_UNKNOWN,
-        'This account has no sign-in record with an email address, so its address-matched data cannot be found. Nothing was erased.',
-      );
+    // No sign-in record, or one with no address. Erasing without the address would
+    // skip the billing email, the pending confirmations and the found-via text that
+    // match it, report success, and delete the profile a retry would need. So the
+    // operator may enter the address the person wrote from, under the runbook's
+    // written procedure, and it is used only if the account recorded it at a
+    // sign-in (`terms_acceptances.email`). Otherwise refuse. GoTrue's address, when
+    // it has one, always wins and an entered one is ignored.
+    const authEmail = lookup.records.get(id)?.email ?? undefined;
+    let email = authEmail;
+    let addressSource: 'auth' | 'operator' = 'auth';
+    if (!authEmail) {
+      const recorded = enteredEmail
+        ? await db
+            .select({ id: termsAcceptances.id })
+            .from(termsAcceptances)
+            .where(
+              and(
+                eq(termsAcceptances.profileId, id),
+                sql`lower(trim(${termsAcceptances.email})) = ${enteredEmail}`,
+              ),
+            )
+            .limit(1)
+        : [];
+      if (recorded.length === 0) {
+        emitErase(c, 'address_unknown');
+        throw new ApiError(
+          422,
+          ApiErrorCode.ERASURE_ADDRESS_UNKNOWN,
+          enteredEmail
+            ? 'That address is not one this account signed in with, so it cannot be used. Nothing was erased.'
+            : 'This account has no sign-in record with an email address. Enter the address the person signed in with. Nothing was erased.',
+        );
+      }
+      email = enteredEmail;
+      addressSource = 'operator';
     }
 
     const actorType = auditActorType(session);
@@ -225,6 +249,8 @@ export function createAdminEraseUserHandler(
         initiated_by_self: false,
         operator_run: true,
         request_note: note,
+        // Where the address-matched statements' address came from. Never the address.
+        address_source: addressSource,
       },
     };
 
