@@ -221,3 +221,35 @@ describe('LineChart gaps (AECI-822)', () => {
     expect(recordedRuns([null, null])).toEqual([]);
   });
 });
+
+describe('LineChart axis layout (AECI-2091)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  // This runner computes no layout, so the alignment is pinned by structure: the
+  // value-axis column shares a grid row with the SVG only, and the date row has
+  // its own row under the SVG. The alignment math is in `axis.spec.ts`.
+  it('sizes the value axis to the SVG, not the SVG plus the date row', () => {
+    const el = render({ series: [series([5, 4, 3, 2, 1, 0])] });
+    const grid = el.querySelector('figure > div.grid')!;
+    const [valueAxis, plot, dateRow] = [...grid.children] as HTMLElement[];
+    expect(grid.children).toHaveLength(3);
+    expect(valueAxis!.querySelectorAll('span').length).toBeGreaterThan(1);
+    expect(plot!.querySelector('svg[role="img"]')).not.toBeNull();
+    expect(plot!.contains(dateRow!)).toBe(false);
+    expect(dateRow!.classList).toContain('col-start-2');
+    expect(dateRow!.classList).toContain('@container');
+    expect([...dateRow!.querySelectorAll('span')].map((s) => s.textContent?.trim())).toEqual(WEEKS);
+  });
+
+  it('thins a long window on a narrow chart and never hides the newest date', () => {
+    const days = Array.from({ length: 30 }, (_, i) => `${i + 1} Nov`);
+    const el = render({ categories: days, series: [series(days.map((_, i) => i))] });
+    const dates = [...el.querySelectorAll<HTMLElement>('figure > div.grid > div:last-child span')];
+    expect(dates.at(-1)!.textContent?.trim()).toBe('30 Nov');
+    expect(dates.at(-1)!.className).not.toMatch(/hidden/);
+    // An earlier date hides on the narrowest charts. None hides on the widest.
+    expect(dates.some((d) => d.className.includes('@max-3xs:hidden'))).toBe(true);
+    expect(dates.some((d) => d.className.includes('@min-3xl:hidden'))).toBe(false);
+    // The clamped `left` is pinned in `axis.spec.ts`. jsdom drops a `clamp()` value.
+  });
+});

@@ -204,3 +204,29 @@ describe('StackedSeriesChart', () => {
     expect(svg.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
   });
 });
+
+describe('StackedSeriesChart axis layout (AECI-2091)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  // This runner computes no layout, so the alignment is pinned by structure: the
+  // value-axis column shares a grid row with the SVG only, and the date row has
+  // its own row under the SVG. The alignment math is in `axis.spec.ts`.
+  it('sizes the value axis to the SVG, not the SVG plus the date row', () => {
+    const el = render([{ key: 'human', label: 'Human', slot: 1, values: [1, 2, 3] }]);
+    const grid = el.querySelector('figure > div.grid')!;
+    const [valueAxis, plot, dateRow] = [...grid.children] as HTMLElement[];
+    expect(grid.children).toHaveLength(3);
+    expect(valueAxis!.querySelectorAll('span').length).toBeGreaterThan(1);
+    expect(plot!.querySelector('svg[role="img"]')).not.toBeNull();
+    expect(plot!.contains(dateRow!)).toBe(false);
+    expect(dateRow!.classList).toContain('col-start-2');
+    expect(dateRow!.classList).toContain('@container');
+    expect([...dateRow!.querySelectorAll('span')].map((s) => s.textContent?.trim())).toEqual(DAYS);
+  });
+
+  it('never hides the newest date', () => {
+    const el = render([{ key: 'human', label: 'Human', slot: 1, values: [1, 2, 3] }]);
+    const dates = [...el.querySelectorAll('figure > div.grid > div:last-child span')];
+    expect(dates.at(-1)!.className).not.toMatch(/hidden/);
+  });
+});
