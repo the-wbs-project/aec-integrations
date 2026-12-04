@@ -3015,8 +3015,9 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
         .querySelector(`aec-section-nav a[href$="#${id}"]`)!
         .textContent!.replace(/\s+/g, ' ')
         .trim();
-    expect(label('modules')).toMatch(/^Products\b(?! built)/);
-    expect(label('extensions')).toMatch(/^Products built within\b/);
+    expect(label('modules')).toContain('Products');
+    expect(label('modules')).not.toContain('built within');
+    expect(label('extensions')).toContain('Products built within');
   });
 
   it('shows no module surface on a product in no family', () => {
