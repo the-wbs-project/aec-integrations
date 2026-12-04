@@ -573,24 +573,8 @@ describe('POST /api/admin/users/:id/erase', () => {
     expect((await snapshot(t.db)).profiles).toContain(TARGET);
   });
 
-  it('refuses a body that is not sent as JSON, so a cross-site form cannot post it (400)', async () => {
-    await seedPerson(t.db);
-    await seedBan(t.db);
-    const res = await adminApp(
-      createAdminEraseUserHandler(t.factory, knows(), okAuthDelete()) as never,
-    ).request(
-      `/api/admin/users/${TARGET}/erase`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ note: NOTE }),
-        headers: { 'content-type': 'text/plain' },
-      },
-      TEST_ENV,
-      fakeExecutionContext(),
-    );
-    expect(res.status).toBe(400);
-    expect((await snapshot(t.db)).profiles).toContain(TARGET);
-  });
+  // The cross-site text/plain refusal moved to the admin router (AECI-2361):
+  // `admin-write-origin.registration.spec.ts`.
 
   it('refuses a blank note (400)', async () => {
     await seedPerson(t.db);

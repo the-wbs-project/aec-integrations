@@ -5284,7 +5284,8 @@ export const AdminEraseUserResponseSchema = z.object({
 |---|---|---|
 | 200 | | Erased. `auth_delete` says what happened to the sign-in record |
 | 400 | `VALIDATION_FAILED` | Blank note, a note over 500 characters, or a note with `@` |
-| 400 | `MALFORMED_REQUEST` | The body is not `application/json`, or not valid JSON. JSON only, so a cross-site form post with the admin's cookie cannot reach the handler |
+| 400 | `MALFORMED_REQUEST` | The body is not valid JSON |
+| 403 | `FORBIDDEN` | A cookie request that is neither same-origin nor JSON. The admin router refuses it before the guard, as on every admin write (`AUTH_AND_RLS.md` §4.6) |
 | 403 | `FORBIDDEN` | The target is the acting admin or any admin |
 | 404 | `NOT_FOUND` | No such profile, or another erasure won the race |
 | 409 | `VENDOR_SEATS_CHANGED` | A vendor seat's batch lost the seat race three times |
