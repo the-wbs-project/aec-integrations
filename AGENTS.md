@@ -54,7 +54,7 @@ If your work touches a topic below, that document is the truth, not your prior k
 |---|---|
 | What we're building and why | `docs/STAGE_1_SPEC.md` |
 | Phase 2 / 5 / 6 scope (supersede Stage 1 §16) | `docs/STAGE_1_PHASE_{2,5,6}_SPEC.md` |
-| Stage 1.5 integration redesign (product-PAIR page, claim/attestation model) | `docs/STAGE_1_5_SPEC.md` |
+| Stage 1.5 integration redesign (pair page, claims; product relations §14) | `docs/STAGE_1_5_SPEC.md` |
 | Connector lane (iPaaS reachability): Addenda B and C, catalog sync, evidenced pairs, reach line, Connectors tab | `docs/STAGE_1_5_SPEC.md` §12 + §13; schema `docs/DATABASE_SCHEMA.md` §9a; sync `docs/REVIEW_APP_PROMOTE_API.md` §3a; commercial model `docs/STAGE_2_SPEC.md` §8.8–§8.10; catalogue truth in the review repo's `docs/connector-vendors.md` |
 | Vendor and product logo editing (validated R2 uploads, promote ownership) | `docs/STAGE_2_5_SPEC.md` §11, ADR 0032 |
 | Vendor-authored "How teams use it" narrative (`product.usefulness.edit`, `usefulness_source` fence) | `docs/STAGE_2_5_SPEC.md` §12, ADR 0033 |

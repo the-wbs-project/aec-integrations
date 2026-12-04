@@ -245,6 +245,8 @@ describe('projectRow', () => {
         audiences: [],
         phases: [],
         trades: [],
+        // AECI-2343: the builder fills it, or drops the key when the list is empty.
+        dataObjects: ['inspections'],
         versions: [],
       }),
     );

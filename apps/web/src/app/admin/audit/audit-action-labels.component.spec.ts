@@ -32,6 +32,10 @@ const EMITTED_ACTIONS = [
   'product.created',
   'product.updated',
   'product.extension_created',
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.6): promote, proposal accept and the admin link route.
+  'product.module_linked',
+  'product.module_unlinked',
+  'product.data_objects_updated',
   'integration.created',
   'integration.updated',
   // AECI-1008. `declined` is templated (`integration.contest.${status}`) in both

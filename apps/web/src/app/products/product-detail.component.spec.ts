@@ -32,6 +32,7 @@ import type {
   ProductDetail,
   ProductIntegrationItem,
   ProductLink,
+  SharedIntegrationItem,
 } from '@aeci/shared';
 
 import { AccountApi } from '../account/account-api';
@@ -82,6 +83,12 @@ function buildProduct(overrides: Partial<ProductDetail> = {}): ProductDetail {
     related_products: [],
     extension_of: [],
     extensions: [],
+    module_of: null,
+    modules: [],
+    sibling_module_slugs: [],
+    data_objects_held: [],
+    platform_shared_data_objects: [],
+    integrations_through_platform: [],
     reviews: [],
     reachable_pair_count: 0,
     // The unreviewed baseline (AECI-616): bare attribution, no date.
@@ -2801,5 +2808,301 @@ describe('ProductDetailPage "What it syncs" block (AECI-2046)', () => {
   it('renders nothing on a product the API sent no block for', () => {
     const { el } = setup(buildProduct());
     expect(block(el)).toBeNull();
+  });
+});
+
+// ── AECI-2344: the module relation (`STAGE_1_5_SPEC.md` §14.5, §14.10, §14.11) ──────────
+describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-2344)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const platform = link('keystone', 'Keystone');
+  const sibling = link('keystone-financials', 'Keystone Financials');
+  const self = link('keystone-quality', 'Keystone Quality');
+  const sitecam = link('sitecam', 'SiteCam');
+  const closeout = link('closeout-hub', 'Closeout Hub');
+  const term = (slug: string) => ({ slug, name: slug[0]!.toUpperCase() + slug.slice(1) });
+
+  const listItem = (l: ProductLink) => ({
+    ...buildProduct(),
+    id: l.id,
+    slug: l.slug,
+    name: l.name,
+  });
+
+  const row = (
+    source: ProductLink,
+    target: ProductLink,
+    slugs: string[],
+  ): ProductIntegrationItem => ({
+    ...edge(source, target),
+    mechanism_kind: 'native',
+    mechanism_name: null,
+    context_direction: 'outbound',
+    powered_by_product: null,
+    data_object_slugs: slugs,
+    data_objects: slugs.map(term),
+    partner_categories: [],
+    agreement: null,
+  });
+
+  const shared = (
+    filedOn: ProductLink,
+    partner: ProductLink,
+    slugs: string[],
+  ): SharedIntegrationItem => ({ ...row(filedOn, partner, slugs), filed_on: filedOn });
+
+  const module = (overrides: Partial<ProductDetail> = {}) =>
+    buildProduct({
+      id: self.id,
+      slug: self.slug,
+      name: self.name,
+      integration_count: 0,
+      module_of: listItem(platform),
+      sibling_module_slugs: [sibling.slug],
+      data_objects_held: [term('photos'), term('inspections')],
+      platform_shared_data_objects: [term('projects'), term('directory')],
+      integrations_through_platform: [
+        shared(platform, closeout, ['photos']),
+        shared(sibling, sitecam, ['inspections']),
+      ],
+      ...overrides,
+    });
+
+  const lane = (el: HTMLElement) => el.querySelector('[data-testid="integrations-through"]');
+  const laneCards = (el: HTMLElement) => [
+    ...(lane(el)?.querySelectorAll('li[aec-product-integration-card]') ?? []),
+  ];
+
+  it('renders the lane after the direct lane, titled by the platform, with its own count', () => {
+    const { el } = setup(
+      module({ integration_count: 1, integrations_as_source: [row(self, link('x', 'Xylo'), [])] }),
+    );
+    const section = el.querySelector('#integrations')!;
+    const headings = [...section.querySelectorAll('h3')].map((h) => h.textContent!.trim());
+    expect(headings.some((h) => h.includes('Direct integrations'))).toBe(true);
+    expect(headings.some((h) => h.includes('Through Keystone'))).toBe(true);
+    expect(headings.join(' ')).not.toMatch(/platform/i);
+    expect(lane(el)!.textContent).toContain('2 integrations');
+    // Direct first, the lane after it.
+    const direct = section.querySelector('#integrations-direct')!;
+    expect(
+      direct.compareDocumentPosition(lane(el)!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('links each row to the pair page of the record it is filed on, and names a sibling', () => {
+    const { el } = setup(module());
+    const [first, second] = laneCards(el);
+    const pairHref = (card: Element) =>
+      card.querySelector('[data-testid="integration-card-pair-link"]')!.getAttribute('href');
+    expect(pairHref(first!)).toBe('/products/keystone/integrations/closeout-hub');
+    expect(first!.querySelector('[data-testid="integration-card-filed-on"]')).toBeNull();
+    expect(pairHref(second!)).toBe('/products/keystone-financials/integrations/sitecam');
+    expect(
+      second!.querySelector('[data-testid="integration-card-filed-on"]')!.textContent!.trim(),
+    ).toBe('On Keystone Financials');
+  });
+
+  it('replaces the empty sentence when only the lane has rows, and keeps the correction link', () => {
+    const { el } = setup(module());
+    expect(el.querySelector('[data-testid="integrations-zero-head"]')).toBeNull();
+    const empty = el.querySelector('[data-testid="integrations-empty-through"]')!;
+    expect(empty.textContent).toContain(
+      'No integrations are recorded for Keystone Quality itself.',
+    );
+    expect(empty.textContent).toContain('The ones below run through Keystone.');
+    expect(empty.querySelector('a')!.getAttribute('href')).toBe(
+      '/products/keystone-quality/correction',
+    );
+    expect(laneCards(el)).toHaveLength(2);
+    // The facts card's "Know of one?" link points at a block this page does not show.
+    expect(el.querySelector('[data-testid="product-facts-know-of-one"]')).toBeNull();
+  });
+
+  it('the filter narrows the lane, while its options and the status count direct rows only', async () => {
+    const { fixture, el } = setup(
+      module({
+        integration_count: 2,
+        integrations_as_source: [
+          row(self, link('a', 'Alpha'), ['photos']),
+          row(self, link('b', 'Beta'), ['budgets']),
+        ],
+      }),
+    );
+    const chips = [
+      ...el.querySelectorAll<HTMLButtonElement>('[data-testid="integrations-filter-data"] button'),
+    ];
+    // Options come from the direct rows: "Inspections" is on a shared row only.
+    expect(chips.map((c) => c.textContent!.trim())).toEqual(['Budgets 1', 'Photos 1']);
+    chips.find((c) => c.textContent!.includes('Photos'))!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(el.querySelector('[data-testid="integrations-status"]')!.textContent!.trim()).toBe(
+      'Showing 1 of 2',
+    );
+    expect(laneCards(el)).toHaveLength(1);
+    expect(lane(el)!.textContent).toContain('1 of 2');
+  });
+
+  it('renders "Part of" under "Built within", with the held data and the shared line', () => {
+    const { el } = setup(module({ extension_of: [listItem(link('revit', 'Revit'))] }));
+    const metadata = el.querySelector('[slot="metadata"]')!;
+    const groups = [...metadata.querySelectorAll('section[aria-labelledby]')].map((s) =>
+      s.getAttribute('aria-labelledby'),
+    );
+    expect(groups.slice(0, 3)).toEqual([
+      'vendor-card-title',
+      'built-within-title',
+      'part-of-title',
+    ]);
+    const partOf = metadata.querySelector('[data-testid="part-of"]')!;
+    expect(partOf.querySelector('[data-testid="part-of-platform"]')!.getAttribute('href')).toBe(
+      '/products/keystone',
+    );
+    expect(partOf.querySelector('[data-testid="part-of-held"]')!.textContent).toContain('Photos');
+    const line = partOf.querySelector('[data-testid="part-of-shared"]')!;
+    expect(line.textContent).toContain(
+      'Shares Projects and Directory with every Keystone product.',
+    );
+    expect(line.querySelector('a')!.getAttribute('href')).toBe('/products/keystone#integrations');
+  });
+
+  it('shows "Products on {product}" on the platform page', () => {
+    const { el } = setup(
+      buildProduct({
+        slug: platform.slug,
+        name: platform.name,
+        modules: [listItem(sibling), listItem(self)],
+        data_objects_held: [term('projects')],
+        extensions: [listItem(link('addin', 'Addin'))],
+      }),
+    );
+    expect(navIds(el)).toContain('modules');
+    const section = el.querySelector('#modules')!;
+    expect(section.querySelector('h2')!.textContent!.trim()).toBe('Products on Keystone');
+    expect(section.textContent).not.toMatch(/platform/i);
+    expect(section.querySelector('[data-testid="modules-lead"]')!.textContent).toContain(
+      'They all share Projects.',
+    );
+    expect(
+      [...section.querySelectorAll('[data-testid="modules-grid"] a')].map((a) =>
+        a.getAttribute('href'),
+      ),
+    ).toEqual(['/products/keystone-financials', '/products/keystone-quality']);
+  });
+
+  // Ruled by Chris on 2026-12-04 (§14.10): a platform's products come before its
+  // integrations, in the DOM and in the nav. Extensions stays after Integrations.
+  it('puts "Products on {product}" before Integrations, and Extensions after it', () => {
+    const { el } = setup(
+      buildProduct({
+        slug: platform.slug,
+        name: platform.name,
+        modules: [listItem(sibling), listItem(self)],
+        extensions: [listItem(link('addin', 'Addin'))],
+      }),
+    );
+    const order = bodySectionIds(el);
+    expect(order.indexOf('modules')).toBeGreaterThan(-1);
+    expect(order.indexOf('modules')).toBe(order.indexOf('integrations') - 1);
+    expect(order.indexOf('extensions')).toBeGreaterThan(order.indexOf('integrations'));
+    const nav = navIds(el);
+    expect(nav.indexOf('modules')).toBe(nav.indexOf('integrations') - 1);
+    expect(nav.indexOf('extensions')).toBeGreaterThan(nav.indexOf('integrations'));
+  });
+
+  it('shows no module surface on a product in no family', () => {
+    const { el } = setup(buildProduct());
+    expect(el.querySelector('[data-testid="part-of"]')).toBeNull();
+    expect(el.querySelector('#modules')).toBeNull();
+    expect(lane(el)).toBeNull();
+  });
+
+  // §14.11: nothing that counts reads a shared row.
+  it('leaves the facts-card figure, the heading and the wheel alone', () => {
+    const { el } = setup(
+      module({ integration_count: 1, integrations_as_source: [row(self, link('x', 'Xylo'), [])] }),
+    );
+    const figure = el.querySelector('[data-testid="product-facts-count"]')!;
+    // The stored count, 1, never the 3 rows the page lists with the shared ones.
+    expect(figure.textContent!.replace(/\s+/g, '')).toBe('1integration');
+    expect(el.querySelector('#integrations-title')!.textContent!.trim()).toBe('Integrations');
+    expect(el.querySelectorAll('[data-testid="product-hero-wheel-tile"]')).toHaveLength(1);
+  });
+
+  // Ruled by Chris on 2026-12-03: the zero stays, the sentence names the lane.
+  it('keeps the zero figure on a module whose only rows are shared, and names the lane', () => {
+    const { el } = setup(module());
+    const figure = el.querySelector('[data-testid="product-facts-count"]')!;
+    expect(figure.querySelector('.aec-figure-value')!.textContent!.trim()).toBe('0');
+    expect(figure.textContent).not.toContain('We have no integrations');
+    const line = figure.querySelector('[data-testid="figure-zero-through"]')!;
+    expect(line.textContent).toContain('No integrations are filed on Keystone Quality.');
+    const link = line.querySelector('a')!;
+    expect(link.textContent!.trim()).toBe('2 reach it through Keystone.');
+    expect(link.getAttribute('href')).toBe('/products/keystone-quality#integrations-through');
+    expect(line.textContent).not.toMatch(/platform/i);
+    // The caveat stays, and "Know of one?" is off.
+    expect(figure.textContent).toContain('Not on record means we have not found one.');
+    expect(el.querySelector('[data-testid="product-facts-know-of-one"]')).toBeNull();
+  });
+
+  it('uses the singular message for one shared row', () => {
+    const { el } = setup(
+      module({ integrations_through_platform: [shared(platform, closeout, ['photos'])] }),
+    );
+    expect(el.querySelector('[data-testid="figure-zero-through-link"]')!.textContent!.trim()).toBe(
+      '1 reaches it through Keystone.',
+    );
+  });
+
+  it('keeps the legal zero sentence on a product with no lane', () => {
+    const { el } = setup(buildProduct({ integration_count: 0 }));
+    const figure = el.querySelector('[data-testid="product-facts-count"]')!;
+    expect(figure.textContent).toContain('We have no integrations for Procore on record');
+    expect(figure.querySelector('[data-testid="figure-zero-through"]')).toBeNull();
+  });
+
+  it('shows the integrations note when only a lane row carries a correction (§14.10)', () => {
+    const note = "Each integration's page says who maintains it.";
+    const panel = (el: HTMLElement) =>
+      el.querySelector('[data-testid="listing-provenance"]')!.textContent!;
+    expect(panel(setup(module()).el)).not.toContain(note);
+    TestBed.resetTestingModule();
+    const corrected: SharedIntegrationItem = {
+      ...shared(platform, closeout, ['photos']),
+      corrections: [
+        {
+          field: 'mechanism_name',
+          date: '2026-12-01T00:00:00.000Z',
+          source_url: null,
+          cleared: false,
+        },
+      ],
+    };
+    expect(panel(setup(module({ integrations_through_platform: [corrected] })).el)).toContain(note);
+  });
+
+  it('lists the "Data it holds" caption in "About this listing" while the list shows', () => {
+    const caption = {
+      form: 'updated' as const,
+      vendor_names: ['Procore Technologies'],
+      date: '2026-11-30T00:00:00.000Z',
+    };
+    const { el } = setup(
+      module({
+        captions: {
+          description: null,
+          profile: null,
+          usefulness: null,
+          managed: null,
+          data_objects: caption,
+          corrections: [],
+        },
+      }),
+    );
+    expect(el.querySelector('[data-testid="listing-provenance"]')!.textContent).toContain(
+      'Data it holds',
+    );
   });
 });

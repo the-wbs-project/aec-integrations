@@ -288,6 +288,13 @@ export const OwnershipProductContentSchema = PromoteProductSchema.pick({
     audiences: slugList,
     phases: slugList,
     trades: slugList,
+    /**
+     * AECI-2343 (`STAGE_1_5_SPEC.md` §14.4): the data objects a module or a platform
+     * holds, as vocabulary slugs. **Absent means none**: the live app leaves the key out
+     * when the list is empty, so a product with no list hashes as it did before the
+     * field existed. Sorted before hashing, as the four taxonomy lists are.
+     */
+    dataObjects: slugList.optional(),
     maintainedBy,
     versions: z.array(OwnershipProductVersionSchema),
   });
@@ -691,6 +698,9 @@ export function ownershipRecordHashContent(
                 audiences: sortSlugs(p.content.audiences),
                 phases: sortSlugs(p.content.phases),
                 trades: sortSlugs(p.content.trades),
+                // AECI-2343: absent stays absent, so the hash of a product with no list
+                // is unchanged.
+                dataObjects: p.content.dataObjects && sortSlugs(p.content.dataObjects),
               },
             }
           : p,

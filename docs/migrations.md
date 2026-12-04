@@ -154,6 +154,14 @@ example: one nullable `profiles` column with a CHECK, where the generated recrea
 `DROP TABLE profiles` and NULL `reviews.reviewer_id` on every row. `apps/api/src/test/migration-0040.spec.ts`
 is the tripwire that fails if the body is ever regenerated.
 
+**What does NOT recreate (checked on AECI-2343, `0147_product_relations.sql`).** A new column with
+a Drizzle `enum` and a `.default()` (`text('kind', { enum: [...] }).notNull().default('extension')`)
+and a new partial unique index (`uniqueIndex(...).on(...).where(sql\`...\`)`) on an existing table
+generate a bare `ALTER TABLE … ADD … DEFAULT … NOT NULL` and a `CREATE UNIQUE INDEX … WHERE`. The
+enum emits no CHECK, so there is nothing to recreate. A new table whose FK points at a vocabulary
+with `onDelete: 'restrict'` is a plain `CREATE TABLE`, but it adds a RESTRICT child to that
+vocabulary: pin the vocabulary's inbound FKs in `d1.spec.ts`, as `taxonomy_data_objects` now is.
+
 #### Renumbering a migration (parallel epic branches)
 
 Two long-lived epic branches that each add a migration will each generate the **same** next index,

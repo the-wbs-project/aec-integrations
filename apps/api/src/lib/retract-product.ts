@@ -31,8 +31,8 @@
  *   reviews                    product_id             cascade     --force; deleted + tombstoned
  *                                                                 (with their vendor replies)
  *   product_versions           product_id             cascade     --force; deleted + tombstoned
- *   product_vendors / _categories / _audiences / _phases / _trades,
- *   product_extensions (product_id AND host_product_id)
+ *   product_vendors / _categories / _audiences / _phases / _trades / _data_objects,
+ *   product_extensions (product_id AND host_product_id, every kind: extension and module)
  *                                                     cascade     facet; deleted, counted on the
  *                                                                 product's own tombstone
  *   page_views                 product_id             —           log-class; NULLed, never deleted
@@ -219,6 +219,8 @@ export const PRODUCT_FK_HANDLING: Readonly<Record<string, FkOutcome>> = {
   'product_audiences.product_id': 'facet',
   'product_phases.product_id': 'facet',
   'product_trades.product_id': 'facet',
+  // AECI-2343 (0147): a module's or platform's data list (`STAGE_1_5_SPEC.md` §14.4).
+  'product_data_objects.product_id': 'facet',
   'product_extensions.product_id': 'facet',
   'product_extensions.host_product_id': 'facet',
   'page_views.product_id': 'detach',
@@ -387,6 +389,10 @@ export const REVIEW_RESPONSES_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WH
  *  does, none when migration 0108 has not reached it. */
 export const REVIEW_UPDATES_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'review_updates';`;
 
+/** AECI-2343: does the data-object list table exist on this tier yet? One row when it
+ *  does, none when migration 0147 has not reached it. */
+export const PRODUCT_DATA_OBJECTS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'product_data_objects';`;
+
 /** AECI-1536: does the private-thread table exist on this tier yet? One row when it
  *  does, none when migration 0100 has not reached it. */
 export const CLAIM_THREADS_TABLE_SQL = `SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" = 'claim_threads';`;
@@ -516,9 +522,16 @@ export function buildFootprintSql(
     pageViewPairColumns?: boolean;
     /** AECI-1350: `licenses` exists (migration 0073). */
     licensesTable?: boolean;
+    /** AECI-2343: `product_data_objects` exists (migration 0147). */
+    productDataObjectsTable?: boolean;
   } = {},
 ): string {
   const p = `'${escapeSqlLiteral(id)}'`;
+  // AECI-2343: a module's or platform's data list. Deleted with the product, every row.
+  const productDataObjects =
+    (opts.productDataObjectsTable ?? true)
+      ? `(SELECT count(*) FROM "product_data_objects" WHERE "product_id" = ${p})`
+      : '0';
   const s = scopes(p);
   // AECI-1007: per-side links the delete removes. Those on an endpoint integration
   // (the cascade), plus any link that names this product on a row it no longer sits
@@ -593,11 +606,13 @@ export function buildFootprintSql(
     (SELECT count(*) FROM "product_audiences" WHERE "product_id" = ${p}) AS product_audiences,
     (SELECT count(*) FROM "product_phases" WHERE "product_id" = ${p}) AS product_phases,
     (SELECT count(*) FROM "product_trades" WHERE "product_id" = ${p}) AS product_trades,
+    ${productDataObjects} AS product_data_objects,
     (SELECT count(*) FROM "product_extensions" WHERE "product_id" = ${p} OR "host_product_id" = ${p}) AS product_extensions,
     (SELECT group_concat(tc."slug") FROM "product_categories" pc JOIN "taxonomy_categories" tc ON tc."id" = pc."category_id" WHERE pc."product_id" = ${p}) AS category_slugs,
     (SELECT group_concat(ta."slug") FROM "product_audiences" pa JOIN "taxonomy_audiences" ta ON ta."id" = pa."audience_id" WHERE pa."product_id" = ${p}) AS audience_slugs,
     (SELECT group_concat(tp."slug") FROM "product_phases" pp JOIN "taxonomy_phases" tp ON tp."id" = pp."phase_id" WHERE pp."product_id" = ${p}) AS phase_slugs,
     (SELECT group_concat(tt."slug") FROM "product_trades" pt JOIN "taxonomy_trades" tt ON tt."id" = pt."trade_id" WHERE pt."product_id" = ${p}) AS trade_slugs,
+    (SELECT group_concat(DISTINCT po."slug") FROM "integrations" i JOIN "products" po ON po."id" = CASE WHEN i."source_product_id" = ${p} THEN i."target_product_id" ELSE i."source_product_id" END WHERE i."id" IN (${s.integrations})) AS integration_partner_slugs,
     (SELECT group_concat(pa."slug" || ' ' || pb."slug" || ' ' || pc."slug") FROM "connector_evidenced_pairs" e JOIN "products" pa ON pa."id" = e."product_a_id" JOIN "products" pb ON pb."id" = e."product_b_id" JOIN "products" pc ON pc."id" = e."connector_product_id" WHERE e."id" IN (${s.pairs})) AS evidenced_pair_slugs,
     (SELECT group_concat(v."slug") FROM "vendors" v WHERE v."id" IN (${vendorReachScopeSql(p, { includePairs: true })})) AS vendor_slugs;`;
 }
@@ -638,6 +653,8 @@ export interface RawFootprintRow {
   product_audiences: number;
   product_phases: number;
   product_trades: number;
+  /** AECI-2343. Optional so a row built before it still parses. */
+  product_data_objects?: number;
   product_extensions: number;
   category_slugs: string | null;
   audience_slugs: string | null;
@@ -645,6 +662,9 @@ export interface RawFootprintRow {
   trade_slugs: string | null;
   /** One `"<a-slug> <b-slug> <connector-slug>"` triple per pair, comma-joined. */
   evidenced_pair_slugs: string | null;
+  /** AECI-2343: the other endpoint of every `integrations` row the delete removes,
+   *  comma-joined. Optional so a row built before it still parses, as none. */
+  integration_partner_slugs?: string | null;
   /**
    * AECI-2221: slugs of the vendors in the reach-stamp scope, comma-joined. Optional so
    * a hand-built row without it still parses, as no vendors.
@@ -694,6 +714,8 @@ export interface RetractFootprint {
   productAudiences: number;
   productPhases: number;
   productTrades: number;
+  /** A module's or platform's data list (AECI-2343). */
+  productDataObjects: number;
   productExtensions: number;
   categorySlugs: string[];
   audienceSlugs: string[];
@@ -701,6 +723,9 @@ export interface RetractFootprint {
   tradeSlugs: string[];
   /** Endpoint + connector slugs of every pair, for the `pair:` / `product:` purge. */
   evidencedPairSlugs: Array<{ a: string; b: string; connector: string }>;
+  /** AECI-2343 (`STAGE_1_5_SPEC.md` §14.12(b)): the other endpoint of every deleted
+   *  `integrations` row, for its `product:` and `pair:` purge. */
+  integrationPartnerSlugs: string[];
   /**
    * AECI-2221: vendors whose reach the retract moves, for the `vendor:` purge. Their
    * pages render the integration count and the product list.
@@ -741,6 +766,7 @@ export function parseFootprint(row: RawFootprintRow): RetractFootprint {
     productAudiences: row.product_audiences,
     productPhases: row.product_phases,
     productTrades: row.product_trades,
+    productDataObjects: row.product_data_objects ?? 0,
     productExtensions: row.product_extensions,
     categorySlugs: splitConcat(row.category_slugs),
     audienceSlugs: splitConcat(row.audience_slugs),
@@ -751,6 +777,7 @@ export function parseFootprint(row: RawFootprintRow): RetractFootprint {
       return { a, b, connector };
     }),
     vendorSlugs: splitConcat(row.vendor_slugs ?? null),
+    integrationPartnerSlugs: splitConcat(row.integration_partner_slugs ?? null),
   };
 }
 
@@ -882,6 +909,9 @@ export interface ProductDeleteArgs {
   /** AECI-1613: whether `review_updates` exists on the target tier (migration 0108).
    *  Defaults to true; the CLI passes its {@link REVIEW_UPDATES_TABLE_SQL}. */
   reviewUpdatesTable?: boolean;
+  /** AECI-2343: whether `product_data_objects` exists on the target tier (migration
+   *  0147). Defaults to true; the CLI passes its {@link PRODUCT_DATA_OBJECTS_TABLE_SQL}. */
+  productDataObjectsTable?: boolean;
   /** AECI-929: whether `page_views` has migration 0067's pair columns on the target
    *  tier. Defaults to true; the CLI passes its {@link PAGE_VIEWS_DDL_SQL} probe. */
   pageViewPairColumns?: boolean;
@@ -1028,6 +1058,7 @@ function productTombstone(args: ProductDeleteArgs, guard: string): string {
       product_audiences: f.productAudiences,
       product_phases: f.productPhases,
       product_trades: f.productTrades,
+      product_data_objects: f.productDataObjects,
       product_extensions: f.productExtensions,
       integrations: f.integrations,
       evidenced_pairs: f.evidencedPairs,
@@ -1479,6 +1510,7 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
   const claimOwnerAnswersTable = args.claimOwnerAnswersTable ?? true;
   const claimAeciCorrectionsTable = args.claimAeciCorrectionsTable ?? true;
   const pageViewPairColumns = args.pageViewPairColumns ?? true;
+  const productDataObjectsTable = args.productDataObjectsTable ?? true;
   // AECI-1088 review: the vendor-held refusal, re-checked at write time. The CLI
   // refused on the footprint, but a claim can land between that read and `--apply`.
   // Every edge the plan deletes (or detaches, for `powered_by`) is in scope, pairs
@@ -1700,6 +1732,10 @@ export function buildDeleteStatements(args: ProductDeleteArgs): string[] {
     `DELETE FROM "product_audiences" WHERE "product_id" = ${p};`,
     `DELETE FROM "product_phases" WHERE "product_id" = ${p};`,
     `DELETE FROM "product_trades" WHERE "product_id" = ${p};`,
+    // AECI-2343: a module's or platform's data list goes with the product.
+    ...(productDataObjectsTable
+      ? [`DELETE FROM "product_data_objects" WHERE "product_id" = ${p};`]
+      : []),
     `DELETE FROM "product_vendors" WHERE "product_id" = ${p};`,
     `DELETE FROM "product_extensions" WHERE "product_id" = ${p} OR "host_product_id" = ${p};`,
     // AECI-1350: take every license off the product explicitly, never by the FK's SET
@@ -1738,6 +1774,8 @@ export function taxonomyRecountStatements(): string[] {
  * the product detail page (`product:<slug>`), the products index (`index:products`),
  * and each browse page the product appeared on (`category|audience|phase|trade:<slug>`,
  * plus `index:trades` when it carried any trade — `CACHE_STRATEGY.md`).
+ * AECI-2343: `product:` for the other endpoint of every deleted `integrations` row, and
+ * that row's pair page (`STAGE_1_5_SPEC.md` §14.12(b), both endpoint tags per writer).
  * AECI-2221: `vendor:` for every vendor in the AECI-2193 reach-stamp scope, because
  * each of their pages shows an integration count the retract moves, and the
  * retracted product's own vendor lists the product.
@@ -1754,6 +1792,12 @@ export function buildCacheTagsForProduct(slug: string, footprint: RetractFootpri
     tags.push(`product:${pair.a}`, `product:${pair.b}`, `product:${pair.connector}`);
   }
   for (const s of footprint.vendorSlugs) tags.push(`vendor:${s}`);
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.12(b)): both endpoints of every deleted
+  // integration, and its pair page. The other endpoint's page lists the row, and a
+  // module page shows a platform's rows through the platform's family tags.
+  for (const partner of footprint.integrationPartnerSlugs) {
+    tags.push(`product:${partner}`, pairCacheTag(slug, partner));
+  }
   return [...new Set(tags)];
 }
 
@@ -1786,6 +1830,7 @@ export function formatFootprintReport(product: ProductRow, footprint: RetractFoo
     ['product_audiences', footprint.productAudiences],
     ['product_phases', footprint.productPhases],
     ['product_trades', footprint.productTrades],
+    ['product_data_objects', footprint.productDataObjects],
     ['product_extensions', footprint.productExtensions],
   ];
   const lines = [

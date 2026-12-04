@@ -235,6 +235,7 @@ Per-detail hydration rules:
 | `ProductDetail` | `integrations_as_connector` | `PoweredIntegrationItem[]` (= `IntegrationListItem` + `data_object_slugs`) — edges this product **powers** as the mechanism (Stage 1.5 Addendum B), whether or not it is also an endpoint. There is no `context_direction`: this bucket serves the powered view, whose pair rows exclude the page product. **The list is raw (Stage 1.5 §13.4(2), AECI-2051).** A Convention-A self-reference, a row whose `powered_by` is one of its own endpoints, is in this list AND in `integrations_as_source` or `integrations_as_target`, with the same `id`. The server does not drop it. A reader that renders or counts pairs drops rows where the page product is an endpoint (`groupPoweredIntegrations`, `countListedIntegrationRows`). A reader that counts reach keeps them (`connectedProductCount`, and the connector hero wheel, which shows the same set through `connectedProducts`). `direction` is claims-aware (QA pass on AECI-2035): the public flows' direction, else the stored one. `data_object_slugs` (AECI-1080) means what it means on `ProductIntegrationItem`, on both arms (`integrations` and `connector_evidenced_pairs`). The hub unions it per collapsed pair row. `/api/integrations` does not carry it. |
 | `ProductDetail` | `related_products` | `ProductListItem[]` |
 | `ProductDetail` | `extension_of` / `extensions` | `ProductListItem[]`, both defaulted to `[]` (AECI-710 / `STAGE_1_5_SPEC.md` §13.3b). `extension_of` is the hosts this product is built **within**; `extensions` is the products built within it. Read from `product_extensions` by `productExtensionQueries` (`apps/api/src/lib/product-extensions.ts`), two statements of the detail read's one `db.batch` (AECI-1507), each sorted by `textAsc(name)` then `id`, unbounded. **Not integrations**: never in `integrations_as_*`, never in `integration_count`, never a §13.5 lockstep site. |
+| `ProductDetail` | `module_of`, `modules`, `sibling_module_slugs`, `data_objects_held`, `platform_shared_data_objects`, `integrations_through_platform` | The `module` relation (AECI-2344, `STAGE_1_5_SPEC.md` §14.9). Every field is defaulted, so an older client parses a newer payload and the reverse. `module_of` is `ProductListItem \| null`: the platform, or `null` when the product is no module or its platform is hidden (a hidden platform is no family). `modules` is `ProductListItem[]`, A to Z by `textAsc(name)` then `id`. `sibling_module_slugs` is `string[]`, the platform's other visible modules, for cache tags only: the API response cache tags each one as `product:{slug}` (`PRODUCT_SLUG_LISTS` in `apps/api/src/lib/api-cache.ts`). `data_objects_held` is `{ slug, name }[]` in vocabulary `display_order`: on a module its stored list minus the platform's (§14.5), on a platform its own list, `[]` for a product in no family. `platform_shared_data_objects` is the platform's list, on a module only. `integrations_through_platform` is `SharedIntegrationItem[]` (= `ProductIntegrationItem` + `filed_on: ProductLink`): rows filed on the platform or a sibling that move data the module holds, minus a row whose partner has a direct row here, by partner name (`compareText`) then `id`. Every relative field reads from `filed_on`. Built by `productModuleQueries` and `toProductModuleFields` (`apps/api/src/lib/product-module-read.ts`): six statements of the detail read's one `db.batch` (AECI-1507), the family as `IN (subquery)`, never a compound SELECT. The match and hide rules are `matchPlatformSharedRows` (`apps/api/src/lib/platform-shared-rows.ts`), shared with the vendor warning (§14.7b). AECi's value hides mask a shared row, and its corrections ride on it, as for a direct row (the corrections and hides keys both widen to the family). **Not integrations of this product:** the lane is in no count, never in `integration_count`, `wheel_marks` or a §13.5 lockstep site (§14.11). Since AECI-2343, `extension_of` / `extensions` read `kind = 'extension'` rows only (§14.3), so a module never renders as "Built within". |
 | `VendorDetail` | `products` | `ProductListItem[]`, sorted A to Z by name (`compareText`, case-insensitive) then `id`, in `toVendorDetail` (AECI-1242). The junction relation cannot `ORDER BY` the product name. |
 | `IntegrationDetail` | `source` / `target` | `ProductLink` |
 | `IntegrationDetail` | `built_by_vendor` | `VendorLink \| null` |
@@ -280,6 +281,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `CATALOG_REVIEW_MANAGED` | 409 | The inverse of `CATALOG_VENDOR_MANAGED` (AECI-724). A mapping edit (`PATCH /api/admin/connector-stub-mappings/:id` or `PATCH /api/vendor/connector-stub-mappings/:id`) addressed a catalogue whose `managed_by` is still `review`, so the review-app sync authors it and its next page would overwrite the edit. Nothing is written. Re-checked inside the batch by a sentinel, so a lane reclaimed mid-request also answers this. Resolved only by an operator handing the catalogue over through `PATCH /api/admin/connector-catalogs/:id` |
 | `CONNECTOR_KIND_NOT_CONNECTOR` | 409 | `PATCH /api/admin/products/:id/connector-kind` (AECI-2036) named an `application` product. Only a `connector` or `hybrid` product carries a kind. `details.product_role` names the product's role. Nothing is written. Also answered when a promote moved the product to `application` between the read and the batch: a sentinel aborts the batch |
 | `SYNC_FACTS_NOT_SYNC_SERVICE` | 409 | `PATCH /api/admin/products/:id/sync-facts` (AECI-2046) named a product that is not a Sync Service (`isSyncService`): an `application`, an Integration platform or a connector with no kind. `details` carries `product_role` and `connector_kind`. Nothing is written. Also answered when the kind or role changed between the read and the batch: a sentinel aborts the batch |
+| `MODULE_LINK_REFUSED` | 409 | `PUT /api/admin/products/:id/module-of` (AECI-2343, `STAGE_1_5_SPEC.md` §14.7a) failed one of promote's module-link checks. `details.reason` is one of `platform_not_found` (no such product, or a hidden one), `self`, `platform_is_module`, `product_has_modules` or `pair_is_extension` (the pair already holds an extension row). Nothing is written. Also answered when the link would nest after a write between the read and the batch: a sentinel aborts the batch |
 | `CONNECTOR_KIND_SUBSCRIBED` | 409 | `PATCH /api/admin/products/:id/connector-kind` (AECI-2044) would take a product that holds a live subscription (any vendor's) from a kind that can hold one to a kind that cannot: a Sync Service to Integration platform or blank. Nothing is written. Move or end the subscription first. A sentinel in the batch answers the same when a subscription lands after the read. |
 | `MAPPING_CONFLICT` | 409 | A mapping edit would collide with another row on the same listing (AECI-724): the same product twice (`connector_stub_mappings_pair_idx`), or a second listing-level decision (`connector_stub_mappings_decision_idx`). Nothing is written. Edit the other row instead |
 | `CATALOG_VENDOR_MANAGED` | 409 | The connector catalogue a promote page addresses is **vendor-managed** on AECi, so the review lane is frozen for it and the page was not written (AECI-720). Raised from `planConnectorCatalogPage` before any statement is built, so nothing at all is committed — no rows, no `promote_jobs` ledger row, no `audit_log` row — and it reaches the caller on the job poll, not the kick-off. Re-checked inside the page's batch by a sentinel (AECI-1084), so a catalogue flipped to `vendor` between plan and commit also answers this, with the whole batch rolled back. **Not re-sendable**, which is precisely why it is an error and not a `skipped[]` entry: every connector skip kind means "this could not be resolved *yet*". A catalogue returns to review authorship only through `PATCH /api/admin/connector-catalogs/:id` |
@@ -365,6 +367,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `INTEGRATION_CLAIMED_DURING_PROMOTE` | 409 | Promote job error only (`GET /api/promote/jobs/:id`). An integration in the bundle was claimed after the promote planned its write and before it committed. Nothing was written; re-push with a new `jobId` (`REVIEW_APP_PROMOTE_API.md` §4b) |
 | `CONTEST_CHANGED_DURING_PROMOTE` | 409 | Promote job error only. A contest on an edge the bundle moves between `integrations` and `connector_evidenced_pairs` was filed, withdrawn or decided after the promote planned the move and before it committed. Nothing was written; re-push with a new `jobId`, and the re-push re-anchors the contests as they now stand (AECI-1110, `REVIEW_APP_PROMOTE_API.md` §3.4a) |
 | `THREAD_CHANGED_DURING_PROMOTE` | 409 | Promote job error only, product and connector-catalog arms. A private row thread on an edge the bundle moves into `connector_evidenced_pairs` or makes connector-powered in place (AECI-1541), or on a claim the push deletes, opened or closed after the promote planned the batch and before it committed. Nothing was written; re-push with a new `jobId`, and the re-push closes the threads as they now stand (AECI-1536, `REVIEW_APP_PROMOTE_API.md` §3.4a) |
+| `MODULE_LINK_CHANGED_DURING_PROMOTE` | 409 | Promote job error only (AECI-2343, `STAGE_1_5_SPEC.md` §14.6). The platform the bundle links a module to became a module, or the product gained a module, after the promote planned the link and before it committed. The nesting sentinel rolled the whole batch back. Nothing was written; re-push with a new `jobId`, and the link is refused into `skipped[]` |
 | `VENDOR_OWNED_DURING_PROMOTE` | 409 | Promote job error only (`GET /api/promote/jobs/:id`, AECI-1415). A vendor the plan treated as unowned and writes, or a product at either end of a written edge, became owned (claim approval or seat provision) after AECi planned the write and before it committed. Since AECI-2041 also: the connector of a Sync Service pair written on an owned endpoint stopped being a Sync Service (role or kind) before commit. The whole batch rolled back. Re-push with a new `jobId` and the fence skips those rows (§6.12) |
 | `PRODUCT_PROPOSED_DURING_PROMOTE` | 409 | Promote job error only (`GET /api/promote/jobs/:id`, AECI-1416). Another promote stored a proposal for the same new product `ref` after AECi planned this one and before it committed (the unique index on `product_proposals.ref`). The whole batch rolled back. Re-push with a new `jobId` and the plan refuses the `ref` as already sent (§6.12, `REVIEW_APP_PROMOTE_API.md` §4a) |
 | `VENDOR_RETURNED_DURING_PROMOTE` | 409 | Promote job error only (AECI-1416). The vendor a new product was being proposed to stopped owning its records (the admin return) after AECi planned the proposal and before it committed. The whole batch rolled back. Re-push with a new `jobId` and the product is created normally (`REVIEW_APP_PROMOTE_API.md` §4a) |
@@ -3761,6 +3764,43 @@ in the next 08:00 UTC sync. An unchanged value or a refused write syncs nothing.
 vendor notice and no review-app mirror message: the kind is AECi's classification and the
 review app does not carry it. Promote never writes or clears the column
 (`REVIEW_APP_PROMOTE_API.md`).
+
+#### `PUT /api/admin/products/:id/module-of` (AECI-2343)
+
+Sets or clears the platform a product is a module of, "Part of {platform}"
+(`STAGE_1_5_SPEC.md` §14.7a, ruling 3 on AECI-2340). AECi owns the link, and promote cannot write
+a record its vendor owns, so this is AECi's direct write. No admin screen drives it yet. Behind
+`requireAdmin()`, then `rateLimit('write')`. Source:
+`packages/shared/src/api/product-relations.ts`; handler `apps/api/src/routes/admin-module-of.ts`.
+
+```typescript
+export const AdminSetModuleOfSchema = z
+  .object({ platform_product_id: z.string().uuid().nullable() })  // null clears it
+  .strict();
+export const AdminSetModuleOfResponseSchema = z.object({
+  id: z.string().uuid(),
+  platform_product_id: z.string().uuid().nullable(),
+  changed: z.boolean(),   // false: the link was already as asked; nothing written or purged
+});
+```
+
+| Order | Check | Answer |
+|---|---|---|
+| 1 | Body | `400 VALIDATION_FAILED`: not a UUID or `null`, a missing key or an extra key |
+| 2 | Product exists | `404 NOT_FOUND` |
+| 3 | Link unchanged | `200 { changed: false }`. No write, no audit row, no purge |
+| 4 | Promote's checks (`moduleLinkRefusal`): the platform exists and is not hidden, is not the product, is not itself a module, and the product has no modules | `409 MODULE_LINK_REFUSED` with `details.reason` |
+| 5 | The pair holds no `extension` row | `409 MODULE_LINK_REFUSED`, `reason: pair_is_extension`. Promote converts such a pair in one push (§14.15) |
+| 6 | One `db.batch`: a nesting sentinel (on a set), the module-row delete, the insert, the audit row | `200 { changed: true }`. A sentinel abort re-reads and answers the 409 of step 4 |
+
+The audit row is `product.module_linked` on a set or a move and `product.module_unlinked` on a
+clear, with `entity_type = 'product'`, before and after `{ moduleOf }`,
+`metadata { source: 'admin-panel', platformId }` (on a clear, the platform it left) and the holder's
+`vendor_id` and plan when a vendor holds the product. Post-commit it purges `product:{slug}` for the
+product, the old platform, the new one and every module of each (§14.12(c)), with
+`source: 'moderation'`, at most `CACHE_PURGE_QUEUE_MAX_TAGS` per message. It leaves the product's
+data-object list as stored, re-indexes nothing (no search record reads the link, §14.11), sends no
+vendor notice and sends no review-app mirror message (the link is not mirrored, §14.4).
 
 #### `PATCH /api/admin/products/:id/sync-facts` (AECI-2046)
 
@@ -10837,6 +10877,8 @@ export const UpdateVendorProductSchema = z
     audience_slugs: termSlugList.optional(),
     phase_slugs: termSlugList.optional(),
     trade_slugs: termSlugList.optional(),      // AECI-665, the fourth facet
+    // AECI-2345: the data a module or platform holds. Max 27, the vocabulary's size
+    data_object_slugs: z.array(termSlug).max(DATA_OBJECT_VOCABULARY_SIZE).optional(),
   })
   .superRefine(/* at least one field must be present */);
 
@@ -10871,6 +10913,7 @@ It is gated on its own **`product.usefulness.edit`** capability rather than `pro
 | `tool_integrations_url`, `api_docs_url` | `product.edit` | Managed |
 | `trade_slugs`, `audience_slugs`, `phase_slugs` | `product.taxonomy.edit` | Managed |
 | `usefulness` | `product.usefulness.edit` | Managed |
+| `data_object_slugs` (AECI-2345) | `product.listing.edit` | every plan |
 
 A body naming any field the tier lacks is refused **whole** — the allowed fields are not applied either. `details.fields` lists every denied field, sorted, and `details.capability` is the first one's.
 
@@ -10884,6 +10927,104 @@ Two consequences that do **not** follow the sibling pattern:
 - **The picker is unfiltered by the publication floor.** `GET /api/taxonomy → trades` returns every seeded term; the floor gates the SEO surfaces, not tagging. Hiding a sub-floor trade from the picker would make it permanently unreachable, since a vendor tagging it is precisely how it reaches the floor.
 
 Errors: `NOT_FOUND` (unknown id **or** a product owned by another vendor — deliberately indistinguishable), `VALIDATION_FAILED` (empty body, unknown taxonomy slug, malformed URL/slug), `MALFORMED_REQUEST`, `ENTITLEMENT_REQUIRED` (403 — the tier lacks the capability of at least one sent field, per the table above; `details.fields` names every denied field and nothing is written; a denied facet carrying an unknown slug still answers 403, not 400), `RATE_LIMITED` (429 — AECI-773 `write` burst cap, `Retry-After: 60`; this write purges cache tags post-commit, so an unbounded loop here is an edge-cache purge loop). **`ENTITLEMENT_REQUIRED` is raised only after ownership settles**, so a non-owner still gets the flat 404.
+
+**`data_object_slugs` (AECI-2345, `STAGE_1_5_SPEC.md` §14.7)** is the data a module or a platform
+holds: a module's own data, or the data a platform shares with every product on it (§14.5). It
+decides which platform integrations show on a module's page, in the "Through {platform}" lane.
+
+- **Full replacement.** Absent leaves the list alone. `[]` clears it. Capped at
+  `DATA_OBJECT_VOCABULARY_SIZE`, the closed vocabulary's term count, pinned to
+  `docs/data-object-vocabulary.json` by `product-relations.spec.ts` in `@aeci/shared`.
+- **Find-only, by slug then alias,** with promote's resolver (`planDataObjectList` in
+  `apps/api/src/lib/product-relations.ts`), so both writers store the same term.
+- **Three refusals,** each `400 VALIDATION_FAILED` with `field: 'data_object_slugs'` and
+  `details.reason`, checked after ownership and the field gate and before the batch, in this
+  order:
+
+  | `details.reason` | When | `details.slugs` |
+  |---|---|---|
+  | `no_family` | The product is not a module and has no modules, so it carries no list. One exception: `[]` while a list is still stored, left over from an unlink, clears it (orchestrator ruling on AECI-2345) | absent |
+  | `unknown` | A value matches no vocabulary slug or alias | the misses, sorted |
+  | `platform_wide` | On a module, a term its platform's list holds (§14.5). A platform's own list has no such check | the values, sorted |
+
+- **One-way fence.** Sending the field sets `products.data_objects_source = 'vendor'`, even when
+  the set is unchanged, as a `usefulness` save does. Promote then stops writing the list
+  (`REVIEW_APP_PROMOTE_API.md`, `preserved[]` with `kind: 'data_objects'`). Nothing clears it.
+- **Edit stamp.** `products.data_objects_edited_at` moves only when the set changed (the AECI-1614
+  rule). The public caption reads it (AECI-2344).
+- **One batch.** The delete and `INSERT … SELECT` (`dataObjectsReplaceStmts`, unfenced), the column
+  patch and the `product.updated` audit row commit together. The audit row carries
+  `data_object_slugs` in `before_state` and `after_state` as sorted slug arrays, beside
+  `dataObjectsSource`.
+- **After commit.** The purge is the route's usual set, which includes `product:{slug}` (§14.12(c)).
+  The ownership mirror (ADR 0044) re-sends an owned record, whose v2 product content carries
+  `dataObjects`. No search record, count or sitemap reads the list (§14.11, §14.13).
+- **Not lockable yet.** AECi's field-correction lock (AECI-1382) does not cover the list. §14.7
+  says it joins the facet lock. That is not built (AECI-2353). See `STAGE_1_5_SPEC.md` §14.7, "As built".
+- **The link is read-only.** No route lets a vendor set or clear the module link. AECi sets it with
+  `PUT /api/admin/products/:id/module-of`. The vendor asks for a change through the
+  correction drawer.
+
+`VendorProduct` (on `GET /api/vendor/me` and this route's echo) carries four read fields for the
+Data tab, all defaulted so an older payload parses. Names follow `ProductDetail` (§14.9):
+
+| Field | Shape | Meaning |
+|---|---|---|
+| `data_object_slugs` | `string[]`, default `[]` | The stored list, in vocabulary `display_order` |
+| `module_of` | `{ id, slug, name } \| null`, default `null` | The platform this product is a module of |
+| `modules` | `{ id, slug, name }[]`, default `[]` | This product's modules, A to Z by `textAsc`, then `id` |
+| `platform_shared_data_objects` | `{ slug, name }[]`, default `[]` | On a module, the platform's own list, in `display_order` |
+
+All four come from one `db.batch` of three reads per 40 products (`loadVendorProductRelations`).
+A related product is listed only when the public page would show it (`visibleProductWhere`) or the
+calling vendor owns it (security review on AECI-2345). A dropped platform takes
+`platform_shared_data_objects` with it. The PATCH checks still read the hidden relation, and a
+`platform_wide` refusal then says "the platform" rather than its name.
+
+#### `GET /api/vendor/products/:id/shared-integrations` (AECI-2345)
+
+The "Through {platform}" lane of a module the vendor owns, the rows a direct row hid, and a
+preview of a staged data list (`STAGE_1_5_SPEC.md` §14.7b). Behind `requireVendor()`, then
+ownership (`404` for a product the vendor does not own, before the query is read). A read, so
+never rate-limited, and outside the `GET /api/vendor/updates` cursor: the portal reads it when the
+Data tab mounts, after a save, and for each staged list. Source:
+`packages/shared/src/api/product-relations.ts`; handler `apps/api/src/routes/vendor-shared-integrations.ts`.
+
+```typescript
+// Query: ?data_object_slugs=a,b  (optional; absent = no preview; empty = preview of clearing)
+export const VendorSharedRowSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().min(1),
+  filed_on: VendorRelatedProductSchema,      // the platform or a sibling
+  partner: VendorRelatedProductSchema,
+  data_objects: z.array(DataObjectTermRefSchema), // the held terms it matched on
+});
+export const VendorSharedIntegrationsResponseSchema = z.object({
+  platform: VendorRelatedProductSchema.nullable(), // null: not a module of a visible platform
+  shown: z.array(VendorSharedRowSchema),           // the lane, as the public page shows it
+  hidden: z.array(VendorSharedRowSchema.extend({ hidden_by_integration_id: z.string().uuid() })),
+  preview: z.object({
+    data_object_slugs: z.array(z.string()),        // the staged effective list, sorted
+    added: z.array(VendorSharedRowSchema),         // would join the lane
+    removed: z.array(VendorSharedRowSchema),       // would leave it
+  }).nullable(),
+});
+```
+
+- **One match.** The candidates come from the lane's own SQL (`platformSharedCandidateQueries`) and
+  the decision from `matchPlatformSharedRows`, the function product detail uses. The portal and the
+  public page cannot disagree.
+- **Two waves.** The first `db.batch` reads the family, both lists and the module's direct rows in
+  both delivered-tier tables (ids only). The second reads the candidates on every term the stored
+  or staged list holds, at most the vocabulary's size in bound parameters.
+- **Effective lists.** Both the stored and the staged list lose the platform's terms first (§14.5),
+  so a staged platform-wide term is dropped, not refused.
+- **Refusals.** `400 VALIDATION_FAILED`, `field: 'data_object_slugs'`: a value that is not a slug,
+  more than 100 values, or (`details.reason: 'unknown'`, `details.slugs`) a slug the vocabulary
+  does not hold.
+- **What it may name.** Only products the public page shows: the lane SQL keeps live rows with no
+  hidden endpoint, and a hidden platform is no family, so the answer is `platform: null`.
+- **Nothing is written,** and nothing is stored, notified or emailed (§14.7b).
 
 #### "Looks right": `POST /api/vendor/profile/review`, `POST /api/vendor/products/:id/review`, `POST /api/vendor/products/:id/integrations/review`
 

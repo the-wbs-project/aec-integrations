@@ -11,6 +11,11 @@ import { ProductSummarySchema } from './summary';
 import { ConnectorKindSchema } from './connector-kind-schema';
 import { ConnectorManagedBySchema } from './admin-connector-catalogs';
 import { COMPANY_SIZE_BANDS, FUNDING_STAGES, OWNERSHIP_TYPES } from './company-fact-vocabularies';
+import {
+  DATA_OBJECT_VOCABULARY_SIZE,
+  DataObjectTermRefSchema,
+  VendorRelatedProductSchema,
+} from './product-relations';
 
 /**
  * Vendor-portal contracts (`/api/vendor/*`, AECI-520 / Stage 2), behind the
@@ -271,6 +276,18 @@ export const VendorProductSchema = z.object({
   // for most products, never missing data.
   trade_slugs: z.array(z.string()),
 
+  // AECI-2345 (`STAGE_1_5_SPEC.md` §14.7). The data list as stored, in vocabulary
+  // `display_order`, under its PATCH key. Only a module or a platform carries one. The
+  // three relation fields beside it take their names from `ProductDetail` (§14.9) and
+  // are read-only here: AECi sets the link (ruling 3 on AECI-2340). `module_of` is the
+  // platform this product is part of; `modules` this product's modules, A to Z;
+  // `platform_shared_data_objects` the platform's own list on a module, which the
+  // module's picker leaves out (§14.5). All defaulted so an older payload still parses.
+  data_object_slugs: z.array(z.string()).default([]),
+  module_of: VendorRelatedProductSchema.nullable().default(null),
+  modules: z.array(VendorRelatedProductSchema).default([]),
+  platform_shared_data_objects: z.array(DataObjectTermRefSchema).default([]),
+
   product_role: z.string(),
   // AECI-2036 (`STAGE_1_5_SPEC.md` §13.13): AECi's classification of this connector,
   // read-only for the vendor. `null` is unclassified, and always `null` on an
@@ -487,6 +504,12 @@ export const UpdateVendorProductSchema = z
     // reversible, and challenging a suspicious change is a review workflow we
     // have chosen not to build yet.
     trade_slugs: termSlugList.optional(),
+    // AECI-2345 (`STAGE_1_5_SPEC.md` §14.7). The data a module or a platform holds: the
+    // FULL list, find-only against the closed `data_object` vocabulary, capped at the
+    // vocabulary's size because a platform may hold most of it. On the Free plan
+    // (`product.listing.edit`): it says what the product holds, which is accuracy, not
+    // promotion. The first write fences promote off the list (`data_objects_source`).
+    data_object_slugs: z.array(termSlug).max(DATA_OBJECT_VOCABULARY_SIZE).optional(),
   })
   .superRefine((value, ctx) => {
     if (Object.keys(value).length === 0) {

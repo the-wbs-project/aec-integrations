@@ -129,6 +129,23 @@ export function showsCatalogTab(product: CatalogueProductFields): boolean {
   return catalogueHandedToVendor(product);
 }
 
+/** The product fields the family rule reads (AECI-2345). Optional, so a partial value
+ *  reads as "no family", the closed answer. */
+export interface ProductFamilyFields {
+  readonly module_of?: unknown;
+  readonly modules?: readonly unknown[] | null;
+  readonly data_object_slugs?: readonly string[] | null;
+}
+
+/**
+ * Is this product in a platform family (`STAGE_1_5_SPEC.md` §14.2): a module, or a
+ * platform with modules? Only such a product carries a data list (§14.4), so only it
+ * shows the Data tab. The API refuses the list on any other with `no_family`.
+ */
+export function hasProductFamily(product: ProductFamilyFields): boolean {
+  return product.module_of != null || (product.modules?.length ?? 0) > 0;
+}
+
 /**
  * Is this the connector catalogue-maintenance seat (`STAGE_2_SPEC.md` §8.9, AECI-724)?
  *
@@ -162,4 +179,13 @@ export function vendorIsCatalogueSeat(store: VendorPortalStore): Signal<boolean>
     const me = store.me();
     return me ? isCatalogueSeat(me.entitlement.status, me.products) : false;
   });
+}
+
+/**
+ * Does the product row show the Data tab (AECI-2345)? On a product in a family
+ * ({@link hasProductFamily}), and on one that still stores a list an unlink left
+ * behind, so its vendor can clear it.
+ */
+export function showsDataTab(product: ProductFamilyFields): boolean {
+  return hasProductFamily(product) || (product.data_object_slugs?.length ?? 0) > 0;
 }

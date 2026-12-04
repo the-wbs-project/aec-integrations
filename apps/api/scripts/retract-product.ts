@@ -98,6 +98,7 @@ import {
   VENDOR_LINKS_TABLE_SQL,
   REVIEW_RESPONSES_TABLE_SQL,
   REVIEW_UPDATES_TABLE_SQL,
+  PRODUCT_DATA_OBJECTS_TABLE_SQL,
   CLAIM_THREADS_TABLE_SQL,
   CLAIM_OWNER_ANSWERS_TABLE_SQL,
   CLAIM_AECI_CORRECTIONS_TABLE_SQL,
@@ -408,6 +409,9 @@ export async function main(argv: string[]): Promise<number> {
   // AECI-1613: the same for migration 0108's reviewer-update table.
   const reviewUpdatesTable =
     (runD1<{ name: string }>(target, REVIEW_UPDATES_TABLE_SQL)[0]?.results.length ?? 0) > 0;
+  // AECI-2343: the same for migration 0147's data-object list table.
+  const productDataObjectsTable =
+    (runD1<{ name: string }>(target, PRODUCT_DATA_OBJECTS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
   // AECI-1536: the same for migration 0100's private-thread table.
   const claimThreadsTable =
     (runD1<{ name: string }>(target, CLAIM_THREADS_TABLE_SQL)[0]?.results.length ?? 0) > 0;
@@ -445,6 +449,7 @@ export async function main(argv: string[]): Promise<number> {
       reviewResponsesTable,
       pageViewPairColumns,
       licensesTable,
+      productDataObjectsTable,
     }),
   )[0]?.results[0];
   if (!rawFootprint) {
@@ -550,6 +555,7 @@ export async function main(argv: string[]): Promise<number> {
     vendorLinksTable,
     reviewResponsesTable,
     reviewUpdatesTable,
+    productDataObjectsTable,
     pageViewPairColumns,
     vendorHeldColumns,
     vendorHeldPairColumns,

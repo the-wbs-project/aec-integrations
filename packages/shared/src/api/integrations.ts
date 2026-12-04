@@ -268,6 +268,24 @@ export const ProductIntegrationItemSchema = IntegrationListItemSchema.extend({
 export type ProductIntegrationItem = z.infer<typeof ProductIntegrationItemSchema>;
 
 /**
+ * A row of a module page's "Through {platform}" lane (`STAGE_1_5_SPEC.md` §14.8, §14.9):
+ * an integration filed on the module's platform, or on a sibling module, that moves
+ * data the module holds. The product-detail embed plus `filed_on`, the record the row
+ * is filed on. **Every relative field takes `filed_on` as its context, never the page
+ * product:** `context_direction`, the partner (the endpoint that is not `filed_on`),
+ * `partner_categories` and `partner_vendor_name`. The row links to the pair page of
+ * `filed_on` and the partner (ruling 11). No pair page is added.
+ *
+ * Outside every count (§14.11): the lane's count is the array's length, shown on the
+ * lane card only.
+ */
+export const SharedIntegrationItemSchema = ProductIntegrationItemSchema.extend({
+  filed_on: ProductLinkSchema,
+});
+
+export type SharedIntegrationItem = z.infer<typeof SharedIntegrationItemSchema>;
+
+/**
  * Product-detail embed of an edge the page product POWERS as the connector: the
  * rows in `ProductDetail.integrations_as_connector` (Stage 1.5 Addendum B). The
  * bare list item plus `data_object_slugs` only (AECI-1080). No

@@ -46,6 +46,10 @@ export const ApiErrorCode = {
   // Sync Service (`isSyncService`). Only a Sync Service carries the three curated facts
   // (409). Nothing is written. `details` names the role and the kind the product has.
   SYNC_FACTS_NOT_SYNC_SERVICE: 'SYNC_FACTS_NOT_SYNC_SERVICE',
+  // AECI-2343: `PUT /api/admin/products/:id/module-of` (`STAGE_1_5_SPEC.md` §14.7a) was
+  // refused by one of promote's module-link checks (409). Nothing is written.
+  // `details.reason` is one of `MODULE_LINK_REFUSAL_REASONS`.
+  MODULE_LINK_REFUSED: 'MODULE_LINK_REFUSED',
   INVALID_STATE_TRANSITION: 'INVALID_STATE_TRANSITION',
   // AECI-1203: `PATCH /api/admin/reviews/:id` lost a race with another moderator.
   // Both passed the pending check, the other batch committed first, and this one
@@ -293,6 +297,10 @@ export const ApiErrorCode = {
   // `connector_evidenced_pairs` was opened or closed after the plan read and before the
   // batch. The batch rolls back; re-push and the move closes the threads as they stand.
   THREAD_CHANGED_DURING_PROMOTE: 'THREAD_CHANGED_DURING_PROMOTE',
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.6): the platform a promote was linking a module to
+  // became a module, or the product gained a module, after the plan read and before the
+  // batch. The nesting sentinel rolls the batch back; re-push and the link is refused.
+  MODULE_LINK_CHANGED_DURING_PROMOTE: 'MODULE_LINK_CHANGED_DURING_PROMOTE',
   // AECI-1415 (ADR 0042): a vendor this promote planned as unowned became owned (a
   // claim approval or seat provision stamped `vendors.owned_at`) after the plan read
   // and before the batch. The batch rolls back; re-push and the ownership fence skips

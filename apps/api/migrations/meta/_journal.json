@@ -1030,6 +1030,13 @@
       "when": 1796263378110,
       "tag": "0146_mixed_squirrel_girl",
       "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "6",
+      "when": 1796288469293,
+      "tag": "0147_product_relations",
+      "breakpoints": true
     }
   ]
 }

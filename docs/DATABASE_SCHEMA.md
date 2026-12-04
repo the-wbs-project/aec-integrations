@@ -330,6 +330,7 @@ create table products (
   -- Narrative content
   usefulness text, -- JSON: slug-based {audiences,phases} narrative; shape in API_CONTRACTS §5.1
   usefulness_source text, -- NULL: promote-owned; vendor/admin: locally managed (AECI-963)
+  data_objects_source text, -- AECI-2343 (0147): the product_data_objects fence, as usefulness_source. Bare ADD COLUMN, no CHECK
   vendor_authored_hashes text, -- AECI-1912 (0144): JSON {column: sha256 of the value a vendor last saved}. Bare ADD COLUMN, no CHECK
 
   -- Classification
@@ -426,6 +427,7 @@ Not indexed: it is read with the row, never filtered on.
 | `profile_edited_at` | a vendor write changes `website` or the set of categories | as `description_edited_at` |
 | `usefulness_edited_at` | a vendor write changes `usefulness` | return to AECi, only while `usefulness_source` is NULL (a proposal accept). A set source is one-way (ADR 0033) |
 | `managed_edited_at` | a vendor write changes `tool_integrations_url` or `api_docs_url`, or the set of trades, audiences or phases | as `description_edited_at` |
+| `data_objects_edited_at` | AECI-2343 (0147, `STAGE_1_5_SPEC.md` §14.4): a vendor write changes the data-object list (AECI-2345), or a proposal accept writes one | return to AECi, only while `data_objects_source` is NULL, as `usefulness_edited_at` |
 | `managed_ended_at` | the product loses its last live license: an end, or an early unassign, which dates it at the unassign | a live license reaches it |
 
 A stamp moves only on a real change, so an unchanged resend leaves it. The vendor writers are `PATCH /api/vendor/products/:id` and the shared product insert behind the owner's create and a proposal accept. AECi corrections, including a facet lock's trim of `usefulness`, never stamp. Stamps stay out of the audit before and after, as `updated_at` does. `managed_ended_at` is written by the license builders in the license's own batch (`reconcileManagedMirror`, `lib/license.ts`). It pins `updated_at`, so a plan event never reaches the Algolia watermark or a public sort. A carried product does not move. The §13.4 firewall bars ranking from all four, and `plan_end_mirror_drift` compares the mirror with `licenses`. The backfill is `scripts/ops/2026-11-field-caption-backfill/`.
@@ -1300,26 +1302,89 @@ create index product_vendors_vendor_idx on product_vendors(vendor_id);
 
 ### 6.5 `product_extensions`
 
-For plug-ins and add-ons that extend a host product (e.g. SketchUp extensions, Revit add-ins).
+One product-to-product relation with a kind (`STAGE_1_5_SPEC.md` §14.2). `extension` is a plug-in
+or add-on built within a host (a Revit add-in, §13.3b). `module` is a product that runs on a
+platform's API and tenant ("Part of {platform}", Addendum D, AECI-2343). `member` is specified and
+reserved, and no code writes it.
 
 ```sql
 create table product_extensions (
-  product_id uuid not null references products(id) on delete cascade, -- the extension
-  host_product_id uuid not null references products(id) on delete cascade, -- the host
+  product_id uuid not null references products(id) on delete cascade, -- the child
+  host_product_id uuid not null references products(id) on delete cascade, -- the parent: host or platform
+  kind text not null default 'extension', -- 'extension' | 'module' (AECI-2343, 0147). No CHECK
   constraint product_extensions_differ check (product_id <> host_product_id),
   created_at timestamptz not null default now(),
   primary key (product_id, host_product_id)
 );
 
 create index product_extensions_host_idx on product_extensions(host_product_id);
+-- AECI-2343: one platform per module. Does not limit extension rows.
+create unique index product_extensions_module_key on product_extensions(product_id) where kind = 'module';
 ```
 
-**Writer and readers.** Promote is the only writer: it deletes the product's rows and re-inserts
-the payload's `extensionOf` hosts in the same batch (`REVIEW_APP_PROMOTE_API.md` §3). The public
-reader is product detail (AECI-710, `STAGE_1_5_SPEC.md` §13.3b): `productExtensionQueries` builds
-both directions as two statements of the detail read's one `db.batch` (AECI-1507), using the
-primary key for hosts and `product_extensions_host_idx` for extensions. An extension is **not** an
-integration, so no `integration_count` expression reads this table.
+**`kind` (migration `0147_product_relations.sql`).** A bare `ALTER TABLE … ADD` with the default,
+plus the partial unique index. No recreate, no backfill: every pre-existing row reads `extension`
+through the default. The Drizzle `enum` emits no SQL CHECK and the column must never gain one (a
+CHECK recreates the table, `docs/migrations.md` §0). `PRODUCT_RELATION_KINDS` in
+`packages/shared/src/api/product-relations.ts` is the vocabulary. The primary key stays
+`(product_id, host_product_id)`, so one pair holds one kind. A product may be an extension of one
+parent and a module of another. Nesting is refused by the writers, not by SQL: a module's platform
+is never itself a module, and a product with modules never becomes one.
+
+**Writers.** All of them scope by kind except retraction.
+
+| Writer | What it writes |
+|---|---|
+| Promote (`routes/promote.ts`, `REVIEW_APP_PROMOTE_API.md` §3) | Deletes the product's `kind = 'extension'` rows and re-inserts `extensionOf`. Writes the module row from `moduleOf` separately, only when it changes. The scoped delete is what keeps a module link through every push |
+| Proposal accept (`vendor-proposal-accept.ts`, §8.6f) | Inserts the new product's `extensionOf` hosts (default kind) and its `moduleOf` row |
+| `PUT /api/admin/products/:id/module-of` (`API_CONTRACTS.md`) | Sets or clears one product's module row. AECi's write for an owned record promote refuses |
+| Retraction (`retract-product.ts`) | Deletes every row on either side, of every kind |
+
+The shared checks and statements live in `apps/api/src/lib/product-relations.ts`.
+
+**Readers.** Product detail (AECI-710, `STAGE_1_5_SPEC.md` §13.3b): `productExtensionQueries` builds
+both extension directions as two statements of the detail read's one `db.batch` (AECI-1507), each
+scoped to `kind = 'extension'`, using the primary key for hosts and `product_extensions_host_idx`
+for extensions. The module reads (`module_of`, `modules`, the data lists and the "Through
+{platform}" lane, §14.9) are `productModuleQueries` in `apps/api/src/lib/product-module-read.ts`:
+six statements of the same batch, each scoped to `kind = 'module'` and to a visible platform (AECI-2344).
+The promote purge reads `extensionHostSlugs`: the parents of every kind, plus a module's siblings
+(`CACHE_STRATEGY.md` §3 rule 7). Neither relation is an integration, so no `integration_count`
+expression reads this table.
+
+### 6.5a `product_data_objects`
+
+The data objects a module or a platform holds (`STAGE_1_5_SPEC.md` §14.4, AECI-2343, migration
+`0147_product_relations.sql`). A module's list is the data it holds. A platform's list is the data
+every one of its modules shares (§14.5). A product in no family carries none, and every writer
+refuses one.
+
+```sql
+create table product_data_objects (
+  product_id uuid not null references products(id) on delete cascade,
+  data_object_id uuid not null references taxonomy_data_objects(id) on delete restrict,
+  created_at timestamptz not null default now(),
+  primary key (product_id, data_object_id)
+);
+
+create index product_data_objects_data_object_idx on product_data_objects(data_object_id);
+```
+
+- **The product side cascades,** as every product join does. **The vocabulary side restricts,** as
+  `claims.data_object_id` does, so deleting a term a list names fails loudly instead of emptying
+  the list. `apps/api/src/test/d1.spec.ts` pins both, and the inbound foreign keys of
+  `taxonomy_data_objects`.
+- **The fence.** `products.data_objects_source` (`vendor` | `admin`, nullable, no CHECK) is the
+  `usefulness_source` shape (ADR 0033). NULL means promote owns the list. Non-null means a local
+  editor wrote it, and promote stops writing it. Promote's delete and insert each carry
+  `(SELECT data_objects_source FROM products WHERE id = ?) IS NULL`, so a vendor edit that lands
+  between the plan and the commit still wins. Nothing clears it.
+- **The stamp.** `products.data_objects_edited_at` backs the public caption (§4.5.8 of
+  `STAGE_2_VENDOR_PORTAL_SPEC.md`). See the edit-stamp table under `products`.
+- **Writers.** Promote while the fence is open and the record is not owned. A proposal accept. The
+  vendor PATCH and the AECi facet lock arrive with AECI-2345. Retraction deletes the rows.
+- **The ownership mirror** carries the list as the product content field `dataObjects`
+  (`REVIEW_APP_PROMOTE_API.md` §4d), absent when the list is empty.
 
 ---
 

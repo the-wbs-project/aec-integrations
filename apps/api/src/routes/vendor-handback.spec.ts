@@ -1525,6 +1525,8 @@ describe('the return to AECi clears the edit stamps (AECI-1614)', () => {
       usefulnessEditedAt: STAMP,
       usefulnessSource: 'vendor',
       managedEditedAt: STAMP,
+      dataObjectsEditedAt: STAMP,
+      dataObjectsSource: 'vendor',
     });
   }
 
@@ -1536,8 +1538,17 @@ describe('the return to AECi clears the edit stamps (AECI-1614)', () => {
       profileEditedAt: null,
       managedEditedAt: null,
       usefulnessEditedAt: STAMP,
+      dataObjectsEditedAt: STAMP,
     });
     expect((await integration(I_OWNED)).vendorEditedAt).toBeNull();
+  });
+
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.4): the data list's stamp follows the same rule.
+  it('clears the data list stamp when no source fences it from promote', async () => {
+    await stampEverything();
+    await t.db.update(products).set({ dataObjectsSource: null });
+    await handBack();
+    expect((await product(P_MINE)).dataObjectsEditedAt).toBeNull();
   });
 
   it('clears the usefulness stamp when no source fences it from promote', async () => {

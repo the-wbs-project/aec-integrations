@@ -19,10 +19,10 @@
 export const RANKING_PAGE_PATH = '/docs/trust/how-ranking-works';
 
 /** The version the live page shows. The last of `RANKING_PAGE_KNOWN_VERSIONS`. */
-export const RANKING_PAGE_CURRENT_VERSION = '1.2';
+export const RANKING_PAGE_CURRENT_VERSION = '1.3';
 
 /** Every recorded version, oldest first. */
-export const RANKING_PAGE_KNOWN_VERSIONS: readonly string[] = ['1.0', '1.1', '1.2'];
+export const RANKING_PAGE_KNOWN_VERSIONS: readonly string[] = ['1.0', '1.1', '1.2', '1.3'];
 
 /**
  * The day each version was recorded, as its file's `recorded_on` and the live
@@ -32,13 +32,18 @@ export const RANKING_PAGE_KNOWN_VERSIONS: readonly string[] = ['1.0', '1.1', '1.
 export const RANKING_PAGE_RECORDED_ON: Readonly<Record<string, string>> = {
   '1.0': 'November 16, 2026',
   '1.1': 'November 18, 2026',
-  // AECI-1894: Chris set 1.2's recorded date to November 30, 2026 on 2026-11-28. It is the
-  // day the redesign is promoted to production. If that day moves, change it in four places
-  // together: this entry, the live page's frontmatter `last_updated` and its
-  // `## Versions` line (docs/trust/how-ranking-works.md), and the archive copy's
-  // `recorded_on` (docs/trust/versions/how-ranking-works/v1.2.md). 1.2 stays provisional
-  // in ranking-page-versions.spec.ts (no hash) until Chris approves the final text.
+  // AECI-1894: Chris set 1.2's recorded date to November 30, 2026 on 2026-11-28, the day
+  // the redesign was promoted to production. 1.3 superseded it, and Chris approved
+  // freezing its file on 2026-12-03 (AECI-2346).
   '1.2': 'November 30, 2026',
+  // AECI-2346: the "Through {platform}" group, "Products on {product}" and the "Data it
+  // holds" list (STAGE_1_5_SPEC.md section 14.14). A new version, not a fold into 1.2,
+  // because 1.2 reached production on its recorded date. The date is meant to be the epic
+  // batch's merge to main. If that day moves, change it in four places together: this
+  // entry, the live page's frontmatter `last_updated` and its `## Versions` line
+  // (docs/trust/how-ranking-works.md), and the archive copy's `recorded_on`
+  // (docs/trust/versions/how-ranking-works/v1.3.md).
+  '1.3': 'December 4, 2026',
 };
 
 /** One version's archive page: `/docs/trust/how-ranking-works/v<version>`. */

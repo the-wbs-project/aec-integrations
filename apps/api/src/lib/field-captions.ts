@@ -63,7 +63,7 @@ function managedCaption(
 /** The four product group captions. */
 export function productGroupCaptions(
   input: ProductCaptionInput,
-): Omit<ProductFieldCaptions, 'corrections'> {
+): Omit<ProductFieldCaptions, 'corrections' | 'data_objects'> {
   const name = input.vendorName;
   if (!name) return { description: null, profile: null, usefulness: null, managed: null };
   return {
@@ -80,6 +80,23 @@ export function productGroupCaptions(
       : null,
     managed: managedCaption(name, input.managedEditedAt, input.managedEndedAt),
   };
+}
+
+/**
+ * The "Data it holds" caption (AECI-2344, `STAGE_1_5_SPEC.md` §14.14): a module's or a
+ * platform's data list, from `products.data_objects_edited_at`. Always `updated`: the
+ * list is a Free-plan field (§14.7), so the vendor can always still edit it. `null`
+ * without a vendor write, without a vendor, or while the page shows no list, because a
+ * caption under nothing says nothing. The Terms of Service sentence "Those fields are
+ * marked on the page as maintained by that vendor" stays true through it.
+ */
+export function dataObjectsCaption(input: {
+  vendorName: string | null;
+  shown: boolean;
+  editedAt: string | null;
+}): FieldCaption | null {
+  if (!input.vendorName || !input.shown || !input.editedAt) return null;
+  return { form: 'updated', vendor_names: [input.vendorName], date: input.editedAt };
 }
 
 /** A vote as the row configs load it. `createdAt` and the name are optional so a

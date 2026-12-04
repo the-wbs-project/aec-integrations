@@ -64,6 +64,11 @@ import {
 } from '../lib/field-corrections';
 import { reportMissingVendors, validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { productExtensionQueries } from '../lib/product-extensions';
+import {
+  inModuleFamilyOf,
+  productModuleQueries,
+  withProductModuleFields,
+} from '../lib/product-module-read';
 import { groupVendorResponses, publishedVendorResponsesQuery } from '../lib/review-responses';
 import {
   attachReviewExtras,
@@ -185,6 +190,7 @@ export function createProductDetailHandler(
       .orderBy(desc(reviews.createdAt), asc(reviews.id))
       .limit(EMBED_REVIEWS_PAGE_SIZE);
     const extensionQueries = productExtensionQueries(db, productId);
+    const moduleQueries = productModuleQueries(db, productId);
 
     // One `db.batch`, so one D1 round trip (AECI-1507). Every statement keys on
     // the slug subquery, so none waits on another's result.
@@ -205,6 +211,12 @@ export function createProductDetailHandler(
       integrationHideRows,
       evidencedHideRows,
       vendorHideRows,
+      moduleOfRows,
+      moduleRows,
+      siblingRows,
+      dataObjectRows,
+      sharedAsSourceRows,
+      sharedAsTargetRows,
     ] = await db.batch([
       // `findMany` with `limit: 1`, never `findFirst`: drizzle 0.45's D1 batch maps
       // an empty `findFirst` result as `[undefined]` and throws, so an unknown slug
@@ -248,6 +260,10 @@ export function createProductDetailHandler(
         or(
           eq(integrations.sourceProductId, productId),
           eq(integrations.targetProductId, productId),
+          // §14.10 (AECI-2344): a "Through {platform}" row carries its corrections as a
+          // direct row does, so the key widens to the family as the hides key does.
+          inModuleFamilyOf(db, productId, integrations.sourceProductId),
+          inModuleFamilyOf(db, productId, integrations.targetProductId),
         ),
       ),
       evidencedPairCorrectionsQuery(
@@ -267,6 +283,10 @@ export function createProductDetailHandler(
           eq(integrations.sourceProductId, productId),
           eq(integrations.targetProductId, productId),
           eq(integrations.poweredByProductId, productId),
+          // §14.8 (AECI-2344): the "Through {platform}" lane's rows, filed on the
+          // platform or a sibling. A hide masks a shared row as it masks a direct one.
+          inModuleFamilyOf(db, productId, integrations.sourceProductId),
+          inModuleFamilyOf(db, productId, integrations.targetProductId),
         ),
       ),
       evidencedPairHidesQuery(
@@ -290,23 +310,47 @@ export function createProductDetailHandler(
           inArray(fieldHides.field, ['company_size', 'ownership_type']),
         ),
       ),
+      // §14.5, §14.8, §14.9 (AECI-2344): the module relation, the data lists and the
+      // "Through {platform}" lane's superset. Six statements on the slug subquery, so
+      // they add no round trip. See `lib/product-module-read.ts`.
+      moduleQueries.moduleOf,
+      moduleQueries.modules,
+      moduleQueries.siblings,
+      moduleQueries.dataObjects,
+      moduleQueries.sharedAsSource,
+      moduleQueries.sharedAsTarget,
     ]);
 
     if (!row) throw notFoundError('product', { slug });
 
-    const detail = maskProductDetail(
-      toProductDetail(
-        row,
-        relatedProducts,
-        attachReviewExtras(
-          reviewRows,
-          groupVendorResponses(replyRows),
-          groupReviewUpdates(updateRows),
-        ),
-        toReachablePartnerIds(reachRows),
-        { hosts: extensionHosts, extensions },
-        groupCorrections(productCorrections, integrationCorrections, evidencedCorrections),
+    const corrections = groupCorrections(
+      productCorrections,
+      integrationCorrections,
+      evidencedCorrections,
+    );
+    const unmasked = toProductDetail(
+      row,
+      relatedProducts,
+      attachReviewExtras(
+        reviewRows,
+        groupVendorResponses(replyRows),
+        groupReviewUpdates(updateRows),
       ),
+      toReachablePartnerIds(reachRows),
+      { hosts: extensionHosts, extensions },
+      corrections,
+    );
+    // §14.5, §14.8, §14.9, §14.14 (AECI-2344): the module relation, the lane and the
+    // "Data it holds" caption, applied before the hides so a shared row is masked too.
+    const detail = maskProductDetail(
+      withProductModuleFields(unmasked, row, corrections, {
+        moduleOf: moduleOfRows,
+        modules: moduleRows,
+        siblings: siblingRows,
+        dataObjects: dataObjectRows,
+        sharedAsSource: sharedAsSourceRows,
+        sharedAsTarget: sharedAsTargetRows,
+      }),
       groupHides(productHideRows, integrationHideRows, evidencedHideRows, vendorHideRows),
     );
     const body: ProductDetail = {
@@ -319,6 +363,8 @@ export function createProductDetailHandler(
       ...body.related_products,
       ...body.extension_of,
       ...body.extensions,
+      ...(body.module_of ? [body.module_of] : []),
+      ...body.modules,
     ]);
 
     validateResponseInDev(c.env, () => {

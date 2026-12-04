@@ -280,6 +280,24 @@ export function filterIntegrationLanes(
   };
 }
 
+/**
+ * Filter one plain list of lane rows by the same predicates a direct row takes: the
+ * "Through {platform}" lane (AECI-2344, `STAGE_1_5_SPEC.md` §14.10, ruled by Chris on
+ * 2026-12-03 under the Same-Behavior Rule). The lane has no group name to match, so a
+ * row matches on its partner and mechanism label, as a direct row does. Returns the
+ * input by identity when nothing filters.
+ */
+export function filterIntegrationRows(
+  rows: readonly IntegrationLaneRow[],
+  filter: IntegrationFilterState,
+): readonly IntegrationLaneRow[] {
+  if (!isIntegrationFilterActive(filter)) return rows;
+  const needle = normalizeFilterText(filter.query);
+  return rows.filter(
+    (row) => (needle === '' || matchesRow(row, needle)) && matchesFacets(row, filter),
+  );
+}
+
 /** Every row of a lane view, in render order. */
 export function allRows(view: IntegrationLaneView): IntegrationLaneRow[] {
   return [...view.direct, ...view.via.flatMap((group) => [...group.rows])];

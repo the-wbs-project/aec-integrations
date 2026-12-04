@@ -54,7 +54,8 @@ const STORED_ALLOWED = /^(vendor|admin|preview)\/|^layout\/account-identity\.ts$
 
 /** The parents of `integration-group-card` and the `[logo]` bindings each makes. */
 const GROUP_PARENTS: Record<string, number> = {
-  'products/product-integrations-section.ts': 1,
+  // AECI-2344: the Via lanes, and the "Through {platform}" lane's platform mark.
+  'products/product-integrations-section.ts': 2,
   'products/product-powered-hub.ts': 1,
 };
 
@@ -81,7 +82,9 @@ const CALLERS: Record<string, Partial<Record<Kind, number>>> = {
   'products/product-hero.ts': { subject: 2 },
   // AECI-2018: each tile, the card and the centre (ruling 64).
   'products/product-integration-wheel.ts': { wheel: 3 },
-  'products/product-extensions.ts': { link: 2 },
+  // AECI-2344: plus the "Part of" platform card and the "Products on" tiles, each a
+  // ProductListItem whose logo the API already filtered.
+  'products/product-extensions.ts': { link: 4 },
   'products/product-integration-row.ts': { link: 1 },
   // AECI-1782: the card view of the same row, the same server-filtered ProductLink.
   'products/product-integration-card.ts': { link: 1 },

@@ -49,6 +49,8 @@ import {
   AcceptVendorProposalResponseSchema,
   ApiErrorCode,
   ListVendorProposalsResponseSchema,
+  PRODUCT_DATA_OBJECTS_UPDATED_ACTION,
+  PRODUCT_MODULE_LINKED_ACTION,
   PromoteProductSchema,
   VENDOR_PROPOSALS_MAX,
   type AcceptVendorProposalResponse,
@@ -72,14 +74,17 @@ import { listingChangedError, prepareHiddenProductInsert } from '../lib/listing-
 import { changedOneRowSentinel, isReleaseRaceError } from '../lib/license-release-requests';
 import { dispatchOwnershipSync, dispatchOwnershipSyncToOwned } from '../lib/ownership-sync';
 import { openProposalsFor } from '../lib/product-proposals';
+import { moduleFamilySlugs, moduleLinkNestsNow } from '../lib/product-relations';
 import { chunked } from '../lib/promote-claims';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { generateSlug, isSlugUniqueViolation } from './promote';
 import { cacheTagsForPromote } from './promote-cache-tags';
 import {
+  loadProposalPlatformFacts,
   loadProposalTermIndex,
   planProposalAccept,
   proposalHostIds,
+  proposalPlatformIds,
   resolveProposalTerms,
   type StoredTerm,
 } from './vendor-proposal-accept';
@@ -243,7 +248,7 @@ export function createListVendorProposalsHandler(
 
     let proposals: VendorProposal[] = [];
     if (page.length) {
-      const [vendorRows, hostRows, index] = await Promise.all([
+      const [vendorRows, hostRows, index, platformFacts] = await Promise.all([
         loadByIds(
           page.flatMap((p) => p.parsed.vendors.map((v) => v.vendorId)),
           (chunk) =>
@@ -254,9 +259,16 @@ export function createListVendorProposalsHandler(
         ),
         loadHosts(
           db,
-          page.flatMap((p) => proposalHostIds(p.parsed.product)),
+          page.flatMap((p) => [
+            ...proposalHostIds(p.parsed.product),
+            ...proposalPlatformIds(p.parsed.product),
+          ]),
         ),
         loadProposalTermIndex(db),
+        loadProposalPlatformFacts(
+          db,
+          page.flatMap((p) => proposalPlatformIds(p.parsed.product)),
+        ),
       ]);
       const vendorName = new Map(vendorRows.map((v) => [v.id, v.companyName]));
       const hosts = hostMap(hostRows);
@@ -281,7 +293,7 @@ export function createListVendorProposalsHandler(
           owned: v.owned,
           exists: vendorName.has(v.vendorId),
         })),
-        terms: resolveProposalTerms(parsed.product, index, hosts).terms,
+        terms: resolveProposalTerms(parsed.product, index, hosts, platformFacts).terms,
       }));
     }
 
@@ -350,7 +362,7 @@ export function createAcceptVendorProposalHandler(
     const product: PromoteProduct = payload.product;
     const links = payload.vendors.map((v) => ({ vendorId: v.vendorId, isPrimary: v.isPrimary }));
 
-    const [linkedVendors, hostRows, index, slugRows] = await Promise.all([
+    const [linkedVendors, hostRows, index, slugRows, platformFacts] = await Promise.all([
       loadByIds(
         links.map((l) => l.vendorId),
         (chunk) =>
@@ -359,17 +371,23 @@ export function createAcceptVendorProposalHandler(
             .from(vendors)
             .where(inArray(vendors.id, chunk)),
       ),
-      loadHosts(db, proposalHostIds(product)),
+      loadHosts(db, [...proposalHostIds(product), ...proposalPlatformIds(product)]),
       loadProposalTermIndex(db),
       // Promote's slug preload (`loadSlugs`): the whole column, for collision-free
       // generation. A racing insert of the same slug is the `409 SLUG_CONFLICT` below.
       db.select({ slug: products.slug }).from(products),
+      loadProposalPlatformFacts(db, proposalPlatformIds(product)),
     ]);
     const vendorSlug = new Map(linkedVendors.map((v) => [v.id, v.slug]));
     const missing = [...new Set(links.map((l) => l.vendorId))].filter((id) => !vendorSlug.has(id));
     if (missing.length) throw vendorMissing(missing);
 
-    const resolved = resolveProposalTerms(product, index, hostMap(hostRows));
+    const resolved = resolveProposalTerms(product, index, hostMap(hostRows), platformFacts);
+    // AECI-2343 (§14.12(c)): a new module's platform and siblings, for the purge. Read
+    // before the batch: the new product is not in the family yet, so it is not listed.
+    const familySlugs = resolved.platform
+      ? await moduleFamilySlugs(db, [resolved.platform.id], '')
+      : [];
     const productId = crypto.randomUUID();
     // Promote suffixes a colliding slug with the payload's FIRST vendor's slug.
     const slug = generateSlug(
@@ -411,6 +429,31 @@ export function createAcceptVendorProposalHandler(
           dropped: resolved.dropped,
         },
       },
+      // AECI-2343 (§14.6): the link and the list get promote's audit actions.
+      ...(resolved.platform
+        ? [
+            {
+              ...actor,
+              action: PRODUCT_MODULE_LINKED_ACTION,
+              entityType: 'product',
+              entityId: productId,
+              productId,
+              metadata: { source: AUDIT_SOURCE, platformId: resolved.platform.id },
+            },
+          ]
+        : []),
+      ...(resolved.dataObjects.length
+        ? [
+            {
+              ...actor,
+              action: PRODUCT_DATA_OBJECTS_UPDATED_ACTION,
+              entityType: 'product',
+              entityId: productId,
+              productId,
+              metadata: { source: AUDIT_SOURCE, slugs: resolved.dataObjects.map((d) => d.slug) },
+            },
+          ]
+        : []),
     ];
     // AECI-1238: a product joined to a hidden company goes in hidden, under its hide.
     const hidden = await prepareHiddenProductInsert(db, {
@@ -458,6 +501,16 @@ export function createAcceptVendorProposalHandler(
         if (gone.length) throw vendorMissing(gone);
       }
       if (await hidden.stateChanged()) throw listingChangedError();
+      // AECI-2343: the nesting sentinel aborts the same way as the race sentinels. A
+      // platform that became a module since the read is the one that fired.
+      if (resolved.platform && (await moduleLinkNestsNow(db, productId, resolved.platform.id))) {
+        throw new ApiError(
+          409,
+          ApiErrorCode.MODULE_LINK_REFUSED,
+          'The platform this product is part of became a module of another product while you were accepting. Nothing was written. Reload the proposal.',
+          { details: { reason: 'platform_is_module' } },
+        );
+      }
       return nameRace(db, error, proposalId, vendorId);
     }
 
@@ -483,7 +536,9 @@ export function createAcceptVendorProposalHandler(
     };
     afterVendorWrite(
       c,
-      cacheTagsForPromote(purgeShape, { extensionHostSlugs: resolved.hosts.map((h) => h.slug) }),
+      cacheTagsForPromote(purgeShape, {
+        extensionHostSlugs: [...resolved.hosts.map((h) => h.slug), ...familySlugs],
+      }),
       audits,
     );
     // AECI-1418: the review app learns the decision and the created product's id, so

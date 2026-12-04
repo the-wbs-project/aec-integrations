@@ -43,6 +43,7 @@ import {
   type EdgeScopeRow,
   REVIEW_RESPONSES_TABLE_SQL,
   LICENSES_TABLE_SQL,
+  PRODUCT_DATA_OBJECTS_TABLE_SQL,
   LICENSE_AUDIT_ENTITY_TYPE,
   LICENSE_UNASSIGNED_ACTION,
   type ProductRow,
@@ -130,6 +131,7 @@ describe('buildFootprintSql', () => {
       '"product_phases"',
       '"product_extensions"',
       '"product_trades"',
+      '"product_data_objects"',
       '"product_versions"',
       '"connector_evidenced_pairs"',
       '"connector_catalogs"',
@@ -314,6 +316,17 @@ describe('buildDeleteStatements', () => {
 
   it('deletes product_trades explicitly (the facet the old list relied on cascade for)', () => {
     expect(idx('DELETE FROM "product_trades"')).toBeGreaterThanOrEqual(0);
+  });
+
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.3, §14.4): a retracted product loses every
+  // relation of every kind, so the `product_extensions` delete stays unscoped, and its
+  // data list goes too, before the product row.
+  it('deletes product_data_objects and every product_extensions kind before the product', () => {
+    expect(idx('DELETE FROM "product_data_objects"')).toBeGreaterThanOrEqual(0);
+    expect(idx('DELETE FROM "product_data_objects"')).toBeLessThan(idx('DELETE FROM "products"'));
+    const ext = stmts.find((s) => s.startsWith('DELETE FROM "product_extensions"'));
+    expect(ext).toBeDefined();
+    expect(ext).not.toContain('"kind"');
   });
 
   it('guards the product delete and its tombstone on the connector-catalogue refusals', () => {
@@ -1042,6 +1055,7 @@ describe('vendor-held integrations are refused, --force or not (AECI-1005)', () 
             reviewResponsesTable: Boolean(t.raw.prepare(REVIEW_RESPONSES_TABLE_SQL).get()),
             pageViewPairColumns: hasPageViewPairColumns(t),
             licensesTable: Boolean(t.raw.prepare(LICENSES_TABLE_SQL).get()),
+            productDataObjectsTable: Boolean(t.raw.prepare(PRODUCT_DATA_OBJECTS_TABLE_SQL).get()),
           }),
         )
         .get() as RawFootprintRow,
@@ -1115,6 +1129,7 @@ describe('vendor-held evidenced pairs are refused, whatever the flags (AECI-1088
             reviewResponsesTable: Boolean(t.raw.prepare(REVIEW_RESPONSES_TABLE_SQL).get()),
             pageViewPairColumns: hasPageViewPairColumns(t),
             licensesTable: Boolean(t.raw.prepare(LICENSES_TABLE_SQL).get()),
+            productDataObjectsTable: Boolean(t.raw.prepare(PRODUCT_DATA_OBJECTS_TABLE_SQL).get()),
           }),
         )
         .get() as RawFootprintRow,
@@ -1273,6 +1288,7 @@ describe('the delete plan re-checks vendor-held at write time (AECI-1088 review)
             reviewResponsesTable: false,
             pageViewPairColumns: false,
             licensesTable: false,
+            productDataObjectsTable: false,
           }),
         )
         .get() as RawFootprintRow,
@@ -1288,6 +1304,8 @@ describe('the delete plan re-checks vendor-held at write time (AECI-1088 review)
       reviewResponsesTable: false,
       // AECI-1613: nor 0108's `review_updates`.
       reviewUpdatesTable: false,
+      // AECI-2343: nor 0147's `product_data_objects`.
+      productDataObjectsTable: false,
       // AECI-929: nor 0067's `page_views` pair columns.
       pageViewPairColumns: false,
       vendorHeldColumns: false,
@@ -1718,6 +1736,21 @@ describe('connector-evidenced pairs (AECI-904)', () => {
     ).toBe(5);
     expect(n(`SELECT count(*) AS n FROM attestations`)).toBe(5);
     expect(n(`SELECT count(*) AS n FROM audit_log WHERE action = 'product.deleted'`)).toBe(0);
+    t.dispose();
+  });
+
+  // AECI-2343 (`STAGE_1_5_SPEC.md` §14.12(b)): the retraction writer class purges both
+  // endpoints of every deleted direct row, and its pair page.
+  it('purges the other endpoint and the pair page of every deleted integration', async () => {
+    const t = await makeTestDb();
+    seed(t);
+    const footprint = footprintOf(t, P);
+    expect(footprint.integrationPartnerSlugs.length).toBeGreaterThan(0);
+    const tags = buildCacheTagsForProduct('retract-me', footprint);
+    expect(tags).toEqual(
+      expect.arrayContaining(['product:retract-me', 'product:other', 'pair:other__retract-me']),
+    );
+    expect(new Set(tags).size).toBe(tags.length);
     t.dispose();
   });
 

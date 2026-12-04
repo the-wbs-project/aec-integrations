@@ -7,8 +7,10 @@ import {
   countLaneUnderReview,
   routeIntegrationLane,
   splitIntegrationLanes,
+  throughPlatformRows,
   visibleAgreement,
 } from './connector-lane-grouping';
+import { filterIntegrationRows, NO_INTEGRATION_FILTER } from './integration-filter';
 
 /**
  * Unit tests for the Addendum C lane split (§13.2 routing, §13.3 presentation).
@@ -475,5 +477,64 @@ describe('case-only name tie (AECI-1840)', () => {
     );
     const view = splitIntegrationLanes(edges, []);
     expect(view.direct.map((r) => r.integration.id)).toEqual([...CASE_TIE_EXPECTED_IDS]);
+  });
+});
+
+// AECI-2344 (`STAGE_1_5_SPEC.md` section 14.10): the "Through {platform}" lane's rows.
+describe('throughPlatformRows', () => {
+  const platform = link('keystone', 'Keystone');
+  const sibling = link('keystone-financials', 'Keystone Financials');
+  const sitecam = link('sitecam', 'SiteCam');
+  const ledger = link('ledgerline', 'LedgerLine');
+
+  const rows = throughPlatformRows(
+    [
+      {
+        ...edge({
+          source: sitecam,
+          target: platform,
+          context_direction: 'inbound',
+          data_object_slugs: ['photos'],
+        }),
+        filed_on: platform,
+      },
+      {
+        ...edge({
+          source: sibling,
+          target: ledger,
+          context_direction: 'outbound',
+          data_object_slugs: ['budgets'],
+        }),
+        filed_on: sibling,
+      },
+    ],
+    platform.id,
+  );
+
+  it('frames each row on the record it is filed on, one row per edge, in the server order', () => {
+    expect(rows.map((r) => r.other.slug)).toEqual(['sitecam', 'ledgerline']);
+    expect(rows.map((r) => r.filedOn?.slug)).toEqual(['keystone', 'keystone-financials']);
+    expect(rows.map((r) => r.direction)).toEqual(['inbound', 'outbound']);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(2);
+  });
+
+  it('marks only a row filed on a sibling', () => {
+    expect(rows.map((r) => r.filedOnSibling?.slug ?? null)).toEqual([null, 'keystone-financials']);
+  });
+
+  it('filters by the same predicates as a direct row', () => {
+    expect(filterIntegrationRows(rows, NO_INTEGRATION_FILTER)).toBe(rows);
+    const byData = filterIntegrationRows(rows, {
+      ...NO_INTEGRATION_FILTER,
+      dataObjects: ['photos'],
+    });
+    expect(byData.map((r) => r.other.slug)).toEqual(['sitecam']);
+    const byDirection = filterIntegrationRows(rows, {
+      ...NO_INTEGRATION_FILTER,
+      directions: ['outbound'],
+    });
+    expect(byDirection.map((r) => r.other.slug)).toEqual(['ledgerline']);
+    const byName = filterIntegrationRows(rows, { ...NO_INTEGRATION_FILTER, query: 'ledg' });
+    expect(byName.map((r) => r.other.slug)).toEqual(['ledgerline']);
   });
 });

@@ -21,6 +21,7 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type {
+  VendorSharedIntegrationsResponse,
   AddOwnerFlowInput,
   ChangeOwnerFlowInput,
   OwnerFlowHistory,
@@ -583,6 +584,22 @@ export class VendorApi {
     return firstValueFrom(
       this.http.get<VendorProductConnectorsResponse>(
         `/api/vendor/products/${encodeURIComponent(productId)}/connectors`,
+      ),
+    );
+  }
+
+  /** `GET /api/vendor/products/:id/shared-integrations` (AECI-2345, §14.7b): a module's
+   *  "Through {platform}" lane and the rows a direct row hid. With `staged`, also the
+   *  rows that list would add and drop. Read-only, outside the live cursor. */
+  getSharedIntegrations(
+    productId: string,
+    staged?: readonly string[],
+  ): Promise<VendorSharedIntegrationsResponse> {
+    const options = staged ? { params: { data_object_slugs: staged.join(',') } } : {};
+    return firstValueFrom(
+      this.http.get<VendorSharedIntegrationsResponse>(
+        `/api/vendor/products/${encodeURIComponent(productId)}/shared-integrations`,
+        options,
       ),
     );
   }

@@ -50,6 +50,7 @@ const CHAIN = [
   'review-response-fixtures.sql',
   'review-update-fixtures.sql',
   'long-list-fixtures.sql',
+  'product-relations-fixtures.sql',
 ];
 const FIXTURE = 'connector-lists-fixtures.sql';
 /** AECI-2257: the chain's last step, the stored taxonomy count recompute. Applied after

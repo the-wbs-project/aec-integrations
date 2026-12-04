@@ -66,6 +66,9 @@
 import {
   CACHE_PURGE_QUEUE_MAX_TAGS,
   isSyncService,
+  PRODUCT_DATA_OBJECTS_UPDATED_ACTION,
+  PRODUCT_MODULE_LINKED_ACTION,
+  PRODUCT_MODULE_UNLINKED_ACTION,
   type PromotePayload,
   type EntityRef,
   type PromoteEntityResult,
@@ -86,7 +89,17 @@ import {
 import { type AlgoliaEnv } from '@aeci/shared/algolia';
 import { type AuditLogEntry } from '@aeci/shared/audit-log';
 import { disambiguateSlug, SlugReservedError, slugify } from '@aeci/shared/slug';
-import { and, eq, inArray, isNull, ne, sql, type SQLWrapper, type Table } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  sql,
+  type SQL,
+  type SQLWrapper,
+  type Table,
+} from 'drizzle-orm';
 import { type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 import { getDb, type Db, type DbContext } from '../db/client';
@@ -122,7 +135,13 @@ import { ApiError } from '../errors';
 import { CONNECTOR_MOVED_AUDIT_ACTION, syncPromoteTargets } from '../lib/algolia-sync';
 import { emitAlgoliaSyncMetrics, type SyncMetricSink } from '../lib/algolia-sync-metrics';
 import { guardAlgoliaWrite } from '../lib/algolia-write-guard';
-import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
+import {
+  auditInsert,
+  auditInsertWhere,
+  landedAuditEntries,
+  type BatchStmt,
+  type BatchTuple,
+} from '../lib/audit';
 import {
   loadOwnedProductIds,
   loadOwnedVendorIds,
@@ -175,6 +194,22 @@ import {
 } from '../lib/recrawl-causes';
 import { enqueueGscRecrawlUrls } from '../lib/gsc-recrawl-queue';
 import { extensionHostSlugs } from '../lib/product-extensions';
+import {
+  dataObjectsFenceOpenRow,
+  dataObjectsReplaceStmts,
+  isExtensionRow,
+  moduleLinkNestsNow,
+  moduleNestingSentinel,
+  moduleLinkRefusal,
+  moduleLinkRefusalMessage,
+  moduleLinkStmts,
+  planDataObjectList,
+  readDataObjectIds,
+  readModuleLinkState,
+  readPlatformFacts,
+  sameIdSet,
+  type ModuleLinkState,
+} from '../lib/product-relations';
 import { isConnectorPoweredEdge } from '../lib/connector-powered';
 import { recomputeProductCounts } from '../lib/recompute-counts';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
@@ -2617,6 +2652,11 @@ export async function runPromoteIngest(
   // sidebar, and the sitemap (`CACHE_STRATEGY.md` §2). Only an UPDATE can have
   // prior join rows, so a create skips the read.
   let removedTradeSlugs: string[] = [];
+  // AECI-2343: the module link this promote writes, for the commit-time nesting
+  // sentinel's re-read, and the audit rows that land only while a SQL guard holds
+  // (the data-object list's fence), each with its guard.
+  let plannedModuleLink: { productId: string; platformId: string } | null = null;
+  const guardedAudits = new Map<AuditLogEntry, SQL>();
   // AECI-1897: the vendors the product join replace below drops. Filled in there.
   let removedVendorIds: string[] = [];
   if (writesProduct && p?.supabaseId) {
@@ -2735,7 +2775,13 @@ export async function runPromoteIngest(
       ? await db.query.products.findFirst({
           // `usefulnessSource` rides the read the update branch already needed
           // (AECI-963), so the coexistence receipt below costs no extra query.
-          columns: { slug: true, maintainedBy: true, usefulnessSource: true },
+          // AECI-2343: `dataObjectsSource` rides it too, for the list's `preserved[]`.
+          columns: {
+            slug: true,
+            maintainedBy: true,
+            usefulnessSource: true,
+            dataObjectsSource: true,
+          },
           where: eq(products.id, p.supabaseId),
         })
       : undefined;
@@ -2845,6 +2891,87 @@ export async function runPromoteIngest(
     // Replace join rows to reflect the pushed state exactly. Deletes are no-ops
     // for a fresh product; on update they clear the prior joins.
     const pid = productId;
+
+    // ── Product relations (AECI-2343, `STAGE_1_5_SPEC.md` §14.6) ──────────────
+    // Planned here, written below in the §14.6 order. Every read is skipped when the
+    // payload omits both fields, so an older payload costs nothing and changes nothing.
+    // `extensionOf` joins the gate: a host that is the stored platform is refused below.
+    const relationsTouched =
+      p.moduleOf !== undefined || p.dataObjects !== undefined || p.extensionOf.length > 0;
+    const linkState: ModuleLinkState =
+      relationsTouched && existing
+        ? await readModuleLinkState(db, pid)
+        : { platformId: null, hasModules: false };
+    // `undefined`: leave the link alone. `null`: clear it. A string: set it.
+    let moduleWrite: string | null | undefined;
+    if (p.moduleOf === null) {
+      if (linkState.platformId !== null) moduleWrite = null;
+    } else if (p.moduleOf) {
+      const platformId = p.moduleOf.supabaseId as string;
+      const refusal = moduleLinkRefusal({
+        productId: pid,
+        platformId,
+        platform: await readPlatformFacts(db, platformId),
+        productHasModules: linkState.hasModules,
+      });
+      if (refusal) {
+        skipped.push({
+          ref: p.ref,
+          kind: 'module',
+          reason: moduleLinkRefusalMessage(refusal, platformId),
+        });
+      } else if (platformId !== linkState.platformId) {
+        moduleWrite = platformId;
+      }
+    }
+    const platformAfter = moduleWrite === undefined ? linkState.platformId : moduleWrite;
+    if (typeof moduleWrite === 'string') {
+      plannedModuleLink = { productId: pid, platformId: moduleWrite };
+    }
+
+    // The list. A module carries the data it holds, a platform the data every module
+    // shares (§14.5), a product in no family carries none.
+    let dataObjectsWrite: { ids: string[]; slugs: string[] } | undefined;
+    if (p.dataObjects !== undefined) {
+      if (existing && existing.dataObjectsSource !== null) {
+        // AECI-2343: the same advisory receipt as usefulness. Nothing is planned, so
+        // nothing is audited; the fenced SQL below would refuse it anyway.
+        preserved.push({
+          ref: p.ref,
+          kind: 'data_objects',
+          reason: `the data-object list is ${existing.dataObjectsSource}-authored and is no longer promote-writable`,
+          count: 1,
+        });
+      } else if (platformAfter === null && !linkState.hasModules) {
+        skipped.push({
+          ref: p.ref,
+          kind: 'data_object',
+          reason:
+            'dataObjects is only stored on a module or a platform, and this product is neither; nothing was written',
+        });
+      } else {
+        const [resolve, platformList, stored] = await Promise.all([
+          loadDataObjectResolver(db),
+          platformAfter === null ? Promise.resolve([]) : readDataObjectIds(db, platformAfter),
+          existing ? readDataObjectIds(db, pid) : Promise.resolve([]),
+        ]);
+        const plan = planDataObjectList(p.dataObjects, resolve, platformList);
+        for (const miss of plan.misses) {
+          skipped.push({
+            ref: p.ref,
+            kind: 'data_object',
+            reason:
+              miss.reason === 'unknown'
+                ? `data object "${miss.value}" did not resolve to the seeded vocabulary`
+                : `data object "${miss.value}" is platform-wide: the platform's own list holds it`,
+          });
+        }
+        const ids = plan.terms.map((t) => t.id);
+        if (!sameIdSet(ids, stored)) {
+          dataObjectsWrite = { ids, slugs: plan.terms.map((t) => t.slug) };
+        }
+      }
+    }
     stmts.push(db.delete(productVendors).where(eq(productVendors.productId, pid)));
     // AECI-1897: a vendor this replace drops is not on `response.vendors`, but its
     // reach count moved, so the Algolia hook must re-index it. The pre-read above
@@ -2855,7 +2982,15 @@ export async function runPromoteIngest(
     stmts.push(db.delete(productAudiences).where(eq(productAudiences.productId, pid)));
     stmts.push(db.delete(productPhases).where(eq(productPhases.productId, pid)));
     stmts.push(db.delete(productTrades).where(eq(productTrades.productId, pid)));
-    stmts.push(db.delete(productExtensions).where(eq(productExtensions.productId, pid)));
+    // AECI-2343 (§14.3): scoped to `kind = 'extension'`. Unscoped, every push would
+    // silently drop the module link, which is written separately below.
+    stmts.push(
+      db.delete(productExtensions).where(and(eq(productExtensions.productId, pid), isExtensionRow)),
+    );
+    // §14.6 order: the scoped extension delete, the module delete, the extension insert,
+    // the module insert, then the list delete and insert.
+    const moduleStmts = moduleWrite === undefined ? null : moduleLinkStmts(db, pid, moduleWrite);
+    if (moduleStmts) stmts.push(moduleStmts.remove);
 
     if (payload.vendors.length) {
       stmts.push(
@@ -2916,6 +3051,17 @@ export async function runPromoteIngest(
         });
         continue;
       }
+      // AECI-2343 (§14.6): one pair holds one kind. The payload left `moduleOf` alone,
+      // and the stored module row already names this host, so an extension row would
+      // collide on the primary key and vanish into the insert's ON CONFLICT.
+      if (hostId === platformAfter) {
+        skipped.push({
+          ref: p.ref,
+          kind: 'extension',
+          reason: `host product ${hostId} is this product's platform; one pair holds one kind, so the module link stays and no extension row is written`,
+        });
+        continue;
+      }
       hostIds.push(hostId);
     }
     if (hostIds.length) {
@@ -2931,6 +3077,40 @@ export async function runPromoteIngest(
         entityType: 'product',
         entityId: pid,
       });
+    }
+    if (moduleStmts?.insert && plannedModuleLink) {
+      // The commit-time half of the nesting checks. An abort fails the job with
+      // MODULE_LINK_CHANGED_DURING_PROMOTE (the batch catch below).
+      stmts.push(
+        moduleNestingSentinel(db, plannedModuleLink.productId, plannedModuleLink.platformId),
+      );
+      stmts.push(moduleStmts.insert);
+    }
+    if (moduleWrite !== undefined) {
+      // A restated link wrote nothing above, so it audits nothing (§14.6).
+      audit({
+        actorType: 'system',
+        action:
+          moduleWrite === null ? PRODUCT_MODULE_UNLINKED_ACTION : PRODUCT_MODULE_LINKED_ACTION,
+        entityType: 'product',
+        entityId: pid,
+        metadata: { platformId: moduleWrite ?? linkState.platformId },
+      });
+    }
+    if (dataObjectsWrite) {
+      stmts.push(
+        ...dataObjectsReplaceStmts(db, pid, dataObjectsWrite.ids, promotedAtIso, { fenced: true }),
+      );
+      audit({
+        actorType: 'system',
+        action: PRODUCT_DATA_OBJECTS_UPDATED_ACTION,
+        entityType: 'product',
+        entityId: pid,
+        metadata: { slugs: dataObjectsWrite.slugs },
+      });
+      // The row lands only while the fence the list write carries still holds, so a
+      // vendor edit between the plan and the commit leaves no phantom audit row.
+      guardedAudits.set(auditEntries[auditEntries.length - 1]!, dataObjectsFenceOpenRow(pid));
     }
   } else if (p && productBlocked) {
     // `productId`/`productResult` stay unset, so the product is OMITTED from the
@@ -4237,7 +4417,14 @@ export async function runPromoteIngest(
   stmts.push(...proposalStmts);
 
   // ── Audit rows (appended last; same atomic batch as the writes above) ─────
-  for (const entry of auditEntries) stmts.push(auditInsert(db, entry));
+  for (const entry of auditEntries) {
+    const guard = guardedAudits.get(entry);
+    stmts.push(
+      guard
+        ? auditInsertWhere(db, entry, { from: products, where: guard })
+        : auditInsert(db, entry),
+    );
+  }
 
   // ── AECI-2041: the commit-time half of the Sync Service exception ──────────
   // At the very END, after the product write, so a role this batch sets is the one
@@ -4423,6 +4610,18 @@ export async function runPromoteIngest(
             'A private thread on an integration this bundle moves to the connector tier or makes connector-powered, or on a claim it deletes, changed while the promote was running. Nothing was written; re-push the bundle.',
           );
         }
+        // AECI-2343: the nesting sentinel raises the same SQLite error. A re-read that
+        // finds the planned link nesting now is the one that fired.
+        if (
+          plannedModuleLink &&
+          (await moduleLinkNestsNow(db, plannedModuleLink.productId, plannedModuleLink.platformId))
+        ) {
+          throw new ApiError(
+            409,
+            'MODULE_LINK_CHANGED_DURING_PROMOTE',
+            'The platform this product was being linked to became a module, or the product gained a module, while the promote was running. Modules do not nest. Nothing was written; re-push the bundle.',
+          );
+        }
         throw new ApiError(
           409,
           'INTEGRATION_CLAIMED_DURING_PROMOTE',
@@ -4438,6 +4637,14 @@ export async function runPromoteIngest(
         );
       }
       throw err;
+    }
+    // AECI-2343: drop a guarded audit entry whose row did not land, so the post-commit
+    // forward never reports a write the fence refused.
+    if (guardedAudits.size > 0) {
+      const landed = new Set(await landedAuditEntries(db, [...guardedAudits.keys()]));
+      for (const entry of guardedAudits.keys()) {
+        if (!landed.has(entry)) auditEntries.splice(auditEntries.indexOf(entry), 1);
+      }
     }
   }
 

@@ -62,6 +62,12 @@ function buildProduct(overrides: Partial<ProductDetail> = {}): ProductDetail {
     related_products: [],
     extension_of: [],
     extensions: [],
+    module_of: null,
+    modules: [],
+    sibling_module_slugs: [],
+    data_objects_held: [],
+    platform_shared_data_objects: [],
+    integrations_through_platform: [],
     reviews: [],
     reachable_pair_count: 0,
     // The unreviewed baseline (AECI-616): bare attribution, no date.
@@ -764,5 +770,106 @@ describe('productDetailResolver — title and description (AECI-802)', () => {
   it('shares the site default, not the logo, on an unclaimed listing', async () => {
     const meta = await metaFor(buildProduct({ claim_status: 'unclaimed' }));
     expect(meta.ogImage).toBeUndefined();
+  });
+});
+
+// AECI-2344 (`STAGE_1_5_SPEC.md` §14.11, §14.12(a)): the module relation's cache tags, and
+// the meta description that must not count a shared row.
+describe('productDetailResolver — the module relation (AECI-2344)', () => {
+  const setup = createSetup<ProductDetail>(productDetailResolver, 'slug', 'procore');
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const link = (slug: string) => ({ id: `id-${slug}`, name: slug, slug, logo_url: null });
+  const sharedRow = (id: string, filedOn: string, partner: string, vendorSlug: string | null) => ({
+    id,
+    name: `${filedOn} ↔ ${partner}`,
+    mechanism_kind: 'native' as const,
+    mechanism_name: null,
+    direction: null,
+    context_direction: null,
+    source: link(partner),
+    target: link(filedOn),
+    via: null,
+    powered_by_product: null,
+    data_object_slugs: ['photos'],
+    data_objects: [{ slug: 'photos', name: 'Photos' }],
+    partner_categories: [],
+    partner_vendor_name: vendorSlug ? 'Vendor' : null,
+    partner_vendor_slug: vendorSlug,
+    agreement: null,
+    created_at: '2024-01-01T00:00:00.000Z',
+    updated_at: '2024-01-01T00:00:00.000Z',
+    filed_on: link(filedOn),
+  });
+
+  async function run(product: ProductDetail) {
+    const ctx = createRequestContext(buildClient(async () => product));
+    const setEntityMeta = vi.fn();
+    const { run: go } = setup({
+      platform: 'server',
+      ctx,
+      responseInit: { status: 200 },
+      request: new Request('https://aecintegrations.com/products/procore'),
+      meta: { setEntityMeta, setProductJsonLd: vi.fn() } as Partial<MetaService>,
+    });
+    await go();
+    return {
+      ctx,
+      description: (setEntityMeta.mock.calls[0]![0] as SetEntityMetaInput).description,
+    };
+  }
+
+  it('tags the platform, every sibling and every shared row with its partner and vendor', async () => {
+    const { ctx } = await run(
+      buildProduct({
+        vendor: null,
+        module_of: { ...buildProduct(), slug: 'keystone', name: 'Keystone' },
+        sibling_module_slugs: ['keystone-financials'],
+        integrations_through_platform: [
+          sharedRow('s1', 'keystone', 'sitecam', 'fieldware'),
+          sharedRow('s2', 'keystone-financials', 'closeout', null),
+        ],
+      }),
+    );
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'keystone' },
+      { type: 'product', slug: 'keystone-financials' },
+      { type: 'integration', id: 's1' },
+      { type: 'product', slug: 'keystone' },
+      { type: 'product', slug: 'sitecam' },
+      { type: 'vendor', slug: 'fieldware' },
+      { type: 'integration', id: 's2' },
+      { type: 'product', slug: 'keystone-financials' },
+      { type: 'product', slug: 'closeout' },
+    ]);
+  });
+
+  it('tags every "Products on" tile on a platform page', async () => {
+    const tile = (slug: string) => ({ ...buildProduct(), slug, name: slug });
+    const { ctx } = await run(
+      buildProduct({
+        vendor: null,
+        modules: [tile('keystone-financials'), tile('keystone-quality')],
+      }),
+    );
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'keystone-financials' },
+      { type: 'product', slug: 'keystone-quality' },
+    ]);
+  });
+
+  it('never counts or names a shared row in the meta description (§14.11)', async () => {
+    const product = buildProduct({
+      integration_count: 0,
+      integrations_as_source: [],
+      integrations_as_target: [],
+      summary: null,
+      description: 'Inspections on Keystone.',
+      module_of: { ...buildProduct(), slug: 'keystone', name: 'Keystone' },
+      integrations_through_platform: [sharedRow('s1', 'keystone', 'sitecam', null)],
+    });
+    const { description } = await run(product);
+    expect(description).toBe('Inspections on Keystone.');
+    expect(description).not.toContain('sitecam');
   });
 });

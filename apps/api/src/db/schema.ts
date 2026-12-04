@@ -281,6 +281,14 @@ export const products = sqliteTable(
      *  editor needs no migration. */
     usefulnessSource: text('usefulness_source', { enum: ['vendor', 'admin'] }),
     /**
+     * Provenance fence for the product's data-object list, `product_data_objects`
+     * (AECI-2343, `STAGE_1_5_SPEC.md` §14.4). The same shape as {@link usefulnessSource}:
+     * NULL means promote owns the list; non-null means a local editor wrote it and
+     * promote stops writing it, enforced INSIDE the SQL (`routes/promote.ts`). One-way:
+     * nothing clears it. Bare `ADD COLUMN`, no CHECK.
+     */
+    dataObjectsSource: text('data_objects_source', { enum: ['vendor', 'admin'] }),
+    /**
      * Which text a vendor seat wrote (AECI-1912, `STAGE_2_5_SPEC.md` §12.2). A map from a
      * column name (`description`, `summary`, `tool_integrations_url`, `api_docs_url`) to
      * the SHA-256 hex of the value the last vendor save put there. It holds no copy of
@@ -400,6 +408,10 @@ export const products = sqliteTable(
     descriptionEditedAt: text('description_edited_at'),
     profileEditedAt: text('profile_edited_at'),
     usefulnessEditedAt: text('usefulness_edited_at'),
+    /** The vendor edit stamp for the data-object list (AECI-2343, §14.4), read by the
+     *  public caption. It stays while `data_objects_source` is set, as
+     *  `usefulness_edited_at` does. Plain `ADD COLUMN`. */
+    dataObjectsEditedAt: text('data_objects_edited_at'),
     managedEditedAt: text('managed_edited_at'),
     /**
      * The plan-end mirror for one product (AECI-1614): when it last lost its live
@@ -1618,12 +1630,55 @@ export const productExtensions = sqliteTable(
     hostProductId: text('host_product_id')
       .notNull()
       .references(() => products.id, { onDelete: 'cascade' }),
+    /**
+     * The relation's kind (AECI-2343, `STAGE_1_5_SPEC.md` §14.3). `extension` is "Built
+     * within {host}" (§13.3b). `module` is "Part of {platform}": the child runs on the
+     * parent's API and tenant, and `host_product_id` is the platform. `member` is
+     * specified and reserved, so the enum does not list it. Drizzle's `enum` option
+     * emits no SQL CHECK: the column is a bare `ADD COLUMN` and must never gain a
+     * table-level CHECK (a CHECK recreates the table, `docs/migrations.md` §0). Every
+     * reader and writer scopes by kind (§14.3's table).
+     */
+    kind: text('kind', { enum: ['extension', 'module'] })
+      .notNull()
+      .default('extension'),
     createdAt: createdAt(),
   },
   (t) => [
     primaryKey({ columns: [t.productId, t.hostProductId] }),
     index('product_extensions_host_idx').on(t.hostProductId),
+    // One platform per module (§14.3). It does not limit `extension` rows.
+    uniqueIndex('product_extensions_module_key')
+      .on(t.productId)
+      .where(sql`"kind" = 'module'`),
     check('product_extensions_distinct_check', sql`"product_id" <> "host_product_id"`),
+  ],
+);
+
+/**
+ * The data objects a module or a platform holds (AECI-2343, `STAGE_1_5_SPEC.md` §14.4).
+ * A module's list is the data it holds. A platform's list is the data every one of its
+ * modules shares (§14.5). A product in no family carries none, and every writer refuses
+ * one. Cloned from `product_trades`. The product side cascades, as every product join
+ * does. The vocabulary side RESTRICTS, as `claims.data_object_id` does: the vocabulary
+ * is closed, and deleting a term a list names must fail loudly, not empty the list.
+ * Writers: promote while `products.data_objects_source` is NULL and the record is not
+ * owned, proposal accept, and (AECI-2345) the vendor PATCH and the AECi facet lock.
+ */
+export const productDataObjects = sqliteTable(
+  'product_data_objects',
+  {
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    dataObjectId: text('data_object_id')
+      .notNull()
+      .references(() => taxonomyDataObjects.id, { onDelete: 'restrict' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.productId, t.dataObjectId] }),
+    index('product_data_objects_data_object_idx').on(t.dataObjectId),
   ],
 );
 
@@ -6574,6 +6629,7 @@ export const productsRelations = relations(products, ({ many }) => ({
   productAudiences: many(productAudiences),
   productPhases: many(productPhases),
   productTrades: many(productTrades),
+  productDataObjects: many(productDataObjects),
   reviews: many(reviews),
   sourceIntegrations: many(integrations, { relationName: 'IntegrationSource' }),
   targetIntegrations: many(integrations, { relationName: 'IntegrationTarget' }),
@@ -6688,6 +6744,7 @@ export const taxonomyTradesRelations = relations(taxonomyTrades, ({ many }) => (
 
 export const taxonomyDataObjectsRelations = relations(taxonomyDataObjects, ({ many }) => ({
   claims: many(claims),
+  productDataObjects: many(productDataObjects),
 }));
 export const claimsRelations = relations(claims, ({ one, many }) => ({
   integration: one(integrations, {
@@ -6791,6 +6848,13 @@ export const productTradesRelations = relations(productTrades, ({ one }) => ({
   trade: one(taxonomyTrades, {
     fields: [productTrades.tradeId],
     references: [taxonomyTrades.id],
+  }),
+}));
+export const productDataObjectsRelations = relations(productDataObjects, ({ one }) => ({
+  product: one(products, { fields: [productDataObjects.productId], references: [products.id] }),
+  dataObject: one(taxonomyDataObjects, {
+    fields: [productDataObjects.dataObjectId],
+    references: [taxonomyDataObjects.id],
   }),
 }));
 
@@ -6935,6 +6999,7 @@ export const schema = {
   productAudiences,
   productPhases,
   productTrades,
+  productDataObjects,
   productVendors,
   productExtensions,
   profiles,
@@ -7006,6 +7071,7 @@ export const schema = {
   productAudiencesRelations,
   productPhasesRelations,
   productTradesRelations,
+  productDataObjectsRelations,
   productVendorsRelations,
   reviewsRelations,
   workflowInstancesRelations,

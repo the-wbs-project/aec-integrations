@@ -14,7 +14,12 @@ import {
 } from './common';
 import { ProductFieldCaptionsSchema } from './field-captions';
 import { UnderReviewSchema } from './hidden-fields';
-import { PoweredIntegrationItemSchema, ProductIntegrationItemSchema } from './integrations';
+import {
+  IntegrationTermSchema,
+  PoweredIntegrationItemSchema,
+  ProductIntegrationItemSchema,
+  SharedIntegrationItemSchema,
+} from './integrations';
 import { PublicReviewSchema } from './reviews';
 import { SyncFactsSchema, WhatItSyncsSchema } from './sync-service';
 
@@ -202,6 +207,32 @@ export const ProductDetailSchema = ProductListItemSchema.extend({
   // Defaulted because every non-production database holds zero rows today.
   extension_of: z.array(ProductListItemSchema).default([]),
   extensions: z.array(ProductListItemSchema).default([]),
+  // The `module` relation (AECI-2344, `STAGE_1_5_SPEC.md` §14.9). A module runs on its
+  // platform's API and tenant ("Part of {platform}"). Every field is defaulted, so an
+  // older client parses a newer response and the reverse. None of them is an
+  // integration count, and none reaches `integration_count` or a §13.5 lockstep site
+  // (§14.11).
+  //
+  // `module_of`: the platform this product is a module of. `null` when it is none, or
+  // when the platform is hidden.
+  module_of: ProductListItemSchema.nullable().default(null),
+  // `modules`: this product's modules, A to Z by `textAsc`, then `id`.
+  modules: z.array(ProductListItemSchema).default([]),
+  // `sibling_module_slugs`: the other modules of this module's platform. For cache tags
+  // only (§14.12(a)): never rendered.
+  sibling_module_slugs: z.array(z.string()).default([]),
+  // `data_objects_held`: this product's effective data list (§14.5), in vocabulary
+  // `display_order`. On a module, its stored list minus the platform's list. On a
+  // platform, its own list. `[]` for a product in no family.
+  data_objects_held: z.array(IntegrationTermSchema).default([]),
+  // `platform_shared_data_objects`: on a module, the platform's list, the data every
+  // module shares. `[]` elsewhere.
+  platform_shared_data_objects: z.array(IntegrationTermSchema).default([]),
+  // `integrations_through_platform`: the "Through {platform}" lane (§14.8): rows filed
+  // on the platform or a sibling that move data this module holds, minus a row whose
+  // partner already has a direct row here. By partner name, then id. Its length is the
+  // lane's count, and no other field carries it.
+  integrations_through_platform: z.array(SharedIntegrationItemSchema).default([]),
   // First page of approved reviews, newest-first, SSR'd into the cached product
   // page so the reviews section renders without a client round-trip (AECI-199 /
   // §5.4). `review_count` (inherited from ProductListItem) is the approved total

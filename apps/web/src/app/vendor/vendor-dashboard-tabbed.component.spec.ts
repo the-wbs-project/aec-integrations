@@ -286,6 +286,7 @@ describe('VendorDashboardTabbed — the routed section nav', () => {
       'Trades',
       'Audiences',
       'Phases',
+      'Data',
       'Integrations',
       'Reviews',
     ]);
@@ -797,6 +798,7 @@ describe('VendorDashboardTabbed — the context-aware header (§6.11)', () => {
       'Trades',
       'Audiences',
       'Phases',
+      'Data',
       'Integrations',
       'Reviews',
     ]);

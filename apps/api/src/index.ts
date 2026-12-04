@@ -68,6 +68,7 @@ import {
 } from './routes/admin-claims';
 import { createSetConnectorCatalogManagementHandler } from './routes/admin-connector-catalogs';
 import { createAdminSetConnectorKindHandler } from './routes/admin-connector-kind';
+import { createAdminSetModuleOfHandler } from './routes/admin-module-of';
 import { createAdminSetSyncFactsHandler } from './routes/admin-sync-facts';
 import {
   createAdminDeliveredPairsHandler,
@@ -393,6 +394,7 @@ import {
 } from './routes/vendor-thread-by-id';
 import { createListDataObjectsHandler } from './routes/vendor-data-objects';
 import { createListVendorProductConnectorsHandler } from './routes/vendor-connectors';
+import { createVendorSharedIntegrationsHandler } from './routes/vendor-shared-integrations';
 import { createListVendorDeliveredPairsHandler } from './routes/vendor-delivered-pairs';
 import { createVendorConnectorCatalogHandler } from './routes/vendor-connector-catalog';
 import {
@@ -1105,6 +1107,14 @@ authAdmin.patch(
   rateLimit('write'),
   createAdminSetConnectorKindHandler(),
 );
+// AECI-2343: set or clear the platform a product is a module of (`STAGE_1_5_SPEC.md`
+// §14.7a). A write, so `rateLimit('write')` after the guard.
+authAdmin.put(
+  '/api/admin/products/:id/module-of',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminSetModuleOfHandler(),
+);
 // AECI-2046: a Sync Service's three curated facts (frequency, support, setup), for its
 // "What it syncs" block (`STAGE_1_5_SPEC.md` §13.13). A write: `rateLimit('write')`.
 authAdmin.patch(
@@ -1703,6 +1713,14 @@ authVendor.get(
   '/api/vendor/products/:id/connectors',
   requireVendor(),
   createListVendorProductConnectorsHandler(),
+);
+// AECI-2345 (`STAGE_1_5_SPEC.md` §14.7b): a module's "Through {platform}" lane, the rows
+// a direct row hid, and the preview of a staged data list. A read: ownership-checked,
+// never rate-limited, outside the `/api/vendor/updates` cursor.
+authVendor.get(
+  '/api/vendor/products/:id/shared-integrations',
+  requireVendor(),
+  createVendorSharedIntegrationsHandler(),
 );
 // AECI-2045: on a Sync Service product, the pairs delivered through it that another
 // company owns or nobody owns, for the "record us as the owner" request. A read.
