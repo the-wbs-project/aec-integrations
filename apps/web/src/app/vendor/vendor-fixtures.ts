@@ -954,9 +954,10 @@ export const VENDOR_PENDING_SEAT_CLAIMS_FIXTURE: readonly PendingSeatClaim[] = [
  * (`docs/DATA_OBJECT_VOCABULARY.md` §4), for the same reason the trades fixture
  * above says so: the facet is find-only, and an invented slug is precisely the
  * state the vocabulary exists to prevent — a picker offering a term the server
- * will reject. Do not add a held-out term (`transmittals`, `forms` and the
- * others in §2): none is seeded, so none would resolve. `issues` was held out
- * until AECI-2335 and is now a real term.
+ * will reject. Do not add a held-out term (`forms` or `safety-incidents`, §2):
+ * neither is seeded, so neither would resolve. `transmittals` and
+ * `materials-deliveries` never shipped under those slugs. They became
+ * `correspondence` and `materials` (AECI-2351).
  */
 export const VENDOR_DATA_OBJECTS_FIXTURE: readonly DataObjectOption[] = [
   {

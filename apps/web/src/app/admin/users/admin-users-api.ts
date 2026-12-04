@@ -11,16 +11,19 @@
  * `afterNextRender`, never during SSR render (the gate and shell already SSR via
  * `adminSummaryResolver`).
  *
- * **Reads only.** Ban and reinstate are `ReviewerBansApi.ban()` — the client for
- * `PATCH /api/admin/reviewers/:id`, which is the sole writer of
- * `profiles.banned_at`. Adding a `ban()` here would give that one endpoint two
- * clients and invite a second, subtly different call site.
+ * **Reads, and one write.** Ban and reinstate are `ReviewerBansApi.ban()` — the
+ * client for `PATCH /api/admin/reviewers/:id`, which writes `profiles.banned_at`.
+ * Adding a `ban()` here would give that one endpoint two clients and invite a
+ * second, subtly different call site. The one write here is `eraseUser()`
+ * (AECI-2356), the operator erasure of a banned account, which has no other
+ * client.
  */
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type {
+  AdminEraseUserResponse,
   AdminUserAuditQuery,
   AdminUserAuditResponse,
   AdminUserDetail,
@@ -54,6 +57,18 @@ export class AdminUsersApi {
     return firstValueFrom(
       this.http.get<AdminUserAuditResponse>(`/api/admin/users/${encodeURIComponent(id)}/audit`, {
         params: toParams(query),
+      }),
+    );
+  }
+
+  /** `POST /api/admin/users/:id/erase` — erase a banned account at the person's
+   *  request (AECI-2356). `note` records the request and is kept in the audit row. */
+  eraseUser(id: string, note: string, email?: string): Promise<AdminEraseUserResponse> {
+    return firstValueFrom(
+      this.http.post<AdminEraseUserResponse>(`/api/admin/users/${encodeURIComponent(id)}/erase`, {
+        note,
+        // Only after a `422 ERASURE_ADDRESS_UNKNOWN`: the account has no sign-in record.
+        ...(email ? { email } : {}),
       }),
     );
   }

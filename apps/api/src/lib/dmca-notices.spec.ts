@@ -54,13 +54,30 @@ describe('restoreClock', () => {
     expect(clock).toEqual({
       opens_on: '2026-12-07',
       due_on: '2026-12-11',
-      // 05:00 UTC is midnight EST: the window never opens early.
+      // 05:00 UTC is midnight EST: the start of business day 10 in New York.
       earliest: '2026-12-07T05:00:00.000Z',
-      // businessWindowEnd: the first moment safely past 11 Dec in New York.
+      // businessWindowEnd: the start of the New York day after 11 Dec.
       latest: '2026-12-12T05:00:00.000Z',
       state: 'waiting',
       past_deadline: false,
     });
+  });
+
+  it('opens and closes at midnight EDT, 04:00 UTC, in summer (AECI-2336)', () => {
+    // Mon 3 Aug 2026: day 10 is Mon 17 Aug, day 14 is Fri 21 Aug.
+    const at = (iso: string) =>
+      restoreClock(counter({ receivedAt: '2026-08-03T15:00:00.000Z' }), new Date(iso))!;
+    expect(at('2026-08-04T00:00:00.000Z')).toMatchObject({
+      opens_on: '2026-08-17',
+      due_on: '2026-08-21',
+      earliest: '2026-08-17T04:00:00.000Z',
+      latest: '2026-08-22T04:00:00.000Z',
+    });
+    // 11:59 pm EDT on Sunday the 16th is still waiting. Midnight opens the window.
+    expect(at('2026-08-17T03:59:59.999Z').state).toBe('waiting');
+    expect(at('2026-08-17T04:00:00.000Z').state).toBe('restore_window_open');
+    expect(at('2026-08-22T03:59:59.999Z').state).toBe('restore_window_open');
+    expect(at('2026-08-22T04:00:00.000Z').state).toBe('overdue');
   });
 
   it('skips Christmas and New Year across the year end', () => {

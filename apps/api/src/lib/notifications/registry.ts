@@ -312,7 +312,10 @@ export const NOTIFICATIONS = {
   'account-deleted': {
     channel: 'email',
     audience: 'external',
-    trigger: { kind: 'route', ref: 'DELETE /api/account (routes/account.ts)' },
+    trigger: {
+      kind: 'route',
+      ref: "DELETE /api/account (routes/account.ts), and POST /api/admin/users/:id/erase (routes/admin-user-erasure.ts) when an operator erases a banned account at its owner's request",
+    },
     envRule: 'production-external',
     dedupe: 'None.',
     ledger: ['notification_sends'],
@@ -320,7 +323,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: CATALOGUE,
     summary: 'Confirms to a user that their account was deleted.',
-    note: 'Always on: confirms an erasure, a legal obligation.',
+    note: 'Always on: confirms an erasure, a legal obligation. Both routes send it from runAccountErasure. The operator route reads the address from GoTrue before the erasure (AECI-2356).',
   },
   'mailing-list-welcome': {
     channel: 'email',
@@ -480,6 +483,25 @@ export const NOTIFICATIONS = {
     summary:
       'Tells the seat that asked whether AECi added the product, found it already listed, or declined it with the reason.',
     note: 'Always on: a decision, like claim-rejected and the review decisions. One template with three outcome variants. Not sent when the seat is gone, and the portal row is then the record.',
+  },
+  // AECI-1948: the outcome of a correction, to the address typed on the form.
+  'correction-decided': {
+    channel: 'email',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'PATCH /api/admin/requests/:id (routes/admin-requests.ts)',
+    },
+    envRule: 'production-external',
+    dedupe:
+      'Key correction-decided:{requestId}. A correction is decided once, so one email per request. A lost two-admin race changes no row and sends nothing.',
+    ledger: ['notification_sends'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/ADMIN_PANEL_SPEC.md §5.17b',
+    summary:
+      'Tells the person who sent a correction that AECi resolved or rejected it, with the operator note when one was written.',
+    note: 'Always on: a decision, like product-request-decided. The note is the optional note on a resolve or the reason on a reject, and the panel says it is sent. The address is typed, not verified, but only an admin decision sends, once per request. Sent after commit in waitUntil, so a failed send never undoes the decision. Reply-to is SUPPORT_EMAIL. AECI-1195 reuses the sender for its reply box under its own id.',
   },
   // AECI-1373 (E4.4): an owner seat asks AECi to take a license off its product early.
   'license-release-request-alert': {
@@ -1226,8 +1248,9 @@ export const NOTIFICATIONS = {
     optOut: 'none',
     pausable: true,
     doc: 'docs/email.md §Cron digests',
-    summary: "Sends SUPPORT_EMAIL the prior day's traffic digest.",
-    note: 'Production only: only production traffic is real. Pausable: operator digest. /admin/overview shows the same numbers, except the top Unresolved clients list (AECI-1579), the same browser across many networks list (AECI-1644), the several browsers on one main network list (AECI-1647) and their shared alert, which only this email delivers.',
+    summary:
+      'Sends SUPPORT_EMAIL a short daily summary: a six-row table over 24h, 7d and 30d, then what needs attention.',
+    note: 'Production only: only production traffic is real. Pausable: operator digest. Since AECI-2364 the email prints a six-row table and a "Needs you" list, not the traffic breakdown. /admin/overview still shows the traffic classes. The Unresolved-client alert (AECI-1579, AECI-1644, AECI-1647) is delivered only by this email until AECI-2365 moves it to PostHog.',
   },
 
   // ─── Supabase Auth email ──────────────────────────────────────────────────

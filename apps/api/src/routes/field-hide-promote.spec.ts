@@ -300,6 +300,7 @@ describe('promote and the hide on an AECi-held record (AECI-2315)', () => {
     expect(await adminList()).toEqual([]);
     expect(await checkFieldHideDecisionOverdue(t.db, new Date('2027-01-01T00:00:00Z'))).toEqual({
       lines: [],
+      links: [],
     });
     expect((await productPage()).description).toBe(NEW_TEXT);
   });

@@ -9,8 +9,8 @@
  * unmasks headless scrapers that spoof a browser UA from a datacenter).
  *
  * `classifyTraffic(ua, asn)` returns `{ isBot, botName }`, persisted onto each
- * `page_views` row (`is_bot` / `bot_name`). The digest then reports human-only counts
- * and a "Crawler activity" breakdown grouped by `bot_name`. The raw UA is discarded
+ * `page_views` row (`is_bot` / `bot_name`). The digest reads `bot_name` for its
+ * "Google crawls" row (AECI-2364) and excludes bots from the rest. The raw UA is discarded
  * after hashing, so this MUST run at ingest — historical rows can only be
  * re-classified by ASN alone (`classifyTraffic(null, asn)`, which is what the
  * `scripts/ops/backfill-page-view-bots.sql` one-time backfill mirrors).

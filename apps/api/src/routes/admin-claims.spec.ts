@@ -314,6 +314,24 @@ const seedAcceptance = (id: string, vendorRequestId = REQUEST_ID) =>
   });
 
 describe('PATCH /api/admin/claims/:id — grant', () => {
+  it('refuses to grant a seat to an id an operator erased, writing nothing (422, AECI-2356)', async () => {
+    await seedVendor();
+    await seedRequest();
+    await seedWorkflow();
+    await t.db.insert(auditLog).values({
+      actorType: 'admin',
+      action: 'account.deleted',
+      entityType: 'profile',
+      entityId: CLAIMANT_ID,
+      metadata: { source: 'admin', operator_run: true },
+    });
+    const batchSpy = vi.spyOn(t.db, 'batch');
+    const { status } = await patchClaim(moderateApp(resolveLinked(null)), { action: 'approve' });
+    expect(status).toBe(422);
+    expect(batchSpy).not.toHaveBeenCalled();
+    expect(await profileOf(CLAIMANT_ID)).toBeUndefined();
+  });
+
   it('lands on Free: seat, resolve, workflow, billing account and audit in one batch; no license, no flip, no purge', async () => {
     await seedVendor();
     await seedRequest();
@@ -359,7 +377,8 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
     // last. The claim has no acceptances, so the link adds nothing.
     expect(batchSpy).toHaveBeenCalledTimes(1);
     // AECI-1618 adds the products' `updated_at` stamp and the claim-end guard.
-    expect(batchSpy.mock.calls[0]![0]).toHaveLength(12);
+    // AECI-2356 adds the operator-erased fence, first.
+    expect(batchSpy.mock.calls[0]![0]).toHaveLength(13);
     batchSpy.mockRestore();
 
     const req = await requestOf(REQUEST_ID);
@@ -475,7 +494,8 @@ describe('PATCH /api/admin/claims/:id — grant', () => {
     // too) + 2 billing account + 2 acceptance link + the AECI-1618 claim-end guard + the
     // AECI-1374 flag sentinel.
     expect(batchSpy).toHaveBeenCalledTimes(1);
-    expect(batchSpy.mock.calls[0]![0]).toHaveLength(14);
+    // AECI-2356: one more, the operator-erased fence.
+    expect(batchSpy.mock.calls[0]![0]).toHaveLength(15);
     batchSpy.mockRestore();
 
     const account = (await t.db.select().from(billingAccounts))[0]!;

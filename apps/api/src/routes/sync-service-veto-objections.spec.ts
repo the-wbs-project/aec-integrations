@@ -475,8 +475,22 @@ describe('AECi ends a removal on one of five grounds (ruling 66)', () => {
     expect(objectionAnswerDue({ status: 'declined', created_at: at })).toBeNull();
     // Filed Monday 23 November 2026. The filing day does not count and Thanksgiving
     // (26th) is skipped, so day 5 is Tuesday 1 December. The window has passed at
-    // 05:00 UTC on 2 December.
+    // 05:00 UTC on 2 December, midnight EST.
     expect(objectionAnswerDue({ status: 'open', created_at: at })).toBe('2026-12-02T05:00:00.000Z');
+  });
+
+  it('answers by midnight EDT, 04:00 UTC, in summer (AECI-2336)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // Filed Monday 10 August 2026: day 5 is Monday 17 August.
+      vi.setSystemTime(Date.parse('2026-08-10T15:00:00.000Z'));
+      const vetoId = await removal();
+      await object(vetoId, FALSE_ON_ITS_FACE);
+      const res = await call(AUTH_ADMIN, '/api/admin/vetoes', 'GET');
+      expect(res.body.data[0].objection_answer_due).toBe('2026-08-18T04:00:00.000Z');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

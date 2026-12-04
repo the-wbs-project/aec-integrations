@@ -40,6 +40,21 @@
     class="min-h-24 resize-y py-3"
   ></textarea>
   <p [id]="base + '-reason-hint'" [class]="hintClass">{{ reasonHint() }}</p>
+  } @else if (option.note; as note) {
+  <!-- AECI-1948: an optional note on an accept, sent with the outcome. -->
+  <label [for]="base + '-reason'" [class]="labelClass">{{ note.label }}</label>
+  <textarea
+    [id]="base + '-reason'"
+    rows="3"
+    [attr.maxlength]="reasonMaxLength()"
+    [value]="reason()"
+    (input)="onReason($event)"
+    [attr.aria-describedby]="reasonDescribedBy()"
+    [class]="inputClass"
+    class="min-h-24 resize-y py-3"
+    data-testid="request-decision-note"
+  ></textarea>
+  <p [id]="base + '-reason-hint'" [class]="hintClass">{{ note.hint }}</p>
   } @if (message(); as text) {
   <p [id]="base + '-error'" tabindex="-1" role="alert" [class]="failedClass">{{ text }}</p>
   }

@@ -393,6 +393,10 @@ describe('GET /api/admin/system — ?recompute=1 (§13 D8)', () => {
 
     expect(byId['vendors_without_products']).toMatchObject({ count: 1, severity: 'warn' });
     expect(byId['vendors_without_products'].sample).toEqual(['Orphan Co (orphan-co)']);
+    // AECI-1951: the sample links to the record on the wire.
+    expect(byId['vendors_without_products'].sample_links).toEqual([
+      expect.stringMatching(/^\/admin\/vendors\/[^/]+$/),
+    ]);
     expect(byId['algolia_index_drift'].skipped).toBe(true);
     expect(body.data_quality?.failing).toBe(1);
   });

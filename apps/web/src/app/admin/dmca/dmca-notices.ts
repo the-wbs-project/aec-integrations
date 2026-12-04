@@ -40,6 +40,7 @@ import {
 } from '../console/console-table';
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
 import { AdminDmcaApi } from './admin-dmca-api';
+import { AdminRecordPicker, type AdminRecordOption } from '../console/record-picker';
 import { isReplayedEvent } from '../../core/event-replay';
 import {
   CONSOLE_FAILED_TEXT_CLASS,
@@ -88,6 +89,15 @@ export function emptyDraft(kind: DmcaNoticeKind = 'notice', today = ''): DmcaDra
     restore_outcome_on: '',
     closed_on: '',
     notes: '',
+  };
+}
+
+/** A saved account as the picker shows it. A blank name reads "Unnamed account". */
+function accountOption(id: string, name: string | null): AdminRecordOption {
+  return {
+    id,
+    name: name?.trim() || $localize`:@@admin.dmca.form.unnamedAccount:Unnamed account`,
+    detail: null,
   };
 }
 
@@ -343,7 +353,7 @@ const ACTION_LABELS: Record<DmcaAction, string> = {
  */
 @Component({
   selector: 'aec-admin-dmca-notices',
-  imports: [AecButton, AecSelect, Chip, RouterLink],
+  imports: [AdminRecordPicker, AecButton, AecSelect, Chip, RouterLink],
   templateUrl: './dmca-notices.html',
 })
 export class AdminDmcaNotices {
@@ -375,6 +385,17 @@ export class AdminDmcaNotices {
   /** The open form: a new row, or the row being edited. Null when closed. */
   protected readonly editing = signal<DmcaFormMode | null>(null);
   protected readonly draft = signal<DmcaDraft>(emptyDraft());
+  /**
+   * AECI-1951: the account and vendor chosen in the type-aheads, not pasted ids. Each
+   * writes its id into the draft, so the save and the dirty check are unchanged. An
+   * edit shows the record the row already names.
+   */
+  protected readonly accountPick = signal<AdminRecordOption | null>(null);
+  protected readonly vendorPick = signal<AdminRecordOption | null>(null);
+  protected readonly accountLabel = $localize`:@@admin.dmca.form.accountPicker:Account`;
+  protected readonly accountHint = $localize`:@@admin.dmca.form.accountPickerHint:The account that posted the material or sent the counter-notice. Type a name or the full email address. Leave it empty when there is none.`;
+  protected readonly vendorLabel = $localize`:@@admin.dmca.form.vendorPicker:Vendor`;
+  protected readonly vendorHint = $localize`:@@admin.dmca.form.vendorPickerHint:Only when the material is a vendor's logo or screenshot.`;
   private original: DmcaDraft = emptyDraft();
   protected readonly saving = signal(false);
   /**
@@ -531,9 +552,14 @@ export class AdminDmcaNotices {
   protected openCreate(): void {
     const today = new Date().toISOString().slice(0, 10);
     const d = emptyDraft('notice', today);
-    if (this.account()) d.account_id = this.account()!;
+    const account = this.account();
+    if (account) d.account_id = account;
     this.original = d;
     this.draft.set(d);
+    // `?account=` prefills the account. Its name comes from a row of the filtered list.
+    const named = (this.data()?.notices ?? []).find((n) => n.account_id === account);
+    this.accountPick.set(account ? accountOption(account, named?.account_name ?? null) : null);
+    this.vendorPick.set(null);
     this.resetFormState();
     this.editing.set({ mode: 'create' });
     this.focusAfterRender('admin-dmca-form-heading');
@@ -556,6 +582,14 @@ export class AdminDmcaNotices {
     const d = draftFrom(notice);
     this.original = d;
     this.draft.set(d);
+    this.accountPick.set(
+      notice.account_id ? accountOption(notice.account_id, notice.account_name) : null,
+    );
+    this.vendorPick.set(
+      notice.vendor_id
+        ? { id: notice.vendor_id, name: notice.vendor_name ?? notice.vendor_id, detail: null }
+        : null,
+    );
     this.resetFormState();
     this.editing.set({ mode: 'edit', notice });
     this.focusAfterRender('admin-dmca-form-heading');
@@ -608,6 +642,12 @@ export class AdminDmcaNotices {
 
   protected onText(key: keyof DmcaDraft, event: Event): void {
     this.patch({ [key]: (event.target as HTMLInputElement | HTMLTextAreaElement).value });
+  }
+
+  /** A type-ahead chose a record, or was emptied: its id goes into the draft. */
+  protected onPick(key: 'account_id' | 'vendor_id', option: AdminRecordOption | null): void {
+    (key === 'account_id' ? this.accountPick : this.vendorPick).set(option);
+    this.patch({ [key]: option?.id ?? '' });
   }
 
   protected onSelect(key: 'action' | 'restore_outcome' | 'notice_id', value: string | null): void {
@@ -681,9 +721,9 @@ export class AdminDmcaNotices {
         case 'notice_id':
           return $localize`:@@admin.dmca.error.noticeId:Pick the notice this counter-notice answers.`;
         case 'account_id':
-          return $localize`:@@admin.dmca.error.accountId:No account has that id.`;
+          return $localize`:@@admin.dmca.error.accountGone:That account no longer exists. Choose another.`;
         case 'vendor_id':
-          return $localize`:@@admin.dmca.error.vendorId:No vendor has that id.`;
+          return $localize`:@@admin.dmca.error.vendorGone:That vendor no longer exists. Choose another.`;
         case 'content_identified':
           return $localize`:@@admin.dmca.error.content:A removed or disabled notice needs the material identified.`;
       }

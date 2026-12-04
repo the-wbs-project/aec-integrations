@@ -36,6 +36,16 @@ const OPTIONS: readonly RequestDecisionOption[] = [
     disabled: true,
   },
   {
+    key: 'noted',
+    kind: 'accept',
+    label: 'Noted',
+    formLabel: 'Accept with a note',
+    summary: 'It is accepted, with a note.',
+    confirmLabel: 'Confirm noted',
+    busyLabel: 'Noting…',
+    note: { label: 'Note to the sender (optional)', hint: 'Emailed to the sender.' },
+  },
+  {
     key: 'decline',
     kind: 'decline',
     label: 'Decline',
@@ -139,6 +149,38 @@ describe('RequestDecision', () => {
     el.remove();
   });
 
+  it('offers an optional note on an accept that asks for one (AECI-1948)', async () => {
+    const { fixture, el, host } = await setup();
+    opener(el, 'approve').click();
+    await render(fixture);
+    // A plain accept has no field at all.
+    expect(el.querySelector('textarea')).toBeNull();
+    [...el.querySelectorAll<HTMLButtonElement>('form button')]
+      .find((b) => b.textContent?.trim() === 'Cancel')!
+      .click();
+    await render(fixture);
+
+    opener(el, 'noted').click();
+    await render(fixture);
+    const note = el.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(el.querySelector(`label[for="${note.id}"]`)?.textContent?.trim()).toBe(
+      'Note to the sender (optional)',
+    );
+    expect(note.hasAttribute('aria-required')).toBe(false);
+    expect(note.getAttribute('aria-describedby')).toBe('row-1-summary row-1-reason-hint');
+    expect(el.querySelector('#row-1-reason-hint')?.textContent).toBe('Emailed to the sender.');
+    // The summary takes focus, as on every accept: the consequence comes first.
+    expect(document.activeElement?.id).toBe('row-1-summary');
+    // Empty is allowed: no refusal, and the note is ''.
+    el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(host.choices).toEqual([{ key: 'noted', reason: '' }]);
+    note.value = '  Fixed.  ';
+    note.dispatchEvent(new Event('input'));
+    el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(host.choices[1]).toEqual({ key: 'noted', reason: 'Fixed.' });
+    el.remove();
+  });
+
   it('leaves Escape to an open list inside the panel', async () => {
     const { fixture, el } = await setup();
     opener(el, 'approve').click();
@@ -173,11 +215,45 @@ describe('RequestStatusTabs', () => {
     expect(group.getAttribute('aria-labelledby')).toBe('tabs-label');
     expect(el.querySelector('#tabs-label')?.textContent?.trim()).toBe('Status');
     const buttons = [...group.querySelectorAll('button')];
+    // No In review tab unless the section asks for it (AECI-1948).
     expect(buttons.map((b) => b.textContent?.trim())).toEqual(['Open', 'Accepted', 'Declined']);
     expect(buttons[0]!.getAttribute('aria-pressed')).toBe('true');
     buttons[0]!.click();
     buttons[2]!.click();
     expect(host.tabs).toEqual(['declined']);
     el.remove();
+  });
+});
+
+describe('RequestStatusTabs with In review (AECI-1948)', () => {
+  @Component({
+    imports: [RequestStatusTabs],
+    template: `<aec-request-status-tabs
+      labelId="tabs-label"
+      [value]="tab()"
+      [inReview]="true"
+      (changed)="tabs.push($event)"
+    />`,
+  })
+  class InReviewHost {
+    readonly tab = signal<RequestTab>('open');
+    readonly tabs: RequestTab[] = [];
+  }
+
+  it('adds In review after Open and emits it', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+    const fixture = TestBed.createComponent(InReviewHost);
+    await render(fixture);
+    const el = fixture.nativeElement as HTMLElement;
+    const buttons = [...el.querySelectorAll('[role="group"] button')] as HTMLButtonElement[];
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual([
+      'Open',
+      'In review',
+      'Accepted',
+      'Declined',
+    ]);
+    buttons[1]!.click();
+    expect(fixture.componentInstance.tabs).toEqual(['in_review']);
   });
 });

@@ -315,7 +315,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `INTEGRATION_ALREADY_CLAIMED` | 409 | The integration is already claimed. Also the answer to the loser of two racing claims, whose batch rolls back entirely |
 | `INTEGRATION_RETIRED` | 409 | `POST /api/vendor/integrations/:id/retire` or `POST /api/admin/integrations/:id/retire` (AECI-1046) on a row already retired, and any other vendor write on a retired row: a new data-flow claim, an attestation upsert, a contest submit (including one whose batch lost a race with the retire), the owner edit `PATCH /api/vendor/integrations/:id` (AECI-1006, including one whose batch lost that race), and a per-side link `PUT` or `DELETE` (AECI-1007). Withdrawing an attestation is still allowed (AECI-1010) |
 | `INTEGRATION_NOT_RETIRED` | 409 | `POST /api/vendor/integrations/:id/restore` or `POST /api/admin/integrations/:id/restore` on a live row (AECI-1010, AECI-1046) |
-| `VENDOR_SEATS_CHANGED` | 409 | `DELETE /api/admin/vendors/:id/seats/:userId`, `PATCH /api/admin/reviewers/:id`, or (after three attempts, AECI-1106) `DELETE /api/account` on a vendor seat whose batch lost a race with another seat write on the same vendor: a double-click, a seat provisioned mid-request, or two seats removed at once. Nothing was written. Reload and try again (AECI-989). A vendor-seat ban with `reject_pending: true` answers it only when the re-read finds the person's pending items unchanged. When they moved, it answers `BAN_PENDING_CHANGED` instead (AECI-1949). Also `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1415) when a seat landed, or a double-click already returned the records, between its read and its batch. Also the claim grant (`PATCH /api/admin/claims/:id`), the admin seat provision (`POST /api/admin/vendors/:id/seats`) and the invite accept (`POST /api/seat-invites/:token/accept`) when the seat grant's batch returned contests a seat lapse had moved to AECi, and another writer (a second grant, say) moved one of those contests first (`contestRowChangedSentinel`). Until AECI-1663 (ruling 14, 2026-11-09) a subscription revoke that ended the vendor's last live subscription between the read and the batch answered it too (`ownerEntitlementActiveSentinel`, now deleted). Nothing was written. Try again. The invite accept also returns it when the invite was revoked or spent between its read and its batch (`inviteSpentSentinel`, AECI-1374). Nothing was written, and a retry gets the ordinary `422 INVALID_STATE_TRANSITION`. The claim grant and the admin seat provision also return it when a last-seat ban committed between their read and their batch and left `vendor-banned` subscription flags the grant did not plan to clear (`vendorBannedFlagsRaceSentinel`, AECI-1374 E4.5). Nothing was written, and the retry clears the flags. Also `POST /api/admin/vendors/:id/suspension/terminate` and `/suspend` and `/stage-2` (AECI-1623). Terminate answers it when a seat or invite landed mid-request. The rest of this sentence is AECI-1589's, moved from the last-seat ban of `PATCH /api/admin/reviewers/:id`, which AECI-1623 refuses: Terminate answers it when a subscription was granted to the vendor between its read and its batch (`noLiveLicenseSentinel`): the termination would leave a live subscription on a banned vendor, so nothing is written. The same when a lapse or a Stripe cancel ended one of the vendor's subscriptions in that window (a `changedOneRowSentinel` after each subscription UPDATE). Reload and terminate again. Also `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589) when a terminate committed between its seat read and its batch (`unbannedSeatExistsSentinel`). Nothing was granted. The same for the generic grant `POST /api/admin/vendors/:id/licenses` (AECI-1589, ruled 2026-11-03), whose sentinel runs with `allowNoSeats`: it aborts only when the vendor has seats and every one is now banned |
+| `VENDOR_SEATS_CHANGED` | 409 | `DELETE /api/admin/vendors/:id/seats/:userId`, `PATCH /api/admin/reviewers/:id`, or (after three attempts, AECI-1106) `DELETE /api/account` or `POST /api/admin/users/:id/erase` (AECI-2356) on a vendor seat whose batch lost a race with another seat write on the same vendor: a double-click, a seat provisioned mid-request, or two seats removed at once. Nothing was written. Reload and try again (AECI-989). A vendor-seat ban with `reject_pending: true` answers it only when the re-read finds the person's pending items unchanged. When they moved, it answers `BAN_PENDING_CHANGED` instead (AECI-1949). Also `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1415) when a seat landed, or a double-click already returned the records, between its read and its batch. Also the claim grant (`PATCH /api/admin/claims/:id`), the admin seat provision (`POST /api/admin/vendors/:id/seats`) and the invite accept (`POST /api/seat-invites/:token/accept`) when the seat grant's batch returned contests a seat lapse had moved to AECi, and another writer (a second grant, say) moved one of those contests first (`contestRowChangedSentinel`). Until AECI-1663 (ruling 14, 2026-11-09) a subscription revoke that ended the vendor's last live subscription between the read and the batch answered it too (`ownerEntitlementActiveSentinel`, now deleted). Nothing was written. Try again. The invite accept also returns it when the invite was revoked or spent between its read and its batch (`inviteSpentSentinel`, AECI-1374). Nothing was written, and a retry gets the ordinary `422 INVALID_STATE_TRANSITION`. The claim grant and the admin seat provision also return it when a last-seat ban committed between their read and their batch and left `vendor-banned` subscription flags the grant did not plan to clear (`vendorBannedFlagsRaceSentinel`, AECI-1374 E4.5). Nothing was written, and the retry clears the flags. Also `POST /api/admin/vendors/:id/suspension/terminate` and `/suspend` and `/stage-2` (AECI-1623). Terminate answers it when a seat or invite landed mid-request. The rest of this sentence is AECI-1589's, moved from the last-seat ban of `PATCH /api/admin/reviewers/:id`, which AECI-1623 refuses: Terminate answers it when a subscription was granted to the vendor between its read and its batch (`noLiveLicenseSentinel`): the termination would leave a live subscription on a banned vendor, so nothing is written. The same when a lapse or a Stripe cancel ended one of the vendor's subscriptions in that window (a `changedOneRowSentinel` after each subscription UPDATE). Reload and terminate again. Also `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589) when a terminate committed between its seat read and its batch (`unbannedSeatExistsSentinel`). Nothing was granted. The same for the generic grant `POST /api/admin/vendors/:id/licenses` (AECI-1589, ruled 2026-11-03), whose sentinel runs with `allowNoSeats`: it aborts only when the vendor has seats and every one is now banned |
 | ~~`ENTITLEMENT_CHANGED`~~ | 409 | **Retired 2026-10-17 (AECI-1358).** Removed from `ApiErrorCode` with its only raiser, the entitlement activate. Subscriptions replaced it, and no route raises a race code of this kind. |
 | `LICENSE_SOURCE_STRIPE` | 409 | `PATCH /api/admin/licenses/:id` (AECI-1371) `extend` or `reference` on a subscription whose `source` is `stripe`. Stripe owns that subscription's term and its invoice; change them in Stripe. Nothing was written. A `revoke` of a paid subscription (by card) is allowed |
 | `LICENSE_GRANT_CONFLICT` | 409 | `POST /api/admin/vendors/:id/licenses` (AECI-1370) with a `grant_id` whose subscriptions already exist but do not match this request: another quantity, source, end date, reference, start or billing account. Also the loser of two identical grants racing past the pre-read, whose batch trips the `licenses` primary key. Nothing was written. An exact repeat is a 200 replay, never this. Reopen the form, which mints a new `grant_id`. *Since AECI-1615 (2026-11-10)* the stored grant is the `license_grants` row, and a race trips its primary key. A `grant_id` whose subscriptions were written before AECI-1615 also answers this. Same for `POST /api/admin/vendors/:id/licenses/ban-term` |
@@ -403,6 +403,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `DMCA_NOTICE_CHANGED` | 409 | `PATCH /api/admin/dmca-notices/:id` (AECI-1665) when the row's `updated_at` is not the `expected_updated_at` the page sent: another tab or admin saved it first, or an account deletion cleared its account. Checked on read and again by a sentinel in the write batch. Nothing is written. Reload and edit again |
 | `LITIGATION_HOLD_EXISTS` | 409 | `POST /api/admin/litigation-holds` (AECI-1638) when an open hold of that scope already exists: the one open global hold, or an open hold for that vendor. The early read and the partial unique index both answer it. Nothing was written. |
 | `LITIGATION_HOLD_RELEASED` | 409 | `POST /api/admin/litigation-holds/:id/release` (AECI-1638) when the hold was already released, on read or by the batch's sentinel. Nothing was written. |
+| `ERASURE_ADDRESS_UNKNOWN` | 422 | `POST /api/admin/users/:id/erase` (AECI-2356) when GoTrue has no sign-in record for the account, or one with no email, and the request sent no `email`, or one the account never signed in with (`terms_acceptances.email`). The address-matched statements could not run, so nothing was erased. |
 | `PRODUCT_REQUEST_EXISTS` | 409 | `POST /api/vendor/product-requests` when the caller's vendor already has an OPEN request whose `name` matches, trimmed and case-insensitive (AECI-1377, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.6). `details.request_id` names it. A decided request does not block a new one. Also the loser of two seats asking at once: the batch rolls back and answers the same code. Nothing is written |
 | `PRODUCT_NOT_PROMOTED` | 422 | `PATCH /api/admin/product-requests/:id` with `outcome: 'added'` or `'already_listed'` whose `product_id` is not a promoted product, or names no product (AECI-1377). Create and promote the product first. `field` is `product_id`. Nothing is written |
 | `LICENSE_NOT_ASSIGNED` | 409 | `POST /api/vendor/licenses/:id/release-request` (AECI-1373) on a subscription that is ended or on no product: there is nothing to free. Also `PATCH /api/admin/license-release-requests/:id` with `action: 'approve'` when the subscription ended, was unassigned or moved to another product since the owner asked, including a change that lands between the read and the batch. Nothing is written. Decline the request instead |
@@ -2175,7 +2176,7 @@ export type EnsureProfileResponse = {
 };
 ```
 
-Errors: `UNAUTHENTICATED`, `RATE_LIMITED` (429 — AECI-773 `write` burst cap keyed on the verified JWT `sub`, `Retry-After: 60`). This is the last hop of every sign-in and one sign-in spends exactly one unit of the loosest bucket in the set, so a legitimate visitor never meets it.
+Errors: `UNAUTHENTICATED`, `FORBIDDEN` (403, AECI-2356: an operator erased this id, and the fenced insert refuses to re-create it; the callback signs the browser out), `RATE_LIMITED` (429 — AECI-773 `write` burst cap keyed on the verified JWT `sub`, `Retry-After: 60`). This is the last hop of every sign-in and one sign-in spends exactly one unit of the loosest bucket in the set, so a legitimate visitor never meets it.
 
 **The sign-in Terms acceptance (AECI-1637).** Signing in is the acceptance of the Terms of
 Service (Chris's ruling of 2026-11-13, `AUTH_AND_RLS.md` §3.1b). After the profile exists, this
@@ -2641,15 +2642,15 @@ Source of truth: `packages/shared/src/api/admin-requests.ts` (Zod), `apps/api/sr
 // — this section was the "pending realignment" the §6 note flags.
 export const ListVendorRequestsQuerySchema = PageQuerySchema.extend({
   kind: z.enum(['claim', 'correction']).optional(),
-  status: z.enum(['open', 'resolved', 'rejected']).default('open'),
+  // `in_review` since AECI-1948, as the claims filter has since AECI-739.
+  status: z.enum(['open', 'in_review', 'resolved', 'rejected']).default('open'),
 });
 
 export const AdminVendorRequestSchema = z.object({
   id: z.string().uuid(),
   kind: z.enum(['claim', 'correction']),
-  // `in_review` (set by the inbound Linear webhook, §6.11) is a valid row status
-  // even though it is NOT a `status` filter value above — such rows are not
-  // reachable by any filter (known gap; the default `open` view excludes them).
+  // `in_review` is set by the inbound Linear webhook (§6.11). Until AECI-1948 it was
+  // not a filter value, so those rows were reachable by no filter.
   status: z.enum(['open', 'in_review', 'resolved', 'rejected']),
   target_type: z.enum(['product', 'vendor']),
   target_id: z.string().uuid(),
@@ -2659,6 +2660,13 @@ export const AdminVendorRequestSchema = z.object({
   // `target_type` discriminator stays on the row so the UI picks `/products`
   // vs `/vendors`.
   target: LinkRefSchema.nullable(),
+  // AECI-1828: the pair's other product on a pair correction, else null.
+  pair_product: LinkRefSchema.nullable().default(null),
+  // AECI-1948: the vendor whose admin page holds the fix ({ id, name, held }). A
+  // vendor target is itself; a product target is its owned vendor (primary first,
+  // then lowest id), else its primary vendor with `held: false` (AECi holds the
+  // record). Null for a claim, a missing target, or a product with no vendor.
+  record_vendor: RequestRecordVendorSchema.nullable().default(null),
   submitter_email: z.string(),
   submitter_name: z.string().nullable(),
   submitter_role: z.string().nullable(),
@@ -2732,9 +2740,15 @@ Errors: `NOT_FOUND` (unknown id); `INVALID_STATE_TRANSITION` (422) if the reques
 a claim, or is not `open`/`in_review` (already terminal, or a concurrent action moved it).
 
 *Since AECI-1950 (2026-12-03):* the `/admin/requests` panel always sends a `reason` with
-`reject` and sends none with `resolve` (`ADMIN_PANEL_SPEC.md` §5.17a). The schema still
-accepts a reject with no reason. Requiring it here is a refinement, not a one-line change,
-so the client is the only check today.
+`reject` (`ADMIN_PANEL_SPEC.md` §5.17a). The schema still accepts a reject with no reason.
+Requiring it here is a refinement, not a one-line change, so the client is the only check
+today.
+
+*Since AECI-1948 (2026-12-03):* `resolve` may carry the optional note as `reason`. After the
+commit, a request whose guarded UPDATE moved the row (it now `RETURNING`s the id) emails the
+submitter `correction-decided` in `waitUntil`, with the trimmed `reason` as the note, under
+the key `correction-decided:{requestId}`. A lost two-admin race sends nothing. A failed send
+does not undo the decision (`ADMIN_PANEL_SPEC.md` §5.17b).
 
 *As built 2026-10-15 (AECI-1322):* this endpoint refuses every claim row
 (`kind = 'claim'`) with 422 `INVALID_STATE_TRANSITION`, for both `resolve` and
@@ -3965,6 +3979,9 @@ export const AdminBillingAccountSchema = z.object({
   name: z.string(),
   billing_email: z.string().nullable(),        // null until an owner, AECi (AECI-1381) or checkout sets it (decision 16)
   stripe_customer_id: z.string().nullable(),
+  // AECI-1951: the customer's Stripe Dashboard page in this tier's account (live on
+  // production, the tier's sandbox elsewhere, lib/stripe-dashboard.ts). Null with no customer.
+  stripe_dashboard_url: z.string().nullable().default(null),
   created_at: z.string(),
   owner_seats: z.array(z.object({
     user_id: z.string(),
@@ -4667,7 +4684,7 @@ Nine routes under `/api/admin/vendors/:id`, each behind `requireAdmin()`. The ei
 | `POST /suspension/terminate` | `{ manual_payments: [{ license_id, paid_cents }], expected_gross_cents, expected_cost_cents }` | See below |
 | `POST /suspension/refunds/retry` | none | Retries `failed` and stranded `pending` refund rows of the newest terminated suspension that still owes a refund (else the newest terminated suspension, AECI-1985) under their original idempotency keys, then sends the statement again |
 
-**The window.** 7 business days: Monday to Friday, US federal holidays excluded as observed, dates in America/New_York. It runs from the first confirmed send of that stage's notice. A send is confirmed only on `sent`, and on `suppressed` outside production. `unknown` and `duplicate` start no clock. A refused accept on the invite page and a refused review each show their own suspended message. Before a confirmed send, each resend carries its own dedupe key, because a timed-out send holds its key. The end is computed (`lib/business-days.ts`), never stored, and falls up to an hour late and never early. A failed send leaves `notice_sent_at` NULL and no clock. `can_start_stage_2` and `can_terminate` on `VendorSuspension` say what is allowed now.
+**The window.** 7 business days: Monday to Friday, US federal holidays excluded as observed, dates in America/New_York. It runs from the first confirmed send of that stage's notice. A send is confirmed only on `sent`, and on `suppressed` outside production. `unknown` and `duplicate` start no clock. A refused accept on the invite page and a refused review each show their own suspended message. Before a confirmed send, each resend carries its own dedupe key, because a timed-out send holds its key. The end is computed (`lib/business-days.ts`), never stored, and is the exact start of the next New York day, in EST and EDT alike (AECI-2336). A failed send leaves `notice_sent_at` NULL and no clock. `can_start_stage_2` and `can_terminate` on `VendorSuspension` say what is allowed now.
 
 **Terminate.** Refuses before any write, in this order: no open suspension (`409 VENDOR_SUSPENSION_STATE`), the applicable stage has not elapsed (`409 VENDOR_SUSPENSION_WINDOW_OPEN`), `manual_payments` does not name each live invoice-paid subscription exactly (`422 VALIDATION_FAILED`, `field: manual_payments`), Stripe unreadable (`503 VENDOR_TERMINATION_STRIPE_UNAVAILABLE`), and the confirmed numbers differ (`409 VENDOR_TERMINATION_REFUND_CHANGED`). The cost is read from the non-voided log entries. One batch bans every seat, runs the ADR 0042 return, revokes invites, discards open proposals, ends every live subscription `banned`, closes the suspension `terminated` with its statement and writes one `vendor_termination_refunds` row per payment, `pending` or `manual`. It ends with seat, proposal and subscription sentinels, so a race answers `409 VENDOR_SEATS_CHANGED` or `409 VENDOR_PROPOSALS_CHANGED` and writes nothing. After commit: the ownership message and cache purge, the Stripe cancel (15 s deadline), each refund (`POST /v1/refunds` with the idempotency key `aeci-termination-refund-{row id}`), then one `vendor-terminated` email. Refund = paid x unused days / term days, minus cost, floored at zero. Cost is capped at the pre-cost refund. The period used ends on the suspension date. All money is integer cents.
 
@@ -5174,6 +5191,67 @@ Errors:
   return an empty page, which reads as "no history" rather than "no such person".
 - Plus the shared `requireAdmin()` 401/403.
 
+
+#### `POST /api/admin/users/:id/erase` (AECI-2356)
+
+**Erase a banned account at the person's request.** A banned session cannot call
+`DELETE /api/account` (`requireAuth()` answers 403), so when a banned person emails support to
+ask for deletion, an operator erases the account from `/admin/users/:id`. Behind
+`requireAdmin()`, then `rateLimit('write')`. Source of truth:
+`packages/shared/src/api/admin-users.ts` and `apps/api/src/routes/admin-user-erasure.ts`.
+
+```typescript
+export const AdminEraseUserSchema = z.object({
+  note: z.string().trim().min(1).max(500) // the request: email date or ticket id
+    .refine((v) => !v.includes('@')),     // never the person's address
+  // Read only when GoTrue holds no address; accepted only if a terms_acceptances row
+  // of this account recorded it at a sign-in. Never stored.
+  email: z.string().trim().toLowerCase().email().max(320).optional(),
+});
+export const AdminEraseUserResponseSchema = z.object({
+  erased: z.literal(true),
+  auth_delete: z.enum(['deleted', 'already_gone', 'skipped_no_creds', 'failed', 'skipped_non_production']),
+});
+```
+
+- **The same erasure.** The handler calls `runAccountErasure` in `apps/api/src/routes/account.ts`,
+  the code `DELETE /api/account` runs. The batch, the seat lapse, the production-only auth-user
+  delete, the `aeci.account.erasure.auth_delete` metric and the confirmation email are the same
+  (`AUTH_AND_RLS.md` §8).
+- **The audit row.** The same `account.deleted` row, with `actor_id` = the admin, `actor_type =
+  'admin'` and `metadata = { source: 'admin', initiated_by_self: false, operator_run: true,
+  request_note }`.
+- **The ban.** The `reviewer_ban` workflow instance moves to `erased`, completed, with one
+  `banned → erased` transition, in the same batch. `banned_at` goes with the profile row.
+- **The address.** Read from GoTrue by id. A seam that cannot answer refuses the erasure, so
+  the address-matched statements never silently skip. An account with no `auth.users` row,
+  or one with no email, is refused with `422 ERASURE_ADDRESS_UNKNOWN` for the same reason: the
+  erasure would report success with those rows left, and the profile a retry needs would be gone.
+  The operator may then send `email`, under the written procedure in
+  `docs/runbooks/account-requests.md` (Chris's ruling of 2026-12-04). It is accepted only if a
+  `terms_acceptances` row of the account recorded it, and the audit row says
+  `address_source: 'operator'` rather than `'auth'`. GoTrue's address, when present, always wins.
+- **No resurrection.** Sign-in does not re-create a profile whose `account.deleted` row has
+  `operator_run: true`. `ensureProfileRow` fences its insert in the same batch, so
+  `POST /api/auth/profile/ensure` answers 403 for that id. The claim grant and the admin seat
+  provision refuse that id with `422 INVALID_STATE_TRANSITION` and fence their batch too. The
+  fence lasts as long as the audit row: four years, or six and longer while a Terms acceptance
+  names the profile (`AUTH_AND_RLS.md` §8).
+- **A race.** The batch's first statement aborts it unless the target still exists, is banned
+  and is not an admin. The handler re-reads the target and answers with what is true now.
+
+| Status | Code | When |
+|---|---|---|
+| 200 | | Erased. `auth_delete` says what happened to the sign-in record |
+| 400 | `VALIDATION_FAILED` | Blank note, a note over 500 characters, or a note with `@` |
+| 400 | `MALFORMED_REQUEST` | The body is not `application/json`, or not valid JSON. JSON only, so a cross-site form post with the admin's cookie cannot reach the handler |
+| 403 | `FORBIDDEN` | The target is the acting admin or any admin |
+| 404 | `NOT_FOUND` | No such profile, or another erasure won the race |
+| 409 | `VENDOR_SEATS_CHANGED` | A vendor seat's batch lost the seat race three times |
+| 422 | `INVALID_STATE_TRANSITION` | The account is not banned, or was reinstated mid-request |
+| 422 | `ERASURE_ADDRESS_UNKNOWN` | GoTrue has no sign-in record for the account, or one with no email, and no `email` was sent or the one sent is not an address the account signed in with. Nothing written |
+| 503 | `DEPENDENCY_FAILURE` | GoTrue could not be read, so the address is unknown. Nothing written |
+
 #### `GET /api/admin/reviewers`
 
 Lists the currently-banned reviewers (newest ban first). Implemented in AECI-218
@@ -5250,6 +5328,13 @@ export type BanReviewerResponse = z.infer<typeof BanReviewerResponseSchema>;
 (`active ↔ banned`; no terminal `final_outcome`). No cache invalidation — a ban
 changes no cacheable page (a banned reviewer's approved reviews stay visible, flagged
 internally only, §22.3).
+
+**A lost race writes nothing (AECI-2356).** The batch aborts when its guarded profile `UPDATE`
+matched no row. The handler re-reads the profile: gone answers `404 NOT_FOUND` (an operator erasure
+won), and already in the asked-for state answers `422 INVALID_STATE_TRANSITION` (a double-click).
+Before, a non-seat batch still wrote its audit row and moved the workflow, so a reinstate racing an
+erasure could reopen the erased account's closed `reviewer_ban` workflow. The workflow's states are
+now `active ↔ banned`, and `erased` (completed) after `POST /api/admin/users/:id/erase`.
 
 **Stage 2 (AECI-524):** the ban `UPDATE` is role-agnostic (the `FORBIDDEN` guardrail
 exempts only admin accounts and self), so this same endpoint bans a **`vendor_admin`
@@ -6937,6 +7022,11 @@ is where the answer can be **read** from, not what it costs to compute:
   'job_runs' | 'live'` and `computed_at` (the run's `finished_at`, never the
   response's own `generated_at`) so the UI cannot present a stored result as a
   fresh one. Still `null` where nothing has been stored yet.
+- **`sample_links` (AECI-1951).** Each check may carry `sample_links: (string | null)[]`
+  beside `sample`, by index: the admin path of each sample line (`/admin/vendors/:id`,
+  `/admin/vendors/:id?tab=billing`, `/admin/contests`, `/admin/dmca`, `/admin/legal`), or
+  `null`. Optional: a check that links nothing omits it, and so does a result stored before
+  the field existed (`ADMIN_PANEL_SPEC.md` §5.6).
 - **`algolia.drift` stays `null` by default.** The 09:00 run does store its drift
   rows, but serving them here would put two differently-aged drift numbers on one
   screen. Left to the recompute.
@@ -8095,7 +8185,7 @@ export const DmcaNoticeSchema = z.object({
   created_by, created_at, updated_by, updated_at: z.string(),
   // Counter-notice only, computed by the API (`lib/dmca-notices.ts` restoreClock). Null on a notice.
   restore_clock: z.object({
-    earliest: z.string(),   // ISO, 05:00 UTC of business day 10 after received_at (never early)
+    earliest: z.string(),   // ISO, the start of business day 10 after received_at in New York (newYorkDayStart)
     latest: z.string(),     // ISO, businessWindowEnd(received_at, 14)
     opens_on: z.string(),   // YYYY-MM-DD, the New York date of business day 10
     due_on: z.string(),     // YYYY-MM-DD, the New York date of business day 14
@@ -11251,7 +11341,7 @@ export const OwnedIntegrationSchema = z.object({
 
 **`data_object` is find-only.** The slug or alias resolves against the frozen, closed `taxonomy_data_objects` vocabulary (`docs/DATA_OBJECT_VOCABULARY.md`) — a vendor cannot mint a term any more than promote can. Unlike promote, which lands a miss in `skipped[]` because it is a batch job, an unmatched term here is a **`VALIDATION_FAILED` naming the field**. Both callers share one matcher (`apps/api/src/lib/data-object-vocabulary.ts`).
 
-**`GET /api/vendor/data-objects`** (AECI-606) serves that closed vocabulary to the dashboard, so the §6 picker offers the list rather than a text input and a vendor never submits a term the resolver will reject. Ordered by `display_order` then `slug`, **NULLs last** — the same ordering the claim lists use, so the picker's rows and the tab's lanes agree. Never paginated: a frozen 30-term list.
+**`GET /api/vendor/data-objects`** (AECI-606) serves that closed vocabulary to the dashboard, so the §6 picker offers the list rather than a text input and a vendor never submits a term the resolver will reject. Ordered by `display_order` then `slug`, **NULLs last** — the same ordering the claim lists use, so the picker's rows and the tab's lanes agree. Never paginated: a frozen 33-term list.
 
 It is the **one `/api/vendor/*` route with no `vendor_id` filter**, and that is a contract rather than an omission: `taxonomy_data_objects` is AECi-curated, has no `vendor_id` column and no vendor-owned rows, so the filter would be *vacuous*. Every caller gets a byte-identical body by construction, and a spec pins that sameness so a later "restore the missing scope filter" edit fails loudly instead of reading as a fix. `AUTH_AND_RLS.md` §4.4 carries the matching carve-out. It is not account-access-gated either — 403-ing the vocabulary would leave the read-only tab unable to label its own claims.
 

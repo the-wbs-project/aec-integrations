@@ -238,7 +238,14 @@
           </summary>
           <ul role="list" class="mt-2 space-y-1">
             @for (line of check.sample; track $index) {
-            <li class="font-mono text-t-13 break-words text-(--text-secondary)">{{ line }}</li>
+            <li class="font-mono text-t-13 break-words text-(--text-secondary)">
+              <!-- AECI-1951: the record's admin page, where one exists. -->
+              @if (sampleLink(check, $index); as link) {
+              <a [routerLink]="link" [class]="sampleLinkClass" data-testid="dq-sample-link"
+                >{{ line }}</a
+              >
+              } @else { {{ line }} }
+            </li>
             }
           </ul>
         </details>
