@@ -248,7 +248,7 @@ not control that fan-out.
 | `linear-request-issue` | Files a Linear issue for a vendor claim or correction. | operator | route: POST /api/requests/{claim,correction} (routes/requests.ts), and POST /api/requests/confirm for an anonymous claim (routes/request-confirmations.ts); retried by lib/reconciliation-sweep.ts | `any-tier` | Read-guard on the linked issue id, then a compare-and-set persist. | `linear-issue-id` | `none` | no | docs/STAGE_1_PHASE_6_SPEC.md §6.1 | LINEAR_API_KEY is set on production only, so staging and demo file no issues. A claim the submit-time account check stored rejected files no issue, and the sweep never retries it because it reads only open rows (AECI-1420). Not pausable: a Linear write, not email. |
 | `linear-request-resolution` | Moves a request's Linear issue to Done or Canceled when the request is decided on AECi, and comments who decided and why. | operator | route: PATCH /api/admin/requests/:id (routes/admin-requests.ts), PATCH /api/admin/claims/:id (routes/admin-claims.ts), and POST /api/vendor/seats/claims/:id/accept or /decline, including the accept auto-reject (routes/vendor-seat-claims.ts) | `any-tier` | None. Each committed decision pushes once. | `none` | `none` | no | docs/STAGE_1_PHASE_6_SPEC.md §6.5 | The site-linear-sync workflow_transitions row records the sync, not a send. Production only: other tiers have no linked issue to move. Not pausable: a Linear write, not email. |
 
-## Monitoring alerts (not product notifications, 28)
+## Monitoring alerts (not product notifications, 29)
 
 These PostHog alerts tell the operator about the system, not a person about an event in
 the product, so they are not registry entries. They are defined in
@@ -283,6 +283,7 @@ governs them.
 | `reconcile-persistent-stuck` | AECi — Linear reconciliation: persistent stuck requests | hourly |
 | `retention-runaway` | AECi — Retention prune runaway (> 5,000 rows/table/day) | hourly |
 | `toxicity-outage` | AECi — Toxicity scoring outage (> 50% errors, 1 h) | hourly |
+| `unresolved-client-share` | AECi — One unresolved client above 5% of yesterday's traffic | daily |
 | `waf-ratelimit-spike` | AECi — WAF rate-limit / challenge spike (> 2,000 / 1 h) | hourly |
 | `webhook-hmac-failure` | AECi — Linear webhook HMAC failures > 3 (1 h) | hourly |
 | `worker-error-rate` | AECi — Worker error rate > 1% (1 h) | hourly |

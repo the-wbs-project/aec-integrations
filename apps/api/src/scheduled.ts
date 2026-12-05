@@ -89,6 +89,8 @@ import {
   unresolvedClientsDetail,
   unresolvedIdentitiesDetail,
   unresolvedNetworkGroupsDetail,
+  unresolvedTopShares,
+  UNRESOLVED_TOP_SHARE_METRIC,
   type AnalyticsMetrics,
 } from './lib/analytics-digest';
 import { collectDigestSummary, type DigestSummary } from './lib/digest-summary';
@@ -2345,6 +2347,11 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
     };
 
     const digest = buildAnalyticsDigest(metrics, digestOptions);
+    // AECI-2365: the Unresolved-client alert's input, sent before the email so a
+    // paused or failed send cannot lose it. PostHog alerts on it at the same 5%.
+    for (const { list, value } of unresolvedTopShares(metrics, digestOptions)) {
+      submitGauge(ctx, env, req, UNRESOLVED_TOP_SHARE_METRIC, value, [`list:${list}`]);
+    }
     const recipients = parseRecipients(env.SUPPORT_EMAIL);
     const telemetry = { env, executionCtx: ctx, req: { raw: req } };
     const outcome = await sendEmail(

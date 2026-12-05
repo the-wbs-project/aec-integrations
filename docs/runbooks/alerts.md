@@ -80,6 +80,7 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 | Turnstile verdicts unknown > 20% (1 h) | [Turnstile verdicts unknown](#turnstile-verdicts-unknown) |
 | WAF rate-limit / challenge spike (> 2,000 / 1 h) | [WAF rate-limit / challenge spike](#waf-rate-limit--challenge-spike) |
 | Search-engine pings refused (> 90% over 72 h, daily) | [IndexNow submissions refused](#indexnow-submissions-refused) |
+| One unresolved client above 5% of yesterday's traffic (daily) | [One unresolved client above 5% of traffic](#one-unresolved-client-above-5-of-traffic) |
 | The five email alerts: failure rate, volume spike, held back in production, bounce rate, complaint rate (daily) | No runbook here. `docs/email.md` for the transport and delivery webhooks, `docs/NOTIFICATIONS.md` for what each template is |
 
 **Other signals.**
@@ -2183,6 +2184,31 @@ Do not test on staging: since AECI-1468 a staging erasure records `outcome:skipp
 and never calls GoTrue.
 
 ---
+
+## One unresolved client above 5% of traffic
+
+**Signal:** the PostHog alert *"AECi — One unresolved client above 5% of yesterday's traffic"*
+(`observability/posthog/alerts.json` → `unresolved-client-share`, daily, AECI-2365). The 05:00
+analytics digest email carries the same alert in its subject and "Needs you" list until AECI-2390
+removes it there.
+
+**What it means:** one client the classifier could not explain made more than 5% of the prior UTC
+day's classified, non-internal views. The label column names the list that crossed:
+
+- `clients`: one browser on one network.
+- `identities`: one browser name spread across many networks, often a residential proxy pool.
+- `network_groups`: three or more browser names on one network, often a program that rotates its
+  browser name.
+
+A list marked `(not checked)` means the check did not run that day. The classes could not be read,
+the day has none, or that list's read failed. Treat it as a missing check, not a clean day. Start
+at `/admin/system`: the `traffic-classify` and `analytics-digest` runs say which part failed.
+
+### Triage
+
+Follow `docs/POST_LAUNCH_MONITORING.md` §3b "When the alert fires". Name the client with
+`ops:identify-traffic-client`, decide whether it is a crawler or a real audience, and record the
+finding on an issue. Nothing changes automatically. The alert fires each day until the share falls.
 
 ## IndexNow submissions refused
 

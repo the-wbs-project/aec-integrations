@@ -920,6 +920,44 @@ export function unresolvedNetworkGroupsDetail(
   };
 }
 
+/** AECI-2365: the gauge the PostHog Unresolved-client alert reads. One point per list. */
+export const UNRESOLVED_TOP_SHARE_METRIC = 'aeci.analytics_digest.unresolved_top_share';
+
+/** The `list:` tag on each point. Never a hash, an ASN or a network name. */
+export type UnresolvedShareList = 'clients' | 'identities' | 'network_groups';
+
+/** Sent instead of a share when a list's check could not run. The alert reads `abs()`, so
+ *  a check that did not run pages rather than passing as a clean day. */
+export const UNRESOLVED_SHARE_NOT_CHECKED = -1;
+
+/**
+ * The three values the PostHog alert compares with `UNRESOLVED_CLIENT_ALERT_SHARE`
+ * (AECI-2365): the largest share on each list, as a fraction of the day's classified,
+ * non-internal views. 0 when the list is empty. {@link UNRESOLVED_SHARE_NOT_CHECKED}
+ * when the check could not run, for the same reasons the email names in "Needs you":
+ * the classes could not be read, the day has none, or the list read failed.
+ */
+export function unresolvedTopShares(
+  metrics: AnalyticsMetrics,
+  opts: AnalyticsDigestOptions,
+): Array<{ list: UnresolvedShareList; value: number }> {
+  const classesMissing =
+    metrics.classification === null || !metrics.classification.day.summary.classifier_version;
+  const sections: Array<[UnresolvedShareList, { state: string; rows: Array<{ share: number }> }]> =
+    [
+      ['clients', unresolvedClientsSection(metrics, opts)],
+      ['identities', unresolvedIdentitiesSection(metrics, opts)],
+      ['network_groups', unresolvedNetworkGroupsSection(metrics, opts)],
+    ];
+  return sections.map(([list, sec]) => ({
+    list,
+    value:
+      classesMissing || sec.state === 'unread'
+        ? UNRESOLVED_SHARE_NOT_CHECKED
+        : sec.rows.reduce((max, r) => Math.max(max, r.share), 0),
+  }));
+}
+
 // Plain words, as for the list above. The network number is printed because the
 // lookup (`ops:identify-traffic-client --asn`) needs it and nothing else.
 
@@ -1125,8 +1163,8 @@ function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): Di
     needsYou.push({ text, path, alert });
 
   // The loudest lines first. AECI-869: a blind day means the traffic rows had no
-  // network input. AECI-1579/1644/1647: the Unresolved-client alert has no other
-  // delivery until AECI-2365 moves it to PostHog.
+  // network input. AECI-1579/1644/1647: the Unresolved-client alert. AECI-2365 added a
+  // PostHog alert on the same figures. These lines stay as a bridge until AECI-2390.
   if (blind) {
     const { arrivals, arrivalsWithAsn } = metrics.arrivalCoverage;
     line(
@@ -1152,7 +1190,7 @@ function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): Di
   ];
   for (const a of alerts) line(a + steps, null, true);
   const clientAlert = alerts.length > 0;
-  // This email is the alert's only delivery, so a check that could not run must
+  // Until AECI-2390 this email still carries the alert, so a check that could not run must
   // say so. Silence would read as "no client above the line".
   const unchecked = unresolvedChecksNotRun(metrics, clientsSec, identitiesSec, groupsSec);
   if (unchecked) {
