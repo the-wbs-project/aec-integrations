@@ -30,26 +30,23 @@ health report, or the report will mix a census with a funnel.
 
 ## 0. Precondition — is telemetry actually flowing?
 
-**Check this first every morning until it passes.** The browser globals inject only
-when their Worker config exists.
+**Run this when a PostHog number looks wrong, and after a deploy that touched the browser
+bootstrap.** It is not a daily step: it has passed since 2026-08-24, and the daily checklist (§1)
+does not repeat it (AECI-2370). The browser global injects only when its Worker config exists.
 
 ```bash
-curl -s https://www.aecintegrations.com/ | grep -oE '__AECI_(POSTHOG|DD)__'
+curl -s https://www.aecintegrations.com/ | grep -oE '__AECI_POSTHOG__'
 ```
 
-- **Both printed** → the browser plane is live. **This is the current state** —
-  re-verified 2026-08-24, correcting the "prod is dark" reading this section carried
-  from 2026-07-11 (`ANALYTICS_BASELINE.md` carries the dated correction). Note the
-  PostHog half no longer depends on an operator step at all: since **AECI-640**
-  `POSTHOG_PROJECT_KEY` is a **committed wrangler var**, not a CI-pushed secret, so
-  there is nothing left to forget to provision. `__AECI_DD__` still depends on the
-  `DD_APPLICATION_ID` / `DD_CLIENT_TOKEN` secrets, and disappears at AECI-651.
-- **Only `__AECI_DD__` printed** → a deploy regression in the PostHog bootstrap
-  inject, not a provisioning gap. Treat it as a defect.
-- **Neither printed** → the browser plane is not capturing. Server-side signals
-  (Worker metrics + logs, `page_views` / `mailing_list` D1) are unaffected and still
-  valid, and `/admin/audience` (AECI-586) keeps signup volume, churn and campaign
-  attribution readable regardless.
+- **Printed** → the PostHog snippet is injected. This is the current state. Since **AECI-640**
+  `POSTHOG_PROJECT_KEY` is a committed wrangler var, not a secret, so no operator step can leave
+  it out.
+- **Not printed** → a deploy regression in the PostHog bootstrap inject. Treat it as a defect.
+  Server-side signals are unaffected and still valid: Worker metrics and logs, and the
+  `page_views` and `mailing_list` tables in D1. `/admin/audience` (AECI-586) keeps signup volume,
+  churn and campaign attribution readable.
+
+The Datadog global `__AECI_DD__` was removed with Datadog in AECI-651. Its absence is correct.
 
 ### 0a-bis. `app_started` is the browser-side liveness precondition (AECI-870)
 
