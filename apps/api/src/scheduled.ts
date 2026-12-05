@@ -2292,12 +2292,14 @@ function digestClassificationDetail(
 /** The 24h column of the digest table, for `job_runs.detail` (AECI-2364). */
 function summary24hDetail(s: DigestSummary): AnalyticsDigestSummary['summary24h'] {
   return {
-    newProducts: s.counts?.newProducts[1].current ?? null,
-    listingRequests: s.counts?.listingRequests[1].current ?? null,
-    likelyPeople: s.classes?.likelyPeople.counts[1].current ?? null,
-    unclearVisitors: s.classes?.unclear.counts[1].current ?? null,
-    googleCrawls: s.counts?.googleCrawls[1].current ?? null,
-    newSignUps: s.counts?.newSignUps[1].current ?? null,
+    newProducts: s.counts?.newProducts[1] ?? null,
+    listingRequests: s.counts?.listingRequests[1] ?? null,
+    likelyPeople: s.classes?.likelyPeople.counts[1] ?? null,
+    unclearVisitors: s.classes?.unclear.counts[1] ?? null,
+    googleCrawls: s.counts?.googleCrawls[1] ?? null,
+    newSignUps: s.counts?.newSignUps[1] ?? null,
+    mailingListSignUps: s.counts?.mailingListSignUps[1] ?? null,
+    vendorsEditing: s.counts?.vendorsEditing[1] ?? null,
   };
 }
 
@@ -2337,12 +2339,7 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
       unresolvedNetworkGroups: await readDigestUnresolvedNetworkGroups(db, window),
       // AECI-2364. The table and the "Needs you" counts the email leads with.
       // Never throws: a part that fails is null and the email says so.
-      summary: await collectDigestSummary(
-        db,
-        window.dayLabel,
-        new Date(),
-        env.ENV ?? 'development',
-      ),
+      summary: await collectDigestSummary(db, window.dayLabel),
       siteUrl: env.PUBLIC_SITE_URL,
     };
 

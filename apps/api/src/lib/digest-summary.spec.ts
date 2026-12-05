@@ -3,14 +3,20 @@
  * the real window arithmetic and SQL run.
  *
  * Reported day 2026-12-02. The 24h window is 12-02. The 7d window is
- * 11-26..12-02, with 11-19..11-25 as its prior. The 30d window is
- * 11-03..12-02, with 10-04..11-02 as its prior.
+ * 11-26..12-02. The 30d window is 11-03..12-02.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Db } from '../db/client';
-import { listingRequests, pageViews, products, profiles } from '../db/schema';
+import {
+  auditLog,
+  listingRequests,
+  mailingList,
+  pageViews,
+  products,
+  profiles,
+} from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
   CLASS_SERIES_CHUNK_DAYS,
@@ -18,26 +24,19 @@ import {
   readClassSeriesChunked,
   sumClassWindows,
   summaryBounds,
-  summaryMethodSeams,
-  summaryTelemetrySeams,
-  readDegradedTelemetryDays,
 } from './digest-summary';
 
 const DAY = '2026-12-02';
-const NOW = new Date('2026-12-03T05:00:00.000Z');
 
 describe('summaryBounds', () => {
   it('ends every window at the start of the day after the reported day', () => {
     const b = summaryBounds(DAY);
     expect(b[1]).toEqual({
       start: '2026-12-02T00:00:00.000Z',
-      priorStart: '2026-12-01T00:00:00.000Z',
       end: '2026-12-03T00:00:00.000Z',
     });
     expect(b[7].start).toBe('2026-11-26T00:00:00.000Z');
-    expect(b[7].priorStart).toBe('2026-11-19T00:00:00.000Z');
     expect(b[30].start).toBe('2026-11-03T00:00:00.000Z');
-    expect(b[30].priorStart).toBe('2026-10-04T00:00:00.000Z');
   });
 });
 
@@ -49,89 +48,8 @@ describe('sumClassWindows', () => {
       ['2026-11-20', { version: 'v1', views: { unresolved: 7 } }],
     ]);
     const r = sumClassWindows(perDay, DAY, 'unresolved');
-    expect(r.counts[1]).toEqual({ current: 5, prior: 0 });
-    expect(r.counts[7]).toEqual({ current: 8, prior: 7 });
-    expect(r.counts[30]).toEqual({ current: 15, prior: 0 });
+    expect(r.counts).toEqual({ 1: 5, 7: 8, 30: 15 });
     expect(r.unclassifiedDays).toEqual({ 1: 0, 7: 5, 30: 27 });
-    expect(r.comparable).toEqual({ 1: false, 7: false, 30: false });
-  });
-
-  const fullDays = (from: number, version: (i: number) => string) =>
-    new Map(
-      Array.from({ length: 60 }, (_, i) => {
-        const d = new Date(Date.parse('2026-12-02T00:00:00Z') - (i + from) * 86_400_000);
-        return [d.toISOString().slice(0, 10), { version: version(i), views: { unresolved: 1 } }];
-      }),
-    );
-
-  it('is comparable only when both windows are classified on one version', () => {
-    expect(
-      sumClassWindows(
-        fullDays(0, () => 'v1'),
-        DAY,
-        'unresolved',
-      ).comparable,
-    ).toEqual({
-      1: true,
-      7: true,
-      30: true,
-    });
-    // The version changed 20 days ago: inside the 30d pair, outside the 24h and 7d pairs.
-    const seam = sumClassWindows(
-      fullDays(0, (i) => (i < 20 ? 'v2' : 'v1')),
-      DAY,
-      'unresolved',
-    );
-    expect(seam.comparable).toEqual({ 1: true, 7: true, 30: false });
-  });
-
-  it('is not comparable when only a PRIOR day is missing', () => {
-    const perDay = fullDays(0, () => 'v1');
-    perDay.delete('2026-11-24');
-    const r = sumClassWindows(perDay, DAY, 'unresolved');
-    expect(r.unclassifiedDays[7]).toBe(0);
-    expect(r.comparable[7]).toBe(false);
-    expect(r.comparable[1]).toBe(true);
-  });
-});
-
-describe('summaryTelemetrySeams', () => {
-  it('flags each window whose two periods hold a degraded day', () => {
-    expect(summaryTelemetrySeams(new Set(['2026-11-22']), DAY)).toEqual({
-      1: false,
-      7: true,
-      30: true,
-    });
-    expect(summaryTelemetrySeams(new Set(), DAY)).toEqual({ 1: false, 7: false, 30: false });
-  });
-
-  it('treats an unread coverage as unknown, so no arrow is trusted', () => {
-    expect(summaryTelemetrySeams(null, DAY)).toEqual({ 1: true, 7: true, 30: true });
-  });
-});
-
-describe('summaryMethodSeams', () => {
-  const change = (at: string, arrivalsComparable: boolean) => ({
-    at,
-    tier: 'production' as const,
-    sha: 'x',
-    issue: 'AECI-0',
-    summary: 's',
-    arrivalsComparable,
-  });
-
-  it('flags each window whose current or prior period holds a not-comparable change', () => {
-    const r = summaryMethodSeams('production', DAY, [change('2026-11-21T10:00:00.000Z', false)]);
-    expect(r).toEqual({ 1: false, 7: true, 30: true });
-  });
-
-  it('ignores a comparable change and another tier', () => {
-    expect(
-      summaryMethodSeams('production', DAY, [change('2026-12-02T10:00:00.000Z', true)]),
-    ).toEqual({ 1: false, 7: false, 30: false });
-    expect(summaryMethodSeams('staging', DAY, [change('2026-12-02T10:00:00.000Z', false)])).toEqual(
-      { 1: false, 7: false, 30: false },
-    );
   });
 });
 
@@ -153,12 +71,8 @@ describe('collectDigestSummary', () => {
       // Never promoted, though created inside the window.
       { id: 'f', slug: 'f', name: 'F', createdAt: '2026-12-02T08:00:00.000Z' },
     ]);
-    const s = await collectDigestSummary(t.db, DAY, NOW);
-    expect(s.counts?.newProducts).toEqual({
-      1: { current: 1, prior: 0 },
-      7: { current: 2, prior: 1 },
-      30: { current: 3, prior: 1 },
-    });
+    const s = await collectDigestSummary(t.db, DAY);
+    expect(s.counts?.newProducts).toEqual({ 1: 1, 7: 2, 30: 3 });
   });
 
   it('counts listing requests and sign-ups by when they were created', async () => {
@@ -172,11 +86,56 @@ describe('collectDigestSummary', () => {
       .insert(listingRequests)
       .values([req('2026-12-02T10:00:00.000Z'), req('2026-12-01T10:00:00.000Z')]);
     await t.db.insert(profiles).values([{ id: 'u1', createdAt: '2026-11-27T09:00:00.000Z' }]);
-    const s = await collectDigestSummary(t.db, DAY, NOW);
-    expect(s.counts?.listingRequests[1]).toEqual({ current: 1, prior: 1 });
-    expect(s.counts?.listingRequests[7]).toEqual({ current: 2, prior: 0 });
-    expect(s.counts?.newSignUps[7]).toEqual({ current: 1, prior: 0 });
-    expect(s.counts?.newSignUps[1]).toEqual({ current: 0, prior: 0 });
+    const s = await collectDigestSummary(t.db, DAY);
+    expect(s.counts?.listingRequests[1]).toBe(1);
+    expect(s.counts?.listingRequests[7]).toBe(2);
+    expect(s.counts?.newSignUps[7]).toBe(1);
+    expect(s.counts?.newSignUps[1]).toBe(0);
+  });
+
+  it('counts mailing list sign-ups by when the row was created, unsubscribed or not', async () => {
+    await t.db.insert(mailingList).values([
+      { email: 'a@example.com', createdAt: '2026-12-02T10:00:00.000Z' },
+      {
+        email: 'b@example.com',
+        createdAt: '2026-12-02T11:00:00.000Z',
+        unsubscribedAt: '2026-12-02T12:00:00.000Z',
+      },
+      { email: 'c@example.com', createdAt: '2026-11-30T10:00:00.000Z' },
+      { email: 'd@example.com', createdAt: '2026-12-03T01:00:00.000Z' },
+    ]);
+    const s = await collectDigestSummary(t.db, DAY);
+    expect(s.counts?.mailingListSignUps[1]).toBe(2);
+    expect(s.counts?.mailingListSignUps[7]).toBe(3);
+  });
+
+  it('counts each vendor that edited its data once, and only seat edits', async () => {
+    const row = (
+      vendorId: string | null,
+      action: string,
+      createdAt: string,
+      actorType = 'user',
+    ) => ({ actorType, action, vendorId, entityType: 'product', entityId: 'p', createdAt });
+    await t.db.insert(auditLog).values([
+      // Vendor v1 edits twice in the day: one vendor.
+      row('v1', 'product.updated', '2026-12-02T09:00:00.000Z'),
+      row('v1', 'vendor.updated', '2026-12-02T10:00:00.000Z'),
+      row('v2', 'integration.updated', '2026-12-02T11:00:00.000Z'),
+      // A vendor whose only act is creating a product directly.
+      row('v6', 'product.created', '2026-12-02T12:00:00.000Z'),
+      // Promote writes the same action with no vendor and a workflow actor.
+      row(null, 'product.created', '2026-12-02T12:00:00.000Z', 'workflow'),
+      // An AECi admin acting on v3's product is not a vendor edit.
+      row('v3', 'product.updated', '2026-12-02T11:00:00.000Z', 'admin'),
+      // "Looks right" and a seat invite are not data edits.
+      row('v4', 'product.reviewed', '2026-12-02T11:00:00.000Z'),
+      row('v5', 'vendor_seat.invited', '2026-12-02T11:00:00.000Z'),
+      // The day before: in the 7d window, not the 24h one.
+      row('v2', 'product_version.created', '2026-12-01T11:00:00.000Z'),
+    ]);
+    const s = await collectDigestSummary(t.db, DAY);
+    expect(s.counts?.vendorsEditing[1]).toBe(3);
+    expect(s.counts?.vendorsEditing[7]).toBe(3);
   });
 
   it("counts Googlebot only: not Search Console's inspection tool, not people", async () => {
@@ -192,8 +151,8 @@ describe('collectDigestSummary', () => {
       { path: '/d', isBot: true, botName: 'Bingbot', createdAt: '2026-12-02T12:00:00.000Z' },
       { path: '/e', createdAt: '2026-12-02T12:00:00.000Z' },
     ]);
-    const s = await collectDigestSummary(t.db, DAY, NOW);
-    expect(s.counts?.googleCrawls[1]).toEqual({ current: 2, prior: 0 });
+    const s = await collectDigestSummary(t.db, DAY);
+    expect(s.counts?.googleCrawls[1]).toBe(2);
   });
 
   it('sums the stored classes into the windows', async () => {
@@ -217,33 +176,24 @@ describe('collectDigestSummary', () => {
     await classify('2026-12-02T12:00:00.000Z', 'unresolved');
     await classify('2026-11-28T12:00:00.000Z', 'browser_with_human_evidence');
     await classify('2026-11-28T13:00:00.000Z', 'identified_automation');
-    const s = await collectDigestSummary(t.db, DAY, NOW);
-    expect(s.classes?.likelyPeople.counts[1].current).toBe(2);
-    expect(s.classes?.likelyPeople.counts[7].current).toBe(3);
-    expect(s.classes?.unclear.counts[7].current).toBe(1);
+    const s = await collectDigestSummary(t.db, DAY);
+    expect(s.classes?.likelyPeople.counts[1]).toBe(2);
+    expect(s.classes?.likelyPeople.counts[7]).toBe(3);
+    expect(s.classes?.unclear.counts[7]).toBe(1);
     // Two classified days in the 7d window, so five are missing.
     expect(s.classes?.likelyPeople.unclassifiedDays[7]).toBe(5);
   });
 
-  it('reads the queues, with open listing requests older than two days', async () => {
-    const req = (createdAt: string, status = 'open') => ({
+  it('reads the queues, and leaves open listing requests out', async () => {
+    await t.db.insert(listingRequests).values({
       listingName: 'X',
       website: 'https://x.example.com',
       submitterEmail: 'x@example.com',
-      createdAt,
-      status,
+      createdAt: '2026-11-20T10:00:00.000Z',
     });
-    await t.db
-      .insert(listingRequests)
-      .values([
-        req('2026-12-02T10:00:00.000Z'),
-        req('2026-11-29T10:00:00.000Z'),
-        req('2026-11-20T10:00:00.000Z', 'resolved'),
-      ]);
-    const s = await collectDigestSummary(t.db, DAY, NOW);
-    expect(s.queues?.openListingRequests).toBe(2);
-    expect(s.queues?.staleListingRequests).toBe(1);
+    const s = await collectDigestSummary(t.db, DAY);
     expect(s.queues?.pending_reviews).toBe(0);
+    expect(s.queues).not.toHaveProperty('openListingRequests');
   });
 
   it('reads 60 classified days in chunks and merges every day', async () => {
@@ -268,27 +218,8 @@ describe('collectDigestSummary', () => {
     expect(CLASS_SERIES_CHUNK_DAYS).toBeLessThanOrEqual(30);
     const perDay = await readClassSeriesChunked(t.db, '2026-10-04', DAY);
     expect(perDay.size).toBe(60);
-    const s = await collectDigestSummary(t.db, DAY, NOW);
-    expect(s.classes?.unclear.counts[30]).toEqual({ current: 30, prior: 30 });
-    expect(s.classes?.unclear.comparable).toEqual({ 1: true, 7: true, 30: true });
-  });
-
-  it('finds the days whose arrivals mostly lacked a network', async () => {
-    const arrival = (createdAt: string, cfAsn: number | null) => ({
-      path: '/',
-      navigation: 'arrival',
-      createdAt,
-      cfAsn,
-    });
-    await t.db.insert(pageViews).values([
-      arrival('2026-11-30T10:00:00.000Z', null),
-      arrival('2026-11-30T11:00:00.000Z', null),
-      arrival('2026-12-01T10:00:00.000Z', 7713),
-      arrival('2026-12-01T11:00:00.000Z', 7713),
-      // A non-arrival row with no ASN does not count.
-      { path: '/x', createdAt: '2026-12-02T10:00:00.000Z', cfAsn: null },
-    ]);
-    expect([...(await readDegradedTelemetryDays(t.db, DAY))]).toEqual(['2026-11-30']);
+    const s = await collectDigestSummary(t.db, DAY);
+    expect(s.classes?.unclear.counts[30]).toBe(30);
   });
 
   it('turns every failed part into null, and never throws', async () => {
@@ -300,10 +231,8 @@ describe('collectDigestSummary', () => {
         throw new Error('D1 down');
       },
     } as unknown as Db;
-    await expect(collectDigestSummary(broken, DAY, NOW)).resolves.toEqual({
+    await expect(collectDigestSummary(broken, DAY)).resolves.toEqual({
       dayLabel: DAY,
-      methodSeam: { 1: false, 7: false, 30: false },
-      telemetrySeam: { 1: true, 7: true, 30: true },
       counts: null,
       classes: null,
       queues: null,

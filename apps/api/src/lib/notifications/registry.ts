@@ -1249,8 +1249,8 @@ export const NOTIFICATIONS = {
     pausable: true,
     doc: 'docs/email.md §Cron digests',
     summary:
-      'Sends SUPPORT_EMAIL a short daily summary: a six-row table over 24h, 7d and 30d, then what needs attention.',
-    note: 'Production only: only production traffic is real. Pausable: operator digest. Since AECI-2364 the email prints a six-row table and a "Needs you" list, not the traffic breakdown. /admin/overview still shows the traffic classes. The Unresolved-client alert (AECI-1579, AECI-1644, AECI-1647) is delivered only by this email until AECI-2365 moves it to PostHog.',
+      'Sends SUPPORT_EMAIL a short daily summary: an eight-row table over 24h, 7d and 30d, then what needs attention.',
+    note: 'Production only: only production traffic is real. Pausable: operator digest. Since AECI-2364 the email prints a short table and a "Needs you" list, not the traffic breakdown. Since 2026-12-04 the table has eight rows with no arrows, and "Needs you" leaves out open listing requests. /admin/overview still shows the traffic classes. The Unresolved-client alert (AECI-1579, AECI-1644, AECI-1647) is delivered only by this email until AECI-2365 moves it to PostHog.',
   },
 
   // ─── Supabase Auth email ──────────────────────────────────────────────────

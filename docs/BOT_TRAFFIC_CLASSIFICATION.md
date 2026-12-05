@@ -339,7 +339,7 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 
 **As-built 2026-12-03 (AECI-2364).** The 05:00 digest no longer prints the class lines, the top
 products and sources tables or the three Unresolved lists, so the "Digest" rows above describe the
-collector and `job_runs.detail`, not the email. The email prints six rows over 24h, 7d and 30d
+collector and `job_runs.detail`, not the email. The email prints eight rows over 24h, 7d and 30d
 (`lib/digest-summary.ts`). Two of them read the classes: "Likely people" is
 `browser_with_human_evidence` and "Unclear visitors" is `unresolved`, both with `NOT_INTERNAL`
 and both from `readClassificationSeries`. A `*` marks a window with unclassified days. "Google

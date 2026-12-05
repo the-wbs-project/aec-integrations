@@ -647,8 +647,9 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   read failed, it reads `likely people UNAVAILABLE`. A zero is never printed in their place. Then
   ` · N need you` when work is waiting. Then the unchanged ` · NO NETWORK TELEMETRY` and
   ` · UNRESOLVED CLIENT ABOVE 5%` suffixes. The second suffix still never names the client.
-- **The table.** Six rows over rolling 24h, 7d and 30d windows. Every window ends with the last full
-  UTC day (`lib/digest-summary.ts`, `collectDigestSummary`).
+- **The table.** Eight rows over rolling 24h, 7d and 30d windows. Every window ends with the last
+  full UTC day (`lib/digest-summary.ts`, `collectDigestSummary`). The table prints the figures only.
+  It shows no up or down arrows and no percentages (removed 2026-12-04).
 
   | Row | Source |
   |---|---|
@@ -658,32 +659,30 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   | Unclear visitors | class `unresolved` |
   | Google crawls | `page_views` with `is_bot = 1` and `bot_name = 'Googlebot'`, `NOT_INTERNAL_BEFORE_RETRO_JOIN`. Google-InspectionTool is excluded |
   | New sign-ups | `profiles.created_at` |
+  | Mailing list sign-ups | `mailing_list.created_at`, every new row, unsubscribed since or not. A resubscribe reuses its row, so it is not counted again |
+  | Vendors that edited | distinct `audit_log.vendor_id` over `actor_type = 'user'` rows whose action is in `VENDOR_DATA_EDIT_ACTIONS`: products a vendor creates, company and product edits, versions, integrations, connector mappings, claims, attestations and accepted change requests. "Looks right" reviews, filed contests, review replies, seats, billing and licenses do not count. An AECi admin acting for a vendor does not count |
 
-  An arrow shows only when the change against the previous window of the same length is at least
-  50% and at least 5 units. A `*` marks a window that holds unclassified days. A part that failed to
-  read prints dashes, and a note says so. Zero is never printed in place of a failed read.
+  A `*` marks a window that holds unclassified days. A part that failed to read prints dashes, and a
+  note says so. Zero is never printed in place of a failed read.
 
-  An arrow also needs a like-for-like baseline. The two class rows print none when any day of the
-  current or prior window is unclassified, or when the classifier version changes across them. The
-  class rows and Google crawls print none when a §3d collection-method change that breaks
-  comparability falls in either window (`summaryMethodSeams`). The class rows also print none when
-  any day in either period had degraded network telemetry (AECI-869, `summaryTelemetrySeams`), or
-  when that coverage could not be read. Google crawls keep their arrow there, because Googlebot is
-  named from its user agent. The catalog rows keep their arrows.
+  Until 2026-12-04 each cell also compared the window with the one before it and printed an arrow
+  for a large change. That comparison, and the prior-window and seam reads behind it, are gone.
 
-  The class read covers 60 days. It runs in chunks of `CLASS_SERIES_CHUNK_DAYS` (15) because each
+  The class read covers 30 days. It runs in chunks of `CLASS_SERIES_CHUNK_DAYS` (15) because each
   classified day binds two parameters, and D1 refuses a statement with more than 100.
 - **"Needs you".** One line per item, each shown only when non-zero. In order: the telemetry outage
   line (AECI-869), the Unresolved-client alert sentences (one line per row above 5%, ending
   "What to do: POST_LAUNCH_MONITORING.md §3b"), then a line saying the check did not run when it
   could not. That happens when the classes failed to read, the day has no classes, or any of the three
-  list reads failed. The email is the alert's only delivery, so silence would read as clear. Then open
-  listing requests with the count older than 2 days, reviews pending, vendor replies pending
+  list reads failed. The email is the alert's only delivery, so silence would read as clear. Then
+  reviews pending, vendor replies pending
   (`/admin/review-responses`), review updates pending (`/admin/review-updates`), open claims, open
   contests and protests, and open vendor requests. Every line counts toward ` · N need you`. The queue counts come from `readAdminQueueCounts`. A link to
-  `/admin/overview` follows, built from `PUBLIC_SITE_URL`.
-- **`job_runs.detail.metrics`** keeps every earlier field and adds `summary24h`, the six 24h figures
-  (null where that part failed to read).
+  `/admin/overview` follows, built from `PUBLIC_SITE_URL`. Open listing requests are not listed
+  (removed 2026-12-04). The support inbox agent works them from the listing request alert email.
+- **`job_runs.detail.metrics`** keeps every earlier field and adds `summary24h`, the 24h figures
+  (null where that part failed to read). `mailingListSignUps` and `vendorsEditing` were added
+  2026-12-04, so older rows lack them.
 - **Not emailed any more.** The class breakdown, the three Unresolved lists, the top products and
   traffic sources tables, the sign-ins and moderation sections and the crawler table. The Unresolved
   lists are recorded as counts in `job_runs` and shown nowhere else yet. AECI-2365 moves the
@@ -858,7 +857,7 @@ is the whole of AECI-869 and why the D19 classes put such rows in Unresolved. Se
 05:00 email cannot disagree on the figures they share. The top Unresolved clients list (AECI-1579), the cross-network
 browser identity list (AECI-1644) and the main-network group list (AECI-1647) sit outside the
 collector. Until AECI-2364 only the email showed them. Since then nothing shows them, and only
-their alert sentences are emailed (AECI-2365 moves the alert to PostHog). The six-row table in
+their alert sentences are emailed (AECI-2365 moves the alert to PostHog). The table in
 the email comes from `lib/digest-summary.ts`, not from the collector. Report-only reads; fail-open (absent key/recipient →
 `skipped`). The cron runs in **every** deploy env (staging/demo/production)
 for liveness. The analytics digest sends from **production only** (`envRule:

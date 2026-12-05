@@ -213,7 +213,7 @@ describe('GET /api/admin/overview — digest parity (the AECI-574 acceptance cri
       unresolvedIdentities: [],
       unresolvedNetworkGroups: [],
       // AECI-2364. The email's table and queue counts.
-      summary: await collectDigestSummary(t.db, DAY, NOW),
+      summary: await collectDigestSummary(t.db, DAY),
     });
 
     const body = await overview();

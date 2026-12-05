@@ -129,8 +129,6 @@ const opts = {
   unresolvedNetworkGroups: [] as TopUnresolvedNetworkGroup[] | null,
   summary: {
     dayLabel: '2026-09-20',
-    methodSeam: { 1: false, 7: false, 30: false },
-    telemetrySeam: { 1: false, 7: false, 30: false },
     counts: null,
     classes: null,
     queues: null,
