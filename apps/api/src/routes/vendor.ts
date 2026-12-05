@@ -89,7 +89,8 @@ import {
   PRODUCT_HIDE_FIELDS,
   VENDOR_HIDE_FIELDS,
   VENDOR_OVERRIDE_FIELDS,
-  isFacetOverrideField,
+  DATA_OBJECT_LIST_OVERRIDE_FIELD,
+  isTaxonomyFacetOverrideField,
   isFieldOverrideField,
   connectorKindFor,
 } from '@aeci/shared';
@@ -1341,11 +1342,13 @@ const VENDOR_HIDE_COLUMNS = columnKeys(VENDOR_COLUMN_MAP);
 const PRODUCT_HIDE_COLUMNS = columnKeys(PRODUCT_COLUMN_MAP);
 
 /** The vendor's data list, checked and resolved before the batch opens (AECI-2345). */
-interface PlannedDataObjectList {
+export interface PlannedDataObjectList {
   /** The term ids to store. */
   ids: string[];
   /** Their canonical slugs, sorted, for the audit row. */
   slugs: string[];
+  /** Their names, in input order. The AECi correction notice names them (AECI-2353). */
+  names: string[];
   /** The stored list before the write: its slugs (display order) and ids. */
   beforeSlugs: string[];
   beforeIds: string[];
@@ -1378,7 +1381,7 @@ function dataObjectListRefusal(
  * Unlike promote, nothing is skipped: the vendor picked from a list we rendered, so a
  * miss is a stale picker or a tampered request and the vendor must be told.
  */
-async function planVendorDataObjectList(
+export async function planVendorDataObjectList(
   db: Db,
   relations: VendorProductRelations,
   values: readonly string[],
@@ -1397,7 +1400,7 @@ async function planVendorDataObjectList(
     // Orchestrator ruling on AECI-2345: an unlink leaves the list stored (§14.7a), so a
     // product in no family may clear a leftover list with `[]`. Anything else is refused.
     if (values.length === 0 && relations.dataObjectSlugs.length > 0) {
-      return { ids: [], slugs: [], ...before };
+      return { ids: [], slugs: [], names: [], ...before };
     }
     throw dataObjectListRefusal(
       'no_family',
@@ -1426,6 +1429,7 @@ async function planVendorDataObjectList(
   return {
     ids: plan.terms.map((term) => term.id),
     slugs: plan.terms.map((term) => term.slug).sort(),
+    names: plan.terms.map((term) => term.name),
     ...before,
   };
 }
@@ -1487,16 +1491,19 @@ export function createUpdateVendorProductHandler(
       activeLocksOn(db, 'product', productId, vendorId),
       activeHidesOn(db, 'product', productId, vendorId),
     ]);
-    const preloadedTaxonomy = locks.some((lock) => isFacetOverrideField(lock.field))
+    const preloadedTaxonomy = locks.some((lock) => isTaxonomyFacetOverrideField(lock.field))
       ? ((await loadTaxonomySlugs(db, [productId])).get(productId) ?? NO_TAXONOMY)
       : null;
-    const screened = screenLockedPatch(
-      sent,
-      locks,
-      before,
-      PRODUCT_OVERRIDE_COLUMNS,
-      preloadedTaxonomy ? facetSlugs(preloadedTaxonomy) : undefined,
-    );
+    // AECI-2353: a locked data list compares as a set against the stored list, the same
+    // way. Read only when that lock stands.
+    const lockedDataList = locks.some((lock) => lock.field === DATA_OBJECT_LIST_OVERRIDE_FIELD)
+      ? ((await loadVendorProductRelations(db, [productId], vendorId)).get(productId)
+          ?.dataObjectSlugs ?? [])
+      : null;
+    const screened = screenLockedPatch(sent, locks, before, PRODUCT_OVERRIDE_COLUMNS, {
+      ...(preloadedTaxonomy ? facetSlugs(preloadedTaxonomy) : {}),
+      ...(lockedDataList ? { [DATA_OBJECT_LIST_OVERRIDE_FIELD]: lockedDataList } : {}),
+    });
     if (screened.refused.length > 0) throw fieldLockedError(screened.refused);
     const payload = screened.payload;
     if (Object.keys(payload).length === 0) {

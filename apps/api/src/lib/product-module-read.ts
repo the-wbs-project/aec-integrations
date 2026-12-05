@@ -23,7 +23,13 @@
  *
  * None of this reaches `integration_count` or a §13.5 lockstep site (§14.11).
  */
-import type { ProductDetail, ProductListItem, SharedIntegrationItem } from '@aeci/shared';
+import {
+  DATA_OBJECT_LIST_OVERRIDE_FIELD,
+  type FieldCorrection,
+  type ProductDetail,
+  type ProductListItem,
+  type SharedIntegrationItem,
+} from '@aeci/shared';
 import {
   and,
   asc,
@@ -59,7 +65,7 @@ import {
   type RawProductIntegrationRow,
   type RawProductListRow,
 } from './drizzle-helpers';
-import { dataObjectsCaption, type CorrectionRow } from './field-captions';
+import { dataObjectsCaption, toFieldCorrections, type CorrectionRow } from './field-captions';
 import { liveIntegrationWhere } from './live-integration';
 import { visibleProductWhere } from './listing-visibility';
 import { matchPlatformSharedRows } from './platform-shared-rows';
@@ -391,6 +397,31 @@ export function withProductModuleFields(
         shown: fields.data_objects_held.length > 0,
         editedAt: raw.dataObjectsEditedAt ?? null,
       }),
+      corrections: withDataListCorrection(detail, rows, corrections, fields),
     },
   };
+}
+
+/**
+ * AECI-2353: the page's corrections with AECi's data list correction added, when the
+ * product is in a family and its stored list still holds the corrected set. Built here
+ * because only this read has the stored list. `toProductDetail` leaves the field out: it
+ * passes no live list for it, so `toFieldCorrections` fails closed there.
+ */
+function withDataListCorrection(
+  detail: Pick<ProductDetail, 'id' | 'captions'>,
+  rows: ProductModuleRows,
+  corrections: CorrectionsById,
+  fields: ProductModuleFields,
+): FieldCorrection[] {
+  const others = (detail.captions?.corrections ?? []).filter(
+    (c) => c.field !== DATA_OBJECT_LIST_OVERRIDE_FIELD,
+  );
+  if (!fields.module_of && fields.modules.length === 0) return others;
+  const own = rows.dataObjects.filter((row) => row.productId === detail.id).map((r) => r.slug);
+  const listRows = (corrections.get(detail.id) ?? []).filter(
+    (row) => row.field === DATA_OBJECT_LIST_OVERRIDE_FIELD,
+  );
+  const added = toFieldCorrections(listRows, { [DATA_OBJECT_LIST_OVERRIDE_FIELD]: own });
+  return [...others, ...added].sort((a, b) => (a.field < b.field ? -1 : a.field > b.field ? 1 : 0));
 }

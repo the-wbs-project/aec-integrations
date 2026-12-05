@@ -405,6 +405,8 @@ describe('AdminVendorProductRowSchema', () => {
     audience_slugs: [],
     phase_slugs: [],
     trade_slugs: ['mep'],
+    data_object_slugs: [],
+    in_product_family: false,
     listing_hide: null,
   };
 

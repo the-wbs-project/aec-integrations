@@ -18,6 +18,8 @@ import {
   HttpsUrlSchema,
   OWNER_EDITABLE_MECHANISM_KINDS,
   fieldOverrideFieldsFor,
+  DATA_OBJECT_LIST_OVERRIDE_FIELD,
+  DATA_OBJECT_VOCABULARY_SIZE,
   isFacetOverrideField,
   isHttpsUrl,
   parseFieldOverrideValue,
@@ -26,9 +28,12 @@ import {
   type FieldOverrideField,
   type FieldOverrideValue,
   type ProductFacetOverrideField,
+  type ProductTaxonomyFacetOverrideField,
   type TaxonomyFacetKey,
   type TaxonomyResponse,
 } from '@aeci/shared';
+
+import { compareText } from '@aeci/shared/text-sort';
 
 import { mechanismKindLabel } from '../../search/mechanism-labels';
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
@@ -94,9 +99,17 @@ export interface CorrectableRecord {
   /** A connector-powered integration or a pair: `mechanism_kind` is frozen there
    *  (AECI-1040 ruling 5), so the server refuses it and the picker leaves it out. */
   readonly connectorPowered?: boolean;
-  /** The product's current term slugs per facet, to pre-tick the terms control
-   *  (AECI-1382). Products only. */
+  /** The product's current term slugs per facet, and its data list (AECI-2353), to
+   *  pre-tick the terms control (AECI-1382). Products only. */
   readonly facets?: Readonly<Record<ProductFacetOverrideField, readonly string[]>>;
+  /** AECI-2353: the product may carry a data list (a module or a platform), or still
+   *  stores one a correction may clear. The picker offers the field only then. */
+  readonly dataListOffered?: boolean;
+}
+
+/** The largest term set a field takes: the facet cap, or the whole data vocabulary. */
+function maxTermsFor(field: string): number {
+  return field === DATA_OBJECT_LIST_OVERRIDE_FIELD ? DATA_OBJECT_VOCABULARY_SIZE : MAX_FACET_TERMS;
 }
 
 /** How a field's value is entered. `terms` is a facet's checklist (AECI-1382). */
@@ -112,8 +125,9 @@ type ValueControl =
 /** The largest term set a facet takes: the vendor rule (`termSlugList`). */
 export const MAX_FACET_TERMS = 10;
 
-/** Which `GET /api/taxonomy` list holds a facet's vocabulary. */
-const FACET_VOCABULARY: Readonly<Record<ProductFacetOverrideField, TaxonomyFacetKey>> = {
+/** Which `GET /api/taxonomy` list holds a facet's vocabulary. The data list's is
+ *  `GET /api/admin/data-objects` (AECI-2353). */
+const FACET_VOCABULARY: Readonly<Record<ProductTaxonomyFacetOverrideField, TaxonomyFacetKey>> = {
   category_slugs: 'categories',
   audience_slugs: 'audiences',
   phase_slugs: 'phases',
@@ -184,6 +198,8 @@ export class AdminFieldCorrections {
   private readonly taxonomy = signal<TaxonomyResponse | null>(null);
   protected readonly taxonomyFailed = signal(false);
   protected readonly taxonomyReady = computed(() => this.taxonomy() !== null);
+  /** AECI-2353: the data vocabulary, loaded with the facets. */
+  private readonly dataObjects = signal<readonly TermOption[]>([]);
   private taxonomyLoad: Promise<void> | null = null;
 
   /** The lock whose lift form is open. */
@@ -207,13 +223,15 @@ export class AdminFieldCorrections {
   protected readonly fields = computed<readonly FieldOverrideField[]>(() => {
     const record = this.record();
     return record
-      ? fieldOverrideFieldsFor(record.entityType, { connectorPowered: record.connectorPowered })
+      ? fieldOverrideFieldsFor(record.entityType, {
+          connectorPowered: record.connectorPowered,
+        }).filter((field) => field !== DATA_OBJECT_LIST_OVERRIDE_FIELD || record.dataListOffered)
       : [];
   });
 
   protected readonly control = computed<ValueControl>(() => controlFor(this.field()));
 
-  protected readonly maxTerms = MAX_FACET_TERMS;
+  protected readonly maxTerms = computed(() => maxTermsFor(this.field()));
 
   /**
    * The chosen facet's vocabulary, then any slug the product carries that the
@@ -233,7 +251,7 @@ export class AdminFieldCorrections {
 
   protected readonly termCounter = computed(
     () =>
-      $localize`:@@admin.fieldCorrections.terms.counter:${this.terms().size}:COUNT: of ${MAX_FACET_TERMS}:MAX: selected`,
+      $localize`:@@admin.fieldCorrections.terms.counter:${this.terms().size}:COUNT: of ${this.maxTerms()}:MAX: selected`,
   );
 
   constructor() {
@@ -327,15 +345,21 @@ export class AdminFieldCorrections {
   /** At the cap, an unticked term cannot be ticked; a ticked one can always be
    *  unticked, so a set promote stored over the cap can be brought back under it. */
   protected termDisabled(slug: string): boolean {
-    return this.pending() || (!this.terms().has(slug) && this.terms().size >= MAX_FACET_TERMS);
+    return this.pending() || (!this.terms().has(slug) && this.terms().size >= this.maxTerms());
   }
 
   /** Loads the vocabulary once. A failure leaves the slugs as labels and says so. */
   protected loadTaxonomy(): Promise<void> {
     if (this.taxonomy()) return Promise.resolve();
-    this.taxonomyLoad ??= this.api
-      .getTaxonomy()
-      .then((t) => {
+    // AECI-2353: the data vocabulary loads with the four facets, so one control and one
+    // retry serve every set-valued field.
+    this.taxonomyLoad ??= Promise.all([this.api.getTaxonomy(), this.api.getDataObjects()])
+      .then(([t, d]) => {
+        this.dataObjects.set(
+          d.data_objects
+            .map(({ slug, name }) => ({ slug, name }))
+            .sort((a, b) => compareText(a.name, b.name)),
+        );
         this.taxonomy.set(t);
         this.taxonomyFailed.set(false);
       })
@@ -347,6 +371,7 @@ export class AdminFieldCorrections {
   }
 
   private vocabularyFor(field: ProductFacetOverrideField): readonly TermOption[] {
+    if (field === DATA_OBJECT_LIST_OVERRIDE_FIELD) return this.dataObjects();
     const t = this.taxonomy();
     return t ? t[FACET_VOCABULARY[field]] : [];
   }
@@ -388,9 +413,9 @@ export class AdminFieldCorrections {
           : this.control() === 'year'
             ? Number(raw)
             : raw;
-    if (this.control() === 'terms' && this.terms().size > MAX_FACET_TERMS) {
+    if (this.control() === 'terms' && this.terms().size > this.maxTerms()) {
       this.formError.set(
-        $localize`:@@admin.fieldCorrections.error.tooManyTerms:Too many terms are ticked. Untick some to get back under ${MAX_FACET_TERMS}:MAX:.`,
+        $localize`:@@admin.fieldCorrections.error.tooManyTerms:Too many terms are ticked. Untick some to get back under ${this.maxTerms()}:MAX:.`,
       );
       return;
     }
@@ -654,7 +679,10 @@ export async function loadCorrectableRecords(
               audience_slugs: p.audience_slugs,
               phase_slugs: p.phase_slugs,
               trade_slugs: p.trade_slugs,
+              // An API older than AECI-2353 sends neither field: no data list offered.
+              data_object_slugs: p.data_object_slugs ?? [],
             },
+            dataListOffered: !!p.in_product_family || (p.data_object_slugs?.length ?? 0) > 0,
           }),
         ),
         ...integrations.map((row): CorrectableRecord => {

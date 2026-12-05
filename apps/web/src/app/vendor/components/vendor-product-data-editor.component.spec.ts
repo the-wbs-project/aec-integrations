@@ -227,4 +227,19 @@ describe('VendorProductDataEditor', () => {
     expect(save(f)).toBeNull();
     expect(el(f).querySelector('[data-testid="data-locked-reason"]')).not.toBeNull();
   });
+
+  it('reads only while AECi has locked the list, and says why (AECI-2353)', async () => {
+    const reason = 'The vendor documentation lists RFIs only.';
+    const f = await create({
+      ...MODULE,
+      locked_fields: [{ field: 'data_object_slugs', reason, set_at: '2026-12-04T00:00:00.000Z' }],
+    });
+    expect(box(f, 'RFIs').disabled).toBe(true);
+    expect(save(f)).toBeNull();
+    // Not the plan note: the seat can edit, AECi locked the list.
+    expect(el(f).querySelector('[data-testid="data-locked-reason"]')).toBeNull();
+    expect(el(f).textContent).toContain(reason);
+    const fieldset = el(f).querySelector('fieldset')!;
+    expect(fieldset.getAttribute('aria-describedby')).toContain('-aeci');
+  });
 });

@@ -74,6 +74,7 @@ let api: {
   setFieldOverride: ReturnType<typeof vi.fn>;
   liftFieldOverride: ReturnType<typeof vi.fn>;
   getTaxonomy: ReturnType<typeof vi.fn>;
+  getDataObjects: ReturnType<typeof vi.fn>;
 };
 
 function apiError(status: number, code: string): HttpErrorResponse {
@@ -93,6 +94,8 @@ beforeEach(() => {
           audience_slugs: [],
           phase_slugs: [],
           trade_slugs: [],
+          data_object_slugs: [],
+          in_product_family: false,
         },
       ],
       page: 1,
@@ -103,6 +106,12 @@ beforeEach(() => {
     setFieldOverride: vi.fn(),
     liftFieldOverride: vi.fn(),
     getTaxonomy: vi.fn().mockResolvedValue(TAXONOMY),
+    getDataObjects: vi.fn().mockResolvedValue({
+      data_objects: [
+        { slug: 'submittals', name: 'Submittals', description: null },
+        { slug: 'rfis', name: 'RFIs', description: null },
+      ],
+    }),
   };
   TestBed.configureTestingModule({
     providers: [
@@ -405,6 +414,8 @@ describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
       o.textContent?.trim(),
     );
     expect(labels.slice(-4)).toEqual(['Categories', 'Audiences', 'Phases', 'Trades']);
+    // AECI-2353: a product in no family, with no stored list, carries no data list.
+    expect(labels).not.toContain('Data it holds');
   });
 
   it('shows the facet as a terms checklist, pre-ticked from the product', async () => {
@@ -514,6 +525,8 @@ describe('AdminFieldCorrections facet locks (AECI-1382)', () => {
           audience_slugs: [],
           phase_slugs: [],
           trade_slugs: [],
+          data_object_slugs: [],
+          in_product_family: false,
         },
       ],
       page: 1,
@@ -672,5 +685,89 @@ describe('AdminFieldCorrections focus (AECI-2112)', () => {
     (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
     await settle(fixture);
     expect(document.activeElement?.id).toBe(`admin-field-corrections-${VENDOR_ID}-form-error`);
+  });
+});
+
+describe('AdminFieldCorrections data list locks (AECI-2353)', () => {
+  const termBoxes = (el: HTMLElement) =>
+    Array.from(
+      el.querySelectorAll(`#admin-field-corrections-${VENDOR_ID}-terms input[type="checkbox"]`),
+    ) as HTMLInputElement[];
+
+  beforeEach(() => {
+    api.listProducts.mockResolvedValue({
+      data: [
+        {
+          id: PRODUCT_ID,
+          name: 'Revit',
+          category_slugs: [],
+          audience_slugs: [],
+          phase_slugs: [],
+          trade_slugs: [],
+          data_object_slugs: ['rfis'],
+          in_product_family: true,
+        },
+      ],
+      page: 1,
+      perPage: 100,
+      total: 1,
+    });
+  });
+
+  async function chooseDataList(fixture: ComponentFixture<AdminFieldCorrections>, el: HTMLElement) {
+    await openForm(fixture, el);
+    choose(el, 'record', `product:${PRODUCT_ID}`);
+    await settle(fixture);
+    choose(el, 'field', 'data_object_slugs');
+    await settle(fixture);
+  }
+
+  it('offers "Data it holds" on a module or a platform, last', async () => {
+    const { fixture, el } = await create();
+    await openForm(fixture, el);
+    choose(el, 'record', `product:${PRODUCT_ID}`);
+    await settle(fixture);
+    const labels = Array.from((byId(el, 'field') as HTMLSelectElement).options).map((o) =>
+      o.textContent?.trim(),
+    );
+    expect(labels.at(-1)).toBe('Data it holds');
+  });
+
+  it('lists the data vocabulary A to Z, pre-ticked from the stored list, with its own cap', async () => {
+    const { fixture, el } = await create();
+    await chooseDataList(fixture, el);
+    const boxes = termBoxes(el);
+    expect(boxes.map((b) => b.closest('label')?.textContent?.trim())).toEqual([
+      'RFIs',
+      'Submittals',
+    ]);
+    expect(boxes.map((b) => b.checked)).toEqual([true, false]);
+    expect(el.textContent).toContain('1 of 33 selected');
+    expect(api.getDataObjects).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the ticked list', async () => {
+    api.setFieldOverride.mockResolvedValue({
+      override: makeLock({
+        entity_type: 'product',
+        entity_id: PRODUCT_ID,
+        entity_name: 'Revit',
+        field: 'data_object_slugs',
+        value: ['rfis', 'submittals'],
+      }),
+    });
+    const { fixture, el } = await create();
+    await chooseDataList(fixture, el);
+    termBoxes(el)[1]!.click();
+    await settle(fixture);
+    type(el, 'source', SOURCE);
+    type(el, 'reason', REASON);
+    (el.querySelector('form button[type="submit"]') as HTMLButtonElement).click();
+    await settle(fixture);
+    expect(api.setFieldOverride).toHaveBeenCalledWith(
+      expect.objectContaining({ field: 'data_object_slugs', value: ['rfis', 'submittals'] }),
+    );
+    // The new lock names its data.
+    expect(el.textContent).toContain('RFIs, Submittals');
   });
 });
