@@ -200,7 +200,11 @@ import {
   sendStripeReconcileAlert,
 } from './lib/email';
 import { emitAlgoliaSyncMetrics, type SyncMetricSink } from './lib/algolia-sync-metrics';
-import { queueWillRetry, sendCronFailureAlert } from './lib/cron-failure-alert';
+import {
+  queueWillRetry,
+  scheduledJobRetryDelaySeconds,
+  sendCronFailureAlert,
+} from './lib/cron-failure-alert';
 import { runHomeStats, type HomeStatsResult } from './lib/home-stats';
 import { emitHomeStatsMetrics, jobOutcome } from './lib/home-stats-metrics';
 import { runDebouncedHomeStats } from './lib/home-stats-refresh';
@@ -4485,7 +4489,8 @@ export const queue: ExportedHandlerQueueHandler<
         `queue: scheduled job "${job}" (trigger=${trigger}) threw on ${batch.queue} (retrying):`,
         error instanceof Error ? error.message : String(error),
       );
-      message.retry();
+      // AECI-2391: spaced, not immediate, so the retries outlast a short D1 blip.
+      message.retry({ delaySeconds: scheduledJobRetryDelaySeconds(message.attempts) });
     }
   }
 };

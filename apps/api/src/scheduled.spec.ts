@@ -1277,7 +1277,22 @@ describe('vendor snapshot (AECI-1210): cron → queue → consumer', () => {
     );
     expect((await jobRunRows())[0]).toMatchObject({ job: 'vendor-snapshot', outcome: 'failed' });
     expect(retry).toHaveBeenCalledTimes(1);
+    // AECI-2391: a delayed retry, so the attempts outlast a short D1 blip.
+    expect(retry).toHaveBeenCalledWith({ delaySeconds: 30 });
     expect(ack).not.toHaveBeenCalled();
+  });
+
+  it('doubles the retry delay on each later attempt (AECI-2391)', async () => {
+    vi.mocked(getDb)
+      .mockReturnValueOnce(t.dbCtx)
+      .mockImplementationOnce(() => {
+        throw new Error('no DB binding');
+      });
+    const { batch, retry } = makeBatch('vendor_snapshot', 'aeci-vendor-snapshot-staging', 3);
+
+    await queue(batch, makeEnv(), ctx);
+
+    expect(retry).toHaveBeenCalledWith({ delaySeconds: 120 });
   });
 });
 

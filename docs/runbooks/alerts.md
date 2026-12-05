@@ -99,6 +99,8 @@ thresholds of retired alerts are in `observability/posthog/README.md` "Monitor d
 **Signal:** a `[AECi] Scheduled job failed: <job>` email to `SUPPORT_EMAIL`
 (`cron-job-failed-alert`, AECI-1587). It sends once per job, UTC day and failure reason, after
 the last retry. It carries the reason, the deployed commit and the `job_runs` detail.
+A queue-backed job gets three retries, 30 s, 60 s and 120 s apart (AECI-2391). So the email
+means four attempts spread over about 3.5 minutes all failed, not one short D1 blip.
 
 **Triage.**
 
