@@ -684,6 +684,22 @@
       "query": "-- AECI-647 / PH-6. Replaces observability/datadog/monitor-data-quality-check.json.\n-- abs(), not max(): a check that THREW emits the sentinel -1, and Datadog's\n-- `max:... by {check} > 0` could not see that — a thrown error-severity check was\n-- silently indistinguishable from a clean one. Taking abs() closes that hole.\nSELECT\n    max(abs(m.value))                                                              AS worst_finding,\n    arrayStringConcat(groupUniqArrayIf(toString(s.labels['check']), m.value != 0), ', ') AS failing_checks\nFROM posthog.metrics AS m\n-- Labels live on posthog.metric_series, not on the point (AECI-1115).\n-- One row per series_fingerprint, so a repeated series row cannot double-count.\nLEFT JOIN (\n    SELECT series_fingerprint, any(attributes) AS labels\n    FROM posthog.metric_series\n    WHERE metric_name = 'aeci.data_quality.check'\n    GROUP BY series_fingerprint\n) AS s ON m.series_fingerprint = s.series_fingerprint\nWHERE m.timestamp >= now() - INTERVAL 24 HOUR\n  AND m.metric_name = 'aeci.data_quality.check'\n  AND s.labels['severity'] = 'error'"
     },
     {
+      "key": "alert-unresolved-client-share",
+      "name": "Alert: one unexplained client is more than 5% of yesterday's traffic",
+      "dashboard": "AECi \u2014 What the alerts are watching",
+      "dashboardKey": "alert-sources",
+      "description": "One browser, one browser spread across networks, or one group of browsers on one network made more than 5% of yesterday's classified views, and the classifier could not say what it was. Often a crawler that rotates its browser name or network. It also fires when the check could not run.",
+      "notes": "AECI-2365. Moved off the 05:00 analytics digest email, which had been its only delivery. The digest job sends aeci.analytics_digest.unresolved_top_share with list:clients, list:identities or list:network_groups. -1 means that list was not checked. What to do: POST_LAUNCH_MONITORING.md \u00a73b.",
+      "tags": [
+        "aeci",
+        "alert-source",
+        "managed-by:aeci-647",
+        "aeci-key:alert-unresolved-client-share"
+      ],
+      "display": "ActionsTable",
+      "query": "-- AECI-2365. Moves the analytics digest's Unresolved-client alert (AECI-1579, AECI-1644,\n-- AECI-1647) off the email. The 05:00 digest job sends one point per list: the day's top\n-- share of classified, non-internal views, or -1 when that list's check could not run.\n-- abs() makes a check that did not run fire too, so it cannot pass as a clean day.\n-- 0.05 is UNRESOLVED_CLIENT_ALERT_SHARE in apps/api/src/lib/admin-classification.ts.\nSELECT\n    max(abs(m.value))                                                                AS top_share,\n    arrayStringConcat(groupUniqArrayIf(\n        concat(toString(s.labels['list']), if(m.value < 0, ' (not checked)', '')),\n        abs(m.value) > 0.05), ', ')                                                  AS lists\nFROM posthog.metrics AS m\n-- Labels live on posthog.metric_series, not on the point (AECI-1115).\n-- One row per series_fingerprint, so a repeated series row cannot double-count.\nLEFT JOIN (\n    SELECT series_fingerprint, any(attributes) AS labels\n    FROM posthog.metric_series\n    WHERE metric_name = 'aeci.analytics_digest.unresolved_top_share'\n    GROUP BY series_fingerprint\n) AS s ON m.series_fingerprint = s.series_fingerprint\nWHERE m.timestamp >= now() - INTERVAL 24 HOUR\n  AND m.metric_name = 'aeci.analytics_digest.unresolved_top_share'"
+    },
+    {
       "key": "alert-retention-runaway",
       "name": "Alert: the cleanup job deleted far more than expected",
       "previousNames": [

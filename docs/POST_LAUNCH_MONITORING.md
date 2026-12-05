@@ -1124,7 +1124,9 @@ reports only. It writes no class, no `is_bot` and no `DATACENTER_ASNS` entry, an
 `audit_log` row (ADR 0022).
 
 **When the alert fires.** One client passed 5% of the day's classified, non-internal views
-(`UNRESOLVED_CLIENT_ALERT_SHARE`). The subject gains `· UNRESOLVED CLIENT ABOVE 5%` and the alert
+(`UNRESOLVED_CLIENT_ALERT_SHARE`). Since AECI-2365 the PostHog alert `unresolved-client-share` fires
+too, and its label names the list that crossed (`docs/runbooks/alerts.md` "One unresolved client
+above 5% of traffic"). The subject gains `· UNRESOLVED CLIENT ABOVE 5%` and the alert
 line names the client. The subject never carries the hash, because the job copies it into PostHog Logs.
 `job_runs.detail.unresolvedClients` records counts only. Do this:
 

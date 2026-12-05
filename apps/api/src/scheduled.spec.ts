@@ -1070,6 +1070,18 @@ describe('scheduled (cron producer)', () => {
       1,
       ['outcome:skipped', 'template:digest-analytics'],
     );
+    // AECI-2365: the alert gauges are sent though the email was skipped. The seeded day
+    // has no traffic classes, so each list reports that its check did not run.
+    for (const list of ['clients', 'identities', 'network_groups']) {
+      expect(submitGauge).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        'aeci.analytics_digest.unresolved_top_share',
+        -1,
+        [`list:${list}`],
+      );
+    }
   });
 });
 

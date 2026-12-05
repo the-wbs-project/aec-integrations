@@ -21,16 +21,19 @@ import {
   unresolvedClientsDetail,
   unresolvedIdentitiesDetail,
   unresolvedNetworkGroupsDetail,
+  unresolvedTopShares,
+  UNRESOLVED_SHARE_NOT_CHECKED,
   readDigestUnresolvedNetworkGroups,
   windowsForDay,
   type AnalyticsMetrics,
   type DigestClassification,
 } from './analytics-digest';
 import type { Db } from '../db/client';
-import type {
-  TopUnresolvedClient,
-  TopUnresolvedIdentity,
-  TopUnresolvedNetworkGroup,
+import {
+  type TopUnresolvedClient,
+  type TopUnresolvedIdentity,
+  type TopUnresolvedNetworkGroup,
+  UNRESOLVED_CLIENT_ALERT_SHARE,
 } from './admin-classification';
 import type { ArrivalCfCoverage } from './arrival-coverage';
 import type { DigestSummary } from './digest-summary';
@@ -393,6 +396,78 @@ describe('the Unresolved lists in job_runs (AECI-1579, AECI-1644, AECI-1647)', (
     await expect(
       readDigestUnresolvedNetworkGroups(broken, windowsForDay('2026-10-24')),
     ).resolves.toBeNull();
+  });
+});
+
+describe('the Unresolved-client alert gauges (AECI-2365)', () => {
+  // 5000 classified, non-internal views.
+  const day = { ...base, classification: classification({ views: [3000, 500, 300, 1200] }) };
+  const full = {
+    ...opts,
+    unresolvedClients: [
+      {
+        userAgentHash: 'a',
+        cfAsn: 14618,
+        asOrganization: null,
+        views: 791,
+        distinctUrls: 1,
+        reasonCodes: [],
+      },
+      {
+        userAgentHash: 'b',
+        cfAsn: 7922,
+        asOrganization: null,
+        views: 40,
+        distinctUrls: 1,
+        reasonCodes: [],
+      },
+    ],
+    unresolvedIdentities: [{ userAgentHash: 'c', views: 200, networks: 3 }],
+    unresolvedNetworkGroups: [
+      { cfAsn: 214483, asOrganization: null, identities: 9, views: 2356, mainNetworkViews: 1738 },
+    ],
+  };
+
+  it("sends each list's top share of the day's classified views", () => {
+    expect(unresolvedTopShares(day, full)).toEqual([
+      { list: 'clients', value: 791 / 5000 },
+      { list: 'identities', value: 200 / 5000 },
+      { list: 'network_groups', value: 2356 / 5000 },
+    ]);
+  });
+
+  it('agrees with the email: a share above 5% is the digest alert', () => {
+    // 4% alone does not fire either. 15.8% does.
+    const below = { ...full, unresolvedClients: [], unresolvedNetworkGroups: [] };
+    expect(
+      unresolvedTopShares(day, below).every((s) => s.value <= UNRESOLVED_CLIENT_ALERT_SHARE),
+    ).toBe(true);
+    expect(buildAnalyticsDigest(day, below).subject).not.toContain('UNRESOLVED CLIENT');
+    expect(buildAnalyticsDigest(day, full).subject).toContain('UNRESOLVED CLIENT');
+  });
+
+  it('sends 0 for an empty list', () => {
+    const empty = {
+      ...opts,
+      unresolvedClients: [],
+      unresolvedIdentities: [],
+      unresolvedNetworkGroups: [],
+    };
+    expect(unresolvedTopShares(day, empty).map((s) => s.value)).toEqual([0, 0, 0]);
+  });
+
+  it('sends the not-checked sentinel for a failed list read, and only for that list', () => {
+    expect(
+      unresolvedTopShares(day, { ...full, unresolvedIdentities: null }).map((s) => s.value),
+    ).toEqual([791 / 5000, UNRESOLVED_SHARE_NOT_CHECKED, 2356 / 5000]);
+  });
+
+  it('sends the sentinel on every list when the day has no classes to divide by', () => {
+    for (const c of [null, classification({ version: null })]) {
+      expect(unresolvedTopShares({ ...base, classification: c }, full).map((s) => s.value)).toEqual(
+        [UNRESOLVED_SHARE_NOT_CHECKED, UNRESOLVED_SHARE_NOT_CHECKED, UNRESOLVED_SHARE_NOT_CHECKED],
+      );
+    }
   });
 });
 

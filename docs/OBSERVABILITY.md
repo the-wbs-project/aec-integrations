@@ -24,7 +24,7 @@ browser RUM SDK, the `observability/datadog/` monitor + dashboard JSON, every
 
 | Question | Where to look |
 |---|---|
-| "My phone buzzed — what fired?" | One of the 28 committed PostHog alerts. 25 were live in production on 2026-12-02; `cache-tags-truncated` (AECI-2025) and the two AECI-2264 D1 query-cost alerts go live on the next `apply.sh` run. Production project only, hourly unless the alert says daily. The daily **config check** (`.github/workflows/posthog-config-verify.yml`, AECI-1958) goes red while any committed alert is missing or differs |
+| "My phone buzzed — what fired?" | One of the 29 committed PostHog alerts. 25 were live in production on 2026-12-02; `cache-tags-truncated` (AECI-2025), the two AECI-2264 D1 query-cost alerts and `unresolved-client-share` (AECI-2365) go live on the next `apply.sh` run. Production project only, hourly unless the alert says daily. The daily **config check** (`.github/workflows/posthog-config-verify.yml`, AECI-1958) goes red while any committed alert is missing or differs |
 | "Did the 08:00 cron actually run?" | The **CI liveness sweep** (`.github/workflows/posthog-liveness-sweep.yml`), every 3 h, all **thirty** cron jobs watched. A cron production has not run yet carries an `activeFrom` (today: `gsc-inspect`, AECI-1236, `claim-owner-fallback`, AECI-1368, `traffic-classify`, AECI-1345, `sitemap-rebuild`, AECI-1505, `vendor-claim-nudge`, AECI-1305, `brand-asset-removal`, AECI-1618, `acceptance-evidence-removal`, AECI-1636, `acceptance-chain`, AECI-1680, `legal-retention-prune`, AECI-1638, and `search-ingest`, AECI-820) and prints `PENDING` until then (AECI-1221). It runs OUTSIDE the Worker, which is what lets it detect a dead Worker |
 | "What does this metric mean?" | This document |
 | "Show me the graph" | PostHog — 8 dashboards, 64 committed insights, applied from `observability/posthog/insights.json` |
@@ -1368,7 +1368,7 @@ design. Where each signal lives now:
 
 ## Dashboards
 
-**Eight PostHog dashboards, 64 committed insights.** They are applied from
+**Eight PostHog dashboards, 65 committed insights.** They are applied from
 `observability/posthog/insights.json` via `apply.sh`. Datadog's five boards were
 deleted with the rest of the plane at AECI-651.
 
@@ -1378,7 +1378,8 @@ deleted with the rest of the plane at AECI-651.
 > daily config check reports what it has not applied yet (see "Scheduled config check" below).
 > AECI-2264 then committed two more insights (`alert-d1-read-over-budget`,
 > `alert-d1-rows-read-growth`) and their two alerts, so the committed set is 64 and 28. They go live
-> on the next `apply.sh` run.
+> on the next `apply.sh` run. AECI-2365 added `alert-unresolved-client-share` and its alert, so the
+> committed set is now 65 and 29.
 
 > **The counts in this section describe LIVE state (43 insights, 13 alerts); the
 > committed set is 45 and 14 (AECI-826, 2026-09-09).** The two new insights
@@ -1657,7 +1658,7 @@ The per-cron windows in `project-config.json` carry margin for the sweep's own
 lateness (26 h for daily jobs, 90 min for the 15-minute reconcile). `job_runs`,
 `/admin/system` and the two daily digest emails remain an independent second record.
 
-### Digest alert: one Unresolved client above 5% of traffic (AECI-1579, AECI-1644, AECI-1647)
+### Digest alert: one Unresolved client above 5% of traffic (AECI-1579, AECI-1644, AECI-1647, AECI-2365)
 
 The 05:00 analytics digest alerts on three triggers. Any one alone fires it.
 
@@ -1667,22 +1668,37 @@ The 05:00 analytics digest alerts on three triggers. Any one alone fires it.
 | One `user_agent_hash` summed across all its networks above the same 5% | AECI-1644 | `unresolvedIdentities.aboveLine` |
 | One group of three or more identities sharing a main network above the same 5% | AECI-1647 | `unresolvedNetworkGroups.aboveLine` |
 
-It is not a PostHog alert, so the committed alert count above does not change. All three triggers
-share one subject suffix, `· UNRESOLVED CLIENT ABOVE 5%`. Each adds its own line to the "Needs you"
-list in the body, and the line says which list crossed. Before AECI-2364 each was a red callout. The threshold is `UNRESOLVED_CLIENT_ALERT_SHARE`, a starting
-value. The second trigger catches a client spread over a residential proxy pool, where no single
-network crosses. The third catches a program that rotates its browser name, where no single
-identity crosses.
+**Since AECI-2365 it is also a PostHog alert,** `unresolved-client-share` (daily, production only).
+Before, the digest email was its only delivery, so a paused or failed send lost it. The digest job
+sends the gauge `aeci.analytics_digest.unresolved_top_share` before the email, one point per list:
 
-The digest email is the only delivery. If the email is paused or fails, the alert does not reach
-anyone, and the three `job_runs.detail` fields above still record it. What to do when it
-fires is in [`POST_LAUNCH_MONITORING.md`](./POST_LAUNCH_MONITORING.md) §3b.
+| `list:` tag | Value |
+| --- | --- |
+| `clients` | The largest `(user_agent_hash, cf_asn)` share of the day's classified, non-internal views |
+| `identities` | The largest `user_agent_hash` share, summed across networks |
+| `network_groups` | The largest shared-network group share |
+
+The value is 0 for an empty list. It is `-1` when that list's check could not run: the classes
+could not be read, the day has none, or the list read failed. The alert's source insight
+(`alert-unresolved-client-share`) takes `abs()`, so a check that did not run fires the alert
+rather than passing as a clean day. The threshold is 0.05, the same `UNRESOLVED_CLIENT_ALERT_SHARE`
+the email uses, so the two always agree. The label column names each list above the line, with
+"(not checked)" beside a list that did not run. One alert covers the three lists, the way the
+cron-failure alert names its jobs. No hash, ASN or network name is in the gauge.
+
+**The email keeps its alert for now.** All three triggers share one subject suffix,
+`· UNRESOLVED CLIENT ABOVE 5%`, and each adds its own line to the "Needs you" list. That line stays
+as a bridge until the PostHog alert has been applied with `apply.sh` and seen evaluating in
+production. AECI-2390 then drops it. The second trigger catches a client spread over a
+residential proxy pool, where no single network crosses. The third catches a program that rotates
+its browser name, where no single identity crosses. The three `job_runs.detail` fields above still
+record the counts. What to do when it fires is in
+[`POST_LAUNCH_MONITORING.md`](./POST_LAUNCH_MONITORING.md) §3b.
 
 **As-built 2026-12-03 (AECI-2364).** The email no longer lists the Unresolved clients behind the
 alert. It keeps the alert sentence and the subject suffix. When a trigger cannot be evaluated, the
 email says so in "Needs you" rather than staying silent. That covers a failed class read, a day with
-no classes, and a failed read of any of the three lists. AECI-2365 moves the alert to PostHog, and
-this section changes then.
+no classes, and a failed read of any of the three lists.
 
 ### CI operator alert: the nightly Lighthouse run
 

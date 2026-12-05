@@ -332,7 +332,7 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | Alarm | Trigger |
 |---|---|
 | `classification_unresolved_share` | Unresolved is strictly above 50% of classified, non-internal views |
-| Unresolved client above the line (digest subject and "Needs you" line, not an `AdminNote`) | Any of the three lists has a row strictly above 5% of classified, non-internal views (`UNRESOLVED_CLIENT_ALERT_SHARE`): one `(user_agent_hash, cf_asn)` pair, one `user_agent_hash` summed across its networks (AECI-1644), or one main-network group of identities (AECI-1647). One subject suffix covers all three. The "Needs you" line says which list crossed (a red callout until AECI-2364). |
+| Unresolved client above the line (digest subject and "Needs you" line, not an `AdminNote`) | Any of the three lists has a row strictly above 5% of classified, non-internal views (`UNRESOLVED_CLIENT_ALERT_SHARE`): one `(user_agent_hash, cf_asn)` pair, one `user_agent_hash` summed across its networks (AECI-1644), or one main-network group of identities (AECI-1647). One subject suffix covers all three. The "Needs you" line says which list crossed (a red callout until AECI-2364). Since AECI-2365 the PostHog alert `unresolved-client-share` fires on the same figures, and its label names the list. |
 | `arrival_telemetry_unavailable` | Under 95% of arrivals carry `cf_asn` (`ARRIVAL_CF_COVERAGE_MIN`) |
 | `tables_unclassified` | The day has no classification rows, or the filter read failed. Tables show unfiltered. |
 | `collection_method_seam` | A `POST_LAUNCH_MONITORING.md` §3d row falls inside the 30-day chart window |
@@ -344,8 +344,15 @@ collector and `job_runs.detail`, not the email. The email prints six rows over 2
 `browser_with_human_evidence` and "Unclear visitors" is `unresolved`, both with `NOT_INTERNAL`
 and both from `readClassificationSeries`. A `*` marks a window with unclassified days. "Google
 crawls" is `is_bot = 1` with `bot_name = 'Googlebot'` and `NOT_INTERNAL`. The three Unresolved
-reads still run and still alert. The email shows only the alert sentence. AECI-2365 moves that
-alert to PostHog.
+reads still run and still alert. The email shows only the alert sentence.
+
+**Since AECI-2365 the alert is also a PostHog alert,** `unresolved-client-share`, read daily. The
+digest job sends the gauge `aeci.analytics_digest.unresolved_top_share` before the email. It sends
+one point per list (`list:clients`, `list:identities`, `list:network_groups`): the top share of
+classified, non-internal views, 0 for an empty list, or -1 when the list could not be checked. The
+alert fires above the same 0.05, so it and the email always agree, and a check that did not run
+fires too. No hash, ASN or network name is in the gauge. No rule input changed. The email keeps its
+alert line until AECI-2390 removes it.
 
 ### 2.10 Changing a rule
 
@@ -452,7 +459,7 @@ Change a value here and in its module in the same PR. Moved from `POST_LAUNCH_MO
 | `SWARM_RECURRING_ASN_RATIO` | `0.5` | The ratio a recurring hash is held to instead of `SWARM_MIN_ASN_RATIO`. Both measured escapes sit above it (0.70 and 0.63) and below the standing 0.8. **Must stay above zero** - a prior lowers the bar, it does not remove it. |
 | `SWARM_RECURRING_MIN_VIEWS` | `2` | The view floor a recurring hash is held to instead of `SWARM_MIN_VIEWS`. The 4-view floor exists because ratios over 1-3 views are noise *when nothing else is known*; a fortnight of flagged history is something else being known. Still two rather than one: a single view is trivially ratio 1.0 and would let the prior decide alone. |
 | `CLASSIFICATION_UNRESOLVED_SHARE_MAX` | `0.5` | The unresolved share of classified non-internal views above which the overview emits the `classification_unresolved_share` warning (AECI-1345, ruled 2026-10-21). Strictly greater than, so exactly half does not fire. `apps/api/src/lib/admin-classification.ts`. A display threshold only: changing it moves no stored row and needs no classifier version bump. |
-| `UNRESOLVED_CLIENT_ALERT_SHARE` | `0.05` | The share of the day's classified, non-internal views above which one `(user_agent_hash, cf_asn)` pair alerts in the digest (AECI-1579, ruled 2026-11-02 as a starting value). Strictly greater than, so exactly 5% does not alert. `apps/api/src/lib/admin-classification.ts`. |
+| `UNRESOLVED_CLIENT_ALERT_SHARE` | `0.05` | The share of the day's classified, non-internal views above which one `(user_agent_hash, cf_asn)` pair alerts in the digest (AECI-1579, ruled 2026-11-02 as a starting value). The same line applies to identities and network groups. The PostHog alert `unresolved-client-share` copies it as its 0.05 threshold, so a change here changes `observability/posthog/alerts.json` too (AECI-2365). Strictly greater than, so exactly 5% does not alert. `apps/api/src/lib/admin-classification.ts`. |
 | `TOP_UNRESOLVED_CLIENTS_LIMIT` | `10` | How many Unresolved clients the digest lists (AECI-1579). Only display: the largest client is always listed, so the limit can only hide an alert if more than ten clients pass the line together. `apps/api/src/lib/admin-classification.ts`. |
 | `TOP_UNRESOLVED_IDENTITIES_LIMIT` | `5` | How many Unresolved browser identities the digest lists across all their networks (AECI-1644). Only display, with the same reasoning: the limit can only hide an alert if more than five identities pass the line together. `apps/api/src/lib/admin-classification.ts`. |
 | `TOP_UNRESOLVED_NETWORK_GROUPS_LIMIT` | `3` | How many main-network groups of Unresolved browser identities the digest lists (AECI-1647). Only display: the limit can only hide an alert if more than three groups pass the line together. `apps/api/src/lib/admin-classification.ts`. |

@@ -104,6 +104,37 @@
       "runbook": "docs/runbooks/alerts.md — 'Data quality job failed or not running'. Report-only: humans triage, nothing auto-remediates."
     },
     {
+      "key": "unresolved-client-share",
+      "name": "AECi \u2014 One unresolved client above 5% of yesterday's traffic",
+      "insightKey": "alert-unresolved-client-share",
+      "enabled": true,
+      "calculationInterval": "daily",
+      "_calculationIntervalNote": "Daily. The source is the once-a-day 05:00 UTC digest run and the window is 24 h, so an hourly check would re-read one run 24 times.",
+      "condition": {
+        "type": "absolute_value"
+      },
+      "threshold": {
+        "configuration": {
+          "type": "absolute",
+          "bounds": {
+            "upper": 0.05
+          }
+        }
+      },
+      "config": {
+        "type": "HogQLAlertConfig",
+        "evaluation": "last_row",
+        "column": "top_share",
+        "label_column": "lists"
+      },
+      "replaces": {
+        "datadogMonitor": null,
+        "datadogQuery": null,
+        "_note": "NEW with AECI-2365, no Datadog predecessor. Before it, the 05:00 analytics digest email was the only delivery of this alert (AECI-1579, AECI-1644, AECI-1647), so a paused or failed send lost it. One alert covers the three lists; the label column names which crossed, the way the cron-failure alert names its jobs."
+      },
+      "runbook": "docs/runbooks/alerts.md \u2014 'One unresolved client above 5% of traffic'."
+    },
+    {
       "key": "retention-runaway",
       "name": "AECi — Retention prune runaway (> 5,000 rows/table/day)",
       "insightKey": "alert-retention-runaway",
