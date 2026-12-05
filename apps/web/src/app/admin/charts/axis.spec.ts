@@ -53,8 +53,9 @@ describe('buildTimeAxis — plot and domain', () => {
     expect(axis().plot).toEqual({ x: 40, y: 8, width: 552, height: 168 });
   });
 
-  it('anchors the value domain at zero and takes the max', () => {
-    expect(axis({ series: [[3, 17, 9]], count: 3 }).domain).toEqual({ min: 0, max: 17 });
+  it('anchors the value domain at zero and ends it on the top tick above the max', () => {
+    // Ticks at 0/5/10/15/20 for a max of 17, so the domain ends at 20 (AECI-2371).
+    expect(axis({ series: [[3, 17, 9]], count: 3 }).domain).toEqual({ min: 0, max: 20 });
   });
 
   it('takes the max ACROSS series when overlaid', () => {
@@ -66,7 +67,9 @@ describe('buildTimeAxis — plot and domain', () => {
       count: 3,
       stacked: false,
     });
-    expect(overlaid.domain.max).toBe(9);
+    // The max is 9. The top tick, and so the domain, is 10.
+    expect(overlaid.domain.max).toBe(10);
+    expect(overlaid.domain.max).toBeGreaterThanOrEqual(9);
   });
 
   it('takes the per-index TOTAL when stacked, not the tallest single series', () => {
@@ -83,6 +86,21 @@ describe('buildTimeAxis — plot and domain', () => {
     });
     expect(stacked.domain.max).toBe(10);
   });
+
+  it('takes the per-index TOTAL when stacked, then ends on the tick above it', () => {
+    // Totals 11, 6, 5. A domain from the tallest single series (9) would end on 10
+    // and clip the first column. From the total it ends on the tick above 11.
+    const stacked = axis({
+      series: [
+        [2, 2, 3],
+        [9, 4, 2],
+      ],
+      count: 3,
+      stacked: true,
+    });
+    expect(stacked.domain.max).toBe(12);
+    expect(stacked.ticks.at(-1)!.value).toBe(12);
+  });
 });
 
 describe('buildTimeAxis — ticks', () => {
@@ -98,6 +116,20 @@ describe('buildTimeAxis — ticks', () => {
     // The zero tick sits on the plot floor; the top tick on its ceiling.
     expect(ticks[0]!.y).toBeCloseTo(plot.y + plot.height);
     expect(ticks.at(-1)!.y).toBeCloseTo(plot.y);
+  });
+
+  it('puts the top tick on the plot ceiling, never above it (AECI-2371)', () => {
+    // 6,000-ish traffic and 1,200-ish traffic: the shapes the bug was seen on.
+    for (const series of [[[0, 5230, 4100]], [[0, 1040, 700]], [[3, 17, 9]], [[42]], [[0, 0]]]) {
+      const { ticks, plot, box } = axis({ series, count: series[0]!.length });
+      const top = ticks.at(-1)!;
+      expect(top.y).toBeCloseTo(plot.y);
+      for (const tick of ticks) {
+        expect(tick.y).toBeGreaterThanOrEqual(plot.y - 1e-9);
+        expect(tick.y).toBeLessThanOrEqual(plot.y + plot.height + 1e-9);
+        expect(tick.pct).toBeGreaterThanOrEqual((plot.y / box.height) * 100 - 1e-9);
+      }
+    }
   });
 
   it('honours targetTicks', () => {
@@ -166,7 +198,8 @@ describe('awkward series (ADMIN_PANEL_SPEC §11)', () => {
     expect(single.isEmpty).toBe(false);
     expect(single.bands).toHaveLength(1);
     expect(single.labelled.map((l) => l.index)).toEqual([0]);
-    expect(single.domain).toEqual({ min: 0, max: 42 });
+    // Ticks at 0/10/…/50 for a max of 42, so the domain ends at 50 (AECI-2371).
+    expect(single.domain).toEqual({ min: 0, max: 50 });
   });
 
   it('all zero — falls back to a unit domain rather than a zero-height one', () => {
