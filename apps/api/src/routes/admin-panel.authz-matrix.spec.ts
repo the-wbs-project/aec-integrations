@@ -47,6 +47,7 @@ import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext } from '../test/helpers';
 import { createAdminAudienceHandler } from './admin-audience';
 import { createAdminAuditLogHandler } from './admin-audit';
+import { createAdminListDataObjectsHandler } from './admin-data-objects';
 import { createAdminCatalogCoverageHandler } from './admin-catalog';
 import { createAdminClaimAuditHandler, createAdminClaimDetailHandler } from './admin-claims';
 import { createAdminContestsListHandler } from './admin-contests';
@@ -118,6 +119,8 @@ const NOW = new Date('2026-08-11T05:00:00.000Z');
  *  caller were an admin — so a 401/403 can only come from the gate. */
 const ROUTES = [
   { name: 'GET /api/admin/overview', url: '/api/admin/overview' },
+  // AECI-2353: the data vocabulary for the data list correction.
+  { name: 'GET /api/admin/data-objects', url: '/api/admin/data-objects' },
   {
     name: 'GET /api/admin/metrics/timeseries',
     url: '/api/admin/metrics/timeseries?metric=traffic.page_views_human&from=2026-08-10&to=2026-08-10',
@@ -420,6 +423,11 @@ function makeApp() {
   // AECI-653. The global audit read takes the email seam second, like the claim
   // audit above, so it gets `noEmails` for the same reason.
   app.get('/api/admin/audit', requireAdmin(guard), createAdminAuditLogHandler(t.factory, noEmails));
+  app.get(
+    '/api/admin/data-objects',
+    requireAdmin(guard),
+    createAdminListDataObjectsHandler(t.factory),
+  );
   app.get('/api/admin/reindex', requireAdmin(guard), createAdminReindexListHandler(t.factory));
   app.get(
     '/api/admin/reindex/submissions',

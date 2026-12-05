@@ -55,8 +55,9 @@ import {
   AdminLiftFieldOverrideSchema,
   AdminSetFieldOverrideSchema,
   ApiErrorCode,
-  isFacetOverrideField,
+  DATA_OBJECT_LIST_OVERRIDE_FIELD,
   isFieldOverrideField,
+  isTaxonomyFacetOverrideField,
   parseFieldOverrideValue,
   vendorVisibleReasonMetadata,
   type AdminFieldOverride,
@@ -107,12 +108,15 @@ import { retireSlugs, type LocatedRetireRow } from '../lib/retire-target';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
 import { dispatchOwnerWriteSearch, syncOwnerWriteSearch } from './integration-retire-write';
 import { pairCacheTag } from './promote-pair';
+import { dataObjectsReplaceStmts, loadVendorProductRelations } from '../lib/product-relations';
 import {
   NO_TAXONOMY,
   PRODUCT_FACETS,
   loadTaxonomySlugs,
   productEditTags,
+  planVendorDataObjectList,
   resolveTerms,
+  type PlannedDataObjectList,
   type TaxonomySlugs,
 } from './vendor';
 import { afterVendorWrite, parseJsonBody, type VendorContext } from './vendor-shared';
@@ -293,7 +297,20 @@ function correctionWrites(
   now: string,
   facet: (typeof PRODUCT_FACETS)[number] | null,
   facetWrite: { termIds: string[]; usefulness?: ProductUsefulness | null } | null,
+  dataList: PlannedDataObjectList | null = null,
 ): BatchStmt[] {
+  // AECI-2353: the data list. The same write as the vendor PATCH's list block, with the
+  // provenance fence set to `admin`, so promote stops writing the list (§14.4). The
+  // vendor edit stamp is not moved: the caption for this write is the correction's.
+  if (dataList) {
+    return [
+      db
+        .update(products)
+        .set({ updatedAt: now, dataObjectsSource: 'admin' })
+        .where(eq(products.id, entityId)),
+      ...dataObjectsReplaceStmts(db, entityId, dataList.ids, now, { fenced: false }),
+    ];
+  }
   if (facet && facetWrite) {
     const stmts: BatchStmt[] = [
       db
@@ -502,6 +519,33 @@ export async function correctionHideClear(
   return { stmts, audits };
 }
 
+/**
+ * AECI-2353: check and resolve an AECi data list correction with the vendor PATCH's rule
+ * (`planVendorDataObjectList`, `STAGE_1_5_SPEC.md` §14.7), so AECi cannot lock a list the
+ * vendor could not store. A refusal names `value`, the field this route takes the list
+ * in, and keeps the vendor rule's `reason`.
+ */
+async function planAdminDataObjectList(
+  db: Db,
+  productId: string,
+  slugs: readonly string[],
+): Promise<PlannedDataObjectList> {
+  // The vendor id only decides which related products the vendor portal may name. The
+  // checks read the relation whoever owns it, so any id serves here.
+  const relations = await loadVendorProductRelations(db, [productId], '');
+  try {
+    return await planVendorDataObjectList(db, relations.get(productId)!, slugs);
+  } catch (error) {
+    if (error instanceof ApiError && error.field === 'data_object_slugs') {
+      throw new ApiError(error.status, error.code, error.message, {
+        field: 'value',
+        details: error.details,
+      });
+    }
+    throw error;
+  }
+}
+
 // ─── POST /api/admin/field-overrides ─────────────────────────────────────────
 
 export function createSetFieldOverrideHandler(
@@ -546,11 +590,14 @@ export function createSetFieldOverrideHandler(
     }
     // AECI-1382: a product facet. `parseFieldOverrideValue` returned the sorted slug set.
     const facet =
-      body.entityType === 'product' && isFacetOverrideField(field)
+      body.entityType === 'product' && isTaxonomyFacetOverrideField(field)
         ? PRODUCT_FACETS.find((f) => f.field === field)!
         : null;
+    // AECI-2353: the data list. The vendor PATCH's checks, so AECi cannot store a list a
+    // vendor could not: no family, an unknown term, a platform-wide term on a module.
+    const isDataList = body.entityType === 'product' && field === DATA_OBJECT_LIST_OVERRIDE_FIELD;
 
-    const [existing, stamp, pairSlugs, facetRead] = await Promise.all([
+    const [existing, stamp, pairSlugs, facetRead, dataList] = await Promise.all([
       db.query.fieldOverrides.findFirst({
         columns: { id: true },
         where: and(
@@ -571,10 +618,12 @@ export function createSetFieldOverrideHandler(
             loadTaxonomySlugs(db, [body.entityId]).then((m) => m.get(body.entityId) ?? NO_TAXONOMY),
           ])
         : Promise.resolve(null),
+      isDataList ? planAdminDataObjectList(db, body.entityId, parsed.value as string[]) : null,
     ]);
     if (existing) throw overrideActiveError();
 
-    const value = parsed.value;
+    // A data list stores its canonical slugs: an alias the admin sent resolves first.
+    const value = dataList ? dataList.slugs : parsed.value;
     let before: FieldOverrideValue;
     let facetWrite: {
       termIds: string[];
@@ -600,6 +649,10 @@ export function createSetFieldOverrideHandler(
       if (usefulnessTrim) facetWrite.usefulness = usefulnessTrim.after;
       // The notice and the portal feed carry a string: the term names, in reading order.
       const names = terms.map((term) => term.name).sort(compareText);
+      noticeValue = names.length > 0 ? names.join(', ') : null;
+    } else if (dataList) {
+      before = [...dataList.beforeSlugs].sort();
+      const names = [...dataList.names].sort(compareText);
       noticeValue = names.length > 0 ? names.join(', ') : null;
     } else {
       const column = overrideColumn(
@@ -699,7 +752,17 @@ export function createSetFieldOverrideHandler(
         setBy: session.userId,
         setAt: now,
       }),
-      ...correctionWrites(db, body.entityType, body.entityId, field, value, now, facet, facetWrite),
+      ...correctionWrites(
+        db,
+        body.entityType,
+        body.entityId,
+        field,
+        value,
+        now,
+        facet,
+        facetWrite,
+        dataList,
+      ),
       ...audits.map((entry) => auditInsert(db, entry)),
       ...hideClear.stmts,
       // AECI-2257: a facet lock rewrites the joins, so the stored term counts move.

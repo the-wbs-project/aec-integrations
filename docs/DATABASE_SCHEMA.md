@@ -1382,7 +1382,9 @@ create index product_data_objects_data_object_idx on product_data_objects(data_o
 - **The stamp.** `products.data_objects_edited_at` backs the public caption (§4.5.8 of
   `STAGE_2_VENDOR_PORTAL_SPEC.md`). See the edit-stamp table under `products`.
 - **Writers.** Promote while the fence is open and the record is not owned. A proposal accept. The
-  vendor PATCH and the AECi facet lock arrive with AECI-2345. Retraction deletes the rows.
+  vendor PATCH (AECI-2345), which sets the fence to `vendor`. An AECi correction through the facet
+  lock (AECI-2353), which sets it to `admin` and leaves `data_objects_edited_at` alone. Retraction
+  deletes the rows.
 - **The ownership mirror** carries the list as the product content field `dataObjects`
   (`REVIEW_APP_PROMOTE_API.md` §4d), absent when the list is empty.
 

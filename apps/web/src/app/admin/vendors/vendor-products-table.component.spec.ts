@@ -57,6 +57,8 @@ function makeRow(over: Partial<AdminVendorProductRow> = {}): AdminVendorProductR
     audience_slugs: [],
     phase_slugs: [],
     trade_slugs: [],
+    data_object_slugs: [],
+    in_product_family: false,
     listing_hide: null,
     ...over,
   };

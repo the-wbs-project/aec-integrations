@@ -3332,10 +3332,18 @@ link.
   list has alias resolution, family refusals and its own fence columns, and no browse page. So
   `data_object_slugs` is its own block beside `FACETS` in `apps/api/src/routes/vendor.ts`, with the
   same set-replacement semantics, the same pre-batch resolution and the same audit shape.
-- **The AECI-1382 lock does not cover the list yet.** §14.4 says an AECi correction writes it
-  through that lock. Adding it touches the admin corrections UI, the public caption and the vendor
-  notices, so it is a follow-up issue (AECI-2353), not part of this edit. Until then AECi corrects a list by
-  editing it in the review app and asking the vendor, or with a promote while the fence is open.
+- **The AECI-1382 lock covered the list from AECI-2353 (2026-12-05), not at first.** AECI-2345
+  shipped the vendor edit without it. AECI-2353 added `data_object_slugs` to
+  `PRODUCT_FACET_OVERRIDE_FIELDS`, so AECi corrects and locks a list through
+  `POST /api/admin/field-overrides` as it does a facet. The correction runs the vendor PATCH's
+  three refusals (`planVendorDataObjectList`), stores the canonical slugs, writes the list with
+  `dataObjectsReplaceStmts` and sets `data_objects_source = 'admin'` in the same batch. It does
+  not move `data_objects_edited_at`: the page marks the list "Corrected by AEC Integrations"
+  with its source and date instead. A locked list compares as a set in the vendor PATCH's
+  `screenLockedPatch`, and the lock sentinel guards the write. The portal's Data tab reads
+  only while the lock stands. "Field corrections" on `/admin/vendors/:id` offers the field on a
+  module or a platform, or on a product that still stores a list, with the vocabulary from
+  `GET /api/admin/data-objects`.
 - **The relation fields never name a hidden product another vendor owns** (security review on
   AECI-2345). `module_of` and `modules` on `VendorProduct` list a related product only when the
   public page would show it (`visibleProductWhere`) or the calling vendor owns it. A dropped

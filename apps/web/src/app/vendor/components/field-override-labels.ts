@@ -64,6 +64,9 @@ export function fieldOverrideLabel(field: string): string {
       return $localize`:@@fieldOverride.field.phases:Phases`;
     case 'trade_slugs':
       return $localize`:@@fieldOverride.field.trades:Trades`;
+    // AECI-2353: the data list, under its vendor wire key. The portal's tab names it so.
+    case 'data_object_slugs':
+      return $localize`:@@fieldOverride.field.dataObjects:Data it holds`;
     case 'name':
     case 'mechanism_kind':
     case 'mechanism_name':

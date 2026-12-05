@@ -19,6 +19,7 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type {
+  ListDataObjectsResponse,
   AdminCorrectFlowInput,
   AdminFlowCorrectionResponse,
   AdminFlowCorrectionsResponse,
@@ -237,6 +238,12 @@ export class AdminVendorsApi {
    */
   getTaxonomy(): Promise<TaxonomyResponse> {
     return firstValueFrom(this.http.get<TaxonomyResponse>('/api/taxonomy'));
+  }
+
+  /** `GET /api/admin/data-objects` (AECI-2353): the closed `data_object` vocabulary. The
+   *  data list correction lists its terms from it and the lock list names a locked list. */
+  getDataObjects(): Promise<ListDataObjectsResponse> {
+    return firstValueFrom(this.http.get<ListDataObjectsResponse>('/api/admin/data-objects'));
   }
 
   /** `POST /api/admin/field-overrides/:id/lift` (AECI-1237). Same reason rule. */

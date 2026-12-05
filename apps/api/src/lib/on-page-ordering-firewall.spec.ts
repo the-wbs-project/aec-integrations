@@ -2042,11 +2042,12 @@ const ORDER_SITES: readonly OrderSite[] = [
   },
   {
     // AECI-2344: the modules A to Z (the shared `orderBy` and its use), the sibling slugs
-    // by slug for a stable cache-tag list, and the data lists by display order.
+    // by slug for a stable cache-tag list, and the data lists by display order. AECI-2353:
+    // the page's corrections by field name, an identifier, so the cached page is byte-stable.
     file: 'apps/api/src/lib/product-module-read.ts',
-    count: 4,
+    count: 5,
     registered: ['platform-products-on-grid'],
-    allowed: `sibling slugs for cache tags only, never rendered, and the data lists by display_order; ${NEVER_PLAN}`,
+    allowed: `sibling slugs for cache tags only, never rendered, the data lists by display_order, and the corrections by field name for byte-stable HTML; ${NEVER_PLAN}`,
   },
   {
     // AECI-2344: the lane's shown and hidden rows, by partner name then id.

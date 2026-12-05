@@ -60,6 +60,7 @@ import { createGetAccountReviewsHandler } from './routes/account-reviews';
 import { createActivityArrivalHandler } from './routes/activity-arrival';
 import { createIndexNowRunnerRouter } from './routes/internal-indexnow';
 import { createAdminAuditLogHandler } from './routes/admin-audit';
+import { createAdminListDataObjectsHandler } from './routes/admin-data-objects';
 import {
   createAdminClaimAuditHandler,
   createAdminClaimDetailHandler,
@@ -941,6 +942,8 @@ authAdmin.get('/api/admin/claims/:id/audit', requireAdmin(), createAdminClaimAud
 // no audit row, no `rateLimit()`. `entity_id` without `entity_type` and a lone
 // `actor_type` are 400s, because neither shape can start from an index.
 authAdmin.get('/api/admin/audit', requireAdmin(), createAdminAuditLogHandler());
+// AECI-2353: the data vocabulary, for the data list correction. A read: no rate limit.
+authAdmin.get('/api/admin/data-objects', requireAdmin(), createAdminListDataObjectsHandler());
 // Stage 2 / AECI-739: the operator note (§5.2 step 6) — a sub-resource, not a third
 // `ModerateClaimSchema.action`, because a note changes no status and is writable at
 // all four of them. One `db.batch` carrying the UPDATE + its audit row. A write, so

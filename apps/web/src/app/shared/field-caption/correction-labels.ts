@@ -44,6 +44,8 @@ const LABELS: Readonly<Record<string, () => string>> = {
   audience_slugs: () => $localize`:@@correctionLabel.audiences:Audiences`,
   trade_slugs: () => $localize`:@@correctionLabel.trades:Trades`,
   phase_slugs: () => $localize`:@@correctionLabel.phases:Project phases`,
+  // AECI-2353: a module's or a platform's data list, as the page heads it.
+  data_object_slugs: () => $localize`:@@correctionLabel.dataObjects:Data it holds`,
   // Integration fields (INTEGRATION_EDIT_FIELDS), as the pair card names them.
   name: () => $localize`:@@correctionLabel.name:Name`,
   mechanism_kind: () => $localize`:@@correctionLabel.mechanismKind:How you get it`,
