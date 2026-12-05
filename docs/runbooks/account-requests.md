@@ -53,6 +53,8 @@ person's account when they ask, and that a banned person does not delete their o
 > - Reviews you published stay online. They never showed your name or profile, and they will no
 >   longer be linked to your account. The text stays as written, so anything in it that identifies
 >   you will remain visible.
+> - If you want a review taken down, ask us to withdraw it before we delete your account. After
+>   that, we may not be able to confirm it is yours.
 > - We keep the record of what you submitted or changed, any agreement you accepted for a company,
 >   the record that you accepted our Terms of Service, and what the law requires us to keep, such as
 >   a record tied to a legal request. Our Privacy Policy, under Retention, says for how long.

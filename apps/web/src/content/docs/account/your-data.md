@@ -46,6 +46,8 @@ When you are signed in, we remember whether you chose **Cards** or **Table** on 
 
 Under **Delete account**, choose **Delete account**, then **Delete my account** to confirm. This cannot be undone.
 
+If you want a review taken down, ask us to withdraw it before you delete your account, as the [Review Guidelines](/legal/review-guidelines) describe. After that, we may not be able to confirm it is yours. The page and the confirmation both say so.
+
 When you confirm:
 
 - We delete your account and the personal data tied to it.

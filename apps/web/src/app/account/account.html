@@ -438,6 +438,15 @@
           account. The text stays as written, so anything in it that identifies you will remain
           visible.
         </p>
+        <!-- AECI-2383: withdraw first. After deletion we may not be able to confirm authorship. -->
+        <p
+          class="mt-3 max-w-prose text-sm leading-relaxed text-(--text-secondary)"
+          data-testid="account-delete-withdraw"
+          i18n="@@account.delete.withdraw"
+        >
+          If you want a review taken down, ask us to withdraw it before you delete your account.
+          After that, we may not be able to confirm it's yours.
+        </p>
         <!-- AECI-1616 (counsel Q10): what a deletion keeps, before the confirmation. -->
         <p
           class="mt-3 max-w-prose text-sm leading-relaxed text-(--text-secondary)"
@@ -514,6 +523,14 @@
                 stay online. They never showed your name or profile, and they are no longer linked
                 to your account. The text stays as written, so anything in it that identifies you
                 will remain visible. This can't be undone.
+              </p>
+              <p
+                class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
+                data-testid="account-delete-dialog-withdraw"
+                i18n="@@account.delete.dialog.withdraw"
+              >
+                If you want a review taken down, ask us to withdraw it before you delete your
+                account. After that, we may not be able to confirm it's yours.
               </p>
               <p
                 class="mt-2 text-sm leading-relaxed text-(--text-secondary)"

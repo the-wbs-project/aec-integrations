@@ -258,6 +258,19 @@ describe('LegalPage', () => {
     return Array.from(article.querySelectorAll('h2')).map((h) => h.textContent?.trim() ?? '');
   }
 
+  /** The text from one h2 up to the next, whitespace collapsed. */
+  function sectionText(article: Element, heading: string): string {
+    const parts: string[] = [];
+    let node = Array.from(article.querySelectorAll('h2')).find(
+      (h) => h.textContent?.trim() === heading,
+    )?.nextElementSibling;
+    while (node && node.tagName !== 'H2') {
+      parts.push(node.textContent ?? '');
+      node = node.nextElementSibling;
+    }
+    return parts.join(' ').replace(/\s+/g, ' ');
+  }
+
   it('governing law in the ToS is the shared sentence with the consumer-law exception', () => {
     const article = render('terms').host.querySelector('article.aec-prose')!;
     expect(paragraphs(article)).toContain(GOVERNING_LAW_TOS);
@@ -285,7 +298,8 @@ describe('LegalPage', () => {
     const text = (article.textContent ?? '').replace(/\s+/g, ' ');
     expect(text).toContain('at our sole discretion and without prior notice,');
     expect(text).not.toContain('sole discretion and without notice');
-    expect(text).toContain('except that you may crawl the pages our robots.txt file allows');
+    // AECI-2383 reworded the crawl exception. Its new wording is pinned below.
+    expect(text).not.toContain('except that you may crawl the pages our robots.txt file allows');
     expect(text).toContain('Our Privacy Policy explains how we handle personal data.');
     // We cannot reach an anonymous reader, so a transfer is told to account holders only.
     expect(text).toContain('and we will tell account holders if we do.');
@@ -303,6 +317,47 @@ describe('LegalPage', () => {
     // The repeat-infringer sentence stays in Copyright complaints.
     expect(text).toContain(
       'We will terminate the accounts of repeat infringers in appropriate circumstances',
+    );
+  });
+
+  it('the ToS carries the AECI-2383 co-pilot edits (ruling 86)', () => {
+    const article = render('terms').host.querySelector('article.aec-prose')!;
+    const text = (article.textContent ?? '').replace(/\s+/g, ' ');
+    // 1. A second suspension ground. Still no notice, reason or appeal.
+    expect(text).toContain(
+      'We may suspend or close your account if you break these terms or the policies that are part of them, or if we reasonably need to do so to protect the service or the people who use it, or to comply with the law.',
+    );
+    const suspension = sectionText(article, 'Suspending or closing your account');
+    expect(suspension).toContain('Closing an account means suspending it for good.');
+    expect(suspension).not.toMatch(/\b(appeal|we will notify|we will tell you why)\b/i);
+    // 2. Survival, naming the sections by their headings.
+    expect(text).toContain(
+      'The content license under Acceptable use, the Disclaimers and limitation of liability section and the Disputes section still apply after your account is closed or deleted.',
+    );
+    // 3. Transfer names a merger.
+    expect(text).toContain(
+      'We may transfer these terms if we sell, merge or reorganize the service, and we will tell account holders if we do.',
+    );
+    // 4. A robots.txt-following crawler may crawl. Bulk copying to build a rival stays barred.
+    expect(text).toContain(
+      'except that a crawler that follows our robots.txt file may crawl the pages it allows, so that search and answer engines can read and cite them;',
+    );
+    expect(text).toContain(
+      'copy our listings in bulk to build another directory or dataset, even from pages our robots.txt file allows; or',
+    );
+    // 5. Where the 30-day notice goes. No rule on when it counts as received.
+    expect(text).toContain(
+      'You send notice to us by email to support@aecintegrations.com, or by post to the notice address in the opening of these terms. We send notice to you at the email address on your account.',
+    );
+    expect(text).not.toMatch(/counts as received|deemed (received|given)/i);
+    // 6. Withdraw first. "May not", because the send ledger can still link an address (AECI-2384).
+    expect(text).toContain(
+      'Withdraw a review before you delete your account, because after that we may not be able to confirm it is yours.',
+    );
+    // Declined (ruling 86): fees, third-party beneficiaries, indemnity, jury waiver,
+    // force majeure, a shortened claim period (Q35, Fla. Stat. 95.03).
+    expect(text).not.toMatch(
+      /attorneys?'? fees|third-party beneficiar|indemnif|\bjury\b|force majeure|within one year/i,
     );
   });
 
