@@ -23,7 +23,6 @@ import {
   collectAnalyticsMetrics,
   computeDelta,
   dailyWindows,
-  summaryArrow,
   windowsForDay,
   type AnalyticsMetrics,
 } from './analytics-digest';
@@ -734,14 +733,8 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     priorArrivalCoverage: HEALTHY_COVERAGE,
     classification: null,
   };
-  const w = (c1: number, p1: number, c7: number, p7: number, c30: number, p30: number) => ({
-    1: { current: c1, prior: p1 },
-    7: { current: c7, prior: p7 },
-    30: { current: c30, prior: p30 },
-  });
+  const w = (c1: number, c7: number, c30: number) => ({ 1: c1, 7: c7, 30: c30 });
   const noGaps = { 1: 0, 7: 0, 30: 0 };
-  const allComparable = { 1: true, 7: true, 30: true };
-  const noSeam = { 1: false, 7: false, 30: false };
   // A classified day, so the Unresolved-client checks can run.
   const classified: AnalyticsMetrics['classification'] = {
     day: {
@@ -768,32 +761,28 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     pending_contests: 0,
     pending_review_responses: 0,
     pending_review_updates: 0,
-    openListingRequests: 0,
-    staleListingRequests: 0,
   };
   const summary: DigestSummary = {
     dayLabel: '2026-12-02',
-    methodSeam: noSeam,
-    telemetrySeam: noSeam,
     counts: {
-      newProducts: w(3, 2, 11, 10, 38, 30),
-      listingRequests: w(1, 0, 4, 3, 9, 8),
-      googleCrawls: w(212, 200, 1400, 1300, 5900, 5800),
-      newSignUps: w(0, 0, 2, 2, 7, 6),
+      newProducts: w(3, 11, 38),
+      listingRequests: w(1, 4, 9),
+      googleCrawls: w(212, 1400, 5900),
+      newSignUps: w(0, 2, 7),
+      mailingListSignUps: w(2, 9, 31),
+      vendorsEditing: w(1, 3, 6),
     },
     classes: {
       likelyPeople: {
-        counts: w(41, 40, 260, 100, 980, 900),
+        counts: w(41, 260, 980),
         unclassifiedDays: noGaps,
-        comparable: allComparable,
       },
       unclear: {
-        counts: w(18, 20, 130, 120, 510, 500),
+        counts: w(18, 130, 510),
         unclassifiedDays: noGaps,
-        comparable: allComparable,
       },
     },
-    queues: { ...zeroQueues, openListingRequests: 1, staleListingRequests: 1, pending_reviews: 2 },
+    queues: { ...zeroQueues, pending_reviews: 2 },
   };
   const day: AnalyticsMetrics = { ...base, classification: classified };
   const opts = {
@@ -809,11 +798,11 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
 
   it('leads the subject with new products, likely people, listing requests and the work count', () => {
     expect(buildAnalyticsDigest(day, opts).subject).toBe(
-      'AECi daily, 2026-12-02: 3 new products, 41 likely people, 1 listing request · 2 need you',
+      'AECi daily, 2026-12-02: 3 new products, 41 likely people, 1 listing request · 1 need you',
     );
   });
 
-  it('prints the six rows over 24h, 7d and 30d, in order', () => {
+  it('prints the eight rows over 24h, 7d and 30d, in order, with no arrows', () => {
     const { text } = buildAnalyticsDigest(day, opts);
     const labels = [
       'New products',
@@ -822,6 +811,8 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
       'Unclear visitors',
       'Google crawls',
       'New sign-ups',
+      'Mailing list sign-ups',
+      'Vendors that edited',
     ];
     const at = labels.map((l) => text.indexOf(`\n${l} `));
     expect(at.every((i) => i > 0)).toBe(true);
@@ -829,18 +820,15 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     expect(text).toMatch(/\s+24h\s+7d\s+30d/);
     expect(text).toMatch(/New products\s+3\s+11\s+38/);
     expect(text).toMatch(/Google crawls\s+212\s+1,400\s+5,900/);
-  });
-
-  it('flags only a large change, with an arrow', () => {
-    const { text } = buildAnalyticsDigest(day, opts);
-    // 260 against 100 over 7 days is a 160% rise. Every other change is small.
-    expect(text).toMatch(/Likely people\s+41\s+260 ▲ 160%\s+980\n/);
-    expect(text.match(/[▲▼]/g)).toHaveLength(1);
+    expect(text).toMatch(/Mailing list sign-ups\s+2\s+9\s+31/);
+    expect(text).toMatch(/Vendors that edited\s+1\s+3\s+6/);
+    expect(text).toMatch(/Likely people\s+41\s+260\s+980\n/);
+    expect(text).not.toMatch(/[▲▼%]/);
   });
 
   it('lists the waiting work with admin links, and nothing for an empty queue', () => {
     const { text, html } = buildAnalyticsDigest(day, opts);
-    expect(text).toContain('- 1 listing request open, 1 older than 2 days');
+    expect(text).not.toContain('listing request open');
     expect(text).toContain(
       '- 2 reviews waiting for moderation https://www.aecintegrations.com/admin/reviews',
     );
@@ -898,52 +886,6 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     expect(subject).toBe('AECi daily, 2026-12-02: 41 likely people · 1 need you');
   });
 
-  it('drops the arrow when the prior window is not a like-for-like baseline', () => {
-    // A 7d window whose prior had an unclassified day or a version change.
-    const notComparable = buildAnalyticsDigest(day, {
-      ...opts,
-      summary: {
-        ...summary,
-        classes: {
-          ...summary.classes!,
-          likelyPeople: {
-            ...summary.classes!.likelyPeople,
-            comparable: { 1: true, 7: false, 30: true },
-          },
-        },
-      },
-    });
-    expect(notComparable.text).toMatch(/Likely people\s+41\s+260\s+980\n/);
-    expect(notComparable.text).not.toMatch(/[▲▼]/);
-  });
-
-  it('drops traffic arrows, but not catalog arrows, across a §3d method change', () => {
-    const big = {
-      ...summary,
-      methodSeam: { 1: false, 7: true, 30: false },
-      counts: {
-        ...summary.counts!,
-        newProducts: w(3, 2, 40, 10, 38, 30),
-        googleCrawls: w(212, 200, 4000, 1300, 5900, 5800),
-      },
-    };
-    const { text } = buildAnalyticsDigest(day, { ...opts, summary: big });
-    expect(text).toMatch(/Likely people\s+41\s+260\s+980\n/);
-    expect(text).toMatch(/Google crawls\s+212\s+4,000\s+5,900\n/);
-    expect(text).toMatch(/New products\s+3\s+40 ▲ 300%/);
-  });
-
-  it('drops the class arrows, not the crawl arrow, around a telemetry outage', () => {
-    const big = {
-      ...summary,
-      telemetrySeam: { 1: false, 7: true, 30: false },
-      counts: { ...summary.counts!, googleCrawls: w(212, 200, 4000, 1300, 5900, 5800) },
-    };
-    const { text } = buildAnalyticsDigest(day, { ...opts, summary: big });
-    expect(text).toMatch(/Likely people\s+41\s+260\s+980\n/);
-    expect(text).toMatch(/Google crawls\s+212\s+4,000 ▲ 208%/);
-  });
-
   it('never prints an unclassified day as zero people in the subject', () => {
     const unclassified = buildAnalyticsDigest(day, {
       ...opts,
@@ -952,7 +894,7 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
         classes: {
           likelyPeople: {
             ...summary.classes!.likelyPeople,
-            counts: w(0, 40, 219, 100, 939, 900),
+            counts: w(0, 219, 939),
             unclassifiedDays: { 1: 1, 7: 1, 30: 1 },
           },
           unclear: summary.classes!.unclear,
@@ -965,21 +907,19 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     expect(failed.subject).toContain('likely people UNAVAILABLE');
   });
 
-  it('marks a window with unclassified days and drops its arrow', () => {
+  it('marks a window with unclassified days', () => {
     const { text } = buildAnalyticsDigest(day, {
       ...opts,
       summary: {
         ...summary,
         classes: {
           likelyPeople: {
-            counts: w(41, 40, 260, 100, 980, 900),
+            counts: w(41, 260, 980),
             unclassifiedDays: { 1: 0, 7: 1, 30: 1 },
-            comparable: { 1: true, 7: false, 30: false },
           },
           unclear: {
-            counts: w(18, 20, 130, 120, 510, 500),
+            counts: w(18, 130, 510),
             unclassifiedDays: noGaps,
-            comparable: allComparable,
           },
         },
       },
@@ -1023,22 +963,6 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
   });
 });
 
-describe('summaryArrow (AECI-2364)', () => {
-  it('stays silent on a small change, in units or in share', () => {
-    expect(summaryArrow({ current: 4, prior: 1 })).toBeNull();
-    expect(summaryArrow({ current: 140, prior: 100 })).toBeNull();
-  });
-
-  it('flags a rise or a fall of half or more', () => {
-    expect(summaryArrow({ current: 150, prior: 100 })).toBe('▲ 50%');
-    expect(summaryArrow({ current: 40, prior: 100 })).toBe('▼ 60%');
-  });
-
-  it('prints no percentage for a rise from zero', () => {
-    expect(summaryArrow({ current: 5, prior: 0 })).toBe('▲');
-  });
-});
-
 describe('buildAnalyticsDigest — a telemetry outage (AECI-869)', () => {
   const SEP10: AnalyticsMetrics = {
     pageViews: { day: 878, prior: 900 },
@@ -1064,8 +988,6 @@ describe('buildAnalyticsDigest — a telemetry outage (AECI-869)', () => {
     unresolvedNetworkGroups: [],
     summary: {
       dayLabel: '2026-09-10',
-      methodSeam: { 1: false, 7: false, 30: false },
-      telemetrySeam: { 1: false, 7: false, 30: false },
       counts: null,
       classes: null,
       queues: null,

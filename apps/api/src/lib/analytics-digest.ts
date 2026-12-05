@@ -3,7 +3,7 @@
  *
  * ─── What the email prints (AECI-2364) ───
  *
- * One table and one list. The table is six rows over 24h, 7d and 30d rolling
+ * One table and one list. The table is eight rows over 24h, 7d and 30d rolling
  * windows ending with the reported day (`digest-summary.ts`). The list is
  * "Needs you": open queues, a telemetry outage, and the Unresolved-client
  * alert. Everything else below is still COLLECTED, because `/admin/overview`
@@ -104,10 +104,8 @@ import {
 } from './arrival-coverage';
 import {
   type DigestSummary,
-  LISTING_REQUEST_STALE_DAYS,
   SUMMARY_WINDOWS,
   type SummaryWindow,
-  type WindowCount,
   type WindowCounts,
 } from './digest-summary';
 // The population predicates live in their own module (AECI-745) so that BOTH this
@@ -964,10 +962,9 @@ export function buildAnalyticsDigest(
 
 const WINDOW_HEADS: Record<SummaryWindow, string> = { 1: '24h', 7: '7d', 30: '30d' };
 
-/** One cell: the figure and, only when the change is large, an arrow. */
+/** One cell: the figure, with `*` when the window holds unclassified days. */
 interface SummaryCell {
   value: string;
-  arrow: string | null;
 }
 
 interface SummaryRow {
@@ -994,70 +991,19 @@ interface DigestView {
   blind: boolean;
 }
 
-/** A change is flagged only when it is at least this share of the prior figure. */
-export const SUMMARY_ARROW_MIN_SHARE = 0.5;
-/** ...and at least this many units, so 1 → 2 is not news. */
-export const SUMMARY_ARROW_MIN_UNITS = 5;
-
-/**
- * The arrow for a window, or null when the change is small. A rise from zero
- * prints an arrow with no percentage, because the percentage is undefined.
- */
-export function summaryArrow(c: WindowCount): string | null {
-  const diff = c.current - c.prior;
-  if (Math.abs(diff) < SUMMARY_ARROW_MIN_UNITS) return null;
-  if (c.prior === 0) return '▲';
-  const share = diff / c.prior;
-  if (Math.abs(share) < SUMMARY_ARROW_MIN_SHARE) return null;
-  return `${diff > 0 ? '▲' : '▼'} ${Math.round(Math.abs(share) * 100)}%`;
-}
-
 function compact(n: number): string {
   if (n < 10_000) return n.toLocaleString('en-US');
   return `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)}k`;
 }
 
-/**
- * The three cells of one row. `comparable` is false for a window whose prior
- * period is not a like-for-like baseline: a prior day that was not classified
- * would count as zero, a classifier version change moves rows between classes,
- * and a §3d collection-method change moves arrivals. Such a window prints no
- * arrow rather than a false one.
- */
-function cells(
-  counts: WindowCounts,
-  opts: {
-    unclassified?: Record<SummaryWindow, number>;
-    comparable?: Record<SummaryWindow, boolean>;
-  } = {},
-) {
+/** The three cells of one row. */
+function cells(counts: WindowCounts, unclassified?: Record<SummaryWindow, number>) {
   const out = {} as Record<SummaryWindow, SummaryCell>;
   for (const w of SUMMARY_WINDOWS) {
-    const short = (opts.unclassified?.[w] ?? 0) > 0;
-    const comparable = opts.comparable?.[w] ?? true;
-    out[w] = {
-      value: `${compact(counts[w].current)}${short ? '*' : ''}`,
-      arrow: short || !comparable ? null : summaryArrow(counts[w]),
-    };
+    const short = (unclassified?.[w] ?? 0) > 0;
+    out[w] = { value: `${compact(counts[w])}${short ? '*' : ''}` };
   }
   return out;
-}
-
-/**
- * Both class rows' arrows also stop at a §3d seam and at a day with degraded
- * network telemetry (AECI-869), in either period. Google crawls stop only at the
- * §3d seam: Googlebot is named from its user agent, not its network.
- */
-function classComparable(
-  c: { comparable: Record<SummaryWindow, boolean> },
-  summary: {
-    methodSeam: Record<SummaryWindow, boolean>;
-    telemetrySeam: Record<SummaryWindow, boolean>;
-  },
-): Record<SummaryWindow, boolean> {
-  const { methodSeam, telemetrySeam } = summary;
-  const ok = (w: SummaryWindow) => c.comparable[w] && !methodSeam[w] && !telemetrySeam[w];
-  return { 1: ok(1), 7: ok(7), 30: ok(30) };
 }
 
 export const SUMMARY_UNREAD_NOTE = 'A row with dashes could not be read this morning.';
@@ -1085,34 +1031,27 @@ function unresolvedChecksNotRun(
 }
 
 function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): DigestView {
-  const { counts, classes, queues, methodSeam } = opts.summary;
-  const notSeam = { 1: !methodSeam[1], 7: !methodSeam[7], 30: !methodSeam[30] };
+  const { counts, classes, queues } = opts.summary;
   const rows: SummaryRow[] = [
     { label: 'New products', cells: counts ? cells(counts.newProducts) : null },
     { label: 'Listing requests', cells: counts ? cells(counts.listingRequests) : null },
     {
       label: 'Likely people',
       cells: classes
-        ? cells(classes.likelyPeople.counts, {
-            unclassified: classes.likelyPeople.unclassifiedDays,
-            comparable: classComparable(classes.likelyPeople, opts.summary),
-          })
+        ? cells(classes.likelyPeople.counts, classes.likelyPeople.unclassifiedDays)
         : null,
     },
     {
       label: 'Unclear visitors',
-      cells: classes
-        ? cells(classes.unclear.counts, {
-            unclassified: classes.unclear.unclassifiedDays,
-            comparable: classComparable(classes.unclear, opts.summary),
-          })
-        : null,
+      cells: classes ? cells(classes.unclear.counts, classes.unclear.unclassifiedDays) : null,
     },
-    {
-      label: 'Google crawls',
-      cells: counts ? cells(counts.googleCrawls, { comparable: notSeam }) : null,
-    },
+    { label: 'Google crawls', cells: counts ? cells(counts.googleCrawls) : null },
     { label: 'New sign-ups', cells: counts ? cells(counts.newSignUps) : null },
+    {
+      label: 'Mailing list sign-ups',
+      cells: counts ? cells(counts.mailingListSignUps) : null,
+    },
+    { label: 'Vendors that edited', cells: counts ? cells(counts.vendorsEditing) : null },
   ];
 
   const blind = arrivalTelemetryDegraded(metrics.arrivalCoverage);
@@ -1167,13 +1106,6 @@ function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): Di
   if (queues === null) {
     line('The queues could not be read this morning. Open /admin to check them.', '/admin');
   } else {
-    if (queues.openListingRequests > 0) {
-      const stale = queues.staleListingRequests;
-      line(
-        `${plural(queues.openListingRequests, 'listing request')} open` +
-          (stale > 0 ? `, ${stale} older than ${LISTING_REQUEST_STALE_DAYS} days` : ''),
-      );
-    }
     if (queues.pending_reviews > 0) {
       line(`${plural(queues.pending_reviews, 'review')} waiting for moderation`, '/admin/reviews');
     }
@@ -1209,7 +1141,7 @@ function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): Di
 function buildSubject(view: DigestView, opts: AnalyticsDigestOptions): string {
   const { counts, classes } = opts.summary;
   const parts: string[] = [];
-  if (counts) parts.push(plural(counts.newProducts[1].current, 'new product'));
+  if (counts) parts.push(plural(counts.newProducts[1], 'new product'));
   // A day the classifier has not run reads zero in the summary. The subject must
   // not print that zero as a count, so it names the gap instead, as the
   // pre-AECI-2364 subject did.
@@ -1218,9 +1150,9 @@ function buildSubject(view: DigestView, opts: AnalyticsDigestOptions): string {
   } else if (classes.likelyPeople.unclassifiedDays[1] > 0) {
     parts.push('likely people NOT CLASSIFIED');
   } else {
-    parts.push(plural(classes.likelyPeople.counts[1].current, 'likely person', 'likely people'));
+    parts.push(plural(classes.likelyPeople.counts[1], 'likely person', 'likely people'));
   }
-  if (counts) parts.push(plural(counts.listingRequests[1].current, 'listing request'));
+  if (counts) parts.push(plural(counts.listingRequests[1], 'listing request'));
   // Every line is something to look at, the alert and the failed checks included.
   const work = view.needsYou.length;
   // AECI-869: a telemetry outage goes in the subject, not only the body.
@@ -1244,7 +1176,7 @@ function adminUrl(opts: AnalyticsDigestOptions, path: string): string {
 
 function buildText(view: DigestView, opts: AnalyticsDigestOptions): string {
   const labelWidth = Math.max(...view.rows.map((r) => r.label.length)) + 2;
-  const colWidth = 14;
+  const colWidth = 10;
   const pad = (s: string) => s.padStart(colWidth);
   const t: string[] = [
     `AECi daily, ${opts.dayLabel} (UTC). Windows end with that day.`,
@@ -1255,7 +1187,7 @@ function buildText(view: DigestView, opts: AnalyticsDigestOptions): string {
     const cols = SUMMARY_WINDOWS.map((w) => {
       const c = r.cells?.[w];
       if (!c) return pad('-');
-      return pad(c.arrow ? `${c.value} ${c.arrow}` : c.value);
+      return pad(c.value);
     });
     t.push(r.label.padEnd(labelWidth) + cols.join(''));
   }
@@ -1309,12 +1241,7 @@ function summaryTableHtml(view: DigestView): string {
     .map((r) => {
       const cols = SUMMARY_WINDOWS.map((w) => {
         const c = r.cells?.[w];
-        const inner = !c
-          ? `<span style="color:${HTML.muted}">-</span>`
-          : escapeHtml(c.value) +
-            (c.arrow
-              ? `<br><span style="font-size:11px;font-weight:400;color:${HTML.muted}">${escapeHtml(c.arrow)}</span>`
-              : '');
+        const inner = !c ? `<span style="color:${HTML.muted}">-</span>` : escapeHtml(c.value);
         return `<td style="${td};text-align:right;font-weight:600;color:${HTML.ink}">${inner}</td>`;
       }).join('');
       return `<tr><th scope="row" style="${td};text-align:left;font-weight:400;color:${HTML.ink}">${escapeHtml(r.label)}</th>${cols}</tr>`;

@@ -278,6 +278,8 @@ export interface AnalyticsDigestSummary {
     unclearVisitors: number | null;
     googleCrawls: number | null;
     newSignUps: number | null;
+    mailingListSignUps?: number | null;
+    vendorsEditing?: number | null;
   };
 }
 
