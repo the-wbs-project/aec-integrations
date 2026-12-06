@@ -2668,7 +2668,9 @@ at the last cron snapshot** until the next run.
 
 Now a successful promote also triggers a recompute of those `stats_cache` keys (via
 the same `runHomeStats` the cron uses), which **then** purges the home page's edge
-cache (`index:home`) so it repaints with the fresh numbers.
+cache (`index:home`) so it repaints with the fresh numbers. Since AECI-2379 that recompute
+runs the `'catalog'` scope: it reads no `page_views`, and the two view-ranked keys re-hydrate
+the ranking the daily cron stored (`lib/home-stats.ts`, `HomeStatsScope`).
 
 **Debounced since AECI-1509.** The promote does not recompute on its own. It sends one
 `{ job: 'stats', trigger: 'promote', enqueuedAt }` message onto the `aeci-stats-{env}` queue with a **60 s delay**. The

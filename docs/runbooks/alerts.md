@@ -2578,7 +2578,8 @@ production. Each run needs Chris's go-ahead on the day.
 version, unless Chris rules on that bump that it is not needed. The consumer accepts days up to 370
 days old, so "full history" starts at the later of the earliest surviving day and that limit.
 `home.popular_products` counts only views with a row at the current version (AECI-1586). Without a backfill of at least the trailing 30 days,
-the next home stats recompute writes `[]`. The home's "Most viewed" row then names categories, and
+the next 07:00 UTC home stats run writes `[]` (a promote's refresh re-uses the cron's stored ranking
+and does not re-rank, AECI-2379). The home's "Most viewed" row then names categories, and
 rebuilds from one day of views at a time.
 
 **How it works.** The script sends one `traffic_classify` message carrying

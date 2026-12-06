@@ -5,7 +5,7 @@ import { statsCache } from '../db/schema';
 import type { Env } from '../env';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV } from '../test/helpers';
-import { HOME_STATS_REFRESHED_KEY } from './home-stats';
+import { HOME_STATS_REFRESHED_KEY, runHomeStats } from './home-stats';
 import {
   HOME_STATS_DEBOUNCE_SECONDS,
   requestHomeStatsRefresh,
@@ -121,6 +121,22 @@ describe('runDebouncedHomeStats (AECI-1509)', () => {
     expect(await runDebouncedHomeStats(ctxWith(), t.db, '2020-01-01T00:00:00.000Z')).toBe(
       'coalesced',
     );
+  });
+
+  it('reads no page_views once the cron has stored the rankings (AECI-2379)', async () => {
+    await runHomeStats(t.db, new Date(), 'all');
+    const recorded: string[] = [];
+    const original = t.raw.prepare.bind(t.raw);
+    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation(((source: string) => {
+      recorded.push(source);
+      return original(source);
+    }) as typeof t.raw.prepare);
+
+    expect(await runDebouncedHomeStats(ctxWith(), t.db, '2020-01-01T00:00:00.000Z')).toBe('ran');
+    spy.mockRestore();
+
+    expect(recorded.some((s) => s.includes('"stats_cache"'))).toBe(true);
+    expect(recorded.filter((s) => /\bpage_views\b/.test(s))).toEqual([]);
   });
 
   it('coalesces without recomputing or purging when a later run covers the request', async () => {

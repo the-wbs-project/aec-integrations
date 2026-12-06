@@ -780,7 +780,7 @@ async function runHomeStatsJob(env: Env, ctx: ExecutionContext): Promise<JobRunR
   const started = Date.now();
   let result: HomeStatsResult;
   try {
-    result = await runHomeStats(db, new Date());
+    result = await runHomeStats(db, new Date(), 'all');
   } catch (error) {
     // `runHomeStats` is per-key best-effort and never throws on a compute/write
     // failure, so reaching here is a pre-compute crash (e.g. a missing DB binding).
