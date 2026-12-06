@@ -83,7 +83,12 @@ import {
 // AECI-745 lifted these predicates out of `analytics-digest` into their own module.
 import { claimedProductExtra } from './claimed-vendors';
 import { textAsc } from './collation';
-import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
+import {
+  countLiveEvidencedPairs,
+  countLiveIntegrations,
+  liveEvidencedPairWhere,
+  liveIntegrationWhere,
+} from './live-integration';
 import { noHiddenEndpointOn, visibleProductWhere, visibleVendorWhere } from './listing-visibility';
 import { HUMAN, NOT_INTERNAL } from './page-view-predicates';
 import { productAttributedViews } from './product-attributed-views';
@@ -185,13 +190,13 @@ const POPULAR_POPULATION = sql`exists (
  * explain. Both tables, always.
  */
 export async function computeTotalIntegrations(db: Db): Promise<number> {
-  // Live rows only, in both tables (AECI-1010, AECI-1091).
-  const [row] = await db.select({ value: count() }).from(integrations).where(liveIntegrationWhere);
-  const [evidenced] = await db
-    .select({ value: count() })
-    .from(connectorEvidencedPairs)
-    .where(liveEvidencedPairWhere);
-  return (row?.value ?? 0) + (evidenced?.value ?? 0);
+  // Live rows only, in both tables (AECI-1010, AECI-1091). The subtraction form reads
+  // about one row per edge; the `NOT EXISTS` form read six (AECI-2393).
+  const [direct, evidenced] = await Promise.all([
+    countLiveIntegrations(db),
+    countLiveEvidencedPairs(db),
+  ]);
+  return direct + evidenced;
 }
 
 export async function computeIntegrationsAdded30d(db: Db, now: Date): Promise<number> {

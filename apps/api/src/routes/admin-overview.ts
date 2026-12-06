@@ -54,15 +54,7 @@ import { isNull } from 'drizzle-orm';
 import type { Context } from 'hono';
 
 import { getDb, type Db } from '../db/client';
-import {
-  attestations,
-  claims,
-  connectorEvidencedPairs,
-  integrations,
-  mailingList,
-  products,
-  vendors,
-} from '../db/schema';
+import { attestations, claims, mailingList, products, vendors } from '../db/schema';
 import type { Env } from '../env';
 import { json } from '../http';
 import {
@@ -112,7 +104,7 @@ import {
 import { readAdminQueueCounts } from '../lib/admin-queue-counts';
 import { countRestoresDue, readRestoresDue } from '../lib/dmca-notices';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
-import { liveEvidencedPairWhere, liveIntegrationWhere } from '../lib/live-integration';
+import { countLiveEvidencedPairs, countLiveIntegrations } from '../lib/live-integration';
 
 // The `requireAdmin()` gate (index.ts) enforces access and sets `c.get('auth')`,
 // but this handler reads no auth context — so it is typed on Bindings alone,
@@ -465,12 +457,13 @@ function methodSeamNotes(rows: readonly CollectionMethodChange[]): AdminNote[] {
 async function catalogTotals(db: Db) {
   const [p, i, v, cl, at, ep] = await Promise.all([
     countAll(db, products),
-    // Live rows only, in both tables (AECI-1010, AECI-1091).
-    countAll(db, integrations, liveIntegrationWhere),
+    // Live rows only, in both tables (AECI-1010, AECI-1091), via the cheap live count
+    // (AECI-2393): the same number as `count(*)` under the live predicate.
+    countLiveIntegrations(db),
     countAll(db, vendors),
     countAll(db, claims),
     countAll(db, attestations),
-    countAll(db, connectorEvidencedPairs, liveEvidencedPairWhere),
+    countLiveEvidencedPairs(db),
   ]);
   return { products: p, integrations: i + ep, vendors: v, claims: cl, attestations: at };
 }

@@ -739,7 +739,7 @@ const SCAN_WINDOW = 60;
 /** The evidenced arm's live predicate, in every spelling (AECI-1091). The `.mjs`
  *  sites cannot import it and name their DDL-probed filter `evidencedLiveFilter`. */
 const EVIDENCED_LIVE_PREDICATE =
-  /liveEvidencedPairWhere|liveEvidencedPairSql\(|liveEvidencedPairSqlIf\(|liveEvidencedPairOn\(|evidencedLiveFilter/;
+  /liveEvidencedPairWhere|liveEvidencedPairSql\(|liveEvidencedPairSqlIf\(|liveEvidencedPairOn\(|evidencedLiveFilter|countLiveEvidencedPairs\(/;
 
 /** The `integrations` arm's live predicate, in every spelling. `liveIntegrationSqlIf(`
  *  is the DDL-probed form the tools that run against a deployed database use (it
@@ -747,7 +747,7 @@ const EVIDENCED_LIVE_PREDICATE =
  *  {@link EVIDENCED_LIVE_PREDICATE} never counts for this arm, so the `.mjs` literal
  *  on the evidenced filter cannot stand in for it. */
 const INTEGRATIONS_LIVE_PREDICATE =
-  /liveIntegrationWhere|liveIntegrationSql\(|liveIntegrationSqlIf\(|retired_at IS NULL|liveIntegrationOn\(/;
+  /liveIntegrationWhere|liveIntegrationSql\(|liveIntegrationSqlIf\(|retired_at IS NULL|liveIntegrationOn\(|countLiveIntegrations\(/;
 
 /** The `.mjs` recount's interpolated filter for the `integrations` arm (X5). */
 const MJS_INTEGRATIONS_FILTER = /\$\{liveFilter\}/;

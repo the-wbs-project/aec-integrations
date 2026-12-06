@@ -71,6 +71,21 @@ export const D1_BUDGET_ALLOWLIST: ReadonlyArray<{ match: string; reason: string 
     match: 'count(distinct "anchor_id") from "claims"',
     reason: 'The admin catalog overview (lib/admin-catalog.ts), behind requireAdmin().',
   },
+  {
+    match: '"integrations_sourceproduct_productcategories"',
+    reason:
+      'computeMostActiveCategory (lib/home-stats.ts): every live edge with its endpoint ' +
+      'categories, once per debounced home-stats run and the daily cron. Its size is the ' +
+      'catalog by definition. Never on a request (AECI-2393).',
+  },
+  {
+    match:
+      '"promotion_status", "hidden_at", "updated_at", (select count(*) from product_vendors pv',
+    reason:
+      'buildVendorRequests (lib/algolia-sync.ts): the Algolia vendor records, with each ' +
+      "vendor's reach count, after a promote or a vendor write. A queue job, never a " +
+      'public read. The public vendor reads select other columns (AECI-2393).',
+  },
 ];
 
 export type D1InsightsCredentials = {

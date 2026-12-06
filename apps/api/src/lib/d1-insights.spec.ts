@@ -77,6 +77,35 @@ describe('evaluateD1Insights', () => {
     expect(allowlistEntryFor(sitemap.query)?.reason).toMatch(/listCatalogUrls/);
   });
 
+  it('exempts the two background reads AECI-2393 found, and not the public vendor list', () => {
+    // Production SQL text, trimmed (the weekly report, 2026-12).
+    const category = group(
+      'select "id", (select json_array((select coalesce(json_group_array(json_array("category_id")), json_array()) as "data" from "product_categories" "integrations_sourceProduct_productCategories" where 1)) as "data") as "sourceProduct" from "integrations" "integrations"',
+      133,
+      24_911,
+    );
+    const algoliaVendors = group(
+      'select "id", "slug", "website", "promotion_status", "hidden_at", "updated_at", (SELECT count(*) FROM product_vendors pv JOIN products vp ON vp.id = pv.product_id WHERE 1) as "product_count" from "vendors" "vendors" where "vendors"."id" in (?, ?)',
+      66,
+      9_879,
+    );
+    expect(allowlistEntryFor(category.query)?.reason).toMatch(/computeMostActiveCategory/);
+    expect(allowlistEntryFor(algoliaVendors.query)?.reason).toMatch(/buildVendorRequests/);
+    expect(evaluateD1Insights(data([category, algoliaVendors])).overBudget).toEqual([]);
+    // The public vendor list selects no `promotion_status`, so it stays on the budget.
+    expect(
+      allowlistEntryFor(
+        'select "id", "slug", "created_at", "updated_at", (SELECT count(*) FROM product_vendors pv JOIN products vp ON 1) as "product_count" from "vendors" "vendors"',
+      ),
+    ).toBeUndefined();
+    // The live count is not allowlisted: the public `GET /api/integrations` sends it.
+    expect(
+      allowlistEntryFor(
+        'select count(*) from "integrations" where ("integrations"."retired_at" is null)',
+      ),
+    ).toBeUndefined();
+  });
+
   it('reports growth, and flags it only above 1.5', () => {
     expect(evaluateD1Insights(data([], 150, 100))).toMatchObject({
       growth: 1.5,
