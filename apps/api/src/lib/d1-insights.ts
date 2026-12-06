@@ -44,8 +44,8 @@ export const D1_BUDGET_ALLOWLIST: ReadonlyArray<{ match: string; reason: string 
     match: '"page_views"',
     reason:
       'Analytics table. Read by the cron rollups, the admin traffic panels, home-stats and ' +
-      'account erasure, never by a public read handler. The home-stats trending scan is ' +
-      'AECI-2379.',
+      'account erasure, never by a public read handler. The home-stats view rankings run ' +
+      'on the 07:00 cron only since AECI-2379: 7 runs a week, not 113.',
   },
   {
     match: '"page_view_classifications"',

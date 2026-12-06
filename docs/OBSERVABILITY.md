@@ -814,7 +814,10 @@ emitting the identical metric family with a `promote` trigger tag (and its own i
 pre-compute-crash count in `lib/home-stats-refresh.ts`). Since AECI-1509 it is debounced: the
 promote sends a 60 s delayed `STATS_QUEUE` message and the consumer runs it once per burst, so
 `trigger:promote` points now come from the consumer, not one per promote. `aeci.stats.debounce`
-counts `ran` against `coalesced`; a high `coalesced` share is the saving working, not a fault. The "not running" liveness monitor keys on `{trigger:cron}` only — promote runs are
+counts `ran` against `coalesced`; a high `coalesced` share is the saving working, not a fault.
+Since AECI-2379 a `trigger:promote` run reads no `page_views`: the two view-ranked keys re-hydrate
+the ranking the cron stored, so their per-key duration on that trigger is a catalog read, not the
+30-day scan. The scan's own cost shows on `trigger:cron` only. The "not running" liveness monitor keys on `{trigger:cron}` only — promote runs are
 event-driven and mustn't feed a fixed-cadence heartbeat — but the "compute failed" monitor is
 trigger-agnostic, so a failed *promote* refresh alerts the same as a failed cron run (a genuine
 "home stats didn't refresh" signal). A failed promote refresh also self-heals at the next daily cron.

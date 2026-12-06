@@ -9,7 +9,7 @@
  */
 
 import { statsCacheValueSchemas } from '@aeci/shared';
-import { eq } from 'drizzle-orm';
+import { eq, like } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -36,6 +36,7 @@ import {
   computeTotalReviews,
   computeTotalVendors,
   computeTrendingProducts,
+  HOME_STATS_VIEW_RANKING_KEYS,
   RETIRED_HOME_STAT_KEYS,
   runHomeStats,
 } from './home-stats';
@@ -826,7 +827,9 @@ describe('runHomeStats', () => {
     ]);
 
     // Every cached value round-trips its source-of-truth schema (the §10 contract).
-    const rows = await t.db.select().from(statsCache);
+    // The view-ranking bookkeeping rows (AECI-2379) are not `home.*` values.
+    const rows = await t.db.select().from(statsCache).where(like(statsCache.key, 'home.%'));
+    expect(rows).toHaveLength(11);
     for (const { key, value } of rows) {
       const schema = statsCacheValueSchemas[key as keyof typeof statsCacheValueSchemas];
       expect(schema.safeParse(value).success, `${key} failed its schema`).toBe(true);
@@ -917,5 +920,168 @@ describe('runHomeStats', () => {
     expect(result.keys.every((k) => typeof k.durationMs === 'number' && k.durationMs >= 0)).toBe(
       true,
     );
+  });
+});
+
+// ── AECI-2379: the page-view ranking runs on the cron only ──────────────────
+
+/** Record every SQL statement the harness prepares until `vi.restoreAllMocks()`. */
+function recordStatements(): string[] {
+  const recorded: string[] = [];
+  const original = t.raw.prepare.bind(t.raw);
+  vi.spyOn(t.raw, 'prepare').mockImplementation(((source: string) => {
+    recorded.push(source);
+    return original(source);
+  }) as typeof t.raw.prepare);
+  return recorded;
+}
+
+describe('runHomeStats scopes (AECI-2379)', () => {
+  const readsPageViews = (statement: string) => /"page_views"|\bpage_views\b/.test(statement);
+
+  /** `n` views of `productId`, each a person to both populations. */
+  async function seedHumanViews(productId: string, n: number): Promise<void> {
+    for (let i = 0; i < n; i++) {
+      const id = await seedView({ productId, createdAt: within7d, isBot: false });
+      await classify(id, 'browser_with_human_evidence');
+    }
+  }
+
+  async function seedRanked(): Promise<void> {
+    await seedProduct({ id: U.p1, slug: 'a', name: 'A' });
+    await seedProduct({ id: U.p2, slug: 'b', name: 'B' });
+    await seedHumanViews(U.p1, 5);
+    await seedHumanViews(U.p2, 3);
+  }
+
+  const ids = async (key: string) =>
+    ((await cached(key)) as Array<{ id: string }>).map((r) => r.id);
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("'all' ranks from page_views and stores each ranking before the visibility filter", async () => {
+    await seedRanked();
+    t.raw.prepare(`UPDATE products SET hidden_at = ? WHERE id = ?`).run(NOW.toISOString(), U.p2);
+
+    await runHomeStats(t.db, NOW, 'all');
+
+    expect(await ids('home.popular_products')).toEqual([U.p1]);
+    expect(await ids('home.trending_products')).toEqual([U.p1]);
+    // The hidden product stays in the stored ranking, so a restore brings it back.
+    expect(await cached(HOME_STATS_VIEW_RANKING_KEYS['home.popular_products'])).toEqual({
+      ids: [U.p1, U.p2],
+    });
+    expect(await cached(HOME_STATS_VIEW_RANKING_KEYS['home.trending_products'])).toEqual({
+      ids: [U.p1, U.p2],
+    });
+  });
+
+  it("'catalog' reads no page_views and re-hydrates the stored ranking", async () => {
+    await seedRanked();
+    await runHomeStats(t.db, NOW, 'all');
+    // Views that would reorder a fresh ranking. A catalog refresh must not see them.
+    await seedHumanViews(U.p2, 10);
+    // Catalog changes it must see: a rename, and below a hide and a restore.
+    t.raw.prepare(`UPDATE products SET name = 'A renamed' WHERE id = ?`).run(U.p1);
+
+    const recorded = recordStatements();
+    const result = await runHomeStats(t.db, NOW, 'catalog');
+
+    expect(recorded.length).toBeGreaterThan(0);
+    expect(recorded.filter(readsPageViews)).toEqual([]);
+    expect(result.keys.find((k) => k.key === 'home.popular_products')?.status).toBe('written');
+    expect(result.keys.find((k) => k.key === 'home.trending_products')?.status).toBe('written');
+    expect(await ids('home.popular_products')).toEqual([U.p1, U.p2]);
+    expect(await ids('home.trending_products')).toEqual([U.p1, U.p2]);
+    expect(await cached('home.popular_products')).toMatchObject([
+      { name: 'A renamed' },
+      { name: 'B' },
+    ]);
+
+    t.raw.prepare(`UPDATE products SET hidden_at = ? WHERE id = ?`).run(NOW.toISOString(), U.p1);
+    await runHomeStats(t.db, NOW, 'catalog');
+    expect(await ids('home.popular_products')).toEqual([U.p2]);
+
+    t.raw.prepare(`UPDATE products SET hidden_at = NULL WHERE id = ?`).run(U.p1);
+    await runHomeStats(t.db, NOW, 'catalog');
+    expect(await ids('home.popular_products')).toEqual([U.p1, U.p2]);
+
+    // The next cron picks up the new views.
+    await runHomeStats(t.db, NOW, 'all');
+    expect(await ids('home.popular_products')).toEqual([U.p2, U.p1]);
+  });
+
+  it("'catalog' with no stored ranking ranks once and stores it, and the next refresh reads none", async () => {
+    await seedRanked();
+
+    await runHomeStats(t.db, NOW, 'catalog');
+    expect(await ids('home.popular_products')).toEqual([U.p1, U.p2]);
+    expect(await cached(HOME_STATS_VIEW_RANKING_KEYS['home.popular_products'])).toEqual({
+      ids: [U.p1, U.p2],
+    });
+
+    const recorded = recordStatements();
+    await runHomeStats(t.db, NOW, 'catalog');
+    expect(recorded.filter(readsPageViews)).toEqual([]);
+  });
+
+  it("'catalog' re-ranks when the stored row does not parse", async () => {
+    await seedRanked();
+    t.raw
+      .prepare(`INSERT INTO stats_cache (key, value, computed_at) VALUES (?, ?, ?)`)
+      .run(HOME_STATS_VIEW_RANKING_KEYS['home.popular_products'], JSON.stringify({ x: 1 }), old);
+
+    await runHomeStats(t.db, NOW, 'catalog');
+
+    expect(await ids('home.popular_products')).toEqual([U.p1, U.p2]);
+  });
+
+  it('defaults to the full scope', async () => {
+    await seedRanked();
+    const recorded = recordStatements();
+    await runHomeStats(t.db, NOW);
+    expect(recorded.some(readsPageViews)).toBe(true);
+  });
+});
+
+describe('popular_products population plan (AECI-2379)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('seeks the classification day index per day and class, and reads page_views by id', async () => {
+    const recorded = recordStatements();
+    await computePopularProducts(t.db, NOW);
+    const statement = recorded.find((s) => s.includes('popular_days'));
+    expect(statement).toBeDefined();
+    const n = (statement!.match(/\?/g) ?? []).length;
+    // Five for the population, the rest for NOT_INTERNAL, the floor and the limit:
+    // a fixed count, whatever the window.
+    expect(n).toBe(15);
+    const plan = (
+      t.raw
+        .prepare(`EXPLAIN QUERY PLAN ${statement!}`)
+        .all(...Array<string>(n).fill('x')) as Array<{
+        detail: string;
+      }>
+    ).map((r) => r.detail);
+    expect(plan).toContain('SEARCH page_views USING INTEGER PRIMARY KEY (rowid=?)');
+    expect(plan).toContain(
+      'SEARCH pvc USING INDEX page_view_classifications_day_idx (view_day=? AND classifier_version=? AND class=?)',
+    );
+    // Neither the per-view probe it replaced nor a walk of the whole window.
+    expect(plan.join('\n')).not.toContain('page_view_classifications_view_version_idx');
+    expect(plan.join('\n')).not.toContain('page_views_created_at_idx');
+  });
+
+  it('counts a view on the day after now, as the per-view EXISTS did', async () => {
+    await seedProduct({ id: U.p1, slug: 'a', name: 'A' });
+    for (let i = 0; i < 3; i++) {
+      const id = await seedView({
+        productId: U.p1,
+        createdAt: '2026-06-10T23:00:00.000Z',
+        isBot: false,
+      });
+      await classify(id, 'unresolved');
+    }
+    expect((await computePopularProducts(t.db, NOW)).map((r) => r.id)).toEqual([U.p1]);
   });
 });

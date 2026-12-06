@@ -4589,6 +4589,7 @@ Keys used (see `STAGE_1_SPEC.md` §10):
 - `home.recent_integrations`: retired by AECI-1238. It carried a hideable `mechanism_name` and nothing rendered it. `runHomeStats` deletes the row (`RETIRED_HOME_STAT_KEYS`)
 - `home.trending_products` — computed, not rendered on the home (AECI-1573). Top 5 by page_views (last 7 days), each clearing the `TRENDING_MIN_VIEWS` floor (currently 3; AECI-280). Counts **human, non-internal** views only: bots (AECI-582) and the operator's own sessions (§13 D13) rank nothing and clear no floor — this card is public, so an unfiltered count would let scraping or self-checking decide what every visitor saw when it rendered
 - `home.popular_products`: top 5 by page_views over the last 30 days, the home hero's "Most viewed" row (AECI-1572). The trending query with a longer window and its own population (AECI-1586): views classified `browser_with_human_evidence` or `unresolved` at the current classifier version (§9.7), not `HUMAN`. The same non-internal filter, pair attribution and `TRENDING_MIN_VIEWS` floor. A view counts from the day after it happened, once the nightly classifier has run
+- Both view-ranked keys are ranked by the 07:00 UTC cron only (AECI-2379). A catalog write (promote, listing hide) re-hydrates the stored ranking (`home_stats_ranking_*` below), so names, logos and hides show at once and the order moves once a day
 - `home.recently_added_products`
 - `category_counts`
 - `audience_counts`
@@ -4597,6 +4598,7 @@ Keys used (see `STAGE_1_SPEC.md` §10):
 Bookkeeping rows that share the table but are not page stats:
 - `algolia_sync_watermark` — the incremental Algolia sync's per-entity fence (AECI-139).
 - `home_stats_refreshed_at` — `{ at }`, the START of the last debounced home-stats run (AECI-1509). The `STATS_QUEUE` consumer runs a promote's message only when this is not later than the message's `enqueuedAt` (`lib/home-stats-refresh.ts`).
+- `home_stats_ranking_trending`, `home_stats_ranking_popular`: `{ ids }`, the ranked product ids behind `home.trending_products` and `home.popular_products`, before the visibility filter (AECI-2379). Written by the daily cron's full run. The debounced catalog refresh reads them instead of `page_views`, so a hide and a restore both re-hydrate correctly. The stale-row data-quality check covers them: past 48 hours means the ranking stopped moving (`HOME_STATS_VIEW_RANKING_KEYS` in `lib/home-stats.ts`).
 
 Because these move on their own schedule, the freshness reads (`MAX(computed_at)` on the admin status strip and `/admin/system`) scope to `home.%`, and the stale-row data-quality check skips `home_stats_refreshed_at`. No `audit_log` row for any of them (ADR 0022).
 
@@ -5438,7 +5440,11 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
   `page_view_classifications_view_version_idx`. It added no index.
 
 - The nightly home stats job, for `home.popular_products` (AECI-1586, `apps/api/src/lib/home-stats.ts`).
-  It reads the table only as a filter: a correlated `EXISTS` on the unique index's
+  Since AECI-2379 it drives the read from this table: an `IN` list subquery seeks
+  `page_view_classifications_day_idx` once per day of the window and per class, and `page_views` is
+  read by id. The correlated `EXISTS` on `(page_view_id, classifier_version)` it replaced probed every
+  view in the window (419,388 rows read per run on production). Before that:
+  it read the table only as a filter: a correlated `EXISTS` on the unique index's
   `(page_view_id, classifier_version)`, for the current `TRAFFIC_CLASSIFIER_VERSION` and the classes
   `browser_with_human_evidence` and `unresolved`. A view with no row at that version is not counted, so
   a version bump empties the key until the window is backfilled or refills by day. It added no index.
