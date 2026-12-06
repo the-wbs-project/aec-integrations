@@ -57,7 +57,9 @@ person's account when they ask, and that a banned person does not delete their o
 >   that, we may not be able to confirm it is yours.
 > - We keep the record of what you submitted or changed, any agreement you accepted for a company,
 >   the record that you accepted our Terms of Service, and what the law requires us to keep, such as
->   a record tied to a legal request. Our Privacy Policy, under Retention, says for how long.
+>   a record tied to a legal request. Our record of the emails we sent you keeps your address, in a
+>   scrambled form, for up to 400 days. Our analytics provider also keeps copies of our records of
+>   what you did. Our Privacy Policy, under Retention, says for how long.
 > - [Only if they sent messages to another company:] Messages you sent to another company stay with
 >   that conversation, with your name removed, until 2 years after its last message.
 >

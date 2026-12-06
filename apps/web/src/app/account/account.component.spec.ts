@@ -556,7 +556,7 @@ describe('AccountPage', () => {
     // Retention link. AECI-1915: a space separates the sentence from the link.
     const kept = el.querySelector('[data-testid="account-delete-kept"]');
     expect(kept?.textContent?.replace(/\s+/g, ' ')).toContain(
-      'We also keep the record of what you submitted or changed, any agreement you accepted for a company, and what the law requires us to keep, such as a record tied to a legal request. Read the Retention',
+      'We also keep the record of what you submitted or changed, any agreement you accepted for a company, and what the law requires us to keep, such as a record tied to a legal request. Our record of the emails we sent you keeps your address, in a scrambled form, for up to 400 days. Our analytics provider also keeps copies of our records of what you did. Read the Retention',
     );
     const link = kept?.querySelector('a');
     expect(link?.getAttribute('href')).toBe('/legal/privacy');
@@ -593,6 +593,10 @@ describe('AccountPage', () => {
     const dialogKept = document.querySelector('[data-testid="account-delete-dialog-kept"]');
     expect(dialogKept?.textContent?.replace(/\s+/g, ' ')).toContain(
       'what the law requires us to keep, such as a record tied to a legal request.',
+    );
+    // AECI-2392 (ruling 87): the email send record and the analytics provider's copies.
+    expect(dialogKept?.textContent?.replace(/\s+/g, ' ')).toContain(
+      'Our record of the emails we sent you keeps your address, in a scrambled form, for up to 400 days. Our analytics provider also keeps copies of our records of what you did.',
     );
   });
 

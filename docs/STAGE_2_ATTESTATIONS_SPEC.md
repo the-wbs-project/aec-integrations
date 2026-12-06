@@ -3777,8 +3777,8 @@ its `audit_log` row in the same `db.batch` as the mutation, through `auditInsert
 body in the D1 row. Nothing prunes `audit_log`, so a body there would outlive the 2-year delete
 (§15.10), and the post-commit forward would copy it into PostHog Logs under PostHog's retention. The
 text lives only in `claim_thread_messages`, which the sweep deletes. The audit row keeps ids, actor,
-time and length. That is the "limited audit record" the Privacy Policy's deletion exception
-describes. The post-commit forward (`packages/shared/src/audit-log.ts`) sends action, entity type
+time and length. That is the "audit record for abuse prevention" the Privacy Policy's deletion
+exception describes (the Google section called it "a limited audit record" until AECI-2392). The post-commit forward (`packages/shared/src/audit-log.ts`) sends action, entity type
 and ids only, following `ANALYTICS.md` §2, "Record identifiers and shapes. Never contents".
 
 ### 15.8 Notifications
