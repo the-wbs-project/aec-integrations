@@ -639,7 +639,7 @@ evidence of a page-views regression; confirm against `aeci.pageviews.write{outco
 
 **Since AECI-2260 a D1 overload is not a failure.** The consumer retries a failed batch with backoff, so an overload shows as `aeci.pageviews.queue{outcome:retried}` and late rows, not as `failed`. `failed` counts only a view whose 21st attempt failed, or one whose request-side prepare threw. Those views sit on `aeci-page-view-ingest-dlq-{env}` for 4 days. To replay them, move them back onto `aeci-page-view-ingest-{env}`, for example with a one-off consumer or `wrangler queues` once the cause is fixed. A replayed view is deduped by its key, so a replay that overlaps a success writes no second human row.
 
-After a replay, the replayed rows missed the day-close jobs for their days. Re-run the traffic classification backfill for each affected day (`ops:backfill-traffic-classifications`, "Traffic classification" in this runbook), then the `metrics_daily` backfill for the same days (`ops:backfill-metrics-daily`).
+After a replay, the replayed rows missed the day-close jobs for their days. Re-run the traffic classification backfill for each affected day (`ops:backfill-traffic-classifications`, "Traffic classification" in this runbook), then the `metrics_daily` backfill for the same days (`ops:backfill-metrics-daily`). The classification backfill also rebuilds each day's per-product rollup (`page_view_product_daily`, AECI-2262). A replayed day in the last 32 days is rebuilt by the next 00:45 run anyway.
 
 **Rolling the API Worker back past AECI-2260.** The page-view queue consumer stays attached to the Worker script, and a version from before AECI-2260 has no page-view branch in its `queue()` handler. Its messages would go to the scheduled-job path and fail. Before such a rollback, pause the consumer (`wrangler queues consumer` on `aeci-page-view-ingest-{env}`) and resume it after the roll-forward, or accept that the queued views go to the dead-letter queue. Since AECI-2269 dropped the full dedupe index (migration 0145), a rollback to any version before AECI-2261 is unsafe for page views. Those versions target `ON CONFLICT (dedupe_key)`, which matches no index, so every insert fails. That includes the first AECI-2260 version.
 
@@ -2587,6 +2587,9 @@ rebuilds from one day of views at a time.
 that one day, then sends the next day itself. The chain ends when `day` equals `through`. Each day
 writes one `job_runs` row. A day already at the current version writes 0 rows, so a re-run is
 safe. The queue runs one message at a time, so the chain and the 00:45 nightly run never overlap.
+Each day's run also rebuilds that day's `page_view_product_daily` rows at the current version
+(AECI-2262, `DATABASE_SCHEMA.md` §9.18). Until a day is rebuilt, "Most viewed" reads it raw, so the
+key stays correct while the chain runs. The `job_runs` row's `productDailyRollup` names the day.
 
 **1. Read the range ends.** `--from` is the earliest surviving `page_views` day. `--through` is the
 day before the first day already stored at the current version. Run both reads on the tier's D1.

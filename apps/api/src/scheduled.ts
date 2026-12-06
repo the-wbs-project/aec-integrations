@@ -286,6 +286,7 @@ import {
   classifyDayFor,
   TRAFFIC_CLASSIFY_RUN_METRIC,
 } from './lib/traffic-classification-writer';
+import { buildProductDailyDay, rebuildRecentProductDaily } from './lib/page-view-product-daily';
 import { stripeClientFromEnv } from './lib/stripe';
 import {
   BRAND_ASSET_REMOVAL_RUN_METRIC,
@@ -1231,6 +1232,11 @@ async function runVendorClaimNudgeJob(env: Env, ctx: ExecutionContext): Promise<
  * `ON CONFLICT DO NOTHING` per `(page_view_id, classifier_version)`, so a queue
  * retry completes a partial run without duplicating a row. `withJobRun` still
  * records the run as `failed` first.
+ *
+ * After classifying, the run rebuilds the per-product daily rollup
+ * (`page_view_product_daily`, AECI-2262, `DATABASE_SCHEMA.md` §9.18): the 32 days
+ * ending the classified day on the nightly run, the one day on a backfill. Each day
+ * is its own idempotent batch, so a retry rebuilds the same days again.
  */
 async function runTrafficClassifyJob(
   env: Env,
@@ -1275,6 +1281,12 @@ async function runTrafficClassifyJob(
   try {
     const { db } = cronDb(env);
     const result = await classifyDay(db, day, now);
+    // AECI-2262: the per-product rollup, built after the classes it stores. The nightly
+    // run rebuilds the last 32 days, a backfill the one day it classified. Before the
+    // next backfill send, so a failure retries this day.
+    const rollup = backfill
+      ? (await buildProductDailyDay(db, day, now), { from: day, through: day, days: 1 })
+      : await rebuildRecentProductDaily(db, result.day, now);
     if (backfill && day < backfill.through && queue) {
       await queue.send({
         job: 'traffic_classify',
@@ -1309,6 +1321,7 @@ async function runTrafficClassifyJob(
         countsByClass: result.countsByClass,
         evidenceIncomplete: result.evidenceIncomplete,
         swarmTruncated: result.swarmTruncated,
+        productDailyRollup: rollup,
         ...(backfill ? { backfill: true as const, through: backfill.through } : {}),
       },
     };

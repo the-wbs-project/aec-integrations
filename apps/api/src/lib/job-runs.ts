@@ -369,6 +369,9 @@ export type JobRunDetail =
       countsByClass: Record<string, number>;
       evidenceIncomplete: number;
       swarmTruncated: boolean;
+      /** AECI-2262: the `page_view_product_daily` days rebuilt after classifying,
+       *  `[from, through]`. 32 days on the nightly run, the one day on a backfill. */
+      productDailyRollup: { from: string; through: string; days: number };
       backfill?: true;
       through?: string;
     }

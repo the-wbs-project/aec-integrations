@@ -6,8 +6,9 @@
  * older than 400 days, `job_runs` older than 90, `notification_sends` older
  * than 400 (AECI-1202), `notification_delivery_events` older than 400
  * (AECI-1222), `user_activity_daily` days older than 400
- * (AECI-1208), `ownership_sync_deliveries` older than 400 (AECI-1418), and the
- * `page_view_classifications` of every `page_views` row it deletes (AECI-1345). It is the **first scheduled
+ * (AECI-1208), `ownership_sync_deliveries` older than 400 (AECI-1418), the
+ * `page_view_classifications` of every `page_views` row it deletes (AECI-1345), and
+ * the `page_view_product_daily` rollup days before `page_views`' cutoff (AECI-2262). It is the **first scheduled
  * `DELETE` in the system's history**, which is why so much of this file is about
  * refusing to delete rather than deleting.
  *
@@ -146,6 +147,7 @@ import {
   notificationSends,
   ownershipSyncDeliveries,
   pageViewClassifications,
+  pageViewProductDaily,
   pageViews,
   pageViewsArchiveDays,
   userActivityDaily,
@@ -197,10 +199,16 @@ export const RETENTION_RACE_TOKEN = 'retention-changed';
  * the classifications of exactly the rows it is about to delete, in the same batch
  * and before them, so the `ON DELETE CASCADE` never does the work and the count is
  * reported rather than lost. It is listed first because it is deleted first.
+ *
+ * `page_view_product_daily` (AECI-2262, `DATABASE_SCHEMA.md` §9.18) has no window of
+ * its own either. It is derived from `page_views` and inherits its cutoff day, so a
+ * rollup day goes in the same run as the raw rows it was built from. Its build ledger
+ * (`page_view_product_daily_builds`) is never pruned.
  */
 export const PRUNABLE = [
   'page_view_classifications',
   'page_views',
+  'page_view_product_daily',
   'job_runs',
   'notification_sends',
   'notification_delivery_events',
@@ -225,7 +233,10 @@ export const NEVER_PRUNED: readonly string[] = [];
 
 /** The tables with a retention window of their own. A child table inherits its
  *  parent's window and cutoff. */
-export type WindowedTable = Exclude<PrunableTable, 'page_view_classifications'>;
+export type WindowedTable = Exclude<
+  PrunableTable,
+  'page_view_classifications' | 'page_view_product_daily'
+>;
 
 /**
  * Where each prunable table keeps its age column and its pagination cursor.
@@ -266,6 +277,13 @@ const SOURCES: Record<WindowedTable, PruneSource> = {
     age: ownershipSyncDeliveries.createdAt,
   },
 };
+
+/** The rollup's source: a `day` table, paged by `rowid`, cut at `page_views`' cutoff day. */
+const PRODUCT_DAILY_SOURCE = {
+  kind: 'day',
+  table: pageViewProductDaily,
+  age: pageViewProductDaily.day,
+} as const satisfies PruneSource;
 
 /** The value a table's age column is compared against: the cutoff instant for a
  *  timestamp column, the cutoff day for a day column. */
@@ -752,6 +770,8 @@ export async function runRetentionPrune(
     // A child inherits its parent's cutoff (§9.7: aligned, not independent).
     page_view_classifications: pageViewsCutoff,
     page_views: pageViewsCutoff,
+    // AECI-2262: derived from `page_views`, so cut with it.
+    page_view_product_daily: pageViewsCutoff,
     job_runs: cutoffFor(now, windows.job_runs),
     notification_sends: cutoffFor(now, windows.notification_sends),
     notification_delivery_events: cutoffFor(now, windows.notification_delivery_events),
@@ -805,6 +825,28 @@ export async function runRetentionPrune(
   for (const table of PRUNABLE) {
     // Planned inside the `page_views` chunks below, never on its own.
     if (table === 'page_view_classifications') continue;
+    if (table === 'page_view_product_daily') {
+      // AECI-2262: the rollup's days go with the raw rows, at `page_views`' cutoff day.
+      const cutoff = cutoffs[table];
+      const [row] = await db
+        .select({ age: min(pageViewProductDaily.day) })
+        .from(pageViewProductDaily);
+      const oldest = row?.age ?? null;
+      if (oldest === null || oldest >= cutoff.day) {
+        tables.push({ table, cutoff: cutoff.iso, rowsDeleted: 0, truncated: false });
+        continue;
+      }
+      const plan = await planDayChunks(db, PRODUCT_DAILY_SOURCE, cutoff.day);
+      sentinels.push(...plan.sentinels);
+      statements.push(...plan.statements);
+      tables.push({
+        table,
+        cutoff: cutoff.iso,
+        rowsDeleted: plan.rowsDeleted,
+        truncated: plan.truncated,
+      });
+      continue;
+    }
     const cutoff = cutoffs[table];
     // `page_views` already has its probe; re-probing each other table is one row.
     const oldest = table === 'page_views' ? oldestPageView : await oldestCreatedAt(db, table);
@@ -906,7 +948,7 @@ export async function runRetentionPruneWithReplan(
       tables: PRUNABLE.map((table) => ({
         table,
         cutoff:
-          table === 'page_view_classifications'
+          table === 'page_view_classifications' || table === 'page_view_product_daily'
             ? pageViewsCutoff
             : cutoffFor(now, windows[table]).iso,
         rowsDeleted: 0,

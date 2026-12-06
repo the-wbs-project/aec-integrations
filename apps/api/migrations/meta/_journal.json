@@ -1037,6 +1037,13 @@
       "when": 1796288469293,
       "tag": "0147_product_relations",
       "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "6",
+      "when": 1796530950875,
+      "tag": "0148_page_view_product_daily",
+      "breakpoints": true
     }
   ]
 }

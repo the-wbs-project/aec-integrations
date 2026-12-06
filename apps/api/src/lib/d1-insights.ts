@@ -45,7 +45,9 @@ export const D1_BUDGET_ALLOWLIST: ReadonlyArray<{ match: string; reason: string 
     reason:
       'Analytics table. Read by the cron rollups, the admin traffic panels, home-stats and ' +
       'account erasure, never by a public read handler. The home-stats view rankings run ' +
-      'on the 07:00 cron only since AECI-2379: 7 runs a week, not 113.',
+      'on the 07:00 cron only since AECI-2379: 7 runs a week, not 113. Since AECI-2262 they ' +
+      'read closed days from page_view_product_daily, and the 00:45 traffic-classify run ' +
+      'rebuilds that rollup from the last 32 days.',
   },
   {
     match: '"page_view_classifications"',

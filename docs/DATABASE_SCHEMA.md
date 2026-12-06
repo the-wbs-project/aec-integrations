@@ -4593,7 +4593,7 @@ Keys used (see `STAGE_1_SPEC.md` §10):
 - `home.recent_integrations`: retired by AECI-1238. It carried a hideable `mechanism_name` and nothing rendered it. `runHomeStats` deletes the row (`RETIRED_HOME_STAT_KEYS`)
 - `home.trending_products` — computed, not rendered on the home (AECI-1573). Top 5 by page_views (last 7 days), each clearing the `TRENDING_MIN_VIEWS` floor (currently 3; AECI-280). Counts **human, non-internal** views only: bots (AECI-582) and the operator's own sessions (§13 D13) rank nothing and clear no floor — this card is public, so an unfiltered count would let scraping or self-checking decide what every visitor saw when it rendered
 - `home.popular_products`: top 5 by page_views over the last 30 days, the home hero's "Most viewed" row (AECI-1572). The trending query with a longer window and its own population (AECI-1586): views classified `browser_with_human_evidence` or `unresolved` at the current classifier version (§9.7), not `HUMAN`. The same non-internal filter, pair attribution and `TRENDING_MIN_VIEWS` floor. A view counts from the day after it happened, once the nightly classifier has run
-- Both view-ranked keys are ranked by the 07:00 UTC cron only (AECI-2379). A catalog write (promote, listing hide) re-hydrates the stored ranking (`home_stats_ranking_*` below), so names, logos and hides show at once and the order moves once a day
+- Both view-ranked keys are ranked by the 07:00 UTC cron only (AECI-2379). A catalog write (promote, listing hide) re-hydrates the stored ranking (`home_stats_ranking_*` below), so names, logos and hides show at once and the order moves once a day. The ranking reads closed days from `page_view_product_daily` (§9.18, AECI-2262) and only the partial first day, today and any unbuilt day from `page_views`
 - `home.recently_added_products`
 - `category_counts`
 - `audience_counts`
@@ -5443,15 +5443,16 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
   `evaluated_at` and then the larger `id`, on the `page_view_id` prefix of
   `page_view_classifications_view_version_idx`. It added no index.
 
-- The nightly home stats job, for `home.popular_products` (AECI-1586, `apps/api/src/lib/home-stats.ts`).
-  Since AECI-2379 it drives the read from this table: an `IN` list subquery seeks
-  `page_view_classifications_day_idx` once per day of the window and per class, and `page_views` is
-  read by id. The correlated `EXISTS` on `(page_view_id, classifier_version)` it replaced probed every
-  view in the window (419,388 rows read per run on production). Before that:
-  it read the table only as a filter: a correlated `EXISTS` on the unique index's
-  `(page_view_id, classifier_version)`, for the current `TRAFFIC_CLASSIFIER_VERSION` and the classes
-  `browser_with_human_evidence` and `unresolved`. A view with no row at that version is not counted, so
-  a version bump empties the key until the window is backfilled or refills by day. It added no index.
+- The daily home stats ranking, for `home.popular_products` (AECI-1586, `apps/api/src/lib/home-stats.ts`).
+  It counts a view only when it has a row at the current `TRAFFIC_CLASSIFIER_VERSION` in
+  `browser_with_human_evidence` or `unresolved`, so a version bump empties the key until the window
+  is backfilled or refills by day. Closed days come from `page_view_product_daily` (§9.18,
+  AECI-2262), whose `traffic_class` the `traffic-classify` job derives from this table at the
+  current version. The partial first day, today and any unbuilt day are read raw, and there the
+  read is driven from this table (AECI-2379): an `IN` list subquery seeks
+  `page_view_classifications_day_idx` once per day and class, and `page_views` is read by id. The
+  per-view `EXISTS` on `(page_view_id, classifier_version)` it replaced probed every view in the
+  window (419,388 rows read per run on production). Neither added an index.
 
 `GET /api/admin/traffic/breakdown` does not read it. The home's "Most viewed" row is the one public
 surface the table shapes, under D19(g)'s 2026-11-03 amendment. It shows product names only, never a
@@ -6860,6 +6861,84 @@ their own `audit_log` rows. These writes carry none (`CODE_REVIEW_EXEMPTIONS.md`
 
 **Migration `0125`** is two plain `CREATE TABLE`s and one `CREATE INDEX`. It recreates nothing and cannot
 cascade (`apps/api/src/test/migration-0125.spec.ts`).
+
+### 9.18 `page_view_product_daily` and `page_view_product_daily_builds` (AECI-2262, migration 0148)
+
+The per-product daily page-view rollup. It exists so the home "Most viewed" and trending reads stop
+walking 7 to 30 days of raw `page_views` on every run. On production the "Most viewed" read was the
+largest D1 read: about 419,000 rows and 1.9 s per run, 113 runs in the week to 2026-12-06. Writer and
+reader: `apps/api/src/lib/page-view-product-daily.ts`.
+
+Since AECI-2379 the two rankings run only in the `'all'` scope of `runHomeStats`: the 07:00 cron and a
+manual run. That run reads this rollup and stores the ranked ids (`home_stats_ranking_*`, §9.2). The
+debounced refresh after a catalog write re-hydrates the stored ids and reads neither `page_views` nor
+this table. So AECI-2379 cut the run count to about one a day, and this table cuts each run's rows.
+
+**`page_view_product_daily`.** One row per closed UTC day and population cell.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `day` | text | `YYYY-MM-DD`, UTC, the day of `page_views.created_at` |
+| `product_id` | text, FK `products.id` ON DELETE CASCADE | The attributed product. A pair-page view gives one row to each endpoint, the fan-out of `productAttributedViews` |
+| `human` | integer 0/1 | 1 when the row passes `HUMAN` (`is_bot` NULL or 0) |
+| `owner_visit` | integer 0/1 | 1 when `is_owner_visit = 1`. NULL reads as 0 |
+| `traffic_class` | text | The row's class at the build's classifier version, or `unclassified` |
+| `views` | integer | `page_views` rows in the cell |
+
+Primary key `(day, product_id, human, owner_visit, traffic_class)`. Two indexes serve the two reads:
+`(human, day)` for trending and `(traffic_class, day)` for "Most viewed".
+
+**Only rows that pass `NOT_INTERNAL` are counted.** Every per-product reader applies it. Internal views
+are not stored at all.
+
+**`page_view_product_daily_builds`.** One row per built day: `day` (PK), `classifier_version`, `built_at`.
+A reader uses a day from the rollup only when it has a row here. A read that filters on class uses the
+day only when `classifier_version` is the current `TRAFFIC_CLASSIFIER_VERSION`.
+
+**Who writes it.** The `traffic-classify` job, right after it classifies yesterday. The nightly run
+rebuilds the 32 closed days ending yesterday. A classification backfill rebuilds each day it classifies.
+One day is one `db.batch`: delete the day's rows, insert them again from `page_views`, upsert the ledger
+row. A build refuses today or a later day.
+
+**Why 32 days.** `NOT_INTERNAL`'s operator-pair rule looks 30 days either way
+(`OPERATOR_PAIR_LOOKBACK_DAYS`). An operator row that lands today can make a visitor row from 29 days ago
+internal. A day's count is final once that window has passed. The same rebuild picks up a row that
+landed after its day closed (the page-view queue, AECI-2260).
+
+**How a read works** (`countProductViewsSince`). The window `[since, ∞)` splits into three parts:
+
+- The partial first day and today are read from raw `page_views`.
+- Each full day with a ledger row is read from the rollup.
+- A full day with no usable ledger row is read raw, merged with its raw neighbours.
+
+The floor, the order (views descending, then product id ascending, BINARY) and the limit are applied
+after the parts are summed. `page-view-product-daily.spec.ts` proves this read returns what the
+single raw query returned on the same data. The proof covers both populations, gaps, a stale version,
+a retraction, and a midnight or mid-day window start.
+
+**What the rollup can lag by.** Two changes reach the rollup at the next nightly rebuild, not at
+once: a late row for a closed day, and an operator row that turns an earlier visitor row internal. The
+raw read sees both at once. The home keys are a daily snapshot already, so the effect is not visible.
+
+**Retraction.** A product retraction detaches its raw rows (`retract-product.ts`), so the views leave
+the product. The FK cascade does the same to the rollup. `PRODUCT_FK_HANDLING` lists it as `fk-action`.
+
+**Derived, not domain state** (ADR 0022, 2026-12-06 amendment). No `audit_log` row on write. The
+rebuild's delete re-derives the day in the same batch, so it destroys nothing. It is not a retention
+delete.
+
+**Retention.** The 03:00 prune deletes rollup days before `page_views`' cutoff day, in the same run as
+the raw rows, under the run's one `retention.pruned` row (`ADMIN_PANEL_SPEC.md` §7.4). The ledger is
+bookkeeping and is never pruned. A ledger row for a pruned day is harmless, because the raw rows are
+gone too.
+
+**Migration `0148`** is two plain `CREATE TABLE`s and two `CREATE INDEX`es. It recreates nothing. A
+future recreate of `products` empties the rollup through the cascade (`docs/migrations.md` §0). The
+nightly run restores 32 days, and the classification backfill restores older ones.
+
+**Not yet on the rollup.** The per-day series, the digest's top products, the `/admin/traffic`
+product panel and vendor performance still read raw `page_views` (AECI-2262 slices 2 onward). ASN
+and country filters and distinct visitors stay live reads bounded to the window (Chris, 2026-11-29).
 
 ---
 

@@ -1918,6 +1918,8 @@ const PUBLIC_READ_LIB = [
   'drizzle-helpers',
   'sort',
   'home-stats',
+  // AECI-2262: the home 'Most viewed' and trending ranking moved here from home-stats.
+  'page-view-product-daily',
   'usefulness-order',
   'taxonomy-order',
   'field-captions',
@@ -2002,8 +2004,14 @@ const ORDER_SITES: readonly OrderSite[] = [
   },
   {
     file: 'apps/api/src/lib/home-stats.ts',
-    count: 3,
+    count: 2,
     allowed: `home page lists by integration_count, page views and created_at; these inputs are written by promote and page views, never by a plan check (block 3)`,
+  },
+  {
+    // AECI-2262: the page-view ranking moved out of home-stats.ts (3 to 2 there).
+    file: 'apps/api/src/lib/page-view-product-daily.ts',
+    count: 1,
+    allowed: `the home 'Most viewed' and trending ranking by page views, then product id; page views are never written by a plan check (block 3)`,
   },
   {
     file: 'apps/api/src/lib/usefulness-order.ts',

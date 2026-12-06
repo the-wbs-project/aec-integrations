@@ -4600,6 +4600,69 @@ export const pageViewsArchiveDays = sqliteTable('page_views_archive_days', {
   archivedAt: text('archived_at').notNull(),
 });
 
+/**
+ * The per-product daily page-view rollup (AECI-2262, `DATABASE_SCHEMA.md` §9.18).
+ * One row per closed UTC day, attributed product, and population cell, holding how
+ * many `page_views` rows fall in it. It exists so the home "Most viewed" and
+ * "Trending" reads stop walking 7 to 30 days of raw `page_views` on every run.
+ *
+ * Only rows that pass `NOT_INTERNAL` are counted. `product_id` is the ATTRIBUTED
+ * product: a product page's `product_id`, or each endpoint of a pair page, the same
+ * fan-out as `productAttributedViews`. `traffic_class` is the row's class at the
+ * day's build version (`page_view_product_daily_builds.classifier_version`), or
+ * `unclassified` when it has none at that version.
+ *
+ * Written only by `lib/page-view-product-daily.ts`, which rebuilds a whole day in
+ * one `db.batch` (delete the day, insert it from `page_views`, upsert the ledger
+ * row). Derived and exempt from `audit_log` (ADR 0022, 2026-12-06 amendment). The
+ * 03:00 prune deletes a day with its `page_views` rows, under the run's one
+ * `retention.pruned` row.
+ */
+export const pageViewProductDaily = sqliteTable(
+  'page_view_product_daily',
+  {
+    /** `YYYY-MM-DD`, UTC. The day of `page_views.created_at`. */
+    day: text('day').notNull(),
+    // ON DELETE CASCADE: a retraction detaches the product from its raw rows, so its
+    // views leave the product. The cascade does the same to the rollup. A future
+    // `products` recreate fires it too (`docs/migrations.md` §0); the nightly
+    // rebuild restores the last 32 days, and older days are rebuilt by a backfill.
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    /** 1 when the row passes `HUMAN` (`is_bot` NULL or 0), else 0. */
+    human: integer('human').notNull(),
+    /** 1 when `is_owner_visit = 1`, else 0 (NULL reads as not owner). */
+    ownerVisit: integer('owner_visit').notNull(),
+    /** A `TrafficClass` at the build's version, or `unclassified`. */
+    trafficClass: text('traffic_class').notNull(),
+    views: integer('views').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.productId, t.human, t.ownerVisit, t.trafficClass] }),
+    // The two population seeks: trending reads `human = 1`, popular reads two classes.
+    index('page_view_product_daily_human_idx').on(t.human, t.day),
+    index('page_view_product_daily_class_idx').on(t.trafficClass, t.day),
+  ],
+);
+
+/**
+ * The build ledger for {@link pageViewProductDaily}: one row per day that has been
+ * built, written in the same batch as the day's rows. A reader uses a day from the
+ * rollup only when it has a row here, and, when it filters on class, only when the
+ * row's `classifier_version` is the one it reads. Any other day is read raw.
+ *
+ * Derived bookkeeping like `page_views_archive_days`. Never pruned: a ledger row for
+ * a pruned day is harmless, because the raw rows are gone too.
+ */
+export const pageViewProductDailyBuilds = sqliteTable('page_view_product_daily_builds', {
+  /** `YYYY-MM-DD`, UTC. */
+  day: text('day').primaryKey(),
+  /** The `TRAFFIC_CLASSIFIER_VERSION` whose classes the day's rows carry. */
+  classifierVersion: text('classifier_version').notNull(),
+  builtAt: text('built_at').notNull(),
+});
+
 // ===========================================================================
 // Plan-change ranking evidence (AECI-1621, ADR 0056, DATABASE_SCHEMA.md §9.16)
 //
