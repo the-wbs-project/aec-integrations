@@ -7,6 +7,7 @@ import type {
   AdminSetFieldOverrideInput,
   AdminVendorIntegrationsResponse,
   AdminVendorProductsResponse,
+  ListDataObjectsResponse,
   TaxonomyResponse,
   TaxonomyTermWithCount,
 } from '@aeci/shared';
@@ -137,6 +138,8 @@ class PreviewAdminVendorsApi extends AdminVendorsApi {
           audience_slugs: ['general-contractors'],
           phase_slugs: [],
           trade_slugs: [],
+          data_object_slugs: [],
+          in_product_family: false,
           listing_hide: null,
         },
       ],
@@ -148,6 +151,15 @@ class PreviewAdminVendorsApi extends AdminVendorsApi {
 
   override async getTaxonomy(): Promise<TaxonomyResponse> {
     return TAXONOMY;
+  }
+
+  override async getDataObjects(): Promise<ListDataObjectsResponse> {
+    return {
+      data_objects: [
+        { slug: 'rfis', name: 'RFIs', description: null },
+        { slug: 'submittals', name: 'Submittals', description: null },
+      ],
+    };
   }
 
   override async listIntegrations(): Promise<AdminVendorIntegrationsResponse> {

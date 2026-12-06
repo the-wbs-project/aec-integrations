@@ -170,6 +170,7 @@ import { resolveClaimantIdentity } from '../lib/claimant-identity';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import { submitCount } from '../posthog';
 import { NO_TAXONOMY, facetSlugs, loadTaxonomySlugs } from './vendor';
+import { loadVendorProductRelations, type VendorProductRelations } from '../lib/product-relations';
 import { ownedProductIds, purgeTags, seatsOf, vendorRequestsWhere } from './vendor-shared';
 import { liveLicenseCountSql, loadVendorLicenses } from '../lib/license';
 import { licensePlanSnapshot } from '@aeci/shared/entitlements';
@@ -228,6 +229,16 @@ function parseQuery<T>(c: AdminVendorContext, schema: { parse: (input: unknown) 
  * (Sorting by a count is safe under that rule: ORDER BY changes the order of
  * `data`, never its membership.)
  */
+/** AECI-2353: the data list and the family, as the admin product row carries them. */
+function dataListRow(
+  relations: VendorProductRelations | undefined,
+): Pick<AdminVendorProductRow, 'data_object_slugs' | 'in_product_family'> {
+  return {
+    data_object_slugs: [...(relations?.dataObjectSlugs ?? [])].sort(),
+    in_product_family: !!relations && (relations.moduleOf !== null || relations.modules.length > 0),
+  };
+}
+
 export function createAdminVendorsListHandler(
   dbFor: DbFactory = getDb,
 ): (c: AdminVendorContext) => Promise<Response> {
@@ -579,10 +590,18 @@ export function createAdminVendorProductsHandler(
 
     // AECI-1382: the facet correction form pre-ticks the product's current terms. Four
     // reads for the page, from the join tables, never a cached public read.
-    const taxonomy = await loadTaxonomySlugs(
-      db,
-      rows.map((row) => row.id),
-    );
+    const [taxonomy, relations] = await Promise.all([
+      loadTaxonomySlugs(
+        db,
+        rows.map((row) => row.id),
+      ),
+      // AECI-2353: the data list and the family, for the data list correction form.
+      loadVendorProductRelations(
+        db,
+        rows.map((row) => row.id),
+        vendorId,
+      ),
+    ]);
     // AECI-1238: each hidden product's active hide row.
     const hideRows = await loadHideRows(
       db,
@@ -621,6 +640,7 @@ export function createAdminVendorProductsHandler(
             row.reviewCount >= RATING_VISIBILITY_MIN_REVIEWS ? row.ratingOverallAvg : null,
           updated_at: row.updatedAt,
           ...facetSlugs(taxonomy.get(row.id) ?? NO_TAXONOMY),
+          ...dataListRow(relations.get(row.id)),
           listing_hide:
             row.hiddenAt && row.hiddenHideId && hideRows.get(row.hiddenHideId)
               ? toAdminListingHide(hideRows.get(row.hiddenHideId)!)

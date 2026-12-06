@@ -278,6 +278,44 @@ describe('the "Data it holds" caption (§14.14)', () => {
   });
 });
 
+describe('an AECi data list correction (AECI-2353)', () => {
+  const SET_AT = '2026-12-04T00:00:00.000Z';
+  const QUALITY_LIST = ['daily-logs', 'inspections', 'photos', 'punch-lists'];
+  const lockList = (entityId: string, value: string[]) =>
+    t.db.insert(fieldOverrides).values({
+      id: id(2395),
+      entityType: 'product',
+      entityId,
+      field: 'data_object_slugs',
+      value,
+      sourceUrl: 'https://example.com/data-list',
+      reason: 'Matched the vendor documentation.',
+      setAt: SET_AT,
+    });
+  const listCorrection = (p: ProductDetail) =>
+    p.captions?.corrections.find((c) => c.field === 'data_object_slugs');
+
+  it('shows "Corrected by" while the stored list is the corrected set', async () => {
+    await lockList(QUALITY, [...QUALITY_LIST].reverse());
+    expect(listCorrection(await detail('fixture-keystone-quality'))).toEqual({
+      field: 'data_object_slugs',
+      date: SET_AT,
+      source_url: 'https://example.com/data-list',
+      cleared: false,
+    });
+  });
+
+  it('shows nothing once the stored list has moved on', async () => {
+    await lockList(QUALITY, ['photos']);
+    expect(listCorrection(await detail('fixture-keystone-quality'))).toBeUndefined();
+  });
+
+  it('shows nothing on a product in no family', async () => {
+    await lockList(id(2320), []);
+    expect(listCorrection(await detail('fixture-sitecam'))).toBeUndefined();
+  });
+});
+
 describe('cache tags (§14.12(a))', () => {
   it('the API response cache tags the family, every partner and every shared row partner', async () => {
     const p = await detail('fixture-keystone-quality');

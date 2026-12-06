@@ -469,6 +469,8 @@ export class ProductDetailPage {
         audience_slugs: p.audiences.length > 0,
         trade_slugs: p.trades.length > 0,
         phase_slugs: p.phases.length > 0,
+        // AECI-2353: the list the page shows, which the API sends only inside a family.
+        data_object_slugs: p.data_objects_held.length > 0,
       }).map((correction) => ({ correction, label: correctionLabel(correction.field) })),
       // The page's own markers plus one per row marker, from the same lane split the
       // Integrations section renders, so the two cannot drift.

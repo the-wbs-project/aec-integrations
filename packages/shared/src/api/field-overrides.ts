@@ -87,28 +87,50 @@ export const PRODUCT_COLUMN_OVERRIDE_FIELDS = [
 ] as const;
 export type ProductColumnOverrideField = (typeof PRODUCT_COLUMN_OVERRIDE_FIELDS)[number];
 
-/**
- * The product taxonomy facets AECi may lock (AECI-1382), under the vendor PATCH wire
- * keys. Each is a join table, not a column, and its locked value is a slug array.
- */
-export const PRODUCT_FACET_OVERRIDE_FIELDS = [
+/** The four product taxonomy facets AECi may lock (AECI-1382), under the vendor PATCH
+ *  wire keys. Each is a taxonomy join table with its own browse pages. */
+export const PRODUCT_TAXONOMY_FACET_OVERRIDE_FIELDS = [
   'category_slugs',
   'audience_slugs',
   'phase_slugs',
   'trade_slugs',
 ] as const;
+export type ProductTaxonomyFacetOverrideField =
+  (typeof PRODUCT_TAXONOMY_FACET_OVERRIDE_FIELDS)[number];
+
+/** A product's data list (AECI-2353, `STAGE_1_5_SPEC.md` §14.4). Lockable like a facet,
+ *  but not a taxonomy facet: it has alias resolution, family refusals and no browse page. */
+export const DATA_OBJECT_LIST_OVERRIDE_FIELD = 'data_object_slugs';
+
+/**
+ * The set-valued product fields AECi may lock, under the vendor PATCH wire keys: the four
+ * taxonomy facets (AECI-1382) and the data list (AECI-2353). Each is a join table, not a
+ * column, and its locked value is a slug array compared as a set.
+ */
+export const PRODUCT_FACET_OVERRIDE_FIELDS = [
+  ...PRODUCT_TAXONOMY_FACET_OVERRIDE_FIELDS,
+  DATA_OBJECT_LIST_OVERRIDE_FIELD,
+] as const;
 export type ProductFacetOverrideField = (typeof PRODUCT_FACET_OVERRIDE_FIELDS)[number];
 
-/** Every product field AECi may correct: the three links, then the four facets. */
+/** Every product field AECi may correct: the three links, the four facets, the data list. */
 export const PRODUCT_OVERRIDE_FIELDS = [
   ...PRODUCT_COLUMN_OVERRIDE_FIELDS,
   ...PRODUCT_FACET_OVERRIDE_FIELDS,
 ] as const;
 export type ProductOverrideField = ProductColumnOverrideField | ProductFacetOverrideField;
 
-/** Whether `field` is one of the four product taxonomy facets (AECI-1382). */
+/** Whether `field` is a set-valued product field: a taxonomy facet (AECI-1382) or the
+ *  data list (AECI-2353). Both lock as a slug set. */
 export function isFacetOverrideField(field: string): field is ProductFacetOverrideField {
   return (PRODUCT_FACET_OVERRIDE_FIELDS as readonly string[]).includes(field);
+}
+
+/** Whether `field` is one of the four taxonomy facets, not the data list. */
+export function isTaxonomyFacetOverrideField(
+  field: string,
+): field is ProductTaxonomyFacetOverrideField {
+  return (PRODUCT_TAXONOMY_FACET_OVERRIDE_FIELDS as readonly string[]).includes(field);
 }
 
 /** Every field name that can carry a lock, across the four entity types. */

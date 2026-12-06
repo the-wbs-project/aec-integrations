@@ -11,8 +11,11 @@ import {
 } from '@angular/core';
 
 import {
+  DATA_OBJECT_LIST_OVERRIDE_FIELD,
   UpdateVendorProductSchema,
+  lockedField,
   type DataObjectOption,
+  type LockedField,
   type UpdateVendorProductInput,
   type VendorProduct,
   type VendorSharedIntegrationsResponse,
@@ -36,6 +39,7 @@ import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { VendorApi } from '../vendor-api';
 import { productCan } from '../vendor-capabilities';
 import { VendorPortalStore } from '../vendor-portal-store';
+import { VendorLockedNote } from './vendor-locked-note';
 
 interface DataRow {
   readonly slug: string;
@@ -75,7 +79,7 @@ type SaveFailure = 'platform_wide' | 'unknown' | 'no_family' | 'other';
  */
 @Component({
   selector: 'aec-vendor-product-data-editor',
-  imports: [AecButton, AecCard, Chip, AecIcon],
+  imports: [AecButton, AecCard, Chip, AecIcon, VendorLockedNote],
   template: `
     <div class="space-y-4">
       <div class="space-y-2">
@@ -133,6 +137,17 @@ type SaveFailure = 'platform_wide' | 'unknown' | 'no_family' | 'other';
             you can read it here.</span
           >
         </p>
+      }
+
+      @if (aeciLock(); as lock) {
+        <!--
+          AECI-2353 (section 11d.5): AEC Integrations corrected this list and locked it,
+          as it locks a facet. A separate cause from the plan note above.
+        -->
+        <div class="flex items-start gap-2 text-(--text-primary)">
+          <aec-icon name="lock" decorative [size]="4" />
+          <aec-vendor-locked-note class="min-w-0 flex-1" [lock]="lock" [noteId]="aeciLockId()" />
+        </div>
       }
 
       <form
@@ -205,7 +220,7 @@ type SaveFailure = 'platform_wide' | 'unknown' | 'no_family' | 'other';
                       type="checkbox"
                       [class]="checkboxClass"
                       [checked]="row.checked"
-                      [disabled]="!canEdit()"
+                      [disabled]="!editable()"
                       (change)="onToggle(row)"
                     />
                     <span class="min-w-0 flex-1 sm:flex sm:items-start sm:gap-4">
@@ -275,7 +290,7 @@ type SaveFailure = 'platform_wide' | 'unknown' | 'no_family' | 'other';
           </div>
         }
 
-        @if (canEdit() || saved() || saveFailure()) {
+        @if (editable() || saved() || saveFailure()) {
           <div [class]="saveBarClass">
             <div [class]="saveStatusClass + ' flex flex-wrap items-center gap-3'">
               @if (saveFailure(); as failure) {
@@ -286,7 +301,7 @@ type SaveFailure = 'platform_wide' | 'unknown' | 'no_family' | 'other';
                 <p class="font-semibold text-(--accent-primary)">{{ savedMessage }}</p>
               }
             </div>
-            @if (canEdit()) {
+            @if (editable()) {
               <button aecButton type="submit" [disabled]="saveDisabled()" [class]="saveButtonClass">
                 @if (saving()) {
                   <span i18n="@@vendor.product.data.saving">Saving…</span>
@@ -318,6 +333,15 @@ export class VendorProductDataEditor {
   protected readonly canEdit = computed(() =>
     productCan(this.product(), PRODUCT_FIELD_CAPABILITIES.data_object_slugs),
   );
+
+  /** AECI-2353 (section 11d.5): AECi's lock on the list, when it corrected it. */
+  protected readonly aeciLock = computed<LockedField | undefined>(() =>
+    lockedField(this.product().locked_fields, DATA_OBJECT_LIST_OVERRIDE_FIELD),
+  );
+  protected readonly aeciLockId = computed(() => `${this.idBase()}-aeci`);
+
+  /** The list can be changed: the seat may edit it and AECi has not locked it. */
+  protected readonly editable = computed(() => this.canEdit() && !this.aeciLock());
 
   private readonly baseline = signal<VendorProduct | null>(null);
   private readonly draft = signal<ReadonlySet<string>>(new Set());
@@ -369,6 +393,7 @@ export class VendorProductDataEditor {
     const ids: string[] = [];
     if (this.sharedNames()) ids.push(this.sharedId());
     if (!this.canEdit()) ids.push(this.lockedId());
+    if (this.aeciLock()) ids.push(this.aeciLockId());
     return ids.length > 0 ? ids.join(' ') : null;
   });
 
@@ -417,7 +442,7 @@ export class VendorProductDataEditor {
   protected readonly hasChanges = computed(() => Object.keys(this.diff()).length > 0);
 
   protected readonly saveDisabled = computed(
-    () => !this.canEdit() || this.saving() || !this.hasChanges(),
+    () => !this.editable() || this.saving() || !this.hasChanges(),
   );
 
   private readonly owner = computed(() => `${this.product().id}:data`);
@@ -518,7 +543,7 @@ export class VendorProductDataEditor {
 
   protected rowLabelClass(): string {
     const base = 'flex items-start gap-3 px-6 py-3 transition-colors md:px-8';
-    return this.canEdit() ? `${base} cursor-pointer hover:bg-(--surface-sunken)` : base;
+    return this.editable() ? `${base} cursor-pointer hover:bg-(--surface-sunken)` : base;
   }
 
   protected onToggle(row: DataRow): void {

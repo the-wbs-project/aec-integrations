@@ -32,12 +32,15 @@ import {
   integrations,
   productAudiences,
   productCategories,
+  productDataObjects,
+  productExtensions,
   productTrades,
   productVendors,
   products,
   profiles,
   taxonomyAudiences,
   taxonomyCategories,
+  taxonomyDataObjects,
   taxonomyTrades,
   vendors,
 } from '../db/schema';
@@ -1118,6 +1121,147 @@ describe('a product facet lock (AECI-1382)', () => {
       audience_slugs: [],
       phase_slugs: [],
       trade_slugs: ['mep'],
+    });
+  });
+});
+
+describe('a product data list lock (AECI-2353)', () => {
+  // Revit is a platform: Autodesk's module P_MODULE runs on it.
+  const P_MODULE = uuid(14);
+  const DO_PROJECTS = uuid(80);
+  const DO_RFIS = uuid(81);
+  const DO_SUBMITTALS = uuid(82);
+
+  beforeEach(async () => {
+    await t.db.insert(products).values({ id: P_MODULE, slug: 'revit-docs', name: 'Revit Docs' });
+    await t.db
+      .insert(productVendors)
+      .values({ productId: P_MODULE, vendorId: VENDOR_A, isPrimary: true });
+    await t.db
+      .insert(productExtensions)
+      .values({ productId: P_MODULE, hostProductId: P_REVIT, kind: 'module' });
+    await t.db.insert(taxonomyDataObjects).values([
+      { id: DO_PROJECTS, slug: 'projects', name: 'Projects', displayOrder: 1 },
+      {
+        id: DO_RFIS,
+        slug: 'rfis',
+        name: 'RFIs',
+        displayOrder: 2,
+        aliases: ['requests-for-information'],
+      },
+      { id: DO_SUBMITTALS, slug: 'submittals', name: 'Submittals', displayOrder: 3 },
+    ]);
+    // The platform's own list: every module shares Projects.
+    await t.db.insert(productDataObjects).values({ productId: P_REVIT, dataObjectId: DO_PROJECTS });
+    await t.db.insert(productDataObjects).values({ productId: P_MODULE, dataObjectId: DO_RFIS });
+  });
+
+  const listOf = async (productId: string) =>
+    (
+      await t.db
+        .select({ id: productDataObjects.dataObjectId })
+        .from(productDataObjects)
+        .where(eq(productDataObjects.productId, productId))
+    )
+      .map((r) => r.id)
+      .sort();
+  const lockList = (entityId: string, value: unknown) =>
+    correct({ entityType: 'product', entityId, field: 'data_object_slugs', value });
+
+  it('rewrites the list, fences promote, audits the sets, names the data and purges the page', async () => {
+    const res = await lockList(P_MODULE, ['submittals', 'requests-for-information']);
+    expect(res.status).toBe(201);
+    expect(() => AdminFieldOverrideResponseSchema.parse(res.body)).not.toThrow();
+    // An alias resolves to its term, so the lock stores canonical slugs.
+    expect(res.body.override).toMatchObject({
+      field: 'data_object_slugs',
+      value: ['rfis', 'submittals'],
+    });
+    expect(await listOf(P_MODULE)).toEqual([DO_RFIS, DO_SUBMITTALS].sort());
+    const product = await t.db.query.products.findFirst({ where: eq(products.id, P_MODULE) });
+    expect(product!.dataObjectsSource).toBe('admin');
+    // The vendor edit stamp is the vendor's. The caption for this write is the correction.
+    expect(product!.dataObjectsEditedAt).toBeNull();
+
+    const [audit] = await auditsFor('product.field_overridden');
+    expect(audit).toMatchObject({
+      productId: P_MODULE,
+      beforeState: { data_object_slugs: ['rfis'] },
+      afterState: { data_object_slugs: ['rfis', 'submittals'] },
+    });
+    const [notice] = await auditsFor(NOTIFICATION_SENT_ACTION);
+    expect(notice!.metadata).toMatchObject({
+      field: 'data_object_slugs',
+      value: 'RFIs, Submittals',
+    });
+
+    const tags = res.send.mock.calls.flatMap((c) => (c[0] as { tags?: string[] }).tags ?? []);
+    expect(tags).toEqual(expect.arrayContaining(['product:revit-docs', 'index:products']));
+  });
+
+  it('clears the list with []', async () => {
+    expect((await lockList(P_MODULE, [])).status).toBe(201);
+    expect(await listOf(P_MODULE)).toEqual([]);
+  });
+
+  it.each([
+    ['a product in no family', P_MICRO, ['rfis'], 'no_family'],
+    ['a term the vocabulary does not hold', P_MODULE, ['drawings'], 'unknown'],
+    ['a term the platform already shares', P_MODULE, ['projects'], 'platform_wide'],
+  ])(
+    'refuses %s with a 400 on value, and writes nothing',
+    async (_label, entityId, value, reason) => {
+      const before = await listOf(entityId);
+      const res = await lockList(entityId, value);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatchObject({
+        code: 'VALIDATION_FAILED',
+        field: 'value',
+        details: { reason },
+      });
+      expect(await listOf(entityId)).toEqual(before);
+      expect(await activeLocks()).toEqual([]);
+    },
+  );
+
+  it('refuses a vendor write that changes the locked list, and drops one that restates it', async () => {
+    await lockList(P_MODULE, ['rfis', 'submittals']);
+    const changed = await call(AUTH_A, `/api/vendor/products/${P_MODULE}`, 'PATCH', {
+      data_object_slugs: ['rfis'],
+    });
+    expect(changed.status).toBe(409);
+    expect(changed.body.error).toMatchObject({ code: 'FIELD_LOCKED_BY_AECI' });
+    expect(await listOf(P_MODULE)).toEqual([DO_RFIS, DO_SUBMITTALS].sort());
+
+    // The same set in another order changes nothing, so it is not an attempt to undo it.
+    const restated = await call(AUTH_A, `/api/vendor/products/${P_MODULE}`, 'PATCH', {
+      data_object_slugs: ['submittals', 'rfis'],
+    });
+    expect(restated.status).toBe(200);
+    expect(restated.body.product.locked_fields).toEqual(
+      expect.arrayContaining([expect.objectContaining({ field: 'data_object_slugs' })]),
+    );
+  });
+
+  it('lets the vendor edit the list again once the lock is lifted', async () => {
+    const lock = await lockList(P_MODULE, ['rfis', 'submittals']);
+    expect((await lift(lock.body.override.id)).status).toBe(200);
+    const res = await call(AUTH_A, `/api/vendor/products/${P_MODULE}`, 'PATCH', {
+      data_object_slugs: ['rfis'],
+    });
+    expect(res.status).toBe(200);
+    expect(await listOf(P_MODULE)).toEqual([DO_RFIS]);
+  });
+
+  it('gives the admin product rows the list and the family', async () => {
+    const res = await call(ADMIN, `/api/admin/vendors/${VENDOR_A}/products`, 'GET');
+    const rows = Object.fromEntries(
+      (res.body.data as JsonBody[]).map((row) => [row.id, row] as const),
+    );
+    expect(rows[P_MODULE]).toMatchObject({ data_object_slugs: ['rfis'], in_product_family: true });
+    expect(rows[P_REVIT]).toMatchObject({
+      data_object_slugs: ['projects'],
+      in_product_family: true,
     });
   });
 });

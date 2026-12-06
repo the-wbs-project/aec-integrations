@@ -419,6 +419,13 @@ export const AdminVendorProductRowSchema = z.object({
   audience_slugs: z.array(z.string()),
   phase_slugs: z.array(z.string()),
   trade_slugs: z.array(z.string()),
+  /** AECI-2353: the product's stored data list, sorted. The data list correction form
+   *  pre-ticks it. */
+  data_object_slugs: z.array(z.string()),
+  /** AECI-2353: whether the product is a module or a platform, so it may carry a data
+   *  list (`STAGE_1_5_SPEC.md` §14.4). A product in no family is offered the field only
+   *  while it still stores a list, which a correction may clear. */
+  in_product_family: z.boolean(),
   /** AECI-1238: the product's active listing hide, or `null`. `parent_id` set means
    *  it is hidden with its company, so only a company restore brings it back. */
   listing_hide: AdminListingHideSchema.nullable(),

@@ -15,6 +15,7 @@ import { RouterLink } from '@angular/router';
 
 import {
   isAttestationNotification,
+  DATA_OBJECT_LIST_OVERRIDE_FIELD,
   isFacetOverrideField,
   isHttpsUrl,
   type VendorAeciOverrideNotification,
@@ -933,6 +934,13 @@ function overrideNote(notification: VendorAeciOverrideNotification): string {
     case 'field_corrected': {
       // AECI-1382: a facet's value is its term names joined by ", ", so it gets its
       // own sentence. A list inside "The new value, …, is live" reads as clauses.
+      // AECI-2353: the data list reads as a list of data, not of terms.
+      if (notification.field === DATA_OBJECT_LIST_OVERRIDE_FIELD) {
+        meaning = notification.value
+          ? $localize`:@@vendor.override.notify.note.correctedDataList:The list of data it holds is now ${notification.value}:data:. You cannot change it until AEC Integrations lifts the lock.`
+          : $localize`:@@vendor.override.notify.note.correctedNoDataList:AEC Integrations cleared the list of data it holds. You cannot add to it until AEC Integrations lifts the lock.`;
+        break;
+      }
       if (notification.field && isFacetOverrideField(notification.field)) {
         meaning = notification.value
           ? $localize`:@@vendor.override.notify.note.correctedTerms:The terms are now ${notification.value}:terms:. You cannot change them until AEC Integrations lifts the lock.`
