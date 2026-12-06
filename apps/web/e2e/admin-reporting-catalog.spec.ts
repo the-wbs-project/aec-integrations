@@ -56,7 +56,9 @@ const MAX_OPENERS = 40;
 
 async function openEverything(page: Page): Promise<void> {
   const closed = page.locator(
-    'main aec-admin-disclosure-button button[aria-expanded="false"], main section button[aria-expanded="false"]:not(nav *)',
+    // A combobox trigger is a form field whose listbox closes on the next click
+    // elsewhere, so it never stays open. Skip it, as the admin nav is skipped.
+    'main aec-admin-disclosure-button button[aria-expanded="false"], main section button[aria-expanded="false"]:not(nav *):not([role="combobox"])',
   );
   for (let clicks = 0; clicks < MAX_OPENERS; clicks++) {
     if ((await closed.count()) === 0) return;
@@ -74,6 +76,7 @@ test('opening page disclosures leaves admin navigation closed', async ({ page })
     <main><section>
       <nav aria-label="Admin sections"><button aria-expanded="false">Insights</button></nav>
       <section><button aria-expanded="false">Page disclosure</button></section>
+      <section><button role="combobox" aria-expanded="false">Status</button></section>
     </section></main>
   `);
   await page.locator('button').evaluateAll((buttons) => {
@@ -90,6 +93,7 @@ test('opening page disclosures leaves admin navigation closed', async ({ page })
     'aria-expanded',
     'true',
   );
+  await expect(page.locator('button[role="combobox"]')).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('opening page disclosures fails on a button that will not stay open (AECI-2329)', async ({
