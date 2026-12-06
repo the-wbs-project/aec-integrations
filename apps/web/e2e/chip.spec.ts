@@ -80,6 +80,10 @@ const TARGET_PAGES = [
   '/products/revit',
   '/products/fixture-long-list',
   '/products/revit/integrations/procore',
+  // The portal's segmented controls share the toggle class (`portal-segmented.ts`).
+  '/preview/vendor-dashboard/history',
+  '/preview/vendor-dashboard/products/summit-model-coordination/integrations',
+  '/preview/vendor-dashboard/products/summit-model-coordination/integrations/00000000-0000-4000-8000-000000005310',
 ];
 
 test.describe('chips and view toggles are 44px targets (AECI-1896)', () => {
@@ -92,6 +96,11 @@ test.describe('chips and view toggles are 44px targets (AECI-1896)', () => {
         // over a scrolled control is not what this checks.
         const axe = await new AxeBuilder({ page }).withRules(['target-size']).analyze();
         expect(axe.violations).toEqual([]);
+        // The preview's own control bar is sticky and wraps tall on a phone, covering the
+        // middle of the screen. The live portal has no such bar.
+        await page.addStyleTag({
+          content: 'app-vendor-dashboard-preview > div.sticky { position: static !important; }',
+        });
         const result = await page.evaluate(() => {
           const misses: string[] = [];
           let checked = 0;
