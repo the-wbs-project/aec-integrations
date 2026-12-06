@@ -69,7 +69,7 @@ export function hasWhoItIsFor(p: ProductDetail): boolean {
             <aec-icon name="users" decorative [size]="4" />
             <span i18n="@@products.detail.metadata.audiences">Audiences</span>
           </h4>
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-x-2 gap-y-3.5">
             @for (d of p.audiences; track d.slug) {
               <aec-taxonomy-badge kind="audience" icon="users" [slug]="d.slug" [name]="d.name" />
             }
@@ -87,7 +87,7 @@ export function hasWhoItIsFor(p: ProductDetail): boolean {
             <aec-icon name="hard-hat" decorative [size]="4" />
             <span i18n="@@products.detail.metadata.trades">Trades</span>
           </h4>
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-x-2 gap-y-3.5">
             @for (tr of p.trades; track tr.slug) {
               <aec-taxonomy-badge kind="trade" icon="hard-hat" [slug]="tr.slug" [name]="tr.name" />
             }
@@ -101,7 +101,7 @@ export function hasWhoItIsFor(p: ProductDetail): boolean {
             <aec-icon name="gantt" decorative [size]="4" />
             <span i18n="@@products.detail.metadata.phases">Project phases</span>
           </h4>
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-x-2 gap-y-3.5">
             @for (ph of p.phases; track ph.slug) {
               <aec-taxonomy-badge kind="phase" icon="gantt" [slug]="ph.slug" [name]="ph.name" />
             }

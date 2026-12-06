@@ -7,6 +7,8 @@
  * at the chip's centre. A rendered check is the only way to prove it: the recipe
  * lives in the global stylesheet, which a component spec does not load.
  */
+import AxeBuilder from '@axe-core/playwright';
+
 import { expect, test } from './fixtures';
 
 test.describe('aec-chip (AECI-1763)', () => {
@@ -61,4 +63,60 @@ test.describe('aec-chip (AECI-1763)', () => {
     });
     expect(ring).toEqual({ width: '3px', offset: '3px', style: 'solid' });
   });
+});
+
+/**
+ * AECI-1896: every interactive chip and view-toggle button is a 44px target, the
+ * redesign's floor for a control. A link chip draws at about 31px and a toggle button
+ * at 36px, so the target is an empty box around each one (`::after` in `styles.css`).
+ * The check is a hit test: a point 21px above and below each control's centre must land
+ * on that control, so 44px holds without a neighbour's box covering it. Static chips are
+ * not controls and are not checked. No page may scroll sideways at 320px.
+ */
+const TARGET_PAGES = [
+  '/',
+  '/products',
+  '/search?q=revit',
+  '/products/revit',
+  '/products/fixture-long-list',
+  '/products/revit/integrations/procore',
+];
+
+test.describe('chips and view toggles are 44px targets (AECI-1896)', () => {
+  for (const path of TARGET_PAGES) {
+    for (const width of [320, 390, 1440]) {
+      test(`${path} at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 1000 });
+        await page.goto(path, { waitUntil: 'networkidle' });
+        // axe first, at the top of the page: the hit test below scrolls, and a sticky bar
+        // over a scrolled control is not what this checks.
+        const axe = await new AxeBuilder({ page }).withRules(['target-size']).analyze();
+        expect(axe.violations).toEqual([]);
+        const result = await page.evaluate(() => {
+          const misses: string[] = [];
+          let checked = 0;
+          for (const el of document.querySelectorAll(
+            'a.aec-chip, button.aec-chip, .aec-view-toggle-btn',
+          )) {
+            el.scrollIntoView({ block: 'center' });
+            const box = el.getBoundingClientRect();
+            if (box.width === 0) continue;
+            checked++;
+            const x = box.left + box.width / 2;
+            const y = box.top + box.height / 2;
+            for (const dy of [-21, 21]) {
+              const hit = document.elementFromPoint(x, y + dy);
+              if (!hit || !el.contains(hit)) {
+                misses.push(`"${el.textContent?.trim().slice(0, 30)}" ${dy}px`);
+              }
+            }
+          }
+          const root = document.documentElement;
+          return { checked, misses, sideways: root.scrollWidth > root.clientWidth };
+        });
+        expect(result.misses, 'points 21px from a control centre that miss it').toEqual([]);
+        if (width === 320) expect(result.sideways, 'no sideways scroll at 320px').toBe(false);
+      });
+    }
+  }
 });
