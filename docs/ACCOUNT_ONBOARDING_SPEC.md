@@ -423,7 +423,9 @@ check.
   stays as written, so anything in it that identifies you will remain visible." *Since
   AECI-2392 (ruling 87, 2026-12-06):* the "kept" line on the page and in the dialog adds "Our
   record of the emails we sent you keeps your address, in a scrambled form, for up to 400 days.
-  Our analytics provider also keeps copies of our records of what you did."
+  Our analytics provider also keeps copies of our records of what you did." *Since AECI-2396
+  (ruling 88, 2026-12-06):* it adds "Copies of what you sent us stay in our request tracker and
+  support mailbox until we remove them by hand."
 - **The Terms acceptance record is kept (AECI-1637, ruling 1 of 2026-11-13).** The same screen
   says that signing in records your acceptance of the Terms of Service, and that the record is
   kept for 6 years after deletion. It holds the

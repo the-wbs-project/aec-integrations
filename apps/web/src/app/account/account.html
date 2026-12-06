@@ -478,7 +478,8 @@
         </p>
         <!-- Legal branch 6 (AECI-1363, ruling 45): the rest of the Privacy Policy's "Deletion"
            list, so the screen names everything kept before the confirmation. AECI-2392 (ruling
-           87) adds the email send record and the analytics provider's copies. -->
+           87) adds the email send record and the analytics provider's copies. AECI-2396 (ruling
+           88) adds the request tracker and support mailbox copies. -->
         <p
           class="mt-3 max-w-prose text-sm leading-relaxed text-(--text-secondary)"
           data-testid="account-delete-kept"
@@ -488,7 +489,8 @@
             for a company, and what the law requires us to keep, such as a record tied to a legal
             request. Our record of the emails we sent you keeps your address, in a scrambled form,
             for up to 400 days. Our analytics provider also keeps copies of our records of what you
-            did.</ng-container
+            did. Copies of what you sent us stay in our request tracker and support mailbox until we
+            remove them by hand.</ng-container
           >&ngsp;<a
             routerLink="/legal/privacy"
             class="text-(--accent-primary) underline underline-offset-2 hover:text-(--accent-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
@@ -569,7 +571,8 @@
                 for a company, and what the law requires us to keep, such as a record tied to a
                 legal request. Our record of the emails we sent you keeps your address, in a
                 scrambled form, for up to 400 days. Our analytics provider also keeps copies of our
-                records of what you did.
+                records of what you did. Copies of what you sent us stay in our request tracker and
+                support mailbox until we remove them by hand.
               </p>
 
               @if (deleteFailed()) {

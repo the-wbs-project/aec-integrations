@@ -2,7 +2,8 @@
 
 A person emails support about their own account. This file covers the request that needs an
 operator: deleting the account of a person we banned. Everyone else deletes their own account from
-`/account`.
+`/account`. It also covers what an operator removes by hand after any deletion: the person's details
+in Linear and in the support mailbox.
 
 The promise is the Privacy Policy's "Deletion" section: "To request deletion of your personal data
 … contact us … We will delete or anonymize the data we hold about you". The Terms of Service point a
@@ -41,7 +42,9 @@ person's account when they ask, and that a banned person does not delete their o
 8. **Check the outcome.** The page says "Account erased". If it also says the sign-in record could
    not be deleted, follow `alerts.md` "Erasure left an `auth.users` row behind" for the id in the
    page's URL.
-9. **Close the ticket.** The person gets the account-deleted confirmation email on production. Note
+9. **Remove the copies in Linear and the support mailbox.** Follow "After an account deletion" below,
+   with the address you checked in step 2.
+10. **Close the ticket.** The person gets the account-deleted confirmation email on production. Note
    the erasure date on the ticket.
 
 **Reply before erasing.** Fill in the bracket, then send.
@@ -59,7 +62,8 @@ person's account when they ask, and that a banned person does not delete their o
 >   the record that you accepted our Terms of Service, and what the law requires us to keep, such as
 >   a record tied to a legal request. Our record of the emails we sent you keeps your address, in a
 >   scrambled form, for up to 400 days. Our analytics provider also keeps copies of our records of
->   what you did. Our Privacy Policy, under Retention, says for how long.
+>   what you did. Copies of what you sent us stay in our request tracker and support mailbox until
+>   we remove them by hand. Our Privacy Policy, under Retention, says for how long.
 > - [Only if they sent messages to another company:] Messages you sent to another company stay with
 >   that conversation, with your name removed, until 2 years after its last message.
 >
@@ -92,11 +96,86 @@ the address.
    it is not one this account signed in with, nothing was erased. Decline the request, tell the
    person we cannot match their address to the account, and tell Chris.
 5. **The audit record says the address came from you.** It records `address_source: 'operator'`,
-   not the address. Then do steps 8 and 9 above.
+   not the address. Then do steps 8 to 10 above.
 
 An account that never signed in while a Terms version was in force has no recorded address, so
 step 4 always refuses it. Tell Chris. Do not erase it by hand: a hand erasure skips the audit record and the
 sign-in fence.
+
+## After an account deletion: Linear and the support mailbox
+
+The Privacy Policy's "Deletion" section says copies of what a person sent us stay in our request
+tracker and support mailbox "until we remove them by hand". The erasure does not reach either
+place. Chris ruled on 2026-12-06 (AECI-2396, ruling 88) that an operator removes them by hand. Nothing
+does it automatically.
+
+**When to do it.**
+
+- After every operator erasure: step 9 above. You have the address.
+- Every Monday, for the accounts people deleted themselves. Run the query below. It lists last
+  week's deletions and any address the account recorded when it accepted the Terms of Service. An
+  account with no recorded address cannot be searched for. Leave it until the person writes to us.
+- When anyone asks us by email to delete their data, with or without an account: a mailing list
+  signup, a feedback sender, a claimant or a listing requester. Use the address they wrote from,
+  checked as in step 2 above.
+
+The query reads production and changes nothing. Its output holds addresses, so do not paste it into
+Linear or a ticket.
+
+```bash
+cd /tmp && CLOUDFLARE_ACCOUNT_ID=004dc1af737b22a8aa83b3550fa9b9d3 env -u CLOUDFLARE_API_TOKEN npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT a.entity_id, a.created_at, t.email FROM audit_log a LEFT JOIN terms_acceptances t ON t.profile_id = a.entity_id WHERE a.action = 'account.deleted' AND a.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-8 days')"
+```
+
+**Step A: Linear.** Only the claim form and the correction form create a Linear issue
+(`linear-request-issue`, `apps/api/src/lib/linear.ts`). Its description holds these personal fields:
+
+| Line | What it holds |
+|---|---|
+| `**Submitter:**` | The email address they typed on the form |
+| `**Name:**` | Their name, on a claim |
+| `**Title:**` | Their job title, or an older claim's role |
+| `**LinkedIn:**` | Their LinkedIn profile link, on a claim |
+| The text after the header lines | What they wrote in the claim or correction |
+
+A `Source URL` link may be attached to the issue. Other Linear writes carry no outside person's
+details: contest and owner issues name companies, and the resolution comment names the deciding
+operator.
+
+1. In Linear, search the AECi team for the full address.
+2. For each issue whose `**Submitter:**` line is that address, edit the description. Replace the
+   `**Submitter:**`, `**Name:**`, `**Title:**` and `**LinkedIn:**` lines and the text they wrote with
+   one line: `Removed on request, YYYY-MM-DD.` Keep `**Type:**`, `**Target:**`, `**Admin:**` and the
+   `Request:` line at the end. The request sync reads the issue, not its text.
+3. Remove a `Source URL` attachment if it points at a page about the person.
+4. Read the issue's comments. Edit any comment that quotes their address or name.
+5. The search also finds issues an operator filed by hand, such as a listing request
+   (`listing-submissions.md`). Edit any that quote their address or name the same way.
+
+**Step B: the support mailbox.** These operator alerts carry a person's details. The other operator
+alerts carry company names, counts or ids only.
+
+| Alert | Whose details | What it holds |
+|---|---|---|
+| `claim-submitted-alert` | Claimant | Email, name, title, LinkedIn link |
+| `claim-owner-fallback-alert` | Claimant | Email, name |
+| `stale-claim-ticket-alert` | Claimant | Email |
+| `listing-request-alert` | Listing requester | Email (also the reply-to), name, title, LinkedIn link, comments, the "how did you find us" detail |
+| `landing-signup` | Mailing list subscriber | Email, approximate location, network, campaign tags, referring page |
+| `landing-feedback` | Feedback sender | Email if given, what they wrote, approximate location, referring page |
+| `review-submitted-alert` | Reviewer | Sign-in email, the review, role, firm |
+| `review-update-submitted-alert` | Reviewer | Sign-in email, the update text |
+| `product-request-alert` | Vendor seat | Sign-in email (also the reply-to), their note |
+| `license-release-request-alert` | Vendor seat | Sign-in email (also the reply-to), their reason |
+
+1. In Outlook, search the support mailbox for the full address.
+2. Delete every alert in the table that names it. Delete any `COPY:` or blind copy of an email we
+   sent them, from before `EMAIL_BCC` was turned off (AECI-1220).
+3. Delete the same messages from Deleted Items.
+4. Do not delete their own messages to us or our replies. They are the record of the request.
+   AECI-2399 asks whether the Privacy Policy should name them.
+
+Note the date on the ticket, without the address. The Privacy Policy promises no deadline for this.
+Do it the same week.
 
 ## What happens, so you can answer them
 
