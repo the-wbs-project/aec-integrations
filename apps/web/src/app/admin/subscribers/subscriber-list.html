@@ -43,9 +43,9 @@
         Search by email address
       </label>
       <div class="flex flex-wrap items-center gap-2">
-        <!-- AECI-2329: a fixed 16rem wrapper, as on /admin/users. The field sat in a
-             shrink-to-fit group with a zero flex basis, so it could collapse to its
-             padding, and axe failed target-size on it in some runs. -->
+        <!-- A fixed 16rem wrapper, as on /admin/users, so the field never sits on a
+             zero flex basis. AECI-2329's axe target-size failure on this field was
+             not this: the E2E helper left an admin nav menu open over it. -->
         <div class="w-64 max-w-full">
           <input
             id="admin-subscribers-search"
