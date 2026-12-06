@@ -328,7 +328,7 @@ npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT
 npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM profile_details WHERE profile_id = '$REVIEWER_ID'" > profile_details.json
 npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM reviews WHERE reviewer_id = '$REVIEWER_ID'" > reviews.json
 npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM review_updates WHERE review_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID')" > review_updates.json
-npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM audit_log WHERE actor_id = '$REVIEWER_ID' OR entity_id = '$REVIEWER_ID' OR entity_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID')" > audit_log.json
+npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM audit_log WHERE actor_id = '$REVIEWER_ID' OR entity_id = '$REVIEWER_ID' OR entity_id IN (SELECT id FROM reviews WHERE reviewer_id = '$REVIEWER_ID') OR (action IN ('vendor_claim.granted', 'license.cancel_at_term_end_cleared') AND json_valid(metadata) AND json_extract(metadata, '$.seat_user_id') = '$REVIEWER_ID')" > audit_log.json
 npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT * FROM agreement_acceptances WHERE profile_id = '$REVIEWER_ID'" > agreement_acceptances.json
 ```
 
@@ -344,7 +344,7 @@ and export any rows found the same way.
 
 **b. Account deletion during the hold.** If the reviewer deletes their account, erasure nulls
 `reviews.reviewer_id` and `reviewer_firm` and stamps `anonymized_at` (`apps/api/src/routes/account.ts`), which breaks the link to the review. The export in
-step a is the record of that link. Nothing in the code blocks a deletion during a hold. Ruling 45 (AECI-1683) keeps it that way: a reviewer's own deletion is never blocked or delayed. The operator erasure of a banned account (AECI-2356) behaves the same and reads no hold. Before running it, `docs/runbooks/account-requests.md` has the operator check for a hold and run step a first.
+step a is the record of that link. Nothing in the code blocks a deletion during a hold. Ruling 45 (AECI-1683) keeps it that way: a reviewer's own deletion is never blocked or delayed. Since AECI-2396 the erasure also clears the person's name from their audit rows, and the export in step a is the record of it. The query includes the claim grants that name them as the seat (`metadata.seat_user_id`). The operator erasure of a banned account (AECI-2356) behaves the same and reads no hold. Before running it, `docs/runbooks/account-requests.md` has the operator check for a hold and run step a first.
 
 **c. Copy the raw page-view envelopes out of their 400-day lifecycle.** The hashed IP lives only in
 the raw page-view store (`docs/ANALYTICS.md` §11), whose R2 lifecycle deletes each object at 400 days.
@@ -513,7 +513,7 @@ records before they run, rather than stopping the job:
 | Request confirmation sweep | `request_confirmations` rows past `expires_at` (7 days) | Daily 14:30 UTC |
 | Workers Logs and traces | Everything after 7 days | Continuous |
 | GitHub Actions artifacts | Axe and e2e artifacts after 7 to 30 days | Continuous |
-| Account deletion | The user's profile, and the link from their reviews | When the user asks, or when an operator erases a banned account at its owner's request (`account-requests.md`) |
+| Account deletion | The user's profile, the link from their reviews, and their name in the audit record (AECI-2396). The audit rows stay | When the user asks, or when an operator erases a banned account at its owner's request (`account-requests.md`) |
 
 **Records no job deletes.** The plan-change ranking snapshots under `evidence/` in each `UPLOADS`
 bucket are under a 4-year R2 bucket lock (ADR 0056). Nobody can delete or overwrite them, so the hold

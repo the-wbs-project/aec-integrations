@@ -1317,12 +1317,35 @@ Policy says the About-you answers are deleted with the account. Erasure keeps au
 `profile.updated` row names the answers a request touched in `metadata.about_you_fields` and holds
 none of their values. The six are `company_type`, `company_size`, `primary_role`, `firm_name`,
 `linkedin_url` and `audience_ids` (`ABOUT_YOU_AUDIT_KEYS` in `apps/api/src/routes/account.ts`).
-`display_name`, `listing_view_preference` and `onboarding` keep their values, under the audit-record
-exception. Rows written before the fix still hold the values until
+`listing_view_preference` and `onboarding` keep their values, under the audit-record exception.
+`display_name` keeps its value until the account is deleted (next paragraph). Rows written before the fix still hold the values until
 `scripts/ops/2026-11-about-you-audit-scrub/` runs after deployment to each environment. Its README
 tracks completion. After the scrub, erasure needs no audit rewrite for these answers. The billing
 email audit values above intentionally survive erasure. `apps/api/src/routes/account.spec.ts` edits
 About you, deletes the account, and asserts that no audit row holds the firm name or the LinkedIn link.
+
+**The person's name leaves the audit record on erasure (AECI-2396, Chris's ruling of 2026-12-06,
+ruling 88).** The rows stay, because the Privacy Policy and rulings 55 and 60 depend on them. Only the
+name values become JSON `null`. `auditNameErasure` in `apps/api/src/routes/account.ts` runs in the
+erasure batch, so self-deletion and the operator erasure both get it. It clears three keys
+(`AUDIT_NAME_KEYS`):
+
+| Action | Key | How the row names the person |
+|---|---|---|
+| `profile.updated` | `display_name` in `before_state` and `after_state` | `entity_type = 'profile'`, `entity_id` |
+| `notification.sent` for a seat AECi revoked (`routes/admin-vendors.ts`) | `metadata.seatName` | `entity_type = 'profile'`, `entity_id` |
+| `vendor_claim.granted` | `seat_display_name` in `before_state` and `after_state` | `metadata.seat_user_id` |
+
+A display name can be the name the sign-in provider sent, confirmed by the person, or the name typed
+on a claim. Each changed row gets `metadata.names_cleared = 'erasure'`. No `workflow_transitions` row
+holds a name, so none changes. The audit forward to PostHog Logs never carried the states or the
+metadata (`forwardAuditBatch`, `lib/moderation-forward.ts`), so it holds no name. It does hold
+the account id, and it is outside our reach. Accounts deleted before this change are cleared by
+`scripts/ops/2026-12-audit-name-scrub/`. Its README tracks completion. A legal hold does not stop
+it: the hold pauses the deletion of rows, and ruling 45 says a hold never blocks a person's deletion.
+The export in `docs/runbooks/legal.md` step 2a is the record. Free text that operators type (claim
+notes, ban reasons, the erasure's request note) and the email addresses in invite and billing-email
+rows are not cleared. Every JSON function in the two statements sits behind `json_valid`, so a malformed value written by hand is skipped and cannot block an erasure. `account.spec.ts` asserts all three keys and the malformed case, and `admin-user-erasure.spec.ts` asserts that the operator erasure clears the same rows as self-deletion.
 
 **The one exception: `found_via` (AECI-2208, Chris's ruling 1 of 2026-11-26).** The audit row
 keeps the "How did you find us?" channel by value: `before_state.found_via` and
@@ -1441,7 +1464,8 @@ and no `apps/api/src/prisma.ts`:
    claim confirmations, null `found_via_detail` on the four address-matched tables
    (AECI-1063, above),
    delete the user's `user_activity_daily` rows, write the `account.deleted` audit row, then
-   delete the `profiles` row. All commit or roll back as a unit.
+   delete the `profiles` row. All commit or roll back as a unit. The name clearing (AECI-2396,
+   above) runs straight after the `audit_log.actor_id` null.
    **When the profile is a `vendor_admin` seat (AECI-1106)**, the seat-lapse
    rows join the same batch after the delete. The vendor's last unbanned seat moves the
    owner's open contests to AECi, stamped. Since AECI-1415 it hands no record back. The rules, the null actor on those rows, and the bounded retry on a lost seat

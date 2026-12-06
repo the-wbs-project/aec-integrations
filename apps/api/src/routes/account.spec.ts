@@ -5,6 +5,7 @@
  * auth-user delete.
  */
 
+import { ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1440,6 +1441,112 @@ describe('PATCH /api/account: About you (AECI-1296)', () => {
     for (const value of ['turner build', 'skanska field', 'linkedin.com/in/ada']) {
       expect(stored).not.toContain(value);
     }
+  });
+
+  // AECI-2396 (ruling 3 of 2026-12-06): erasure clears the person's name from every
+  // audit row that holds it, and keeps the rows.
+  it('clears the name from audit rows on deletion and keeps every row (AECI-2396)', async () => {
+    const OTHER = u(950);
+    await t.db.insert(profiles).values({ id: USER, displayName: 'Ada' });
+    await run(createUpdateAccountHandler(t.factory), 'patch', { display_name: 'Ada Lovelace' });
+    // A grant that filled the seat's name, and an AECi seat revoke that named it.
+    // Plus the same two shapes for another person, which must not change.
+    await t.db.insert(auditLog).values([
+      {
+        id: u(960),
+        actorType: 'admin',
+        action: 'vendor_claim.granted',
+        entityType: 'vendor_request',
+        entityId: u(970),
+        beforeState: { status: 'open', seat_display_name: null },
+        afterState: { status: 'resolved', seat_display_name: 'Ada L.' },
+        metadata: { seat_user_id: USER, display_name_filled: true },
+      },
+      {
+        id: u(961),
+        actorType: 'admin',
+        action: 'notification.sent',
+        entityType: 'profile',
+        entityId: USER,
+        metadata: { event: 'seat_revoked', seatUserId: USER, seatName: 'Ada L.' },
+      },
+      {
+        id: u(962),
+        actorType: 'admin',
+        action: 'vendor_claim.granted',
+        entityType: 'vendor_request',
+        entityId: u(971),
+        afterState: { status: 'resolved', seat_display_name: 'Grace Hopper' },
+        metadata: { seat_user_id: OTHER },
+      },
+      {
+        id: u(963),
+        actorType: 'user',
+        action: 'profile.updated',
+        entityType: 'profile',
+        entityId: OTHER,
+        beforeState: { display_name: 'Grace' },
+        afterState: { display_name: 'Grace Hopper' },
+      },
+    ]);
+    // A malformed value written by hand must not block the erasure (security review).
+    t.raw
+      .prepare(
+        `INSERT INTO audit_log (id, actor_type, action, entity_type, entity_id, before_state, metadata, created_at)
+         VALUES (?, 'system', 'profile.updated', 'profile', ?, 'not json', 'not json', '2026-01-01T00:00:00.000Z')`,
+      )
+      .run(u(964), USER);
+    const malformed = () =>
+      t.raw.prepare('SELECT before_state, metadata FROM audit_log WHERE id = ?').get(u(964));
+    const malformedBefore = malformed();
+    const before = await t.db
+      .select()
+      .from(auditLog)
+      .where(ne(auditLog.id, u(964)));
+
+    const res = await run(
+      createDeleteAccountHandler(
+        t.factory,
+        vi.fn(async () => ({ ok: true })),
+      ),
+      'delete',
+    );
+    expect(res.status).toBe(200);
+    expect(malformed()).toEqual(malformedBefore);
+
+    const rows = await t.db
+      .select()
+      .from(auditLog)
+      .where(ne(auditLog.id, u(964)));
+    // Every row survives, plus the account.deleted row.
+    expect(rows).toHaveLength(before.length + 1);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const updated = rows.find((r) => r.action === 'profile.updated' && r.entityId === USER)!;
+    expect(updated.beforeState).toEqual({ display_name: null });
+    expect(updated.afterState).toEqual({ display_name: null });
+    expect(asState(updated.metadata)).toMatchObject({
+      source: 'account',
+      names_cleared: 'erasure',
+    });
+    expect(byId.get(u(960))!.beforeState).toEqual({ status: 'open', seat_display_name: null });
+    expect(byId.get(u(960))!.afterState).toEqual({ status: 'resolved', seat_display_name: null });
+    expect(byId.get(u(960))!.metadata).toEqual({
+      seat_user_id: USER,
+      display_name_filled: true,
+      names_cleared: 'erasure',
+    });
+    expect(byId.get(u(961))!.metadata).toEqual({
+      event: 'seat_revoked',
+      seatUserId: USER,
+      seatName: null,
+      names_cleared: 'erasure',
+    });
+    // Another person's rows are untouched.
+    expect(byId.get(u(962))).toEqual(before.find((r) => r.id === u(962)));
+    expect(byId.get(u(963))).toEqual(before.find((r) => r.id === u(963)));
+    // No row holds the erased person's name.
+    const stored = JSON.stringify(rows.filter((r) => ![u(962), u(963)].includes(r.id)));
+    for (const name of ['Ada Lovelace', 'Ada L.', '"Ada"']) expect(stored).not.toContain(name);
   });
 
   it('records a skip, and a later save still reads as completed', async () => {

@@ -225,6 +225,36 @@ async function seedPerson(db: TestDb['db']): Promise<void> {
   });
 }
 
+/**
+ * AECI-2396: the two audit rows that hold the person's name, for the parity test only
+ * (other tests assert an empty audit log after a refusal).
+ */
+async function seedNamedAudit(db: TestDb['db']): Promise<void> {
+  await db.insert(auditLog).values([
+    {
+      id: u(60),
+      actorId: TARGET,
+      actorType: 'user',
+      action: 'profile.updated',
+      entityType: 'profile',
+      entityId: TARGET,
+      beforeState: { display_name: null },
+      afterState: { display_name: 'Ada' },
+      metadata: { source: 'account' },
+    },
+    {
+      id: u(61),
+      actorId: ADMIN,
+      actorType: 'admin',
+      action: 'vendor_claim.granted',
+      entityType: 'vendor_request',
+      entityId: u(62),
+      afterState: { status: 'resolved', seat_display_name: 'Ada' },
+      metadata: { seat_user_id: TARGET },
+    },
+  ]);
+}
+
 /** The rows an erasure leaves, with the per-run timestamps reduced to presence. */
 async function snapshot(db: TestDb['db']) {
   return {
@@ -248,6 +278,11 @@ async function snapshot(db: TestDb['db']) {
     confirmations: (await db.select().from(requestConfirmations)).map((r) => r.id),
     mailing: (await db.select().from(mailingList)).map((r) => [r.foundVia, r.foundViaDetail]),
     activity: (await db.select().from(userActivityDaily)).map((r) => r.userId),
+    // AECI-2396: the named rows stay, with the name cleared.
+    auditNames: (await db.select().from(auditLog))
+      .filter((r) => r.id === u(60) || r.id === u(61))
+      .sort((a, b) => (a.id < b.id ? -1 : 1))
+      .map((r) => [r.id, r.beforeState, r.afterState]),
   };
 }
 
@@ -255,6 +290,7 @@ describe('POST /api/admin/users/:id/erase', () => {
   it('leaves exactly the rows self-deletion leaves (parity with DELETE /api/account)', async () => {
     // Self-deletion on one database.
     await seedPerson(t.db);
+    await seedNamedAudit(t.db);
     const self = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
     self.onError(errorHandler());
     self.use('*', async (c, next) => {
@@ -282,6 +318,7 @@ describe('POST /api/admin/users/:id/erase', () => {
     const t2 = await makeTestDb();
     try {
       await seedPerson(t2.db);
+      await seedNamedAudit(t2.db);
       await seedBan(t2.db);
       const res = await erase(createAdminEraseUserHandler(t2.factory, knows(), okAuthDelete()));
       expect(res.status).toBe(200);
@@ -309,6 +346,10 @@ describe('POST /api/admin/users/:id/erase', () => {
       confirmations: [],
       mailing: [['ai_tool', null]],
       activity: [],
+      auditNames: [
+        [u(60), { display_name: null }, { display_name: null }],
+        [u(61), null, { status: 'resolved', seat_display_name: null }],
+      ],
     });
   });
 

@@ -33,6 +33,8 @@
  * keeps audit rows, and the Privacy Policy promises the answers go with the
  * account. Rows written before the fix require the per-environment scrub in
  * `scripts/ops/2026-11-about-you-audit-scrub/`; its README tracks completion.
+ * The row does keep `display_name`. Erasure clears it, with the other audit names
+ * (`auditNameErasure`, AECI-2396).
  *
  * ── Erasure (DELETE), split across the identity seam ────────────────────────────
  * `profiles(id)` has seventeen inbound FKs (`AUTH_AND_RLS.md` §8); five are NO ACTION,
@@ -88,7 +90,7 @@ import type {
 } from '@aeci/shared';
 import { type AuditLogEntry } from '@aeci/shared/audit-log';
 import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
-import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
 
@@ -617,6 +619,88 @@ export function foundViaDetailErasure(db: Db, email: string): BatchStmt[] {
   ];
 }
 
+/**
+ * AECI-2396 (Chris's ruling 3 of 2026-12-06): the audit keys that can hold the person's
+ * name, cleared on erasure. Every row is kept; only these values become JSON `null`.
+ * `scripts/ops/2026-12-audit-name-scrub/` clears the same keys on accounts deleted
+ * before this change, so the two lists must stay equal.
+ *
+ * - Rows about the profile (`entity_type = 'profile'`): `display_name` in either state
+ *   (`profile.updated`), and `metadata.seatName` (`notification.sent` for a seat AECi
+ *   revoked, `routes/admin-vendors.ts`).
+ * - `vendor_claim.granted` rows naming the seat in `metadata.seat_user_id`:
+ *   `seat_display_name` in either state (`lib/vendor-grant.ts`).
+ */
+export const AUDIT_NAME_KEYS = {
+  profileStates: '$.display_name',
+  profileMetadata: '$.seatName',
+  grantStates: '$.seat_display_name',
+} as const;
+
+/** `metadata.names_cleared` on a row whose names an erasure cleared. */
+export const NAMES_CLEARED_BY_ERASURE = 'erasure';
+
+/**
+ * The two AECI-2396 statements: clear the person's name from the audit rows that hold
+ * it, keeping every row. Only rows that hold a text value are touched, and each gets
+ * `metadata.names_cleared`. `json_replace` changes a key only where it exists, so
+ * the other keys and a NULL state are left as they are.
+ */
+export function auditNameErasure(db: Db, userId: string): BatchStmt[] {
+  const { profileStates, profileMetadata, grantStates } = AUDIT_NAME_KEYS;
+  type JsonColumn =
+    | typeof auditLog.beforeState
+    | typeof auditLog.afterState
+    | typeof auditLog.metadata;
+  // Every JSON function is behind `json_valid`. A malformed value written by hand
+  // would otherwise throw "malformed JSON", which `isSeatsChangedError` reads as a
+  // lost seat race, and the erasure would fail. Such a row is left as it is.
+  const holdsText = (column: JsonColumn, path: string) =>
+    sql`(CASE WHEN json_valid(${column}) THEN json_type(${column}, ${path}) END) = 'text'`;
+  const cleared = (column: JsonColumn, path: string) =>
+    sql`CASE WHEN json_valid(${column}) THEN json_replace(${column}, ${path}, NULL) ELSE ${column} END`;
+  const meta = auditLog.metadata;
+  const marked = sql`json_set(coalesce(${meta}, '{}'), '$.names_cleared', ${NAMES_CLEARED_BY_ERASURE})`;
+  const markedValid = sql`CASE WHEN json_valid(coalesce(${meta}, '{}')) THEN ${marked} ELSE ${meta} END`;
+  return [
+    db
+      .update(auditLog)
+      .set({
+        beforeState: cleared(auditLog.beforeState, profileStates),
+        afterState: cleared(auditLog.afterState, profileStates),
+        metadata: sql`CASE WHEN json_valid(coalesce(${meta}, '{}')) THEN json_replace(${marked}, ${profileMetadata}, NULL) ELSE ${meta} END`,
+      })
+      .where(
+        and(
+          eq(auditLog.entityType, 'profile'),
+          eq(auditLog.entityId, userId),
+          or(
+            holdsText(auditLog.beforeState, profileStates),
+            holdsText(auditLog.afterState, profileStates),
+            holdsText(meta, profileMetadata),
+          ),
+        ),
+      ),
+    db
+      .update(auditLog)
+      .set({
+        beforeState: cleared(auditLog.beforeState, grantStates),
+        afterState: cleared(auditLog.afterState, grantStates),
+        metadata: markedValid,
+      })
+      .where(
+        and(
+          eq(auditLog.action, 'vendor_claim.granted'),
+          sql`(CASE WHEN json_valid(${meta}) THEN json_extract(${meta}, '$.seat_user_id') END) = ${userId}`,
+          or(
+            holdsText(auditLog.beforeState, grantStates),
+            holdsText(auditLog.afterState, grantStates),
+          ),
+        ),
+      ),
+  ];
+}
+
 /** Who an erasure is attributed to: `null` when the person erased themselves. */
 export interface ErasureActor {
   id: string | null;
@@ -704,6 +788,9 @@ function erasureStatements(
       .set({ actorId: null })
       .where(eq(workflowTransitions.actorId, userId)),
     db.update(auditLog).set({ actorId: null }).where(eq(auditLog.actorId, userId)),
+    // AECI-2396 (ruling 3 of 2026-12-06): the person's name leaves the audit record.
+    // The rows stay: the Privacy Policy and rulings 55 and 60 depend on them.
+    ...auditNameErasure(db, userId),
     // AECI-1350: two actor columns with NO FK to `profiles`, so SQLite would leave
     // the erased id on them and nothing else would clear it. Nulled here for the
     // same reason `user_activity_daily` is deleted: erasure must leave no linkage.
