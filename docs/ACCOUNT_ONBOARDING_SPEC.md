@@ -420,7 +420,10 @@ check.
   text can still identify its author. *Since AECI-1972 (ruling 59, 2026-11-19, replacing
   ruling 47):* the page and the dialog both read "Reviews you've published stay online. They
   never showed your name or profile, and they are no longer linked to your account. The text
-  stays as written, so anything in it that identifies you will remain visible."
+  stays as written, so anything in it that identifies you will remain visible." *Since
+  AECI-2392 (ruling 87, 2026-12-06):* the "kept" line on the page and in the dialog adds "Our
+  record of the emails we sent you keeps your address, in a scrambled form, for up to 400 days.
+  Our analytics provider also keeps copies of our records of what you did."
 - **The Terms acceptance record is kept (AECI-1637, ruling 1 of 2026-11-13).** The same screen
   says that signing in records your acceptance of the Terms of Service, and that the record is
   kept for 6 years after deletion. It holds the
