@@ -45,16 +45,28 @@ async function stubAll(page: Page): Promise<void> {
  * Openers are the console's disclosure buttons and any collapsed `aria-expanded`
  * button inside the page's `main`, outside the shell's nav. The shell itself
  * is a section, so the generic selector must explicitly exclude nav descendants.
+ *
+ * AECI-2329: running out of clicks is an error, not a stop. Before the nav was
+ * excluded, the selector matched the Insights and Catalog menu triggers, which
+ * close each other, so the loop toggled them 40 times and quietly left one menu
+ * open over the page. axe then reported the field under it as a target-size
+ * failure. A button that will not stay open now fails here, by name.
  */
+const MAX_OPENERS = 40;
+
 async function openEverything(page: Page): Promise<void> {
   const closed = page.locator(
     'main aec-admin-disclosure-button button[aria-expanded="false"], main section button[aria-expanded="false"]:not(nav *)',
   );
-  for (let guard = 0; guard < 40; guard++) {
-    const count = await closed.count();
-    if (count === 0) break;
+  for (let clicks = 0; clicks < MAX_OPENERS; clicks++) {
+    if ((await closed.count()) === 0) return;
     await closed.first().click();
   }
+  if ((await closed.count()) === 0) return;
+  const stuck = await closed.first().evaluate((el) => el.outerHTML.slice(0, 200));
+  throw new Error(
+    `openEverything: still a closed opener after ${MAX_OPENERS} clicks. A button that does not stay open is toggling: ${stuck}`,
+  );
 }
 
 test('opening page disclosures leaves admin navigation closed', async ({ page }) => {
@@ -78,6 +90,31 @@ test('opening page disclosures leaves admin navigation closed', async ({ page })
     'aria-expanded',
     'true',
   );
+});
+
+test('opening page disclosures fails on a button that will not stay open (AECI-2329)', async ({
+  page,
+}) => {
+  // Two openers that close each other, as the admin nav menus do.
+  await page.setContent(`
+    <main><section>
+      <button id="a" aria-expanded="false">A</button>
+      <button id="b" aria-expanded="false">B</button>
+    </section></main>
+  `);
+  await page.evaluate(() => {
+    const [a, b] = ['a', 'b'].map((id) => document.getElementById(id)!);
+    for (const [self, other] of [
+      [a, b],
+      [b, a],
+    ]) {
+      self.addEventListener('click', () => {
+        self.setAttribute('aria-expanded', 'true');
+        other.setAttribute('aria-expanded', 'false');
+      });
+    }
+  });
+  await expect(openEverything(page)).rejects.toThrow(/still a closed opener after 40 clicks/);
 });
 
 test.describe('reporting and catalog pages — console recipe as an admin (AECI-2125)', () => {
