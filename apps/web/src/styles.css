@@ -220,11 +220,13 @@
   --surface-sticky: oklch(100% 0 0 / 94%); /* White at 94% */
 
   /* Typography (DESIGN.md §3 source of truth) */
-  /* Each stack names its size-matched fallback face second (AECI-1892, index.html).
+  /* Each stack names its size-matched fallback faces second and third (AECI-1892,
+     index.html): the Georgia face, then the Noto Serif face for Android (AECI-2054).
      `--font-display` starts as the text stack, whose face is tuned for the 20 to 28px
      roles. The larger roles swap in their own band below ("Fallback faces by role"). */
   --font-display-text:
-    'Source Serif 4', 'Source Serif 4 Fallback 24', Georgia, 'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 24', 'Source Serif 4 Noto Fallback 24', Georgia,
+    'Times New Roman', serif;
   --font-display: var(--font-display-text);
   --font-body:
     'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible Next Fallback', system-ui, -apple-system,
@@ -238,19 +240,25 @@
      opsz 60 cut at every size (AECI-1927, "Optical size by role" below), so their glyphs
      are as wide as at 60px and their fallback is the opsz 60 face at every width. */
   --font-display-fig:
-    'Source Serif 4', 'Source Serif 4 Fallback 32', Georgia, 'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 32', 'Source Serif 4 Noto Fallback 32', Georgia,
+    'Times New Roman', serif;
   --font-display-36:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', Georgia, 'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
+    'Times New Roman', serif;
   --font-display-48:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', Georgia, 'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
+    'Times New Roman', serif;
   --font-display-statement:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', Georgia, 'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
+    'Times New Roman', serif;
   /* The wide statement is pinned at opsz 60 too ("Optical size by role"), so its fallback
      is the face tuned for opsz 60 at every width. */
   --font-display-statement-wide:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', Georgia, 'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
+    'Times New Roman', serif;
   --font-display-display:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', Georgia, 'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
+    'Times New Roman', serif;
   --font-body-caps:
     'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible Next Caps Fallback', system-ui,
     -apple-system, 'Segoe UI', sans-serif;
@@ -783,7 +791,8 @@ h1.aec-docs-title,
 @media (min-width: 1024px) {
   :root {
     --font-display-fig:
-      'Source Serif 4', 'Source Serif 4 Fallback 40', Georgia, 'Times New Roman', serif;
+      'Source Serif 4', 'Source Serif 4 Fallback 40', 'Source Serif 4 Noto Fallback 40', Georgia,
+      'Times New Roman', serif;
   }
 }
 

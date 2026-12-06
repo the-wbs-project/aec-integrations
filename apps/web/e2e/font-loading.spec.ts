@@ -12,7 +12,8 @@
  * - The font files carry a one-year immutable Cache-Control (`public/_headers`).
  * - With the web fonts blocked, the first heading and the block under it sit where
  *   they sit with the fonts loaded. That check needs the local fallback fonts
- *   (Georgia, Arial), so it skips on a machine without them (Linux CI).
+ *   (Georgia or Noto Serif), so it skips on a machine with neither. CI installs Noto
+ *   Serif, Android's serif (AECI-2054).
  *
  * Paths are `baseURL`-relative: never hardcode a port.
  */
@@ -50,13 +51,14 @@ test.describe('self-hosted web fonts (AECI-1892)', () => {
       const named = new Set(
         [
           ...html.matchAll(
-            /["'](Source Serif 4 Fallback \d+|Atkinson Hyperlegible Next(?: Caps)? Fallback)["']/g,
+            /["'](Source Serif 4 (?:Noto )?Fallback \d+|Atkinson Hyperlegible Next(?: Caps)? Fallback)["']/g,
           ),
         ].map((m) => m[1]),
       );
       // Serif 24, 32, 40 and 60, the Atkinson face and its caps face. AECI-1927 moved the
-      // display-scale roles onto the 60 face and removed the 48 and 56 bands.
-      expect(named.size, 'the stacks name fallback faces').toBeGreaterThanOrEqual(6);
+      // display-scale roles onto the 60 face and removed the 48 and 56 bands. AECI-2054
+      // added the four Noto Serif bands for Android.
+      expect(named.size, 'the stacks name fallback faces').toBeGreaterThanOrEqual(10);
       for (const family of named) expect(families.has(family), `${family} is declared`).toBe(true);
     }
   });
@@ -83,6 +85,8 @@ interface Geometry {
   heading: number[];
   next: number[];
   fallbackFaces: string[];
+  /** AECI-2054: Noto Serif is installed on this machine (CI installs it). */
+  notoSerifInstalled: boolean;
 }
 
 async function geometry(
@@ -108,28 +112,43 @@ async function geometry(
     const heading = document.querySelector('main h1');
     let next = heading?.nextElementSibling ?? null;
     while (next && next.getBoundingClientRect().height === 0) next = next.nextElementSibling;
+    // A probe face, not added to the document: it loads only if the font is installed.
+    const notoSerifInstalled = await new FontFace(
+      'aeci-probe',
+      "local('Noto Serif'), local('NotoSerif-Regular')",
+    )
+      .load()
+      .then(() => true)
+      .catch(() => false);
     return {
       heading: box(heading),
       next: box(next),
       fallbackFaces: [...document.fonts]
         .filter((f) => f.family.includes('Fallback') && f.status === 'loaded')
         .map((f) => f.family),
+      notoSerifInstalled,
     };
   });
   await context.close();
   return result;
 }
 
+// AECI-2054: 360px (Android) and 430px (large iPhone) phones, and a product with no
+// integrations wheel. The headings checked here are serif, so the test skips unless a
+// serif fallback face loaded: Georgia's, or Noto Serif's, which CI installs.
 test.describe('the fallback takes the web font’s space (AECI-1892)', () => {
-  for (const path of ['/', '/products/revit']) {
-    for (const width of [390, 1280]) {
+  for (const path of ['/', '/products/revit', '/products/autocad']) {
+    for (const width of [360, 390, 430, 1280]) {
       test(`${path} at ${width}px`, async ({ browser, baseURL }) => {
         const url = `${baseURL}${path}`;
         const first = await geometry(browser, url, width, 'blocked');
-        test.skip(
-          first.fallbackFaces.length === 0,
-          'no local fallback font (Georgia, Arial) on this machine',
-        );
+        const serifFace = first.fallbackFaces.some((family) => family.startsWith('Source Serif 4'));
+        // Where Noto Serif is installed (CI), a serif face must load: a stack that stopped
+        // naming the Noto faces would otherwise skip this test rather than fail it.
+        if (first.notoSerifInstalled) {
+          expect(serifFace, 'a serif fallback face loads where Noto Serif is installed').toBe(true);
+        }
+        test.skip(!serifFace, 'no local serif fallback font (Georgia, Noto Serif) on this machine');
         const final = await geometry(browser, url, width, 'loaded');
         expect(final.heading.length, 'the page has an h1').toBe(2);
         expect(Math.abs(first.heading[1] - final.heading[1]), 'h1 height').toBeLessThanOrEqual(1);
