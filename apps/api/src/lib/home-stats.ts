@@ -85,14 +85,11 @@ import type { Db } from '../db/client';
 import {
   connectorEvidencedPairs,
   integrations,
-  pageViewClassifications,
-  pageViews,
   products,
   reviews,
   statsCache,
   vendors,
 } from '../db/schema';
-// AECI-745 lifted these predicates out of `analytics-digest` into their own module.
 import { claimedProductExtra } from './claimed-vendors';
 import { textAsc } from './collation';
 import {
@@ -102,10 +99,13 @@ import {
   liveIntegrationWhere,
 } from './live-integration';
 import { noHiddenEndpointOn, visibleProductWhere, visibleVendorWhere } from './listing-visibility';
-import { HUMAN, NOT_INTERNAL } from './page-view-predicates';
-import { productAttributedViews } from './product-attributed-views';
+import {
+  countProductViewsSince,
+  rankProductViews,
+  type ProductViewPopulation,
+} from './page-view-product-daily';
 import { COUNTED_REVIEW_STATUS } from './recompute-counts';
-import { TRAFFIC_CLASSIFIER_VERSION, type TrafficClass } from './traffic-classifier';
+import { type TrafficClass } from './traffic-classifier';
 import {
   productListConfig,
   toProductLink,
@@ -170,42 +170,14 @@ const POPULAR_CLASSES = [
  * classification at the current `TRAFFIC_CLASSIFIER_VERSION` in
  * {@link POPULAR_CLASSES}. A view with no row at the current version is not counted.
  *
- * Driven from `page_view_classifications`, not probed per view (AECI-2379). The
- * `EXISTS` this replaced was a point read on `page_view_classifications_view_version_idx`
- * for EVERY view in the window, whatever its class: 419,388 rows read per run on
- * production (`wrangler d1 insights`, 7 d to 2026-12-06). Here the list subquery
- * seeks `page_view_classifications_day_idx` `(view_day, classifier_version, class)`
- * once per day and class, so it reads only the population's own rows, and
- * `page_views` is then read by primary key. Same multiset: the unique
- * `(page_view_id, classifier_version)` index allows one row per view at a version,
- * and `view_day` is `substr(page_views.created_at, 1, 10)` of an immutable column.
- *
- * The day list is a recursive CTE, not one bound parameter per day, so the
- * statement binds five parameters whatever the window. It runs from the day of
- * `since` to the day after `now`: the caller's `created_at >= since` still trims
- * the first day, and the extra day keeps a view stamped a little ahead of the
- * clock counted, as the `EXISTS` counted it. `view_day` must stay an equality
- * here: a range on it walks every class's rows for the whole window (388,902 rows
- * read against 459,589 on the synthetic table, not the 209,117 this reads).
- *
- * It correlates nothing. `pageViews.id` is the unaliased table, so a caller that
- * aliases `pageViews` breaks it, like `automationClassFilterForDay`.
+ * On raw rows it is AECI-2379's day-driven list over `page_view_classifications_day_idx`
+ * (`rawPopulationPredicate` in `page-view-product-daily.ts`). On the daily rollup it
+ * is the stored class of a day built at the current version (AECI-2262).
  */
-function popularPopulation(since: string, now: Date): SQL {
-  const firstDay = since.slice(0, 10);
-  const lastDay = new Date(now.getTime() + DAY_MS).toISOString().slice(0, 10);
-  return sql`${pageViews.id} in (
-    with recursive popular_days(day) as (
-      select ${firstDay}
-      union all
-      select date(day, '+1 day') from popular_days where day < ${lastDay}
-    )
-    select pvc.page_view_id from ${pageViewClassifications} as pvc
-     where pvc.view_day in (select day from popular_days)
-       and pvc.classifier_version = ${TRAFFIC_CLASSIFIER_VERSION}
-       and pvc.class in (${POPULAR_CLASSES[0]}, ${POPULAR_CLASSES[1]})
-  )`;
-}
+const POPULAR_POPULATION: ProductViewPopulation = { kind: 'classes', classes: POPULAR_CLASSES };
+
+/** Trending's population: the `HUMAN` predicate (AECI-582). */
+const TRENDING_POPULATION: ProductViewPopulation = { kind: 'human' };
 
 // ---------------------------------------------------------------------------
 // Per-key compute functions (pure; exported for unit tests). A function returns
@@ -428,11 +400,17 @@ export async function computeMostActiveCategory(db: Db): Promise<MostActiveCateg
 }
 
 /**
- * The ids of the most-viewed products since `since`, in rank order: the page-view
- * half of `trending_products` (7 days, `HUMAN`) and `popular_products` (30 days,
- * {@link popularPopulation}). `population` is the key's automation filter;
- * `NOT_INTERNAL`, the pair attribution and the floor are shared. See
+ * The ids of the most-viewed products in the last `days`, in rank order: the
+ * page-view half of `trending_products` (7 days, `HUMAN`) and `popular_products`
+ * (30 days, {@link POPULAR_POPULATION}). `population` is the key's automation
+ * filter; `NOT_INTERNAL`, the pair attribution and the floor are shared. See
  * `computeTrendingProducts` for why each filter is here.
+ *
+ * AECI-2262: closed days come from the `page_view_product_daily` rollup and only the
+ * partial first day, today and any unbuilt day from raw `page_views`
+ * (`countProductViewsSince`). The floor, the order (views descending, id ascending
+ * BINARY) and the limit are applied after the parts are summed, so the ranking is
+ * the one the single raw query produced.
  *
  * No visibility filter: a hidden product still ranks here and is dropped by
  * {@link hydrateRankedProducts}. That keeps the stored ranking valid across a hide
@@ -441,23 +419,13 @@ export async function computeMostActiveCategory(db: Db): Promise<MostActiveCateg
  */
 async function topViewedProductIds(
   db: Db,
-  since: string,
+  now: Date,
+  days: number,
   limit: number,
-  population: SQL | undefined,
+  population: ProductViewPopulation,
 ): Promise<string[]> {
-  const av = productAttributedViews(
-    db,
-    and(gte(pageViews.createdAt, since), population, NOT_INTERNAL),
-  );
-  const groups = await db
-    .with(av.cte)
-    .select({ productId: av.productId, value: count() })
-    .from(av.views)
-    .groupBy(av.productId)
-    .having(sql`count(*) >= ${TRENDING_MIN_VIEWS}`)
-    .orderBy(desc(count()), asc(av.productId))
-    .limit(limit);
-  return groups.map((g) => g.productId).filter((id): id is string => id !== null);
+  const totals = await countProductViewsSince(db, sinceIso(now, days), now, population);
+  return rankProductViews(totals, TRENDING_MIN_VIEWS, limit);
 }
 
 /** The catalog half: ranked ids to `ProductListItem`s, in the ranking's order. Reads
@@ -478,12 +446,11 @@ async function hydrateRankedProducts(db: Db, ids: readonly string[]): Promise<Pr
 }
 
 function rankTrendingProductIds(db: Db, now: Date): Promise<string[]> {
-  return topViewedProductIds(db, sinceIso(now, TRENDING_WINDOW_DAYS), TRENDING_LIMIT, HUMAN);
+  return topViewedProductIds(db, now, TRENDING_WINDOW_DAYS, TRENDING_LIMIT, TRENDING_POPULATION);
 }
 
 function rankPopularProductIds(db: Db, now: Date): Promise<string[]> {
-  const since = sinceIso(now, POPULAR_WINDOW_DAYS);
-  return topViewedProductIds(db, since, POPULAR_LIMIT, popularPopulation(since, now));
+  return topViewedProductIds(db, now, POPULAR_WINDOW_DAYS, POPULAR_LIMIT, POPULAR_POPULATION);
 }
 
 export async function computeTrendingProducts(db: Db, now: Date): Promise<ProductListItem[]> {
@@ -522,7 +489,7 @@ export async function computeTrendingProducts(db: Db, now: Date): Promise<Produc
  * the last `POPULAR_WINDOW_DAYS`. Same floor, operator exclusion and pair
  * attribution as trending (`NOT_INTERNAL`, pair views count for both endpoints,
  * `TRENDING_MIN_VIEWS`). The population differs (AECI-1586): views the nightly
- * traffic classifier placed in {@link POPULAR_CLASSES} ({@link popularPopulation}) at the current version,
+ * traffic classifier placed in {@link POPULAR_CLASSES} ({@link POPULAR_POPULATION}) at the current version,
  * not the write-time `HUMAN` flag, which admits suspected automation and every
  * crawler the UA and ASN rules miss.
  *

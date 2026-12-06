@@ -45,8 +45,11 @@ import {
   notificationDeliveryEvents,
   notificationSends,
   ownershipSyncDeliveries,
+  pageViewProductDaily,
+  pageViewProductDailyBuilds,
   pageViews,
   pageViewsArchiveDays,
+  products,
   recrawlSubmissionCauses,
   recrawlSubmissions,
   userActivityDaily,
@@ -444,6 +447,72 @@ describe('runRetentionPrune', () => {
         { table: 'user_activity_daily', cutoff: `${UA_CUTOFF_DAY}T00:00:00.000Z`, rowsDeleted: 2 },
       ],
     });
+  });
+
+  // ── page_view_product_daily: the rollup goes with the raw rows (AECI-2262) ──
+
+  it("prunes page_view_product_daily days before page_views' cutoff day, and keeps its ledger", async () => {
+    await t.db.insert(products).values({ id: 'p-1', slug: 'p-1', name: 'P1' });
+    const days = [shiftDay(PV_CUTOFF_DAY, -30), PV_LAST_PRUNED_DAY, PV_CUTOFF_DAY, TODAY];
+    await t.db.insert(pageViewProductDaily).values(
+      days.map((day) => ({
+        day,
+        productId: 'p-1',
+        human: 1,
+        ownerVisit: 0,
+        trafficClass: 'unresolved',
+        views: 4,
+      })),
+    );
+    await t.db
+      .insert(pageViewProductDailyBuilds)
+      .values(days.map((day) => ({ day, classifierVersion: 'v', builtAt: at(day) })));
+
+    const result = await runRetentionPrune(t.db, NOW, WINDOWS);
+
+    expect(result.tables.find((x) => x.table === 'page_view_product_daily')).toMatchObject({
+      cutoff: `${PV_CUTOFF_DAY}T00:00:00.000Z`,
+      rowsDeleted: 2,
+      truncated: false,
+    });
+    const survivors = await t.db
+      .select({ day: pageViewProductDaily.day })
+      .from(pageViewProductDaily);
+    expect(survivors.map((r) => r.day).sort()).toEqual([PV_CUTOFF_DAY, TODAY]);
+    // The ledger is bookkeeping and is never pruned.
+    expect(await t.db.select().from(pageViewProductDailyBuilds)).toHaveLength(4);
+    const [audit] = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'retention.pruned'));
+    expect(audit?.metadata).toEqual({
+      rowsDeleted: 2,
+      tables: [
+        {
+          table: 'page_view_product_daily',
+          cutoff: `${PV_CUTOFF_DAY}T00:00:00.000Z`,
+          rowsDeleted: 2,
+        },
+      ],
+    });
+  });
+
+  it('a snapshot gap stops the page_view_product_daily prune too', async () => {
+    await t.db.insert(products).values({ id: 'p-1', slug: 'p-1', name: 'P1' });
+    await t.db.insert(pageViewProductDaily).values({
+      day: PV_LAST_PRUNED_DAY,
+      productId: 'p-1',
+      human: 1,
+      ownerVisit: 0,
+      trafficClass: 'unresolved',
+      views: 1,
+    });
+    await seedPageViews([PV_LAST_PRUNED_DAY]); // no snapshot for the day: the run skips
+
+    const result = await runRetentionPrune(t.db, NOW, WINDOWS);
+
+    expect(result.status).toBe('skipped');
+    expect(await t.db.select().from(pageViewProductDaily)).toHaveLength(1);
   });
 
   it('chunks a user_activity_daily prune by rowid, counting exactly', async () => {

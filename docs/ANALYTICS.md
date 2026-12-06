@@ -1040,6 +1040,26 @@ and `runbooks/legal.md` "Prove an acceptance was not edited" gives the steps for
 `aeci.acceptance_chain.timestamp_failed`, and the `acceptance-chain` row on `/admin/system`. Runbook
 "Acceptance chain export" in `docs/runbooks/alerts.md`.
 
+## 11f. The per-product daily rollup
+
+**Answer first.** The 07:00 home-stats ranking of "Most viewed" and trending reads closed days from
+`page_view_product_daily`, a daily count per attributed product (AECI-2262, `DATABASE_SCHEMA.md` §9.18).
+Only the partial first day and today come from raw `page_views`. The numbers are the same as the raw
+read on the same data. A spec proves it. The refresh after a catalog write reads neither table: it
+re-hydrates the stored ranking (AECI-2379).
+
+**What it holds.** Views per day, product, `human`, `owner_visit` and traffic class, for rows that pass
+`NOT_INTERNAL`. No visitor identifier, no path and no network. It adds no personal data. It is pruned at
+400 days with the raw rows.
+
+**When it changes.** The 00:45 `traffic-classify` run rebuilds the 32 closed days ending yesterday. A
+classification backfill rebuilds each day it classifies. Between rebuilds, a late row and a new
+operator anchor reach the raw read first and the rollup the next night.
+
+**What still reads raw.** The per-day series, the digest, the `/admin/traffic` panels and vendor
+performance (AECI-2262's later slices). Distinct visitors and the ASN and country filters stay live
+reads bounded to the window (Chris, 2026-11-29).
+
 ## 12. Related
 
 - [`OBSERVABILITY.md`](./OBSERVABILITY.md) — logs, metrics, alerts, the metric

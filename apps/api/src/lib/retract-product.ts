@@ -237,6 +237,10 @@ export const PRODUCT_FK_HANDLING: Readonly<Record<string, FkOutcome>> = {
   'sync_service_pair_vetoes.connector_product_id': 'fk-action',
   'sync_service_pair_vetoes.product_a_id': 'fk-action',
   'sync_service_pair_vetoes.product_b_id': 'fk-action',
+  // AECI-2262 (0148): the derived per-product daily view counts. The raw rows are
+  // detached above, so the views leave the product. The CASCADE does the same to the
+  // rollup, which is rebuildable and holds nothing to tombstone.
+  'page_view_product_daily.product_id': 'fk-action',
 };
 
 /** Every FK into a table this lane DELETEs from (other than `products` itself),

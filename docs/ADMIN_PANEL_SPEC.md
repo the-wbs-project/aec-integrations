@@ -4145,6 +4145,8 @@ The one code change riding along: `apps/api/src/routes/account.ts`'s `db.update(
 | `user_activity_daily` | 400 days | `USER_ACTIVITY_RETENTION_DAYS` | AECI-1208 |
 | `ownership_sync_deliveries` | 400 days | `OWNERSHIP_SYNC_DELIVERIES_RETENTION_DAYS` | AECI-1418 |
 | `page_view_classifications` | `page_views`' window, none of its own | none | AECI-1345 |
+| `page_view_product_daily` | `page_views`' cutoff day, none of its own | none | AECI-2262 |
+| `page_view_product_daily_builds` | indefinite | none | AECI-2262 |
 | `metrics_daily` | indefinite | none | AECI-581 |
 | `vendor_activity_daily` | indefinite | none | AECI-1210 |
 | `page_views_archive_days` | indefinite | none | AECI-1228 |
@@ -4175,6 +4177,13 @@ views, in one batch and in that order. The cascade never does the work. The repo
 own `tables[]` entry before `page_views`, with `page_views`' cutoff and truncation. It adds no audit
 row of its own, so the run still writes ONE `retention.pruned` row. The metric
 `aeci.retention.rows_deleted` carries a `table:page_view_classifications` series.
+
+`page_view_product_daily` (`DATABASE_SCHEMA.md` §9.18, AECI-2262) is the per-product daily rollup
+of `page_views`. It has no window of its own either: the `WindowedTable` type excludes it, and it is
+cut at `page_views`' cutoff day, so a rollup day goes in the same run as its raw rows (Chris,
+2026-11-29). It pages the implicit `rowid` like `user_activity_daily`, and it reports its own
+`tables[]` entry after `page_views`. A snapshot or archive gap stops it with the rest of the run. Its
+build ledger, `page_view_product_daily_builds`, is one row a day and is never pruned.
 
 `user_activity_daily` is the per-user daily activity log (`DATABASE_SCHEMA.md` §9.11). It keeps
 400 days, about 13 months, which is what the privacy policy promises. Erasure deletes a user's

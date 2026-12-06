@@ -414,7 +414,7 @@ never exempt.
 Exempt (derived, log-class, ledger and service-log writes):
 
 `acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
-`notification_sends` · `ownership_sync_deliveries` · `page_view_classifications` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
+`notification_sends` · `ownership_sync_deliveries` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
 `recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
 count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
@@ -699,3 +699,34 @@ run's `job_runs.detail.bing.sitemap` is their record, as for Google.
 
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1, `ADMIN_PANEL_SPEC.md` §5.24.10 rule 1 and
 `DATABASE_SCHEMA.md` §9.3.
+
+## Amendment 2026-12-06: the per-product daily page-view rollup (AECI-2262)
+
+Nothing above is reversed, and no new class is added. `page_view_product_daily` and its ledger
+`page_view_product_daily_builds` (`DATABASE_SCHEMA.md` §9.18) are derived and pass the three-part
+test the way `stats_cache` does.
+
+**The tables.** One rollup row per closed UTC day, attributed product and population cell, holding a
+view count. One ledger row per built day. Both are written only by
+`apps/api/src/lib/page-view-product-daily.ts`, which the `traffic-classify` job calls after it
+classifies a day.
+
+**Why it is exempt.** (a) Every row is computed from `page_views` and `page_view_classifications`,
+already in D1. (b) Like `stats_cache`, it backs a public number: the home "Most viewed" row reads it
+through `home-stats.ts`. It qualifies for the reason `stats_cache` does. It is a cache of a
+computation over data that is itself exempt log-class data, and it adds no decision of its own.
+(c) Re-running the build reproduces it exactly. `page-view-product-daily.spec.ts` proves the rollup
+read equals the raw read on the same data.
+
+**The rebuild's delete is not a retention delete.** A build deletes one day's rows and inserts them
+again from `page_views` in the same `db.batch`. Nothing it removes is lost, because the same batch
+re-derives it. So it writes no `retention.pruned` row. The **retention** delete is different: the
+03:00 prune removes rollup days before `page_views`' cutoff day, and that rides the run's one
+`retention.pruned` row like every other pruned table. The ledger is never deleted.
+
+**What would end the exemption.** If any code reads the rollup to decide a person's access, a
+vendor's standing or a paid placement, it is no longer a cache of reporting. The same holds if an
+operator edits a row through the app. Either would audit in the same `db.batch`.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables, `CODE_REVIEW_EXEMPTIONS.md`
+EX-002 names the writer, and the consolidated list in the 2026-10-29 amendment carries them.

@@ -19,6 +19,7 @@ import {
   metricsDaily,
   notificationPreferences,
   pageViewClassifications,
+  pageViewProductDailyBuilds,
   pageViews,
   pageViewsArchiveDays,
   planChangeSnapshots,
@@ -1592,6 +1593,12 @@ describe('traffic classify (AECI-1345): cron → queue → consumer', () => {
       constants: { SPA_FOLLOWUP_WINDOW_MINUTES: 30 },
     });
     expect((run?.detail as { fingerprint: string }).fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    // AECI-2262: the per-product rollup is rebuilt for the 32 days ending the classified day.
+    expect(run?.detail).toMatchObject({
+      productDailyRollup: { from: '2026-08-31', through: '2026-10-01', days: 32 },
+    });
+    const builds = await t.db.select().from(pageViewProductDailyBuilds);
+    expect(builds).toHaveLength(32);
     expect(ack).toHaveBeenCalledTimes(1);
     expect(retry).not.toHaveBeenCalled();
   });
@@ -2215,7 +2222,11 @@ describe('traffic classify backfill (AECI-1444): one day per invocation, chained
       rowsWritten: 1,
       backfill: true,
       through: '2026-10-02',
+      // AECI-2262: a backfill rebuilds only the day it classified.
+      productDailyRollup: { from: '2026-10-01', through: '2026-10-01', days: 1 },
     });
+    const builds = await t.db.select().from(pageViewProductDailyBuilds);
+    expect(builds.map((b) => b.day)).toEqual(['2026-10-01']);
     expect(ack).toHaveBeenCalledTimes(1);
     expect(retry).not.toHaveBeenCalled();
   });

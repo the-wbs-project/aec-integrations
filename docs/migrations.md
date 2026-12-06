@@ -577,6 +577,12 @@ edge table now deletes every report and detaches every veto, so carry both. They
 `integration_field_challenges.field` value would have been a CHECK change on a cascade child. `d1.spec.ts` pins
 all three child lists.
 
+**`products` gained a derived cascade child on 2026-12-06.** AECI-2262's `0148_page_view_product_daily.sql`
+added `page_view_product_daily` (`DATABASE_SCHEMA.md` §9.18) and its ledger, two plain `CREATE TABLE`s. Its
+`product_id` is `ON DELETE CASCADE`, so a recreate of `products` empties it. Nothing is lost for good: the
+rollup is rebuilt from `page_views`. The nightly `traffic-classify` run restores the last 32 days. Older days
+come back through the traffic classification backfill, which rebuilds each day it touches.
+
 **The contest table itself was rebuilt on 2026-09-23, safely.** AECI-1092's `0050_rainy_puma.sql` rebuilt `integration_field_challenges` to give it a second, nullable anchor (`evidenced_pair_id`) and a sum-form exactly-one CHECK. That is `0032`'s safe case: nothing holds an FK into the contest table, so its DROP fires nothing. The generated file still needed four hand edits: the D1 pragma, an explicit-column copy (the generated `INSERT … SELECT` read the new column from the old table), and the two column-level protest CHECKs from `0047`, which drizzle-kit cannot see and dropped. The copy also carries AECI-989's `owner_seat_lapsed_at` (main's `0048`) on both sides, so a stamped contest keeps its stamp. `src/test/migration-0050.spec.ts` guards all of it, and `d1.spec.ts` now pins the contest table's empty child list. The rebuild also made the contest table a leaf cascade child of `connector_evidenced_pairs`, so the next recreate of that table must carry contests as well as `claims` → `attestations`. `d1.spec.ts` pins that list too.
 
 **`reviews` gained its first cascade child on 2026-10-02.** AECI-1175's `0058_last_typhoid_mary.sql` added `review_responses.review_id` with `ON DELETE CASCADE`, for vendor replies to reviews. The next recreate of `reviews` in drizzle-kit's generated order would delete every reply, so it needs a carry table. `d1.spec.ts` pins the list, and pins `review_responses` itself as childless.

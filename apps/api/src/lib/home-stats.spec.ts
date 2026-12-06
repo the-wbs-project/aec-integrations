@@ -937,7 +937,9 @@ function recordStatements(): string[] {
 }
 
 describe('runHomeStats scopes (AECI-2379)', () => {
-  const readsPageViews = (statement: string) => /"page_views"|\bpage_views\b/.test(statement);
+  // AECI-2262: the daily rollup is page-view data too, so the catalog scope must not read it.
+  const readsPageViews = (statement: string) =>
+    /"page_views"|\bpage_views\b|\bpage_view_product_daily/.test(statement);
 
   /** `n` views of `productId`, each a person to both populations. */
   async function seedHumanViews(productId: string, n: number): Promise<void> {
@@ -1050,12 +1052,14 @@ describe('popular_products population plan (AECI-2379)', () => {
   it('seeks the classification day index per day and class, and reads page_views by id', async () => {
     const recorded = recordStatements();
     await computePopularProducts(t.db, NOW);
-    const statement = recorded.find((s) => s.includes('popular_days'));
+    // No rollup day is built here, so the whole window is one raw segment (AECI-2262).
+    const statement = recorded.find((s) => s.includes('population_days'));
     expect(statement).toBeDefined();
     const n = (statement!.match(/\?/g) ?? []).length;
-    // Five for the population, the rest for NOT_INTERNAL, the floor and the limit:
-    // a fixed count, whatever the window.
-    expect(n).toBe(15);
+    // One for the segment start, five for the population, the rest for NOT_INTERNAL:
+    // a fixed count, whatever the window. The floor and the limit are applied after
+    // the rollup and raw parts are summed (AECI-2262), so they bind nothing here.
+    expect(n).toBe(13);
     const plan = (
       t.raw
         .prepare(`EXPLAIN QUERY PLAN ${statement!}`)

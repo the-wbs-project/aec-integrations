@@ -1488,6 +1488,9 @@ describe('connector lane (AECI-714)', () => {
       ['integrations', 'source_product_id', 'CASCADE'],
       ['integrations', 'target_product_id', 'CASCADE'],
       ['licenses', 'assigned_product_id', 'SET NULL'],
+      // AECI-2262 (0148): the derived daily rollup. A recreate empties it; the nightly
+      // run and the classification backfill rebuild it from `page_views`.
+      ['page_view_product_daily', 'product_id', 'CASCADE'],
       ['page_views', 'pair_product_a_id', 'NO ACTION'],
       ['page_views', 'pair_product_b_id', 'NO ACTION'],
       ['page_views', 'product_id', 'NO ACTION'],

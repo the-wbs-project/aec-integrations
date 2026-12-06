@@ -434,7 +434,9 @@ describe('page-view pair columns never count — the §13.5 complement (AECI-929
     expect(read('src/db/schema.ts')).toContain("text('pair_product_a_id')");
     expect(read('src/db/schema.ts')).toContain("text('pair_product_b_id')");
     expect(read('src/lib/product-attributed-views.ts')).toMatch(PAIR_COLUMN);
-    expect(homeStats).toContain('productAttributedViews');
+    // Since AECI-2262 home stats reach the helper through the daily rollup's reader.
+    expect(homeStats).toContain('countProductViewsSince');
+    expect(read('src/lib/page-view-product-daily.ts')).toContain('productAttributedViews');
   });
 });
 
