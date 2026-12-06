@@ -709,6 +709,10 @@ jobs:
         run: pnpm --filter @aeci/web exec playwright install --with-deps chromium
       - if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: pnpm --filter @aeci/web exec playwright install-deps chromium
+      # AECI-2054: Noto Serif, Android's serif, so `e2e/font-loading.spec.ts` can check the
+      # serif fallback faces on CI. Without a local serif face the spec skips its serif checks.
+      - name: Install Noto Serif for the font fallback guard
+        run: sudo apt-get install -y --no-install-recommends fonts-noto-core
       # Wire the shared-auth Supabase config into both local Workers before
       # dev:bound boots them. The app DB is local D1 (ADR 0016): dev:bound runs
       # `db:setup:local` to migrate + seed it, so NO DATABASE_URL is needed.
