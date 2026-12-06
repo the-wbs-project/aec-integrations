@@ -1025,12 +1025,27 @@ h1.aec-docs-title,
    floor; `min-height` pins it. */
 a.aec-chip,
 button.aec-chip {
+  position: relative;
   min-height: 1.5rem;
   cursor: pointer;
   transition:
     border-color var(--duration-fast) var(--ease-standard),
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
+}
+
+/* AECI-1896: a 44px target at the chip's own visual size. A link chip rests about 31px
+   tall, so an empty box above and below its padding box takes the target to 44px, the
+   redesign's floor for a control. `top` and `bottom` resolve against the chip's own
+   height, so the box grows by exactly what the chip lacks and never shrinks a taller
+   one. The lists that wrap link chips space their rows 14px apart (`gap-y-3.5`), so
+   one chip's box never reaches the next row's. A filter chip is 44px already. */
+a.aec-chip::after,
+button.aec-chip:not([aria-pressed])::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block: min(0px, calc((100% - 2.75rem) / 2));
 }
 
 a.aec-chip:hover,
@@ -1085,6 +1100,20 @@ button.aec-chip:focus-visible {
     color: HighlightText;
     forced-color-adjust: none;
   }
+}
+
+/* AECI-1896: the view toggles' buttons (`listing-view-toggle.ts`, the By category / One
+   list toggle) are 36px tall inside a 3px padding and a 1px edge. An empty box reaches
+   into that padding and edge, so each button's target is the toggle's full 44px height
+   while the inset pill keeps its look. */
+.aec-view-toggle-btn {
+  position: relative;
+}
+.aec-view-toggle-btn::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block: min(0px, calc((100% - 2.75rem) / 2));
 }
 
 /* The pressed view in the cards/table toggle (`listing-view-toggle.ts`, AECI-1793).

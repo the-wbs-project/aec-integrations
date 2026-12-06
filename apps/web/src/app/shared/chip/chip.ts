@@ -86,8 +86,10 @@ export type ConsoleChipTone =
  *     A selected one takes the Forest-soft wash, a Forest edge AND a tick, so
  *     selection is never colour alone (clash 5). `activated` fires on click.
  *
- * Interactive chips have a 24px minimum target (the rest height is about 31px)
- * and a 3px focus ring at 3px offset. In forced-colours mode a selected chip maps
+ * Interactive chips have a 44px target (AECI-1896): a filter chip is 44px tall, and a
+ * link chip draws at about 31px with an empty box that takes its target to 44px. A list
+ * that wraps link chips needs `gap-y-3.5` so the boxes of two rows never meet. Both have
+ * a 3px focus ring at 3px offset. In forced-colours mode a selected chip maps
  * to `Highlight` and `HighlightText`.
  *
  * Public chips never take Clay. The one exception is admin only: the console's

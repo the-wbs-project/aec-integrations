@@ -209,7 +209,7 @@ const FOCUS_RING =
               <aec-icon name="tag" decorative [size]="4" />
               <span i18n="@@products.detail.metadata.categories">Categories</span>
             </h2>
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap gap-x-2 gap-y-3.5">
               @for (c of p.categories; track c.slug) {
                 <aec-taxonomy-badge kind="category" icon="tag" [slug]="c.slug" [name]="c.name" />
               }

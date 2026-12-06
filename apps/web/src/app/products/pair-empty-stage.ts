@@ -221,7 +221,7 @@ const CARD_CATEGORIES = 2;
             </div>
           }
           @if (card.categories.length > 0) {
-            <div class="mt-3 flex flex-wrap gap-2 md:mt-4">
+            <div class="mt-3 flex flex-wrap gap-x-2 gap-y-3.5 md:mt-4">
               @for (c of card.categories; track c.slug) {
                 <aec-chip icon="tag" [link]="['/categories', c.slug]">{{ c.name }}</aec-chip>
               }

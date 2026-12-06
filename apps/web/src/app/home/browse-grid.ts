@@ -55,7 +55,7 @@ export type BrowseChipTerm = Pick<TaxonomyTermWithCount, 'slug' | 'name' | 'prod
         <ng-content />
 
         @if (terms().length > 0) {
-          <ul class="flex flex-wrap gap-2">
+          <ul class="flex flex-wrap gap-x-2 gap-y-3.5">
             @for (term of terms(); track term.slug) {
               <li>
                 <aec-taxonomy-badge
