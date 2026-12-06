@@ -85,7 +85,12 @@ import {
 import { textAsc } from './collation';
 import { displayOrderAsc } from './display-order';
 import { liveAttestationsWhere } from './drizzle-helpers';
-import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
+import {
+  countLiveEvidencedPairs,
+  countLiveIntegrations,
+  liveEvidencedPairWhere,
+  liveIntegrationWhere,
+} from './live-integration';
 
 // ─── Correlated-subquery identifiers ─────────────────────────────────────────
 
@@ -497,7 +502,8 @@ export async function claimCoverage(db: Db, sampleLimit: number): Promise<AdminC
     [evidencedRow],
     sampleRows,
   ] = await Promise.all([
-    db.select({ value: count() }).from(integrations).where(liveIntegrationWhere),
+    // The cheap live count (AECI-2393), the same number as `count(*)` under the live predicate.
+    countLiveIntegrations(db).then((value) => [{ value }]),
     // The generated anchor, not `integration_id` (AECI-721). After the migration 85
     // production claims are anchored on `connector_evidenced_pairs`, and counting
     // only the `integrations` side would report them as claimless — a coverage
@@ -534,7 +540,7 @@ export async function claimCoverage(db: Db, sampleLimit: number): Promise<AdminC
       .from(attestations)
       .where(liveAttestationsWhere),
     db.select({ value: count() }).from(attestations),
-    db.select({ value: count() }).from(connectorEvidencedPairs).where(liveEvidencedPairWhere),
+    countLiveEvidencedPairs(db).then((value) => [{ value }]),
     sampleLimit > 0
       ? db
           .select({
@@ -605,12 +611,13 @@ export async function catalogTotals(db: Db): Promise<{
 }> {
   const [[p], [i], [v], [c], [a], [ep]] = await Promise.all([
     db.select({ value: count() }).from(products),
-    // Live rows only, in both tables (AECI-1010, AECI-1091).
-    db.select({ value: count() }).from(integrations).where(liveIntegrationWhere),
+    // Live rows only, in both tables (AECI-1010, AECI-1091), via the cheap live count
+    // (AECI-2393): the same number as `count(*)` under the live predicate.
+    countLiveIntegrations(db).then((value) => [{ value }]),
     db.select({ value: count() }).from(vendors),
     db.select({ value: count() }).from(claims),
     db.select({ value: count() }).from(attestations),
-    db.select({ value: count() }).from(connectorEvidencedPairs).where(liveEvidencedPairWhere),
+    countLiveEvidencedPairs(db).then((value) => [{ value }]),
   ]);
   return {
     products: p?.value ?? 0,

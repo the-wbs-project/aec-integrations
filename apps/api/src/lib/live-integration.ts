@@ -27,10 +27,23 @@
 import { ApiErrorCode } from '@aeci/shared';
 import { liveEvidencedPairSql, liveIntegrationSql } from '@aeci/shared/live-integration';
 import { visibleProductSql } from '@aeci/shared/listing-visibility';
-import { eq, isNull, not, sql, type Column, type SQL } from 'drizzle-orm';
+import {
+  and,
+  count,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  not,
+  or,
+  sql,
+  type Column,
+  type SQL,
+  type SQLWrapper,
+} from 'drizzle-orm';
 
 import type { Db } from '../db/client';
-import { connectorEvidencedPairs, integrations } from '../db/schema';
+import { connectorEvidencedPairs, integrations, products } from '../db/schema';
 import { ApiError } from '../errors';
 import { noHiddenEndpointOn } from './listing-visibility';
 
@@ -110,6 +123,81 @@ export const liveEvidencedPairWhere: SQL = liveEvidencedPairOn(connectorEvidence
 
 /** Not live: the exact complement of {@link liveEvidencedPairWhere}. */
 export const notLiveEvidencedPairWhere: SQL = not(liveEvidencedPairWhere);
+
+/**
+ * The live row count of `integrations`, read in about one row per row (AECI-2393).
+ *
+ * `count(*) WHERE liveIntegrationWhere` probes `products` three times for every row,
+ * once per endpoint, so it read about six rows per integration (10,600 a run on
+ * production, 2026-12). This is the same number as one statement:
+ *
+ *   (not retired, not vetoed) − (not retired, not vetoed, with a hidden endpoint)
+ *
+ * The first part is one pass over the table. The second reads only the edges that
+ * touch a hidden product, through the endpoint indexes off `products_hidden_idx`.
+ * A NULL connector matches no hidden id in either form, as in the `NOT EXISTS`.
+ * `live-integration-count.spec.ts` proves the two forms agree and pins the plan.
+ */
+export async function countLiveIntegrations(db: Db): Promise<number> {
+  const notRetiredOrVetoed = and(isNull(integrations.retiredAt), isNull(integrations.vetoedAt));
+  return subtractCounts(
+    db,
+    db.select({ value: count() }).from(integrations).where(notRetiredOrVetoed),
+    db
+      .select({ value: count() })
+      .from(integrations)
+      .where(
+        and(
+          notRetiredOrVetoed,
+          or(
+            inArray(integrations.sourceProductId, hiddenProductIds(db)),
+            inArray(integrations.targetProductId, hiddenProductIds(db)),
+            inArray(integrations.poweredByProductId, hiddenProductIds(db)),
+          ),
+        ),
+      ),
+  );
+}
+
+/** {@link countLiveIntegrations} for `connector_evidenced_pairs`: the same count as
+ *  `count(*) WHERE liveEvidencedPairWhere`, at about one row per pair. */
+export async function countLiveEvidencedPairs(db: Db): Promise<number> {
+  const notRetiredOrVetoed = and(
+    isNull(connectorEvidencedPairs.retiredAt),
+    isNull(connectorEvidencedPairs.vetoedAt),
+  );
+  return subtractCounts(
+    db,
+    db.select({ value: count() }).from(connectorEvidencedPairs).where(notRetiredOrVetoed),
+    db
+      .select({ value: count() })
+      .from(connectorEvidencedPairs)
+      .where(
+        and(
+          notRetiredOrVetoed,
+          or(
+            inArray(connectorEvidencedPairs.productAId, hiddenProductIds(db)),
+            inArray(connectorEvidencedPairs.productBId, hiddenProductIds(db)),
+            inArray(connectorEvidencedPairs.connectorProductId, hiddenProductIds(db)),
+          ),
+        ),
+      ),
+  );
+}
+
+/** The hidden products' ids, read off the partial `products_hidden_idx`. */
+function hiddenProductIds(db: Db) {
+  return db.select({ id: products.id }).from(products).where(isNotNull(products.hiddenAt));
+}
+
+/** `all − touchingHidden` in ONE statement, so a write between two reads cannot
+ *  skew the difference. */
+async function subtractCounts(db: Db, all: SQLWrapper, touchingHidden: SQLWrapper) {
+  const [row] = await db.all<{ value: number }>(
+    sql`SELECT (${all}) - (${touchingHidden}) AS "value"`,
+  );
+  return Number(row?.value ?? 0);
+}
 
 /**
  * The public vendor `integration_count`: the vendor's REACH (AECI-1897, ruled
