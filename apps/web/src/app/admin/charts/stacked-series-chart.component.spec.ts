@@ -230,3 +230,24 @@ describe('StackedSeriesChart axis layout (AECI-2091)', () => {
     expect(dates.at(-1)!.className).not.toMatch(/hidden/);
   });
 });
+
+describe('StackedSeriesChart value labels (AECI-2386)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  it('hides crowded value labels on a narrow chart, keeping zero and the top', () => {
+    // Stack totals 700, 1,150 and 400, so the axis runs 0 to 1,200 in steps of 200.
+    const el = render([
+      { key: 'human', label: 'Human', slot: 1, values: [500, 1000, 300] },
+      { key: 'bot', label: 'Bot', slot: 2, values: [200, 150, 100] },
+    ]);
+    const grid = el.querySelector('figure > div.grid')!;
+    expect(grid.classList).toContain('@container');
+    const labels = [...grid.firstElementChild!.querySelectorAll<HTMLElement>('span')];
+    expect(labels).toHaveLength(7);
+    for (const label of labels) expect(label.classList).toContain('absolute');
+    expect(labels[0]!.className).not.toMatch(/hidden/);
+    expect(labels.at(-1)!.className).not.toMatch(/hidden/);
+    expect(labels[1]!.className).toContain('@min-2xs:@max-xs:hidden');
+    expect(labels.some((s) => s.className.includes('@min-xl:hidden'))).toBe(false);
+  });
+});

@@ -4519,6 +4519,18 @@ fit carries the class that hides it in that tier. The newest date shows at every
 every label is clamped inside the row so the newest is never cut off. All of it is pure code
 plus CSS, so the SSR HTML is the finished chart and the "no DOM measurement" rule holds.
 
+**6. Value labels thin on a short chart (AECI-2386).** The chart's height follows its width, so
+on a phone the plot is about 50 to 70px tall. Seven value labels, each with a 20px line box, would
+touch there. The chart's grid is a CSS size container. `valueLabels` in `axis.ts` works out, for
+each grid-width tier in `VALUE_LABEL_TIERS`, which labels sit at least 20px apart at the tier's
+narrowest width. A label that does not fit carries the class that hides it in that tier. Zero and
+the top tick show at every width. Between them every k-th tick shows, counting up from zero. A
+tick less than k steps below the top hides, so the gaps can be uneven: a 0 to 100% axis shows 0%,
+40% and 100% on a 390px phone. Gridlines always show. `niceTicks` is not asked for fewer steps,
+and from a 576px grid up every label shows, so the desktop scale is unchanged. The grid is also
+now the nearest container for the line chart's gap label in item 4. Its one caller, the SEO
+panel, is itself a container whose content box is the same width, so that label is unchanged.
+
 **Also shipped:** a hover crosshair/tooltip on the time-series charts, per the
 skill's default. It is `aria-hidden` (the data table carries the values) and its
 one `getBoundingClientRect` is inside a pointer handler — it feeds no geometry,
