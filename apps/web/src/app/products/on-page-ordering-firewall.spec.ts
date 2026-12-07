@@ -72,6 +72,7 @@ import {
   applyDeferCut,
   routeIntegrationLane,
   splitIntegrationLanes,
+  throughPlatformLanes,
 } from './connector-lane-grouping';
 import {
   ONE_LIST_PAGE_SIZE,
@@ -520,6 +521,52 @@ describe('on-page ordering firewall: product page integrations', () => {
         ),
         target,
       ).toEqual(baseline);
+    }
+  });
+
+  /**
+   * AECI-2407: the "Through {platform}" lane's Via groups. The same fixture, each row filed
+   * on its source, so the lane groups the connector rows exactly as the section does.
+   */
+  function throughOrder(rows: readonly ProductIntegrationItem[]) {
+    const shared = rows.map((row) => ({ ...row, filed_on: row.source }));
+    const lane = throughPlatformLanes(shared, rows[0]?.source.id ?? null);
+    return {
+      direct: lane.direct.map((r) => r.key),
+      via: lane.via.map((g) => ({ group: g.key, rows: g.rows.map((r) => r.key) })),
+    };
+  }
+
+  it('[surface:product-integrations-through-via-groups] groups as the Via lanes do: count, then connector name, unnamed last; rows A to Z', () => {
+    const lane = throughPlatformLanes(
+      baseSource.map((row) => ({ ...row, filed_on: row.source })),
+      baseSource[0]!.source.id,
+    );
+    expect(lane.via.length).toBeGreaterThan(1);
+    const counts = lane.via.map((g) => g.rows.length);
+    expect(counts).toEqual([...counts].sort((a, b) => b - a));
+    expect(lane.via.at(-1)!.connector === null || lane.via.every((g) => g.connector)).toBe(true);
+    for (const group of lane.via) {
+      const names = group.rows.map((r) => r.other.name);
+      expect(names).toEqual([...names].sort(compareText));
+    }
+  });
+
+  for (const dir of ['rising', 'falling'] as const) {
+    it(`[surface:product-integrations-through-via-groups] does not move when every payload field changes at once (${dir})`, () => {
+      expect(throughOrder(flipRows(baseSource, orderFields, dir))).toEqual(
+        throughOrder(baseSource),
+      );
+    });
+  }
+
+  it('[surface:product-integrations-through-via-groups] does not move when every paid input is loaded onto one group', () => {
+    const baselineThrough = throughOrder(baseSource);
+    for (const target of new Set(baseSource.map(groupOf))) {
+      const loaded = (row: ProductIntegrationItem) => groupOf(row) === target;
+      expect(throughOrder(loadOne(baseSource, filterSafeFields, loaded)), target).toEqual(
+        baselineThrough,
+      );
     }
   });
 

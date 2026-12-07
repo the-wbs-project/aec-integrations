@@ -7,6 +7,7 @@ import {
   countLaneUnderReview,
   routeIntegrationLane,
   splitIntegrationLanes,
+  throughPlatformLanes,
   throughPlatformRows,
   visibleAgreement,
 } from './connector-lane-grouping';
@@ -561,5 +562,75 @@ describe('throughPlatformRows', () => {
     expect(row!.filedOnSibling).toBeUndefined();
     expect(row!.mechanismKinds).toEqual(['iPaaS']);
     expect(row!.edgeCount).toBe(1);
+  });
+});
+
+describe('throughPlatformLanes (AECI-2407, ruled 2026-12-07)', () => {
+  const platform = link('keystone', 'Keystone');
+  const sibling = link('keystone-financials', 'Keystone Financials');
+  const sitecam = link('sitecam', 'SiteCam');
+  const fieldsnap = link('fieldsnap', 'FieldSnap');
+  const costledger = link('costledger', 'CostLedger');
+  const relay = link('relaysync', 'RelaySync');
+  const tally = link('tallybridge', 'TallyBridge');
+
+  const plainRow = {
+    ...edge({ source: sitecam, target: platform, data_object_slugs: ['photos'] }),
+    filed_on: platform,
+  };
+  const pair = (
+    from: ProductLink,
+    to: ProductLink,
+    connector: ProductLink,
+    filedOn: ProductLink,
+    slugs: string[],
+  ) => ({ ...edge({ source: from, target: to, via: connector, data_object_slugs: slugs }), filed_on: filedOn });
+  // Server order: partner name, then id.
+  const items = [
+    pair(costledger, platform, tally, platform, ['commitments']),
+    pair(platform, fieldsnap, relay, platform, ['photos']),
+    plainRow,
+    pair(sitecam, sibling, relay, sibling, ['photos']),
+    pair(platform, sitecam, relay, platform, ['photos']),
+  ];
+  const lane = throughPlatformLanes(items, platform.id);
+
+  it('keeps the plain rows first, flat, in the server order', () => {
+    expect(lane.direct.map((r) => r.integration.id)).toEqual([plainRow.id]);
+  });
+
+  it('groups pairs by connector as the Via lanes do: row count, then name', () => {
+    expect(lane.via.map((g) => g.connector?.slug)).toEqual(['relaysync', 'tallybridge']);
+    expect(lane.via[0]!.rows.map((r) => r.other.slug)).toEqual([
+      'fieldsnap',
+      'sitecam',
+      'sitecam',
+    ]);
+    expect(lane.rowCount).toBe(5);
+  });
+
+  it('never collapses two records’ rows to one partner, and marks the sibling’s', () => {
+    const sitecamRows = lane.via[0]!.rows.filter((r) => r.other.slug === 'sitecam');
+    expect(sitecamRows.map((r) => r.filedOn?.slug).sort()).toEqual([
+      'keystone',
+      'keystone-financials',
+    ]);
+    expect(sitecamRows.every((r) => r.edgeCount === 1)).toBe(true);
+    expect(sitecamRows.map((r) => r.filedOnSibling?.slug ?? null).sort()).toEqual([
+      'keystone-financials',
+      null,
+    ]);
+  });
+
+  it('frames a pair filed on the target side on its record', () => {
+    const cost = lane.via[1]!.rows[0]!;
+    expect(cost.other.slug).toBe('costledger');
+    expect(cost.filedOn?.slug).toBe('keystone');
+  });
+
+  it('track keys are unique and never collide with the section’s own lanes', () => {
+    const keys = [...lane.direct, ...lane.via.flatMap((g) => g.rows)].map((r) => r.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys.every((k) => k.startsWith('through'))).toBe(true);
   });
 });

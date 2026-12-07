@@ -6,7 +6,7 @@
 import type { ProductIntegrationItem, ProductLink, SharedIntegrationItem } from '@aeci/shared';
 import { describe, expect, it } from 'vitest';
 
-import { matchPlatformSharedRows, sharedRowPartner } from './platform-shared-rows';
+import { matchPlatformSharedRows, rowConnectorId, sharedRowPartner } from './platform-shared-rows';
 
 const link = (id: string, name = id): ProductLink => ({ id, name, slug: id, logo_url: null });
 
@@ -101,6 +101,85 @@ describe('matchPlatformSharedRows', () => {
       ],
     });
     expect(shown.map((r) => r.id)).toEqual(['1', '2']);
+  });
+
+  describe('connector rows (ruled by Chris on 2026-12-07, AECI-2407)', () => {
+    const partner = link('x', 'Partner');
+    const C1 = link('c1', 'Connector One');
+    const C2 = link('c2', 'Connector Two');
+    const viaPair = (id: string, from: ProductLink, to: ProductLink, connector: ProductLink) => ({
+      ...item(id, from, to, ['photos']),
+      mechanism_kind: null,
+      via: connector,
+    });
+    const sharedPair = (id: string, connector: ProductLink) =>
+      ({ ...viaPair(id, PLATFORM, partner, connector), filed_on: PLATFORM }) as SharedIntegrationItem;
+
+    it("is hidden by the module's own row to the same partner through the same connector", () => {
+      const { shown, hidden } = matchPlatformSharedRows({
+        ...base,
+        directRows: [viaPair('d1', MODULE, partner, C1)],
+        candidates: [sharedPair('1', C1)],
+      });
+      expect(shown).toEqual([]);
+      expect(hidden.map((h) => [h.row.id, h.hiddenByIntegrationId])).toEqual([['1', 'd1']]);
+    });
+
+    it("is not hidden by the module's native row to the same partner", () => {
+      const { shown, hidden } = matchPlatformSharedRows({
+        ...base,
+        directRows: [item('d1', MODULE, partner, [])],
+        candidates: [sharedPair('1', C1)],
+      });
+      expect(shown.map((r) => r.id)).toEqual(['1']);
+      expect(hidden).toEqual([]);
+    });
+
+    it("is not hidden by the module's row to the same partner through another connector", () => {
+      const { shown } = matchPlatformSharedRows({
+        ...base,
+        directRows: [viaPair('d1', MODULE, partner, C2)],
+        candidates: [sharedPair('1', C1)],
+      });
+      expect(shown.map((r) => r.id)).toEqual(['1']);
+    });
+
+    it("reads a connector-powered integrations row's connector as the page groups it", () => {
+      // A row still in `integrations` powered by a third product groups under it (§13.2(b)).
+      const poweredOwn = {
+        ...item('d1', MODULE, partner, []),
+        powered_by_product: C1,
+      } as ProductIntegrationItem;
+      const { hidden } = matchPlatformSharedRows({
+        ...base,
+        directRows: [poweredOwn],
+        candidates: [sharedPair('1', C1)],
+      });
+      expect(hidden.map((h) => h.hiddenByIntegrationId)).toEqual(['d1']);
+    });
+
+    it('a plain row is still hidden by any own row to the partner, a Via row included', () => {
+      const { hidden } = matchPlatformSharedRows({
+        ...base,
+        directRows: [viaPair('d1', MODULE, partner, C1)],
+        candidates: [shared('1', PLATFORM, partner, ['photos'])],
+      });
+      expect(hidden.map((h) => h.hiddenByIntegrationId)).toEqual(['d1']);
+    });
+
+    it('a Convention A row is a plain row: its powering product is an endpoint', () => {
+      const conventionA = {
+        ...shared('1', PLATFORM, C1, ['photos']),
+        powered_by_product: C1,
+      } as SharedIntegrationItem;
+      expect(rowConnectorId(conventionA)).toBeNull();
+      const { hidden } = matchPlatformSharedRows({
+        ...base,
+        directRows: [item('d1', MODULE, C1, [])],
+        candidates: [conventionA],
+      });
+      expect(hidden.map((h) => h.hiddenByIntegrationId)).toEqual(['d1']);
+    });
   });
 
   it('reads the partner relative to the filed-on record, whichever side it is', () => {

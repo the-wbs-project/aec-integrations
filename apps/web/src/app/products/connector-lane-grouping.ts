@@ -242,6 +242,19 @@ function seed(
 }
 
 /**
+ * How {@link splitIntegrationLanes} keys what it builds. The defaults are the page's own
+ * Integrations section. The "Through {platform}" lane (AECI-2407) passes a prefix, so its
+ * track keys never collide with the section's, and collapses per filed-on record and
+ * partner, so a collapsed row never mixes two pair pages.
+ */
+export interface SplitOptions {
+  /** Prepended to every row key. Default `''`. */
+  readonly keyPrefix?: string;
+  /** The identity a Via group collapses on. Default: the partner's slug (§13.3). */
+  readonly collapseKey?: (integration: ProductIntegrationItem, other: ProductLink) => string;
+}
+
+/**
  * Split a product's endpoint edges into the direct lane and the "Via {connector}"
  * groups (§13.3).
  *
@@ -254,7 +267,10 @@ function seed(
 export function splitIntegrationLanes(
   asSource: readonly ProductIntegrationItem[],
   asTarget: readonly ProductIntegrationItem[],
+  options: SplitOptions = {},
 ): IntegrationLaneView {
+  const keyPrefix = options.keyPrefix ?? '';
+  const collapseKey = options.collapseKey ?? ((_: ProductIntegrationItem, other: ProductLink) => other.slug);
   const direct: MutableRow[] = [];
   // Keyed by connector slug; `''` is §13.2(c)'s unnamed bucket.
   const groups = new Map<
@@ -266,7 +282,7 @@ export function splitIntegrationLanes(
     const route = routeIntegrationLane(integration);
     if (route.lane === 'direct') {
       // One row per edge — the direct lane does NOT collapse (§13.3).
-      direct.push(seed(integration, other, 'direct'));
+      direct.push(seed(integration, other, `${keyPrefix}direct`));
       return;
     }
     const groupKey = route.connector?.slug ?? '';
@@ -275,9 +291,10 @@ export function splitIntegrationLanes(
       group = { connector: route.connector, rows: new Map() };
       groups.set(groupKey, group);
     }
-    const existing = group.rows.get(other.slug);
+    const rowKey = collapseKey(integration, other);
+    const existing = group.rows.get(rowKey);
     if (!existing) {
-      group.rows.set(other.slug, seed(integration, other, `via:${groupKey}`));
+      group.rows.set(rowKey, seed(integration, other, `${keyPrefix}via:${groupKey}`));
       return;
     }
     // Collapse: one row per (connector, partner).
@@ -327,10 +344,11 @@ export function splitIntegrationLanes(
  * endpoint that is not `filed_on`, and `context_direction` already reads from it. A row
  * filed on a sibling carries `filedOnSibling`, so it can say where it lives.
  *
- * No row is routed through {@link routeIntegrationLane}. A connector endpoint row
- * (Convention A, AECI-2406: "Procore → DataBlend", powered by DataBlend) is one flat row
- * whose partner is the connector, as on the platform's own Direct lane. It never becomes
- * a "Via" group, so it never reads "Via DataBlend → DataBlend".
+ * {@link throughPlatformLanes} hands it only the rows {@link routeIntegrationLane} lists
+ * flat. A connector endpoint row (Convention A, AECI-2406: "Procore → DataBlend", powered
+ * by DataBlend) is one of them: one flat row whose partner is the connector, as on the
+ * platform's own Direct lane. It never becomes a "Via" group, so it never reads
+ * "Via DataBlend → DataBlend".
  *
  * Not part of {@link IntegrationLaneView}: the lane is outside the §13.3 lane sum, the
  * "Showing n of m" line and every count (§14.10, §14.11).
@@ -349,6 +367,66 @@ export function throughPlatformRows(
       ...(platformId !== null && filedOn.id !== platformId ? { filedOnSibling: filedOn } : {}),
     };
   });
+}
+
+/**
+ * Split the "Through {platform}" lane (AECI-2407, ruled by Chris on 2026-12-07, §14.10)
+ * into the same {@link IntegrationLaneView} the section's own lanes use, so the reader's
+ * filter (`filterIntegrationLanes`) narrows it with no second filter:
+ *
+ *   - `direct`: the rows the lane lists flat, first, in the server's order (partner name,
+ *     then id), as before AECI-2407;
+ *   - `via`: one "Via {connector}" sub-group per connector, built and ordered as the
+ *     section's Via groups are: row count, then connector name, the unnamed group last;
+ *     rows A to Z by partner name, then edge name, then id;
+ *   - `rowCount`: the rows of both, the lane card's count.
+ *
+ * Each row is routed by {@link routeIntegrationLane}, the rule the section's own lanes
+ * use (the Same-Behavior Rule). A row it lists flat, a connector endpoint row
+ * (Convention A) among them, stays in {@link throughPlatformRows}, in the server's order,
+ * as before. A row it routes to a connector, a connector-delivered pair or an `iPaaS` row
+ * with no connector, goes through {@link splitIntegrationLanes}, the same grouping the
+ * section's Via lanes use. Every row is framed on the record it is filed on, so the
+ * partner is the endpoint that is not `filed_on`, and the collapse key adds the filed-on
+ * record: two records' rows to one partner stay two rows, each with its own pair page.
+ */
+export function throughPlatformLanes(
+  items: readonly SharedIntegrationItem[],
+  platformId: string | null,
+): IntegrationLaneView {
+  const flat: SharedIntegrationItem[] = [];
+  const asSource: SharedIntegrationItem[] = [];
+  const asTarget: SharedIntegrationItem[] = [];
+  for (const item of items) {
+    if (routeIntegrationLane(item).lane === 'direct') flat.push(item);
+    else if (item.source.id === item.filed_on.id) asSource.push(item);
+    else asTarget.push(item);
+  }
+  const split = splitIntegrationLanes(asSource, asTarget, {
+    keyPrefix: 'through-',
+    collapseKey: (integration, other) =>
+      `${(integration as SharedIntegrationItem).filed_on.slug}::${other.slug}`,
+  });
+  const via = split.via.map((group) => ({
+    ...group,
+    rows: group.rows.map((row) => withFiledOn(row, platformId)),
+  }));
+  const direct = throughPlatformRows(flat, platformId);
+  return {
+    direct,
+    via,
+    rowCount: direct.length + via.reduce((n, g) => n + g.rows.length, 0),
+  };
+}
+
+/** A grouped Through row with its filed-on record, as {@link throughPlatformRows} sets it. */
+function withFiledOn(row: IntegrationLaneRow, platformId: string | null): IntegrationLaneRow {
+  const filedOn = (row.integration as SharedIntegrationItem).filed_on;
+  return {
+    ...row,
+    filedOn,
+    ...(platformId !== null && filedOn.id !== platformId ? { filedOnSibling: filedOn } : {}),
+  };
 }
 
 /**

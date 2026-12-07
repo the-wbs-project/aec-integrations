@@ -75,7 +75,12 @@ async function read(productId: string, query = '') {
   return { status: res.status, body };
 }
 
-const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+/** The `integrations` rows of a list. AECI-2407's connector-delivered pairs carry `via`. */
+const ids = (rows: { id: string; via?: unknown }[]) => rows.filter((r) => !r.via).map((r) => r.id);
+/** Every row of a list, both tables. */
+const allIds = (rows: { id: string }[]) => rows.map((r) => r.id);
+/** The `integrations` rows of a list, whole. */
+const plain = <T extends { via?: unknown }>(rows: T[]) => rows.filter((r) => !r.via);
 
 describe('the lane and the hidden rows (§14.7b)', () => {
   it('returns the lane as the public page shows it, and nothing hidden', async () => {
@@ -84,7 +89,7 @@ describe('the lane and the hidden rows (§14.7b)', () => {
     const parsed = VendorSharedIntegrationsResponseSchema.parse(body);
     expect(parsed.platform?.slug).toBe('fixture-keystone');
     expect(ids(parsed.shown)).toEqual([CLOSEOUT_ROW, SITECAM_ROW]);
-    expect(parsed.hidden).toEqual([]);
+    expect(ids(parsed.hidden)).toEqual([]);
     expect(parsed.preview).toBeNull();
     const sitecam = parsed.shown.find((r) => r.id === SITECAM_ROW)!;
     expect(sitecam.filed_on.slug).toBe('fixture-keystone');
@@ -101,7 +106,7 @@ describe('the lane and the hidden rows (§14.7b)', () => {
     });
     const { body } = await read(QUALITY);
     expect(ids(body.shown)).toEqual([CLOSEOUT_ROW]);
-    expect(body.hidden).toEqual([
+    expect(plain(body.hidden)).toEqual([
       expect.objectContaining({
         id: SITECAM_ROW,
         filed_on: expect.objectContaining({ slug: 'fixture-keystone' }),
@@ -153,7 +158,7 @@ describe('a direct row in the connector lane hides a shared row too (§14.8 step
 
     const { body } = await read(QUALITY);
     expect(ids(body.shown)).toEqual([CLOSEOUT_ROW]);
-    expect(body.hidden).toEqual([
+    expect(plain(body.hidden)).toEqual([
       expect.objectContaining({ id: SITECAM_ROW, hidden_by_integration_id: id(2391) }),
     ]);
 
@@ -163,7 +168,7 @@ describe('a direct row in the connector lane hides a shared row too (§14.8 step
       handler: createProductDetailHandler(t.factory),
     }).request('/api/products/fixture-keystone-quality', {}, TEST_ENV, fakeExecutionContext());
     const detail = ProductDetailSchema.parse(await res.json());
-    expect(detail.integrations_through_platform.map((r) => r.id)).toEqual(ids(body.shown));
+    expect(allIds(detail.integrations_through_platform)).toEqual(allIds(body.shown));
   });
 });
 
@@ -254,6 +259,81 @@ describe('connector endpoint rows (Convention A, AECI-2406)', () => {
       handler: createProductDetailHandler(t.factory),
     }).request('/api/products/fixture-keystone-financials', {}, TEST_ENV, fakeExecutionContext());
     const detail = ProductDetailSchema.parse(await res.json());
-    expect(detail.integrations_through_platform.map((r) => r.id)).toEqual(ids(body.shown));
+    expect(allIds(detail.integrations_through_platform)).toEqual(allIds(body.shown));
+  });
+});
+
+describe('connector-delivered pairs (AECI-2407)', () => {
+  const FINANCIALS = id(2312);
+  const RELAYSYNC = id(2313);
+  const TALLYBRIDGE = id(2314);
+  const PUNCHPRO_PAIR = id(2403);
+  const QUALITY_PUNCHPRO_PAIR = id(2404);
+  const FIELDSNAP_PAIR = id(2405);
+  const COSTLEDGER_PAIR = id(2406);
+  const FINANCIALS_SITECAM_PAIR = id(2408);
+  const LEDGERLINE_TALLY_PAIR = id(2400);
+
+  it('names the connector of a shown pair, and null on a plain row', async () => {
+    const parsed = VendorSharedIntegrationsResponseSchema.parse((await read(QUALITY)).body);
+    expect(allIds(parsed.shown)).toEqual([
+      CLOSEOUT_ROW,
+      FIELDSNAP_PAIR,
+      SITECAM_ROW,
+      FINANCIALS_SITECAM_PAIR,
+    ]);
+    const byId = (rowId: string) => parsed.shown.find((r) => r.id === rowId)!;
+    expect(byId(FIELDSNAP_PAIR).via).toEqual({
+      id: RELAYSYNC,
+      slug: 'fixture-relaysync',
+      name: 'Zz RelaySync',
+    });
+    expect(byId(FINANCIALS_SITECAM_PAIR).filed_on.slug).toBe('fixture-keystone-financials');
+    expect(byId(SITECAM_ROW).via).toBeNull();
+  });
+
+  it("warns on a pair the module's own pair through the same connector hid, naming it", async () => {
+    const parsed = VendorSharedIntegrationsResponseSchema.parse((await read(QUALITY)).body);
+    expect(parsed.hidden).toEqual([
+      expect.objectContaining({
+        id: PUNCHPRO_PAIR,
+        partner: expect.objectContaining({ slug: 'fixture-punchpro' }),
+        via: expect.objectContaining({ id: TALLYBRIDGE, name: 'Zz TallyBridge' }),
+        hidden_by_integration_id: QUALITY_PUNCHPRO_PAIR,
+      }),
+    ]);
+  });
+
+  it('agrees with the public page on both modules', async () => {
+    for (const [productId, slug] of [
+      [QUALITY, 'fixture-keystone-quality'],
+      [FINANCIALS, 'fixture-keystone-financials'],
+    ] as const) {
+      const { body } = await read(productId);
+      const res = await buildAppWithHandler({
+        method: 'get',
+        path: '/api/products/:slug',
+        handler: createProductDetailHandler(t.factory),
+      }).request(`/api/products/${slug}`, {}, TEST_ENV, fakeExecutionContext());
+      const detail = ProductDetailSchema.parse(await res.json());
+      expect(allIds(detail.integrations_through_platform)).toEqual(allIds(body.shown));
+    }
+  });
+
+  it('previews a pair a staged list would add, with its connector', async () => {
+    // Commitments on Quality & Safety brings CostLedger by RelaySync (on Keystone) and by
+    // TallyBridge (on Financials), and the plain LinkMesh rows on Keystone and Financials.
+    const { body } = await read(QUALITY, '?data_object_slugs=photos,punch-lists,commitments');
+    const added = VendorSharedIntegrationsResponseSchema.parse(body).preview!.added;
+    expect(allIds(added)).toEqual([COSTLEDGER_PAIR, id(2407), id(2339), id(2360)]);
+    expect(added.map((r) => r.via?.slug ?? null)).toEqual([
+      'fixture-relaysync',
+      'fixture-tallybridge',
+      null,
+      null,
+    ]);
+    // Budgets brings LedgerLine ERP by TallyBridge, beside the plain rows.
+    const budgets = await read(QUALITY, '?data_object_slugs=photos,punch-lists,budgets');
+    expect(allIds(budgets.body.preview.added)).toContain(LEDGERLINE_TALLY_PAIR);
   });
 });

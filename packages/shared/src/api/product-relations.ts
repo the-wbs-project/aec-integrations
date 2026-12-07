@@ -113,11 +113,20 @@ export const VendorSharedRowSchema = z.object({
   name: z.string().min(1),
   filed_on: VendorRelatedProductSchema,
   partner: VendorRelatedProductSchema,
+  /**
+   * AECI-2407: the connector the row runs through, as the public page groups it under
+   * "Via {connector}". `null` on a plain row. Defaulted, so an older payload parses.
+   */
+  via: VendorRelatedProductSchema.nullable().default(null),
   data_objects: z.array(DataObjectTermRefSchema),
 });
 export type VendorSharedRow = z.infer<typeof VendorSharedRowSchema>;
 
-/** A row ruling 10 hid, with the module's own row to the same partner that hid it. */
+/**
+ * A row §14.8 step 7 hid, with the module's own row that hid it: a row to the same
+ * partner for a plain row, a row to the same partner through the same connector for a
+ * connector row (AECI-2407).
+ */
 export const VendorHiddenSharedRowSchema = VendorSharedRowSchema.extend({
   /** The id of the module's direct row (either delivered-tier table). Its partner is
    *  this row's partner, and it is filed on the module. */
