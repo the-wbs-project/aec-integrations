@@ -253,3 +253,30 @@ describe('LineChart axis layout (AECI-2091)', () => {
     // The clamped `left` is pinned in `axis.spec.ts`. jsdom drops a `clamp()` value.
   });
 });
+
+describe('LineChart value labels (AECI-2386)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  it('hides crowded value labels on a narrow chart, keeping zero and the top', () => {
+    const el = render({ series: [series([0, 300, 600, 900, 1150, 800])] });
+    const grid = el.querySelector('figure > div.grid')!;
+    expect(grid.classList).toContain('@container');
+    const labels = [...grid.firstElementChild!.querySelectorAll<HTMLElement>('span')];
+    expect(labels.map((s) => s.textContent?.trim())).toEqual([
+      '0',
+      '200',
+      '400',
+      '600',
+      '800',
+      '1,000',
+      '1,200',
+    ]);
+    // The static classes survive the [class] binding.
+    for (const label of labels) expect(label.classList).toContain('absolute');
+    expect(labels[0]!.className).not.toMatch(/hidden/);
+    expect(labels.at(-1)!.className).not.toMatch(/hidden/);
+    expect(labels[1]!.className).toContain('@min-2xs:@max-xs:hidden');
+    // Every label shows on a desktop-width chart.
+    expect(labels.some((s) => s.className.includes('@min-xl:hidden'))).toBe(false);
+  });
+});

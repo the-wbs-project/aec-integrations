@@ -258,6 +258,105 @@ export function categoryLabels(
   });
 }
 
+// ─── Value labels on a short chart (AECI-2386) ──────────────────────────────
+//
+// The chart's height follows its width (`viewBox` 720×220, `height: auto`). On
+// a phone the plot is about 50 to 70px tall, so seven value labels sit about 8
+// to 11px apart. Each one is 20px tall, so they touch. The fix works like the
+// date row. Pure code works out which labels fit at each tier's narrowest
+// width. Each label carries the container-query classes that hide it where it
+// does not fit. The chart's grid is the `@container`, so the tiers are grid
+// widths. Gridlines stay at every width. Only labels hide, and `niceTicks` keeps
+// every step, so the desktop scale is unchanged.
+
+/** The line box of a 12px (`text-t-12`) value label. `--text-t-12--line-height`
+ *  is 1.25rem. Two labels whose centres are this far apart do not touch. */
+export const VALUE_LABEL_PX = 20;
+
+/** The part of the grid's width that is not the SVG: the 2.5rem value-axis
+ *  column plus the `gap-x-2` gutter, in `line-chart.ts` and
+ *  `stacked-series-chart.ts`. */
+export const VALUE_AXIS_PX = 48;
+
+/**
+ * Container-width tiers for the value labels, narrowest first. The container is
+ * the chart's grid, so `minPx` is a grid width. The SVG is `VALUE_AXIS_PX`
+ * narrower. The floor tier is worked out at 208px, the same 160px plot
+ * `LABEL_TIERS` starts at. The admin grid at a 320px viewport is 222px, so the
+ * floor has room to spare. From 36rem (576px) up,
+ * the plot is at least 147px tall. That holds the eight labels `niceTicks` can
+ * return at 20px apart, so a desktop chart hides nothing.
+ *
+ * The class strings are written out in full so Tailwind's scanner finds them.
+ */
+export const VALUE_LABEL_TIERS: ReadonlyArray<{ minPx: number; hide: string }> = [
+  { minPx: 208, hide: '@max-3xs:hidden' },
+  { minPx: 256, hide: '@min-3xs:@max-2xs:hidden' },
+  { minPx: 288, hide: '@min-2xs:@max-xs:hidden' },
+  { minPx: 320, hide: '@min-xs:@max-sm:hidden' },
+  { minPx: 384, hide: '@min-sm:@max-md:hidden' },
+  { minPx: 448, hide: '@min-md:@max-lg:hidden' },
+  { minPx: 512, hide: '@min-lg:@max-xl:hidden' },
+  { minPx: 576, hide: '@min-xl:hidden' },
+];
+
+/** A value label ready to render. */
+export interface ValueLabel {
+  value: number;
+  /** CSS `top`, as a percentage of the SVG's height. */
+  pct: number;
+  /** Container-query classes that hide it where it would touch a neighbour.
+   *  Empty when it shows at every width. */
+  hide: string;
+}
+
+/**
+ * The value labels that fit when the ticks sit at `positionsPx`, as indices
+ * into the ticks. Positions are rendered px, in tick order, zero first.
+ *
+ * Zero and the top tick are always kept. Between them, every k-th tick counting
+ * up from zero is kept, for the smallest k at which no two kept labels are
+ * closer than `VALUE_LABEL_PX`. A k-th tick less than k steps below the top is
+ * dropped, so the last gap is never the smallest. When zero and the top do not
+ * fit together, the top alone is kept, because it names the scale.
+ */
+export function fittingValueTicks(positionsPx: readonly number[]): number[] {
+  const n = positionsPx.length;
+  if (n <= 1) return positionsPx.map((_, i) => i);
+  const top = n - 1;
+  const fits = (kept: readonly number[]) =>
+    kept.every(
+      (i, j) => j === 0 || Math.abs(positionsPx[i]! - positionsPx[kept[j - 1]!]!) >= VALUE_LABEL_PX,
+    );
+  for (let k = 1; k < n; k++) {
+    const kept = positionsPx
+      .map((_, i) => i)
+      .filter((i) => i === top || (i % k === 0 && top - i >= k));
+    if (fits(kept)) return kept;
+  }
+  return [top];
+}
+
+/**
+ * The value axis's labels, each with the classes that hide it in the tiers
+ * where it would touch a neighbour. Pure, so the SSR HTML is the finished axis.
+ */
+export function valueLabels(axis: Pick<TimeAxis, 'box' | 'ticks'>): ValueLabel[] {
+  const { box, ticks } = axis;
+  const shown = VALUE_LABEL_TIERS.map((tier) => {
+    // The SVG scales uniformly, so one user unit is this many px at the tier.
+    const scale = box.width > 0 ? Math.max(0, tier.minPx - VALUE_AXIS_PX) / box.width : 0;
+    return new Set(fittingValueTicks(ticks.map((tick) => tick.y * scale)));
+  });
+  return ticks.map((tick, i) => ({
+    value: tick.value,
+    pct: tick.pct,
+    hide: VALUE_LABEL_TIERS.filter((_, t) => !shown[t]!.has(i))
+      .map((tier) => tier.hide)
+      .join(' '),
+  }));
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
