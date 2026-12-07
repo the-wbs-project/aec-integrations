@@ -1310,7 +1310,7 @@ Defined in `vitest.config.ts` `coverage.exclude`.
   "devDependencies": {
     "vitest": "^4.1.12",
     "@vitest/coverage-v8": "^4.1.12",
-    "@playwright/test": "^1.64.1",
+    "@playwright/test": "1.64.1",
     "@axe-core/playwright": "^4.10.2",
     "@lhci/cli": "^0.16.1"
   }
@@ -1321,9 +1321,16 @@ Every workspace package runs the same Vitest major. `apps/web` has no `*.integra
 yet, so it does not install `miniflare` (AECI-1933). Add `miniflare` as a dev dependency with
 the first spec that uses the §6.2 pattern.
 
-Playwright has a floor. CI runs on the `ubuntu-26.04` runner image, and Playwright supports Ubuntu
-26.04 from 1.61. Below that, `playwright install --with-deps chromium` fails and the e2e lane never
-starts (AECI-1383). Do not pin `@playwright/test` below 1.61.
+Playwright is pinned to an exact version, with no `^`. CI installs no browser. The E2E shards,
+the accessibility nightly and the legal PDF job run inside the official image
+`mcr.microsoft.com/playwright:v<version>-resolute`, which ships the Chromium build and system
+packages for that version (AECI-2372). The image tag must equal the version above.
+`scripts/playwright-image-pin.test.mjs` fails the unit lane when it does not. To bump Playwright,
+change the version here and in `apps/web/package.json`, run `pnpm install`, and change the tag in
+`deploy.yml`, `a11y-nightly.yml` and `legal-pdf.yml`. `CICD_PLAN.md` §3.1 has the reason.
+
+Playwright has a floor. CI runs on Ubuntu 26.04 (`resolute`), and Playwright supports it from
+1.61. No image exists for it below that (AECI-1383). Do not pin `@playwright/test` below 1.61.
 
 ### 16.2 Scripts
 
