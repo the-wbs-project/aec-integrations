@@ -275,7 +275,9 @@ describe('MailingListSignup', () => {
     expect(el.querySelector(FORM_STATUS)?.textContent?.trim()).toBe('');
   });
 
-  it('reports an already-listed email (created: false) distinctly and fires no signup event', async () => {
+  // AECI-2426: the band never says an address is already listed. Even an older API's
+  // `created: false` shows the usual confirmation.
+  it('shows the usual confirmation for any successful answer, even created: false', async () => {
     const { fixture, el, httpMock, analytics } = setup();
     typeEmail(fixture, 'dupe@example.com');
     await settle();
@@ -287,9 +289,9 @@ describe('MailingListSignup', () => {
       .flush({ created: false }, { status: 200, statusText: 'OK' });
     await settle();
     fixture.detectChanges();
-    expect(el.querySelector(FORM_STATUS)?.textContent).toContain('already on the list');
-    // AECI-326: re-submitting an existing email is not a new signup.
-    expect(analytics.mailingListSignup).not.toHaveBeenCalled();
+    expect(el.querySelector(FORM_STATUS)?.textContent).toContain("You're on the list");
+    expect(el.textContent).not.toContain('already on the list');
+    expect(analytics.mailingListSignup).toHaveBeenCalledTimes(1);
   });
 
   it('shows a retryable error notice and keeps submit enabled when the POST fails', async () => {

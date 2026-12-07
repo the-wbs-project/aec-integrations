@@ -21,7 +21,9 @@ interface SubscribeModel {
   found_via_detail: string;
 }
 
-type SubscribeStatus = 'idle' | 'subscribed' | 'exists' | 'error';
+/** No "already on the list" state: the API answers every signup alike so it never
+ *  reveals who is on the list (AECI-2426). */
+type SubscribeStatus = 'idle' | 'subscribed' | 'error';
 
 /**
  * The shared mailing-list signup band (AECI-327). Extracted from the former home
@@ -179,18 +181,6 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'exists' | 'error';
                     >
                   </p>
                 }
-                @case ('exists') {
-                  <p
-                    class="aec-notice-neutral mt-4 flex items-start gap-2 rounded-panel border bg-(--accent-warm) px-4 py-3 text-sm font-semibold text-(--text-primary)"
-                  >
-                    <span class="flex h-5 shrink-0 items-center">
-                      <aec-icon name="info" decorative [size]="4" />
-                    </span>
-                    <span i18n="@@mailing-list-signup.status.exists"
-                      >You're already on the list.</span
-                    >
-                  </p>
-                }
                 @case ('error') {
                   <p
                     class="aec-notice-error mt-4 flex items-start gap-2 rounded-panel border bg-(--surface-base) px-4 py-3 text-sm font-semibold text-(--status-error)"
@@ -295,21 +285,19 @@ export class MailingListSignup {
       onInvalid: (f) => f.email().focusBoundControl(),
       action: async (f) => {
         try {
-          const result = await this.api.subscribe(this.buildSubscribe(f().value()));
+          await this.api.subscribe(this.buildSubscribe(f().value()));
           // Keep the entered email in the field. Clearing it to '' would leave the
           // still-touched field invalid, re-firing the "enter a valid email" error
           // right next to the success message. The confirmed button + live region
           // carry the result; onEmailEdit resets the state if the address changes.
-          this.status.set(result.created ? 'subscribed' : 'exists');
-          if (result.created) {
-            // Track the conversion (AECI-326). Consent-gated + fire-and-forget: it
-            // no-ops without consent and never throws into the submit. Only a genuine
-            // new signup counts — an already-listed email (created:false) is not.
-            this.analytics.mailingListSignup({
-              source: this.source(),
-              found_via: f().value().found_via || null,
-            });
-          }
+          this.status.set('subscribed');
+          // Track the conversion (AECI-326). Consent-gated + fire-and-forget: it
+          // no-ops without consent and never throws into the submit. Since AECI-2426
+          // the API answers a repeat signup like a new one, so a repeat counts too.
+          this.analytics.mailingListSignup({
+            source: this.source(),
+            found_via: f().value().found_via || null,
+          });
         } catch {
           // Retryable notice, not a ValidationError (which would disable submit).
           this.status.set('error');
