@@ -1,5 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, ElementRef, computed, input, signal, viewChild } from '@angular/core';
+import { RouterLink } from '@angular/router';
 
 import type {
   ContextDirection,
@@ -79,6 +80,11 @@ import { ProductIntegrationCards } from './product-integration-cards';
 import { ProductIntegrationGroups } from './product-integration-groups';
 import { ProductIntegrationOneList } from './product-integration-one-list';
 import { ProductIntegrationsTable } from './product-integrations-table';
+import {
+  RELATION_HELP_LINK_CLASS,
+  RELATION_HELP_PATH,
+  RELATION_HELP_THROUGH_FRAGMENT,
+} from './product-relation-help';
 
 /**
  * The endpoint `#integrations` section of the product detail page.
@@ -216,6 +222,7 @@ import { ProductIntegrationsTable } from './product-integrations-table';
     ProductIntegrationOneList,
     ProductIntegrationsTable,
     RequestTrigger,
+    RouterLink,
   ],
   template: `
     @if (zero(); as p) {
@@ -919,7 +926,9 @@ import { ProductIntegrationsTable } from './product-integrations-table';
          not in the "Showing n of m" line, the facts card, the wheel or the meta
          description. The filter panel narrows it like every other lane (ruled
          2026-12-03), and it hides when no row passes. Every row is rendered: the lane is
-         short, so it takes no defer cut. -->
+         short, so it takes no defer cut. AECI-2380: the panel opens with one help line,
+         because a row here is a match on data type, not a confirmed integration, and the
+         help page is where that is explained. -->
     <ng-template #throughLane>
       @if (platform(); as pl) {
         @if (filteredThrough().length > 0) {
@@ -936,6 +945,20 @@ import { ProductIntegrationsTable } from './product-integrations-table';
             (toggled)="toggle('integrations-through')"
             data-testid="integrations-through"
           >
+            <p
+              class="border-b border-(--border-default) px-4 py-3 text-t-13 leading-normal text-pretty text-(--text-secondary) md:px-6"
+              data-testid="integrations-through-help"
+              i18n="@@products.detail.body.integrations.through.help"
+            >
+              These rows match a type of data {{ productName() }} holds. They are not confirmed for
+              {{ productName() }} itself. Read
+              <a
+                [routerLink]="relationHelpPath"
+                [fragment]="relationHelpThroughFragment"
+                [class]="relationHelpLinkClass"
+                >how these rows are chosen</a
+              >.
+            </p>
             @if (view() === 'cards') {
               <aec-product-integration-cards
                 class="p-4 md:p-6"
@@ -1014,6 +1037,11 @@ export class ProductIntegrationsSection {
    * names (`module_of`). Both default to empty, so a caller without them renders no lane.
    */
   readonly through = input<readonly SharedIntegrationItem[]>([]);
+
+  /** AECI-2380: the Through lane's help line points at the help page's "Through" heading. */
+  protected readonly relationHelpPath = RELATION_HELP_PATH;
+  protected readonly relationHelpThroughFragment = RELATION_HELP_THROUGH_FRAGMENT;
+  protected readonly relationHelpLinkClass = RELATION_HELP_LINK_CLASS;
   readonly platform = input<ProductListItem | null>(null);
 
   /** The lane's rows, each framed relative to the record it is filed on. */

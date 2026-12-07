@@ -3555,6 +3555,26 @@ unchanged. Built in `aec-figure` (`through` input) and `product-facts-card.ts`.
 - **The section renders when only the lane has rows.** The "has integrations content" predicate in
   `apps/web/src/app/products/product-detail.ts` gains the lane.
 - **Copy.** Every string goes through `i18n` or `$localize`. Light theme only.
+- **The lane opens with a help line (AECI-2380).** The first thing in the card's panel is one
+  muted sentence: "These rows match a type of data {product} holds. They are not confirmed for
+  {product} itself. Read how these rows are chosen." The last words link the help page's
+  "Integrations "Through" a platform" heading, in the same tab, with the in-text link recipe
+  (`DESIGN.md`, the Link Treatment Rule). It never says "platform" in its words.
+
+**The help link on the four relations (AECI-2380).** "Built within", "Part of", "Products on
+{product}" and "Products built within {product}" each carry the same sentence: "Read how we link
+products." The last four words link the help page's "Two kinds of link, and one case we do not
+link" heading, in the same tab, with the in-text link recipe. One component draws it,
+`ProductRelationHelp` in `apps/web/src/app/products/product-relation-help.ts`, which also holds
+the page path and both fragments. Its spec fails when the page moves or a heading id changes.
+
+- On the two body sections the sentence ends the lead paragraph, in the lead's own type.
+- On the two facts-card groups it is a muted 13px line under the card. When both show, only "Part
+  of" carries it, so the sidebar shows the line once.
+- Anchor reference: the "Part of" card's own "See {platform}'s integrations." line, an in-text
+  link at the end of a muted help sentence. No new anchor site: Faire, as for the cards.
+- "Built within" takes the link too, so the four relations behave alike. Its card predates this
+  epic, and Chris may still rule it out.
 
 **The empty state.** A module may have no direct or Via rows while the lane has rows. Then the
 empty box reads one sentence in place of "No integrations recorded yet": "No integrations are
@@ -3671,7 +3691,7 @@ This addendum's PR edits no legal or help content.
 
 **As built (AECI-2346, 2026-12-03).** Every AECI-2346 row above is built, and the Terms of Service text is unchanged.
 
-- **The help page** is `/docs/getting-started/extensions-and-modules`, "Extensions, modules and shared integrations", a General page. It names Member as a kind we do not link, never as a live "Included in" label. It names no product as a module until AECI-2347 seeds the first links (Chris, 2026-12-03). No public surface links it yet: the product page has no help-link pattern (see below).
+- **The help page** is `/docs/getting-started/extensions-and-modules`, "Extensions, modules and shared integrations", a General page. It names Member as a kind we do not link, never as a live "Included in" label. It names no product as a module until AECI-2347 seeds the first links (Chris, 2026-12-03). Since AECI-2380 the public product page links it from "Built within", "Part of", "Products on", "Products built within" and the Through lane (§14.10).
 - **`/docs/trust/how-ranking-works` is version 1.3,** not a fold into 1.2, because 1.2 reached production on 2026-11-30. 1.3 states the order of the lane, of "Products on {product}" and of the "Data it holds" chips. It says the wheel and the long-list category groups leave out the lane, and that the data list never changes where a listing appears. 1.2's file is frozen by hash, which Chris approved on 2026-12-03.
 - **`/methodology`** gains the lane paragraph under "What we list", "Data it holds" as a caption group, and the data list beside the Free-plan edit list.
 - **`reading-an-integration-page`** describes the lane under "On a product's page".
@@ -3681,7 +3701,7 @@ This addendum's PR edits no legal or help content.
   product as part of another. The portal's Data tab links the page with the vendor guide's
   "Learn more" link (`aec-vendor-docs-link`).
 - **The vendor guide** gains "The data a product holds" on `editing-profile-and-products` and the Data tab on `your-dashboard`.
-- **No portal or public link to the help page.** The public product page has no help-link pattern to follow. The portal's `aec-vendor-docs-link` belongs on the Data tab, whose page AECI-2345 is still editing for §14.7b. Both are follow-ups.
+- **Links to the help page.** The portal's Data tab links it with `aec-vendor-docs-link` (AECI-2345). The public product page links it from the four relations and the Through lane (AECI-2380, §14.10).
 - **Named examples restored after seeding (AECI-2340, 2026-12-07).** AECI-2347 seeded the Procore and Autodesk Forma links, and production shows them. The sentences held back on 2026-12-03 are back, each checked against `/api/products/<slug>` first. The help page names Procore Quality & Safety and Autodesk Forma Takeoff as modules and "Through Procore" as a group title. `reading-an-integration-page`, `/methodology` and `editing-profile-and-products` say "such as a module of Procore". The help page's "Through" section gains a worked example: GCPay's integration with Procore matches Procore Project Financials on Change Orders and Invoices & Payments. It also gains a case that does not appear: DroneDeploy's integration with Procore moves only data Financials does not hold. No row count is stated, and neither Procore Pay nor Procore Analytics is named. `/docs/trust/how-ranking-works` is unchanged and stays at 1.3.
 
 ### 14.15 Scope today and known data state

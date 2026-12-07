@@ -78,7 +78,7 @@ describe('ProductBuiltWithin', () => {
     expect(section.querySelector('h2#built-within-title')!.textContent!.trim()).toBe(
       'Built within',
     );
-    const links = [...section.querySelectorAll('a')];
+    const links = [...section.querySelectorAll('li a')];
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/products/autodesk-revit']);
     expect(links[0]!.textContent).toContain('Autodesk Revit');
     expect(links[0]!.textContent).toContain('Autodesk');
@@ -91,6 +91,17 @@ describe('ProductBuiltWithin', () => {
     expect(cards).toHaveLength(2);
     expect(cards[0]!.querySelectorAll('a > span > span')).toHaveLength(1);
     expect(cards[1]!.querySelectorAll('a > span > span')).toHaveLength(2);
+  });
+
+  // AECI-2380: the link into the help page, as a muted line under the cards.
+  it('ends with a help line linking how products are linked', () => {
+    const el = setup([item('revit', 'Revit', 'Autodesk')], []);
+    const help = el.querySelector('[data-testid="built-within-help"]')!;
+
+    expect(help.textContent!.replace(/\s+/g, ' ').trim()).toBe('Read how we link products.');
+    expect(help.querySelector('a')!.getAttribute('href')).toBe(
+      '/docs/getting-started/extensions-and-modules#two-kinds-of-link-and-one-case-we-do-not-link',
+    );
   });
 });
 
@@ -115,6 +126,19 @@ describe('ProductExtensionsSection', () => {
 
     expect(lead).toContain('run inside Autodesk Revit');
     expect(lead).toContain('rather than connecting to it');
+  });
+
+  // AECI-2380: the lead ends with the link into the help page, in the sentence's type.
+  it('ends the lead with a link to how products are linked', () => {
+    const el = setup([], EXTENSIONS);
+    const lead = el.querySelector('#extensions [data-testid="extensions-lead"]')!;
+
+    expect(lead.textContent!.replace(/\s+/g, ' ').trim()).toMatch(
+      /rather than connecting to it\. Read how we link products\.$/,
+    );
+    expect(lead.querySelector('a')!.getAttribute('href')).toBe(
+      '/docs/getting-started/extensions-and-modules#two-kinds-of-link-and-one-case-we-do-not-link',
+    );
   });
 
   it('renders a tile per extension in the given order, linking each product page', () => {
