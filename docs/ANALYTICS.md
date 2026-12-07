@@ -48,7 +48,7 @@ events, and that is the one thing you must not do.
 ## 2. Never in a property
 
 **Record identifiers and shapes. Never contents.** A property is a
-permanently-retained, queryable, exportable string attached to a person. Treat
+long-retained, queryable, exportable string attached to a person. Treat
 every one as if it will be read by someone who should not have seen it, because
 eventually it will be.
 
@@ -399,6 +399,26 @@ retrofitted (§3.10).
   The same rule governs `posthogDistinctId` on logs (AECI-644) — emit it only
   where a genuine Supabase user id is in hand, and omit the attribute entirely
   otherwise.
+
+**How long PostHog keeps it (AECI-2384).** Read on 2026-12-06. The Privacy
+Policy's "Analytics and monitoring data" retention line names both periods.
+
+| Data | Period | Source |
+|---|---|---|
+| Product analytics events | 2 years | PostHog's pricing page: 1 year on free plans, 2 years on pay-as-you-go. Our billing page says we are on the Pay-as-you-go plan. |
+| Logs, including the audit forwards | 14 days | Our PostHog billing page: "Logs ingestion (14-day retention)". Custom retention is not bought. |
+
+The 2-year period depends on the Pay-as-you-go plan. The free plan makes it
+1 year. A plan change or a custom retention purchase is a trigger-map row in
+`docs/LEGAL_IMPACT_REVIEW.md` §3. `OBSERVABILITY.md` "How long PostHog keeps
+it" has the same table.
+
+**Erasure does not delete the person.** An operator deletes the person and events
+by hand (`docs/runbooks/account-requests.md` "Step C: PostHog"). Product analytics
+events otherwise remain for up to the period above. The account id survives erasure
+on the `account.deleted` audit row,
+which is how the operator finds the person. There is no API path: it would need
+a personal key in a Worker (ADR 0024). AECI-2240 revisits it.
 
 ## 9. Operator hygiene
 
