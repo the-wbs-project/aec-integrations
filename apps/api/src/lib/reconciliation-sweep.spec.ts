@@ -675,7 +675,7 @@ describe('runReconciliationSweep — non-production tier without LINEAR_API_KEY 
     await seedStuckRequest({ id: 'req-1', targetId: 'tgt-1', createdAt: minsAgo(65) });
   }
 
-  it('on staging without a key, skips the email but keeps the metric and the error log', async () => {
+  it('on staging without a key, skips the email, keeps the metric, and logs at info', async () => {
     await seedBandCrossingRow();
     const sendAlert = vi.fn(async () => 'sent' as const);
 
@@ -699,7 +699,7 @@ describe('runReconciliationSweep — non-production tier without LINEAR_API_KEY 
       expect.anything(),
       expect.anything(),
       expect.anything(),
-      expect.objectContaining({ level: 'error', request_ids: ['req-1'] }),
+      expect.objectContaining({ level: 'info', request_ids: ['req-1'] }),
     );
   });
 
@@ -728,6 +728,12 @@ describe('runReconciliationSweep — non-production tier without LINEAR_API_KEY 
 
     expect(sendAlert).toHaveBeenCalledTimes(1);
     expect(result.alerted).toBe(true);
+    expect(logToPosthog).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ level: 'error', request_ids: ['req-1'] }),
+    );
   });
 
   it('on production without a key, emails exactly as before', async () => {
@@ -742,5 +748,12 @@ describe('runReconciliationSweep — non-production tier without LINEAR_API_KEY 
 
     expect(sendAlert).toHaveBeenCalledTimes(1);
     expect(result.alerted).toBe(true);
+    // A missing key on production is a real failure, so the log stays an error.
+    expect(logToPosthog).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ level: 'error', request_ids: ['req-1'] }),
+    );
   });
 });

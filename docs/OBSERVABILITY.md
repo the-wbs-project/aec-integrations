@@ -925,7 +925,8 @@ so it never pollutes the error-rate denominator.
 > how production ran two months with no `LINEAR_API_KEY` and no signal anywhere (AECI-851). The
 > metric stays silent on purpose, but `createLinearIssueForRequest` now **returns**
 > `{ status:'failed', reason:'no_api_key' }`, and the §6.7 sweep puts that reason in its operator
-> email and in the `persistent_failure` error log's `reasons` array. So the cause is queryable in
+> email and in the `persistent_failure` log's `reasons` array. That log is `error`, except on a
+> non-production tier with no key, where every row is stuck by design and it is `info`. So the cause is queryable in
 > Logs even though it is absent from Metrics. Do not "fix" the gap by emitting a metric here.
 
 `aeci.linear.reconcile.*` (AECI-214, Phase 6.7) are the §6.7 reconciliation-sweep metrics — the
