@@ -37,6 +37,8 @@ interface Stub {
   scrolled: () => void;
   /** Fires a click, which reaches `window` before the link's default action. */
   click: () => void;
+  /** Runs the next animation frame's callbacks. */
+  frame: () => void;
 }
 
 /**
@@ -78,6 +80,7 @@ function stub(opts: {
   } as unknown as Document;
 
   const location = { hash: '' };
+  const frames: (() => void)[] = [];
   const listeners = new Map<string, (event: unknown) => void>();
   const fire = (type: string, event: unknown = {}) => listeners.get(type)?.(event);
   const window = {
@@ -87,6 +90,7 @@ function stub(opts: {
     location,
     getComputedStyle: () => ({ scrollMarginTop, scrollMarginLeft }),
     history: {} as History,
+    requestAnimationFrame: (callback: () => void) => frames.push(callback),
     addEventListener: (type: string, listener: (event: unknown) => void) => {
       listeners.set(type, listener);
     },
@@ -104,6 +108,7 @@ function stub(opts: {
     jumpTo: (y) => (window.scrollY = y),
     scrolled: () => fire('scroll'),
     click: () => fire('click'),
+    frame: () => frames.splice(0).forEach((callback) => callback()),
   };
 }
 
@@ -351,6 +356,28 @@ describe('ScrollMarginViewportScroller', () => {
       expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ left: 0, top: 300 }));
       scroller.scrollToPosition([0, 0]);
       expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 0, top: 0 }));
+    });
+
+    it('is restored again over two frames when Back comes soon after a jump', async () => {
+      // A cancelled glide's last compositor frame can land after the restore.
+      const { scroller, popstate, jumpTo, scrollTo, frame } = stub({ scrollY: 0 });
+
+      jumpTo(601);
+      popstate('#integrations');
+      await navigationStart(scroller);
+      popstate('', { navigationId: 1 });
+      await navigationStart(scroller);
+
+      scroller.scrollToPosition([0, 0]);
+      frame();
+      frame();
+      frame();
+
+      expect(scrollTo).toHaveBeenCalledTimes(3);
+      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 0, top: 0 }));
+      scroller.scrollToPosition([0, 50]);
+      frame();
+      expect(scrollTo).toHaveBeenCalledTimes(4);
     });
 
     it('is the live position on Back or Forward, which carry the router state', async () => {

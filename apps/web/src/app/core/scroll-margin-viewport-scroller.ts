@@ -63,7 +63,9 @@
  * instead skip that Back as the same URL, since the jump's navigation never
  * committed its URL. It then scrolls to the top, so `scrollToPosition` puts the
  * reader back at the position from before the jump. A glide still running when
- * Back comes is stopped by `InPageSmoothScroll`, not here.
+ * Back comes is stopped by `InPageSmoothScroll`. Its last compositor frame can
+ * still land after the router's restore, so a restore soon after a jump is applied
+ * again over the next two frames.
  *
  * Everything except `scrollToAnchor` mirrors `BrowserViewportScroller` exactly,
  * including the post-scroll `focus({ preventScroll: true })`. Two deliberate
@@ -109,6 +111,9 @@ export class ScrollMarginViewportScroller extends ViewportScroller {
   private lastPosition: [number, number];
   /** Where the reader was before a native fragment jump, until the router saves it (AECI-1849). */
   private preJump: { position: [number, number]; at: number; once?: true } | null = null;
+  /** When the last native jump, and a Back or Forward soon after one, came (AECI-1849). */
+  private jumpAt = 0;
+  private backAt = 0;
 
   constructor(
     private readonly document: Document,
@@ -123,13 +128,16 @@ export class ScrollMarginViewportScroller extends ViewportScroller {
     this.window.addEventListener('click', record, { capture: true, passive: true });
     this.window.addEventListener('popstate', (event: PopStateEvent) => {
       const hash = this.window.location.hash;
-      this.nativeFragment = { target: fragmentOf(hash), at: Date.now() };
+      const now = Date.now();
+      this.nativeFragment = { target: fragmentOf(hash), at: now };
       // No state means a new entry, so the browser jumped. A traversal carries the router's.
       if (event.state == null && hash) {
-        this.preJump = { position: this.lastPosition, at: Date.now() };
-      } else if (this.preJump) {
+        this.preJump = { position: this.lastPosition, at: now };
+        this.jumpAt = now;
+      } else {
+        this.backAt = now - this.jumpAt < NATIVE_FRAGMENT_WINDOW_MS ? now : 0;
         // A traversal before the router scrolled for the jump: its one save gets it too.
-        this.preJump.once = true;
+        if (this.preJump) this.preJump.once = true;
       }
     });
   }
@@ -168,7 +176,18 @@ export class ScrollMarginViewportScroller extends ViewportScroller {
       position = preJump.position;
     }
     this.preJump = null;
-    this.window.scrollTo({ ...options, left: position[0], top: position[1] });
+    const to = () => this.window.scrollTo({ ...options, left: position[0], top: position[1] });
+    to();
+    // A glide that Back cancelled still lands one more compositor frame after this
+    // scroll (measured: restore to 0, then 7px). So the restore is applied again
+    // over the next two frames, and stays the last write.
+    if (Date.now() - this.backAt < NATIVE_FRAGMENT_WINDOW_MS) {
+      this.backAt = 0;
+      this.window.requestAnimationFrame(() => {
+        to();
+        this.window.requestAnimationFrame(to);
+      });
+    }
   }
 
   /**
