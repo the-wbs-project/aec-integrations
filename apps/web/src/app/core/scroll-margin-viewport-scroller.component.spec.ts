@@ -26,8 +26,17 @@ interface Stub {
   scrollTo: ReturnType<typeof vi.fn>;
   focus: ReturnType<typeof vi.fn>;
   el: HTMLElement | null;
-  /** Fires the `popstate` the browser sends after a native fragment jump. */
-  popstate: (hash: string) => void;
+  /**
+   * Fires a `popstate`. With no `state` it is the one the browser sends after a
+   * native fragment jump. With the router's state it is a Back or Forward.
+   */
+  popstate: (hash: string, state?: unknown) => void;
+  /** Moves the page to `y` without an event, as a native jump does before its `scroll` event. */
+  jumpTo: (y: number) => void;
+  /** Fires a `scroll` event at the current position. */
+  scrolled: () => void;
+  /** Fires a click, which reaches `window` before the link's default action. */
+  click: () => void;
 }
 
 /**
@@ -69,7 +78,8 @@ function stub(opts: {
   } as unknown as Document;
 
   const location = { hash: '' };
-  let onPopstate: () => void = () => undefined;
+  const listeners = new Map<string, (event: unknown) => void>();
+  const fire = (type: string, event: unknown = {}) => listeners.get(type)?.(event);
   const window = {
     scrollX,
     scrollY,
@@ -77,20 +87,23 @@ function stub(opts: {
     location,
     getComputedStyle: () => ({ scrollMarginTop, scrollMarginLeft }),
     history: {} as History,
-    addEventListener: (type: string, listener: () => void) => {
-      if (type === 'popstate') onPopstate = listener;
+    addEventListener: (type: string, listener: (event: unknown) => void) => {
+      listeners.set(type, listener);
     },
-  } as unknown as Window;
+  } as unknown as { scrollY: number } & Window;
 
   return {
     scroller: new ScrollMarginViewportScroller(document, window),
     scrollTo,
     focus,
     el,
-    popstate: (hash) => {
+    popstate: (hash, state = null) => {
       location.hash = hash;
-      onPopstate();
+      fire('popstate', { state });
     },
+    jumpTo: (y) => (window.scrollY = y),
+    scrolled: () => fire('scroll'),
+    click: () => fire('click'),
   };
 }
 
@@ -246,6 +259,98 @@ describe('ScrollMarginViewportScroller', () => {
         scroller.scrollToAnchor('reviews');
 
         expect(scrollTo).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  // AECI-1849: the router saves the position for Back at the NavigationStart of the
+  // jump's own popstate navigation. An instant jump has already moved the page then.
+  describe('the position saved for Back across a native fragment jump', () => {
+    /** The router's NavigationStart: a task after the popstate. */
+    const navigationStart = async (scroller: ScrollMarginViewportScroller) => {
+      await Promise.resolve();
+      return scroller.getScrollPosition();
+    };
+
+    it('is where the reader was before an instant jump, not the section', async () => {
+      const { scroller, popstate, jumpTo } = stub({ scrollY: 0 });
+
+      jumpTo(601);
+      popstate('#integrations');
+
+      expect(await navigationStart(scroller)).toEqual([0, 0]);
+    });
+
+    it('is the position at the click, when the reader moved since the last scroll event', async () => {
+      const { scroller, popstate, jumpTo, click } = stub({ scrollY: 0 });
+
+      jumpTo(240);
+      click();
+      jumpTo(601);
+      popstate('#integrations');
+
+      expect(await navigationStart(scroller)).toEqual([0, 240]);
+    });
+
+    it('follows the reader through scroll events before the jump', async () => {
+      const { scroller, popstate, jumpTo, scrolled } = stub({ scrollY: 0 });
+
+      jumpTo(120);
+      scrolled();
+      jumpTo(601);
+      popstate('#integrations');
+
+      expect(await navigationStart(scroller)).toEqual([0, 120]);
+    });
+
+    it('is the same for every read in one NavigationStart, then live again', async () => {
+      // RouterScroller and PreStableScrollReset both read it in the same dispatch.
+      const { scroller, popstate, jumpTo } = stub({ scrollY: 0 });
+
+      jumpTo(601);
+      popstate('#integrations');
+      await Promise.resolve();
+
+      expect(scroller.getScrollPosition()).toEqual([0, 0]);
+      expect(scroller.getScrollPosition()).toEqual([0, 0]);
+      await Promise.resolve();
+      expect(scroller.getScrollPosition()).toEqual([0, 601]);
+    });
+
+    it('is the live position on Back or Forward, which carry the router state', async () => {
+      // Forward must later restore the section, so Back saves where the page is.
+      const { scroller, popstate, jumpTo } = stub({ scrollY: 601 });
+
+      jumpTo(0);
+      popstate('', { navigationId: 1 });
+      expect(await navigationStart(scroller)).toEqual([0, 0]);
+
+      jumpTo(601);
+      popstate('#integrations', { navigationId: 2 });
+      expect(await navigationStart(scroller)).toEqual([0, 601]);
+    });
+
+    it('is the live position when the popstate has no fragment', async () => {
+      const { scroller, popstate, jumpTo } = stub({ scrollY: 0 });
+
+      jumpTo(300);
+      popstate('');
+
+      expect(await navigationStart(scroller)).toEqual([0, 300]);
+    });
+
+    it('is the live position once the jump is stale', () => {
+      vi.useFakeTimers();
+      try {
+        const { scroller, popstate, jumpTo } = stub({ scrollY: 0 });
+
+        jumpTo(601);
+        popstate('#integrations');
+        vi.advanceTimersByTime(1000);
+
+        expect(scroller.getScrollPosition()).toEqual([0, 601]);
       } finally {
         vi.useRealTimers();
       }

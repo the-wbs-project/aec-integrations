@@ -46,6 +46,20 @@
  * after a reload) also reaches `scrollToAnchor` with a fresh `popstate`, and stays
  * where it is.
  *
+ * **Back after a native fragment jump returns to where the reader was
+ * (AECI-1849).** The router saves the position it will restore on Back at the
+ * `NavigationStart` of the jump's own `popstate` navigation. An instant jump (the
+ * skip link, or any section link under reduced motion) has already moved the page
+ * by then, so the router saved the section's offset, and Back landed on the section
+ * again. So this scroller remembers the position as of the last `scroll` event, and
+ * refreshes it on every click before the link's default action runs. A `popstate`
+ * with no history state is a new entry, a native fragment jump. A traversal (Back,
+ * Forward) carries the router's state. For a jump, the next `getScrollPosition()`
+ * reads return the position from before it, for as long as the reads of one
+ * `NavigationStart` dispatch last (`RouterScroller` and `PreStableScrollReset` both
+ * read there). A glide still running when Back comes is stopped by
+ * `InPageSmoothScroll`, not here.
+ *
  * Everything except `scrollToAnchor` mirrors `BrowserViewportScroller` exactly,
  * including the post-scroll `focus({ preventScroll: true })`. Two deliberate
  * omissions from the upstream implementation: it also walks shadow roots looking
@@ -76,21 +90,38 @@ function fragmentOf(hash: string): string {
   }
 }
 
-/** How long after `popstate` the router's follow-up scroll counts as a duplicate. */
+/**
+ * How long after `popstate` the router's follow-up scroll counts as a duplicate, and
+ * how long the position from before a native jump waits for the router to save it.
+ */
 const NATIVE_FRAGMENT_WINDOW_MS = 1000;
 
 export class ScrollMarginViewportScroller extends ViewportScroller {
   private offset: () => [number, number] = () => [0, 0];
   /** The fragment the browser last scrolled to on its own, until the router's follow-up. */
   private nativeFragment: { target: string; at: number } | null = null;
+  /** The position as of the last `scroll` event or click. A native jump has not moved it yet. */
+  private lastPosition: [number, number];
+  /** Where the reader was before a native fragment jump, until the router saves it (AECI-1849). */
+  private preJump: { position: [number, number]; at: number } | null = null;
 
   constructor(
     private readonly document: Document,
     private readonly window: Window,
   ) {
     super();
-    this.window.addEventListener('popstate', () => {
-      this.nativeFragment = { target: fragmentOf(this.window.location.hash), at: Date.now() };
+    this.lastPosition = this.livePosition();
+    const record = () => (this.lastPosition = this.livePosition());
+    // The jump's own `scroll` event comes after its `popstate`, at the next frame.
+    this.window.addEventListener('scroll', record, { passive: true });
+    // A click runs before the link's default action, so it reads the exact position.
+    this.window.addEventListener('click', record, { capture: true, passive: true });
+    this.window.addEventListener('popstate', (event: PopStateEvent) => {
+      const hash = this.window.location.hash;
+      this.nativeFragment = { target: fragmentOf(hash), at: Date.now() };
+      // No state means a new entry, so the browser jumped. A traversal carries the router's.
+      this.preJump =
+        event.state == null && hash ? { position: this.lastPosition, at: Date.now() } : null;
     });
   }
 
@@ -98,7 +129,24 @@ export class ScrollMarginViewportScroller extends ViewportScroller {
     this.offset = Array.isArray(offset) ? () => offset : offset;
   }
 
+  /**
+   * The live position, except in the `NavigationStart` of a native fragment jump.
+   * There it is the position from before the jump, which the router saves for Back
+   * (see the class doc). Every read in that one dispatch gets it, then it is cleared.
+   */
   getScrollPosition(): [number, number] {
+    const preJump = this.preJump;
+    if (preJump && Date.now() - preJump.at < NATIVE_FRAGMENT_WINDOW_MS) {
+      queueMicrotask(() => {
+        if (this.preJump === preJump) this.preJump = null;
+      });
+      return [...preJump.position];
+    }
+    this.preJump = null;
+    return this.livePosition();
+  }
+
+  private livePosition(): [number, number] {
     return [this.window.scrollX, this.window.scrollY];
   }
 

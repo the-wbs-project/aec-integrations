@@ -67,6 +67,13 @@
  * glide smoothly. Nothing re-applies a position afterwards: no timer, no frame
  * loop, no `setOffset`.
  *
+ * **So does Back or Forward, even to this same page (AECI-1849).** Back pressed
+ * mid-glide goes to the entry the jump left, on the same path. The router restored
+ * the position the reader left, and the glide then ran on and left the page
+ * mid-jump (measured: 46 to 89px). A `NavigationStart` that carries
+ * `restoredState` is a traversal, so it cancels the glide the same way. The jump's
+ * own `popstate` is a new entry with no state, so it never carries one.
+ *
  * Browser-only (a no-op on the server) and started once from the root component.
  * The listener is added in code, not in a template, so Angular's event replay
  * never sees it (`ANGULAR_STYLE_GUIDE.md`, event replay). A click made before
@@ -123,8 +130,13 @@ export class InPageSmoothScroll {
 
     this.document.addEventListener('click', this.onClick);
     // AECI-1907: a navigation to another page cancels a jump still in flight.
+    // AECI-1849: so does Back or Forward, even to this same page.
     const navigations = this.router.events.subscribe((event) => {
-      if (event instanceof NavigationStart && this.armed && this.leavesPage(event.url)) {
+      if (
+        event instanceof NavigationStart &&
+        this.armed &&
+        (this.leavesPage(event.url) || event.restoredState != null)
+      ) {
         this.cancel();
       }
     });
@@ -147,11 +159,11 @@ export class InPageSmoothScroll {
   }
 
   /**
-   * Stops a jump that is still gliding (AECI-1907). The class comes off, so no later
-   * scroll animates, and one instant scroll to the current position aborts the
-   * browser's smooth scroll. The router's scroll for the new page is then the last
-   * write. Without it the glide ran on into the new page, and the reset either glided
-   * or ended partway down.
+   * Stops a jump that is still gliding (AECI-1907, AECI-1849). The class comes off, so
+   * no later scroll animates, and one instant scroll to the current position aborts
+   * the browser's smooth scroll. The router's scroll for the new page, or its restore
+   * on Back, is then the last write. Without it the glide ran on, and the router's
+   * scroll either glided or ended partway down.
    */
   private cancel(): void {
     this.disarm();
