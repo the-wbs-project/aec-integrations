@@ -2203,7 +2203,9 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   2. **The subquery uses its own raw alias.** Drizzle re-aliases every Column inside a relation
      `where`, including a `products` column in a subquery. `noHiddenEndpointOn()` in
      `apps/api/src/lib/listing-visibility.ts` names `products` under a raw alias and interpolates
-     only the outer row's columns.
+     only the outer row's columns. Since AECI-2395 the subquery reads `products` through
+     `INDEXED BY products_hidden_idx`, so a visible endpoint costs no primary-key seek
+     (`DATABASE_SCHEMA.md` §4.2).
   3. **Probed tools take a third flag.** `liveIntegrationSqlIf(alias, hasRetiredColumn,
      hasHiddenColumn)` and `liveEvidencedPairSqlIf` require `hasHiddenColumn`, which probes
      `products.hidden_at` (migration `0113`). A tier without it degrades that clause to `1 = 1`.
