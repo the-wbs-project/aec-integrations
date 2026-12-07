@@ -2245,9 +2245,8 @@ and never calls GoTrue.
 ## One unresolved client above 5% of traffic
 
 **Signal:** the PostHog alert *"AECi — One unresolved client above 5% of yesterday's traffic"*
-(`observability/posthog/alerts.json` → `unresolved-client-share`, daily, AECI-2365). The 05:00
-analytics digest email carries the same alert in its subject and "Needs you" list until AECI-2390
-removes it there.
+(`observability/posthog/alerts.json` → `unresolved-client-share`, daily, AECI-2365). It is the
+only delivery. The 05:00 analytics digest email stopped carrying the alert in AECI-2390.
 
 **What it means:** one client the classifier could not explain made more than 5% of the prior UTC
 day's classified, non-internal views. The label column names the list that crossed:
@@ -2263,8 +2262,9 @@ at `/admin/system`: the `traffic-classify` and `analytics-digest` runs say which
 
 ### Triage
 
-Follow `docs/POST_LAUNCH_MONITORING.md` §3b "When the alert fires". Name the client with
-`ops:identify-traffic-client`, decide whether it is a crawler or a real audience, and record the
+The alert names the list, not the client. Find the client with the queries in
+`docs/POST_LAUNCH_MONITORING.md` §3b "Finding the client", using yesterday's UTC day. Then follow
+§3b "When the alert fires". Name the client with `ops:identify-traffic-client`, decide whether it is a crawler or a real audience, and record the
 finding on an issue. Nothing changes automatically. The alert fires each day until the share falls.
 
 ## IndexNow submissions refused

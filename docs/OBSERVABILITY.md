@@ -406,7 +406,7 @@ than a Worker metric.
 | `aeci.api.ratelimit` | count | `apps/api/src/rate-limit-middleware.ts` (`rateLimit()`, AECI-773 / ADR 0026) | `bucket` (token / write), `outcome` (limited / unconfigured), `key_source` (user / vendor / ip / absent) — one count per event, never per request. **Nothing at all is emitted on the allow path**, which is the hot path and where one `submitCount` would be one outbound connection (AECI-666). Deliberately **no `endpoint` tag**: it would multiply the series by the guarded-route count, and the paired `console.warn` already carries path and method — the same argument that dropped the raw `status` tag in AECI-642. Ceiling 2 × 2 × 4 = 16 series against the 1,000-series guardrail. Two readings that matter: **`outcome:unconfigured` on any deployed tier means that tier lost its binding and is limiting nothing**, and it is emitted **once per isolate**, so read it as presence/absence and NEVER as a rate; a rising `key_source:absent` on `bucket:token` means `cf-connecting-ip` stopped arriving and the anonymous limiter has collapsed to a single shared counter (still a limit, a far blunter one). This is the APP-layer series — `aeci.waf.ratelimit.blocked` above is the EDGE one, and they answer different questions (`docs/waf-rate-limits.md` §6.4) |
 | `aeci.waf.poll` | count | `apps/api/src/scheduled.ts` (`runWafMetricsJob`, hourly cron, AECI-262) | `trigger` (cron), `outcome` (ok / failed / skipped_no_creds) — one heartbeat per run; the always-emitted `outcome:ok` series is the cron-liveness signal |
 | `aeci.cron.no_handler` | count | `apps/api/src/scheduled.ts` (the `scheduled()` dispatch `default:` branch, AECI-661) | `cron` (the unmatched expression). **Any non-zero value is a defect.** `controller.cron` is matched by exact string, so a deployed `triggers.crons` entry that drifts from `lib/cron-schedules.ts` silently does nothing. This used to be a bare `console.warn`, which made a mis-scheduled job indistinguishable from a quiet week — `asn_registry` sat in exactly that state, and the only evidence was an absent `job_runs` row |
-| `aeci.analytics_digest.email` | count | `apps/api/src/scheduled.ts` (`runAnalyticsDigestJob` → `lib/email.ts` `sendEmail`, AECI-526, daily 05:00 UTC = noon Jakarta cron) | `outcome` (sent / failed / unknown / skipped / suppressed; `suppressed` records as a `skipped` job run, AECI-1198, and is every non-production tier since AECI-1220 made the digest production-only; `unknown`, a thrown send, records as a `failed` job run) — the daily operator digest. Since AECI-2364 it is a short summary: an eight-row table (new products, listing requests, likely people, unclear visitors, Google crawls, new sign-ups, mailing list sign-ups, vendors that edited), figures only with no arrows since 2026-12-04, over 24h, 7d and 30d windows, then a "Needs you" list of the telemetry outage, the Unresolved-client alert and the open queues. The class breakdown, the Unresolved lists, the top products and sources tables and the crawler table are no longer emailed (`docs/email.md`). This metric carries only the send outcome — the figures themselves land in `job_runs.detail` (`AnalyticsDigestSummary`, with `summary24h` added by AECI-2364), which is where to look when a number moves and you want the history rather than one morning's email. **`skipped`** when `RESEND_API_KEY` / `EMAIL_FROM` / `SUPPORT_EMAIL` are unset (fail-open); one count per run, so the always-emitted series doubles as the cron-liveness signal (`outcome:failed` also covers a pre-send crash) |
+| `aeci.analytics_digest.email` | count | `apps/api/src/scheduled.ts` (`runAnalyticsDigestJob` → `lib/email.ts` `sendEmail`, AECI-526, daily 05:00 UTC = noon Jakarta cron) | `outcome` (sent / failed / unknown / skipped / suppressed; `suppressed` records as a `skipped` job run, AECI-1198, and is every non-production tier since AECI-1220 made the digest production-only; `unknown`, a thrown send, records as a `failed` job run) — the daily operator digest. Since AECI-2364 it is a short summary: an eight-row table (new products, listing requests, likely people, unclear visitors, Google crawls, new sign-ups, mailing list sign-ups, vendors that edited), figures only with no arrows since 2026-12-04, over 24h, 7d and 30d windows, then a "Needs you" list of the telemetry outage and the open queues. The Unresolved-client alert left the email in AECI-2390; the PostHog alert `unresolved-client-share` carries it. The class breakdown, the Unresolved lists, the top products and sources tables and the crawler table are no longer emailed (`docs/email.md`). This metric carries only the send outcome — the figures themselves land in `job_runs.detail` (`AnalyticsDigestSummary`, with `summary24h` added by AECI-2364), which is where to look when a number moves and you want the history rather than one morning's email. **`skipped`** when `RESEND_API_KEY` / `EMAIL_FROM` / `SUPPORT_EMAIL` are unset (fail-open); one count per run, so the always-emitted series doubles as the cron-liveness signal (`outcome:failed` also covers a pre-send crash) |
 | `aeci.vendor_seat.provision` | count | `apps/api/src/routes/admin-vendors.ts` (`emitSeatProvision`, **AECI-740** — `POST /api/admin/vendors/:id/seats`, the connector-vendor catalogue-maintenance seat) | `outcome` (`ok` / `noop` / `conflict` / `unavailable` / `not_found` / `login_unverified`) — one count per attempt, including the refusals. `login_unverified` (AECI-2405) is the 403 `ACCOUNT_LOGIN_UNVERIFIED`; a failed sign-in read counts as `unavailable`, alongside the `vendor_seat.provisioned` `audit_log` row written in the same `db.batch`. This is the only route that writes `profiles.role = 'vendor_admin'` **on its own** — the claim grant and the invite redeem write it too — so `outcome:ok` is the complete record of a seat handed out with no claim and no invite behind it; it grants no subscription, so a vendor seated this way is deliberately invisible to `license_mirror_drift` (`aeci.entitlement.action` is retired, see its row above) (`STAGE_2_SPEC.md` §8.9(2)/(4)). **`outcome:unavailable` is the one to watch**: it means `SUPABASE_SERVICE_ROLE_KEY` is absent or GoTrue errored, which is EXPECTED on local dev and is an incident anywhere else — nothing was written either way. `outcome:conflict` is the 409 exclusivity refusal (the account is a site admin, or already belongs to a different vendor) and is worth a look on its own: it usually means the operator has the wrong address, not that the rule is wrong |
 | `aeci.seat.login_check` | count | `apps/api/src/lib/authz.ts` (`assertGrantableAccount`, AECI-2405) | `path` (`invite_accept` / `claim_grant` / `admin_provision` / `seat_unban`), `outcome` (`clean` / `unproven` / `unavailable`). One count per seat-grant sign-in check (`AUTH_AND_RLS.md` §3.2). `unproven` refused the seat and wrote one `vendor_seat.grant_refused` audit row. `unavailable` means the Supabase read failed, so the route answered 503 and wrote nothing. A run of `unavailable` means seat grants are blocked. Runbook: `docs/runbooks/account-requests.md` "A seat was refused for a sign-in we could not confirm" |
 | `aeci.connector_catalog.management` | count | `apps/api/src/routes/admin-connector-catalogs.ts` (`emitManagementAction`, **AECI-720** — the `PATCH /api/admin/connector-catalogs/:id` per-iPaaS management cutoff) | `to` (`vendor` / `review` — the state flipped TO), `outcome` (`ok` / `invalid_state` / `not_found`) — one count per attempt, alongside the `connector_catalog.managed_by_vendor` / `.managed_by_review` `audit_log` row written in the same `db.batch`. `to:vendor` + `outcome:ok` is the moment a review lane FREEZES: from then on the connector-catalogue sync refuses that catalogue's pages with `CATALOG_VENDOR_MANAGED`, so a spike in errored connector promote jobs right after one of these is expected, not an incident. `outcome:invalid_state` is the 422 gate (the catalogue is already in the requested state) and is worth watching on its own — it means an operator's model of who controls a lane disagrees with the database |
@@ -1704,7 +1704,7 @@ lateness (26 h for daily jobs, 90 min for the 15-minute reconcile). `job_runs`,
 
 ### Digest alert: one Unresolved client above 5% of traffic (AECI-1579, AECI-1644, AECI-1647, AECI-2365)
 
-The 05:00 analytics digest alerts on three triggers. Any one alone fires it.
+The 05:00 analytics digest job checks three triggers. Any one alone fires the alert.
 
 | Trigger | Issue | `job_runs.detail` field |
 | --- | --- | --- |
@@ -1712,8 +1712,8 @@ The 05:00 analytics digest alerts on three triggers. Any one alone fires it.
 | One `user_agent_hash` summed across all its networks above the same 5% | AECI-1644 | `unresolvedIdentities.aboveLine` |
 | One group of three or more identities sharing a main network above the same 5% | AECI-1647 | `unresolvedNetworkGroups.aboveLine` |
 
-**Since AECI-2365 it is also a PostHog alert,** `unresolved-client-share` (daily, production only).
-Before, the digest email was its only delivery, so a paused or failed send lost it. The digest job
+**It is a PostHog alert,** `unresolved-client-share` (daily, production only, AECI-2365). Before
+AECI-2365 the digest email was its only delivery, so a paused or failed send lost it. The digest job
 sends the gauge `aeci.analytics_digest.unresolved_top_share` before the email, one point per list:
 
 | `list:` tag | Value |
@@ -1726,23 +1726,26 @@ The value is 0 for an empty list. It is `-1` when that list's check could not ru
 could not be read, the day has none, or the list read failed. The alert's source insight
 (`alert-unresolved-client-share`) takes `abs()`, so a check that did not run fires the alert
 rather than passing as a clean day. The threshold is 0.05, the same `UNRESOLVED_CLIENT_ALERT_SHARE`
-the email uses, so the two always agree. The label column names each list above the line, with
+the job_runs counts use, so the two always agree. The label column names each list above the line, with
 "(not checked)" beside a list that did not run. One alert covers the three lists, the way the
 cron-failure alert names its jobs. No hash, ASN or network name is in the gauge.
 
-**The email keeps its alert for now.** All three triggers share one subject suffix,
-`· UNRESOLVED CLIENT ABOVE 5%`, and each adds its own line to the "Needs you" list. That line stays
-as a bridge until the PostHog alert has been seen evaluating in production. It was applied on
-2026-12-06. AECI-2390 then drops it. The second trigger catches a client spread over a
+**The email no longer carries it (AECI-2390).** Until 2026-12-07 the email kept the alert as a
+bridge: one subject suffix, `· UNRESOLVED CLIENT ABOVE 5%`, and one "Needs you" line per row above
+the line. The PostHog alert was applied on 2026-12-06 and first evaluated in production at
+2026-12-07 01:18 UTC, so AECI-2390 removed the email copy. The gauges and the `job_runs.detail`
+counts are unchanged. The alert names the list, not the client. To find the client, use the
+queries in [`POST_LAUNCH_MONITORING.md`](./POST_LAUNCH_MONITORING.md) §3b "Finding the client".
+The second trigger catches a client spread over a
 residential proxy pool, where no single network crosses. The third catches a program that rotates
 its browser name, where no single identity crosses. The three `job_runs.detail` fields above still
 record the counts. What to do when it fires is in
 [`POST_LAUNCH_MONITORING.md`](./POST_LAUNCH_MONITORING.md) §3b.
 
-**As-built 2026-12-03 (AECI-2364).** The email no longer lists the Unresolved clients behind the
-alert. It keeps the alert sentence and the subject suffix. When a trigger cannot be evaluated, the
-email says so in "Needs you" rather than staying silent. That covers a failed class read, a day with
-no classes, and a failed read of any of the three lists.
+**As-built 2026-12-03 (AECI-2364).** The email stopped listing the Unresolved clients behind the
+alert. It kept the alert sentence, the subject suffix and a "did not run" line until AECI-2390. A
+trigger that cannot be evaluated now shows as `(not checked)` in the PostHog alert's label, through
+the `-1` gauge value.
 
 ### CI operator alert: the nightly Lighthouse run
 
