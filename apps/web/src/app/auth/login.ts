@@ -252,9 +252,11 @@ export class LoginPage {
     this.submitFailed.set(false);
     // Submit stays enabled while the email is bad (DESIGN.md "Submit stays
     // enabled", AECI-831). `submit()` marks the field touched, so its error
-    // renders, and `onInvalid` moves focus there.
+    // renders, and `onInvalid` moves focus there. The error is not an alert
+    // (AECI-1859): focus moves after the render, once the field's
+    // `aria-describedby` names the error, so the focus reads it.
     await submit(this.form, {
-      onInvalid: () => this.emailInput()?.nativeElement.focus(),
+      onInvalid: () => this.focusAfterRender(this.emailInput),
       action: async (f) => {
         const email = f().value().email.trim();
         try {

@@ -394,6 +394,10 @@ export class RequestFormBody implements OnInit {
    * shows, and focus moves to the first bad field, top to bottom. The terms box is
    * the exception: the button stays disabled until it is ticked
    * (VENDOR_SIGNUP_PROCESS.md section 4), so it is never the first bad field here.
+   *
+   * AECI-1859: the field errors are not `role="alert"`. A press shows them all at once,
+   * and a screen reader would speak only the last. Focus moves after the render, once
+   * the field's `aria-describedby` names its error, so the focus reads it.
    */
   private focusFirstInvalid(): void {
     const f = this.form;
@@ -411,12 +415,12 @@ export class RequestFormBody implements OnInit {
         : [f.body, f.source_url, f.submitter_email];
     const first = order.find((field) => field().invalid());
     if (!first) return;
-    first().focusBoundControl();
     // The error renders on the next pass, below its field. Bring it into view too:
     // in the drawer the pinned submit bar would cover it (the port's scroll padding
     // keeps it above the bar).
     afterNextRender(
       () => {
+        first().focusBoundControl();
         const ids = this.document.activeElement?.getAttribute('aria-describedby')?.split(' ');
         const error = ids?.length ? this.document.getElementById(ids[ids.length - 1]) : null;
         error?.scrollIntoView?.({ block: 'nearest' });

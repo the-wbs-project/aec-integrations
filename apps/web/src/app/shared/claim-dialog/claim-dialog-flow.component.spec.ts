@@ -428,6 +428,37 @@ describe('ClaimDialogFlow', () => {
     expect(TestBed.inject(ClaimDialogService).company()).toBeNull();
   });
 
+  // AECI-1859: Continue reveals every error on the step at once. None is an alert,
+  // so a screen reader is not told about the last field while focus is on the first.
+  it('reveals the You step errors as plain text and reads the focused one by aria-describedby', async () => {
+    const t = setup({ page: 'vendor_program', entry: 'top' });
+    t.$<HTMLButtonElement>('[data-testid="claim-dialog-type-it-in"]')!.click();
+    t.fixture.detectChanges();
+    // What a screen reader reads is the description at the moment focus lands.
+    let describedAtFocus: string | null = null;
+    t.host.addEventListener('focusin', (e) => {
+      describedAtFocus = (e.target as HTMLElement).getAttribute('aria-describedby');
+    });
+
+    await t.primary();
+    expect(t.heading()).toBe('About you');
+    expect(describedAtFocus).toBe('claim-dialog-listing-name-error');
+    for (const id of [
+      'claim-dialog-listing-name-error',
+      'claim-dialog-website-error',
+      'claim-dialog-name-error',
+      'claim-dialog-email-error',
+      'claim-dialog-country-error',
+    ]) {
+      expect(t.$('#' + id), id).not.toBeNull();
+    }
+    expect(t.host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.id).toBe('claim-dialog-listing-name');
+    expect(focused.getAttribute('aria-invalid')).toBe('true');
+    expect(focused.getAttribute('aria-describedby')).toBe('claim-dialog-listing-name-error');
+  });
+
   it('types in a listing and sends a listing request, with the typed-in receipt', async () => {
     const t = setup({ page: 'vendor_program', entry: 'top' });
     t.$<HTMLButtonElement>('[data-testid="claim-dialog-type-it-in"]')!.click();
