@@ -106,15 +106,18 @@ interface Geometry {
   liberationInstalled: boolean;
 }
 
-/** AECI-2397: the `src` of every Arial and Georgia fallback face. Android ships neither. */
-const DESKTOP_FACE_SRC = /src: local\('(?:Arial|Georgia)[^;]*;/g;
+/**
+ * AECI-2397: the `src` of every Arial and Georgia fallback face. Android ships neither.
+ * The Arial faces' `src` runs over several lines, so the pattern allows a line break.
+ */
+const DESKTOP_FACE_SRC = /src:\s*local\('(?:Arial|Georgia)[^;]*;/g;
 
 /**
  * AECI-2074: the `src` of every Georgia and Noto Serif fallback face. A Linux desktop or a
  * Chromebook has no Georgia, and many have no Noto Serif. The Arial faces stay: on Linux
  * their `local('Liberation Sans')` (on ChromeOS `local('Arimo')`) is what loads.
  */
-const NON_LINUX_SERIF_SRC = /src: local\('(?:Georgia|Noto Serif)[^;]*;/g;
+const NON_LINUX_SERIF_SRC = /src:\s*local\('(?:Georgia|Noto Serif)[^;]*;/g;
 
 async function geometry(
   browser: Browser,
