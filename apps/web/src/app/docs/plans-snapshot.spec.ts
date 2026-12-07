@@ -115,7 +115,7 @@ describe('plansSnapshotMarkdown', () => {
     );
     expect(rendered).toContain(plansCtaMarkdown());
     expect(rendered).toContain(
-      '$25 USD a month or $250 USD a year per product. Monthly, cancel any time. Full refund within 14 days. If a plan ends, your text stays unless you ask us to remove it.',
+      '$25 USD a month or $250 USD a year per product. Monthly, cancel any time. Full refund within 14 days. If a plan ends, your text stays unless you remove it.',
     );
     expect(rendered).toContain('### Tell the full story of your product');
     expect(rendered).toContain('2. We review it and email you the result.');

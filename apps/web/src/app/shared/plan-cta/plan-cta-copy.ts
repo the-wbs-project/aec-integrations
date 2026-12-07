@@ -78,7 +78,7 @@ export function planCtaPanelCopy(locale: string): PlanCtaPanelCopy {
     heading: $localize`:@@app.docs.plans.cta.heading:Tell the full story of your product`,
     terms: managedTermsLine(locale),
     term: $localize`:@@app.docs.plans.cta.term:Monthly, cancel any time. Full refund within 14 days.`,
-    safety: $localize`:@@app.docs.plans.cta.safety:If a plan ends, your text stays unless you ask us to remove it.`,
+    safety: $localize`:@@app.docs.plans.cta.safety:If a plan ends, your text stays unless you remove it.`,
     steps: [
       $localize`:@@planCta.step.find:Find your listing and send your claim.`,
       $localize`:@@planCta.step.review:We review it and email you the result.`,
