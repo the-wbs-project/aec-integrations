@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CONTENT_SECURITY_POLICY,
+  CROSS_ORIGIN_OPENER_POLICY,
   PERMISSIONS_POLICY,
   REFERRER_POLICY,
   applySecurityHeaders,
@@ -53,15 +54,23 @@ describe('applySeoHeaders', () => {
     expect(headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
     expect(headers.get('permissions-policy')).toBe(PERMISSIONS_POLICY);
   });
+
+  it('sets Cross-Origin-Opener-Policy to same-origin (AECI-2421)', () => {
+    const headers = new Headers();
+    applySeoHeaders(headers);
+    expect(headers.get('cross-origin-opener-policy')).toBe(CROSS_ORIGIN_OPENER_POLICY);
+    expect(CROSS_ORIGIN_OPENER_POLICY).toBe('same-origin');
+  });
 });
 
 describe('applySecurityHeaders (AECI-1478)', () => {
-  it('sets the three security headers and no SEO headers', () => {
+  it('sets the four security headers and no SEO headers', () => {
     const headers = new Headers();
     applySecurityHeaders(headers);
     expect(headers.get('content-security-policy')).toBe(CONTENT_SECURITY_POLICY);
     expect(headers.get('referrer-policy')).toBe(REFERRER_POLICY);
     expect(headers.get('permissions-policy')).toBe(PERMISSIONS_POLICY);
+    expect(headers.get('cross-origin-opener-policy')).toBe('same-origin');
     // The SEO pair belongs to cacheable responses only.
     expect(headers.get('vary')).toBeNull();
     expect(headers.get('link')).toBeNull();
