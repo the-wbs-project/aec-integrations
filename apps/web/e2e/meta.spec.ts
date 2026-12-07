@@ -1,4 +1,5 @@
 import { TRADE_PUBLISH_MIN_PRODUCTS } from '@aeci/shared';
+import { findCatalogPair } from './catalog-pairs';
 import { expect, test } from './fixtures';
 
 // AECI-51 / Phase 2.5 — verifies MetaService writes title, canonical, OG, and
@@ -110,22 +111,8 @@ test.describe('trade publication gate → robots meta (/trades/:slug)', () => {
 // `products-pair.spec.ts` does rather than pinning fixture slugs, and skips when
 // the local/CI DB has no integration to build one from.
 
-/** Resolve a real pair from the live catalog. Mirrors `products-pair.spec.ts`. */
-async function findPair(
-  request: import('@playwright/test').APIRequestContext,
-): Promise<{ context: string; other: string } | null> {
-  const res = await request.get('/api/integrations?perPage=25');
-  if (!res.ok()) return null;
-  const body = (await res.json()) as {
-    data?: { source?: { slug?: string }; target?: { slug?: string } }[];
-  };
-  for (const row of body.data ?? []) {
-    const context = row.source?.slug;
-    const other = row.target?.slug;
-    if (context && other && context !== other) return { context, other };
-  }
-  return null;
-}
+/** Resolve a real pair from the live catalog. Shared with `products-pair.spec.ts`. */
+const findPair = findCatalogPair;
 
 function readJsonLd(html: string, kind: string): Record<string, unknown> | null {
   const match = html.match(

@@ -342,7 +342,7 @@ is exactly "the Worker ran", so this alert is **unaffected** by the front-of-Wor
    | --- | --- | --- |
    | `/api/products/:slug` | 250 / 1000 ms | 75 / 500 ms |
    | `/api/vendors/:slug` | 50 / 750 ms | 25 / 100 ms |
-   | `/api/integrations` | 100 / 500 ms | 75 / 250 ms |
+   | `/api/integrations` (retired by AECI-2394) | 100 / 500 ms | 75 / 250 ms |
 
    Do not judge it by gateway wall time. The gateway writes the arrival row since AECI-1297,
    and its wall time likely includes that background work. AECI-1575 replaces this test.

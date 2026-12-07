@@ -251,8 +251,8 @@ const taxonomyLinkWithOrderColumns = { ...taxonomyLinkColumns, displayOrder: tru
  * as `ProductIntegrationItem.partner_categories`. A nested relation, so the row read
  * stays one statement however many rows the product has. `productDetailConfig` puts it
  * on the partner slot of each endpoint relation only, so the page product's own
- * categories are not reloaded per row. `/api/integrations`, the powered hub and the
- * pair read keep the bare {@link publicProductLinkConfig}.
+ * categories are not reloaded per row. The powered hub and the pair read keep the
+ * bare {@link publicProductLinkConfig}.
  */
 export const partnerProductLinkConfig = {
   ...publicProductLinkConfig,
@@ -356,7 +356,7 @@ const liveAeciCorrectionsConfig = {
  * **directions** and the attestations that decide whether each still counts —
  * so `toProductIntegrationItem` can derive the claims-aware `context_direction`
  * (Stage 1.5 §3.2) the table renders. Kept separate from `integrationListConfig`
- * so `/api/integrations` and the home rail don't pay for the extra join.
+ * so the reads that spread the bare list config don't pay for the extra join.
  *
  * The attestation hydration is the §4 refuted-claim rule: a flow every voting
  * vendor denies must stop steering the table's arrow. Its column list is
@@ -532,8 +532,8 @@ const poweredEndpointLinkConfig = {
 } as const;
 
 /** `ProductDetail.integrations_as_connector`, `integrations` arm: the list config
- *  plus the depth axis's claim slugs (AECI-1080). `/api/integrations` keeps the
- *  bare config and does not pay for the join. AECI-2039: the row facts the owner-flow
+ *  plus the depth axis's claim slugs (AECI-1080). The bare config's other readers do
+ *  not pay for the join. AECI-2039: the row facts the owner-flow
  *  context reads. The connector is the page product, which the mapper is handed. */
 export const poweredIntegrationConfig = {
   columns: {

@@ -1,23 +1,19 @@
 /**
  * Phase 2.8 (AECI-54) integrations endpoints — Drizzle/D1 (ADR 0016 / AECI-253).
  *
- *   GET /api/integrations       — paginated, filterable (search,
- *                                 sourceProductId, targetProductId,
- *                                 mechanism_kind, direction), sortable list.
  *   GET /api/integrations/:id   — single integration detail with vendor/connector
  *                                 hydration.
+ *   GET /api/products/:slug/integrations/:otherSlug (+ /timeline, /alternatives)
+ *                               — the product-pair reads.
  *
- * Default sort is `name ASC` (§7.4). `search` expands to an OR across the explicit
- * `name` column AND both product-name columns (rows without an explicit name have
- * their display name synthesised from source/target at the API layer, so a plain
- * `name LIKE` would miss them) — expressed as `product_id IN (subquery)`.
+ * The unfiltered list `GET /api/integrations` was retired by AECI-2394 (ruled
+ * 2026-12-07). It read the whole delivered tier on every call and had no
+ * first-party caller. The bare path now falls to the `/api/*` catch-all 404.
  */
 
 import {
   IntegrationDetailSchema,
   RetiredIntegrationDetailSchema,
-  IntegrationsListQuerySchema,
-  IntegrationsListResponseSchema,
   isClaimPubliclyBacked,
   PairAlternativesSchema,
   PairTimelineResponseSchema,
@@ -25,35 +21,24 @@ import {
   ProductPairResponseSchema,
   type IntegrationDetail,
   type RetiredIntegrationDetail,
-  type IntegrationListItem,
-  type IntegrationsListResponse,
   type PairTimelineResponse,
   type ProductPairResponse,
 } from '@aeci/shared';
 import { vendorTiersFromMirror } from '@aeci/shared/version-diff';
-import { and, asc, count, eq, inArray, like, or, sql, type SQL } from 'drizzle-orm';
-import { unionAll } from 'drizzle-orm/sqlite-core';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { Context } from 'hono';
 
-import { getDb, type Db } from '../db/client';
-import {
-  connectorEvidencedPairs,
-  fieldHides,
-  integrations,
-  products,
-  productVersions,
-} from '../db/schema';
+import { getDb } from '../db/client';
+import { connectorEvidencedPairs, integrations, products, productVersions } from '../db/schema';
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import { textAsc } from '../lib/collation';
 import { movedPairCandidatesQuery, pickMovedPair } from '../lib/pair-redirect';
 import {
-  coerceDirection,
   connectorEvidencedPairPairConfig,
   connectorEvidencedPairTimelineConfig,
   integrationDetailConfig,
-  integrationListConfig,
   integrationPairConfig,
   integrationTimelineConfig,
   integrationOwnerFlowContext,
@@ -62,13 +47,10 @@ import {
   pickPrimaryVendorRow,
   productPairSubjectConfig,
   productVersionDiffGateConfig,
-  publicProductLinkConfig,
   toIntegrationDetail,
-  toMechanismKind,
   toPairAlternatives,
   toPairTimelines,
   type RawPairAlternativesRow,
-  toProductLink,
   toProductPairResponse,
   VERSION_ORDER,
 } from '../lib/drizzle-helpers';
@@ -78,7 +60,7 @@ import {
   integrationCorrectionsQuery,
   productCorrectionsQuery,
 } from '../lib/field-corrections';
-import { maskIntegrationListItem, maskPairResponse } from '../lib/field-hide-mask';
+import { maskPairResponse } from '../lib/field-hide-mask';
 import {
   evidencedPairHidesQuery,
   groupHides,
@@ -97,343 +79,6 @@ import {
   resolveVersionSelection,
 } from '../lib/pair-version-diff';
 import { resolveIntegrationOrderBy } from '../lib/sort';
-
-// ---------------------------------------------------------------------------
-// `GET /api/integrations` union plumbing (AECI-721)
-//
-// The delivered tier lives in two tables (`STAGE_1_5_SPEC.md` §13.1), and this
-// endpoint publishes the whole tier. Everything below exists to make one paged,
-// sorted, filtered list out of both — see the comment at the call site for why a
-// UNION and not two page reads.
-//
-// The shape is deliberately narrow: ids only, hydrated in a second bounded read.
-// A union that also joined both endpoint products and the connector would repeat
-// three joins per arm for rows the page may not even return.
-// ---------------------------------------------------------------------------
-
-/** One row of the union: the columns both tables can agree on, plus `viaProductId`
- *  as the discriminant. Product links are hydrated afterwards. */
-interface UnionRow {
-  id: string;
-  name: string | null;
-  mechanismKind: string | null;
-  mechanismName: string | null;
-  direction: string | null;
-  sourceProductId: string;
-  targetProductId: string;
-  viaProductId: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/** Sentinel: this query cannot match an evidenced pair at all, so the second arm
- *  is dropped rather than run with an impossible predicate. */
-const EXCLUDE_EVIDENCED = Symbol('exclude-evidenced');
-
-function integrationsListSelect(db: Db, where: SQL | undefined) {
-  return db
-    .select({
-      id: integrations.id,
-      name: integrations.name,
-      mechanismKind: integrations.mechanismKind,
-      mechanismName: integrations.mechanismName,
-      direction: integrations.direction,
-      sourceProductId: integrations.sourceProductId,
-      targetProductId: integrations.targetProductId,
-      viaProductId: sql<string | null>`NULL`.as('via_product_id'),
-      createdAt: integrations.createdAt,
-      updatedAt: integrations.updatedAt,
-    })
-    .from(integrations)
-    .where(where);
-}
-
-/**
- * The evidenced arm, re-oriented into the `source`/`target` frame the wire shape
- * speaks. Same inverse CASE as `orientEvidencedPair`, expressed in SQL because the
- * ORDER BY and the pagination have to see the oriented values, not the canonical
- * ones. `mechanism_kind` is a literal NULL — the table has no such column.
- */
-function evidencedListSelect(db: Db, where: SQL | undefined) {
-  return db
-    .select({
-      id: connectorEvidencedPairs.id,
-      name: connectorEvidencedPairs.name,
-      mechanismKind: sql<string | null>`NULL`.as('mechanism_kind'),
-      mechanismName: connectorEvidencedPairs.mechanismName,
-      // AECI-921: emits the STORED vocabulary, in the POST-swap frame — the SQL
-      // twin of `orientEvidencedPair`, which likewise never returns `b_to_a`.
-      // `b_to_a` maps to `a_to_b` because the two CASEs below have already
-      // swapped this row's source and target, so the flow runs source -> target
-      // again. The mapper collapses it to the context-free spelling; doing that
-      // here instead would make this arm disagree with the `integrations` arm
-      // about what the column holds.
-      direction: sql<string | null>`CASE "connector_evidenced_pairs"."direction"
-          WHEN 'a_to_b' THEN 'a_to_b'
-          WHEN 'b_to_a' THEN 'a_to_b'
-          WHEN 'both' THEN 'both'
-        END`.as('direction'),
-      sourceProductId: sql<string>`CASE WHEN "connector_evidenced_pairs"."direction" = 'b_to_a'
-          THEN "connector_evidenced_pairs"."product_b_id"
-          ELSE "connector_evidenced_pairs"."product_a_id" END`.as('source_product_id'),
-      targetProductId: sql<string>`CASE WHEN "connector_evidenced_pairs"."direction" = 'b_to_a'
-          THEN "connector_evidenced_pairs"."product_a_id"
-          ELSE "connector_evidenced_pairs"."product_b_id" END`.as('target_product_id'),
-      viaProductId: connectorEvidencedPairs.connectorProductId,
-      createdAt: connectorEvidencedPairs.createdAt,
-      updatedAt: connectorEvidencedPairs.updatedAt,
-    })
-    .from(connectorEvidencedPairs)
-    .where(where);
-}
-
-/**
- * Translate the list filters onto the evidenced table, or refuse the arm entirely.
- *
- * `?mechanism_kind=` returns `EXCLUDE_EVIDENCED` for every value: an evidenced pair
- * carries no kind, so it matches none of them. That is the honest answer rather
- * than a quiet inconsistency — filtering by kind narrows to `integrations` by
- * definition, and a caller asking for `?mechanism_kind=native` should not receive
- * rows whose kind is null.
- *
- * The endpoint filters need the same orientation CASE as the select, because
- * `?sourceProductId=` means "source in the rendered frame", not "slot A".
- */
-function evidencedListPredicate(
-  db: Db,
-  query: {
-    search?: string;
-    sourceProductId?: string;
-    targetProductId?: string;
-    mechanism_kind?: string;
-    direction?: string;
-  },
-): SQL | undefined | typeof EXCLUDE_EVIDENCED {
-  if (query.mechanism_kind) return EXCLUDE_EVIDENCED;
-
-  // AECI-1091: live pairs only, always, like the `integrations` arm. The list must not
-  // carry a retired pair. The sitemap build applies the same predicate (AECI-1505).
-  const conds: SQL[] = [liveEvidencedPairWhere];
-  if (query.search) {
-    const term = `%${query.search}%`;
-    const matchByProductName = () =>
-      db.select({ id: products.id }).from(products).where(like(products.name, term));
-    conds.push(
-      or(
-        like(connectorEvidencedPairs.name, term),
-        inArray(connectorEvidencedPairs.productAId, matchByProductName()),
-        inArray(connectorEvidencedPairs.productBId, matchByProductName()),
-      )!,
-    );
-  }
-  if (query.sourceProductId) {
-    conds.push(
-      sql`CASE WHEN "connector_evidenced_pairs"."direction" = 'b_to_a'
-            THEN "connector_evidenced_pairs"."product_b_id"
-            ELSE "connector_evidenced_pairs"."product_a_id" END = ${query.sourceProductId}`,
-    );
-  }
-  if (query.targetProductId) {
-    conds.push(
-      sql`CASE WHEN "connector_evidenced_pairs"."direction" = 'b_to_a'
-            THEN "connector_evidenced_pairs"."product_a_id"
-            ELSE "connector_evidenced_pairs"."product_b_id" END = ${query.targetProductId}`,
-    );
-  }
-  if (query.direction === 'one-way') {
-    conds.push(inArray(connectorEvidencedPairs.direction, ['a_to_b', 'b_to_a']));
-  } else if (query.direction === 'bidirectional') {
-    conds.push(eq(connectorEvidencedPairs.direction, 'both'));
-  }
-  return and(...conds);
-}
-
-/** `resolveIntegrationOrderBy` addresses `integrations` columns, which a union has
- *  no access to — order by the union's own OUTPUT column names instead. Same two
- *  sorts, same total-order id tiebreak, so paging stays stable.
- *
- *  The name arm goes through the same `textAsc` the relational path uses — it
- *  takes any SQL fragment, so an output alias works as well as a column — and the
- *  two therefore cannot disagree about where a differently-cased name belongs
- *  (AECI-825). */
-function resolveUnionOrderBy(sort: 'name' | 'created'): SQL[] {
-  return sort === 'created'
-    ? [sql`"created_at" DESC`, sql`"id" ASC`]
-    : [textAsc(sql`"name"`), sql`"id" ASC`];
-}
-
-/** Adapt a relational-builder row to the union shape, for the fast path that skips
- *  the union because the query excluded the evidenced arm. */
-function toUnionRow(raw: {
-  id: string;
-  name: string | null;
-  mechanismKind: string | null;
-  mechanismName: string | null;
-  direction: string | null;
-  createdAt: string;
-  updatedAt: string;
-  sourceProduct: { id: string };
-  targetProduct: { id: string };
-}): UnionRow {
-  return {
-    id: raw.id,
-    name: raw.name,
-    mechanismKind: raw.mechanismKind,
-    mechanismName: raw.mechanismName,
-    direction: raw.direction,
-    sourceProductId: raw.sourceProduct.id,
-    targetProductId: raw.targetProduct.id,
-    viaProductId: null,
-    createdAt: raw.createdAt,
-    updatedAt: raw.updatedAt,
-  };
-}
-
-/** Hydrate the page's product links in ONE bounded read (≤ 3 ids per row) and map
- *  to the wire shape. A missing product is impossible — every id is a NOT NULL FK
- *  with `ON DELETE CASCADE` — so an absent row is a data-integrity failure, not a
- *  case to render around. */
-async function hydrateUnionRows(db: Db, rows: UnionRow[]): Promise<IntegrationListItem[]> {
-  if (rows.length === 0) return [];
-  const ids = new Set<string>();
-  for (const row of rows) {
-    ids.add(row.sourceProductId);
-    ids.add(row.targetProductId);
-    if (row.viaProductId) ids.add(row.viaProductId);
-  }
-  const linkRows = await db.query.products.findMany({
-    ...publicProductLinkConfig,
-    where: inArray(products.id, [...ids]),
-  });
-  const byId = new Map(linkRows.map((p) => [p.id, p]));
-  const link = (id: string, rowId: string) => {
-    const found = byId.get(id);
-    if (!found)
-      throw new Error(`Data integrity: integration ${rowId} references missing product ${id}`);
-    return toProductLink(found);
-  };
-  return rows.map((row) => {
-    const source = link(row.sourceProductId, row.id);
-    const target = link(row.targetProductId, row.id);
-    return {
-      id: row.id,
-      name: row.name && row.name.length > 0 ? row.name : `${source.name} → ${target.name}`,
-      mechanism_kind: toMechanismKind(row.mechanismKind, row.id),
-      mechanism_name: row.mechanismName,
-      // The stored vocabulary (AECI-921). Both arms of the union feed this the
-      // same spelling — the evidenced arm's CASE emits it post-swap.
-      direction: coerceDirection(row.direction),
-      source,
-      target,
-      via: row.viaProductId ? link(row.viaProductId, row.id) : null,
-      created_at: row.createdAt,
-      updated_at: row.updatedAt,
-    };
-  });
-}
-
-export function createIntegrationsListHandler(
-  dbFor: DbFactory = getDb,
-): (c: Context<{ Bindings: Env }>) => Promise<Response> {
-  return async (c) => {
-    const query = IntegrationsListQuerySchema.parse(
-      Object.fromEntries(new URL(c.req.url).searchParams),
-    );
-
-    const { db } = dbFor(c.env);
-    // Live rows only (AECI-1010). The sitemap no longer reads this list
-    // (AECI-1505). `lib/sitemap-build.ts` applies `liveIntegrationSql` itself. The
-    // evidenced arm applies its own live predicate in `evidencedListPredicate` (AECI-1091).
-    const conds: SQL[] = [liveIntegrationWhere];
-    if (query.search) {
-      const term = `%${query.search}%`;
-      const matchByProductName = () =>
-        db.select({ id: products.id }).from(products).where(like(products.name, term));
-      conds.push(
-        or(
-          like(integrations.name, term),
-          inArray(integrations.sourceProductId, matchByProductName()),
-          inArray(integrations.targetProductId, matchByProductName()),
-        )!,
-      );
-    }
-    if (query.sourceProductId) conds.push(eq(integrations.sourceProductId, query.sourceProductId));
-    if (query.targetProductId) conds.push(eq(integrations.targetProductId, query.targetProductId));
-    if (query.mechanism_kind) conds.push(eq(integrations.mechanismKind, query.mechanism_kind));
-    // AECI-921. This was `eq(integrations.direction, query.direction)` and it
-    // would have FAILED SILENTLY once the column stopped holding `one-way`:
-    // still a 200, still a well-formed list, just permanently empty for either
-    // filter value. `?direction=` is the context-free presentation vocabulary
-    // (it names a list surface with no context product), so it has to widen into
-    // the stored one — which is exactly the shape the evidenced arm of this same
-    // endpoint has always used (`evidencedListWhere`). The two arms now agree.
-    if (query.direction === 'one-way') {
-      conds.push(inArray(integrations.direction, ['a_to_b', 'b_to_a']));
-    } else if (query.direction === 'bidirectional') {
-      conds.push(eq(integrations.direction, 'both'));
-    }
-    const where = and(...conds);
-
-    // ── The AECI-721 second source ────────────────────────────────────────────
-    // The delivered tier spans two tables (§13.1), so this list spans two tables.
-    // Skipping the evidenced arm is not a cosmetic omission: the list would drop real
-    // pair pages as a side effect of an internal storage move. The sitemap read this
-    // endpoint until AECI-1505. `lib/sitemap-build.ts` now unions both arms itself.
-    //
-    // Composed with `unionAll` rather than by merging two page reads in memory,
-    // because `limit`/`offset` and `ORDER BY` have to apply to the COMBINED set —
-    // paginating each table separately and concatenating produces a page that is
-    // neither correctly ordered nor correctly sized.
-    const evidencedWhere = evidencedListPredicate(db, query);
-
-    const unionRows =
-      evidencedWhere === EXCLUDE_EVIDENCED
-        ? null
-        : unionAll(integrationsListSelect(db, where), evidencedListSelect(db, evidencedWhere));
-
-    const [rows, countRows, integrationHideRows, evidencedHideRows] = await Promise.all([
-      unionRows
-        ? unionRows
-            .orderBy(...resolveUnionOrderBy(query.sort))
-            .limit(query.perPage)
-            .offset((query.page - 1) * query.perPage)
-        : db.query.integrations
-            .findMany({
-              ...integrationListConfig,
-              where,
-              orderBy: resolveIntegrationOrderBy(query.sort),
-              limit: query.perPage,
-              offset: (query.page - 1) * query.perPage,
-            })
-            .then((found) => found.map(toUnionRow)),
-      Promise.all([
-        db.select({ value: count() }).from(integrations).where(where),
-        evidencedWhere === EXCLUDE_EVIDENCED
-          ? Promise.resolve([{ value: 0 }])
-          : db.select({ value: count() }).from(connectorEvidencedPairs).where(evidencedWhere),
-      ]),
-      // AECI-1238 (§11d.7): `mechanism_name` is the one hideable field a list item
-      // carries. Every active hide on it, unscoped by page: active hides are a handful
-      // of admin rows, so this binds no id list.
-      integrationHidesQuery(db, eq(fieldHides.field, 'mechanism_name')),
-      evidencedPairHidesQuery(db, eq(fieldHides.field, 'mechanism_name')),
-    ]);
-    const hides = groupHides(integrationHideRows, evidencedHideRows);
-
-    const body: IntegrationsListResponse = {
-      data: (await hydrateUnionRows(db, rows)).map((item) => maskIntegrationListItem(item, hides)),
-      page: query.page,
-      perPage: query.perPage,
-      total: (countRows[0][0]?.value ?? 0) + (countRows[1][0]?.value ?? 0),
-    };
-
-    validateResponseInDev(c.env, () => {
-      IntegrationsListResponseSchema.parse(body);
-    });
-
-    return json(body);
-  };
-}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

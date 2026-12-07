@@ -25,6 +25,7 @@
  */
 import { type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { findCatalogPair } from './catalog-pairs';
 import { expectNoSidewaysScroll } from './no-sideways-scroll';
 
 const PRODUCT_SLUG = 'fixture-procore';
@@ -44,21 +45,10 @@ async function addAuthCookie(context: BrowserContext, baseURL: string): Promise<
   ]);
 }
 
-/** Resolve a real pair from the live catalog, as `products-pair.spec.ts` does. */
+/** Resolve a real pair from the live catalog, as `products-pair.spec.ts` does (AECI-2394). */
 async function findPair(request: APIRequestContext): Promise<string | null> {
-  const res = await request.get('/api/integrations?perPage=25');
-  if (!res.ok()) return null;
-  const body = (await res.json()) as {
-    data?: { source?: { slug?: string }; target?: { slug?: string } }[];
-  };
-  for (const row of body.data ?? []) {
-    const context = row.source?.slug;
-    const other = row.target?.slug;
-    if (context && other && context !== other) {
-      return `/products/${context}/integrations/${other}`;
-    }
-  }
-  return null;
+  const pair = await findCatalogPair(request);
+  return pair ? `/products/${pair.context}/integrations/${pair.other}` : null;
 }
 
 interface Box {

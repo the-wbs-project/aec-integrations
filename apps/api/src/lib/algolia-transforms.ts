@@ -492,7 +492,7 @@ export interface RawAlgoliaEvidencedPairRow {
  * These rows stay INDEXED after the migration, deliberately: an edge dropping out
  * of public search because of an internal storage move is a user-visible
  * regression with no product justification, and the same reasoning keeps them in
- * `GET /api/integrations` (which `sitemap.ts` paginates).
+ * the sitemap (`lib/sitemap-build.ts` unions both arms).
  *
  * `mechanism_kind` is `null` — the table has no such column — but the rank is
  * `CONNECTOR_EVIDENCED_MECHANISM_RANK`, NOT `mechanismRank(null)`. Falling through

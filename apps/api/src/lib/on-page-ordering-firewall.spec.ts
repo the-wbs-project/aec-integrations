@@ -1960,9 +1960,9 @@ const NEVER_PLAN = 'reads no plan input';
 const ORDER_SITES: readonly OrderSite[] = [
   {
     file: 'apps/api/src/routes/integrations.ts',
-    count: 6,
+    count: 3,
     registered: ['pair-page-mechanisms'],
-    allowed: `the public ?sort=name|created key on GET /api/integrations; the sort-key firewall covers it, and ${NEVER_PLAN}`,
+    allowed: `the pair page's product versions, newest release first; ${NEVER_PLAN}. AECI-2394 retired the public list and its ?sort= key`,
   },
   {
     file: 'apps/api/src/routes/product-facets.ts',

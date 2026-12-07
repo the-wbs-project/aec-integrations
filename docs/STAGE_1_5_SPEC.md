@@ -190,8 +190,8 @@ So a claim stored `a_to_b` reads as **"outbound"** on product A's pair page and 
 >
 > **One spelling survives, and only outside this section.** `one-way | bidirectional` is now a
 > **context-free presentation** vocabulary, used where a list has no context product to frame an
-> arrow against — the Algolia `direction` facet and the `?direction=` filter on
-> `GET /api/integrations`. `presentedDirection()` in `integration-context.ts` is the only bridge to
+> arrow against — the Algolia `direction` facet, and the `?direction=` filter on
+> `GET /api/integrations` until AECI-2394 retired that list (2026-12-07). `presentedDirection()` in `integration-context.ts` is the only bridge to
 > it and is deliberately lossy. So there are now **three** representations, not two: **stored**
 > (`a_to_b`…), **context-relative** (`outbound`…), and **context-free** (`one-way`…). Keep all
 > three distinct. Because the Algolia record keeps only the context-free spelling, its endpoint
@@ -1793,8 +1793,8 @@ mid-flight will make a local decision about a cross-cutting contract.
    expressed _implicitly_ — by an edge appearing in `integrations_as_connector`, which is the
    **connector's** own page, not the endpoint's. **Contract:** add
    `powered_by_product: ProductLink | null` to **`ProductIntegrationItemSchema`** — the
-   product-detail embed — and **not** to the bare list item, which `/api/integrations` and the home
-   rail do not need. Hydration: add `poweredByProduct: { columns: productLinkColumns }` to
+   product-detail embed — and **not** to the bare list item, which the home rail did not need
+   (nor `/api/integrations`, retired by AECI-2394). Hydration: add `poweredByProduct: { columns: productLinkColumns }` to
    `productDetailIntegrationConfig.with` (`apps/api/src/lib/drizzle-helpers.ts`), which today reuses
    `integrationListConfig` and omits it. `API_CONTRACTS.md` moves in the same PR. Still no
    migration — the column and its partial index have existed since `0000_init`.
@@ -2163,8 +2163,8 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   | X8    | `retract-vendor.ts` footprint                                                                                                      | excluded: a foreign-key blocker must count retired rows |
   | X9    | the three spent 2026-09 one-off `retract.mjs` scripts                                                                              | excluded: never re-run                                  |
 
-  The same predicate also filters the public reads that are not counts: the integrations list (and
-  so the sitemap), the pair page and its timeline, `resolveMovedPair`, the product page's three
+  The same predicate also filters the public reads that are not counts: the sitemap (and, until
+  AECI-2394 retired it, the integrations list), the pair page and its timeline, `resolveMovedPair`, the product page's three
   integration relations, `readPairCounterpartSlugs`, and the §7 detector sweep
   (`apps/api/src/routes/retired-public-reads.spec.ts` runs each against a retired row). It deliberately does
   **not** filter `GET /api/integrations/:id`, which only the legacy `/integrations/:id` 301 reads
@@ -2177,8 +2177,8 @@ count(evidenced_pairs WHERE a=p OR b=p OR connector=p)`; the third disjunct IS o
   unchanged.
 
   **The evidenced arm of the public reads (AECI-1091).** The same reads filter a retired
-  evidenced pair through `liveEvidencedPairWhere`: the integrations list and its total (and so the
-  sitemap), the pair page and its timeline, the product page's evidenced relations as endpoint
+  evidenced pair through `liveEvidencedPairWhere`: the sitemap (and, until AECI-2394 retired it, the
+  integrations list), the pair page and its timeline, the product page's evidenced relations as endpoint
   (`evidencedPairsAsA`/`AsB`) and as connector (`evidencedPairsAsConnector`),
   `readPairCounterpartSlugs`, `resolveMovedPair`, the vendor portal's Connectors section
   (AECI-1013, which reads the product-detail config) and the admin connector screens (the

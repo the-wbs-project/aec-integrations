@@ -323,7 +323,9 @@ function classifyHref(href: string, base: string): HrefClass {
 interface SeedInfo {
   products: number;
   vendors: number;
-  integrations: number;
+  // Products on the first `/api/products` page with an integration on record. A
+  // pair page is reachable only from one of these (AECI-2394).
+  productsWithIntegrations: number;
   categoriesTotal: number;
   audiencesWithProducts: number; // audience terms a product actually links
   phasesWithProducts: number;
@@ -347,7 +349,20 @@ async function probeSeed(req: APIRequestContext): Promise<SeedInfo> {
 
   const products = await total('/api/products');
   const vendors = await total('/api/vendors');
-  const integrations = await total('/api/integrations');
+  // AECI-2394 retired `GET /api/integrations`. A product with an integration on
+  // record is what makes a pair page reachable, so count those instead.
+  let productsWithIntegrations = 0;
+  try {
+    const r = await req.get('/api/products?perPage=100', { maxRedirects: 0 });
+    if (r.ok()) {
+      const j = (await r.json()) as { data?: { integration_count?: number }[] };
+      productsWithIntegrations = (j.data ?? []).filter(
+        (p) => (p.integration_count ?? 0) > 0,
+      ).length;
+    }
+  } catch {
+    /* leave zero — treated as "no data" */
+  }
 
   let categoriesTotal = 0;
   let audiencesWithProducts = 0;
@@ -371,7 +386,7 @@ async function probeSeed(req: APIRequestContext): Promise<SeedInfo> {
   return {
     products,
     vendors,
-    integrations,
+    productsWithIntegrations,
     categoriesTotal,
     audiencesWithProducts,
     phasesWithProducts,
@@ -396,7 +411,7 @@ function hasData(seed: SeedInfo, type: PageType): boolean {
     case 'vendor-detail':
       return seed.vendors > 0;
     case 'product-pair':
-      return seed.integrations > 0;
+      return seed.productsWithIntegrations > 0;
     case 'category-browse':
       return seed.categoriesTotal > 0;
     case 'discipline-browse':
@@ -829,7 +844,7 @@ read a status code), so the no-404 / no-5xx gates still cover every discovered
 link while the browser work stays O(page types), not O(catalog).
 
 - **Environment crawled:** \`${result.baseUrl}\`
-- **Seed totals (API):** products ${s.products}, vendors ${s.vendors}, integrations ${s.integrations}; taxonomy — categories ${s.categoriesTotal}, audiences-with-products ${s.audiencesWithProducts}, phases-with-products ${s.phasesWithProducts}, published-trades ${s.publishedTrades}
+- **Seed totals (API):** products ${s.products}, vendors ${s.vendors}, products-with-integrations ${s.productsWithIntegrations}; taxonomy — categories ${s.categoriesTotal}, audiences-with-products ${s.audiencesWithProducts}, phases-with-products ${s.phasesWithProducts}, published-trades ${s.publishedTrades}
 
 ## Structural index page types
 

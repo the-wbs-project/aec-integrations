@@ -8,6 +8,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { type Locator, type Page } from '@playwright/test';
+import { findCatalogPair } from './catalog-pairs';
 import { expect, test } from './fixtures';
 
 import { untilHydrated } from './hydration';
@@ -532,21 +533,10 @@ test.describe('hero title sizes, rendered (AECI-1847)', () => {
   /** At most this many products are paired up looking for an empty pair: 28 reads. */
   const EMPTY_PAIR_PRODUCTS = 8;
 
-  /** A pair with an integration on record: one read of the integrations list. */
+  /** A pair with an integration on record, from the catalog's product reads. */
   async function integratedPair(page: Page): Promise<string | null> {
-    const res = await page.request.get('/api/integrations?perPage=25');
-    if (!res.ok()) return null;
-    const rows = (
-      (await res.json()) as {
-        data?: { source?: { slug?: string }; target?: { slug?: string } }[];
-      }
-    ).data;
-    for (const row of rows ?? []) {
-      const a = row.source?.slug;
-      const b = row.target?.slug;
-      if (a && b && a !== b) return `/products/${a}/integrations/${b}`;
-    }
-    return null;
+    const pair = await findCatalogPair(page.request);
+    return pair ? `/products/${pair.context}/integrations/${pair.other}` : null;
   }
 
   /** A pair with nothing on record, from the first few products, so the search is bounded. */

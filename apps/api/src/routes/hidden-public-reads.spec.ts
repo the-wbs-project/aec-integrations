@@ -31,11 +31,7 @@ import { computeTotalProducts, computeTotalVendors } from '../lib/home-stats';
 import { buildCatalogSitemap } from '../lib/sitemap-build';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
-import {
-  createIntegrationDetailHandler,
-  createIntegrationsListHandler,
-  createProductPairHandler,
-} from './integrations';
+import { createIntegrationDetailHandler, createProductPairHandler } from './integrations';
 import { createProductReviewsListHandler } from './product-reviews';
 import { createProductDetailHandler, createProductsListHandler } from './products';
 import { resolveClaimTarget } from './requests';
@@ -239,7 +235,7 @@ describe('a hidden listing renders on no public read (AECI-1238)', () => {
     ]);
   });
 
-  it('the pair page 404s through a hidden endpoint, and the integrations list drops it', async () => {
+  it('the pair page 404s through a hidden endpoint, and the detail read does too', async () => {
     const pair = createProductPairHandler(t.factory);
     const path = '/api/products/:slug/integrations/:otherSlug';
     expect((await get(path, '/api/products/procore/integrations/hidden-tool', pair)).status).toBe(
@@ -249,14 +245,6 @@ describe('a hidden listing renders on no public read (AECI-1238)', () => {
     expect(live.status).toBe(200);
     // The edge powered by a hidden connector is not live either.
     expect(live.body.mechanisms.map((m: { id: string }) => m.id)).toEqual([I_LIVE]);
-
-    const list = await get(
-      '/api/integrations',
-      '/api/integrations',
-      createIntegrationsListHandler(t.factory),
-    );
-    expect(list.body.data.map((i: { id: string }) => i.id)).toEqual([I_LIVE]);
-    expect(list.body.total).toBe(1);
 
     const detail = createIntegrationDetailHandler(t.factory);
     expect(

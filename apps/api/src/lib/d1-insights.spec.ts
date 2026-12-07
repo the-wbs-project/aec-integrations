@@ -98,7 +98,7 @@ describe('evaluateD1Insights', () => {
         'select "id", "slug", "created_at", "updated_at", (SELECT count(*) FROM product_vendors pv JOIN products vp ON 1) as "product_count" from "vendors" "vendors"',
       ),
     ).toBeUndefined();
-    // The live count is not allowlisted: the public `GET /api/integrations` sends it.
+    // The live count is not allowlisted. `GET /api/integrations` sent it until AECI-2394 retired it.
     expect(
       allowlistEntryFor(
         'select count(*) from "integrations" where ("integrations"."retired_at" is null)',

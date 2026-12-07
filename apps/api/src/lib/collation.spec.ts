@@ -2,10 +2,10 @@
  * AECI-825 — case-insensitive ordering, proved against REAL SQLite.
  *
  * These run through `makeTestDb` (better-sqlite3 + the committed migrations) and
- * the real list handlers, not a mocked client. A unit test that only asserted the
- * SQL string would pass while `COLLATE NOCASE` did nothing, which is exactly the
- * failure mode worth guarding: the defect is silent, and the endpoint returns 200
- * either way.
+ * the real list handlers (for integrations, the real ORDER BY builder), not a
+ * mocked client. A unit test that only asserted the SQL string would pass while
+ * `COLLATE NOCASE` did nothing, which is exactly the failure mode worth guarding:
+ * the defect is silent, and the endpoint returns 200 either way.
  */
 
 import { compareText } from '@aeci/shared/text-sort';
@@ -13,10 +13,10 @@ import { CASE_TIE_EXPECTED_IDS, CASE_TIE_ROWS } from '@aeci/shared/text-sort-fix
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { integrations, products, vendors } from '../db/schema';
-import { createIntegrationsListHandler } from '../routes/integrations';
 import { createProductsListHandler } from '../routes/products';
 import { createVendorsListHandler } from '../routes/vendors';
 import { makeTestDb, type TestDb } from '../test/d1';
+import { resolveIntegrationOrderBy } from './sort';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 
 /**
@@ -62,6 +62,15 @@ const get = async (
     TEST_ENV,
     fakeExecutionContext(),
   );
+
+/** Every integration, through the ORDER BY the pair page uses (`resolveIntegrationOrderBy`).
+ *  The public list that used to witness it was retired by AECI-2394. */
+function integrationsByName() {
+  return t.db
+    .select({ id: integrations.id, name: integrations.name })
+    .from(integrations)
+    .orderBy(...resolveIntegrationOrderBy('name'));
+}
 
 /** Order `CATALOG` (plus `extra`) through raw SQLite with the given ORDER BY tail. */
 function orderThroughSqlite(table: string, orderBy: string, names: readonly string[]): string[] {
@@ -188,14 +197,8 @@ describe('case-only name tie (AECI-1840)', () => {
         mechanismKind: 'api',
       });
     }
-    const res = await get(
-      createIntegrationsListHandler(t.factory),
-      '/api/integrations',
-      '/api/integrations?sort=name&perPage=50&mechanism_kind=api',
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { data: Array<{ id: string }> };
-    expect(body.data.map((r) => r.id)).toEqual([...CASE_TIE_EXPECTED_IDS]);
+    const rows = await integrationsByName();
+    expect(rows.map((r) => r.id)).toEqual([...CASE_TIE_EXPECTED_IDS]);
   });
 
   it('the in-memory comparator, with an id tiebreak, gives the order SQL returned above', () => {
@@ -206,11 +209,11 @@ describe('case-only name tie (AECI-1840)', () => {
   });
 });
 
-describe('GET /api/integrations?sort=name', () => {
+describe('resolveIntegrationOrderBy(name)', () => {
   const EDGES = ['ADP Sync', 'Access Bridge', 'eSUB Link', 'Zoho Push'];
   const EDGES_AZ = ['Access Bridge', 'ADP Sync', 'eSUB Link', 'Zoho Push'];
 
-  async function seedEdges() {
+  it('orders A→Z with case ignored', async () => {
     await t.db.insert(products).values([
       { id: u(90), slug: 'source', name: 'Source', promotionStatus: 'promoted' },
       { id: u(91), slug: 'target', name: 'Target', promotionStatus: 'promoted' },
@@ -224,34 +227,7 @@ describe('GET /api/integrations?sort=name', () => {
         mechanismKind: 'api',
       });
     }
-  }
-
-  it('orders A→Z with case ignored on the relational path', async () => {
-    await seedEdges();
-    const res = await get(
-      createIntegrationsListHandler(t.factory),
-      '/api/integrations',
-      // `mechanism_kind` excludes the evidenced arm, so this takes the relational
-      // fast path rather than the union — the union arm is the next test.
-      '/api/integrations?sort=name&perPage=50&mechanism_kind=api',
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { data: Array<{ name: string | null }> };
-    expect(body.data.map((r) => r.name)).toEqual(EDGES_AZ);
-  });
-
-  it('orders A→Z with case ignored on the UNION path too', async () => {
-    // The union cannot address `integrations` columns, so it orders by its own
-    // output alias — a SECOND `COLLATE NOCASE` that can drift from the resolver's.
-    // Both arms are exercised so they cannot disagree.
-    await seedEdges();
-    const res = await get(
-      createIntegrationsListHandler(t.factory),
-      '/api/integrations',
-      '/api/integrations?sort=name&perPage=50',
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { data: Array<{ name: string | null }> };
-    expect(body.data.map((r) => r.name)).toEqual(EDGES_AZ);
+    const rows = await integrationsByName();
+    expect(rows.map((r) => r.name)).toEqual(EDGES_AZ);
   });
 });

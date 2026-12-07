@@ -28,30 +28,14 @@
  * `./base-url`; never write a `localhost:8788` literal (AECI-1449).
  */
 import AxeBuilder from '@axe-core/playwright';
+import { findCatalogPair, findCatalogPairs } from './catalog-pairs';
 import { expect, test } from './fixtures';
 
 import { untilHydrated } from './hydration';
 import { expectNoSidewaysScroll } from './no-sideways-scroll';
 
 /** Resolve a real pair from the live catalog, so the spec doesn't pin fixture slugs. */
-async function findPair(
-  request: import('@playwright/test').APIRequestContext,
-): Promise<{ context: string; other: string } | null> {
-  const res = await request.get('/api/integrations?perPage=25');
-  if (!res.ok()) return null;
-  // `IntegrationListItem` hydrates its endpoints as `source` / `target`
-  // (`ProductLink`), not `source_product` / `target_product` — that spelling is the
-  // pair RESPONSE's, which is a different shape.
-  const body = (await res.json()) as {
-    data?: { source?: { slug?: string }; target?: { slug?: string } }[];
-  };
-  for (const row of body.data ?? []) {
-    const context = row.source?.slug;
-    const other = row.target?.slug;
-    if (context && other && context !== other) return { context, other };
-  }
-  return null;
-}
+const findPair = findCatalogPair;
 
 test.describe('product-PAIR page — version selectors (AECI-303)', () => {
   test('renders with NO version chrome when no product has releases', async ({ request }) => {
@@ -120,8 +104,11 @@ test.describe('product-PAIR page — version selectors (AECI-303)', () => {
     expect(res.status()).toBe(200);
     const body = (await res.json()) as { claims: unknown[]; diff_access: string };
     expect(Array.isArray(body.claims)).toBe(true);
-    // The seam defaults open until AECI-304.
-    expect(body.diff_access).toBe('full');
+    // Since AECI-304 the access follows the pair's vendor tiers, so it depends on which
+    // pair the catalog walk found (AECI-2394 changed the walk). A gated pair sends no
+    // history at all.
+    expect(['full', 'latest_only']).toContain(body.diff_access);
+    if (body.diff_access === 'latest_only') expect(body.claims).toEqual([]);
   });
 
   test('has no axe violations', async ({ page, request }) => {
@@ -158,15 +145,10 @@ test.describe('product-PAIR page — version selectors (AECI-303)', () => {
 async function findVersionedPair(
   request: import('@playwright/test').APIRequestContext,
 ): Promise<{ context: string; other: string } | null> {
-  const res = await request.get('/api/integrations?perPage=50');
-  if (!res.ok()) return null;
-  const body = (await res.json()) as {
-    data?: { source?: { slug?: string }; target?: { slug?: string } }[];
-  };
-  for (const row of body.data ?? []) {
-    const context = row.source?.slug;
-    const other = row.target?.slug;
-    if (!context || !other || context === other) continue;
+  for (const { context, other } of await findCatalogPairs(request, {
+    limit: 50,
+    maxProducts: 25,
+  })) {
     const pairRes = await request.get(`/api/products/${context}/integrations/${other}`);
     if (!pairRes.ok()) continue;
     const pair = (await pairRes.json()) as { version_diff: unknown };
