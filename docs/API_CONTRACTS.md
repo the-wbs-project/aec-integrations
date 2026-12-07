@@ -264,7 +264,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `MALFORMED_REQUEST` | 400 | Request body could not be parsed |
 | `UNAUTHENTICATED` | 401 | No session, or session expired. On the machine routes, a missing or wrong bearer token, or an unset secret (fail-closed): `POST /api/promote` (`REVIEW_APP_TOKEN`) and, since AECI-1476, the two `/api/internal/indexnow/*` routes (`INDEXNOW_RUNNER_TOKEN`, §6.12a) |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body exceeds the endpoint's hard size ceiling (`POST /api/promote`, AECI-563) |
-| `FORBIDDEN` | 403 | Authenticated but not authorized for this action |
+| `FORBIDDEN` | 403 | Authenticated but not authorized for this action. Also any write that carries the session cookie but is neither JSON nor same-origin, "A same-origin request is required." (`AUTH_AND_RLS.md` §4.6) |
 | `NOT_FOUND` | 404 | Resource does not exist |
 | `REVIEW_DUPLICATE` | 409 | User already reviewed this product |
 | `REVIEW_BANNED` | 403 | User is banned and cannot submit reviews |
@@ -5290,7 +5290,7 @@ export const AdminEraseUserResponseSchema = z.object({
 | 200 | | Erased. `auth_delete` says what happened to the sign-in record |
 | 400 | `VALIDATION_FAILED` | Blank note, a note over 500 characters, or a note with `@` |
 | 400 | `MALFORMED_REQUEST` | The body is not valid JSON |
-| 403 | `FORBIDDEN` | A cookie request that is neither same-origin nor JSON. The admin router refuses it before the guard, as on every admin write (`AUTH_AND_RLS.md` §4.6) |
+| 403 | `FORBIDDEN` | A cookie request that is neither same-origin nor JSON. The API refuses it before the guard, as on every write (`AUTH_AND_RLS.md` §4.6) |
 | 403 | `FORBIDDEN` | The target is the acting admin or any admin |
 | 404 | `NOT_FOUND` | No such profile, or another erasure won the race |
 | 409 | `VENDOR_SEATS_CHANGED` | A vendor seat's batch lost the seat race three times |

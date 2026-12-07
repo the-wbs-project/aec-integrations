@@ -1,6 +1,6 @@
 /**
  * Cross-site request forgery guard for cookie-authenticated writes (AECI-2361,
- * `docs/AUTH_AND_RLS.md` §4.6).
+ * AECI-2375, `docs/AUTH_AND_RLS.md` §4.6).
  *
  * The session rides on the Supabase cookie, and `c.req.json()` ignores the content
  * type. So a form on another site, or on another `*.aecintegrations.com` host, could
@@ -63,8 +63,9 @@ export function isForgeableWrite(req: Request): boolean {
 }
 
 /**
- * Registered once on the admin router for `/api/admin/*` (`index.ts`), ahead of every
- * route's own guard. `admin-write-origin.registration.spec.ts` sweeps every admin write.
+ * Registered once on the root app for `/api/*` (`index.ts`), ahead of every router and
+ * every route's own guard. `write-origin.registration.spec.ts` sweeps every write, and
+ * `admin-write-origin.registration.spec.ts` the admin ones.
  */
 export function requireNonForgeableWrite(): MiddlewareHandler {
   return async (c, next) => {

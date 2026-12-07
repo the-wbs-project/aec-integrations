@@ -1015,26 +1015,50 @@ that `POST /api/promote` emits.
 
 Where role _is_ cached is the browser, for UI only: `AdminStatus` (`apps/web/src/app/admin/admin-status.ts`) keeps the last probed role in `sessionStorage` so the header's admin affordances paint without a round trip. That is a hint, not a grant — every destination behind it re-enters this layer (the `/admin` SSR redirect + resolver, `requireAdmin()` on `/api/admin/*`), so a forged or stale client-side role buys nothing.
 
-### 4.6 Cross-site forgery on cookie-authenticated writes (AECI-2361)
+### 4.6 Cross-site forgery on cookie-authenticated writes (AECI-2361, AECI-2375)
 
 The session rides on the Supabase cookie. `c.req.json()` ignores the content type. So a form on another site can post `text/plain` with a JSON-shaped body and the cookie attached. That is a "simple" request, so the browser sends no CORS preflight. SameSite=Lax stops it from another site. It does not stop it from another `*.aecintegrations.com` host.
 
-**The rule.** A write on `/api/admin/*` passes only when one of these holds:
+**The rule.** A write on any `/api/*` route passes only when one of these holds:
 
 | Condition | Why it is safe |
 |---|---|
 | It carries an `Authorization` header | A browser sends one cross-origin only after a preflight. This API grants none. |
-| It carries no cookie | Nothing ambient authenticates it. `requireAdmin()` answers 401. |
+| It carries no cookie | Nothing ambient authenticates it. The route's own guard answers 401. |
 | Its `Origin` equals the request's own origin | Browsers send `Origin` on every non-GET request, same-origin included. |
 | It has no `Origin` and its content type is `application/json` | A browser sends JSON cross-origin only after a preflight. |
 
 A foreign `Origin` is refused even on JSON. The refusal is `403 FORBIDDEN`, "A same-origin request is required."
 
-**Where it is enforced.** `requireNonForgeableWrite()` in `apps/api/src/lib/same-origin.ts`, registered once with `authAdmin.use('/api/admin/*', …)` in `index.ts`. It runs before each route's `requireAdmin()` and before `rateLimit('write')`. `GET`, `HEAD` and `OPTIONS` pass untouched. `admin-write-origin.registration.spec.ts` reads every admin write from `index.ts` and sends each one a cross-site `text/plain` post. It also fails if any other router registers an `/api/admin` path.
+**Where it is enforced.** `requireNonForgeableWrite()` in `apps/api/src/lib/same-origin.ts`, registered once with `app.use('/api/*', …)` on the root app in `index.ts`. It runs before every router, every route's guard and every `rateLimit()`. `GET`, `HEAD` and `OPTIONS` pass untouched. One root registration covers every router, so a router added later cannot forget it.
+
+`write-origin.registration.spec.ts` reads every write from `index.ts` and `internal-indexnow.ts` and sends each one a cross-site `text/plain` post with a cookie. It also fails if the guard is registered anywhere else or after the first route. `admin-write-origin.registration.spec.ts` still sweeps the admin writes. It fails if any router other than the admin one registers an `/api/admin` path.
 
 **The multipart exception.** A multipart body is form-safe, so content type proves nothing. The logo upload (`createUploadLogoHandler`) keeps its own check, `requireSameOrigin()`: the `Origin` must match, or be absent with a Bearer token. The vendor upload `POST /api/vendor/logo` relies on that check alone.
 
-**Not yet covered.** `/api/vendor/*` and `/api/account` writes are outside this guard. They carry the same exposure and a lower blast radius. AECI-2375 tracks them.
+**Who passes, and why.** Each caller below is pinned with its real request shape in `write-origin.registration.spec.ts`.
+
+| Caller | What it sends | Passes on |
+|---|---|---|
+| The SPA (`HttpClient`, the browser-evidence `fetch`) | JSON, or no body, with the browser's own `Origin` | Same origin. The SSR Worker forwards `/api/*` raw, so the request URL keeps the browser's host |
+| The vendor logo upload | Same-origin multipart | Same origin, then `requireSameOrigin()` in the handler |
+| The SSR arrival page view | The visitor's cookie, JSON, no `Origin`, built inside the SSR Worker | JSON with no `Origin` |
+| `/auth/callback` profile ensure | A Bearer token, no cookie | `Authorization` |
+| Promote and the IndexNow runner | A Bearer token, no cookie | `Authorization` |
+| Stripe, Linear and Resend webhooks | No cookie. Each is signature-checked in its handler | No cookie |
+| RFC 8058 one-click unsubscribe and mutes | A form body from the mail provider, no cookie. The RFC forbids one | No cookie |
+
+**The public writes.** These need no sign-in, but a signed-in visitor's browser still attaches the cookie. Each one was judged on its own.
+
+| Route | Reads the session? | Verdict |
+|---|---|---|
+| `POST /api/requests/claim`, `/api/requests/listing` | Yes. A verified session email that matches the typed address skips the emailed confirmation | Guarded. A forged post could file a confirmed request in the visitor's name |
+| `POST /api/requests/correction`, `/api/requests/confirm` | No | Guarded. It costs nothing, because the site sends JSON with its own `Origin` |
+| `POST /api/page-views` and its `turnstile` and `browser-evidence` reports | `page-views` reads it for the operator flag and the visitor session | Guarded. A forged view would count against a real visitor |
+| `POST /api/feedback`, `/api/subscribe` | No | Guarded. It costs nothing, for the same reason |
+| `POST /api/unsubscribe`, `/api/notifications/{nudges,marketing}/mute` | No. The token decides | Guarded. The one-click post carries no cookie, so it passes |
+
+A forged post with no cookie still reaches the public writes. The guard does not try to stop it, because nothing ambient rides on it. The zone WAF and `rateLimit()` bound those (`docs/waf-rate-limits.md`).
 
 ---
 

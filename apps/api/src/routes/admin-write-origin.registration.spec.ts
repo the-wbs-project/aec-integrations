@@ -1,6 +1,7 @@
 /**
  * AECI-2361 (`docs/AUTH_AND_RLS.md` §4.6). Every admin write sits behind
- * `requireNonForgeableWrite()`, registered once on the admin router in `index.ts`.
+ * `requireNonForgeableWrite()`, registered once on the root app in `index.ts` (AECI-2375).
+ * `write-origin.registration.spec.ts` sweeps the writes on every other router.
  *
  * The route list is read from `index.ts` itself, so a write added later is swept
  * without anyone editing this file. Each one is hit on the REAL Worker with the shape a
