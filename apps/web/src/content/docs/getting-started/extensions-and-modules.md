@@ -38,6 +38,8 @@ On a module's page, the Integrations section can have a group titled "Through" a
 
 **Where the rows come from.** We record each integration once, between the two products at its ends. Many integrations that matter to a module's users are recorded on the platform, because that is where the other vendor documents them. When such an integration moves a type of data the module holds, the module's page lists it under "Through" the platform.
 
+**Connector products.** Some integrations are recorded between the platform and a connector product: a tool that links the platform to other software. They follow the same rule. When one moves a type of data the module holds, it is listed under "Through" the platform, and the connector product is the other product on its row.
+
 **The data a module holds.** Each module has a list of the types of data it keeps for its users. Its page shows the list as "Data it holds", in the "Part of" box. Some data belongs to the whole platform, such as projects or the company directory. Every module shares it, so it is left off each module's list. The "Part of" box names that data in one line and links the platform's integrations.
 
 We set each list when we link a module. Once the product's vendor has claimed it, the vendor can change the list. The page's "About this listing" panel then says "Data it holds: Maintained by", the vendor's name and the date it last changed the list.
@@ -58,6 +60,7 @@ A platform's page can list integrations that none of its modules shows. These ar
 
 - **The data does not match.** An integration appears only when it moves a type of data the module holds. An integration with no types of data listed never appears. A type of data does not count when the company that makes either product at the integration's ends says it is not accurate, and neither company has confirmed it.
 - **It moves only shared data.** An integration that moves only the data every module shares stays on the platform's page.
+- **It is grouped under "Via" a connector on the platform's page.** Those integrations are between the platform and another product, delivered by a connector product. They are not listed under "Through".
 - **The module has its own integration with that product.** Then the module's page shows only its own integration.
 - **The other product is in the same family.** An integration between a module and its platform, or between two modules of one platform, is never listed under "Through". An integration between two modules is an ordinary integration, on both modules' pages.
 

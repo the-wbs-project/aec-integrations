@@ -40,9 +40,29 @@
 --        An ordinary integration on both module pages (ruling 13). It never enters a
 --        shared lane, because its other end is in the same family.
 --
+--   CONNECTOR ENDPOINT ROWS (AECI-2406). Four connector products under the vendor
+--   "Zz Conduit Software", each an Integration platform. Each row is review-side
+--   Convention A: the connector is an endpoint AND the powering product
+--   (`powered_by_product_id` = the connector, `mechanism_kind` = iPaaS). Chris ruled on
+--   2026-12-07 that these rows join the lane, matched by data like any other row. Each
+--   renders flat, with the connector as the partner, and links the Keystone pair page.
+--
+--   row  platform → connector      claims (data objects)          lane match (§14.8)
+--   ───  ──────────────────────    ────────────────────────────    ──────────────────────────
+--   …36  Keystone → FlowBridge     budgets                         Financials only
+--   …37  Keystone → SyncRail       projects                        neither: platform-wide only
+--   …38  Keystone → PipeWorks      no claims                       neither: ruling 9
+--   …39  Keystone → LinkMesh       commitments                     Financials, HIDDEN (ruling 10)
+--
+--   …60  Financials → LinkMesh, commitments: Financials' own connector endpoint row. It
+--        is a direct row on Financials (§13.2(a) keeps Convention A in the direct lane),
+--        and its partner is LinkMesh, so it hides …39 on Financials. The vendor portal's
+--        hidden-row warning names …39 with …60 as the row that hid it.
+--
 --   Every claim carries the `aeci` attestation promote writes, so it is publicly
---   backed. No direct row on a module names a platform partner, so nothing is hidden
---   by ruling 10. integration_count is recomputed at the end by the live rule.
+--   backed. Apart from …60, no direct row on a module names a platform partner, so
+--   nothing else is hidden by ruling 10. integration_count is recomputed at the end by
+--   the live rule.
 --
 -- ORDER: runs after data-objects.sql (lists and claims name data objects by id).
 -- Idempotent: rows upsert on slug or no-op on their fixed ids.
@@ -50,7 +70,8 @@
 
 INSERT INTO "vendors" ("id","slug","company_name","description","website","verified","promotion_status","created_at","updated_at") VALUES
   ('00000000-0000-4000-8000-000000002300','fixture-keystone-software','Zz Keystone Software','Fixture vendor of the Keystone platform family (AECI-2343).','https://example.com/fixture-keystone-software',0,'promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000002301','fixture-fieldware-labs','Zz Fieldware Labs','Fixture vendor of the Keystone family''s integration partners (AECI-2343).','https://example.com/fixture-fieldware-labs',0,'promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002301','fixture-fieldware-labs','Zz Fieldware Labs','Fixture vendor of the Keystone family''s integration partners (AECI-2343).','https://example.com/fixture-fieldware-labs',0,'promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002302','fixture-conduit-software','Zz Conduit Software','Fixture vendor of the Keystone family''s connector partners (AECI-2406).','https://example.com/fixture-conduit-software',0,'promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("slug") DO UPDATE SET
   "company_name" = excluded."company_name",
   "description" = excluded."description",
@@ -64,7 +85,11 @@ INSERT INTO "products" ("id","slug","name","description","website","product_role
   ('00000000-0000-4000-8000-000000002321','fixture-ledgerline-erp','Zz LedgerLine ERP','Fixture partner: construction accounting.','https://example.com/fixture-ledgerline-erp','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002322','fixture-closeout-hub','Zz Closeout Hub','Fixture partner: closeout and turnover packages.','https://example.com/fixture-closeout-hub','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002323','fixture-crewbook','Zz CrewBook','Fixture partner: company and crew directory.','https://example.com/fixture-crewbook','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000002324','fixture-docuvault','Zz DocuVault','Fixture partner: document storage.','https://example.com/fixture-docuvault','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002324','fixture-docuvault','Zz DocuVault','Fixture partner: document storage.','https://example.com/fixture-docuvault','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002325','fixture-flowbridge','Zz FlowBridge','Fixture connector: an integration platform with a Keystone connector.','https://example.com/fixture-flowbridge','connector',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002326','fixture-syncrail','Zz SyncRail','Fixture connector: an integration platform with a Keystone connector.','https://example.com/fixture-syncrail','connector',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002327','fixture-pipeworks','Zz PipeWorks','Fixture connector: an integration platform with a Keystone connector.','https://example.com/fixture-pipeworks','connector',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002328','fixture-linkmesh','Zz LinkMesh','Fixture connector: an integration platform with Keystone and Keystone Financials connectors.','https://example.com/fixture-linkmesh','connector',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("slug") DO UPDATE SET
   "name" = excluded."name",
   "description" = excluded."description",
@@ -82,8 +107,18 @@ INSERT INTO "product_vendors" ("product_id","vendor_id","is_primary","created_at
   ('00000000-0000-4000-8000-000000002321','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002322','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002323','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000002324','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002324','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002325','00000000-0000-4000-8000-000000002302',1,'2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002326','00000000-0000-4000-8000-000000002302',1,'2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002327','00000000-0000-4000-8000-000000002302',1,'2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002328','00000000-0000-4000-8000-000000002302',1,'2020-01-01T00:00:00.000Z')
 ON CONFLICT DO NOTHING;
+
+-- The connector kind (§13.13). An UPDATE, as in connector-fixtures.sql, so a database
+-- seeded before these rows took the kind picks it up on a re-seed.
+UPDATE products SET connector_kind = 'integration_platform'
+  WHERE id IN ('00000000-0000-4000-8000-000000002325','00000000-0000-4000-8000-000000002326',
+               '00000000-0000-4000-8000-000000002327','00000000-0000-4000-8000-000000002328');
 
 -- The two module links. `host_product_id` is the platform (§14.3).
 INSERT INTO "product_extensions" ("product_id","host_product_id","kind","created_at") VALUES
@@ -117,6 +152,16 @@ INSERT INTO "integrations" ("id","name","source_product_id","target_product_id",
   ('00000000-0000-4000-8000-000000002335','Zz Keystone Quality & Safety → Zz Keystone Financials','00000000-0000-4000-8000-000000002311','00000000-0000-4000-8000-000000002312','native','Native integration','a_to_b','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("id") DO NOTHING;
 
+-- The connector endpoint rows (AECI-2406): Convention A, so `powered_by_product_id` is
+-- the connector, which is also the target.
+INSERT INTO "integrations" ("id","name","source_product_id","target_product_id","powered_by_product_id","mechanism_kind","mechanism_name","direction","created_at","updated_at") VALUES
+  ('00000000-0000-4000-8000-000000002336','Zz Keystone → Zz FlowBridge','00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002325','00000000-0000-4000-8000-000000002325','iPaaS','FlowBridge Keystone connector','a_to_b','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002337','Zz Keystone → Zz SyncRail','00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002326','00000000-0000-4000-8000-000000002326','iPaaS','SyncRail Keystone connector','a_to_b','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002338','Zz Keystone → Zz PipeWorks','00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002327','00000000-0000-4000-8000-000000002327','iPaaS','PipeWorks Keystone connector','a_to_b','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002339','Zz Keystone → Zz LinkMesh','00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002328','00000000-0000-4000-8000-000000002328','iPaaS','LinkMesh Keystone connector','a_to_b','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002360','Zz Keystone Financials → Zz LinkMesh','00000000-0000-4000-8000-000000002312','00000000-0000-4000-8000-000000002328','00000000-0000-4000-8000-000000002328','iPaaS','LinkMesh Keystone Financials connector','a_to_b','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+ON CONFLICT ("id") DO NOTHING;
+
 INSERT INTO "claims" ("id","integration_id","data_object_id","direction","origin","created_at","updated_at") VALUES
   -- …30 SiteCam → Keystone: photos.
   ('00000000-0000-4000-8000-000000002340','00000000-0000-4000-8000-000000002330','fc631005-5da7-562b-83f9-30ff697c8643','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
@@ -130,7 +175,14 @@ INSERT INTO "claims" ("id","integration_id","data_object_id","direction","origin
   ('00000000-0000-4000-8000-000000002345','00000000-0000-4000-8000-000000002333','da30093b-e634-5687-84ed-bdb2addeb8aa','both','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002346','00000000-0000-4000-8000-000000002333','d0a80355-d3b7-5a7c-8e35-7246437edf68','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   -- …35 the sibling handoff: change-orders.
-  ('00000000-0000-4000-8000-000000002347','00000000-0000-4000-8000-000000002335','94eec696-7e24-5141-a654-27d79aeec1ef','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002347','00000000-0000-4000-8000-000000002335','94eec696-7e24-5141-a654-27d79aeec1ef','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  -- …36 FlowBridge: budgets. …37 SyncRail: projects (platform-wide only). …38 PipeWorks
+  -- has none.
+  ('00000000-0000-4000-8000-000000002361','00000000-0000-4000-8000-000000002336','32a8cbf5-7bde-5fea-ada9-4ae7a3dea1eb','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002362','00000000-0000-4000-8000-000000002337','d0a80355-d3b7-5a7c-8e35-7246437edf68','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  -- …39 LinkMesh on Keystone, and …60 LinkMesh on Financials: commitments.
+  ('00000000-0000-4000-8000-000000002363','00000000-0000-4000-8000-000000002339','d095ecd1-21e2-5610-b653-b643d2be68ff','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002364','00000000-0000-4000-8000-000000002360','d095ecd1-21e2-5610-b653-b643d2be68ff','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("id") DO NOTHING;
 
 INSERT INTO "attestations" ("id","claim_id","source","asserted","created_at","updated_at") VALUES
@@ -141,7 +193,11 @@ INSERT INTO "attestations" ("id","claim_id","source","asserted","created_at","up
   ('00000000-0000-4000-8000-000000002354','00000000-0000-4000-8000-000000002344','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002355','00000000-0000-4000-8000-000000002345','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002356','00000000-0000-4000-8000-000000002346','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000002357','00000000-0000-4000-8000-000000002347','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002357','00000000-0000-4000-8000-000000002347','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002371','00000000-0000-4000-8000-000000002361','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002372','00000000-0000-4000-8000-000000002362','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002373','00000000-0000-4000-8000-000000002363','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002374','00000000-0000-4000-8000-000000002364','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("id") DO NOTHING;
 
 -- The stored counts, by the live rule (`integrationCountSql` in recompute-counts.ts):
@@ -159,4 +215,6 @@ UPDATE products SET integration_count =
     '00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002311',
     '00000000-0000-4000-8000-000000002312','00000000-0000-4000-8000-000000002320',
     '00000000-0000-4000-8000-000000002321','00000000-0000-4000-8000-000000002322',
-    '00000000-0000-4000-8000-000000002323','00000000-0000-4000-8000-000000002324');
+    '00000000-0000-4000-8000-000000002323','00000000-0000-4000-8000-000000002324',
+    '00000000-0000-4000-8000-000000002325','00000000-0000-4000-8000-000000002326',
+    '00000000-0000-4000-8000-000000002327','00000000-0000-4000-8000-000000002328');

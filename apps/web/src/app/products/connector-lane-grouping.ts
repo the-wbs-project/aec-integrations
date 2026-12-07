@@ -327,6 +327,11 @@ export function splitIntegrationLanes(
  * endpoint that is not `filed_on`, and `context_direction` already reads from it. A row
  * filed on a sibling carries `filedOnSibling`, so it can say where it lives.
  *
+ * No row is routed through {@link routeIntegrationLane}. A connector endpoint row
+ * (Convention A, AECI-2406: "Procore → DataBlend", powered by DataBlend) is one flat row
+ * whose partner is the connector, as on the platform's own Direct lane. It never becomes
+ * a "Via" group, so it never reads "Via DataBlend → DataBlend".
+ *
  * Not part of {@link IntegrationLaneView}: the lane is outside the §13.3 lane sum, the
  * "Showing n of m" line and every count (§14.10, §14.11).
  */

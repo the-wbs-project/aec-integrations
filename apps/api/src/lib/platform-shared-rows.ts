@@ -3,10 +3,12 @@
  * `docs/STAGE_1_5_SPEC.md` §14.8 steps 6 and 7). Pure: no database, no clock.
  *
  * The SQL in `product-module-read.ts` selects a SUPERSET: live rows with one end on the
- * module's platform or a sibling, the other end outside the family, not Convention A,
- * no hidden endpoint, and at least one claim of any kind on a data object the module
- * holds. This function decides the rest, on the rows' hydrated claims, because the
- * public-claim and refuted rules live in TypeScript (`publicClaims`, `isClaimRefuted`).
+ * module's platform or a sibling, the other end outside the family, no hidden endpoint,
+ * and at least one claim of any kind on a data object the module holds. A connector
+ * endpoint row (Convention A, AECI-2406) is one of them: its partner is the connector,
+ * the endpoint that is not `filed_on`, as for any row. This function decides the rest,
+ * on the rows' hydrated claims, because the public-claim and refuted rules live in
+ * TypeScript (`publicClaims`, `isClaimRefuted`).
  * The row's `data_object_slugs` already ran both, so it IS the qualifying set.
  *
  * Two readers share it, so the public page and the vendor's warning can never disagree:
