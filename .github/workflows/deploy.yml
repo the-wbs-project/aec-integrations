@@ -670,10 +670,35 @@ jobs:
     # A shard is about 2 minutes of setup plus 5-6 minutes of tests. One that
     # runs past 15 minutes is stuck, not slow.
     timeout-minutes: 15
+    # AECI-2372: the shard runs inside the official Playwright image, which ships
+    # Chromium and every system package it needs. Before, `playwright install
+    # --with-deps` / `install-deps` ran apt against azure.archive.ubuntu.com on
+    # every shard, and a slow mirror took 9 to 13.5 minutes and hit the timeout.
+    # The tag MUST equal the exact `@playwright/test` version in apps/web/package.json.
+    # `-resolute` is Ubuntu 26.04, the same release as the `ubuntu-26.04` host.
+    # `scripts/playwright-image-pin.test.mjs` fails the unit lane when they differ.
+    # `--ipc=host` is Playwright's advice for Chromium in Docker: the default
+    # 64 MB /dev/shm can crash the browser. Steps run as root, so Playwright's
+    # default `chromiumSandbox: false` applies and no sudo is needed.
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-resolute
+      options: --ipc=host
+    # A container job's default shell is `sh`. Keep the runner's `bash`: the run
+    # blocks use `[[ ]]`, `<<<` and `(( ))`, which `sh` rejects.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
+      # The workspace is owned by the host's runner user and the steps run as
+      # root, so git refuses the repo as "dubious ownership". `dev:preview` runs
+      # `git rev-parse HEAD` for COMMIT_SHA.
+      - name: Trust the workspace for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install pnpm
         run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      # The image ships Node 26. setup-node puts NODE_VERSION (24) first on PATH,
+      # so the shards run the same Node as every other job.
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -686,49 +711,41 @@ jobs:
         with:
           name: web-dist
           path: apps/web/dist
-      # Cache Playwright browsers so subsequent runs skip the ~150MB download.
-      # `ImageOS` (e.g. ubuntu24, ubuntu26) keys the cache per runner image:
-      # `runner.os` is just `Linux`, and a browser built for one image can fail
-      # to launch on another.
-      - uses: actions/cache@v5
-        id: playwright-cache
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ env.ImageOS }}-${{ hashFiles('pnpm-lock.yaml') }}
-      # The Ubuntu runner image ships a Google Chrome apt source
-      # (dl.google.com/linux/chrome-stable). BOTH install branches below run
-      # `apt-get update` over EVERY configured source; when that repo's index is
-      # mid-mirror-sync it returns a size mismatch ("File has unexpected size …
-      # Mirror sync in progress?") and the whole update — and the install step —
-      # exits non-zero. Chromium's
-      # system deps come from Ubuntu's own repos, never this one, so drop it
-      # before installing. `-f` is a no-op if the file isn't present.
-      - name: Drop flaky Google Chrome apt source
-        run: sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome.sources
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @aeci/web exec playwright install --with-deps chromium
-      - if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: pnpm --filter @aeci/web exec playwright install-deps chromium
+      # No browser install and no browser cache: the image's Chromium is at
+      # PLAYWRIGHT_BROWSERS_PATH=/ms-playwright, built for this Playwright version.
+      #
       # AECI-2054: Noto Serif, Android's serif, so `e2e/font-loading.spec.ts` can check the
       # serif fallback faces on CI. Without a local serif face the spec skips its serif checks.
+      # AECI-2372: no apt. This is the exact .deb apt installed before (Ubuntu 26.04
+      # `fonts-noto-core` 20201225-2build1), fetched once and pinned by the sha256 in the
+      # release's Packages index. `dpkg-deb -x` unpacks it without its `fonts-noto-mono`
+      # dependency, which the spec does not use.
       - name: Install Noto Serif for the font fallback guard
-        run: sudo apt-get install -y --no-install-recommends fonts-noto-core
+        env:
+          NOTO_DEB_URL: https://archive.ubuntu.com/ubuntu/pool/main/f/fonts-noto/fonts-noto-core_20201225-2build1_all.deb
+          NOTO_DEB_SHA256: 25999af6e6665266b1f055d351fc5008534e65c9f7bdda1e7fb5a7574c42372f
+        run: |
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/noto.deb" "$NOTO_DEB_URL"
+          echo "$NOTO_DEB_SHA256  $RUNNER_TEMP/noto.deb" | sha256sum -c -
+          dpkg-deb -x "$RUNNER_TEMP/noto.deb" /
       # AECI-2397: Roboto, Android's sans, for the spec's Android check of the sans faces.
       # The Roboto faces in index.html are measured against Roboto v3.016's Android static
       # TTFs, so CI installs those, pinned by the release asset's sha256. Do not use apt's
       # `fonts-roboto`: it is Roboto 2 (2017), whose widths differ enough to re-wrap the
-      # unclaimed note under a product's h1 at 360px.
+      # unclaimed note under a product's h1 at 360px. The image has no `unzip`, so
+      # Python's zipfile module unpacks the archive.
       - name: Install Roboto v3.016 for the font fallback guard
         env:
           ROBOTO_ZIP_URL: https://github.com/googlefonts/roboto-3-classic/releases/download/v3.016/Roboto_v3.016.zip
           ROBOTO_ZIP_SHA256: 1653dbe12f248da8fb0b9920db7b9496cd677ed3981154f6f15285c8bd4e334f
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/roboto.zip" "$ROBOTO_ZIP_URL"
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/roboto.zip" "$ROBOTO_ZIP_URL"
           echo "$ROBOTO_ZIP_SHA256  $RUNNER_TEMP/roboto.zip" | sha256sum -c -
-          mkdir -p ~/.local/share/fonts/roboto
-          unzip -j -o "$RUNNER_TEMP/roboto.zip" android/static/Roboto-Regular.ttf android/static/Roboto-Bold.ttf -d ~/.local/share/fonts/roboto
-          fc-cache -f ~/.local/share/fonts
-          fc-list | grep -i roboto
+          python3 -I -m zipfile -e "$RUNNER_TEMP/roboto.zip" "$RUNNER_TEMP/roboto"
+          mkdir -p /usr/local/share/fonts/roboto
+          cp "$RUNNER_TEMP/roboto/android/static/Roboto-Regular.ttf" "$RUNNER_TEMP/roboto/android/static/Roboto-Bold.ttf" /usr/local/share/fonts/roboto/
+          fc-cache -f
+          fc-list | grep -i -e roboto -e 'noto serif'
       # Wire the shared-auth Supabase config into both local Workers before
       # dev:bound boots them. The app DB is local D1 (ADR 0016): dev:bound runs
       # `db:setup:local` to migrate + seed it, so NO DATABASE_URL is needed.
@@ -1056,6 +1073,9 @@ jobs:
           # AECI-1620: the change notice for a published legal version. Producer AND
           # consumer = API Worker.
           create_queue aeci-legal-notice-staging
+          # AECI-1060: the weekly outbound dead-link check, with its dead-letter queue.
+          create_queue aeci-link-check-staging
+          create_queue aeci-link-check-dlq-staging
 
       # ADR 0016 / AECI-256: apply the app database's D1 schema to the staging D1
       # (aeci-app-staging) and reconcile the taxonomy reference data BEFORE the API

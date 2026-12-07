@@ -1307,6 +1307,30 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > [Removal requests](./catalog.md#removal-requests) says. The Listing Accuracy Policy's five
 > business days have already run out.
 
+> **`outbound_links_dead` is a vendor link that no longer opens, and `outbound_links_unverifiable` is
+> one the check could not judge** (AECI-1060). The weekly `link-check` cron (Tuesdays 02:45 UTC,
+> production only) tests every public outbound link and stores the result in `outbound_link_checks`.
+> `outbound_links_dead` is `warn`: a link must be dead on two weekly runs in a row before it is listed,
+> so one bad week never shows. A missed week starts the count again. A 404, a 410, a 530 or a failed connect counts as dead. Each line names
+> the entity, the field, the URL, the status, the date it was first seen dead, and "vendor-held" when
+> promote refuses the row. That is a vendor whose records are owned (even after its claim ended), a
+> product an owned vendor holds, an integration that is claimed, vendor-created or has an owned
+> endpoint, and a connector pair that is claimed or vendor-created. `outbound_links_unverifiable` is `info`: a timeout, 403, 429
+> or 5xx. Many vendor sites block automated requests, so open the URL in a browser before you act on
+> it. A dead link is `warn`, so it reaches the digest on production and never an alert. An unverifiable link never sends the digest. The check is report only and hides
+> nothing, so the dead link stays on the page until someone fixes it. The fix is by hand. If the row
+> is AECi-maintained, correct the URL in the review app and the next promote carries it. If the line
+> says "vendor-held", promote refuses that row. Contact the vendor while its claim is live. If the
+> claim has ended, an admin can use "Return records to AECi" on the vendor, then fix it in the review
+> app. The digest shows 10 lines per check. For the full list, run
+> `pnpm --filter @aeci/api ops:list-dead-links -- --env production` with a D1-read
+> `CLOUDFLARE_API_TOKEN`. A link that leaves every
+> public page drops off the list at once, so does a corrected one: the old URL is no longer on a
+> page. The new URL is checked at the next weekly run. Do not edit
+> `outbound_link_checks` by hand. If the Tuesday run is missing, look for `aeci.link_check.crashed` in
+> PostHog Logs (`source:link-check-cron`) and for messages on `aeci-link-check-dlq-{env}`. Every tier
+> but production records `skipped` on purpose.
+
 > **`browser_evidence_coverage` means the browser report path is broken.** It has its own entry
 > below: [Browser evidence coverage](#browser-evidence-coverage).
 
@@ -1379,10 +1403,13 @@ switched on (`docs/environments.md` "Browser report check per tier").
 Something on the report path is broken. Look at these first, in this order:
 
 0. **A datatool copy into this tier.** Rule this out before anything else on staging or demo. A
-   copy replaces the tier's `page_views` with the source tier's rows and keeps their
-   `browser_evidence` values. Rows copied from a tier with capture off are all NULL, so the day
-   reads as a broken path when the path is fine. Search Workers Logs for `aeci-datatool` and the
-   `datatool.operation` event with `op: "copy"` and this tier as `dest`. Any day at or before the
+   copy empties the tier's `page_views`. By default it reloads nothing into it (AECI-2408), so
+   every day before the copy reads as no data. A copy run with `skipLogTables: false` instead
+   replaces the rows with the source tier's and keeps their `browser_evidence` values. Rows
+   copied from a tier with capture off are all NULL, so the day reads as a broken path when the
+   path is fine. Search Workers Logs for `aeci-datatool` and the
+   `datatool.operation` event with `op: "copy"` and this tier as `dest`; its `skippedTables`
+   field says which kind ran. After a copy that reloaded `page_views`, any day at or before the
    copy is the source tier's data and says nothing about this tier. The id sequence shows the
    boundary: a gap in `created_at` with consecutive ids is where the tier's own rows resume
    (AECI-1986).

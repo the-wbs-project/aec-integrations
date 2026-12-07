@@ -475,6 +475,9 @@ jobs:
           # AECI-1620: the change notice for a published legal version. Producer AND
           # consumer = API Worker.
           create_queue aeci-legal-notice-production
+          # AECI-1060: the weekly outbound dead-link check, with its dead-letter queue.
+          create_queue aeci-link-check-production
+          create_queue aeci-link-check-dlq-production
 
       # ADR 0016 / AECI-256: apply the app database's D1 schema to the production D1
       # (aeci-app-production) and reconcile the taxonomy reference data BEFORE the API

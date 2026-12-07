@@ -4664,6 +4664,39 @@ export const pageViewProductDailyBuilds = sqliteTable('page_view_product_daily_b
 });
 
 // ===========================================================================
+// Outbound link checks (AECI-1060, DATABASE_SCHEMA.md §9.19)
+//
+// The latest result of the weekly dead-link check, one row per outbound URL. Log-class
+// and exempt from the §26.1 audit invariant under ADR 0022 (2026-12-07 amendment): a
+// probe log, read only by the data-quality digest and `/admin/system`, and rebuilt by
+// two weekly runs. Written only by the link-check consumer (`lib/outbound-links.ts`) as
+// an upsert. Nothing deletes from it: a URL that leaves the catalog stops being
+// reported because the digest joins against the current public URL set.
+// ===========================================================================
+
+export const outboundLinkChecks = sqliteTable(
+  'outbound_link_checks',
+  {
+    /** The URL as stored on the catalog row, trimmed. */
+    url: text('url').primaryKey(),
+    /** `ok`, `dead` or `unverifiable` (`LinkOutcome`). No CHECK: a CHECK recreates. */
+    lastOutcome: text('last_outcome').notNull(),
+    /** The final HTTP status, or NULL when the request threw. */
+    lastStatus: integer('last_status'),
+    /** The thrown error's message, or `timeout`. NULL when a response came back. */
+    lastError: text('last_error'),
+    /** Consecutive weekly runs that found the link dead. Dead in the digest at 2. */
+    deadStreak: integer('dead_streak').notNull().default(0),
+    /** When the current dead streak began. NULL when the streak is 0. */
+    firstDeadAt: text('first_dead_at'),
+    lastCheckedAt: text('last_checked_at').notNull(),
+    /** The run that wrote the row. A queue retry of the same run does not add a streak. */
+    lastRunId: text('last_run_id').notNull(),
+  },
+  (t) => [index('outbound_link_checks_outcome_idx').on(t.lastOutcome, t.deadStreak)],
+);
+
+// ===========================================================================
 // Plan-change ranking evidence (AECI-1621, ADR 0056, DATABASE_SCHEMA.md §9.16)
 //
 // Log-class and exempt from the §26.1 audit-in-batch invariant under ADR 0022: the

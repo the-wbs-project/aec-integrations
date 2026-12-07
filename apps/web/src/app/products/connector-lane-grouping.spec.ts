@@ -537,4 +537,29 @@ describe('throughPlatformRows', () => {
     const byName = filterIntegrationRows(rows, { ...NO_INTEGRATION_FILTER, query: 'ledg' });
     expect(byName.map((r) => r.other.slug)).toEqual(['ledgerline']);
   });
+
+  it('renders a connector endpoint row flat, with the connector as the partner (AECI-2406)', () => {
+    // Keystone → DataBlend, powered by DataBlend: Convention A, as the platform's own
+    // Direct lane holds it (§13.2(a)).
+    const datablend = link('datablend', 'DataBlend');
+    const conventionA = {
+      ...edge({
+        source: platform,
+        target: datablend,
+        powered_by_product: datablend,
+        mechanism_kind: 'iPaaS' as const,
+        context_direction: 'outbound' as const,
+        data_object_slugs: ['budgets'],
+      }),
+      filed_on: platform,
+    };
+    // On the platform's page the same edge is a direct row, never "Via DataBlend".
+    expect(routeIntegrationLane(conventionA)).toEqual({ lane: 'direct' });
+    const [row] = throughPlatformRows([conventionA], platform.id);
+    expect(row!.other.slug).toBe('datablend');
+    expect(row!.filedOn?.slug).toBe('keystone');
+    expect(row!.filedOnSibling).toBeUndefined();
+    expect(row!.mechanismKinds).toEqual(['iPaaS']);
+    expect(row!.edgeCount).toBe(1);
+  });
 });

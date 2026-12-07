@@ -45,7 +45,8 @@ export type ScheduledJob =
   | 'acceptance_chain'
   | 'legal_retention'
   | 'search_ingest'
-  | 'd1_insights';
+  | 'd1_insights'
+  | 'link_check';
 
 /**
  * Body of a message on a scheduled-job queue. The producer is the cron
@@ -348,6 +349,13 @@ export type Env = {
    */
   BROWSER_EVIDENCE_ENABLED?: string;
   /**
+   * `"true"` runs the weekly outbound dead-link check on this tier (AECI-1060, ruled
+   * 2026-12-07: production only). Anything else, or unset, makes the `link-check` job
+   * return `skipped` before it reads anything. Read only through `linkCheckEnabled`
+   * (`lib/outbound-links.ts`).
+   */
+  LINK_CHECK_ENABLED?: string;
+  /**
    * Cloudflare Workflow binding carrying the promote ingest (AECI-563 / ADR 0021).
    * `POST /api/promote` creates an instance whose **id is the caller-supplied job
    * id** — the kick-off idempotency key, since `create({ id })` throws on a
@@ -636,6 +644,13 @@ export type Env = {
    * `notice_enqueued_at` NULL.
    */
   LEGAL_NOTICE_QUEUE?: Queue<LegalNoticeQueueMessage>;
+  /**
+   * Producer binding for the weekly outbound dead-link check (AECI-1060). The Tuesday
+   * cron `sendBatch()`es chunks of public URLs here; the same Worker consumes
+   * `aeci-link-check-{env}` (`lib/outbound-links.ts`). Declared in all four
+   * `wrangler.jsonc` blocks. Absent (unit tests) → the cron checks each chunk inline.
+   */
+  LINK_CHECK_QUEUE?: Queue<import('./lib/outbound-links').LinkCheckMessage>;
   /**
    * Supabase project base URL (AECI-193 / Phase 5.2), e.g.
    * `https://<ref>.supabase.co`. Public value, set as a plain wrangler var per

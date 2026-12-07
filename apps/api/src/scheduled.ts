@@ -127,6 +127,7 @@ import {
   VENDOR_SNAPSHOT_CRON,
   WAF_CRON,
   D1_INSIGHTS_CRON,
+  LINK_CHECK_CRON,
 } from './lib/cron-schedules';
 import { runVendorClaimNudgeSweep } from './lib/vendor-claim-nudge';
 import { isProductionTier } from './lib/notifications/delivery-policy';
@@ -329,6 +330,17 @@ import {
   type IngestMessage,
   type PageViewQueueMessage,
 } from './lib/page-view-ingest';
+import {
+  isLinkCheckMessage,
+  isLinkCheckQueue,
+  LINK_CHECK_RESULT_METRIC,
+  LINK_CHECK_RUN_METRIC,
+  linkCheckEnabled,
+  processLinkCheckMessage,
+  runLinkCheckEnqueue,
+  type LinkCheckMessage,
+  type LinkOutcomeCounts,
+} from './lib/outbound-links';
 
 /**
  * D1 client for cron/queue jobs (AECI-250). Background jobs have no user latency
@@ -3436,6 +3448,122 @@ async function runWafMetricsJob(env: Env, ctx: ExecutionContext): Promise<JobRun
   };
 }
 
+const LINK_CHECK_PATH = '/cron/link-check';
+const LINK_CHECK_SOURCE = 'link-check-cron';
+
+/** One `aeci.link_check.result` count per outcome that occurred in a chunk. */
+function emitLinkCheckCounts(
+  ctx: ExecutionContext,
+  env: Env,
+  counts: LinkOutcomeCounts,
+  trigger: 'queue' | 'inline',
+): void {
+  const req = cronRequest(LINK_CHECK_PATH);
+  for (const [outcome, n] of Object.entries(counts)) {
+    if (n > 0) {
+      submitCount(ctx, env, req, LINK_CHECK_RESULT_METRIC, n, [
+        `outcome:${outcome}`,
+        `trigger:${trigger}`,
+      ]);
+    }
+  }
+}
+
+/**
+ * The weekly outbound dead-link check (AECI-1060, `STAGE_2_5_SPEC.md` §4). The cron only
+ * reads the public URLs and queues them; the `aeci-link-check-{env}` consumer checks them
+ * (`lib/outbound-links.ts`). With no queue bound (local dev) each chunk runs inline.
+ *
+ * Production only (ruled 2026-12-07): any tier where `LINK_CHECK_ENABLED` is not `"true"`
+ * returns `skipped` before it reads anything. A crash (a D1 read or a send that fails) is
+ * rethrown; the job is queue-less, so next Tuesday is the retry, and the per-URL state
+ * stays as the last run left it.
+ */
+async function runLinkCheckJob(env: Env, ctx: ExecutionContext): Promise<JobRunReport> {
+  const req = cronRequest(LINK_CHECK_PATH);
+  const heartbeat = (outcome: 'ok' | 'skipped' | 'failed'): void =>
+    submitCount(ctx, env, req, LINK_CHECK_RUN_METRIC, 1, ['trigger:cron', `outcome:${outcome}`]);
+  if (!linkCheckEnabled(env)) {
+    heartbeat('skipped');
+    return { outcome: 'skipped', detail: { job: 'link-check', reason: 'disabled' } };
+  }
+  const db = cronDb(env).db;
+  const runId = `link-check-${new Date().toISOString()}`;
+  const queue = env.LINK_CHECK_QUEUE;
+  try {
+    const result = await runLinkCheckEnqueue({
+      db,
+      runId,
+      queue,
+      consumeInline: async (message) => {
+        const counts = await processLinkCheckMessage({ db, message });
+        emitLinkCheckCounts(ctx, env, counts, 'inline');
+      },
+    });
+    heartbeat('ok');
+    logToPosthog(ctx, env, req, {
+      level: 'info',
+      message: `aeci.link_check.enqueued links=${result.links} urls=${result.urls} messages=${result.messages}`,
+      source: LINK_CHECK_SOURCE,
+    });
+    return {
+      outcome: 'ok',
+      detail: { job: 'link-check', runId, ...result, inline: !queue },
+    };
+  } catch (error) {
+    heartbeat('failed');
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.link_check.crashed',
+      source: LINK_CHECK_SOURCE,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
+/**
+ * The `aeci-link-check-{env}` consumer (AECI-1060). One message is one chunk of URLs. A
+ * URL that fails is a result. A D1 failure retries the message; after
+ * `LINK_CHECK_MAX_RETRIES` it goes to the dead-letter queue. A body that is not a
+ * link-check message is acked and logged, because a retry cannot fix it.
+ */
+async function consumeLinkCheckBatch(
+  env: Env,
+  ctx: ExecutionContext,
+  messages: readonly Message<unknown>[],
+): Promise<void> {
+  const req = cronRequest(LINK_CHECK_PATH);
+  for (const message of messages) {
+    if (!isLinkCheckMessage(message.body)) {
+      logToPosthog(ctx, env, req, {
+        level: 'warn',
+        message: 'aeci.link_check.bad_message',
+        source: LINK_CHECK_SOURCE,
+      });
+      message.ack();
+      continue;
+    }
+    try {
+      const counts = await processLinkCheckMessage({
+        db: cronDb(env).db,
+        message: message.body,
+      });
+      emitLinkCheckCounts(ctx, env, counts, 'queue');
+      message.ack();
+    } catch (error) {
+      logToPosthog(ctx, env, req, {
+        level: 'error',
+        message: 'aeci.link_check.chunk_failed',
+        source: LINK_CHECK_SOURCE,
+        reason: error instanceof Error ? error.message : String(error),
+        attempts: message.attempts,
+      });
+      message.retry();
+    }
+  }
+}
+
 /** Heartbeat for the weekly D1 query-cost report (AECI-2264). One count per run,
  *  tagged `outcome:ok|failed|skipped_no_creds`, so its absence on the liveness sweep
  *  means the job stopped. */
@@ -3735,6 +3863,12 @@ function queueForJob(
       // `trigger:manual`. Nothing new is provisioned. A retry is harmless: the job only
       // reads, and a Cloudflare refusal logs and returns, so it never throws to retry.
       return env.RECONCILE_QUEUE;
+    case 'link_check':
+      // Queue-less (AECI-1060): the cron only reads the public URLs and `sendBatch`es
+      // them onto its own `LINK_CHECK_QUEUE`, whose consumer does the checking with that
+      // queue's retries. A retry of the read-and-send would queue the run twice. A
+      // failed week leaves the stored results as they were, and next Tuesday re-runs.
+      return QUEUE_LESS;
   }
 }
 
@@ -4239,6 +4373,8 @@ async function dispatchScheduledJob(
       return runLegalRetentionPruneJob(env, ctx, message);
     case 'vendor_claim_nudge':
       return runVendorClaimNudgeJob(env, ctx);
+    case 'link_check':
+      return runLinkCheckJob(env, ctx);
   }
 }
 
@@ -4328,6 +4464,9 @@ export const scheduled: ExportedHandlerScheduledHandler<Env> = async (controller
       return;
     case D1_INSIGHTS_CRON:
       await enqueueOrRun(env, ctx, 'd1_insights');
+      return;
+    case LINK_CHECK_CRON:
+      await enqueueOrRun(env, ctx, 'link_check');
       return;
     case ATTESTATION_NOTIFY_CRON:
       await enqueueOrRun(env, ctx, 'attestation_notify');
@@ -4458,7 +4597,11 @@ export function normalizeJobMessage(
  */
 export const queue: ExportedHandlerQueueHandler<
   Env,
-  ScheduledJobMessageInput | OwnershipSyncMessage | LegalNoticeQueueMessage | PageViewQueueMessage
+  | ScheduledJobMessageInput
+  | OwnershipSyncMessage
+  | LegalNoticeQueueMessage
+  | PageViewQueueMessage
+  | LinkCheckMessage
 > = async (batch, env, ctx) => {
   // AECI-1418: the ownership queue is not a scheduled-job queue. Routed by queue NAME
   // before the job path, so its messages never reach `normalizeJobMessage` and a job
@@ -4479,6 +4622,12 @@ export const queue: ExportedHandlerQueueHandler<
       batch as unknown as { messages: readonly IngestMessage[] },
       getDb,
     );
+    return;
+  }
+  // AECI-1060: the outbound link check, routed by queue NAME the same way. The
+  // consumer acks or retries each message itself and does not throw.
+  if (isLinkCheckQueue(batch.queue)) {
+    await consumeLinkCheckBatch(env, ctx, batch.messages);
     return;
   }
   // AECI-1620: the legal change notice, routed by queue NAME the same way.

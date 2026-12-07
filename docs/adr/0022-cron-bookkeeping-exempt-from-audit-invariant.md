@@ -414,7 +414,7 @@ never exempt.
 Exempt (derived, log-class, ledger and service-log writes):
 
 `acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
-`notification_sends` · `ownership_sync_deliveries` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
+`notification_sends` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
 `recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
 count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
@@ -730,3 +730,33 @@ operator edits a row through the app. Either would audit in the same `db.batch`.
 
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables, `CODE_REVIEW_EXEMPTIONS.md`
 EX-002 names the writer, and the consolidated list in the 2026-10-29 amendment carries them.
+
+## Amendment 2026-12-07: the weekly outbound link check results (AECI-1060)
+
+Nothing above is reversed, and no new class is added. `outbound_link_checks`
+(`DATABASE_SCHEMA.md` §9.19) is log-class and passes the three-part test.
+
+**The table.** One row per distinct outbound URL, with the latest outcome, the HTTP status, a dead
+streak and the run id. The `aeci-link-check-{env}` consumer upserts it, in
+`apps/api/src/lib/outbound-links.ts`. The weekly `link-check` cron queues the URLs and writes none of it.
+
+**Why it is exempt.** (a) It is an append-style probe log of external HTTP results. The row records
+what a vendor's website answered on a given Tuesday. It holds no catalog fact and no decision.
+(b) It is invisible on every public surface. Only the data-quality digest and `/admin/system` read it.
+The check is report only. It hides no link, edits no row and changes no ranking, so no reader sees
+any effect of it. (c) It is reproducible. Two weekly runs rebuild it, and the dead streak needs only
+two. A lost row costs one week of a streak, not a fact.
+
+**There is no scheduled `DELETE`.** The writer upserts and nothing deletes from the table, so the
+exception for scheduled deletions does not apply. There is no retention window and no
+`retention.pruned` row. A URL that leaves every public page keeps its row, and the checks join it back
+to the public pages, so it stops being reported.
+
+**What would end the exemption.** A later version that hides or edits a link from the result (the
+route-to-vendor and auto-hide steps, out of scope here) acts on domain state. That version audits the
+hide or the edit in the same `db.batch` as the change. A public surface that reads this table, or a
+scheduled `DELETE` on it, would also fail a leg. Production only, ruled 2026-12-07: other tiers
+record a `skipped` run and write nothing.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the table, `CODE_REVIEW_EXEMPTIONS.md` EX-002
+names the writer, and the consolidated list in the 2026-10-29 amendment carries it.

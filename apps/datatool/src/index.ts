@@ -183,10 +183,18 @@ app.post('/api/copy', requireAccess(), async (c) => {
     return c.json({ error: { code: 'BAD_REQUEST', message: 'source and dest must differ' } }, 400);
   }
   if (!isCopySeedDest(dest)) return c.json(productionWriteRefused('copy'), 400);
+  // AECI-2408: the log tables are cleared but not reloaded unless this is false.
+  if (body.skipLogTables !== undefined && typeof body.skipLogTables !== 'boolean') {
+    return c.json(
+      { error: { code: 'BAD_REQUEST', message: 'skipLogTables must be true or false' } },
+      400,
+    );
+  }
+  const skipLogTables = body.skipLogTables !== false; // default true
   const src = targetFor(c.env, source);
   const dst = targetFor(c.env, dest);
 
-  const plan = await copyDryRun(src.db, dst.db);
+  const plan = await copyDryRun(src.db, dst.db, { skipLogTables });
   if (!plan.ok) {
     return c.json(
       {
@@ -208,12 +216,16 @@ app.post('/api/copy', requireAccess(), async (c) => {
       source,
       dest,
       mode: 'replace',
+      skipLogTables,
+      skippedTables: plan.skippedTables,
       tables: plan.tables,
       totalSourceRows: plan.totalSourceRows,
       totalDestRows: plan.totalDestRows,
       estimatedQueries: plan.estimatedQueries,
       queryBudget: plan.queryBudget,
-      note: 'Full clone (all tables). Executing replaces every destination row, including reviews/auth/analytics.',
+      note: plan.skippedTables.length
+        ? `Full clone except ${plan.skippedTables.join(', ')}: those are cleared on the destination and left empty. Executing replaces every other destination row, including reviews/auth.`
+        : 'Full clone (all tables). Executing replaces every destination row, including reviews/auth/analytics.',
     });
   }
 
@@ -241,12 +253,19 @@ app.post('/api/copy', requireAccess(), async (c) => {
 
   const result = await copyExecute(src.db, dst.db, plan);
   const refresh = body.refresh === false ? null : await refreshTarget(dst, REINDEX_ENTITIES);
-  logOperation(c.get('operator'), { op: 'copy', source, dest, inserted: result.inserted });
+  logOperation(c.get('operator'), {
+    op: 'copy',
+    source,
+    dest,
+    inserted: result.inserted,
+    skippedTables: plan.skippedTables,
+  });
   return c.json({
     ok: true,
     executed: true,
     source,
     dest,
+    skippedTables: plan.skippedTables,
     inserted: result.inserted,
     perTable: result.perTable,
     refresh,

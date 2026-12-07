@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 
-import { copyDryRun, copyExecute, isD1Overloaded, type Pacer } from './copy';
+import { copyDryRun, copyExecute, isD1Overloaded, LOG_TABLES, type Pacer } from './copy';
 import { introspect } from './introspect';
 import { makeShimDb, type ShimHandle } from './test/d1';
 import { seedCatalog, seedProfileAndReview, seedSelfRefRequests } from './test/seed-fixture';
@@ -148,7 +148,7 @@ describe('copy — full clone, replace/mirror', () => {
 
   it('mirrors every table into an empty destination, preserving the self-FK', async () => {
     seedSource();
-    const plan = await copyDryRun(src.db, dst.db);
+    const plan = await copyDryRun(src.db, dst.db, { skipLogTables: false });
     if (!plan.ok) throw new Error('unexpected schema mismatch');
     const result = await copyExecute(src.db, dst.db, plan, fakePacer());
 
@@ -209,7 +209,7 @@ describe('copy — full clone, replace/mirror', () => {
     const source = counted(src.db);
     const dest = counted(dst.db);
 
-    const plan = await copyDryRun(source.db, dest.db);
+    const plan = await copyDryRun(source.db, dest.db, { skipLogTables: false });
     if (!plan.ok) throw new Error('unexpected schema mismatch');
     const pageViews = plan.tables.find((t) => t.table === 'page_views')!;
     expect(pageViews.readPage).toBeLessThan(25_000); // more than one page
@@ -222,6 +222,102 @@ describe('copy — full clone, replace/mirror', () => {
     expect(source.queries() + dest.queries()).toBe(plan.estimatedQueries);
     expect(plan.estimatedQueries).toBeLessThan(plan.queryBudget);
   }, 60_000);
+
+  describe('log tables (AECI-2408)', () => {
+    /** One row in each log table, on the given database. */
+    function seedLogs(raw: Database.Database, tag: string): void {
+      raw
+        .prepare('INSERT INTO page_views (id, path, created_at) VALUES (?, ?, ?)')
+        .run(1, '/' + tag, '2026-10-01T00:00:00.000Z');
+      raw
+        .prepare(
+          `INSERT INTO page_view_classifications
+             (page_view_id, class, reason_codes, classifier_version, evaluated_at, evidence_from, evidence_to, view_day, created_at)
+           VALUES (1, 'unresolved', '[]', ?, '2026-10-02T00:00:00.000Z', '2026-10-01T00:00:00.000Z', '2026-10-02T00:00:00.000Z', '2026-10-01', '2026-10-02T00:00:00.000Z')`,
+        )
+        .run(tag);
+      raw
+        .prepare(
+          `INSERT INTO audit_log (id, actor_type, action, created_at)
+           VALUES (?, 'system', 'test.' || ?, '2026-10-01T00:00:00.000Z')`,
+        )
+        .run(tag + '-audit', tag);
+      raw
+        .prepare('INSERT INTO job_runs (job, started_at) VALUES (?, ?)')
+        .run(tag, '2026-10-01T00:00:00.000Z');
+    }
+
+    it('skips the log tables by default: listed and marked, excluded from the estimate', async () => {
+      seedSource();
+      seedLogs(src.raw, 'src');
+      const skipping = await copyDryRun(src.db, dst.db);
+      const full = await copyDryRun(src.db, dst.db, { skipLogTables: false });
+      if (!skipping.ok || !full.ok) throw new Error('unexpected schema mismatch');
+
+      expect([...skipping.skippedTables].sort()).toEqual([...LOG_TABLES].sort());
+      expect(full.skippedTables).toEqual([]);
+      for (const name of LOG_TABLES) {
+        const t = skipping.tables.find((x) => x.table === name)!;
+        expect(t.skipped, name).toBe(true);
+        expect(t.queries, name).toBe(0);
+        expect(t.sourceRows, name).toBe(1); // still in the count diff
+      }
+      for (const name of ['page_view_product_daily', 'promote_jobs', 'products']) {
+        expect(skipping.tables.find((x) => x.table === name)!.skipped, name).toBe(false);
+      }
+      const logCost = full.tables
+        .filter((t) => LOG_TABLES.includes(t.table))
+        .reduce((n, t) => n + t.queries, 0);
+      expect(logCost).toBeGreaterThan(0);
+      expect(skipping.estimatedQueries).toBe(full.estimatedQueries - logCost);
+    });
+
+    it('clears the destination log tables, reloads nothing into them, and spends exactly the estimate', async () => {
+      seedSource();
+      seedLogs(src.raw, 'src');
+      seedCatalog(dst.raw);
+      seedLogs(dst.raw, 'dst');
+      const source = counted(src.db);
+      const dest = counted(dst.db);
+      const inserts: string[] = [];
+      const watched = {
+        prepare: (sql: string) => {
+          if (sql.startsWith('INSERT')) inserts.push(sql.slice(0, 60));
+          return dest.db.prepare(sql);
+        },
+        batch: (stmts: D1PreparedStatement[]) => dest.db.batch(stmts),
+      } as unknown as D1Database;
+
+      const plan = await copyDryRun(source.db, watched);
+      if (!plan.ok) throw new Error('unexpected schema mismatch');
+      const result = await copyExecute(source.db, watched, plan, fakePacer());
+
+      for (const name of LOG_TABLES) {
+        expect(count(dst.raw, name), name).toBe(0); // cleared, not reloaded
+        expect(result.perTable[name], name).toBe(0);
+        expect(
+          inserts.some((sql) => sql.startsWith(`INSERT INTO "${name}"`)),
+          name,
+        ).toBe(false);
+      }
+      for (const t of plan.tables.filter((x) => !x.skipped)) {
+        expect(count(dst.raw, t.table), t.table).toBe(t.sourceRows);
+      }
+      expect(source.queries() + dest.queries()).toBe(plan.estimatedQueries);
+    });
+
+    it('copies the log tables when skipLogTables is false', async () => {
+      seedSource();
+      seedLogs(src.raw, 'src');
+      seedLogs(dst.raw, 'dst');
+      const plan = await copyDryRun(src.db, dst.db, { skipLogTables: false });
+      if (!plan.ok) throw new Error('unexpected schema mismatch');
+      await copyExecute(src.db, dst.db, plan, fakePacer());
+      for (const name of LOG_TABLES) expect(count(dst.raw, name), name).toBe(1);
+      const job = dst.raw.prepare('SELECT job FROM job_runs').get() as { job: string };
+      expect(job.job).toBe('src'); // the source's row, not the destination's
+    });
+  });
 
   it('rests a full 10 s window after the destination clear, before the first INSERT', async () => {
     seedSource();

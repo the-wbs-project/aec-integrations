@@ -209,3 +209,51 @@ describe('the save-time preview', () => {
     expect((await read(QUALITY, '?data_object_slugs=Not%20A%20Slug')).status).toBe(400);
   });
 });
+
+describe('connector endpoint rows (Convention A, AECI-2406)', () => {
+  const FINANCIALS = id(2312);
+  const FLOWBRIDGE_ROW = id(2336);
+  const LINKMESH_ROW = id(2339);
+  const FINANCIALS_LINKMESH_ROW = id(2360);
+
+  it('shows a matched row with the connector as the partner, and warns on a hidden one', async () => {
+    const { status, body } = await read(FINANCIALS);
+    expect(status).toBe(200);
+    const parsed = VendorSharedIntegrationsResponseSchema.parse(body);
+    expect(ids(parsed.shown)).toEqual([CLOSEOUT_ROW, FLOWBRIDGE_ROW, LEDGERLINE_ROW]);
+    expect(parsed.shown.find((r) => r.id === FLOWBRIDGE_ROW)).toEqual(
+      expect.objectContaining({
+        filed_on: expect.objectContaining({ slug: 'fixture-keystone' }),
+        partner: expect.objectContaining({ slug: 'fixture-flowbridge' }),
+        data_objects: [{ slug: 'budgets', name: expect.any(String) }],
+      }),
+    );
+    // Financials' own LinkMesh row hides the platform's LinkMesh row (ruling 10).
+    expect(parsed.hidden).toEqual([
+      expect.objectContaining({
+        id: LINKMESH_ROW,
+        partner: expect.objectContaining({ slug: 'fixture-linkmesh' }),
+        hidden_by_integration_id: FINANCIALS_LINKMESH_ROW,
+      }),
+    ]);
+  });
+
+  it('previews a connector endpoint row a staged list would add', async () => {
+    const { body } = await read(QUALITY, '?data_object_slugs=photos,punch-lists,budgets');
+    // Budgets brings FlowBridge and LedgerLine ERP, by partner name.
+    expect(ids(body.preview.added)).toEqual([FLOWBRIDGE_ROW, LEDGERLINE_ROW]);
+    expect(body.preview.added[0].partner.slug).toBe('fixture-flowbridge');
+    expect(body.preview.removed).toEqual([]);
+  });
+
+  it('agrees with the public page on the module', async () => {
+    const { body } = await read(FINANCIALS);
+    const res = await buildAppWithHandler({
+      method: 'get',
+      path: '/api/products/:slug',
+      handler: createProductDetailHandler(t.factory),
+    }).request('/api/products/fixture-keystone-financials', {}, TEST_ENV, fakeExecutionContext());
+    const detail = ProductDetailSchema.parse(await res.json());
+    expect(detail.integrations_through_platform.map((r) => r.id)).toEqual(ids(body.shown));
+  });
+});

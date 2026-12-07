@@ -844,6 +844,31 @@ describe('productDetailResolver — the module relation (AECI-2344)', () => {
     ]);
   });
 
+  it('tags the connector of a connector endpoint row as its partner (AECI-2406)', async () => {
+    // Keystone → DataBlend, powered by DataBlend (Convention A): the connector is the
+    // partner, so its product tag and its vendor's tag carry the page.
+    const row = {
+      ...sharedRow('s1', 'datablend', 'keystone', 'datablend-inc'),
+      mechanism_kind: 'iPaaS' as const,
+      powered_by_product: link('datablend'),
+      filed_on: link('keystone'),
+    };
+    const { ctx } = await run(
+      buildProduct({
+        vendor: null,
+        module_of: { ...buildProduct(), slug: 'keystone', name: 'Keystone' },
+        integrations_through_platform: [row],
+      }),
+    );
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'keystone' },
+      { type: 'integration', id: 's1' },
+      { type: 'product', slug: 'keystone' },
+      { type: 'product', slug: 'datablend' },
+      { type: 'vendor', slug: 'datablend-inc' },
+    ]);
+  });
+
   it('tags every "Products on" tile on a platform page', async () => {
     const tile = (slug: string) => ({ ...buildProduct(), slug, name: slug });
     const { ctx } = await run(
