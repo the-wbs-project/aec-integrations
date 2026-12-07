@@ -32,8 +32,10 @@
  * No cache invalidation: `vendor_requests` are admin-only and render on no
  * cacheable SSR page, so there is no `Cache-Tag` to purge.
  *
- * The handler reads the raw body once (the HMAC is over the exact bytes). The
- * status change is one atomic `db.batch` (ADR 0016 / AECI-253, AECI-249).
+ * The handler reads the raw body once (the HMAC is over the exact bytes), capped
+ * at {@link LINEAR_WEBHOOK_MAX_BYTES}, and refuses a delivery whose signed
+ * `webhookTimestamp` is more than a minute from now (AECI-2417). The status change
+ * is one atomic `db.batch` (ADR 0016 / AECI-253, AECI-249).
  */
 
 import {
@@ -116,6 +118,15 @@ const TERMINAL_OUTCOME: Partial<Record<VendorRequestStatus, string>> = {
   rejected: 'rejected',
 };
 
+/** The largest Linear webhook body read, refused 413 before the signature is checked
+ *  (AECI-2417). An Issue delivery carries the issue's description and `updatedFrom`,
+ *  so this sits above the Resend and Stripe caps to leave room for a long description. */
+export const LINEAR_WEBHOOK_MAX_BYTES = 1024 * 1024;
+
+/** How far `webhookTimestamp` may be from now, either way, before the delivery is
+ *  refused as a replay. One minute, as Linear's webhook docs advise (AECI-2417). */
+export const LINEAR_WEBHOOK_MAX_SKEW_MS = 60_000;
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /** A no-op acknowledgement. Linear only cares about the 2xx; the body aids
@@ -131,8 +142,9 @@ export function createLinearWebhookHandler(
 ): (c: Context<{ Bindings: Env }>) => Promise<Response> {
   return async (c) => {
     // Read the exact bytes once — the HMAC is over the raw body, and re-reading
-    // a consumed stream would fail.
-    const rawBody = await c.req.text();
+    // a consumed stream would fail. Capped before the signature check, so an
+    // unsigned caller cannot make the Worker buffer a huge body (AECI-2417).
+    const rawBody = await readCappedBody(c.req.raw, LINEAR_WEBHOOK_MAX_BYTES, 'Linear');
 
     // 1. Verify the signature. Fail closed (missing header/secret → 401).
     const ok = await verifyLinearSignature(
@@ -153,6 +165,17 @@ export function createLinearWebhookHandler(
       throw new ApiError(400, ApiErrorCode.MALFORMED_REQUEST, 'Request body is not valid JSON');
     }
     const payload: LinearWebhook = LinearWebhookSchema.parse(parsed);
+
+    // 2b. Refuse a replay (AECI-2417). `webhookTimestamp` is inside the signed body,
+    //     so it cannot be changed without breaking the signature. Linear's docs ask
+    //     receivers to refuse a delivery more than a minute from now. A refused
+    //     delivery gets a non-2xx, so Linear retries it. The docs define the
+    //     timestamp as when the webhook was sent, so a retry should carry a new one.
+    const skewMs = Math.abs(Date.now() - payload.webhookTimestamp);
+    if (skewMs > LINEAR_WEBHOOK_MAX_SKEW_MS) {
+      console.warn({ message: 'webhooks.linear.stale', skew_ms: skewMs });
+      throw new ApiError(401, ApiErrorCode.UNAUTHENTICATED, 'Linear webhook timestamp is stale');
+    }
 
     submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.webhooks.linear.receipt', 1, [
       `type:${payload.type}`,

@@ -8553,7 +8553,7 @@ export const LinearWebhookSchema = z.object({
 
 Worker writes corresponding `workflow_transitions` entries (see `STAGE_1_SPEC.md` §26).
 
-**Responses.** Every handled delivery is `200 { ok: true, applied, reason }`. A bad signature is `401`, and a body that is not JSON or misses the schema is `400`. `applied: false` writes nothing. Its `reason` is one of:
+**Responses.** Every handled delivery is `200 { ok: true, applied, reason }`. A body over 1 MB (`LINEAR_WEBHOOK_MAX_BYTES`) is `413`, refused before the signature is checked. A bad signature is `401`, and so is a signed delivery whose `webhookTimestamp` is more than a minute from now, which refuses a replay as Linear's docs advise (AECI-2417). Linear retries a non-2xx delivery after 1 minute, 1 hour and 6 hours. Its docs define `webhookTimestamp` as when the webhook was sent, so a retry should pass. The docs do not say this outright. A body that is not JSON or misses the schema is `400`. `applied: false` writes nothing. Its `reason` is one of:
 
 | `reason` | When |
 |---|---|
