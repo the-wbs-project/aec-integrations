@@ -540,9 +540,9 @@ describe('MetaService.setPairJsonLd', () => {
     expect(doc.head.querySelectorAll(LD_SELECTOR)).toHaveLength(2);
   });
 
-  // `upsertJsonLdScript` escapes `</script>` so SSR serialization cannot break
-  // out of the element. A product name is curator-supplied text, so this is a
-  // real (if unlikely) injection path.
+  // `upsertJsonLdScript` escapes `<`, `>` and `&` as JSON unicode escapes, so
+  // SSR serialization cannot break out of the element (AECI-2420). A product
+  // name is curator- or vendor-supplied text, so this is a real injection path.
   it('escapes a </script> sequence in a product name', () => {
     const { service, doc } = setup();
     service.setPairJsonLd({
@@ -557,10 +557,32 @@ describe('MetaService.setPairJsonLd', () => {
 
     const raw =
       doc.head.querySelector(`${LD_SELECTOR}[data-aeci-jsonld="pair"]`)?.textContent ?? '';
-    expect(raw).not.toContain('</script>');
-    expect(raw).toContain('<\\/script>');
-    // Still valid JSON — `<\/` is a legal JSON escape.
+    expect(raw).not.toMatch(/[<>&]/);
+    expect(raw).toContain('\\u003c/script\\u003e');
+    // Still valid JSON, and it parses back to the original text.
     expect(JSON.parse(raw).about[0].name).toBe('</script><script>alert(1)</script>');
+  });
+
+  // The old escape matched `</script>` exactly, so `</script >`, `</SCRIPT\n>`
+  // and `<!--` got through. Escaping every `<`, `>` and `&` covers them all.
+  it('escapes every <, > and & whatever follows them (AECI-2420)', () => {
+    const { service, doc } = setup();
+    const name = '</script ><!-- a & b --></SCRIPT\n>';
+    service.setPairJsonLd({
+      canonical: CANONICAL,
+      name: 'Pair',
+      description: 'Pair.',
+      homeLabel: 'Home',
+      integrationsLabel: 'Integrations',
+      context: pairProduct({ slug: 'evil', name }),
+      other: pairProduct(),
+    });
+
+    const raw =
+      doc.head.querySelector(`${LD_SELECTOR}[data-aeci-jsonld="pair"]`)?.textContent ?? '';
+    expect(raw).not.toMatch(/[<>&]/);
+    expect(raw).toContain('\\u0026');
+    expect(JSON.parse(raw).about[0].name).toBe(name);
   });
 });
 
