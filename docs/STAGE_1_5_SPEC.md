@@ -3587,11 +3587,12 @@ unchanged. Built in `aec-figure` (`through` input) and `product-facts-card.ts`.
     the server's order (§14.8 "Order").
   - **Then one "Via {connector}" group per connector,** a nested `IntegrationGroupCard` with
     an `h4` heading inside the lane card. It is built by `splitIntegrationLanes`, the section's
-    own Via grouping (`throughPlatformLanes` in `connector-lane-grouping.ts`). So it orders as
+    own Via grouping (`throughPlatformLanes` in `through-lane-grouping.ts`). So it orders as
     a Via lane does: row count, then connector name, the unnamed "Via a connector" group last
     (§13.2(c)). Rows are A to Z by partner name, then edge name, then id. The group carries the
     connector's logo and a "View product" link to its page, as a Via lane does. Its cards take
-    an `h5`.
+    an `h5`. Its region is named by the lane heading, then its own (`contextHeadingId`), so it
+    never repeats the name of the section's own Via region for the same connector.
   - **A row is framed on the record it is filed on** and links that record's pair page. A
     collapsed Via row collapses on the filed-on record and the partner, never across records,
     so each row keeps one pair page. A row filed on a sibling shows "On {sibling name}".

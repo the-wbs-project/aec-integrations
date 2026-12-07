@@ -189,7 +189,7 @@ export interface GroupCardLogo {
       <div
         [id]="panelId()"
         role="region"
-        [attr.aria-labelledby]="headingId()"
+        [attr.aria-labelledby]="regionLabelledby()"
         [hidden]="!expanded()"
       >
         <ng-content />
@@ -229,5 +229,20 @@ export class IntegrationGroupCard {
   /** Emitted on header click; the owning section flips its collapsed set. */
   readonly toggled = output<void>();
 
+  /**
+   * The id of an enclosing card's heading, read before this card's own in the region's
+   * name (AECI-2407). A "Via {connector}" group inside the "Through {platform}" lane
+   * passes the lane's, so its region reads "Through {platform} … Via {connector}" and
+   * never repeats the name of the section's own "Via {connector}" region (axe
+   * `landmark-unique`).
+   */
+  readonly contextHeadingId = input<string | null>(null);
+
   protected readonly panelId = computed(() => this.headingId() + '-panel');
+
+  /** The region's `aria-labelledby`: the enclosing heading, if any, then this card's. */
+  protected readonly regionLabelledby = computed(() => {
+    const context = this.contextHeadingId();
+    return context ? `${context} ${this.headingId()}` : this.headingId();
+  });
 }

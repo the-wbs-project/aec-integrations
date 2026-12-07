@@ -7,10 +7,9 @@ import {
   countLaneUnderReview,
   routeIntegrationLane,
   splitIntegrationLanes,
-  throughPlatformLanes,
-  throughPlatformRows,
   visibleAgreement,
 } from './connector-lane-grouping';
+import { throughPlatformLanes, throughPlatformRows } from './through-lane-grouping';
 import { filterIntegrationRows, NO_INTEGRATION_FILTER } from './integration-filter';
 
 /**

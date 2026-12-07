@@ -3000,6 +3000,11 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
           .querySelector('[data-testid="integration-card-filed-on"]')!
           .textContent!.trim(),
       ).toBe('On Keystone Financials');
+      // Its region's name starts with the lane's, so it never repeats the name of the
+      // section's own "Via RelaySync" region (axe landmark-unique).
+      expect(groups(el)[0]!.querySelector('[role="region"]')!.getAttribute('aria-labelledby')).toBe(
+        'integrations-through integrations-through-via-relaysync',
+      );
       // The group links its connector, as a Via lane does.
       expect(groups(el)[0]!.querySelector('a[href="/products/relaysync"]')).not.toBeNull();
     });

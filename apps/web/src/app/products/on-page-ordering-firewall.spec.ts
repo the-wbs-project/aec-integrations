@@ -72,8 +72,8 @@ import {
   applyDeferCut,
   routeIntegrationLane,
   splitIntegrationLanes,
-  throughPlatformLanes,
 } from './connector-lane-grouping';
+import { throughPlatformLanes } from './through-lane-grouping';
 import {
   ONE_LIST_PAGE_SIZE,
   groupRowsByCategory,

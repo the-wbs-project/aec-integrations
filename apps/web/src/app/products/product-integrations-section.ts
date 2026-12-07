@@ -30,11 +30,11 @@ import {
   applyDeferCut,
   INTEGRATIONS_ABOVE_FOLD,
   splitIntegrationLanes,
-  throughPlatformLanes,
   type ConnectorLaneGroup,
   type IntegrationLaneRow,
   type IntegrationLaneView,
 } from './connector-lane-grouping';
+import { throughPlatformLanes } from './through-lane-grouping';
 import { IntegrationArrangementToggle } from './integration-arrangement-toggle';
 import {
   groupRowsByCategory,
@@ -966,6 +966,7 @@ import { ProductIntegrationsTable } from './product-integrations-table';
                   <aec-integration-group-card
                     [headingId]="'integrations-through-via-' + group.key"
                     [headingLevel]="4"
+                    contextHeadingId="integrations-through"
                     [heading]="viaHeading(group)"
                     [logo]="
                       group.connector
