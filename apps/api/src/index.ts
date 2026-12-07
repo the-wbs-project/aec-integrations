@@ -470,6 +470,14 @@ app.use('*', bookmarkMiddleware());
 // A per-user service log (ADR 0022, 2026-10-02 amendment), so no audit row.
 app.use('*', activityMiddleware());
 
+// AECI-2361 / AECI-2375 (`AUTH_AND_RLS.md` §4.6): a cookie-carrying write must be JSON or
+// same-origin, so a page on another site or another `*.aecintegrations.com` host cannot
+// post one with the session attached. One registration for every router, ahead of every
+// route and its guard, so a router added later is covered without remembering to opt in.
+// Webhooks, promote and the IndexNow runner carry no cookie or a Bearer token, so they
+// pass. `write-origin.registration.spec.ts` sweeps every write in this file.
+app.use('/api/*', requireNonForgeableWrite());
+
 // AECI-101 — the root app gets the same `errorHandler()` as the Phase 2.8
 // sub-router, so the legacy routes below and the `*` fall-throughs emit the
 // canonical `docs/API_CONTRACTS.md` §3.3 envelope on the error path. Sub-app
@@ -872,10 +880,8 @@ app.route('/', authActivity);
 //     `ADMIN_PANEL_SPEC.md` §9 item 7 forbids visitor-to-account correlation.
 const authAdmin = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
 authAdmin.onError(errorHandler());
-// AECI-2361 (`AUTH_AND_RLS.md` §4.6): a cookie-carrying admin write must be JSON or
-// same-origin, so a cross-site form cannot post one. One registration, ahead of every
-// route's guard. `admin-write-origin.registration.spec.ts` sweeps every admin write.
-authAdmin.use('/api/admin/*', requireNonForgeableWrite());
+// Every admin write passes the root app's cross-site guard first (AECI-2361,
+// `AUTH_AND_RLS.md` §4.6). `admin-write-origin.registration.spec.ts` sweeps them.
 authAdmin.get('/api/admin/summary', requireAdmin(), createAdminSummaryHandler());
 authAdmin.get('/api/admin/reviews', requireAdmin(), createAdminReviewsListHandler());
 // AECI-1643: approve, reject, or remove a published review. The write is
