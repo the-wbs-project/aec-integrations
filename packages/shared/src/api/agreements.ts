@@ -160,11 +160,11 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
     '1.1': '9ab3fe5b38411a45e2d0c6e5134c4e44fe9b7b44ba385af669901c2e214b1ca0',
     '1.2': '5a9592f8db571b06352dede158bb442c2ebd5a7cc4ad29e8211391577dcae043',
     '1.3': '1260bad4f5329dc082c2434fb2b227483fbdb9cbb8eba204b64fe80429631adb',
-    '1.4': 'a04a0229a259d90a70211f2437841f981cc6fd66b944bc28d6ff35eecd2333c7',
+    '1.4': '9e5fbef0318adf75ce01317d19d47660663be1cb7b391bb7e7f6ec711438d5f9',
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
-    '1.1': '1c3ab7a27a4149d52fced842d55b26f362f1d94a40d19cd08ed9d5115abfaa4c',
+    '1.1': '444cfb8b5b3c8de0724696aa728343d95e8b96265c2a0ea697acdc72cedaac64',
   },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string>>;
 

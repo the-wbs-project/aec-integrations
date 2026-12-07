@@ -74,7 +74,7 @@ If you renew fewer subscriptions than you have assigned products, choose before 
 
 ## When Managed ends
 
-When a product's subscription ends, the product moves to Free. You lose the right to edit its Managed fields. The text you wrote stays live, exactly as you left it. The fields stay yours: we do not update them, and our catalog updates stop reaching them. A new subscription for that product gives you the edit right back. Nothing reverts and nothing is deleted. For 30 days after Managed ends, an owner seat can remove the text your company wrote on the product, from its plan panel in the portal. That covers its description, its summary, its "How teams use it" text and the links to its integrations page and API docs. The fields go blank, and this cannot be undone. A new subscription for the product, or a termination, ends the option. Catalog data and reviews are not affected. The public page marks the fields as maintained by you until the date Managed ended. The one exception to all of this is a suspension or termination under "Suspension and non-payment" below.
+When a product's subscription ends, the product moves to Free. You lose the right to edit its Managed fields. The text you wrote stays live, exactly as you left it. The fields stay yours: we do not update them, and our catalog updates stop reaching them. A new subscription for that product gives you the edit right back. Nothing reverts and nothing is deleted. For 30 days after Managed ends, an owner seat can remove the text your company wrote on the product, from its plan panel in the portal. That covers its description, its summary, its "How teams use it" text and the links to its integrations page and API docs, except a field we have corrected and locked. The fields go blank, and this cannot be undone. A new subscription for the product, or a termination, ends the option. Catalog data and reviews are not affected. The public page marks the fields as maintained by you until the date Managed ended. The one exception to all of this is a suspension or termination under "Suspension and non-payment" below.
 
 ## Suspension and non-payment
 
@@ -85,6 +85,8 @@ When we end your subscriptions this way, we refund the unused part of the term, 
 Short of ending all your subscriptions, we may end a single subscription for a stated reason, for example a grant whose deal has ended. We tell you why. The product moves to Free and keeps its content, and the "When Managed ends" section applies.
 
 If a card payment fails, Stripe retries it on its own schedule and emails you. Managed stays on while Stripe retries. If Stripe cancels the subscription, the affected products move to Free. Any amount still owed stays owed.
+
+### Chargebacks
 
 Contact us before you file one. Most billing problems are fixed by email.
 
