@@ -2240,11 +2240,11 @@ Lean fire-and-forget capture hook for pageviews per Phase 2 Spec §7.1. Returns 
 
 ```typescript
 export const PageViewPayloadSchema = z.object({
-  route: z.string().min(1),
+  route: z.string().min(1).max(2048),                // cap AECI-2413
   path: z.string().min(1).max(2048).optional(),      // AECI-585 — concrete path
   navigation: z.enum(['spa', 'arrival']).optional(), // AECI-585
-  entity_type: z.string().optional(),
-  entity_id: z.string().optional(),
+  entity_type: z.string().max(64).optional(),        // cap AECI-2413
+  entity_id: z.string().max(255).optional(),         // cap AECI-2413
   ref_source: z.string().max(64).optional(),         // AECI-243 campaign attribution
   ref_token: z.string().max(255).optional(),
   turnstile_token: z.string().min(1).max(2048).optional(), // AECI-1457, browser-spa only
@@ -9218,7 +9218,7 @@ The handlers read a header when present and fall back to the body value otherwis
 
 #### `POST /api/subscribe`
 
-Mailing-list signup. `email` is required and unique (`mailing_list_email_key`); the rest is best-effort attribution. Idempotent: returns `created: false` when the email is already on the list **and still active**. A fresh row is assigned an opaque `unsubscribe_token` (`crypto.randomUUID()`) used by the welcome-email opt-out link (AECI-537). If the email is on the list but previously **unsubscribed** (`unsubscribed_at` set), the handler **reactivates** it — clears `unsubscribed_at`, keeps the existing token, and re-welcomes unless this address was already welcomed this UTC month (AECI-1203) — returning `created: true` (status `200`, since no new row was created). Only a genuine new insert returns `201`.
+Mailing-list signup. `email` is required and unique (`mailing_list_email_key`); the rest is best-effort attribution. Idempotent: an email already on the list **and still active** adds no row and sends nothing. A fresh row is assigned an opaque `unsubscribe_token` (`crypto.randomUUID()`) used by the welcome-email opt-out link (AECI-537). If the email is on the list but previously **unsubscribed** (`unsubscribed_at` set), the handler **reactivates** it — clears `unsubscribed_at`, keeps the existing token, and re-welcomes unless this address was already welcomed this UTC month (AECI-1203). **Every outcome answers `201 { created: true }` (AECI-2426).** A new row, a reactivation and an active duplicate look the same, so the response never reveals whether an address is on the list. Reactivation needs no confirmation email (Chris, 2026-12-07).
 
 > **Since AECI-859 this table has a ROW-level read surface** — `GET /api/admin/subscribers`
 > (§6.10) and the `/admin/subscribers` screen. `GET /api/admin/audience` had read
@@ -9248,7 +9248,7 @@ export const SubscribeSubmitSchema = z.object({
 });
 ```
 
-**`found_via` on subscribe (AECI-1063, `ANALYTICS.md` §11b).** The mailing band and `/updates` send the answer in the same POST as the email. Validation and `normalizeFoundVia` are the claim's (§6.7). A new row stores both columns. A re-subscribe never overwrites an answer. On an existing row, active or being reactivated, the handler sets `found_via = COALESCE(found_via, <new>)` and writes the detail only when `found_via` was NULL, so the pair moves together. An active address that sends an answer gets that fill as its one write, and still answers `200 { created: false }` with no emails. An active address that sends no answer makes no new write, as before. No audit row: the table stays log-class (ADR 0022).
+**`found_via` on subscribe (AECI-1063, `ANALYTICS.md` §11b).** The mailing band and `/updates` send the answer in the same POST as the email. Validation and `normalizeFoundVia` are the claim's (§6.7). A new row stores both columns. A re-subscribe never overwrites an answer. On an existing row, active or being reactivated, the handler sets `found_via = COALESCE(found_via, <new>)` and writes the detail only when `found_via` was NULL, so the pair moves together. An active address that sends an answer gets that fill as its one write, and still answers `201 { created: true }` with no emails. An active address that sends no answer makes no new write, as before. No audit row: the table stays log-class (ADR 0022).
 
 #### `POST /api/feedback`
 

@@ -158,6 +158,11 @@
   "env": {
     "staging": {
       "name": "aeci-web-staging",
+      // AECI-2424: the custom domain below is the only way in. No workers.dev or
+      // preview host skips the zone's WAF and headers. wrangler-public-hosts.spec.ts
+      // pins it.
+      "workers_dev": false,
+      "preview_urls": false,
       "vars": {
         "ENV": "staging",
         // See the top-level vars note. Staging is behind Access AND non-indexable.
@@ -229,6 +234,8 @@
     },
     "demo": {
       "name": "aeci-web-demo",
+      "workers_dev": false,
+      "preview_urls": false,
       "vars": {
         "ENV": "demo",
         // Public (NOT behind Access), pre-launch — no-index. Keep "false". See
@@ -295,6 +302,8 @@
     },
     "production": {
       "name": "aeci-web-production",
+      "workers_dev": false,
+      "preview_urls": false,
       "vars": {
         "ENV": "production",
         // AECI-247/277 apex cutover: the app is the public home, so indexing is

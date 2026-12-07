@@ -8,6 +8,7 @@ import {
   ClaimRequestSchema,
   ConfirmRequestResponseSchema,
   ConfirmRequestSchema,
+  CorrectionFormSchema,
   ListingRequestSchema,
   RequestSubmitResponseSchema,
   StoredClaimRequestSchema,
@@ -336,5 +337,26 @@ describe('the role field is gone (AECI-1649)', () => {
     expect(claimantTitle(null, ' Founder ')).toBe('Founder');
     expect(claimantTitle('  ', '')).toBeNull();
     expect(claimantTitle(undefined, null)).toBeNull();
+  });
+});
+
+// AECI-2414: a correction's source must be a web link.
+describe('CorrectionFormSchema source_url', () => {
+  const base = {
+    body: 'The integration docs moved to a new page.',
+    submitter_email: 'ada@example.com',
+  };
+
+  it.each(['', 'https://example.com/proof', 'http://example.com/proof'])('accepts %j', (url) => {
+    expect(CorrectionFormSchema.safeParse({ ...base, source_url: url }).success).toBe(true);
+  });
+
+  it.each([
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'ftp://example.com/file',
+    'mailto:ada@example.com',
+  ])('refuses %j', (url) => {
+    expect(CorrectionFormSchema.safeParse({ ...base, source_url: url }).success).toBe(false);
   });
 });

@@ -178,7 +178,7 @@ Terms: **ASN** is the autonomous system number, which identifies a network's own
 
 The cron runs at 00:45 because SPA follow-up evidence reads 30 minutes past the end of the day.
 
-`page_views` has two writers. The SSR gateway writes `ssr-arrival` on every full-document load, including cache hits. The browser tracker writes `browser-spa` on in-app navigation. The SSR Worker sets `x-aeci-writer` and strips any client copy, so `writer_provenance` is trusted. `navigation` is only the writer's claim. `/admin` and `/account` are not written at all.
+`page_views` has two writers. The SSR gateway writes `ssr-arrival` on every full-document load, including cache hits. The browser tracker writes `browser-spa` on in-app navigation. The SSR Worker sets `x-aeci-writer` and strips any client copy, so `writer_provenance` is trusted. The strip covers every trusted `x-aeci-*` request header on every forwarded `/api/*` request, and the proxy matches the percent-decoded path the API routes on, so an encoded path such as `/api/page%2Dviews` cannot skip it (AECI-2376). `navigation` is only the writer's claim. `/admin` and `/account` are not written at all.
 
 ### 2.2 Ingest verdict: `is_bot` and `bot_name`
 
