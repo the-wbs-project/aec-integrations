@@ -173,8 +173,8 @@ describe('AECI-1355 / AECI-1358 — no module references vendor_entitlements', (
 /**
  * AECI-933: the connector's vendor join is a PAIR-read cost only. The pair configs
  * hydrate the connector's `productVendors` so the mapper can set
- * `connector_vendor_id`. The shared list config, which `/api/integrations`, the
- * powered hub and the product-detail embed all spread, must stay bare.
+ * `connector_vendor_id`. The shared list config, which the powered hub and the
+ * product-detail embed spread, must stay bare.
  */
 describe('AECI-933 — connector vendor join stays on the pair read', () => {
   it('the pair configs hydrate the connector product with its vendors', async () => {

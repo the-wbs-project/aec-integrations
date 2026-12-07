@@ -74,9 +74,9 @@ export function integrationDirectionForContext(
  * `one-way | bidirectional` (AECI-921).
  *
  * This is the one place the old spelling survives, and it survives on purpose.
- * Three surfaces list integrations without a context product — the home page's
- * recent-integrations tile, the Algolia integration record, and the
- * `?direction=` filter on `GET /api/integrations` — and on those,
+ * Surfaces that list integrations without a context product — the home page's
+ * recent-integrations tile, the Algolia integration record, and (until AECI-2394
+ * retired it) the `?direction=` filter on `GET /api/integrations` — and on those,
  * "`a_to_b`" names nothing a reader can act on. Worse, exposing both arrows
  * would split one user-meaningful bucket ("one-way") into two facet values that
  * differ only by an endpoint ordering the reader cannot see.

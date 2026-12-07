@@ -43,8 +43,8 @@
  *   - Empty `page_views` → empty `trending_products` and `popular_products`
  *     (`[]`), never a throw.
  *
- * No promotion filter on products/vendors/integrations — mirrors `GET /api/products`
- * / `GET /api/integrations`, which apply none either (the DB only holds promoted
+ * No promotion filter on products/vendors/integrations — mirrors `GET /api/products`,
+ * which applies none either (the DB only holds promoted
  * rows; the promote pipeline is the gate). Counting here the same way keeps the
  * home stats consistent with the list endpoints. Reviews are the one exception:
  * `total_reviews` counts only `approved` rows (the canonical `COUNTED_REVIEW_STATUS`),

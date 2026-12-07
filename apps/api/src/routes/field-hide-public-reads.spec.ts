@@ -2,7 +2,7 @@
  * A hidden value renders on no public read (AECI-1238 section B, §11d.7). The write is
  * `admin-field-hides.spec.ts`; this file is every read that could publish the value:
  * the vendor detail and list, the product detail with its vendor facts, captions and
- * endpoint rows, the pair page, the integrations list and legacy detail, and every
+ * endpoint rows, the pair page, the legacy integration detail, and every
  * Algolia record type. The mask is `lib/field-hide-mask.ts`.
  *
  * The seed puts the same value on a sibling record with no hide, so a mask that blanks
@@ -25,11 +25,7 @@ import {
 import { indexEntity } from '../lib/algolia-sync';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
-import {
-  createIntegrationDetailHandler,
-  createIntegrationsListHandler,
-  createProductPairHandler,
-} from './integrations';
+import { createIntegrationDetailHandler, createProductPairHandler } from './integrations';
 import { createProductDetailHandler } from './products';
 import { createVendorDetailHandler, createVendorsListHandler } from './vendors';
 
@@ -361,17 +357,7 @@ describe('a hidden value renders on no public read (AECI-1238 §11d.7)', () => {
     }
   });
 
-  it('the integrations list and the legacy detail mask the row', async () => {
-    const list = await get(
-      '/api/integrations',
-      '/api/integrations',
-      createIntegrationsListHandler(t.factory),
-    );
-    const row = list.body.data.find((r: JsonBody) => r.id === I_HELD);
-    expect(row.mechanism_name).toBeNull();
-    expect(list.body.data.find((r: JsonBody) => r.id === PAIR).mechanism_name).toBe(
-      'Bridge recipe',
-    );
+  it('the legacy integration detail masks the row', async () => {
     const detail = await get(
       '/api/integrations/:id',
       `/api/integrations/${I_HELD}`,
@@ -411,13 +397,6 @@ describe('a hidden value renders on no public read (AECI-1238 §11d.7)', () => {
       (await productDetail('held-tool')).text,
       (await productDetail('partner-tool')).text,
       (await pairPage()).text,
-      (
-        await get(
-          '/api/integrations',
-          '/api/integrations',
-          createIntegrationsListHandler(t.factory),
-        )
-      ).text,
     ];
     for (const text of texts) {
       expect(text).not.toContain(PRIVATE.reason);

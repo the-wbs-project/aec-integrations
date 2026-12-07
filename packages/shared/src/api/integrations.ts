@@ -1,12 +1,7 @@
 import { z } from 'zod';
 
 import { AGREEMENT_STATES } from '../agreement';
-import {
-  paginatedResponseSchema,
-  PageQuerySchema,
-  ProductLinkSchema,
-  VendorLinkSchema,
-} from './common';
+import { ProductLinkSchema, VendorLinkSchema } from './common';
 import { FieldCaptionSchema, FieldCorrectionsSchema } from './field-captions';
 import { UnderReviewSchema } from './hidden-fields';
 
@@ -87,16 +82,18 @@ export const ContextDirectionSchema = z.enum(['outbound', 'inbound', 'both']);
 export type ContextDirection = z.infer<typeof ContextDirectionSchema>;
 
 /**
- * Public sort key for `GET /api/integrations`. Phase 2 Spec §7.4: default
- * `name ASC`. Server-side maps `name → ASC`, `created → DESC` per §7.4.
+ * Integration sort key. Phase 2 Spec §7.4: default `name ASC`. Server-side maps
+ * `name → ASC`, `created → DESC` per §7.4. It was the public `?sort=` key of
+ * `GET /api/integrations` until AECI-2394 retired that list. The pair page's
+ * mechanism order still reads it through `resolveIntegrationOrderBy`.
  */
 export const IntegrationSortSchema = z.enum(['name', 'created']).default('name');
 
 export type IntegrationSort = z.infer<typeof IntegrationSortSchema>;
 
 /**
- * Lean shape returned by `GET /api/integrations` list rows and embedded in
- * `ProductDetail.integrations_as_source` / `integrations_as_target`. Source
+ * Lean integration shape, embedded in `ProductDetail.integrations_as_source` /
+ * `integrations_as_target` and extended by the powered, shared and detail shapes. Source
  * and target products are hydrated as `ProductLink` (id + name + slug + logo)
  * per Phase 2 Spec §7.2.
  *
@@ -352,24 +349,3 @@ export const IntegrationDetailResponseSchema = z.union([
 ]);
 
 export type IntegrationDetailResponse = z.infer<typeof IntegrationDetailResponseSchema>;
-
-/**
- * Query for `GET /api/integrations`. Filter fields use the camelCase names
- * called out in the AECI-50 acceptance criteria (`sourceProductId`,
- * `targetProductId`); enum-valued filters keep the snake_case form that
- * matches the underlying columns.
- */
-export const IntegrationsListQuerySchema = PageQuerySchema.extend({
-  sort: IntegrationSortSchema,
-  search: z.string().optional(),
-  sourceProductId: z.string().uuid().optional(),
-  targetProductId: z.string().uuid().optional(),
-  mechanism_kind: IntegrationMechanismKindSchema.optional(),
-  direction: IntegrationDirectionSchema.optional(),
-});
-
-export type IntegrationsListQuery = z.infer<typeof IntegrationsListQuerySchema>;
-
-export const IntegrationsListResponseSchema = paginatedResponseSchema(IntegrationListItemSchema);
-
-export type IntegrationsListResponse = z.infer<typeof IntegrationsListResponseSchema>;

@@ -28,11 +28,7 @@ import {
 } from '@aeci/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import {
-  createIntegrationsListHandler,
-  createPairAlternativesHandler,
-  createProductPairHandler,
-} from '../routes/integrations';
+import { createPairAlternativesHandler, createProductPairHandler } from '../routes/integrations';
 import { createProductFacetsHandler } from '../routes/product-facets';
 import { createProductDetailHandler, createProductsListHandler } from '../routes/products';
 import { createTaxonomyHandler } from '../routes/taxonomy';
@@ -74,12 +70,6 @@ const ALLOWED_SCANS: ReadonlyArray<{ url: RegExp; table: string; reason: string 
     table: 'products',
     reason:
       '`total_products`, the visible-product count (AECI-1773): the whole catalog by definition.',
-  },
-  {
-    url: /^\/api\/integrations$/,
-    table: 'integrations',
-    reason:
-      'The integrations index and its total (1,583 rows on prod, 2026-11-28). It grows with the catalog: revisit when it nears 5,000 rows, the weekly D1 report will show it first.',
   },
 ];
 
@@ -219,7 +209,6 @@ describe('AECI-2264: hot public reads plan no full scan of integrations, product
         `/api/vendors/${s.vendor}`,
         createVendorDetailHandler(t.factory) as never,
       ],
-      ['/api/integrations', '/api/integrations', createIntegrationsListHandler(t.factory) as never],
       ['/api/taxonomy', '/api/taxonomy', createTaxonomyHandler(t.factory) as never],
       [
         '/api/categories',

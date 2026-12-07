@@ -4,8 +4,7 @@
  *
  * The veto is filed through the real route, so this proves the write and every reader
  * together. One test per reader, the way `retired-evidenced-public-reads.spec.ts`
- * covers a retire: the integrations list and its total, the sitemap, the pair page, its
- * timeline, both endpoint product pages (their lanes and `data_object_slugs`), the Sync
+ * covers a retire: the sitemap, the pair page, its timeline, both endpoint product pages (their lanes and `data_object_slugs`), the Sync
  * Service's own page, `readPairCounterpartSlugs`, `resolveMovedPair`, the Connectors
  * section, the admin connector screens, the stored counts, and the Algolia integrations
  * index (the by-id sync's delete arm). Since AECI-2192 (ruling 66) also the legacy
@@ -21,7 +20,6 @@
  * is keyed to the pair, so every reader must drop every row on the key.
  */
 
-import { IntegrationsListResponseSchema } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -58,7 +56,6 @@ import {
 } from './admin-connectors';
 import {
   createIntegrationDetailHandler,
-  createIntegrationsListHandler,
   createPairAlternativesHandler,
   createPairTimelineHandler,
   createProductPairHandler,
@@ -268,17 +265,6 @@ beforeEach(async () => {
 afterEach(() => t.dispose());
 
 describe('a vetoed Sync Service pair renders on no public read (AECI-2042)', () => {
-  it('the integrations list and its total drop it', async () => {
-    const { body } = await get(
-      '/api/integrations',
-      '/api/integrations',
-      createIntegrationsListHandler(t.factory) as Handler,
-    );
-    const list = IntegrationsListResponseSchema.parse(body);
-    expect(list.data.map((i) => i.id).sort()).toEqual([INT_LIVE, LIVE].sort());
-    expect(list.total).toBe(2);
-  });
-
   it('the sitemap lists no pair whose only edge is vetoed', async () => {
     const { xml } = await buildCatalogSitemap(t.db, 'https://www.example.test');
     expect(xml).toContain('/products/procore/integrations/sage');
@@ -455,11 +441,6 @@ describe('a vetoed Sync Service pair renders on no public read (AECI-2042)', () 
     ];
     const reads: Array<[string, string, Handler]> = [
       [
-        '/api/integrations',
-        '/api/integrations',
-        createIntegrationsListHandler(t.factory) as Handler,
-      ],
-      [
         '/api/products/:slug/integrations/:otherSlug',
         '/api/products/procore/integrations/sage',
         createProductPairHandler(t.factory) as Handler,
@@ -528,7 +509,7 @@ describe('a vetoed Sync Service pair renders on no public read (AECI-2042)', () 
     expect(pair.text).toContain(DUP_INT);
   });
 
-  it('the integrations list, the endpoint pages and the counts drop the duplicate too', async () => {
+  it('the endpoint pages and the counts drop the duplicate too', async () => {
     const count = async (id: string) =>
       (await t.db.query.products.findFirst({ where: eq(products.id, id) }))!.integrationCount;
     expect(await count(P_SAGE)).toBe(2); // LIVE and INT_LIVE

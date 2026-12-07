@@ -21,7 +21,7 @@ read a status code), so the no-404 / no-5xx gates still cover every discovered
 link while the browser work stays O(page types), not O(catalog).
 
 - **Environment crawled:** `http://localhost:8790`
-- **Seed totals (API):** products 69, vendors 10, integrations 96; taxonomy — categories 36, audiences-with-products 9, phases-with-products 4, published-trades 2
+- **Seed totals (API):** products 77, vendors 12, products-with-integrations 68; taxonomy — categories 36, audiences-with-products 9, phases-with-products 4, published-trades 2
 
 ## Structural index page types
 
@@ -65,10 +65,10 @@ _none_
 
 | Metric | Count |
 |---|---|
-| Distinct internal pages reached (2xx) | 179 |
-| Distinct internal pages discovered (incl. 404 / 5xx / redirect) | 184 |
+| Distinct internal pages reached (2xx) | 181 |
+| Distinct internal pages discovered (incl. 404 / 5xx / redirect) | 186 |
 | — hydrated in browser (bounded ≤ 5/type: reachability + console) | 39 |
-| — status-verified via parallel HTTP sweep (no-404 / no-5xx) | 145 |
+| — status-verified via parallel HTTP sweep (no-404 / no-5xx) | 147 |
 | Unexpected internal 404s | 0 |
 | Internal 5xx / navigation failures | 0 |
 | Redirects (recorded, not followed) | 5 |

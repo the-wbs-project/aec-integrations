@@ -65,7 +65,7 @@ The non-negotiables baked into every Phase 1 task continue: zoneless, i18n-wrap 
 - `GET /api/vendors/:slug` — full vendor detail with hydrated products
 - `GET /api/vendors` — paginated index
 - `GET /api/integrations/:id` — full integration detail with both product LinkRefs
-- `GET /api/integrations` — paginated index, filterable by source/target
+- `GET /api/integrations` — paginated index, filterable by source/target. _Retired 2026-12-07 by AECI-2394 (`API_CONTRACTS.md` §6.3)._
 - `GET /api/categories/:slug` — category browse, products listed. Superseded by AECI-2334: the term detail no longer lists products, and the browse grid reads them from `GET /api/products?category_slug=` (`API_CONTRACTS.md` §6.4)
 - `GET /api/audiences/:slug` — audience browse
 - `GET /api/phases/:slug` — phase browse
@@ -289,7 +289,7 @@ GET /api/vendors
 GET /api/vendors/:slug
   → VendorDetail | 404
 
-GET /api/integrations
+GET /api/integrations          (retired 2026-12-07, AECI-2394)
   query: ?page=1&perPage=24&sort=name|created (default: name ASC)
          &sourceProductId=&targetProductId=
   → { data: IntegrationListItem[], page, perPage, total }

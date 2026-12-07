@@ -41,7 +41,7 @@ packages/shared/
 │   │   │                      # paginatedResponseSchema, ApiError, SortOrder
 │   │   ├── products.ts        # ProductListItem / ProductDetail / ProductsListQuery / ProductsListResponse
 │   │   ├── vendors.ts         # VendorListItem / VendorDetail / VendorsListQuery / VendorsListResponse
-│   │   ├── integrations.ts    # IntegrationListItem / ProductIntegrationItem / IntegrationDetail / ContextDirection / IntegrationsListQuery / IntegrationsListResponse
+│   │   ├── integrations.ts    # IntegrationListItem / ProductIntegrationItem / IntegrationDetail / ContextDirection / IntegrationSort
 │   │   ├── taxonomy.ts        # TaxonomyTermWithCount, Category/Audience/Phase Detail, TaxonomyResponse
 │   │   ├── page-views.ts      # PageViewPayload (POST /api/page-views)
 │   │   ├── landing.ts         # Subscribe / Feedback capture (POST /api/subscribe, /api/feedback)
@@ -129,7 +129,7 @@ export const IntegrationSortSchema = z
 Per-entity defaults (Phase 2 Spec §7.4):
 
 - `/api/products`, `/api/vendors` → `created` (i.e. created DESC, "newest first")
-- `/api/integrations` → `name` (alphabetical; groups by source product since names render as `"Source → Target"`)
+- Integrations → `name`. This was the default of `GET /api/integrations`, retired by AECI-2394 (§6.3). `IntegrationSortSchema` survives because the pair page orders its mechanisms through `resolveIntegrationOrderBy('name')`.
 
 `rating` ("Highest rated") and `reviews` ("Most reviewed") are **products-only** sorts — products are the only entity with a rating or a review count. They are offered on **every** product listing: the `/products` index **and** the four taxonomy browse pages, which share one option set (`productSortOptions()`, `apps/web/src/app/shared/listing-toolbar/`) so the two surfaces cannot drift. (Until AECI-657 the browse pages accepted only `created`/`name`/`updated` and rendered no control at all.) **`integrations` ("Most integrations") is retired (AECI-636 PR-B, 2026-09-22).** AECI-657 had added it as a sort on `products.integration_count`. The API now maps the retired value `integrations` to the default `created` before validation. So `/api/products?sort=integrations` and the taxonomy product lists return the default order, never a 400. Any other unknown value still fails validation. A page URL carrying `?sort=integrations` renders the default sort (Newest). For `rating`, products whose rating is withheld by the §5.5 gate (`review_count < 5`) sort **last** — the orderBy nulls the sort key below the threshold so a single 5★ review can't outrank a well-reviewed 4.8★ product. The §5.5 gate that nulls `rating_overall_avg` / `rating_onboarding_avg` is applied on **both** the list and detail mappers (`toProductListItem` / `toProductDetail`), so a sub-5 product never emits a misleading average and the card / table / detail surfaces stay consistent. The shared threshold constant is `RATING_VISIBILITY_MIN_REVIEWS` (`@aeci/shared`); the `rating` sort reuses it in its `CASE` guard.
 
@@ -743,13 +743,13 @@ export const IntegrationListItemSchema = z.object({
 // §4.3 / AECI-605); a `conflict` claim still counts, since disputed is not
 // withdrawn. Precomputed server-side so the product-detail table can never
 // contradict the pair page. Only this embed carries it — the bare
-// `IntegrationListItem` used by `/api/integrations` and the home rail has no
+// `IntegrationListItem` (the powered hub's base shape) has no
 // single context product. `ContextDirectionSchema` = `['outbound','inbound','both']`.
 export const ProductIntegrationItemSchema = IntegrationListItemSchema.extend({
   context_direction: ContextDirectionSchema.nullable(),
   // The connector named by `integrations.powered_by_product_id`, for a row still
   // in `integrations` (Stage 1.5 §13.4(1), AECI-713). Product-detail embed ONLY —
-  // `/api/integrations` and the home rail have no lane to route and do not pay
+  // the bare list item has no lane to route and does not pay
   // for the join. Never set together with `via`; see the note below.
   powered_by_product: ProductLinkSchema.nullable().default(null),
   // AECI-711 depth axis: distinct data_object slugs across this edge's claims
@@ -816,7 +816,7 @@ export const ProductFieldCaptionsSchema = z.object({
 
 **`under_review` (AECI-1238 PR 2, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7).** `VendorDetail`, `ProductDetail`, `ProductIntegrationItem` and `ProductPairMechanism` carry `under_review: string[]`, optional for deploy skew. It lists, sorted, the wire names of the fields AECi has hidden while it checks them. Each such field's value is `null` on the same payload: a hidden company fact is `null` in `company_facts`, and a hidden company size or ownership type is `null` in a product's `vendor_facts`, silently. A hidden field has no entry in `corrections`. Nothing else of the hide is public: no reason, note, source or date (`public-vendor-shapes.spec.ts`). The page renders "Under review. AEC Integrations is checking this detail." in the value's slot. The read is one extra statement per entity table in the page's existing batch, like the corrections. `VendorListItem` masks `headquarters` and `founded_year` the same way, with no marker, after it applies the company-facts display rule (§5.2). Search records mask too (`SEARCH_RANKING.md`).
 
-All are additive and `.optional()`, for SSR/API deploy skew: the web never Zod-parses these responses, and absent reads as no caption. `IntegrationListItem` and `PoweredIntegrationItem` carry neither, because `/api/integrations`, the home rail and the powered hub render no caption.
+All are additive and `.optional()`, for SSR/API deploy skew: the web never Zod-parses these responses, and absent reads as no caption. `IntegrationListItem` and `PoweredIntegrationItem` carry neither, because the powered hub renders no caption.
 
 **`cleared` (AECI-1628).** True when the correction's `value` is `null`, or `[]` for a facet. The page's panel then reads "{Field}: Removed by AEC Integrations on {date}" instead of "Corrected by". Until AECI-1666 the line sat in the value's slot. Defaulted, so an older API reads as a value-setting correction. The read compares each row against a read-only column map (`CAPTION_COLUMNS` in `lib/field-corrections.ts`): the lock fields plus `logo_url` on `VendorDetail` and `ProductDetail.captions`, and the contest-only `website` and `mechanism_url` on a row. A record-only row (an AECi contest accept or a held logo overwrite, `DATABASE_SCHEMA.md` §8.9) reaches these reads like any correction.
 
@@ -1092,30 +1092,13 @@ true, where an enriched envelope makes every product read pay for the lookup.
 
 ### 6.3 Integrations
 
-#### `GET /api/integrations`
+#### `GET /api/integrations` (retired)
 
-Default sort `name` (ASC). Filter fields use the camelCase names from the Phase 2 Spec example query.
+**Retired by AECI-2394 (Chris's ruling, 2026-12-07).** The unfiltered list read every live edge in both tables on each call. On a production-size catalog that was about 24,000 rows per call. Nothing first-party called it: the web app reads `GET /api/integrations/:id` and the per-product reads, and the sitemap stopped reading it in AECI-1505.
 
-```typescript
-export const IntegrationsListQuerySchema = PageQuerySchema.extend({
-  sort: IntegrationSortSchema,                     // default 'name'
-  search: z.string().optional(),
-  sourceProductId: z.string().uuid().optional(),
-  targetProductId: z.string().uuid().optional(),
-  mechanism_kind: z.enum(['native', 'iPaaS', 'marketplace-app', 'api', 'webhook', 'partner', 'integrator']).optional(),
-                                                   // narrows to `integrations` by definition: an evidenced pair carries no kind,
-                                                   // so it matches no value of this filter and is excluded rather than returned with null (AECI-721)
-  direction: z.enum(['one-way', 'bidirectional']).optional(),   // the CONTEXT-FREE filter
-                                        // vocabulary, deliberately unchanged by AECI-921: this
-                                        // list has no context product, so `a_to_b` would name
-                                        // nothing actionable and would split one user-meaningful
-                                        // bucket in two. Widens to `IN ('a_to_b','b_to_a')` /
-                                        // `= 'both'` against the column, on BOTH arms of the union.
-});
+The route is no longer registered. A request for the bare path, with or without a query string, falls to the Worker's `/api/*` catch-all and gets the standard `404 NOT_FOUND` envelope (`message: 'API route not found'`). That matches the earlier removals, such as AECI-1705's listing request queue. No `410` convention exists. The response was never edge-cached (`private, no-store`, and the SSR `/api/*` passthrough drops `Cache-Tag`), so nothing needs a purge.
 
-export const IntegrationsListResponseSchema = paginatedResponseSchema(IntegrationListItemSchema);
-export type IntegrationsListResponse = z.infer<typeof IntegrationsListResponseSchema>;
-```
+`IntegrationsListQuerySchema`, `IntegrationsListResponseSchema` and their types went with it. `IntegrationListItemSchema` and `IntegrationSortSchema` stay, because other shapes and the pair page's mechanism order use them.
 
 #### `GET /api/integrations/:id`
 

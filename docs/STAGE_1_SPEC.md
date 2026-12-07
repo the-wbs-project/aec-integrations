@@ -625,7 +625,8 @@ Cloudflare Worker at `apps/api/`, exposed via service binding to the SSR worker.
 - `GET /api/products/:slug` — product detail
 - `GET /api/products/:slug/reviews` — approved reviews for product
 - `GET /api/vendors`, `GET /api/vendors/:slug`
-- `GET /api/integrations`, `GET /api/integrations/:id` _(Stage 1.5 adds the pair-page + claims read paths — `STAGE_1_5_SPEC.md` §6, §8; shapes in `API_CONTRACTS.md`)_
+- `GET /api/integrations/:id` _(Stage 1.5 adds the pair-page + claims read paths — `STAGE_1_5_SPEC.md` §6, §8; shapes in `API_CONTRACTS.md`)_
+  - _Retired 2026-12-07 (AECI-2394, Chris's ruling): the unfiltered list `GET /api/integrations`. It read the whole catalog on every call and had no first-party caller. The bare path now returns the `/api/*` catch-all `404 NOT_FOUND` (`API_CONTRACTS.md` §6.3)._
 - `GET /api/categories`, `/api/audiences`, `/api/phases` (+ each `/:slug`), and the aggregate `GET /api/taxonomy`
 - `GET /api/trades`, `GET /api/trades/:slug` _(§5.5a — AECI-538 epic; shipped in AECI-541). Ungated: every term travels with its `product_count`, sub-`TRADE_PUBLISH_MIN_PRODUCTS` terms included, and each surface applies the floor._
 - `GET /api/stats/home`

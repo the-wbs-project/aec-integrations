@@ -217,7 +217,6 @@ import {
 import { createHealthHandler } from './routes/health';
 import {
   createIntegrationDetailHandler,
-  createIntegrationsListHandler,
   createPairAlternativesHandler,
   createPairTimelineHandler,
   createProductPairHandler,
@@ -553,7 +552,9 @@ phase28.get('/api/vendors/:slug', createVendorDetailHandler());
 phase28.get('/api/slug-redirects', createSlugRedirectsListHandler());
 phase28.get('/api/slug-redirects/:entity/:fromSlug', createSlugRedirectResolveHandler());
 
-phase28.get('/api/integrations', createIntegrationsListHandler());
+// AECI-2394 retired the unfiltered list `GET /api/integrations` (ruled 2026-12-07). It
+// read the whole delivered tier per call and nothing first-party called it. The bare
+// path falls to the `/api/*` catch-all 404 below.
 phase28.get('/api/integrations/:id', createIntegrationDetailHandler());
 
 phase28.get('/api/categories', createTaxonomyListHandler('categories'));
