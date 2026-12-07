@@ -313,8 +313,8 @@
     // resolved at runtime by lookup key (`managed_annual`, `managed_monthly`), so
     // no price id is configured. STRIPE_CHECKOUT_ENABLED gates the buy, add and
     // portal routes through `stripeCheckoutAvailable` (AECI-1339 ruling,
-    // 2026-10-28): "true" on local and staging. Production stays "false" until
-    // the switch-on, and demo is "false" too while it mirrors production.
+    // 2026-10-28): "true" on local, staging and demo (the demo sandbox and the
+    // switch-on rehearsal). Production stays "false" until the switch-on.
     // Local dev uses the aeci-staging sandbox.
     "STRIPE_PORTAL_CONFIG_ANNUAL": "bpc_1USUHUQn1Dn3MGrP1bksUZFx",
     "STRIPE_PORTAL_CONFIG_MONTHLY": "bpc_1USUHpQn1Dn3MGrPnsBlzugb",

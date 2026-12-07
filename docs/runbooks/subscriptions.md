@@ -555,6 +555,9 @@ gh secret delete STRIPE_WEBHOOK_SECRET
 8. **Flip `STRIPE_CHECKOUT_ENABLED`** to `"true"` in the `production` block of
    `apps/api/wrangler.jsonc`, and update the matching expectation in
    `apps/api/src/stripe-secrets-ci.spec.ts`. Merge, then promote again.
+   **Do not flip it before the first effective date.** The Managed Plan Agreement must be in
+   force first. Until then the page carries its "Draft, not yet in force" banner, and a checkout
+   would record an acceptance of a draft (legal agent, 2026-12-07).
 9. **Move the reconcile liveness date.** In `observability/posthog/project-config.json`, set the
    `stripe-reconcile` entry's `activeFrom` (today the placeholder `2026-11-15T02:00:00Z`) to the
    step 6 promote plus one day, at `02:00:00Z`. It may ride the step 8 change. Delete it once the

@@ -199,30 +199,28 @@ describe('TaxonomyIndexPage', () => {
       ]);
     });
 
-    it('breaks a product-count tie by integrations, then by name', () => {
+    // AECI-2433 (option B, 2026-12-07): integration count is not a tie-break. A
+    // paid-plan tag can move a term's integration count, so a product-count tie
+    // falls straight to the name, A to Z.
+    it('breaks a product-count tie by name alone, whatever the integration count', () => {
       const fixture = mount(
         'category',
         listOf(
-          { slug: 'z', name: 'Zulu', count: 4, integrations: 2 },
+          { slug: 'z', name: 'Zulu', count: 4, integrations: 9 },
           { slug: 'd', name: 'Delta', count: 4, integrations: 2 },
           { slug: 'e', name: 'Echo', count: 4, integrations: 8 },
+          { slug: 'a', name: 'alpha', count: 4 },
         ),
       );
       clickSort(fixture, 'Products');
-      // Echo first on the integration tiebreak; Delta before Zulu on name.
-      expect(cardOrder(fixture.nativeElement as HTMLElement)).toEqual(['Echo', 'Delta', 'Zulu']);
-    });
-
-    it('treats a term carrying no integration_count as zero in the tiebreak', () => {
-      const fixture = mount(
-        'category',
-        listOf(
-          { slug: 'legacy', name: 'Legacy', count: 3 },
-          { slug: 'known', name: 'Known', count: 3, integrations: 4 },
-        ),
-      );
-      clickSort(fixture, 'Products');
-      expect(cardOrder(fixture.nativeElement as HTMLElement)).toEqual(['Known', 'Legacy']);
+      // Zulu has the most integrations and still sorts last; alpha carries no
+      // count at all and still sorts first. Case does not decide.
+      expect(cardOrder(fixture.nativeElement as HTMLElement)).toEqual([
+        'alpha',
+        'Delta',
+        'Echo',
+        'Zulu',
+      ]);
     });
 
     it('shows the active option in the control trigger', () => {

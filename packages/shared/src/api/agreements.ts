@@ -381,10 +381,19 @@ export const TERMS_CHANGE_BOX_LABEL = 'I have read and accept the updated Terms 
  * (`agreement_acceptances.plans_page_version`) and the SHA-256 of that version's snapshot
  * file (`plans_page_sha256`), so the record points at the page as it stood.
  */
-export const PLANS_PAGE_CURRENT_VERSION = '1.6';
+export const PLANS_PAGE_CURRENT_VERSION = '1.7';
 
 /** Every Plans version that was ever current, oldest first. The current one is last. */
-export const PLANS_PAGE_KNOWN_VERSIONS = ['1.0', '1.1', '1.2', '1.3', '1.4', '1.5', '1.6'] as const;
+export const PLANS_PAGE_KNOWN_VERSIONS = [
+  '1.0',
+  '1.1',
+  '1.2',
+  '1.3',
+  '1.4',
+  '1.5',
+  '1.6',
+  '1.7',
+] as const;
 
 /**
  * SHA-256 (lowercase hex) of each Plans version's snapshot file under
@@ -400,6 +409,7 @@ export const PLANS_PAGE_SHA256: Record<string, string> = {
   '1.4': '946f6a799e36451a9eacffe34cec32bdd17090f6f296a5750b9e5c628c8d5046',
   '1.5': '521679dec809992c1ffb887c5e45b5481afeab66def47ffee3ba418e44c800df',
   '1.6': '2deb2876ae14dffd923f99ad2d0a7e86049447070ef019263c2aac22c56ed1d6',
+  '1.7': '90197198a986fc5f8c55ecec1c1089b75af458f5089348de52ca9b5660a1b5ad',
 };
 
 /** Whether `version` was ever a published Plans version. */

@@ -6,9 +6,11 @@
  *
  *  - The taxonomy index's "Most products" sort (`TaxonomyIndexPage`), part of the
  *    accepted exception `taxonomy-term-product-count`. Its declared inputs are
- *    `product_count`, the term's integration count, then the name. The fixture ties on
- *    all three, and every other field is set rising and falling: a tie-break on any
- *    other field moves the order in one direction or the other.
+ *    `product_count`, then the name. The term's integration count is not one: a
+ *    paid-plan tag can move it (AECI-2433, option B of 2026-12-07). The fixture ties on
+ *    both, and every other field, the integration count included, is set rising and
+ *    falling: a tie-break on any other field moves the order in one direction or the
+ *    other.
  *  - The product page Integrations section (`ProductIntegrationsSection`). The rendered
  *    row order and row set must not move when any paid input changes. With no filter
  *    selected every row renders (up to the 20-row `@defer` cut): a default filter on a
@@ -97,8 +99,9 @@ const term = (name: string, products: number, integrations: number, i: number) =
   }) satisfies TaxonomyTermWithCount;
 
 /**
- * Ties at every declared level. Three terms share count 4 and integrations 2, and two
- * of them share the name "Delta" too, so only the input order separates them.
+ * Ties at every declared level. Five terms share count 4, and two of them share the
+ * name "Delta" too, so only the input order separates them. Echo has the most
+ * integrations of the tie and still sorts by its name.
  */
 function terms(): TaxonomyTermWithCount[] {
   return [
@@ -112,8 +115,9 @@ function terms(): TaxonomyTermWithCount[] {
   ];
 }
 
-/** Every field but the three declared inputs, set by position. Descriptions vary in
- *  length and in letter, in opposite senses, so a length or a text tie-break both move. */
+/** Every field but the two declared inputs, set by position. Descriptions vary in
+ *  length and in letter, in opposite senses, so a length or a text tie-break both move.
+ *  The integration count is flipped too, so an integration tie-break moves the order. */
 function flipTerms(list: TaxonomyTermWithCount[], dir: Direction): TaxonomyTermWithCount[] {
   return list.map((t, i) => {
     const level = levelOf(i, list.length, dir);
@@ -123,6 +127,7 @@ function flipTerms(list: TaxonomyTermWithCount[], dir: Direction): TaxonomyTermW
       slug: `flipped-${level}`,
       description: `${'more '.repeat(level)}${String.fromCharCode(90 - level)} described`,
       display_order: level,
+      integration_count: level,
     };
   });
 }
@@ -131,10 +136,10 @@ describe('on-page ordering firewall: the taxonomy index "Most products" sort', (
   beforeEach(() => TestBed.resetTestingModule());
 
   for (const kind of ['audience', 'phase', 'trade'] as const) {
-    it(`[surface:taxonomy-term-product-count] ${kind}: orders by count, integrations, then name, and nothing else`, () => {
+    it(`[surface:taxonomy-term-product-count] ${kind}: orders by count, then name, and nothing else`, () => {
       const base = productsOrder(kind, terms());
-      // Mike 9; Echo 4/8; then the 4/2 tie by name: Alpha, Delta, Delta, Zulu; Bravo 1.
-      expect(base).toEqual([3, 2, 6, 1, 4, 0, 5]);
+      // Mike 9; then the count-4 tie by name: Alpha, Delta, Delta, Echo, Zulu; Bravo 1.
+      expect(base).toEqual([3, 6, 1, 4, 2, 0, 5]);
       for (const dir of DIRECTIONS) {
         TestBed.resetTestingModule();
         expect(productsOrder(kind, flipTerms(terms(), dir)), dir).toEqual(base);

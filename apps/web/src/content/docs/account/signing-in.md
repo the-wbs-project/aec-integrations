@@ -3,7 +3,7 @@ title: Signing in
 description: How to sign in with Microsoft, LinkedIn, Google or an emailed link, what to do when sign-in does not work, and how to sign out.
 section: account
 order: 1
-last_updated: December 3, 2026
+last_updated: December 7, 2026
 ---
 
 You need an account to write a review. Vendors need one to use the vendor portal. Browsing the directory needs no account. There is no password. You sign in with your Microsoft, LinkedIn or Google account, or with a link we email you.
@@ -29,6 +29,10 @@ Your account belongs to the email address you sign in with. If you sign in with 
 
 Signing in does not verify who you are or where you work. It shows only that you control that email address. The [Privacy Policy](/legal/privacy) sets out what each provider shares with us and what we keep.
 
+## When our Terms change
+
+If we publish a version of the [Terms of Service](/legal/terms) that reduces some of your rights, the next time you sign in you see "We've updated our Terms of Service" before the page you were heading for. It lists what changes. To accept, tick the box and choose **Accept and continue**. If you choose **Not now**, you stay on the version you have now, and we ask again the next time you sign in.
+
 ## When sign-in does not work
 
 **The email has not arrived.** Check your spam or junk folder. Check the address shown on the "Check your email" page. If it is wrong, choose **Use a different email** and enter it again.
@@ -43,7 +47,11 @@ Signing in does not verify who you are or where you work. It shows only that you
 
 **"We couldn't finish setting up your account."** Sign-in worked, but we could not set up your account on our side, so you are not signed in yet. Wait a minute, then sign in again.
 
+**"We couldn't finish signing you in."** The sign-in did not complete, so you are not signed in. Choose your sign-in option again.
+
 **"Sign-in is temporarily unavailable."** Sign-in is down on our side. Try again later.
+
+**"We could not add you to this team" when you accept a vendor seat invite.** You are signed in, but we could not confirm one of the sign-in methods on your account, so we did not add you to the team. Nothing was changed. Email [support@aecintegrations.com](mailto:support@aecintegrations.com) from the address you signed in with, and we will fix it.
 
 ## Coming back later
 

@@ -3,7 +3,7 @@ title: Billing
 description: How Managed subscriptions work on AEC Integrations. What a subscription costs, paying by card, adding subscriptions, managing billing in Stripe, renewal and cancelling, refunds, failed payments, the Billing tab, and what happens when a subscription ends.
 section: vendors
 order: 12
-last_updated: December 1, 2026
+last_updated: December 7, 2026
 ---
 
 Managed is sold as subscriptions. One subscription puts one product on Managed. Your company's subscriptions are held on its billing account. Owners see them on the **Billing** tab and put each one on a product.
@@ -58,7 +58,7 @@ If Stripe cannot take that payment, for example because the card is declined or 
 
 - change the card you pay with,
 - see and download your invoices and receipts,
-- cancel monthly billing.
+- cancel your billing, monthly or annual. It runs to the end of the period you paid for.
 
 The number of subscriptions and the billing schedule are not changed there. To add subscriptions, use **Add subscriptions**. Reducing your subscriptions is a request to us.
 

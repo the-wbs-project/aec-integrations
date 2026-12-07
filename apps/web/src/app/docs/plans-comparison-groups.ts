@@ -53,7 +53,7 @@ export function planComparisonGroups(locale: string): readonly PlanRowGroup[] {
           'profile.edit',
         ),
         capabilityRow(
-          $localize`:@@app.docs.plans.row.productBasics:Product description, summary, website, logo and categories`,
+          $localize`:@@app.docs.plans.row.productBasics:Product description, summary, website, logo and categories, and the data a product holds when it is part of a platform or is the platform`,
           'product.listing.edit',
           'product.categories.edit',
         ),
@@ -98,7 +98,7 @@ export function planComparisonGroups(locale: string): readonly PlanRowGroup[] {
           'review.reply',
         ),
         {
-          label: $localize`:@@app.docs.plans.row.indexNow:We tell search engines when you update a page`,
+          label: $localize`:@@app.docs.plans.row.indexNow:We tell search engines after you update a page, at most once every 7 days per page`,
           free: false,
           managed: true,
         },
@@ -120,7 +120,7 @@ export function planComparisonGroups(locale: string): readonly PlanRowGroup[] {
         {
           label: $localize`:@@app.docs.plans.row.billing:Billing`,
           free: $localize`:@@app.docs.plans.row.billingFree:Nothing to pay`,
-          managed: $localize`:@@app.docs.plans.row.billingManaged:By card, monthly or yearly`,
+          managed: $localize`:@@app.docs.plans.row.billingManaged:By card where it is open for your company, monthly or yearly`,
         },
       ],
     },

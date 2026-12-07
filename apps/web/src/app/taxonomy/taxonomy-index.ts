@@ -7,7 +7,6 @@ import {
   type CategoriesListResponse,
   type TaxonomyTermWithCount,
   isPublishedTrade,
-  taxonomyIntegrationCount,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 
@@ -265,17 +264,13 @@ export class TaxonomyIndexPage {
       case 'name':
         return [...terms].sort(byName);
       case 'products':
-        // Integrations break a product-count tie: among terms carrying the same
-        // number of products, the better-integrated one is the more useful page.
-        // It is only a tiebreaker, though — integration count is a downstream
-        // consequence of the catalog rather than a measure of the term itself,
-        // so it does not get to set the primary order.
-        return [...terms].sort(
-          (a, b) =>
-            b.product_count - a.product_count ||
-            taxonomyIntegrationCount(b) - taxonomyIntegrationCount(a) ||
-            byName(a, b),
-        );
+        // Product count, then A to Z. Integration count is deliberately NOT a
+        // tie-break (AECI-2433, Chris's option B ruling of 2026-12-07). A term's
+        // integration count moves with which products carry the term, and a
+        // vendor can tag audiences, trades and phases only on a paid plan
+        // (`product.taxonomy.edit`), so a Managed tag could move a term through
+        // that tie-break. Ruling 63 (AECI-1836) accepted product count only.
+        return [...terms].sort((a, b) => b.product_count - a.product_count || byName(a, b));
     }
   }
 
@@ -337,12 +332,11 @@ export class TaxonomyIndexPage {
   }
 
   /**
-   * The card carries this beside the product count because it is a **sort key**:
-   * an order whose basis the reader cannot see reads as arbitrary. The template
-   * renders it only when `integration_count` is actually present, rather than
-   * pushing it through `taxonomyIntegrationCount()` and printing a 0 — on a card
-   * face, "absent" and "zero integrations" are different claims, and only the
-   * sort comparator is entitled to collapse them.
+   * The card carries this beside the product count as information only. It is
+   * not a sort key: the Products sort reads the product count, then the name
+   * (AECI-2433). The template renders it only when `integration_count` is
+   * actually present, rather than printing a 0. On a card face, "absent" and
+   * "zero integrations" are different claims.
    */
   protected integrationCountLabel(count: number): string {
     return count === 1

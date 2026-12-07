@@ -3,7 +3,7 @@ title: About AEC Integrations
 description: What AEC Integrations lists, where the listings come from, who confirms them, and how the order of listings is worked out.
 section: getting-started
 order: 1
-last_updated: November 18, 2026
+last_updated: December 7, 2026
 ---
 
 AEC Integrations is a directory of the software used in architecture, engineering and construction, and of the integrations between those products. It is free to read. You do not need an account to browse, search or read any page.
@@ -25,7 +25,7 @@ AEC Integrations is built and run by The WBS Project.
 
 ## Two companies, two answers
 
-An integration has a company at each end. On an integration page, each type of data shows which of the two companies has confirmed it. "Confirmed by both companies" appears only when two different companies have each confirmed it. Our own record never counts as a confirmation.
+An integration has a company at each end. On an integration page, each type of data shows which of the two companies has confirmed it. "Confirmed by both companies" appears only when two different companies have each confirmed it. Our own record never counts as a confirmation. An integration that runs through a Sync Service, a product that runs finished integrations between two other products, is different: the company that offers it answers, not the two at the ends.
 
 Most data today reads "Listed by AEC Integrations". That means we recorded it from public sources and neither company has confirmed it yet. [Agreement states](/docs/trust/agreement-states) explains every label.
 

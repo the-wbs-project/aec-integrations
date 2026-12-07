@@ -3,7 +3,7 @@ title: Agreement states
 description: The six labels on each type of data on an integration page, what each one tells you, and how to act on it.
 section: trust
 order: 2
-last_updated: November 25, 2026
+last_updated: December 7, 2026
 ---
 
 On an integration page, each type of data carries a label. The label says which of the two companies at the ends of the integration has confirmed it. You see the labels in the Detailed view, which is the default. [Reading an integration page](/docs/getting-started/reading-an-integration-page) shows where they sit.
@@ -63,7 +63,7 @@ A closing line says what is missing, such as a company that has not answered yet
 - **Not a test by us.** "Confirmed" is a statement by the companies. We do not test it.
 - **Not a vote by us.** Our own record never counts as a confirmation. We cannot make a row read "Companies disagree" on our own.
 - **Not set by a plan.** A label is worked out only from the answers of the companies that can answer: the two companies at the ends, or on a Sync Service integration the company that offers it. Their answers count the same on every plan. Any company with a seat can confirm or dispute a row on its own integration, on any plan. A row reads "Listed by AEC Integrations" when neither company has answered yet. [How ranking works](/docs/trust/how-ranking-works) covers what a plan does and does not change.
-- **Not in search.** The labels appear on integration pages only.
+- **Not in search.** The labels appear on integration pages, and on the integration cards and rows of a product page. A product page shows one label for each integration. It reads "Companies disagree" if any type of data does. Otherwise its weakest type of data sets it. It names no company, so a single company's confirmation reads "Confirmed by one company". It leaves out "Listed by AEC Integrations".
 
 ## Related
 

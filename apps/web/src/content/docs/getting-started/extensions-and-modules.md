@@ -44,6 +44,8 @@ On a module's page, the Integrations section can have a group titled "Through" a
 
 We set each list when we link a module. Once the product's vendor has claimed it, the vendor can change the list. The page's "About this listing" panel then says "Data it holds: Maintained by", the vendor's name and the date it last changed the list.
 
+We can also correct the list ourselves. The vendor then cannot edit it, and the panel says "Data it holds: Corrected by AEC Integrations on" and the date.
+
 **An example.** Procore Project Financials is part of Procore. Its "Data it holds" list includes Change Orders and Invoices & Payments. GCPay's integration with Procore is recorded on Procore, and it moves Change Orders and Invoices & Payments. So it appears on the Procore Project Financials page, in the "Through Procore" group, and its row opens the page for GCPay and Procore. The row means only that the types of data match. It does not mean anyone has confirmed that GCPay works with Procore Project Financials in particular.
 
 **An integration that does not appear.** DroneDeploy's integration with Procore is also recorded on Procore. It moves Drawings, Daily Logs and Photos. Procore Project Financials holds none of these, so the integration is not in its "Through Procore" group. It is still listed on Procore's page.

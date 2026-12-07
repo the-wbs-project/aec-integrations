@@ -3,7 +3,7 @@ title: Requests and corrections
 description: How to ask for a missing integration or correct a listing, at no charge and with no account.
 section: reviewers
 order: 2
-last_updated: October 13, 2026
+last_updated: December 7, 2026
 ---
 
 Anyone can ask us to add something or fix something. It is free. It needs no account, only an email address so we can reply.
@@ -20,9 +20,11 @@ Every product and vendor page has a **Suggest a correction** button. Tell us:
 - what it should say, and
 - a public source, where you have one.
 
-We check it against public sources and update the listing where the evidence supports it. We may decline or hold a request we cannot verify. While we check a detail on a listing its vendor holds, we may hide it, and the page shows "Under review. AEC Integrations is checking this detail." in its place. That is not a finding that the detail is wrong. You can also email [support@aecintegrations.com](mailto:support@aecintegrations.com).
+We check it against public sources and update the listing where the evidence supports it. We may decline or hold a request we cannot verify. When you send a public source that shows a detail is wrong, we hide or flag that detail within two business days. While it is hidden, the page shows "Under review. AEC Integrations is checking this detail." in its place. That is not a finding that the detail is wrong. If the source confirms the error, we correct it within five business days. You can also email [support@aecintegrations.com](mailto:support@aecintegrations.com).
 
-**If the integration has been claimed by its owner,** the owner keeps its details and our catalog updates no longer reach it. Send us the correction anyway. We check it against public sources. If it holds up, we ask the owner to change it. The owner decides.
+This applies to every listing, whether a vendor maintains it or we do. **If a vendor maintains the listing,** we ask the vendor to correct it. Within those five business days, we correct it, or the vendor does. A correction we make is marked as ours, with its date. The [Listing Accuracy Policy](/legal/listing-accuracy) sets out the timetable in full.
+
+When we decide, we email you what we did, with a note when we write one.
 
 If you work at a vendor at one end of the integration, you ask to change a detail from the vendor portal. The For vendors guide covers it, under Requesting changes and appeals.
 
