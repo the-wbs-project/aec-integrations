@@ -2,7 +2,7 @@
 title: Vendor Terms
 version: 1.4
 effective_date:
-last_updated: December 1, 2026
+last_updated: December 7, 2026
 counsel_approved_by: pending sign-off
 counsel_approved_on: pending sign-off
 linear_issue: AECI-1359
@@ -82,7 +82,7 @@ The [Managed Plan Agreement](/legal/managed-plan-agreement) says when Managed en
 
 A seat is one person's access to a company's vendor account. An owner seat may also buy subscriptions, assign them, invite colleagues, and change the billing email and the company's legal name. A company may have several owners.
 
-You sign in with a one-time link sent to your email address. Keep that mailbox secure. Everything done from your seat is treated as done by you and by the company. Tell us at once if you think someone else has used your seat.
+You sign in with a one-time link sent to the email address on your seat, or with a Microsoft, LinkedIn or Google account that uses that address. Keep that mailbox and any account you sign in with secure. Everything done from your seat is treated as done by you and by the company. Tell us at once if you think someone else has used your seat.
 
 Owners are responsible for the people they invite. When a person leaves the company or should no longer have access, an owner must remove their seat. The company stays bound by what that person did from the seat until it is removed.
 
@@ -132,7 +132,7 @@ These terms, the [Terms of Service](/legal/terms) and, where you hold subscripti
 
 We send notices to the email address on your seat and, for billing, to the company's billing email. A notice counts as received when we send it to that address. Keep it current. You send notices to us at the address under Contact.
 
-You may not transfer your seat to anyone else. A seat is personal to one person. The vendor account belongs to the company and passes to a buyer of the business if you tell us first. We may transfer these terms if we sell or reorganize the service, and we will tell you if we do.
+You may not transfer your seat to anyone else. A seat is personal to one person. The vendor account belongs to the company and passes to a buyer of the business if you tell us first. We may transfer these terms if we sell, merge or reorganize the service, and we will tell you if we do.
 
 If any part of these terms cannot be enforced, the rest still applies. If we do not enforce a term on one occasion, we may still enforce it later. Nothing in these terms makes you our agent, partner or employee, or us yours.
 
