@@ -885,14 +885,74 @@ describe('scheduled (cron producer)', () => {
       avgRowsRead: 9_879,
     };
 
-    it('skips with the heartbeat, inline, when the account or database id is missing', async () => {
+    it('the Monday cron enqueues one message on RECONCILE_QUEUE and does not run inline (AECI-2402)', async () => {
       const send = vi.fn().mockResolvedValue(undefined);
       await scheduled(
         cronController(D1_INSIGHTS_CRON),
-        makeEnv({ CF_ANALYTICS_API_TOKEN: 'cf-analytics', RECONCILE_QUEUE: { send } as never }),
+        makeEnv({ ...creds, RECONCILE_QUEUE: { send } as never }),
         ctx,
       );
-      expect(send).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ job: 'd1_insights', trigger: 'cron' }),
+      );
+      expect(fetchD1Insights).not.toHaveBeenCalled();
+      expect(await jobRunRows()).toHaveLength(0);
+    });
+
+    it('a hand-pushed {job} on the reconcile queue runs the report, tagged trigger:manual (AECI-2402)', async () => {
+      vi.mocked(fetchD1Insights).mockResolvedValue({
+        ok: true,
+        queries: [],
+        rowsReadThisWeek: 100,
+        rowsReadLastWeek: 100,
+        readQueriesThisWeek: 3,
+      });
+      const { batch, ack, retry } = makeBatchFromBody(
+        { job: 'd1_insights' },
+        'aeci-reconcile-staging',
+      );
+
+      await queue(batch, makeEnv(creds), ctx);
+
+      expect(fetchD1Insights).toHaveBeenCalledTimes(1);
+      const points = vi.mocked(submitMetricsBatch).mock.calls.flatMap((c) => c[3]);
+      expect(points).toContainEqual({
+        kind: 'count',
+        metric: 'aeci.d1_insights.run',
+        value: 1,
+        tags: ['trigger:manual', 'outcome:ok'],
+      });
+      const [run] = await jobRunRows();
+      expect(run).toMatchObject({ job: 'd1-insights', outcome: 'ok' });
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(retry).not.toHaveBeenCalled();
+    });
+
+    it('a manual run that Cloudflare refuses is recorded as failed and ack()ed, never retried', async () => {
+      vi.mocked(fetchD1Insights).mockResolvedValue({ ok: false, message: 'not authorized' });
+      const { batch, ack, retry } = makeBatchFromBody(
+        { job: 'd1_insights' },
+        'aeci-reconcile-production',
+      );
+
+      await queue(batch, makeEnv(creds), ctx);
+
+      expect(submitCount).toHaveBeenCalledWith(
+        ctx,
+        expect.anything(),
+        expect.anything(),
+        'aeci.d1_insights.run',
+        1,
+        ['trigger:manual', 'outcome:failed'],
+      );
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(retry).not.toHaveBeenCalled();
+    });
+
+    it('skips with the heartbeat when the account or database id is missing', async () => {
+      const { batch } = makeBatch('d1_insights', 'aeci-reconcile-staging');
+      await queue(batch, makeEnv({ CF_ANALYTICS_API_TOKEN: 'cf-analytics' }), ctx);
       expect(fetchD1Insights).not.toHaveBeenCalled();
       expect(submitCount).toHaveBeenCalledWith(
         ctx,
@@ -913,7 +973,7 @@ describe('scheduled (cron producer)', () => {
         readQueriesThisWeek: 9,
       });
 
-      await scheduled(cronController(D1_INSIGHTS_CRON), makeEnv(creds), ctx);
+      await queue(makeBatch('d1_insights', 'aeci-reconcile-staging').batch, makeEnv(creds), ctx);
 
       expect(vi.mocked(fetchD1Insights).mock.calls[0]![1]).toEqual({
         apiToken: 'cf-analytics',
@@ -948,7 +1008,7 @@ describe('scheduled (cron producer)', () => {
     it('records a Cloudflare refusal as failed', async () => {
       vi.mocked(fetchD1Insights).mockResolvedValue({ ok: false, message: 'not authorized' });
 
-      await scheduled(cronController(D1_INSIGHTS_CRON), makeEnv(creds), ctx);
+      await queue(makeBatch('d1_insights', 'aeci-reconcile-staging').batch, makeEnv(creds), ctx);
 
       expect(submitCount).toHaveBeenCalledWith(
         ctx,

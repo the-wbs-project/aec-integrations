@@ -692,11 +692,11 @@ On 2026-11-27 the taxonomy counts read twelve times the catalog per request, and
 
 The limit to know: SQLite plans the seeded database without `ANALYZE` statistics, so it assumes large tables. Production D1 has statistics and can choose differently. The `OR` that scanned `integrations` on production planned as a `MULTI-INDEX OR` here. So this check catches a missing index or a new unindexed predicate, not every planner choice. The run-time half catches the rest.
 
-**The run-time half: the weekly insights report (built).** The `d1-insights` cron runs Mondays at 02:30 UTC (`scheduled.ts` `runD1InsightsJob`, `lib/d1-insights.ts`). It reads the seven whole UTC days before the run from Cloudflare's `d1QueriesAdaptiveGroups` and `d1AnalyticsAdaptiveGroups`, the datasets `wrangler d1 insights` reads, for the env's own database (`D1_INSIGHTS_DATABASE_ID`). It authenticates with `CF_ANALYTICS_API_TOKEN`, which carries Account Analytics: Read as well as Zone Analytics: Read since 2026-12-04. Queue-less, like the WAF poll.
+**The run-time half: the weekly insights report (built).** The `d1-insights` cron runs Mondays at 02:30 UTC (`scheduled.ts` `runD1InsightsJob`, `lib/d1-insights.ts`). It reads the seven whole UTC days before the run from Cloudflare's `d1QueriesAdaptiveGroups` and `d1AnalyticsAdaptiveGroups`, the datasets `wrangler d1 insights` reads, for the env's own database (`D1_INSIGHTS_DATABASE_ID`). It authenticates with `CF_ANALYTICS_API_TOKEN`, which carries Account Analytics: Read as well as Zone Analytics: Read since 2026-12-04. Since AECI-2402 it rides the reconcile queue (`aeci-reconcile-{env}`), the `sitemap_rebuild` precedent, so an operator can run it by hand: push `{"job":"d1_insights"}` onto that queue. A manual run takes the same code path and tags its heartbeat `trigger:manual`. Steps are in `docs/runbooks/alerts.md` "D1 query cost over budget".
 
 | Signal | Kind | Meaning |
 |---|---|---|
-| `aeci.d1_insights.run` | count, `outcome:ok\|failed\|skipped_no_creds`, `trigger:cron` | The heartbeat. On the liveness sweep at 14.25 days. |
+| `aeci.d1_insights.run` | count, `outcome:ok\|failed\|skipped_no_creds`, `trigger:cron\|manual` | The heartbeat. On the liveness sweep at 14.25 days. |
 | `aeci.d1_insights.over_budget` | gauge | Read queries over budget this week. 0 on a clean week. |
 | `aeci.d1_insights.rows_read` | gauge, `week:current\|previous` | Total rows read on the env's database. |
 | `aeci.d1_insights.rows_read_growth` | gauge | This week's rows read over last week's. Not sent when last week read nothing. |

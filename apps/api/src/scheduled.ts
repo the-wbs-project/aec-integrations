@@ -3449,18 +3449,22 @@ const D1_INSIGHTS_SOURCE = 'd1-insights-cron';
  *  cost"). Report-only and fail-safe like the WAF poll: missing credentials or a
  *  Cloudflare error log and no-op, never throw. The two alerts read the
  *  `over_budget` and `rows_read_growth` gauges. */
-async function runD1InsightsJob(env: Env, ctx: ExecutionContext): Promise<JobRunReport> {
+async function runD1InsightsJob(
+  env: Env,
+  ctx: ExecutionContext,
+  message?: ScheduledJobMessage,
+): Promise<JobRunReport> {
   const req = cronRequest('/cron/d1-insights');
+  // A hand-pushed message carries `trigger: 'manual'` (AECI-2402). The liveness sweep
+  // counts every run, so the tag only tells a forced run from the Monday one.
+  const trigger = `trigger:${message?.trigger ?? 'cron'}`;
   const creds = {
     apiToken: env.CF_ANALYTICS_API_TOKEN,
     accountId: env.CF_ACCOUNT_ID,
     databaseId: env.D1_INSIGHTS_DATABASE_ID,
   };
   if (!creds.apiToken || !creds.accountId || !creds.databaseId) {
-    submitCount(ctx, env, req, D1_INSIGHTS_RUN_METRIC, 1, [
-      'trigger:cron',
-      'outcome:skipped_no_creds',
-    ]);
+    submitCount(ctx, env, req, D1_INSIGHTS_RUN_METRIC, 1, [trigger, 'outcome:skipped_no_creds']);
     logToPosthog(ctx, env, req, {
       level: 'warn',
       message: 'aeci.d1_insights.skipped_no_creds',
@@ -3472,7 +3476,7 @@ async function runD1InsightsJob(env: Env, ctx: ExecutionContext): Promise<JobRun
   const window = previousWeekWindow(new Date());
   const outcome = await fetchD1Insights(fetch, creds, window);
   if (!outcome.ok) {
-    submitCount(ctx, env, req, D1_INSIGHTS_RUN_METRIC, 1, ['trigger:cron', 'outcome:failed']);
+    submitCount(ctx, env, req, D1_INSIGHTS_RUN_METRIC, 1, [trigger, 'outcome:failed']);
     logToPosthog(ctx, env, req, {
       level: 'error',
       message: 'aeci.d1_insights.failed',
@@ -3492,7 +3496,7 @@ async function runD1InsightsJob(env: Env, ctx: ExecutionContext): Promise<JobRun
   if (evaluation.growth !== null) {
     sink.gauge(D1_INSIGHTS_GROWTH_METRIC, evaluation.growth, []);
   }
-  sink.count(D1_INSIGHTS_RUN_METRIC, 1, ['trigger:cron', 'outcome:ok']);
+  sink.count(D1_INSIGHTS_RUN_METRIC, 1, [trigger, 'outcome:ok']);
   flush();
 
   // One log line per heavy query: the over-budget reads as warnings, then the top
@@ -3721,9 +3725,12 @@ function queueForJob(
       // re-pulls and re-upserts, which is safe.
       return env.RECONCILE_QUEUE;
     case 'd1_insights':
-      // Queue-less like `waf` (AECI-2264): one read-only Cloudflare GraphQL call. A
-      // missed week is visible on the liveness sweep, and the next week re-reads.
-      return QUEUE_LESS;
+      // AECI-2402: rides the reconcile queue, the `sitemap_rebuild` precedent, so an
+      // operator can run the report by hand. Pushing `{"job":"d1_insights"}` onto
+      // `aeci-reconcile-{env}` runs the same code path as the Monday cron, tagged
+      // `trigger:manual`. Nothing new is provisioned. A retry is harmless: the job only
+      // reads, and a Cloudflare refusal logs and returns, so it never throws to retry.
+      return env.RECONCILE_QUEUE;
   }
 }
 
@@ -4033,7 +4040,7 @@ function enqueueFailureLog(job: ScheduledJob): { path: string; message: string; 
     };
   }
   if (job === 'd1_insights') {
-    // Unreachable in practice (queue-less), kept so the mapping is total.
+    // Queue-backed since AECI-2402: a failed send logs here, then runs inline.
     return {
       path: '/cron/d1-insights',
       message: 'aeci.d1_insights.enqueue_failed',
@@ -4179,7 +4186,7 @@ async function dispatchScheduledJob(
     case 'waf':
       return runWafMetricsJob(env, ctx);
     case 'd1_insights':
-      return runD1InsightsJob(env, ctx);
+      return runD1InsightsJob(env, ctx, message);
     case 'attestation_notify':
       return runAttestationNotifyJob(env, ctx);
     case 'analytics':
