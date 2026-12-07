@@ -2723,13 +2723,92 @@ describe('CF context forwarding for page-views (AECI-177)', () => {
     const app = createApp({ ssrRenderer: vi.fn() as unknown as SsrRenderer });
 
     const original = new Request('https://www.aecintegrations.com/api/health', {
-      headers: { 'x-aeci-cf-country': 'SPOOF' },
+      headers: { 'x-aeci-locale': 'en-US' },
     });
     await app.fetch(original, binding as unknown as Bindings, fakeExecutionContext());
 
-    // The passthrough hands the raw request straight to the binding.
+    // With no trusted header to drop, the passthrough hands the raw request
+    // straight to the binding.
     expect(calls).toHaveLength(1);
     expect(calls[0]).toBe(original);
+  });
+
+  // AECI-2376 — the API routes on the percent-decoded path, so the strip cannot
+  // depend on the raw path matching a known route.
+  it('replaces a forged writer stamp on a percent-encoded POST /api/page%2Dviews', async () => {
+    const { binding, calls } = recordingApiBinding(new Response(null, { status: 204 }));
+    const app = createApp({ ssrRenderer: vi.fn() as unknown as SsrRenderer });
+
+    await app.fetch(
+      new Request('https://www.aecintegrations.com/api/page%2Dviews', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-aeci-writer': 'ssr-arrival',
+          'x-aeci-cf-country': 'SPOOF',
+          'x-aeci-client-ip': '203.0.113.9',
+          'x-aeci-cf-raw': 'Zm9yZ2Vk',
+        },
+        body: JSON.stringify({ route: '/products/procore' }),
+      }),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+
+    expect(calls).toHaveLength(1);
+    const forwarded = calls[0]!;
+    expect(forwarded.headers.get('x-aeci-writer')).toBe('browser-spa');
+    expect(forwarded.headers.get('x-aeci-cf-country')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-client-ip')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-cf-raw')).toBeNull();
+  });
+
+  it('strips forged lead-capture geo on a percent-encoded POST /api/%73ubscribe', async () => {
+    const { binding, calls } = recordingApiBinding(new Response(null, { status: 204 }));
+    const app = createApp({ ssrRenderer: vi.fn() as unknown as SsrRenderer });
+
+    await app.fetch(
+      new Request('https://www.aecintegrations.com/api/%73ubscribe', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-aeci-cf-city': 'Forged City' },
+        body: JSON.stringify({ email: 'a@example.com' }),
+      }),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.headers.get('x-aeci-cf-city')).toBeNull();
+  });
+
+  it('strips every trusted header from an ordinary /api/* passthrough', async () => {
+    const { binding, calls } = recordingApiBinding();
+    const app = createApp({ ssrRenderer: vi.fn() as unknown as SsrRenderer });
+
+    await app.fetch(
+      new Request('https://www.aecintegrations.com/api/health', {
+        headers: {
+          'x-aeci-cf-country': 'SPOOF',
+          'x-aeci-writer': 'ssr-arrival',
+          'x-aeci-eyeball-url': 'https://evil.example/',
+          'x-aeci-cf-not-yet-named': '1',
+          'x-aeci-locale': 'en-US',
+          cookie: 'sb-session=abc',
+        },
+      }),
+      binding as unknown as Bindings,
+      fakeExecutionContext(),
+    );
+
+    expect(calls).toHaveLength(1);
+    const forwarded = calls[0]!;
+    expect(forwarded.headers.get('x-aeci-cf-country')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-writer')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-eyeball-url')).toBeNull();
+    expect(forwarded.headers.get('x-aeci-cf-not-yet-named')).toBeNull();
+    // A client hint and the session cookie are not trusted headers, so they travel.
+    expect(forwarded.headers.get('x-aeci-locale')).toBe('en-US');
+    expect(forwarded.headers.get('cookie')).toBe('sb-session=abc');
   });
 });
 
