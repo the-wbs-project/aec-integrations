@@ -113,6 +113,21 @@ The SDK's own metrics client is deliberately unused: it aggregates in memory ove
 a 10-second window, and a Worker isolate is gone long before that window closes.
 Emit per call.
 
+### How long PostHog keeps it (AECI-2384)
+
+The Privacy Policy's Retention list names two of these periods, under "Analytics and monitoring
+data". A change to either changes a sentence there (`docs/LEGAL_IMPACT_REVIEW.md` §3).
+
+| Data | Period | Source, read 2026-12-06 |
+|---|---|---|
+| Logs, including the §26.5 audit forwards | 14 days | Our PostHog billing page: "Logs ingestion (14-day retention)". Custom retention is not bought. |
+| Product analytics events | 2 years | PostHog's pricing page: 1 year on free plans, 2 years on pay-as-you-go. Our billing page says we are on the Pay-as-you-go plan. |
+| Error tracking | Not checked | The policy covers it with its general clause, "in line with the relevant provider's settings". |
+
+The 2-year period depends on the Pay-as-you-go plan. A move to the free plan makes it 1 year. The
+policy says "up to 2 years", so a shorter period keeps it true. A plan change, or buying custom
+retention, is still a trigger-map row: check the sentence before you do either.
+
 ## The attribute vocabulary
 
 One vocabulary on all pipes, with **one deliberate, arithmetic-backed

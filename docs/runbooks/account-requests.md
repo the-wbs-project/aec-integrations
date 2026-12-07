@@ -3,7 +3,7 @@
 A person emails support about their own account. This file covers the request that needs an
 operator: deleting the account of a person we banned. Everyone else deletes their own account from
 `/account`. It also covers what an operator removes by hand after any deletion: the person's details
-in Linear and in the support mailbox.
+in Linear and in the support mailbox, and their person in PostHog.
 
 The promise is the Privacy Policy's "Deletion" section: "To request deletion of your personal data
 … contact us … We will delete or anonymize the data we hold about you". The Terms of Service point a
@@ -35,16 +35,19 @@ person's account when they ask, and that a banned person does not delete their o
    - Then go on. Do not wait for the attorney.
 6. **Tell them what is kept, and ask them to confirm.** They cannot see the deletion screen, which
    says this to everyone else. Send the reply below. Wait for their yes.
-7. **Erase.** Open the account on `/admin/users/:id`. In **Moderation**, choose **Erase this
+7. **Copy the account id.** Copy it from the account page's address: the part after
+   `/admin/users/`. Keep it for step 10. After the erasure the account page is gone.
+8. **Erase.** Open the account on `/admin/users/:id`. In **Moderation**, choose **Erase this
    account**. In **The person's request**, enter the date they asked and the date they confirmed, or
    the ticket id. Leave out their address and name: the note is kept in the audit record, and the
    form refuses an `@`. Choose **Erase permanently**.
-8. **Check the outcome.** The page says "Account erased". If it also says the sign-in record could
+9. **Check the outcome.** The page says "Account erased". If it also says the sign-in record could
    not be deleted, follow `alerts.md` "Erasure left an `auth.users` row behind" for the id in the
    page's URL.
-9. **Remove the copies in Linear and the support mailbox.** Follow "After an account deletion" below,
+10. **Delete the person in PostHog.** Follow "Step C: PostHog" below, with the id from step 7.
+11. **Remove the copies in Linear and the support mailbox.** Follow "After an account deletion" below,
    with the address you checked in step 2.
-10. **Close the ticket.** The person gets the account-deleted confirmation email on production. Note
+12. **Close the ticket.** The person gets the account-deleted confirmation email on production. Note
    the erasure date on the ticket.
 
 **Reply before erasing.** Fill in the bracket, then send.
@@ -86,8 +89,9 @@ the address.
 
 1. **Check the sender as in step 2 above**, without the address comparison: the
    `Authentication-Results` header must pass for the sender's domain.
-2. **Do steps 4 to 6 above**: banned, legal hold, and the reply saying what is kept.
-3. **Erase with the address.** Choose **Erase this account** and **Erase permanently** as in step 7.
+2. **Do steps 4 to 7 above**: banned, legal hold, the reply saying what is kept, and copying the
+   account id.
+3. **Erase with the address.** Choose **Erase this account** and **Erase permanently** as in step 8.
    The page refuses and shows a field, **The address they signed in with**. Enter the sender's
    address and choose **Erase permanently** again.
 4. **The address is checked against the account's own records.** It is used only if the account
@@ -96,31 +100,36 @@ the address.
    it is not one this account signed in with, nothing was erased. Decline the request, tell the
    person we cannot match their address to the account, and tell Chris.
 5. **The audit record says the address came from you.** It records `address_source: 'operator'`,
-   not the address. Then do steps 8 to 10 above.
+   not the address. Then do steps 9 to 12 above.
 
 An account that never signed in while a Terms version was in force has no recorded address, so
 step 4 always refuses it. Tell Chris. Do not erase it by hand: a hand erasure skips the audit record and the
 sign-in fence.
 
-## After an account deletion: Linear and the support mailbox
+## After an account deletion: Linear, the support mailbox and PostHog
 
 The Privacy Policy's "Deletion" section says copies of what a person sent us stay in our request
 tracker and support mailbox "until we remove them by hand". The erasure does not reach either
 place. Chris ruled on 2026-12-06 (AECI-2396, ruling 88) that an operator removes them by hand. Nothing
 does it automatically.
 
+The erasure does not reach PostHog either. Chris ruled on 2026-12-06 (AECI-2384, ruling 89) that an
+operator deletes the person in PostHog by hand. Step C below is how.
+
 **When to do it.**
 
-- After every operator erasure: step 9 above. You have the address.
+- After every operator erasure: steps 10 and 11 above. You have the address and the account id.
 - Every Monday, for the accounts people deleted themselves. Run the query below. It lists last
-  week's deletions and any address the account recorded when it accepted the Terms of Service. An
-  account with no recorded address cannot be searched for. Leave it until the person writes to us.
+  week's deletions, each with its account id (`entity_id`) and any address the account recorded
+  when it accepted the Terms of Service. Do Step C for every row. Do Steps A and B for every row
+  with an address. An account with no recorded address cannot be searched for in Linear or the
+  mailbox. Leave those two steps until the person writes to us.
 - When anyone asks us by email to delete their data, with or without an account: a mailing list
   signup, a feedback sender, a claimant or a listing requester. Use the address they wrote from,
   checked as in step 2 above.
 
-The query reads production and changes nothing. Its output holds addresses, so do not paste it into
-Linear or a ticket.
+The query reads production and changes nothing. Its output holds addresses and account ids, so do not
+paste it into Linear or a ticket.
 
 ```bash
 cd /tmp && CLOUDFLARE_ACCOUNT_ID=004dc1af737b22a8aa83b3550fa9b9d3 env -u CLOUDFLARE_API_TOKEN npx wrangler d1 execute aeci-app-production-us --remote --json --command "SELECT a.entity_id, a.created_at, t.email FROM audit_log a LEFT JOIN terms_acceptances t ON t.profile_id = a.entity_id WHERE a.action = 'account.deleted' AND a.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-8 days')"
@@ -174,8 +183,32 @@ alerts carry company names, counts or ids only.
 4. Do not delete their own messages to us or our replies. They are the record of the request.
    AECI-2399 asks whether the Privacy Policy should name them.
 
-Note the date on the ticket, without the address. The Privacy Policy promises no deadline for this.
-Do it the same week.
+**Step C: PostHog.** This only matters for a person who accepted analytics. PostHog knows a
+signed-in, consenting person by their account id only, never their email, and their product
+analytics events carry that id for up to 2 years.
+
+The account id survives the erasure on its `account.deleted` audit record, as `entity_id`. That is
+how the Monday query can list it for a self-deletion. For an operator erasure, use the id you copied
+in step 7.
+
+1. Open the PostHog project for the environment the account was erased in. Production is
+   `aec-integrations` (354071). Staging and demo are `aec-integrations-dev` (525793). The Monday
+   query reads production, so its rows are always production. Never use the production project for
+   a staging or demo erasure. One sign-in service backs every environment, so the same id can
+   belong to a production account that still exists, and deleting it there would delete that
+   account's events.
+2. Find the person by the account id.
+3. If there is no such person, there is nothing to delete. Go on.
+4. If there is one, delete the person with their events.
+5. PostHog may remove the events in a delayed batch, not at once. You do not need to wait for it.
+
+This step is for the events. The logs we send PostHog, which hold copies of our audit record, are
+deleted after 14 days on their own. Deleting the person by API needs a personal key, and the Workers
+hold no PostHog secret by design (ADR 0024). So it stays a hand step. AECI-2240 revisits it.
+
+Note the date on the ticket, without the address or the account id. The Privacy Policy promises no
+deadline for Steps A to C, and it does not promise that analytics events are removed. Do them the
+same week.
 
 ## What happens, so you can answer them
 

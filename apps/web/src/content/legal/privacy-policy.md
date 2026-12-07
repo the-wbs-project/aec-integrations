@@ -2,7 +2,7 @@
 title: Privacy Policy
 version: 1.1
 effective_date:
-last_updated: December 6, 2026
+last_updated: December 7, 2026
 counsel_approved_by: pending sign-off
 counsel_approved_on: pending sign-off
 linear_issue: AECI-308
@@ -165,7 +165,7 @@ We keep personal data only as long as we need it for the purposes above:
 - **Technical request log**: for up to 400 days, then it is deleted automatically.
 - **Edge request log**: for up to 400 days, then it is deleted automatically.
 - **Debugging record**: 7 days after it is collected, including the fuller record we turn on to investigate a fault, then Cloudflare deletes it automatically.
-- **Analytics and monitoring data**: for a limited retention window in line with the relevant provider's settings, after which it is deleted or aggregated.
+- **Analytics and monitoring data**: our analytics provider keeps the logs we send it, including the copies of our audit record, for 14 days, and product analytics events for up to 2 years. Other analytics and monitoring data, such as error reports, is kept for a limited retention window in line with the relevant provider's settings, after which it is deleted or aggregated.
 
 ## Your rights
 
