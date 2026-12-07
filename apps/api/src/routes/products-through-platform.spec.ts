@@ -57,6 +57,8 @@ const COSTLEDGER_PAIR = id(2406);
 const FINANCIALS_COSTLEDGER_PAIR = id(2407);
 const FINANCIALS_SITECAM_PAIR = id(2408);
 const VETOED_PAIR = id(2409);
+// The one pair with the family record in canonical slot B: BidBook (…2290) sorts first.
+const BIDBOOK_PAIR = id(2450);
 
 let t: TestDb;
 beforeEach(async () => {
@@ -397,13 +399,85 @@ describe('connector-delivered pairs (AECI-2407, §14.8)', () => {
     ]);
   });
 
-  it('Financials: CostLedger by RelaySync and LedgerLine ERP by TallyBridge', async () => {
+  it('Financials: BidBook and CostLedger by RelaySync, LedgerLine ERP by TallyBridge', async () => {
     const p = await detail('fixture-keystone-financials');
-    expect(pairIds(p)).toEqual([COSTLEDGER_PAIR, LEDGERLINE_TALLY_PAIR]);
+    expect(pairIds(p)).toEqual([BIDBOOK_PAIR, COSTLEDGER_PAIR, LEDGERLINE_TALLY_PAIR]);
     const viaOf = (rowId: string) =>
       p.integrations_through_platform.find((r) => r.id === rowId)!.via?.id;
+    expect(viaOf(BIDBOOK_PAIR)).toBe(RELAYSYNC);
     expect(viaOf(COSTLEDGER_PAIR)).toBe(RELAYSYNC);
     expect(viaOf(LEDGERLINE_TALLY_PAIR)).toBe(TALLYBRIDGE);
+  });
+
+  it('reads a pair filed in canonical slot B, framed on the platform', async () => {
+    // …2450 is stored BidBook (A, …2290) ↔ Keystone (B), a_to_b: BidBook to Keystone.
+    const p = await detail('fixture-keystone-financials');
+    const row = p.integrations_through_platform.find((r) => r.id === BIDBOOK_PAIR)!;
+    expect(row.filed_on.slug).toBe('fixture-keystone');
+    expect(row.via?.slug).toBe('fixture-relaysync');
+    expect(row.source.slug).toBe('fixture-bidbook');
+    expect(row.target.slug).toBe('fixture-keystone');
+    expect(row.context_direction).toBe('inbound');
+    expect(row.partner_vendor_name).toBe('Zz Fieldware Labs');
+    expect(row.data_objects.map((d) => d.slug)).toEqual(['budgets']);
+    // Reversed in the A/B frame, the same pair reads outbound from Keystone.
+    await t.db
+      .update(connectorEvidencedPairs)
+      .set({ direction: 'b_to_a' })
+      .where(eq(connectorEvidencedPairs.id, BIDBOOK_PAIR));
+    await t.db
+      .update(claims)
+      .set({ direction: 'b_to_a' })
+      .where(eq(claims.connectorEvidencedPairId, BIDBOOK_PAIR));
+    const flipped = (
+      await detail('fixture-keystone-financials')
+    ).integrations_through_platform.find((r) => r.id === BIDBOOK_PAIR)!;
+    expect(flipped.context_direction).toBe('outbound');
+  });
+
+  it('drops a pair whose connector is hidden', async () => {
+    await t.db
+      .update(products)
+      .set({ hiddenAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(products.id, TALLYBRIDGE));
+    expect(pairIds(await detail('fixture-keystone-financials'))).toEqual([
+      BIDBOOK_PAIR,
+      COSTLEDGER_PAIR,
+    ]);
+  });
+
+  it('drops a pair whose partner is hidden', async () => {
+    await t.db
+      .update(products)
+      .set({ hiddenAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(products.id, id(2316)));
+    expect(pairIds(await detail('fixture-keystone-quality'))).toEqual([FINANCIALS_SITECAM_PAIR]);
+  });
+
+  it('never matches a pair on an unbacked vendor-added claim (step 6, the pair builder)', async () => {
+    // DocuVault's pair has no claims. A vendor-added punch-lists claim with no backing
+    // passes the SQL superset, and TypeScript must reject it.
+    const [punch] = await t.db
+      .select({ id: taxonomyDataObjects.id })
+      .from(taxonomyDataObjects)
+      .where(eq(taxonomyDataObjects.slug, 'punch-lists'));
+    await t.db.insert(claims).values({
+      id: id(2443),
+      connectorEvidencedPairId: DOCUVAULT_PAIR,
+      dataObjectId: punch!.id,
+      direction: 'a_to_b',
+      origin: 'vendor',
+    });
+    expect(pairIds(await detail('fixture-keystone-quality'))).not.toContain(DOCUVAULT_PAIR);
+    // Backed by AECi, the same claim qualifies.
+    await t.db
+      .update(claims)
+      .set({ origin: 'aeci' })
+      .where(eq(claims.id, id(2443)));
+    await t.db
+      .insert(attestations)
+      .values({ id: id(2444), claimId: id(2443), source: 'aeci', asserted: true });
+    expect(pairIds(await detail('fixture-keystone-quality'))).toContain(DOCUVAULT_PAIR);
   });
 
   it('frames a pair on the record it is filed on, through the evidenced-pair builder', async () => {

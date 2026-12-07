@@ -247,7 +247,7 @@ describe('connector endpoint rows (Convention A, AECI-2406)', () => {
     const { body } = await read(QUALITY, '?data_object_slugs=photos,punch-lists,budgets');
     // Budgets brings FlowBridge and LedgerLine ERP, by partner name.
     expect(ids(body.preview.added)).toEqual([FLOWBRIDGE_ROW, LEDGERLINE_ROW]);
-    expect(body.preview.added[0].partner.slug).toBe('fixture-flowbridge');
+    expect(plain(body.preview.added)[0].partner.slug).toBe('fixture-flowbridge');
     expect(body.preview.removed).toEqual([]);
   });
 
@@ -335,5 +335,15 @@ describe('connector-delivered pairs (AECI-2407)', () => {
     // Budgets brings LedgerLine ERP by TallyBridge, beside the plain rows.
     const budgets = await read(QUALITY, '?data_object_slugs=photos,punch-lists,budgets');
     expect(allIds(budgets.body.preview.added)).toContain(LEDGERLINE_TALLY_PAIR);
+  });
+
+  it('names a pair filed in canonical slot B by its record, partner and connector', async () => {
+    // …2450 is stored BidBook (A, …2290) ↔ Keystone (B).
+    const parsed = VendorSharedIntegrationsResponseSchema.parse((await read(FINANCIALS)).body);
+    const row = parsed.shown.find((r) => r.id === id(2450))!;
+    expect(row.filed_on.slug).toBe('fixture-keystone');
+    expect(row.partner.slug).toBe('fixture-bidbook');
+    expect(row.via?.slug).toBe('fixture-relaysync');
+    expect(row.data_objects.map((d) => d.slug)).toEqual(['budgets']);
   });
 });

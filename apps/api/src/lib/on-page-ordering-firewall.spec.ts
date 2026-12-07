@@ -1399,14 +1399,23 @@ async function seedThrough(db: Db, world: World, renameLast = false) {
     productRole: 'connector',
     promotionStatus: 'promoted',
   });
+  // A sibling module whose id sorts above every partner's, so the pairs filed on it put
+  // the family record in canonical slot B. Those on the platform (u(1)) put it in slot A.
+  await db
+    .insert(products)
+    .values({ id: u(150), slug: 'sibling', name: 'Sibling', promotionStatus: 'promoted' });
+  await db
+    .insert(productExtensions)
+    .values({ productId: u(150), hostProductId: u(1), kind: 'module' });
   for (const n of Object.keys(RELATED_NAME).map(Number)) {
     if (n % 2 === 1) {
+      const onSibling = n % 4 === 3;
       await db.insert(connectorEvidencedPairs).values({
         id: u(200 + n),
         name: `Plat to P${n}`,
         connectorProductId: u(12),
-        productAId: u(1),
-        productBId: u(100 + n),
+        productAId: onSibling ? u(100 + n) : u(1),
+        productBId: onSibling ? u(150) : u(100 + n),
         direction: 'both',
       });
     } else {

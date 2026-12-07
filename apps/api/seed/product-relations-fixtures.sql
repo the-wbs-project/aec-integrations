@@ -61,11 +61,13 @@
 --
 --   CONNECTOR-DELIVERED PAIRS (AECI-2407). Two Sync Services under "Zz Conduit
 --   Software", Zz RelaySync (…13) and Zz TallyBridge (…14), deliver pairs stored in
---   `connector_evidenced_pairs`. Three more partners under "Zz Fieldware Labs": Zz
---   PunchPro (…15), Zz FieldSnap (…16) and Zz CostLedger (…17). Chris ruled on
+--   `connector_evidenced_pairs`. Four more partners under "Zz Fieldware Labs": Zz
+--   PunchPro (…15), Zz FieldSnap (…16), Zz CostLedger (…17) and Zz BidBook (…2290,
+--   below the family's ids on purpose). Chris ruled on
 --   2026-12-07 that these pairs join the lane as "Via {connector}" groups, and that a
 --   connector pair is hidden only by the module's own row to the same partner THROUGH
---   THE SAME CONNECTOR. Pair ids are …24xx, claims …241x, attestations …242x.
+--   THE SAME CONNECTOR. Pair ids are …240x, claims …241x, attestations …242x, and
+--   …2450 to …2452 for the slot-B pair.
 --
 --   pair    filed on ↔ partner, connector       claims        lane match (§14.8)
 --   ──────  ────────────────────────────────    ───────────   ───────────────────────────
@@ -87,14 +89,17 @@
 --                                                              "On Zz Keystone Financials"
 --   …2409   Keystone ↔ LedgerLine, RelaySync     invoices-     neither: VETOED by Zz Keystone
 --                                                payments      Software (§11e), so not live
+--   …2450   BidBook → Keystone, RelaySync        budgets       Financials, Via RelaySync. The one
+--                                                              pair with the family record in
+--                                                              slot B: BidBook (…2290) is A
 --
 --   …65  Quality & Safety → FieldSnap, native, no claims: Quality's own direct row. It
 --        does not hide …2405, a connector pair to the same partner.
 --
 --   So Quality & Safety's lane is Closeout Hub and SiteCam (plain), then "Via Zz
 --   RelaySync" with FieldSnap and SiteCam. Financials' lane is Closeout Hub, FlowBridge
---   and LedgerLine ERP (plain), then "Via Zz RelaySync" with CostLedger and "Via Zz
---   TallyBridge" with LedgerLine ERP. Equal row counts, so the groups read A to Z.
+--   and LedgerLine ERP (plain), then "Via Zz RelaySync" with BidBook and CostLedger, then
+--   "Via Zz TallyBridge" with LedgerLine ERP: the group with more rows first.
 --
 --   Every claim carries the `aeci` attestation promote writes, so it is publicly
 --   backed. Apart from …60, …2404 and …65, no own row on a module names a platform
@@ -244,7 +249,8 @@ INSERT INTO "products" ("id","slug","name","description","website","product_role
   ('00000000-0000-4000-8000-000000002314','fixture-tallybridge','Zz TallyBridge','Fixture Sync Service: finished syncs between Keystone and cost tools.','https://example.com/fixture-tallybridge','connector',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002315','fixture-punchpro','Zz PunchPro','Fixture partner: punch list tracking.','https://example.com/fixture-punchpro','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002316','fixture-fieldsnap','Zz FieldSnap','Fixture partner: field photo reports.','https://example.com/fixture-fieldsnap','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000002317','fixture-costledger','Zz CostLedger','Fixture partner: job cost and commitments.','https://example.com/fixture-costledger','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002317','fixture-costledger','Zz CostLedger','Fixture partner: job cost and commitments.','https://example.com/fixture-costledger','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002290','fixture-bidbook','Zz BidBook','Fixture partner: bid and budget tracking. Its id sorts below Keystone''s.','https://example.com/fixture-bidbook','application',0,0,'done','promoted','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("slug") DO UPDATE SET
   "name" = excluded."name",
   "description" = excluded."description",
@@ -259,7 +265,8 @@ INSERT INTO "product_vendors" ("product_id","vendor_id","is_primary","created_at
   ('00000000-0000-4000-8000-000000002314','00000000-0000-4000-8000-000000002302',1,'2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002315','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002316','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000002317','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002317','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002290','00000000-0000-4000-8000-000000002301',1,'2020-01-01T00:00:00.000Z')
 ON CONFLICT DO NOTHING;
 
 UPDATE products SET connector_kind = 'sync_service'
@@ -270,9 +277,10 @@ INSERT INTO "integrations" ("id","name","source_product_id","target_product_id",
   ('00000000-0000-4000-8000-000000002365','Zz Keystone Quality & Safety → Zz FieldSnap','00000000-0000-4000-8000-000000002311','00000000-0000-4000-8000-000000002316','native','Native integration','a_to_b','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("id") DO NOTHING;
 
--- Canonical order: product_a_id < product_b_id (a CHECK). Every Keystone family id
--- (…10 to …12) sorts before every partner id, so the family record is always A.
--- `direction` is in the A/B frame.
+-- Canonical order: product_a_id < product_b_id (a CHECK). The Keystone family ids
+-- (…10 to …12) sort before every partner id but one, so the family record is A, except
+-- in …2450: Zz BidBook (…2290) sorts below Keystone, so Keystone is B there. That pair
+-- exercises the lane's slot-B statement. `direction` is in the A/B frame.
 INSERT INTO "connector_evidenced_pairs" ("id","connector_product_id","product_a_id","product_b_id","name","mechanism_name","direction","maintained_by","created_at","updated_at") VALUES
   ('00000000-0000-4000-8000-000000002400','00000000-0000-4000-8000-000000002314','00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002321','Zz Keystone to Zz LedgerLine ERP by Zz TallyBridge','TallyBridge sync','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002401','00000000-0000-4000-8000-000000002313','00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002323','Zz Keystone to Zz CrewBook by Zz RelaySync','RelaySync sync','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
@@ -283,7 +291,8 @@ INSERT INTO "connector_evidenced_pairs" ("id","connector_product_id","product_a_
   ('00000000-0000-4000-8000-000000002406','00000000-0000-4000-8000-000000002313','00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002317','Zz Keystone to Zz CostLedger by Zz RelaySync','RelaySync sync','both','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002407','00000000-0000-4000-8000-000000002314','00000000-0000-4000-8000-000000002312','00000000-0000-4000-8000-000000002317','Zz Keystone Financials to Zz CostLedger by Zz TallyBridge','TallyBridge sync','both','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002408','00000000-0000-4000-8000-000000002313','00000000-0000-4000-8000-000000002312','00000000-0000-4000-8000-000000002320','Zz SiteCam to Zz Keystone Financials by Zz RelaySync','RelaySync sync','b_to_a','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000002409','00000000-0000-4000-8000-000000002313','00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002321','Zz Keystone to Zz LedgerLine ERP by Zz RelaySync','RelaySync sync','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002409','00000000-0000-4000-8000-000000002313','00000000-0000-4000-8000-000000002310','00000000-0000-4000-8000-000000002321','Zz Keystone to Zz LedgerLine ERP by Zz RelaySync','RelaySync sync','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002450','00000000-0000-4000-8000-000000002313','00000000-0000-4000-8000-000000002290','00000000-0000-4000-8000-000000002310','Zz BidBook to Zz Keystone by Zz RelaySync','RelaySync sync','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("id") DO NOTHING;
 
 -- …2409 is vetoed: Zz Keystone Software removed it from Keystone (§11e). The removal row
@@ -310,7 +319,9 @@ INSERT INTO "claims" ("id","connector_evidenced_pair_id","data_object_id","direc
   -- …2408 SiteCam to Financials by RelaySync: photos.
   ('00000000-0000-4000-8000-000000002417','00000000-0000-4000-8000-000000002408','fc631005-5da7-562b-83f9-30ff697c8643','b_to_a','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   -- …2409 the vetoed pair: invoices-payments, which Financials holds.
-  ('00000000-0000-4000-8000-000000002418','00000000-0000-4000-8000-000000002409','d302efc3-4443-56a2-b803-3de64db60393','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002418','00000000-0000-4000-8000-000000002409','d302efc3-4443-56a2-b803-3de64db60393','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  -- …2450 BidBook to Keystone by RelaySync: budgets. Keystone is slot B.
+  ('00000000-0000-4000-8000-000000002451','00000000-0000-4000-8000-000000002450','32a8cbf5-7bde-5fea-ada9-4ae7a3dea1eb','a_to_b','aeci','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("id") DO NOTHING;
 
 INSERT INTO "attestations" ("id","claim_id","source","asserted","created_at","updated_at") VALUES
@@ -322,7 +333,8 @@ INSERT INTO "attestations" ("id","claim_id","source","asserted","created_at","up
   ('00000000-0000-4000-8000-000000002425','00000000-0000-4000-8000-000000002415','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002426','00000000-0000-4000-8000-000000002416','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
   ('00000000-0000-4000-8000-000000002427','00000000-0000-4000-8000-000000002417','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
-  ('00000000-0000-4000-8000-000000002428','00000000-0000-4000-8000-000000002418','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
+  ('00000000-0000-4000-8000-000000002428','00000000-0000-4000-8000-000000002418','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000002452','00000000-0000-4000-8000-000000002451','aeci',1,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z')
 ON CONFLICT ("id") DO NOTHING;
 
 -- The stored counts, by the live rule (`integrationCountSql` in recompute-counts.ts):
@@ -345,4 +357,4 @@ UPDATE products SET integration_count =
     '00000000-0000-4000-8000-000000002327','00000000-0000-4000-8000-000000002328',
     '00000000-0000-4000-8000-000000002313','00000000-0000-4000-8000-000000002314',
     '00000000-0000-4000-8000-000000002315','00000000-0000-4000-8000-000000002316',
-    '00000000-0000-4000-8000-000000002317');
+    '00000000-0000-4000-8000-000000002317','00000000-0000-4000-8000-000000002290');
