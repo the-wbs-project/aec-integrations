@@ -65,8 +65,9 @@ if [ "$ok" = "true" ] && [ "$db" = "ok" ]; then
   exit 0
 fi
 
-# Re-fetch WITHOUT -f so the 500 body (which carries the DB error, e.g. a
-# missing `DB` binding or an unmigrated D1) surfaces in the diagnostic.
+# Re-fetch WITHOUT -f so the 500 body surfaces in the diagnostic. Since AECI-2418
+# the body says only "database unavailable". The D1 error itself (a missing `DB`
+# binding, an unmigrated D1) is in the API Worker's logs as `/api/health failed`.
 detail="$(curl -sS ${hdrs[@]+"${hdrs[@]}"} "$HOST/api/health" 2>/dev/null || true)"
 echo "verify-health FAILED @ $HOST: ok='$ok' db='$db'"
 if [ -n "$detail" ]; then
