@@ -247,6 +247,13 @@ All routes are `POST` and gated by `requireAccess` (Cloudflare Access JWT, or
 `Authorization: Bearer <TOOL_TOKEN>`). `GET /` (UI) and `GET /api/version` are
 ungated (the edge Access gates the host).
 
+Every `POST` must also send `content-type: application/json`, or it gets **415
+`UNSUPPORTED_MEDIA_TYPE`**. If it sends an `Origin` header, that must be this
+Worker's own origin, or it gets **403 `CROSS_SITE_REQUEST`** (AECI-2422). Both
+checks run before the credential check. They stop another site, including a
+sibling `*.thewbsproject.workers.dev` Worker, from posting on the operator's
+Access cookie. curl sends no `Origin`, so the commands below pass as written.
+
 | Route | Body | Notes |
 |---|---|---|
 | `/api/copy` | `{ source, dest, dryRun?, skipLogTables?, confirmName?, refresh? }` | `dest` is `staging` or `demo`; `dest:"production"` ⇒ **400 `PRODUCTION_WRITE_REFUSED`**, dry run included. `dryRun` defaults **true** (per-table count diff + `skippedTables` + `estimatedQueries` / `queryBudget`). `skipLogTables` defaults **true** (log tables cleared, not reloaded); a non-boolean ⇒ **400 `BAD_REQUEST`**. Over budget ⇒ **400 `COPY_TOO_LARGE`**, nothing written. Execute needs `confirmName === "aeci-app-<dest>"`. |
