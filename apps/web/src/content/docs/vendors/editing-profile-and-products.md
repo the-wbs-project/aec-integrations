@@ -3,7 +3,7 @@ title: Editing your profile and products
 description: Editing your company details, logos and each product's descriptions, links, categories, "How teams use it" and the data it holds, adding a product, what each plan can edit, and when a change shows.
 section: vendors
 order: 5
-last_updated: December 3, 2026
+last_updated: December 7, 2026
 ---
 
 Anyone with a seat can edit your company's details and each product's listing. Owners and members can edit the same things. Only owners can add a product or decide a proposed one. Some product fields need the Managed plan, and each one says so in the portal.
@@ -115,7 +115,7 @@ Our catalog updates never change these points. When the product's subscription e
 
 ### The data a product holds
 
-Some products are part of a larger product and work in its account. We call the larger product the platform. On such a product, and on its platform, the product's tabs include **Data**. Other products do not have the tab, except one that still holds a list from when it was part of a platform. The list is editable on every plan.
+Some products are part of a larger product and work in its account, such as a module of Procore. We call the larger product the platform. On such a product, and on its platform, the product's tabs include **Data**. Other products do not have the tab, except one that still holds a list from when it was part of a platform. The list is editable on every plan.
 
 On a product that is part of a platform, the tab opens with "Part of" and the platform's name. Under **Data it holds**, tick the types of data the product keeps for its users. Pick only what it holds, not everything it can read. Data the platform shares with every product on it is not offered, and a line above the choices names it.
 

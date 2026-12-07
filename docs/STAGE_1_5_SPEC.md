@@ -3669,13 +3669,19 @@ This addendum's PR edits no legal or help content.
   "Learn more" link (`aec-vendor-docs-link`).
 - **The vendor guide** gains "The data a product holds" on `editing-profile-and-products` and the Data tab on `your-dashboard`.
 - **No portal or public link to the help page.** The public product page has no help-link pattern to follow. The portal's `aec-vendor-docs-link` belongs on the Data tab, whose page AECI-2345 is still editing for §14.7b. Both are follow-ups.
+- **Named examples restored after seeding (AECI-2340, 2026-12-07).** AECI-2347 seeded the Procore and Autodesk Forma links, and production shows them. The sentences held back on 2026-12-03 are back, each checked against `/api/products/<slug>` first. The help page names Procore Quality & Safety and Autodesk Forma Takeoff as modules and "Through Procore" as a group title. `reading-an-integration-page`, `/methodology` and `editing-profile-and-products` say "such as a module of Procore". The help page's "Through" section gains a worked example: GCPay's integration with Procore matches Procore Project Financials on Change Orders and Invoices & Payments. It also gains a case that does not appear: DroneDeploy's integration with Procore moves only data Financials does not hold. No row count is stated, and neither Procore Pay nor Procore Analytics is named. `/docs/trust/how-ranking-works` is unchanged and stays at 1.3.
 
 ### 14.15 Scope today and known data state
 
-- **Procore and its modules.** AECI-2347 names the modules and seeds their lists.
+- **Procore and its modules.** AECI-2347 names the modules and seeds their lists. Live since
+  2026-12-07: Project Management, Project Financials, Quality & Safety, Preconstruction and
+  Resource Management. Procore Pay is an extension of Project Financials, and Procore Analytics is
+  not linked (Chris's rulings on AECI-2347).
 - **Autodesk Forma,** with Autodesk Forma Build (`autodesk-build`), Data Management and Autodesk
   Forma Takeoff (`autodesk-forma-takeoff`). Read from the review app on 2026-12-03. AECI-2347
-  confirms the Data Management slug.
+  confirmed the Data Management slug, `forma-data-management`, live since 2026-12-07. Takeoff's
+  "Through Autodesk Forma" group is empty today, because no live platform row moves quantities.
+  So the help page's worked example uses Procore.
 - **Microsoft 365 and Google Workspace stay unlinked.**
 - **An existing extension row for a future module converts in one push.** The payload drops the
   parent from `extensionOf` and sends it as `moduleOf`. The scoped extension delete runs before the
