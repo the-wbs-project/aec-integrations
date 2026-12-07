@@ -54,11 +54,13 @@
  * again. So this scroller remembers the position as of the last `scroll` event, and
  * refreshes it on every click before the link's default action runs. A `popstate`
  * with no history state is a new entry, a native fragment jump. A traversal (Back,
- * Forward) carries the router's state. For a jump, the next `getScrollPosition()`
- * reads return the position from before it, for as long as the reads of one
- * `NavigationStart` dispatch last (`RouterScroller` and `PreStableScrollReset` both
- * read there). A glide still running when Back comes is stopped by
- * `InPageSmoothScroll`, not here.
+ * Forward) carries the router's state. For a jump, `getScrollPosition()` returns
+ * the position from before it until the router scrolls for the jump, which it does
+ * only after the jump's `NavigationEnd`. Back pressed before then cancels the
+ * jump's navigation, so the router saves again for the entry the reader left. That
+ * save gets the same position, for the reads of its one `NavigationStart` dispatch
+ * (`RouterScroller` and `PreStableScrollReset` both read there). A glide still
+ * running when Back comes is stopped by `InPageSmoothScroll`, not here.
  *
  * Everything except `scrollToAnchor` mirrors `BrowserViewportScroller` exactly,
  * including the post-scroll `focus({ preventScroll: true })`. Two deliberate
@@ -103,7 +105,7 @@ export class ScrollMarginViewportScroller extends ViewportScroller {
   /** The position as of the last `scroll` event or click. A native jump has not moved it yet. */
   private lastPosition: [number, number];
   /** Where the reader was before a native fragment jump, until the router saves it (AECI-1849). */
-  private preJump: { position: [number, number]; at: number } | null = null;
+  private preJump: { position: [number, number]; at: number; once?: true } | null = null;
 
   constructor(
     private readonly document: Document,
@@ -120,8 +122,12 @@ export class ScrollMarginViewportScroller extends ViewportScroller {
       const hash = this.window.location.hash;
       this.nativeFragment = { target: fragmentOf(hash), at: Date.now() };
       // No state means a new entry, so the browser jumped. A traversal carries the router's.
-      this.preJump =
-        event.state == null && hash ? { position: this.lastPosition, at: Date.now() } : null;
+      if (event.state == null && hash) {
+        this.preJump = { position: this.lastPosition, at: Date.now() };
+      } else if (this.preJump) {
+        // A traversal before the router scrolled for the jump: its one save gets it too.
+        this.preJump.once = true;
+      }
     });
   }
 
@@ -130,16 +136,18 @@ export class ScrollMarginViewportScroller extends ViewportScroller {
   }
 
   /**
-   * The live position, except in the `NavigationStart` of a native fragment jump.
-   * There it is the position from before the jump, which the router saves for Back
-   * (see the class doc). Every read in that one dispatch gets it, then it is cleared.
+   * The live position, except between a native fragment jump and the router's
+   * scroll for it. There it is the position from before the jump, which the router
+   * saves for Back (see the class doc).
    */
   getScrollPosition(): [number, number] {
     const preJump = this.preJump;
     if (preJump && Date.now() - preJump.at < NATIVE_FRAGMENT_WINDOW_MS) {
-      queueMicrotask(() => {
-        if (this.preJump === preJump) this.preJump = null;
-      });
+      if (preJump.once) {
+        queueMicrotask(() => {
+          if (this.preJump === preJump) this.preJump = null;
+        });
+      }
       return [...preJump.position];
     }
     this.preJump = null;
@@ -163,6 +171,8 @@ export class ScrollMarginViewportScroller extends ViewportScroller {
    * doc).
    */
   scrollToAnchor(target: string, options?: ScrollOptions): void {
+    // The router scrolls after `NavigationEnd`, so it has moved off the jumped-from entry.
+    this.preJump = null;
     const el = this.findAnchor(target);
     if (!el) return;
 

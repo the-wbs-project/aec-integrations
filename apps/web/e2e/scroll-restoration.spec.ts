@@ -1032,7 +1032,8 @@ async function openProductWithIntegrationsJump(page: Page): Promise<string> {
  * top and the section. The instant-jump cases assert exactly two offsets, so that
  * extra scroll failed them in about two runs of three on CI. A DOM click
  * dispatches the same click event without moving the page. The smooth cases keep
- * `click()`: an extra offset cannot make "more than two" false.
+ * `click()`: an extra offset cannot make "more than two" false. The AECI-1849 Back
+ * cases use this too: Back must return to where the click left from.
  */
 async function clickIntegrationsJumpInPlace(page: Page): Promise<void> {
   await page
@@ -1656,7 +1657,9 @@ test.describe('Back after a section-nav jump returns to where the reader was (AE
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await markDocument(page);
     await startScrollSampler(page);
-    await nav.locator('a[href$="#integrations"]').click();
+    // In place: Playwright's click() would scroll the nav into view first, and Back
+    // would rightly return there, not to the top.
+    await clickIntegrationsJumpInPlace(page);
     await expect(page).toHaveURL(/#integrations$/);
     const section = await scrollSettled(page);
     expect(section, 'the jump moved the page to the section').toBeGreaterThan(0);

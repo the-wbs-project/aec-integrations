@@ -305,8 +305,8 @@ describe('ScrollMarginViewportScroller', () => {
       expect(await navigationStart(scroller)).toEqual([0, 120]);
     });
 
-    it('is the same for every read in one NavigationStart, then live again', async () => {
-      // RouterScroller and PreStableScrollReset both read it in the same dispatch.
+    it('holds until the router scrolls for the jump, then is live again', async () => {
+      // RouterScroller and PreStableScrollReset both read it at NavigationStart.
       const { scroller, popstate, jumpTo } = stub({ scrollY: 0 });
 
       jumpTo(601);
@@ -316,7 +316,24 @@ describe('ScrollMarginViewportScroller', () => {
       expect(scroller.getScrollPosition()).toEqual([0, 0]);
       expect(scroller.getScrollPosition()).toEqual([0, 0]);
       await Promise.resolve();
+      expect(scroller.getScrollPosition()).toEqual([0, 0]);
+      scroller.scrollToAnchor('integrations');
       expect(scroller.getScrollPosition()).toEqual([0, 601]);
+    });
+
+    it('is saved again by Back pressed before the jump navigation ended', async () => {
+      // Back cancels the jump's navigation, so the router saves for the same entry.
+      const { scroller, popstate, jumpTo } = stub({ scrollY: 0 });
+
+      jumpTo(601);
+      popstate('#integrations');
+      expect(await navigationStart(scroller)).toEqual([0, 0]);
+
+      jumpTo(7);
+      popstate('', { navigationId: 1 });
+      expect(await navigationStart(scroller)).toEqual([0, 0]);
+      await Promise.resolve();
+      expect(scroller.getScrollPosition()).toEqual([0, 7]);
     });
 
     it('is the live position on Back or Forward, which carry the router state', async () => {
