@@ -200,7 +200,7 @@ jobs:
       # through `needs:`, skipped `e2e-and-integration` and (on main)
       # `deploy-staging`.
       - uses: actions/checkout@v5
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         with:
           # On `push`, point `base` at the pushed branch so paths-filter diffs
