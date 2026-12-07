@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import app from './index';
 import type * as CopyModule from './copy';
+import { LOG_TABLES } from './copy';
 import { makeShimDb, type ShimHandle } from './test/d1';
 import { seedCatalog, seedProducts } from './test/seed-fixture';
 
 // Lets one test inflate the dry run's query estimate without seeding ~1M rows.
 const estimateOverride = vi.hoisted(() => ({ value: null as number | null }));
+// Adds this many queries to the estimate only when the log tables are reloaded, the
+// way production's ~739 log-table queries push the copy over budget (AECI-2408).
+const logTableCost = vi.hoisted(() => ({ value: null as number | null }));
 vi.mock('./copy', async (importOriginal) => {
   const real = await importOriginal<typeof CopyModule>();
   return {
@@ -14,11 +18,16 @@ vi.mock('./copy', async (importOriginal) => {
     // The route has no pacer argument, so tests run copyExecute on a no-wait clock.
     copyExecute: (source: D1Database, dest: D1Database, plan: CopyModule.CopyPlan) =>
       real.copyExecute(source, dest, plan, { now: () => 0, sleep: async () => {} }),
-    copyDryRun: async (source: D1Database, dest: D1Database) => {
-      const plan = await real.copyDryRun(source, dest);
-      return plan.ok && estimateOverride.value !== null
-        ? { ...plan, estimatedQueries: estimateOverride.value }
-        : plan;
+    copyDryRun: async (source: D1Database, dest: D1Database, options?: CopyModule.CopyOptions) => {
+      const plan = await real.copyDryRun(source, dest, options);
+      if (!plan.ok) return plan;
+      if (estimateOverride.value !== null) {
+        return { ...plan, estimatedQueries: estimateOverride.value };
+      }
+      if (logTableCost.value !== null && plan.skippedTables.length === 0) {
+        return { ...plan, estimatedQueries: plan.estimatedQueries + logTableCost.value };
+      }
+      return plan;
     },
   };
 });
@@ -51,6 +60,7 @@ describe('datatool routes', () => {
   });
   afterEach(() => {
     estimateOverride.value = null;
+    logTableCost.value = null;
     staging.dispose();
     demo.dispose();
     production.dispose();
@@ -146,6 +156,125 @@ describe('datatool routes', () => {
     expect(
       (staging.raw.prepare('SELECT count(*) AS n FROM products').get() as { n: number }).n,
     ).toBe(2);
+  });
+
+  describe('log tables (AECI-2408)', () => {
+    function seedJobRun(raw: ShimHandle['raw'], job: string): void {
+      raw
+        .prepare('INSERT INTO job_runs (job, started_at) VALUES (?, ?)')
+        .run(job, '2026-10-01T00:00:00.000Z');
+    }
+    const jobRuns = (h: ShimHandle) =>
+      (h.raw.prepare('SELECT count(*) AS n FROM job_runs').get() as { n: number }).n;
+
+    it('dry run skips them by default and lists them', async () => {
+      seedCatalog(production.raw);
+      const res = await call(
+        '/api/copy',
+        { source: 'production', dest: 'staging', dryRun: true },
+        TOKEN,
+      );
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        skipLogTables: boolean;
+        skippedTables: string[];
+        tables: { table: string; skipped: boolean }[];
+      };
+      expect(json.skipLogTables).toBe(true);
+      expect([...json.skippedTables].sort()).toEqual([...LOG_TABLES].sort());
+      expect(json.tables.find((t) => t.table === 'audit_log')!.skipped).toBe(true);
+      expect(json.tables.find((t) => t.table === 'products')!.skipped).toBe(false);
+    });
+
+    it('dry run with skipLogTables: false skips nothing', async () => {
+      seedCatalog(production.raw);
+      const res = await call(
+        '/api/copy',
+        { source: 'production', dest: 'staging', dryRun: true, skipLogTables: false },
+        TOKEN,
+      );
+      const json = (await res.json()) as { skipLogTables: boolean; skippedTables: string[] };
+      expect(json.skipLogTables).toBe(false);
+      expect(json.skippedTables).toEqual([]);
+    });
+
+    it('offers the skip as a checkbox, checked by default, sent with dry run and execute', async () => {
+      const html = await (await app.fetch(new Request('http://tool.local/'), env, CTX)).text();
+      expect(html).toContain('<input type="checkbox" id="copy-skip-logs" checked>');
+      expect(html.match(/skipLogTables: \$\('copy-skip-logs'\)\.checked/g)).toHaveLength(2);
+    });
+
+    it('rejects a skipLogTables that is not a boolean', async () => {
+      const res = await call(
+        '/api/copy',
+        { source: 'production', dest: 'staging', dryRun: true, skipLogTables: 'no' },
+        TOKEN,
+      );
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('BAD_REQUEST');
+    });
+
+    it('fits the budget by default: executes, clears the log tables, reloads none', async () => {
+      seedCatalog(production.raw);
+      seedJobRun(production.raw, 'from-production');
+      seedJobRun(staging.raw, 'stale-staging');
+      logTableCost.value = 5000;
+      const res = await call(
+        '/api/copy',
+        { source: 'production', dest: 'staging', dryRun: false, confirmName: 'aeci-app-staging' },
+        TOKEN,
+      );
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        skippedTables: string[];
+        perTable: Record<string, number>;
+      };
+      expect(json.skippedTables).toContain('job_runs');
+      expect(json.perTable['job_runs']).toBe(0);
+      expect(jobRuns(staging)).toBe(0); // cleared, not reloaded
+      expect(
+        (staging.raw.prepare('SELECT count(*) AS n FROM products').get() as { n: number }).n,
+      ).toBe(2);
+    });
+
+    it('with skipLogTables: false, refuses COPY_TOO_LARGE as before and writes nothing', async () => {
+      seedCatalog(production.raw);
+      seedJobRun(staging.raw, 'stale-staging');
+      logTableCost.value = 5000;
+      const res = await call(
+        '/api/copy',
+        {
+          source: 'production',
+          dest: 'staging',
+          dryRun: false,
+          confirmName: 'aeci-app-staging',
+          skipLogTables: false,
+        },
+        TOKEN,
+      );
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('COPY_TOO_LARGE');
+      expect(jobRuns(staging)).toBe(1); // untouched
+    });
+
+    it('with skipLogTables: false and room in the budget, copies the log tables', async () => {
+      seedCatalog(production.raw);
+      seedJobRun(production.raw, 'from-production');
+      const res = await call(
+        '/api/copy',
+        {
+          source: 'production',
+          dest: 'staging',
+          dryRun: false,
+          confirmName: 'aeci-app-staging',
+          skipLogTables: false,
+          refresh: false,
+        },
+        TOKEN,
+      );
+      expect(res.status).toBe(200);
+      expect(jobRuns(staging)).toBe(1);
+    });
   });
 
   it('routes a confirmed copy to the demo DB with only the typed confirm (no prod double-confirm)', async () => {

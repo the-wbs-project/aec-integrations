@@ -6,7 +6,8 @@ three D1 environments (`staging` / `demo` / `production` — one per deploy tier
 (AECI-1268, 2026-10-10). The `DB_PREVIEW` binding is gone too, so the deployed Worker needs a hand redeploy:
 
 1. **Copy data env→env** — a **full clone** in **replace/mirror** mode: the
-   destination becomes an exact copy of the source, table for table. The
+   destination becomes an exact copy of the source, table for table. By default the
+   four log tables are emptied instead of copied (below). The
    destination is `staging` or `demo`. Production can be the source, never the
    destination (AECI-1946).
 2. **Seed reviews** — generate ~150–200 deterministic anonymous reviews against
@@ -39,13 +40,25 @@ that tier's own SSR Worker consumes.
 
 ## How it works (and what it deliberately doesn't)
 
-- **Copy = replace/mirror, all tables.** Discovers every user table at runtime
-  (`introspect.ts`, excluding `sqlite_%` / `_cf_%` / `d1_migrations`), topologically
-  orders by FK, clears the destination child-first, and reloads parent-first. The
-  one self-FK (`vendor_requests.duplicate_of_request_id`) is nulled then restored.
-  Ordering — not deferred FKs — is the correctness contract.
+- **Copy = replace/mirror, every table except the log tables by default.** Discovers
+  every user table at runtime (`introspect.ts`, excluding `sqlite_%` / `_cf_%` /
+  `d1_migrations`), topologically orders by FK, clears the destination child-first,
+  and reloads parent-first. The one self-FK
+  (`vendor_requests.duplicate_of_request_id`) is nulled then restored. Ordering — not
+  deferred FKs — is the correctness contract.
+- **Log tables are cleared but not reloaded, by default** (AECI-2408). `LOG_TABLES` in
+  `copy.ts` lists `page_views`, `page_view_classifications`, `audit_log` and
+  `job_runs`. The request field `skipLogTables` defaults to `true`, and the UI
+  checkbox "Skip traffic and audit logs" is ticked. The destination's copies are
+  still emptied, because their rows reference parents the copy replaces
+  (`audit_log.actor_id` → `profiles`). No other table references a log table, so the
+  empty tables leave every FK valid. The dry run lists them in `skippedTables` and
+  marks each in `tables` with `skipped: true` and `queries: 0`. Send
+  `skipLogTables: false` to copy them as before. `page_view_product_daily` is not a
+  log table here: the home page's Most viewed and trending reads use it, so it is
+  copied. Nor is `promote_jobs` (below).
 - **Cross-env auth coherence (post-ADR 0017).** A full clone copies `profiles` /
-  `reviews` / `audit_log` etc. whose ids reference Supabase `auth.users`. Per
+  `reviews` etc. whose ids reference Supabase `auth.users`. Per
   [ADR 0017](../../docs/adr/0017-single-supabase-auth-project-across-environments.md)
   **every tier shares one auth project** (`ktuhnlypztujpsseujzx`), so those
   referenced users exist everywhere — a clone from any tier into staging or demo
@@ -61,9 +74,17 @@ that tier's own SSR Worker consumes.
   `estimatedQueries` against `queryBudget` (1,000 less 100 held for the reindex).
   Execute refuses with **400 `COPY_TOO_LARGE`** before the destination clear when
   the estimate is over. Production → demo first hit both limits in 2026-10 at about
-  680k rows, and estimated 483 queries after the fix. `page_views` is the costliest
-  table; when it outgrows the budget, the next step is a skip-analytics option or a
-  multi-request copy.
+  680k rows, and estimated 483 queries after the fix. On 2026-12-07 it estimated 958
+  queries and was refused. The four log tables cost 739 of those, so skipping them
+  (now the default) brings the copy to about 219. With `skipLogTables: false` the
+  budget check is unchanged. When the rest of the database outgrows the budget, the
+  follow-up is a copy split across several invocations.
+- **Cloudflare's D1 export/import is not a substitute** (tried 2026-12-07,
+  rejected). `wrangler d1 export` blocks every other query on the source database
+  while it runs, so it stalls production. And D1 cannot import its own export: the
+  dump inserts rows into child tables before their parent tables exist, and the
+  import does not honour `PRAGMA defer_foreign_keys` across its internal
+  transactions, so it fails on the first FK.
 - **Destination writes are paced against D1's 10-second resource window.** D1
   rate-limits a database that spends too much CPU and memory inside 10 seconds
   ("D1 DB is overloaded. Too many resources consumed within a 10 second window").
@@ -228,7 +249,7 @@ ungated (the edge Access gates the host).
 
 | Route | Body | Notes |
 |---|---|---|
-| `/api/copy` | `{ source, dest, dryRun?, confirmName?, refresh? }` | `dest` is `staging` or `demo`; `dest:"production"` ⇒ **400 `PRODUCTION_WRITE_REFUSED`**, dry run included. `dryRun` defaults **true** (per-table count diff + `estimatedQueries` / `queryBudget`). Over budget ⇒ **400 `COPY_TOO_LARGE`**, nothing written. Execute needs `confirmName === "aeci-app-<dest>"`. |
+| `/api/copy` | `{ source, dest, dryRun?, skipLogTables?, confirmName?, refresh? }` | `dest` is `staging` or `demo`; `dest:"production"` ⇒ **400 `PRODUCTION_WRITE_REFUSED`**, dry run included. `dryRun` defaults **true** (per-table count diff + `skippedTables` + `estimatedQueries` / `queryBudget`). `skipLogTables` defaults **true** (log tables cleared, not reloaded); a non-boolean ⇒ **400 `BAD_REQUEST`**. Over budget ⇒ **400 `COPY_TOO_LARGE`**, nothing written. Execute needs `confirmName === "aeci-app-<dest>"`. |
 | `/api/seed` | `{ target, action:"apply"\|"teardown", seed?, dryRun?, confirmName?, prodConfirm?, refresh? }` | `seed` default `24301` (`0x5eed`). `apply` on `production` ⇒ **400 `PRODUCTION_WRITE_REFUSED`**. `teardown` on `production` needs `prodConfirm:true`, and the UI does not offer it (use curl). |
 | `/api/reindex` | `{ target, entities?, purge? }` | Rebuild search from current D1 (no DB write). |
 | `/api/prune-integrations` | `{ target, ids, dryRun?, confirmName?, prodConfirm?, refresh? }` | `ids` = a JSON array **or** a pasted blob (newline/comma separated); non-UUIDs throw rather than being dropped, max 500. `dryRun` defaults **true**. Returns `footprint`, `guards`, `blocked`, `affectedSlugs`, and `rollbackSql`. A tripped guard ⇒ **409 `GUARD_TRIPPED`**; a vendor-held id ⇒ **409 `VENDOR_HELD`**, not overridable (AECI-1005); same confirm rules as above. |
