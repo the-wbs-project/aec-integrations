@@ -900,6 +900,83 @@ failing with a Cloudflare challenge page in Stripe's **Event deliveries** tab is
 
 ---
 
+## 2c. Proxy-swarm signature — Security → WAF → Custom rules (AECI-2403)
+
+**State: Log, not enforced.** Added 2026-12-07 through the Rulesets API as rule
+`b78345e95fdb4659a0d9811d0c65df9f`, the last rule in the custom ruleset
+`0052017b9bf44ceaad5888bf9d6c3d97`. The Log action (Enterprise) records a match and changes
+nothing for the visitor. Chris approved a week of Log first. After that week, the matches are
+reviewed on AECI-2403 and the action moves to Managed Challenge only with his approval.
+
+**What it is for.** A residential-proxy swarm crawled the whole site on 2026-11-27, 11-28 and
+12-01, with `Sec-GPC` or `DNT` set. It caused the 2026-11-27 D1 overload (AECI-2253). A privacy
+row keeps no network or browser facts, so our classifier cannot see the swarm
+(`BOT_TRAFFIC_CLASSIFICATION.md` §2.7, ruling AECI-2267). Cloudflare can, so the rule lives here.
+
+**The signature.** The swarm sends browser user agents about two years old over HTTP/1.1, and loads
+none of the site's JavaScript. Real browsers send current versions over HTTP/2 or HTTP/3 and load
+it. Measured in Cloudflare's `httpRequestsAdaptiveGroups` for `www`, browser user agents only:
+
+| Traffic | HTML | JS | JS per HTML |
+| --- | --- | --- | --- |
+| Burst 2026-11-27 15:00, HTTP/1.1 + old UA | 1,383 | 0 | 0 |
+| Burst 2026-11-27 15:00, HTTP/1.1 + current UA | 854 | 0 | 0 |
+| Burst 2026-12-01 01:00, HTTP/1.1 + old UA | 308 | 24 | 0.08 |
+| Quiet 12-03 to 12-07, HTTP/1.1 + old UA | 2,250 | 499 | 0.22 |
+| Quiet 12-03 to 12-07, HTTP/2 + current UA | 8,580 | 15,234 | 1.8 |
+
+"Old UA" means Chrome or Edge 120–125, or Safari `Version/17.x`.
+
+**The expression:**
+
+```
+(http.host eq "www.aecintegrations.com")
+and not cf.client.bot
+and (http.request.version eq "HTTP/1.1")
+and not starts_with(http.request.uri.path, "/api/")
+and (http.request.uri.path.extension eq "")
+and not (http.user_agent contains "compatible;")
+and (http.user_agent matches "(Chrome|Edg)/12[0-5][.]" or http.user_agent matches "Version/17[.][0-9.]+ (Mobile/[0-9A-Z]+ )?Safari/")
+```
+
+**Write a literal dot in a regex as `[.]`, never as a backslash escape.** The first version wrote
+`\\.` inside the quoted string. Cloudflare stored both backslashes, so the regex looked for a
+literal backslash and the rule matched nothing. `[.]` needs no escaping in any layer: the JSON body,
+the rules language, or the regex. It was found and fixed on 2026-12-07 with the request tracer
+(`POST /accounts/{account_id}/request-tracer/trace`). The tracer reports the expression it
+evaluated, so check that it equals the one you just wrote before trusting `matched`. A rule update
+takes up to about 30 seconds to reach the tracer. The tracer does not apply its `protocol` field,
+so test the HTTP-version clause with a real `curl --http1.1` and `--http2` request and read the
+firewall events.
+
+**The Log week starts at 2026-12-07 05:24 UTC.** Events before that come from test versions of
+the expression applied while finding the bug above. One of them matched every `www` request. All
+were Log, so no visitor saw a change.
+
+**How it is shaped, and why:**
+
+- **`www` only.** Staging and demo sit behind Cloudflare Access.
+- **Verified bots are excluded** (`cf.client.bot`), and so is any user agent that declares itself
+  with `compatible;`. Search and AI crawlers are the Scraper-UA rule's business, not this one's.
+- **Pages only.** No `/api/` path and no file extension. A challenge on an API call or a script
+  would break a real visitor's page instead of asking once.
+- **HTTP/1.1 is required.** A real person on an old browser normally speaks HTTP/2 or HTTP/3, so
+  they do not match. The ones who do are behind a proxy that downgrades the connection. Under
+  Managed Challenge they would see one challenge and then pass.
+
+**What it does not catch.** The swarm also sent current browser versions over HTTP/1.1, 854 page
+requests in the 11-27 burst. Corporate proxies send the same shape for real people, so a broader
+rule is not proposed. The page-view queue (AECI-2260) and the read cuts in epic AECI-2256 carry
+that load instead.
+
+**How to watch it.** Count matches in `firewallEventsAdaptiveGroups` filtered on the rule id, or
+in the dashboard under **Security → Events**. Before switching it to Managed Challenge, compare the
+matches with real-visitor evidence: the same user agent loading the site's JavaScript, or a
+`browser_with_human_evidence` row in `page_view_classifications`.
+
+**Turn it off.** Set `enabled: false` on the rule in the dashboard, or delete it. Log changes
+nothing for visitors, so there is no rollback risk while it stays in Log.
+
 ## 3. What these rules intentionally do NOT cover
 
 | Spec §15.1 item                                                                                           | Status here                                                                                       | Where it actually lives                                                                                                                                                                                                                                                                                                                                                                                                                                 |
