@@ -15,6 +15,11 @@ export {
  */
 export const TURNSTILE_TOKEN_MAX = 2048;
 
+/** Caps on the page-view payload's free-text fields (AECI-2413). */
+export const PAGE_VIEW_ROUTE_MAX = 2048;
+export const PAGE_VIEW_ENTITY_TYPE_MAX = 64;
+export const PAGE_VIEW_ENTITY_ID_MAX = 255;
+
 /**
  * Body schema for `POST /api/page-views`. Per Phase 2 Spec §7.1 the endpoint
  * is a fire-and-forget capture hook that returns 204 — a no-op in Phase 2,
@@ -63,11 +68,15 @@ export const TURNSTILE_TOKEN_MAX = 2048;
  * Phase 2 Spec replaces.
  */
 export const PageViewPayloadSchema = z.object({
-  route: z.string().min(1),
-  path: z.string().min(1).max(2048).optional(),
+  // AECI-2413: every free-text field has a cap, sized well above any real value, so
+  // an anonymous caller cannot write very large strings into `page_views` or the raw
+  // store. `route` matches `path`. The longest real `entity_type` is under 30
+  // characters and the longest `entity_id` is a pair key, two UUIDs and a colon.
+  route: z.string().min(1).max(PAGE_VIEW_ROUTE_MAX),
+  path: z.string().min(1).max(PAGE_VIEW_ROUTE_MAX).optional(),
   navigation: z.enum(['spa', 'arrival']).optional(),
-  entity_type: z.string().optional(),
-  entity_id: z.string().optional(),
+  entity_type: z.string().max(PAGE_VIEW_ENTITY_TYPE_MAX).optional(),
+  entity_id: z.string().max(PAGE_VIEW_ENTITY_ID_MAX).optional(),
   ref_source: z.string().max(64).optional(),
   ref_token: z.string().max(255).optional(),
   turnstile_token: z.string().min(1).max(TURNSTILE_TOKEN_MAX).optional(),
