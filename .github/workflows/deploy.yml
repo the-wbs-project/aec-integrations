@@ -713,6 +713,22 @@ jobs:
       # serif fallback faces on CI. Without a local serif face the spec skips its serif checks.
       - name: Install Noto Serif for the font fallback guard
         run: sudo apt-get install -y --no-install-recommends fonts-noto-core
+      # AECI-2397: Roboto, Android's sans, for the spec's Android check of the sans faces.
+      # The Roboto faces in index.html are measured against Roboto v3.016's Android static
+      # TTFs, so CI installs those, pinned by the release asset's sha256. Do not use apt's
+      # `fonts-roboto`: it is Roboto 2 (2017), whose widths differ enough to re-wrap the
+      # unclaimed note under a product's h1 at 360px.
+      - name: Install Roboto v3.016 for the font fallback guard
+        env:
+          ROBOTO_ZIP_URL: https://github.com/googlefonts/roboto-3-classic/releases/download/v3.016/Roboto_v3.016.zip
+          ROBOTO_ZIP_SHA256: 1653dbe12f248da8fb0b9920db7b9496cd677ed3981154f6f15285c8bd4e334f
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/roboto.zip" "$ROBOTO_ZIP_URL"
+          echo "$ROBOTO_ZIP_SHA256  $RUNNER_TEMP/roboto.zip" | sha256sum -c -
+          mkdir -p ~/.local/share/fonts/roboto
+          unzip -j -o "$RUNNER_TEMP/roboto.zip" android/static/Roboto-Regular.ttf android/static/Roboto-Bold.ttf -d ~/.local/share/fonts/roboto
+          fc-cache -f ~/.local/share/fonts
+          fc-list | grep -i roboto
       # Wire the shared-auth Supabase config into both local Workers before
       # dev:bound boots them. The app DB is local D1 (ADR 0016): dev:bound runs
       # `db:setup:local` to migrate + seed it, so NO DATABASE_URL is needed.

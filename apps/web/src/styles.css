@@ -228,9 +228,10 @@
     'Source Serif 4', 'Source Serif 4 Fallback 24', 'Source Serif 4 Noto Fallback 24', Georgia,
     'Times New Roman', serif;
   --font-display: var(--font-display-text);
+  /* The sans stacks name the Arial face, then the Roboto face for Android (AECI-2397). */
   --font-body:
-    'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible Next Fallback', system-ui, -apple-system,
-    'Segoe UI', sans-serif;
+    'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible Next Fallback',
+    'Atkinson Hyperlegible Next Roboto Fallback', system-ui, -apple-system, 'Segoe UI', sans-serif;
   /* The display stack per type role, by the size band the role renders at (AECI-1892).
      Source Serif 4 narrows as it grows, so each band's fallback face is scaled for that
      size. The bands follow the fluid ramp below: the media queries further down move a
@@ -260,8 +261,9 @@
     'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
     'Times New Roman', serif;
   --font-body-caps:
-    'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible Next Caps Fallback', system-ui,
-    -apple-system, 'Segoe UI', sans-serif;
+    'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible Next Caps Fallback',
+    'Atkinson Hyperlegible Next Caps Roboto Fallback', system-ui, -apple-system, 'Segoe UI',
+    sans-serif;
 
   /* The type ramp (AECI-1748; DESIGN.md §3 "The type ramp", PLAN.md §4.2). Eleven
      sizes since ruling A3 added `--t-48`, and no other size is allowed on a
