@@ -24,7 +24,7 @@ browser RUM SDK, the `observability/datadog/` monitor + dashboard JSON, every
 
 | Question | Where to look |
 |---|---|
-| "My phone buzzed — what fired?" | One of the 29 committed PostHog alerts. 25 were live in production on 2026-12-02; `cache-tags-truncated` (AECI-2025), the two AECI-2264 D1 query-cost alerts and `unresolved-client-share` (AECI-2365) go live on the next `apply.sh` run. Production project only, hourly unless the alert says daily. The daily **config check** (`.github/workflows/posthog-config-verify.yml`, AECI-1958) goes red while any committed alert is missing or differs |
+| "My phone buzzed — what fired?" | One of the 29 committed PostHog alerts, all live in production since the `apply.sh` run of 2026-12-06. Production project only, hourly unless the alert says daily. The daily **config check** (`.github/workflows/posthog-config-verify.yml`, AECI-1958) goes red while any committed alert is missing or differs |
 | "Did the 08:00 cron actually run?" | The **CI liveness sweep** (`.github/workflows/posthog-liveness-sweep.yml`), every 3 h, all **thirty** cron jobs watched. A cron production has not run yet carries an `activeFrom` (today: `gsc-inspect`, AECI-1236, `claim-owner-fallback`, AECI-1368, `traffic-classify`, AECI-1345, `sitemap-rebuild`, AECI-1505, `vendor-claim-nudge`, AECI-1305, `brand-asset-removal`, AECI-1618, `acceptance-evidence-removal`, AECI-1636, `acceptance-chain`, AECI-1680, `legal-retention-prune`, AECI-1638, and `search-ingest`, AECI-820) and prints `PENDING` until then (AECI-1221). It runs OUTSIDE the Worker, which is what lets it detect a dead Worker |
 | "What does this metric mean?" | This document |
 | "Show me the graph" | PostHog — 8 dashboards, 64 committed insights, applied from `observability/posthog/insights.json` |
@@ -1377,6 +1377,9 @@ design. Where each signal lives now:
 `observability/posthog/insights.json` via `apply.sh`. Datadog's five boards were
 deleted with the rest of the plane at AECI-651.
 
+> **Live state, 2026-12-06:** Chris ran `apply.sh` against both projects and `--verify` was clean.
+> All 8 dashboards, 65 insights and 29 alerts are live. The notes below are history.
+
 > **Live state, read 2026-12-02 (AECI-1958):** all 8 dashboards and 61 of the 62 insights are
 > live in production, and 25 of the 26 alerts. The missing pair is `cache-tags-truncated` and its
 > source insight `alert-cache-tags-truncated` (AECI-2025). `apply.sh` is still run by hand. The
@@ -1693,8 +1696,8 @@ cron-failure alert names its jobs. No hash, ASN or network name is in the gauge.
 
 **The email keeps its alert for now.** All three triggers share one subject suffix,
 `· UNRESOLVED CLIENT ABOVE 5%`, and each adds its own line to the "Needs you" list. That line stays
-as a bridge until the PostHog alert has been applied with `apply.sh` and seen evaluating in
-production. AECI-2390 then drops it. The second trigger catches a client spread over a
+as a bridge until the PostHog alert has been seen evaluating in production. It was applied on
+2026-12-06. AECI-2390 then drops it. The second trigger catches a client spread over a
 residential proxy pool, where no single network crosses. The third catches a program that rotates
 its browser name, where no single identity crosses. The three `job_runs.detail` fields above still
 record the counts. What to do when it fires is in
