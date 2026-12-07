@@ -180,7 +180,7 @@ Parked for a later discussion, each with a Linear issue (AECI-1342 to AECI-1344,
    Decline sends an email and ends. Approve: if the company has no seats, create the account, the owner seat and
    the billing account; every product is Free. If it has seats, the owners accept or decline the
    new seat. Approval email carries the sign-in link, what Free includes and how Managed works.
-3. **Portal.** Sign in by one-time link. Dashboard shows company details and the product list;
+3. **Portal.** Sign in by one-time link, or with a Microsoft, LinkedIn or Google account that uses the seat's email address (Vendor Terms "Seats and revocation"). Dashboard shows company details and the product list;
    each product carries its plan badge. Free edits work at once. Owners see the Billing tab.
 4. **Buy subscriptions.** An owner opens Billing, picks a quantity and annual or monthly, and is sent
    to Stripe Checkout with the billing account carried along. The checkout requires the Managed
