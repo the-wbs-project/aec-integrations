@@ -419,9 +419,7 @@ describe('connector-delivered pairs (AECI-2407, §14.8)', () => {
     expect(fieldsnap.partner_vendor_name).toBe('Zz Fieldware Labs');
     expect(fieldsnap.data_objects.map((d) => d.slug)).toEqual(['photos']);
     // …2408 is filed on the sibling: SiteCam to Financials, inbound to Financials.
-    const sibling = p.integrations_through_platform.find(
-      (r) => r.id === FINANCIALS_SITECAM_PAIR,
-    )!;
+    const sibling = p.integrations_through_platform.find((r) => r.id === FINANCIALS_SITECAM_PAIR)!;
     expect(sibling.filed_on.slug).toBe('fixture-keystone-financials');
     expect(sibling.context_direction).toBe('inbound');
   });
@@ -437,7 +435,11 @@ describe('connector-delivered pairs (AECI-2407, §14.8)', () => {
 
   it('a vetoed Sync Service pair shows on no page of the family (§11e)', async () => {
     // The veto is the only thing keeping it out: lift it and Financials shows it.
-    for (const slug of ['fixture-keystone', 'fixture-keystone-quality', 'fixture-keystone-financials']) {
+    for (const slug of [
+      'fixture-keystone',
+      'fixture-keystone-quality',
+      'fixture-keystone-financials',
+    ]) {
       const p = await detail(slug);
       const all = [
         ...p.integrations_through_platform,
@@ -666,7 +668,9 @@ describe('query shape on D1 (§14.8 "Respect D1\'s limits")', () => {
     const pairs = [...new Set(prepared.filter((s) => s.includes('"lane_claims"')))];
     expect(pairs).toHaveLength(2);
     for (const source of pairs) {
-      expect(source).toContain('"lane_claims"."connector_evidenced_pair_id" = "connectorEvidencedPairs"."id"');
+      expect(source).toContain(
+        '"lane_claims"."connector_evidenced_pair_id" = "connectorEvidencedPairs"."id"',
+      );
       expect(source).not.toMatch(compound);
       expect((source.match(/\?/g) ?? []).length).toBeLessThan(100);
     }

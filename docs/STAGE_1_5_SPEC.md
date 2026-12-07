@@ -3060,7 +3060,9 @@ the public read, the lane and the cards (§14.5, §14.8, §14.9, §14.10, §14.1
 caption). AECI-2345 built the vendor edit of §14.7, less the AECi lock (see "As built" there).
 AECI-2346 built the help text of §14.14 (see "As built" there). AECI-2345 built the hidden-row warning
 (§14.7b, see "As built" there) and its help text. AECI-2406 let connector endpoint rows into the
-lane (§14.8 step 3, ruled by Chris on 2026-12-07).
+lane (§14.8 step 3, ruled by Chris on 2026-12-07). AECI-2407 let connector-delivered pairs into
+the lane as "Via {connector}" groups, with their own hide rule (§14.8 steps 4 and 7, §14.10,
+ruled by Chris on 2026-12-07).
 
 **Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
 page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The
@@ -3074,9 +3076,9 @@ addendum gives the relation a kind and gives each module a list of the data it h
 the platform's matching integrations on the module page, in their own lane.
 
 **What it does not change.** No integration row moves. No count changes. No pair page is added.
-Most of the connector lane is out of scope and waits for AECI-2327. That is
-`connector_evidenced_pairs` and the §13.7 reach line (AECI-2407). Convention A endpoint rows
-joined the lane on 2026-12-07 (AECI-2406, §14.8 step 3).
+The §13.7 reach line stays out: a module's reach line never inherits its platform's (§14.13).
+Convention A endpoint rows joined the lane on 2026-12-07 (AECI-2406, §14.8 step 3). The
+pairs in `connector_evidenced_pairs` joined it the same day (AECI-2407, §14.8 step 4).
 
 ### 14.1 Decision record
 
@@ -3100,7 +3102,10 @@ without a new ruling.
 8. **The lane has its own count.** `integration_count` and every existing count are unchanged.
 9. **A row with no claims never matches.** It stays on the platform page.
 10. **A shared row is hidden when the page already has a direct row for the same partner.** The
-    vendor portal shows the hidden row as a warning.
+    vendor portal shows the hidden row as a warning. _Refined for connector-delivered pairs by
+    Chris on 2026-12-07 (AECI-2407): such a pair is hidden only by the module's own row to the
+    same partner through the same connector. Plain rows keep this ruling as written. §14.8
+    step 7 states both._
 11. **No new pair pages.** A shared row links to the pair page of the record it is filed on.
 12. **When both ends are platforms, each side is worked out independently.** The partner name
     stays as filed.
@@ -3387,7 +3392,8 @@ direct write.
 #### 14.7b The hidden-row warning
 
 Ruling 10 hides a shared row when the page has a direct row for the same partner. The vendor sees
-what was hidden.
+what was hidden. Since AECI-2407 a connector-delivered pair follows the connector hide rule of
+§14.8 step 7, and its warning names the connector.
 
 - **A read computed on demand:** `GET /api/vendor/products/:id/shared-integrations`, modelled on
   the `/connectors` read (AECI-1013). It returns the lane as the public page shows it. It adds the
@@ -3424,13 +3430,22 @@ clear a leftover list.
   it." Its "Clear the list" button sends `{ data_object_slugs: [] }`, which §14.7 allows only then.
 - **Visibility.** Every product the read names is one the public page shows, the rule the
   security review of AECI-2345 set for `VendorProduct`.
+- **Connector-delivered pairs (AECI-2407).** The read covers them through the same candidate
+  queries and the same match. Each row carries `via`, the connector the public page groups it
+  under, or `null` on a plain row. A hidden pair's item reads "{partner}: "{row name}", filed on
+  {record}, is hidden because your own row with this partner through {connector} shows
+  instead." A preview line for a pair reads "{partner} through {connector}, from the
+  integration filed on {record}". The notice heading and body are unchanged.
 
 ### 14.8 The lane: which rows match
 
 Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§14.5).
 
-1. **Candidates** are live `integrations` rows with one end in `{P} ∪ S`. Live means
-   `liveIntegrationOn`, so retired and vetoed rows are out (§13.5).
+1. **Candidates** are live `integrations` rows with one end in `{P} ∪ S`, and live
+   `connector_evidenced_pairs` rows with one canonical end in `{P} ∪ S` (step 4). Live means
+   `liveIntegrationOn` and `liveEvidencedPairWhere`, so retired rows and rows an endpoint
+   vendor vetoed are out (§13.5). That includes a Sync Service pair removed under
+   `STAGE_2_VENDOR_PORTAL_SPEC.md` §11e, which therefore shows in no lane.
 2. **Out:** a row whose other end is `M`, `P` or a sibling (ruling 13).
 3. **In:** a connector endpoint row. That is a Convention A row, whose `powered_by_product_id`
    equals one of its own endpoints (§13.2(a)), such as "Procore → DataBlend" powered by
@@ -3441,17 +3456,36 @@ Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§1
    group. Its link is the pair page of the record it is filed on and the connector.
    _Until 2026-12-07 this step left these rows out, and said connector-powered rows between
    two applications stayed in. That was wrong. Since AECI-721, promote moves a row powered by
-   a third product into `connector_evidenced_pairs`, which step 4 keeps out. So no such row
-   reached the lane._
-4. **Out:** every `connector_evidenced_pairs` row and every reach (§13.7). This includes every
-   connector-powered integration between two applications, which lives in that table since
-   AECI-721. AECI-2407 owns those (epic AECI-2327).
-5. **Out:** a row whose partner or filed-on record is hidden (`visibleProductWhere`).
+   a third product into `connector_evidenced_pairs`. Until AECI-2407 step 4 kept that table
+   out, so no such row reached the lane._
+4. **In:** a connector-delivered pair, a live `connector_evidenced_pairs` row. Ruled by Chris on
+   2026-12-07 (AECI-2407). The record it is filed on is its canonical end in `{P} ∪ S`. Its
+   partner is the other end. It is matched by data under steps 5 to 7, like any row. Its
+   claims are read through the evidenced-pair item builder, so they are flipped out of the
+   canonical A/B frame and framed on the filed-on record, exactly as on that record's own
+   page. Its connector is never its partner, because the table cannot hold a Convention A row
+   (§13.2(a)). Every reach (§13.7) stays out.
+5. **Out:** a row whose partner or filed-on record is hidden, and a pair whose connector is
+   hidden (`visibleProductWhere`, through the two live predicates).
 6. **Match:** the row's qualifying claims include at least one slug in `D(M)`. Qualifying claims are
    the set that builds `data_object_slugs` today. They are public (`isClaimPubliclyBacked`, after
    the owner's answers) and not refuted. A row with no qualifying claim never matches (ruling 9).
-7. **Hide:** a matched row whose partner already has a direct row on `M`'s page (ruling 10). A
-   direct row is any row in `M`'s `integrations_as_source` or `integrations_as_target`.
+7. **Hide.** `M`'s own rows are everything in its `integrations_as_source` and
+   `integrations_as_target`, from both tables. That is its Direct lane and its Via groups
+   together, as the page builds them (§13.3). A row's **connector** is the one the page groups
+   it under: an evidenced pair's connector, or a powering product that is not one of the row's
+   own endpoints (`rowConnectorId` in `apps/api/src/lib/platform-shared-rows.ts`, the twin of
+   `routeIntegrationLane` clauses (a) and (b)). A Convention A row and an `iPaaS` row with no
+   connector have none.
+   - **A plain row,** one with no connector, is hidden when `M` has any own row to the same
+     partner, in its Direct lane or in a Via group (ruling 10, unchanged).
+   - **A connector row** is hidden only when `M` has an own row to the same partner through the
+     same connector, that is, a row in `M`'s own "Via {connector}" group for that partner.
+     A native or direct row of `M`'s to that partner does not hide it. Neither does a row of
+     `M`'s to that partner through a different connector. Ruled by Chris on 2026-12-07
+     (AECI-2407).
+
+   The hidden row names the own row that hid it, the lowest id when several, for §14.7b.
 
 **How the read runs.**
 
@@ -3463,19 +3497,27 @@ Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§1
   write a second SQL copy of the public-claim rule.
 - **Two statements, one per side,** like `integrations_as_source` and `integrations_as_target`, so
   each uses its endpoint index. Use `IN (subquery)` for the family, never a compound `SELECT`.
+  The pairs take two more, one per canonical slot (`sharedPairsAsA`, `sharedPairsAsB`), keyed
+  the same way. Their claim test is a correlated `EXISTS` over `claims` written as a raw
+  template, so the relational builder maps the pair id to its root alias (AECI-2407).
 - **Respect D1's limits.** At most 100 bound parameters per statement, D1's own cap. At most 5
   terms in a compound `SELECT` (`docs/TESTING_STRATEGY.md` §6.3). Add a query-shape spec that asserts both,
   because a result-level test passes on better-sqlite3 and fails on D1.
 - **Hides apply.** The `integrationHidesQuery` key widens to the shared rows. An AECi value hide
-  masks a shared row exactly as it masks a direct one.
-- **Order.** By partner name through `compareText`, then integration `id`. The sort runs in
-  TypeScript after the match, because the match is in TypeScript.
+  masks a shared row exactly as it masks a direct one. The `evidencedPairHidesQuery` and
+  `evidencedPairCorrectionsQuery` keys widen to the family the same way (AECI-2407), so a hide
+  or a correction on a pair filed on the platform or a sibling applies on the module page.
+- **Order.** By partner name through `compareText`, then integration `id`, across both tables.
+  The sort runs in TypeScript after the match, because the match is in TypeScript. The page
+  then lays the rows out by §14.10.
 - **Where it lives (AECI-2344).** The SQL is `productModuleQueries` in
   `apps/api/src/lib/product-module-read.ts`. Steps 6 and 7 and the order are
   `matchPlatformSharedRows(input): { shown, hidden }` in `apps/api/src/lib/platform-shared-rows.ts`.
   It is pure, and `hidden` names the direct row that hid each row, for §14.7b. A hidden platform is
   no family: every family subquery names a visible platform only, so its modules read as ordinary
-  products. `products-through-platform.spec.ts` asserts the D1 limits on the emitted SQL.
+  products. `products-through-platform.spec.ts` asserts the D1 limits on the emitted SQL,
+  the two pair statements included. The vendor read (§14.7b) runs the same four candidate
+  statements and the same match.
 - **When both ends are platforms** (ruling 12), each side runs this independently. A Procore module
   matches against its own list, and an Autodesk Forma module against its own. The partner is shown
   as filed: the other platform, never one of its modules.
@@ -3499,6 +3541,9 @@ covers `context_direction`, the partner, `partner_categories` and `partner_vendo
 lets the lane title name the platform (§14.10).
 
 The lane's count is `integrations_through_platform.length`. No other field carries it.
+
+Since AECI-2407 the array also holds connector-delivered pairs. Each carries `via`, its
+connector, and `powered_by_product: null`, as on its record's own page. No field is added.
 
 ### 14.10 The lane and the cards on the page
 
@@ -3536,6 +3581,32 @@ unchanged. Built in `aec-figure` (`through` input) and `product-facts-card.ts`.
   {sibling name}", because the lane title names only the platform.
 - **The row link** goes to `/products/{filedOnSlug}/integrations/{partnerSlug}` (ruling 11). No pair
   page and no sitemap URL is added.
+- **"Via {connector}" groups inside the lane (AECI-2407, ruled by Chris on 2026-12-07).** Each
+  lane row is routed by `routeIntegrationLane` (§13.2), the rule of the section's own lanes.
+  - **Plain rows first,** as before: the rows it lists flat, a Convention A row among them, in
+    the server's order (§14.8 "Order").
+  - **Then one "Via {connector}" group per connector,** a nested `IntegrationGroupCard` with
+    an `h4` heading inside the lane card. It is built by `splitIntegrationLanes`, the section's
+    own Via grouping (`throughPlatformLanes` in `connector-lane-grouping.ts`). So it orders as
+    a Via lane does: row count, then connector name, the unnamed "Via a connector" group last
+    (§13.2(c)). Rows are A to Z by partner name, then edge name, then id. The group carries the
+    connector's logo and a "View product" link to its page, as a Via lane does. Its cards take
+    an `h5`.
+  - **A row is framed on the record it is filed on** and links that record's pair page. A
+    collapsed Via row collapses on the filed-on record and the partner, never across records,
+    so each row keeps one pair page. A row filed on a sibling shows "On {sibling name}".
+  - **The lane count** on the lane card counts the plain rows and every group's rows. Each
+    group shows its own count. Under a filter each reads "n of m".
+  - **The filter** narrows the lane through `filterIntegrationLanes`, the section's own
+    filter: the plain rows and every group, and a search for a connector's name keeps its whole
+    group. A group no row passes drops, and the lane drops when nothing passes. The panel's
+    options and the "Showing n of m" line still read the page's own Direct and Via rows only.
+  - **The facts-card pointer** ("{N} reach it through {platform}") counts the whole array, so
+    it includes the pairs. A named connector's pairs never collapse (one pair per connector
+    and endpoints, a unique index), so the pointer and the lane card agree. They could differ
+    only for two unnamed `iPaaS` rows filed on one record to one partner.
+  - A row in the unnamed group is an `integrations` row, so §14.8 step 7 hides it by the
+    plain rule.
 - **Outside every count.** The lane is not in the §13.3 lane sum or the "Showing n of m" line. It is
   not in the facts-card figure, the wheel, the meta description, closest matches (§11.3) or
   `LOCKSTEP_SITES`. This is the §13.7 reach line's carve-out, applied to a list.
@@ -3594,6 +3665,10 @@ within" (§13.3b, "Extensions built within" until Chris's ruling of 2026-12-04, 
   never added to `integration_count` or to the facts-card figure, which stays 0.
 - **A shared row is counted once, on the record it is filed on.** That is ruling 5 seen from the
   counts. The platform's `integration_count` already includes the row.
+- **Connector-delivered pairs change none of this (AECI-2407).** A pair in the lane is counted
+  once, on its two endpoints and its connector, as before. `LOCKSTEP_SITES` is unchanged. The
+  reach line and `reachable_pair_count` are untouched, and the reach subtraction still uses the
+  page's own delivered partners only (§14.13).
 
 ### 14.12 Cache
 
@@ -3608,6 +3683,10 @@ Three parts. No new tag vocabulary.
   `sibling_module_slugs` is a bare string list, so `apiCacheTags` tags it by name through the
   `PRODUCT_SLUG_LISTS` exception in `apps/api/src/lib/api-cache.ts`. That is why the body carries
   the sibling slugs.
+  **Connector-delivered pairs (AECI-2407).** A pair in the lane also pushes `product:{connector}`
+  through `pushConnector`, the helper a Via lane uses, because its group names and links the
+  connector. The group shows no connector vendor, so no connector `vendor:` tag is pushed, as on
+  a Via lane. The API response cache tags `via` with the other slug objects.
   **Known limit (AECI-2344).** `sibling_module_slugs` lists visible siblings only. When AECi unhides
   a sibling, its restore purges `product:{sibling}`, but a cached module page does not carry that
   tag yet. That page can miss the sibling's rows in its lane until its cache entry expires.
@@ -3619,7 +3698,7 @@ Three parts. No new tag vocabulary.
 
   | Class | Writers |
   |---|---|
-  | Promote | the ingest's post-commit hook (`edgeProductSlugs`, `CACHE_STRATEGY.md` §3 rule 4b) |
+  | Promote | the ingest's post-commit hook (`edgeProductSlugs`, `CACHE_STRATEGY.md` §3 rule 4b). For an evidenced pair it purges both endpoints and the connector (AECI-2407, `promote.spec.ts`) |
   | Vendor | `vendor-integration-create`, `vendor-integration-edits`, `vendor-integration-claims`, `vendor-integration-links`, `vendor-integration-retire` through `integration-retire-write`, `vendor-attestations`, `vendor-owner-flows`, `vendor-contests` (accept) |
   | AECi | `admin-contests`, `admin-integration-owner`, `admin-flow-corrections`, `admin-field-overrides`, `admin-field-hides`, `admin-listing-hide` |
   | Retraction | `retract-product.ts` and the retraction consumer |
@@ -3650,6 +3729,10 @@ Stated so a reviewer can check them:
 - Data-quality checks.
 - Search and Algolia, the sitemap, IndexNow and the recrawl queue.
 - The pair page, closest matches (§11.3) and the empty-pair template (§11.4).
+- The §13.7 reach line. A module's "N more pairs reachable via connectors" never inherits its
+  platform's reach. The catalogue lists the platform, not the module, so the number would
+  overstate. `reachable_pair_count` is computed from the module's own mappings, less its own
+  delivered partners (AECI-2407, the issue's open question, decided as recommended).
 
 ### 14.14 Legal impact and required text steps
 
@@ -3684,6 +3767,25 @@ This addendum's PR edits no legal or help content.
 - **No portal or public link to the help page.** The public product page has no help-link pattern to follow. The portal's `aec-vendor-docs-link` belongs on the Data tab, whose page AECI-2345 is still editing for §14.7b. Both are follow-ups.
 - **Named examples restored after seeding (AECI-2340, 2026-12-07).** AECI-2347 seeded the Procore and Autodesk Forma links, and production shows them. The sentences held back on 2026-12-03 are back, each checked against `/api/products/<slug>` first. The help page names Procore Quality & Safety and Autodesk Forma Takeoff as modules and "Through Procore" as a group title. `reading-an-integration-page`, `/methodology` and `editing-profile-and-products` say "such as a module of Procore". The help page's "Through" section gains a worked example: GCPay's integration with Procore matches Procore Project Financials on Change Orders and Invoices & Payments. It also gains a case that does not appear: DroneDeploy's integration with Procore moves only data Financials does not hold. No row count is stated, and neither Procore Pay nor Procore Analytics is named. `/docs/trust/how-ranking-works` is unchanged and stays at 1.3.
 
+**As built (AECI-2407, 2026-12-07).** Connector-delivered pairs join the lane.
+
+- **Verdict: `text`** (`docs/LEGAL_IMPACT_REVIEW.md` §2). The ranking page's **Through** bullet
+  states no order for the new "Via" groups. No input a plan buys decides membership: the family
+  link is AECi's, the data list is a Free-plan field, confirming flows is on every plan, and a
+  Sync Service adds pairs on any plan. A pair an endpoint vendor removed (§11e) is not live, so
+  it shows in no lane, and the Listing Accuracy Policy's "taken off the public site at once"
+  stays true. No agreement text changes.
+- **`/docs/trust/how-ranking-works` is version 1.4.** 1.3 is frozen by its hash. 1.4 adds one
+  sentence to the **Through** bullet: the connector groups come after the other rows, in the
+  order of the section's connector groups.
+- **Help text.** `extensions-and-modules` gains "Integrations a connector delivers" and a worked
+  example (Rivets Sync, QuickBooks Online and Procore Project Financials, shown on Procore
+  Resource Management under "Via Rivets Sync"). Its AECI-2406 bullet that said rows grouped
+  under "Via" are not listed under "Through" is removed, and the own-integration bullet states
+  the connector hide rule. `reading-an-integration-page` and `/methodology` gain one sentence
+  each. The vendor guide's "The data a product holds" names the connector in the preview and
+  warning lines.
+
 ### 14.15 Scope today and known data state
 
 - **Procore and its modules.** AECI-2347 names the modules and seeds their lists. Live since
@@ -3703,6 +3805,23 @@ This addendum's PR edits no legal or help content.
   Forma Build gets 360 Sync, filed on Forma Data Management. The rows with no public data
   objects reach no module, CDE Sync on Procore among them. Their data is a review-repo fix under
   AECI-2327.
+- **Connector-delivered pairs (AECI-2407, predicted from the public API on 2026-12-07).** 39
+  placements across 7 modules, by the new hide rule. None is hidden. The old rule would have
+  hidden 2, both on Autodesk Forma Build.
+
+  | Module | Pairs under "Through" | By connector |
+  |---|---|---|
+  | Procore Resource Management | 15 | Agave ERP Sync 8, Rivets Sync 4, Flexspring 2, SyncEzy 1 |
+  | Procore Project Financials | 6 | Zapier, Flexspring 2, PlusApps, Dropbox Sign, SyncEzy |
+  | Procore Quality & Safety | 3 | SyncEzy 2, ProjectReady WorkBridge 1 |
+  | Procore Project Management | 2 | Zapier, PlusApps |
+  | Procore Preconstruction | 0 | |
+  | Forma Data Management | 8 | Workato 3, and one each of five others |
+  | Autodesk Forma Build | 5 | Workato 2, and one each of three others |
+  | Autodesk Forma Takeoff | 0 | |
+
+  Agave's 8 pairs are filed on Project Financials today and show on Resource Management.
+  Chris ruled on 2026-12-07 that they move to the Procore platform record after this ships.
 - **An existing extension row for a future module converts in one push.** The payload drops the
   parent from `extensionOf` and sends it as `moduleOf`. The scoped extension delete runs before the
   module insert in the same batch, so the primary key never collides.
@@ -3722,7 +3841,7 @@ This addendum's PR edits no legal or help content.
 | §14.2, §14.15 | AECI-2347, `REVIEW - `: playbook and seed | review |
 | §14.2 (classification) | AECI-2349, `REVIEW - `: AI helper, later | review |
 | §14.8 step 3 (connector endpoint rows) | AECI-2406 | this |
-| §14.8 step 4 (connector-delivered pairs) | AECI-2407 | this |
+| §14.8 steps 4 and 7, §14.10 Via groups, §14.12(a) connector tag (connector-delivered pairs) | AECI-2407 | this |
 
 ### 14.17 Rulings on the questions this addendum raised
 

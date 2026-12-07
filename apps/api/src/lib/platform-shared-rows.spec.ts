@@ -113,7 +113,10 @@ describe('matchPlatformSharedRows', () => {
       via: connector,
     });
     const sharedPair = (id: string, connector: ProductLink) =>
-      ({ ...viaPair(id, PLATFORM, partner, connector), filed_on: PLATFORM }) as SharedIntegrationItem;
+      ({
+        ...viaPair(id, PLATFORM, partner, connector),
+        filed_on: PLATFORM,
+      }) as SharedIntegrationItem;
 
     it("is hidden by the module's own row to the same partner through the same connector", () => {
       const { shown, hidden } = matchPlatformSharedRows({

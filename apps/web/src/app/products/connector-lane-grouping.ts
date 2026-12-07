@@ -270,7 +270,8 @@ export function splitIntegrationLanes(
   options: SplitOptions = {},
 ): IntegrationLaneView {
   const keyPrefix = options.keyPrefix ?? '';
-  const collapseKey = options.collapseKey ?? ((_: ProductIntegrationItem, other: ProductLink) => other.slug);
+  const collapseKey =
+    options.collapseKey ?? ((_: ProductIntegrationItem, other: ProductLink) => other.slug);
   const direct: MutableRow[] = [];
   // Keyed by connector slug; `''` is §13.2(c)'s unnamed bucket.
   const groups = new Map<

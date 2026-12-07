@@ -584,7 +584,10 @@ describe('throughPlatformLanes (AECI-2407, ruled 2026-12-07)', () => {
     connector: ProductLink,
     filedOn: ProductLink,
     slugs: string[],
-  ) => ({ ...edge({ source: from, target: to, via: connector, data_object_slugs: slugs }), filed_on: filedOn });
+  ) => ({
+    ...edge({ source: from, target: to, via: connector, data_object_slugs: slugs }),
+    filed_on: filedOn,
+  });
   // Server order: partner name, then id.
   const items = [
     pair(costledger, platform, tally, platform, ['commitments']),
@@ -601,11 +604,7 @@ describe('throughPlatformLanes (AECI-2407, ruled 2026-12-07)', () => {
 
   it('groups pairs by connector as the Via lanes do: row count, then name', () => {
     expect(lane.via.map((g) => g.connector?.slug)).toEqual(['relaysync', 'tallybridge']);
-    expect(lane.via[0]!.rows.map((r) => r.other.slug)).toEqual([
-      'fieldsnap',
-      'sitecam',
-      'sitecam',
-    ]);
+    expect(lane.via[0]!.rows.map((r) => r.other.slug)).toEqual(['fieldsnap', 'sitecam', 'sitecam']);
     expect(lane.rowCount).toBe(5);
   });
 

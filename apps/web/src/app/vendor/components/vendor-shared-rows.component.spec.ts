@@ -79,7 +79,11 @@ describe('VendorSharedRows', () => {
       hidden: [
         {
           ...BLUEBEAM!,
-          via: { id: '00000000-0000-4000-8000-000000005314', slug: 'agave-erp-sync', name: 'Agave ERP Sync' },
+          via: {
+            id: '00000000-0000-4000-8000-000000005314',
+            slug: 'agave-erp-sync',
+            name: 'Agave ERP Sync',
+          },
           hidden_by_integration_id: '00000000-0000-4000-8000-000000005320',
         },
       ],

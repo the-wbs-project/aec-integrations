@@ -1392,9 +1392,13 @@ async function seedThrough(db: Db, world: World, renameLast = false) {
   await db.insert(productDataObjects).values({ productId: u(11), dataObjectId: u(71) });
   // AECI-2407: the odd partners' rows are connector-delivered pairs, so the lane's one
   // order runs across both tables. A connector the paid worlds never touch.
-  await db
-    .insert(products)
-    .values({ id: u(12), slug: 'relay', name: 'Relay', productRole: 'connector', promotionStatus: 'promoted' });
+  await db.insert(products).values({
+    id: u(12),
+    slug: 'relay',
+    name: 'Relay',
+    productRole: 'connector',
+    promotionStatus: 'promoted',
+  });
   for (const n of Object.keys(RELATED_NAME).map(Number)) {
     if (n % 2 === 1) {
       await db.insert(connectorEvidencedPairs).values({

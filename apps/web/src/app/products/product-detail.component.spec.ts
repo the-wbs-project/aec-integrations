@@ -2996,7 +2996,9 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
         '/products/keystone-financials/integrations/sitecam',
       ]);
       expect(
-        relayCards[1]!.querySelector('[data-testid="integration-card-filed-on"]')!.textContent!.trim(),
+        relayCards[1]!
+          .querySelector('[data-testid="integration-card-filed-on"]')!
+          .textContent!.trim(),
       ).toBe('On Keystone Financials');
       // The group links its connector, as a Via lane does.
       expect(groups(el)[0]!.querySelector('a[href="/products/relaysync"]')).not.toBeNull();
