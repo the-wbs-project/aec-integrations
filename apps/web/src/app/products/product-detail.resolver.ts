@@ -31,7 +31,7 @@ import {
 } from '../core/meta.helpers';
 
 import { connectorMetaDescription } from './connector-kind-labels';
-import { routeIntegrationLane } from './connector-lane-grouping';
+import { routeIntegrationLane } from './integration-lane-route';
 import { connectedProductCount } from './powered-hub-grouping';
 
 /**
