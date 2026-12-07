@@ -87,7 +87,7 @@ async function mount(url: string) {
 const tabTexts = (el: HTMLElement) =>
   [...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent?.replace(/\s+/g, ' ').trim());
 const statusText = (el: HTMLElement) =>
-  el.querySelector('#search-tabpanel p[role="status"]')?.textContent?.trim() ?? '';
+  el.querySelector('[data-testid="search-status"]')?.textContent?.trim() ?? '';
 
 describe('/search before the seeded query answers (AECI-1796)', () => {
   afterEach(() => {
@@ -105,6 +105,9 @@ describe('/search before the seeded query answers (AECI-1796)', () => {
     }
     expect(tabTexts(el)).toEqual(['Products', 'Vendors']);
     expect(statusText(el)).toBe('');
+    // AECI-1858: the count arrives in the region that was already mounted.
+    const region = el.querySelector('[data-testid="search-status"]');
+    expect(region?.getAttribute('role')).toBe('status');
 
     release();
     for (let i = 0; i < 10; i++) {
@@ -113,5 +116,6 @@ describe('/search before the seeded query answers (AECI-1796)', () => {
     }
     expect(tabTexts(el)).toEqual(['Products 106', 'Vendors 28']);
     expect(statusText(el)).toBe('106 results');
+    expect(el.querySelector('[data-testid="search-status"]')).toBe(region);
   });
 });

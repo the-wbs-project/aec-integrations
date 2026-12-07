@@ -724,6 +724,26 @@ describe('ReviewQueue', () => {
       expect(findButton(el, 'Ban reviewer')).toBeTruthy();
     });
 
+    // AECI-1858: the banner is inserted with its text in place, so it is not a live
+    // region. The queue's always-mounted region says it with the rejection.
+    it('announces the banner through the queue live region that was already mounted', async () => {
+      const api = makeApiMock();
+      api.moderate.mockResolvedValueOnce(repeatOffenderEnvelope('a', PROMPT));
+      const { el, fixture } = await setup(api);
+      const region = el.querySelector('p.sr-only[role="status"]');
+      expect(region?.textContent?.trim()).toBe('');
+
+      await rejectWithReason(el, fixture, 'Alpha', 'Coordinated spam.');
+
+      expect(el.querySelector('p.sr-only[role="status"]')).toBe(region);
+      expect(region?.textContent?.trim()).toBe(
+        'Review rejected. Consider a ban. amy@example.test now has 3 rejected reviews.',
+      );
+      const banner = findButton(el, 'Ban reviewer')!.closest('div.mt-6');
+      expect(banner?.closest('[role="status"]')).toBeNull();
+      expect(banner?.querySelector('[role="status"]')).toBeNull();
+    });
+
     it('does not surface the banner on an ordinary rejection', async () => {
       const { el, fixture } = await setup(); // default moderate → repeat_offender: null
       await rejectWithReason(el, fixture, 'Alpha', 'Off-topic.');

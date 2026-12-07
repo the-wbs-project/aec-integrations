@@ -88,13 +88,12 @@
 
   <!-- AECI-218: advisory "consider a ban" notice — appears after a reviewer's 3rd+
        rejection. The rejected row is already gone, so the notice (not the row) is
-       where the admin acts. -->
+       where the admin acts. Not a live region: it is inserted with its text in place,
+       which a screen reader does not announce, so the reject's announcement in the
+       region above carries it (AECI-1858). It stays readable, because its buttons
+       need its words. -->
   @if (repeatOffenderPrompt(); as p) {
-  <div
-    role="status"
-    [class]="noticeClass"
-    class="mt-6 flex flex-wrap items-center justify-between gap-4"
-  >
+  <div [class]="noticeClass" class="mt-6 flex flex-wrap items-center justify-between gap-4">
     <p>
       <span class="font-semibold" i18n="@@admin.reviews.ban.prompt.lead">Consider a ban.</span>
       <span i18n="@@admin.reviews.ban.prompt.detail"

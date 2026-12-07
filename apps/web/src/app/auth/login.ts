@@ -4,6 +4,7 @@ import {
   ElementRef,
   Injector,
   afterNextRender,
+  computed,
   inject,
   signal,
   viewChild,
@@ -195,6 +196,20 @@ export class LoginPage {
    * SSR and for anyone with no session cookie, so the form is the default.
    */
   protected readonly resuming = signal(false);
+
+  /** The restoring panel's sentence. One definition, drawn twice: visible but
+   *  hidden from assistive tech in the panel, and spoken by the always-mounted
+   *  live region through {@link resumeStatus} (AECI-1858). */
+  protected readonly resumingMessage = $localize`:@@auth.login.resuming.body:One moment. We're picking up where you left off.`;
+
+  /** The resume's live region text: empty until the resume starts, so the region
+   *  exists before its text arrives and a screen reader announces it. */
+  protected readonly resumeStatus = computed(() => (this.resuming() ? this.resumingMessage : ''));
+
+  /** The "temporarily unavailable" notice's box. The always-mounted region wears
+   *  it only while the notice shows, and is `sr-only` otherwise. */
+  protected readonly unavailableClass =
+    'mt-6 rounded-control border bg-(--surface-sunken) px-4 py-3 text-t-14 font-semibold text-(--text-primary)';
 
   private readonly model = signal({ email: '' });
 

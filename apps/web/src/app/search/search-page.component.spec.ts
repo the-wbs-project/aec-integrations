@@ -249,6 +249,81 @@ describe('SearchPage shell', () => {
     expect(el.querySelector('[role="tablist"]')).toBeNull();
   });
 
+  // AECI-1858: one live region, mounted from the first render, whose text changes.
+  it('keeps one status region mounted from loading through to the unavailable notice', async () => {
+    setConfigPresent();
+    let failEngine!: (error: unknown) => void;
+    const enginePromise = new Promise<SearchEngine>((_resolve, reject) => {
+      failEngine = reject;
+    });
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'search', component: SearchPage }]),
+        { provide: SEARCH_ENGINE_FACTORY, useValue: () => enginePromise },
+      ],
+    });
+    await TestBed.inject(Router).navigateByUrl('/search');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fixture = TestBed.createComponent(SearchPage);
+    fixture.detectChanges();
+    await tick();
+    const el = fixture.nativeElement as HTMLElement;
+
+    const region = el.querySelector('[data-testid="search-status"]');
+    expect(region?.getAttribute('role')).toBe('status');
+    expect(region?.getAttribute('aria-busy')).toBe('true');
+    expect(region?.textContent?.trim()).toBe('Loading search…');
+
+    failEngine(new Error('boom'));
+    await tick();
+    fixture.detectChanges();
+
+    const after = el.querySelector('[data-testid="search-status"]');
+    expect(after).toBe(region);
+    expect(after?.hasAttribute('aria-busy')).toBe(false);
+    expect(after?.textContent?.trim()).toBe(
+      'Search is temporarily unavailable. Please try again later, or browse the directory by category.',
+    );
+    // The visible notice is hidden from assistive tech, so nothing is read twice.
+    const notice = [...el.querySelectorAll('[aria-hidden="true"]')].find((n) =>
+      n.textContent?.includes('Search is temporarily unavailable.'),
+    );
+    expect(notice).toBeDefined();
+    expect(el.querySelectorAll('[slot="grid"] [role="status"]')).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it('clears the loading text in the same region once the controller mounts', async () => {
+    setConfigPresent();
+    const engine = makeFakeEngine();
+    let resolveEngine!: (e: SearchEngine) => void;
+    const enginePromise = new Promise<SearchEngine>((resolve) => {
+      resolveEngine = resolve;
+    });
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([{ path: 'search', component: SearchPage }]),
+        { provide: SEARCH_ENGINE_FACTORY, useValue: () => enginePromise },
+      ],
+    });
+    await TestBed.inject(Router).navigateByUrl('/search');
+    const fixture = TestBed.createComponent(SearchPage);
+    fixture.detectChanges();
+    await tick();
+    const el = fixture.nativeElement as HTMLElement;
+    const region = el.querySelector('[data-testid="search-status"]');
+    expect(region?.textContent?.trim()).toBe('Loading search…');
+
+    resolveEngine(engine);
+    await tick();
+    fixture.detectChanges();
+
+    const after = el.querySelector('[data-testid="search-status"]');
+    expect(after).toBe(region);
+    // Silent until the current query answers (AECI-1796).
+    expect(after?.textContent?.trim()).toBe('');
+  });
+
   it('selecting a tab updates aria-selected and the ?tab= URL', async () => {
     setConfigPresent();
     const router = setup();

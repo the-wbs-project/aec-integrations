@@ -686,10 +686,14 @@ export class ReviewQueue {
     try {
       const res = await this.api.moderate(id, { action: 'reject', rejection_reason: reason });
       this.rejectingId.set(null);
-      this.onModerated(id, $localize`:@@admin.reviews.announce.rejected:Review rejected.`);
+      const rejected = $localize`:@@admin.reviews.announce.rejected:Review rejected.`;
+      const prompt = res.repeat_offender;
       // AECI-218: surface the advisory "consider a ban" banner when this
       // rejection was the reviewer's 3rd+ (the API decides; null otherwise).
-      this.repeatOffenderPrompt.set(res.repeat_offender);
+      // AECI-1858: the banner is inserted already filled, which a screen reader does
+      // not announce, so the queue's one live region says it with the rejection.
+      this.onModerated(id, prompt ? `${rejected} ${this.banPromptAnnouncement(prompt)}` : rejected);
+      this.repeatOffenderPrompt.set(prompt);
     } catch (err) {
       this.onModerateError(id, err);
     } finally {
@@ -868,6 +872,13 @@ export class ReviewQueue {
   }
 
   // ── AECI-218 ban actions ───────────────────────────────────────────────────
+
+  /** The "consider a ban" banner as one sentence for the live region (AECI-1858). */
+  private banPromptAnnouncement(prompt: RepeatOffenderPrompt): string {
+    const name = prompt.reviewer_email ?? this.fallbackReviewerName;
+    const count = prompt.rejected_count;
+    return $localize`:@@admin.reviews.ban.prompt.announce:Consider a ban. ${name}:NAME: now has ${count}:COUNT: rejected reviews.`;
+  }
 
   /** Dismiss the repeat-offender banner without banning. */
   protected dismissPrompt(): void {

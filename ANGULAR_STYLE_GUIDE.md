@@ -457,6 +457,7 @@ Lint: 🟡 review-only. The e2e is the enforcement.
 - Spartan brain primitives give you a11y for free — don't break their built-in semantics.
 - Run axe-core against any new surface before pushing.
 - The template a11y lint config (`angular.configs.templateAccessibility`) is on in `apps/web`. Lint: ✅ `alt-text`, `click-events-have-key-events`, `interactive-supports-focus`, `label-has-associated-control`, `mouse-events-have-key-events`, `role-has-required-aria`, `table-scope`, `valid-aria`.
+- **A live region is mounted before its text arrives** (AECI-1858). Screen readers do not announce a `role="status"` inserted with its text already in place, so never put one inside an `@if` with its message. Keep the region mounted and empty, then change its text. Either the region is the visible copy (sr-only or unstyled while empty), or it is an sr-only region and the visible copy carries `aria-hidden="true"`. In the vendor portal, announce through `VendorPortalAnnouncer` (`vendor/vendor-announcer.ts`), except inside a modal dialog, which hides it. Cover it with a spec that holds the region before the change and asserts the same node's text after it. Lint: 🟡 review-only.
 - Detailed checklist: `docs/CODE_REVIEW_CHECKLIST.md` "Accessibility" section.
 
 ---

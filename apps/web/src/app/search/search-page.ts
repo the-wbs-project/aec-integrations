@@ -325,19 +325,33 @@ const URL_SYNC_DEBOUNCE_MS = 350;
       }
 
       <div slot="grid">
+        <!--
+          The results area's one live region (AECI-1858). Mounted in the SSR HTML and
+          never re-created, so each state reaches a screen reader as a text change in a
+          region it already watches: loading, then the result count, or the unavailable
+          notice. A region inserted with its text in place is not announced, which is
+          what the separate loading, results and unavailable regions used to be.
+        -->
+        <p
+          class="sr-only"
+          role="status"
+          aria-live="polite"
+          [attr.aria-busy]="resultsLoading() ? 'true' : null"
+          data-testid="search-status"
+        >
+          {{ searchStatus() }}
+        </p>
         @if (degraded()) {
+          <!-- Visible only. The live region above says it aloud. -->
           <div
             class="rounded-panel border border-(--border-default) bg-(--surface-raised) px-6 py-12 text-center"
-            role="status"
+            aria-hidden="true"
           >
-            <p
-              class="text-base font-semibold text-(--text-primary)"
-              i18n="@@search.unavailable.title"
-            >
-              Search is temporarily unavailable.
+            <p class="text-base font-semibold text-(--text-primary)">
+              {{ unavailableTitle }}
             </p>
-            <p class="mt-2 text-sm text-(--text-secondary)" i18n="@@search.unavailable.body">
-              Please try again later, or browse the directory by category.
+            <p class="mt-2 text-sm text-(--text-secondary)">
+              {{ unavailableBody }}
             </p>
           </div>
         } @else {
@@ -370,9 +384,6 @@ const URL_SYNC_DEBOUNCE_MS = 350;
 
             <div>
               @if (view(); as ctrl) {
-                <p class="sr-only" role="status" aria-live="polite">
-                  {{ resultsStatus() }}
-                </p>
                 @if (ctrl.ready()) {
                   @switch (activeTab()) {
                     @case ('products') {
@@ -499,17 +510,13 @@ const URL_SYNC_DEBOUNCE_MS = 350;
                   <!-- The first search failed: nothing will replace the skeleton. -->
                   <ng-container [ngTemplateOutlet]="errorState" />
                 } @else {
-                  <!-- Mounted, first response pending: reserve space (no aria-busy;
-                       the controller-null branch below owns the live-region). -->
+                  <!-- Mounted, first response pending: reserve space. -->
                   <ng-container [ngTemplateOutlet]="resultsSkeleton" />
                 }
               } @else {
                 <!-- SSR + pre-mount. Ships the skeleton in the initial HTML so the
                      height is reserved from first paint and the page is already
-                     scrollable. sr-only status carries the busy state for AT. -->
-                <p class="sr-only" role="status" aria-busy="true" i18n="@@search.loading">
-                  Loading search…
-                </p>
+                     scrollable. The live region above carries the busy state for AT. -->
                 <ng-container [ngTemplateOutlet]="resultsSkeleton" />
               }
             </div>
@@ -779,6 +786,26 @@ export class SearchPage implements OnDestroy {
   protected readonly skeletonCards = [0, 1, 2, 3, 4, 5];
   protected readonly skeletonFacetGroups = [0, 1, 2, 3];
   protected readonly skeletonFacetRows = [0, 1, 2, 3];
+
+  /** The unavailable notice. One definition each, drawn twice: visible but hidden
+   *  from assistive tech in the notice, and spoken by the live region (AECI-1858). */
+  protected readonly unavailableTitle = $localize`:@@search.unavailable.title:Search is temporarily unavailable.`;
+  protected readonly unavailableBody = $localize`:@@search.unavailable.body:Please try again later, or browse the directory by category.`;
+
+  /** True before the controller (or restored rows) mount: the SSR shell and the SDK
+   *  load. The live region is busy then, as the old loading region was. */
+  protected readonly resultsLoading = computed(() => !this.degraded() && !this.view());
+
+  /**
+   * The results area's live region text (AECI-1858). One always-mounted region, so
+   * every state is a change of text: "Loading search…" before the controller, the
+   * result count once the current query answers, or the unavailable notice.
+   */
+  protected readonly searchStatus = computed(() => {
+    if (this.degraded()) return `${this.unavailableTitle} ${this.unavailableBody}`;
+    if (!this.view()) return $localize`:@@search.loading:Loading search…`;
+    return this.resultsStatus();
+  });
 
   protected readonly resultsStatus = computed(() => {
     const ctrl = this.view();
