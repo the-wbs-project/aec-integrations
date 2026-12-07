@@ -22,12 +22,18 @@ import { describe, expect, it } from 'vitest';
 import {
   LABEL_GAP_PX,
   LABEL_TIERS,
+  VALUE_AXIS_PX,
+  VALUE_LABEL_PX,
+  VALUE_LABEL_TIERS,
   buildTimeAxis,
   categoryLabels,
   clampedCentrePx,
   fittingLabels,
+  fittingValueTicks,
   labelWidthPx,
+  valueLabels,
   type TimeAxisOptions,
+  type ValueLabel,
 } from './axis';
 import type { ChartBox } from './geometry';
 
@@ -420,5 +426,120 @@ describe('categoryLabels (AECI-2091)', () => {
     const half = labelWidthPx('1 Dec') / 2;
     expect(first.left.startsWith(`clamp(${half}px, `)).toBe(true);
     expect(first.left.endsWith(`%, calc(100% - ${half}px))`)).toBe(true);
+  });
+});
+
+// ─── AECI-2386 ───────────────────────────────────────────────────────────────
+
+/** A one-series chart axis whose data max is `max`, in the charts' real box. */
+function valueAxis(max: number) {
+  return buildTimeAxis({ box: CHART_BOX, count: 3, series: [[0, max / 2, max]], stacked: false });
+}
+
+/** Rendered px of each tick in a chart grid `gridPx` wide, zero first. */
+function tickPx(ticks: readonly { y: number }[], gridPx: number): number[] {
+  return ticks.map((tick) => tick.y * ((gridPx - VALUE_AXIS_PX) / CHART_BOX.width));
+}
+
+/** The labels of `labels` that show in `tier`, as indices. */
+function shownIn(labels: readonly ValueLabel[], tier: { hide: string }): number[] {
+  return labels.flatMap((label, i) => (label.hide.split(' ').includes(tier.hide) ? [] : [i]));
+}
+
+/** Data maxes that cover every tick count `niceTicks` returns here, 4 to 8. */
+const MAXES = [0.5, 1, 1.21, 3, 7, 17, 99, 151, 316, 999, 1150, 1200, 4321, 99_999];
+
+describe('fittingValueTicks (AECI-2386)', () => {
+  it('keeps every label when they are at least a line box apart', () => {
+    expect(fittingValueTicks([120, 100, 80, 60, 40, 20, 0])).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  });
+
+  it('keeps every other label, zero and the top, when seven ticks are crowded', () => {
+    // The issue's case: 0 to 1,200 in steps of 200, about 11px apart on a phone.
+    expect(fittingValueTicks([66, 55, 44, 33, 22, 11, 0])).toEqual([0, 2, 4, 6]);
+  });
+
+  it('keeps zero and the top for an even count, dropping the tick just below the top', () => {
+    // 0 to 1,000 in steps of 200 keeps 0, 400 and 1,000. 800 is one step under the top.
+    expect(fittingValueTicks([60, 48, 36, 24, 12, 0])).toEqual([0, 2, 5]);
+  });
+
+  it('falls back to the top label alone when zero and the top do not fit', () => {
+    expect(fittingValueTicks([10, 5, 0])).toEqual([2]);
+  });
+
+  it('keeps a lone tick and returns nothing for no ticks', () => {
+    expect(fittingValueTicks([0])).toEqual([0]);
+    expect(fittingValueTicks([])).toEqual([]);
+  });
+});
+
+describe('valueLabels (AECI-2386)', () => {
+  it('keeps the tick values and positions, in order', () => {
+    const axis = valueAxis(1150);
+    expect(valueLabels(axis).map(({ value, pct }) => ({ value, pct }))).toEqual(
+      axis.ticks.map(({ value, pct }) => ({ value, pct })),
+    );
+  });
+
+  it('hides a label only in the tiers where it does not fit', () => {
+    for (const max of MAXES) {
+      const axis = valueAxis(max);
+      const labels = valueLabels(axis);
+      for (const tier of VALUE_LABEL_TIERS) {
+        expect(shownIn(labels, tier)).toEqual(fittingValueTicks(tickPx(axis.ticks, tier.minPx)));
+      }
+    }
+  });
+
+  it('never leaves two shown labels closer than a line box, at any tier width', () => {
+    for (const max of MAXES) {
+      const axis = valueAxis(max);
+      const labels = valueLabels(axis);
+      for (const tier of VALUE_LABEL_TIERS) {
+        const px = tickPx(axis.ticks, tier.minPx);
+        const shown = shownIn(labels, tier);
+        for (let j = 1; j < shown.length; j++) {
+          expect(px[shown[j - 1]!]! - px[shown[j]!]!).toBeGreaterThanOrEqual(VALUE_LABEL_PX);
+        }
+      }
+    }
+  });
+
+  it('shows zero and the top label at every tier', () => {
+    for (const max of MAXES) {
+      const labels = valueLabels(valueAxis(max));
+      expect(labels[0]!.hide).toBe('');
+      expect(labels.at(-1)!.hide).toBe('');
+    }
+  });
+
+  it('shows every label on a desktop-width chart, for every tick count', () => {
+    const widest = VALUE_LABEL_TIERS.at(-1)!;
+    const counts = new Set<number>();
+    for (const max of MAXES) {
+      const labels = valueLabels(valueAxis(max));
+      counts.add(labels.length);
+      expect(shownIn(labels, widest)).toEqual(labels.map((_, i) => i));
+    }
+    expect([...counts].sort((a, b) => a - b)).toEqual([4, 5, 6, 7, 8]);
+  });
+
+  it('hides every other label of the 0 to 1,200 axis on a 390px phone', () => {
+    // At a 390px viewport the chart grid is about 292px wide: the 18rem tier.
+    const labels = valueLabels(valueAxis(1150));
+    expect(labels.map((l) => l.value)).toEqual([0, 200, 400, 600, 800, 1000, 1200]);
+    const phone = VALUE_LABEL_TIERS.find((tier) => tier.minPx === 288)!;
+    expect(shownIn(labels, phone).map((i) => labels[i]!.value)).toEqual([0, 400, 800, 1200]);
+  });
+
+  it('gives an axis with no extent no NaN classes', () => {
+    const flat = buildTimeAxis({
+      box: { width: 0, height: 0, padding: CHART_BOX.padding },
+      count: 3,
+      series: [[1, 2, 3]],
+      stacked: false,
+    });
+    for (const label of valueLabels(flat)) expect(label.hide).not.toContain('NaN');
   });
 });
