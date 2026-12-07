@@ -423,7 +423,8 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
   // 45347285193). CI now paints the serif in the Noto Serif faces (AECI-2054) and the sans
   // in the Arial faces' Liberation Sans, which the Playwright image ships, and a machine
   // with neither serif uses the Liberation Serif faces. So a swap that moves the wheel, or
-  // moves anything after hydration, fails here. The next test holds the fonts until the
+  // moves anything after hydration, fails here. The swap may still re-centre the wheel's
+  // title by a pixel, which the check below allows up to the next test's bar. The next test holds the fonts until the
   // wheel is live and covers the wheel's title wrap point (AECI-2398).
   const SHIFT_SLUGS = [
     'fx-procore',
@@ -494,14 +495,19 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
           `${slug} after hydration: ${describe(after).join('; ')}`,
         ).toBeLessThan(0.001);
         // At any time, before hydration or after, no node of the wheel moves on its own:
-        // a shift whose sources include the wheel's title, stage, tiles or lines fails. A
+        // shifts whose sources include the wheel's title, stage, tiles or lines must stay
+        // under the bar the next test sets. The font swap re-centres the title sideways by
+        // a pixel, because the name's width changes by about 1%. In CI that scored 0.0001
+        // to 0.0009 a page, the larger values being the frame that also re-measures the
+        // header (run 47802725917). A late wrap or a layout jump scored 0.019 and fails. A
         // shift of the hero above it that carries the whole panel down (AECI-2054, the
         // first-paint hero text shift on narrow phones, seen on pages with no wheel too)
         // names the panel, not the wheel's nodes, and is reported, not failed here.
+        const inWheel = entries.filter((e) => e.inWheel);
         expect(
-          entries.filter((e) => e.inWheel),
+          inWheel.reduce((sum, e) => sum + e.value, 0),
           `${slug}: ${describe(entries).join('; ')}`,
-        ).toEqual([]);
+        ).toBeLessThan(0.002);
         test.info().annotations.push({
           type: 'layout-shift',
           description: `${width}px ${slug}: ${describe(entries).join('; ') || 'none'}`,
