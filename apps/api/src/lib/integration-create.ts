@@ -17,6 +17,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { products, productVendors } from '../db/schema';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
+import { visibleProductWhere } from './listing-visibility';
 import { findStrongMatches, type StrongMatchRow } from './integration-twins';
 import type { PortalNotificationId } from './notifications/registry';
 
@@ -86,7 +87,12 @@ export function createNotificationAudit(
 }
 
 /** Is this a promoted product, and (when `vendorId` is given) one that vendor
- *  holds? `false` for both misses, which both callers answer with the same 404. */
+ *  holds? `false` for both misses, which both callers answer with the same 404.
+ *
+ *  A counterpart (no `vendorId`) must also be on the public site (AECI-2415). A
+ *  hidden product answers like a missing one, so the 404 does not reveal that it
+ *  exists and no edge is attached to it. The vendor's own product is not checked:
+ *  a hidden company's portal keeps working (ADR 0052). */
 export async function visibleProduct(
   db: Db,
   productId: string,
@@ -107,7 +113,13 @@ export async function visibleProduct(
   const hit = await db
     .select({ id: products.id })
     .from(products)
-    .where(and(eq(products.id, productId), eq(products.promotionStatus, 'promoted')))
+    .where(
+      and(
+        eq(products.id, productId),
+        eq(products.promotionStatus, 'promoted'),
+        visibleProductWhere,
+      ),
+    )
     .limit(1);
   return hit.length > 0;
 }

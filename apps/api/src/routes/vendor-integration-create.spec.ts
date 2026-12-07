@@ -340,6 +340,30 @@ describe('POST /api/vendor/integrations — refusals', () => {
     expect(await t.db.select().from(auditLog)).toHaveLength(0);
   });
 
+  it('404s a hidden counterpart like a missing one, and creates nothing (AECI-2415)', async () => {
+    await t.db
+      .update(products)
+      .set({ hiddenAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(products.id, P_OTHER));
+    const hidden = await create(AUTH_A, valid());
+    const unknown = await create(AUTH_A, valid({ counterpart_product_id: uuid(999) }));
+    expect(hidden.status).toBe(404);
+    expect(unknown.status).toBe(404);
+    expect(hidden.body.error.code).toBe(unknown.body.error.code);
+    expect(hidden.body.error.details.resource).toBe(unknown.body.error.details.resource);
+    expect(await t.db.select().from(integrations)).toHaveLength(0);
+    expect(await t.db.select().from(auditLog)).toHaveLength(0);
+  });
+
+  it('still takes the caller’s own hidden product, so a hidden company’s portal works (ADR 0052)', async () => {
+    await t.db
+      .update(products)
+      .set({ hiddenAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(products.id, P_OWN));
+    const res = await create(AUTH_A, valid());
+    expect(res.status).toBe(201);
+  });
+
   it('400s equal endpoints, a missing required field and any key it does not know', async () => {
     expect((await create(AUTH_A, valid({ counterpart_product_id: P_OWN }))).status).toBe(400);
     expect((await create(AUTH_A, valid({ name: '  ' }))).status).toBe(400);
