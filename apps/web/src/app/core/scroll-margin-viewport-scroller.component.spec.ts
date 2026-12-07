@@ -336,6 +336,23 @@ describe('ScrollMarginViewportScroller', () => {
       expect(scroller.getScrollPosition()).toEqual([0, 7]);
     });
 
+    it('is where the router scrolls when it skips that Back as the same URL', async () => {
+      // No NavigationStart for Back: the router only scrolls to the top.
+      const { scroller, popstate, jumpTo, scrollTo } = stub({ scrollY: 300 });
+
+      jumpTo(601);
+      popstate('#integrations');
+      expect(await navigationStart(scroller)).toEqual([0, 300]);
+
+      jumpTo(310);
+      popstate('', { navigationId: 1 });
+      scroller.scrollToPosition([0, 0]);
+
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ left: 0, top: 300 }));
+      scroller.scrollToPosition([0, 0]);
+      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ left: 0, top: 0 }));
+    });
+
     it('is the live position on Back or Forward, which carry the router state', async () => {
       // Forward must later restore the section, so Back saves where the page is.
       const { scroller, popstate, jumpTo } = stub({ scrollY: 601 });

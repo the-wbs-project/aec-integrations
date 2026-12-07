@@ -242,11 +242,11 @@
                 // not named in `index.csr.html`.
                 //
                 // AECI-1849 raised the line to 826kB on 2026-12-07. `ng build`
-                // measured 824.66 kB at `2e77996e`, and 825.18 kB with this change,
-                // 183 bytes over. The growth is the eager scroller code that keeps
+                // measured 824.66 kB at `2e77996e`, and 825.47 kB with this change,
+                // 470 bytes over. The growth is the eager scroller code that keeps
                 // Back after a section jump on the reader's place
                 // (`scroll-margin-viewport-scroller.ts`, `in-page-smooth-scroll.ts`,
-                // about 520 bytes). Both are root providers, so they must be eager.
+                // about 810 bytes). Both are root providers, so they must be eager.
                 // The zod check above passed: the chunk with `ZodBase64URL` is
                 // not named in `index.csr.html`.
                 {

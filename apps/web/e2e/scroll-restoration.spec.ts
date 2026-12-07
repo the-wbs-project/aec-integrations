@@ -1606,7 +1606,9 @@ test.describe('a router scroll during a smooth in-page jump stays instant', () =
 //   `ScrollMarginViewportScroller` now hands it the position from before the jump.
 // - Back pressed mid-glide: the router restored the top, then the glide ran on and
 //   left the page mid-jump (46 to 89px). `InPageSmoothScroll` now cancels the glide
-//   at Back's NavigationStart, as it does for a route change (AECI-1907).
+//   at Back's popstate and NavigationStart, as it does for a route change (AECI-1907).
+//   Back in the glide's first frames is skipped by the router as the same URL, and
+//   the scroller then returns the reader to the position from before the jump.
 test.describe('Back after a section-nav jump returns to where the reader was (AECI-1849)', () => {
   /** Waits in the page until the URL has no fragment, then for the scroll to hold still. */
   async function backLandsAt(page: Page, path: string): Promise<number> {

@@ -238,6 +238,31 @@ describe('InPageSmoothScroll', () => {
       scrollTo.mockRestore();
     });
 
+    it('Back the router skips as the same URL: its popstate stops the glide', () => {
+      // Back in the glide's first frames, before the jump's own navigation ended.
+      configure().start();
+      const scrollTo = vi.spyOn(view, 'scrollTo').mockImplementation(() => undefined);
+      click(link());
+
+      view.dispatchEvent(new PopStateEvent('popstate', { state: { navigationId: 1 } }));
+
+      expect(armed()).toBe(false);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      scrollTo.mockRestore();
+    });
+
+    it("the jump's own popstate, with no history state: leaves the glide alone", () => {
+      configure().start();
+      const scrollTo = vi.spyOn(view, 'scrollTo').mockImplementation(() => undefined);
+      click(link());
+
+      view.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+
+      expect(armed()).toBe(true);
+      expect(scrollTo).not.toHaveBeenCalled();
+      scrollTo.mockRestore();
+    });
+
     it("the jump's own popstate, which carries no restored state: leaves the glide alone", () => {
       configure().start();
       const scrollTo = vi.spyOn(view, 'scrollTo').mockImplementation(() => undefined);

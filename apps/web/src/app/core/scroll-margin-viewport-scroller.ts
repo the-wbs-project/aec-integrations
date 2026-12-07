@@ -59,8 +59,11 @@
  * only after the jump's `NavigationEnd`. Back pressed before then cancels the
  * jump's navigation, so the router saves again for the entry the reader left. That
  * save gets the same position, for the reads of its one `NavigationStart` dispatch
- * (`RouterScroller` and `PreStableScrollReset` both read there). A glide still
- * running when Back comes is stopped by `InPageSmoothScroll`, not here.
+ * (`RouterScroller` and `PreStableScrollReset` both read there). The router may
+ * instead skip that Back as the same URL, since the jump's navigation never
+ * committed its URL. It then scrolls to the top, so `scrollToPosition` puts the
+ * reader back at the position from before the jump. A glide still running when
+ * Back comes is stopped by `InPageSmoothScroll`, not here.
  *
  * Everything except `scrollToAnchor` mirrors `BrowserViewportScroller` exactly,
  * including the post-scroll `focus({ preventScroll: true })`. Two deliberate
@@ -159,6 +162,12 @@ export class ScrollMarginViewportScroller extends ViewportScroller {
   }
 
   scrollToPosition(position: [number, number], options?: ScrollOptions): void {
+    // A Back the router skipped before the jump's navigation ended (see the class doc).
+    const preJump = this.preJump;
+    if (preJump?.once && Date.now() - preJump.at < NATIVE_FRAGMENT_WINDOW_MS) {
+      position = preJump.position;
+    }
+    this.preJump = null;
     this.window.scrollTo({ ...options, left: position[0], top: position[1] });
   }
 

@@ -72,7 +72,10 @@
  * the position the reader left, and the glide then ran on and left the page
  * mid-jump (measured: 46 to 89px). A `NavigationStart` that carries
  * `restoredState` is a traversal, so it cancels the glide the same way. The jump's
- * own `popstate` is a new entry with no state, so it never carries one.
+ * own `popstate` is a new entry with no state, so it never carries one. A Back
+ * pressed in the glide's first frames can start no navigation at all: the jump's
+ * own navigation has not ended, so the router still holds this URL and skips Back
+ * as the same URL. So a `popstate` that carries history state cancels it too.
  *
  * Browser-only (a no-op on the server) and started once from the root component.
  * The listener is added in code, not in a template, so Angular's event replay
@@ -129,6 +132,11 @@ export class InPageSmoothScroll {
     if (this.document.documentElement.classList.contains(SMOOTH_SCROLL_CLASS)) return;
 
     this.document.addEventListener('click', this.onClick);
+    const view = this.document.defaultView;
+    const onPopState = (event: PopStateEvent) => {
+      if (this.armed && event.state != null) this.cancel();
+    };
+    view?.addEventListener('popstate', onPopState);
     // AECI-1907: a navigation to another page cancels a jump still in flight.
     // AECI-1849: so does Back or Forward, even to this same page.
     const navigations = this.router.events.subscribe((event) => {
@@ -142,6 +150,7 @@ export class InPageSmoothScroll {
     });
     this.destroyRef.onDestroy(() => {
       this.document.removeEventListener('click', this.onClick);
+      view?.removeEventListener('popstate', onPopState);
       navigations.unsubscribe();
       this.disarm();
     });
