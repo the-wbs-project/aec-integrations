@@ -46,7 +46,12 @@ import {
   type Bindings,
   type SsrRenderer,
 } from './server-runtime';
-import { CONTENT_SECURITY_POLICY, PERMISSIONS_POLICY, REFERRER_POLICY } from './server/seo-headers';
+import {
+  CONTENT_SECURITY_POLICY,
+  CROSS_ORIGIN_OPENER_POLICY,
+  PERMISSIONS_POLICY,
+  REFERRER_POLICY,
+} from './server/seo-headers';
 
 // ─── Test fixtures ─────────────────────────────────────────────────────────
 
@@ -1631,6 +1636,7 @@ describe('createApp security headers on every SSR render (AECI-1478)', () => {
     expect(res.headers.get('content-security-policy')).toBe(CONTENT_SECURITY_POLICY);
     expect(res.headers.get('referrer-policy')).toBe(REFERRER_POLICY);
     expect(res.headers.get('permissions-policy')).toBe(PERMISSIONS_POLICY);
+    expect(res.headers.get('cross-origin-opener-policy')).toBe(CROSS_ORIGIN_OPENER_POLICY);
   }
 
   it('stamps them on a cacheable 200', async () => {
