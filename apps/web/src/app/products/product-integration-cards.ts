@@ -80,9 +80,10 @@ export class ProductIntegrationCards {
   readonly ariaLabelledby = input<string | null>(null);
   /**
    * 3 on a one-lane page, under the section `<h2>` (AECI-2021 removed the list heading),
-   * 4 inside a lane card, under its `<h3>`.
+   * 4 inside a lane card, under its `<h3>`. 5 inside a "Via {connector}" group of the
+   * "Through {platform}" lane, under its `<h4>` (AECI-2407).
    */
-  readonly headingLevel = input<3 | 4>(3);
+  readonly headingLevel = input<3 | 4 | 5>(3);
   /** Inside a lane card: nested card surfaces (tint, no shadow). */
   readonly nested = input(false);
 

@@ -1012,6 +1012,7 @@ export const VENDOR_SHARED_ROWS_FIXTURE: readonly (VendorSharedRow & {
       name: 'Summit Model Coordination',
     },
     partner: { id: '00000000-0000-4000-8000-000000005311', slug: 'procore', name: 'Procore' },
+    via: null,
     data_objects: [{ slug: 'rfis', name: 'RFIs' }],
     hiddenBy: null,
   },
@@ -1028,6 +1029,7 @@ export const VENDOR_SHARED_ROWS_FIXTURE: readonly (VendorSharedRow & {
       slug: 'bluebeam-revu',
       name: 'Bluebeam Revu',
     },
+    via: null,
     data_objects: [{ slug: 'punch-lists', name: 'Punch Lists' }],
     hiddenBy: '00000000-0000-4000-8000-000000005320',
   },
@@ -1040,6 +1042,12 @@ export const VENDOR_SHARED_ROWS_FIXTURE: readonly (VendorSharedRow & {
       name: 'Summit Model Coordination',
     },
     partner: { id: '00000000-0000-4000-8000-000000005313', slug: 'acumatica', name: 'Acumatica' },
+    // AECI-2407: a connector-delivered pair, named by its connector in the preview.
+    via: {
+      id: '00000000-0000-4000-8000-000000005314',
+      slug: 'agave-erp-sync',
+      name: 'Agave ERP Sync',
+    },
     data_objects: [{ slug: 'drawings', name: 'Drawings' }],
     hiddenBy: null,
   },

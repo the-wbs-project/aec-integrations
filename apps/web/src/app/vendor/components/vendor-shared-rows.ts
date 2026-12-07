@@ -76,7 +76,7 @@ import { VendorApi } from '../vendor-api';
               @for (row of d.hidden; track row.id) {
                 <li data-testid="shared-rows-hidden-item">
                   <span class="font-semibold">{{ row.partner.name }}:</span>
-                  {{ hiddenLine(row.name, row.filed_on.name) }}
+                  {{ hiddenLine(row.name, row.filed_on.name, row.via?.name ?? null) }}
                   <a
                     [href]="pairHref(row.filed_on.slug, row.partner.slug)"
                     target="_blank"
@@ -153,7 +153,14 @@ export class VendorSharedRows {
       : $localize`:@@vendor.sharedRows.count.other:${count}:COUNT: integrations show on your product page under "Through ${platform}:PLATFORM:".`;
   }
 
-  protected hiddenLine(rowName: string, filedOn: string): string {
+  /**
+   * One hidden row. A connector-delivered pair names its connector, because only the
+   * module's own row through that connector hides it (AECI-2407, ruled 2026-12-07).
+   */
+  protected hiddenLine(rowName: string, filedOn: string, connector: string | null): string {
+    if (connector !== null) {
+      return $localize`:@@vendor.sharedRows.hidden.item.via:"${rowName}:ROW:", filed on ${filedOn}:FILED_ON:, is hidden because your own row with this partner through ${connector}:CONNECTOR: shows instead.`;
+    }
     return $localize`:@@vendor.sharedRows.hidden.item:"${rowName}:ROW:", filed on ${filedOn}:FILED_ON:, is hidden because your own row with this partner shows instead.`;
   }
 

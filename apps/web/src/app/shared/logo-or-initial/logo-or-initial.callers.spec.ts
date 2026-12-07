@@ -55,7 +55,8 @@ const STORED_ALLOWED = /^(vendor|admin|preview)\/|^layout\/account-identity\.ts$
 /** The parents of `integration-group-card` and the `[logo]` bindings each makes. */
 const GROUP_PARENTS: Record<string, number> = {
   // AECI-2344: the Via lanes, and the "Through {platform}" lane's platform mark.
-  'products/product-integrations-section.ts': 2,
+  // AECI-2407: the "Via {connector}" groups inside the "Through {platform}" lane.
+  'products/product-integrations-section.ts': 3,
   'products/product-powered-hub.ts': 1,
 };
 
