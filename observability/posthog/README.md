@@ -130,7 +130,7 @@ Two deliberate widenings ride along:
    A routine Google 429 on `gsc-inspect` is `outcome:quota`, not `failed`, so only a refused key
    or a broken chain pages. Their liveness rows are in the
    sweep with an `activeFrom` grace (see "New crons: activeFrom" below).
-   Three of the thirty-one cron jobs are absent from that query on purpose:
+   Three of the thirty-three cron jobs are absent from that query on purpose:
    `moderation-snapshot`, `algolia-drift` and `request-reconcile` heartbeat on a GAUGE with no
    `outcome` tag, so there is nothing to sum. A fourth, `sitemap-rebuild` (AECI-1505), is absent
    because it has not been added: its `aeci.sitemap.rebuild.run` carries `outcome:failed`, but no

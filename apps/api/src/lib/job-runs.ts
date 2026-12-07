@@ -528,6 +528,18 @@ export type JobRunDetail =
       overBudget: number;
       growth: number | null;
     }
+  /** The weekly dead-link check (AECI-1060). The cron's row records the enqueue only:
+   *  how many public links it read, how many distinct URLs, and how many queue messages.
+   *  The per-URL results are in `outbound_link_checks`. */
+  | {
+      job: 'link-check';
+      runId: string;
+      links: number;
+      urls: number;
+      messages: number;
+      /** True when no queue was bound and the chunks ran inline (local dev). */
+      inline: boolean;
+    }
   | {
       job: 'waf-poll';
       window: { startIso: string; endIso: string; host: string };

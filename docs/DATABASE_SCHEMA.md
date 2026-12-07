@@ -4811,7 +4811,7 @@ for a stock: an uncaptured day would report zero subscribers rather than unknown
 
 ### 9.4 `job_runs`
 
-One row per execution of one of the thirty `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618, and the thirtieth is the WEEKLY Sunday 22:00 `search-ingest`, AECI-820, whose `detail` is `{ job, reason?, google, bing }`: each lane's windows, per-call and per-key outcomes and its sitemap's dates, with AECI-821's Bing lane beside Google's and `reason` naming a failed lane). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
+One row per execution of one of the thirty-three `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618, and the thirty-third is the WEEKLY Tuesday 02:45 `link-check`, AECI-1060, whose `detail` is `{ job, runId, links, urls, messages, inline }` and records the enqueue only (production only, other tiers record `skipped`), and the thirtieth is the WEEKLY Sunday 22:00 `search-ingest`, AECI-820, whose `detail` is `{ job, reason?, google, bing }`: each lane's windows, per-call and per-key outcomes and its sitemap's dates, with AECI-821's Bing lane beside Google's and `reason` naming a failed lane). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
 
 ```sql
 create table job_runs (
@@ -6941,6 +6941,56 @@ nightly run restores 32 days, and the classification backfill restores older one
 **Not yet on the rollup.** The per-day series, the digest's top products, the `/admin/traffic`
 product panel and vendor performance still read raw `page_views` (AECI-2262 slices 2 onward). ASN
 and country filters and distinct visitors stay live reads bounded to the window (Chris, 2026-11-29).
+
+### 9.19 `outbound_link_checks` (AECI-1060, migration 0149)
+
+The result of the weekly outbound dead-link check, one row per distinct URL. The Tuesday 02:45 UTC
+`link-check` cron reads every public outbound URL and queues it in chunks of 20. The queue consumer
+checks each URL and upserts the result. Report only: nothing is hidden or changed. Writer and reader:
+`apps/api/src/lib/outbound-links.ts`. Production only (`LINK_CHECK_ENABLED`, ruled 2026-12-07).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `url` | text, PK | The URL as stored on the source row, once however many rows carry it |
+| `last_outcome` | text | `ok`, `dead` or `unverifiable` from the latest check |
+| `last_status` | integer, nullable | The HTTP status of the latest check. NULL when no response came back |
+| `last_error` | text, nullable | The failure kind when the request threw or timed out |
+| `dead_streak` | integer, default 0 | Consecutive weekly runs that found the URL dead |
+| `first_dead_at` | text, nullable | When the current dead streak began. Cleared when the URL recovers |
+| `last_checked_at` | text | When the latest check ran |
+| `last_run_id` | text | The cron run that queued the latest check |
+
+One index, `outbound_link_checks_outcome_idx` on `(last_outcome, dead_streak)`, serves the two
+data-quality reads. The table has no foreign keys. A row names a URL, not an entity, so no retraction
+or table recreate touches it.
+
+**Outcome.** 2xx and 3xx are `ok`. A 404, a 410, a Cloudflare 530, or a request that throws on connect
+(DNS, refused, TLS) is `dead`. A timeout, 403, 429, 5xx or any other 4xx is `unverifiable`, because
+some vendor sites block automated requests.
+
+**Streak.** A `dead` result adds one only when the previous check was also `dead` and at most 10 days
+earlier (`MAX_STREAK_GAP_MS`). Runs are 7 days apart, so a missed week starts a new streak at 1. A week
+is missed when the enqueue fails, a chunk goes to the dead-letter queue, or the URL leaves the catalog
+for a while. The same `last_run_id` (a queue retry of the same run) does not count twice. `ok` and
+`unverifiable` reset the streak to 0.
+
+**Fields read.** Vendors: website and the linkedin, x, facebook, instagram, youtube, crunchbase and wiki
+URLs. Products: website, `tool_integrations_url`, `api_docs_url`. Integrations: `listing_url`,
+`docs_url`, `website`, `mechanism_url`, `pricing_url`. Connector evidenced pairs: `listing_url`,
+`docs_url`, `mechanism_url`, `pricing_url`. Only visible vendors and products, live integrations and
+pairs, and fields no active field hide masks. Our own host and non-http(s) URLs are skipped.
+
+**Who reads it.** The data-quality checks `outbound_links_dead` (`warn`, streak of 2 or more and the URL
+still on a public page) and `outbound_links_unverifiable` (`info`). Neither is a seed obligation: no
+seed writes this table. The digest shows 10 lines per check. `pnpm --filter @aeci/api
+ops:list-dead-links -- --env production` prints every line through the same check functions.
+
+**Log-class, not domain state** (ADR 0022, 2026-12-07 amendment). No `audit_log` row on write.
+
+**Retention.** None. Rows are upserted and never deleted, so there is no scheduled `DELETE` and no
+`retention.pruned` row. A URL that leaves every public page keeps its row, and the checks ignore it.
+
+**Migration `0149`** is one plain `CREATE TABLE` and one `CREATE INDEX`. It recreates nothing.
 
 ---
 

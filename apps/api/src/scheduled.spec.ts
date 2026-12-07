@@ -2499,6 +2499,40 @@ describe('queue (consumer)', () => {
     expect(retry).not.toHaveBeenCalled();
   });
 
+  it('routes the link-check queue by name and acks a body it cannot use (AECI-1060)', async () => {
+    const { batch, ack, retry } = makeBatchFromBody(
+      { job: 'sync' } as unknown as ScheduledJobMessageInput,
+      'aeci-link-check-staging',
+    );
+
+    await queue(batch, makeEnv(), ctx);
+
+    // Not a link-check body: a retry cannot fix it, and it never reaches the job path.
+    expect(runDailySync).not.toHaveBeenCalled();
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it('retry()s a link-check chunk when D1 fails (AECI-1060)', async () => {
+    vi.mocked(getDb).mockImplementation(() => {
+      throw new Error('D1 binding `DB` is not configured');
+    });
+    const { batch, ack, retry } = makeBatchFromBody(
+      {
+        kind: 'link_check',
+        v: 1,
+        runId: 'run-1',
+        urls: [],
+      } as unknown as ScheduledJobMessageInput,
+      'aeci-link-check-staging',
+    );
+
+    await queue(batch, makeEnv(), ctx);
+
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(ack).not.toHaveBeenCalled();
+  });
+
   it('ack()s a message whose job runs successfully', async () => {
     const { batch, ack, retry } = makeBatch('sync', 'aeci-algolia-sync-staging');
 
