@@ -374,6 +374,8 @@ to skip themselves in the lite lane.
 > - Steps run as root. Git refuses the host-owned workspace, so a step adds it to
 >   `safe.directory` before `dev:preview` runs `git rev-parse HEAD`. Chromium runs without its
 >   sandbox, which is Playwright's default. `--ipc=host` avoids the small Docker `/dev/shm`.
+> - A container job's default shell is `sh`, not `bash`. Each job sets `defaults.run.shell: bash`,
+>   because its run blocks use `[[ ]]`, `<<<` and `(( ))`.
 > - The font guard's two fonts come without apt. Noto Serif is the same Ubuntu
 >   `fonts-noto-core` .deb apt installed, fetched from `archive.ubuntu.com` and pinned by
 >   sha256. Roboto v3.016 is pinned by sha256 as before. The image has no `unzip`, so Python's

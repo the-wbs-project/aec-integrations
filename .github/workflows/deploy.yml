@@ -746,14 +746,6 @@ jobs:
           cp "$RUNNER_TEMP/roboto/android/static/Roboto-Regular.ttf" "$RUNNER_TEMP/roboto/android/static/Roboto-Bold.ttf" /usr/local/share/fonts/roboto/
           fc-cache -f
           fc-list | grep -i -e roboto -e 'noto serif'
-      - name: TEMP AECI-2372 legal-pdf print check in the image
-        if: matrix.shard == 1
-        run: |
-          cp -r apps/web/src/content/legal "$RUNNER_TEMP/legal-fixture"
-          sed -i 's/^effective_date:.*$/effective_date: January 1, 2027/' "$RUNNER_TEMP/legal-fixture/versions/terms/v1.0.md"
-          node apps/web/scripts/legal-pdf.mjs terms 1.0 --out "$RUNNER_TEMP/legal-pdf" --content-dir "$RUNNER_TEMP/legal-fixture"
-          [[ "$(head -c 5 "$RUNNER_TEMP/legal-pdf/terms-v1.0.pdf")" == "%PDF-" ]] && echo "PDF OK"
-          ls -la "$RUNNER_TEMP/legal-pdf"
       # Wire the shared-auth Supabase config into both local Workers before
       # dev:bound boots them. The app DB is local D1 (ADR 0016): dev:bound runs
       # `db:setup:local` to migrate + seed it, so NO DATABASE_URL is needed.
