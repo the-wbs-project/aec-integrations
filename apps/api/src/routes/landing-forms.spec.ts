@@ -165,12 +165,15 @@ describe('POST /api/subscribe', () => {
     expect(rows[0]!.asOrganization).toBe('Cloudflare');
   });
 
-  it('is idempotent on email: a duplicate returns 200 { created: false } and inserts no second row', async () => {
-    await postSubscribe({ email: 'dupe@example.com' });
+  // AECI-2426: a duplicate gets the same answer as a new signup, so the response never
+  // reveals whether an address is on the list.
+  it('is idempotent on email: a duplicate answers exactly like a new signup and inserts no second row', async () => {
+    const first = await postSubscribe({ email: 'dupe@example.com' });
     const second = await postSubscribe({ email: 'dupe@example.com' });
 
-    expect(second.status).toBe(200);
-    expect((await second.json()) as { created: boolean }).toEqual({ created: false });
+    expect(second.status).toBe(first.status);
+    expect(second.status).toBe(201);
+    expect(await second.text()).toBe(await first.text());
     expect(await t.db.select().from(mailingList)).toHaveLength(1);
   });
 
@@ -190,15 +193,15 @@ describe('POST /api/subscribe', () => {
 
   // AECI-537 — soft-delete reactivation: a resubscribe after an opt-out clears
   // `unsubscribed_at`, keeps the same token, re-welcomes, and adds no second row.
-  it('reactivates a previously-unsubscribed email on resubscribe (created:true, 200)', async () => {
+  it('reactivates a previously-unsubscribed email on resubscribe (same 201 answer)', async () => {
     await postSubscribe({ email: 'back@example.com' });
     const token = (await onlyMailingRow()).unsubscribeToken!;
     await postUnsubscribe({ token });
     expect((await onlyMailingRow()).unsubscribedAt).not.toBeNull();
 
     const res = await postSubscribe({ email: 'back@example.com' });
-    // Reactivation is not a new resource → 200, but created:true (re-welcome).
-    expect(res.status).toBe(200);
+    // AECI-2426: the same answer as any other signup.
+    expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ created: true });
 
     const after = await onlyMailingRow();
@@ -272,15 +275,15 @@ describe('self-reported attribution on subscribe and feedback (AECI-1063)', () =
     expect(await onlyMailingRow()).toMatchObject({ foundVia: 'search', foundViaDetail: prompt });
   });
 
-  it('subscribe: an active row with no answer is filled, and the response is still created:false', async () => {
+  it('subscribe: an active row with no answer is filled, and the response is the usual one', async () => {
     await postSubscribe({ email: 'fv@example.com' });
     const res = await postSubscribe({
       email: 'fv@example.com',
       found_via: 'event',
       found_via_detail: 'BIM World',
     });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ created: false });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ created: true });
     expect(await onlyMailingRow()).toMatchObject({
       foundVia: 'event',
       foundViaDetail: 'BIM World',
@@ -301,7 +304,7 @@ describe('self-reported attribution on subscribe and feedback (AECI-1063)', () =
     await postSubscribe({ email: 'fv@example.com', found_via: 'search', found_via_detail: prompt });
     const update = vi.spyOn(t.db, 'update');
     const res = await postSubscribe({ email: 'fv@example.com' });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
     // Only the existing reactivation probe, which matches no active row. No fill.
     expect(update).toHaveBeenCalledTimes(1);
     expect(await onlyMailingRow()).toMatchObject({ foundVia: 'search', foundViaDetail: prompt });
@@ -471,7 +474,7 @@ describe('lead-capture notifications (AECI-247/277, AECI-327)', () => {
 
     const ctx = fakeExecutionContext();
     const res = await request(app, '/api/subscribe', { email: 'dupe3@example.com' }, ctx);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
     expect(ctx.waitUntil).not.toHaveBeenCalled();
   });
 
@@ -485,7 +488,7 @@ describe('lead-capture notifications (AECI-247/277, AECI-327)', () => {
 
     const ctx = fakeExecutionContext();
     const res = await request(app, '/api/subscribe', { email: 'react@example.com' }, ctx);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
     expect(ctx.waitUntil).toHaveBeenCalledTimes(2);
   });
 
