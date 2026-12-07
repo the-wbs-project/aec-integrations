@@ -1735,9 +1735,14 @@ Since Addendum D the table also holds `module` rows (§14.3).
   stays the only link. It renders only on the empty branch: a section with rows needs no pointer.
   The existing "No integrations recorded yet" copy and its correction link follow it unchanged,
   except on a page that powers pairs, where the host sentence stands alone (AECI-2050, §12.3).
-- **On the host's page: an "Extensions built within {product}" body section**, `id="extensions"`,
+- **On the host's page: a "Products built within {product}" body section**, `id="extensions"`,
   placed after `#integrations` and before `#reviews`, with its own section-nav entry
-  ("Extensions"). It renders a grid of linked tiles (logo, name, vendor), one per extension, sorted
+  ("Products built within"). Ruled by Chris on 2026-12-04 (AECI-2382): the heading read
+  "Extensions built within {product}" and the nav entry "Extensions" until then. The listed things
+  are products, and "Extension" names the kind of link, so the kind keeps its name in this
+  document, in code, in the API fields and on the help page. The `id` stays `extensions` so
+  existing links keep working. The nav entry keeps "built within" so a product that is both a host
+  and a platform never shows two "Products" entries (§14.10). It renders a grid of linked tiles (logo, name, vendor), one per extension, sorted
   by name through `textAsc`. One sentence under the heading says what the products are, in the
   reader's terms ("Add-ins and apps that run inside {product} rather than connecting to it"). One
   verb, _built within_, names the relation in both directions. Omitted when the product has no
@@ -3491,7 +3496,7 @@ The lane's count is `integrations_through_platform.length`. No other field carri
 1. **A Through lane is a second lane.** As on a page with a Via lane, a page with a Through lane
    puts its direct rows in their own "Direct integrations" card (§13.3). That also turns off the
    long-list category grouping on that page, as a Via lane does.
-2. **The "Products" nav entry carries the tile count,** as the "Extensions" entry does.
+2. **The "Products" nav entry carries the tile count,** as the "Products built within" entry does (the "Extensions" entry until AECI-2382).
 3. **The lane takes no `@defer` cut.** Every row renders in both views. The lane is short, and the
    cut is spent on the direct and Via rows only.
 4. **A hidden platform is no family on the public page.** Every family read names a visible
@@ -3552,8 +3557,8 @@ With no shared rows either, the empty state is today's.
   {platform}'s integrations." It links `/products/{platformSlug}#integrations`. The names join as
   prose ("projects and directory"). Omitted when the platform's list is empty.
 
-**The "Products on {platform}" section on a platform page.** It is modelled on "Extensions built
-within" (§13.3b).
+**The "Products on {platform}" section on a platform page.** It is modelled on "Products built
+within" (§13.3b, "Extensions built within" until Chris's ruling of 2026-12-04, AECI-2382).
 
 - `id="modules"`, before every integrations section: after "How teams use it" and "What it syncs",
   before `#powered-integrations` and `#integrations`. Its section-nav entry reads "Products" and

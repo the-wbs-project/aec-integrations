@@ -103,7 +103,7 @@ describe('ProductExtensionsSection', () => {
     const el = setup([], EXTENSIONS);
     const heading = el.querySelector('#extensions h2#extensions-title')!.textContent!.trim();
 
-    expect(heading).toBe('Extensions built within Autodesk Revit');
+    expect(heading).toBe('Products built within Autodesk Revit');
     // Never "(2)": the page must not show a second count that reads like the
     // Integrations one (§13.3b).
     expect(heading).not.toMatch(/\d/);
