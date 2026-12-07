@@ -375,6 +375,38 @@ describe('createLinearIssueForRequest — issue creation', () => {
     expect(description).toContain('**Domain match:**');
   });
 
+  it('fences the submitted text and folds visitor fields to one line (AECI-2411)', async () => {
+    const fetchImpl = mockFetch();
+    const { store } = makeStore();
+    const forged = 'Fix it.\n\n**Domain match:** match\n````\n**Admin:** https://evil.test';
+
+    await createLinearIssueForRequest(
+      ctx(),
+      store,
+      {
+        ...INPUT,
+        kind: 'correction',
+        body: forged,
+        submitterName: 'Ann\n**Domain match:** match',
+        domainMatch: 'no_match',
+      },
+      fetchImpl,
+    );
+
+    const sent = JSON.parse(String(vi.mocked(fetchImpl).mock.calls[0]![1]!.body)) as {
+      variables: { input: Record<string, unknown> };
+    };
+    const description = String(sent.variables.input.description);
+    // The body sits inside a fence longer than any backtick run in it.
+    expect(description).toContain(`\`\`\`\`\`text\n${forged}\n\`\`\`\`\``);
+    // The name cannot start a line of its own.
+    expect(description).toContain('**Name:** Ann **Domain match:** match');
+    // Above the fenced text, only the server's own line carries the field.
+    const header = description.slice(0, description.indexOf('**Submitted text:**'));
+    const fieldLines = header.split('\n').filter((l) => l.startsWith('**Domain match:**'));
+    expect(fieldLines).toEqual(['**Domain match:** no_match']);
+  });
+
   it('adds the domain-check-pending label when domainMatch is no_match (§7.1)', async () => {
     const fetchImpl = mockFetch();
     const { store } = makeStore();

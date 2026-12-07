@@ -219,6 +219,62 @@ describe('InPageSmoothScroll', () => {
       scrollTo.mockRestore();
     });
 
+    // AECI-1849: Back pressed mid-glide returns to the entry the jump left, on the
+    // same path. Left alone, the glide ran on after the router restored the position.
+    it('Back to this same page: stops the glide with one instant scroll', () => {
+      configure().start();
+      const scrollTo = vi.spyOn(view, 'scrollTo').mockImplementation(() => undefined);
+      click(link());
+
+      routerEvents.next(new NavigationStart(3, '/products/acme', 'popstate', { navigationId: 1 }));
+
+      expect(armed()).toBe(false);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenCalledWith({
+        left: view.scrollX,
+        top: view.scrollY,
+        behavior: 'instant',
+      });
+      scrollTo.mockRestore();
+    });
+
+    it('Back the router skips as the same URL: its popstate stops the glide', () => {
+      // Back in the glide's first frames, before the jump's own navigation ended.
+      configure().start();
+      const scrollTo = vi.spyOn(view, 'scrollTo').mockImplementation(() => undefined);
+      click(link());
+
+      view.dispatchEvent(new PopStateEvent('popstate', { state: { navigationId: 1 } }));
+
+      expect(armed()).toBe(false);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      scrollTo.mockRestore();
+    });
+
+    it("the jump's own popstate, with no history state: leaves the glide alone", () => {
+      configure().start();
+      const scrollTo = vi.spyOn(view, 'scrollTo').mockImplementation(() => undefined);
+      click(link());
+
+      view.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+
+      expect(armed()).toBe(true);
+      expect(scrollTo).not.toHaveBeenCalled();
+      scrollTo.mockRestore();
+    });
+
+    it("the jump's own popstate, which carries no restored state: leaves the glide alone", () => {
+      configure().start();
+      const scrollTo = vi.spyOn(view, 'scrollTo').mockImplementation(() => undefined);
+      click(link());
+
+      routerEvents.next(new NavigationStart(2, '/products/acme#integrations', 'popstate', null));
+
+      expect(armed()).toBe(true);
+      expect(scrollTo).not.toHaveBeenCalled();
+      scrollTo.mockRestore();
+    });
+
     it('with no jump armed: does nothing', () => {
       configure().start();
       const scrollTo = vi.spyOn(view, 'scrollTo').mockImplementation(() => undefined);

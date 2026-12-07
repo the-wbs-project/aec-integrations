@@ -869,6 +869,31 @@ describe('productDetailResolver — the module relation (AECI-2344)', () => {
     ]);
   });
 
+  it('tags the connector a connector-delivered pair is grouped under (AECI-2407)', async () => {
+    // FieldSnap → Keystone by RelaySync: the lane's "Via RelaySync" group names and links
+    // the connector, so its product tag carries the page, as on a Via lane.
+    const row = {
+      ...sharedRow('s1', 'fieldsnap', 'keystone', 'fieldware'),
+      via: link('relaysync'),
+      filed_on: link('keystone'),
+    };
+    const { ctx } = await run(
+      buildProduct({
+        vendor: null,
+        module_of: { ...buildProduct(), slug: 'keystone', name: 'Keystone' },
+        integrations_through_platform: [row],
+      }),
+    );
+    expect(ctx.embedded).toEqual([
+      { type: 'product', slug: 'keystone' },
+      { type: 'integration', id: 's1' },
+      { type: 'product', slug: 'keystone' },
+      { type: 'product', slug: 'fieldsnap' },
+      { type: 'vendor', slug: 'fieldware' },
+      { type: 'product', slug: 'relaysync' },
+    ]);
+  });
+
   it('tags every "Products on" tile on a platform page', async () => {
     const tile = (slug: string) => ({ ...buildProduct(), slug, name: slug });
     const { ctx } = await run(

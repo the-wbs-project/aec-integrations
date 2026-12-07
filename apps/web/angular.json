@@ -241,8 +241,17 @@
                 // The zod check above passed: the chunk with `ZodBase64URL` is
                 // not named in `index.csr.html`.
                 //
-                // AECI-2074 raised the line to 826kB on 2026-12-07. `ng build`
-                // measured 825.04 kB with this change, 36 bytes over. The growth
+                // AECI-1849 raised the line to 826kB on 2026-12-07. `ng build`
+                // measured 824.66 kB at `2e77996e`, and 825.75 kB with this change,
+                // 750 bytes over. The growth is the eager scroller code that keeps
+                // Back after a section jump on the reader's place
+                // (`scroll-margin-viewport-scroller.ts`, `in-page-smooth-scroll.ts`,
+                // about 1.1 kB). Both are root providers, so they must be eager.
+                // The zod check above passed: the chunk with `ZodBase64URL` is
+                // not named in `index.csr.html`.
+                //
+                // AECI-2074 needs no raise. With `main` merged on 2026-12-08, after
+                // AECI-1849, `ng build` measured 822.52 kB. Its growth
                 // is CSS: each of the eight serif stacks in `styles.css` names the
                 // new Liberation Serif fallback face for Linux and ChromeOS (about
                 // 41 bytes each). The faces themselves sit in `index.html`, outside

@@ -31,7 +31,7 @@ import {
 } from '../core/meta.helpers';
 
 import { connectorMetaDescription } from './connector-kind-labels';
-import { routeIntegrationLane } from './connector-lane-grouping';
+import { routeIntegrationLane } from './integration-lane-route';
 import { connectedProductCount } from './powered-hub-grouping';
 
 /**
@@ -253,6 +253,9 @@ export const productDetailResolver = createDetailResolver<ProductDetail>({
       const partner = i.source.id === i.filed_on.id ? i.target : i.source;
       ctx.embedded.push({ type: 'product', slug: partner.slug });
       pushPartnerVendor(ctx.embedded, i);
+      // AECI-2407: a connector-delivered pair renders under a "Via {connector}" group
+      // inside the lane, which names and links the connector, so its tag rides along.
+      pushConnector(ctx.embedded, i);
     }
     for (const module of product.modules ?? []) {
       ctx.embedded.push({ type: 'product', slug: module.slug });

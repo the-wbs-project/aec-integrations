@@ -3109,7 +3109,9 @@ describe('sendLandingFeedbackNotification', () => {
     expect(html).toContain(EMAIL_LOGO_URL);
     expect(html).not.toContain('border="1"');
     expect(html).toContain('https://www.aecintegrations.com/admin/audience');
-    expect(html).toContain('href="https://www.aecintegrations.com/products"');
+    // AECI-2412: the referrer is visitor-sent, so it shows as text and never links.
+    expect(html).toContain('https://www.aecintegrations.com/products');
+    expect(html).not.toContain('href="https://www.aecintegrations.com/products"');
     // Free text that merely mentions a URL is escaped, never half-linked.
     expect(html).not.toContain('href="https://radar.example.com');
     expect(html).toContain('New feedback from an anonymous visitor.');
@@ -3120,6 +3122,23 @@ describe('sendLandingFeedbackNotification', () => {
     expect(text).toContain('Subscribed: no');
     expect(text).toContain('Location: Willow Springs, Missouri, US');
     expect(sendTags()).toContainEqual(['outcome:sent', 'template:landing-feedback']);
+  });
+
+  it('never links an answer that is only a URL (AECI-2412)', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+    await sendLandingFeedbackNotification(
+      fakeContext({ SUPPORT_EMAIL: 'ops@aecintegrations.com', PUBLIC_SITE_URL: undefined }),
+      {
+        ...FEEDBACK,
+        email: 'https://phish.example.test',
+        features: 'https://phish.example.test/login',
+        tools: 'https://phish.example.test/tools',
+        referrer: 'https://phish.example.test/ref',
+      },
+    );
+    const html = String(lastBody(fetchSpy).html);
+    expect(html).toContain('https://phish.example.test/login');
+    expect(html).not.toContain('href="https://phish.example.test');
   });
 
   it('drops the button when PUBLIC_SITE_URL is unset', async () => {
@@ -3170,8 +3189,9 @@ describe('sendLandingSignupNotification', () => {
     expect(html).toContain(EMAIL_LOGO_URL);
     expect(html).not.toContain('border="1"');
     expect(html).toContain('https://www.aecintegrations.com/admin/audience');
-    // A bare URL row auto-links, which is what the referrer is.
-    expect(html).toContain('href="https://www.aecintegrations.com/"');
+    // AECI-2412: the referrer is visitor-sent, so it shows as text and never links.
+    expect(html).toContain('https://www.aecintegrations.com/');
+    expect(html).not.toContain('href="https://www.aecintegrations.com/"');
 
     // The text part is the same `Key: value` block the ops formatter emitted.
     const text = String(body.text);

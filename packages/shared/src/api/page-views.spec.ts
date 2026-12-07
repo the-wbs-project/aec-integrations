@@ -7,6 +7,9 @@ import {
   PAGE_VIEW_DEDUPE_WINDOW_MS,
   SPECULATIVE_REQUEST_HEADERS,
   UNTRACKED_ROUTE_PREFIXES,
+  PAGE_VIEW_ENTITY_ID_MAX,
+  PAGE_VIEW_ENTITY_TYPE_MAX,
+  PAGE_VIEW_ROUTE_MAX,
   PageViewPayloadSchema,
   hasPrivacySignal,
   isSpeculativeRequest,
@@ -30,6 +33,32 @@ describe('PageViewPayloadSchema', () => {
     });
     expect(parsed.entity_type).toBe('product');
     expect(parsed.entity_id).toBe('procore');
+  });
+
+  // AECI-2413: the free-text fields are capped, so an anonymous caller cannot write
+  // very large strings. The longest real value of each fits well under its cap.
+  it.each([
+    ['route', PAGE_VIEW_ROUTE_MAX],
+    ['entity_type', PAGE_VIEW_ENTITY_TYPE_MAX],
+    ['entity_id', PAGE_VIEW_ENTITY_ID_MAX],
+  ] as const)('caps %s at %i characters', (field, max) => {
+    const base = { route: '/products/procore' };
+    expect(PageViewPayloadSchema.safeParse({ ...base, [field]: 'a'.repeat(max) }).success).toBe(
+      true,
+    );
+    expect(PageViewPayloadSchema.safeParse({ ...base, [field]: 'a'.repeat(max + 1) }).success).toBe(
+      false,
+    );
+  });
+
+  it('accepts the longest real values: a connector pair key and its entity type', () => {
+    const pairKey = `${'0'.repeat(8)}-0000-0000-0000-${'0'.repeat(12)}:${'f'.repeat(8)}-ffff-ffff-ffff-${'f'.repeat(12)}`;
+    const parsed = PageViewPayloadSchema.safeParse({
+      route: '/products/:slug/integrations/:other',
+      entity_type: 'connector_evidenced_pair',
+      entity_id: pairKey,
+    });
+    expect(parsed.success).toBe(true);
   });
 
   it('rejects an empty route', () => {

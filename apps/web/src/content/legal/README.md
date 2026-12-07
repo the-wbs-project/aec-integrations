@@ -653,6 +653,8 @@ Version 1.3 (December 4, 2026, AECI-2346) is a new version, not a fold into 1.2,
 
 On December 4, 2026 Chris ruled that one sentence of 1.3 changes in place, live page and archive copy together, with no 1.4 (AECI-2382). 1.3 went live that day, so it was early enough. The host's section on a product page was renamed from "Extensions built within {product}" to "Products built within {product}". The sentence before: "**Extensions built within** a product, and the products an extension is **Built within**, are listed A to Z by name." After: "**Products built within** a product, and the products an extension is **Built within**, are listed A to Z by name." The order it states is unchanged. The recorded date stays December 4, 2026, and the frozen 1.0, 1.1 and 1.2 files are untouched.
 
+Version 1.4 (December 7, 2026, AECI-2407) is a new version, because 1.3 went live on December 4, 2026. Chris ruled on 2026-12-07 that integrations a connector delivers join the **Through** group, in their own groups by connector (`docs/STAGE_1_5_SPEC.md` §14.10). 1.4 adds one sentence to the **Through** bullet: "Integrations in it that run through a connector tool come after the others, grouped by connector in the same order as the connector groups above, with the same order inside each group." The order it states reads no plan. 1.3's file is now frozen by its hash. The recorded date is meant to be the day AECI-2407 merges to `main`. If that day moves, change it in the four places `ranking-page-versions.ts` names.
+
 ## Change workflow (spec §27.2)
 
 Most changes to these files start as a code change somewhere else. `docs/LEGAL_IMPACT_REVIEW.md`

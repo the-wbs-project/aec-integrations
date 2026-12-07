@@ -2944,6 +2944,99 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
     expect(lane(el)!.textContent).toContain('1 of 2');
   });
 
+  describe('connector-delivered pairs as "Via {connector}" groups (AECI-2407)', () => {
+    const relay = link('relaysync', 'RelaySync');
+    const tally = link('tallybridge', 'TallyBridge');
+    const fieldsnap = link('fieldsnap', 'FieldSnap');
+    const pair = (
+      filedOn: ProductLink,
+      partner: ProductLink,
+      connector: ProductLink,
+      slugs: string[],
+    ): SharedIntegrationItem => ({
+      ...shared(filedOn, partner, slugs),
+      mechanism_kind: null,
+      via: connector,
+    });
+    const withPairs = () =>
+      module({
+        integrations_through_platform: [
+          shared(platform, closeout, ['photos']),
+          pair(platform, fieldsnap, relay, ['photos']),
+          pair(sibling, sitecam, relay, ['inspections']),
+          pair(platform, sitecam, tally, ['photos']),
+          shared(sibling, sitecam, ['inspections']),
+        ],
+      });
+    const groups = (el: HTMLElement) => [
+      ...lane(el)!.querySelectorAll('[data-testid="integrations-through-via-group"]'),
+    ];
+
+    it('puts the plain rows first, then one group per connector, counted in the lane', () => {
+      const { el } = setup(withPairs());
+      expect(lane(el)!.querySelector('h3')!.textContent).toContain('5 integrations');
+      const headings = groups(el).map((g) => g.querySelector('h4')!.textContent!.trim());
+      expect(headings[0]).toContain('Via RelaySync');
+      expect(headings[0]).toContain('2 integrations');
+      expect(headings[1]).toContain('Via TallyBridge');
+      // The two plain rows sit before the first group.
+      const cards = laneCards(el);
+      expect(cards).toHaveLength(5);
+      expect(
+        groups(el)[0]!.compareDocumentPosition(cards[1]!) & Node.DOCUMENT_POSITION_PRECEDING,
+      ).toBeTruthy();
+      // Each grouped card is an h5 under its group's h4, and links its record's pair page.
+      const relayCards = [...groups(el)[0]!.querySelectorAll('li[aec-product-integration-card]')];
+      expect(relayCards.every((c) => c.querySelector('h5'))).toBe(true);
+      const hrefs = relayCards.map((c) =>
+        c.querySelector('[data-testid="integration-card-pair-link"]')!.getAttribute('href'),
+      );
+      expect(hrefs).toEqual([
+        '/products/keystone/integrations/fieldsnap',
+        '/products/keystone-financials/integrations/sitecam',
+      ]);
+      expect(
+        relayCards[1]!
+          .querySelector('[data-testid="integration-card-filed-on"]')!
+          .textContent!.trim(),
+      ).toBe('On Keystone Financials');
+      // Its region's name starts with the lane's, so it never repeats the name of the
+      // section's own "Via RelaySync" region (axe landmark-unique).
+      expect(groups(el)[0]!.querySelector('[role="region"]')!.getAttribute('aria-labelledby')).toBe(
+        'integrations-through integrations-through-via-relaysync',
+      );
+      // The group links its connector, as a Via lane does.
+      expect(groups(el)[0]!.querySelector('a[href="/products/relaysync"]')).not.toBeNull();
+    });
+
+    it('the filter narrows the groups and drops a group no row passes', async () => {
+      const { fixture, el } = setup(
+        module({
+          integration_count: 2,
+          integrations_as_source: [
+            row(self, link('a', 'Alpha'), ['inspections']),
+            row(self, link('b', 'Beta'), ['budgets']),
+          ],
+          integrations_through_platform: withPairs().integrations_through_platform,
+        }),
+      );
+      [...el.querySelectorAll<HTMLButtonElement>('[data-testid="integrations-filter-data"] button')]
+        .find((c) => c.textContent!.includes('Inspections'))!
+        .click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      // Inspections: the sibling's plain SiteCam row and RelaySync's sibling pair.
+      expect(laneCards(el)).toHaveLength(2);
+      expect(groups(el)).toHaveLength(1);
+      expect(groups(el)[0]!.textContent).toContain('1 of 2');
+      expect(lane(el)!.querySelector('h3')!.textContent).toContain('2 of 5');
+      // "Showing n of m" still counts the page's own rows only.
+      expect(el.querySelector('[data-testid="integrations-status"]')!.textContent!.trim()).toBe(
+        'Showing 1 of 2',
+      );
+    });
+  });
+
   it('renders "Part of" under "Built within", with the held data and the shared line', () => {
     const { el } = setup(module({ extension_of: [listItem(link('revit', 'Revit'))] }));
     const metadata = el.querySelector('[slot="metadata"]')!;

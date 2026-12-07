@@ -30,10 +30,11 @@ import {
   applyDeferCut,
   INTEGRATIONS_ABOVE_FOLD,
   splitIntegrationLanes,
-  throughPlatformRows,
   type ConnectorLaneGroup,
   type IntegrationLaneRow,
+  type IntegrationLaneView,
 } from './connector-lane-grouping';
+import { throughPlatformLanes } from './through-lane-grouping';
 import { IntegrationArrangementToggle } from './integration-arrangement-toggle';
 import {
   groupRowsByCategory,
@@ -49,7 +50,6 @@ import {
   dataObjectOptions,
   directionOptions,
   filterIntegrationLanes,
-  filterIntegrationRows,
   INTEGRATION_SEARCH_MIN_ROWS,
   INTEGRATION_VIEW_TOGGLE_MIN_ROWS,
   chipsThatNarrow,
@@ -859,7 +859,7 @@ import { ProductIntegrationsTable } from './product-integrations-table';
            the reach line. -->
       <ng-container [ngTemplateOutlet]="throughLane" />
 
-      @if (filteredLanes().rowCount + filteredThrough().length === 0) {
+      @if (filteredLanes().rowCount + filteredThrough().rowCount === 0) {
         <!-- Chips, with or without a search, take the filters message (approved
              2026-11-16). A search alone keeps the search message. -->
         <p
@@ -919,15 +919,18 @@ import { ProductIntegrationsTable } from './product-integrations-table';
          not in the "Showing n of m" line, the facts card, the wheel or the meta
          description. The filter panel narrows it like every other lane (ruled
          2026-12-03), and it hides when no row passes. Every row is rendered: the lane is
-         short, so it takes no defer cut. -->
+         short, so it takes no defer cut.
+         AECI-2407 (ruled 2026-12-07): the plain rows first, as before, then one nested
+         "Via {connector}" group per connector, built and ordered as the section's own Via
+         lanes are. The lane card counts the rows of both. -->
     <ng-template #throughLane>
       @if (platform(); as pl) {
-        @if (filteredThrough().length > 0) {
+        @if (filteredThrough().rowCount > 0) {
           <aec-integration-group-card
             headingId="integrations-through"
             [heading]="throughHeading()"
             [logo]="{ src: pl.logo_url, name: pl.name, claimStatus: 'server-filtered' }"
-            [countLabel]="countLabel(filteredThrough().length, throughRows().length)"
+            [countLabel]="countLabel(filteredThrough().rowCount, throughView().rowCount)"
             [link]="'/products/' + pl.slug"
             i18n-linkLabel="@@products.detail.group.link"
             linkLabel="View product"
@@ -936,24 +939,75 @@ import { ProductIntegrationsTable } from './product-integrations-table';
             (toggled)="toggle('integrations-through')"
             data-testid="integrations-through"
           >
-            @if (view() === 'cards') {
-              <aec-product-integration-cards
-                class="p-4 md:p-6"
-                [above]="filteredThrough()"
-                [deferred]="noRows"
-                [contextSlug]="slug()"
-                ariaLabelledby="integrations-through"
-                [headingLevel]="4"
-                [nested]="true"
-              />
-            } @else {
-              <aec-product-integrations-table
-                [above]="filteredThrough()"
-                [deferred]="noRows"
-                [contextSlug]="slug()"
-                ariaLabelledby="integrations-through"
-                [nested]="true"
-              />
+            @if (filteredThrough().direct.length > 0) {
+              @if (view() === 'cards') {
+                <aec-product-integration-cards
+                  class="p-4 md:p-6"
+                  [above]="filteredThrough().direct"
+                  [deferred]="noRows"
+                  [contextSlug]="slug()"
+                  ariaLabelledby="integrations-through"
+                  [headingLevel]="4"
+                  [nested]="true"
+                />
+              } @else {
+                <aec-product-integrations-table
+                  [above]="filteredThrough().direct"
+                  [deferred]="noRows"
+                  [contextSlug]="slug()"
+                  ariaLabelledby="integrations-through"
+                  [nested]="true"
+                />
+              }
+            }
+            @if (filteredThrough().via.length > 0) {
+              <div [class]="throughViaWrapClass()" data-testid="integrations-through-via">
+                @for (group of filteredThrough().via; track group.key) {
+                  <aec-integration-group-card
+                    [headingId]="'integrations-through-via-' + group.key"
+                    [headingLevel]="4"
+                    contextHeadingId="integrations-through"
+                    [heading]="viaHeading(group)"
+                    [logo]="
+                      group.connector
+                        ? {
+                            src: group.connector.logo_url,
+                            name: group.connector.name,
+                            claimStatus: 'server-filtered',
+                          }
+                        : null
+                    "
+                    [countLabel]="countLabel(group.rows.length, throughViaTotal(group.key))"
+                    [link]="viaLink(group)"
+                    i18n-linkLabel="@@products.detail.group.link"
+                    linkLabel="View product"
+                    [linkAriaLabel]="viaLinkAriaLabel(group)"
+                    [expanded]="isExpanded('integrations-through-via-' + group.key)"
+                    (toggled)="toggle('integrations-through-via-' + group.key)"
+                    data-testid="integrations-through-via-group"
+                  >
+                    @if (view() === 'cards') {
+                      <aec-product-integration-cards
+                        class="p-4 md:p-6"
+                        [above]="group.rows"
+                        [deferred]="noRows"
+                        [contextSlug]="slug()"
+                        [ariaLabelledby]="'integrations-through-via-' + group.key"
+                        [headingLevel]="5"
+                        [nested]="true"
+                      />
+                    } @else {
+                      <aec-product-integrations-table
+                        [above]="group.rows"
+                        [deferred]="noRows"
+                        [contextSlug]="slug()"
+                        [ariaLabelledby]="'integrations-through-via-' + group.key"
+                        [nested]="true"
+                      />
+                    }
+                  </aec-integration-group-card>
+                }
+              </div>
             }
           </aec-integration-group-card>
         }
@@ -1016,16 +1070,47 @@ export class ProductIntegrationsSection {
   readonly through = input<readonly SharedIntegrationItem[]>([]);
   readonly platform = input<ProductListItem | null>(null);
 
-  /** The lane's rows, each framed relative to the record it is filed on. */
-  protected readonly throughRows = computed(() => {
+  /**
+   * The lane, each row framed relative to the record it is filed on: the plain rows, then
+   * one "Via {connector}" group per connector (AECI-2407), grouped as the section's own
+   * Via lanes are.
+   */
+  protected readonly throughView = computed<IntegrationLaneView>(() => {
     const platform = this.platform();
-    return platform ? throughPlatformRows(this.through(), platform.id) : [];
+    return platform
+      ? throughPlatformLanes(this.through(), platform.id)
+      : { direct: [], via: [], rowCount: 0 };
   });
 
-  /** The lane with the reader's filter applied: the same predicates as a direct row. */
+  /** Every row the lane renders, plain and grouped. Read for "is there a lane". */
+  protected readonly throughRows = computed(() => [
+    ...this.throughView().direct,
+    ...this.throughView().via.flatMap((group) => group.rows),
+  ]);
+
+  /**
+   * The lane with the reader's filter applied, by the one filter the section's own lanes
+   * take (`filterIntegrationLanes`): the same predicates as a direct row, on the plain
+   * rows and in every Via group, and a group no row passes drops, as a Via lane does.
+   */
   protected readonly filteredThrough = computed(() =>
-    filterIntegrationRows(this.throughRows(), this.filterState()),
+    filterIntegrationLanes(this.throughView(), this.filterState()),
   );
+
+  /**
+   * The padding around the Through lane's Via groups. Under plain cards the cards' own
+   * bottom padding already separates the two, so the top padding drops.
+   */
+  protected readonly throughViaWrapClass = computed(() =>
+    this.filteredThrough().direct.length > 0 && this.view() === 'cards'
+      ? 'block space-y-4 px-4 pb-4 md:px-6 md:pb-6'
+      : 'block space-y-4 p-4 md:p-6',
+  );
+
+  /** A Through Via group's UNFILTERED row count, for the "3 of 12" label. */
+  protected throughViaTotal(key: string): number {
+    return this.throughView().via.find((group) => group.key === key)?.rows.length ?? 0;
+  }
 
   /** The lane's empty deferred half: it takes no defer cut. */
   protected readonly noRows: readonly IntegrationLaneRow[] = [];
