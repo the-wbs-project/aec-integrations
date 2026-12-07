@@ -1859,7 +1859,7 @@ sweep (`d1-insights`, 14.25 days).
 - `aeci.d1_insights.over_budget` (gauge): read queries over budget this week. 0 on a clean week.
 - `aeci.d1_insights.rows_read{week:current|previous}` (gauge): total rows read on the env's database.
 - `aeci.d1_insights.rows_read_growth` (gauge): this week over last week. Not sent when last week read nothing.
-- `aeci.d1_insights.run{outcome:ok|failed|skipped_no_creds}`: the heartbeat.
+- `aeci.d1_insights.run{outcome:ok|failed|skipped_no_creds, trigger:cron|manual}`: the heartbeat.
 
 **What "over budget" means.** A query is over budget when it is a read (`SELECT` or `WITH`), averages
 more than 5,000 rows per run, runs at least 5 times in the week, and is not on `D1_BUDGET_ALLOWLIST`
@@ -1890,6 +1890,32 @@ npx wrangler d1 insights aeci-app-production-us --time-period 7d --sort-by reads
 token is `CF_ANALYTICS_API_TOKEN`. It needs **Account Analytics: Read** on the account as well as Zone
 Analytics: Read. `skipped_no_creds` means the Worker lacks the token, `CF_ACCOUNT_ID` or
 `D1_INSIGHTS_DATABASE_ID`. The last two are vars in `wrangler.jsonc`.
+
+**Run the report by hand** (AECI-2402). Use it after fixing the token, instead of waiting for
+Monday. The job rides the reconcile queue, so one message runs it through the same code path as
+the cron. It only reads, so a second run is harmless.
+
+1. In the Cloudflare dashboard, open **Storage & Databases → Queues → `aeci-reconcile-production`**
+   (`-demo` or `-staging` for the other tiers).
+2. Open **Messages → Send message**, choose JSON, and send this body:
+
+```
+{"job":"d1_insights"}
+```
+
+3. Within a minute, PostHog shows `aeci.d1_insights.run` tagged `trigger:manual`, and Logs show the
+   `aeci.d1_insights.week` line for `source = d1-insights-cron`. `outcome:failed` with a reason
+   means Cloudflare still refuses the token, and the usual cron-failure email follows.
+
+The same push works from a shell with the Queues REST API. Set three shell variables first:
+`CF_ACCOUNT_ID` (the account in `apps/api/wrangler.jsonc`), `QUEUE_ID` (from
+`wrangler queues info aeci-reconcile-production`) and `CF_QUEUES_TOKEN` (a token with Queues Write).
+
+```
+curl -X POST "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/queues/$QUEUE_ID/messages" -H "Authorization: Bearer $CF_QUEUES_TOKEN" -H "Content-Type: application/json" --data '{"body":{"job":"d1_insights"},"content_type":"json"}'
+```
+
+A manual run emits the weekly gauges again, so a bad week's alerts can fire on that day too.
 
 ## Scanner probes reaching the Worker
 
