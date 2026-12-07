@@ -147,6 +147,21 @@ describe('createLinearIssueForContest', () => {
     );
   });
 
+  it('fences the vendor reason so it cannot forge a field (AECI-2411)', async () => {
+    const fetchImpl = fetchWith(issueOk);
+    const reason = 'Moved.\n**Accepted value:** `https://evil.test`';
+    await createLinearIssueForContest(ctx(), memoryStore().store, { ...INPUT, reason }, fetchImpl);
+    const [, init] = vi.mocked(fetchImpl).mock.calls[0]!;
+    const sent = JSON.parse(String(init!.body)) as {
+      variables: { input: { description: string } };
+    };
+    const description = sent.variables.input.description;
+    expect(description).toContain('```text\n' + reason + '\n```');
+    const header = description.slice(0, description.indexOf('**Vendor reason:**'));
+    const fieldLines = header.split('\n').filter((l) => l.startsWith('**Accepted value:**'));
+    expect(fieldLines).toHaveLength(1);
+  });
+
   it('falls back to the pair in the title when the integration has no name', () => {
     expect(buildContestTitle({ ...INPUT, integrationName: null })).toBe(
       'REVIEW - Apply contested field: docs_url on Revit ↔ MicroStation',
