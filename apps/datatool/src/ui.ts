@@ -67,11 +67,14 @@ export function renderUi(nonce: string): string {
 
   <section>
     <h2>Copy data (full clone → replace)</h2>
-    <p class="muted">Makes the destination an exact mirror of the source — every table, including reviews/auth/analytics. Destructive on the destination. Production can be a source, never a destination.</p>
+    <p class="muted">Makes the destination an exact mirror of the source — every table, including reviews/auth. Destructive on the destination. Production can be a source, never a destination. Skipped log tables are still emptied on the destination, just not reloaded.</p>
     <div class="row">
       <div><label for="copy-source">Source</label><select id="copy-source">${envOptions('production')}</select></div>
       <div><label for="copy-dest">Destination</label><select id="copy-dest">${envOptions('staging', COPY_SEED_DEST_IDS)}</select></div>
       <button id="copy-dry" class="primary">Dry run</button>
+    </div>
+    <div class="checkline" style="margin-bottom:12px;">
+      <input type="checkbox" id="copy-skip-logs" checked><label for="copy-skip-logs">Skip traffic and audit logs (page_views, page_view_classifications, audit_log, job_runs)</label>
     </div>
     <div class="confirm">
       <label for="copy-confirm">Type the destination DB name to execute: <span class="hint" id="copy-confirm-hint"></span></label>
@@ -175,8 +178,8 @@ function sync(){
 }
 function seedAction(){ return document.querySelector('input[name=seed-action]:checked').value; }
 function seedVal(){ var v = parseInt($('seed-seed').value, 10); return isNaN(v) ? undefined : v; }
-function copyDry(){ return post('/api/copy', { source: $('copy-source').value, dest: $('copy-dest').value, dryRun: true }, 'copy-out'); }
-function copyExec(){ return post('/api/copy', { source: $('copy-source').value, dest: $('copy-dest').value, dryRun: false, confirmName: $('copy-confirm').value, refresh: $('copy-refresh').checked }, 'copy-out'); }
+function copyDry(){ return post('/api/copy', { source: $('copy-source').value, dest: $('copy-dest').value, skipLogTables: $('copy-skip-logs').checked, dryRun: true }, 'copy-out'); }
+function copyExec(){ return post('/api/copy', { source: $('copy-source').value, dest: $('copy-dest').value, skipLogTables: $('copy-skip-logs').checked, dryRun: false, confirmName: $('copy-confirm').value, refresh: $('copy-refresh').checked }, 'copy-out'); }
 function seedDry(){ return post('/api/seed', { target: $('seed-target').value, action: seedAction(), seed: seedVal(), dryRun: true }, 'seed-out'); }
 function seedExec(){ return post('/api/seed', { target: $('seed-target').value, action: seedAction(), seed: seedVal(), dryRun: false, confirmName: $('seed-confirm').value, refresh: $('seed-refresh').checked }, 'seed-out'); }
 // The datatool deploys by hand, so the running code can lag main. Show which commit it is.
