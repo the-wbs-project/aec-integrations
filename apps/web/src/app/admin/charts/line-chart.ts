@@ -1,6 +1,6 @@
 import { Component, computed, input, signal } from '@angular/core';
 
-import { buildTimeAxis, categoryLabels } from './axis';
+import { buildTimeAxis, categoryLabels, valueLabels } from './axis';
 import { ChartDataTable } from './chart-data-table';
 import { ChartLegend, slotNeedsRelief, type ChartLegendItem } from './chart-legend';
 import { areaPath, indexAtFraction, linePath } from './geometry';
@@ -42,16 +42,19 @@ const BOX = { width: 720, height: 220, padding: { top: 12, right: 12, bottom: 8,
         <!-- AECI-2091: a grid, so the value axis is exactly as tall as the SVG.
              Each tick's top is a percentage of the SVG's height. In a flex row
              the column also took the date row's height, so every label sat up
-             to 20px below its gridline. The date row is the grid's second row. -->
-        <div class="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-2">
+             to 20px below its gridline. The date row is the grid's second row.
+             AECI-2386: the grid is a size container, so a value label hides
+             itself on a narrow chart where it would touch a neighbour. -->
+        <div class="@container grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-2">
           <!-- Value axis: HTML labels, positioned by percentage of the plot box. -->
           <div class="relative" aria-hidden="true">
-            @for (tick of axis().ticks; track tick.value) {
+            @for (label of valueLabels(); track label.value) {
               <span
                 class="absolute right-0 -translate-y-1/2 text-t-12 tabular-nums
                   text-(--text-secondary)"
-                [style.top.%]="tick.pct"
-                >{{ tickLabel(tick.value) }}</span
+                [class]="label.hide"
+                [style.top.%]="label.pct"
+                >{{ tickLabel(label.value) }}</span
               >
             }
           </div>
@@ -277,6 +280,9 @@ export class LineChart {
   protected readonly dateLabels = computed(() =>
     categoryLabels(this.axis().labelled, this.categories()),
   );
+
+  /** The value axis's labels, thinned per container width (AECI-2386). */
+  protected readonly valueLabels = computed(() => valueLabels(this.axis()));
 
   /** The index left off the line because it is still open, or -1. */
   private readonly openIndex = computed(() =>

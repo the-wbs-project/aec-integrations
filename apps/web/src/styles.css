@@ -1735,6 +1735,17 @@ textarea:-webkit-autofill:focus {
 .aec-wheel-jump:hover {
   background-color: var(--surface-on-brand-wash);
 }
+/* On a phone the title column is the viewport less 207px, and "All integrations" with
+   its arrow is 169px in Source Serif 4 and 161px in the Noto Serif fallback. With 0.5rem
+   at each side it fitted at 390px in the fallback only, so it wrapped when the web font
+   arrived and moved the stage 26px (AECI-2398). At 0.3125rem it fits at 390px with 4px to
+   spare and wraps in both faces at 375px, with 3px to spare. It can still break late
+   between about 378 and 385px. */
+@container aec-wheel (width < 336px) {
+  .aec-wheel-jump {
+    padding-inline: 0.3125rem;
+  }
+}
 .aec-wheel-jump .aec-wheel-name svg {
   display: inline-block;
   margin-inline-start: 0.25rem;
