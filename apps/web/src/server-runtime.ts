@@ -1250,13 +1250,10 @@ export function applyCfContextHeaders(headers: Headers, request: Request): void 
  * are still stripped.
  */
 export function withForwardedCfContext(request: Request): Request {
-  const headers = new Headers(request.headers);
-  for (const name of Object.values(PAGE_VIEW_CF_HEADERS)) headers.delete(name);
-  for (const name of PAGE_VIEW_RETIRED_CF_HEADERS) headers.delete(name);
-  headers.delete(PAGE_VIEW_WRITER_HEADER);
-  // AECI-1384 — the raw-store headers are trusted on the same footing, so a
-  // client-supplied copy of any of them is dropped before ours are set.
-  for (const name of Object.values(PAGE_VIEW_RAW_HEADERS)) headers.delete(name);
+  // AECI-1384 put the raw-store headers on the same footing as the CF set and the
+  // writer stamp. AECI-2376 widened the strip to every trusted name, landing geo
+  // included, through the one shared helper.
+  const headers = stripTrustedForwardHeaders(request.headers);
   applyCfContextHeaders(headers, request);
   if (!hasPrivacySignal(request.headers)) {
     applyRawStoreHeaders(headers, request, { includeEyeballUrl: false });
@@ -1347,10 +1344,55 @@ export const LANDING_CF_PATHS: ReadonlySet<string> = new Set(['/api/subscribe', 
  * other headers (incl. the body's UTM + referrer) pass through unchanged.
  */
 export function withForwardedLandingCf(request: Request): Request {
-  const headers = new Headers(request.headers);
-  for (const name of Object.values(LANDING_CF_HEADERS)) headers.delete(name);
+  const headers = stripTrustedForwardHeaders(request.headers);
   applyLandingCfHeaders(headers, request);
   return new Request(request, { headers });
+}
+
+/**
+ * Every request-header name the SSR Worker alone may write onto a forwarded
+ * `/api/*` request (AECI-2376). The API Worker trusts these because it has no
+ * public ingress, so a client-supplied copy must never cross the binding.
+ * `isTrustedForwardHeader` also covers any other `x-aeci-cf-*` name, so a header
+ * added to `PAGE_VIEW_CF_HEADERS` or `LANDING_CF_HEADERS` later is stripped even
+ * if this list is not updated.
+ */
+export const TRUSTED_FORWARD_HEADERS: ReadonlySet<string> = new Set<string>([
+  ...Object.values(PAGE_VIEW_CF_HEADERS),
+  ...PAGE_VIEW_RETIRED_CF_HEADERS,
+  PAGE_VIEW_WRITER_HEADER,
+  ...Object.values(PAGE_VIEW_RAW_HEADERS),
+  ...Object.values(LANDING_CF_HEADERS),
+]);
+
+const TRUSTED_FORWARD_HEADER_PREFIX = 'x-aeci-cf-';
+
+/** Whether a request header name is one only the SSR Worker may set (AECI-2376). */
+export function isTrustedForwardHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  return TRUSTED_FORWARD_HEADERS.has(lower) || lower.startsWith(TRUSTED_FORWARD_HEADER_PREFIX);
+}
+
+/**
+ * Drop every client-supplied trusted header from a request bound for the API
+ * Worker (AECI-2376). Runs on every forwarded `/api/*` request, before the per-path
+ * branch, so a path the branch fails to recognise (for example the percent-encoded
+ * `/api/page%2Dviews`, which the API still routes to the page-views handler) cannot
+ * carry forged values. A request with no trusted header is returned as is, so the
+ * ordinary passthrough still forwards the original request object.
+ */
+export function withoutTrustedForwardHeaders(request: Request): Request {
+  if (![...request.headers.keys()].some(isTrustedForwardHeader)) return request;
+  return new Request(request, { headers: stripTrustedForwardHeaders(request.headers) });
+}
+
+/** A copy of `source` with every trusted header removed (AECI-2376). */
+function stripTrustedForwardHeaders(source: Headers): Headers {
+  const headers = new Headers(source);
+  for (const name of [...headers.keys()]) {
+    if (isTrustedForwardHeader(name)) headers.delete(name);
+  }
+  return headers;
 }
 
 /** The arrival forward headers a privacy-signal request still sends (AECI-1386). */
@@ -1800,11 +1842,22 @@ export function createApp(options: {
   //   - `POST /api/subscribe` + `/api/feedback` (AECI-275), the `LANDING_CF_PATHS` →
   //     `LANDING_CF_HEADERS`, the lead-capture geo. UTM + referrer still ride the
   //     body; only geo is header-forwarded.
-  // Every other `/api/*` request still forwards `c.req.raw` byte-for-byte.
+  // Every other `/api/*` request forwards `c.req.raw` byte-for-byte, except that a
+  // client-supplied trusted header is dropped first.
+  //
+  // AECI-2376: the strip runs on EVERY forwarded request, and the branch matches
+  // `c.req.path`. That is the percent-decoded path Hono routes
+  // on, in this Worker and in the API Worker alike. Matching the raw
+  // `URL.pathname` let `POST /api/page%2Dviews` skip the strip while the API still
+  // routed it to the page-views handler, so a forged writer stamp or CF context
+  // reached the row.
+  //
+  // The two enriched builders take the eyeball request itself, not a rebuilt copy,
+  // because they read its `request.cf`. Each strips the full trusted set first.
   app.all('/api/*', async (c) => {
     const req = c.req.raw;
     if (req.method === 'POST') {
-      const { pathname } = new URL(req.url);
+      const pathname = c.req.path;
       if (pathname === '/api/page-views') {
         return c.env.API.fetch(withForwardedCfContext(req));
       }
@@ -1812,7 +1865,7 @@ export function createApp(options: {
         return c.env.API.fetch(withForwardedLandingCf(req));
       }
     }
-    return neverEdgeCachedApi(await c.env.API.fetch(req));
+    return neverEdgeCachedApi(await c.env.API.fetch(withoutTrustedForwardHeaders(req)));
   });
 
   // POST /admin/purge: manual cache invalidation (AECI-56, WC-6). Non-cacheable; the handler
