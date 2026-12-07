@@ -1649,6 +1649,7 @@ export const AdminCronJobSchema = z.enum([
   'entitlement-expiry', // 0 11 * * *
   'asn-registry', // 0 2 * * 2  (weekly; CF day-of-week is 1=Sunday, so 2 = Monday)
   'd1-insights', // 30 2 * * 2  (weekly, Mondays; AECI-2264)
+  'link-check', // 45 2 * * 3  (weekly, Tuesdays; AECI-1060)
   'indexnow-drain', // 5 0 * * *  (daily since AECI-1136; was */20)
   'claim-stale-check', // 25 */6 * * *
   'protest-reply-reminder', // 0 12 * * *

@@ -254,6 +254,17 @@
         "_note": "AECI-2264. WEEKLY, Mondays 02:30 UTC (Cloudflare day-of-week 2 = Monday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, outcome ok, failed (Cloudflare refused the token or the query) or skipped_no_creds (no CF_ANALYTICS_API_TOKEN, CF_ACCOUNT_ID or D1_INSIGHTS_DATABASE_ID), so its absence means the job stopped running. trigger:cron, so an operator re-run cannot stand in for a missed week. activeFrom is a placeholder past the expected production promote; move it to the day after the first Monday run in production, and delete it once the first production heartbeat is in."
       },
       {
+        "job": "link-check",
+        "cron": "45 2 * * 3",
+        "metric": "aeci.link_check.run",
+        "maxAgeMinutes": 20520,
+        "trigger": "cron",
+        "activeFrom": "2026-12-16T00:00:00Z",
+        "datadogMonitor": null,
+        "datadogNoDataTimeframeMinutes": null,
+        "_note": "AECI-1060. WEEKLY, Tuesdays 02:45 UTC (Cloudflare day-of-week 3 = Tuesday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, outcome ok, skipped (LINK_CHECK_ENABLED is not true, which is every tier but production) or failed (the URL read or the queue send threw), so its absence means the job stopped running. It counts the enqueue only; the per-URL results are aeci.link_check.result. trigger:cron, so an operator re-run cannot stand in for a missed week. activeFrom is a placeholder past the expected production promote; move it to the day after the first Tuesday run in production, and delete it once the first production heartbeat is in."
+      },
+      {
         "job": "retention-prune",
         "cron": "0 3 * * *",
         "metric": "aeci.retention.prune",

@@ -74,6 +74,7 @@ import { liveLicenseCountSql } from './license';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { mirrorSchemaVersion, OWNERSHIP_SYNC_TIMEOUT_MS } from './ownership-sync';
 import { listPendingRetractions } from './pair-contest-retractions';
+import { checkOutboundLinksDead, checkOutboundLinksUnverifiable } from './outbound-links';
 import { checkApiCacheDrift, type ApiCacheDriftDeps } from './api-cache-drift';
 import { findTaxonomyCountDrift } from './taxonomy-counts';
 import {
@@ -805,6 +806,20 @@ export async function checkLogo404Sample(
       .filter((line): line is string => line !== null),
     note: `sampled ${candidates.length} logo URL(s)`,
   };
+}
+
+/** AECI-1060: the digest shows {@link SAMPLE_LIMIT} lines per check. Past that, the note
+ *  names the ops script that prints every line of the link-check findings. */
+export const LINK_CHECK_FULL_LIST_COMMAND =
+  'pnpm --filter @aeci/api ops:list-dead-links -- --env production';
+
+function withFullListNote(finding: CheckFinding): CheckFinding {
+  return finding.lines.length > SAMPLE_LIMIT
+    ? {
+        ...finding,
+        note: `showing ${SAMPLE_LIMIT} of ${finding.lines.length}; full list: ${LINK_CHECK_FULL_LIST_COMMAND}`,
+      }
+    : finding;
 }
 
 /** #10 — Algolia ↔ D1 index drift. Reuses the AECI-140 count
@@ -2312,6 +2327,23 @@ export const CHECKS: CheckSpec[] = [
     severity: 'warn',
     run: ({ db, now, browserEvidenceEnabled }) =>
       checkBrowserEvidenceCoverage(db, now, browserEvidenceEnabled === true),
+  },
+  {
+    id: 'outbound_links_dead',
+    label: 'Outbound links dead on two consecutive weekly checks',
+    // `warn`, never `error` (AECI-1060): a dead vendor link is a reader-trust problem,
+    // not a wrong catalog row. Not a seed obligation: the weekly check writes
+    // `outbound_link_checks` and no seed does, so a seeded database is clean.
+    severity: 'warn',
+    run: async ({ db }) => withFullListNote(await checkOutboundLinksDead(db)),
+  },
+  {
+    id: 'outbound_links_unverifiable',
+    label: 'Outbound links the weekly check could not verify (timeout, 403, 429, 5xx)',
+    // `info` (AECI-1060): listed apart from the dead links. Some vendor sites block
+    // automated requests, so this never sends the digest on its own. Empty on seed.
+    severity: 'info',
+    run: async ({ db }) => withFullListNote(await checkOutboundLinksUnverifiable(db)),
   },
 ];
 

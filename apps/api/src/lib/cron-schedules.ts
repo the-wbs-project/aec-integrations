@@ -77,6 +77,16 @@ export const ASN_REGISTRY_CRON = '0 2 * * 2';
  */
 export const D1_INSIGHTS_CRON = '30 2 * * 2';
 
+/**
+ * Weekly outbound dead-link check (AECI-1060, `STAGE_2_5_SPEC.md` §4). **Tuesdays
+ * 02:45 UTC** (Cloudflare day-of-week 3 = Tuesday, see {@link ASN_REGISTRY_CRON}). The
+ * cron only reads the public URLs and queues them on `LINK_CHECK_QUEUE`; the consumer
+ * checks them (`lib/outbound-links.ts`). 02:45 on Tuesday shares no expression with the
+ * Monday jobs, and the checks finish well before the 04:00 data-quality run reads them.
+ * Production only: other tiers record `skipped` (`LINK_CHECK_ENABLED`).
+ */
+export const LINK_CHECK_CRON = '45 2 * * 3';
+
 /** Daily `metrics_daily` snapshot (AECI-581 / `ADMIN_PANEL_SPEC.md` §7.1). **00:15
  *  UTC**, deliberately the first slot of the day: it captures the prior COMPLETE
  *  UTC day, mixing per-day flows with instantaneous stocks, and only a slot just
@@ -492,6 +502,7 @@ export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
   'metrics-snapshot': SNAPSHOT_CRON,
   'asn-registry': ASN_REGISTRY_CRON,
   'd1-insights': D1_INSIGHTS_CRON,
+  'link-check': LINK_CHECK_CRON,
   'retention-prune': RETENTION_CRON,
   'data-quality': DATA_QUALITY_CRON,
   'analytics-digest': ANALYTICS_CRON,
@@ -541,6 +552,7 @@ export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
   snapshot: 'metrics-snapshot',
   asn_registry: 'asn-registry',
   d1_insights: 'd1-insights',
+  link_check: 'link-check',
   retention: 'retention-prune',
   data_quality: 'data-quality',
   analytics: 'analytics-digest',
@@ -580,6 +592,7 @@ export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
  *  order did not move. The weekly `asn-registry` sits at its 02:00
  *  slot in that same day-ordering rather than in a section of its own; its row
  *  carries the schedule, so "Mondays" is already visible beside it. The weekly
+ *  `link-check` (Tuesdays 02:45) follows the 02:30 `d1-insights` the same way. The weekly
  *  `search-ingest` (Sundays 22:00) sits after the 18:00 `acceptance-chain` for the
  *  same reason. Matches
  *  `POST_LAUNCH_MONITORING.md` §1a. */
@@ -590,6 +603,7 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'stripe-reconcile',
   'asn-registry',
   'd1-insights',
+  'link-check',
   'retention-prune',
   'legal-retention-prune',
   'data-quality',
