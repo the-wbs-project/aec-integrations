@@ -683,6 +683,11 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-resolute
       options: --ipc=host
+    # A container job's default shell is `sh`. Keep the runner's `bash`: the run
+    # blocks use `[[ ]]`, `<<<` and `(( ))`, which `sh` rejects.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
       # The workspace is owned by the host's runner user and the steps run as
@@ -744,8 +749,10 @@ jobs:
       - name: TEMP AECI-2372 legal-pdf print check in the image
         if: matrix.shard == 1
         run: |
-          node apps/web/scripts/legal-pdf.mjs terms 1.0 --out "$RUNNER_TEMP/legal-pdf"
-          head -c 5 "$RUNNER_TEMP/legal-pdf/terms-v1.0.pdf"; echo
+          cp -r apps/web/src/content/legal "$RUNNER_TEMP/legal-fixture"
+          sed -i 's/^effective_date:.*$/effective_date: January 1, 2027/' "$RUNNER_TEMP/legal-fixture/versions/terms/v1.0.md"
+          node apps/web/scripts/legal-pdf.mjs terms 1.0 --out "$RUNNER_TEMP/legal-pdf" --content-dir "$RUNNER_TEMP/legal-fixture"
+          [[ "$(head -c 5 "$RUNNER_TEMP/legal-pdf/terms-v1.0.pdf")" == "%PDF-" ]] && echo "PDF OK"
           ls -la "$RUNNER_TEMP/legal-pdf"
       # Wire the shared-auth Supabase config into both local Workers before
       # dev:bound boots them. The app DB is local D1 (ADR 0016): dev:bound runs

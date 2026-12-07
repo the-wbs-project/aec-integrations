@@ -81,6 +81,11 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-resolute
       options: --ipc=host
+    # A container job's default shell is `sh`. Keep the runner's `bash`: the run
+    # blocks use `[[ ]]`, `<<<` and `(( ))`, which `sh` rejects.
+    defaults:
+      run:
+        shell: bash
     environment:
       name: ${{ inputs.env }}
     env:
