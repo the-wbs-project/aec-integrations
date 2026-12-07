@@ -505,13 +505,15 @@
           U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
       }
       /* The Android stand-ins for the sans (AECI-2397). Android ships no Arial and no
-         Liberation Sans, so the three Arial faces above are skipped there and body text painted
-         in unscaled Roboto, Android's sans. Each face's size-adjust is the width ratio of
-         Atkinson Hyperlegible Next to Roboto, measured in Chromium on 2026-12-07 over real
-         lines from the site: 549 regular lines (98.96%), 177 lines at 600 against Roboto
-         Bold (103.56%), and 39 uppercase overlines against Roboto Bold (103.53%). Bold fits
-         the 600 lines more evenly than Roboto Medium. Ascent and descent are Atkinson's,
-         98.4% and 31.6% of the em, divided by the size-adjust, as for the Arial faces. */
+         Liberation Sans, so the three Arial faces above are skipped there and body text
+         painted in unscaled Roboto, Android's sans. Each face's size-adjust is the width
+         ratio of Atkinson Hyperlegible Next to Roboto v3.016 (its Android files), measured
+         in Chromium on 2026-12-07 over real lines from the site: 549 regular lines
+         (98.96%), 177 lines at 600 against Roboto Bold (103.56%), and 39 uppercase
+         overlines against Roboto Bold (103.53%). Bold fits the 600 lines more evenly than
+         Roboto Medium. Roboto 2, on older Android, is 0.2% to 0.3% narrower. Ascent and
+         descent are Atkinson's, 98.4% and 31.6% of the em, divided by the size-adjust, as
+         for the Arial faces. */
       @font-face {
         font-family: 'Atkinson Hyperlegible Next Roboto Fallback';
         src: local('Roboto'), local('Roboto-Regular');
