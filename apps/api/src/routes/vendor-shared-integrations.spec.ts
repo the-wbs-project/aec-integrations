@@ -247,7 +247,9 @@ describe('connector endpoint rows (Convention A, AECI-2406)', () => {
     const { body } = await read(QUALITY, '?data_object_slugs=photos,punch-lists,budgets');
     // Budgets brings FlowBridge and LedgerLine ERP, by partner name.
     expect(ids(body.preview.added)).toEqual([FLOWBRIDGE_ROW, LEDGERLINE_ROW]);
-    expect(plain(body.preview.added)[0].partner.slug).toBe('fixture-flowbridge');
+    expect(body.preview.added.find((r: { via: unknown }) => !r.via).partner.slug).toBe(
+      'fixture-flowbridge',
+    );
     expect(body.preview.removed).toEqual([]);
   });
 
