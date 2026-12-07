@@ -211,6 +211,16 @@ describe('R3: Microsoft did not verify the domain', () => {
     expect(rulesOf(account([azure(undefined)]))).toEqual(['microsoft_domain_unverified']);
   });
 
+  it('fails an Azure login with no readable tenant even when xms_edov is true', () => {
+    for (const xms_edov of [true, '1', 'true']) {
+      expect(rulesOf(account([azure({ xms_edov })]))).toEqual(['microsoft_domain_unverified']);
+    }
+    const ciam = `https://${MICROSOFT_CONSUMER_TENANT}.ciamlogin.com/${MICROSOFT_CONSUMER_TENANT}/v2.0`;
+    expect(rulesOf(account([azure({ xms_edov: true }, { data: { iss: ciam } })]))).toEqual([
+      'microsoft_domain_unverified',
+    ]);
+  });
+
   it('does not apply R3 to Google or LinkedIn', () => {
     expect(
       classifyAccountLogins(

@@ -287,8 +287,10 @@ until you know otherwise.
 1. **Reply only at the address on the invite or claim.** Do not act on a request from any other
    address. Ask whether they added the flagged sign-in themselves. If they did and it is a Microsoft
    work account on an unverified domain, their tenant admin must verify the domain. Stop here.
-2. **Ban the account first.** Open `/admin/users`, find the account and ban it. The ban stops
-   access tokens already issued, which last up to an hour.
+2. **Ban the account first.** Open `/admin/users`, find the account and ban it if it is not already
+   banned. The ban stops access tokens already issued, which last up to an hour. If there is no
+   profile, the account is an admin, or the ban is refused because this is the vendor's last
+   unbanned seat, stop and tell Chris. Do not remove the sign-in until the account can be secured.
 3. **Remove the planted sign-in in Supabase.** Open the Supabase SQL editor for the shared project.
    Replace `USER_ID` with the account id and `IDENTITY_ID` with the flagged identity id from the
    audit row. Run each statement on its own and check it touched only that account.

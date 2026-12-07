@@ -174,10 +174,11 @@ export function classifyAccountLogins(user: AccountLogins): AccountLoginsVerdict
       rules.push('different_address');
     }
 
-    // R3. No readable tenant fails too: we cannot tell it is a personal account.
+    // R3. No readable tenant fails whatever `xms_edov` says: we cannot tell which
+    // tenant vouched for the address, so a verified-looking flag proves nothing.
     if (provider === 'azure') {
       const tenant = microsoftTenant(data);
-      if (tenant !== MICROSOFT_CONSUMER_TENANT && !domainVerified(data)) {
+      if (tenant === null || (tenant !== MICROSOFT_CONSUMER_TENANT && !domainVerified(data))) {
         rules.push('microsoft_domain_unverified');
       }
     }
