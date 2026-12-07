@@ -938,12 +938,13 @@ function buildContestDescription(env: Env, input: LinearContestIssueInput): stri
   if (input.field === 'owner' && input.acceptedValue === null) {
     lines.push('_The accepted owner is "neither endpoint vendor": clear `built_by`._');
   }
-  lines.push(`**Contested by:** ${input.submitterVendorName}`);
+  lines.push(`**Contested by:** ${oneLine(input.submitterVendorName)}`);
   const host = environmentHost(env);
   if (host) lines.push(`**Environment:** ${host}`);
   const adminUrl = adminContestUrl(env);
   if (adminUrl) lines.push(`**Admin:** ${adminUrl}`);
-  lines.push('', '**Vendor reason:**', '', `> ${input.reason.replace(/\n/g, '\n> ')}`);
+  // AECI-2411: the reason is vendor text, so it goes in a fence and cannot forge a field.
+  lines.push('', '**Vendor reason:**', '', fencedUserText(input.reason));
   if (input.adminNote) {
     lines.push('', '**Admin note:**', '', `> ${input.adminNote.replace(/\n/g, '\n> ')}`);
   }
@@ -1261,6 +1262,24 @@ export async function fetchLinearIssueStates(
 
 // ─── Issue content ───────────────────────────────────────────────────────────
 
+/**
+ * Visitor or vendor text as a fenced code block (AECI-2411). The fence is one
+ * backtick longer than the longest backtick run in the text, and never shorter
+ * than three, so nothing inside can close it. Linear then shows the text as-is:
+ * a line such as `**Domain match:** match` inside it is not a field.
+ */
+export function fencedUserText(text: string): string {
+  const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), (m) => m[0].length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return `${fence}text\n${text.replace(/\r\n?/g, '\n')}\n${fence}`;
+}
+
+/** A visitor-supplied header value on one line: any run of whitespace, newlines
+ *  included, becomes one space (AECI-2411). */
+export function oneLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
 function buildTitle(input: LinearIssueInput): string {
   const verb = input.kind === 'claim' ? 'Claim' : 'Correction';
   return `${verb}: ${input.targetName} (${input.targetType})`;
@@ -1295,10 +1314,14 @@ function buildDescription(env: Env, input: LinearIssueInput): string {
       `**${label}:** ${input.contextProduct.name} (product, \`${input.contextProduct.slug}\`)`,
     );
   }
-  lines.push(`**Submitter:** ${input.submitterEmail}`);
-  if (input.submitterName) lines.push(`**Name:** ${input.submitterName}`);
-  if (input.submitterTitle) lines.push(`**Title:** ${input.submitterTitle}`);
-  if (input.submitterLinkedinUrl) lines.push(`**LinkedIn:** ${input.submitterLinkedinUrl}`);
+  // AECI-2411: the submitter fields are visitor text. Folding them to one line stops a
+  // newline in a name from starting a line that reads as a server-written field.
+  lines.push(`**Submitter:** ${oneLine(input.submitterEmail)}`);
+  if (input.submitterName) lines.push(`**Name:** ${oneLine(input.submitterName)}`);
+  if (input.submitterTitle) lines.push(`**Title:** ${oneLine(input.submitterTitle)}`);
+  if (input.submitterLinkedinUrl) {
+    lines.push(`**LinkedIn:** ${oneLine(input.submitterLinkedinUrl)}`);
+  }
   lines.push(`**Domain match:** ${input.domainMatch ?? 'pending'}`);
 
   const host = environmentHost(env);
@@ -1306,7 +1329,10 @@ function buildDescription(env: Env, input: LinearIssueInput): string {
   const adminUrl = adminRequestUrl(env, input.kind, input.requestId);
   if (adminUrl) lines.push(`**Admin:** ${adminUrl}`);
 
-  lines.push('', input.body, '', '---', `Request: ${input.requestId}`);
+  // AECI-2411: the body is the submitter's own text. A fence shows it as literal text,
+  // so a line in it cannot pass for one of the fields above.
+  lines.push('', '**Submitted text:**', '', fencedUserText(input.body), '', '---');
+  lines.push(`Request: ${input.requestId}`);
   return lines.join('\n');
 }
 
