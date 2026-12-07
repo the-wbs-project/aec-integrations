@@ -14,6 +14,10 @@
  *   they sit with the fonts loaded. That check needs the local fallback fonts
  *   (Georgia or Noto Serif), so it skips on a machine with neither. CI installs Noto
  *   Serif, Android's serif (AECI-2054).
+ * - On an Android page, the sans line under the first heading sits where it sits with
+ *   the fonts loaded. The test removes the Arial and Georgia faces from the HTML,
+ *   because Android ships neither, so the Roboto and Noto Serif faces paint. It skips
+ *   on a machine without Roboto and Noto Serif. CI installs both (AECI-2397).
  *
  * Paths are `baseURL`-relative: never hardcode a port.
  */
@@ -51,14 +55,14 @@ test.describe('self-hosted web fonts (AECI-1892)', () => {
       const named = new Set(
         [
           ...html.matchAll(
-            /["'](Source Serif 4 (?:Noto )?Fallback \d+|Atkinson Hyperlegible Next(?: Caps)? Fallback)["']/g,
+            /["'](Source Serif 4 (?:Noto )?Fallback \d+|Atkinson Hyperlegible Next(?: Caps)?(?: Roboto)? Fallback)["']/g,
           ),
         ].map((m) => m[1]),
       );
       // Serif 24, 32, 40 and 60, the Atkinson face and its caps face. AECI-1927 moved the
       // display-scale roles onto the 60 face and removed the 48 and 56 bands. AECI-2054
-      // added the four Noto Serif bands for Android.
-      expect(named.size, 'the stacks name fallback faces').toBeGreaterThanOrEqual(10);
+      // added the four Noto Serif bands for Android, AECI-2397 the two Roboto faces.
+      expect(named.size, 'the stacks name fallback faces').toBeGreaterThanOrEqual(12);
       for (const family of named) expect(families.has(family), `${family} is declared`).toBe(true);
     }
   });
@@ -87,13 +91,21 @@ interface Geometry {
   fallbackFaces: string[];
   /** AECI-2054: Noto Serif is installed on this machine (CI installs it). */
   notoSerifInstalled: boolean;
+  /** AECI-2397: the first sans line after the h1, as [top, height]. */
+  sansLine: number[];
+  /** AECI-2397: Roboto is installed on this machine (CI installs it). */
+  robotoInstalled: boolean;
 }
+
+/** AECI-2397: the `src` of every Arial and Georgia fallback face. Android ships neither. */
+const DESKTOP_FACE_SRC = /src: local\('(?:Arial|Georgia)[^;]*;/g;
 
 async function geometry(
   browser: Browser,
   url: string,
   width: number,
   fonts: 'blocked' | 'loaded',
+  device: 'any' | 'android' = 'any',
 ): Promise<Geometry> {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   await context.addInitScript(() =>
@@ -101,6 +113,15 @@ async function geometry(
   );
   const page = await context.newPage();
   if (fonts === 'blocked') await page.route(FONT_FILE, (route) => route.abort());
+  // An Android page: the Arial and Georgia faces point at no font, so the stacks fall
+  // through to the Roboto and Noto Serif faces, as on a phone.
+  if (device === 'android') {
+    await page.route(url, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(DESKTOP_FACE_SRC, "src: local('aeci-absent');");
+      await route.fulfill({ response, body });
+    });
+  }
   await page.goto(url, { waitUntil: 'load' });
   const result = await page.evaluate(async () => {
     await document.fonts.ready;
@@ -112,10 +133,28 @@ async function geometry(
     const heading = document.querySelector('main h1');
     let next = heading?.nextElementSibling ?? null;
     while (next && next.getBoundingClientRect().height === 0) next = next.nextElementSibling;
+    // The first element after the h1 that draws its own text in the sans.
+    const sansLine = heading
+      ? [...document.querySelectorAll('main *')].find(
+          (el) =>
+            heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING &&
+            !heading.contains(el) &&
+            el.getBoundingClientRect().height > 0 &&
+            getComputedStyle(el).fontFamily.startsWith('"Atkinson') &&
+            [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim()),
+        )
+      : undefined;
     // A probe face, not added to the document: it loads only if the font is installed.
     const notoSerifInstalled = await new FontFace(
       'aeci-probe',
       "local('Noto Serif'), local('NotoSerif-Regular')",
+    )
+      .load()
+      .then(() => true)
+      .catch(() => false);
+    const robotoInstalled = await new FontFace(
+      'aeci-probe',
+      "local('Roboto'), local('Roboto-Regular')",
     )
       .load()
       .then(() => true)
@@ -127,6 +166,8 @@ async function geometry(
         .filter((f) => f.family.includes('Fallback') && f.status === 'loaded')
         .map((f) => f.family),
       notoSerifInstalled,
+      sansLine: box(sansLine ?? null),
+      robotoInstalled,
     };
   });
   await context.close();
@@ -152,6 +193,47 @@ test.describe('the fallback takes the web font’s space (AECI-1892)', () => {
         const final = await geometry(browser, url, width, 'loaded');
         expect(final.heading.length, 'the page has an h1').toBe(2);
         expect(Math.abs(first.heading[1] - final.heading[1]), 'h1 height').toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(first.next[0] - final.next[0]),
+          'the block after the h1, top',
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(first.next[1] - final.next[1]),
+          'the block after the h1, height',
+        ).toBeLessThanOrEqual(1);
+      });
+    }
+  }
+});
+
+// AECI-2397: Android ships no Arial, so the sans fallback there is the Roboto face. The
+// check runs at Android phone widths, on an Android page (`geometry`), and needs Roboto
+// and Noto Serif. Where both are installed (CI), the Roboto face must load: a stack that
+// stopped naming it would otherwise skip this test rather than fail it.
+test.describe('on Android the fallback takes the web font’s space (AECI-2397)', () => {
+  for (const path of ['/', '/products/revit', '/products/autocad']) {
+    for (const width of [360, 390]) {
+      test(`${path} at ${width}px`, async ({ browser, baseURL }) => {
+        const url = `${baseURL}${path}`;
+        const first = await geometry(browser, url, width, 'blocked', 'android');
+        test.skip(
+          !first.robotoInstalled || !first.notoSerifInstalled,
+          'Roboto or Noto Serif is not installed on this machine',
+        );
+        expect(
+          first.fallbackFaces.includes('Atkinson Hyperlegible Next Roboto Fallback'),
+          'the Roboto fallback face loads where Roboto is installed',
+        ).toBe(true);
+        const final = await geometry(browser, url, width, 'loaded');
+        expect(final.sansLine.length, 'a sans line follows the h1').toBe(2);
+        expect(
+          Math.abs(first.sansLine[0] - final.sansLine[0]),
+          'the sans line after the h1, top',
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(first.sansLine[1] - final.sansLine[1]),
+          'the sans line after the h1, height',
+        ).toBeLessThanOrEqual(1);
         expect(
           Math.abs(first.next[0] - final.next[0]),
           'the block after the h1, top',
