@@ -447,7 +447,15 @@ export async function fetchAuthUserLogins(env: Env, userId: string): Promise<Aut
       return { ok: false, reason: 'http_error', status: res.status };
     }
     const body = (await res.json()) as RawGoTrueUser & { identities?: unknown };
-    if (typeof body !== 'object' || body === null || !Array.isArray(body.identities)) {
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      !Array.isArray(body.identities) ||
+      // A null or non-object entry is not an identity: refuse the body as malformed (503).
+      !body.identities.every(
+        (entry: unknown) => typeof entry === 'object' && entry !== null && !Array.isArray(entry),
+      )
+    ) {
       warnSeam(seam, 'malformed response', { userId });
       return { ok: false, reason: 'malformed', status: res.status };
     }

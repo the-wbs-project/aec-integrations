@@ -915,6 +915,17 @@ describe('fetchAuthUserLogins (seam #5, AECI-2405)', () => {
     });
   });
 
+  it('reports a null or non-object identity entry as malformed, never a throw', async () => {
+    for (const bad of [null, 'azure', 7, []]) {
+      stubFetch(jsonResponse({ ...USER, identities: [...USER.identities, bad] }));
+      expect(await fetchAuthUserLogins(ENV_WITH_CREDS, USER_ID)).toMatchObject({
+        ok: false,
+        reason: 'malformed',
+      });
+      vi.restoreAllMocks();
+    }
+  });
+
   it('reports a timeout as error and never throws', async () => {
     const abort = Object.assign(new Error('The operation was aborted'), { name: 'TimeoutError' });
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(abort);

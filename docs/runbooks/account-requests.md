@@ -293,6 +293,16 @@ until you know otherwise.
    Replace `USER_ID` with the account id and `IDENTITY_ID` with the flagged identity id from the
    audit row. Run each statement on its own and check it touched only that account.
 
+   First read when the planted sign-in was added. Copy the `created_at` it returns and
+   keep it: the second-factor delete below needs it, and it is gone once the row is.
+
+   ```sql
+   SELECT created_at FROM auth.identities WHERE user_id = 'USER_ID' AND id = 'IDENTITY_ID';
+   ```
+
+   It must return exactly one row. If it returns none, stop: the identity id or the account
+   id is wrong. Then delete the sign-in:
+
    ```sql
    DELETE FROM auth.identities WHERE user_id = 'USER_ID' AND id = 'IDENTITY_ID';
    ```
@@ -303,9 +313,8 @@ until you know otherwise.
    UPDATE auth.users SET encrypted_password = NULL WHERE id = 'USER_ID';
    ```
 
-   Read the identity's `created_at` from the audit row's account check, or from
-   `auth.identities` before you delete it. Replace `CREATED_AT` with it. Delete any second factor
-   added since:
+   Replace `CREATED_AT` with the value you copied above. Delete any second factor added
+   since:
 
    ```sql
    DELETE FROM auth.mfa_factors WHERE user_id = 'USER_ID' AND created_at >= 'CREATED_AT';
@@ -325,7 +334,23 @@ until you know otherwise.
    runs the same check. It must now read clean. If it is refused again, run the check script and
    look for a second flagged sign-in.
 5. **Read what the planted sign-in did.** On `/admin/audit`, filter by the account and read every
-   row since the identity's `created_at`. Undo anything the owner did not do.
+   row since the identity's `created_at`. Undo anything the owner did not do. Then check that the
+   planted session did not change the account's address or phone:
+
+   ```sql
+   SELECT email, email_change, phone, phone_change FROM auth.users WHERE id = 'USER_ID';
+   ```
+
+   `email` must be the owner's address, the one on the invite or claim. `email_change`,
+   `phone` and `phone_change` must be empty unless the owner set them. If `email` is not the
+   owner's, stop and tell Chris: the account now belongs to another address, and the owner
+   needs a new account. If only a pending change or a phone is set, clear them:
+
+   ```sql
+   UPDATE auth.users SET email_change = '', email_change_token_new = '', email_change_token_current = '', phone = NULL, phone_change = '', phone_change_token = '' WHERE id = 'USER_ID';
+   ```
+
+   Run that one only after the owner confirms they did not add a phone.
 6. **Ask the owner to retry.** They accept the invite again, or you approve the claim or provision
    the seat again.
 7. **Record it on a Linear issue.** Name the account id, the identity id and the path. Do not name

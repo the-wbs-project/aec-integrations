@@ -44,7 +44,8 @@ export type LoginRule =
   | 'microsoft_domain_unverified';
 
 export interface UnprovenLogin {
-  /** The `auth.identities` row id (`identity_id`, else the API's `id`). Never an email. */
+  /** The `auth.identities` row id (`identity_id`), or `'unknown'` when absent. Never the
+   *  API's `id`, which is the PROVIDER's user id, and never an email. */
   identityId: string;
   provider: string;
   rules: LoginRule[];
@@ -81,7 +82,7 @@ export interface RawIdentity {
 export interface AccountLogins {
   email: string | null;
   emailConfirmedAt: string | null;
-  identities: readonly RawIdentity[];
+  identities: readonly unknown[];
 }
 
 function normalizeEmail(value: unknown): string | null {
@@ -102,21 +103,22 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-const GUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The Microsoft tenant of an Azure identity: `custom_claims.tid`, else the tid in
- *  `iss` (`https://login.microsoftonline.com/<tid>/v2.0`). Lowercased, or null. */
+/** GoTrue's own issuer shape for Azure. Anything else (a CIAM or B2C host, a GUID in a
+ *  subdomain) yields no tenant, so R3 fails unless `tid` is present. */
+const MICROSOFT_ISS_RE = /^https:\/\/login\.microsoftonline\.com\/([0-9a-f-]{36})\/v2\.0\/?$/i;
+
+/** The Microsoft tenant of an Azure identity: `custom_claims.tid`, else the tid in an
+ *  `iss` of exactly `https://login.microsoftonline.com/<tid>/v2.0`. Lowercased, or null. */
 export function microsoftTenant(identityData: Record<string, unknown> | null): string | null {
   const claims = record(identityData?.['custom_claims']);
   const tid = claims?.['tid'];
-  if (typeof tid === 'string') {
-    const match = tid.match(GUID_RE);
-    if (match) return match[0].toLowerCase();
-  }
+  if (typeof tid === 'string' && GUID_RE.test(tid.trim())) return tid.trim().toLowerCase();
   const iss = identityData?.['iss'];
   if (typeof iss === 'string') {
-    const match = iss.match(GUID_RE);
-    if (match) return match[0].toLowerCase();
+    const tenant = iss.match(MICROSOFT_ISS_RE)?.[1];
+    if (tenant && GUID_RE.test(tenant)) return tenant.toLowerCase();
   }
   return null;
 }
@@ -128,8 +130,8 @@ function domainVerified(identityData: Record<string, unknown> | null): boolean {
 }
 
 function identityIdOf(identity: RawIdentity): string {
+  // Never fall back to `identity.id`: GoTrue sets it to the provider's user id.
   if (typeof identity.identity_id === 'string' && identity.identity_id) return identity.identity_id;
-  if (typeof identity.id === 'string' && identity.id) return identity.id;
   return 'unknown';
 }
 
@@ -151,7 +153,10 @@ export function classifyAccountLogins(user: AccountLogins): AccountLoginsVerdict
   const accountEmail = normalizeEmail(user.email);
 
   const logins: UnprovenLogin[] = [];
-  for (const identity of user.identities) {
+  for (const entry of user.identities) {
+    // The read rejects a non-object entry as malformed. Kept safe here too: an entry we
+    // cannot read is an unproven login, never a throw.
+    const identity: RawIdentity = record(entry) ?? {};
     const provider = typeof identity.provider === 'string' ? identity.provider : 'unknown';
     if (provider === 'email') continue;
     const data = record(identity.identity_data);

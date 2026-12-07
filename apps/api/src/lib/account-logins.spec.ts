@@ -176,6 +176,37 @@ describe('R3: Microsoft did not verify the domain', () => {
     expect(microsoftTenant({ iss })).toBe(MICROSOFT_CONSUMER_TENANT);
   });
 
+  it('reads the tenant only from the exact GoTrue issuer shape', () => {
+    const base = 'https://login.microsoftonline.com';
+    expect(microsoftTenant({ iss: `${base}/${WORK_TENANT}/v2.0/` })).toBe(WORK_TENANT);
+    expect(microsoftTenant({ iss: `${base.toUpperCase()}/${WORK_TENANT}/v2.0` })).toBe(WORK_TENANT);
+    // A CIAM-style host with a GUID subdomain, a B2C host, a v1 issuer, a suffix, http.
+    for (const iss of [
+      `https://${MICROSOFT_CONSUMER_TENANT}.ciamlogin.com/${MICROSOFT_CONSUMER_TENANT}/v2.0`,
+      `https://evil.b2clogin.com/${MICROSOFT_CONSUMER_TENANT}/v2.0`,
+      `https://sts.windows.net/${MICROSOFT_CONSUMER_TENANT}/`,
+      `${base}/${MICROSOFT_CONSUMER_TENANT}/v2.0/extra`,
+      `http://login.microsoftonline.com/${MICROSOFT_CONSUMER_TENANT}/v2.0`,
+      `${base}/not-a-guid-but-thirty-six-chars-long/v2.0`,
+    ]) {
+      expect(microsoftTenant({ iss })).toBeNull();
+    }
+  });
+
+  it('fails R3 for a consumer GUID in a CIAM-style iss with no tid', () => {
+    const iss = `https://${MICROSOFT_CONSUMER_TENANT}.ciamlogin.com/${MICROSOFT_CONSUMER_TENANT}/v2.0`;
+    expect(rulesOf(account([azure({}, { data: { iss } })]))).toEqual([
+      'microsoft_domain_unverified',
+    ]);
+  });
+
+  it('accepts a tid only when the whole value is a GUID', () => {
+    expect(microsoftTenant({ custom_claims: { tid: ` ${WORK_TENANT} ` } })).toBe(WORK_TENANT);
+    expect(
+      microsoftTenant({ custom_claims: { tid: `x-${MICROSOFT_CONSUMER_TENANT}` } }),
+    ).toBeNull();
+  });
+
   it('fails an Azure login with no readable tenant', () => {
     expect(rulesOf(account([azure(undefined)]))).toEqual(['microsoft_domain_unverified']);
   });
@@ -186,6 +217,31 @@ describe('R3: Microsoft did not verify the domain', () => {
         account([identity({ provider: 'google' }), identity({ provider: 'linkedin_oidc' })]),
       ).verdict,
     ).toBe('clean');
+  });
+});
+
+describe('identity ids and unreadable entries', () => {
+  it('records the identity_id, never the provider id', () => {
+    const user = account([azure({ xms_edov: false, tid: WORK_TENANT })]);
+    const verdict = classifyAccountLogins(user);
+    expect(verdict.verdict === 'unproven' && verdict.logins[0]?.identityId).toBe('ident-1');
+  });
+
+  it("records 'unknown' when identity_id is absent, and still refuses", () => {
+    const user = account([
+      azure({ xms_edov: false, tid: WORK_TENANT }, { identity_id: undefined }),
+    ]);
+    const verdict = classifyAccountLogins(user);
+    expect(verdict.verdict).toBe('unproven');
+    expect(verdict.verdict === 'unproven' && verdict.logins[0]?.identityId).toBe('unknown');
+    expect(JSON.stringify(verdict)).not.toContain('sub-1');
+  });
+
+  it('reads a null or non-object entry as an unproven login, never a throw', () => {
+    for (const entry of [null, 'azure', 42, []]) {
+      const verdict = classifyAccountLogins(account([entry as unknown as RawIdentity]));
+      expect(verdict.verdict).toBe('unproven');
+    }
   });
 });
 
