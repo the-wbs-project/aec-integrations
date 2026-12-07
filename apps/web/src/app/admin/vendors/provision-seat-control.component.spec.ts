@@ -130,6 +130,28 @@ describe('ProvisionSeatControl focus (AECI-1994)', () => {
     expect(active()?.getAttribute('role')).toBe('alert');
     expect(active()?.textContent).toContain('That account cannot take this seat');
   });
+
+  it('explains a 403 ACCOUNT_LOGIN_UNVERIFIED and points at the runbook (AECI-2405)', async () => {
+    const provisionSeat = vi.fn(async () => {
+      throw new HttpErrorResponse({
+        status: 403,
+        error: { error: { code: 'ACCOUNT_LOGIN_UNVERIFIED', message: 'x' } },
+      });
+    });
+    const { refresh, button, email } = await setup(provisionSeat);
+    button('Add a seat')!.click();
+    await refresh();
+    email()!.value = 'ops@example.com';
+    email()!.dispatchEvent(new Event('input'));
+    await refresh();
+    button('Add the seat')!.click();
+    await refresh();
+    expect(active()?.getAttribute('role')).toBe('alert');
+    expect(active()?.textContent).toContain(
+      'This account has a sign-in we could not confirm. The seat was not granted. See the runbook.',
+    );
+    expect(active()?.textContent).not.toContain('You do not have permission');
+  });
 });
 
 describe('ProvisionSeatControl on the console recipe (AECI-2124)', () => {

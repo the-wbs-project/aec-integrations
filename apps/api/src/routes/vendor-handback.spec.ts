@@ -59,6 +59,7 @@ import type { resolveClaimantIdentity } from '../lib/claimant-identity';
 import { runPromoteIngest, type PromoteRunCtx } from './promote';
 import { logBatchToPosthog, logToPosthog } from '../posthog';
 import { planSeatGrantReturn, planVendorHandback } from '../lib/vendor-handback';
+import { CLEAN_LOGINS_FOR_TEST } from '../lib/grantable-account.testing';
 
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
@@ -222,7 +223,10 @@ function adminApp(): App {
   });
   app.delete('/api/admin/vendors/:id/seats/:userId', createAdminRevokeSeatHandler(t.factory));
   app.post('/api/admin/vendors/:id/return-to-aeci', createReturnRecordsHandler(t.factory));
-  app.patch('/api/admin/reviewers/:id', createBanReviewerHandler(t.factory));
+  app.patch(
+    '/api/admin/reviewers/:id',
+    createBanReviewerHandler(t.factory, undefined, CLEAN_LOGINS_FOR_TEST),
+  );
   app.post(
     '/api/admin/vendors/:id/suspension/terminate',
     createTerminateVendorHandler(
@@ -234,12 +238,16 @@ function adminApp(): App {
   );
   app.post(
     '/api/admin/vendors/:id/seats',
-    createProvisionSeatHandler(t.factory, (async () => ({
-      outcome: 'linked',
-      userId: SEAT_B,
-      email: 'new-seat@bentley.example',
-      profile: null,
-    })) as unknown as typeof resolveClaimantIdentity),
+    createProvisionSeatHandler(
+      t.factory,
+      (async () => ({
+        outcome: 'linked',
+        userId: SEAT_B,
+        email: 'new-seat@bentley.example',
+        profile: null,
+      })) as unknown as typeof resolveClaimantIdentity,
+      CLEAN_LOGINS_FOR_TEST,
+    ),
   );
   return app;
 }

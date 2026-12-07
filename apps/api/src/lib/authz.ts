@@ -57,7 +57,7 @@
  */
 
 import { ApiErrorCode, type VendorSuspendedDetails } from '@aeci/shared';
-import type { AuditLogActorType } from '@aeci/shared/audit-log';
+import type { AuditLogActorType, AuditLogEntry } from '@aeci/shared/audit-log';
 import {
   hasCapability,
   type Capability,
@@ -86,7 +86,12 @@ import {
 } from '../db/schema';
 import type { Env } from '../env';
 import { ApiError } from '../errors';
+import { submitCount } from '../posthog';
+import { checkAccountLogins, type CheckAccountLogins } from './account-logins';
+import { auditInsert, type BatchTuple } from './audit';
+import { sendSeatLoginRefusedAlert } from './email';
 import type { DbFactory } from './handler-utils';
+import { forwardAuditBatch } from './moderation-forward';
 import {
   publishedVersionsSelect,
   requiredVendorTermsVersion,
@@ -910,5 +915,157 @@ export function entitlementRequired(
     ApiErrorCode.ENTITLEMENT_REQUIRED,
     'This action requires an active Verified plan. Contact AEC Integrations to activate or renew it.',
     { details: fields ? { capability, tier, fields: [...fields] } : { capability, tier } },
+  );
+}
+
+// ─── The seat-grant login check (AECI-2405) ─────────────────────────────────
+
+/**
+ * Module-private brand. Only {@link assertGrantableAccount} can mint a
+ * {@link GrantableAccount}, so a seat write cannot be built without the check.
+ * `grantable-account.guard.spec.ts` fails on this symbol anywhere else, and on a cast
+ * to the type outside specs.
+ */
+declare const grantableBrand: unique symbol;
+
+/**
+ * Proof that an account passed the sign-in check and may take a vendor seat now. The
+ * three seat-writing builders take this, not a bare user id: `acceptInviteStatements`,
+ * `grantSeatStatements` and `provisionSeatStatements`. Mint it only through
+ * {@link assertGrantableAccount}. Specs use `grantableForTest`
+ * (`lib/grantable-account.testing.ts`).
+ */
+export type GrantableAccount = {
+  readonly userId: string;
+  readonly [grantableBrand]: true;
+};
+
+/** Which grant asked (the audit row's `metadata.path` and the alert's "Path"). */
+export type SeatGrantPath = 'invite_accept' | 'claim_grant' | 'admin_provision' | 'seat_unban';
+
+/** What the refusal row needs to know about the grant. */
+export interface SeatGrant {
+  db: Db;
+  path: SeatGrantPath;
+  vendorId: string;
+  /** For the operator alert. Null when the caller has no name to hand. */
+  vendorName?: string | null;
+}
+
+/** The alert sender, injectable so a spec can see it queued. */
+export type SendSeatLoginRefusedAlert = typeof sendSeatLoginRefusedAlert;
+
+export interface SeatGrantCheckDeps {
+  checkLogins?: CheckAccountLogins;
+  sendAlert?: SendSeatLoginRefusedAlert;
+}
+
+/** Tagged `path` and `outcome` (`clean` / `unproven` / `unavailable`). */
+export const SEAT_LOGIN_CHECK_METRIC = 'aeci.seat.login_check';
+
+/** The refusal's audit action. Its own single-statement batch: nothing else changed. */
+export const SEAT_GRANT_REFUSED_ACTION = 'vendor_seat.grant_refused';
+
+function emitLoginCheck(c: AuthzContext, path: SeatGrantPath, outcome: string): void {
+  try {
+    submitCount(c.executionCtx, c.env, c.req.raw, SEAT_LOGIN_CHECK_METRIC, 1, [
+      `path:${path}`,
+      `outcome:${outcome}`,
+    ]);
+  } catch {
+    // Telemetry never decides a grant.
+  }
+}
+
+/**
+ * The one check every seat grant runs before it writes (AECI-2405, plan P3,
+ * `docs/AUTH_AND_RLS.md` §3.2). Call it after the route's guard, its rate limit and its
+ * own state checks, and before the batch. Pass the TARGET account's id: the session's
+ * own on the invite accept, the claimant's or the provisioned account's on the admin
+ * paths, the banned seat's on the unban.
+ *
+ *  - `clean`: returns the {@link GrantableAccount} the seat builders require.
+ *  - `unproven`: writes one `vendor_seat.grant_refused` audit row in a batch of its own,
+ *    counts the metric, queues the operator alert, then throws
+ *    `403 ACCOUNT_LOGIN_UNVERIFIED`. The row says why: the path, the reason, the target
+ *    user id, the identity ids and the rules they broke. Never an email address.
+ *  - `unavailable`: counts the metric and throws `503 DEPENDENCY_FAILURE`. No audit
+ *    row: nothing was decided about the account.
+ *
+ * Nothing else is written on a refusal.
+ */
+export async function assertGrantableAccount(
+  c: AuthzContext,
+  userId: string,
+  grant: SeatGrant,
+  deps: SeatGrantCheckDeps = {},
+): Promise<GrantableAccount> {
+  const check = await (deps.checkLogins ?? checkAccountLogins)(c.env, userId);
+
+  if (check.verdict === 'clean') {
+    emitLoginCheck(c, grant.path, 'clean');
+    return { userId } as GrantableAccount;
+  }
+
+  if (check.verdict === 'unavailable') {
+    emitLoginCheck(c, grant.path, 'unavailable');
+    throw new ApiError(
+      503,
+      ApiErrorCode.DEPENDENCY_FAILURE,
+      "We could not read the account's sign-in methods, so the seat cannot be granted right now. Nothing was changed.",
+    );
+  }
+
+  const session = c.get('auth');
+  const identityIds = check.logins.map((login) => login.identityId);
+  const entry: AuditLogEntry = {
+    actorId: session.userId,
+    actorType: auditActorType(session),
+    action: SEAT_GRANT_REFUSED_ACTION,
+    vendorId: grant.vendorId,
+    entityType: 'vendor',
+    entityId: grant.vendorId,
+    metadata: {
+      path: grant.path,
+      reason: check.reason,
+      target_user_id: userId,
+      identity_ids: identityIds,
+      rules: check.logins.map((login) => ({
+        identity_id: login.identityId,
+        provider: login.provider,
+        rules: login.rules,
+      })),
+    },
+  };
+  await grant.db.batch([auditInsert(grant.db, entry)] as BatchTuple);
+  forwardAuditBatch(c, [entry], [], 'seat-grant');
+  emitLoginCheck(c, grant.path, 'unproven');
+
+  const sendAlert = deps.sendAlert ?? sendSeatLoginRefusedAlert;
+  const day = new Date().toISOString().slice(0, 10);
+  c.executionCtx.waitUntil(
+    sendAlert(c, {
+      to: c.env.SUPPORT_EMAIL,
+      vendorId: grant.vendorId,
+      vendorName: grant.vendorName ?? null,
+      path: grant.path,
+      reason: check.reason,
+      targetUserId: userId,
+      identityCount: identityIds.length,
+      dedupeKey: `seat-login-refused-alert:${userId}:${day}`,
+      entity: { type: 'profile', id: userId },
+    }).catch((error: unknown) => {
+      console.warn(
+        'assertGrantableAccount: seat-login-refused-alert failed',
+        error instanceof Error ? error.message : String(error),
+      );
+    }),
+  );
+
+  throw new ApiError(
+    403,
+    ApiErrorCode.ACCOUNT_LOGIN_UNVERIFIED,
+    'This account has a sign-in method we could not confirm, so the seat was not granted. Nothing was changed.',
+    { details: { path: grant.path } },
   );
 }

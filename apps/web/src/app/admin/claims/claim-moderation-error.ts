@@ -10,7 +10,8 @@ import { isStatus } from '../http-status';
  *   fallback cron decided it between load and commit). The queue drops the row; the
  *   detail page reloads the claim to show the decision that won.
  * - `failed`: the form stays open with this message. A plain 409 is an identity
- *   conflict (a site admin, or a seat on another vendor). A 503 is the AECI-530
+ *   conflict (a site admin, or a seat on another vendor). A 403
+ *   `ACCOUNT_LOGIN_UNVERIFIED` is the AECI-2405 sign-in check. A 503 is the AECI-530
  *   state: identity resolution is not configured, and reject still works. Anything
  *   else is a retryable failure.
  *
@@ -24,6 +25,14 @@ export type ClaimModerationFailure =
 export function claimModerationFailure(err: unknown): ClaimModerationFailure {
   if (isStatus(err, 422) || errorCode(err) === 'CLAIM_ALREADY_DECIDED') {
     return { kind: 'alreadyDecided' };
+  }
+  // AECI-2405: the claimant's account has a sign-in we could not confirm. Nothing was
+  // granted, and the fix is the runbook, not a retry.
+  if (isStatus(err, 403) && errorCode(err) === 'ACCOUNT_LOGIN_UNVERIFIED') {
+    return {
+      kind: 'failed',
+      message: $localize`:@@admin.claims.action.loginUnverified:This account has a sign-in we could not confirm. The seat was not granted. See the runbook.`,
+    };
   }
   if (isStatus(err, 409)) {
     return {

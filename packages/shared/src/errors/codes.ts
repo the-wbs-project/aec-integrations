@@ -464,6 +464,11 @@ export const ApiErrorCode = {
   // `ERASURE_ADDRESS_UNKNOWN` (422): the account has no sign-in record, or one with no
   // email. The address-matched statements could not run, so nothing is erased.
   ERASURE_ADDRESS_UNKNOWN: 'ERASURE_ADDRESS_UNKNOWN',
+  // AECI-2405 the seat-grant sign-in check (`API_CONTRACTS.md` §4, `AUTH_AND_RLS.md` §3.2).
+  // `ACCOUNT_LOGIN_UNVERIFIED` (403): the account that would take a vendor seat is
+  // unconfirmed, or has a sign-in method we could not confirm. `details.path` names the
+  // grant. Nothing but the refusal's audit row is written.
+  ACCOUNT_LOGIN_UNVERIFIED: 'ACCOUNT_LOGIN_UNVERIFIED',
   RATE_LIMITED: 'RATE_LIMITED',
   // AECI-770: a verified session has no `profiles` row and the self-heal could not
   // create one (503). Retryable. Distinct from UNAUTHENTICATED, which says "sign in

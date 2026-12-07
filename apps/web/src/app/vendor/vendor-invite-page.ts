@@ -105,6 +105,22 @@ import { readVendorApiError } from './vendor-api-error';
               this link again later, or ask whoever invited you when the suspension ends.
             </p>
           }
+          @case ('loginUnverified') {
+            <h1 i18n="@@vendor.invite.loginUnverified.title">We could not add you to this team</h1>
+            <p
+              class="mt-3 text-t-14 leading-[1.6] text-(--text-secondary)"
+              i18n="@@vendor.invite.loginUnverified.body"
+            >
+              We could not confirm one of the sign-in methods on your account. Nothing was changed.
+              Email
+              <a
+                [href]="supportMailto"
+                class="font-semibold text-(--text-primary) underline decoration-(--border-strong) underline-offset-4"
+                >{{ supportEmail }}</a
+              >
+              from this address and we will fix it.
+            </p>
+          }
           @case ('error') {
             <h1 i18n="@@vendor.invite.error.title">We couldn't load this invite</h1>
             <p
@@ -129,8 +145,12 @@ export class VendorInvitePage {
 
   protected readonly preview = signal<SeatInvitePreview | null>(null);
   protected readonly state = signal<
-    'loading' | 'ready' | 'blocked' | 'conflict' | 'suspended' | 'error'
+    'loading' | 'ready' | 'blocked' | 'conflict' | 'suspended' | 'loginUnverified' | 'error'
   >('loading');
+
+  /** The support inbox (not translated). One value for the label and the `mailto:`. */
+  protected readonly supportEmail = 'support@aecintegrations.com';
+  protected readonly supportMailto = `mailto:${this.supportEmail}`;
   protected readonly busy = signal(false);
 
   constructor() {
@@ -210,6 +230,13 @@ export class VendorInvitePage {
       // the same way, so this gets its own state too. It does not re-read either.
       if (info?.status === 409 && info.code === 'VENDOR_SUSPENDED') {
         this.state.set('suspended');
+        return;
+      }
+      // AECI-2405: the account has a sign-in method we could not confirm. The invite is
+      // fine and still pending, and a re-read would say "redeemable", so this gets its
+      // own state. The fix is ours (the runbook), so the copy sends them to support.
+      if (info?.status === 403 && info.code === 'ACCOUNT_LOGIN_UNVERIFIED') {
+        this.state.set('loginUnverified');
         return;
       }
       // Re-read rather than guessing: the server knows WHICH refusal this was,

@@ -47,7 +47,12 @@ import { profiles, vendors, vendorSeatInvites, vendorSuspensions } from '../db/s
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
-import { auditActorType, type AuthzVariables } from '../lib/authz';
+import {
+  assertGrantableAccount,
+  auditActorType,
+  type AuthzVariables,
+  type SeatGrantCheckDeps,
+} from '../lib/authz';
 import type { BatchTuple } from '../lib/audit';
 import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { computeDomainMatch } from '../lib/domain-match';
@@ -135,6 +140,7 @@ export function createSeatInvitePreviewHandler(
 
 export function createAcceptSeatInviteHandler(
   dbFor: DbFactory = getDb,
+  grantCheck: SeatGrantCheckDeps = {},
 ): (c: InviteContext) => Promise<Response> {
   return async (c) => {
     const auth = c.get('auth');
@@ -216,11 +222,21 @@ export function createAcceptSeatInviteHandler(
     // address actually redeemed — not the mere fact that a redeem happened.
     const domainMatched = computeDomainMatch(invite.email, invite.vendorWebsite) === 'match';
 
+    // AECI-2405: the SESSION's account must have no sign-in we could not confirm. Last
+    // before the batch, so every cheaper refusal above answers first. A refusal writes
+    // only its audit row, so the invite stays pending for a retry after the runbook.
+    const grantable = await assertGrantableAccount(
+      c,
+      auth.userId,
+      { db, path: 'invite_accept', vendorId: invite.vendorId, vendorName: invite.vendorName },
+      grantCheck,
+    );
+
     const batch = acceptInviteStatements(db, {
       inviteId: invite.id,
       vendorId: invite.vendorId,
       email: invite.email,
-      userId: auth.userId,
+      account: grantable,
       actorType: auditActorType(auth),
       vendorPlan: licensePlanSnapshot(vendorLicenses, now),
       now,

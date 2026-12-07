@@ -47,6 +47,7 @@ import { createUpdateLicenseHandler } from './admin-licenses';
 import { createBanReviewerHandler } from './admin-reviewers';
 import { createProvisionSeatHandler } from './admin-vendors';
 import { createSubmitContestHandler } from './vendor-contests';
+import { CLEAN_LOGINS_FOR_TEST } from '../lib/grantable-account.testing';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -209,24 +210,37 @@ function app(auth: Auth) {
       async () => 'sent' as const,
     ),
   );
-  a.patch('/api/admin/reviewers/:id', createBanReviewerHandler(t.factory));
+  a.patch(
+    '/api/admin/reviewers/:id',
+    createBanReviewerHandler(t.factory, undefined, CLEAN_LOGINS_FOR_TEST),
+  );
   a.patch(
     '/api/admin/claims/:id',
-    createModerateClaimHandler(t.factory, (async () => ({
-      outcome: 'linked',
-      userId: SEAT_NEW,
-      email: 'new-seat@example.test',
-      profile: null,
-    })) as unknown as typeof resolveClaimantIdentity),
+    createModerateClaimHandler(
+      t.factory,
+      (async () => ({
+        outcome: 'linked',
+        userId: SEAT_NEW,
+        email: 'new-seat@example.test',
+        profile: null,
+      })) as unknown as typeof resolveClaimantIdentity,
+      undefined,
+      undefined,
+      CLEAN_LOGINS_FOR_TEST,
+    ),
   );
   a.post(
     '/api/admin/vendors/:id/seats',
-    createProvisionSeatHandler(t.factory, (async () => ({
-      outcome: 'linked',
-      userId: SEAT_NEW,
-      email: 'new-seat@example.test',
-      profile: null,
-    })) as unknown as typeof resolveClaimantIdentity),
+    createProvisionSeatHandler(
+      t.factory,
+      (async () => ({
+        outcome: 'linked',
+        userId: SEAT_NEW,
+        email: 'new-seat@example.test',
+        profile: null,
+      })) as unknown as typeof resolveClaimantIdentity,
+      CLEAN_LOGINS_FOR_TEST,
+    ),
   );
   return a;
 }

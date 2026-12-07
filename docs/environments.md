@@ -1054,6 +1054,9 @@ registration), owned by The WBS Project tenant.
    verified. Microsoft lets a tenant admin set an email that was never verified, so
    this is the nOAuth account-takeover path: a stranger's unverified address is linked
    onto an existing account that uses the same address. Do not skip this step.
+   Confirmed 2026-12-07 by Chris, read-only: `email` on the ID token, and `xms_edov` on
+   the ID and access tokens, for Entra ID users only. The seat-grant check (AECI-2405,
+   `docs/AUTH_AND_RLS.md` §3.2) refuses a work or school login whose `xms_edov` is not true.
 4. **API permissions:** Microsoft Graph delegated `openid`, `profile` and `email`. The
    default `User.Read` can be removed, because the sign-in requests only the three scopes
    above and we read no Graph data. If the first real Microsoft sign-in fails after its

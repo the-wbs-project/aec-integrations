@@ -107,7 +107,12 @@ import {
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
-import { auditActorType, type AuthzVariables } from '../lib/authz';
+import {
+  assertGrantableAccount,
+  auditActorType,
+  type AuthzVariables,
+  type SeatGrantCheckDeps,
+} from '../lib/authz';
 import {
   loadVendorOwnedAt,
   stampOwnershipStatements,
@@ -1297,7 +1302,7 @@ export function createReturnRecordsHandler(
  */
 function emitSeatProvision(
   c: AdminVendorContext,
-  outcome: 'ok' | 'noop' | 'conflict' | 'unavailable' | 'not_found',
+  outcome: 'ok' | 'noop' | 'conflict' | 'unavailable' | 'not_found' | 'login_unverified',
 ): void {
   submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.vendor_seat.provision', 1, [
     `outcome:${outcome}`,
@@ -1353,6 +1358,7 @@ function emitSeatProvision(
 export function createProvisionSeatHandler(
   dbFor: DbFactory = getDb,
   resolveIdentity: typeof resolveClaimantIdentity = resolveClaimantIdentity,
+  grantCheck: SeatGrantCheckDeps = {},
 ): (c: AdminVendorContext) => Promise<Response> {
   return async (c) => {
     const vendorId = requiredParam(c, 'id');
@@ -1484,6 +1490,21 @@ export function createProvisionSeatHandler(
       return json(body);
     }
 
+    // AECI-2405: the account must have no sign-in we could not confirm. After the no-op,
+    // which writes nothing, and before the batch. A refusal writes only its audit row.
+    const grantable = await assertGrantableAccount(
+      c,
+      userId,
+      { db, path: 'admin_provision', vendorId, vendorName: vendor.companyName },
+      grantCheck,
+    ).catch((error: unknown) => {
+      // One provision count per attempt, the refusals included.
+      if (error instanceof ApiError) {
+        emitSeatProvision(c, error.status === 503 ? 'unavailable' : 'login_unverified');
+      }
+      throw error;
+    });
+
     const now = new Date().toISOString();
     const vendorPlan = licensePlanSnapshot(vendorLicenses, now);
     // Every statement of the provision, planned against one read of the vendor's
@@ -1494,7 +1515,7 @@ export function createProvisionSeatHandler(
       ownedAtBefore: string | null,
     ) => {
       const batch = provisionSeatStatements(db, {
-        userId,
+        account: grantable,
         vendorId,
         vendorPlan,
         actorId: auth.userId,

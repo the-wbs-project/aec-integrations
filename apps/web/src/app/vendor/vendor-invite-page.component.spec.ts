@@ -135,6 +135,37 @@ describe('VendorInvitePage', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('explains a 403 ACCOUNT_LOGIN_UNVERIFIED on accept and points at support (AECI-2405)', async () => {
+    const fixture = await render(preview());
+    (fixture.nativeElement.querySelector('button') as HTMLButtonElement).click();
+
+    http.expectOne(`/api/seat-invites/${TOKEN}/accept`).flush(
+      {
+        error: {
+          code: 'ACCOUNT_LOGIN_UNVERIFIED',
+          message: 'unverified',
+          details: { path: 'invite_accept' },
+        },
+        trace_id: 't',
+      },
+      { status: 403, statusText: 'Forbidden' },
+    );
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement.textContent as string).replace(/\s+/g, ' ');
+    expect(text).toContain(
+      'We could not confirm one of the sign-in methods on your account. Nothing was changed. Email support@aecintegrations.com from this address and we will fix it.',
+    );
+    const link = fixture.nativeElement.querySelector('a') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('mailto:support@aecintegrations.com');
+    expect(text).not.toContain("couldn't load this invite");
+    // The preview cannot describe this refusal, so the page must not re-read it.
+    http.expectNone(`/api/seat-invites/${TOKEN}`);
+    expect(fixture.nativeElement.querySelector('button')).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('keeps any other accept failure on the generic error state', async () => {
     const fixture = await render(preview());
     (fixture.nativeElement.querySelector('button') as HTMLButtonElement).click();

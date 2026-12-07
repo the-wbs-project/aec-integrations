@@ -23,7 +23,7 @@ import {
 } from '../db/schema';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
-import type { AuthzVariables } from '../lib/authz';
+import type { AuthzVariables, SeatGrantCheckDeps } from '../lib/authz';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { seedLicense } from '../test/licenses';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
@@ -31,6 +31,7 @@ import { sendReviewRejectedEmail, sendReviewUpdateRejectedEmail } from '../lib/e
 import type { DbFactory } from '../lib/handler-utils';
 import { wrappedFactory } from '../test/racing-factory';
 import { createBanReviewerHandler, createBannedReviewersListHandler } from './admin-reviewers';
+import { CLEAN_LOGINS_FOR_TEST, loginsCheckForTest } from '../lib/grantable-account.testing';
 
 vi.mock('../lib/email', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/email')>()),
@@ -67,6 +68,12 @@ function listApp() {
   a.get('/api/admin/reviewers', createBannedReviewersListHandler(t.factory, emails));
   return a;
 }
+/** The unban's sign-in check (AECI-2405). Clean unless a case swaps it. */
+let grantCheck: SeatGrantCheckDeps = CLEAN_LOGINS_FOR_TEST;
+beforeEach(() => {
+  grantCheck = CLEAN_LOGINS_FOR_TEST;
+});
+
 function patchApp(factory: DbFactory = t.factory) {
   const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
   a.onError(errorHandler());
@@ -81,7 +88,7 @@ function patchApp(factory: DbFactory = t.factory) {
     });
     await next();
   });
-  a.patch('/api/admin/reviewers/:id', createBanReviewerHandler(factory, emails));
+  a.patch('/api/admin/reviewers/:id', createBanReviewerHandler(factory, emails, grantCheck));
   return a;
 }
 const patch = (id: string, body: unknown, factory?: DbFactory) =>
@@ -256,6 +263,75 @@ describe('PATCH /api/admin/reviewers/:id — vendor_admin seats (AECI-524)', () 
     expect((await t.db.select().from(auditLog)).map((a) => a.action)).toContain(
       'vendor_admin.unbanned',
     );
+  });
+
+  // AECI-2405: the unban gives the seat back, so it runs the seat-grant sign-in check.
+  describe('the unban runs the sign-in check (AECI-2405)', () => {
+    beforeEach(async () => {
+      await t.db.insert(profiles).values({
+        id: SEAT_A,
+        role: 'vendor_admin',
+        vendorId: VENDOR,
+        bannedAt: '2026-07-01T00:00:00.000Z',
+        banReason: 'Planted login',
+      });
+    });
+
+    async function expectStillBanned() {
+      const [row] = await t.db.select().from(profiles).where(eq(profiles.id, SEAT_A));
+      expect(row!.bannedAt).toBe('2026-07-01T00:00:00.000Z');
+      expect(row!.banReason).toBe('Planted login');
+      const actions = (await t.db.select().from(auditLog)).map((a) => a.action);
+      expect(actions).not.toContain('vendor_admin.unbanned');
+      expect(await t.db.select().from(workflowTransitions)).toEqual([]);
+    }
+
+    it('refuses an unproven seat with 403 and keeps it banned', async () => {
+      grantCheck = {
+        checkLogins: loginsCheckForTest({
+          verdict: 'unproven',
+          reason: 'unproven_login',
+          logins: [{ identityId: 'i-1', provider: 'azure', rules: ['different_address'] }],
+        }),
+        sendAlert: async () => 'skipped',
+      };
+      const res = await patch(SEAT_A, { action: 'unban' });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        'ACCOUNT_LOGIN_UNVERIFIED',
+      );
+      await expectStillBanned();
+      const refused = (await t.db.select().from(auditLog)).filter(
+        (a) => a.action === 'vendor_seat.grant_refused',
+      );
+      expect(refused).toHaveLength(1);
+      expect(refused[0]!.metadata).toMatchObject({ path: 'seat_unban', target_user_id: SEAT_A });
+    });
+
+    it('answers 503 when the sign-in methods cannot be read, and writes nothing', async () => {
+      grantCheck = { checkLogins: loginsCheckForTest({ verdict: 'unavailable', reason: 'error' }) };
+      const res = await patch(SEAT_A, { action: 'unban' });
+      expect(res.status).toBe(503);
+      await expectStillBanned();
+      expect(await t.db.select().from(auditLog)).toEqual([]);
+    });
+
+    it('does not check a reviewer unban, which grants no seat', async () => {
+      grantCheck = { checkLogins: loginsCheckForTest({ verdict: 'unavailable', reason: 'error' }) };
+      await t.db
+        .insert(profiles)
+        .values({ id: u(1), bannedAt: '2026-01-01T00:00:00.000Z', banReason: 'x' });
+      expect((await patch(u(1), { action: 'unban' })).status).toBe(200);
+    });
+
+    it('does not check a ban', async () => {
+      grantCheck = { checkLogins: loginsCheckForTest({ verdict: 'unavailable', reason: 'error' }) };
+      await t.db.insert(profiles).values([
+        { id: SEAT_B, role: 'vendor_admin', vendorId: VENDOR },
+        { id: u(699), role: 'vendor_admin', vendorId: VENDOR },
+      ]);
+      expect((await patch(SEAT_B, { action: 'ban', reason: 'x' })).status).toBe(200);
+    });
   });
 
   it('is per-seat: banning one seat leaves the other seat and vendors.verified untouched', async () => {

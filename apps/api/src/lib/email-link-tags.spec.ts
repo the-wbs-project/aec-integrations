@@ -51,6 +51,7 @@ import {
   sendClaimOwnerFallbackAlert,
   sendCronJobFailedAlert,
   sendLitigationHoldReminder,
+  sendSeatLoginRefusedAlert,
   sendStripeReconcileAlert,
   sendClaimOwnerReviewEmail,
   sendClaimOwnerReviewReminderEmail,
@@ -751,6 +752,20 @@ const FIXTURES: Record<EmailTemplate, Fixture> = {
         reason: 'list subscriptions: network 0',
         failedAt: '2026-11-03T01:15:27.000Z',
         attempts: 4,
+      }),
+  },
+  'seat-login-refused-alert': {
+    links: true,
+    send: (c) =>
+      sendSeatLoginRefusedAlert(c, {
+        to: 'support@aecintegrations.com',
+        vendorId: 'v-1',
+        vendorName: 'Bentley',
+        path: 'invite_accept',
+        reason: 'unproven_login',
+        targetUserId: 'u-1',
+        identityCount: 1,
+        dedupeKey: 'seat-login-refused-alert:u-1:2026-12-07',
       }),
   },
   'litigation-hold-reminder': {

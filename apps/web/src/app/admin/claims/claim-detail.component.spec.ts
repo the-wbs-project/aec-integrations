@@ -854,6 +854,24 @@ describe('ClaimDetail', () => {
       expect(ctx.el.querySelector('[data-testid="claim-detail-outcome"]')).toBeNull();
     });
 
+    it('keeps the form and explains a 403 ACCOUNT_LOGIN_UNVERIFIED (AECI-2405)', async () => {
+      const api = makeApiMock(makeDetail());
+      api.moderate.mockRejectedValueOnce(
+        new HttpErrorResponse({
+          status: 403,
+          error: { error: { code: 'ACCOUNT_LOGIN_UNVERIFIED', message: 'x' } },
+        }),
+      );
+      const ctx = await setup(api);
+      await decide(ctx, 'Grant vendor account', 'Confirm grant');
+      const alert = ctx.el.querySelector<HTMLElement>(`#claim-${CLAIM_ID}-failed`);
+      expect(alert?.getAttribute('role')).toBe('alert');
+      expect(alert?.textContent).toContain(
+        'This account has a sign-in we could not confirm. The seat was not granted. See the runbook.',
+      );
+      expect(buttonByText(ctx.el, 'Confirm grant')).toBeTruthy();
+    });
+
     it('shows the decision that won when someone else decided first, without decrementing', async () => {
       const api = makeApiMock(makeDetail());
       api.moderate.mockRejectedValueOnce(

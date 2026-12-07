@@ -10,6 +10,8 @@
  *   - seam #3: GDPR erasure of the `auth.users` row on account deletion.
  *   - seam #4a: email→auth-user lookup for vendor-claim resolution (AECI-527).
  *   - seam #4b: account provisioning when a claimant has no auth user yet.
+ *   - seam #5: one account's sign-in methods, read before a vendor seat is granted
+ *     (AECI-2405, `lib/account-logins.ts`).
  *
  * This file is the ONLY module that reads `env.SUPABASE_SERVICE_ROLE_KEY` — keep
  * it that way (the single-module invariant, `AUTH_AND_RLS.md` §3.1). It is also
@@ -34,6 +36,7 @@
 import { mapWithConcurrency, WORKER_CONNECTION_LIMIT } from '@aeci/shared/concurrency';
 import { discardResponseBody } from '@aeci/shared/response-drain';
 import type { Env } from '../env';
+import type { AccountLogins, LoginsUnavailableReason } from './account-logins';
 
 /**
  * Cap on a GoTrue Admin API round-trip. Mirrors `lib/email.ts` / `lib/linear.ts`
@@ -405,6 +408,64 @@ export async function fetchAuthUserEmails(
   userIds: readonly string[],
 ): Promise<Map<string, string>> {
   return (await fetchAuthUserEmailsResult(env, userIds)).emails;
+}
+
+/**
+ * The answer of {@link fetchAuthUserLogins}. `ok: false` is a read that could not
+ * answer, and says nothing about the account: the caller must refuse, never treat it
+ * as "no other logins".
+ */
+export type AuthUserLoginsResult =
+  | { ok: true; user: AccountLogins }
+  | { ok: false; reason: LoginsUnavailableReason; status?: number };
+
+/**
+ * One account's sign-in methods (seam #5, AECI-2405). `GET /auth/v1/admin/users/{id}`,
+ * one user at a time: the bulk list returns `identities: null`. Never throws.
+ *
+ * A 404 is `not_found`, which the seat check reads as unavailable, not as clean. An
+ * account the grant cannot see is not one it can vouch for. A body without an
+ * `identities` array is `malformed` for the same reason.
+ */
+export async function fetchAuthUserLogins(env: Env, userId: string): Promise<AuthUserLoginsResult> {
+  const seam = 'fetchAuthUserLogins';
+  const cfg = adminConfig(env);
+  if (!cfg) {
+    warnSeam(seam, 'no_credentials', 'SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY');
+    return { ok: false, reason: 'no_credentials' };
+  }
+  if (!userId) return { ok: false, reason: 'not_found' };
+  try {
+    const res = await fetch(`${cfg.url}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+      headers: adminHeaders(cfg.key),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      discardResponseBody(res); // Nothing to read; release the connection (AECI-666).
+      if (res.status === 404) return { ok: false, reason: 'not_found', status: 404 };
+      warnSeam(seam, `http_${res.status}`, { userId });
+      return { ok: false, reason: 'http_error', status: res.status };
+    }
+    const body = (await res.json()) as RawGoTrueUser & { identities?: unknown };
+    if (typeof body !== 'object' || body === null || !Array.isArray(body.identities)) {
+      warnSeam(seam, 'malformed response', { userId });
+      return { ok: false, reason: 'malformed', status: res.status };
+    }
+    return {
+      ok: true,
+      user: {
+        email: optionalString(body.email),
+        emailConfirmedAt: optionalString(body.email_confirmed_at),
+        identities: body.identities as AccountLogins['identities'],
+      },
+    };
+  } catch (error) {
+    warnSeam(seam, 'error', {
+      userId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return { ok: false, reason: 'error' };
+  }
 }
 
 /** The slice of a GoTrue `auth.users` row the identity seams surface. */

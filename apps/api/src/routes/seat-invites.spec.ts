@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { auditLog, profiles, vendorSeatInvites, vendors, vendorSuspensions } from '../db/schema';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
-import type { AuthzVariables } from '../lib/authz';
+import type { AuthzVariables, SeatGrantCheckDeps } from '../lib/authz';
 import { INVITE_MAX_SENDS } from '../lib/vendor-seat-invites';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { TEST_ENV, fakeExecutionContext } from '../test/helpers';
@@ -32,6 +32,8 @@ import {
   createSeatInviteHandler,
 } from './vendor-seat-invites';
 import { createVendorSeatsHandler } from './vendor';
+import { checkAccountLogins, type RawIdentity } from '../lib/account-logins';
+import { CLEAN_LOGINS_FOR_TEST, loginsCheckForTest } from '../lib/grantable-account.testing';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -44,6 +46,8 @@ const OUTSIDER = uuid(200);
 
 let t: TestDb;
 const sent = vi.fn();
+/** The accept route's sign-in check (AECI-2405). Clean unless a case swaps it. */
+let grantCheck: SeatGrantCheckDeps = CLEAN_LOGINS_FOR_TEST;
 
 const session = (over: Partial<AuthzVariables['auth']> = {}): AuthzVariables['auth'] => ({
   userId: OWNER,
@@ -60,6 +64,7 @@ const MEMBER_SESSION = session({ userId: MEMBER, email: 'member@acme.com' });
 
 beforeEach(async () => {
   t = await makeTestDb();
+  grantCheck = CLEAN_LOGINS_FOR_TEST;
   sent.mockReset();
   sent.mockResolvedValue(undefined);
 
@@ -94,8 +99,11 @@ function app() {
   a.delete('/api/vendor/seats/invites/:id', createRevokeSeatInviteHandler(t.factory));
   a.delete('/api/vendor/seats/:userId', createRemoveSeatHandler(t.factory));
   a.get('/api/seat-invites/:token', createSeatInvitePreviewHandler(t.factory));
-  a.post('/api/seat-invites/:token/accept', createAcceptSeatInviteHandler(t.factory));
-  a.patch('/api/admin/reviewers/:id', createBanReviewerHandler(t.factory));
+  a.post('/api/seat-invites/:token/accept', createAcceptSeatInviteHandler(t.factory, grantCheck));
+  a.patch(
+    '/api/admin/reviewers/:id',
+    createBanReviewerHandler(t.factory, undefined, CLEAN_LOGINS_FOR_TEST),
+  );
   return a;
 }
 
@@ -746,5 +754,140 @@ describe('GET /api/vendor/seats', () => {
     });
     const res = await call('/api/vendor/seats');
     expect(res.body.pending_invites).toHaveLength(0);
+  });
+});
+
+// ─── AECI-2405: the sign-in check on the accept ─────────────────────────────
+
+describe('POST /api/seat-invites/:token/accept: the sign-in check (AECI-2405)', () => {
+  const REDEEMER = uuid(340);
+  const redeemer = session({
+    userId: REDEEMER,
+    email: 'dana@acme.com',
+    role: 'reviewer',
+    vendorId: null,
+  });
+  const CONFIRMED = '2026-12-01T10:00:00.000Z';
+  const sent = (seconds: number) => new Date(Date.parse(CONFIRMED) + seconds * 1000).toISOString();
+
+  beforeEach(async () => {
+    // `requireAuth()` guarantees the session's profile exists before the handler runs.
+    await t.db.insert(profiles).values({ id: REDEEMER, role: 'reviewer' });
+    await seedInvite();
+  });
+
+  /** The real rule over a GoTrue user with these identities. */
+  function withIdentities(identities: RawIdentity[]): SeatGrantCheckDeps {
+    return {
+      checkLogins: (env, id) =>
+        checkAccountLogins(env, id, async () => ({
+          ok: true,
+          user: { email: 'dana@acme.com', emailConfirmedAt: CONFIRMED, identities },
+        })),
+      sendAlert: async () => 'skipped',
+    };
+  }
+
+  const accept = () => call('/api/seat-invites/tok-1/accept', { method: 'POST' }, redeemer);
+
+  async function expectNothingGranted() {
+    const [profile] = await t.db.select().from(profiles).where(eq(profiles.id, REDEEMER));
+    expect(profile).toMatchObject({ role: 'reviewer', vendorId: null, seatOwner: false });
+    const [invite] = await t.db.select().from(vendorSeatInvites);
+    expect(invite!.acceptedAt).toBeNull();
+    const audits = await t.db.select().from(auditLog);
+    expect(audits.filter((a) => a.action === 'vendor_seat.invite_accepted')).toEqual([]);
+  }
+
+  const EMAIL_LOGIN: RawIdentity = {
+    identity_id: 'i-email',
+    provider: 'email',
+    created_at: sent(0),
+    identity_data: { email: 'dana@acme.com' },
+  };
+  const login = (provider: string, data: Record<string, unknown> = {}): RawIdentity => ({
+    identity_id: `i-${provider}`,
+    provider,
+    created_at: sent(2),
+    identity_data: { email: 'dana@acme.com', ...data },
+  });
+
+  it.each([
+    ['email only', [EMAIL_LOGIN]],
+    ['Google', [EMAIL_LOGIN, login('google')]],
+    ['LinkedIn', [EMAIL_LOGIN, login('linkedin_oidc')]],
+    [
+      'Microsoft work, domain verified',
+      [
+        EMAIL_LOGIN,
+        login('azure', {
+          custom_claims: { tid: '11111111-2222-4333-8444-555555555555', xms_edov: true },
+        }),
+      ],
+    ],
+    [
+      'Microsoft personal',
+      [
+        EMAIL_LOGIN,
+        login('azure', { custom_claims: { tid: '9188040d-6c67-4c5b-b112-36a304b66dad' } }),
+      ],
+    ],
+  ])('grants the seat to a clean %s account', async (_label, identities) => {
+    grantCheck = withIdentities(identities);
+    const res = await accept();
+    expect(res.status).toBe(200);
+    const [profile] = await t.db.select().from(profiles).where(eq(profiles.id, REDEEMER));
+    expect(profile).toMatchObject({ role: 'vendor_admin', vendorId: VENDOR });
+  });
+
+  it('refuses a planted Microsoft login with 403 and grants nothing', async () => {
+    grantCheck = withIdentities([
+      EMAIL_LOGIN,
+      {
+        ...login('azure', {
+          custom_claims: { tid: '11111111-2222-4333-8444-555555555555', xms_edov: true },
+        }),
+        created_at: sent(-3_600),
+      },
+    ]);
+    const res = await accept();
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('ACCOUNT_LOGIN_UNVERIFIED');
+    expect(res.body.error.details).toEqual({ path: 'invite_accept' });
+    await expectNothingGranted();
+    const refused = (await t.db.select().from(auditLog)).filter(
+      (a) => a.action === 'vendor_seat.grant_refused',
+    );
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatchObject({ actorId: REDEEMER, entityId: VENDOR, vendorId: VENDOR });
+    expect(refused[0]!.metadata).toMatchObject({
+      path: 'invite_accept',
+      target_user_id: REDEEMER,
+      identity_ids: ['i-azure'],
+    });
+  });
+
+  it('refuses a Microsoft work login whose domain is not verified', async () => {
+    grantCheck = withIdentities([
+      EMAIL_LOGIN,
+      login('azure', { custom_claims: { tid: '11111111-2222-4333-8444-555555555555' } }),
+    ]);
+    expect((await accept()).status).toBe(403);
+    await expectNothingGranted();
+  });
+
+  it('answers 503 when the sign-in methods cannot be read, and writes nothing', async () => {
+    grantCheck = { checkLogins: loginsCheckForTest({ verdict: 'unavailable', reason: 'error' }) };
+    const res = await accept();
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('DEPENDENCY_FAILURE');
+    await expectNothingGranted();
+    expect(await t.db.select().from(auditLog)).toEqual([]);
+  });
+
+  it('fails closed on the real seam when Supabase is not configured', async () => {
+    grantCheck = {};
+    expect((await accept()).status).toBe(503);
+    await expectNothingGranted();
   });
 });
