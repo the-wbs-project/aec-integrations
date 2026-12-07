@@ -68,7 +68,7 @@ type Phase = 'idle' | 'short' | 'loading' | 'done' | 'error';
  * ── THE COMBOBOX ────────────────────────────────────────────────────────────
  * The `ProductCombobox` pattern (`shared/product-combobox/`), over the admin lists
  * that already search: `GET /api/admin/vendors?search=` (name or slug) and
- * `GET /api/admin/users?search=` (display name, or an exact email address). No new
+ * `POST /api/admin/users/search` (AECI-2423) (display name, or an exact email address). No new
  * endpoint. Debounced, two letters minimum, and a sequence counter drops a stale
  * answer. An editable Angular Aria combobox over an Aria listbox (ADR 0010). No row is
  * active until the first arrow key (AECI-1860), so Enter never picks a row nobody

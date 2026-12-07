@@ -1,4 +1,4 @@
-import { DatePipe, formatDate } from '@angular/common';
+import { DatePipe, Location, formatDate } from '@angular/common';
 import {
   Component,
   LOCALE_ID,
@@ -9,8 +9,16 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, type ParamMap, type Params, Router, RouterLink } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import {
+  ActivatedRoute,
+  NavigationEnd,
+  type ParamMap,
+  type Params,
+  Router,
+  RouterLink,
+} from '@angular/router';
+import { filter } from 'rxjs';
 
 import {
   ADMIN_USERS_DEFAULT_PER_PAGE,
@@ -61,8 +69,10 @@ type RoleFilter = 'any' | 'reviewer' | 'vendor_admin' | 'admin';
  * verify. It never reads cookies or session state directly.
  *
  * **The URL is the list's state (AECI-1935).** `role`, `banned`, `has_seat`,
- * `search`, `sort`, `order` and `page` live in the query string, the way
- * `/admin/vendors` keeps its own (AECI-1934). See {@link queryParams}.
+ * `sort`, `order` and `page` live in the query string, the way
+ * `/admin/vendors` keeps its own (AECI-1934). See {@link navState}. The search
+ * term is the exception (AECI-2423): it can be an email address, so it rides
+ * the history entry's state and a POST body, never a URL.
  * `/admin/reviewers` redirects here as `?banned=true`, so that link arrives
  * filtered by the same read.
  *
@@ -97,6 +107,7 @@ export class UserList {
   private readonly api = inject(AdminUsersApi);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly location = inject(Location);
   private readonly locale = inject(LOCALE_ID);
 
   protected readonly t = CONSOLE_TABLE;
@@ -140,14 +151,13 @@ export class UserList {
    * A hand-edited junk value reads as the default rather than 400ing the request:
    * a bad link should narrow nothing, not break the screen.
    */
-  private readonly queryParams = toSignal(this.route.queryParamMap, {
-    initialValue: this.route.snapshot.queryParamMap,
-  });
-  private readonly urlState = computed(() => readUrlState(this.queryParams()), {
-    equal: (a, b) => JSON.stringify(a) === JSON.stringify(b),
-  });
+  private readonly navState = signal(
+    readUrlState(this.route.snapshot.queryParamMap, this.currentSearch()),
+    { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+  );
+  private readonly urlState = this.navState.asReadonly();
 
-  /** The committed search term, from the URL: what was last SENT, not what is
+  /** The committed search term, from history state: what was last SENT, not what is
    *  being typed. A keystroke-per-request search over a `LIKE '%…%'` scan would be
    *  a lot of scans to answer a question the operator has not finished asking,
    *  and each one containing `@` would also cost a GoTrue round trip. */
@@ -209,7 +219,26 @@ export class UserList {
   private loadSeq = 0;
 
   constructor() {
-    afterNextRender(() => this.ready.set(true));
+    afterNextRender(() => {
+      // AECI-2423: move an old link's `?search=` out of the address bar. The term
+      // is already in `navState`, and the replace carries it into history state,
+      // so this navigation changes nothing the list shows and fetches nothing.
+      if (this.route.snapshot.queryParamMap.has('search')) {
+        this.navigate(this.urlState(), true);
+      }
+      this.ready.set(true);
+    });
+
+    // Every navigation that lands here, Back included, re-reads both halves of
+    // the state: the query string, and the search term from history state.
+    this.router.events
+      .pipe(
+        filter((event) => event instanceof NavigationEnd),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => {
+        this.navState.set(readUrlState(this.route.snapshot.queryParamMap, this.currentSearch()));
+      });
 
     // The search box follows the URL, so Back restores the text with the rows.
     effect(() => {
@@ -223,6 +252,16 @@ export class UserList {
       this.urlState();
       untracked(() => void this.load());
     });
+  }
+
+  /** The search term for the entry shown: history state first. An old link may
+   *  still carry `?search=`; it counts until the first render replaces it out of
+   *  the address bar (see the constructor), which moves it into history state. */
+  private currentSearch(): string {
+    return (
+      readHistorySearch(this.location.getState()) ||
+      (this.route.snapshot.queryParamMap.get('search')?.trim() ?? '')
+    );
   }
 
   protected onSearchInput(event: Event): void {
@@ -285,12 +324,18 @@ export class UserList {
     this.navigate({ ...this.urlState(), ...change, page: 1 });
   }
 
-  /** Push the new state into the URL, defaults left off. The URL effect in the
-   *  constructor does the fetch, so Back takes the same path. */
-  private navigate(state: UrlState): void {
+  /** Push the new state into the URL, defaults left off, and the search term
+   *  into the history entry's state (AECI-2423). The URL effect in the
+   *  constructor does the fetch, so Back takes the same path. A search-only
+   *  change leaves the URL as it was, so it must ask the router to navigate
+   *  anyway; the router then replaces the entry rather than pushing one. */
+  private navigate(state: UrlState, replaceUrl = false): void {
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams: toQueryParams(state),
+      state: state.search ? { search: state.search } : {},
+      onSameUrlNavigation: 'reload',
+      replaceUrl,
     });
   }
 
@@ -424,16 +469,25 @@ function readPage(value: string | null): number {
   return Number.isSafeInteger(page) && page >= 1 ? page : 1;
 }
 
-/** The URL, sanitised. A junk value reads as its default. An absent `order`
- *  is the sort key's natural direction. */
-function readUrlState(params: ParamMap): UrlState {
+/** The search term a history entry carries (AECI-2423). Anything else is no
+ *  search. `Location.getState()` is `history.state`, so it is null during SSR. */
+function readHistorySearch(state: unknown): string {
+  if (typeof state !== 'object' || state === null) return '';
+  const search = (state as { search?: unknown }).search;
+  return typeof search === 'string' ? search.trim() : '';
+}
+
+/** The URL, sanitised, with the search term from history state. A junk value
+ *  reads as its default. An absent `order` is the sort key's natural direction.
+ *  The URL's own `search` is ignored: the list never writes one. */
+function readUrlState(params: ParamMap, search: string): UrlState {
   const rawSort = params.get('sort');
   const sort = isSortKey(rawSort) ? rawSort : DEFAULT_SORT;
   const rawOrder = params.get('order');
   const order: SortOrder =
     rawOrder === 'asc' || rawOrder === 'desc' ? rawOrder : ADMIN_USER_SORT_DEFAULT_ORDER[sort];
   return {
-    search: params.get('search')?.trim() ?? '',
+    search,
     role: readRole(params.get('role')),
     banned: readTri(params.get('banned')),
     hasSeat: readTri(params.get('has_seat')),
@@ -444,10 +498,11 @@ function readUrlState(params: ParamMap): UrlState {
 }
 
 /** Every key is written, with `null` for a default, so a default DROPS from the
- *  URL rather than lingering from the previous state. */
+ *  URL rather than lingering from the previous state. `search` is always null:
+ *  the term never goes in the URL, and an old link's one is dropped (AECI-2423). */
 function toQueryParams(state: UrlState): Params {
   return {
-    search: state.search || null,
+    search: null,
     role: state.role === 'any' ? null : state.role,
     banned: state.banned === 'any' ? null : state.banned,
     has_seat: state.hasSeat === 'any' ? null : state.hasSeat,

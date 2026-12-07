@@ -5091,6 +5091,14 @@ AdminUsersListResponse = PaginatedResponse<AdminUserRow> & {
   reports which of the three things happened. **`'unavailable'` is the important
   one**: an empty page from a seam-down email search reads as "no such user",
   which is the false negative this surface exists to eliminate.
+- **A search never rides the URL (AECI-2423).** A term can be an email address, and
+  both Workers log request URLs. So a search is sent to
+  `POST /api/admin/users/search`, a read with a body: the same filters, sort and
+  page as this GET, in JSON, with a required `search` (trimmed, 1 to 320
+  characters, `AdminUsersSearchBodySchema`). Same response, same `requireAdmin()`,
+  no audit row and no rate limit. A GET that carries `search` answers
+  `400 VALIDATION_FAILED` and runs nothing. A POST body that is not JSON answers
+  `400 MALFORMED_REQUEST`.
 
 #### `GET /api/admin/users/:id` (AECI-692)
 

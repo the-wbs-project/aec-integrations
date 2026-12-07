@@ -151,11 +151,34 @@ function mount(
     await next();
   });
   app.get(path, handler as never);
+  // The list's search twin (AECI-2423). Registered for every mount, harmlessly.
+  app.use(`${path}/search`, async (c, next) => {
+    c.set('auth', ADMIN_SESSION);
+    await next();
+  });
+  app.post(`${path}/search`, handler as never);
   return app;
 }
 
 function call(app: Hono<{ Bindings: Env; Variables: AuthzVariables }>, url: string) {
   return app.fetch(new Request(`https://api.test${url}`), TEST_ENV, fakeExecutionContext());
+}
+
+/** `POST /users/search` with a JSON body, the only way a search is sent (AECI-2423). */
+function search(
+  app: Hono<{ Bindings: Env; Variables: AuthzVariables }>,
+  body: unknown,
+  rawBody?: string,
+) {
+  return app.fetch(
+    new Request('https://api.test/users/search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: rawBody ?? JSON.stringify(body),
+    }),
+    TEST_ENV,
+    fakeExecutionContext(),
+  );
 }
 
 /** The response shapes are already pinned by `AdminUsers*Schema` in
@@ -304,12 +327,12 @@ describe('GET /api/admin/users — the list', () => {
     await seedPeople();
     const app = mount('/users', createAdminUsersListHandler(t.factory, recordSeam()));
 
-    const hit = await readJson(await call(app, '/users?search=Rita'));
+    const hit = await readJson(await search(app, { search: 'Rita' }));
     expect(hit.data.map((r: { id: string }) => r.id)).toEqual([REVIEWER]);
 
     // `%` must match a literal percent, not act as a wildcard — otherwise a
     // stray character in the box silently returns the whole table.
-    const literal = await readJson(await call(app, '/users?search=100%25'));
+    const literal = await readJson(await search(app, { search: '100%' }));
     expect(literal.data.map((r: { id: string }) => r.id)).toEqual([u(40)]);
   });
 
@@ -553,7 +576,7 @@ describe('GET /api/admin/users — email search', () => {
       ),
     );
 
-    const body = await readJson(await call(app, '/users?search=rita%40acme.com'));
+    const body = await readJson(await search(app, { search: 'rita@acme.com' }));
 
     expect(body.email_search).toBe('matched');
     expect(body.data.map((r: { id: string }) => r.id)).toEqual([REVIEWER]);
@@ -566,7 +589,7 @@ describe('GET /api/admin/users — email search', () => {
       createAdminUsersListHandler(t.factory, recordSeam(), emailFinder({})),
     );
 
-    const body = await readJson(await call(app, '/users?search=nobody%40acme.com'));
+    const body = await readJson(await search(app, { search: 'nobody@acme.com' }));
 
     expect(body.email_search).toBe('no_match');
     expect(body.data).toEqual([]);
@@ -582,7 +605,7 @@ describe('GET /api/admin/users — email search', () => {
       createAdminUsersListHandler(t.factory, recordSeam({}, false), emailFinder({}, true)),
     );
 
-    const body = await readJson(await call(app, '/users?search=rita%40acme.com'));
+    const body = await readJson(await search(app, { search: 'rita@acme.com' }));
 
     expect(body.email_search).toBe('unavailable');
   });
@@ -593,10 +616,52 @@ describe('GET /api/admin/users — email search', () => {
     const finder = vi.fn(emailFinder({}));
     const app = mount('/users', createAdminUsersListHandler(t.factory, recordSeam(), finder));
 
-    const body = await readJson(await call(app, '/users?search=Rita'));
+    const body = await readJson(await search(app, { search: 'Rita' }));
 
     expect(finder).not.toHaveBeenCalled();
     expect(body.email_search).toBeNull();
+  });
+});
+
+describe('the search never rides a URL (AECI-2423)', () => {
+  it('refuses a GET that carries a search, without running it', async () => {
+    // Both Workers log request URLs. A GET that quietly ran the search would
+    // keep an email address in those logs, which is the whole defect.
+    await seedPeople();
+    const finder = vi.fn(emailFinder({ 'rita@acme.com': REVIEWER }));
+    const app = mount('/users', createAdminUsersListHandler(t.factory, recordSeam(), finder));
+
+    const res = await call(app, '/users?search=rita%40acme.com');
+
+    expect(res.status).toBe(400);
+    const body = await readJson(res);
+    expect(body.error.code).toBe('VALIDATION_FAILED');
+    expect(body.error.message).toContain('POST /api/admin/users/search');
+    expect(finder).not.toHaveBeenCalled();
+  });
+
+  it('keeps the other filters on the POST', async () => {
+    await seedPeople();
+    const app = mount('/users', createAdminUsersListHandler(t.factory, recordSeam()));
+
+    const hit = await readJson(await search(app, { search: 'Rita', role: 'reviewer', page: 1 }));
+    expect(hit.data.map((r: { id: string }) => r.id)).toEqual([REVIEWER]);
+
+    const none = await readJson(await search(app, { search: 'Rita', role: 'admin' }));
+    expect(none.data).toEqual([]);
+  });
+
+  it('400s a POST with no search term, or a blank one', async () => {
+    const app = mount('/users', createAdminUsersListHandler(t.factory, recordSeam()));
+    expect((await search(app, {})).status).toBe(400);
+    expect((await search(app, { search: '   ' })).status).toBe(400);
+  });
+
+  it('400s a POST whose body is not JSON', async () => {
+    const app = mount('/users', createAdminUsersListHandler(t.factory, recordSeam()));
+    const res = await search(app, null, 'search=rita');
+    expect(res.status).toBe(400);
+    expect((await readJson(res)).error.code).toBe('MALFORMED_REQUEST');
   });
 });
 

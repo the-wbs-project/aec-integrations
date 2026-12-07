@@ -512,15 +512,56 @@ describe('UserList', () => {
       expect(routerUrl()).toBe('/admin/users');
     });
 
-    it('writes the search on submit and drops it on clear', async () => {
-      const { fixture } = await setup();
+    it('keeps the search out of the URL, in history state, and drops it on clear (AECI-2423)', async () => {
+      const { fixture, api } = await setup();
       fixture.componentInstance['searchDraft'].set('  jane@acme.com ');
       fixture.componentInstance['submitSearch']();
       await settle();
-      expect(routerUrl()).toBe('/admin/users?search=jane@acme.com');
+      expect(routerUrl()).toBe('/admin/users');
+      expect(TestBed.inject(Location).path()).toBe('/admin/users');
+      expect(lastQuery(api)).toMatchObject({ search: 'jane@acme.com', page: 1 });
+      expect(TestBed.inject(Location).getState()).toMatchObject({ search: 'jane@acme.com' });
+
       fixture.componentInstance['clearSearch']();
       await settle();
       expect(routerUrl()).toBe('/admin/users');
+      expect(lastQuery(api)['search']).toBeUndefined();
+    });
+
+    it('keeps the search beside a filter without writing it to the URL', async () => {
+      const { fixture, api } = await setup();
+      fixture.componentInstance['searchDraft'].set('jane@acme.com');
+      fixture.componentInstance['submitSearch']();
+      await settle();
+      fixture.componentInstance['onRoleChange']('admin');
+      await settle();
+      expect(routerUrl()).toBe('/admin/users?role=admin');
+      expect(lastQuery(api)).toMatchObject({ search: 'jane@acme.com', role: 'admin' });
+    });
+
+    it('restores the search on Back, still without a URL', async () => {
+      const { fixture, api } = await setup();
+      fixture.componentInstance['searchDraft'].set('jane@acme.com');
+      fixture.componentInstance['submitSearch']();
+      await settle();
+      fixture.componentInstance['onRoleChange']('admin');
+      await settle();
+      expect(routerUrl()).toBe('/admin/users?role=admin');
+
+      TestBed.inject(Location).back();
+      await settle();
+      expect(routerUrl()).toBe('/admin/users');
+      expect(lastQuery(api)).toMatchObject({ search: 'jane@acme.com' });
+      expect(lastQuery(api)['role']).toBeUndefined();
+      expect(fixture.componentInstance['searchDraft']()).toBe('jane@acme.com');
+    });
+
+    it('still runs an old ?search= link but takes the email out of the address bar', async () => {
+      const { api } = await setup(makeApiMock(), { search: 'old@acme.com', role: 'admin' });
+      expect(lastQuery(api)).toMatchObject({ search: 'old@acme.com', role: 'admin' });
+      expect(routerUrl()).toBe('/admin/users?role=admin');
+      expect(TestBed.inject(Location).path()).toBe('/admin/users?role=admin');
+      expect(TestBed.inject(Location).getState()).toMatchObject({ search: 'old@acme.com' });
     });
 
     it('writes a header click as sort, and a second click as order', async () => {

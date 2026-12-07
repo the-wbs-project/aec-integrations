@@ -203,6 +203,17 @@ export const AdminUsersListQuerySchema = PageQuerySchema.extend({
 export type AdminUsersListQuery = z.infer<typeof AdminUsersListQuerySchema>;
 
 /**
+ * The body of `POST /api/admin/users/search` (AECI-2423): the list query with a
+ * required search term. A search can be an email address, so it rides a JSON
+ * body and never a URL, where both Workers' request logs would keep it. The
+ * other fields keep the list's string forms (`banned: 'true'`).
+ */
+export const AdminUsersSearchBodySchema = AdminUsersListQuerySchema.extend({
+  search: z.string().trim().min(1).max(320),
+});
+export type AdminUsersSearchBody = z.infer<typeof AdminUsersSearchBodySchema>;
+
+/**
  * One row on the operator's user list.
  *
  * `role` is a plain string, never an enum: `profiles_role_check` is a DB CHECK
