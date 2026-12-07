@@ -3,7 +3,7 @@ title: Extensions, modules and shared integrations
 description: When a product is built within or part of another product, what its page shows, and why some of its integrations are listed under "Through" another product.
 section: getting-started
 order: 5
-last_updated: December 4, 2026
+last_updated: December 7, 2026
 ---
 
 A product's page can carry one of three labels that tie it to another product:
@@ -26,7 +26,7 @@ We ask three questions, in this order. The first "yes" decides. A "yes" to the t
 
 **Extension.** An extension cannot run without its host. EVOLVE Mechanical and Trimble SysQue are both built within Autodesk Revit. Each one's page says "Built within Autodesk Revit". Revit's page lists them under "Extensions built within Autodesk Revit". An extension does not share its host's integrations.
 
-**Module.** A module runs on the other product's API, in the same customer account. We call that other product the platform. A product with its own public API is not part of another product, even when the same vendor makes both. Its integrations are its own, and an integration between the two is listed like any other. A module's page says "Part of" and names its platform. The platform's page lists its modules under "Products on" and its own name. A module shows some of its platform's integrations, as the next section explains.
+**Module.** A module runs on the other product's API, in the same customer account. We call that other product the platform. Procore Quality & Safety is part of Procore. Autodesk Forma Takeoff is part of Autodesk Forma. A product with its own public API is not part of another product, even when the same vendor makes both. Its integrations are its own, and an integration between the two is listed like any other. A module's page says "Part of" and names its platform. The platform's page lists its modules under "Products on" and its own name. A module shows some of its platform's integrations, as the next section explains.
 
 **Member.** Some products are only sold together or under one brand, but each one runs on its own. The apps in Microsoft 365 and the apps in Google Workspace are examples. We do not link them. Each keeps its own page and its own integrations, and none shows another's.
 
@@ -34,13 +34,17 @@ We ask three questions, in this order. The first "yes" decides. A "yes" to the t
 
 A row in a "Through" group means that an integration recorded on the larger product, or on another product that is part of it, moves a type of data this product holds. The match is on the type of data, not a statement that anyone has confirmed the integration with this product in particular. The integration's own page has the detail.
 
-On a module's page, the Integrations section can have a group titled "Through" and the platform's name. It comes after the module's own integrations.
+On a module's page, the Integrations section can have a group titled "Through" and the platform's name, such as "Through Procore". It comes after the module's own integrations.
 
 **Where the rows come from.** We record each integration once, between the two products at its ends. Many integrations that matter to a module's users are recorded on the platform, because that is where the other vendor documents them. When such an integration moves a type of data the module holds, the module's page lists it under "Through" the platform.
 
 **The data a module holds.** Each module has a list of the types of data it keeps for its users. Its page shows the list as "Data it holds", in the "Part of" box. Some data belongs to the whole platform, such as projects or the company directory. Every module shares it, so it is left off each module's list. The "Part of" box names that data in one line and links the platform's integrations.
 
 We set each list when we link a module. Once the product's vendor has claimed it, the vendor can change the list. The page's "About this listing" panel then says "Data it holds: Maintained by", the vendor's name and the date it last changed the list.
+
+**An example.** Procore Project Financials is part of Procore. Its "Data it holds" list includes Change Orders and Invoices & Payments. GCPay's integration with Procore is recorded on Procore, and it moves Change Orders and Invoices & Payments. So it appears on the Procore Project Financials page, in the "Through Procore" group, and its row opens the page for GCPay and Procore. The row means only that the types of data match. It does not mean anyone has confirmed that GCPay works with Procore Project Financials in particular.
+
+**An integration that does not appear.** DroneDeploy's integration with Procore is also recorded on Procore. It moves Drawings, Daily Logs and Photos. Procore Project Financials holds none of these, so the integration is not in its "Through Procore" group. It is still listed on Procore's page.
 
 **Rows recorded on another module.** A row can also come from another module of the same platform. That row says "On" and the other module's name, because the group's title names only the platform.
 

@@ -1,6 +1,6 @@
 ---
 title: How we research listings
-last_updated: December 3, 2026
+last_updated: December 7, 2026
 ---
 
 AEC Integrations is an independent directory of the software integrations that architecture, engineering, and construction teams depend on. This page sets out how the catalog is built: what we list, where the data comes from, what confirmation does and does not mean here, and how to challenge anything on the site. It describes how the site works today, and the standards we hold ourselves to.
@@ -13,7 +13,7 @@ We classify every product four ways: what the software does, who uses it, which 
 
 An integration appears only when both products at its ends are listed here. An entry naming a product we had never assessed would be a claim we could not stand behind. If an integration you rely on is missing, tell us.
 
-We record each integration once, between the two products at its ends. A product that runs inside a larger product's account can also show the larger product's integrations that move data it holds. They sit in their own group, titled "Through" and the larger product's name, and they never count toward the module's integrations. [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules) explains when a row appears there.
+We record each integration once, between the two products at its ends. A product that runs inside a larger product's account, such as a module of Procore, can also show the larger product's integrations that move data it holds. They sit in their own group, titled "Through" and the larger product's name, and they never count toward the module's integrations. [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules) explains when a row appears there.
 
 ## Where the data comes from
 
