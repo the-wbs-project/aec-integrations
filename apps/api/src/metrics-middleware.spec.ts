@@ -179,7 +179,6 @@ describe('metricsMiddleware (AECI-66)', () => {
         expect.objectContaining({
           message: 'api.request.slow',
           route: '/api/products/:slug',
-          path: '/api/products/procore',
           elapsed_ms: SLOW_REQUEST_MS,
         }),
       );
@@ -188,6 +187,45 @@ describe('metricsMiddleware (AECI-66)', () => {
 
       release();
       await pending;
+    });
+
+    it('logs the route pattern, never a token in the path (AECI-2416)', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { ctx, promises } = makeCtx();
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const sub = new Hono<{ Bindings: Env }>();
+      sub.get('/api/seat-invites/:token', async (c) => {
+        await gate;
+        return c.json({ ok: true });
+      });
+      const app = new Hono<{ Bindings: Env }>();
+      app.use('*', metricsMiddleware());
+      app.route('/', sub);
+      const token = 'secret-invite-token-123';
+
+      const pending = app.fetch(
+        new Request(`http://api/api/seat-invites/${token}`),
+        makeEnv(),
+        ctx as never,
+      );
+      await vi.advanceTimersByTimeAsync(SLOW_REQUEST_MS);
+      release();
+      await pending;
+      await Promise.all(promises);
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'api.request.slow',
+          route: '/api/seat-invites/:token',
+        }),
+      );
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(token);
+      const bodies = fetchSpy.mock.calls.map((c) => String(c[1]?.body ?? ''));
+      expect(bodies.length).toBeGreaterThan(0);
+      for (const body of bodies) expect(body).not.toContain(token);
     });
 
     it('stays silent when the request ends in time', async () => {
