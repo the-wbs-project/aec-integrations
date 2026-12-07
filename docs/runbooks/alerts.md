@@ -1175,7 +1175,9 @@ to `SUPPORT_EMAIL` (`aeci.linear.reconcile.email{outcome:sent|failed|skipped|sup
 when `RESEND_API_KEY` / `SUPPORT_EMAIL` are absent the outcome is `skipped`, so **this alert +
 the `/admin/requests` queue remain the guaranteed notification** (§6.2). On a non-production tier
 with no `LINEAR_API_KEY`, the sweep sends no email at all (AECI-1198). The key is production-only,
-so a stuck row there is expected and not paged by mail. Make sure on-call routes a
+so a stuck row there is expected and not paged by mail. There the `persistent_failure` log is
+`info`, not `error`, so a staging test row stops reading as an error every 15 minutes. The metric
+still fires. A missing key on production stays an `error`. Make sure on-call routes a
 persistent failure to whoever owns the Linear pipeline. (The 15-min cadence + ~60m persistent threshold are launch-tunable —
 see `docs/OBSERVABILITY.md` and the constants in `lib/reconciliation-sweep.ts`.)
 
