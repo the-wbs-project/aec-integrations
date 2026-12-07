@@ -847,6 +847,25 @@ export const NOTIFICATIONS = {
     summary: 'Tells SUPPORT_EMAIL which scheduled job failed and why.',
     note: 'Always on: it is the alert for a failed job, so pausing it would hide the failure. Sent in waitUntil, so a failed send changes nothing about the job. A send that did not go out reaches the PostHog backstop alert through aeci.cron.failure_email.',
   },
+  // AECI-2405: a vendor seat refused for a sign-in we could not confirm.
+  'seat-login-refused-alert': {
+    channel: 'email',
+    audience: 'operator',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/seat-invites/:token/accept, PATCH /api/admin/claims/:id approve, POST /api/admin/vendors/:id/seats and the seat-holder unban on PATCH /api/admin/reviewers/:id (assertGrantableAccount in lib/authz.ts)',
+    },
+    envRule: 'production-only',
+    dedupe:
+      'One alert per target account per UTC day, keyed seat-login-refused-alert:{targetUserId}:{YYYY-MM-DD}. Every refusal still writes its vendor_seat.grant_refused audit row.',
+    ledger: ['notification_sends', 'audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/AUTH_AND_RLS.md §3.2',
+    summary:
+      'Tells SUPPORT_EMAIL a vendor seat was refused because the account has a sign-in we could not confirm, with the vendor, the path and the target user id.',
+    note: 'Always on: it is the only prompt to run the runbook, and the refused person is waiting on it. Production only: the other tiers share the production Supabase project, so a refusal there is a test. It never names an email address. Runbook: docs/runbooks/account-requests.md "A seat was refused for a sign-in we could not confirm".',
+  },
   // AECI-1638: a litigation hold left open too long.
   'litigation-hold-reminder': {
     channel: 'email',

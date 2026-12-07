@@ -52,6 +52,7 @@ import {
 } from './account';
 import { createBanReviewerHandler, createBannedReviewersListHandler } from './admin-reviewers';
 import { createAcceptTermsHandler, createTermsPendingHandler } from './auth-profile';
+import { CLEAN_LOGINS_FOR_TEST } from '../lib/grantable-account.testing';
 
 const SUPABASE_URL = 'https://test-project.supabase.co';
 const ENV = { ENV: 'staging', SUPABASE_URL } as Env;
@@ -108,7 +109,11 @@ function makeApp() {
   // no request body is needed.
   app.patch('/api/account', requireAuth(guard), createUpdateAccountHandler(t.factory));
   app.delete('/api/account', requireAuth(guard), createDeleteAccountHandler(t.factory));
-  app.patch('/api/admin/reviewers/:id', requireAdmin(guard), createBanReviewerHandler(t.factory));
+  app.patch(
+    '/api/admin/reviewers/:id',
+    requireAdmin(guard),
+    createBanReviewerHandler(t.factory, undefined, CLEAN_LOGINS_FOR_TEST),
+  );
   app.post('/api/auth/terms/accept', requireAuth(guard), createAcceptTermsHandler(t.factory));
   app.get('/api/auth/terms/pending', requireAuth(guard), createTermsPendingHandler(t.factory));
   return app;

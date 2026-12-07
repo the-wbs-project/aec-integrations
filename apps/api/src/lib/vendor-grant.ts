@@ -42,6 +42,7 @@ import type { Db } from '../db/client';
 import { profiles, vendorRequests, workflowInstances } from '../db/schema';
 import { ApiError } from '../errors';
 import { auditInsert, workflowTransitionInsert, type BatchStmt } from './audit';
+import type { GrantableAccount } from './authz';
 import { VENDOR_ADMIN_ROLE } from './claimed-vendors';
 import { ONE_ROW } from './integration-claims';
 import { ownerSeatExistsSql } from './owner-seat';
@@ -87,8 +88,9 @@ export interface ClaimBatch {
 }
 
 export interface GrantSeatParams {
-  /** Resolved auth-user id (= `profiles.id`, = JWT `sub`). */
-  userId: string;
+  /** The resolved auth user (`profiles.id`, = JWT `sub`), as proof it passed the
+   *  sign-in check (`assertGrantableAccount`, AECI-2405). */
+  account: GrantableAccount;
   /** The VENDOR being claimed (a product claim's vendor is resolved by the caller). */
   vendorId: string;
   /** The vendor's plan BEFORE this write (AECI-1193), from `loadVendorLicenses` +
@@ -282,13 +284,14 @@ function claimMetadata(
  * AECI-612, and since AECI-1367 no claim grant composes an entitlement at all.
  */
 export function grantSeatStatements(db: Db, p: GrantSeatParams): ClaimBatch {
+  const { userId } = p.account;
   // No grant moves the mirror since AECI-1367: every approval lands on Free.
   const fillName = usableSubmitterName(p.submitterName);
   const nameBefore = p.profileBefore?.displayName ?? null;
   const nameFilled = fillName !== null && !nameBefore?.trim();
   const metadata = claimMetadata(p, {
     vendorId: p.vendorId,
-    seat_user_id: p.userId,
+    seat_user_id: userId,
     identity_outcome: p.identityOutcome,
     seat_created: p.seatCreated,
     verified_flipped: false,
@@ -342,7 +345,7 @@ export function grantSeatStatements(db: Db, p: GrantSeatParams): ClaimBatch {
     db
       .insert(profiles)
       .values({
-        id: p.userId,
+        id: userId,
         role: VENDOR_ADMIN_ROLE,
         vendorId: p.vendorId,
         seatOwner: firstOwnerSql(p.vendorId),
@@ -787,8 +790,9 @@ export function revokeSeatStatements(db: Db, p: RevokeSeatParams): RevokeBatch {
  * ban columns (§2 no-clobber contract).
  */
 export interface ProvisionSeatParams {
-  /** Resolved auth-user id (= `profiles.id`, = JWT `sub`). */
-  userId: string;
+  /** The resolved auth user (`profiles.id`, = JWT `sub`), as proof it passed the
+   *  sign-in check (`assertGrantableAccount`, AECI-2405). */
+  account: GrantableAccount;
   vendorId: string;
   /** The vendor's plan BEFORE this write (AECI-1193), from `loadVendorLicenses` +
    *  `licensePlanSnapshot`, or the vendor session's on the owner-side revoke. */
@@ -826,6 +830,7 @@ export interface ProvisionProfileBefore {
 }
 
 export function provisionSeatStatements(db: Db, p: ProvisionSeatParams): RevokeBatch {
+  const { userId } = p.account;
   const auditEntry: AuditLogEntry = {
     actorId: p.actorId,
     actorType: p.actorType,
@@ -835,7 +840,7 @@ export function provisionSeatStatements(db: Db, p: ProvisionSeatParams): RevokeB
     // Files under the SEAT, matching `vendor_claim.seat_revoked` — the two are a
     // pair and an operator reading one wants the other beside it.
     entityType: 'profile',
-    entityId: p.userId,
+    entityId: userId,
     beforeState: {
       role: p.profileBefore?.role ?? null,
       vendor_id: p.profileBefore?.vendorId ?? null,
@@ -848,7 +853,7 @@ export function provisionSeatStatements(db: Db, p: ProvisionSeatParams): RevokeB
       // (`routes/admin-vendors.ts`) matches; `$.vendor_id` is only its legacy
       // fallback for rows written before. New rows spell the key `vendorId`.
       vendorId: p.vendorId,
-      seat_user_id: p.userId,
+      seat_user_id: userId,
       identity_outcome: p.identityOutcome,
       seat_created: p.profileBefore === null,
       // Said out loud, in the row itself, mirroring `seat_not_granted: true` on
@@ -866,7 +871,7 @@ export function provisionSeatStatements(db: Db, p: ProvisionSeatParams): RevokeB
   const stmts: BatchStmt[] = [
     db
       .insert(profiles)
-      .values({ id: p.userId, role: VENDOR_ADMIN_ROLE, vendorId: p.vendorId, seatOwner: true })
+      .values({ id: userId, role: VENDOR_ADMIN_ROLE, vendorId: p.vendorId, seatOwner: true })
       .onConflictDoUpdate({
         target: profiles.id,
         set: {

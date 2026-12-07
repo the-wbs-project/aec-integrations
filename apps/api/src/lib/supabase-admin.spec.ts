@@ -28,6 +28,7 @@ import {
   hasAuthAccount,
   fetchAuthUserEmails,
   fetchAuthUserEmailsResult,
+  fetchAuthUserLogins,
   fetchAuthUserRecords,
   findAuthUserByEmail,
   listAllAuthUserRecords,
@@ -831,5 +832,107 @@ describe('listAllAuthUserRecords (seam #2, whole-project form)', () => {
     expect(result).toMatchObject({ available: false, reason: 'error' });
     expect(result.records.size).toBe(0);
     expect(fetchSpy).toHaveBeenCalledTimes(50);
+  });
+});
+
+describe('fetchAuthUserLogins (seam #5, AECI-2405)', () => {
+  const USER = {
+    id: USER_ID,
+    email: 'jane@acme.com',
+    email_confirmed_at: '2026-12-01T10:00:00Z',
+    identities: [
+      {
+        id: 'sub-1',
+        identity_id: 'ident-1',
+        provider: 'azure',
+        created_at: '2026-12-01T10:00:01Z',
+        identity_data: { email: 'jane@acme.com', custom_claims: { xms_edov: true } },
+      },
+    ],
+  };
+
+  it('returns the account email, confirmation and identities from GET /admin/users/{id}', async () => {
+    const fetchSpy = stubFetch(jsonResponse(USER));
+
+    const res = await fetchAuthUserLogins(ENV_WITH_CREDS, USER_ID);
+
+    expect(res).toEqual({
+      ok: true,
+      user: {
+        email: 'jane@acme.com',
+        emailConfirmedAt: '2026-12-01T10:00:00Z',
+        identities: USER.identities,
+      },
+    });
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(url).toBe(`${SUPABASE_URL}/auth/v1/admin/users/${USER_ID}`);
+    expect((init as RequestInit).headers).toMatchObject({ apikey: SERVICE_KEY });
+    expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('reports no_credentials and makes no request when the creds are absent', async () => {
+    const fetchSpy = stubFetch(jsonResponse(USER));
+
+    expect(await fetchAuthUserLogins(TEST_ENV, USER_ID)).toEqual({
+      ok: false,
+      reason: 'no_credentials',
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('reports a 404 as not_found and releases the body', async () => {
+    const res404 = jsonResponse({ msg: 'User not found' }, 404);
+    const cancel = vi.spyOn(res404.body!, 'cancel');
+    stubFetch(res404);
+
+    expect(await fetchAuthUserLogins(ENV_WITH_CREDS, USER_ID)).toEqual({
+      ok: false,
+      reason: 'not_found',
+      status: 404,
+    });
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it('reports a 500 as http_error and releases the body', async () => {
+    const res500 = jsonResponse({ msg: 'boom' }, 500);
+    const cancel = vi.spyOn(res500.body!, 'cancel');
+    stubFetch(res500);
+
+    expect(await fetchAuthUserLogins(ENV_WITH_CREDS, USER_ID)).toEqual({
+      ok: false,
+      reason: 'http_error',
+      status: 500,
+    });
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it('reports a body without an identities array as malformed', async () => {
+    stubFetch(jsonResponse({ ...USER, identities: null }));
+
+    expect(await fetchAuthUserLogins(ENV_WITH_CREDS, USER_ID)).toMatchObject({
+      ok: false,
+      reason: 'malformed',
+    });
+  });
+
+  it('reports a null or non-object identity entry as malformed, never a throw', async () => {
+    for (const bad of [null, 'azure', 7, []]) {
+      stubFetch(jsonResponse({ ...USER, identities: [...USER.identities, bad] }));
+      expect(await fetchAuthUserLogins(ENV_WITH_CREDS, USER_ID)).toMatchObject({
+        ok: false,
+        reason: 'malformed',
+      });
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('reports a timeout as error and never throws', async () => {
+    const abort = Object.assign(new Error('The operation was aborted'), { name: 'TimeoutError' });
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(abort);
+
+    expect(await fetchAuthUserLogins(ENV_WITH_CREDS, USER_ID)).toEqual({
+      ok: false,
+      reason: 'error',
+    });
   });
 });

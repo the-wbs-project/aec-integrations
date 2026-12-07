@@ -68,7 +68,12 @@ import { submitCount } from '../posthog';
 import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
-import { auditActorType, type AuthzVariables } from '../lib/authz';
+import {
+  assertGrantableAccount,
+  auditActorType,
+  type AuthzVariables,
+  type SeatGrantCheckDeps,
+} from '../lib/authz';
 import {
   auditInsert,
   workflowTransitionInsert,
@@ -124,7 +129,7 @@ function emitBanAction(
   c: AdminContext,
   action: 'ban' | 'unban',
   role: 'reviewer' | 'vendor_admin',
-  outcome: 'ok' | 'invalid_state' | 'forbidden',
+  outcome: 'ok' | 'invalid_state' | 'forbidden' | 'unavailable',
 ): void {
   submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.moderation.ban', 1, [
     `action:${action}`,
@@ -258,6 +263,7 @@ function profileUpdateMatchedSentinel(db: Db): BatchStmt {
 export function createBanReviewerHandler(
   dbFor: DbFactory = getDb,
   fetchEmails: FetchReviewerEmails = fetchAuthUserEmails,
+  grantCheck: SeatGrantCheckDeps = {},
 ): (c: AdminContext) => Promise<Response> {
   return async (c) => {
     const session = c.get('auth');
@@ -355,6 +361,24 @@ export function createBanReviewerHandler(
       );
     }
     const planned = handbackParams && ban ? ('none' as const) : null;
+
+    // AECI-2405: unbanning a seat holder gives the seat back, so it is a grant and runs
+    // the same sign-in check first. A refusal writes only its audit row and the seat
+    // stays banned. The runbook's last step is this unban, which must then read clean.
+    if (!ban && seatVendorId) {
+      await assertGrantableAccount(
+        c,
+        id,
+        { db, path: 'seat_unban', vendorId: seatVendorId },
+        grantCheck,
+      ).catch((error: unknown) => {
+        // One ban count per attempt, the refusals included.
+        if (error instanceof ApiError) {
+          emitBanAction(c, 'unban', seatRole, error.status === 503 ? 'unavailable' : 'forbidden');
+        }
+        throw error;
+      });
+    }
 
     // AECI-1949: the person's pending items, when the operator asked to reject them.
     // Counted first, so an oversized set is refused before anything is loaded.

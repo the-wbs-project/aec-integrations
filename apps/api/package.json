@@ -50,6 +50,7 @@
     "ops:traffic-shadow": "tsx scripts/traffic-classification-shadow.ts",
     "ops:identify-traffic-client": "tsx scripts/identify-traffic-client.ts",
     "ops:verify-acceptance-chain": "tsx scripts/verify-acceptance-chain.ts",
+    "ops:check-account-logins": "tsx scripts/check-account-logins.ts",
     "ops:list-dead-links": "tsx scripts/list-dead-links.ts",
     "docs:notifications": "tsx scripts/generate-notifications-doc.ts",
     "docs:notifications:check": "tsx scripts/generate-notifications-doc.ts --check",

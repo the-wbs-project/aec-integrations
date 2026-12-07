@@ -868,6 +868,25 @@ describe('ClaimQueue', () => {
     );
   });
 
+  it('keeps the row and explains a 403 ACCOUNT_LOGIN_UNVERIFIED (AECI-2405)', async () => {
+    const api = makeApiMock([makeClaim({ id: 'c1' })]);
+    api.moderate.mockRejectedValueOnce(
+      new HttpErrorResponse({
+        status: 403,
+        error: { error: { code: 'ACCOUNT_LOGIN_UNVERIFIED', message: 'x' } },
+      }),
+    );
+    const { el, fixture } = await setup(api);
+    openApprove(fixture, cardFor(el, 'Procore'));
+    buttonByText(cardFor(el, 'Procore'), 'Confirm grant').click();
+    await settle();
+    fixture.detectChanges();
+    expect(el.querySelector(RECORD)).not.toBeNull();
+    expect(cardFor(el, 'Procore').querySelector('[role="alert"]')?.textContent).toContain(
+      'This account has a sign-in we could not confirm. The seat was not granted. See the runbook.',
+    );
+  });
+
   it('keeps the row and explains the 503 grant-unavailable state (AECI-530)', async () => {
     const api = makeApiMock([makeClaim({ id: 'c1' })]);
     api.moderate.mockRejectedValueOnce(new HttpErrorResponse({ status: 503 }));

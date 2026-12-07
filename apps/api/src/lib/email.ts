@@ -5134,6 +5134,80 @@ export function sendCronJobFailedAlert(
   });
 }
 
+/** The four paths that grant a vendor seat (AECI-2405), as the alert names them. */
+const SEAT_GRANT_PATH_LABELS: Record<string, string> = {
+  invite_accept: 'Invite accepted by the account itself',
+  claim_grant: 'Claim approved by an operator',
+  admin_provision: 'Seat added by an operator',
+  seat_unban: 'Seat holder unbanned by an operator',
+};
+
+/**
+ * `seat-login-refused-alert` (AECI-2405, `docs/AUTH_AND_RLS.md` §3.2): a vendor seat
+ * was refused because the account has a sign-in we could not confirm. Recipient is
+ * `SUPPORT_EMAIL`; absent, `'skipped'`. Production only (registry `envRule`).
+ *
+ * It names the vendor, the path, the target user id and the runbook section. It never
+ * names an email address: the operator reads the address from the invite or the claim,
+ * and the runbook says to reply only there.
+ */
+export function sendSeatLoginRefusedAlert(
+  c: EmailContext,
+  opts: {
+    to: string | undefined;
+    vendorId: string;
+    vendorName: string | null;
+    path: string;
+    reason: string;
+    targetUserId: string;
+    identityCount: number;
+  } & SendDedupe,
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const vendor = opts.vendorName ?? opts.vendorId;
+  const facts: EmailTableRow[] = [
+    ['Vendor', vendor, { plain: true }],
+    ['Vendor id', opts.vendorId],
+    ['Path', SEAT_GRANT_PATH_LABELS[opts.path] ?? opts.path],
+    ['Target user id', opts.targetUserId],
+    [
+      'Reason',
+      opts.reason === 'unconfirmed_account'
+        ? 'The account has never confirmed its email address'
+        : `${opts.identityCount} sign-in method(s) we could not confirm`,
+    ],
+    ['Environment', tierLabel(c.env)],
+    [
+      'Runbook',
+      'docs/runbooks/account-requests.md, "A seat was refused for a sign-in we could not confirm"',
+    ],
+  ];
+  const intro =
+    `A vendor seat at ${vendor} was not granted. The account has a sign-in method we could not confirm, so it may belong to someone other than the address owner. ` +
+    'Nothing was changed. Follow the runbook before you retry the grant. It sends this once per day for each account.';
+  const shared = (link: LinkTagger) => ({
+    preheader: `Seat refused at ${vendor}: a sign-in we could not confirm.`,
+    heading: 'A vendor seat was refused',
+    table: facts,
+    ...(base
+      ? {
+          cta: {
+            label: 'Open the vendor',
+            url: link(`${base}/admin/vendors/${encodeURIComponent(opts.vendorId)}`),
+          },
+        }
+      : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: opts.to ?? '',
+    template: 'seat-login-refused-alert',
+    subject: `[AECi] Vendor seat refused: a sign-in we could not confirm`,
+    render: (link) => houseBody(shared(link), [intro], [escapeHtml(intro)]),
+    dedupeKey: opts.dedupeKey,
+    entity: opts.entity,
+  });
+}
+
 /**
  * `litigation-hold-reminder` (AECI-1638, `ADMIN_PANEL_SPEC.md` §5.22b): a litigation hold
  * has been open more than 90 days. Sent by the daily legal retention job to

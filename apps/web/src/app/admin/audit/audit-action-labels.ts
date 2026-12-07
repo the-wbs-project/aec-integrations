@@ -169,6 +169,8 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'vendor_seat.invite_resent': $localize`:@@admin.audit.action.seatInviteResent:Seat invitation re-sent`,
   'vendor_seat.invite_revoked': $localize`:@@admin.audit.action.seatInviteRevoked:Seat invitation revoked`,
   'vendor_seat.invite_accepted': $localize`:@@admin.audit.action.seatInviteAccepted:Seat invitation accepted`,
+  // AECI-2405. `entity_type = 'vendor'`; `metadata.target_user_id` names the account.
+  'vendor_seat.grant_refused': $localize`:@@admin.audit.action.seatGrantRefused:Seat refused: a sign-in we could not confirm`,
 
   // ── Integration field contests (AECI-1008). `entity_type` on these rows is
   //    `integration_field_challenge`. An accept by AECi writes no catalog data,

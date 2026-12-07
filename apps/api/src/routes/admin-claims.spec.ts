@@ -52,7 +52,7 @@ import { logBatchToPosthog, logToPosthog, submitCount } from '../posthog';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { FetchAuthEmails } from '../lib/admin-audit-page';
-import type { AuthzVariables } from '../lib/authz';
+import type { AuthzVariables, SeatGrantCheckDeps } from '../lib/authz';
 import { type BatchTuple } from '../lib/audit';
 import type { resolveClaimantIdentity } from '../lib/claimant-identity';
 import type { PushRequestResolution } from '../lib/linear';
@@ -71,6 +71,7 @@ import {
   type FetchSeatEmails,
   type SendClaimDecisionEmail,
 } from './admin-claims';
+import { CLEAN_LOGINS_FOR_TEST, loginsCheckForTest } from '../lib/grantable-account.testing';
 
 // The moderation metric rides the shared transport; mock it so we can assert the
 // per-action count. The handler also imports `logToPosthog`.
@@ -245,6 +246,7 @@ function moderateApp(
   resolve: Resolver,
   email?: SendClaimDecisionEmail,
   sync?: PushRequestResolution,
+  grantCheck: SeatGrantCheckDeps = CLEAN_LOGINS_FOR_TEST,
 ) {
   const app = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
   app.onError(errorHandler());
@@ -252,7 +254,10 @@ function moderateApp(
     c.set('auth', ADMIN_AUTH);
     await next();
   });
-  app.patch('/api/admin/claims/:id', createModerateClaimHandler(t.factory, resolve, email, sync));
+  app.patch(
+    '/api/admin/claims/:id',
+    createModerateClaimHandler(t.factory, resolve, email, sync, grantCheck),
+  );
   return app;
 }
 
@@ -1167,6 +1172,106 @@ describe('PATCH /api/admin/claims/:id — conflicts', () => {
 });
 
 // ─── Reject ──────────────────────────────────────────────────────────────────
+
+// AECI-2405: the claimant's account must have no sign-in we could not confirm.
+describe('PATCH /api/admin/claims/:id — the sign-in check (AECI-2405)', () => {
+  const UNPROVEN: SeatGrantCheckDeps = {
+    checkLogins: loginsCheckForTest({
+      verdict: 'unproven',
+      reason: 'unproven_login',
+      logins: [{ identityId: 'i-1', provider: 'azure', rules: ['created_before_confirmation'] }],
+    }),
+    sendAlert: async () => 'skipped',
+  };
+  const UNAVAILABLE: SeatGrantCheckDeps = {
+    checkLogins: loginsCheckForTest({ verdict: 'unavailable', reason: 'http_error' }),
+  };
+
+  beforeEach(async () => {
+    await seedVendor();
+    await seedRequest();
+    await seedWorkflow();
+    await t.db.insert(profiles).values({ id: CLAIMANT_ID, role: 'reviewer' });
+  });
+
+  const claimant = {
+    id: CLAIMANT_ID,
+    role: 'reviewer',
+    vendorId: null,
+    bannedAt: null,
+  };
+
+  async function expectNothingGranted() {
+    expect(await profileOf(CLAIMANT_ID)).toMatchObject({ role: 'reviewer', vendorId: null });
+    expect((await requestOf(REQUEST_ID))!.status).toBe('open');
+    expect((await vendorOf(VENDOR_ID))!.ownedAt).toBeNull();
+    expect(await t.db.select().from(billingAccounts)).toEqual([]);
+    const actions = (await t.db.select().from(auditLog)).map((a) => a.action);
+    expect(actions).not.toContain('vendor_claim.granted');
+  }
+
+  it('grants on a clean account', async () => {
+    const { status } = await patchClaim(moderateApp(resolveLinked(claimant)), {
+      action: 'approve',
+    });
+    expect(status).toBe(200);
+    expect(await profileOf(CLAIMANT_ID)).toMatchObject({
+      role: 'vendor_admin',
+      vendorId: VENDOR_ID,
+    });
+  });
+
+  it('refuses an unproven account with 403, one refusal row and no email', async () => {
+    const email = vi.fn<SendClaimDecisionEmail>(async () => {});
+    const { status, body } = await patchClaim(
+      moderateApp(resolveLinked(claimant), email, undefined, UNPROVEN),
+      { action: 'approve' },
+    );
+    expect(status).toBe(403);
+    expect(body.error.code).toBe(ApiErrorCode.ACCOUNT_LOGIN_UNVERIFIED);
+    expect(body.error.details).toEqual({ path: 'claim_grant' });
+    await expectNothingGranted();
+    const refused = (await t.db.select().from(auditLog)).filter(
+      (a) => a.action === 'vendor_seat.grant_refused',
+    );
+    expect(refused).toHaveLength(1);
+    expect(refused[0]!.metadata).toMatchObject({
+      path: 'claim_grant',
+      target_user_id: CLAIMANT_ID,
+      identity_ids: ['i-1'],
+    });
+    expect(email).not.toHaveBeenCalled();
+  });
+
+  it('checks an invited (newly created) account too', async () => {
+    const checkLogins = vi.fn(loginsCheckForTest({ verdict: 'clean' }));
+    const { status } = await patchClaim(
+      moderateApp(resolveInvited(), undefined, undefined, { checkLogins }),
+      { action: 'approve' },
+    );
+    expect(status).toBe(200);
+    expect(checkLogins).toHaveBeenCalledWith(expect.anything(), CLAIMANT_ID);
+  });
+
+  it('answers 503 when the sign-in methods cannot be read, and writes nothing', async () => {
+    const { status, body } = await patchClaim(
+      moderateApp(resolveLinked(claimant), undefined, undefined, UNAVAILABLE),
+      { action: 'approve' },
+    );
+    expect(status).toBe(503);
+    expect(body.error.code).toBe(ApiErrorCode.DEPENDENCY_FAILURE);
+    await expectNothingGranted();
+    expect(await t.db.select().from(auditLog)).toEqual([]);
+  });
+
+  it('never checks a reject', async () => {
+    const { status } = await patchClaim(
+      moderateApp(resolveThrows(), undefined, undefined, UNAVAILABLE),
+      { action: 'reject' },
+    );
+    expect(status).toBe(200);
+  });
+});
 
 describe('PATCH /api/admin/claims/:id — reject', () => {
   it('rejects the claim, mutates no vendor, enqueues no purge, and emails', async () => {

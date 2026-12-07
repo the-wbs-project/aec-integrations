@@ -124,6 +124,9 @@ export const AUDIT_VENDOR_ACTIONS = {
   'vendor_seat.invite_revoked': { kind: 'vendor-edit', receipt: true },
   'vendor_seat.invite_accepted': { kind: 'vendor-edit', receipt: true },
   'vendor_seat.provisioned': { kind: 'aeci-override', receipt: true },
+  // AECI-2405: a seat grant refused for a sign-in we could not confirm. Not a receipt:
+  // it changed nothing, and the operator follows it up from the alert.
+  'vendor_seat.grant_refused': { kind: 'system', receipt: false },
   'vendor_claim.granted': { kind: 'aeci-override', receipt: true },
   'vendor_claim.seat_revoked': { kind: 'aeci-override', receipt: true },
   // A claim routed to the company's owners (AECI-1368, STAGE_2_VENDOR_PORTAL_SPEC.md

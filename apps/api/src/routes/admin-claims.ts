@@ -114,7 +114,12 @@ import type { Env } from '../env';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
 import { type BatchStmt, type BatchTuple } from '../lib/audit';
-import { auditActorType, type AuthzVariables } from '../lib/authz';
+import {
+  assertGrantableAccount,
+  auditActorType,
+  type AuthzVariables,
+  type SeatGrantCheckDeps,
+} from '../lib/authz';
 import {
   linkClaimAcceptanceStatements,
   loadClaimAcceptanceIds,
@@ -233,7 +238,7 @@ async function parseJsonBody<T>(c: ClaimContext, schema: ZodType<T>): Promise<T>
 function emitClaimModeration(
   c: ClaimContext,
   action: 'approve' | 'reject' | 'note',
-  outcome: 'ok' | 'noop' | 'invalid_state' | 'conflict' | 'unavailable',
+  outcome: 'ok' | 'noop' | 'invalid_state' | 'conflict' | 'unavailable' | 'login_unverified',
 ): void {
   submitCount(c.executionCtx, c.env, c.req.raw, 'aeci.claim.moderation.action', 1, [
     `action:${action}`,
@@ -353,6 +358,7 @@ export function createModerateClaimHandler(
   resolveIdentity: typeof resolveClaimantIdentity = resolveClaimantIdentity,
   sendClaimDecisionEmail: SendClaimDecisionEmail = noopSendClaimEmail,
   syncToLinear: PushRequestResolution = noopPushRequestResolution,
+  grantCheck: SeatGrantCheckDeps = {},
 ): (c: ClaimContext) => Promise<Response> {
   return async (c) => {
     const session = c.get('auth');
@@ -388,7 +394,7 @@ export function createModerateClaimHandler(
     const reason = payload.reason?.trim() ? payload.reason.trim() : null;
 
     return payload.action === 'approve'
-      ? approveClaim(c, db, resolveIdentity, sendClaimDecisionEmail, syncToLinear, {
+      ? approveClaim(c, db, resolveIdentity, sendClaimDecisionEmail, syncToLinear, grantCheck, {
           existing,
           reason,
           actorId,
@@ -416,6 +422,7 @@ async function approveClaim(
   resolveIdentity: typeof resolveClaimantIdentity,
   sendClaimDecisionEmail: SendClaimDecisionEmail,
   syncToLinear: PushRequestResolution,
+  grantCheck: SeatGrantCheckDeps,
   { existing, reason, actorId, actorType }: ApproveArgs,
 ): Promise<Response> {
   // A `rejected` claim was never granted, so it can never be a valid re-grant or an
@@ -539,6 +546,22 @@ async function approveClaim(
     );
   }
 
+  // AECI-2405: the claimant's account must have no sign-in we could not confirm. An
+  // `invited` account (just created, confirmed, no other login) passes for the cost of
+  // one read. A refusal writes only its audit row: the claim stays open.
+  const grantable = await assertGrantableAccount(
+    c,
+    userId,
+    { db, path: 'claim_grant', vendorId: vendor.id, vendorName: vendor.companyName },
+    grantCheck,
+  ).catch((error: unknown) => {
+    // One moderation count per attempt, the refusals included.
+    if (error instanceof ApiError) {
+      emitClaimModeration(c, 'approve', error.status === 503 ? 'unavailable' : 'login_unverified');
+    }
+    throw error;
+  });
+
   const [{ workflowId, existingWf }, acceptanceIds] = await Promise.all([
     findClaimWorkflow(db, existing.id),
     loadClaimAcceptanceIds(db, existing.id),
@@ -570,7 +593,7 @@ async function approveClaim(
     const billingAccountId = billingAccountBefore?.id ?? account.billingAccountId;
 
     const grant = grantSeatStatements(db, {
-      userId,
+      account: grantable,
       vendorId: vendor.id,
       vendorPlan,
       requestId: existing.id,

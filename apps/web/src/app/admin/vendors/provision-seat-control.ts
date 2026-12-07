@@ -255,6 +255,10 @@ function messageForError(err: unknown): string {
     if (err.status === 400) {
       return $localize`:@@admin.vendors.provision.error.invalid:Check the email address and keep the reason under ${REASON_MAX_LENGTH}:MAX: characters, then try again.`;
     }
+    // AECI-2405: the account has a sign-in we could not confirm. Before the plain 403.
+    if (err.status === 403 && apiErrorCode(err) === 'ACCOUNT_LOGIN_UNVERIFIED') {
+      return $localize`:@@admin.vendors.provision.error.loginUnverified:This account has a sign-in we could not confirm. The seat was not granted. See the runbook.`;
+    }
     if (err.status === 403) {
       return $localize`:@@admin.vendors.provision.error.forbidden:You do not have permission to add a seat to this vendor.`;
     }
@@ -263,4 +267,11 @@ function messageForError(err: unknown): string {
     }
   }
   return $localize`:@@admin.vendors.provision.error.failed:Something went wrong. Please try again.`;
+}
+
+/** The API error envelope's `error.code`, or null. */
+function apiErrorCode(err: HttpErrorResponse): string | null {
+  const body = err.error as { error?: { code?: unknown } } | null;
+  const code = body?.error?.code;
+  return typeof code === 'string' ? code : null;
 }

@@ -5,6 +5,9 @@ operator: deleting the account of a person we banned. Everyone else deletes thei
 `/account`. It also covers what an operator removes by hand after any deletion: the person's details
 in Linear and in the support mailbox, and their person in PostHog.
 
+It also covers a seat we refused because the account has a sign-in we could not confirm
+(AECI-2405). The rule is `docs/AUTH_AND_RLS.md` §3.2.
+
 The promise is the Privacy Policy's "Deletion" section: "To request deletion of your personal data
 … contact us … We will delete or anonymize the data we hold about you". The Terms of Service point a
 suspended person to it. Chris ruled on 2026-12-03 (AECI-2356) that an operator erases a banned
@@ -245,6 +248,123 @@ Nothing is erased when it fails. The page says so.
   Nothing was erased. Follow "The account has no sign-in record" above.
 - `503`: the sign-in service could not be read, so the account's address is unknown. Try again
   later. Erasing without the address would leave rows that match it.
+
+## A seat was refused for a sign-in we could not confirm
+
+A seat grant reads the account's sign-ins from Supabase first. It refuses the seat when the account
+was never confirmed, or when a sign-in on it could have been planted by someone else before the
+owner confirmed. The refusal answers `403 ACCOUNT_LOGIN_UNVERIFIED`. It happens on four paths: an
+invite accept, a claim approve, an admin seat provision, and the unban of a seat holder. Nothing is
+granted. The invite stays pending.
+
+You learn of it in two ways. The support inbox gets the **seat-login-refused-alert** email, at most
+once per account per day, on production only. The audit log on `/admin/audit` gains one
+`vendor_seat.grant_refused` row. Its metadata holds `path`, `reason`, `target_user_id`,
+`identity_ids` and `rules`. It holds no email address.
+
+Check the account before you act. Chris can run the read-only check from the repo root:
+
+```bash
+pnpm --filter @aeci/api ops:check-account-logins USER_ID
+```
+
+Replace `USER_ID` with the alert's account id. It prints the verdict and each flagged sign-in's
+identity id, provider and rules. It prints no email address and changes nothing. Exit code 0 means
+clean, 1 means not clean.
+
+### The reason is `unconfirmed_account`
+
+The owner never confirmed the address. Ask them, at the address on the invite or claim, to sign in
+with an emailed one-time link from that address. The link confirms the account. Then they retry.
+If the retry is refused with `unproven_login`, follow the next section.
+
+### The reason is `unproven_login`
+
+A sign-in on the account was added before the owner confirmed it, or names a different address, or
+is a Microsoft work or school sign-in whose domain Microsoft has not verified. Treat it as planted
+until you know otherwise.
+
+1. **Reply only at the address on the invite or claim.** Do not act on a request from any other
+   address. Ask whether they added the flagged sign-in themselves. If they did and it is a Microsoft
+   work account on an unverified domain, their tenant admin must verify the domain. Stop here.
+2. **Ban the account first.** Open `/admin/users`, find the account and ban it if it is not already
+   banned. The ban stops access tokens already issued, which last up to an hour. If there is no
+   profile, the account is an admin, or the ban is refused because this is the vendor's last
+   unbanned seat, stop and tell Chris. Do not remove the sign-in until the account can be secured.
+3. **Remove the planted sign-in in Supabase.** Open the Supabase SQL editor for the shared project.
+   Replace `USER_ID` with the account id and `IDENTITY_ID` with the flagged identity id from the
+   audit row. Run each statement on its own and check it touched only that account.
+
+   First read when the planted sign-in was added. Copy the `created_at` it returns and
+   keep it: the second-factor delete below needs it, and it is gone once the row is.
+
+   ```sql
+   SELECT created_at FROM auth.identities WHERE user_id = 'USER_ID' AND id = 'IDENTITY_ID';
+   ```
+
+   It must return exactly one row. If it returns none, stop: the identity id or the account
+   id is wrong. Then delete the sign-in:
+
+   ```sql
+   DELETE FROM auth.identities WHERE user_id = 'USER_ID' AND id = 'IDENTITY_ID';
+   ```
+
+   A planted session could have set a password without re-entering one. Clear it:
+
+   ```sql
+   UPDATE auth.users SET encrypted_password = NULL WHERE id = 'USER_ID';
+   ```
+
+   Replace `CREATED_AT` with the value you copied above. Delete any second factor added
+   since:
+
+   ```sql
+   DELETE FROM auth.mfa_factors WHERE user_id = 'USER_ID' AND created_at >= 'CREATED_AT';
+   ```
+
+   End every session on the account:
+
+   ```sql
+   DELETE FROM auth.sessions WHERE user_id = 'USER_ID';
+   ```
+
+   ```sql
+   DELETE FROM auth.refresh_tokens WHERE user_id = 'USER_ID';
+   ```
+
+4. **Wait an hour, then unban.** An access token lasts up to an hour. The unban of a seat holder
+   runs the same check. It must now read clean. If it is refused again, run the check script and
+   look for a second flagged sign-in.
+5. **Read what the planted sign-in did.** On `/admin/audit`, filter by the account and read every
+   row since the identity's `created_at`. Undo anything the owner did not do. Then check that the
+   planted session did not change the account's address or phone:
+
+   ```sql
+   SELECT email, email_change, phone, phone_change FROM auth.users WHERE id = 'USER_ID';
+   ```
+
+   `email` must be the owner's address, the one on the invite or claim. `email_change`,
+   `phone` and `phone_change` must be empty unless the owner set them. If `email` is not the
+   owner's, stop and tell Chris: the account now belongs to another address, and the owner
+   needs a new account. If only a pending change or a phone is set, clear them:
+
+   ```sql
+   UPDATE auth.users SET email_change = '', email_change_token_new = '', email_change_token_current = '', phone = NULL, phone_change = '', phone_change_token = '' WHERE id = 'USER_ID';
+   ```
+
+   Run that one only after the owner confirms they did not add a phone.
+6. **Ask the owner to retry.** They accept the invite again, or you approve the claim or provision
+   the seat again.
+7. **Record it on a Linear issue.** Name the account id, the identity id and the path. Do not name
+   the email address.
+
+Never delete the whole account to fix this. It deletes the owner's own sign-in too, and the erasure
+removes their data.
+
+### The route answered 503 instead
+
+The sign-in read failed, so nothing was decided and nothing was written. Supabase was down, or the
+account id has no Supabase account. Try again later. If it persists, run the check script.
 
 ## Testing
 

@@ -165,6 +165,8 @@ The approval action that turns an `open` vendor claim into a seat on a Free vend
 
 Every product the vendor owns lands on Free. The grant opens no subscription, writes no entitlement and records no PO or invoice. Managed comes later, as per-product subscriptions (`VENDOR_SIGNUP_PROCESS.md` §3, ADR 0048).
 
+**The sign-in check before the batch (AECI-2405).** After the claimant's account resolves and before the batch, `assertGrantableAccount` reads that account's sign-in methods from Supabase (`AUTH_AND_RLS.md` §3.2, ADR 0061). An account that is unconfirmed, or has a login created before confirmation, with a different address, or a Microsoft work login whose domain Microsoft did not verify, answers `403 ACCOUNT_LOGIN_UNVERIFIED`. It writes one `vendor_seat.grant_refused` audit row and nothing else, and the claim stays open. An account the check cannot read answers `503 DEPENDENCY_FAILURE` with no row. An `invited` account (created by the grant, confirmed, no other login) passes for the cost of one read. The grant builder takes the check's `GrantableAccount`, not a bare user id. `/admin/claims` shows "This account has a sign-in we could not confirm. The seat was not granted. See the runbook." The runbook is `docs/runbooks/account-requests.md`.
+
 **Post-commit (best-effort, `waitUntil`).** The audit and workflow rows forward to PostHog, the ownership mirror syncs to the review app (ADR 0044), the claim's Linear issue moves to Done (AECI-1421, `STAGE_1_PHASE_6_SPEC.md` §6.5), and the claim-approved email goes out (§9, AECI-528). Approve purges no cache. Nothing the batch writes shows on a cached page.
 
 **Reject path.** `UPDATE vendor_requests SET status='rejected'` + workflow `rejected` + audit. No vendor mutation, no purge. The claim-rejected email follows (§9), and the claim's Linear issue moves to Canceled (AECI-1421).
@@ -1007,6 +1009,7 @@ Shipped with **no migration**. `POST /api/admin/vendors/:id/seats`, contract in
 - **The identity seam is injected, so the tests need no Supabase** — the house DI shape. Its
   ABSENCE is covered too: 503 is the default outcome on local dev,
   and the control renders that as a configuration fact rather than a failure.
+- **The sign-in check (AECI-2405).** After identity resolution and the idempotent no-op, and before the batch, the provision runs `assertGrantableAccount` on the resolved account (`AUTH_AND_RLS.md` §3.2, ADR 0061). Unproven answers `403 ACCOUNT_LOGIN_UNVERIFIED` with one `vendor_seat.grant_refused` row and no seat. Unreadable answers `503 DEPENDENCY_FAILURE` with no row. `provisionSeatStatements` takes the check's `GrantableAccount`. The control shows "This account has a sign-in we could not confirm. The seat was not granted. See the runbook."
 - **Ordering is a data-safety control.** The vendor 404 is checked **before**
   `resolveClaimantIdentity`, because resolving first would provision an `auth.users` row for
   a request that is about to 404, orphaning it. The route spec asserts the seam was not
@@ -3424,7 +3427,7 @@ Owner side, behind `requireVendor()` **plus** an in-handler `requireSeatOwner()`
 Invitee side, on its **own prefix** and behind `requireAuth()`, because the caller is by definition not a `vendor_admin` yet:
 
 - `GET /api/seat-invites/:token` — the preview + the redeemability verdict.
-- `POST /api/seat-invites/:token/accept` — attaches the seat.
+- `POST /api/seat-invites/:token/accept` — attaches the seat. Since AECI-2405 it runs the sign-in check on the **session's** account after the redeem-state and exclusivity checks and before the batch (`AUTH_AND_RLS.md` §3.2, ADR 0061). Unproven answers `403 ACCOUNT_LOGIN_UNVERIFIED` with one `vendor_seat.grant_refused` row and no seat, and the invite stays pending. Unreadable answers `503 DEPENDENCY_FAILURE` with no row. `acceptInviteStatements` takes the check's `GrantableAccount`. The preview runs no check: it grants nothing.
 
 `GET /api/vendor/seats` gains `pending_invites` and `can_manage_seats`. It stays **un-gated** by capability (`STAGE_2_PAID_TIERS_SPEC.md` §4.3). **The `token` is never on this payload** — the roster is readable by every seat, and a token there would let any seat redeem an invite addressed to someone else's mailbox. It appears in exactly one place: the invite email.
 
@@ -3465,13 +3468,15 @@ The portal is `/vendor/:vendorSlug/<section>` since §6.2, so the redeem page is
 
 ### 11a.7a The redeem page's states (AECI-1109, 2026-09-24)
 
-`vendor-invite-page.ts` renders one of five states. Each refusal has its own copy, because a generic "invalid invite" leaves the redeemer with no next step.
+`vendor-invite-page.ts` renders one of seven states (`suspended` since AECI-1623, `loginUnverified` since AECI-2405). Each refusal has its own copy, because a generic "invalid invite" leaves the redeemer with no next step.
 
 | State      | When                                                      | What the page says                                                                                                                                                                     |
 | ---------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ready`    | the preview is `redeemable`                               | "Join your team on AEC Integrations" and an **Accept invite** button                                                                                                                   |
 | `blocked`  | the preview is not `redeemable`                           | "This invite can't be used", with copy per `reason`: `email_mismatch` names the invited address, `expired`, `revoked`, `accepted`                                                      |
 | `conflict` | the accept returns **409 `GRANT_CONFLICT`**               | "This account can't join this team". The signed-in account already holds another vendor's seat, or is an AECi admin. Have the invite sent to a different address, then sign in with it |
+| `suspended` | the accept returns **409 `VENDOR_SUSPENDED`** (AECI-1623) | "This company's account is suspended". The invite stays valid. It does not re-read the preview |
+| `loginUnverified` | the accept returns **403 `ACCOUNT_LOGIN_UNVERIFIED`** (AECI-2405) | "We could not add you to this team", then "We could not confirm one of the sign-in methods on your account. Nothing was changed. Email support@aecintegrations.com from this address and we will fix it." It does not re-read the preview, for the same reason as `conflict` |
 | `error`    | the preview read fails, or the accept fails any other way | "We couldn't load this invite"                                                                                                                                                         |
 | `loading`  | before the browser-side preview read returns              | "Checking your invite…"                                                                                                                                                                |
 

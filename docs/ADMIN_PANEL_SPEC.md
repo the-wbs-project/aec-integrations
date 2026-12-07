@@ -917,6 +917,8 @@ Per §9.3 the GETs (detail, products, audit, acceptances, billing, integrations)
 
 > **Seat provisioning — SHIPPED (AECI-740, 2026-09-03).** `POST /api/admin/vendors/:id/seats`, an "Add a seat" control in the Seats section. Focus (AECI-1994): opening the form focuses the email field, Cancel returns focus to "Add a seat", and a refusal focuses its message. A provision closes the form and focuses "Add a seat". The page refetches the vendor without blanking to "Loading", so the button keeps focus. The Seats heading takes it if it was lost (AECI-2001). If that refetch fails, the Seats section shows a `role="alert"` notice that the seat was added but the list may be out of date, with **Reload the seat list**. It is the **only route that writes `profiles.role = 'vendor_admin'` on its own** — `PATCH /api/admin/claims/:id` writes it as part of a claim grant and `POST /api/seat-invites/:token/accept` writes it when an owner's invite is redeemed; what is new here is a seat with no claim and no invite behind it — and it grants **no subscription**, so it never turns `vendors.verified` on and grants no Managed access. **Since AECI-1415 (2026-10-19) it does stamp `vendors.owned_at`** (a guarded `owned_at IS NULL` update in the same batch, `metadata.ownership_stamped: true`), so a provisioned seat makes the vendor's records vendor-owned (ADR 0042). That is the whole point rather than an implementation detail. *(This read "the public account label never appears" until AECI-1264 removed the label on 2026-10-09.)* `STAGE_2_SPEC.md` §8.9(1) gives a pure **connector** vendor a catalogue-maintenance seat without paid vendor access, A claim approval also lands a connector vendor on Free with no subscription, approved like any other with a flag (`VENDOR_SIGNUP_PROCESS.md` §2).
 >
+> **A provision refused for a sign-in we could not confirm (AECI-2405).** Before it writes, the provision reads the account's sign-ins from Supabase (`AUTH_AND_RLS.md` §3.2). A sign-in we could not confirm answers `403 ACCOUNT_LOGIN_UNVERIFIED`, and the control shows "This account has a sign-in we could not confirm. The seat was not granted. See the runbook." (`docs/runbooks/account-requests.md`). Nothing is written except one `vendor_seat.grant_refused` audit row. A no-op re-provision of an existing seat returns before the read.
+>
 > Three IA notes, in this section's voice:
 >
 > - **It belongs on the vendor, not on the claim or the person.** `/admin/claims/:id` deliberately does not manage the entitlement (§5.10); `/admin/users/:id` deliberately cannot revoke a seat or edit a role (§5.8). This page is the one that shows the blast radius — the other seats, the subscriptions (the entitlement state until AECI-1375), the `product_role` breakdown — which is the same reason revoke lives here.
@@ -1316,6 +1318,14 @@ AECI-1947 this page has the same actions, inside the shared decision component, 
 disabled here the same way. One shared component renders the box on both pages,
 `apps/web/src/app/admin/claims/claim-account-conflict.ts`. The server's `409 GRANT_CONFLICT`
 stays as the backstop for a stale page.
+
+**A grant refused for a sign-in we could not confirm (AECI-2405).** Approving a claim reads
+the claimant's sign-ins from Supabase first (`AUTH_AND_RLS.md` §3.2). A sign-in we could not
+confirm answers `403 ACCOUNT_LOGIN_UNVERIFIED`. The queue and this page show "This account has
+a sign-in we could not confirm. The seat was not granted. See the runbook." The runbook is
+`docs/runbooks/account-requests.md`. Nothing is granted, and the audit log gains one
+`vendor_seat.grant_refused` row, labelled "Seat refused: a sign-in we could not confirm". A
+failed read answers `503` and shows the usual unavailable message.
 
 **Grant and Reject on the detail page (AECI-1947, 2026-12-02).** Approving a claim grants a
 seat and a billing account, so the operator now decides it beside the evidence. The Decision
