@@ -30,19 +30,7 @@ import {
   type ProductListItem,
   type SharedIntegrationItem,
 } from '@aeci/shared';
-import {
-  and,
-  asc,
-  eq,
-  exists,
-  inArray,
-  isNull,
-  ne,
-  notInArray,
-  or,
-  sql,
-  type SQL,
-} from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import {
@@ -140,8 +128,10 @@ function heldDataObjectIdsOf(db: Db, productId: string | SQL) {
  * - Step 1: live (`liveIntegrationOn`: not retired, not vetoed, no hidden endpoint, which
  *   is step 5 too), with `filedOn` in the family.
  * - Step 2: `partner` is not the module, the platform or a sibling.
- * - Step 3: not Convention A (`powered_by` equal to one of the row's own endpoints).
- * - Step 4: `connector_evidenced_pairs` is never read here.
+ * - Step 3: a connector endpoint row (Convention A, `powered_by` equal to one of the
+ *   row's own endpoints) is a candidate like any other row, with the connector as the
+ *   partner (ruled by Chris on 2026-12-07, AECI-2406). There is no `powered_by` filter.
+ * - Step 4: `connector_evidenced_pairs` is never read here (AECI-2407 owns it).
  * - The claim test is any claim at all. Public and refuted are TypeScript's (step 6).
  */
 function sharedSideWhere(
@@ -159,13 +149,6 @@ function sharedSideWhere(
     ne(partner, productId),
     notInArray(partner, platforms()),
     notInArray(partner, siblings()),
-    or(
-      isNull(integrations.poweredByProductId),
-      and(
-        ne(integrations.poweredByProductId, integrations.sourceProductId),
-        ne(integrations.poweredByProductId, integrations.targetProductId),
-      ),
-    ),
     exists(
       db
         .select({ one: sql`1` })

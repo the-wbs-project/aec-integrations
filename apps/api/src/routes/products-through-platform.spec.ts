@@ -34,6 +34,14 @@ const SITECAM_ROW = id(2330);
 const LEDGERLINE_ROW = id(2331);
 const CLOSEOUT_ROW = id(2332);
 const SIBLING_ROW = id(2335);
+// Connector endpoint rows (Convention A, AECI-2406), filed on Keystone.
+const FLOWBRIDGE = id(2325);
+const FLOWBRIDGE_ROW = id(2336);
+const SYNCRAIL_ROW = id(2337);
+const PIPEWORKS_ROW = id(2338);
+const LINKMESH_ROW = id(2339);
+// Financials' own connector endpoint row to LinkMesh: a direct row that hides …39.
+const FINANCIALS_LINKMESH_ROW = id(2360);
 
 let t: TestDb;
 beforeEach(async () => {
@@ -67,17 +75,19 @@ describe('the fixture family matches the seed header', () => {
     expect(p.integrations_as_source.map((r) => r.id)).toEqual([SIBLING_ROW]);
   });
 
-  it('Financials: Closeout Hub and LedgerLine ERP', async () => {
+  it('Financials: Closeout Hub, FlowBridge and LedgerLine ERP', async () => {
     const p = await detail('fixture-keystone-financials');
-    expect(laneIds(p)).toEqual([CLOSEOUT_ROW, LEDGERLINE_ROW]);
+    expect(laneIds(p)).toEqual([CLOSEOUT_ROW, FLOWBRIDGE_ROW, LEDGERLINE_ROW]);
     expect(p.integrations_as_target.map((r) => r.id)).toEqual([SIBLING_ROW]);
+    expect(p.integrations_as_source.map((r) => r.id)).toEqual([FINANCIALS_LINKMESH_ROW]);
   });
 
-  it('CrewBook (platform-wide data only) and DocuVault (no claims) match no module', async () => {
+  it('CrewBook and SyncRail (platform-wide data only), DocuVault and PipeWorks (no claims) match no module', async () => {
     for (const slug of ['fixture-keystone-quality', 'fixture-keystone-financials']) {
       const ids = laneIds(await detail(slug));
-      expect(ids).not.toContain(id(2333));
-      expect(ids).not.toContain(id(2334));
+      for (const row of [id(2333), id(2334), SYNCRAIL_ROW, PIPEWORKS_ROW]) {
+        expect(ids).not.toContain(row);
+      }
     }
   });
 
@@ -142,6 +152,7 @@ describe('the lane rules (§14.8)', () => {
     // The sibling's page is worked out on its own and is unaffected.
     expect(laneIds(await detail('fixture-keystone-financials'))).toEqual([
       CLOSEOUT_ROW,
+      FLOWBRIDGE_ROW,
       LEDGERLINE_ROW,
     ]);
   });
@@ -173,16 +184,31 @@ describe('the lane rules (§14.8)', () => {
     expect(laneIds(await detail('fixture-keystone-quality'))).toContain(id(2334));
   });
 
-  it('leaves out a Convention A row (step 3) and a retired row (step 1)', async () => {
-    await t.db
-      .update(integrations)
-      .set({ poweredByProductId: KEYSTONE })
-      .where(eq(integrations.id, SITECAM_ROW));
+  it('keeps a row powered by one of its own endpoints (step 3, AECI-2406)', async () => {
+    // Either endpoint as the powering product: the platform end, then the partner end.
+    for (const poweredBy of [KEYSTONE, id(2320)]) {
+      await t.db
+        .update(integrations)
+        .set({ poweredByProductId: poweredBy, mechanismKind: 'iPaaS' })
+        .where(eq(integrations.id, SITECAM_ROW));
+      expect(laneIds(await detail('fixture-keystone-quality'))).toEqual([
+        CLOSEOUT_ROW,
+        SITECAM_ROW,
+      ]);
+    }
+  });
+
+  it('leaves out a retired row (step 1), a connector endpoint row included', async () => {
     await t.db
       .update(integrations)
       .set({ retiredAt: '2026-12-01T00:00:00.000Z' })
       .where(eq(integrations.id, CLOSEOUT_ROW));
-    expect(laneIds(await detail('fixture-keystone-quality'))).toEqual([]);
+    await t.db
+      .update(integrations)
+      .set({ retiredAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(integrations.id, FLOWBRIDGE_ROW));
+    expect(laneIds(await detail('fixture-keystone-quality'))).toEqual([SITECAM_ROW]);
+    expect(laneIds(await detail('fixture-keystone-financials'))).toEqual([LEDGERLINE_ROW]);
   });
 
   it('a hidden platform is no family: no "Part of", no lane, no list', async () => {
@@ -212,6 +238,82 @@ describe('the lane rules (§14.8)', () => {
     const row = p.integrations_through_platform.find((r) => r.id === SITECAM_ROW)!;
     expect(row.mechanism_name).toBeNull();
     expect(row.under_review).toEqual(['mechanism_name']);
+  });
+});
+
+describe('connector endpoint rows (Convention A, AECI-2406)', () => {
+  it('a matched row shows with the connector as the partner, framed on the platform', async () => {
+    const p = await detail('fixture-keystone-financials');
+    const row = p.integrations_through_platform.find((r) => r.id === FLOWBRIDGE_ROW)!;
+    expect(row.filed_on.slug).toBe('fixture-keystone');
+    expect(row.source.slug).toBe('fixture-keystone');
+    expect(row.target.slug).toBe('fixture-flowbridge');
+    // The connector is both the partner and the powering product.
+    expect(row.powered_by_product?.id).toBe(FLOWBRIDGE);
+    expect(row.via).toBeNull();
+    expect(row.mechanism_kind).toBe('iPaaS');
+    expect(row.context_direction).toBe('outbound');
+    expect(row.partner_vendor_name).toBe('Zz Conduit Software');
+    expect(row.data_objects.map((d) => d.slug)).toEqual(['budgets']);
+  });
+
+  it('a module with no held data on the row never shows it', async () => {
+    const ids = laneIds(await detail('fixture-keystone-quality'));
+    expect(ids).not.toContain(FLOWBRIDGE_ROW);
+    expect(ids).not.toContain(LINKMESH_ROW);
+  });
+
+  it("is hidden by the module's own connector endpoint row to the same connector (ruling 10)", async () => {
+    expect(laneIds(await detail('fixture-keystone-financials'))).not.toContain(LINKMESH_ROW);
+    // Retire the module's own row and the platform's row shows.
+    await t.db
+      .update(integrations)
+      .set({ retiredAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(integrations.id, FINANCIALS_LINKMESH_ROW));
+    expect(laneIds(await detail('fixture-keystone-financials'))).toEqual([
+      CLOSEOUT_ROW,
+      FLOWBRIDGE_ROW,
+      LEDGERLINE_ROW,
+      LINKMESH_ROW,
+    ]);
+  });
+
+  it('a connector endpoint row filed on a sibling reaches the module too', async () => {
+    // Quality & Safety → FlowBridge, powered by FlowBridge, moving change orders.
+    const [changeOrders] = await t.db
+      .select({ id: taxonomyDataObjects.id })
+      .from(taxonomyDataObjects)
+      .where(eq(taxonomyDataObjects.slug, 'change-orders'));
+    await t.db.insert(integrations).values({
+      id: id(2396),
+      name: 'Zz Keystone Quality & Safety → Zz FlowBridge',
+      sourceProductId: QUALITY,
+      targetProductId: FLOWBRIDGE,
+      poweredByProductId: FLOWBRIDGE,
+      mechanismKind: 'iPaaS',
+    });
+    await t.db.insert(claims).values({
+      id: id(2397),
+      integrationId: id(2396),
+      dataObjectId: changeOrders!.id,
+      direction: 'a_to_b',
+      origin: 'aeci',
+    });
+    await t.db
+      .insert(attestations)
+      .values({ id: id(2398), claimId: id(2397), source: 'aeci', asserted: true });
+    const p = await detail('fixture-keystone-financials');
+    // Two rows to FlowBridge, one per record (§14.17 ruling 2), by partner name then id.
+    expect(laneIds(p)).toEqual([CLOSEOUT_ROW, FLOWBRIDGE_ROW, id(2396), LEDGERLINE_ROW]);
+    const sibling = p.integrations_through_platform.find((r) => r.id === id(2396))!;
+    expect(sibling.filed_on.slug).toBe('fixture-keystone-quality');
+  });
+
+  it('the counts do not move (§14.11)', async () => {
+    const p = await detail('fixture-keystone-financials');
+    // Financials' own rows: the sibling handoff and its LinkMesh row. Nothing more.
+    expect(p.integration_count).toBe(2);
+    expect(p.integrations_as_source.length + p.integrations_as_target.length).toBe(2);
   });
 });
 
@@ -327,6 +429,16 @@ describe('cache tags (§14.12(a))', () => {
         'product:fixture-sitecam',
         'product:fixture-closeout-hub',
       ]),
+    );
+  });
+
+  it('tags the connector of a connector endpoint row, so its promote purge reaches the page (AECI-2406)', async () => {
+    const p = await detail('fixture-keystone-financials');
+    const tags = apiCacheTags(new URL('http://x/api/products/fixture-keystone-financials'), p)!;
+    // A promote of the row purges both endpoints (`edgeProductSlugs`): the platform and
+    // the connector. A promote of the connector purges its own tag. Both are here.
+    expect(tags).toEqual(
+      expect.arrayContaining(['product:fixture-keystone', 'product:fixture-flowbridge']),
     );
   });
 });

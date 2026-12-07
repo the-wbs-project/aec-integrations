@@ -3059,7 +3059,8 @@ and the API-side cache (§14.3, §14.4, §14.6, §14.7a, §14.11, §14.12(b) and
 the public read, the lane and the cards (§14.5, §14.8, §14.9, §14.10, §14.12(a) and the §14.14
 caption). AECI-2345 built the vendor edit of §14.7, less the AECi lock (see "As built" there).
 AECI-2346 built the help text of §14.14 (see "As built" there). AECI-2345 built the hidden-row warning
-(§14.7b, see "As built" there) and its help text.
+(§14.7b, see "As built" there) and its help text. AECI-2406 let connector endpoint rows into the
+lane (§14.8 step 3, ruled by Chris on 2026-12-07).
 
 **Legal impact:** text. The change adds a vendor-maintained field and a new list on the product
 page. The Terms of Service "maintained by that vendor" sentence needs a caption to stay true. The
@@ -3073,8 +3074,9 @@ addendum gives the relation a kind and gives each module a list of the data it h
 the platform's matching integrations on the module page, in their own lane.
 
 **What it does not change.** No integration row moves. No count changes. No pair page is added.
-The connector lane is out of scope and waits for AECI-2327. That lane is Convention A endpoint
-rows, `connector_evidenced_pairs` and the §13.7 reach line.
+Most of the connector lane is out of scope and waits for AECI-2327. That is
+`connector_evidenced_pairs` and the §13.7 reach line (AECI-2407). Convention A endpoint rows
+joined the lane on 2026-12-07 (AECI-2406, §14.8 step 3).
 
 ### 14.1 Decision record
 
@@ -3430,9 +3432,20 @@ Take a module `M` with platform `P`, siblings `S` and effective list `D(M)` (§1
 1. **Candidates** are live `integrations` rows with one end in `{P} ∪ S`. Live means
    `liveIntegrationOn`, so retired and vetoed rows are out (§13.5).
 2. **Out:** a row whose other end is `M`, `P` or a sibling (ruling 13).
-3. **Out:** a Convention A row, whose `powered_by_product_id` equals one of its own endpoints
-   (§13.2(a)). Connector-powered rows between two applications stay in.
-4. **Out:** every `connector_evidenced_pairs` row and every reach (§13.7). AECI-2327 owns those.
+3. **In:** a connector endpoint row. That is a Convention A row, whose `powered_by_product_id`
+   equals one of its own endpoints (§13.2(a)), such as "Procore → DataBlend" powered by
+   DataBlend. Ruled by Chris on 2026-12-07 (AECI-2406). It is matched by data like any other
+   row, under steps 5 to 7. Its partner is the connector: the endpoint that is not the record it
+   is filed on. Step 7 therefore hides it when the module has its own row to that connector.
+   It renders flat in the lane, as it does in the platform's Direct lane, never as a "Via"
+   group. Its link is the pair page of the record it is filed on and the connector.
+   _Until 2026-12-07 this step left these rows out, and said connector-powered rows between
+   two applications stayed in. That was wrong. Since AECI-721, promote moves a row powered by
+   a third product into `connector_evidenced_pairs`, which step 4 keeps out. So no such row
+   reached the lane._
+4. **Out:** every `connector_evidenced_pairs` row and every reach (§13.7). This includes every
+   connector-powered integration between two applications, which lives in that table since
+   AECI-721. AECI-2407 owns those (epic AECI-2327).
 5. **Out:** a row whose partner or filed-on record is hidden (`visibleProductWhere`).
 6. **Match:** the row's qualifying claims include at least one slug in `D(M)`. Qualifying claims are
    the set that builds `data_object_slugs` today. They are public (`isClaimPubliclyBacked`, after
@@ -3683,6 +3696,13 @@ This addendum's PR edits no legal or help content.
   "Through Autodesk Forma" group is empty today, because no live platform row moves quantities.
   So the help page's worked example uses Procore.
 - **Microsoft 365 and Google Workspace stay unlinked.**
+- **Connector endpoint rows (AECI-2406, read from production on 2026-12-07).** Ten live rows
+  in the two families are filed with a connector as an endpoint. After §14.8 step 3 they reach
+  these lanes. Project Financials gets Aquifer, DataBlend and Kroo Connector. Project
+  Management gets Aquifer and Kroo Connector. Resource Management gets DataBlend. Autodesk
+  Forma Build gets 360 Sync, filed on Forma Data Management. The rows with no public data
+  objects reach no module, CDE Sync on Procore among them. Their data is a review-repo fix under
+  AECI-2327.
 - **An existing extension row for a future module converts in one push.** The payload drops the
   parent from `extensionOf` and sends it as `moduleOf`. The scoped extension delete runs before the
   module insert in the same batch, so the primary key never collides.
@@ -3701,6 +3721,8 @@ This addendum's PR edits no legal or help content.
 | §14.14 (help, methodology, ranking page) | AECI-2346: help page | this |
 | §14.2, §14.15 | AECI-2347, `REVIEW - `: playbook and seed | review |
 | §14.2 (classification) | AECI-2349, `REVIEW - `: AI helper, later | review |
+| §14.8 step 3 (connector endpoint rows) | AECI-2406 | this |
+| §14.8 step 4 (connector-delivered pairs) | AECI-2407 | this |
 
 ### 14.17 Rulings on the questions this addendum raised
 
