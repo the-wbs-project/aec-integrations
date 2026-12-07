@@ -2240,11 +2240,11 @@ Lean fire-and-forget capture hook for pageviews per Phase 2 Spec §7.1. Returns 
 
 ```typescript
 export const PageViewPayloadSchema = z.object({
-  route: z.string().min(1),
+  route: z.string().min(1).max(2048),                // cap AECI-2413
   path: z.string().min(1).max(2048).optional(),      // AECI-585 — concrete path
   navigation: z.enum(['spa', 'arrival']).optional(), // AECI-585
-  entity_type: z.string().optional(),
-  entity_id: z.string().optional(),
+  entity_type: z.string().max(64).optional(),        // cap AECI-2413
+  entity_id: z.string().max(255).optional(),         // cap AECI-2413
   ref_source: z.string().max(64).optional(),         // AECI-243 campaign attribution
   ref_token: z.string().max(255).optional(),
   turnstile_token: z.string().min(1).max(2048).optional(), // AECI-1457, browser-spa only
