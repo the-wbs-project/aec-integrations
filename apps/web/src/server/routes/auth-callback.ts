@@ -5,8 +5,9 @@
  * `profiles` row exists, and redirect to the validated `return` path.
  *
  * Cookies: `exchangeCodeForSession` writes the `sb-…-auth-token*` session
- * cookies through the Hono cookie adapter (HTTP-only, `Secure`,
- * `SameSite=Lax` — Supabase defaults). Every response here MUST go through
+ * cookies through the Hono cookie adapter: `Path=/` and `SameSite=Lax` from the
+ * Supabase defaults, `Secure` over HTTPS (AECI-2419, `sessionCookieOptions`). They
+ * are not `HttpOnly`, because the browser client reads them. Every response here MUST go through
  * the Hono context (`c.redirect`) — a bare `new Response()` would drop those
  * `Set-Cookie` headers. The session cookie stays OUT of
  * `VISITOR_STATE_COOKIES` (§4.3): `/auth/*` is non-cacheable via the

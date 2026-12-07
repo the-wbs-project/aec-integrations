@@ -11,8 +11,13 @@ import { AuthService } from './auth.service';
 const signInWithOAuth = vi.fn(async (_args: unknown) => ({ error: null as unknown }));
 const getSession = vi.fn();
 
+const createBrowserClient = vi.fn((_url: string, _key: string, _options?: unknown) => ({
+  auth: { signInWithOAuth, getSession },
+}));
+
 vi.mock('@supabase/ssr', () => ({
-  createBrowserClient: () => ({ auth: { signInWithOAuth, getSession } }),
+  createBrowserClient: (url: string, key: string, options?: unknown) =>
+    createBrowserClient(url, key, options),
 }));
 
 function session(userMetadata: Record<string, unknown>) {
@@ -26,12 +31,27 @@ function session(userMetadata: Record<string, unknown>) {
 beforeEach(() => {
   signInWithOAuth.mockClear();
   getSession.mockReset();
+  createBrowserClient.mockClear();
   vi.stubGlobal('__AECI_SUPABASE__', { url: 'https://ref.supabase.co', anonKey: 'anon' });
   vi.stubGlobal('location', { origin: 'https://www.example.test' });
   vi.stubGlobal('document', { cookie: 'sb-ref-auth-token=x' });
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('AuthService browser client cookies (AECI-2419)', () => {
+  it('writes the session cookie with Secure over HTTPS', async () => {
+    vi.stubGlobal('location', { origin: 'https://www.example.test', protocol: 'https:' });
+    await new AuthService().signInWithProvider('google', null);
+    expect(createBrowserClient.mock.calls[0][2]).toEqual({ cookieOptions: { secure: true } });
+  });
+
+  it('leaves Secure off over plain http, for local dev', async () => {
+    vi.stubGlobal('location', { origin: 'http://localhost:8788', protocol: 'http:' });
+    await new AuthService().signInWithProvider('google', null);
+    expect(createBrowserClient.mock.calls[0][2]).toEqual({ cookieOptions: { secure: false } });
+  });
+});
 
 describe('AuthService.signInWithProvider', () => {
   it.each([
