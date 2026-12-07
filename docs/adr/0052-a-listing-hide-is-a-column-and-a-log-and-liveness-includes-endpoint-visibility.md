@@ -91,3 +91,11 @@ An integration also names two products, and a connector-powered row names a thir
 - An integration's `pricing_url` is never written by promote, so on an AECi-held row only a restore ends a hide on it.
 - A product with no company has no admin page to hide from. The runbook says to hide the whole listing instead.
 - Migration 0141 is one plain `ADD COLUMN`.
+
+## Note 2026-12-07 (AECI-2395): the endpoint probe reads the partial index by name
+
+Decision 5's `NOT EXISTS` read `products` through its primary key, three seeks per edge. D1 counts each seek as a row read, so every live read paid about six rows per edge. Chris ruled on 2026-12-07 to make the probe use the partial index from decision 1, not to store a flag on the edge tables.
+
+The probe now reads `FROM products lh_hp INDEXED BY products_hidden_idx`. The alias rule is unchanged. The answer is unchanged: a parity test compares every live and not-live form with and without the hint. On a production-sized local catalog the live integration count fell from 13,670 rows read to 8,933.
+
+The cost is a hard dependency on the index name and its predicate. A statement that names a missing index fails to prepare. Migration `0113` adds the index in the same file as `hidden_at`, so the column probe in the DDL-probed tools also proves the index. `listing-visibility-index.spec.ts` pins the name, the column and the predicate. The rule is rule 4 in the header of `packages/shared/src/listing-visibility.ts`. Migration `0143` keeps its original text, because an applied migration is never edited.

@@ -12,6 +12,9 @@
  * Without `ANALYZE`, SQLite plans as if every table were large, so the plans here are
  * the plans a big catalog gets. The run-time half is the weekly D1 insights report
  * (`OBSERVABILITY.md`, "D1 query cost").
+ *
+ * AECI-2395: the same run checks the live predicate's hidden-endpoint probe. Every plan
+ * line for its alias `lh_hp` must search `products_hidden_idx`, not the primary key.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,6 +22,7 @@ import { join } from 'node:path';
 import {
   AudienceDetailSchema,
   CategoryDetailSchema,
+  HIDDEN_PRODUCTS_INDEX,
   PhaseDetailSchema,
   TradeDetailSchema,
 } from '@aeci/shared';
@@ -137,13 +141,32 @@ function watchedNames(statement: string): Map<string, string> {
   return names;
 }
 
-/** Plan one recorded statement, binding a string to every placeholder. Returns the bare
- *  SCAN lines of a watched table. */
-function bareScans(statement: string): string[] {
+/** `EXPLAIN QUERY PLAN` for one recorded statement, binding a string to every placeholder. */
+function planOf(statement: string): Array<{ detail: string }> {
   const n = (statement.match(/\?/g) ?? []).length;
-  const plan = t.raw
+  return t.raw
     .prepare(`EXPLAIN QUERY PLAN ${statement}`)
     .all(...Array<string>(n).fill('x')) as Array<{ detail: string }>;
+}
+
+/**
+ * AECI-2395: the plan lines of the live predicate's hidden-endpoint probe (alias `lh_hp`)
+ * that do not search the partial `products_hidden_idx`. The primary-key seek read a row
+ * per endpoint per edge on D1.
+ */
+function probesOffTheHiddenIndex(statement: string): { probes: number; off: string[] } {
+  const lines = planOf(statement)
+    .map((r) => r.detail.trim())
+    .filter((d) => /\blh_hp\b/.test(d));
+  return {
+    probes: lines.length,
+    off: lines.filter((d) => d !== `SEARCH lh_hp USING INDEX ${HIDDEN_PRODUCTS_INDEX} (id=?)`),
+  };
+}
+
+/** Plan one recorded statement. Returns the bare SCAN lines of a watched table. */
+function bareScans(statement: string): string[] {
+  const plan = planOf(statement);
   const names = watchedNames(statement);
   // Drizzle's relational reads wrap each relation in a derived table. Its plan reads
   // `CO-ROUTINE x` (a primary-key SEARCH inside), then `SCAN x`: a scan of that one-row
@@ -243,7 +266,9 @@ describe('AECI-2264: hot public reads plan no full scan of integrations, product
     ];
 
     const offenders: string[] = [];
+    const probeOffenders: string[] = [];
     let planned = 0;
+    let probes = 0;
     for (const [path, url, handler] of cases) {
       recorded = [];
       const app = buildAppWithHandler({ method: 'get', path, handler: handler as never });
@@ -252,6 +277,9 @@ describe('AECI-2264: hot public reads plan no full scan of integrations, product
       for (const statement of new Set(recorded)) {
         if (!/^\s*(select|with)\b/i.test(statement)) continue;
         planned += 1;
+        const probe = probesOffTheHiddenIndex(statement);
+        probes += probe.probes;
+        if (probe.off.length > 0) probeOffenders.push(`${url}: ${probe.off.join(', ')}`);
         const scans = bareScans(statement);
         if (scans.length === 0) continue;
         const unexplained = scans.filter(
@@ -264,6 +292,9 @@ describe('AECI-2264: hot public reads plan no full scan of integrations, product
     // A run that planned nothing proves nothing.
     expect(planned).toBeGreaterThan(20);
     expect(offenders).toEqual([]);
+    // AECI-2395: every hidden-endpoint probe searches the partial index.
+    expect(probes).toBeGreaterThan(20);
+    expect(probeOffenders).toEqual([]);
   });
 
   // Last, because it drops indexes from the shared database.

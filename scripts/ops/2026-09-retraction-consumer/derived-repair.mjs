@@ -88,9 +88,11 @@ export function countRepairFilters({ integrationsDdl, pairsDdl, productsDdl }) {
   const pairsVetoFilter = ddlHasColumn(pairsDdl, 'vetoed_at') ? 'AND vetoed_at IS NULL' : '';
   // AECI-1238: a row touching a hidden product is not live either, the same clause as
   // `liveIntegrationSql` / `liveEvidencedPairSql`. Probed on `products` (migration 0113).
+  // AECI-2395: read through the partial `products_hidden_idx`, as the shared clause does.
+  // Migration 0113 adds that index with the column, so the column probe covers it.
   const hiddenEndpointFilter = (columns) =>
     ddlHasColumn(productsDdl, 'hidden_at')
-      ? `AND NOT EXISTS (SELECT 1 FROM products lh_hp WHERE lh_hp.id IN (${columns}) AND lh_hp.hidden_at IS NOT NULL)`
+      ? `AND NOT EXISTS (SELECT 1 FROM products lh_hp INDEXED BY products_hidden_idx WHERE lh_hp.id IN (${columns}) AND lh_hp.hidden_at IS NOT NULL)`
       : '';
   return {
     liveFilter,

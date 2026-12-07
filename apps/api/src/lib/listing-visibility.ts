@@ -26,7 +26,7 @@
  * interpolated as Columns.
  */
 
-import { HIDDEN_ENDPOINT_ALIAS, LISTING_HIDDEN_COLUMN } from '@aeci/shared';
+import { HIDDEN_ENDPOINT_ALIAS, HIDDEN_PRODUCTS_INDEX, LISTING_HIDDEN_COLUMN } from '@aeci/shared';
 import { isNotNull, isNull, sql, type Column, type SQL } from 'drizzle-orm';
 
 import { products, vendors } from '../db/schema';
@@ -55,14 +55,21 @@ export const hiddenVendorWhere: SQL = isNotNull(vendors.hiddenAt);
 
 const HIDDEN_ALIAS = sql.raw(HIDDEN_ENDPOINT_ALIAS);
 const HIDDEN_COLUMN = sql.raw(`"${LISTING_HIDDEN_COLUMN}"`);
+const HIDDEN_INDEX = sql.raw(HIDDEN_PRODUCTS_INDEX);
 
 /**
  * `NOT EXISTS` a hidden product whose id is one of `columns`. The columns are the
  * outer row's (an integration's source, target and connector). A NULL column, such
  * as an unpowered integration's connector, matches nothing.
+ *
+ * The subquery reads `products` through `INDEXED BY products_hidden_idx` (AECI-2395,
+ * rule 4 of the shared module). A seek for a visible id then finds no index entry and
+ * fetches no `products` row, where the primary-key seek fetched one per endpoint. The
+ * text is identical to
+ * `endpointsVisibleSql` in `@aeci/shared`.
  */
 export function noHiddenEndpointOn(columns: readonly Column[]): SQL {
-  return sql`NOT EXISTS (SELECT 1 FROM products ${HIDDEN_ALIAS} WHERE ${HIDDEN_ALIAS}."id" IN (${sql.join(
+  return sql`NOT EXISTS (SELECT 1 FROM products ${HIDDEN_ALIAS} INDEXED BY ${HIDDEN_INDEX} WHERE ${HIDDEN_ALIAS}."id" IN (${sql.join(
     [...columns],
     sql`, `,
   )}) AND ${HIDDEN_ALIAS}.${HIDDEN_COLUMN} IS NOT NULL)`;

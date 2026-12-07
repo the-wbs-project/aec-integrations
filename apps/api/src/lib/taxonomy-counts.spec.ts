@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+import { HIDDEN_PRODUCTS_INDEX } from '@aeci/shared/listing-visibility';
 import { TAXONOMY_COUNT_FACETS, TAXONOMY_COUNT_RECOMPUTE_SQL } from '@aeci/shared/taxonomy-counts';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -196,12 +197,19 @@ describe('taxonomy_count_drift (data-quality check)', () => {
 });
 
 describe('the verbatim copies of the recompute SQL', () => {
-  it('migration 0143 backfills with exactly the shared statements', () => {
+  it('migration 0143 backfills with exactly the shared statements, less the index hint', () => {
     const migration = readFileSync(
       join(API_ROOT, 'migrations/0143_taxonomy_stored_counts.sql'),
       'utf8',
     );
-    for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) expect(migration).toContain(`${stmt};`);
+    // AECI-2395 added `INDEXED BY products_hidden_idx` to the endpoint subquery after
+    // 0143 shipped. An applied migration is never edited, and the hint changes the plan,
+    // not the answer, so the backfill is the shared text without it.
+    const hint = ` INDEXED BY ${HIDDEN_PRODUCTS_INDEX}`;
+    for (const stmt of TAXONOMY_COUNT_RECOMPUTE_SQL) {
+      expect(stmt).toContain(hint);
+      expect(migration).toContain(`${stmt.replaceAll(hint, '')};`);
+    }
   });
 
   it('seed/taxonomy-counts.sql is exactly the shared statements, and runs last in the seed chain', () => {

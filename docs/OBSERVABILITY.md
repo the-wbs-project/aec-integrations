@@ -721,6 +721,16 @@ A query is over budget when it is a read (`SELECT` or `WITH`), averages more tha
 
 The live integration count is not an exception, because the public `GET /api/integrations` sends the same text. Home-stats and the admin totals count live rows through `countLiveIntegrations` and `countLiveEvidencedPairs` (`lib/live-integration.ts`, AECI-2393). They read about one row per edge, where `count(*)` under the live predicate read six. If the old text shows up in the report again, the caller is that public endpoint.
 
+Since AECI-2395 (2026-12-07) every live read is cheaper. The predicate's hidden-endpoint probe reads the partial `products_hidden_idx` by name, not the `products` primary key. `count(*)` under the live predicate now reads about four rows per edge, not six. The allowlist does not change. The two background reads still read the catalog by definition, only less of it. Measured locally on a production-sized catalog (527 products, 2,233 integrations, 1,560 evidenced pairs, 6 hidden):
+
+| Read | Rows read before | After |
+|---|---|---|
+| `count(*)` under `liveIntegrationWhere` | 13,670 | 8,933 |
+| `count(*)` under `liveEvidencedPairWhere` | 10,700 | 6,194 |
+| `GET /api/vendors?per_page=30` (vendor reach) | 2,573 | 2,118 |
+| `computeMostActiveCategory` (allowlisted) | 36,002 | 26,759 |
+| Algolia vendor read, full window (allowlisted) | 49,920 | 34,061 |
+
 Two alerts, each on its own insight (`alert-d1-read-over-budget`, `alert-d1-rows-read-growth`), evaluate daily over a 1-day window, so a bad week sends one email: a read over budget (`over_budget_queries > 0`), and rows read up more than 50% on the week (`rows_read_growth > 1.5`). Triage is in `docs/runbooks/alerts.md` §"D1 query cost over budget".
 
 To read the same figures by hand:

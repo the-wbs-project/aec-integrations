@@ -129,7 +129,9 @@ export const notLiveEvidencedPairWhere: SQL = not(liveEvidencedPairWhere);
  *
  * `count(*) WHERE liveIntegrationWhere` probes `products` three times for every row,
  * once per endpoint, so it read about six rows per integration (10,600 a run on
- * production, 2026-12). This is the same number as one statement:
+ * production, 2026-12). Since AECI-2395 the probe reads `products_hidden_idx`, which
+ * brought it to about four, still four times this form. This is the same number as one
+ * statement:
  *
  *   (not retired, not vetoed) − (not retired, not vetoed, with a hidden endpoint)
  *
