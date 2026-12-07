@@ -1617,6 +1617,37 @@ test.describe('Back after a section-nav jump returns to where the reader was (AE
     return scrollSettled(page);
   }
 
+  /**
+   * Records what moves the page, so a CI failure shows the order of events. This
+   * session cannot run a browser, so the trace is how the mid-glide case is read.
+   */
+  async function startTrace(page: Page): Promise<void> {
+    await page.evaluate(() => {
+      const t0 = performance.now();
+      const log: string[] = [];
+      const at = () => Math.round(performance.now() - t0);
+      (window as unknown as { __aeciTrace: string[] }).__aeciTrace = log;
+      addEventListener('scroll', () => log.push(`${at()} scroll ${Math.round(scrollY)}`));
+      addEventListener('popstate', (e) =>
+        log.push(`${at()} popstate ${JSON.stringify(e.state)} ${location.hash} y=${scrollY}`),
+      );
+      const original = window.scrollTo.bind(window);
+      window.scrollTo = ((...args: unknown[]) => {
+        log.push(`${at()} scrollTo ${JSON.stringify(args)} y=${scrollY}`);
+        (original as (...a: unknown[]) => void)(...args);
+      }) as typeof window.scrollTo;
+      new MutationObserver(() =>
+        log.push(`${at()} html class="${document.documentElement.className}" y=${scrollY}`),
+      ).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    });
+  }
+
+  async function readTrace(page: Page): Promise<string> {
+    return page.evaluate(() =>
+      (window as unknown as { __aeciTrace?: string[] }).__aeciTrace!.slice(-60).join('\n'),
+    );
+  }
+
   for (const delayMs of [0, 500]) {
     test(`under reduced motion, Back ${delayMs}ms after the jump returns to the top`, async ({
       page,
@@ -1645,9 +1676,11 @@ test.describe('Back after a section-nav jump returns to where the reader was (AE
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await markDocument(page);
     // Back is pressed while the glide is in flight, on every run.
+    await startTrace(page);
     const { at, goal } = await glideThen(page, 'aec-section-nav a[href$="#integrations"]', 'back');
     expect(at, `Back must land mid-glide (target ${goal})`).toBeGreaterThan(1);
-    expect(await backLandsAt(page, path), `Back at ${at} must return to 0`).toBe(0);
+    const landed = await backLandsAt(page, path);
+    expect(landed, `Back at ${at} must return to 0. Trace:\n${await readTrace(page)}`).toBe(0);
   });
 
   test('with smooth scroll, Back after the glide ends returns to the top', async ({ page }) => {
