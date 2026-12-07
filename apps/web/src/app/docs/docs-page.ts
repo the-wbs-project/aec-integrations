@@ -99,9 +99,9 @@ export function docsSegments(blocks: readonly DocsBlock[]): readonly DocsSegment
   ],
   template: `
     <div
-      class="px-4 pt-8 pb-16 md:px-6 lg:px-8 lg:pt-12 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,42rem)_minmax(0,1fr)] xl:gap-x-8"
+      class="px-4 pt-8 pb-16 md:px-6 lg:px-8 lg:pt-12 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,var(--measure))_minmax(0,1fr)] xl:gap-x-8"
     >
-      <article class="mx-auto w-full max-w-[42rem] min-w-0 xl:col-start-2 xl:row-start-1">
+      <article class="mx-auto w-full max-w-measure min-w-0 xl:col-start-2 xl:row-start-1">
         <header>
           <h1 class="aec-docs-title text-(--text-primary)">{{ page.title }}</h1>
           <p class="mt-2 leading-relaxed text-(--text-secondary)">{{ page.description }}</p>
@@ -178,7 +178,7 @@ export function docsSegments(blocks: readonly DocsBlock[]): readonly DocsSegment
 
       @if (neighbours.prev || neighbours.next) {
         <nav
-          class="mx-auto mt-12 flex w-full max-w-[42rem] gap-6 border-t border-(--border-default) pt-6 text-t-14 xl:col-start-2 xl:row-start-2"
+          class="mx-auto mt-12 flex w-full max-w-measure gap-6 border-t border-(--border-default) pt-6 text-t-14 xl:col-start-2 xl:row-start-2"
           i18n-aria-label="@@app.docs.pager.aria"
           aria-label="Previous and next articles"
         >

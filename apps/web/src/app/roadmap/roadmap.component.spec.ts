@@ -71,7 +71,7 @@ describe('RoadmapPage', () => {
     // split that leaves the short heading far from its two lines.
     const section = h2.parentElement!;
     expect(section.className).not.toContain('lg:grid-cols');
-    expect(section.className).toContain('max-w-[70ch]');
+    expect(section.className).toContain('max-w-measure');
     expect(h2.nextElementSibling?.tagName).toBe('P');
   });
 

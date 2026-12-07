@@ -257,7 +257,9 @@
          font's ascent and descent, so lines break in the same places and the swap moves
          nothing. Measured in Chromium against a corpus of real headings and body lines.
          Georgia and Georgia Bold stand in for Source Serif 4 (the closest per-string fit of
-         the fonts Windows, macOS and iOS ship), Arial for Atkinson Hyperlegible Next.
+         the fonts Windows, macOS and iOS ship), Arial for Atkinson Hyperlegible Next. The
+         Arial faces also name Liberation Sans (Linux) and Arimo (ChromeOS), which have
+         Arial's advance widths, so the same size-adjust fits them (AECI-1901, AECI-2074).
          Source Serif 4 has an optical-size axis: it narrows as it grows (about 9% from 20
          to 60px, flat above 60). One size-adjust cannot fit every size, so the serif has
          one fallback family per size band, named by the size it is tuned for. styles.css
@@ -468,9 +470,136 @@
           U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
           U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
       }
+      /* The Linux and ChromeOS stand-ins for the serif (AECI-2074, AECI-1901). Linux and
+         ChromeOS ship no Georgia, and many have no Noto Serif either, so a heading there
+         painted in an unmatched serif and moved when Source Serif 4 arrived. Liberation
+         Serif (many Linux desktops, and the Playwright image CI runs in) and Tinos
+         (ChromeOS) have the same advance widths, so one face per band and weight serves
+         both. Each size-adjust is the Noto face's measured value above times the width
+         ratio of Noto Serif to Liberation Serif, 1.1819 regular and 1.1795 bold, over 351
+         real headings and names, shaped with HarfBuzz on 2026-12-07. Chaining through
+         the Noto face keeps its Chromium measurement of Source Serif 4 at each band. About
+         three lines in four fit within 2%, against nine in ten within 1.5% for Noto
+         Serif: Liberation's capitals run wide and its lowercase narrow, so Noto Serif
+         comes first where both exist. Ascent and descent are Source Serif 4's, divided
+         by the size-adjust. */
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 24';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 112.16%;
+        ascent-override: 92.37%;
+        descent-override: 29.87%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 24';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 106.12%;
+        ascent-override: 97.63%;
+        descent-override: 31.57%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 32';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 108.97%;
+        ascent-override: 95.07%;
+        descent-override: 30.74%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 32';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 103.66%;
+        ascent-override: 99.94%;
+        descent-override: 32.32%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 40';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 106.97%;
+        ascent-override: 96.85%;
+        descent-override: 31.32%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 40';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 100.7%;
+        ascent-override: 102.88%;
+        descent-override: 33.27%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 60';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 99.93%;
+        ascent-override: 103.67%;
+        descent-override: 33.52%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 60';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 96.61%;
+        ascent-override: 107.24%;
+        descent-override: 34.68%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
       @font-face {
         font-family: 'Atkinson Hyperlegible Next Fallback';
-        src: local('Arial'), local('ArialMT'), local('Liberation Sans');
+        src:
+          local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans'),
+          local('Arimo'), local('Arimo-Regular');
         font-weight: 100 500;
         size-adjust: 99%;
         ascent-override: 99.39%;
@@ -482,7 +611,9 @@
       }
       @font-face {
         font-family: 'Atkinson Hyperlegible Next Fallback';
-        src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+        src:
+          local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'),
+          local('LiberationSans-Bold'), local('Arimo Bold'), local('Arimo-Bold');
         font-weight: 600 900;
         size-adjust: 96%;
         ascent-override: 102.5%;
@@ -494,7 +625,9 @@
       }
       @font-face {
         font-family: 'Atkinson Hyperlegible Next Caps Fallback';
-        src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+        src:
+          local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'),
+          local('LiberationSans-Bold'), local('Arimo Bold'), local('Arimo-Bold');
         font-weight: 100 900;
         size-adjust: 93.6%;
         ascent-override: 105.13%;

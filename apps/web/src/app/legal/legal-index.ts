@@ -42,7 +42,7 @@ interface LegalIndexRow {
   template: `
     <div class="bg-(--surface-base) text-(--text-primary)">
       <aec-bone-band>
-        <div class="max-w-[42rem]">
+        <div class="max-w-measure">
           <h1 class="text-(--text-primary)" i18n="@@app.legalIndex.title">Legal</h1>
           <p class="mt-4 text-t-16 text-(--text-secondary)" i18n="@@app.legalIndex.intro">
             The terms, policies and agreements that apply to AEC Integrations.
@@ -52,7 +52,7 @@ interface LegalIndexRow {
 
       <div class="py-16 md:py-24">
         <div [class]="wrap">
-          <ul class="max-w-[42rem] divide-y divide-(--border-default)" data-testid="legal-index">
+          <ul class="max-w-measure divide-y divide-(--border-default)" data-testid="legal-index">
             @for (row of rows; track row.slug) {
               <li class="py-4 first:pt-0" data-testid="legal-index-row">
                 <a [class]="link" [routerLink]="row.path">{{ row.title }}</a>

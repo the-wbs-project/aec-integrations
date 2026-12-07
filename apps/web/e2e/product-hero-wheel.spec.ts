@@ -416,16 +416,15 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
   // on a narrow phone, one ring at 294). 360 and 430 are the widths where a server band and
   // a measured layout used to disagree.
   //
-  // The web fonts are blocked here, and that is the one thing excluded. When a web font
-  // arrives, every line of text on the page re-measures: the header nav, the hero name, the
-  // consent banner and the wheel's text alike, on a page with no wheel too. AECI-1892 keeps
-  // that swap still with size-matched fallback faces, but they fit most lines only within
-  // about 1.5%, and Linux CI had no serif face to match until AECI-2054 installed Noto Serif
-  // (seen at about 300ms in run 45347285193). That is the font-loading spec's subject. With
-  // no web font the text never swaps, so any shift left is layout: the server bands,
-  // hydration, the names space, the title row. Blocking the fonts also hides a line that
-  // breaks only in the web font. The next test holds the fonts instead and covers the
-  // wheel's title (AECI-2398).
+  // The web fonts load here, as for a visitor (AECI-2074). When a web font arrives, every
+  // line of text on the page re-measures: the header nav, the hero name, the consent banner
+  // and the wheel's text alike. Until AECI-2074 this test blocked the fonts, because Linux CI
+  // had no size-matched fallback face and the swap moved text (seen at about 300ms in run
+  // 45347285193). CI now paints the serif in the Noto Serif faces (AECI-2054) and the sans
+  // in the Arial faces' Liberation Sans, which the Playwright image ships, and a machine
+  // with neither serif uses the Liberation Serif faces. So a swap that moves the wheel, or
+  // moves anything after hydration, fails here. The next test holds the fonts until the
+  // wheel is live and covers the wheel's title wrap point (AECI-2398).
   const SHIFT_SLUGS = [
     'fx-procore',
     LONG,
@@ -437,7 +436,6 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
     test(`no layout shift anywhere on the page at ${width}px`, async ({ page }) => {
       // Five page loads, each waiting for the network to settle.
       test.setTimeout(120_000);
-      await page.route(/\.woff2(\?|$)/, (route) => route.abort());
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript(() => {
         type Entry = { t: number; value: number; sources: string[]; inWheel: boolean };
@@ -513,8 +511,9 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
     });
   }
 
-  // AECI-2398. The test above blocks the web fonts, so it never sees what happens when
-  // Source Serif 4 arrives. At 390px "All integrations" and its arrow fitted the title in
+  // AECI-2398. The test above loads the fonts whenever they arrive, which on a local
+  // server is usually before the wheel is live, so it rarely sees what happens when
+  // Source Serif 4 arrives late. At 390px "All integrations" and its arrow fitted the title in
   // the fallback face and wrapped in Source Serif 4, about 2px wider than the room: the
   // title grew 26px and the stage under it moved (layout shift 0.019). Here the fonts are
   // held, not blocked, and released once the wheel is live, as on a slow phone.

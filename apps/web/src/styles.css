@@ -220,13 +220,14 @@
   --surface-sticky: oklch(100% 0 0 / 94%); /* White at 94% */
 
   /* Typography (DESIGN.md §3 source of truth) */
-  /* Each stack names its size-matched fallback faces second and third (AECI-1892,
-     index.html): the Georgia face, then the Noto Serif face for Android (AECI-2054).
+  /* Each stack names its size-matched fallback faces after Source Serif 4 (AECI-1892,
+     index.html): the Georgia face, the Noto Serif face for Android (AECI-2054), then the
+     Liberation Serif face for Linux and ChromeOS (AECI-2074).
      `--font-display` starts as the text stack, whose face is tuned for the 20 to 28px
      roles. The larger roles swap in their own band below ("Fallback faces by role"). */
   --font-display-text:
-    'Source Serif 4', 'Source Serif 4 Fallback 24', 'Source Serif 4 Noto Fallback 24', Georgia,
-    'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 24', 'Source Serif 4 Noto Fallback 24',
+    'Source Serif 4 Liberation Fallback 24', Georgia, 'Times New Roman', serif;
   --font-display: var(--font-display-text);
   /* The sans stacks name the Arial face, then the Roboto face for Android (AECI-2397). */
   --font-body:
@@ -241,25 +242,25 @@
      opsz 60 cut at every size (AECI-1927, "Optical size by role" below), so their glyphs
      are as wide as at 60px and their fallback is the opsz 60 face at every width. */
   --font-display-fig:
-    'Source Serif 4', 'Source Serif 4 Fallback 32', 'Source Serif 4 Noto Fallback 32', Georgia,
-    'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 32', 'Source Serif 4 Noto Fallback 32',
+    'Source Serif 4 Liberation Fallback 32', Georgia, 'Times New Roman', serif;
   --font-display-36:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
-    'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60',
+    'Source Serif 4 Liberation Fallback 60', Georgia, 'Times New Roman', serif;
   --font-display-48:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
-    'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60',
+    'Source Serif 4 Liberation Fallback 60', Georgia, 'Times New Roman', serif;
   --font-display-statement:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
-    'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60',
+    'Source Serif 4 Liberation Fallback 60', Georgia, 'Times New Roman', serif;
   /* The wide statement is pinned at opsz 60 too ("Optical size by role"), so its fallback
      is the face tuned for opsz 60 at every width. */
   --font-display-statement-wide:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
-    'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60',
+    'Source Serif 4 Liberation Fallback 60', Georgia, 'Times New Roman', serif;
   --font-display-display:
-    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60', Georgia,
-    'Times New Roman', serif;
+    'Source Serif 4', 'Source Serif 4 Fallback 60', 'Source Serif 4 Noto Fallback 60',
+    'Source Serif 4 Liberation Fallback 60', Georgia, 'Times New Roman', serif;
   --font-body-caps:
     'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible Next Caps Fallback',
     'Atkinson Hyperlegible Next Caps Roboto Fallback', system-ui, -apple-system, 'Segoe UI',
@@ -301,6 +302,16 @@
   --t-statement-wide: clamp(2.125rem, 3vw + 0.75rem, 3.1875rem);
   /* 40 to 72px, 83 to 1440px wide (45.7px at 320). */
   --t-display: clamp(2.5rem, 2.4vw + 2.375rem, 4.5rem);
+
+  /* The long-form measure (AECI-1684, AECI-1901; DESIGN.md §3 "The measure"). The width
+     of every reading column: `.aec-prose` and the hero and prose of the long-form pages,
+     through the `max-w-measure` utility. In rem, not `ch`: `ch` is the width of the "0"
+     in whichever font is showing, so a `ch` column changed width when the web font
+     swapped in and its paragraphs re-wrapped. 33rem (528px) sets Atkinson Hyperlegible
+     Next at 16px to about 72 characters a line, 77 at the 95th percentile, over the
+     site's Markdown: under the 80 that `impeccable detect` allows. Chris confirms the
+     value: it is a design measure. */
+  --measure: 33rem;
 
   /* Spartan hlm preset derives --radius-{sm,md,lg,xl,2xl,3xl,4xl} from --radius.
      UNCHANGED by AECI-1750, so rounded-sm|md|lg|xl still render 4.8, 6.4, 8 and
@@ -565,6 +576,8 @@
   --radius-panel: var(--radius-panel);
   --radius-card: var(--radius-card);
   --radius-pill: var(--radius-pill);
+  /* `max-w-measure`: the long-form measure (AECI-1684). */
+  --container-measure: var(--measure);
   --shadow-card: var(--shadow-card);
   --shadow-menu: var(--shadow-menu);
   --shadow-modal: var(--shadow-modal);
@@ -793,8 +806,8 @@ h1.aec-docs-title,
 @media (min-width: 1024px) {
   :root {
     --font-display-fig:
-      'Source Serif 4', 'Source Serif 4 Fallback 40', 'Source Serif 4 Noto Fallback 40', Georgia,
-      'Times New Roman', serif;
+      'Source Serif 4', 'Source Serif 4 Fallback 40', 'Source Serif 4 Noto Fallback 40',
+      'Source Serif 4 Liberation Fallback 40', Georgia, 'Times New Roman', serif;
   }
 }
 
@@ -2604,8 +2617,9 @@ html[data-consent-reserve]
    the Serif-Floor, and `h4` to `h6` in the body face at `--t-16`. The global
    `h2`/`h3` rules are unlayered, and `.aec-prose h2` beats the element selector,
    so the sizes are restated here on purpose. The measure stays a utility on the
-   wrapper, in rem (42rem, about 65ch of Atkinson), because a `ch` measure
-   re-wraps when the web font swaps in (DESIGN.md §3 "How the fonts load").
+   wrapper, `max-w-measure` (`--measure`, 33rem, about 72 characters a line), in rem
+   because a `ch` measure re-wraps when the web font swaps in (DESIGN.md §3 "The
+   measure"). Every mount uses it, so the pattern is the same everywhere (AECI-1684).
    Logical properties keep it RTL-ready (AGENTS.md "i18n from day one"). The
    table rules below are what the methodology page's agreement-state table
    renders through. */

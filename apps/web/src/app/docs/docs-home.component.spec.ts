@@ -107,14 +107,14 @@ describe('DocsHomeComponent', () => {
     );
   });
 
-  // AECI-987: the index widens past the 42rem reading measure. The intro keeps it.
+  // AECI-987: the index widens past the reading measure (`--measure`). The intro keeps it.
   it('takes the docs column, keeps the intro at reading measure, and runs two columns from lg', () => {
     const { host } = render();
     const canvas = host.querySelector('[data-testid="page-canvas"]');
     const inner = canvas?.firstElementChild;
-    expect(inner?.classList).not.toContain('max-w-[42rem]');
+    expect(inner?.classList).not.toContain('max-w-measure');
     expect(inner?.classList).toContain('max-w-6xl');
-    expect(host.querySelector('header')?.classList).toContain('max-w-[42rem]');
+    expect(host.querySelector('header')?.classList).toContain('max-w-measure');
     for (const id of ['docs-audiences', 'docs-all-sections']) {
       const list = host.querySelector(`[data-testid="${id}"]`);
       expect(list?.classList, id).toContain('grid');

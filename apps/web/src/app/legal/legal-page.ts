@@ -65,11 +65,11 @@
  * metadata labels, meta) is i18n-wrapped. Body prose is styled by the global
  * `.aec-prose` block in `styles.css`. Layout mirrors `/methodology` (AECI-1804):
  * the hero on `aec-bone-band`, the page's one Bone band, the body a white band
- * on the 1328px page wrap, both capped at 42rem, the docs article measure. The
+ * on the 1328px page wrap, both capped at `--measure`, the long-form measure. The
  * measure is in rem, not `ch`, so the web font's swap does not re-wrap the text
  * (DESIGN.md §3 "How the fonts load"). From `lg` the "On this page" list
  * (`aec-page-toc`) fills the column beside the article, so the page has no empty
- * right half; the article keeps its 42rem. Light theme only.
+ * right half; the article keeps `--measure`. Light theme only.
  */
 import { ChangeDetectionStrategy, Component, InjectionToken, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -154,7 +154,7 @@ function chromeForSlug(slug: LegalSlug): LegalChrome {
       <!-- Hero: the page's one Bone band, as on /methodology (AECI-1804), with
            the h1 at the Headline role (the global h1 size). -->
       <aec-bone-band>
-        <div class="max-w-[42rem]">
+        <div class="max-w-measure">
           <p class="aec-overline text-(--text-secondary)" i18n="@@app.legal.eyebrow">Legal</p>
           <h1 class="mt-4 text-(--text-primary)">
             {{ doc.frontmatter.title }}
@@ -251,7 +251,7 @@ function chromeForSlug(slug: LegalSlug): LegalChrome {
         <div [class]="body">
           <article
             aec-prose-blocks
-            class="aec-prose max-w-[42rem] min-w-0"
+            class="aec-prose max-w-measure min-w-0"
             [blocks]="doc.blocks"
           ></article>
           <!-- AECI-1610: the body ends with "## Change history" (the registry
@@ -259,7 +259,7 @@ function chromeForSlug(slug: LegalSlug): LegalChrome {
              every version is listed there. So an upcoming version is listed here,
              right after it, from the manifest, without editing the Markdown. -->
           @if (announcements.length > 0) {
-            <ul class="aec-prose max-w-[42rem]" data-testid="legal-upcoming-history">
+            <ul class="aec-prose max-w-measure" data-testid="legal-upcoming-history">
               @for (next of announcements; track next.version) {
                 <li i18n="@@app.legal.upcomingHistoryLine">
                   <a [routerLink]="next.path">Version {{ next.version }}</a

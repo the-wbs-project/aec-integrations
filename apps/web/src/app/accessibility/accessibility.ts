@@ -16,7 +16,7 @@
  *
  * Layout mirrors `/methodology` (the anchor reference for this surface): the
  * hero on `aec-bone-band`, the body a white band on the 1328px page wrap, the
- * prose at the shared `.aec-prose` style and a 42rem measure (AECI-1804). Light
+ * prose at the shared `.aec-prose` style and the `--measure` width (AECI-1804, AECI-1684). Light
  * theme only.
  */
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
@@ -36,7 +36,7 @@ import { ACCESSIBILITY_DOC, type AccessibilityDoc } from './accessibility-conten
       <!-- Hero: the page's one Bone band, as on /methodology and /legal/*
            (AECI-1804), with the h1 at the Headline role (the global h1 size). -->
       <aec-bone-band>
-        <div class="max-w-[42rem]">
+        <div class="max-w-measure">
           <!-- No eyebrow: it would only repeat the h1 (impeccable kicker-above-heading). -->
           <h1 class="text-(--text-primary)">
             {{ doc.frontmatter.title }}
@@ -52,7 +52,7 @@ import { ACCESSIBILITY_DOC, type AccessibilityDoc } from './accessibility-conten
            White band on the page wrap; the article keeps the rem prose measure. -->
       <div class="py-16 md:py-24">
         <div [class]="wrap">
-          <article class="aec-prose max-w-[42rem]" [innerHTML]="doc.html"></article>
+          <article class="aec-prose max-w-measure" [innerHTML]="doc.html"></article>
         </div>
       </div>
     </div>

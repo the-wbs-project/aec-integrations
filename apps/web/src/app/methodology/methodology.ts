@@ -38,7 +38,7 @@
  * Layout mirrors `/about` (AECI-1800): the hero on `aec-bone-band`, the page's
  * one Bone band, with the h1 at the Headline role (the global h1 size). The body
  * is a white band on the 1328px page wrap (`BAND_WRAP_CLASS`), the article capped
- * at 70ch. From `lg` the "On this page" list (`aec-page-toc`) fills the column
+ * at the `--measure` width. From `lg` the "On this page" list (`aec-page-toc`) fills the column
  * beside it, so the page has no empty right half (AECI-1720 layout pass); the
  * headings carry ids for it (`aec-prose-blocks`). The prose styles are the
  * shared `.aec-prose`, which AECI-1804 owns for `/legal/*` too, so this page does
@@ -63,7 +63,7 @@ import { METHODOLOGY_DOC, type MethodologyDoc } from './methodology-content';
     <div class="bg-(--surface-base) text-(--text-primary)">
       <!-- Hero: the page's one Bone band, as on /about. -->
       <aec-bone-band>
-        <div class="max-w-[70ch]">
+        <div class="max-w-measure">
           <p class="aec-overline text-(--text-secondary)" i18n="@@app.methodology.eyebrow">
             Methodology
           </p>
@@ -81,13 +81,13 @@ import { METHODOLOGY_DOC, type MethodologyDoc } from './methodology-content';
 
       <!-- Body: rendered Markdown (sanitized by Angular; no bypassSecurityTrust).
            Styled globally via .aec-prose, shared with /legal/*. White band on
-           the page wrap; the article keeps its 70ch measure, and from lg the
+           the page wrap; the article keeps the --measure width, and from lg the
            "On this page" list fills the column beside it. -->
       <div class="py-16 md:py-24">
         <div [class]="body">
           <article
             aec-prose-blocks
-            class="aec-prose max-w-[70ch] min-w-0"
+            class="aec-prose max-w-measure min-w-0"
             [blocks]="doc.blocks"
           ></article>
           <aec-page-toc [class]="toc" [headings]="doc.headings" />

@@ -240,10 +240,18 @@
                 // vendor tags (eager via `app.routes.ts`) added 141 bytes.
                 // The zod check above passed: the chunk with `ZodBase64URL` is
                 // not named in `index.csr.html`.
+                //
+                // AECI-2074 raised the line to 826kB on 2026-12-07. `ng build`
+                // measured 825.04 kB with this change, 36 bytes over. The growth
+                // is CSS: each of the eight serif stacks in `styles.css` names the
+                // new Liberation Serif fallback face for Linux and ChromeOS (about
+                // 41 bytes each). The faces themselves sit in `index.html`, outside
+                // the budget. The zod check above passed: the chunk with
+                // `ZodBase64URL` is not named in `index.csr.html`.
                 {
                   "type": "initial",
                   "maximumWarning": "500kB",
-                  "maximumError": "825kB"
+                  "maximumError": "826kB"
                 },
                 {
                   "type": "anyComponentStyle",
