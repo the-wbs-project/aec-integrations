@@ -419,11 +419,13 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
   // The web fonts are blocked here, and that is the one thing excluded. When a web font
   // arrives, every line of text on the page re-measures: the header nav, the hero name, the
   // consent banner and the wheel's text alike, on a page with no wheel too. AECI-1892 keeps
-  // that swap still with size-matched fallback faces built on Georgia and Arial, which
-  // Linux CI does not have, so there the swap moves text (seen at about 300ms in run
-  // 45347285193). That is the font-loading spec's subject, and it skips on Linux for the
-  // same reason. With no web font the text never swaps, so any shift left is layout: the
-  // server bands, hydration, the names space, the title row.
+  // that swap still with size-matched fallback faces, but they fit most lines only within
+  // about 1.5%, and Linux CI had no serif face to match until AECI-2054 installed Noto Serif
+  // (seen at about 300ms in run 45347285193). That is the font-loading spec's subject. With
+  // no web font the text never swaps, so any shift left is layout: the server bands,
+  // hydration, the names space, the title row. Blocking the fonts also hides a line that
+  // breaks only in the web font. The next test holds the fonts instead and covers the
+  // wheel's title (AECI-2398).
   const SHIFT_SLUGS = [
     'fx-procore',
     LONG,
@@ -508,6 +510,130 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
         });
         await expectNoSidewaysScroll(page);
       }
+    });
+  }
+
+  // AECI-2398. The test above blocks the web fonts, so it never sees what happens when
+  // Source Serif 4 arrives. At 390px "All integrations" and its arrow fitted the title in
+  // the fallback face and wrapped in Source Serif 4, about 2px wider than the room: the
+  // title grew 26px and the stage under it moved (layout shift 0.019). Here the fonts are
+  // held, not blocked, and released once the wheel is live, as on a slow phone.
+  //
+  // Two checks. The first needs a size-matched serif fallback face (Georgia's, or Noto
+  // Serif's, which CI installs), as `font-loading.spec.ts` does: with another local serif
+  // the first paint is not the one a visitor sees. The second needs only the web font: the
+  // name must sit at least 3px clear of its wrap point, so a fallback that is a little
+  // narrower or wider breaks the line in the same place.
+  for (const width of [430, 393, 390, 375, 360, 320]) {
+    test(`the title does not wrap late when the web font arrives at ${width}px`, async ({
+      page,
+    }) => {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route(/\.woff2(\?|$)/, async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(() => {
+        const w = window as unknown as { __wheelShifts: { value: number; text: string }[] };
+        w.__wheelShifts = [];
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries() as unknown as {
+            startTime: number;
+            value: number;
+            sources?: { node?: Node | null }[];
+          }[]) {
+            const nodes = (e.sources ?? []).map((s) => s.node ?? null);
+            const inWheel = nodes.some((n) => {
+              const el = n instanceof Element ? n : (n?.parentElement ?? null);
+              return !!el?.closest('.aec-wheel');
+            });
+            if (!inWheel) continue;
+            const names = nodes.map((n) =>
+              n instanceof Element ? `${n.tagName}.${String(n.className).slice(0, 30)}` : '#text',
+            );
+            w.__wheelShifts.push({
+              value: e.value,
+              text: `${Math.round(e.startTime)}ms ${e.value.toFixed(4)} ${names.join(' | ')}`,
+            });
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+      });
+      // Not `load`: a held font delays the load event.
+      await page.goto(`/products/${LONG}`, { waitUntil: 'domcontentloaded' });
+      await live(page);
+
+      const geometry = () =>
+        page.evaluate(() => {
+          const wheelBox = document.querySelector('.aec-wheel')!.getBoundingClientRect();
+          const title = document.querySelector('.aec-wheel-title')!;
+          const stage = document.querySelector('.aec-wheel-stage')!.getBoundingClientRect();
+          const jump = title.querySelector('.aec-wheel-jump')!;
+          const name = jump.querySelector('.aec-wheel-name')!;
+          // The name's one-line width, measured on a copy that may not wrap.
+          const copy = name.cloneNode(true) as HTMLElement;
+          copy.style.cssText =
+            'position:absolute;visibility:hidden;white-space:nowrap;max-width:none;width:max-content';
+          jump.appendChild(copy);
+          const natural = copy.getBoundingClientRect().width;
+          copy.remove();
+          const pad = getComputedStyle(jump);
+          const room =
+            title.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+          return {
+            name: (name.textContent ?? '').trim(),
+            titleHeight: Math.round(title.getBoundingClientRect().height),
+            stageTop: Math.round(stage.top - wheelBox.top),
+            natural,
+            room,
+            webFont: document.fonts.check('600 20px "Source Serif 4"'),
+            serifFallback: [...document.fonts].some(
+              (f) =>
+                f.family.startsWith('Source Serif 4') &&
+                f.family.includes('Fallback') &&
+                f.status === 'loaded',
+            ),
+          };
+        });
+
+      const before = await geometry();
+      expect(before.webFont, 'the web font is still held').toBe(false);
+      release();
+      await page.evaluate(async () => {
+        await document.fonts.load('600 20px "Source Serif 4"');
+        await document.fonts.ready;
+      });
+      // Two frames for the re-layout, then the observer's queue.
+      await page.evaluate(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+      );
+      const after = await geometry();
+      expect(after.webFont, 'the web font has arrived').toBe(true);
+      expect(after.name).toBe('All integrations');
+
+      // The name sits clear of its wrap point in the web font, on one line or on two.
+      expect(
+        Math.abs(after.natural - after.room),
+        `${width}px: "${after.name}" is ${after.natural.toFixed(1)}px in ${after.room.toFixed(1)}px of room`,
+      ).toBeGreaterThanOrEqual(3);
+
+      test.skip(
+        !before.serifFallback,
+        'no local serif fallback font (Georgia, Noto Serif) on this machine',
+      );
+      expect(after.titleHeight, `${width}px: the title height`).toBe(before.titleHeight);
+      expect(after.stageTop, `${width}px: the stage top`).toBe(before.stageTop);
+      // The swap still re-centres the title sideways by a few px, because the name's width
+      // changes. That scores about 0.0003. A late wrap scored 0.019.
+      const shifts = await page.evaluate(
+        () =>
+          (window as unknown as { __wheelShifts: { value: number; text: string }[] }).__wheelShifts,
+      );
+      expect(
+        shifts.reduce((sum, e) => sum + e.value, 0),
+        `${width}px: layout shifts in the wheel: ${shifts.map((e) => e.text).join('; ')}`,
+      ).toBeLessThan(0.002);
     });
   }
 
