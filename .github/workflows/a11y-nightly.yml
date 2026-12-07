@@ -149,6 +149,14 @@ jobs:
       TRIGGER: ${{ needs.resolve.outputs.trigger }}
       REPO: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    # AECI-2372: the official Playwright image, as in deploy.yml's `e2e-shard`. It
+    # ships Chromium and its system packages, so the job runs no apt. The tag must
+    # equal the exact `@playwright/test` version in apps/web/package.json.
+    # `scripts/playwright-image-pin.test.mjs` fails the unit lane when they differ.
+    # The image has no `gh`, so the two status steps call the REST API with curl.
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-resolute
+      options: --ipc=host
     steps:
       - uses: actions/checkout@v5
         with:
@@ -156,6 +164,11 @@ jobs:
           # This job's token can write commit statuses. Do not leave it in
           # .git/config, where `pnpm install` scripts could read it.
           persist-credentials: false
+      # The workspace is owned by the host's runner user and the steps run as
+      # root, so git refuses the repo as "dubious ownership". `dev:preview` runs
+      # `git rev-parse HEAD` for COMMIT_SHA.
+      - name: Trust the workspace for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       # `pending` first, so a run that dies before the last step leaves a
       # non-terminal status, which the nightly skip treats as "not run".
       # GH_TOKEN reaches the two status steps only, never the whole job.
@@ -164,9 +177,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api -X POST "repos/$REPO/statuses/$MEASURED_SHA" \
-            -f state=pending -f context=a11y-nightly -f target_url="$RUN_URL" \
-            -f description="Accessibility nightly is running on this commit ($TRIGGER)" > /dev/null
+          state=pending
+          description="Accessibility nightly is running on this commit ($TRIGGER)"
+          curl -fsS -o /dev/null -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$REPO/statuses/$MEASURED_SHA" \
+            -d "$(printf '{"state":"%s","context":"a11y-nightly","target_url":"%s","description":"%s"}' "$state" "$RUN_URL" "$description")"
       - name: Install pnpm
         run: npm install -g pnpm@${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v5
@@ -177,20 +193,8 @@ jobs:
       # `dev:preview` serves the prebuilt dist/ and does not build, so the bundle
       # must exist before dev:bound boots. No cross-workflow artifact to reuse.
       - run: pnpm --filter @aeci/web build
-      # Playwright browsers, cached per runner image. Same steps as the PR e2e job.
-      - uses: actions/cache@v5
-        id: playwright-cache
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ env.ImageOS }}-${{ hashFiles('pnpm-lock.yaml') }}
-      # The runner's Google Chrome apt source fails `apt-get update` during a
-      # mirror sync. Chromium's deps come from Ubuntu's repos, so drop it.
-      - name: Drop flaky Google Chrome apt source
-        run: sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome.sources
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @aeci/web exec playwright install --with-deps chromium
-      - if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: pnpm --filter @aeci/web exec playwright install-deps chromium
+      # No browser install and no browser cache: the image's Chromium is at
+      # PLAYWRIGHT_BROWSERS_PATH=/ms-playwright, built for this Playwright version.
       # The shared-auth Supabase config for both local Workers, as in the PR e2e
       # job. The app DB is local D1: dev:bound migrates and seeds it.
       - name: Write the .dev.vars files for `pnpm dev:bound`
@@ -279,9 +283,12 @@ jobs:
               ;;
             *) state=error; description="Accessibility nightly was cancelled before a result ($TRIGGER)" ;;
           esac
-          gh api -X POST "repos/$REPO/statuses/$MEASURED_SHA" \
-            -f state="$state" -f context=a11y-nightly -f target_url="$RUN_URL" \
-            -f description="$description" > /dev/null
+          # Every value is fixed text or comes from the github context, so none
+          # holds a quote that could break the JSON.
+          curl -fsS -o /dev/null -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$REPO/statuses/$MEASURED_SHA" \
+            -d "$(printf '{"state":"%s","context":"a11y-nightly","target_url":"%s","description":"%s"}' "$state" "$RUN_URL" "$description")"
           echo "Posted a11y-nightly=$state on $MEASURED_SHA ($RUN_URL)"
           echo "\`a11y-nightly: $state\` posted on \`$MEASURED_SHA\`." >> "$GITHUB_STEP_SUMMARY"
 

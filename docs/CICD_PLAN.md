@@ -355,9 +355,36 @@ to skip themselves in the lite lane.
 >
 > | Job | Check name | What it does |
 > |---|---|---|
-> | `e2e-shard` (matrix `shard: [1, 2, 3, 4]`) | `E2E (shard N/4)` | Boots its own `dev:bound` and local D1, runs `playwright test --shard=N/4 --reporter=github,blob`, uploads `blob-e2e-N`. Shard 1 also runs the edge-cache script. `fail-fast: false`, `timeout-minutes: 15` |
+> | `e2e-shard` (matrix `shard: [1, 2, 3, 4]`) | `E2E (shard N/4)` | Runs in the Playwright container image (AECI-2372, below). Boots its own `dev:bound` and local D1, runs `playwright test --shard=N/4 --reporter=github,blob`, uploads `blob-e2e-N`. Shard 1 also runs the edge-cache script. `fail-fast: false`, `timeout-minutes: 15` |
 > | `e2e-and-integration` | `E2E + axe + edge-cache (local)` | The gate. Same `if:` as the shards, plus `!cancelled()`. Fails unless the shards' result is `success`. `deploy-staging` needs this job |
 > | `e2e-report` | `E2E report (merge shards)` | Merges the blobs into one HTML report, uploaded as `playwright-report`. Nothing needs it, and the gate does not wait for it |
+>
+> **AECI-2372 (2026-12): the shards run in the Playwright container image.** Each shard ran
+> `playwright install --with-deps chromium` on a browser-cache miss and `install-deps` on a hit.
+> Both run apt against `azure.archive.ubuntu.com`. On 2026-12-04 a slow mirror made that step take
+> 9 to 13.5 minutes, and three shards hit the 15-minute limit. The browser cache did not help: its
+> key read `env.ImageOS`, which is empty on `ubuntu-26.04`, so it logged as `playwright-Linux--<hash>`.
+> Now each shard runs in `mcr.microsoft.com/playwright:v<version>-resolute`, the official image for
+> our exact `@playwright/test` version on Ubuntu 26.04. It ships Chromium at `/ms-playwright` and
+> every package Chromium needs, so no step installs a browser and the browser cache is gone.
+> Container notes:
+>
+> - The image ships Node 26. `setup-node` puts `NODE_VERSION` (24) first on `PATH`, as in every
+>   other job. The pnpm store cache works as before, under the container's own path.
+> - Steps run as root. Git refuses the host-owned workspace, so a step adds it to
+>   `safe.directory` before `dev:preview` runs `git rev-parse HEAD`. Chromium runs without its
+>   sandbox, which is Playwright's default. `--ipc=host` avoids the small Docker `/dev/shm`.
+> - The font guard's two fonts come without apt. Noto Serif is the same Ubuntu
+>   `fonts-noto-core` .deb apt installed, fetched from `archive.ubuntu.com` and pinned by
+>   sha256. Roboto v3.016 is pinned by sha256 as before. The image has no `unzip`, so Python's
+>   `zipfile` unpacks it.
+> - `scripts/playwright-image-pin.test.mjs` runs in the unit lane. It fails when an image tag
+>   differs from the exact version in `apps/web/package.json`, when the lockfile disagrees, when
+>   any workflow runs `playwright install`, or when a workflow reads `env.ImageOS`.
+>
+> The pull is the setup step now: "Initialize containers" in the job log. The PR that made the
+> change measured it per shard (see AECI-2372). The accessibility nightly and `legal-pdf.yml`
+> use the same image (§11a-ter, §11a-quater).
 >
 > **AECI-2027 (2026-11): the suite itself got smaller.** An audit cut redundant and misplaced
 > tests, from 1,083 tests to 838. The first sharded run on `main` (run `45148898743`) spent
@@ -1342,7 +1369,7 @@ Linear branch rule that ignores merges into `batch/*`.
 Aggressive caching to minimize CI time:
 - `pnpm` lockfile cache (per `pnpm-lock.yaml` hash)
 - Angular build cache (per source hash)
-- Playwright browser cache (rare invalidation)
+- Playwright browsers: none to cache. Every browser job runs in the Playwright image, which ships them (AECI-2372, §3.1)
 - Vitest cache where Vitest supports it
 
 ### 11.2 Parallel jobs
@@ -1461,7 +1488,7 @@ because GitHub delays scheduled runs). A run the schedule never started is caugh
 
 | Workflow | Trigger | What it does | On red |
 |---|---|---|---|
-| [`legal-pdf.yml`](../.github/workflows/legal-pdf.yml) | `workflow_dispatch` only, from `main` only (any other ref fails the first step, as in `promote-to-prod.yml`). Inputs `slug` (`vendor-terms` or `managed-plan-agreement`), `version`, `env` (staging, demo, production) | Checks each input's format and writes the commit, slug, version and env to the step summary; inputs reach a shell only through `env:`. Runs `apps/web/scripts/legal-pdf.mjs` to print one legal version to a Letter PDF with Playwright Chromium, page JavaScript off: title, "Version X, effective <date>", absolute links, and a footer with the version's URL and page numbers. Checks it starts with `%PDF-` and is at most 5 MB, keeps it as a run artifact and writes its sha256 to the step summary. Then refuses if `aeci-uploads-<env>/legal/<slug>/v<version>.pdf` already exists, and otherwise uploads it with `wrangler r2 object put --remote`. The job runs in the `<env>` GitHub environment, so a production run waits for its required reviewer. Concurrency group per env, no cancel-in-progress, `contents: read` | The script exits non-zero on an unknown slug, a version with no file, or a blank `effective_date`. "already exists" means the object is there: a published version's PDF is never replaced. "could not tell whether … exists" is usually the token: an R2 `Authentication error [code: 10000]` (§7.1). |
+| [`legal-pdf.yml`](../.github/workflows/legal-pdf.yml) | `workflow_dispatch` only, from `main` only (any other ref fails the first step, as in `promote-to-prod.yml`). Inputs `slug` (`vendor-terms` or `managed-plan-agreement`), `version`, `env` (staging, demo, production) | Checks each input's format and writes the commit, slug, version and env to the step summary; inputs reach a shell only through `env:`. Runs `apps/web/scripts/legal-pdf.mjs` to print one legal version to a Letter PDF with Playwright Chromium, page JavaScript off, inside the Playwright container image (AECI-2372): title, "Version X, effective <date>", absolute links, and a footer with the version's URL and page numbers. Checks it starts with `%PDF-` and is at most 5 MB, keeps it as a run artifact and writes its sha256 to the step summary. Then refuses if `aeci-uploads-<env>/legal/<slug>/v<version>.pdf` already exists, and otherwise uploads it with `wrangler r2 object put --remote`. The job runs in the `<env>` GitHub environment, so a production run waits for its required reviewer. Concurrency group per env, no cancel-in-progress, `contents: read` | The script exits non-zero on an unknown slug, a version with no file, or a blank `effective_date`. "already exists" means the object is there: a published version's PDF is never replaced. "could not tell whether … exists" is usually the token: an R2 `Authentication error [code: 10000]` (§7.1). |
 
 **Run it once per tier, before the publish.** The publish on `/admin/legal` reads the object and
 records its sha256 and size. The operator steps, in run order, are in
@@ -1473,14 +1500,15 @@ records its sha256 and size. The operator steps, in run order, are in
 
 | Workflow | Trigger | What it does | Skips when | On red |
 |---|---|---|---|---|
-| [`a11y-nightly.yml`](../.github/workflows/a11y-nightly.yml) | `40 5 * * *` (05:40 UTC) + `workflow_dispatch` | Builds the SSR Worker, boots `dev:bound` and runs `pnpm test:a11y:nightly`: the Playwright suite in `apps/web/e2e-a11y/`, over every surface in `apps/web/e2e-a11y/surfaces.ts`. Uploads `a11y-nightly-summary.json` and the HTML report for 30 days. Posts commit status `a11y-nightly` on the SHA, `pending` then `success`, `failure` or `error`, with `(nightly)` or `(manual)` at the end of the description. Concurrency group per SHA, no cancel-in-progress | A scheduled run skips when `main` HEAD already has a bot-posted `success`, or a `failure` whose description ends `(nightly)`. A nightly failure is first posted as `(nightly, alert pending)`. The `confirm-alert` job rewrites it to `(nightly)` only after the Linear alert succeeds, so a failed alert is retried the next night. The status lookup fails open. A dispatch never skips and runs the dispatched ref | A scheduled red files or comments on a Linear issue labelled `a11y-nightly-regression` (`scripts/a11y-nightly-alert.mjs`, `LINEAR_API_KEY`, §7.1). A green night comments "Recovered" on an open issue. No email. `docs/OBSERVABILITY.md` describes the alert |
+| [`a11y-nightly.yml`](../.github/workflows/a11y-nightly.yml) | `40 5 * * *` (05:40 UTC) + `workflow_dispatch` | Runs in the Playwright container image, as the E2E shards do (AECI-2372). Builds the SSR Worker, boots `dev:bound` and runs `pnpm test:a11y:nightly`: the Playwright suite in `apps/web/e2e-a11y/`, over every surface in `apps/web/e2e-a11y/surfaces.ts`. Uploads `a11y-nightly-summary.json` and the HTML report for 30 days. Posts commit status `a11y-nightly` on the SHA, `pending` then `success`, `failure` or `error`, with `(nightly)` or `(manual)` at the end of the description. Concurrency group per SHA, no cancel-in-progress | A scheduled run skips when `main` HEAD already has a bot-posted `success`, or a `failure` whose description ends `(nightly)`. A nightly failure is first posted as `(nightly, alert pending)`. The `confirm-alert` job rewrites it to `(nightly)` only after the Linear alert succeeds, so a failed alert is retried the next night. The status lookup fails open. A dispatch never skips and runs the dispatched ref | A scheduled red files or comments on a Linear issue labelled `a11y-nightly-regression` (`scripts/a11y-nightly-alert.mjs`, `LINEAR_API_KEY`, §7.1). A green night comments "Recovered" on an open issue. No email. `docs/OBSERVABILITY.md` describes the alert |
 
 **Separate from the PR suite.** The lane has its own config, `apps/web/playwright.a11y-nightly.config.ts`.
 The PR e2e job in `deploy.yml` runs the default config, whose `testDir` is `./e2e`, so it never sees
 `e2e-a11y/`. What the suite holds and how to add a check is `docs/TESTING_STRATEGY.md` §8.4.
 
 **Token scope.** As in §11c: the `suite` job's checkout sets `persist-credentials: false`, and only the
-two status steps receive the `statuses: write` token, as `GH_TOKEN`. Every action in the `alert` job is
+two status steps receive the `statuses: write` token, as `GH_TOKEN`. The image has no `gh`, so
+those steps post the status with `curl` to the REST API. Every action in the `alert` job is
 pinned to a full commit SHA, the same ones `lighthouse.yml` uses.
 
 ---
