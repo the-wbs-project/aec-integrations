@@ -37,7 +37,7 @@ The company name and the product names are not edited in the portal.
 - **How teams use it.** Show buyers, in your own words, what your product does on a real project.
 - **Trades, audiences and phases.** Set the trades, audiences and project phases each product serves, so its listing describes it accurately.
 - **Integrations page and API docs links.** Send evaluators straight from your listing to your docs. They show under **Resources** on your product page.
-- **Search engine notice.** We tell search engines after you update a public page. We send notices once a day, and no more than once every 7 days for the same page. An update made inside those 7 days is sent when they end.
+- **Search engine notice.** We tell search engines after you update a public page. We send notices once a day. After a notice for a page is accepted, we hold further notices for that page for 7 days. If a notice is refused, we try again the next day. We stop trying 7 days after the update, so a held or refused notice can go unsent.
 
 On Free, your edits still go live straight away, and search engines find them on their own schedule through our sitemap. Telling a search engine about a page does not decide whether it crawls, indexes or ranks that page. The search engine decides that.
 

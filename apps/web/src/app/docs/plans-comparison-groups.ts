@@ -98,7 +98,7 @@ export function planComparisonGroups(locale: string): readonly PlanRowGroup[] {
           'review.reply',
         ),
         {
-          label: $localize`:@@app.docs.plans.row.indexNow:We tell search engines after you update a page, at most once every 7 days per page`,
+          label: $localize`:@@app.docs.plans.row.indexNow:We tell search engines after you update a page, in a daily send`,
           free: false,
           managed: true,
         },

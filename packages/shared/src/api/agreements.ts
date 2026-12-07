@@ -409,7 +409,7 @@ export const PLANS_PAGE_SHA256: Record<string, string> = {
   '1.4': '946f6a799e36451a9eacffe34cec32bdd17090f6f296a5750b9e5c628c8d5046',
   '1.5': '521679dec809992c1ffb887c5e45b5481afeab66def47ffee3ba418e44c800df',
   '1.6': '2deb2876ae14dffd923f99ad2d0a7e86049447070ef019263c2aac22c56ed1d6',
-  '1.7': '90197198a986fc5f8c55ecec1c1089b75af458f5089348de52ca9b5660a1b5ad',
+  '1.7': '240d32c2a4fb3d2ab5ca1ef6f4861a871cd0b998b6c38adc4ca03e4932fc7ef8',
 };
 
 /** Whether `version` was ever a published Plans version. */
