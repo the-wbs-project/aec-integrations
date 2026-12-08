@@ -3055,8 +3055,8 @@ The endpoints are in §6 and in `API_CONTRACTS.md` §6.10 "Copyright notices".
 catalog URL list and the `seo.*` and `queue.*` snapshot keys. AECI-823 built
 `GET /api/admin/seo/funnel`. AECI-820 built the Google ingest and AECI-821 the Bing ingest
 (§5.24.10). AECI-822 built the screen with Panels 1 and 2 (`apps/web/src/app/admin/seo/`).
-AECI-823 built Panel 3 in `seo-funnel-panel.ts`. Each panel fails on its own with the
-`/admin/system` error recipe.
+AECI-823 built Panel 3 in `seo-funnel-panel.ts`. Each panel fails on its own, in the admin
+load-failure box under its heading (`DESIGN.md` "Admin load failure", AECI-2072).
 In Panel 1, a failed lane switch or page change keeps the lane cards and fails in the list area
 alone. Pressing the open lane's "Show URLs" closes its list. That button is a disclosure: it
 carries `aria-expanded` and `aria-controls`, and no `aria-pressed`. Each URL row's Copy button

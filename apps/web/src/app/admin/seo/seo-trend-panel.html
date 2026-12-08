@@ -19,16 +19,18 @@
     Loading the weekly trend…
   </p>
   } @else if (loadFailed()) {
-  <!-- The /admin/system error recipe (ADMIN_PANEL_SPEC.md §5.24.4 names it). -->
-  <div class="mt-6 space-y-4">
-    <p
-      class="text-t-16 font-semibold text-(--text-primary)"
-      role="alert"
-      i18n="@@admin.seo.trend.loadFailed"
-    >
+  <!-- The admin load-failure panel (DESIGN.md "Admin load failure", AECI-2072). -->
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.seo.trend.loadFailed">
       We couldn't load the weekly trend. Your session may have expired.
     </p>
-    <button aecButton variant="secondary" (click)="retry()" i18n="@@admin.seo.trend.retry">
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="retry()"
+      i18n="@@admin.seo.trend.retry"
+    >
       Try again
     </button>
   </div>

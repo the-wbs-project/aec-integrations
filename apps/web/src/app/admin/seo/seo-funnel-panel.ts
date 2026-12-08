@@ -136,7 +136,7 @@ export interface FunnelEngineView {
  * reasoning: a hidden copy of the numbers would be announced twice.
  *
  * Fetches its own endpoint after render and fails on its own, with the
- * `/admin/system` error recipe, so a failed funnel never blanks Panels 1 and 2.
+ * admin load-failure panel (AECI-2072), so a failed funnel never blanks Panels 1 and 2.
  * After a retry settles, focus moves to the panel heading and the outcome goes
  * to the page's live region through {@link announce}, so a retry that fails
  * again is still heard.

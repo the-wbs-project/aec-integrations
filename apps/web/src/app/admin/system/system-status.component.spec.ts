@@ -805,9 +805,10 @@ describe('SystemStatus — load states', () => {
     api.getSystem.mockRejectedValue(new Error('401'));
     const { fixture, el } = await setup(api);
 
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain(
-      "couldn't load system status",
-    );
+    const failed = el.querySelector('[role="alert"]');
+    expect(failed?.textContent).toContain("couldn't load system status");
+    // AECI-2072: the admin load-failure panel, the same box as /admin/reindex and /admin/traffic.
+    expect(failed?.classList.contains('rounded-panel')).toBe(true);
 
     api.getSystem.mockImplementation(async () => makeSystem());
     buttonByText(el, 'Try again').click();

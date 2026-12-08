@@ -445,9 +445,8 @@ describe('SeoQueuePanel', () => {
     expect(el.querySelectorAll('[data-testid^="admin-seo-lane-"]')).toHaveLength(3);
     expect(text(card(el, 'reindex', 'google'))).toContain('7 URLs waiting');
     const listError = el.querySelector('[data-testid="admin-seo-list-error"]');
-    expect(text(listError?.querySelector('[role="alert"]'))).toContain(
-      "We couldn't load these URLs",
-    );
+    expect(listError?.getAttribute('role')).toBe('alert');
+    expect(text(listError)).toContain("We couldn't load these URLs");
     expect(text(el)).not.toContain("We couldn't load the search queue");
     expect(el.querySelector('table')).toBeNull();
 
@@ -507,6 +506,8 @@ describe('SeoQueuePanel', () => {
       return response(lanes(1, 1, 1), [item('https://x.test/a')]);
     });
     expect(text(el.querySelector('[role="alert"]'))).toContain("We couldn't load the search queue");
+    // AECI-2072: the admin load-failure panel.
+    expect(el.querySelector('[role="alert"]')?.classList.contains('rounded-panel')).toBe(true);
     expect(el.querySelector('table')).toBeNull();
 
     fail = false;

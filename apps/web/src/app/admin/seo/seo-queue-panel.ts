@@ -69,9 +69,9 @@ function humanize(slug: string): string {
  * control. Pasting the URL into the engine's URL inspection tool is the whole
  * workflow, so the copy is one click and it is announced.
  *
- * It fetches its own endpoint after render and fails on its own, the
- * `/admin/system` pattern §5.24.4 names, so a failed queue never blanks Panel 2.
- * The error copy and Try again button are the `/admin/system` recipe.
+ * It fetches its own endpoint after render and fails on its own, the pattern
+ * §5.24 names, so a failed queue never blanks Panel 2.
+ * The error copy and Try again button are the admin load-failure panel (AECI-2072).
  *
  * Every announcement goes up through {@link announce} to the page's one polite
  * live region (§5.24.11).
