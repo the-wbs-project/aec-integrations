@@ -5,7 +5,8 @@
  * Two layers:
  *
  *   - `applySecurityHeaders` sets the static security headers
- *     (`Content-Security-Policy`, `Referrer-Policy`, `Permissions-Policy`).
+ *     (`Content-Security-Policy`, `Referrer-Policy`, `Permissions-Policy`,
+ *     `Cross-Origin-Opener-Policy`).
  *     It runs on every SSR render, cacheable or not, so a signed-in `/admin` or
  *     `/vendor` 200 carries the same policy as a public page (AECI-1478).
  *   - `applySeoHeaders` runs on cacheable responses only (the caller is
@@ -120,6 +121,15 @@ export const REFERRER_POLICY = 'strict-origin-when-cross-origin';
  */
 export const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
 
+/**
+ * Puts every page in its own browsing context group (AECI-2421). A page this
+ * site opens, or a page that opens this site, cannot reach the other through
+ * `window.opener`. No flow here needs the opener: OAuth sign-in and Stripe
+ * checkout are full-page redirects, not popups, and the one `window.open`
+ * already passes `noopener`.
+ */
+export const CROSS_ORIGIN_OPENER_POLICY = 'same-origin';
+
 const SITEMAP_LINK = '</sitemap.xml>; rel=sitemap';
 
 /**
@@ -130,6 +140,7 @@ export function applySecurityHeaders(headers: Headers): void {
   headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY);
   headers.set('Referrer-Policy', REFERRER_POLICY);
   headers.set('Permissions-Policy', PERMISSIONS_POLICY);
+  headers.set('Cross-Origin-Opener-Policy', CROSS_ORIGIN_OPENER_POLICY);
 }
 
 /**

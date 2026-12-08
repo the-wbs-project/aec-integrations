@@ -67,9 +67,10 @@ interface SubscribeModel {
   found_via_detail: string;
 }
 
-/** `subscribed` swaps the form for the success panel; `exists` / `error` stay
- *  inline beneath the form so the visitor can retry or try another address. */
-type SubscribeStatus = 'idle' | 'subscribed' | 'exists' | 'error';
+/** `subscribed` swaps the form for the success panel; `error` stays inline beneath
+ *  the form so the visitor can retry. There is no "already on the list" state: the
+ *  API answers every signup alike so it never reveals who is on the list (AECI-2426). */
+type SubscribeStatus = 'idle' | 'subscribed' | 'error';
 
 @Component({
   selector: 'app-updates',
@@ -208,9 +209,6 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'exists' | 'error';
                        live region announces on change. -->
                   <p class="mt-3 text-t-14 text-(--text-primary)" role="status" aria-live="polite">
                     @switch (status()) {
-                      @case ('exists') {
-                        <span i18n="@@app.updates.status.exists">You're already on the list.</span>
-                      }
                       @case ('error') {
                         <span i18n="@@app.updates.status.error"
                           >Something went wrong. Please try again.</span
@@ -302,16 +300,14 @@ export class UpdatesPage {
     this.status.set('idle');
     await submit(this.form, async (f) => {
       try {
-        const result = await this.api.subscribe(this.buildSubscribe(f().value()));
-        this.status.set(result.created ? 'subscribed' : 'exists');
-        if (result.created) {
-          // Consent-gated + fire-and-forget conversion event (AECI-326). Only a
-          // genuine new signup counts; an already-listed email does not.
-          this.analytics.mailingListSignup({
-            source: 'updates_page',
-            found_via: f().value().found_via || null,
-          });
-        }
+        await this.api.subscribe(this.buildSubscribe(f().value()));
+        this.status.set('subscribed');
+        // Consent-gated + fire-and-forget conversion event (AECI-326). Since AECI-2426
+        // the API answers a repeat signup like a new one, so a repeat counts too.
+        this.analytics.mailingListSignup({
+          source: 'updates_page',
+          found_via: f().value().found_via || null,
+        });
       } catch {
         // Retryable notice, not a ValidationError (which would disable submit).
         this.status.set('error');
@@ -320,8 +316,8 @@ export class UpdatesPage {
     });
   }
 
-  /** Editing the address clears a stale `exists`/`error` notice so a follow-up
-   *  address can be submitted cleanly. */
+  /** Editing the address clears a stale `error` notice so a follow-up address can
+   *  be submitted cleanly. */
   protected onEmailEdit(): void {
     if (this.status() !== 'idle' && this.status() !== 'subscribed') this.status.set('idle');
   }

@@ -13,6 +13,7 @@
  *
  * No `auth` option overrides: the library defaults (PKCE flow + cookie
  * storage) are exactly what the OAuth/magic-link callback (Phase 5.4) needs.
+ * The one cookie override is `Secure` over HTTPS ({@link sessionCookieOptions}).
  *
  * Cache interaction (AGENTS.md "visitor-state-neutral HTML"): the session
  * cookie must NOT join `VISITOR_STATE_COOKIES` — it is a session credential,
@@ -43,6 +44,18 @@ import { getCookie, setCookie } from 'hono/cookie';
 import type { CookieOptions as HonoCookieOptions } from 'hono/utils/cookie';
 
 import type { WebEnv } from '../../env';
+
+/**
+ * The session cookie options this site passes to `@supabase/ssr` (AECI-2419).
+ * `Secure` is on whenever the request came over HTTPS, which is every deployed
+ * tier, so a browser never sends the session over plain HTTP. Local `wrangler dev`
+ * serves http://localhost, where a `Secure` cookie would not be stored, so it
+ * stays off there. The library's defaults supply the rest: `Path=/`,
+ * `SameSite=Lax`, and no `HttpOnly`, because the browser client reads the cookie.
+ */
+export function sessionCookieOptions(requestUrl: string): { secure: boolean } {
+  return { secure: new URL(requestUrl).protocol === 'https:' };
+}
 
 /**
  * Map `@supabase/ssr`'s cookie options (the `cookie` package's serialize
@@ -106,5 +119,6 @@ export function createSupabaseServerClient(
 
   return createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     cookies: honoCookieAdapter(c),
+    cookieOptions: sessionCookieOptions(c.req.url),
   });
 }

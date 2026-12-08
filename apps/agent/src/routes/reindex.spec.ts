@@ -8,6 +8,7 @@ import type { Env } from '../env';
 import { makeR2Stub } from '../test/r2';
 
 const ENV = { TOOL_TOKEN: 'secret' } as Env;
+const JSON_TYPE = { 'content-type': 'application/json' };
 
 describe('POST /admin/reindex — the gate', () => {
   it('403s with no credential', async () => {
@@ -15,14 +16,14 @@ describe('POST /admin/reindex — the gate', () => {
     // agent mounts. `app.use('*', requireAccess())` runs ahead of every later
     // `app.route()`, so moving it below the mounts must fail a test rather than
     // open an operator endpoint that rewrites an index.
-    const res = await app.request('/admin/reindex', { method: 'POST' }, ENV);
+    const res = await app.request('/admin/reindex', { method: 'POST', headers: JSON_TYPE }, ENV);
     expect(res.status).toBe(403);
   });
 
   it('403s with a WRONG token', async () => {
     const res = await app.request(
       '/admin/reindex',
-      { method: 'POST', headers: { Authorization: 'Bearer wrong' } },
+      { method: 'POST', headers: { ...JSON_TYPE, Authorization: 'Bearer wrong' } },
       ENV,
     );
     expect(res.status).toBe(403);
@@ -41,7 +42,7 @@ describe('POST /admin/reindex — the gate', () => {
     const r2 = makeR2Stub();
     const res = await app.request(
       '/admin/reindex',
-      { method: 'POST', headers: { Authorization: 'Bearer secret' } },
+      { method: 'POST', headers: { ...JSON_TYPE, Authorization: 'Bearer secret' } },
       { ...ENV, DB: t.db, CORPUS: r2.bucket } as unknown as Env,
     );
     expect(res.status).toBe(200);

@@ -160,11 +160,11 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
     '1.1': '9ab3fe5b38411a45e2d0c6e5134c4e44fe9b7b44ba385af669901c2e214b1ca0',
     '1.2': '5a9592f8db571b06352dede158bb442c2ebd5a7cc4ad29e8211391577dcae043',
     '1.3': '1260bad4f5329dc082c2434fb2b227483fbdb9cbb8eba204b64fe80429631adb',
-    '1.4': 'd049d08c5c555fdcc4466773dd58b7c3b8c983acda5634bf4a0b5328481c5158',
+    '1.4': '0b55fd6c8065ab33ac42200e715e03cc5cbef676ee6971714484a9e319c83d18',
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
-    '1.1': '52fded6823eff0d82910ce3141d38213c2d3dce0d55665212a14bfb29a22600c',
+    '1.1': '444cfb8b5b3c8de0724696aa728343d95e8b96265c2a0ea697acdc72cedaac64',
   },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string>>;
 
@@ -381,10 +381,19 @@ export const TERMS_CHANGE_BOX_LABEL = 'I have read and accept the updated Terms 
  * (`agreement_acceptances.plans_page_version`) and the SHA-256 of that version's snapshot
  * file (`plans_page_sha256`), so the record points at the page as it stood.
  */
-export const PLANS_PAGE_CURRENT_VERSION = '1.6';
+export const PLANS_PAGE_CURRENT_VERSION = '1.7';
 
 /** Every Plans version that was ever current, oldest first. The current one is last. */
-export const PLANS_PAGE_KNOWN_VERSIONS = ['1.0', '1.1', '1.2', '1.3', '1.4', '1.5', '1.6'] as const;
+export const PLANS_PAGE_KNOWN_VERSIONS = [
+  '1.0',
+  '1.1',
+  '1.2',
+  '1.3',
+  '1.4',
+  '1.5',
+  '1.6',
+  '1.7',
+] as const;
 
 /**
  * SHA-256 (lowercase hex) of each Plans version's snapshot file under
@@ -400,6 +409,7 @@ export const PLANS_PAGE_SHA256: Record<string, string> = {
   '1.4': '946f6a799e36451a9eacffe34cec32bdd17090f6f296a5750b9e5c628c8d5046',
   '1.5': '521679dec809992c1ffb887c5e45b5481afeab66def47ffee3ba418e44c800df',
   '1.6': '2deb2876ae14dffd923f99ad2d0a7e86049447070ef019263c2aac22c56ed1d6',
+  '1.7': 'ca0fbd9df84949178e1a83a18b63bab00e2eb2c0c86dabd07e2c650f8e27cb7d',
 };
 
 /** Whether `version` was ever a published Plans version. */

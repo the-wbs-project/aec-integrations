@@ -111,7 +111,7 @@ sign-in fence.
 
 ## Claim invitations and the email opt-out
 
-An email deletion request covers claim invitations too (ruling 91, AECI-2428). We may hold
+An email deletion request covers claim invitations too (ruling 92, AECI-2428). We may hold
 `claim_offers` rows for an address, and an `email_opt_outs` row if the person told us not to email
 them again. Both are keyed by the address, with or without an account.
 

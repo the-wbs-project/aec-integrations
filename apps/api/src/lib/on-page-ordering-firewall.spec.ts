@@ -247,6 +247,13 @@ const SURFACES: readonly Surface[] = [
       'New list (AECI-2344, STAGE_1_5_SPEC.md section 14.8): a module page lists the rows filed on its platform or a sibling that move data it holds, A to Z by partner name with compareText, integration id breaking a tie, none cut',
   },
   {
+    key: 'product-integrations-through-via-groups',
+    status: 'covered',
+    spec: 'web',
+    order:
+      'AECI-2407 (section 14.10): inside the "Through {platform}" lane, the plain rows first in the lane order above, then one Via group per connector built by the section\'s own Via grouping: row count, then connector name, unnamed last (R1, as product-integrations-via-groups); rows A to Z by partner name, then edge name, then id; none cut',
+  },
+  {
     key: 'platform-products-on-grid',
     status: 'covered',
     spec: 'api',
@@ -1383,18 +1390,47 @@ async function seedThrough(db: Db, world: World, renameLast = false) {
     .insert(productExtensions)
     .values({ productId: u(11), hostProductId: u(1), kind: 'module' });
   await db.insert(productDataObjects).values({ productId: u(11), dataObjectId: u(71) });
+  // AECI-2407: the odd partners' rows are connector-delivered pairs, so the lane's one
+  // order runs across both tables. A connector the paid worlds never touch.
+  await db.insert(products).values({
+    id: u(12),
+    slug: 'relay',
+    name: 'Relay',
+    productRole: 'connector',
+    promotionStatus: 'promoted',
+  });
+  // A sibling module whose id sorts above every partner's, so the pairs filed on it put
+  // the family record in canonical slot B. Those on the platform (u(1)) put it in slot A.
+  await db
+    .insert(products)
+    .values({ id: u(150), slug: 'sibling', name: 'Sibling', promotionStatus: 'promoted' });
+  await db
+    .insert(productExtensions)
+    .values({ productId: u(150), hostProductId: u(1), kind: 'module' });
   for (const n of Object.keys(RELATED_NAME).map(Number)) {
-    await db.insert(integrations).values({
-      id: u(200 + n),
-      name: `Plat to P${n}`,
-      sourceProductId: u(1),
-      targetProductId: u(100 + n),
-      mechanismKind: 'native',
-      direction: 'both',
-    });
+    if (n % 2 === 1) {
+      const onSibling = n % 4 === 3;
+      await db.insert(connectorEvidencedPairs).values({
+        id: u(200 + n),
+        name: `Plat to P${n}`,
+        connectorProductId: u(12),
+        productAId: onSibling ? u(100 + n) : u(1),
+        productBId: onSibling ? u(150) : u(100 + n),
+        direction: 'both',
+      });
+    } else {
+      await db.insert(integrations).values({
+        id: u(200 + n),
+        name: `Plat to P${n}`,
+        sourceProductId: u(1),
+        targetProductId: u(100 + n),
+        mechanismKind: 'native',
+        direction: 'both',
+      });
+    }
     await db.insert(claims).values({
       id: u(300 + n),
-      integrationId: u(200 + n),
+      ...(n % 2 === 1 ? { connectorEvidencedPairId: u(200 + n) } : { integrationId: u(200 + n) }),
       dataObjectId: u(71),
       direction: 'both',
     });
@@ -2127,7 +2163,12 @@ const ORDER_SITES: readonly OrderSite[] = [
   {
     file: 'apps/web/src/app/products/connector-lane-grouping.ts',
     count: 3,
-    registered: ['product-integrations-direct-lane', 'product-integrations-via-groups'],
+    // AECI-2407: the "Through {platform}" lane's Via groups reuse the same grouping.
+    registered: [
+      'product-integrations-direct-lane',
+      'product-integrations-via-groups',
+      'product-integrations-through-via-groups',
+    ],
   },
   {
     // AECI-1782: the filter panel's term chips, A to Z by name with the slug last.

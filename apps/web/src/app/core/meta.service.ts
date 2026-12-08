@@ -447,8 +447,12 @@ export class MetaService {
       script.setAttribute('data-aeci-jsonld', kind);
       head.appendChild(script);
     }
-    // Escape `</script>` sequences so SSR HTML serialization can't break out of
-    // this script element. `<\/` is valid JSON and schema.org parsers accept it.
-    script.textContent = JSON.stringify(payload).replace(/<\/script>/gi, '<\\/script>');
+    // Escape `<`, `>` and `&` as JSON unicode escapes (AECI-2420), so no vendor or
+    // curator text can close this script element or open a comment, whatever the
+    // SSR serializer does. `\u003c` and friends parse back to the same string.
+    script.textContent = JSON.stringify(payload).replace(
+      /[<>&]/g,
+      (ch) => `\\u00${ch.charCodeAt(0).toString(16)}`,
+    );
   }
 }

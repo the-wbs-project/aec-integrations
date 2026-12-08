@@ -3790,8 +3790,8 @@ function subjectReasonSuffix(rows: readonly StuckRequestSummary[]): string {
  * Operator alert: a fresh mailing-list signup (`POST /api/subscribe`, on a real
  * insert — not the idempotent already-listed no-op).
  *
- * House layout. The facts ride the layout's `table`, which links any row whose value
- * is a bare URL, so the `Referrer` row is clickable.
+ * House layout. The facts ride the layout's `table`. Every row is `plain` (AECI-2412),
+ * so a visitor-sent `Referrer` URL shows as text, never as a link from our sender.
  *
  * The single Forest CTA is `/admin/audience`, which is this alert's screen equivalent
  * (AECI-586) and the one action it prompts. No `PUBLIC_SITE_URL` means no button.
@@ -3809,13 +3809,14 @@ export function sendLandingSignupNotification(
     referrer: string | null;
   } & SendDedupe,
 ): Promise<EmailOutcome> {
-  const rows: Array<[string, string]> = [
-    ['Email', opts.email],
-    ['Location', `${opts.city ?? '—'}, ${opts.region ?? '—'}, ${opts.country ?? '—'}`],
-    ['Organization', opts.asOrganization ?? '—'],
-    ['Source', opts.utmSource ?? 'direct'],
-    ['Campaign', opts.utmCampaign ?? '—'],
-    ['Referrer', opts.referrer ?? '—'],
+  // AECI-2412: every value here came from the visitor's request, so none renders as a link.
+  const rows: EmailTableRow[] = [
+    ['Email', opts.email, PLAIN],
+    ['Location', `${opts.city ?? '—'}, ${opts.region ?? '—'}, ${opts.country ?? '—'}`, PLAIN],
+    ['Organization', opts.asOrganization ?? '—', PLAIN],
+    ['Source', opts.utmSource ?? 'direct', PLAIN],
+    ['Campaign', opts.utmCampaign ?? '—', PLAIN],
+    ['Referrer', opts.referrer ?? '—', PLAIN],
   ];
   const base = siteUrl(c.env);
   const intro = 'Someone just joined the AEC Integrations mailing list.';
@@ -5267,9 +5268,9 @@ export function sendLitigationHoldReminder(
 /**
  * Operator alert: a feedback submission (`POST /api/feedback`).
  *
- * House layout, like its sibling `landing-signup`. The facts ride the layout's `table`, so
- * a bare-URL `Referrer` row links. A `Tools/software` answer that merely mentions a URL
- * stays plain text, because the layout links a value only when the whole value is a URL.
+ * House layout, like its sibling `landing-signup`. The facts ride the layout's `table`.
+ * The visitor-sent rows are `plain` (AECI-2412): a `Referrer` URL or a URL typed as an
+ * answer shows as text, never as a link from our sender.
  *
  * The single Forest CTA is `/admin/audience`, whose Feedback inbox is this alert's screen
  * equivalent (AECI-586). No `PUBLIC_SITE_URL` means no button.
@@ -5287,13 +5288,15 @@ export function sendLandingFeedbackNotification(
     referrer: string | null;
   },
 ): Promise<EmailOutcome> {
-  const rows: Array<[string, string]> = [
-    ['From', opts.email ?? '(anonymous)'],
-    ['Features requested', opts.features ?? '(none)'],
-    ['Tools/software', opts.tools ?? '(none)'],
+  // AECI-2412: the visitor typed or sent every value but `Subscribed`, so none of
+  // them renders as a link.
+  const rows: EmailTableRow[] = [
+    ['From', opts.email ?? '(anonymous)', PLAIN],
+    ['Features requested', opts.features ?? '(none)', PLAIN],
+    ['Tools/software', opts.tools ?? '(none)', PLAIN],
     ['Subscribed', opts.subscribed ? 'yes' : 'no'],
-    ['Location', `${opts.city ?? '—'}, ${opts.region ?? '—'}, ${opts.country ?? '—'}`],
-    ['Referrer', opts.referrer ?? '—'],
+    ['Location', `${opts.city ?? '—'}, ${opts.region ?? '—'}, ${opts.country ?? '—'}`, PLAIN],
+    ['Referrer', opts.referrer ?? '—', PLAIN],
   ];
   const base = siteUrl(c.env);
   const intro = 'Someone just submitted feedback on AEC Integrations.';

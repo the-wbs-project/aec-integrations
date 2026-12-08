@@ -111,17 +111,20 @@ describe('How ranking works versions', () => {
  * version, so nothing failed. Each file must exist, parse, hold no conflict markers and,
  * once frozen, keep the exact bytes recorded here.
  *
- * The current version, 1.3 (AECI-2346), is provisional: the byte-for-byte check
+ * The current version, 1.4 (AECI-2407), is provisional: the byte-for-byte check
  * against the live page above holds it, and its hash is recorded here once a later
  * version supersedes it. 1.2 was provisional until 1.3 superseded it. It reached
- * production on November 30, 2026, and Chris approved freezing it on 2026-12-03.
+ * production on November 30, 2026, and Chris approved freezing it on 2026-12-03. 1.3
+ * was provisional until 1.4 superseded it. It went live on December 4, 2026, so its
+ * file is frozen as it stood then, with AECI-2382's in-place rename.
  */
-const PROVISIONAL: ReadonlySet<string> = new Set(['1.3']);
+const PROVISIONAL: ReadonlySet<string> = new Set(['1.4']);
 
 const FROZEN_SHA256: Readonly<Record<string, string>> = {
   '1.0': '4dadf22cd0b341bb6338479202979ae4df099a7d9d5b61f0aa10a6160147868d',
   '1.1': '98f381219dcf5f586ead12f94f09e73ea162632e1422765d6067404f55e0d2f4',
   '1.2': '9ea619a60fd8bcec07a456fe23def516f3610db30ad910954461b7529903056d',
+  '1.3': '2af75efa969560f9cd5dc0b870ca6f3adca1aca4bf7b46e01e166d02d482d7fd',
 };
 
 /** A git conflict: a line opening with seven `<` closed by a later one with seven `>`. */

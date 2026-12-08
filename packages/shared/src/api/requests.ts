@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { IsoCountryCodeSchema } from '../countries';
 import { foundViaFields } from './found-via';
 import { HttpsUrlSchema } from './https-url';
+import { isHttpUrl } from './https-url-rule';
 
 /**
  * Vendor-request contracts (AECI-128): the claim & correction submission forms
@@ -70,9 +71,16 @@ export const CorrectionFormSchema = z.object({
     .trim()
     .min(20, 'Describe the correction in at least 20 characters.')
     .max(2000, 'Keep the correction under 2000 characters.'),
+  // AECI-2414: http or https only. A `javascript:` or `data:` URL is never a real
+  // source, and an operator screen could render it as a link.
   source_url: z.union([
     z.literal(''),
-    z.string().trim().url('Enter a valid URL (including https://).').max(500),
+    z
+      .string()
+      .trim()
+      .url('Enter a valid URL (including https://).')
+      .max(500)
+      .refine(isHttpUrl, 'Enter a link that starts with http:// or https://.'),
   ]),
   submitter_email: z
     .string()

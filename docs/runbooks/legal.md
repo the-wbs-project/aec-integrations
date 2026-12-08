@@ -202,7 +202,7 @@ at our size. What to do about the gap is a decision for Chris and counsel, track
 bullets used to say single-use links "stop working within days". Since Privacy Policy 1.1 (legal
 branch 6, AECI-1363, 2026-11-18) they name three links and their lifetimes: "A sign-in link stops
 working within a day, a confirmation link after 7 days, and a seat invite 14 days after it was last
-sent." Since AECI-2428 (2026-12-07, ruling 91) the sentence also says a claim invitation link "stops working after 30 days, or once it is used or cancelled", and does not call it single-use. The lifetimes behind that sentence:
+sent." Since AECI-2428 (2026-12-07, ruling 92) the sentence also says a claim invitation link "stops working after 30 days, or once it is used or cancelled", and does not call it single-use. The lifetimes behind that sentence:
 
 | Link | Lifetime | Source |
 |---|---|---|

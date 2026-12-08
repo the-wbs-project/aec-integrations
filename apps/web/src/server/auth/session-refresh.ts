@@ -49,7 +49,7 @@ import { createServerClient } from '@supabase/ssr';
 import type { CookieOptions } from '@supabase/ssr';
 import { parse, serialize } from 'hono/utils/cookie';
 
-import { toHonoCookieOptions } from './supabase-server-client';
+import { sessionCookieOptions, toHonoCookieOptions } from './supabase-server-client';
 
 /** The only env fields this module reads. */
 export interface SessionRefreshEnv {
@@ -139,6 +139,7 @@ export async function refreshSessionCookies(
           if (!abandoned) writes.push(...cookies);
         },
       },
+      cookieOptions: sessionCookieOptions(request.url),
       ...(deps.fetch ? { global: { fetch: deps.fetch } } : {}),
     });
     // `getSession()` refreshes only inside the SDK's expiry margin; a fresh

@@ -45,7 +45,7 @@ We already know who we invited. When an admin has checked the address and the co
 
 ## Amendment 2026-12-07 (AECI-2428): who may be emailed, opt-outs, erase
 
-The legal agent's ruling and Chris's three rules the same day added these decisions (`docs/LEGAL_COUNSEL_RECORD.md` ruling 91).
+The legal agent's ruling and Chris's three rules the same day added these decisions (`docs/LEGAL_COUNSEL_RECORD.md` ruling 92).
 
 1. **Every offer records its basis.** `claim_offers.basis` is required: `us`, `group_b` or `contacted` (Zod only, no CHECK). The form asks "Why may we email this address?" and has no default. No choice, no link. The audit row carries the basis. The rules for each basis, and the country table, are in `docs/runbooks/claim-offers.md`. The table is operator policy and the code does not read a country.
 2. **The create refuses an opted-out address.** `findEmailOptOuts` (`apps/api/src/lib/email-opt-outs.ts`) reads four stores: `email_opt_outs`, `mailing_list.unsubscribed_at`, the account's `notification_preferences.marketing_muted_at` and `notification_delivery_events` with `event_type = 'complained'`. Any hit is `409 CLAIM_OFFER_OPTED_OUT` with `details.sources`. A sentinel in the create batch aborts when an `email_opt_outs` row appeared after the check.

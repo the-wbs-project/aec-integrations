@@ -90,6 +90,63 @@ describe('datatool routes', () => {
     expect(ui.headers.get('Cache-Control')).toBe('no-store');
   });
 
+  // AECI-2422: a page on another site, or a sibling workers.dev Worker, must not
+  // be able to drive a copy on the operator's Access cookie.
+  it('refuses a cross-origin post before it reads anything, even with a valid token', async () => {
+    seedCatalog(production.raw);
+    const res = await app.fetch(
+      new Request('http://tool.local/api/copy', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          Authorization: 'Bearer ' + TOKEN,
+          Origin: 'https://other.thewbsproject.workers.dev',
+        },
+        body: JSON.stringify({ source: 'production', dest: 'staging', dryRun: true }),
+      }),
+      env,
+      CTX,
+    );
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+      'CROSS_SITE_REQUEST',
+    );
+  });
+
+  it('refuses a form-encoded post with 415 (AECI-2422)', async () => {
+    const res = await app.fetch(
+      new Request('http://tool.local/api/reindex', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          Authorization: 'Bearer ' + TOKEN,
+        },
+        body: 'target=staging',
+      }),
+      env,
+      CTX,
+    );
+    expect(res.status).toBe(415);
+  });
+
+  it('accepts a same-origin post from its own page (AECI-2422)', async () => {
+    seedCatalog(production.raw);
+    const res = await app.fetch(
+      new Request('http://tool.local/api/copy', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          Authorization: 'Bearer ' + TOKEN,
+          Origin: 'http://tool.local',
+        },
+        body: JSON.stringify({ source: 'production', dest: 'staging', dryRun: true }),
+      }),
+      env,
+      CTX,
+    );
+    expect(res.status).toBe(200);
+  });
+
   it('copy dry-run reports counts without writing (authed via tool token)', async () => {
     seedCatalog(production.raw);
     const res = await call(

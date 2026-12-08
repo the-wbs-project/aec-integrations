@@ -293,7 +293,11 @@ export class AuthService {
       const cfg = readSupabaseConfig();
       if (cfg) {
         const { createBrowserClient } = await import('@supabase/ssr');
-        this.client = createBrowserClient(cfg.url, cfg.anonKey);
+        // `Secure` over HTTPS, matching the server's cookie writes (AECI-2419).
+        // Off on http://localhost dev, where a `Secure` cookie is not stored.
+        this.client = createBrowserClient(cfg.url, cfg.anonKey, {
+          cookieOptions: { secure: globalThis.location?.protocol === 'https:' },
+        });
       } else {
         this.client = null;
       }
