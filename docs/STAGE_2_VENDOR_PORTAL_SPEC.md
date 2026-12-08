@@ -883,6 +883,288 @@ Handler: `apps/api/src/routes/vendor-product-create.ts`.
 
 **Tests.** `vendor-product-create.spec.ts` (the owner and member gates, the unowned `409`, every refused key, the strict taxonomy and no minted term, the batch and its audit row, the return race, the slug race, the duplicate warning against a product and an open proposal, the purge tags, the Algolia sync, no ownership message, and a promote naming the product that writes nothing), `vendor-product-create.registration.spec.ts` (the limiter after the guard), the authz matrix row, `vendor-product-create.component.spec.ts`.
 
+### 4.9 An integration moves to another product (AECI-2445, specified 2026-12-08)
+
+**Status: specified, not built.** Epic AECI-2445. Build issues anchor to the numbered subsections below. §4.9.14 maps them.
+
+**Legal impact:** text. Listing Accuracy Policy, "Who maintains an integration" and "Integrations a Sync Service delivers". §4.9.12 lists the steps.
+
+**Help impact:** text. Four vendor guide pages. §4.9.12 lists them, and AECI-2455 writes them.
+
+**What this section adds.** A **move** changes one of an integration's two products and keeps the record. The owner starts it from a wizard on the integration page. The wizard reads the record's state and shows the one lane that applies. AECi gets the same move in the admin console, for the cases the owner cannot make alone.
+
+**The first user is a Sync Service** (ruled 2026-12-08). A Sync Service owns the pairs it delivers and holds neither product (§4.7.7). Its move is the critical path of the build (§4.9.14). The case that prompted this section: Rivets Sync holds four claimed pairs on Procore Project Financials, each with eleven data flows, and should hold them on Procore. Checked in production on 2026-12-08: all four are in `connector_evidenced_pairs`, claimed, live, with no removal in force, and Rivets Sync has no pair on Procore.
+
+**Why.** Nobody can change the products of a record a vendor holds. The owner's edit has ten fields and the products are not among them (§4.5.6). On a pair the routing columns are not editable by any owner write. Promote refuses a claimed or vendor-created row in either table (§4.5.3, §4.7.3). Promote also refuses every direct integration whose source or target product belongs to an owned company, claimed or not (`REVIEW_APP_PROMOTE_API.md` §4a, `BLOCKED_OWNED_ENDPOINT_REASON`). So a record filed on the wrong product stays there, and the owner's only route is to retire it and type it in again. That loses the data flows, the links and every confirmation.
+
+**What it does not change.** No field edit rule, no contest rule, no retire rule and no removal rule changes. A row an Integration platform or an unclassified connector delivers cannot be moved in this build (§4.9.13). Promote's own endpoint re-point of an AECi-held row is unchanged.
+
+#### 4.9.1 Rulings
+
+Chris ruled these on 2026-12-08, on AECI-2445.
+
+1. **Confirmations follow the platform family.** The other company's confirmations stay when the old and new product are in one platform family (`STAGE_1_5_SPEC.md` §14.2). They are reset in every other case. The other company is told either way.
+2. **A move never creates a duplicate.** It is refused when the new pair already has a strong match (§4.7.2), or on a Sync Service row when anything blocks the new pair key (§4.7.7). The create form only warns. A move refuses, because a move that makes a duplicate leaves the catalog worse than before.
+3. **A change of company with the leaving company's statements attached goes to AECi.** The other company's own accept flow is deferred.
+4. **A Sync Service moves the pairs it delivers.** This narrows the first form of the ruling, which sent every connector-delivered record to AECi. A Sync Service may already add a pair between any two listed products with no review (§4.7.7, ruling 7 on AECI-2035), so a move gives it no new power. An Integration platform's row and an unclassified connector's row still go to AECi.
+5. **AECi can move any record promote refuses,** with a reason the vendor reads (§11d.2).
+6. **A change of company closes the private threads with the leaving company.** Chris asked for the most logical rule. The thread closes in the move's batch, as a retire and a claim delete already close theirs (`STAGE_2_ATTESTATIONS_SPEC.md` §15.10). Refusing the move while a thread is open was rejected: a thread has no deadline, so one unanswered message would block AECi for good. §4.9.9 has the mechanics, and they need no schema change.
+7. **No counsel read.** The legal verdict stays `text`.
+8. **A removal is never dodged by a move.** A row with an endpoint vendor's removal in force (§11e.2) cannot move, and no row can move onto a pair key with a removal in force.
+
+#### 4.9.2 What a move is, and who may start one
+
+- **A move replaces one endpoint product on one row.** On `integrations` that is `source_product_id` or `target_product_id`. On `connector_evidenced_pairs` it is `product_a_id` or `product_b_id`. The id, the owner, the connector, the other product, every content field, `claimed_at`, `origin` and the claims stay. The route finds the row as the claim and the edit do: `integrations` first, then the pair table.
+- **On `integrations` the side keeps its slot.** A claim's stored direction and each attestation's `vendor_a` / `vendor_b` source still name the same side (`STAGE_2_ATTESTATIONS_SPEC.md` §2.1).
+- **On a pair the two products are stored in id order** (`product_a_id < product_b_id`, a CHECK). A new product can sort to the other slot. The move then swaps A and B and reverses every value stored in the A/B frame: the row's `direction`, each claim's direction, and the proposed value of an open `direction` contest or data flow report. Promote's cross-table move does the same reversal (`frameReversed` in `routes/promote.ts`).
+- **The changed side** is the endpoint whose product is replaced. The **new product** must be promoted and not hidden, and must differ from the other endpoint and from the connector. These are the endpoint checks of the two creates (`apps/api/src/lib/integration-create.ts`, `lib/sync-service-pair-create.ts`).
+- **Same company.** A move is same-company when every vendor that holds the old product through `product_vendors` also holds the new one. Every other move is a **change of company**.
+- **In family.** A move is in-family when the old and new product are a platform and one of its modules, or two modules of one platform. The link is a `product_extensions` row of kind `module` (`STAGE_1_5_SPEC.md` §14.3).
+- **The owner starts a move.** The owner is the vendor in `built_by_vendor_id` (§4.5.1). A seat is the whole gate, as for the edit and the retire (decision 15).
+- **An endpoint owner** may change its own side to another product it holds, or the other side to any listed product.
+- **A Sync Service owner** holds neither endpoint, so it may change either side to any listed product. The row qualifies when its connector is a Sync Service (`isSyncService`) that the owner's vendor holds: a pair's `connector_product_id`, or an `integrations` row's `powered_by_product_id`. This is the gate of the owner's flow writes (`resolveOwnerFlowTarget`).
+- **An endpoint vendor that is not the owner cannot move the record.** It can ask AECi (§4.9.8). On a Sync Service pair it also keeps its removal and its reports (§11e).
+
+#### 4.9.3 The status check
+
+One function reads the row and the proposed move and returns these facts. The pre-check read, the move write and the AECi move all call it, so they cannot disagree. The pattern is `findPossibleDuplicates` (§4.7.2).
+
+| Fact | Read from | Why it matters |
+| --- | --- | --- |
+| `anchor` | `integrations` or `connector_evidenced_pairs` | Decides which columns and which duplicate rule apply |
+| `delivery` | `isConnectorPoweredEdge`, `isSyncService` | `direct`, `sync_service` or `other_connector` |
+| `caller_role` | `built_by_vendor_id`, `product_vendors` | `owner`, `endpoint` or neither |
+| `claimed` | `claimed_at` | An unclaimed row the caller owns is claimed in the move's batch |
+| `retired`, `vetoed` | `retired_at`, `vetoed_at` | No move while either is set (§4.6, ruling 8) |
+| `same_company` | `product_vendors` on the old and new product | Decides who else must agree |
+| `in_family` | `product_extensions`, kind `module` | Decides whether confirmations stay (ruling 1) |
+| `other_confirmations` | Live `attestations` on the row's claims whose `attested_by_vendor_id` is not the owner | What a reset would clear. Always zero on a connector-delivered row, where only the owner answers (`claim_owner_answers`) |
+| `open_contests` | Open `integration_field_challenges` on the row | Named in the outcome, and closed on a change of company |
+| `open_reports` | Open `sync_service_pair_contests` on the row | The same, on a Sync Service row |
+| `open_threads` | Open `claim_threads` on the row's claims | Closed on a change of company (ruling 6) |
+| `changed_side_links` | `integration_vendor_links` for the old product | Re-keyed or removed. A pair has none |
+| `duplicates` | On a direct row, `findPossibleDuplicates` on the new pair, less this row. On a Sync Service row, `findSyncServicePairBlock` on the new pair key, less this row | A match stops the move (ruling 2) |
+| `destination_vetoed` | A removal in force on the new pair key | Stops the move (ruling 8) |
+| `frame_reversed` | The id order of the new pair | The move swaps A and B (§4.9.2) |
+| `promote_writable` | Promote would still write the row | AECi fixes such a row in the review app (§4.9.9) |
+
+The three open counts are counts on the vendor read. They never name a value the caller cannot already see.
+
+#### 4.9.4 The five lanes
+
+The status check returns exactly one lane. Tests run in table order, and the first match decides.
+
+| Order | Lane | Test | Reason code | What happens |
+| --- | --- | --- | --- | --- |
+| 1 | 5. Stop | `retired` | `retired` | "Restore it first." The owner's restore is §4.6 |
+| 2 | 5. Stop | `vetoed` | `vetoed` | No move while a removal stands on this pair (§11e.2) |
+| 3 | 5. Stop | `destination_vetoed` | `destination_vetoed` | No move onto a pair a vendor removed |
+| 4 | 5. Stop | `duplicates` is not empty | `duplicate` | Links to each match. No move |
+| 5 | 4. Ask AECi | `delivery` is `other_connector` | `connector_delivered` | A request (§4.9.8) |
+| 6 | 4. Ask AECi | `caller_role` is `endpoint` | `not_owner` | A request (§4.9.8). The portal labels it "Report wrong product" |
+| 7 | 3. Needs the other company | `delivery` is `direct`, not `same_company`, and the leaving company has a live confirmation, an open contest it filed, or an open thread | `company_change` | A request (§4.9.8) in this build (ruling 3) |
+| 8 | 2. Move with changes | The move would clear or close something: `other_confirmations` > 0 and not `in_family`, or on a Sync Service row a change of company with an open contest or report the leaving company filed | `items_cleared` | The move, after the outcome lists each item |
+| 9 | 1. Clear | Everything else | none | The move |
+
+- **A Sync Service row never reaches lane 3.** An endpoint vendor makes no statement on such a row that a move would carry to a new product. It cannot confirm the flows (`STAGE_2_ATTESTATIONS_SPEC.md` §14.10), and the row takes no per-side links. Its open requests close with a notice, as a retire closes them, and it keeps its removal right on the new pair if it still holds a product there.
+- **A change of company with nothing attached is lane 1.** The leaving company has said nothing on the record. It is still told (§4.9.7).
+- **An in-family move with confirmations is lane 1.** The confirmations stay, and the outcome says so.
+- **An unclaimed row whose owner on file is the caller follows the same table.** The move's batch claims it first (§4.9.7). The portal names the action "Claim and move".
+- **An unclaimed row with no owner on file is `not_owner`.** The existing `owner` contest (§4.5.4) is still the way to be recorded as the owner.
+- **The four Rivets Sync pairs are lane 1.** Procore Project Financials is a module of Procore, both are held by Procore Technologies, and nothing blocks the new pairs.
+
+#### 4.9.5 What a move carries and what it changes
+
+**A direct row.**
+
+| Item | Same company, in family | Same company, not in family | Change of company |
+| --- | --- | --- | --- |
+| Id, owner, `claimed_at`, `origin`, every content field | Kept | Kept | Kept |
+| Claims (the data flows) | Kept | Kept | Kept |
+| The owner's own attestations | Kept | Kept | Kept |
+| Other vendors' attestations | Kept (ruling 1) | Retracted | Retracted |
+| Open contests | Kept | Kept | Those the leaving company filed close as `withdrawn`, event `closed_by_move` |
+| Open private threads | Kept | Kept | Those with the leaving company close (ruling 6, §4.9.9) |
+| Links on the unchanged side | Kept | Kept | Kept |
+| Links on the changed side | Re-keyed to the new product | Re-keyed to the new product | Deleted. They were the leaving company's statement |
+| A value hide or field lock on the row | Kept. Both are keyed by the row's id | Kept | Kept |
+
+**A Sync Service row.**
+
+| Item | Same company | Change of company |
+| --- | --- | --- |
+| Id, owner, connector, `claimed_at`, `origin`, the nine content fields | Kept | Kept |
+| Claims (the data flows) and the owner's answers on them | Kept. Directions are reversed when the frame is (§4.9.2) | Kept, on the same rule |
+| Open field contests and open reports | Kept. A `direction` value is reversed with the frame | Those the leaving company filed close as `withdrawn`, event `closed_by_move` |
+| A removal that has ended | Stays on the old pair key as history | The same |
+| A removal in force | The move is refused (ruling 8) | The same |
+
+**Both.**
+
+| Item | On a move |
+| --- | --- |
+| The old pair page URL | `301` to the new pair page |
+| `integration_count` | Recomputed for the product left and the product joined. The connector's count does not change |
+| "Maintained by" and the edit stamps | The §13.9 maintenance transfer and `vendor_edited_at`, as on any owner write |
+
+- **A retraction is the attestation's own retract.** It sets `retracted_at` and never deletes, so the timeline keeps it (`STAGE_2_ATTESTATIONS_SPEC.md` §2.1). Each one writes its audit row in the move's batch.
+- **Why the owner's own answers stay.** The owner made the move, so it stands behind the flows on the new pair.
+- **Why contests and threads stay on a same-company move.** Both name the two companies and a field or a flow. Neither names a product. The same companies still hold the record.
+- **The redirect is the one promote uses.** The move inserts an `integration_endpoint_moves` row keyed on the old pair's two slugs. The table serves both anchor tables. `resolveMovedPair` (`apps/api/src/lib/pair-redirect.ts`) then answers the `301`. No reader changes.
+- **The module page still shows the row.** After a move from a module to its platform, the module page lists the row in its "Through" group when the row's claims include data the module holds. A connector-delivered pair shows there as "Via {connector}" (`STAGE_1_5_SPEC.md` §14.8). The outcome step says so when it applies.
+
+#### 4.9.6 The pre-check read: `GET /api/vendor/integrations/:id/move-check`
+
+| Rule | Contract |
+| --- | --- |
+| Query | `from_product_id`, the endpoint to change, and `to_product_id`. With neither, the read answers the row's own facts only, for step 1 of the wizard |
+| Gate | `requireVendor()` only. Never a limiter, because it is a read |
+| Refusals | Unknown id, or a row the caller neither owns nor has an endpoint on: the same `404`. A `from_product_id` that is not an endpoint, or a `to_product_id` that is not a promoted, visible product: the same `404`. A new product equal to either endpoint or to the connector: `400` |
+| Response | `200 { lane, reason, status, outcome }`. `status` is §4.9.3. `outcome` is §4.9.5 for this move, as three lists: `kept`, `cleared`, `rekeyed` |
+| Cache | `private, no-store`. No audit row, no purge, no cache tag |
+| Shape | `packages/shared/src/api/`, documented in `API_CONTRACTS.md` §6.14 |
+
+It exposes nothing new. Every count it returns is of records on a row the caller already lists.
+
+#### 4.9.7 The move write: `POST /api/vendor/integrations/:id/move`
+
+One route serves both tables and both kinds of owner.
+
+| Rule | Contract |
+| --- | --- |
+| Gate | `requireVendor()` → `rateLimit('write')` → the status check in the handler. A seat is the whole gate |
+| Body | `from_product_id`, `to_product_id`, and `expected_lane` (1 or 2). `.strict()` |
+| Refusals | The read's `404` and `400`. Then, by lane: `409 INTEGRATION_RETIRED`, `409 INTEGRATION_VETOED` for either removal test, `409 INTEGRATION_MOVE_DUPLICATE` with the matches, `403 INTEGRATION_CONNECTOR_POWERED`, `403 INTEGRATION_NOT_OWNER`, `409 INTEGRATION_MOVE_NEEDS_AECI`. A lane 2 result when the body said 1: `409 INTEGRATION_MOVE_OUTCOME_CHANGED` with the new outcome, and nothing written |
+| Claim and move | On an unclaimed row whose owner on file is the caller, the batch first writes the claim exactly as §4.5.2 does, with its `integration.claimed` audit row |
+
+**One batch.**
+
+1. The guarded `UPDATE` of the product columns, with §13.9's maintenance transfer, `vendor_edited_at` and `updated_at`. On a pair it writes `product_a_id` and `product_b_id` in id order, and the reversed `direction` when the frame is reversed. It is keyed on the caller as owner, on `retired_at IS NULL` and `vetoed_at IS NULL`, and on both endpoints still being the ones read.
+2. `ownerWriteSentinel`, so a lost race writes nothing and answers `409 INTEGRATION_CHANGED_WHILE_SAVING`.
+3. A destination sentinel. On a direct row, no strong match on the new pair. On a Sync Service row, the create's three: the connector is still the caller's listed Sync Service, both endpoints are still listed, and nothing blocks the new pair key (`syncServicePairBlockWhere`, which covers a removal in force).
+4. On a reversed frame, the direction reversal on the row's claims and on each open `direction` contest or data flow report.
+5. The `integration_endpoint_moves` insert for the old pair, slugs in canonical order.
+6. One `integration.endpoint_moved` audit row. It is the action promote writes for a re-point. Here the actor is the seat. The entity type is `integration` or `connector_evidenced_pair`. `metadata` adds `source: 'vendor-portal'`, `lane`, `sameCompany`, `inFamily`, `frameReversed`, the count of confirmations reset, and on a pair `connectorPowered: true` and `anchor: 'evidenced_pair'`. Before and after carry both ids and both slugs.
+7. On a direct row that is not in family, one retraction and one audit row per other vendor's live attestation.
+8. On a direct row, the link re-key, or on a change of company the link deletes with their `integration.link_removed` audit rows.
+9. On a Sync Service row with a change of company, the close of each open contest and report the leaving company filed, with its workflow closure, audit row and `closed_by_move` notice.
+10. One `notification.sent` row per vendor of the product left, the product joined and the unchanged product, other than the owner, `metadata.kind: 'integration_move'`. It names both products and says what of that vendor's was kept or cleared. On a Sync Service row this is §4.7.7's rule that both product vendors are told.
+11. `integrationCountRecomputeStmt` for the product left and the product joined.
+
+**After commit.** The by-id Algolia sync of the row, the products and their vendors, behind `dispatchHook` (`syncOwnerWriteSearch`). Purge `pair:` for the old and the new pair, the `product:` tag of each product named, the connector's `product:` tag on a delivered row, the platform and sibling tags §14.12 names when a module is involved, `vendor:{owner}`, `index:products`, `taxonomy` and `sitemap`. Queue the old and new pair URLs and the product URLs for re-crawl, on the create's entitlement rule (§4.7.1). Send the ownership record for every owned vendor the audit rows touch, reason `vendor_edit`, the owner's `deliveredPairs[]` included (`REVIEW_APP_PROMOTE_API.md` §4d).
+
+**Freshness.** The `updated_at` bump moves the endpoint vendors' `integrations` cursor and the owner's owned-rows cursor (`STAGE_2_REALTIME_SPEC.md` §2.2). The build issue confirms a company that left the pair also sees the change, since `ownedEndpointJoin` no longer matches it. On a pair that company's only signal is its notification, as for a pair retire (§4.6.2).
+
+Wire shape and error table: `API_CONTRACTS.md` §6.14. The batch builder is shared with §4.9.9.
+
+#### 4.9.8 The request to AECi
+
+A vendor asks AECi to make a move it cannot make itself. One table and one queue serve lane 3, lane 4 and "Report wrong product".
+
+**Why a new table.** A contest cannot name the products, because the `field` CHECK on `integration_field_challenges` cannot change (§11e). `product_requests` (§4.7.6) asks for a new product and carries no integration. A new table is a plain `CREATE TABLE`, with no recreate.
+
+| Column | Rule |
+| --- | --- |
+| `id` | uuid |
+| `integration_id` | The row's id, in either table. No foreign key, as on `integration_endpoint_moves`, so the request outlives a deleted row |
+| `vendor_id`, `profile_id` | The asking vendor and seat. `profile_id` is `SET NULL` and nulled by account erasure |
+| `from_product_id`, `to_product_id` | The side to change and the new product |
+| `reason_code` | `company_change`, `connector_delivered` or `not_owner`, from the status check and never from the body |
+| `note` | Optional, at most 2,000 |
+| `status` | `open`, `moved`, `declined`, `withdrawn` or `closed`. Validated by Zod, with no CHECK |
+| `decision_reason`, `decided_by`, `decided_at` | AECi's answer. The reason is required on a decline and is shown to the vendor |
+
+- **Routes.** `POST /api/vendor/integrations/:id/move-requests` and `POST /api/vendor/move-requests/:id/withdraw`. Each has `requireVendor()` and `rateLimit('write')`.
+- **Refusals.** The read's `404` and `400`. `409 INTEGRATION_MOVE_NOT_NEEDED` when the status check says the caller can move the row itself. `409 INTEGRATION_MOVE_REQUEST_EXISTS` for a second open request by the same vendor on the same row, backed by a partial unique index.
+- **One batch.** The insert, the `integration.move_request.submitted` audit row and its workflow transition. A decision and a withdraw each write their own audit row and transition in the batch of the change.
+- **Retire closes it.** A retire of the row sets every open request on it to `closed` in the retire batch, beside the contest closes (§4.6.1).
+- **AECi is told** by the email an AECi-routed contest sends (§11b.8). The vendor reads the request and its state in Messages, and hears back on either decision.
+- **The owner is told when another vendor asks.** A `not_owner` request on a claimed row writes one notice to the owner. It names the two products and never the note.
+
+#### 4.9.9 The AECi move
+
+`POST /api/admin/integrations/:id/move`. It is an AECi override (§11d.1) and follows the reason rule (§11d.2): a required reason the vendor reads, an optional internal note, and `metadata.reasonVisibility = 'vendor'` on the audit row.
+
+| Rule | Contract |
+| --- | --- |
+| Which rows | Any row, in either table, that promote refuses: claimed, vendor-created, or a direct row with an endpoint whose company is owned. A row promote still writes is `409 INTEGRATION_MOVE_PROMOTE_WRITABLE`. Its fix belongs in the review app, or the next promote would undo the move. An unclaimed Sync Service pair AECi seeded is such a row (`REVIEW_APP_PROMOTE_API.md` §4a) |
+| Lanes | The status check runs with the admin as caller. The four stops still stop the move. `connector_delivered` still stops it in this build (§4.9.13). `not_owner` and `company_change` do not |
+| Confirmations | §4.9.5's rule, unchanged. The owner's stay. Other vendors' stay only in family |
+| Change of company | The batch retracts the leaving company's live attestations, closes the open contests and reports it filed as `withdrawn` with a `closed_by_move` notice, deletes its links on the changed side, and closes its private threads |
+| Batch | The builder of §4.9.7. The audit row's actor is the admin and `metadata.source` is `admin` |
+| Who is told | The owner gets an `aeci_override` notice, event `integration_moved`, with the reason. Every other endpoint vendor of the old and new pair gets the generic `integration_move` notice |
+| Mirror | The ownership record is re-sent with reason `admin_edit` |
+
+**Closing a thread (ruling 6).** Each open thread on the row's claims whose other company is the leaving one closes in the move's batch. It uses the path a deleted claim uses (`STAGE_2_ATTESTATIONS_SPEC.md` §15.10): reason `claim_removed`, `claim_id` set to null, a `thread.closed` audit row, and a close notice to both companies. The audit row and the notice add `metadata.cause = 'integration_moved'`, the way the connector flip marks its cause on `not_attestable`. That path was chosen for three reasons. The close reasons are a CHECK on `claim_threads`, so a new reason is a table recreate (`docs/migrations.md` §0). The leaving company no longer holds a product on the row, and this path already lets both companies read a closed thread by its id. A null `claim_id` also keeps the thread off the claim, which now sits between two other companies. The portal reads the cause and says "This integration moved to another product", not that the data was removed. A thread with the company that stays is untouched.
+
+**The queue.** Move requests are a section of `/admin/requests`. It follows the one decision pattern (`ADMIN_PANEL_SPEC.md` §5.17a): the openers are "Move it" and "Decline", every decision confirms, and a decline needs a reason. An accept runs the move and sets the request `moved` in one batch. A request whose row no longer has the endpoints it was filed against answers `409 INTEGRATION_MOVE_REQUEST_STALE`. The section's count joins the Operations badge (`ADMIN_PANEL_SPEC.md` §5.0c). An admin can also start a move with no request, from the integration's admin row, through the shared danger form (`ADMIN_PANEL_SPEC.md` §5.0d).
+
+The admin contract is written into `ADMIN_PANEL_SPEC.md` by the build issue. The operator steps go in `docs/runbooks/catalog.md`.
+
+#### 4.9.10 The wizard
+
+"Change product" sits in the Settings section of the integration page, above Retire. It is there on the endpoint owner's page (§6.17.7) and on the owned row's page a Sync Service uses (§6.17.12). An endpoint vendor that is not the owner sees "Report wrong product" there. Both open one dialog with four steps.
+
+| Step | What it shows | Source |
+| --- | --- | --- |
+| 1. Pick | The two products as cards. The vendor picks the one to change, then searches for the new product with `aec-product-combobox`. A Sync Service's own product is left out of the search, as on its create form | The read with no products named |
+| 2. Status check | A plain checklist of what was found: who holds it, how many data flows, what the other company has confirmed, open requests and conversations, links, any removal, and any integration already on the new pair | `status` |
+| 3. Outcome | The one lane. For lanes 1 and 2: three lists, "Stays", "Is cleared" and "Moves to the new product", and the line that the old page address will send readers to the new one. For lanes 3 and 4: why AECi is needed, and an optional note. For lane 5: the reason, with a link to the existing record or to Restore | `lane`, `reason`, `outcome` |
+| 4. Confirm | Before and after, as two pair lines. One button: "Move it", "Claim and move" or "Send request" | The same read |
+
+- **The vendor never chooses a lane.** Steps 2 to 4 render from the read. The client holds no lane logic.
+- **A refused save re-renders step 3.** `409 INTEGRATION_MOVE_OUTCOME_CHANGED` and every lane refusal carry the new result, so the dialog shows what changed and never a generic error.
+- **After a move** the dialog shows the receipt, with a link to the integration and to its new public page. When the owner has other rows on the product it just left, the receipt lists them under "Move another from {product}", each opening the wizard on that row with the same new product picked. Four pairs are then four short passes. A bulk move is out of scope (§4.9.13).
+- **Built in two parts.** AECI-2453 ships lanes 1, 2 and 5, which is all a Sync Service's same-company move needs. Until AECI-2456 ships, lanes 3 and 4 end in a sentence that says to email support, and "Report wrong product" is absent. AECI-2456 replaces that with the request, shows an open request on the page with a Withdraw action, and closes the wizard while one is open.
+- **Plain words** (§6.17.8). The screen says "confirmed" and "the company that makes the other product". It never says attestation, lane, claim, pair key or endpoint.
+- **Accessibility** (§6.17.9). The dialog traps focus, each step change is announced through one live region, and focus returns to the trigger on close.
+- **Same behavior.** The dialog uses the confirm pattern the page's other dialogs use. A difference goes to Chris (`DESIGN.md` "The Same-Behavior Rule").
+
+#### 4.9.11 The review app
+
+The review app keeps a copy of every record an owned company holds, and of the pairs an owned Sync Service delivers (ADR 0044, `deliveredPairs[]`). A move changes that copy's two products.
+
+- **The live app sends the record, as for any owner write.** No new message, queue or reason is added. The move enqueues the existing ownership sync for each owned vendor the audit rows touch.
+- **We do not know whether the receiver replaces the two products of a record it already holds,** in `integrations[]` or in `deliveredPairs[]`. AECI-2451 checks both and fixes them in the review repo. If the record needs a new field, the contract change lands in `REVIEW_APP_PROMOTE_API.md` §4d first.
+- **Promote needs no change.** The moved row is vendor-held or has an owned endpoint, so promote already refuses it. A curated record for the new pair under a new id is skipped as `VENDOR_OWNED_TWIN`, by the twin guard of each table (§4.7.3, `REVIEW_APP_PROMOTE_API.md` §4c).
+- **The upstream record still names the old pair until AECI-2451 lands.** Promote refuses that record's writes, so it cannot re-create the old row. The review app's own lists are wrong until then.
+
+#### 4.9.12 Legal impact and help impact
+
+**Legal: text.** The Listing Accuracy Policy, "Who maintains an integration", says the owner maintains the integration's details and may retire it. It must also say three things. The owner may move an integration to another product, and the old address sends readers on. The other company's confirmations stay when both products belong to one platform and are cleared otherwise, and that company is told. AECi may move an integration a vendor maintains, with a reason the vendor reads. "Integrations a Sync Service delivers" must say a Sync Service may move a pair it delivers, that the vendors of both products are told, and that a removal blocks a move from and onto its pair. Rulings 1, 4 and 5 are positions the page does not take today. Chris ruled them on 2026-12-08 and ruled that no counsel read is needed (ruling 7), so the verdict is `text` and not `decision`. AECI-2450 carries the text and the `STAGE_1_SPEC.md` §27.2 steps. No move write merges before that text.
+
+**Help: text.** AECI-2455 writes it. `vendors/owning-an-integration.md` gains "Move it to another product", and its "If AEC Integrations changes something you hold" section lists the move. `vendors/connector-vendors.md` covers the Sync Service's move and the removal rule. `vendors/confirming-integration-data.md` says when a move clears a confirmation. `vendors/requesting-changes-and-appeals.md` says what happens to an open request. The text lands with the code that makes each page wrong, and `HELP_IMPACT_REVIEW.md` §3 gains the new files.
+
+#### 4.9.13 Out of scope and open questions
+
+**Out of scope in this build.**
+
+- The other company's own accept of a lane 3 move. AECi decides those (ruling 3).
+- Moving a row an Integration platform or an unclassified connector delivers, by anyone. Its owner cannot edit its routing (§4.5.6) and has no create route (§4.7.1). A request for one is answered by hand: AECi fixes an unclaimed one upstream, and declines a claimed one with the reason.
+- Changing a row's connector. A move changes an endpoint only.
+- A bulk move of every row on one product. The receipt's "Move another" list covers the small counts we have.
+- Merging two integrations on one pair. Lane 5 links to the existing record and stops.
+- A prompt on "Add an integration" that asks whether a module's integration belongs on the platform. It is AECI-2454.
+
+**Assumed until Chris rules otherwise.** A claimed record that an Integration platform delivers cannot be moved by anyone after this build. The draft accepts that until a vendor asks. AECi's answer to such a request is to decline it with the reason.
+
+#### 4.9.14 Issue map
+
+| Issue | Scope | Sections | Path |
+| --- | --- | --- | --- |
+| AECI-2446 | This spec | §4.9 | Critical |
+| AECI-2447 | The status check, the lanes and the pre-check read | §4.9.3, §4.9.4, §4.9.6 | Critical |
+| AECI-2448 | The owner's move write, on both tables, and claim and move | §4.9.5, §4.9.7 | Critical |
+| AECI-2450 | The legal text (project Legal) | §4.9.12 | Critical |
+| AECI-2453 | The wizard, lanes 1, 2 and 5 | §4.9.10 | Critical |
+| AECI-2455 | The help pages | §4.9.12 | Critical |
+| AECI-2451 | `REVIEW - ` the ownership receiver follows a moved record | §4.9.11 | Before the first production move |
+| AECI-2449 | The request to AECi | §4.9.8 | Second |
+| AECI-2452 | The AECi move and the request queue | §4.9.9 | Second |
+| AECI-2456 | The wizard's request steps and "Report wrong product" | §4.9.10, §4.9.8 | Second |
+
+**Order.** The critical path is what a Sync Service needs to move its own pairs: AECI-2446, then AECI-2447, then AECI-2448 with AECI-2450, then AECI-2453 with AECI-2455. AECI-2451 runs beside it. The second path follows: AECI-2449, then AECI-2452 and AECI-2456.
+
 ---
 
 ## 5. Admin claim-review surface (AECI-521)
