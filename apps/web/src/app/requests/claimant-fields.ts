@@ -25,6 +25,10 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
  *
  * `idPrefix` keeps the ids unique when two forms could share a page. The claim page
  * and drawer keep the shipped `claim` prefix, so `#claim-name` and friends are unchanged.
+ *
+ * The field errors are not `role="alert"` (AECI-1859): a press reveals them together,
+ * and a screen reader would speak only the last. The host focuses the first bad field
+ * after the render, and that field's `aria-describedby` reads its error.
  */
 @Component({
   selector: 'aec-claimant-fields',
@@ -52,7 +56,6 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         <p
           [id]="idPrefix() + '-name-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.name.error"
         >
           Your name is required.
@@ -81,7 +84,6 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         <p
           [id]="idPrefix() + '-title-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.title.error"
         >
           Your title is required.
@@ -125,7 +127,6 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         <p
           [id]="idPrefix() + '-linkedin-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.linkedin.error"
         >
           Enter a LinkedIn profile URL, starting with https://www.linkedin.com/in/
@@ -167,12 +168,7 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         }
       </div>
       @if (showError(email())) {
-        <p
-          [id]="idPrefix() + '-email-error'"
-          [class]="errorClass"
-          role="alert"
-          i18n="@@requests.email.invalid"
-        >
+        <p [id]="idPrefix() + '-email-error'" [class]="errorClass" i18n="@@requests.email.invalid">
           Enter a valid email address.
         </p>
       }
@@ -199,7 +195,6 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         <p
           [id]="idPrefix() + '-legal-name-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.legalName.error"
         >
           The company's legal name is required.

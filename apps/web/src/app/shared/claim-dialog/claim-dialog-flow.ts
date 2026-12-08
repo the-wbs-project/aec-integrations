@@ -465,7 +465,6 @@ interface ClaimDialogModel {
                         <p
                           id="claim-dialog-listing-name-error"
                           [class]="errorClass"
-                          role="alert"
                           i18n="@@claimDialog.you.listingName.error"
                         >
                           Enter the product or company name.
@@ -497,7 +496,6 @@ interface ClaimDialogModel {
                         <p
                           id="claim-dialog-website-error"
                           [class]="errorClass"
-                          role="alert"
                           i18n="@@claimDialog.you.website.error"
                         >
                           Enter the website, starting with https://
@@ -574,7 +572,6 @@ interface ClaimDialogModel {
                     <p
                       id="claim-dialog-comments-error"
                       [class]="errorClass"
-                      role="alert"
                       i18n="@@requests.claim.body.error"
                     >
                       Keep this under 2,000 characters.
@@ -988,6 +985,10 @@ export class ClaimDialogFlow implements OnInit {
    * Touch the step's fields, so their messages show, and check them against the active
    * shared schema synchronously: the form's own schema validation may still be pending
    * when Continue is pressed. On any error, focus the first bad control and stay.
+   *
+   * AECI-1859: the field errors are not `role="alert"`, because a screen reader speaks
+   * only the last of several that appear at once. Focus moves after the render, once
+   * the control's `aria-describedby` names its error, so the focus reads it.
    */
   private checkFields(fields: StepField[]): boolean {
     for (const [, , field] of fields) field().markAsTouched();
@@ -998,7 +999,9 @@ export class ClaimDialogFlow implements OnInit {
     );
     const bad = fields.find(([key]) => badKeys.has(key));
     if (!bad) return true;
-    this.document.getElementById(bad[1])?.focus();
+    afterNextRender(() => this.document.getElementById(bad[1])?.focus(), {
+      injector: this.injector,
+    });
     return false;
   }
 

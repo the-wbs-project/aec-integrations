@@ -204,9 +204,61 @@ describe('RequestForm', () => {
     fixture.detectChanges();
 
     expect(api.submitCorrection).not.toHaveBeenCalled();
-    expect(el.querySelector('#correction-body-error')?.getAttribute('role')).toBe('alert');
+    expect(el.querySelector('#correction-body-error')).not.toBeNull();
     expect(el.querySelector('#correction-email-error')).not.toBeNull();
     expect(document.activeElement?.id).toBe('correction-body');
+    httpMock.verify();
+  });
+
+  // AECI-1859: a press reveals both errors at once. Neither is an alert, so a screen
+  // reader does not speak the email error while focus is on the body. The focused
+  // field's aria-describedby names its own error, so the focus reads it.
+  it('reveals several correction errors as plain text and reads the focused one by aria-describedby', async () => {
+    const { fixture, el, httpMock } = setup('product', 'correction');
+    await settle();
+    fixture.detectChanges();
+    // What a screen reader reads is the description at the moment focus lands.
+    let describedAtFocus: string | null = null;
+    el.addEventListener('focusin', (e) => {
+      describedAtFocus = (e.target as HTMLElement).getAttribute('aria-describedby');
+    });
+
+    el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    fixture.detectChanges();
+
+    expect(describedAtFocus).toBe('correction-body-hint correction-body-error');
+    const bodyError = el.querySelector('#correction-body-error');
+    const emailError = el.querySelector('#correction-email-error');
+    expect(bodyError).not.toBeNull();
+    expect(emailError).not.toBeNull();
+    expect(el.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.id).toBe('correction-body');
+    expect(focused.getAttribute('aria-invalid')).toBe('true');
+    expect(focused.getAttribute('aria-describedby')?.split(' ')).toContain('correction-body-error');
+    expect(el.querySelector('#correction-email')?.getAttribute('aria-describedby')).toBe(
+      'correction-email-error',
+    );
+    httpMock.verify();
+  });
+
+  it('keeps a failed send as the one alert', async () => {
+    const { fixture, el, api, httpMock } = setup('product', 'correction');
+    api.submitCorrection.mockRejectedValue(new Error('boom'));
+    type(fixture, '#correction-body', 'The founding year is wrong, it should read 2009.');
+    type(fixture, '#correction-email', 'reporter@example.com');
+    await settle();
+    fixture.detectChanges();
+
+    el.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    fixture.detectChanges();
+
+    const alerts = el.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain('Something went wrong');
+    expect(alerts[0].id).toBe('');
     httpMock.verify();
   });
 
@@ -225,7 +277,11 @@ describe('RequestForm', () => {
 
     expect(api.submitClaim).not.toHaveBeenCalled();
     expect(el.querySelector('#claim-title-error')).not.toBeNull();
+    expect(el.querySelector('#claim-email-error')).not.toBeNull();
     expect(document.activeElement?.id).toBe('claim-title');
+    // AECI-1859: the errors are plain text; the focused field's description reads its own.
+    expect(document.activeElement?.getAttribute('aria-describedby')).toBe('claim-title-error');
+    expect(el.querySelectorAll('[role="alert"]')).toHaveLength(0);
     httpMock.verify();
   });
 
@@ -268,7 +324,8 @@ describe('RequestForm', () => {
 
     const error = el.querySelector('#correction-body-error');
     expect(error).not.toBeNull();
-    expect(error?.getAttribute('role')).toBe('alert');
+    // AECI-1859: a field error is not an alert.
+    expect(error?.getAttribute('role')).toBeNull();
     httpMock.verify();
   });
 
@@ -562,7 +619,7 @@ describe('RequestForm', () => {
 
       const error = el.querySelector('#claim-linkedin-error');
       expect(error).not.toBeNull();
-      expect(error?.getAttribute('role')).toBe('alert');
+      expect(error?.getAttribute('role')).toBeNull();
       expect(el.querySelector('#claim-linkedin')?.getAttribute('aria-describedby')).toBe(
         'claim-linkedin-hint claim-linkedin-error',
       );

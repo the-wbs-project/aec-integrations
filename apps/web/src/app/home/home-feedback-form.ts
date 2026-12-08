@@ -56,6 +56,11 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * referrer ride the body via `buildAttribution`; geo is enriched server-side on
  * trusted headers by the SSR proxy. Emits `done` on a successful submit so the
  * host dialog can close.
+ *
+ * The two field errors are not `role="alert"` (AECI-1859). The email one appeared on
+ * the first keystroke and cut into the typing. The "at least one" one appeared when the
+ * visitor left a box, so it spoke while they were on the next field. Each control's
+ * `aria-describedby` reads its error, and the send failure stays the one alert.
  */
 @Component({
   selector: 'aec-home-feedback-form',
@@ -115,7 +120,6 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
           <p
             id="home-feedback-fields-error"
             [class]="'-mt-2 ' + errorClass"
-            role="alert"
             i18n="@@home.feedback.fields.error"
           >
             Add at least one feature or tool.
@@ -143,7 +147,6 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             <p
               id="home-feedback-email-error"
               [class]="errorClass"
-              role="alert"
               i18n="@@home.feedback.email.error"
             >
               Enter a valid email address.

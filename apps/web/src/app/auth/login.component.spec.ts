@@ -227,13 +227,22 @@ describe('LoginPage', () => {
 
     const button = el.querySelector('button[type="submit"]') as HTMLButtonElement;
     expect(button.disabled).toBe(false);
+    // What a screen reader reads is the description at the moment focus lands.
+    let describedAtFocus: string | null = null;
+    el.addEventListener('focusin', (e) => {
+      describedAtFocus = (e.target as HTMLElement).getAttribute('aria-describedby');
+    });
 
     button.click();
     await settle();
     fixture.detectChanges();
+    expect(describedAtFocus).toBe('login-email-error');
     expect(auth.sendMagicLink).not.toHaveBeenCalled();
     expect(el.querySelector('#login-email-error')).not.toBeNull();
     expect(document.activeElement).toBe(el.querySelector('#login-email'));
+    // AECI-1859: focus lands once the error is wired, so the focus reads it.
+    expect(document.activeElement?.getAttribute('aria-describedby')).toBe('login-email-error');
+    expect(el.querySelectorAll('[role="alert"]')).toHaveLength(0);
   });
 
   it('surfaces the email error once the field is touched', async () => {
@@ -244,7 +253,11 @@ describe('LoginPage', () => {
 
     const error = el.querySelector('#login-email-error');
     expect(error).not.toBeNull();
-    expect(error?.getAttribute('role')).toBe('alert');
+    // AECI-1859: a field error is not an alert. The field's description reads it.
+    expect(error?.getAttribute('role')).toBeNull();
+    expect(el.querySelector('#login-email')?.getAttribute('aria-describedby')).toBe(
+      'login-email-error',
+    );
   });
 
   it('sends the magic link with the validated return path and shows the confirmation', async () => {

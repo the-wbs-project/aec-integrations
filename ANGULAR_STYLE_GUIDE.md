@@ -247,12 +247,20 @@ maxDate(p.incidentDate, today);   // pass `today` in; don't call new Date() at r
 **i18n — Zod = logic, `$localize` = copy.** The shared Zod schemas are framework-agnostic and can't hold `$localize` strings, so **never render `error.message`** from a schema error. Show localized copy in the template, keyed off field validity / error kind:
 
 ```html
+<input
+  id="email"
+  [formField]="form.email"
+  [attr.aria-invalid]="form.email().touched() && form.email().invalid() ? 'true' : null"
+  [attr.aria-describedby]="form.email().touched() && form.email().getError('standardSchema') ? 'email-error' : null"
+/>
 @if (form.email().touched() && form.email().getError('standardSchema')) {
-  <p role="alert" i18n="@@requests.email.invalid">Enter a valid email address.</p>
+  <p id="email-error" [class]="errorClass" i18n="@@requests.email.invalid">Enter a valid email address.</p>
 }
 ```
 
-**Accessibility.** Associate `<label for>` with the control `id`; set `[attr.aria-invalid]` when touched+invalid; point `aria-describedby` at the error element; give error text `role="alert"`. Error text uses `text-(--text-primary)` (AA-contrast), not color alone. Reference: `request-form.html`.
+**Accessibility.** Associate `<label for>` with the control `id`; set `[attr.aria-invalid]` when touched+invalid; point `aria-describedby` at the error element. The error uses the shared recipe (`FIELD_ERROR_CLASS`), not colour alone. Reference: `requests/request-form-body.html`.
+
+**Field errors are not alerts (AECI-1859).** A submit reveals every field error at once. When each is `role="alert"`, a screen reader speaks only the last, so it names a field the visitor is not on. So a field error carries no `role="alert"` and no live region. On a submit with bad answers, focus the first invalid field, top to bottom, after the render (`afterNextRender`), so its `aria-describedby` already names the error and the focus reads it. Use `submit(form, { onInvalid, action })` with `focusBoundControl()` or the control's id. A submit-level notice stays `role="alert"`: one message about the whole submit, such as a server failure. A server refusal of one field shows that field's error and moves focus to it, as a submit does. An error that appears on its own, with no submit, keeps a live announcement only where nothing else would tell the visitor. The Vendor Terms box is the one case: it unticks itself when the policy versions change (`requests/vendor-terms-box.ts`).
 
 **SSR.** Forms render visitor-neutral and empty on the server; any `validateHttp` check skips its request for blank/invalid values so no HTTP fires during SSR. Submission (`HttpClient.post`) runs only on user action, post-hydration.
 
