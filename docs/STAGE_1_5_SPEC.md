@@ -2701,6 +2701,13 @@ is NOT NULL): Zapier and Workato are `on_hold` review-side, so their pages repor
 Whether an evidenced pair may name a connector with no `products` row is AECI-721's question, and
 it now applies to catalogues too.
 
+**Corrected 2026-12-08 (AECI-2439): the id is not the whole identity.** The review app re-keys a
+mapping when it deletes and re-creates one, and it pages deletions after every insert. Trimble
+AppXchange and Kroo Connector were blocked from 2026-09-15 by exactly that: the new row tripped the
+unique index on the stale one, a page earlier than its delete. Promote now replaces a same-catalogue
+mapping or surface on its natural key and reports it in `replaced[]`
+(`REVIEW_APP_PROMOTE_API.md` §3a). Stubs and pairs are never replaced.
+
 ### 13.11 What AECI-722 landed (2026-08-31)
 
 The first **reader** of the lane. §13.10 closed with "nothing renders it yet"; this is what

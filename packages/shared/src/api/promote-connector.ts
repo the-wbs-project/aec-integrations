@@ -30,9 +30,9 @@ import {
  * A catalogue is 3,573 stubs today and ~15k once Zapier lands (AECI-701); it cannot
  * be one transaction, and D1 has none to offer. One `promote_jobs` row protects one
  * commit, not N. So the only correctness property across pages is **whole-page
- * idempotence**: every statement the ingest emits is an upsert keyed on the review
- * record id, and a page re-sent with no review-side change in between emits zero
- * statements and writes no audit row.
+ * idempotence**: upserts use the review record id, and a page re-sent with no
+ * review-side change in between emits zero statements and writes no audit row.
+ * A re-created mapping or surface can also replace a stored row on its natural key.
  *
  * Two consequences the caller must design for, neither of them an error:
  *   - **References may dangle, and that is reported rather than fatal.** A `pairs`
@@ -42,7 +42,8 @@ import {
  *     protocol does not require it.
  *   - **Absence never means deletion.** A row missing from a page is a row on a
  *     different page. Hard deletes are explicit ({@link PromoteConnectorPagePayload.deleted}),
- *     and stub/pair retirement is a `removedAt` tombstone riding the ordinary upsert.
+ *     except when a mapping or surface is replaced on its natural key. Stub/pair
+ *     retirement is a `removedAt` tombstone riding the ordinary upsert.
  *
  * ── ENUM DISCIPLINE, AND WHY IT IS A RULE ───────────────────────────────────
  * **Every field the DB CHECKs, this file `z.enum`s; every field this file leaves a
@@ -482,4 +483,31 @@ export interface PromoteConnectorPageResponse {
    *  sent. Never fatal; re-send later. Always inspect it: on a full-mirror sync a
    *  `status: 'complete'` with 200 skipped mappings looks identical to a clean run. */
   skipped: PromoteSkipped[];
+  /**
+   * Stored rows this page deleted because an incoming row of a DIFFERENT id claimed
+   * the same natural key in the same catalogue (AECI-2439). The review app re-keys a
+   * mapping when it deletes and re-creates it, and its delete may ride a later page;
+   * the review app's row is the truth for its own catalogue, so the incoming row wins
+   * and the stale one is named here. The incoming row counts as `updated`.
+   *
+   * Absent when nothing was replaced, and on every job that predates AECI-2439.
+   */
+  replaced?: PromoteConnectorReplaced[];
+}
+
+/**
+ * One stored row replaced on its natural key (AECI-2439). Only mappings and surfaces
+ * are ever replaced. Stubs and pairs are never hard-deleted review-side, and deleting
+ * one would cascade its mappings, pairs and reach claims, so a clash on theirs still
+ * fails the page.
+ */
+export interface PromoteConnectorReplaced {
+  entity: 'mapping' | 'surface';
+  /** The stored row this page deleted. */
+  id: string;
+  /** The incoming row that now holds the key. */
+  replacedBy: string;
+  /** The natural key, spelled out: `stubId` + `productId` (or `status` for a
+   *  stub-level decision) for a mapping, `surfaceRole` for a surface. */
+  key: { stubId?: string; productId?: string | null; status?: string; surfaceRole?: string };
 }

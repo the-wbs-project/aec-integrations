@@ -765,11 +765,14 @@ migration.
 A catalogue is far too large for one request, so it arrives paged, and **each page is an
 independent promote job**: its own `jobId`, its own `202`, its own poll, its own atomic
 commit. There is deliberately **no atomicity across pages** — one job ledger protects one
-commit. What makes that safe is that every write is an upsert keyed on *your* record id, so:
+commit. Upserts use *your* record id, and natural-key replacement handles re-created mappings
+and surfaces. This means:
 
 - re-sending a page is harmless, and a page re-sent with nothing changed writes **nothing**;
 - a half-finished catalogue sync is always safe to simply re-run from page one;
 - **order does not matter**, though sending stub pages before pair/mapping pages avoids skips.
+  That includes a re-created mapping or surface arriving pages before the delete of its stale
+  twin: since AECI-2439 the new row replaces the old one (see "Natural-key replacement" below).
 
 **Since AECI-892 (2026-09-14) a page that changes anything also purges edge cache — and the wire
 shape is unchanged.** §13.7's endpoint reach line is the first public surface reading these tables,
@@ -952,6 +955,35 @@ Deleting a claim cascades its attestations. An id that no longer exists writes n
 vendor-origin claim is refused and reported in `skipped[]`. A private thread on a deleted claim is
 detached and closed `claim_removed`, as on the product arm (AECI-1536).
 
+#### Natural-key replacement (AECI-2439)
+
+Your record id is the upsert key, but it is not your whole identity. A mapping is also unique on
+`(stubId, productId)`, a stub-level decision on `stubId`, and a surface on `surfaceRole` within its
+catalogue. You re-key a row when you delete it and re-create it. You page deletions after every
+insert, so the re-created row can arrive pages before the delete of the stale one.
+
+When an incoming mapping or surface takes a key held by a stored row of a **different id in the
+same catalogue**, AECi deletes the stored row in the same batch and writes yours. Your row is the
+truth for your catalogue. The incoming row counts as `updated`. The stored row is named in the
+response's `replaced[]` and in the page's audit row. Your later delete of that id is then a no-op
+that still counts in `deleted`.
+
+- **Not replaced:** a row this page already deletes, a row this page re-asserts in any form, and
+  any row in another catalogue. A page naming another catalogue's stub still fails on the unique
+  index.
+- **When your page still holds the key, your new row is skipped.** If the page re-asserts the
+  stored row and that row is skipped, or stays on the same key, your new row is reported in
+  `skipped[]` as `kind: "connector-mapping"`. Re-send it once the other row moves or is deleted.
+- **A replacement is verified at commit.** If another write moves the stored row between AECi's
+  plan and its commit, the whole page fails with `CONNECTOR_ROW_CHANGED_DURING_PROMOTE` and writes
+  nothing. Re-send it with a new `jobId`. So `replaced[]` never names a row the page did not
+  remove.
+- **Stubs and pairs are never replaced.** You never hard-delete them, and deleting one would
+  cascade its mappings, pairs and reach claims. A clash on `(catalog, slug)` or on a pair's stub
+  pair still fails the page.
+- **Claims are unchanged.** A second record id on a held identity is still skipped as
+  `kind: "claim"`.
+
 ### Response
 
 The poll returns a result carrying `kind: "connector"` — the discriminant that tells it from a
@@ -979,6 +1011,11 @@ product bundle's ID map:
 
 `unchanged` is the number worth watching: a steady-state re-sync should report it for
 everything, and that is the proof the page was a true no-op.
+
+**`replaced[]`** appears only when the page replaced a stored row on its natural key (see
+"Natural-key replacement" above). Each entry is
+`{ "entity": "mapping" | "surface", "id": "<stored id deleted>", "replacedBy": "<your id>", "key": { … } }`.
+The `key` holds `stubId` plus `productId` (or `status` for a stub-level decision), or `surfaceRole`.
 
 **Always inspect `skipped[]`.** On a full-mirror sync a `complete` job that dropped 200
 mappings looks identical to one that dropped none. The four structural connector kinds are
@@ -2454,6 +2491,7 @@ Synchronous rejections use the standard AECi envelope:
 | `CONTEST_CHANGED_DURING_PROMOTE` | A contest on an edge this bundle moves between `integrations` and `connector_evidenced_pairs` was filed, withdrawn or decided after AECi planned the move and before it committed (§3.4a, AECI-1110). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push re-anchors the contests as they now stand. |
 | `THREAD_CHANGED_DURING_PROMOTE` | A private thread on an edge this bundle moves into `connector_evidenced_pairs` or makes connector-powered in place, or on a claim this push or page deletes, opened or closed after AECi planned the batch and before it committed (§3.4a, §3a, AECI-1536, AECI-1541). The whole batch rolled back | Re-push (or re-send the page) with a **new `jobId`**. The re-push closes the threads as they now stand. |
 | `MODULE_LINK_CHANGED_DURING_PROMOTE` | The platform your `moduleOf` names became a module, or the product gained a module, after AECi planned the link and before it committed (AECI-2343, `STAGE_1_5_SPEC.md` §14.6). The nesting sentinel rolled the whole batch back | Re-push with a **new `jobId`**. The re-push refuses the link into `skipped[]` with `kind: "module"` |
+| `CONNECTOR_ROW_CHANGED_DURING_PROMOTE` | A connector mapping or surface your page replaces on its natural key was moved by another write after AECi planned the page and before it committed (AECI-2439). The replacement sentinel rolled the whole batch back | Re-send the page with a **new `jobId`**. It re-plans against the rows as they now stand |
 | `VENDOR_OWNED_TWIN_CREATED_DURING_PROMOTE` | A vendor created or claimed a strong-match twin of an integration this bundle was about to insert, de-route or update, after AECi planned the write and before it committed (§4c). The whole batch rolled back | Re-push with a **new `jobId`**. The re-push reports that edge as `VENDOR_OWNED_TWIN` in `skipped[]` and commits the rest, unless the edge is an UPDATE of a row that already matched the new vendor row, which the re-push writes (§4c). |
 | `INTERNAL_ERROR` | Unexpected server fault during the commit | Retry with a **new `jobId`**. The commit is a single atomic batch, so a failed job wrote nothing. Escalate if it repeats. |
 

@@ -23,6 +23,8 @@ import { ApiError } from '../errors';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { auditInsert, type BatchTuple } from './audit';
 import {
+  anyReplacedRowRemains,
+  isSentinelAbort,
   planConnectorCatalogPage,
   SKIP_CLAIM_DATA_OBJECT,
   SKIP_CLAIM_FOREIGN_PAIR,
@@ -30,6 +32,7 @@ import {
   SKIP_CLAIM_MISSING_PAIR,
   SKIP_CLAIM_VENDOR_ORIGIN,
   SKIP_CONNECTOR_UNPROMOTED,
+  SKIP_MAPPING_KEY_HELD,
   SKIP_MAPPING_PRODUCT_UNPROMOTED,
   SKIP_MISSING_STUB,
 } from './promote-connector-catalog';
@@ -1308,6 +1311,312 @@ describe('purgeProductIds — the reach-line cache set (AECI-892)', () => {
     expect([...plan.purgeProductIds].sort()).toEqual(
       [CONNECTOR_ID, PROCORE_ID, ACUMATICA_ID].sort(),
     );
+    t.dispose();
+  });
+});
+
+describe('natural-key replacement across pages (AECI-2439)', () => {
+  // The production shape: the review app deleted mapping X and re-created the same
+  // (stub, product) as Y. Y rides page 0. The delete of X rides page 1, because the
+  // review app pages deletions after every insert.
+  const STUB = 'recStubProcore01';
+  const X = 'recMapStaleX0001';
+  const Y = 'recMapFreshY0001';
+  const ORPHAN = 'recMapOrphan0001';
+  const ACUMATICA_ID = '77777777-7777-4777-8777-777777777777';
+
+  async function seedX(t: TestDb, status: 'ruled_out' | 'no_record' = 'ruled_out') {
+    await seedProducts(t);
+    await commit(
+      t,
+      await planConnectorCatalogPage(
+        t.db,
+        makePage({
+          mappings: [
+            status === 'ruled_out'
+              ? { id: X, stubId: STUB, productId: PROCORE_ID, status }
+              : { id: X, stubId: STUB, status },
+          ],
+        }),
+      ),
+    );
+  }
+
+  it('lets Y replace X on (stub, product) when the delete of X rides a later page', async () => {
+    const t = await makeTestDb();
+    await seedX(t);
+    // An orphan `mapped` row whose product went NULL, like `recnPhMslFEi6Zqq7` in prod.
+    await t.db.insert(connectorStubMappings).values({
+      id: ORPHAN,
+      stubId: STUB,
+      catalogId: CATALOG_ID,
+      productId: null,
+      status: 'mapped',
+    });
+
+    // Page 0 of 2: Y, and no deletes.
+    const page0 = await planConnectorCatalogPage(
+      t.db,
+      makePage({
+        page: { index: 0, of: 2 },
+        mappings: [{ id: Y, stubId: STUB, productId: PROCORE_ID, status: 'mapped' }],
+      }),
+    );
+    await commit(t, page0);
+
+    expect(page0.counts.mappings).toMatchObject({ created: 0, updated: 1 });
+    expect(page0.replaced).toEqual([
+      { entity: 'mapping', id: X, replacedBy: Y, key: { stubId: STUB, productId: PROCORE_ID } },
+    ]);
+    const after0 = await t.db.select().from(connectorStubMappings);
+    expect(after0.map((r) => r.id).sort()).toEqual([ORPHAN, Y].sort());
+    expect(after0.find((r) => r.id === Y)).toMatchObject({
+      productId: PROCORE_ID,
+      status: 'mapped',
+    });
+    // Never silent: the summary audit row names the replaced row.
+    expect(page0.audits[0]?.metadata).toMatchObject({ replaced: page0.replaced });
+    const audits = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'connector_catalog.synced'));
+    expect(audits.filter((a) => (a.metadata as { replaced?: unknown }).replaced)).toHaveLength(1);
+
+    // Page 1 of 2: the two deletes. X is already gone; the delete is a harmless no-op.
+    const page1 = await planConnectorCatalogPage(
+      t.db,
+      makePage({
+        page: { index: 1, of: 2 },
+        stubs: [],
+        deleted: { surfaces: [], mappings: [X, ORPHAN] },
+      }),
+    );
+    await commit(t, page1);
+    expect(page1.counts.mappings.deleted).toBe(2);
+    expect(page1.replaced).toEqual([]);
+    const after1 = await t.db.select().from(connectorStubMappings);
+    expect(after1.map((r) => r.id)).toEqual([Y]);
+    t.dispose();
+  });
+
+  it('is a no-op when page 0 is re-sent after it committed', async () => {
+    const t = await makeTestDb();
+    await seedX(t);
+    const p = () =>
+      makePage({ mappings: [{ id: Y, stubId: STUB, productId: PROCORE_ID, status: 'mapped' }] });
+    await commit(t, await planConnectorCatalogPage(t.db, p()));
+    const again = await planConnectorCatalogPage(t.db, p());
+    expect(again.statements).toHaveLength(0);
+    expect(again.audits).toHaveLength(0);
+    expect(again.replaced).toEqual([]);
+    t.dispose();
+  });
+
+  it('replaces a stub-level decision re-created under a new id', async () => {
+    const t = await makeTestDb();
+    await seedX(t, 'no_record');
+    const plan = await planConnectorCatalogPage(
+      t.db,
+      makePage({ mappings: [{ id: Y, stubId: STUB, status: 'out_of_scope' }] }),
+    );
+    await commit(t, plan);
+    expect(plan.replaced).toEqual([
+      { entity: 'mapping', id: X, replacedBy: Y, key: { stubId: STUB, status: 'no_record' } },
+    ]);
+    const rows = await t.db.select().from(connectorStubMappings);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: Y, status: 'out_of_scope' });
+    t.dispose();
+  });
+
+  it('replaces nothing when X is deleted on the same page', async () => {
+    const t = await makeTestDb();
+    await seedX(t);
+    const plan = await planConnectorCatalogPage(
+      t.db,
+      makePage({
+        mappings: [{ id: Y, stubId: STUB, productId: PROCORE_ID, status: 'mapped' }],
+        deleted: { surfaces: [], mappings: [X] },
+      }),
+    );
+    await commit(t, plan);
+    expect(plan.replaced).toEqual([]);
+    expect(plan.counts.mappings).toMatchObject({ created: 1, deleted: 1, updated: 0 });
+    expect((await t.db.select().from(connectorStubMappings)).map((r) => r.id)).toEqual([Y]);
+    t.dispose();
+  });
+
+  it('replaces nothing when the same page moves X off the key', async () => {
+    const t = await makeTestDb();
+    await seedX(t);
+    await t.db.insert(products).values({ id: ACUMATICA_ID, slug: 'acumatica', name: 'Acumatica' });
+    // Y is listed FIRST, so the commit only works because existing-id upserts run
+    // ahead of creates.
+    const plan = await planConnectorCatalogPage(
+      t.db,
+      makePage({
+        mappings: [
+          { id: Y, stubId: STUB, productId: PROCORE_ID, status: 'mapped' },
+          { id: X, stubId: STUB, productId: ACUMATICA_ID, status: 'ruled_out' },
+        ],
+      }),
+    );
+    await commit(t, plan);
+    expect(plan.replaced).toEqual([]);
+    const rows = await t.db.select().from(connectorStubMappings);
+    expect(rows.map((r) => [r.id, r.productId]).sort()).toEqual(
+      [
+        [X, ACUMATICA_ID],
+        [Y, PROCORE_ID],
+      ].sort(),
+    );
+    t.dispose();
+  });
+
+  it('never deletes a holder the page re-asserts but skips', async () => {
+    const t = await makeTestDb();
+    await seedX(t);
+    // X is re-pointed review-side to a product AECi has not promoted, so X is skipped and
+    // keeps its stored key. Y takes that key. Deleting X would lose a row the review app
+    // still asserts, so Y is the one reported.
+    const UNPROMOTED = '88888888-8888-4888-8888-888888888888';
+    const plan = await planConnectorCatalogPage(
+      t.db,
+      makePage({
+        mappings: [
+          { id: X, stubId: STUB, productId: UNPROMOTED, status: 'ruled_out' },
+          { id: Y, stubId: STUB, productId: PROCORE_ID, status: 'mapped' },
+        ],
+      }),
+    );
+    expect(plan.replaced).toEqual([]);
+    expect(plan.skipped.map((k) => [k.ref, k.reason])).toEqual([
+      [X, SKIP_MAPPING_PRODUCT_UNPROMOTED],
+      [Y, SKIP_MAPPING_KEY_HELD],
+    ]);
+    await commit(t, plan);
+    const rows = await t.db.select().from(connectorStubMappings);
+    expect(rows.map((r) => [r.id, r.productId])).toEqual([[X, PROCORE_ID]]);
+    t.dispose();
+  });
+
+  it('skips the incoming row when the page keeps the holder on the same key', async () => {
+    const t = await makeTestDb();
+    await seedX(t);
+    const plan = await planConnectorCatalogPage(
+      t.db,
+      makePage({
+        mappings: [
+          { id: X, stubId: STUB, productId: PROCORE_ID, status: 'ruled_out' },
+          { id: Y, stubId: STUB, productId: PROCORE_ID, status: 'mapped' },
+        ],
+      }),
+    );
+    expect(plan.replaced).toEqual([]);
+    expect(plan.skipped).toEqual([
+      { ref: Y, kind: 'connector-mapping', reason: SKIP_MAPPING_KEY_HELD },
+    ]);
+    // Nothing else moved, so the page is a no-op rather than a failed batch.
+    expect(plan.statements).toHaveLength(0);
+    t.dispose();
+  });
+
+  it('aborts the page when the holder moves key between plan and commit', async () => {
+    const t = await makeTestDb();
+    await seedX(t);
+    await t.db.insert(products).values({ id: ACUMATICA_ID, slug: 'acumatica', name: 'Acumatica' });
+    const plan = await planConnectorCatalogPage(
+      t.db,
+      makePage({ mappings: [{ id: Y, stubId: STUB, productId: PROCORE_ID, status: 'mapped' }] }),
+    );
+    expect(plan.replaced.map((r) => r.id)).toEqual([X]);
+
+    // Another write re-points X after the plan read. The guarded DELETE now misses X,
+    // and the freed key would let Y land while `replaced[]` claimed X was deleted.
+    await t.db
+      .update(connectorStubMappings)
+      .set({ productId: ACUMATICA_ID })
+      .where(eq(connectorStubMappings.id, X));
+
+    const failure = await commit(t, plan).catch((e: unknown) => e);
+    expect(isSentinelAbort(failure)).toBe(true);
+    expect(await anyReplacedRowRemains(t.db, plan.replaced)).toBe(true);
+    // Rolled back whole: X intact on its new key, Y never written, no audit row.
+    const rows = await t.db.select().from(connectorStubMappings);
+    expect(rows.map((r) => [r.id, r.productId])).toEqual([[X, ACUMATICA_ID]]);
+    const synced = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'connector_catalog.synced'));
+    expect(synced).toHaveLength(1);
+    t.dispose();
+  });
+
+  it('never replaces a row in another catalogue', async () => {
+    const t = await makeTestDb();
+    await seedX(t);
+    // A second catalogue's page that names catalogue one's stub. The stub is not this
+    // catalogue's, so X must survive and the page fails on the unique index as before.
+    await t.db.insert(products).values({
+      id: WORKATO_ID,
+      slug: 'workato',
+      name: 'Workato',
+      productRole: 'connector',
+    });
+    const plan = await planConnectorCatalogPage(
+      t.db,
+      PromoteConnectorPagePayloadSchema.parse({
+        catalog: { id: 'recOtherCatalog1', connectorProductId: WORKATO_ID },
+        page: { index: 0, of: 1 },
+        mappings: [{ id: Y, stubId: STUB, productId: PROCORE_ID, status: 'mapped' }],
+      }),
+    );
+    expect(plan.replaced).toEqual([]);
+    await expect(commit(t, plan)).rejects.toThrow(/UNIQUE/);
+    const rows = await t.db.select().from(connectorStubMappings);
+    expect(rows.map((r) => r.id)).toEqual([X]);
+    t.dispose();
+  });
+
+  it('replaces a surface re-created under a new id on the same role', async () => {
+    const t = await makeTestDb();
+    await seedProducts(t);
+    await commit(
+      t,
+      await planConnectorCatalogPage(
+        t.db,
+        makePage({ surfaces: [{ id: 'recSurfaceOld001', surfaceRole: 'all' }] }),
+      ),
+    );
+    const plan = await planConnectorCatalogPage(
+      t.db,
+      makePage({ surfaces: [{ id: 'recSurfaceNew001', surfaceRole: 'all' }] }),
+    );
+    await commit(t, plan);
+    expect(plan.counts.surfaces).toMatchObject({ created: 0, updated: 1 });
+    expect(plan.replaced).toEqual([
+      {
+        entity: 'surface',
+        id: 'recSurfaceOld001',
+        replacedBy: 'recSurfaceNew001',
+        key: { surfaceRole: 'all' },
+      },
+    ]);
+    const rows = await t.db.select().from(connectorCatalogSurfaces);
+    expect(rows.map((r) => r.id)).toEqual(['recSurfaceNew001']);
+    t.dispose();
+  });
+
+  it('never replaces a stub that clashes on slug — that still fails loud', async () => {
+    const t = await makeTestDb();
+    await seedProducts(t);
+    await commit(t, await planConnectorCatalogPage(t.db, makePage()));
+    const plan = await planConnectorCatalogPage(
+      t.db,
+      makePage({ stubs: [{ id: 'recStubProcore02', slug: 'procore', ...STAMPS }] }),
+    );
+    expect(plan.replaced).toEqual([]);
+    await expect(commit(t, plan)).rejects.toThrow(/UNIQUE/);
     t.dispose();
   });
 });
