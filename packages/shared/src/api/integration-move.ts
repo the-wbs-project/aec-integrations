@@ -176,3 +176,45 @@ export const IntegrationMoveCheckResponseSchema = z.object({
   outcome: IntegrationMoveOutcomeSchema.nullable(),
 });
 export type IntegrationMoveCheckResponse = z.infer<typeof IntegrationMoveCheckResponseSchema>;
+
+/**
+ * `POST /api/vendor/integrations/:id/move` (AECI-2448 / §4.9.7). The owner moves the
+ * row. `expected_lane` is the lane the wizard showed. A lane 2 result when the body
+ * said 1 is `409 INTEGRATION_MOVE_OUTCOME_CHANGED`, and nothing is written. `.strict()`:
+ * an unknown key is a `400`.
+ */
+export const MoveIntegrationSchema = z
+  .object({
+    from_product_id: z.string().uuid(),
+    to_product_id: z.string().uuid(),
+    expected_lane: z.union([z.literal(1), z.literal(2)]),
+  })
+  .strict();
+export type MoveIntegrationRequest = z.infer<typeof MoveIntegrationSchema>;
+
+/** `200 { integration, outcome }`. `outcome` is what the move kept, cleared and
+ *  re-keyed (§4.9.5): the lists the pre-check showed. */
+export const MoveIntegrationResponseSchema = z.object({
+  integration: z.object({
+    id: z.string(),
+    anchor: IntegrationMoveAnchorSchema,
+    lane: z.union([z.literal(1), z.literal(2)]),
+    from_product_id: z.string(),
+    to_product_id: z.string(),
+    /** The row's two endpoints after the move. On `integrations` `a` is the source,
+     *  on a pair the lower id. */
+    products: z.object({ a: IntegrationMoveProductSchema, b: IntegrationMoveProductSchema }),
+    frame_reversed: z.boolean(),
+    /** True when this batch claimed the row first ("Claim and move"). */
+    claimed_now: z.boolean(),
+    claimed_at: z.string(),
+    maintained_by: z.literal('vendor'),
+    last_reviewed_at: z.string(),
+    updated_at: z.string(),
+    /** The new public pair page, and the old one that now answers `301` to it. */
+    pair_path: z.string(),
+    previous_pair_path: z.string(),
+  }),
+  outcome: IntegrationMoveOutcomeSchema,
+});
+export type MoveIntegrationResponse = z.infer<typeof MoveIntegrationResponseSchema>;

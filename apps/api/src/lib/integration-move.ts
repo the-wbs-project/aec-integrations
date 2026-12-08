@@ -94,6 +94,9 @@ export interface IntegrationMoveRow {
   readonly retiredAt: string | null;
   readonly retiredBy: string | null;
   readonly vetoedAt: string | null;
+  /** §13.9's marker, for the claim a "Claim and move" writes first. */
+  readonly maintainedBy: string;
+  readonly lastReviewedAt: string | null;
   /** Read for the move write's guarded `UPDATE`. */
   readonly updatedAt: string;
 }
@@ -106,21 +109,45 @@ export interface MoveConfirmation {
   readonly attestedByVendorId: string | null;
 }
 
-/** An open field contest (`integration_field_challenges`) on the row. */
+/** An open field contest (`integration_field_challenges`) on the row. `row` is the
+ *  whole stored row: the move write (AECI-2448) closes it through the contest
+ *  workflow, which reads its workflow link. */
 export interface MoveContest {
   readonly id: string;
   readonly field: string;
   readonly submitterVendorId: string;
+  readonly currentValue: string | null;
   readonly proposedValue: string | null;
+  readonly row: typeof integrationFieldChallenges.$inferSelect;
 }
 
-/** An open report (`sync_service_pair_contests`) on the row. */
+/** An open report (`sync_service_pair_contests`) on the row. `row` is the whole
+ *  stored row, for the same reason as {@link MoveContest}. */
 export interface MoveReport {
   readonly id: string;
   readonly kind: string;
   readonly claimId: string | null;
   readonly submitterVendorId: string;
+  readonly currentDirection: string | null;
   readonly proposedDirection: string | null;
+  readonly row: typeof syncServicePairContests.$inferSelect;
+}
+
+/** One of the row's claims, as the move write's frame reversal reads it. */
+export interface MoveClaim {
+  readonly id: string;
+  readonly dataObjectId: string;
+  readonly direction: string;
+}
+
+/** A vendor-slot attestation (`vendor_a` / `vendor_b`) on one of the row's claims,
+ *  retracted ones included: a retracted slot is history and must name the same vendor
+ *  after a frame reversal. Read only when the move reverses the frame. */
+export interface MoveSlotAttestation {
+  readonly id: string;
+  readonly claimId: string;
+  readonly source: string;
+  readonly retractedAt: string | null;
 }
 
 /** An open private thread on one of the row's claims. */
@@ -135,6 +162,7 @@ export interface MoveThread {
 export interface MoveLink {
   readonly id: string;
   readonly kind: string;
+  readonly url: string;
   readonly vendorId: string | null;
 }
 
@@ -157,7 +185,14 @@ export interface IntegrationMoveFacts {
   /** Vendors that hold the old product and not the new one, the owner excluded:
    *  the company that leaves the record on a change of company. */
   readonly leavingVendorIds: readonly string[];
+  /** Every vendor holding the old, the new and the unchanged product, sorted by id.
+   *  The move write tells each of them (§4.9.7 step 10). */
+  readonly fromHolderIds: readonly string[];
+  readonly toHolderIds: readonly string[];
+  readonly unchangedHolderIds: readonly string[];
   readonly changedSideLinks: readonly MoveLink[];
+  /** Vendor-slot attestations on the row's claims. Empty unless `frameReversed`. */
+  readonly slotAttestations: readonly MoveSlotAttestation[];
   readonly duplicates: readonly IntegrationMoveDuplicate[];
   readonly destinationVetoed: boolean;
   readonly frameReversed: boolean;
@@ -180,6 +215,8 @@ export interface IntegrationMoveCheck {
   readonly owner: { readonly id: string; readonly name: string } | null;
   readonly dataFlowCount: number;
   readonly claimIds: readonly string[];
+  /** The row's claims with their identity, for the move write's frame reversal. */
+  readonly claims: readonly MoveClaim[];
   /** Empty on a connector-delivered row, where only the owner answers. */
   readonly otherConfirmations: readonly MoveConfirmation[];
   /** The owner's own live attestations, kept on every move. */
@@ -340,6 +377,8 @@ async function loadRow(db: Db, id: string): Promise<IntegrationMoveRow | null> {
       retiredAt: row.retiredAt,
       retiredBy: row.retiredBy,
       vetoedAt: row.vetoedAt,
+      maintainedBy: row.maintainedBy,
+      lastReviewedAt: row.lastReviewedAt,
       updatedAt: row.updatedAt,
     };
   }
@@ -363,6 +402,8 @@ async function loadRow(db: Db, id: string): Promise<IntegrationMoveRow | null> {
     retiredAt: pair.retiredAt,
     retiredBy: pair.retiredBy,
     vetoedAt: pair.vetoedAt,
+    maintainedBy: pair.maintainedBy,
+    lastReviewedAt: pair.lastReviewedAt,
     updatedAt: pair.updatedAt,
   };
 }
@@ -532,7 +573,10 @@ export async function checkIntegrationMove(
     row.anchor === 'integration'
       ? eq(claims.integrationId, row.id)
       : eq(claims.connectorEvidencedPairId, row.id);
-  const claimRows = await db.select({ id: claims.id }).from(claims).where(anchorClaimWhere);
+  const claimRows: MoveClaim[] = await db
+    .select({ id: claims.id, dataObjectId: claims.dataObjectId, direction: claims.direction })
+    .from(claims)
+    .where(anchorClaimWhere);
   const claimIds = claimRows.map((c) => c.id);
   // A subquery, not the id list: a row can hold more claims than D1 binds in one query.
   const rowClaims = db.select({ id: claims.id }).from(claims).where(anchorClaimWhere);
@@ -572,13 +616,8 @@ export async function checkIntegrationMove(
       .where(and(inArray(claimThreads.claimId, rowClaims), isNull(claimThreads.closedAt)));
   }
 
-  const openContests: MoveContest[] = await db
-    .select({
-      id: integrationFieldChallenges.id,
-      field: integrationFieldChallenges.field,
-      submitterVendorId: integrationFieldChallenges.submitterVendorId,
-      proposedValue: integrationFieldChallenges.proposedValue,
-    })
+  const contestRows = await db
+    .select()
     .from(integrationFieldChallenges)
     .where(
       and(
@@ -588,14 +627,16 @@ export async function checkIntegrationMove(
         eq(integrationFieldChallenges.status, 'open'),
       ),
     );
-  const openReports: MoveReport[] = await db
-    .select({
-      id: syncServicePairContests.id,
-      kind: syncServicePairContests.kind,
-      claimId: syncServicePairContests.claimId,
-      submitterVendorId: syncServicePairContests.submitterVendorId,
-      proposedDirection: syncServicePairContests.proposedDirection,
-    })
+  const openContests: MoveContest[] = contestRows.map((c) => ({
+    id: c.id,
+    field: c.field,
+    submitterVendorId: c.submitterVendorId,
+    currentValue: c.currentValue,
+    proposedValue: c.proposedValue,
+    row: c,
+  }));
+  const reportRows = await db
+    .select()
     .from(syncServicePairContests)
     .where(
       and(
@@ -605,6 +646,15 @@ export async function checkIntegrationMove(
         eq(syncServicePairContests.status, 'open'),
       ),
     );
+  const openReports: MoveReport[] = reportRows.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    claimId: r.claimId,
+    submitterVendorId: r.submitterVendorId,
+    currentDirection: r.currentDirection,
+    proposedDirection: r.proposedDirection,
+    row: r,
+  }));
 
   const ownerRow = row.builtByVendorId
     ? await db.query.vendors.findFirst({
@@ -633,6 +683,7 @@ export async function checkIntegrationMove(
     owner,
     dataFlowCount: claimIds.length,
     claimIds,
+    claims: claimRows,
     otherConfirmations,
     ownerConfirmationCount,
     openContests,
@@ -678,6 +729,7 @@ export async function checkIntegrationMove(
   const leavingVendorIds = [...oldHolders]
     .filter((v) => !newHolders.has(v) && v !== row.builtByVendorId)
     .sort();
+  const sortedHolders = (pid: string) => [...(holders.get(pid) ?? new Set<string>())].sort();
 
   const inFamily = await inPlatformFamily(db, fromProductId, toProductId);
 
@@ -689,6 +741,7 @@ export async function checkIntegrationMove(
         id: integrationVendorLinks.id,
         productId: integrationVendorLinks.productId,
         kind: integrationVendorLinks.kind,
+        url: integrationVendorLinks.url,
         vendorId: integrationVendorLinks.vendorId,
       })
       .from(integrationVendorLinks)
@@ -703,7 +756,7 @@ export async function checkIntegrationMove(
       );
     changedSideLinks = links
       .filter((l) => l.productId === fromProductId)
-      .map(({ id: linkId, kind, vendorId }) => ({ id: linkId, kind, vendorId }));
+      .map(({ id: linkId, kind, url, vendorId }) => ({ id: linkId, kind, url, vendorId }));
     unchangedSideLinkCount = links.filter((l) => l.productId === unchangedProductId).length;
   }
 
@@ -758,6 +811,25 @@ export async function checkIntegrationMove(
     destinationVetoed = (await findOpenVetoOnPairKey(db, pairKey)) !== null;
   }
 
+  // The vendor slots, read only when the frame turns: the write swaps them (§4.9.2).
+  const slotAttestations: MoveSlotAttestation[] =
+    frameReversed && claimIds.length > 0
+      ? await db
+          .select({
+            id: attestations.id,
+            claimId: attestations.claimId,
+            source: attestations.source,
+            retractedAt: attestations.retractedAt,
+          })
+          .from(attestations)
+          .where(
+            and(
+              inArray(attestations.claimId, rowClaims),
+              inArray(attestations.source, ['vendor_a', 'vendor_b']),
+            ),
+          )
+      : [];
+
   const move: IntegrationMoveFacts = {
     fromProductId,
     toProductId,
@@ -768,7 +840,11 @@ export async function checkIntegrationMove(
     sameCompany,
     inFamily,
     leavingVendorIds,
+    fromHolderIds: sortedHolders(fromProductId),
+    toHolderIds: sortedHolders(toProductId),
+    unchangedHolderIds: sortedHolders(unchangedProductId),
     changedSideLinks,
+    slotAttestations,
     duplicates,
     destinationVetoed,
     frameReversed,
