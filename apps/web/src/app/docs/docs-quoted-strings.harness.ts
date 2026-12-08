@@ -19,9 +19,10 @@
 export const SLOT = '\uE000';
 
 /**
- * `bold` and `quoted` spans are checked. A `lead-in` is a bold span that ends
- * in its own punctuation, `**Not in search.**` or `**If we approve it,**`:
- * a paragraph or list item's opening phrase, never a label, so not checked.
+ * Every kind is checked. A `lead-in` is a bold span that ends in its own
+ * punctuation: a paragraph or list item's opening phrase. It can be a label
+ * (`**Published.**`) or the page's own words (`**If we approve it,**`). Only a
+ * lead-in can be excused by `PROSE_LEAD_INS`.
  */
 export type SpanKind = 'bold' | 'quoted' | 'lead-in';
 

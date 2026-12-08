@@ -151,8 +151,9 @@ At diff time, use the files in the diff.
 
 **The mechanical backstop covers labels only.** `apps/web/src/app/docs/docs-quoted-strings.spec.ts`
 fails when a UI label a help page quotes in bold or in double quotes no longer exists in the source.
-It has an allow-list for quotes that are not UI labels. It cannot tell that a limit, a plan gate or a
-time window changed. Steps 1 to 3 are how those are caught.
+It has an allow-list for quotes that are not UI labels. A bold phrase that opens a paragraph or a
+list item is checked too, so one that is the page's own words is listed there under its page. It
+cannot tell that a limit, a plan gate or a time window changed. Steps 1 to 3 are how those are caught.
 
 ## 5. Writing the fix
 

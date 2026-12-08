@@ -9,11 +9,15 @@
  * frozen archives under `versions/`). From its body, every **bold** span and
  * every "double-quoted" span (straight or curly quotes). Not read: the
  * frontmatter, code spans and fenced code, link targets, heading lines, and
- * the `## Versions` section (it describes earlier versions on purpose). Not
- * checked: a bold span that ends in its own punctuation, `**Not in search.**`
- * or `**If we approve it,**`, because that is a paragraph's lead-in, not a
- * label. Both sides are normalised: one space for any whitespace, straight
- * quotes and apostrophes, no trailing `. , ; :`.
+ * the `## Versions` section (it describes earlier versions on purpose). Both
+ * sides are normalised: one space for any whitespace, straight quotes and
+ * apostrophes, no trailing `. , ; :`.
+ *
+ * Lead-ins. A bold span that ends in its own punctuation opens a paragraph or
+ * a list item. It can be a label (`- **Published.** Live on the product
+ * page.`) or the page's own words (`**If we approve it,**`). The markup does
+ * not say which, so a lead-in is checked like any other bold span. One that
+ * is the page's own words is listed under its page in `PROSE_LEAD_INS`.
  *
  * What it is checked against. The corpus is the text the source can render:
  * every string and template literal (comments skipped) in `src/app/**`,
@@ -33,7 +37,8 @@
  *      boundaries (a page quoting part of a long message); or
  *   3. it is a quoted span equal to a heading on a live help page: a
  *      cross-reference such as See "Logos" below; or
- *   4. it is in `docs-quoted-strings.allowlist.ts`.
+ *   4. it is in `ALLOWED_QUOTES`; or
+ *   5. it is a lead-in listed under its own page in `PROSE_LEAD_INS`.
  *
  * A short span never matches part of a segment: "Pending" fails against
  * "Pending approval". Case matters, except that a page may lower-case a
@@ -59,11 +64,11 @@
  * buyer could see it", not "on the screen this page describes". A quoted
  * label that is also a help heading passes on the heading. An allow-list
  * entry passes its text on every page, not only the page it was added for.
- * Lead-ins, plain prose and unquoted labels are not checked at all.
+ * Plain prose and unquoted labels are not checked at all.
  *
  * When it fails. Either the label was renamed: update the help page in the
  * same PR (`docs/HELP_IMPACT_REVIEW.md`). Or the span is not UI text: add it to
- * `docs-quoted-strings.allowlist.ts` with a reason.
+ * `ALLOWED_QUOTES` with a reason, or to `PROSE_LEAD_INS` when it is a lead-in.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -71,7 +76,7 @@ import { join, relative } from 'node:path';
 import { compareText } from '@aeci/shared/text-sort';
 import { describe, expect, it } from 'vitest';
 
-import { ALLOWED_QUOTES, KNOWN_STALE } from './docs-quoted-strings.allowlist';
+import { ALLOWED_QUOTES, KNOWN_STALE, PROSE_LEAD_INS } from './docs-quoted-strings.allowlist';
 import {
   type QuotedSpan,
   SLOT,
@@ -114,6 +119,7 @@ const pages = pageFiles.map((file) => {
   const markdown = readFileSync(file, 'utf8');
   return {
     file: relative(WEB, file),
+    key: relative(DOCS, file),
     spans: extractSpans(markdown),
     headings: headingTexts(markdown),
   };
@@ -133,19 +139,27 @@ const allowed = new Set(
   [...ALLOWED_QUOTES, ...KNOWN_STALE].map((entry) => normaliseText(entry.text)),
 );
 
-type Verdict = 'source' | 'heading' | 'allowed' | 'missing';
+const proseLeadIns = new Map(
+  Object.entries(PROSE_LEAD_INS).map(([page, texts]) => [page, new Set(texts.map(normaliseText))]),
+);
 
-function verdict(span: QuotedSpan): Verdict {
+type Verdict = 'source' | 'heading' | 'allowed' | 'prose' | 'missing';
+
+function verdict(span: QuotedSpan, page: string): Verdict {
   if (corpusHas(corpus, span.text)) return 'source';
   if (span.kind === 'quoted' && headings.has(span.text)) return 'heading';
   if (allowed.has(span.text)) return 'allowed';
+  if (span.kind === 'lead-in' && proseLeadIns.get(page)?.has(span.text)) return 'prose';
   return 'missing';
 }
 
 const checked = pages.flatMap((page) =>
-  page.spans
-    .filter((span) => span.kind !== 'lead-in')
-    .map((span) => ({ ...span, file: page.file, verdict: verdict(span) })),
+  page.spans.map((span) => ({
+    ...span,
+    file: page.file,
+    page: page.key,
+    verdict: verdict(span, page.key),
+  })),
 );
 
 describe('help pages quote UI text that still exists', () => {
@@ -157,7 +171,8 @@ describe('help pages quote UI text that still exists', () => {
       missing,
       'A help page quotes text the source no longer has. Either the label was renamed: ' +
         'update the help page in the same PR (see docs/HELP_IMPACT_REVIEW.md). Or it is not ' +
-        'UI text: add it to apps/web/src/app/docs/docs-quoted-strings.allowlist.ts with a reason.',
+        'UI text: add it to apps/web/src/app/docs/docs-quoted-strings.allowlist.ts, under ' +
+        'ALLOWED_QUOTES with a reason, or under PROSE_LEAD_INS when it is a lead-in.',
     ).toEqual([]);
   });
 
@@ -180,6 +195,45 @@ describe('help pages quote UI text that still exists', () => {
 
   it('keeps the allow-list small enough to maintain', () => {
     expect(ALLOWED_QUOTES.length + KNOWN_STALE.length).toBeLessThanOrEqual(150);
+    expect(Object.values(PROSE_LEAD_INS).flat().length).toBeLessThanOrEqual(120);
+  });
+
+  // A listed lead-in excuses one page only, and only while that page still opens with it.
+  it('has no prose lead-in entry its page no longer opens with, and none the source vouches for', () => {
+    const leadIns = new Set(
+      checked.filter((span) => span.kind === 'lead-in').map((span) => `${span.page}: ${span.text}`),
+    );
+    const entries = Object.entries(PROSE_LEAD_INS).flatMap(([page, texts]) =>
+      texts.map((text) => ({ page, text: normaliseText(text) })),
+    );
+    const keys = entries.map((entry) => `${entry.page}: ${entry.text}`);
+    expect(
+      keys.filter((key) => !leadIns.has(key)),
+      'Remove these PROSE_LEAD_INS entries: the page has no such lead-in.',
+    ).toEqual([]);
+    expect(
+      entries.filter((entry) => corpusHas(corpus, entry.text)).map((e) => `${e.page}: ${e.text}`),
+      'Remove these PROSE_LEAD_INS entries: they now match the source.',
+    ).toEqual([]);
+    expect(new Set(keys).size, 'A PROSE_LEAD_INS entry is listed twice.').toBe(keys.length);
+  });
+
+  // The review finding on PR #1735: `- **Published.**` is a label, and was once skipped.
+  it('checks a label written as a lead-in, so renaming it fails', () => {
+    const replies = checked.filter((span) => span.page === 'vendors/replying-to-reviews.md');
+    for (const label of ['Published', 'Rejected']) {
+      expect(
+        replies.filter((span) => span.kind === 'lead-in' && span.text === label),
+        label,
+      ).toEqual([expect.objectContaining({ verdict: 'source' })]);
+    }
+    const renamed: QuotedSpan = { kind: 'lead-in', text: 'Published live', line: 1 };
+    expect(verdict(renamed, 'vendors/replying-to-reviews.md')).toBe('missing');
+    // A listed lead-in is excused on its own page only.
+    const prose: QuotedSpan = { kind: 'lead-in', text: 'Not in search', line: 1 };
+    expect(verdict(prose, 'trust/agreement-states.md')).toBe('prose');
+    expect(verdict(prose, 'vendors/replying-to-reviews.md')).toBe('missing');
+    expect(verdict({ ...prose, kind: 'bold' }, 'trust/agreement-states.md')).toBe('missing');
   });
 });
 
