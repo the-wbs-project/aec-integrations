@@ -120,6 +120,18 @@ export const ApiErrorCode = {
   // AECI-1010: a retire or restore lost a race (a contest filed, the row changed)
   // and the re-read finds no refusal to give. Nothing was written; reload and retry.
   INTEGRATION_CHANGED_WHILE_SAVING: 'INTEGRATION_CHANGED_WHILE_SAVING',
+  // AECI-2448 the owner's move (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.7, `API_CONTRACTS.md`
+  // §6.14), all 409 and each with the new status check in `details`.
+  // `INTEGRATION_MOVE_DUPLICATE`: the new pair already has a record (lane 5, ruling 2).
+  // `INTEGRATION_MOVE_NEEDS_AECI`: a change of company with the leaving company's
+  // statements attached (lane 3). `INTEGRATION_MOVE_OUTCOME_CHANGED`: the body expected
+  // lane 1 and the check now says lane 2. `INTEGRATION_MOVE_FRAME_CONFLICT`: the new pair
+  // reverses the A and B order and one data object holds both one-way flows and a two-way
+  // one, so no direction is free to rotate through. Nothing is written for any of them.
+  INTEGRATION_MOVE_DUPLICATE: 'INTEGRATION_MOVE_DUPLICATE',
+  INTEGRATION_MOVE_NEEDS_AECI: 'INTEGRATION_MOVE_NEEDS_AECI',
+  INTEGRATION_MOVE_OUTCOME_CHANGED: 'INTEGRATION_MOVE_OUTCOME_CHANGED',
+  INTEGRATION_MOVE_FRAME_CONFLICT: 'INTEGRATION_MOVE_FRAME_CONFLICT',
   // AECI-989: a seat revoke or ban lost a race with another seat write on the same
   // vendor (a double-click, or two seats removed at once), so the planned hand-back
   // or contest re-route no longer matches the seats left. Nothing was written.
