@@ -7,6 +7,7 @@ import {
   VendorIntegrationRetireNotificationSchema,
 } from './integration-retire';
 import { VendorIntegrationUpdateNotificationSchema } from './integration-edits';
+import { VendorIntegrationMoveNotificationSchema } from './integration-move';
 import { ContextDirectionSchema } from './integrations';
 import { ListingHideKindSchema } from './listing-hides';
 import { PRODUCT_REQUEST_OUTCOMES } from './product-requests';
@@ -162,6 +163,12 @@ export const VendorContestNotificationSchema = z.object({
   reply_due_at: z.string().nullable().default(null),
   /** AECI-1009. On `protest_rejected`: when the submitter may contest the field again. */
   cooldown_until: z.string().nullable().default(null),
+  /**
+   * AECI-2453. On a `closed_by_move` row: `integration_moved` when the owner or AECi
+   * moved the integration to another product (§4.9.7), `null` on promote's move into
+   * the connector tier (AECI-1120) and on every older row.
+   */
+  cause: z.enum(['integration_moved']).nullable().optional(),
 });
 export type VendorContestNotification = z.infer<typeof VendorContestNotificationSchema>;
 
@@ -516,6 +523,8 @@ export const VendorNotificationSchema = z.union([
   VendorThreadClosedNotificationSchema,
   // AECI-2042: a veto or a Sync Service pair report.
   VendorPairRightNotificationSchema,
+  // AECI-2453: an integration moved to another product (§4.9.7).
+  VendorIntegrationMoveNotificationSchema,
   VendorAttestationNotificationSchema,
 ]);
 export type VendorNotification = z.infer<typeof VendorNotificationSchema>;
@@ -527,7 +536,7 @@ export type VendorNotification = z.infer<typeof VendorNotificationSchema>;
  *  (`claim_added` since AECI-1153, `review` and `review_response` since
  *  AECI-1180, `aeci_override` since AECI-1159, `product_request` since AECI-1377,
  *  `thread_message` since AECI-1539, `thread_closed` since AECI-1548,
- *  `review_update` since AECI-1613). */
+ *  `review_update` since AECI-1613, `integration_move` since AECI-2453). */
 export function isAttestationNotification(
   notification: VendorNotification,
 ): notification is VendorAttestationNotification {
@@ -545,7 +554,8 @@ export function isAttestationNotification(
     notification.kind !== 'product_request' &&
     notification.kind !== 'thread_message' &&
     notification.kind !== 'thread_closed' &&
-    notification.kind !== 'pair_right'
+    notification.kind !== 'pair_right' &&
+    notification.kind !== 'integration_move'
   );
 }
 

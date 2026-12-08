@@ -16,6 +16,7 @@ import {
   integrationFieldChallenges,
   integrations,
   integrationVendorLinks,
+  productDataObjects,
   productExtensions,
   products,
   productVendors,
@@ -365,6 +366,43 @@ describe('checkIntegrationMove — the Rivets Sync case (§4.9.4)', () => {
       cleared: [],
       rekeyed: [{ item: 'pair_address', count: null }],
     });
+  });
+
+  it('the outcome names the module page "Through" note when the module holds a flow’s data (AECI-2453)', async () => {
+    await t.db.insert(productDataObjects).values({ productId: P_PPF, dataObjectId: DO });
+    const check = await checkIntegrationMove(
+      t.db,
+      vendor(V_RIVETS),
+      E_RIVETS,
+      move(P_PPF, P_PROCORE),
+    );
+    expect(check.move?.moduleThrough).toEqual({
+      module: { id: P_PPF, name: 'Procore Project Financials', slug: 'procore-pf' },
+      platform: { id: P_PROCORE, name: 'Procore', slug: 'procore' },
+    });
+    expect(toMoveCheckResponse(check).status.module_through).toEqual(check.move?.moduleThrough);
+  });
+
+  it('no "Through" note when the data is the platform’s too, or the move is to a sibling', async () => {
+    await t.db.insert(productDataObjects).values([
+      { productId: P_PPF, dataObjectId: DO },
+      { productId: P_PROCORE, dataObjectId: DO },
+    ]);
+    const toPlatform = await checkIntegrationMove(
+      t.db,
+      vendor(V_RIVETS),
+      E_RIVETS,
+      move(P_PPF, P_PROCORE),
+    );
+    expect(toPlatform.move?.moduleThrough).toBeNull();
+    const toSibling = await checkIntegrationMove(
+      t.db,
+      vendor(V_RIVETS),
+      E_RIVETS,
+      move(P_PPF, P_QUALITY),
+    );
+    expect(toSibling.move?.moduleThrough).toBeNull();
+    expect(toMoveCheckResponse(toSibling).status.module_through).toBeNull();
   });
 
   it('two modules of one platform are one family', async () => {

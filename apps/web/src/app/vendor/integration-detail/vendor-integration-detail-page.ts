@@ -61,6 +61,8 @@ import {
 import { IntegrationDetailState } from './integration-detail-state';
 import { ID_STYLES, IN_TEXT_LINK } from './integration-detail-styles';
 import { IntegrationLinksSection } from './integration-links';
+import { IntegrationMoveDialog, VENDOR_MOVE_WIZARD_START_OPEN } from './integration-move-dialog';
+import { IntegrationMovePanel } from './integration-move-panel';
 import { IntegrationOverview } from './integration-overview';
 import { IntegrationSettings } from './integration-settings';
 import {
@@ -122,6 +124,8 @@ const SPY_TOP_PX = 80;
     VendorContestsList,
     VendorOwnedRetire,
     VendorPairRightsList,
+    IntegrationMoveDialog,
+    IntegrationMovePanel,
   ],
   providers: [IntegrationDetailState],
   styles: [ID_STYLES],
@@ -380,6 +384,13 @@ const SPY_TOP_PX = 80;
               >
                 Settings
               </h3>
+              <!-- AECI-2453 (§4.9.10): "Change product" sits above Retire, for the owner. -->
+              @if (i.is_owner && !i.retired_at) {
+                <aec-integration-move-panel
+                  class="mt-4"
+                  (openMove)="openMove(i.id, title(), $event)"
+                />
+              }
               <div class="mt-4"><aec-integration-settings [integration]="i" /></div>
             </section>
           } @else if (ownedRow(); as o) {
@@ -510,6 +521,14 @@ const SPY_TOP_PX = 80;
               >
                 Settings
               </h3>
+              <!-- AECI-2453 (§4.9.10): the owner of a row it delivers moves it here too. -->
+              @if (!o.retired_at) {
+                <aec-integration-move-panel
+                  class="mt-4"
+                  [framed]="false"
+                  (openMove)="openMove(o.id, title(), $event)"
+                />
+              }
               @if (o.claimed_at || o.retired_at) {
                 <aec-vendor-owned-retire [row]="o" [statusLine]="titleHeading" />
               } @else {
@@ -547,7 +566,8 @@ const SPY_TOP_PX = 80;
       </div>
     } @else {
       <h2
-        class="mt-6 text-(--text-primary)"
+        tabindex="-1"
+        class="mt-6 text-(--text-primary) focus:outline-none"
         data-testid="integration-not-found"
         i18n="@@vendor.im.notFound.heading"
       >
@@ -564,6 +584,12 @@ const SPY_TOP_PX = 80;
         >
       </p>
     }
+
+    <!-- AECI-2453: the wizard lives at the root, outside the entry it moves, so a
+         refresh that drops the entry from this page cannot destroy it mid-move. -->
+    @if (routedProduct(); as rp) {
+      <aec-integration-move-dialog [routedProduct]="rp" (closed)="onMoveClosed()" />
+    }
   `,
 })
 export class VendorIntegrationDetailPage {
@@ -577,6 +603,61 @@ export class VendorIntegrationDetailPage {
   private readonly ctx = vendorProductContext();
 
   private readonly titleBlock = viewChild<ElementRef<HTMLElement>>('titleBlock');
+  private readonly titleHeadingEl = viewChild<ElementRef<HTMLElement>>('titleHeading');
+  private readonly moveDialog = viewChild(IntegrationMoveDialog);
+  /** The "Change product" button that opened the wizard. */
+  private moveTrigger: HTMLButtonElement | null = null;
+
+  /** The routed product, for the wizard's receipt link. */
+  protected readonly routedProduct = computed(() => {
+    const p = this.ctx.product();
+    return p ? { id: p.id, slug: p.slug } : null;
+  });
+
+  /** The dev preview's `?move=<id>`: open the wizard once its row has rendered. */
+  private readonly moveStartOpen = inject(VENDOR_MOVE_WIZARD_START_OPEN, { optional: true });
+  private moveStartedOpen = false;
+  private readonly moveStartOpenEffect = effect(() => {
+    const id = this.moveStartOpen;
+    if (!id || this.moveStartedOpen) return;
+    const row = this.integration() ?? this.ownedRow();
+    if (!row || row.id !== id || !this.moveDialog()) return;
+    this.moveStartedOpen = true;
+    const title = untracked(() => this.title());
+    // Out of the reactive context: a dialog never opens from an effect (NG0602).
+    setTimeout(() => this.moveDialog()?.open({ id, title }), 0);
+  });
+
+  /** AECI-2453: open the "Change product" wizard on this row. From a click only. */
+  protected openMove(id: string, title: string, trigger: HTMLButtonElement): void {
+    this.moveTrigger = trigger;
+    this.moveDialog()?.open({ id, title });
+  }
+
+  /**
+   * The CDK hands focus back to the opener. When the move took the row off this
+   * product's page, the opener is gone: focus the page's title, or failing that the
+   * breadcrumb, so focus never drops to the body.
+   */
+  protected onMoveClosed(): void {
+    afterNextRender(
+      () => {
+        const active = this.document.activeElement;
+        if (active && active !== this.document.body) return;
+        if (this.moveTrigger?.isConnected) {
+          this.moveTrigger.focus();
+          return;
+        }
+        const title = this.titleHeadingEl()?.nativeElement;
+        if (title) title.focus();
+        else
+          this.document
+            .querySelector<HTMLElement>('[data-testid="integration-not-found"]')
+            ?.focus();
+      },
+      { injector: this.injector },
+    );
+  }
   private readonly spySections = viewChildren<ElementRef<HTMLElement>>('spy');
 
   private readonly integrationId = toSignal(
