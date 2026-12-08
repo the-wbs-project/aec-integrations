@@ -1,0 +1,178 @@
+import { z } from 'zod';
+
+import { IntegrationRetiredBySchema } from './integration-retire';
+
+/**
+ * An integration moves to another product (AECI-2447 /
+ * `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.3, §4.9.4, §4.9.6).
+ *
+ *   GET /api/vendor/integrations/:id/move-check?from_product_id=&to_product_id=
+ *
+ * The pre-check read. It returns the status check (§4.9.3), the one lane that
+ * applies (§4.9.4) and what the move would keep, clear and re-key (§4.9.5). The move
+ * write (AECI-2448) and the AECi move (AECI-2452) run the same check, so the wizard
+ * and the save cannot disagree.
+ *
+ * i18n note: framework-agnostic package (no `$localize`). The codes below are for the
+ * portal to branch on. The portal renders its own copy.
+ */
+
+/**
+ * `from_product_id` is the endpoint to change and `to_product_id` the new product.
+ * Both or neither: with neither, the read answers the row's own facts only, for
+ * step 1 of the wizard. `.strict()`: an unknown key is a `400`.
+ */
+export const IntegrationMoveCheckQuerySchema = z
+  .object({
+    from_product_id: z.string().uuid().optional(),
+    to_product_id: z.string().uuid().optional(),
+  })
+  .strict()
+  .refine((q) => (q.from_product_id === undefined) === (q.to_product_id === undefined), {
+    path: ['to_product_id'],
+    message: 'Name both the product to change and the new product, or neither',
+  });
+export type IntegrationMoveCheckQuery = z.infer<typeof IntegrationMoveCheckQuerySchema>;
+
+/** The five lanes of §4.9.4: 1 clear, 2 move with changes, 3 needs the other
+ *  company, 4 ask AECi, 5 stop. */
+export const IntegrationMoveLaneSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+]);
+export type IntegrationMoveLane = z.infer<typeof IntegrationMoveLaneSchema>;
+
+/** The reason code of §4.9.4. Lane 1 has none. */
+export const INTEGRATION_MOVE_REASONS = [
+  'retired',
+  'vetoed',
+  'destination_vetoed',
+  'duplicate',
+  'connector_delivered',
+  'not_owner',
+  'company_change',
+  'items_cleared',
+] as const;
+export const IntegrationMoveReasonSchema = z.enum(INTEGRATION_MOVE_REASONS);
+export type IntegrationMoveReason = z.infer<typeof IntegrationMoveReasonSchema>;
+
+/** Which table holds the row. */
+export const IntegrationMoveAnchorSchema = z.enum(['integration', 'evidenced_pair']);
+export type IntegrationMoveAnchor = z.infer<typeof IntegrationMoveAnchorSchema>;
+
+/** Who delivers the row: no connector, a Sync Service, or any other connector. */
+export const IntegrationMoveDeliverySchema = z.enum(['direct', 'sync_service', 'other_connector']);
+export type IntegrationMoveDelivery = z.infer<typeof IntegrationMoveDeliverySchema>;
+
+/** The caller's relation to the row. `aeci` is the AECi move (§4.9.9). A caller
+ *  with neither role is a `404`, so it never reaches the wire. */
+export const IntegrationMoveCallerRoleSchema = z.enum(['owner', 'endpoint', 'aeci']);
+export type IntegrationMoveCallerRole = z.infer<typeof IntegrationMoveCallerRoleSchema>;
+
+/** A product the row names. */
+export const IntegrationMoveProductSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+});
+export type IntegrationMoveProduct = z.infer<typeof IntegrationMoveProductSchema>;
+
+/** A record already on the new pair. A match stops the move (ruling 2). */
+export const IntegrationMoveDuplicateSchema = z.object({
+  id: z.string(),
+  anchor: IntegrationMoveAnchorSchema,
+  claimed: z.boolean(),
+  retired: z.boolean(),
+  retired_by: IntegrationRetiredBySchema.nullable(),
+});
+export type IntegrationMoveDuplicate = z.infer<typeof IntegrationMoveDuplicateSchema>;
+
+/**
+ * The status check of §4.9.3. The row's facts are always present. The facts of the
+ * proposed move are `null` when the read names no move.
+ */
+export const IntegrationMoveStatusSchema = z.object({
+  anchor: IntegrationMoveAnchorSchema,
+  delivery: IntegrationMoveDeliverySchema,
+  caller_role: IntegrationMoveCallerRoleSchema,
+  /** The two endpoints. On `integrations` `a` is the source, on a pair the lower id. */
+  products: z.object({ a: IntegrationMoveProductSchema, b: IntegrationMoveProductSchema }),
+  /** The connector that delivers the row, or `null` on a direct row. */
+  connector: IntegrationMoveProductSchema.nullable(),
+  /** The owner on file, or `null` when none is. */
+  owner: z.object({ id: z.string(), name: z.string() }).nullable(),
+  claimed: z.boolean(),
+  /** An unclaimed row whose owner on file is the caller. The move's batch claims it
+   *  first, and the portal names the action "Claim and move". */
+  claim_and_move: z.boolean(),
+  retired: z.boolean(),
+  vetoed: z.boolean(),
+  /** The row's claims. */
+  data_flows: z.number().int().nonnegative(),
+  /** Live attestations on the row's claims by a vendor other than the owner. Zero on
+   *  a connector-delivered row, where only the owner answers. */
+  other_confirmations: z.number().int().nonnegative(),
+  open_contests: z.number().int().nonnegative(),
+  open_reports: z.number().int().nonnegative(),
+  open_threads: z.number().int().nonnegative(),
+  /** Promote would still write the row. The AECi move refuses such a row (§4.9.9). */
+  promote_writable: z.boolean(),
+  from_product_id: z.string().nullable(),
+  to_product_id: z.string().nullable(),
+  /** The new product, or `null` when the read names no move. */
+  to_product: IntegrationMoveProductSchema.nullable(),
+  same_company: z.boolean().nullable(),
+  in_family: z.boolean().nullable(),
+  /** Per-side links of the changed side. Always `0` on a pair, which has none. */
+  changed_side_links: z.number().int().nonnegative().nullable(),
+  duplicates: z.array(IntegrationMoveDuplicateSchema).nullable(),
+  destination_vetoed: z.boolean().nullable(),
+  /** The new pair reverses the A and B order of a pair row (§4.9.2). */
+  frame_reversed: z.boolean().nullable(),
+});
+export type IntegrationMoveStatus = z.infer<typeof IntegrationMoveStatusSchema>;
+
+/** One item of the §4.9.5 outcome. */
+export const INTEGRATION_MOVE_OUTCOME_ITEMS = [
+  /** Id, owner, `claimed_at`, `origin` and every content field. */
+  'record',
+  'data_flows',
+  'owner_confirmations',
+  'other_confirmations',
+  'open_contests',
+  'open_reports',
+  'open_threads',
+  'unchanged_side_links',
+  'changed_side_links',
+  /** A value hide or field lock on the row. Keyed by the row's id. */
+  'hides_and_locks',
+  /** The old pair page address, which then sends readers to the new one (`301`). */
+  'pair_address',
+] as const;
+export const IntegrationMoveOutcomeItemSchema = z.object({
+  item: z.enum(INTEGRATION_MOVE_OUTCOME_ITEMS),
+  /** How many, or `null` for an item that is not counted. */
+  count: z.number().int().positive().nullable(),
+});
+export type IntegrationMoveOutcomeItem = z.infer<typeof IntegrationMoveOutcomeItemSchema>;
+
+/** §4.9.5 for this move, as three lists. An item with nothing in it is left out. */
+export const IntegrationMoveOutcomeSchema = z.object({
+  kept: z.array(IntegrationMoveOutcomeItemSchema),
+  cleared: z.array(IntegrationMoveOutcomeItemSchema),
+  rekeyed: z.array(IntegrationMoveOutcomeItemSchema),
+});
+export type IntegrationMoveOutcome = z.infer<typeof IntegrationMoveOutcomeSchema>;
+
+/** `200 { lane, reason, status, outcome }`. `lane`, `reason` and `outcome` are `null`
+ *  when the read names no move. `reason` is also `null` on lane 1. */
+export const IntegrationMoveCheckResponseSchema = z.object({
+  lane: IntegrationMoveLaneSchema.nullable(),
+  reason: IntegrationMoveReasonSchema.nullable(),
+  status: IntegrationMoveStatusSchema,
+  outcome: IntegrationMoveOutcomeSchema.nullable(),
+});
+export type IntegrationMoveCheckResponse = z.infer<typeof IntegrationMoveCheckResponseSchema>;

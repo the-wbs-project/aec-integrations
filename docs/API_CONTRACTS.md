@@ -12110,6 +12110,53 @@ export const PossibleDuplicatesResponseSchema = z.object({
 
 **Nothing else.** No audit row, no purge, no cache tag. The response is `private, no-store`. It exposes nothing new: every match sits on the caller's own product, so `GET /api/vendor/integrations` already lists it.
 
+#### Move pre-check — `GET /api/vendor/integrations/:id/move-check`
+
+AECI-2447 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.3, §4.9.4, §4.9.6). The status check of a move, read before the move. The wizard calls it with no products for step 1, then with the side to change and the new product. Zod in `packages/shared/src/api/integration-move.ts`, handler in `apps/api/src/routes/vendor-integration-move-check.ts`, the status check in `apps/api/src/lib/integration-move.ts` (`checkIntegrationMove`). The move write (AECI-2448) and the AECi move (AECI-2452) call the same function.
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `GET` | `/api/vendor/integrations/:id/move-check?from_product_id=&to_product_id=` | seat; the owner, or a vendor holding an endpoint | `200 { lane, reason, status, outcome }` |
+
+**No rate limit.** It is a read (`waf-rate-limits.md` §6). No capability gate: a seat is the whole gate, as for the move.
+
+```typescript
+export const IntegrationMoveCheckQuerySchema = z
+  .object({
+    from_product_id: z.string().uuid().optional(),   // the endpoint to change
+    to_product_id: z.string().uuid().optional(),     // the new product
+  })
+  .strict()                                          // an unknown key is a 400
+  .refine(bothOrNeither);                            // one without the other: 400
+
+export const IntegrationMoveCheckResponseSchema = z.object({
+  lane: z.union([1, 2, 3, 4, 5]).nullable(),         // null when no move is named
+  reason: IntegrationMoveReasonSchema.nullable(),    // null on lane 1 and with no move
+  status: IntegrationMoveStatusSchema,               // §4.9.3
+  outcome: z.object({ kept, cleared, rekeyed }).nullable(),   // §4.9.5; null with no move
+});
+```
+
+**`reason`.** `retired`, `vetoed`, `destination_vetoed`, `duplicate` (lane 5), `connector_delivered`, `not_owner` (lane 4), `company_change` (lane 3), `items_cleared` (lane 2). Lane 1 has none. The table runs in §4.9.4's order and the first match decides.
+
+**`status`.** The row's facts are always present: `anchor` (`integration` or `evidenced_pair`), `delivery` (`direct`, `sync_service` or `other_connector`), `caller_role` (`owner` or `endpoint`), `products.a` and `products.b`, `connector`, `owner`, `claimed`, `claim_and_move`, `retired`, `vetoed`, `data_flows`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads` and `promote_writable`. The move's facts are `null` when no move is named: `from_product_id`, `to_product_id`, `to_product`, `same_company`, `in_family`, `changed_side_links`, `duplicates`, `destination_vetoed` and `frame_reversed`. Each duplicate is `{ id, anchor, claimed, retired, retired_by }`.
+
+**`outcome`.** Three lists of `{ item, count }`. `item` is one of `record`, `data_flows`, `owner_confirmations`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads`, `unchanged_side_links`, `changed_side_links`, `hides_and_locks` and `pair_address`. `count` is `null` for an item that is not counted. An item with nothing in it is left out. `pair_address` is always in `rekeyed`: the old pair page sends readers to the new one.
+
+**Order of refusals.**
+
+| Refusal | Status | When |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | A malformed id, an unknown key, or one product without the other |
+| `NOT_FOUND` | 404 | An unknown id, or a row the caller neither owns nor holds an endpoint of. One answer for both |
+| `NOT_FOUND` | 404 | A `from_product_id` that is not an endpoint of the row |
+| `VALIDATION_FAILED` | 400 | A `to_product_id` equal to either endpoint or to the connector |
+| `NOT_FOUND` | 404 | A `to_product_id` that is not a promoted, visible product. On a direct row, an endpoint owner that changes its own side to a product it does not hold (§4.9.2) gets the same answer |
+
+**How the facts are read.** The row is found in `integrations` first, then in `connector_evidenced_pairs`. `same_company` is true when every vendor holding the old product also holds the new one. The leaving company is every vendor holding the old product and not the new one, less the owner. `in_family` reads `product_extensions` rows of kind `module`. `duplicates` is `findPossibleDuplicates` on a direct row's new pair, with the row's owner, less this row. On a Sync Service row it is `findSyncServicePairBlock` on the new pair key, and a removal in force on that key sets `destination_vetoed` instead. `other_confirmations` counts live vendor attestations not by the owner, and is always `0` on a connector-delivered row. `frame_reversed` is true only on a pair whose new product sorts past the unchanged one.
+
+**Nothing else.** No audit row, no purge, no cache tag. The response is `private, no-store`. Every count is of records on a row the caller already lists.
+
 #### A Sync Service adds its own pair — `POST /api/vendor/sync-service-pairs`
 
 AECI-2040 (rulings 7 and 11 on AECI-2035, 2026-11-24; `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.7). A sibling of the vendor create above, which keeps its contract: its `.strict()` body still refuses a connector. Zod in `packages/shared/src/api/sync-service-pair-create.ts`, handler in `apps/api/src/routes/vendor-sync-service-pair-create.ts`, refusals and sentinels in `apps/api/src/lib/sync-service-pair-create.ts`, the twin guard in `apps/api/src/lib/integration-twins.ts` (`findSyncServicePairBlock`).

@@ -338,6 +338,7 @@ import {
   createAdminListPairContestsHandler,
 } from './routes/admin-pair-contests';
 import { createPossibleDuplicatesHandler } from './routes/vendor-integration-duplicates';
+import { createIntegrationMoveCheckHandler } from './routes/vendor-integration-move-check';
 import {
   createDeleteIntegrationLinkHandler,
   createPutIntegrationLinkHandler,
@@ -1872,6 +1873,13 @@ authVendor.get(
   '/api/vendor/integrations/possible-duplicates',
   requireVendor(),
   createPossibleDuplicatesHandler(),
+);
+// AECI-2447 (§4.9.6): the move's pre-check read. The status check the move write
+// shares (`lib/integration-move.ts`). A read: `requireVendor()` only, never a limiter.
+authVendor.get(
+  '/api/vendor/integrations/:id/move-check',
+  requireVendor(),
+  createIntegrationMoveCheckHandler(),
 );
 // AECI-1011 / ADR 0035 decision 7: a vendor CREATES an integration on one of its own
 // products. A SEAT IS THE WHOLE GATE (decision 15): no `requireCapability`. The

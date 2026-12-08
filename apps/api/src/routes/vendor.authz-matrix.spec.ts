@@ -194,6 +194,7 @@ import {
   createWithdrawPairContestHandler,
 } from './vendor-pair-contests';
 import { createPossibleDuplicatesHandler } from './vendor-integration-duplicates';
+import { createIntegrationMoveCheckHandler } from './vendor-integration-move-check';
 import { createUpdateVendorIntegrationHandler } from './vendor-integration-edits';
 import {
   createAddOwnerFlowHandler,
@@ -554,6 +555,12 @@ function makeApp() {
     '/api/vendor/integrations/possible-duplicates',
     requireVendor(guard),
     createPossibleDuplicatesHandler(t.factory),
+  );
+  // AECI-2447 — seat only; a read, so no limiter. The status check is in the handler.
+  app.get(
+    '/api/vendor/integrations/:id/move-check',
+    requireVendor(guard),
+    createIntegrationMoveCheckHandler(t.factory),
   );
   // AECI-1011 — seat only; the endpoint checks are inside the handler.
   app.post(
@@ -996,6 +1003,8 @@ const ROUTES: ReadonlyArray<{ path: string; method: string; body?: unknown; ok?:
     path: `/api/vendor/integrations/possible-duplicates?product_id=${PRODUCT_A}&counterpart_product_id=${PRODUCT_B}`,
     method: 'GET',
   },
+  // AECI-2447: the move's pre-check read, the row's own facts.
+  { path: `/api/vendor/integrations/${INTEGRATION_AB}/move-check`, method: 'GET' },
   { path: '/api/vendor/product-requests', method: 'GET' },
   {
     path: '/api/vendor/product-requests',
