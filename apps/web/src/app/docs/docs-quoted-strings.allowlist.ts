@@ -29,12 +29,7 @@ export type QuotedStringReason =
   /** Text outside this repository: a bank statement, a third-party screen. */
   | 'external'
   /** An email or notification named by its subject or kind, not quoted verbatim. */
-  | 'email'
-  /**
-   * A label of a screen built in a sibling PR of the same batch, not yet on this
-   * branch. The redundancy test fails once that PR merges: remove the entry then.
-   */
-  | 'pending';
+  | 'email';
 
 export interface AllowedQuote {
   readonly text: string;
@@ -103,15 +98,6 @@ export const ALLOWED_QUOTES: readonly AllowedQuote[] = [
   { text: 'THE WBS PROJECT', reason: 'external' },
   // Names the "Managed ended for a product" email.
   { text: 'Managed ended', reason: 'email' },
-  // AECI-2455: the Change product dialog's labels (§4.9.10). The dialog is AECI-2453,
-  // built in parallel on batch/aeci-2445-integration-move. Remove all seven when it merges.
-  { text: 'Change product', reason: 'pending' },
-  { text: 'Claim and move', reason: 'pending' },
-  { text: 'Move it', reason: 'pending' },
-  { text: 'Stays', reason: 'pending' },
-  { text: 'Is cleared', reason: 'pending' },
-  { text: 'Moves to the new product', reason: 'pending' },
-  { text: 'Move another from (product)', reason: 'pending' },
 ];
 
 /**
