@@ -14,7 +14,7 @@ import { filter, map } from 'rxjs';
 import { isReplayedEvent } from '../core/event-replay';
 import { TaxonomyNavStore } from '../core/taxonomy/taxonomy-nav.store';
 
-import { HEADER_LINK, HEADER_LINK_ACTIVE } from './header-link-classes';
+import { HEADER_ITEM_WIDTH, HEADER_LINK, HEADER_LINK_ACTIVE } from './header-link-classes';
 import { inAppLinkPath } from './in-app-link-click';
 import { NavDisclosure } from './nav-disclosure';
 import { BrowsePanel } from './browse-panel';
@@ -128,7 +128,7 @@ export class BrowseMenu extends NavDisclosure {
 
   protected readonly panelId = BROWSE_PANEL_ID;
   protected readonly label = $localize`:@@app.nav.browse:Browse`;
-  protected readonly triggerClass = `relative ${HEADER_LINK}`;
+  protected readonly triggerClass = `relative ${HEADER_ITEM_WIDTH.browse} ${HEADER_LINK}`;
   protected readonly activeTriggerClass = `${this.triggerClass} ${HEADER_LINK_ACTIVE}`;
   protected readonly menu = this.taxonomy.browse;
 

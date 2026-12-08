@@ -398,3 +398,68 @@ test.describe('no layout shift while the stylesheet is late (AECI-1854)', () => 
     }
   }
 });
+
+/**
+ * AECI-2006. On a slow connection the browser paints the HTML it has so far, so the
+ * header shows before all of it has arrived, and the web fonts swap in seconds later.
+ * Two header shifts came from that. On a phone the wordmark painted alone, in a row
+ * that grew to 44px when the menu toggle arrived, so it moved down 8px. On desktop the
+ * header nav moved when Atkinson arrived, because the Arial Bold fallback face set its
+ * 600-weight labels about 6% narrow (AECI-2436). Here the network is throttled so the
+ * HTML streams, and the fonts load. No shift may move a node inside the header.
+ */
+test.describe('the header does not move while the page streams in (AECI-2006)', () => {
+  for (const width of [1440, 1280, 390]) {
+    test(`/ at ${width}px`, async ({ browser, baseURL }) => {
+      test.setTimeout(60_000);
+      const context = await browser.newContext({ viewport: { width, height: 900 } });
+      const page = await context.newPage();
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Network.enable');
+      // About 400 kbit/s with 150ms latency: slow enough that the HTML arrives in parts.
+      await cdp.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 150,
+        downloadThroughput: 50_000,
+        uploadThroughput: 50_000,
+      });
+      await page.addInitScript(() => {
+        const w = window as unknown as { __headerShifts: string[] };
+        w.__headerShifts = [];
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries() as unknown as {
+            startTime: number;
+            value: number;
+            sources?: { node?: Node | null }[];
+          }[]) {
+            const nodes = (entry.sources ?? []).map((s) => s.node ?? null);
+            const inHeader = nodes.filter((n) => {
+              const el = n instanceof Element ? n : (n?.parentElement ?? null);
+              return !!el?.closest('aec-site-header');
+            });
+            if (inHeader.length === 0) continue;
+            w.__headerShifts.push(
+              `${Math.round(entry.startTime)}ms ${entry.value.toFixed(5)} ` +
+                inHeader
+                  .map((n) =>
+                    n instanceof Element
+                      ? `${n.tagName}.${String(n.className).slice(0, 40)}`
+                      : '#text',
+                  )
+                  .join(' | '),
+            );
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+      });
+      await page.goto(`${baseURL}/`, { waitUntil: 'networkidle' });
+      await page.evaluate(() => document.fonts.ready);
+      // A fixed wait on purpose: the observer needs a window after the swap.
+      await page.waitForTimeout(500);
+      const shifts = await page.evaluate(
+        () => (window as unknown as { __headerShifts: string[] }).__headerShifts,
+      );
+      expect(shifts, 'layout shifts that moved a header node').toEqual([]);
+      await context.close();
+    });
+  }
+});

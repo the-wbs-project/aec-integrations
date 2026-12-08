@@ -269,7 +269,11 @@
          overlines get their own sans face: capitals run narrower against Arial than mixed
          case. Each face covers only the latin subset's range, so a character the web font
          lacks (an arrow, a star) falls through to the same font as before. A device without
-         the local font skips the face and uses the next family. */
+         the local font skips the face and uses the next family. The Arial Bold face was
+         96% until AECI-2436: that set every 600 label about 6% narrower than the web font,
+         so the header nav, buttons and a label that wrapped moved at the swap. A face's
+         ascent and descent overrides scale with its size-adjust, so a new size-adjust
+         keeps the line box only if the overrides are rescaled by the inverse ratio. */
       @font-face {
         font-family: 'Source Serif 4 Fallback 24';
         src: local('Georgia');
@@ -615,9 +619,9 @@
           local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'),
           local('LiberationSans-Bold'), local('Arimo Bold'), local('Arimo-Bold');
         font-weight: 600 900;
-        size-adjust: 96%;
-        ascent-override: 102.5%;
-        descent-override: 32.92%;
+        size-adjust: 102%;
+        ascent-override: 96.47%;
+        descent-override: 30.98%;
         line-gap-override: 0%;
         unicode-range:
           U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
