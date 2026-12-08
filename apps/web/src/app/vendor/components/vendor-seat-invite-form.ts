@@ -79,17 +79,24 @@ import { isReplayedEvent } from '../../core/event-replay';
           {{ message }}
         </p>
       }
-      @if (sentTo(); as address) {
-        <!-- A local status line, on purpose: the dialog is modal, and the CDK hides
-             everything outside it from assistive tech while it is open, the portal's
-             shared live region included. So the announcer would say nothing here.
-             This is feedback beside the control just used, which STAGE_2_REALTIME_SPEC
-             §6.3 allows (AECI-1812). -->
-        <p class="mt-2 text-sm text-(--text-secondary)" role="status">
+      <!-- A local status line, on purpose: the dialog is modal, and the CDK hides
+           everything outside it from assistive tech while it is open, the portal's
+           shared live region included. So the announcer would say nothing here.
+           This is feedback beside the control just used, which STAGE_2_REALTIME_SPEC
+           §6.3 allows (AECI-1812). The line is always mounted and empty until an
+           invite goes out: a role="status" inserted with its text in place is not
+           announced (AECI-1858). Empty, it takes no space. -->
+      <p
+        class="text-sm text-(--text-secondary)"
+        [class.mt-2]="sentTo()"
+        role="status"
+        data-testid="seat-invite-status"
+      >
+        @if (sentTo(); as address) {
           <ng-container i18n="@@vendor.seats.invite.sent">Invite sent to</ng-container>
           {{ address }}
-        </p>
-      }
+        }
+      </p>
     </form>
   `,
   styles: [':host { display: block; }'],

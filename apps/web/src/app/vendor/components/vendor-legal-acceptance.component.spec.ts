@@ -144,6 +144,27 @@ describe('the acceptance screen in the portal shell (AECI-1677)', () => {
       expect(text(q(f, 'legal-accept-check-note'))).toContain('No owner has accepted yet');
     });
 
+    // AECI-1858: a role="status" inserted with its text in place is not announced.
+    // The note is plain text, and the shell's live region, mounted from the start,
+    // says it.
+    it('announces "Check again" through the shell region that was already mounted', async () => {
+      const f = await shell(LEGAL_REQUIRED_MEMBER_FIXTURE);
+      const root = f.nativeElement as HTMLElement;
+      const region = root.querySelector('p.sr-only[role="status"]');
+      expect(region).not.toBeNull();
+      expect(text(region)).toBe('');
+
+      getLegalAcceptance.mockResolvedValue(LEGAL_REQUIRED_MEMBER_FIXTURE);
+      q(f, 'legal-accept-check')?.click();
+      await flush();
+      f.detectChanges();
+
+      expect(root.querySelector('p.sr-only[role="status"]')).toBe(region);
+      expect(text(region)).toBe('No owner has accepted yet. Check again after an owner accepts.');
+      expect(q(f, 'legal-accept-check-note')?.hasAttribute('role')).toBe(false);
+      expect(root.querySelectorAll('[role="status"]')).toHaveLength(1);
+    });
+
     it('records the accept, opens the portal, and moves the focus to the confirmation', async () => {
       const res: AcceptLegalVersionResponse = {
         document: 'vendor_terms',

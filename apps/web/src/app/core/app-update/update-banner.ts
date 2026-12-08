@@ -12,11 +12,13 @@ import { AecButton } from '../../shared/button/button';
  * becomes a full page load. It is for the visitor who stays on one page, and
  * for a failed `@defer` block, which cannot recover on its own.
  *
- * Rendered once in the app shell (`app.ts`). SSR renders nothing, so cached HTML
- * stays visitor-neutral. The card itself is the `role="status"` region and
- * exists only while shown: an always-present empty region would be a second
- * live region on every page, beside the ones search results and the vendor
- * portal own. Non-modal: it takes no
+ * Rendered once in the app shell (`app.ts`). The card is the `role="status"`
+ * region. The region is always mounted, empty and `sr-only` while hidden, and the
+ * notice is drawn into it when an update is found (AECI-1858). A region inserted
+ * with its text already in place is not announced, which is what the card used to
+ * be. An empty region says nothing, so it does not compete with the regions
+ * search results and the vendor portal own. SSR renders the empty region only, so
+ * cached HTML stays visitor-neutral. Non-modal: it takes no
  * focus and traps nothing. It sits top-right, under the header, so it never
  * covers the consent card at the bottom of the screen.
  */
@@ -24,16 +26,14 @@ import { AecButton } from '../../shared/button/button';
   selector: 'aec-update-banner',
   imports: [AecButton, AecIcon],
   template: `
-    @if (show()) {
+    <div [class]="show() ? positionClass : 'sr-only'">
       <div
-        class="pointer-events-none fixed inset-x-0 top-16 z-60 p-4
-            sm:left-auto sm:top-20 sm:max-w-sm"
+        role="status"
+        aria-live="polite"
+        [class]="show() ? cardClass : null"
+        data-testid="app-update-status"
       >
-        <div
-          role="status"
-          aria-live="polite"
-          class="aec-popover pointer-events-auto flex items-start gap-3 p-4"
-        >
+        @if (show()) {
           <div class="min-w-0 flex-1">
             <p
               class="text-t-14 font-semibold text-(--text-primary)"
@@ -71,14 +71,20 @@ import { AecButton } from '../../shared/button/button';
           >
             <aec-icon name="x" decorative [size]="5" />
           </button>
-        </div>
+        }
       </div>
-    }
+    </div>
   `,
 })
 export class UpdateBanner {
   private readonly updates = inject(AppUpdateService);
   private readonly dismissed = signal(false);
+
+  /** The fixed spot under the header, top-right from `sm`. */
+  protected readonly positionClass =
+    'pointer-events-none fixed inset-x-0 top-16 z-60 p-4 sm:left-auto sm:top-20 sm:max-w-sm';
+  /** The card, worn by the always-mounted region while the notice shows. */
+  protected readonly cardClass = 'aec-popover pointer-events-auto flex items-start gap-3 p-4';
 
   protected readonly show = computed(() => this.updates.updateAvailable() && !this.dismissed());
 

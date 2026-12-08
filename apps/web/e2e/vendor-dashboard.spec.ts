@@ -160,11 +160,12 @@ test.describe('vendor dashboard — authed /vendor (AECI-522)', () => {
       expect(box?.width ?? 0).toBeLessThanOrEqual(1);
       expect(box?.height ?? 0).toBeLessThanOrEqual(1);
 
-      // At rest on Vendor Overview, the channel is the ONLY live region on the page:
-      // none of the four conditional `role="status"` paragraphs (§6.5) render
+      // At rest on Vendor Overview, the channel is the ONLY live region in the page
+      // body: none of the four conditional `role="status"` paragraphs (§6.5) render
       // until a save succeeds or a form finds a conflict. A second one here means
-      // someone added a region rather than announcing through the channel.
-      await expect(page.locator('[role="status"]')).toHaveCount(1);
+      // someone added a region rather than announcing through the channel. The app
+      // shell's update notice keeps its own empty region outside `main` (AECI-1858).
+      await expect(page.locator('main [role="status"]')).toHaveCount(1);
 
       // The region is in the shell, so it survives every section navigation. A
       // region that lived in a section would be destroyed mid-announcement when

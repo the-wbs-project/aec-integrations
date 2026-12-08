@@ -1,4 +1,4 @@
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, type WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { SIGN_IN_TERMS_LINE } from '@aeci/shared';
@@ -660,5 +660,65 @@ describe('LoginPage — silent resume', () => {
 
     expect(auth.sessionSnapshot).not.toHaveBeenCalled();
     expect(el.querySelector('#login-email')).not.toBeNull();
+  });
+});
+
+/**
+ * AECI-1858 (WCAG 4.1.3): a live region inserted with its text already in place is
+ * not announced. Each status region here is mounted, empty, before its state
+ * changes, and the change only swaps the text of the node that was already there.
+ */
+describe('LoginPage — status regions stay mounted (AECI-1858)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  type Signals = { resuming: WritableSignal<boolean>; unavailable: WritableSignal<boolean> };
+  const signals = (fixture: ComponentFixture<unknown>) =>
+    fixture.componentInstance as unknown as Signals;
+
+  it('fills the existing resume region when the resume starts', async () => {
+    const { fixture, el } = await setup({ returnParam: '/vendor/summit-bim/overview' });
+    const region = el.querySelector('[data-testid="login-resume-status"]');
+    expect(region?.getAttribute('role')).toBe('status');
+    expect(region?.textContent?.trim()).toBe('');
+
+    signals(fixture).resuming.set(true);
+    fixture.detectChanges();
+
+    const after = el.querySelector('[data-testid="login-resume-status"]');
+    expect(after).toBe(region);
+    expect(after?.textContent?.trim()).toBe("One moment. We're picking up where you left off.");
+    // The visible sentence is hidden from assistive tech, so it is not read twice.
+    const visible = [...el.querySelectorAll('[aria-hidden="true"]')].find((p) =>
+      p.textContent?.includes('One moment.'),
+    );
+    expect(visible).toBeDefined();
+    expect(el.querySelectorAll('[role="status"]')).toHaveLength(1);
+  });
+
+  it('empties the resume region again when the resume falls back to the form', async () => {
+    const { el } = await setup({
+      returnParam: '/vendor/summit-bim/overview',
+      cookie: true,
+      signedIn: false,
+    });
+    expect(el.querySelector('[data-testid="login-resume-status"]')?.textContent?.trim()).toBe('');
+  });
+
+  it('fills the existing unavailable region when the browser finds no config', async () => {
+    const { fixture, el } = await setup();
+    const region = el.querySelector('[data-testid="login-unavailable"]');
+    expect(region?.getAttribute('role')).toBe('status');
+    expect(region?.classList.contains('sr-only')).toBe(true);
+    expect(region?.textContent?.trim()).toBe('');
+
+    signals(fixture).unavailable.set(true);
+    fixture.detectChanges();
+
+    const after = el.querySelector('[data-testid="login-unavailable"]');
+    expect(after).toBe(region);
+    expect(after?.classList.contains('sr-only')).toBe(false);
+    expect(after?.textContent?.trim()).toBe(
+      'Sign-in is temporarily unavailable. Please try again later.',
+    );
   });
 });

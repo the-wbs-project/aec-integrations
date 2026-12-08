@@ -29,20 +29,30 @@ describe('UpdateBanner', () => {
     return fixture;
   }
 
-  it('renders nothing, and no live region, until an update is found', async () => {
+  // AECI-1858: a region inserted with its text in place is not announced, so the
+  // region is mounted from the start, empty and sr-only, and the notice fills it.
+  it('keeps an empty, sr-only live region mounted until an update is found', async () => {
     const fixture = await render();
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('[role="status"]')).toBeNull();
+    const region = el.querySelector('[role="status"]');
+    expect(region).not.toBeNull();
+    expect(region?.parentElement?.classList.contains('sr-only')).toBe(true);
     expect(el.textContent?.trim()).toBe('');
+    expect(el.querySelector('button')).toBeNull();
   });
 
-  it('announces the notice through a polite status region', async () => {
+  it('announces the notice by filling the region that was already mounted', async () => {
     const fixture = await render();
+    const el = fixture.nativeElement as HTMLElement;
+    const region = el.querySelector('[role="status"]');
     updateAvailable.set(true);
     await fixture.whenStable();
-    const region = (fixture.nativeElement as HTMLElement).querySelector('[role="status"]');
-    expect(region?.getAttribute('aria-live')).toBe('polite');
-    expect(region?.textContent).toContain('A new version of AEC Integrations is available');
+    const after = el.querySelector('[role="status"]');
+    expect(after).toBe(region);
+    expect(after?.getAttribute('aria-live')).toBe('polite');
+    expect(after?.textContent).toContain('A new version of AEC Integrations is available');
+    expect(after?.parentElement?.classList.contains('sr-only')).toBe(false);
+    expect(el.querySelectorAll('[role="status"]')).toHaveLength(1);
   });
 
   it('shows the notice and reloads on Refresh', async () => {
@@ -66,5 +76,7 @@ describe('UpdateBanner', () => {
     await fixture.whenStable();
     expect(el.querySelector('#app-update-refresh')).toBeNull();
     expect(reload).not.toHaveBeenCalled();
+    // The region stays, empty, for nothing else to announce.
+    expect(el.querySelector('[role="status"]')?.textContent?.trim()).toBe('');
   });
 });

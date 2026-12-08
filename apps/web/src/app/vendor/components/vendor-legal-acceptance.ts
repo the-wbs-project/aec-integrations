@@ -492,7 +492,11 @@ export function legalDocumentTitle(document: VendorLegalPending['document']): st
                 }
               </button>
               @if (checkNote(); as note) {
-                <p role="status" [class]="hintClass" data-testid="legal-accept-check-note">
+                <!-- Plain text. The same sentence goes to the portal's one live region
+                     (VendorPortalAnnouncer), which is mounted before it changes. A
+                     role="status" inserted with its text in place is not announced
+                     (AECI-1858). -->
+                <p [class]="hintClass" data-testid="legal-accept-check-note">
                   {{ note }}
                 </p>
               }
@@ -764,14 +768,15 @@ export class VendorLegalAcceptance {
     this.checkNote.set(null);
     const ok = await this.legal.refresh();
     this.checking.set(false);
+    let note: string | null = null;
     if (!ok) {
-      this.checkNote.set(
-        $localize`:@@vendor.legalAccept.checkFailed:We could not check just now. Try again in a moment.`,
-      );
+      note = $localize`:@@vendor.legalAccept.checkFailed:We could not check just now. Try again in a moment.`;
     } else if (this.legal.blocked()) {
-      this.checkNote.set(
-        $localize`:@@vendor.legalAccept.stillWaiting:No owner has accepted yet. Check again after an owner accepts.`,
-      );
+      note = $localize`:@@vendor.legalAccept.stillWaiting:No owner has accepted yet. Check again after an owner accepts.`;
+    }
+    if (note) {
+      this.checkNote.set(note);
+      this.announcer.announce(note);
     }
   }
 
