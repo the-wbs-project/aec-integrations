@@ -35,13 +35,21 @@ import type {
 export class AdminUsersApi {
   private readonly http = inject(HttpClient);
 
-  /** `GET /api/admin/users` — the paginated user list, filters + name/email search. */
+  /** The paginated user list, filters + name/email search. With a search term it
+   *  is `POST /api/admin/users/search`, the term in the JSON body: a term can be
+   *  an email address, and both Workers log request URLs (AECI-2423). Without one
+   *  it is `GET /api/admin/users`. */
   listUsers(
     query: Partial<Record<keyof AdminUsersListQuery, string | number | boolean>> = {},
   ): Promise<AdminUsersListResponse> {
-    return firstValueFrom(
-      this.http.get<AdminUsersListResponse>('/api/admin/users', { params: toParams(query) }),
-    );
+    if (typeof query.search === 'string' && query.search.trim() !== '') {
+      return firstValueFrom(
+        this.http.post<AdminUsersListResponse>('/api/admin/users/search', query),
+      );
+    }
+    // A blank term is no search; it is dropped, never sent as `?search=`.
+    const params = toParams({ ...query, search: undefined });
+    return firstValueFrom(this.http.get<AdminUsersListResponse>('/api/admin/users', { params }));
   }
 
   /** `GET /api/admin/users/:id` — profile, auth account, seat, invites, counts. */

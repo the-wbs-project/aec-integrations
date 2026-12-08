@@ -49,6 +49,7 @@ import {
   AdminUserAuditResponseSchema,
   AdminUserDetailSchema,
   AdminUsersListQuerySchema,
+  AdminUsersSearchBodySchema,
   AdminUsersListResponseSchema,
   ApiErrorCode,
   REPEAT_OFFENDER_THRESHOLD,
@@ -61,6 +62,7 @@ import {
   type AdminUserPendingInvite,
   type AdminUserRow,
   type AdminUserSeat,
+  type AdminUsersListQuery,
   type AdminUsersListResponse,
   type SortOrder,
 } from '@aeci/shared';
@@ -132,6 +134,33 @@ function requiredParam(c: AdminUserContext, name: string): string {
 
 function parseQuery<T>(c: AdminUserContext, schema: { parse: (input: unknown) => T }): T {
   return schema.parse(Object.fromEntries(new URL(c.req.url).searchParams));
+}
+
+/**
+ * The list's query: from the URL on `GET /api/admin/users`, from the JSON body
+ * on `POST /api/admin/users/search` (AECI-2423). A search term can be an email
+ * address, and both Workers log request URLs, so the GET refuses one rather than
+ * quietly running it.
+ */
+async function readListQuery(c: AdminUserContext): Promise<AdminUsersListQuery> {
+  if (c.req.method === 'POST') {
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      throw new ApiError(400, ApiErrorCode.MALFORMED_REQUEST, 'Body must be JSON');
+    }
+    return AdminUsersSearchBodySchema.parse(raw);
+  }
+  if (new URL(c.req.url).searchParams.has('search')) {
+    throw new ApiError(
+      400,
+      ApiErrorCode.VALIDATION_FAILED,
+      'Send a search in the body of POST /api/admin/users/search, never in the URL',
+      { field: 'search' },
+    );
+  }
+  return parseQuery(c, AdminUsersListQuerySchema);
 }
 
 /**
@@ -248,7 +277,7 @@ export function createAdminUsersListHandler(
   listAllRecords: ListAllAuthRecords = listAllAuthUserRecords,
 ): (c: AdminUserContext) => Promise<Response> {
   return async (c) => {
-    const query = parseQuery(c, AdminUsersListQuerySchema);
+    const query = await readListQuery(c);
     const { db } = dbFor(c.env);
 
     const search = query.search?.trim();

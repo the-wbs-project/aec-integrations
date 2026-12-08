@@ -1477,6 +1477,10 @@ authAdmin.delete(
 // seat revoke stays on the vendor roster where the blast radius is visible.
 // Literal segment before the bare `/:id`, matching the vendors block.
 authAdmin.get('/api/admin/users', requireAdmin(), createAdminUsersListHandler());
+// A read with a body (AECI-2423): a search can be an email address, so it rides the
+// JSON body, never the URL. Registered before `/:id` only for readability: the
+// methods differ, so the two never compete.
+authAdmin.post('/api/admin/users/search', requireAdmin(), createAdminUsersListHandler());
 authAdmin.get('/api/admin/users/:id', requireAdmin(), createAdminUserDetailHandler());
 // AECI-693: the person's audit trail. A read, so no rate limit.
 authAdmin.get('/api/admin/users/:id/audit', requireAdmin(), createAdminUserAuditHandler());
