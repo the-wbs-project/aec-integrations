@@ -30,6 +30,8 @@ Choose **Send claim**. We then email that address a link, and the form asks you 
 
 If you are signed in with the address you typed, we know it is yours, so there is no link. The claim goes straight in.
 
+If we emailed you an invitation to claim, use its link instead. It is made for your email address. Open it, choose **Continue**, and sign in with that address. There is no confirmation email, because signing in shows the address is yours. We checked the address before we made the link, so your claim can be approved as soon as you send it. The other checks below still apply, and we may still decline it. The link works for 30 days, or until it is used or cancelled. If it has expired, the page says so and you can send a claim the usual way.
+
 Once the claim is sent, the page confirms it, shows the address we will answer at, and lists what happens next. We also email that address a receipt that says what you claimed and what happens next. One address gets at most one receipt a day. Nothing changes on any account until a person approves a claim.
 
 Each address can manage one company. If the address you typed already manages another company on AEC Integrations, or belongs to an AEC Integrations staff account, we can't accept the claim. When you confirm, the page tells you why, and we email you the same details. Send the claim again from a different work address.
@@ -40,7 +42,7 @@ A claim on a product page is a claim on the vendor that makes the product. The s
 
 ## What we check
 
-A person at AEC Integrations reads every claim. Nothing is granted automatically. We look at:
+A person at AEC Integrations reads every claim. Nothing is granted automatically. The one exception is a claim sent from an invitation link, which can be approved as soon as you send it. The checks below still run for it. We look at:
 
 - whether your email domain matches your company's website,
 - your LinkedIn profile, or a search for your name if you left it blank,
@@ -49,7 +51,7 @@ A person at AEC Integrations reads every claim. Nothing is granted automatically
 
 We do not use paid lookup services to check who you are. If we need more, we email you.
 
-A person reviews every claim and emails you the result.
+A person reviews every claim and emails you the result, except a claim approved as soon as it is sent from an invitation link. For that one, the portal opens when you send it.
 
 ## What happens next
 

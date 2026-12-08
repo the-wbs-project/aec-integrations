@@ -14,6 +14,7 @@ them by name.
 | [`listing-submissions.md`](./listing-submissions.md) | Someone asked to be listed: who may list what, identity proof, reply templates; a Sync Service integration veto that arrives by email (§6b) |
 | [`review-withdrawal.md`](./review-withdrawal.md) | A reviewer emailed to take down their own review |
 | [`account-requests.md`](./account-requests.md) | A person we banned emailed to ask us to delete their account. After any account deletion, or an emailed deletion request: remove their details from Linear and the support mailbox, and delete their person in PostHog. Weekly: check last week's self-deletions. A seat was refused for a sign-in we could not confirm (the `seat-login-refused-alert` email, AECI-2405) |
+| [`claim-offers.md`](./claim-offers.md) | You want to invite a vendor to claim a company with a link: make an offer, copy the link, cancel it, read the results per label, or an approve offer fell back to the queue |
 | [`gsc-reindex.md`](./gsc-reindex.md) | Working the Google Search Console re-crawl queue |
 | [`hosts-and-keys.md`](./hosts-and-keys.md) | A hostname starts or stops serving the app and must be added to or removed from the WAF rules, or `INDEXNOW_KEY` must be rotated |
 | [`launch-cutover.md`](./launch-cutover.md) | Historical. The record of the one-time 2026-07 go-live. Do not run it again as written |

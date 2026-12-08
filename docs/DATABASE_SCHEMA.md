@@ -133,6 +133,7 @@ Tables grouped by domain:
 - `vendor_requests` — incoming claim and correction requests
 - `listing_requests` — typed-in listings from the claim dialog, a product or company not in the catalog (§8.1a, AECI-1293)
 - `request_confirmations`: anonymous claims and listing requests waiting on the emailed link (§8.1c, AECI-1435, ADR 0043)
+- `claim_offers`: a claim link an admin makes for one email address at one vendor (§8.1d, AECI-2428, ADR 0062)
 - `product_requests` — a seated vendor asking AECi to add the other product of an integration (§8.1b, AECI-1377)
 - `workflow_instances` — multi-step process tracking
 - `workflow_transitions` — state transitions for workflows
@@ -1808,6 +1809,11 @@ CHECK would make the next vocabulary change a recreate of a table with `SET NULL
 children. The `vendor_request.created` audit metadata carries `found_via` only,
 never the detail (`ANALYTICS.md` §2). `toAdminClaim` surfaces both.
 
+**A claim records the claim offer it used (AECI-2428, 2026-12-07).** Migration `0150` adds
+`claim_offer_id`, a nullable `ADD COLUMN` with no FK and no CHECK. It is set only on a claim sent
+signed in as the offered address while the offer was live (§8.1d, ADR 0062). The measure of an offer
+is claims per offer and per label.
+
 ```sql
 create table vendor_requests (
   id uuid primary key default gen_random_uuid(),
@@ -1876,6 +1882,13 @@ create table vendor_requests (
   -- Erasure nulls found_via_detail where lower(submitter_email) is the session email.
   found_via text,
   found_via_detail text,
+
+  -- AECI-2428 (migration 0150): the claim offer this claim used (claim_offers.id), or
+  -- NULL. Set only when the claimant was signed in as the offered address and the offer
+  -- was live. Plain nullable ADD COLUMN, no FK and no CHECK: this table has FK children,
+  -- so either would be a recreate (docs/migrations.md §0). Readers tolerate an offer
+  -- since deleted. Not nulled by erasure: it is an id, not an address.
+  claim_offer_id text,
 
   -- Status
   status text not null default 'open'
@@ -2090,6 +2103,70 @@ create index request_confirmations_expires_idx on request_confirmations(expires_
   `request_confirmation.expired` audit row in the same batch. Zero rows writes nothing.
 - **Erasure.** `DELETE /api/account` deletes rows whose `submitter_email` equals the session's
   email (`AUTH_AND_RLS.md` §8).
+
+### 8.1d `claim_offers` (AECI-2428, migration `0150_claim_offers`)
+
+A claim link an admin makes for one email address at one vendor, for an invitation email (ADR 0062). Written by `POST /api/admin/vendors/:id/claim-offers`, stamped by `POST /api/claim-offers/peek` and `/start`, marked claimed by the claim batch of `POST /api/requests/claim`, cancelled by `PATCH /api/admin/claim-offers/:id`, and deleted by the daily `request_confirmation_expiry` cron and by the account erasure. Schema truth is `apps/api/src/db/schema.ts`.
+
+```sql
+create table claim_offers (
+  id               text primary key,   -- uuid
+  vendor_id        text not null,      -- the company the link claims; NO FK
+  email            text not null,      -- the offered address, trimmed and lowercased
+  token_hash       text not null,      -- SHA-256 hex of the link's token, never the token
+  mode             text not null,      -- 'approve' | 'queue', Zod-enforced, NO CHECK
+  basis            text not null,      -- why we may email the address: 'us' | 'group_b' | 'contacted', Zod-enforced, NO CHECK
+  opt_out_override_note text,          -- required note when an opted-out address was invited on basis 'contacted'; NULL otherwise
+  label            text,               -- free text for a wording track, at most 40; NULL when blank
+  created_by       text,               -- the admin's profile id; NO FK
+  created_at       text not null,
+  expires_at       text not null,      -- created_at + 30 days (CLAIM_OFFER_DAYS), checked in TS
+  opened_at        text,               -- first page load; includes mail scanners
+  started_at       text,               -- first press of the button
+  signed_in_at     text,               -- first visit signed in as the offered address
+  claimed_at       text,               -- set with claim_request_id by the claim batch
+  claim_request_id text,               -- vendor_requests.id of the claim it led to
+  cancelled_at     text,
+  cancelled_by     text
+);
+create unique index claim_offers_token_hash_key on claim_offers(token_hash);
+create index claim_offers_vendor_email_idx on claim_offers(vendor_id, email);
+create index claim_offers_email_idx on claim_offers(email);
+```
+
+- **The state is derived, never stored.** `claimOfferState` in `@aeci/shared` reads the stamps. Cancelled wins, then claimed, then expired (the expiry instant is expired), then the furthest of signed in, started and opened. `claimOfferLive` is true only before any of those three.
+- **The token is stored hashed.** The link is returned once, by the create. A lost link is cancelled and made again.
+- **One live offer per address per vendor.** No index can hold it, because "live" depends on the clock. The create batch holds a guarded insert and a sentinel (`json()` that raises when a live offer for the same `vendor_id` and `email` exists). The route answers `409 CLAIM_OFFER_EXISTS`.
+- **Each stamp is set once.** `opened_at`, `started_at` and `signed_in_at` are guarded updates (`stampClaimOffer`), and only on a live offer. A second visit and a race change nothing. They write no audit row (ADR 0022, 2026-12-07 amendment).
+- **The claim batch marks the offer.** When a claim uses an offer, its own `db.batch` carries a sentinel that aborts the whole batch unless the offer is still live, then the update that sets `claimed_at` and `claim_request_id`, and the `claim_offer.claimed` audit row. A replay or a cancel that commits first rolls the claim back (`409 INVALID_STATE_TRANSITION`).
+- **No FK and no CHECK**, the `request_confirmations` precedent. The migration is a plain `CREATE TABLE` and three `CREATE INDEX`. The only change to an existing table is `vendor_requests.claim_offer_id` (§8.1). A vendor deleted under an offer leaves the offer dead, because the public lookup joins the vendor and finds nothing.
+- **Domain state, audited.** Create, cancel and claim write `claim_offer.created`, `claim_offer.cancelled` and `claim_offer.claimed` in the same `db.batch` as the write (ADR 0022). Their metadata holds the vendor id, the mode, the basis and the label, never the address, the token or its hash. An override adds `opt_out_override: true`, and the note stays out of the audit row. Entity type `claim_offer`.
+- **Pruned daily.** The `request_confirmation_expiry` job (`30 14 * * *`) deletes an offer that led to no claim 400 days after it expired or was cancelled (`CLAIM_OFFER_RETENTION_DAYS`), up to 500 a run, with one `claim_offer.pruned` audit row in the same batch. Zero rows writes nothing. The job's detail carries `offersPruned`. A claimed offer stays with its claim.
+- **Erasure.** `DELETE /api/account` deletes rows whose `email` equals the session's email (`AUTH_AND_RLS.md` §8). For a person with no account, `POST /api/admin/claim-offers/erase` deletes the offers for an address at every vendor (§8.1e).
+- **As built 2026-12-07 (AECI-2428, ruling of the same day).** `basis` and `opt_out_override_note` were added to the table before it shipped, so migration 0150 holds both columns and §8.1e's table. No separate migration.
+
+### 8.1e `email_opt_outs` (AECI-2428, migration `0150_claim_offers`)
+
+An address that asked us not to email it again after a claim invitation (ADR 0062 amendment 2026-12-07). Written by `POST /api/admin/email-opt-outs`, read by the claim offer create (`findEmailOptOuts` in `apps/api/src/lib/email-opt-outs.ts`), deleted by `POST /api/admin/claim-offers/erase`.
+
+```sql
+create table email_opt_outs (
+  id             text primary key,   -- uuid
+  email          text not null,      -- trimmed and lowercased
+  source         text not null,      -- 'claim_offer_reply', Zod-enforced, NO CHECK
+  note           text not null,      -- what the person wrote and when, in the operator's words
+  claim_offer_id text,               -- the offer they replied to; NO FK
+  created_by     text,               -- the admin's profile id; NO FK
+  created_at     text not null
+);
+create unique index email_opt_outs_email_key on email_opt_outs(email);
+```
+
+- **One row per address.** The unique index holds it. A second record of the same address is `200 { created: false }` and writes nothing.
+- **No FK and no CHECK.** An offer may be pruned or erased while the opt-out stays.
+- **Kept until the person asks us to delete it.** The daily prune does not touch it. **Account erasure does not delete it**, so we keep honouring the request. Only `POST /api/admin/claim-offers/erase` removes it.
+- **The create reads four stores.** This table, `mailing_list.unsubscribed_at` (lower-cased match), `notification_preferences.marketing_muted_at` for the account on that address if one exists, and `notification_delivery_events` rows with `event_type = 'complained'` matched by the recipient hash. A hit is `409 CLAIM_OFFER_OPTED_OUT`. The create batch also holds a sentinel that aborts when a row here appeared after the check. An override skips it.
+- **Domain state, audited.** `email_opt_out.created` (entity type `email_opt_out`) and `claim_offer.erased` carry counts and ids, never the address.
 
 ### 8.2 `workflow_instances`
 

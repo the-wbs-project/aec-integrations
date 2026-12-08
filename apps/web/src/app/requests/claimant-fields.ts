@@ -25,6 +25,10 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
  *
  * `idPrefix` keeps the ids unique when two forms could share a page. The claim page
  * and drawer keep the shipped `claim` prefix, so `#claim-name` and friends are unchanged.
+ *
+ * The field errors are not `role="alert"` (AECI-1859): a press reveals them together,
+ * and a screen reader would speak only the last. The host focuses the first bad field
+ * after the render, and that field's `aria-describedby` reads its error.
  */
 @Component({
   selector: 'aec-claimant-fields',
@@ -52,7 +56,6 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         <p
           [id]="idPrefix() + '-name-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.name.error"
         >
           Your name is required.
@@ -81,7 +84,6 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         <p
           [id]="idPrefix() + '-title-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.title.error"
         >
           Your title is required.
@@ -125,7 +127,6 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         <p
           [id]="idPrefix() + '-linkedin-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.linkedin.error"
         >
           Enter a LinkedIn profile URL, starting with https://www.linkedin.com/in/
@@ -147,10 +148,20 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         inputmode="email"
         autocomplete="email"
         [formField]="email()"
+        [readOnly]="emailLocked()"
         [attr.aria-invalid]="email()().touched() && email()().invalid() ? 'true' : null"
         [attr.aria-describedby]="emailDescribedBy()"
         [class]="inputClass"
       />
+      @if (emailLocked()) {
+        <p
+          [id]="idPrefix() + '-email-locked'"
+          class="text-xs text-(--text-secondary)"
+          i18n="@@requests.claim.email.locked"
+        >
+          Your invitation is for this address, so it cannot be changed here.
+        </p>
+      }
       <!-- Work-email nudge (VENDOR_PROGRAM_PAGE_SPEC.md §15.2). Advisory: the claim
            still submits. The live region exists from first render so the notice is
            announced when it appears, without the interruption of role="alert". -->
@@ -167,12 +178,7 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         }
       </div>
       @if (showError(email())) {
-        <p
-          [id]="idPrefix() + '-email-error'"
-          [class]="errorClass"
-          role="alert"
-          i18n="@@requests.email.invalid"
-        >
+        <p [id]="idPrefix() + '-email-error'" [class]="errorClass" i18n="@@requests.email.invalid">
           Enter a valid email address.
         </p>
       }
@@ -199,7 +205,6 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         <p
           [id]="idPrefix() + '-legal-name-error'"
           [class]="errorClass"
-          role="alert"
           i18n="@@requests.claim.legalName.error"
         >
           The company's legal name is required.
@@ -218,6 +223,11 @@ export class ClaimantFields {
   readonly legalName = input.required<FieldTree<string>>();
   /** Id stem for every control and message. The claim page and drawer use `claim`. */
   readonly idPrefix = input('claim');
+  /**
+   * AECI-2428: a claim offer's form. The email is the signed-in, offered address, and
+   * the offer counts only for it, so the field is read-only and says why.
+   */
+  readonly emailLocked = input(false);
 
   protected readonly labelClass = FIELD_LABEL_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;
@@ -234,6 +244,7 @@ export class ClaimantFields {
 
   protected readonly emailDescribedBy = computed(() => {
     const ids: string[] = [];
+    if (this.emailLocked()) ids.push(this.idPrefix() + '-email-locked');
     if (this.personalEmail()) ids.push(this.idPrefix() + '-email-personal');
     if (this.showError(this.email())) ids.push(this.idPrefix() + '-email-error');
     return ids.length ? ids.join(' ') : null;

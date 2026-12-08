@@ -16,6 +16,7 @@ import { firstValueFrom } from 'rxjs';
 
 import type {
   ClaimFormInput,
+  ClaimOfferPeekResponse,
   ClaimTargetResponse,
   ConfirmRequestResponse,
   CorrectionForm,
@@ -58,7 +59,7 @@ export class RequestsApi {
    */
   submitClaim(
     target: RequestTargetRef,
-    formValue: ClaimFormInput & { routed_notice_shown: boolean },
+    formValue: ClaimFormInput & { routed_notice_shown: boolean; offer_token?: string },
   ): Promise<RequestSubmitResponse> {
     return firstValueFrom(
       this.http.post<RequestSubmitResponse>('/api/requests/claim', {
@@ -85,6 +86,25 @@ export class RequestsApi {
   confirmRequest(token: string): Promise<ConfirmRequestResponse> {
     return firstValueFrom(
       this.http.post<ConfirmRequestResponse>('/api/requests/confirm', { token }),
+    );
+  }
+
+  /**
+   * `POST /api/claim-offers/peek` (AECI-2428): what the claim offer page shows. Called
+   * from the browser after render, never during SSR, so a mail scanner that fetches the
+   * link without running scripts stamps nothing. A dead offer is a 200 with
+   * `status: 'dead'`.
+   */
+  peekClaimOffer(token: string): Promise<ClaimOfferPeekResponse> {
+    return firstValueFrom(
+      this.http.post<ClaimOfferPeekResponse>('/api/claim-offers/peek', { token }),
+    );
+  }
+
+  /** `POST /api/claim-offers/start` (AECI-2428): the offer page's button. */
+  startClaimOffer(token: string): Promise<ClaimOfferPeekResponse> {
+    return firstValueFrom(
+      this.http.post<ClaimOfferPeekResponse>('/api/claim-offers/start', { token }),
     );
   }
 

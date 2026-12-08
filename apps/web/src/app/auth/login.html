@@ -14,26 +14,29 @@
   aria-labelledby="login-title"
 >
   <div aecCard phoneFlush class="p-6 sm:p-8">
+    <!--
+    The resume's live region (AECI-1858). Mounted from first paint, empty, so the
+    text that arrives with the resume is a change a screen reader announces. A
+    region inserted already filled is not announced. The visible sentence below
+    is hidden from assistive tech, so it is not read twice.
+  -->
+    <p class="sr-only" role="status" data-testid="login-resume-status">{{ resumeStatus() }}</p>
     @if (resuming()) {
     <!-- ── Silent resume (AECI-954) ─────────────────────────────────────── -->
     <!--
     Shown only in the browser, only with a `?return=` path, and only while a
     session cookie is present: the gates bounce an expired-but-refreshable
     session here, and the refresh usually succeeds, so painting the sign-in form
-    first would flash a demand the visitor does not have to meet. `role="status"`
-    because the outcome is a navigation a screen-reader user would otherwise
-    meet unannounced.
+    first would flash a demand the visitor does not have to meet. Announced
+    through the region above because the outcome is a navigation a screen-reader
+    user would otherwise meet unannounced.
   -->
     <p class="aec-overline text-(--text-secondary)" i18n="@@auth.login.resuming.eyebrow">
       Welcome back
     </p>
     <h1 id="login-title" class="mt-3" i18n="@@auth.login.resuming.title">Restoring your session</h1>
-    <p
-      class="mt-4 text-t-16 leading-relaxed text-(--text-secondary)"
-      role="status"
-      i18n="@@auth.login.resuming.body"
-    >
-      One moment. We're picking up where you left off.
+    <p class="mt-4 text-t-16 leading-relaxed text-(--text-secondary)" aria-hidden="true">
+      {{ resumingMessage }}
     </p>
     } @else if (emailSent(); as sentTo) {
     <!-- ── Check your email ─────────────────────────────────────────────── -->
@@ -93,16 +96,23 @@
       </p>
     </div>
 
-    @if (unavailable()) {
-    <!-- Graceful degrade: env has no Supabase config (mirrors the search page). -->
+    <!--
+    Graceful degrade: env has no Supabase config (mirrors the search page). The
+    region is always mounted and stays sr-only and empty until the browser knows,
+    so the notice is text arriving in a region a screen reader is already watching
+    (AECI-1858). The region is the visible notice, so nothing is read twice.
+  -->
     <p
-      class="mt-6 rounded-control border bg-(--surface-sunken) px-4 py-3 text-t-14 font-semibold text-(--text-primary)"
+      [class]="unavailable() ? unavailableClass : 'sr-only'"
       role="status"
-      i18n="@@auth.login.unavailable"
+      data-testid="login-unavailable"
     >
-      Sign-in is temporarily unavailable. Please try again later.
+      @if (unavailable()) {
+      <ng-container i18n="@@auth.login.unavailable"
+        >Sign-in is temporarily unavailable. Please try again later.</ng-container
+      >
+      }
     </p>
-    }
     <!-- Why /auth/callback sent the visitor back here. One notice per code; unknown codes render nothing. -->
     @switch (callbackError) { @case ('link_invalid') {
     <p
@@ -318,7 +328,7 @@
           class="w-full aec-field-control rounded-control border bg-(--surface-base) px-4 text-t-16 text-(--text-primary) placeholder:text-(--text-secondary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
         />
         @if (form.email().touched() && form.email().getError('standardSchema')) {
-        <p id="login-email-error" [class]="errorClass" role="alert" i18n="@@auth.login.email.error">
+        <p id="login-email-error" [class]="errorClass" i18n="@@auth.login.email.error">
           Enter a valid email address.
         </p>
         }

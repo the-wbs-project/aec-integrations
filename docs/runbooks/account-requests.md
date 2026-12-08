@@ -109,6 +109,27 @@ An account that never signed in while a Terms version was in force has no record
 step 4 always refuses it. Tell Chris. Do not erase it by hand: a hand erasure skips the audit record and the
 sign-in fence.
 
+## Claim invitations and the email opt-out
+
+An email deletion request covers claim invitations too (ruling 92, AECI-2428). We may hold
+`claim_offers` rows for an address, and an `email_opt_outs` row if the person told us not to email
+them again. Both are keyed by the address, with or without an account.
+
+| The person | What deletes the offers | What deletes the opt-out |
+|---|---|---|
+| Holds an account | Account erasure, self-service or by an operator, deletes every offer for their email | Nothing. Account erasure keeps it, so we keep honoring "no" |
+| Has no account | The panel's erase, below | The panel's erase, below |
+
+Delete the opt-out only if the person asks for it. Tell them they may then be emailed again.
+
+To erase for an address:
+
+1. Open any company on `/admin/vendors/:id`, to the Claim offers section.
+2. Under "Delete an address's invitation data", enter the address and confirm.
+3. Copy the counts it shows onto the ticket. The audit row holds the counts and not the address.
+
+The steps, with the reasons, are in `docs/runbooks/claim-offers.md` "Erase a person's invitation data".
+
 ## After an account deletion: Linear, the support mailbox and PostHog
 
 The Privacy Policy's "Deletion" section says copies of what a person sent us stay in our request

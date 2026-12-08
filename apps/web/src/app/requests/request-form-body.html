@@ -192,12 +192,7 @@
         <strong class="text-(--text-primary)">Minimum 20 characters.</strong>
       </p>
       @if (form.body().touched() && form.body().getError('standardSchema')) {
-      <p
-        id="correction-body-error"
-        [class]="errorClass"
-        role="alert"
-        i18n="@@requests.correction.body.error"
-      >
+      <p id="correction-body-error" [class]="errorClass" i18n="@@requests.correction.body.error">
         Add at least 20 characters.
       </p>
       }
@@ -221,7 +216,6 @@
       <p
         id="correction-source-error"
         [class]="errorClass"
-        role="alert"
         i18n="@@requests.correction.source.error"
       >
         Enter a valid URL (including https://).
@@ -245,19 +239,14 @@
         [class]="inputClass"
       />
       @if (form.submitter_email().touched() && form.submitter_email().getError('standardSchema')) {
-      <p
-        id="correction-email-error"
-        [class]="errorClass"
-        role="alert"
-        i18n="@@requests.email.invalid"
-      >
+      <p id="correction-email-error" [class]="errorClass" i18n="@@requests.email.invalid">
         Enter a valid email address.
       </p>
       }
     </div>
 
     @if (submitFailed() && variant() === 'page') {
-    <p id="correction-email-error" [class]="errorClass" role="alert" i18n="@@requests.submitFailed">
+    <p [class]="errorClass" role="alert" i18n="@@requests.submitFailed">
       Something went wrong. Please try again.
     </p>
     }
@@ -307,6 +296,7 @@
       [linkedin]="form.submitter_linkedin_url"
       [email]="form.submitter_email"
       [legalName]="form.company_legal_name"
+      [emailLocked]="!!lockedEmail()"
     />
 
     <!-- Additional comments: the claim body, relabelled by AECI-1293 (§15.6). -->
@@ -328,7 +318,7 @@
         anything else that helps us verify you.
       </p>
       @if (form.body().touched() && form.body().getError('standardSchema')) {
-      <p id="claim-body-error" [class]="errorClass" role="alert" i18n="@@requests.claim.body.error">
+      <p id="claim-body-error" [class]="errorClass" i18n="@@requests.claim.body.error">
         Keep this under 2,000 characters.
       </p>
       }

@@ -139,8 +139,21 @@ export function stripSecretQueryParams(url: string | null | undefined): string |
       parsed.searchParams.delete(name);
     }
   }
+  // AECI-2428: a same-site path in `return` or `next` can carry a token one level down,
+  // as the claim offer's sign-in round trip does (`/auth/login?return=/claims/offer?token=…`).
+  for (const name of NESTED_PATH_PARAMS) {
+    const nested = parsed.searchParams.get(name);
+    if (nested === null || !nested.startsWith('/')) continue;
+    const cleaned = stripSecretQueryParams(new URL(nested, parsed.origin).toString());
+    if (cleaned === null) continue;
+    const inner = new URL(cleaned);
+    parsed.searchParams.set(name, `${inner.pathname}${inner.search}${inner.hash}`);
+  }
   return parsed.toString();
 }
+
+/** Query parameters whose value is a same-site path, cleaned the same way (AECI-2428). */
+const NESTED_PATH_PARAMS = ['return', 'next'] as const;
 
 /** Decoded header values above this are refused, so a forged header cannot balloon a record. */
 const CF_RAW_MAX_LENGTH = 16_384;

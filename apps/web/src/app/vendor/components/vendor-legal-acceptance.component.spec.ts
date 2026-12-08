@@ -144,6 +144,27 @@ describe('the acceptance screen in the portal shell (AECI-1677)', () => {
       expect(text(q(f, 'legal-accept-check-note'))).toContain('No owner has accepted yet');
     });
 
+    // AECI-1858: a role="status" inserted with its text in place is not announced.
+    // The note is plain text, and the shell's live region, mounted from the start,
+    // says it.
+    it('announces "Check again" through the shell region that was already mounted', async () => {
+      const f = await shell(LEGAL_REQUIRED_MEMBER_FIXTURE);
+      const root = f.nativeElement as HTMLElement;
+      const region = root.querySelector('p.sr-only[role="status"]');
+      expect(region).not.toBeNull();
+      expect(text(region)).toBe('');
+
+      getLegalAcceptance.mockResolvedValue(LEGAL_REQUIRED_MEMBER_FIXTURE);
+      q(f, 'legal-accept-check')?.click();
+      await flush();
+      f.detectChanges();
+
+      expect(root.querySelector('p.sr-only[role="status"]')).toBe(region);
+      expect(text(region)).toBe('No owner has accepted yet. Check again after an owner accepts.');
+      expect(q(f, 'legal-accept-check-note')?.hasAttribute('role')).toBe(false);
+      expect(root.querySelectorAll('[role="status"]')).toHaveLength(1);
+    });
+
     it('records the accept, opens the portal, and moves the focus to the confirmation', async () => {
       const res: AcceptLegalVersionResponse = {
         document: 'vendor_terms',
@@ -191,6 +212,43 @@ describe('the acceptance screen in the portal shell (AECI-1677)', () => {
       f.detectChanges();
       expect(text(q(f, 'legal-accept-error'))).toContain('no longer waiting for your acceptance');
       expect(getLegalAcceptance).toHaveBeenCalled();
+    });
+
+    // AECI-1859: the refusal names one field. The failure line is the one alert, the
+    // field's own error is plain text, and focus moves to the field so its
+    // aria-describedby reads the error.
+    it('focuses a field the server refused, with its error read by aria-describedby', async () => {
+      acceptLegalVersion.mockRejectedValue(
+        new HttpErrorResponse({
+          status: 400,
+          error: { error: { code: 'VALIDATION_ERROR', field: 'signer_title' } },
+        }),
+      );
+      const f = await shell(LEGAL_REQUIRED_OWNER_FIXTURE);
+      // What a screen reader reads is the description at the moment focus lands.
+      let describedAtFocus: string | null = null;
+      (f.nativeElement as HTMLElement).addEventListener('focusin', (e) => {
+        describedAtFocus = (e.target as HTMLElement).getAttribute('aria-describedby');
+      });
+      (q(f, 'legal-accept-box') as HTMLInputElement).click();
+      f.detectChanges();
+      (q(f, 'legal-accept-submit') as HTMLButtonElement).click();
+      await flush();
+      f.detectChanges();
+      await flush();
+      f.detectChanges();
+
+      expect(describedAtFocus).toMatch(/-title-hint .*-title-error$/);
+      const title = q(f, 'legal-accept-title') as HTMLInputElement;
+      expect(document.activeElement).toBe(title);
+      expect(title.getAttribute('aria-invalid')).toBe('true');
+      const errorId = title.getAttribute('aria-describedby')!.split(' ').pop()!;
+      const error = document.getElementById(errorId);
+      expect(text(error)).toBe('Enter your title, up to 100 characters.');
+      expect(error?.getAttribute('role')).toBeNull();
+      const alerts = (f.nativeElement as HTMLElement).querySelectorAll('[role="alert"]');
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toBe(q(f, 'legal-accept-error'));
     });
   });
 

@@ -20,16 +20,18 @@
     Loading the search queue…
   </p>
   } @else if (loadFailed()) {
-  <!-- The /admin/system error recipe (ADMIN_PANEL_SPEC.md §5.24.4 names it). -->
-  <div class="mt-6 space-y-4">
-    <p
-      class="text-t-16 font-semibold text-(--text-primary)"
-      role="alert"
-      i18n="@@admin.seo.queue.loadFailed"
-    >
+  <!-- The admin load-failure panel (DESIGN.md "Admin load failure", AECI-2072). -->
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.seo.queue.loadFailed">
       We couldn't load the search queue. Your session may have expired.
     </p>
-    <button aecButton variant="secondary" (click)="retry()" i18n="@@admin.seo.queue.retry">
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="retry()"
+      i18n="@@admin.seo.queue.retry"
+    >
       Try again
     </button>
   </div>
@@ -186,16 +188,18 @@
       Loading URLs…
     </p>
     } @else if (listFailed()) {
-    <!-- The /admin/system recipe, scoped to the list: the lane cards above stay. -->
-    <div class="mt-4 space-y-4" data-testid="admin-seo-list-error">
-      <p
-        class="text-t-16 font-semibold text-(--text-primary)"
-        role="alert"
-        i18n="@@admin.seo.list.loadFailed"
-      >
+    <!-- The admin load-failure panel, scoped to the list: the lane cards above stay. -->
+    <div role="alert" [class]="panelClass" class="mt-4" data-testid="admin-seo-list-error">
+      <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.seo.list.loadFailed">
         We couldn't load these URLs. Your session may have expired.
       </p>
-      <button aecButton variant="secondary" (click)="retryList()" i18n="@@admin.seo.list.retry">
+      <button
+        aecButton
+        variant="secondary"
+        class="mt-4"
+        (click)="retryList()"
+        i18n="@@admin.seo.list.retry"
+      >
         Try again
       </button>
     </div>

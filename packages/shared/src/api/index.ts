@@ -19,6 +19,7 @@ export * from './admin-users';
 export * from './admin-vendor-billing';
 export * from './admin-vendors';
 export * from './agreements';
+export * from './claim-offers';
 export * from './agreement-schemas';
 export * from './common';
 export * from './connector-kind';

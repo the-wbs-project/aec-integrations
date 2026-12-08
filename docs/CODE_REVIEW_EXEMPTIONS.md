@@ -213,6 +213,11 @@ scope:
     # One db.batch of upserts per queue message, written by the
     # `aeci-link-check-{env}` consumer. Nothing deletes from it.
     - apps/api/src/lib/outbound-links.ts
+    # Added 2026-12-07 (AECI-2428): the three claim offer funnel stamps (`opened_at`,
+    # `started_at`, `signed_in_at`), telemetry under the ADR 0022 amendment of
+    # 2026-12-07. `stampClaimOffer` is the only writer. The offer's create, cancel,
+    # claim and prune audit, so a reviewer must not read this path as covering them.
+    - apps/api/src/lib/claim-offers.ts
   categories:
     - Audit logging
     - Data integrity

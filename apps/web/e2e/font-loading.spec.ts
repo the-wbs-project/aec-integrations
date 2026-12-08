@@ -18,6 +18,12 @@
  *   the fonts loaded. The test removes the Arial and Georgia faces from the HTML,
  *   because Android ships neither, so the Roboto and Noto Serif faces paint. It skips
  *   on a machine without Roboto and Noto Serif. CI installs both (AECI-2397).
+ * - On a Linux page, the same holds with the Liberation faces (AECI-2074, AECI-1901).
+ *   The test removes the Georgia and Noto Serif faces, so the serif paints in the
+ *   Liberation Serif face, as on a Linux desktop or Chromebook with no Noto Serif, and
+ *   the sans in the Arial face's Liberation Sans. It skips on a machine without
+ *   Liberation Sans and Liberation Serif. The Playwright image CI runs in ships both
+ *   (`fonts-liberation`, one of the image's own font packages), so it runs in CI.
  *
  * Paths are `baseURL`-relative: never hardcode a port.
  */
@@ -55,14 +61,15 @@ test.describe('self-hosted web fonts (AECI-1892)', () => {
       const named = new Set(
         [
           ...html.matchAll(
-            /["'](Source Serif 4 (?:Noto )?Fallback \d+|Atkinson Hyperlegible Next(?: Caps)?(?: Roboto)? Fallback)["']/g,
+            /["'](Source Serif 4 (?:Noto |Liberation )?Fallback \d+|Atkinson Hyperlegible Next(?: Caps)?(?: Roboto)? Fallback)["']/g,
           ),
         ].map((m) => m[1]),
       );
       // Serif 24, 32, 40 and 60, the Atkinson face and its caps face. AECI-1927 moved the
       // display-scale roles onto the 60 face and removed the 48 and 56 bands. AECI-2054
-      // added the four Noto Serif bands for Android, AECI-2397 the two Roboto faces.
-      expect(named.size, 'the stacks name fallback faces').toBeGreaterThanOrEqual(12);
+      // added the four Noto Serif bands for Android, AECI-2397 the two Roboto faces,
+      // AECI-2074 the four Liberation Serif bands for Linux and ChromeOS.
+      expect(named.size, 'the stacks name fallback faces').toBeGreaterThanOrEqual(16);
       for (const family of named) expect(families.has(family), `${family} is declared`).toBe(true);
     }
   });
@@ -95,17 +102,29 @@ interface Geometry {
   sansLine: number[];
   /** AECI-2397: Roboto is installed on this machine (CI installs it). */
   robotoInstalled: boolean;
+  /** AECI-2074: Liberation Sans and Liberation Serif are installed (CI's image has both). */
+  liberationInstalled: boolean;
 }
 
-/** AECI-2397: the `src` of every Arial and Georgia fallback face. Android ships neither. */
-const DESKTOP_FACE_SRC = /src: local\('(?:Arial|Georgia)[^;]*;/g;
+/**
+ * AECI-2397: the `src` of every Arial and Georgia fallback face. Android ships neither.
+ * The Arial faces' `src` runs over several lines, so the pattern allows a line break.
+ */
+const DESKTOP_FACE_SRC = /src:\s*local\('(?:Arial|Georgia)[^;]*;/g;
+
+/**
+ * AECI-2074: the `src` of every Georgia and Noto Serif fallback face. A Linux desktop or a
+ * Chromebook has no Georgia, and many have no Noto Serif. The Arial faces stay: on Linux
+ * their `local('Liberation Sans')` (on ChromeOS `local('Arimo')`) is what loads.
+ */
+const NON_LINUX_SERIF_SRC = /src:\s*local\('(?:Georgia|Noto Serif)[^;]*;/g;
 
 async function geometry(
   browser: Browser,
   url: string,
   width: number,
   fonts: 'blocked' | 'loaded',
-  device: 'any' | 'android' = 'any',
+  device: 'any' | 'android' | 'linux' = 'any',
 ): Promise<Geometry> {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   await context.addInitScript(() =>
@@ -115,10 +134,13 @@ async function geometry(
   if (fonts === 'blocked') await page.route(FONT_FILE, (route) => route.abort());
   // An Android page: the Arial and Georgia faces point at no font, so the stacks fall
   // through to the Roboto and Noto Serif faces, as on a phone.
-  if (device === 'android') {
+  // A Linux page: the Georgia and Noto Serif faces point at no font, so the serif stacks
+  // fall through to the Liberation Serif faces.
+  if (device !== 'any') {
+    const absent = device === 'android' ? DESKTOP_FACE_SRC : NON_LINUX_SERIF_SRC;
     await page.route(url, async (route) => {
       const response = await route.fetch();
-      const body = (await response.text()).replace(DESKTOP_FACE_SRC, "src: local('aeci-absent');");
+      const body = (await response.text()).replace(absent, "src: local('aeci-absent');");
       await route.fulfill({ response, body });
     });
   }
@@ -159,6 +181,14 @@ async function geometry(
       .load()
       .then(() => true)
       .catch(() => false);
+    const installed = (src: string) =>
+      new FontFace('aeci-probe', src)
+        .load()
+        .then(() => true)
+        .catch(() => false);
+    const liberationInstalled =
+      (await installed("local('Liberation Sans'), local('LiberationSans')")) &&
+      (await installed("local('Liberation Serif'), local('LiberationSerif')"));
     return {
       heading: box(heading),
       next: box(next),
@@ -168,6 +198,7 @@ async function geometry(
       notoSerifInstalled,
       sansLine: box(sansLine ?? null),
       robotoInstalled,
+      liberationInstalled,
     };
   });
   await context.close();
@@ -176,7 +207,8 @@ async function geometry(
 
 // AECI-2054: 360px (Android) and 430px (large iPhone) phones, and a product with no
 // integrations wheel. The headings checked here are serif, so the test skips unless a
-// serif fallback face loaded: Georgia's, or Noto Serif's, which CI installs.
+// serif fallback face loaded: Georgia's, Noto Serif's, which CI installs, or Liberation
+// Serif's, which CI's Playwright image ships (AECI-2074).
 test.describe('the fallback takes the web font’s space (AECI-1892)', () => {
   for (const path of ['/', '/products/revit', '/products/autocad']) {
     for (const width of [360, 390, 430, 1280]) {
@@ -186,10 +218,16 @@ test.describe('the fallback takes the web font’s space (AECI-1892)', () => {
         const serifFace = first.fallbackFaces.some((family) => family.startsWith('Source Serif 4'));
         // Where Noto Serif is installed (CI), a serif face must load: a stack that stopped
         // naming the Noto faces would otherwise skip this test rather than fail it.
-        if (first.notoSerifInstalled) {
-          expect(serifFace, 'a serif fallback face loads where Noto Serif is installed').toBe(true);
+        if (first.notoSerifInstalled || first.liberationInstalled) {
+          expect(
+            serifFace,
+            'a serif fallback face loads where Noto Serif or Liberation Serif is installed',
+          ).toBe(true);
         }
-        test.skip(!serifFace, 'no local serif fallback font (Georgia, Noto Serif) on this machine');
+        test.skip(
+          !serifFace,
+          'no local serif fallback font (Georgia, Noto Serif, Liberation Serif) on this machine',
+        );
         const final = await geometry(browser, url, width, 'loaded');
         expect(final.heading.length, 'the page has an h1').toBe(2);
         expect(Math.abs(first.heading[1] - final.heading[1]), 'h1 height').toBeLessThanOrEqual(1);
@@ -241,6 +279,56 @@ test.describe('on Android the fallback takes the web font’s space (AECI-2397)'
         expect(
           Math.abs(first.next[1] - final.next[1]),
           'the block after the h1, height',
+        ).toBeLessThanOrEqual(1);
+      });
+    }
+  }
+});
+
+// AECI-2074 and AECI-1901: Linux and ChromeOS ship no Georgia and no Arial, and many have
+// no Noto Serif. There the serif fallback is the Liberation Serif face (Tinos on ChromeOS)
+// and the sans fallback is the Arial face's Liberation Sans (Arimo). The check runs on a
+// Linux page (`geometry`), with the Georgia and Noto Serif faces removed, and needs
+// Liberation Sans and Liberation Serif, which CI's Playwright image ships. Where both are
+// installed the Liberation faces must load: a stack that stopped naming them would
+// otherwise skip this test rather than fail it.
+test.describe('on Linux the fallback takes the web font’s space (AECI-2074)', () => {
+  for (const path of ['/', '/products/revit', '/products/autocad']) {
+    for (const width of [360, 390, 1280]) {
+      test(`${path} at ${width}px`, async ({ browser, baseURL }) => {
+        const url = `${baseURL}${path}`;
+        const first = await geometry(browser, url, width, 'blocked', 'linux');
+        test.skip(
+          !first.liberationInstalled,
+          'Liberation Sans or Liberation Serif is not installed on this machine',
+        );
+        expect(
+          first.fallbackFaces.some((family) => family.startsWith('Source Serif 4 Liberation')),
+          'a Liberation Serif fallback face loads where Liberation Serif is installed',
+        ).toBe(true);
+        expect(
+          first.fallbackFaces.includes('Atkinson Hyperlegible Next Fallback'),
+          'the Arial face loads Liberation Sans where it is installed',
+        ).toBe(true);
+        const final = await geometry(browser, url, width, 'loaded');
+        expect(final.heading.length, 'the page has an h1').toBe(2);
+        expect(Math.abs(first.heading[1] - final.heading[1]), 'h1 height').toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(first.next[0] - final.next[0]),
+          'the block after the h1, top',
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(first.next[1] - final.next[1]),
+          'the block after the h1, height',
+        ).toBeLessThanOrEqual(1);
+        expect(final.sansLine.length, 'a sans line follows the h1').toBe(2);
+        expect(
+          Math.abs(first.sansLine[0] - final.sansLine[0]),
+          'the sans line after the h1, top',
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(first.sansLine[1] - final.sansLine[1]),
+          'the sans line after the h1, height',
         ).toBeLessThanOrEqual(1);
       });
     }

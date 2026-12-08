@@ -52,6 +52,7 @@ import { LicenseRowActions } from './license-row-actions';
 import { LicenseGrantActions } from './license-grant-actions';
 import { ProvisionSeatControl } from './provision-seat-control';
 import { ReturnRecordsControl } from './return-records-control';
+import { ClaimOffersPanel } from './claim-offers-panel';
 import { VendorIntegrationsPanel } from './vendor-integrations-panel';
 import { VendorListingVisibility } from './vendor-listing-visibility';
 import { VendorProductsTable } from './vendor-products-table';
@@ -195,6 +196,7 @@ const ADMIN_VENDOR_TABS: readonly AdminVendorTab[] = [
     LicenseBulkActions,
     ProvisionSeatControl,
     ReturnRecordsControl,
+    ClaimOffersPanel,
     VendorProductsTable,
     VendorIntegrationsPanel,
     VendorListingVisibility,

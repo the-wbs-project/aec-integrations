@@ -37,7 +37,9 @@ test.describe('preview search-relevance lab (AECI-286)', () => {
       );
 
       // Fixtures render for the default query on both zones (cards + table).
-      await expect(page.getByRole('status')).toContainText(/[1-9]\d* results?/);
+      // Scoped to the page body: the app shell's update notice keeps an empty status
+      // region mounted outside it (AECI-1858).
+      await expect(page.locator('main').getByRole('status')).toContainText(/[1-9]\d* results?/);
       await expect(page.locator(TOP_PRODUCT)).toBeVisible();
     });
 

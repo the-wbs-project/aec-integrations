@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
   ElementRef,
+  Injector,
   LOCALE_ID,
   afterNextRender,
   computed,
@@ -294,7 +295,6 @@ export function legalDocumentTitle(document: VendorLegalPending['document']): st
                   @if (nameError()) {
                     <p
                       [id]="id('name-error')"
-                      role="alert"
                       [class]="errorClass"
                       i18n="@@vendor.legalAccept.nameError"
                     >
@@ -334,7 +334,6 @@ export function legalDocumentTitle(document: VendorLegalPending['document']): st
                   @if (titleError()) {
                     <p
                       [id]="id('title-error')"
-                      role="alert"
                       [class]="errorClass"
                       i18n="@@vendor.legalAccept.titleError"
                     >
@@ -374,7 +373,6 @@ export function legalDocumentTitle(document: VendorLegalPending['document']): st
                   @if (legalNameError()) {
                     <p
                       [id]="id('legal-name-error')"
-                      role="alert"
                       [class]="errorClass"
                       i18n="@@vendor.legalAccept.legalNameError"
                     >
@@ -418,7 +416,6 @@ export function legalDocumentTitle(document: VendorLegalPending['document']): st
                 @if (acceptError()) {
                   <p
                     [id]="id('accept-error')"
-                    role="alert"
                     [class]="errorClass"
                     i18n="@@vendor.legalAccept.acceptError"
                   >
@@ -492,7 +489,11 @@ export function legalDocumentTitle(document: VendorLegalPending['document']): st
                 }
               </button>
               @if (checkNote(); as note) {
-                <p role="status" [class]="hintClass" data-testid="legal-accept-check-note">
+                <!-- Plain text. The same sentence goes to the portal's one live region
+                     (VendorPortalAnnouncer), which is mounted before it changes. A
+                     role="status" inserted with its text in place is not announced
+                     (AECI-1858). -->
+                <p [class]="hintClass" data-testid="legal-accept-check-note">
                   {{ note }}
                 </p>
               }
@@ -590,6 +591,8 @@ export class VendorLegalAcceptance {
   private readonly legal = inject(VendorLegalAcceptanceState);
   private readonly announcer = inject(VendorPortalAnnouncer);
   private readonly locale = inject(LOCALE_ID);
+  private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
 
   /** Seeded from the prefill once. A later re-read keeps what the owner typed. */
   private readonly model = linkedSignal<
@@ -726,11 +729,27 @@ export class VendorLegalAcceptance {
         const mapped = legalAcceptFailure(err);
         this.failure.set(mapped.message);
         this.rejected.set(mapped.field);
+        if (mapped.field) this.focusRejected(mapped.field);
         if (mapped.stale) await this.legal.refresh();
       } finally {
         this.busy.set(false);
       }
       return undefined;
+    });
+  }
+
+  /**
+   * The server refused one field (AECI-1859). Its error is not `role="alert"`: the
+   * failure line under the box is the one alert. Focus moves to the field after the
+   * render, once its `aria-describedby` names the error, so the focus reads it.
+   */
+  private focusRejected(field: NonNullable<LegalAcceptFailure['field']>): void {
+    const key = { signer_title: 'title', signer_name: 'name', company_legal_name: 'legal-name' }[
+      field
+    ];
+    const target = this.id(key);
+    afterNextRender(() => this.document.getElementById(target)?.focus(), {
+      injector: this.injector,
     });
   }
 
@@ -764,14 +783,15 @@ export class VendorLegalAcceptance {
     this.checkNote.set(null);
     const ok = await this.legal.refresh();
     this.checking.set(false);
+    let note: string | null = null;
     if (!ok) {
-      this.checkNote.set(
-        $localize`:@@vendor.legalAccept.checkFailed:We could not check just now. Try again in a moment.`,
-      );
+      note = $localize`:@@vendor.legalAccept.checkFailed:We could not check just now. Try again in a moment.`;
     } else if (this.legal.blocked()) {
-      this.checkNote.set(
-        $localize`:@@vendor.legalAccept.stillWaiting:No owner has accepted yet. Check again after an owner accepts.`,
-      );
+      note = $localize`:@@vendor.legalAccept.stillWaiting:No owner has accepted yet. Check again after an owner accepts.`;
+    }
+    if (note) {
+      this.checkNote.set(note);
+      this.announcer.announce(note);
     }
   }
 

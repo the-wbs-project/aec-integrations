@@ -188,7 +188,9 @@ test.describe('request forms (AECI-1807)', () => {
           const field = page.locator(`#${id}`);
           await expect(field).toHaveAttribute('aria-invalid', 'true');
           await expect(field).toHaveAttribute('aria-describedby', new RegExp(`${id}-error`));
-          await expect(page.locator(`#${id}-error`)).toHaveAttribute('role', 'alert');
+          // AECI-1859: not an alert. The press reveals both errors at once, and a screen
+          // reader would speak only the last. The focused field's description reads its own.
+          await expect(page.locator(`#${id}-error`)).not.toHaveAttribute('role', 'alert');
         }
         // The red edge is 2px in the error colour, so the field changes more than its hue.
         const width = await page

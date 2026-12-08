@@ -191,7 +191,7 @@ production (project 354071). The tile names are quoted as they appear on the boa
 |---|---|---|---|---|
 | 1 | **`/admin/system`**, data-quality panel | The last stored 04:00 UTC run (AECI-583), stamped with its own time. "Run data-quality checks" re-runs the suite live to confirm a fix. **Read `arrival_cf_coverage` first**: it is the §0b precondition, and a failure means the day's traffic numbers are unusable | Every check *Passing*. `algolia_index_drift` *Skipped* off production. `browser_evidence_coverage` *Skipped* on production until capture is on there | `docs/runbooks/alerts.md` "Data quality job failed or not running". ERROR findings also page through the daily `data-quality-error` alert. WARN findings reach only this page and the digest. Four WARN checks are not catalog defects. `vendor_suspension_past_window` is a suspension past its window, which keeps billing a locked-out vendor until you lift it, re-send the notice or Terminate. `termination_refund_unsettled` is a refund the vendor is owed: choose Retry refunds on the vendor page. Both are in `docs/runbooks/subscriptions.md` "Vendor suspension and termination". `landing_cf_coverage` means new `mailing_list` rows lose their network fields, and invalidates no figure (§0b). `browser_evidence_coverage` means the browser report path is broken (`alerts.md` "Browser evidence coverage") |
 | 2 | **`/admin/system`**, scheduled jobs and search index | Each job's last run, outcome and duration from `job_runs` (§1a lists every job). The Algolia sync watermark per entity and the last orphan sweep | Every job shows a recent run with outcome *ok* or an expected *skipped* | `alerts.md` "Cron runs missing or stuck in flight on `/admin/system`". A job that never started writes no row, so read absence in row 4, not here |
-| 3 | **Support inbox** (`support@aecintegrations.com`) | `[AECi] Scheduled job failed: <job>` emails (`cron-job-failed-alert`, AECI-1587), the 05:00 analytics digest, and the 04:00 data-quality digest, which is sent only when a check found something | No failure email. The analytics digest arrived, and each line of its "Needs you" list is handled. Its Unresolved-client alert lines feed §2 item 4 | `alerts.md` "A scheduled job failed", then the job's own section |
+| 3 | **Support inbox** (`support@aecintegrations.com`) | `[AECi] Scheduled job failed: <job>` emails (`cron-job-failed-alert`, AECI-1587), the 05:00 analytics digest, and the 04:00 data-quality digest, which is sent only when a check found something | No failure email. The analytics digest arrived, and each line of its "Needs you" list is handled. The Unresolved-client alert comes from PostHog since AECI-2390 | `alerts.md` "A scheduled job failed", then the job's own section |
 | 4 | **GitHub Actions** | The latest run of `posthog-liveness-sweep` (every 3 h) and of `promote-strand-audit` (daily, 09:00 UTC). Read each run's conclusion, not only the inbox | Both green | Sweep exit 1: a cron heartbeat is missing or stale, and the `::error::` names it. Sweep exit 2: the sweep could not run, which is not a pass (`alerts.md` "Two limits of the alert model"). Strand audit: `docs/runbooks/catalog.md` "Promote strand audit is red" |
 | 5 | **PostHog "AECi — Traffic, speed and errors"** | "Failed requests per hour" and "Page speed spread — how many were fast, how many were slow". The deploy annotation line on each tile | 5xx under 1% of requests. Detail pages (cache MISS) p95 under 2.5 s. Any step change lines up with a deploy marker | `alerts.md` "High Worker error rate" and "High p95 detail render". A `deploy_kind: auto_rollback` marker you did not expect is an incident: start there |
 | 6 | **PostHog "AECi — Search"** | "Catalogue to Algolia — did the sync run and did it work", "Is Algolia out of step with our database?" and "Searches that failed outright, by day" | Daily sync `outcome:ok`. Drift 0. Failed searches near 0 | `alerts.md` "Algolia sync failed" and "Algolia index drift". The failed-search tile reads the consented `search_performed` event only, so it is a sample, not a census |
@@ -250,7 +250,7 @@ liveness sweep, with its staleness allowance.
 | `0 3 * * *` | §7.4 retention prune (AECI-584 / `ADMIN_PANEL_SPEC.md` §7.4) — the system's only scheduled `DELETE`: `page_views` past 400 days (with their `page_view_classifications` rows, AECI-1345), `job_runs` past 90, in bounded chunks, with one `retention.pruned` audit row per run. Since AECI-1228 it first copies each `page_views` day to the permanent R2 archive at 371 days old (2 on staging), and refuses any `page_views` day the archive has not confirmed (ADR 0050). **Deletes nothing until ~2026-11 (`job_runs`) / ~2027-07 (`page_views`)**, so for now a healthy run is a zero-row run | `retention-prune` | **Runaway is its own PostHog alert** (5,000 rows/table/day). Failed → combined. Not running → sweep (26 h). **Skipped → dashboard and digest, no alert.** The archive step has its own alert, `pageviews-archive-failed` (daily) |
 | `0 3 * * *` (same tick, queued) | Legal retention prune (AECI-1638 / ADR 0058 / `STAGE_1_SPEC.md` §26.6): the 03:00 tick enqueues it on `RECONCILE_QUEUE` after the §7.4 prune. Deletes `audit_log` rows older than four years outside the exempt actions, and agreement acceptances and grants six years after the vendor account ends, or five after a grant ends if later. Since AECI-1914 an acceptance with no vendor goes too, six years after its claim was rejected or after it was given, and one of a deleted company six years after its `vendor.deleted` row. One `retention.pruned` row per run. An open litigation hold on `/admin/legal` stops it. Nothing falls due before about 2030 | `legal-retention-prune` | Failed → **combined**. Liveness → sweep (26 h, `activeFrom` until its first production run). `skipped` (a global hold) is expected and not alerted |
 | `0 4 * * *` | Data-quality suite (the §23.1 checks) + email digest | `data-quality` | **ERROR findings are their own daily PostHog alert**, `data-quality-error`, which also catches a check that *threw*. **WARN → dashboard and digest, no alert.** Failed → combined. Not running → sweep (26 h) |
-| `0 5 * * *` | Operator analytics digest (AECI-526). Since AECI-2364 a short summary: eight rows (new products, listing requests, likely people, unclear visitors, Google crawls, new sign-ups, mailing list sign-ups, vendors that edited) over 24h, 7d and 30d, then a "Needs you" list of the telemetry outage, the Unresolved-client alert and the open queues. The collector still reads the traffic classes, which `/admin/overview` shows | `analytics-digest` | **combined + sweep (26 h)**, on the `aeci.analytics_digest.email` heartbeat |
+| `0 5 * * *` | Operator analytics digest (AECI-526). Since AECI-2364 a short summary: eight rows (new products, listing requests, likely people, unclear visitors, Google crawls, new sign-ups, mailing list sign-ups, vendors that edited) over 24h, 7d and 30d, then a "Needs you" list of the telemetry outage and the open queues. The collector still reads the traffic classes, which `/admin/overview` shows | `analytics-digest` | **combined + sweep (26 h)**, on the `aeci.analytics_digest.email` heartbeat |
 | `0 6 * * *` | Moderation queue snapshot | `moderation-snapshot` | **The backlog does not alert.** It is a dashboard read, daily checklist row 8. Liveness → sweep (26 h) |
 | `0 7 * * *` | Home-stats compute | `home-stats` | **combined**, including a failed per-key compute. A failed `trigger:promote` refresh runs outside `runScheduledJob` and reaches the `cron-job-failed` PostHog alert instead. Liveness → sweep (26 h) |
 | `0 8 * * *` | Algolia incremental sync | `algolia-sync` | **combined + sweep (26 h).** A failed `trigger:promote` or by-id sync reaches the `cron-job-failed` PostHog alert |
@@ -266,7 +266,7 @@ liveness sweep, with its staleness allowance.
 | `25 */6 * * *` | Claim-ticket staleness check (AECI-862 / §6.2) — reads the `claim` rows older than 24 h that already have a `linear_issue_id`, asks Linear in **one batched query** what state each of those issues is in, and emails `SUPPORT_EMAIL` a digest (production only since AECI-1220) naming the ones nobody has started. Queue-less and inline. **Minute 25 avoids the `*/15` and hourly expressions** — two jobs cannot share a cron string, because `scheduled.ts` switches on the raw value | `claim-stale-check` | **new with AECI-862.** Read `aeci.linear.claim_stale.job{outcome}` for liveness and `aeci.linear.claim_stale.stale` for the verdict. **A run that finds stale tickets is a SUCCESSFUL run** — `outcome:ok` means the check completed, not that the queue is clean. Two series need reading together: `…claim_stale.checked` is the population and `…claim_stale.stale` the finding, so "0 stale" means something different when 0 claims were eligible. `…claim_stale.read_failure` non-zero means Linear was unreadable and **nothing was asserted** — not that nothing is stale |
 | `0 13 * * *` | Google URL Inspection run (AECI-1236 / §20.2, ADR 0031 amendment) — inspects `gsc_recrawl_queue` rows through Search Console's read-only API and deletes the ones Google re-crawled after the page last changed, with one `reindex.auto_cleared` audit row per batch. Up to 1,500 rows a run in chunks of 100, about an hour, chained through the `aeci-gsc-inspect-{env}` queue. Runs after Google's Pacific-midnight quota reset, at 13:00 because the protest reminder owns `0 12 * * *`. Needs `GSC_SA_KEY_JSON` (production only) | `gsc-inspect` | **new with the job.** `aeci.gsc_inspect.run{outcome}` is emitted on every chunk, including no-key and quota-halted runs, so absence means the job stopped → sweep (26 h). `outcome:quota` is a routine Google 429 and not a failure. `outcome:failed` (key refused, chain enqueue failed) → combined alert. See `docs/runbooks/alerts.md` "gsc-inspect halted on quota or failed" |
 | `0 14 * * *` | Claim owner fallback (AECI-1368 / `STAGE_2_VENDOR_PORTAL_SPEC.md` §11a.10) — hands to AECi every claim routed to a company's owners 7 days ago that they have not decided: clears `routed_to_owners_at` into `owner_fallback_at` with one `vendor_claim.owner_fallback` audit row per claim in one batch, then one `claim-owner-fallback-alert` digest to `SUPPORT_EMAIL`. Reads D1 only. Queue-less. A second run is a no-op | `claim-owner-fallback` | **new with the job.** `aeci.claim.owner_fallback.job{outcome}` on every run, plus the `aeci.claim.owner_fallback.moved` gauge (zero is normal). Absence → sweep (26 h). `outcome:failed` → combined alert |
-| `30 14 * * *` | Pending-confirmation expiry (AECI-1435 / ADR 0043): deletes every `request_confirmations` row past its 7-day link, confirmed or not, up to 500 a run, with one `request_confirmation.expired` summary audit row in the same batch. Sends nothing. Queue-less. A run with nothing expired writes nothing | `request-confirmation-expiry` | **new with the job.** `aeci.request_confirmation.expiry.job{outcome}` on every run, plus the `aeci.request_confirmation.expiry.deleted` gauge (zero is normal). Absence → sweep (26 h). `outcome:failed` → combined alert |
+| `30 14 * * *` | Pending-confirmation expiry (AECI-1435 / ADR 0043): deletes every `request_confirmations` row past its 7-day link, confirmed or not, up to 500 a run, with one `request_confirmation.expired` summary audit row in the same batch. Since AECI-2428 the same run also deletes claim offers that led to no claim 400 days after they expired or were cancelled, up to 500 a run, with one `claim_offer.pruned` audit row and `offersPruned` in the job detail. Sends nothing. Queue-less. A run with nothing expired writes nothing | `request-confirmation-expiry` | **new with the job.** `aeci.request_confirmation.expiry.job{outcome}` on every run, plus the `aeci.request_confirmation.expiry.deleted` gauge (zero is normal). Absence → sweep (26 h). `outcome:failed` → combined alert |
 | `0 15 * * *` | Vendor claim nudge (AECI-1305 / `ACCOUNT_ONBOARDING_SPEC.md` §1.1): the one-time `vendor-claim-nudge` marketing email to `software_vendor` accounts 3 to 365 days old with no seat, claim, pending listing request or pending invite. Production only: every other tier records `skipped` (`not_production`) and reads nothing. **Switched off since 2026-10-31:** production sets `VENDOR_CLAIM_NUDGE_ENABLED="false"`, so it records `skipped` (`disabled`) and reads nothing, with the same `outcome:ok` heartbeat. At most 50 sends a run. Mints each recipient's marketing token first, with its audit row. Queue-backed on `ATTESTATION_NOTIFY_QUEUE`. Most runs send nothing once the backlog drains | `vendor-claim-nudge` | **new with the job.** `aeci.vendor_claim_nudge.job{outcome}` on every run. Absence → sweep (26 h). `outcome:failed` → combined alert, and the queue retries. Per-send counts and skip reasons are in `job_runs.detail` |
 | `0 16 * * *` | Brand asset removal (AECI-1618 / `STAGE_2_5_SPEC.md` §11): removes the vendor-set logos of companies whose claim ended, within the 14 days Vendor Terms promise. A hold delays it and is overridden from day 13. Queue-backed on `BRAND_ASSETS_QUEUE` (`aeci-brand-assets-{env}`), 3 retries, batch size 1. A company stays due until its R2 cleanup succeeds, so a failed run retries | `brand-asset-removal` | **new with the job.** `aeci.brand_assets.removal.run{outcome}` on every run, `ok` or `failed`. Absence → sweep (26 h). `outcome:failed` → combined alert, and the queue retries. Counts (`due`, `completed`, `rowsCleared`, `objectsDeleted`, `raced`, `failed`) are in `job_runs.detail`. The pending set is `/admin/vendors`, "Pending logo removals". It carries an `activeFrom` until its first production heartbeat |
 | `0 17 * * *` | Acceptance evidence removal (AECI-1636 / `DATABASE_SCHEMA.md` §8.6d): nulls `ip` and `user_agent` on agreement acceptances more than 90 days old, the deletion the Privacy Policy "Retention" promises. Up to 10 batches of 80 a run, one `agreement.evidence_removed` audit row per batch. Rides `BRAND_ASSETS_QUEUE`, 3 retries, batch size 1. The guarded UPDATE makes a retry a no-op | `acceptance-evidence-removal` | **new with the job.** `aeci.agreement.evidence_removal.run{outcome}` on every run, `ok` or `failed`. Absence → sweep (26 h). A failed run sends the `cron-job-failed-alert` email, and the queue retries. `truncated: true` in `job_runs.detail` means rows wait for the next run. It carries an `activeFrom` until its first production heartbeat |
@@ -1106,14 +1106,47 @@ checks only the network's 100 busiest user agents that day, so a quiet client on
 miss the list. It says what a client sends, not who runs it. A generic user agent on rented addresses stays unnamed, and a
 name found this way is still not a reason to widen `DATACENTER_ASNS`.
 
-> **As-built 2026-12-03 (AECI-2364): the digest no longer prints these three lists.** The 05:00
-> email prints the alert sentence for each row above 5%, in its "Needs you" list, and nothing else
-> from them. The sentence carries the reference or network number and ends "What to do:
-> POST_LAUNCH_MONITORING.md §3b". The full lists are not emailed anywhere, and `job_runs.detail`
-> keeps their counts only. There is no screen for them yet. AECI-2365 moves the alert to PostHog.
-> The paragraphs below describe the lists as AECI-1579, AECI-1644 and AECI-1647 built them. The
-> reads (`readTopUnresolvedClients` and its two siblings) still run. The alert steps still work
-> from the sentence. The "callout" below is now a "Needs you" line.
+> **As-built 2026-12-07 (AECI-2364, AECI-2390): the digest email prints none of these lists and
+> no alert.** AECI-2364 cut the lists. AECI-2390 cut the alert sentences and the subject suffix.
+> The PostHog alert `unresolved-client-share` (AECI-2365) is the only delivery, and its label names
+> the list that crossed, not the client. `job_runs.detail` keeps the counts only, and there is no
+> screen for the lists yet. The reads (`readTopUnresolvedClients` and its two siblings) still run
+> and feed the alert's gauges. The paragraphs below describe the lists as AECI-1579, AECI-1644 and
+> AECI-1647 built them. Wherever a step says "the callout", take the row from "Finding the client"
+> instead.
+
+**Finding the client (AECI-2390).** Run the query for the list the alert names, with the alert's
+day. Each reads the day's Unresolved views on its latest classifier version. Neither excludes the
+operator's own traffic, so the figures can run a little above the alert's. They point to the row.
+They are not a recount. For `clients`, the top row gives the hash and the network:
+
+```bash
+cd apps/api && pnpm exec wrangler d1 execute aeci-app-production --env production --remote \
+  --command "SELECT pv.user_agent_hash, pv.cf_asn, max(pv.cf_as_organization) org, count(*) views
+              FROM page_view_classifications c JOIN page_views pv ON pv.id = c.page_view_id
+              WHERE c.view_day = '2026-11-02' AND c.class = 'unresolved'
+                AND c.classifier_version = (SELECT classifier_version FROM page_view_classifications
+                  WHERE view_day = '2026-11-02' GROUP BY classifier_version
+                  ORDER BY max(evaluated_at) DESC LIMIT 1)
+              GROUP BY pv.user_agent_hash, pv.cf_asn ORDER BY views DESC LIMIT 10"
+```
+
+For `identities`, the top row gives the reference and its network count:
+
+```bash
+cd apps/api && pnpm exec wrangler d1 execute aeci-app-production --env production --remote \
+  --command "SELECT pv.user_agent_hash, count(DISTINCT pv.cf_asn) networks, count(*) views
+              FROM page_view_classifications c JOIN page_views pv ON pv.id = c.page_view_id
+              WHERE c.view_day = '2026-11-02' AND c.class = 'unresolved'
+                AND pv.user_agent_hash IS NOT NULL
+                AND c.classifier_version = (SELECT classifier_version FROM page_view_classifications
+                  WHERE view_day = '2026-11-02' GROUP BY classifier_version
+                  ORDER BY max(evaluated_at) DESC LIMIT 1)
+              GROUP BY pv.user_agent_hash ORDER BY views DESC LIMIT 5"
+```
+
+For `network_groups`, run the `clients` query and look for one `cf_asn` that recurs across several
+hashes of similar size. That network number is the one the steps below take.
 
 **Daily candidate list: the digest's "Top Unresolved clients" (AECI-1579).** Until AECI-2364 the 05:00 email listed
 the ten largest Unresolved clients of the prior UTC day: user-agent hash prefix, ASN, holder, views,
@@ -1125,11 +1158,10 @@ reports only. It writes no class, no `is_bot` and no `DATACENTER_ASNS` entry, an
 `audit_log` row (ADR 0022).
 
 **When the alert fires.** One client passed 5% of the day's classified, non-internal views
-(`UNRESOLVED_CLIENT_ALERT_SHARE`). Since AECI-2365 the PostHog alert `unresolved-client-share` fires
-too, and its label names the list that crossed (`docs/runbooks/alerts.md` "One unresolved client
-above 5% of traffic"). The subject gains `· UNRESOLVED CLIENT ABOVE 5%` and the alert
-line names the client. The subject never carries the hash, because the job copies it into PostHog Logs.
-`job_runs.detail.unresolvedClients` records counts only. Do this:
+(`UNRESOLVED_CLIENT_ALERT_SHARE`). The PostHog alert `unresolved-client-share` fires (AECI-2365),
+and its label names the list that crossed (`docs/runbooks/alerts.md` "One unresolved client
+above 5% of traffic"). Since AECI-2390 the email carries no part of the alert. Find the client with
+"Finding the client" above. `job_runs.detail.unresolvedClients` records counts only. Do this:
 
 1. Name the client from the hash and ASN with `ops:identify-traffic-client`, above. A "no user agent"
    client has no hash to match, so omit `--hash` and read the `(blank)` row in the list it prints.

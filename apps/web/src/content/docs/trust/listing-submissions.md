@@ -48,7 +48,7 @@ A listing never compares a product to another one. You will not read "a lighter 
 
 Suggesting a product needs no permission. It also proves nothing about who you are.
 
-Editing a listing, replying to reviews or confirming integration data needs a claim, and we check each claim before we approve it. The For vendors guide covers this, under Claiming your listing.
+Editing a listing, replying to reviews or confirming integration data needs a claim, and we check each claim before we approve it. The For vendors guide covers this, under Claiming your listing. If we invite you to claim with a link made for your email address, we check that address before we make the link. You then skip the confirmation email by signing in with that address, and your claim can be approved as soon as you send it. The other checks still apply, and we may still decline it.
 
 Sometimes the usual checks are not enough. Then we ask for proof that you control the product's web domain. That is a small DNS record or a file on the website. We send the instructions when we need them.
 

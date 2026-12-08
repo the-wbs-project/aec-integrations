@@ -38,7 +38,7 @@ describe('AccessibilityPage', () => {
     expect(bands).toHaveLength(1);
     expect(bands[0].querySelector('h1')).not.toBeNull();
     const article = host.querySelector('article.aec-prose');
-    expect(article?.classList).toContain('max-w-[42rem]');
+    expect(article?.classList).toContain('max-w-measure');
     expect(article?.parentElement?.classList).toContain('max-w-[1328px]');
     expect(host.querySelector('h1')?.className).not.toMatch(/text-\d?xl|font-normal/);
   });

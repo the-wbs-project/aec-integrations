@@ -647,8 +647,9 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
 - **Subject.** `AECi daily, <day>: N new products, N likely people, N listing requests`. When the
   reported day has no classes, the people part reads `likely people NOT CLASSIFIED`. When the class
   read failed, it reads `likely people UNAVAILABLE`. A zero is never printed in their place. Then
-  ` · N need you` when work is waiting. Then the unchanged ` · NO NETWORK TELEMETRY` and
-  ` · UNRESOLVED CLIENT ABOVE 5%` suffixes. The second suffix still never names the client.
+  ` · N need you` when work is waiting. Then the unchanged ` · NO NETWORK TELEMETRY` suffix. The
+  ` · UNRESOLVED CLIENT ABOVE 5%` suffix was removed in AECI-2390, when the PostHog alert
+  `unresolved-client-share` took over the Unresolved-client alert.
 - **The table.** Eight rows over rolling 24h, 7d and 30d windows. Every window ends with the last
   full UTC day (`lib/digest-summary.ts`, `collectDigestSummary`). The table prints the figures only.
   It shows no up or down arrows and no percentages (removed 2026-12-04).
@@ -673,11 +674,7 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   The class read covers 30 days. It runs in chunks of `CLASS_SERIES_CHUNK_DAYS` (15) because each
   classified day binds two parameters, and D1 refuses a statement with more than 100.
 - **"Needs you".** One line per item, each shown only when non-zero. In order: the telemetry outage
-  line (AECI-869), the Unresolved-client alert sentences (one line per row above 5%, ending
-  "What to do: POST_LAUNCH_MONITORING.md §3b"), then a line saying the check did not run when it
-  could not. That happens when the classes failed to read, the day has no classes, or any of the three
-  list reads failed. The email is the alert's only delivery, so silence would read as clear. Then
-  reviews pending, vendor replies pending
+  line (AECI-869), then reviews pending, vendor replies pending
   (`/admin/review-responses`), review updates pending (`/admin/review-updates`), open claims, open
   contests and protests, and open vendor requests. Every line counts toward ` · N need you`. The queue counts come from `readAdminQueueCounts`. A link to
   `/admin/overview` follows, built from `PUBLIC_SITE_URL`. Open listing requests are not listed
@@ -687,8 +684,12 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   2026-12-04, so older rows lack them.
 - **Not emailed any more.** The class breakdown, the three Unresolved lists, the top products and
   traffic sources tables, the sign-ins and moderation sections and the crawler table. The Unresolved
-  lists are recorded as counts in `job_runs` and shown nowhere else yet. AECI-2365 moves the
-  Unresolved-client alert to PostHog. Until then this email is its only delivery.
+  lists are recorded as counts in `job_runs` and shown nowhere else yet.
+- **Not emailed since AECI-2390: the Unresolved-client alert.** Until 2026-12-07 "Needs you" also
+  carried one alert sentence per row above 5%, a line when the check could not run, and the subject
+  suffix ` · UNRESOLVED CLIENT ABOVE 5%`. The PostHog alert `unresolved-client-share` (AECI-2365)
+  now delivers it, from the gauge `aeci.analytics_digest.unresolved_top_share` that the same job
+  sends. `docs/OBSERVABILITY.md` "Digest alert: one Unresolved client above 5% of traffic".
 
 **History: the layout from AECI-1346 to AECI-2363.** The notes below describe what the email
 printed before AECI-2364. They stay because the collector, the screen and the audit steps still

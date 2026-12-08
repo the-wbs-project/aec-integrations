@@ -249,6 +249,14 @@
                 // about 1.1 kB). Both are root providers, so they must be eager.
                 // The zod check above passed: the chunk with `ZodBase64URL` is
                 // not named in `index.csr.html`.
+                //
+                // AECI-2074 needs no raise. With `main` merged on 2026-12-08, after
+                // AECI-1849, `ng build` measured 822.52 kB. Its growth
+                // is CSS: each of the eight serif stacks in `styles.css` names the
+                // new Liberation Serif fallback face for Linux and ChromeOS (about
+                // 41 bytes each). The faces themselves sit in `index.html`, outside
+                // the budget. The zod check above passed: the chunk with
+                // `ZodBase64URL` is not named in `index.csr.html`.
                 {
                   "type": "initial",
                   "maximumWarning": "500kB",

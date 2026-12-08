@@ -11,6 +11,8 @@ import { Chip } from '../shared/chip/chip';
 import { AecIcon } from '../shared/icon/icon';
 import { LogoOrInitial } from '../shared/logo-or-initial/logo-or-initial';
 
+import { ProductRelationHelp } from './product-relation-help';
+
 /**
  * AECI-710 / `STAGE_1_5_SPEC.md` §13.3b — the `product_extensions` relation on
  * the product detail page, both directions.
@@ -34,6 +36,12 @@ import { LogoOrInitial } from '../shared/logo-or-initial/logo-or-initial';
  * mark stays 32px, the tile-mark size of the logo rule, not the mock-up's 56px.
  */
 
+/**
+ * The help line under the "Built within" and "Part of" cards (AECI-2380): the
+ * sidebar's muted 13px, the same type as "Part of"'s shared-data line.
+ */
+const HELP_LINE_CLASS = 'text-t-13 leading-normal text-pretty text-(--text-secondary)';
+
 /** The "Built within" link card: the vendor card's shape, plus a visible focus ring. */
 const CARD_CLASS =
   'flex h-full items-center gap-3 rounded-panel border border-(--border-default) ' +
@@ -53,7 +61,7 @@ const CARD_CLASS =
 @Component({
   // eslint-disable-next-line @angular-eslint/component-selector
   selector: 'section[aec-product-built-within]',
-  imports: [RouterLink, LogoOrInitial],
+  imports: [RouterLink, LogoOrInitial, ProductRelationHelp],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <h2
@@ -90,11 +98,22 @@ const CARD_CLASS =
         </li>
       }
     </ul>
+    @if (showHelp()) {
+      <p [class]="helpLineClass" data-testid="built-within-help">
+        <aec-product-relation-help />
+      </p>
+    }
   `,
 })
 export class ProductBuiltWithin {
   readonly hosts = input.required<readonly ProductListItem[]>();
+  /**
+   * AECI-2380: the help line. The facts card turns it off when "Part of" shows below,
+   * so the sidebar carries the line once, at the end of the two cards.
+   */
+  readonly showHelp = input(true);
   protected readonly cardClass = CARD_CLASS;
+  protected readonly helpLineClass = HELP_LINE_CLASS;
 }
 
 /**
@@ -117,7 +136,7 @@ export class ProductBuiltWithin {
 @Component({
   // eslint-disable-next-line @angular-eslint/component-selector
   selector: 'section[aec-product-extensions-section]',
-  imports: [RouterLink, AecCard, AecIcon, Chip, LogoOrInitial, RatingSummary],
+  imports: [RouterLink, AecCard, AecIcon, Chip, LogoOrInitial, ProductRelationHelp, RatingSummary],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <!-- Mock-up 6 band head (AECI-1720 restore): the small label above the heading, hidden
@@ -141,6 +160,7 @@ export class ProductBuiltWithin {
         data-testid="extensions-lead"
       >
         {{ lead() }}
+        <aec-product-relation-help />
       </p>
     </div>
     <ul role="list" [class]="gridClass" [attr.data-columns]="columns()">
@@ -249,6 +269,7 @@ function sharedDataNames(terms: readonly IntegrationTerm[]): string {
  * - "Data it holds": the module's effective list as chips, omitted when empty.
  * - One line naming the platform's shared data, linking the platform's integrations,
  *   omitted when the platform has no list.
+ * - "Read how we link products." (AECI-2380), the help line `ProductRelationHelp` draws.
  *
  * Anchor site: Faire, as for "Built within" (`DESIGN.md`, the Anchor-Site Rule): its
  * "Shop more from {brand}" parent strip. No new anchor.
@@ -259,7 +280,7 @@ function sharedDataNames(terms: readonly IntegrationTerm[]): string {
 @Component({
   // eslint-disable-next-line @angular-eslint/component-selector
   selector: 'section[aec-product-part-of]',
-  imports: [RouterLink, Chip, LogoOrInitial],
+  imports: [RouterLink, Chip, LogoOrInitial, ProductRelationHelp],
   template: `
     <h2
       id="part-of-title"
@@ -324,6 +345,9 @@ function sharedDataNames(terms: readonly IntegrationTerm[]): string {
         >
       </p>
     }
+    <p [class]="helpLineClass" data-testid="part-of-help">
+      <aec-product-relation-help />
+    </p>
   `,
 })
 export class ProductPartOf {
@@ -334,6 +358,7 @@ export class ProductPartOf {
   /** The platform's list, the data every module shares (`platform_shared_data_objects`). */
   readonly shared = input<readonly IntegrationTerm[]>([]);
   protected readonly cardClass = CARD_CLASS;
+  protected readonly helpLineClass = HELP_LINE_CLASS;
 
   /** "Shares {names} with every {platform} product." or `null` with no shared list. */
   protected readonly sharedLine = computed(() => {
@@ -365,7 +390,7 @@ export class ProductPartOf {
 @Component({
   // eslint-disable-next-line @angular-eslint/component-selector
   selector: 'section[aec-product-modules-section]',
-  imports: [RouterLink, AecCard, AecIcon, LogoOrInitial, RatingSummary],
+  imports: [RouterLink, AecCard, AecIcon, LogoOrInitial, ProductRelationHelp, RatingSummary],
   template: `
     <div>
       <p
@@ -389,6 +414,7 @@ export class ProductPartOf {
         @if (sharedLine(); as line) {
           {{ line }}
         }
+        <aec-product-relation-help />
       </p>
     </div>
     <ul role="list" [class]="gridClass" [attr.data-columns]="columns()" data-testid="modules-grid">

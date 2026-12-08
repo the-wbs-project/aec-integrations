@@ -59,7 +59,7 @@ import { AecCard } from '../shared/card/card';
     <div class="bg-(--surface-base) text-(--text-primary)">
       <!-- 1. Hero: the page's one Bone band, as on /about. -->
       <aec-bone-band>
-        <div class="max-w-[70ch]">
+        <div class="max-w-measure">
           <p class="aec-overline text-(--text-secondary)" i18n="@@app.contact.eyebrow">Contact</p>
           <h1 class="mt-4 text-(--text-primary)" i18n="@@app.contact.headline">Get in touch</h1>
           <p
@@ -83,7 +83,7 @@ import { AecCard } from '../shared/card/card';
                 >
               </h2>
               <p
-                class="mt-4 max-w-[70ch] text-t-16 leading-relaxed text-(--text-secondary)"
+                class="mt-4 max-w-measure text-t-16 leading-relaxed text-(--text-secondary)"
                 i18n="@@app.contact.addProduct.body"
               >
                 Send us a listing request, and a person on our team reviews it. Or email us the

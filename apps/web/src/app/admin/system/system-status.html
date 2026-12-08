@@ -18,15 +18,19 @@
     Loading system status…
   </p>
   } @else if (loadFailed()) {
-  <div class="space-y-4">
-    <p
-      class="text-t-16 font-semibold text-(--text-primary)"
-      role="alert"
-      i18n="@@admin.system.loadFailed"
-    >
+  <!-- AECI-2072: the admin load-failure panel (DESIGN.md "Admin load failure"), the same
+       box as /admin/reindex and /admin/traffic. -->
+  <div role="alert" [class]="panelClass">
+    <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.system.loadFailed">
       We couldn't load system status. Your session may have expired.
     </p>
-    <button aecButton variant="secondary" (click)="retry()" i18n="@@admin.system.retry">
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="retry()"
+      i18n="@@admin.system.retry"
+    >
       Try again
     </button>
   </div>

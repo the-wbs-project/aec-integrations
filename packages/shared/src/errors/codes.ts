@@ -469,6 +469,16 @@ export const ApiErrorCode = {
   // unconfirmed, or has a sign-in method we could not confirm. `details.path` names the
   // grant. Nothing but the refusal's audit row is written.
   ACCOUNT_LOGIN_UNVERIFIED: 'ACCOUNT_LOGIN_UNVERIFIED',
+  // AECI-2428 claim offers (`API_CONTRACTS.md` §4, `/api/admin/vendors/:id/claim-offers`).
+  // `CLAIM_OFFER_EXISTS` (409): a live offer for that address at that vendor already
+  // exists. `CLAIM_OFFER_PARENT_UNACKNOWLEDGED` (422): the vendor has a parent company
+  // and the form did not send `parent_ack`. Nothing is written on either.
+  CLAIM_OFFER_EXISTS: 'CLAIM_OFFER_EXISTS',
+  CLAIM_OFFER_PARENT_UNACKNOWLEDGED: 'CLAIM_OFFER_PARENT_UNACKNOWLEDGED',
+  // `CLAIM_OFFER_OPTED_OUT` (409): the address opted out of our email (Chris's outreach
+  // rule 2). `details.sources` names where. Allowed only with basis `contacted` and an
+  // `opt_out_override_note`. Nothing is written.
+  CLAIM_OFFER_OPTED_OUT: 'CLAIM_OFFER_OPTED_OUT',
   RATE_LIMITED: 'RATE_LIMITED',
   // AECI-770: a verified session has no `profiles` row and the self-heal could not
   // create one (503). Retryable. Distinct from UNAUTHENTICATED, which says "sign in

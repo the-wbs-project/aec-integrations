@@ -91,7 +91,7 @@ interface Pillar {
         </ul>
       </div>
 
-      <p class="mt-8 max-w-[70ch] text-t-14 leading-relaxed text-(--text-secondary)">
+      <p class="mt-8 max-w-measure text-t-14 leading-relaxed text-(--text-secondary)">
         {{ closing }}
       </p>
     </section>

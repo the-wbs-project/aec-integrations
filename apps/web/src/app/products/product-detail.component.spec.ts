@@ -2890,6 +2890,20 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
     ).toBeTruthy();
   });
 
+  // AECI-2380: a row here matches on data type, so the lane says so and links the help.
+  it('opens the lane with a help line linking the help page\'s "Through" heading', () => {
+    const { el } = setup(module());
+    const help = lane(el)!.querySelector('[data-testid="integrations-through-help"]')!;
+    expect(help.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      'These rows match a type of data Keystone Quality holds. They are not confirmed for' +
+        ' Keystone Quality itself. Read how these rows are chosen.',
+    );
+    expect(help.querySelector('a')!.getAttribute('href')).toBe(
+      '/docs/getting-started/extensions-and-modules#integrations-through-a-platform',
+    );
+    expect(help.textContent).not.toMatch(/platform/i);
+  });
+
   it('links each row to the pair page of the record it is filed on, and names a sibling', () => {
     const { el } = setup(module());
     const [first, second] = laneCards(el);
@@ -3058,6 +3072,13 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
       'Shares Projects and Directory with every Keystone product.',
     );
     expect(line.querySelector('a')!.getAttribute('href')).toBe('/products/keystone#integrations');
+    // AECI-2380: one help line for the two cards, at the end of "Part of".
+    expect(metadata.querySelector('[data-testid="built-within-help"]')).toBeNull();
+    const help = partOf.querySelector('[data-testid="part-of-help"]')!;
+    expect(help.textContent!.replace(/\s+/g, ' ').trim()).toBe('Read how we link products.');
+    expect(help.querySelector('a')!.getAttribute('href')).toBe(
+      '/docs/getting-started/extensions-and-modules#two-kinds-of-link-and-one-case-we-do-not-link',
+    );
   });
 
   it('shows "Products on {product}" on the platform page', () => {
@@ -3076,6 +3097,13 @@ describe('ProductDetailPage "Through {platform}" lane and module cards (AECI-234
     expect(section.textContent).not.toMatch(/platform/i);
     expect(section.querySelector('[data-testid="modules-lead"]')!.textContent).toContain(
       'They all share Projects.',
+    );
+    expect(
+      section.querySelector('[data-testid="modules-lead"]')!.textContent!.replace(/\s+/g, ' '),
+    ).toContain('They all share Projects. Read how we link products.');
+    // AECI-2380: the lead ends with the link into the help page.
+    expect(section.querySelector('[data-testid="modules-lead"] a')!.getAttribute('href')).toBe(
+      '/docs/getting-started/extensions-and-modules#two-kinds-of-link-and-one-case-we-do-not-link',
     );
     expect(
       [...section.querySelectorAll('[data-testid="modules-grid"] a')].map((a) =>

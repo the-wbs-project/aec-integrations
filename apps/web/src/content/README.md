@@ -136,7 +136,7 @@ mechanism both families share.
 
 ## Rendering and styling
 
-Bodies render through `[innerHTML]` into `<article class="aec-prose max-w-[70ch]">`. Angular's
+Bodies render through `[innerHTML]` into `<article class="aec-prose max-w-measure">` (`--measure`, the long-form measure). Angular's
 sanitizer runs (no `bypassSecurityTrust` anywhere), which also strips authored classes — which is why
 the prose styling is global, keyed off `.aec-prose` in `src/styles.css`, rather than authored inline.
 GFM tables work; they are what the methodology page's agreement-state table renders through.

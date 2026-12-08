@@ -348,13 +348,13 @@ and both from `readClassificationSeries`. A `*` marks a window with unclassified
 crawls" is `is_bot = 1` with `bot_name = 'Googlebot'` and `NOT_INTERNAL`. The three Unresolved
 reads still run and still alert. The email shows only the alert sentence.
 
-**Since AECI-2365 the alert is also a PostHog alert,** `unresolved-client-share`, read daily. The
+**Since AECI-2365 the alert is a PostHog alert,** `unresolved-client-share`, read daily. The
 digest job sends the gauge `aeci.analytics_digest.unresolved_top_share` before the email. It sends
 one point per list (`list:clients`, `list:identities`, `list:network_groups`): the top share of
 classified, non-internal views, 0 for an empty list, or -1 when the list could not be checked. The
-alert fires above the same 0.05, so it and the email always agree, and a check that did not run
-fires too. No hash, ASN or network name is in the gauge. No rule input changed. The email keeps its
-alert line until AECI-2390 removes it.
+alert fires above the same 0.05, and a check that did not run fires too. No hash, ASN or network
+name is in the gauge. No rule input changed. Since AECI-2390 the email carries no alert line, so
+PostHog is the only delivery.
 
 ### 2.10 Changing a rule
 

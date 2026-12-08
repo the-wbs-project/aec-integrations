@@ -4,6 +4,7 @@ import {
   ElementRef,
   Injector,
   afterNextRender,
+  computed,
   inject,
   signal,
   viewChild,
@@ -196,6 +197,20 @@ export class LoginPage {
    */
   protected readonly resuming = signal(false);
 
+  /** The restoring panel's sentence. One definition, drawn twice: visible but
+   *  hidden from assistive tech in the panel, and spoken by the always-mounted
+   *  live region through {@link resumeStatus} (AECI-1858). */
+  protected readonly resumingMessage = $localize`:@@auth.login.resuming.body:One moment. We're picking up where you left off.`;
+
+  /** The resume's live region text: empty until the resume starts, so the region
+   *  exists before its text arrives and a screen reader announces it. */
+  protected readonly resumeStatus = computed(() => (this.resuming() ? this.resumingMessage : ''));
+
+  /** The "temporarily unavailable" notice's box. The always-mounted region wears
+   *  it only while the notice shows, and is `sr-only` otherwise. */
+  protected readonly unavailableClass =
+    'mt-6 rounded-control border bg-(--surface-sunken) px-4 py-3 text-t-14 font-semibold text-(--text-primary)';
+
   private readonly model = signal({ email: '' });
 
   protected readonly form = form(this.model, (p) => {
@@ -252,9 +267,11 @@ export class LoginPage {
     this.submitFailed.set(false);
     // Submit stays enabled while the email is bad (DESIGN.md "Submit stays
     // enabled", AECI-831). `submit()` marks the field touched, so its error
-    // renders, and `onInvalid` moves focus there.
+    // renders, and `onInvalid` moves focus there. The error is not an alert
+    // (AECI-1859): focus moves after the render, once the field's
+    // `aria-describedby` names the error, so the focus reads it.
     await submit(this.form, {
-      onInvalid: () => this.emailInput()?.nativeElement.focus(),
+      onInvalid: () => this.focusAfterRender(this.emailInput),
       action: async (f) => {
         const email = f().value().email.trim();
         try {
