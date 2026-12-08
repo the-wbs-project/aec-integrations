@@ -89,6 +89,7 @@ import {
   PAIR_RIGHT_NOTIFICATION_EVENTS,
   isRemovalEndReason,
   removalReasonWireCode,
+  type VendorIntegrationMoveNotification,
   type VendorIntegrationRetireNotification,
   type VendorIntegrationUpdateNotification,
   type VendorNotification,
@@ -128,6 +129,10 @@ import {
   type RetireNotificationMetadata,
 } from '../lib/integration-retire';
 import { pairPathFor, type ContestNotificationMetadata } from '../lib/integration-contests';
+import {
+  MOVE_NOTIFICATION_KIND,
+  type MoveNotificationMetadata,
+} from '../lib/integration-move-write';
 import {
   PAIR_RIGHT_NOTIFICATION_KIND,
   type PairRightNotificationMetadata,
@@ -273,6 +278,8 @@ function toVendorNotification(row: {
   if (kind === THREAD_CLOSED_NOTIFICATION_KIND) return toThreadClosedNotification(row);
   // AECI-2042: a veto or a report on a Sync Service pair.
   if (kind === PAIR_RIGHT_NOTIFICATION_KIND) return toPairRightNotification(row);
+  // AECI-2453: an integration moved to another product (§4.9.7).
+  if (kind === MOVE_NOTIFICATION_KIND) return toMoveNotification(row);
   const meta = row.metadata as Partial<NotificationLedgerMetadata> | null;
   if (!meta || !row.entityId) return null;
   if (typeof meta.detector !== 'string' || !DETECTORS.has(meta.detector)) return null;
@@ -342,6 +349,71 @@ function toContestNotification(row: {
     protest_closes_at: typeof meta.protestClosesAt === 'string' ? meta.protestClosesAt : null,
     reply_due_at: typeof meta.replyDueAt === 'string' ? meta.replyDueAt : null,
     cooldown_until: typeof meta.cooldownUntil === 'string' ? meta.cooldownUntil : null,
+    // AECI-2453: the owner's or AECi's move to another product marks its close, so
+    // the portal does not say the row went to a connector.
+    cause:
+      meta.event === 'closed_by_move' && (meta as { cause?: unknown }).cause === 'integration_moved'
+        ? 'integration_moved'
+        : null,
+  };
+}
+
+/** A product named on a move notice, or `null` when the snapshot is not one. */
+function moveProduct(value: unknown): { id: string; name: string; slug: string } | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v['id'] !== 'string' || typeof v['name'] !== 'string') return null;
+  if (typeof v['slug'] !== 'string') return null;
+  return { id: v['id'], name: v['name'], slug: v['slug'] };
+}
+
+/** A count on a move notice, read as zero when absent. */
+function moveCount(value: unknown, key: string): number {
+  const n = (value as Record<string, unknown> | null | undefined)?.[key];
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+/**
+ * Map one move ledger row (AECI-2453, `lib/integration-move-write.ts`), or `null` when
+ * it is not recognisable. Same tolerance as the other mappers.
+ */
+function toMoveNotification(row: {
+  id: string;
+  entityId: string | null;
+  createdAt: string;
+  metadata: unknown;
+}): VendorIntegrationMoveNotification | null {
+  const meta = row.metadata as Partial<MoveNotificationMetadata> | null;
+  if (!meta || typeof meta.integrationId !== 'string') return null;
+  if (meta.role !== 'left' && meta.role !== 'joined' && meta.role !== 'unchanged') return null;
+  const from = moveProduct(meta.fromProduct);
+  const to = moveProduct(meta.toProduct);
+  const unchanged = moveProduct(meta.unchangedProduct);
+  if (!from || !to || !unchanged) return null;
+  const pair = meta.pairSlugs;
+  const pairSlugs =
+    Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+      ? ([pair[0], pair[1]] as const)
+      : null;
+  return {
+    kind: 'integration_move',
+    id: row.id,
+    integration_id: meta.integrationId,
+    integration_name: typeof meta.integrationName === 'string' ? meta.integrationName : null,
+    owner_name: typeof meta.ownerName === 'string' ? meta.ownerName : null,
+    role: meta.role,
+    from_product: from,
+    to_product: to,
+    unchanged_product: unchanged,
+    cleared: {
+      confirmations: moveCount(meta.cleared, 'confirmations'),
+      contests: moveCount(meta.cleared, 'contests'),
+      reports: moveCount(meta.cleared, 'reports'),
+      links: moveCount(meta.cleared, 'links'),
+    },
+    by_aeci: meta.source === 'admin',
+    pair_path: pairPathFor(pairSlugs),
+    created_at: row.createdAt,
   };
 }
 

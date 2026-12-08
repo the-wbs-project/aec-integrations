@@ -1512,7 +1512,7 @@ export const NOTIFICATIONS = {
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.7',
     summary:
       'Tells the vendors of the product left, the product joined and the unchanged product that an integration moved to another product, and what of theirs was kept or cleared.',
-    note: '`metadata.kind` is `integration_move`. The owner is never told of its own move. The portal feed does not render this kind yet: the wizard issue (AECI-2453) adds it. Not pausable: a portal row, not email.',
+    note: '`metadata.kind` is `integration_move`. The owner is never told of its own move. The portal feed renders it as kind `integration_move` since AECI-2453. Not pausable: a portal row, not email.',
   },
   'portal-integration-create': {
     channel: 'portal',
