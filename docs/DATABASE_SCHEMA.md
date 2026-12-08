@@ -5735,6 +5735,11 @@ create index connector_stub_mappings_status_idx on connector_stub_mappings(catal
   wire. It exists for `connector_stub_mappings_status_idx`: the triage counts are "how many of this
   catalogue's stubs sit in each state", and without it that GROUP BY joins every mapping back to
   its stub.
+- **Both unique indexes are the review app's identity, not just a guard** (AECI-2439). The review
+  app re-keys a mapping when it deletes and re-creates it, and its delete can ride a later sync
+  page. So promote replaces a stored row of another id that holds an incoming row's key in the same
+  catalogue, in the same batch, and names it in the job's `replaced[]`. Surfaces get the same rule
+  on `connector_catalog_surfaces_role_idx`. Stubs and pairs do not. `REVIEW_APP_PROMOTE_API.md` §3a.
 - **The publication gate is provenance, not confidence**: `status = 'mapped' AND product_id IS NOT
   NULL AND decided_by IS NOT NULL AND decided_by <> 'auto-name-match'`. Gating on `confidence`
   would publish hundreds of machine guesses at `medium`.

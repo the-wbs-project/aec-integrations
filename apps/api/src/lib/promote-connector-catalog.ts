@@ -14,6 +14,12 @@
  * table on the review app's own record id: each statement is
  * `onConflictDoUpdate({ target: <table>.id })`, so re-sending a page is harmless.
  *
+ * The id is not the review app's whole identity, though. A mapping is also unique on
+ * `(stub, product)` and a surface on `(catalogue, role)`, and the review app re-keys a
+ * row when it deletes and re-creates it. An incoming row that takes such a key from a
+ * stored row of another id in the same catalogue replaces it, in this batch, and is
+ * reported in `replaced[]` (AECI-2439; see the note above the surfaces loop).
+ *
  * ── WHY UNCHANGED ROWS EMIT NO STATEMENT ────────────────────────────────────
  * The pre-read below is not only for foreign-key resolution; it computes
  * created/updated/unchanged, which lets an unchanged row be dropped from the batch
@@ -61,6 +67,7 @@ import type {
   PromoteConnectorPagePayload,
   PromoteConnectorPageResponse,
   PromoteConnectorPair,
+  PromoteConnectorReplaced,
   PromoteConnectorStub,
   PromoteConnectorSurface,
   PromoteConnectorTableCounts,
@@ -106,6 +113,10 @@ export const SKIP_CONNECTOR_UNPROMOTED =
   'the connector platform for this catalogue is not promoted yet';
 export const SKIP_MAPPING_PRODUCT_UNPROMOTED =
   'the mapped product is not promoted yet (send the mapping again once it is)';
+/** AECI-2439. Re-sendable: once the other record lands on its own key or leaves this
+ *  one, the next send writes this row. */
+export const SKIP_MAPPING_KEY_HELD =
+  'takes a (stub, product) or stub-level decision that another mapping on this page still holds (send it again once that mapping moves or is deleted)';
 export const SKIP_MISSING_STUB =
   'references a stub that is neither on this page nor already stored (send the stub page first)';
 
@@ -163,6 +174,10 @@ export interface ConnectorPagePlan {
    * and cannot touch the batch.
    */
   purgeProductIds: string[];
+  /** AECI-2439: stored rows this page deletes because an incoming row of a different
+   *  id took their natural key. Empty when none. Surfaced on the job result and the
+   *  audit row, so a replacement is never a silent overwrite. */
+  replaced: PromoteConnectorReplaced[];
 }
 
 // ── the vendor-managed freeze, at plan time and at commit time ──────────────────
@@ -230,6 +245,54 @@ export async function isCatalogVendorManaged(db: Db, catalogId: string): Promise
   return row?.managedBy === 'vendor';
 }
 
+/**
+ * The commit-time half of a natural-key replacement (AECI-2439). Placed straight after
+ * the guarded DELETE, it aborts the whole page when the replaced row still exists. The
+ * DELETE is guarded on the key the plan read, so a row another promote moved to a new
+ * key between the plan and the commit survives it. Without this sentinel the incoming
+ * row would still land on the freed key, and `replaced[]` and the audit row would
+ * report a deletion that never happened. Same `json()` abort as every sentinel here.
+ */
+function replacedRowGoneSentinel(
+  db: Db,
+  table: typeof connectorStubMappings | typeof connectorCatalogSurfaces,
+  id: string,
+) {
+  return db
+    .select({
+      guard: sql`CASE WHEN EXISTS (SELECT 1 FROM ${table} WHERE ${table.id} = ${id})
+        THEN json('connector-replaced-row-changed-during-promote') END`,
+    })
+    .from(ONE_ROW);
+}
+
+/** The post-failure re-read for {@link replacedRowGoneSentinel}: true when a row the
+ *  plan meant to replace is still stored, so the abort was this race. */
+export async function anyReplacedRowRemains(
+  db: Db,
+  replaced: readonly PromoteConnectorReplaced[],
+): Promise<boolean> {
+  const ids = (entity: PromoteConnectorReplaced['entity']) =>
+    replaced.filter((r) => r.entity === entity).map((r) => r.id);
+  const reads: BatchStmt[] = [
+    ...chunked(ids('mapping')).map((c) =>
+      db
+        .select({ id: connectorStubMappings.id })
+        .from(connectorStubMappings)
+        .where(inArray(connectorStubMappings.id, c)),
+    ),
+    ...chunked(ids('surface')).map((c) =>
+      db
+        .select({ id: connectorCatalogSurfaces.id })
+        .from(connectorCatalogSurfaces)
+        .where(inArray(connectorCatalogSurfaces.id, c)),
+    ),
+  ];
+  if (!reads.length) return false;
+  const rows = (await db.batch(reads as BatchTuple)) as unknown[][];
+  return rows.some((r) => r.length > 0);
+}
+
 function emptyCounts(): PromoteConnectorTableCounts {
   return { created: 0, updated: 0, unchanged: 0, deleted: 0, skipped: 0 };
 }
@@ -260,6 +323,20 @@ function norm(value: unknown): unknown {
  */
 function pageClaims(page: PromoteConnectorPagePayload): readonly PromoteConnectorClaim[] {
   return page.claims ?? [];
+}
+
+/**
+ * A mapping's natural key, the identity the review app actually holds (AECI-2439).
+ * Mirrors the two unique indexes: `connector_stub_mappings_pair_idx` on
+ * `(stub_id, product_id)` for a product-bearing row, and the partial
+ * `connector_stub_mappings_decision_idx` on `stub_id` for a stub-level decision. A
+ * product-bearing row whose product went NULL under ON DELETE SET NULL has no key,
+ * because SQLite treats NULLs as distinct and no index can clash on it.
+ */
+function mappingNaturalKey(stubId: string, productId: string | null, status: string) {
+  if ((CONNECTOR_DECISION_STATUSES as readonly string[]).includes(status))
+    return `${stubId}|decision`;
+  return productId ? `${stubId}|${productId}` : null;
 }
 
 /** True when every projected column already holds the incoming value. */
@@ -382,8 +459,13 @@ async function preread(db: Db, page: PromoteConnectorPagePayload) {
     ...groups.stubs.map((c) =>
       db
         .select({
+          // `id`, `status` and `catalogId` serve AECI-2439's natural-key lookup, which
+          // asks the same "who is on this stub" question of the same rows.
+          id: connectorStubMappings.id,
           stubId: connectorStubMappings.stubId,
           productId: connectorStubMappings.productId,
+          status: connectorStubMappings.status,
+          catalogId: connectorStubMappings.catalogId,
         })
         .from(connectorStubMappings)
         .where(inArray(connectorStubMappings.stubId, c)),
@@ -391,6 +473,16 @@ async function preread(db: Db, page: PromoteConnectorPagePayload) {
     // AECI-1536, appended after the mappings read for the reason above: every thread on
     // a claim this page deletes (§15.5).
     ...groups.threadedClaims.map((c) => threadsOnClaimsQuery(db, c)),
+    // AECI-2439, appended last for the same reason: this catalogue's surfaces, keyed on
+    // role, so a surface re-created under a new id can replace the stale one. A
+    // catalogue has a handful of surfaces, so one unchunked read with one parameter.
+    db
+      .select({
+        id: connectorCatalogSurfaces.id,
+        surfaceRole: connectorCatalogSurfaces.surfaceRole,
+      })
+      .from(connectorCatalogSurfaces)
+      .where(eq(connectorCatalogSurfaces.catalogId, page.catalog.id)),
   ];
 
   const rows = (await db.batch(reads as BatchTuple)) as Record<string, unknown>[][];
@@ -422,7 +514,14 @@ async function preread(db: Db, page: PromoteConnectorPagePayload) {
 
   // Matching the mappings read. See the note on that statement.
   const mappedProductsByStub = new Map<string, Set<string>>();
+  const mappingByNaturalKey = new Map<string, Record<string, unknown>>();
   for (const row of take(groups.stubs.length)) {
+    const key = mappingNaturalKey(
+      row.stubId as string,
+      row.productId as string | null,
+      row.status as string,
+    );
+    if (key) mappingByNaturalKey.set(key, row);
     const productId = row.productId as string | null;
     if (!productId) continue;
     const stubId = row.stubId as string;
@@ -443,6 +542,9 @@ async function preread(db: Db, page: PromoteConnectorPagePayload) {
     }
   }
 
+  // AECI-2439: after the thread take, matching the read order.
+  const surfaceByRole = new Map(take(1).map((r) => [r.surfaceRole as string, r]));
+
   return {
     existingCatalog,
     promotedProducts,
@@ -453,6 +555,8 @@ async function preread(db: Db, page: PromoteConnectorPagePayload) {
     existingClaims,
     liveAttestations,
     mappedProductsByStub,
+    mappingByNaturalKey,
+    surfaceByRole,
     threadsOnDeletedClaims,
   };
 }
@@ -473,6 +577,8 @@ async function preread(db: Db, page: PromoteConnectorPagePayload) {
  *                     `connector_stub_mappings_decision_idx`. A delete only ever
  *                     targets an id the page does not re-assert, so deletes never
  *                     contend with the upserts.
+ *                     AECI-2439's natural-key replacements join them here, so a
+ *                     re-keyed row's stale twin is gone before the new id lands.
  *   catalog           the FK parent of everything below, in the SAME batch — which is
  *                     what makes a page self-sufficient and order-independent.
  *   surfaces          FK → catalogs
@@ -507,6 +613,8 @@ export async function planConnectorCatalogPage(
     existingClaims,
     liveAttestations,
     mappedProductsByStub,
+    mappingByNaturalKey,
+    surfaceByRole,
     threadsOnDeletedClaims,
   } = await preread(db, page);
 
@@ -559,6 +667,7 @@ export async function planConnectorCatalogPage(
       wrote: false,
       purgeProductIds: [],
       plannedThreadDetaches: [],
+      replaced: [],
     };
   }
 
@@ -722,7 +831,39 @@ export async function planConnectorCatalogPage(
     );
   }
 
+  // ── natural-key replacement (AECI-2439) ────────────────────────────────────
+  // The review app's identity for a mapping is `(stub, product)` and for a surface is
+  // `(catalogue, role)`. Its record id changes when it deletes a row and re-creates
+  // it, and its deletes are paged AFTER every insert, so the re-created row can arrive
+  // pages before the delete of the stale one. Upserting by id alone then trips the
+  // unique index on the stale row, rolls this page back, and blocks the catalogue for
+  // good, because the page carrying the delete never runs.
+  //
+  // So an incoming row that takes a key held by a stored row of a DIFFERENT id in this
+  // SAME catalogue replaces it: the stale row is deleted in `deletes`, which precede
+  // every upsert in this batch, so the page stays atomic. The review app's row is the
+  // truth for its own catalogue. The stale row is named in `replaced[]` on the job
+  // result and the audit row, and the incoming row counts as `updated`.
+  //
+  // A stored row is NOT replaced when this page already deletes it, or when this page
+  // asserts it at all. If the page moves it to a new key, its own upsert frees this one
+  // (existing-id upserts are ordered ahead of creates for exactly that). If the page
+  // skips it or keeps it on this key, the incoming row is skipped instead
+  // (`SKIP_MAPPING_KEY_HELD`), because the review app still asserts the stored row.
+  //
+  // Each replacement DELETE is followed by `replacedRowGoneSentinel`, which aborts the
+  // page if the row survived, so `replaced[]` only ever names a row this batch removed
+  // from its key. Stubs and pairs are never replaced: the
+  // review app only tombstones them, and deleting one cascades mappings, pairs and
+  // reach claims. A clash on theirs still fails the page, loudly.
+  const replaced: PromoteConnectorReplaced[] = [];
+  const replacedIds = new Set<string>();
+
   // ── surfaces ───────────────────────────────────────────────────────────────
+  const deletedSurfaceIds = new Set(page.deleted?.surfaces ?? []);
+  const pageSurfaceIds = new Set(page.surfaces.map((s) => s.id));
+  const surfaceUpdates: BatchStmt[] = [];
+  const surfaceCreates: BatchStmt[] = [];
   for (const s of page.surfaces as PromoteConnectorSurface[]) {
     const values = {
       catalogId,
@@ -732,8 +873,39 @@ export async function planConnectorCatalogPage(
       lastIngestedAt: s.lastIngestedAt ?? null,
       notes: s.notes ?? null,
     };
-    if (tally(counts.surfaces, existingSurfaces.get(s.id), values) === 'unchanged') continue;
-    upserts.push(
+    const existing = existingSurfaces.get(s.id);
+    // `surfaceByRole` is read scoped to this catalogue, so a holder is always ours.
+    const holder = surfaceByRole.get(s.surfaceRole);
+    const holderId = holder?.id as string | undefined;
+    if (
+      holderId &&
+      holderId !== s.id &&
+      !deletedSurfaceIds.has(holderId) &&
+      !pageSurfaceIds.has(holderId) &&
+      !replacedIds.has(holderId)
+    ) {
+      deletes.push(
+        db
+          .delete(connectorCatalogSurfaces)
+          .where(
+            and(
+              eq(connectorCatalogSurfaces.id, holderId),
+              eq(connectorCatalogSurfaces.catalogId, catalogId),
+              eq(connectorCatalogSurfaces.surfaceRole, s.surfaceRole),
+            ),
+          ),
+        replacedRowGoneSentinel(db, connectorCatalogSurfaces, holderId),
+      );
+      replacedIds.add(holderId);
+      replaced.push({
+        entity: 'surface',
+        id: holderId,
+        replacedBy: s.id,
+        key: { surfaceRole: s.surfaceRole },
+      });
+      counts.surfaces.updated += 1;
+    } else if (tally(counts.surfaces, existing, values) === 'unchanged') continue;
+    (existing ? surfaceUpdates : surfaceCreates).push(
       db
         .insert(connectorCatalogSurfaces)
         .values({ id: s.id, ...values, createdAt: now, updatedAt: now })
@@ -743,6 +915,7 @@ export async function planConnectorCatalogPage(
         }),
     );
   }
+  upserts.push(...surfaceUpdates, ...surfaceCreates);
 
   // ── stubs ──────────────────────────────────────────────────────────────────
   for (const s of page.stubs as PromoteConnectorStub[]) {
@@ -778,6 +951,9 @@ export async function planConnectorCatalogPage(
   const decisionStatuses = CONNECTOR_DECISION_STATUSES as readonly string[];
 
   // ── mappings ───────────────────────────────────────────────────────────────
+  // Two passes: the skip checks first, so the replacement pass knows which page rows
+  // will really be written. A page row that is skipped does not move off its key.
+  const acceptedMappings: { m: PromoteConnectorMapping; productBearing: boolean }[] = [];
   for (const m of page.mappings as PromoteConnectorMapping[]) {
     if (!stubExists(m.stubId)) {
       skipped.push({ ref: m.id, kind: 'connector-stub', reason: SKIP_MISSING_STUB });
@@ -797,6 +973,31 @@ export async function planConnectorCatalogPage(
       counts.mappings.skipped += 1;
       continue;
     }
+    acceptedMappings.push({ m, productBearing });
+  }
+
+  const deletedMappingIds = new Set(page.deleted?.mappings ?? []);
+  // Every mapping id this page ASSERTS, skipped or not, with the key it will hold after
+  // the commit. A skipped row is not written, so it keeps its STORED key, and the review
+  // app still asserts it, so it must never be replaced. An accepted row holds its
+  // incoming key. A stored holder that this page asserts is therefore only "moved off
+  // the key" when it is accepted onto a different one.
+  const pageMappingIds = new Set(page.mappings.map((m) => m.id));
+  const keyAfterPage = new Map<string, string | null>();
+  for (const { m, productBearing } of acceptedMappings) {
+    keyAfterPage.set(
+      m.id,
+      mappingNaturalKey(m.stubId, productBearing ? (m.productId ?? null) : null, m.status),
+    );
+  }
+  // The stub must be this catalogue's too, not just the stored mapping: a page naming
+  // another catalogue's stub must never reach into that catalogue's rows.
+  const stubInCatalog = (stubId: string) =>
+    stubOnPage.has(stubId) || existingStubs.get(stubId)?.catalogId === catalogId;
+  const mappingUpdates: BatchStmt[] = [];
+  const mappingCreates: BatchStmt[] = [];
+
+  for (const { m, productBearing } of acceptedMappings) {
     const values = {
       stubId: m.stubId,
       // Derived from the page, never accepted on the wire: it is a denormalised copy
@@ -811,7 +1012,64 @@ export async function planConnectorCatalogPage(
       checkedAt: m.checkedAt ?? null,
       notes: m.notes ?? null,
     };
-    if (tally(counts.mappings, existingMappings.get(m.id), values) === 'unchanged') continue;
+    const existing = existingMappings.get(m.id);
+    const key = mappingNaturalKey(m.stubId, values.productId, m.status);
+    const holder = key ? mappingByNaturalKey.get(key) : undefined;
+    const holderId = holder?.id as string | undefined;
+    // The holder stays on this key after the commit: the page asserts it and either
+    // skips it or writes it back onto the same key. Replacing it would delete a row the
+    // review app still asserts; writing this row would trip the unique index and roll
+    // the whole page back. Report this one instead, as a re-sendable skip.
+    const holderStays =
+      holderId !== undefined &&
+      holderId !== m.id &&
+      pageMappingIds.has(holderId) &&
+      (!keyAfterPage.has(holderId) || keyAfterPage.get(holderId) === key);
+    if (holderStays) {
+      skipped.push({ ref: m.id, kind: 'connector-mapping', reason: SKIP_MAPPING_KEY_HELD });
+      counts.mappings.skipped += 1;
+      continue;
+    }
+    if (
+      holder &&
+      holderId &&
+      holderId !== m.id &&
+      holder.catalogId === catalogId &&
+      stubInCatalog(m.stubId) &&
+      !deletedMappingIds.has(holderId) &&
+      !pageMappingIds.has(holderId) &&
+      !replacedIds.has(holderId)
+    ) {
+      // Guarded on the key as well as the id, so a row that moved between this plan's
+      // read and the commit is left alone (the insert then fails the page as before).
+      const holderProductId = holder.productId as string | null;
+      deletes.push(
+        db
+          .delete(connectorStubMappings)
+          .where(
+            and(
+              eq(connectorStubMappings.id, holderId),
+              eq(connectorStubMappings.stubId, m.stubId),
+              eq(connectorStubMappings.catalogId, catalogId),
+              holderProductId
+                ? eq(connectorStubMappings.productId, holderProductId)
+                : inArray(connectorStubMappings.status, [...CONNECTOR_DECISION_STATUSES]),
+            ),
+          ),
+        replacedRowGoneSentinel(db, connectorStubMappings, holderId),
+      );
+      replacedIds.add(holderId);
+      replaced.push({
+        entity: 'mapping',
+        id: holderId,
+        replacedBy: m.id,
+        key: holderProductId
+          ? { stubId: m.stubId, productId: holderProductId }
+          : { stubId: m.stubId, status: holder.status as string },
+      });
+      counts.mappings.updated += 1;
+      if (holderProductId) purgeProductIds.add(holderProductId);
+    } else if (tally(counts.mappings, existing, values) === 'unchanged') continue;
     // Both sides of a re-point: the product losing the mapping and the one
     // gaining it. Purging only the new one leaves the old page asserting reach it
     // no longer has, which is the same shape as Addendum B's re-pointed-connector
@@ -819,7 +1077,9 @@ export async function planConnectorCatalogPage(
     const priorProductId = existingMappings.get(m.id)?.productId as string | null | undefined;
     if (priorProductId) purgeProductIds.add(priorProductId);
     if (values.productId) purgeProductIds.add(values.productId);
-    upserts.push(
+    // Existing ids before creates, so a stored row this page moves off a key frees it
+    // before a new id takes it.
+    (existing ? mappingUpdates : mappingCreates).push(
       db
         .insert(connectorStubMappings)
         .values({ id: m.id, ...values, createdAt: now, updatedAt: now })
@@ -829,6 +1089,7 @@ export async function planConnectorCatalogPage(
         }),
     );
   }
+  upserts.push(...mappingUpdates, ...mappingCreates);
 
   // ── pairs ──────────────────────────────────────────────────────────────────
   // Pairs a claim may legally anchor to: the ones this page WRITES. A pair that rode this
@@ -1076,6 +1337,8 @@ export async function planConnectorCatalogPage(
             // is the only record of it — `deleted: 3` would leave an operator unable to
             // say WHICH three. Bounded by the page ceiling, so this cannot grow unbounded.
             ...(deletedClaimIds.length ? { deletedClaimIds } : {}),
+            // AECI-2439: named for the same reason. A replacement deletes a stored row.
+            ...(replaced.length ? { replaced } : {}),
           },
         },
         // AECI-1536: one `thread.closed` per open thread a claim delete closed.
@@ -1114,5 +1377,7 @@ export async function planConnectorCatalogPage(
     // an `unchanged` guard, and the connector id is gated on `changed`.
     purgeProductIds: changed ? [...purgeProductIds] : [],
     plannedThreadDetaches: changed ? plannedThreadDetaches : [],
+    // A replacement always emits a DELETE, so `changed` holds whenever this is non-empty.
+    replaced,
   };
 }

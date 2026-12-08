@@ -37,6 +37,7 @@ import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { anyThreadDetachRaced } from '../lib/claim-thread-lifecycle';
 import { logBatchToPosthog } from '../posthog';
 import {
+  anyReplacedRowRemains,
   catalogVendorManagedError,
   isCatalogVendorManaged,
   isSentinelAbort,
@@ -207,6 +208,9 @@ export async function runConnectorCatalogIngest(
     page: page.page,
     counts: plan.counts,
     skipped: plan.skipped,
+    // AECI-2439. Only when non-empty, so a job that replaced nothing keeps the shape it
+    // always had. The ledger stores this response, so a replay reports it too.
+    ...(plan.replaced.length ? { replaced: plan.replaced } : {}),
   };
 
   const stmts: BatchStmt[] = [...plan.statements];
@@ -255,6 +259,15 @@ export async function runConnectorCatalogIngest(
           409,
           ApiErrorCode.THREAD_CHANGED_DURING_PROMOTE,
           'A private thread on a claim this page deletes changed while the promote was running. Nothing was written; re-send the page.',
+        );
+      }
+      // AECI-2439: a row this page replaces on its natural key was moved by another write
+      // after the plan read, so its guarded DELETE missed and the sentinel aborted.
+      if (isSentinelAbort(err) && (await anyReplacedRowRemains(db, plan.replaced))) {
+        throw new ApiError(
+          409,
+          ApiErrorCode.CONNECTOR_ROW_CHANGED_DURING_PROMOTE,
+          'A connector row this page replaces changed while the promote was running. Nothing was written; re-send the page.',
         );
       }
       throw err;
