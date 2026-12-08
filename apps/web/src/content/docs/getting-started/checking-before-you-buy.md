@@ -3,7 +3,7 @@ title: Checking an integration before you buy
 description: How to use the agreement labels on an integration page when you choose software, what to ask each vendor, and what "Listed by AEC Integrations" does and does not tell you.
 section: getting-started
 order: 3
-last_updated: November 17, 2026
+last_updated: December 7, 2026
 ---
 
 An integration page shows what we know about how two products connect, and which company stands behind each part of it. Use it to narrow your shortlist and to prepare your questions. It does not replace asking the vendors.
@@ -16,13 +16,14 @@ Check that each type of data you need is listed, in the direction you need. Rows
 
 ## Read the label on each row
 
-Each type of data carries one of five labels. Here is what each one means for a buying decision.
+Each type of data carries one of six labels. Here is what each one means for a buying decision.
 
 | Label | What it tells you | What to do |
 | --- | --- | --- |
 | Listed by AEC Integrations | We recorded it from public sources. Neither company has confirmed it. | Treat it as a lead. Check it against each vendor's documentation, and ask both vendors. |
 | A company says no | One company has said it is not accurate. Nobody has confirmed it. | Do not count on it. Ask both vendors, starting with your own. |
 | Confirmed by (a company) | That company stands behind it. The other company has not answered. | Ask the company that has not answered. If the label reads "Confirmed by one company", ask both. |
+| Confirmed by (a company), which offers this integration | The integration runs through a Sync Service, and the company that offers it stands behind it. The two companies at the ends do not answer here. | Ask the company that offers it. Ask the companies at both ends too. |
 | Confirmed by both companies | Two different companies have each confirmed it. | This is the strongest label we show. Still check the details that matter to you, such as the versions you run. |
 | Companies disagree | One company has confirmed it and the other has said it is not accurate. | Ask both vendors before you rely on it. |
 
@@ -39,7 +40,7 @@ It does not tell you:
 - that it is still current,
 - that we have tested it.
 
-It is not a warning either. A row reads this way until a company at one end confirms it. A row where a company has said it is not accurate, and nobody has confirmed it, reads this way too, so open **Sources** to check.
+It is not a warning either. A row reads this way until a company answers for it.
 
 ## What to ask each vendor
 
@@ -56,7 +57,7 @@ Ask both companies, not just the one you are buying from. Their answers can diff
 - **Offered by** names the company you get the integration from.
 - **Last checked** gives the date the integration was last checked, where there is one. Many integrations have no date yet.
 - **About this listing**, after the cards, starts with **Vendor maintained** or **AEC Integrations maintained**. That says who keeps the page up to date. Every listing has this panel. It does not say who offers the integration.
-- In the same panel, **Maintained by (company)** says that company wrote a group of fields, and when. We did not check them. **Corrected by AEC Integrations** names a value we corrected, with a link to our source when we recorded one.
+- In the same panel, **Maintained by (company)** says that company wrote a group of fields, and when. We did not check them. **Corrected by AEC Integrations** names a value we corrected, with a link to our source when we recorded one. **Removed by AEC Integrations** names a value we removed. A count says how many values are under review, and the first line sums up the corrections and the values under review.
 
 ## If something is wrong
 

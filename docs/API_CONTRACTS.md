@@ -1453,9 +1453,8 @@ and the handler reads the term row only. A caller that needs a term's products p
 carrying the term — an integration counts once if **either** endpoint is tagged, and once only when
 **both** are. It is therefore *not* the sum of the tagged products' own `integration_count`, which
 double-counts every integration internal to the term. It is unscoped (a property of the term, not of
-any active filter). The four taxonomy index pages **display** it on each term card and use it as the
-tiebreaker in their "Products" ordering, but it is deliberately not a primary sort key — it is a
-downstream consequence of the catalog rather than a measure of the term (`STAGE_1_SPEC.md` §5.5).
+any active filter). The four taxonomy index pages **display** it on each term card. It is not a sort
+key: their "Products" ordering is `product_count`, then name (AECI-2433, `STAGE_1_SPEC.md` §5.5).
 
 The field is **optional**, for two distinct reasons that both have to hold:
 

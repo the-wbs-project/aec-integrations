@@ -164,7 +164,7 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
-    '1.1': '444cfb8b5b3c8de0724696aa728343d95e8b96265c2a0ea697acdc72cedaac64',
+    '1.1': '89beadfa611e62add04c5409535e4298becc2b655fdf2f8069ed365afb5ee45c',
   },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string>>;
 
@@ -381,7 +381,7 @@ export const TERMS_CHANGE_BOX_LABEL = 'I have read and accept the updated Terms 
  * (`agreement_acceptances.plans_page_version`) and the SHA-256 of that version's snapshot
  * file (`plans_page_sha256`), so the record points at the page as it stood.
  */
-export const PLANS_PAGE_CURRENT_VERSION = '1.7';
+export const PLANS_PAGE_CURRENT_VERSION = '1.8';
 
 /** Every Plans version that was ever current, oldest first. The current one is last. */
 export const PLANS_PAGE_KNOWN_VERSIONS = [
@@ -393,6 +393,7 @@ export const PLANS_PAGE_KNOWN_VERSIONS = [
   '1.5',
   '1.6',
   '1.7',
+  '1.8',
 ] as const;
 
 /**
@@ -410,6 +411,7 @@ export const PLANS_PAGE_SHA256: Record<string, string> = {
   '1.5': '521679dec809992c1ffb887c5e45b5481afeab66def47ffee3ba418e44c800df',
   '1.6': '2deb2876ae14dffd923f99ad2d0a7e86049447070ef019263c2aac22c56ed1d6',
   '1.7': 'ca0fbd9df84949178e1a83a18b63bab00e2eb2c0c86dabd07e2c650f8e27cb7d',
+  '1.8': '367b1831e2b34054ee777295b6381d16a59f3671e9ef8f98990e932b26705ab8',
 };
 
 /** Whether `version` was ever a published Plans version. */

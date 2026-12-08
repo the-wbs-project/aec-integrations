@@ -10,7 +10,7 @@ AEC Integrations lists products, vendors and integrations compiled from public i
 
 ## How to suggest a product
 
-If you work for the company, use the [listing request form](/vendor-program/list-your-product). It asks for the product name, its website and the company's country. It also asks who you are, because we check that you work for the company. It is a request to be listed, not a claim. If we add the listing, we email you a link to claim it. The claim dialog on the [vendor program page](/vendor-program) has the same form: choose **Claim your listing**, then **Not listed? Ask us to add it**.
+If you work for the company, use the [listing request form](/vendor-program/list-your-product). It asks for the product name, its website and the company's country. It also asks who you are, because we check that you work for the company. It is a request to be listed, not a claim. After you send the form, we email you a link. Your request is sent when you click it, and the link works for 7 days. If you are signed in with the address you typed, the request is sent at once. If we add the listing, we email you a link to claim it. The claim dialog on the [vendor program page](/vendor-program) has the same form: choose **Claim your listing**, then **Not listed? Ask us to add it**.
 
 Anyone can email [support@aecintegrations.com](mailto:support@aecintegrations.com) instead. Give the product name and its website.
 
@@ -38,7 +38,7 @@ Nothing on a listing rates how mature a product is. The integrations it has, the
 
 ## Categories and comparisons
 
-We create the taxonomy terms. A vendor with a seat in the vendor portal places its own products under terms we have already created. A suggested placement that arrives with a submission is advice. We read it and place the product ourselves.
+We create the taxonomy terms. A vendor with a seat in the vendor portal places its own products under categories we have already created. On a Managed plan it can also place them under our audiences, phases and trades. A suggested placement that arrives with a submission is advice. We read it and place the product ourselves.
 
 Where a placement looks wrong, we may ask the vendor for evidence. If none is given, we may reset it.
 

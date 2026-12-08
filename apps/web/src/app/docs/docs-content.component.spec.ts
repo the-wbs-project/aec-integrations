@@ -595,6 +595,8 @@ describe('docs manifest', () => {
       'browsing-lists',
       'the-home-page',
       'the-browse-menu',
+      'category-audience-phase-and-trade-lists',
+      'a-vendor-page',
       'a-product-page',
       'a-pair-page',
       'a-pair-page-with-no-integration',

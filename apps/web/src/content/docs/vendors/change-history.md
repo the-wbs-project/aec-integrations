@@ -3,7 +3,7 @@ title: Your change history
 description: Where to see every change to your company, products, integrations and seats, who made it, and why AEC Integrations changed something.
 section: vendors
 order: 14
-last_updated: October 16, 2026
+last_updated: December 7, 2026
 ---
 
 The vendor portal keeps a record of every change to your listing. It shows what changed, when, and who made the change. When AEC Integrations changes something you hold, it shows our reason.
@@ -16,12 +16,12 @@ In the vendor portal, choose **Changes** in the top row. Every plan has it, Free
 
 Each row is one change, newest first. It shows:
 
-- **What happened,** in plain words. For example, "Product listing updated" or "Integration retired".
+- **What happened,** in plain words. For example, "Product listing updated" or "Integration retired". Rows also cover seats and invitations, replies to reviews, change requests and appeals, proposed products, plans and subscriptions, the billing email and the company legal name, locks and hides by AEC Integrations, a claim on your company that ended, and removals and reports on a Sync Service integration.
 - **What it was about.** The company, product or integration the change touched, by its current name.
 - **When.** The date and time of the change, in your own time zone. The zone is named after the time.
 - **By.** Who made it: **Your team**, **AEC Integrations**, or **System**. System means an automatic process, such as a plan reminder or a change request that closed with no answer.
 - **Changed.** The names of the fields that changed, when there were any. The list shows which fields changed, not their old or new values.
-- **Plan at the time.** Your plan when the change was made, Free or Managed.
+- **Plan at the time.** Managed if your company held a subscription when the change was made, otherwise Free. It is your company's plan, not the plan of the product the change was about.
 
 When AEC Integrations changes something you hold, the row can show a reason headed **Our reason**. That is the reason we wrote for you. Some of our changes carry no reason for you, and their rows show none.
 
@@ -42,6 +42,8 @@ Choose **Download CSV** to save the list as a spreadsheet file. It uses the filt
 ## What the list does not include
 
 The list starts when change history began. Changes made before then are not listed.
+
+We keep the record of each change for four years after the change, then delete it, and it leaves the list. A legal hold can pause the deletion. The [Privacy Policy](/legal/privacy#retention) explains how long we keep this audit record.
 
 The list does not include messages we sent you. Those are under **Messages**.
 

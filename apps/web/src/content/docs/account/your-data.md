@@ -3,7 +3,7 @@ title: Your account and your data
 description: What your account page shows, what you can change there, and what happens to your reviews when you delete your account.
 section: account
 order: 2
-last_updated: December 3, 2026
+last_updated: December 7, 2026
 ---
 
 Your account page shows your email address, your display name and your reviews. It is also where you delete your account. To open it, choose **Account** in the account menu at the top right of any page (on a phone, in the menu at the top right), or go to [/account](/account). For what we collect, why, how long we keep it, and your rights over it, the [Privacy Policy](/legal/privacy) is the full statement. This page does not repeat it.
@@ -18,7 +18,7 @@ Published reviews never show your display name, your email address or your firm.
 
 ## About you
 
-**About you** holds your answers to the questions we ask after your first sign-in. They are where you work, your role, your company size, the audiences that describe you, your firm's name and your LinkedIn profile. Every answer is optional. Each single choice has an **I'd rather not say** answer, and **Clear answer** takes a question back to unanswered. Change any of them and choose **Save answers**.
+**About you** holds your answers to the questions we ask after your first sign-in. They are where you work, your role, your company size, the audiences that describe you, your firm's name, your LinkedIn profile, and "How did you find AEC Integrations?". Every answer is optional. Each single choice has an **I'd rather not say** answer, except "How did you find AEC Integrations?", which you can leave blank. **Clear answer** takes a question back to unanswered. Some answers to that last question add a short follow-up box. Change any of them and choose **Save answers**.
 
 If you work for a software company, choose your kind of company from the **Software companies** group under "Where do you work?". The size, audience and firm questions go away, and the role question lists roles at a software company. If you choose **AEC software** and your company hasn't claimed its listing, we may email you once about our vendor program. That email has an unsubscribe link, and using it stops all marketing email from us.
 
@@ -50,7 +50,7 @@ If you want a review taken down, ask us to withdraw it before you delete your ac
 
 When you confirm:
 
-- We delete your account and the personal data tied to it.
+- We delete your account and the personal data tied to it, apart from the records the page and the confirmation list. These include the record that you accepted the Terms of Service, which we keep for 6 years, and the record of what you submitted or changed. The [Privacy Policy](/legal/privacy) says what we keep and for how long.
 - Your reviews stay, with no link to you. Published reviews stay on the product pages. They never showed your name or profile. The text stays as written, so anything in it that identifies you will remain visible. The firm you gave on any review is removed.
 - You are signed out and taken to the home page.
 - We send a confirmation to your email address.

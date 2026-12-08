@@ -71,7 +71,7 @@ It is plain Markdown, so a version's file is a copy, not a rendered snapshot: th
 the `## Versions` section left out, under a `title` / `version` / `recorded_on` frontmatter. No
 acceptance stores it, so it has no hash and no constant in `@aeci/shared`. The spec does record the
 SHA-256 of each frozen version file (`FROZEN_SHA256`, AECI-1720), so an older version cannot change
-silently, a bad merge included. The current version (1.3 since AECI-2346) is checked for its file, frontmatter and
+silently, a bad merge included. The current version (1.5 since AECI-2433) is checked for its file, frontmatter and
 conflict markers only, because the byte-for-byte check against the live page holds it. Add each
 version's hash once a later version supersedes it.
 `src/app/docs/ranking-page-versions.spec.ts` fails on any edit until the bump is done. To bump: edit

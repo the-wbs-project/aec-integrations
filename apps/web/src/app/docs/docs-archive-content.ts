@@ -21,6 +21,7 @@ import rankingV1_1Md from '../../content/docs/trust/versions/how-ranking-works/v
 import rankingV1_2Md from '../../content/docs/trust/versions/how-ranking-works/v1.2.md';
 import rankingV1_3Md from '../../content/docs/trust/versions/how-ranking-works/v1.3.md';
 import rankingV1_4Md from '../../content/docs/trust/versions/how-ranking-works/v1.4.md';
+import rankingV1_5Md from '../../content/docs/trust/versions/how-ranking-works/v1.5.md';
 import plansV1_0Md from '../../content/docs/vendors/versions/plans/v1.0.md';
 import plansV1_1Md from '../../content/docs/vendors/versions/plans/v1.1.md';
 import plansV1_2Md from '../../content/docs/vendors/versions/plans/v1.2.md';
@@ -29,6 +30,7 @@ import plansV1_4Md from '../../content/docs/vendors/versions/plans/v1.4.md';
 import plansV1_5Md from '../../content/docs/vendors/versions/plans/v1.5.md';
 import plansV1_6Md from '../../content/docs/vendors/versions/plans/v1.6.md';
 import plansV1_7Md from '../../content/docs/vendors/versions/plans/v1.7.md';
+import plansV1_8Md from '../../content/docs/vendors/versions/plans/v1.8.md';
 import { parseFrontmatter } from '../legal/legal-frontmatter';
 import { type DocsBlock, renderDocsBody } from './docs-markdown';
 import { DOCS_PAGE_VERSIONS, type DocsPageVersions } from './docs-page-versions';
@@ -57,6 +59,7 @@ const SOURCES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     '1.5': plansV1_5Md,
     '1.6': plansV1_6Md,
     '1.7': plansV1_7Md,
+    '1.8': plansV1_8Md,
   },
   'trust/how-ranking-works': {
     '1.0': rankingV1_0Md,
@@ -64,6 +67,7 @@ const SOURCES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     '1.2': rankingV1_2Md,
     '1.3': rankingV1_3Md,
     '1.4': rankingV1_4Md,
+    '1.5': rankingV1_5Md,
   },
 };
 

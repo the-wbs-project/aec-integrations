@@ -3,11 +3,11 @@ title: How ranking works
 description: What decides the order of search results and lists on AEC Integrations, what never does, and what a paid plan changes.
 section: trust
 order: 1
-version: 1.4
-last_updated: December 7, 2026
+version: 1.5
+last_updated: December 8, 2026
 ---
 
-The order of every list on AEC Integrations comes from fixed rules, applied the same way to every listing. This page names the things that decide the order and says, in words, how much each one counts. It does not publish a formula or any weights.
+The order of every list on AEC Integrations comes from fixed rules, applied the same way to every listing. This page names the things that decide the order and says, in words, how much each one counts. It does not publish a formula or any weights. It covers search, the browsing lists, the home page, the Browse menu, the lists of categories, audiences, phases and trades, a vendor page, a product page and a pair page.
 
 ## Search
 
@@ -27,11 +27,13 @@ When two listings are level on the sort you chose, two more steps decide between
 - A product listing counts as complete when it has a description, a website, a logo and at least one category.
 - A vendor listing counts as complete when it has a description, headquarters, a website and a logo.
 
-Complete listings come first. Listings with a description that are missing some of the rest come next. Listings with no description, or missing most of the rest, come last.
+Complete listings come first. Listings with a description that are missing one or two of the other three come next. Listings with no description, or with a description and none of the other three, come last.
 
 For products only, one more thing breaks a tie after completeness: the number of published reviews. More reviews come first. After that, listings that are still level have no set order.
 
 The same two steps order the suggestions that appear under the search box as you type.
+
+In the filters beside the results, the values under **Categories**, **Audiences**, **Trades** and **Vendor** list the ones you checked first, then the ones with the most matching products, then A to Z. **Phases** are in project order. The other filters keep a fixed order.
 
 A change to a listing can take up to a day to show in search.
 
@@ -44,7 +46,7 @@ The [products list](/products) and every category, audience, phase and trade pag
 - **Highest rated**, by average rating. Each review counts at its latest rating: when a reviewer adds an update with new ratings, the average uses those. Products with too few reviews to show a rating come after every product that shows one. More reviews break a tie.
 - **Most reviewed**, by the number of published reviews.
 
-Filters change which products you see, not their order.
+Filters change which products you see, not their order. In the filters beside these lists, phases are in project order and other terms are A to Z.
 
 ## The home page
 
@@ -63,6 +65,16 @@ Filters change which products you see, not their order.
 
 When two have the same number of products, they are listed A to Z. A category, audience or trade with no products is not listed. Each of the other four columns ends with a link to its full list. The counts are the products tagged with each one. We set every tag when we list a product. A vendor that has claimed a product can change that product's categories, on any plan. A vendor can change a product's audiences and trades only when that product is on a paid plan. So a vendor's changes can move these counts, and for audiences and trades that takes a paid plan. The counts never move a product in any list.
 
+## Category, audience, phase and trade lists
+
+The pages that list every [category](/categories), [audience](/audiences) and [trade](/trades) start A to Z by name, ignoring capital letters. The page that lists every [phase](/phases) starts in **Project order**. You can change the order to **Name (A–Z)**, or to **Products**, which puts the ones with the most products first. On the phases page you can also go back to **Project order**. With **Products**, ones with the same number of products are listed A to Z. The number of integrations shown on each one never changes the order.
+
+The counts are the products tagged with each one. A vendor that has claimed a product can change its categories on any plan. It can change the product's audiences, phases and trades only when that product is on a paid plan. So, as in the Browse menu, a vendor's changes can move these counts. The counts never move a product in any list.
+
+## A vendor page
+
+- **Products** on a vendor page are listed A to Z by name, ignoring capital letters.
+
 ## A product page
 
 - **The integrations wheel**, at the top of a product page, shows the products this one has an integration with on record. On a connector's own page it shows the products the connector reaches instead, as the last point below says. A product with neither has no wheel. Left and right arrows step through its slides. It never moves on its own. The first slide is **All integrations**. Then comes one slide for each category, A to Z by category name. A category slide shows only the products that carry that category, so a product with two categories is on both slides. A category with no products for this page is not offered.
@@ -78,12 +90,14 @@ When two have the same number of products, they are listed A to Z. A category, a
 - **Products built within** a product, and the products an extension is **Built within**, are listed A to Z by name.
 - **Products on** a product, the products that are part of it, are listed A to Z by name, ignoring capital letters.
 - **Categories**, **phases**, **trades** and the types of data under **Data it holds** follow a fixed order we set, the same on every product page. Phases follow project order. Where we have set no order, they are listed A to Z. **Audiences** are listed A to Z.
+- **Reviews** on a product page are listed newest first, by when each was written. An update to a review does not move it.
 - **Similar products**, near the end of a product page, lists up to six products that share a category with it, A to Z by name, ignoring capital letters. When more than six do, the first six in that order are shown. A product whose name comes later in that order is not shown.
 
 ## A pair page
 
 - **Integrations** between the two products are listed in three groups. First come the integrations we record between the two products. Second come the integrations we record under the connector that delivers them. The first two groups are each A to Z by the integration's name, ignoring capital letters.
 - Integrations delivered by a **Sync Service** are the third group. When two or more Sync Services deliver the same pair, they are listed A to Z by the name of the company that offers each one, ignoring capital letters. One whose offering company is not on record comes after them. The order never reads a vendor's plan.
+- On each integration, the types of data it moves are grouped by direction. Inside each group they follow a fixed order we set. Where we have set no order, they are listed A to Z.
 
 ## A pair page with no integration
 
@@ -104,7 +118,7 @@ None of these changes where a listing appears in search:
 
 ## What a plan does not buy
 
-Payment never changes the order in which products are listed or returned in search. A paid plan lets a vendor edit more of its own listing, such as the trades, audiences and phases tagged on its product, which can help it match more searches and appear on more category pages. There is no sponsored placement and no promoted tier. Completeness reads only what the listing says, never the vendor's plan. A vendor can fill in every detail that counts towards it on the free plan.
+Payment never changes the order in which products are listed or returned in search. Nor does it change a product's or a vendor's place in the order of any other list on the site. It can change how many products a trade, audience or phase shows, and so where that trade, audience or phase sits in a list ordered by product count. A paid plan lets a vendor edit more of its own listing, such as the trades, audiences and phases tagged on its product, which can help it match more searches and appear on more category pages. There is no sponsored placement and no promoted tier. Completeness reads only what the listing says, never the vendor's plan. A vendor can fill in every detail that counts towards it on the free plan.
 
 We hold ourselves to this with automated checks, not only a promise. [How we research listings](/methodology) sets out the rule and how we test it.
 
@@ -116,7 +130,8 @@ Anyone can ask us to correct a listing, at no charge. A more complete, accurate 
 
 We record this page as a dated version, because the Terms of Service and the Vendor Terms link it. Each change to this page is a new version.
 
-- [Version 1.4](/docs/trust/how-ranking-works/v1.4) (this version): recorded December 7, 2026. Adds the order of the integrations in the **Through** group that run through a connector tool: after the others, grouped by connector in the same order as the connector groups.
+- [Version 1.5](/docs/trust/how-ranking-works/v1.5) (this version): recorded December 8, 2026. Adds the lists of categories, audiences, phases and trades, the products on a vendor page, the reviews on a product page, the types of data on a pair page, and the order of the filters in search and beside the browsing lists. The **Products** sort on the category, audience, phase and trade lists no longer uses the number of integrations to break a tie. Says exactly which listings with a description come last. Says payment never changes a product's or a vendor's place in the order of any list, and that it can change where a trade, audience or phase sits in a list ordered by product count.
+- [Version 1.4](/docs/trust/how-ranking-works/v1.4): recorded December 7, 2026. Adds the order of the integrations in the **Through** group that run through a connector tool: after the others, grouped by connector in the same order as the connector groups.
 - [Version 1.3](/docs/trust/how-ranking-works/v1.3): recorded December 4, 2026. Adds the order of the **Through** group and of **Products on** a product, and the order of the types of data a product holds. Says the wheel leaves out the **Through** group, that a page with it does not group its integrations by category, and that the data a product holds never changes where a listing appears.
 - [Version 1.2](/docs/trust/how-ranking-works/v1.2): recorded November 30, 2026. Adds the Browse menu, the integrations wheel at the top of a product page, the order of the other lists the redesigned product page adds, the order of the integrations on a pair page, what a Sync Service's page lists, that a search matches the names of the products a connecting product, such as a Sync Service, connects, and the closest matches on a pair page with no integration. Names the home page row Most viewed and its fallback Largest categories. Says "product" where earlier versions said "partner". Says payment never changes the order of listings or search results, and that a paid plan can put a product on more category pages.
 - [Version 1.1](/docs/trust/how-ranking-works/v1.1): recorded November 18, 2026. Says what a paid plan does change, and adds the order of each list on a product page.

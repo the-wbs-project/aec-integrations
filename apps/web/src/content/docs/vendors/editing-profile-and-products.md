@@ -115,7 +115,7 @@ Our catalog updates never change these points. When the product's subscription e
 
 ### The data a product holds
 
-Some products are part of a larger product and work in its account, such as a module of Procore. We call the larger product the platform. On such a product, and on its platform, the product's tabs include **Data**. Other products do not have the tab, except one that still holds a list from when it was part of a platform. The list is editable on every plan.
+Some products are part of a larger product and work in its account, such as a module of Procore. We call the larger product the platform. On such a product, and on its platform, the product's tabs include **Data**. Other products do not have the tab, except one that still holds a list from when it was part of a platform. The list is editable on every plan, unless AEC Integrations has corrected and locked it. Then the tab is read-only and says why. See [Fields AEC Integrations set](/docs/vendors/editing-profile-and-products#fields-aec-integrations-set).
 
 On a product that is part of a platform, the tab opens with "Part of" and the platform's name. Under **Data it holds**, tick the types of data the product keeps for its users. Pick only what it holds, not everything it can read. Data the platform shares with every product on it is not offered, and a line above the choices names it.
 
@@ -151,7 +151,7 @@ Your headquarters, founded year, company size, ownership, parent company and fun
 
 ## What readers see
 
-Each product page has one "About this listing" panel. It sits at the end of the page. On a narrow screen it is closed until a reader opens it. Its first line reads "AEC Integrations maintained" until you edit the listing or mark it as checked. Then it reads "Vendor maintained · Updated (date)". After it, one line per group of fields says who wrote it:
+Each product page has one "About this listing" panel. It sits at the end of the page. On a narrow screen it is closed until a reader opens it, and its summary shows while it is closed. The summary has no date. It reads "AEC Integrations maintained" until you edit the listing or mark it as checked, then "Vendor maintained". It adds " · (number) corrections by AEC Integrations" and " · (number) values under review" when there are any. Under the summary, a line reads "AEC Integrations maintained", or "Vendor maintained · Updated (date)" once you edit. After it, one line per group of fields says who wrote it:
 
 - **"Maintained by (your company) · updated (date)"** covers your product description and summary, your website and categories, "How teams use it", "Data it holds", and the Managed group (trades, audiences, phases and the two links under Resources). Each line names its group. The date is the last time you changed a value in that group. Saving without changing anything does not move it, and neither does "Looks right".
 - **"Maintained by (your company) until (date)"** replaces it on "How teams use it" and the Managed group when the product's subscription ends. Your descriptions, website, categories and "Data it holds" stay on "updated", because you can still edit them on Free.
@@ -161,7 +161,7 @@ The line says the words are yours. It does not say we checked them. Your company
 
 ## Fields AEC Integrations set
 
-A field AEC Integrations corrected and locked shows "Set by AEC Integrations" with the reason. This can be a link, a company detail, or the terms on a categories, trades, audiences or phases tab. You cannot change it while it is locked. To dispute it, email support@aecintegrations.com and quote the reason. If you try to save a change to a field that was locked while you were editing, nothing is saved and the page asks you to reload. [Owning an integration](/docs/vendors/owning-an-integration) explains how a lock works.
+A field AEC Integrations corrected and locked shows "Set by AEC Integrations" with the reason. This can be a link, a company detail, the terms on a categories, trades, audiences or phases tab, or the **Data it holds** list. You cannot change it while it is locked. To dispute it, email support@aecintegrations.com and quote the reason. If you try to save a change to a field that was locked while you were editing, nothing is saved and the page asks you to reload. [Owning an integration](/docs/vendors/owning-an-integration) explains how a lock works.
 
 Readers see "(Field): Corrected by AEC Integrations on (date)" in the page's "About this listing" panel, with a link to the source we recorded. If we removed the value, the line reads "Removed by AEC Integrations" instead, and the value no longer shows on the page. They do not see our reason. The line stays after we lift the lock, until you change the value.
 

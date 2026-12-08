@@ -137,7 +137,7 @@ for (const facet of FACETS) {
       test('sorts the grid and restores its URL state', async ({ page, request }) => {
         const taxonomy = (await (await request.get('/api/taxonomy')).json()) as Record<
           string,
-          Array<{ slug: string; name: string; product_count: number; integration_count?: number }>
+          Array<{ slug: string; name: string; product_count: number }>
         >;
         const terms = (taxonomy[facet.apiKey] ?? []).filter(
           (t) => t.product_count >= facet.publishFloor,
@@ -172,9 +172,8 @@ for (const facet of FACETS) {
         const byProducts = [...terms]
           .sort(
             (a, b) =>
-              b.product_count - a.product_count ||
-              (b.integration_count ?? 0) - (a.integration_count ?? 0) ||
-              compareText(a.name, b.name),
+              // Product count, then A to Z. No integration tie-break (AECI-2433).
+              b.product_count - a.product_count || compareText(a.name, b.name),
           )
           .map((t) => t.slug);
 

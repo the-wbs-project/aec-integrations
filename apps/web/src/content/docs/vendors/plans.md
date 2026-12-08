@@ -4,8 +4,8 @@ description: What the Free and Managed plans give your company on AEC Integratio
 section: vendors
 order: 11
 cta: managed
-version: 1.7
-last_updated: December 7, 2026
+version: 1.8
+last_updated: December 8, 2026
 ---
 
 Your products may already be listed on AEC Integrations. Free lets you keep that listing accurate, including which data each of your integrations moves. Managed lets you tell the full story: how teams use each product and which trades and phases it serves.
@@ -21,7 +21,7 @@ Your products may already be listed on AEC Integrations. Free lets you keep that
 On Free and on Managed, anyone with a seat can:
 
 - keep your company details current: the description, website, headquarters, logo and contact links,
-- keep each product's description, summary, website, logo and categories current,
+- keep each product's description, summary, website, logo and categories current. On a product that is part of a larger platform, and on the platform itself, keep the data it holds current too,
 - claim and maintain the integrations your company builds, add your own links, and request a change to a detail on one you do not own,
 - confirm which data moves in each of your integrations. Your answer counts toward the integration's agreement label, the same as your partner's. See [Confirming integration data](/docs/vendors/confirming-integration-data),
 - answer reviews of your products in public, so buyers see your side. We check each reply before it goes live. See [Replying to reviews](/docs/vendors/replying-to-reviews),
@@ -32,14 +32,12 @@ On Free and on Managed, anyone with a seat can:
 
 The company name and the product names are not edited in the portal.
 
-The product details on this list are the ones that feed search ranking. They are editable on Free for that reason. [How ranking works](/docs/trust/how-ranking-works) explains how they count.
-
 ## What Managed adds
 
 - **How teams use it.** Show buyers, in your own words, what your product does on a real project.
 - **Trades, audiences and phases.** Set the trades, audiences and project phases each product serves, so its listing describes it accurately.
 - **Integrations page and API docs links.** Send evaluators straight from your listing to your docs. They show under **Resources** on your product page.
-- **Search engine notice.** We tell search engines each time you update a public page.
+- **Search engine notice.** We tell search engines after you update a public page. We send notices once a day. After a notice for a page is accepted, we hold further notices for that page for 7 days. If a notice is refused, we try again the next day. We stop trying 7 days after the update, so a held or refused notice can go unsent.
 
 On Free, your edits still go live straight away, and search engines find them on their own schedule through our sitemap. Telling a search engine about a page does not decide whether it crawls, indexes or ranks that page. The search engine decides that.
 
@@ -83,7 +81,7 @@ A subscription cannot go on an integration platform, where the customer builds t
 
 A Sync Service is not one of the two products in the integrations it delivers. On Managed, it gets everything in "What Managed adds". The Managed fields are on its own product listing. Claiming and editing the integrations it delivers works the same on every plan. See [For connector vendors](/docs/vendors/connector-vendors).
 
-To start, claim your listing. The claim form does not ask about a plan. When we approve a claim, every product is on Free, and nothing is billed. An owner can then pay for subscriptions by card on the Billing tab, through Stripe, billed yearly or monthly, with tax added where it applies. Then the owner puts a subscription on each product you want on Managed. See [Billing](/docs/vendors/billing#paying-by-card). If your company already holds subscriptions, a new seat does not change them. See [Claiming your vendor listing](/docs/vendors/claiming-your-listing).
+To start, claim your listing. The claim form does not ask about a plan. When we approve a claim, every product is on Free, and nothing is billed. Where paying by card is open for your company, an owner can then pay for subscriptions on the Billing tab, through Stripe, billed yearly or monthly, with tax added where it applies. If the tab shows no **Pay by card** panel, [contact us](/contact). Then the owner puts a subscription on each product you want on Managed. See [Billing](/docs/vendors/billing#paying-by-card). If your company already holds subscriptions, a new seat does not change them. See [Claiming your vendor listing](/docs/vendors/claiming-your-listing).
 
 An annual subscription renews each year unless you opt out before the renewal date. Forty-five days before that date, we email every seat and your billing email the date, the price, the subscription count and any change to the terms. A new price never applies mid-term.
 
@@ -99,7 +97,8 @@ Cancel monthly billing in **Manage billing in Stripe** on the Billing tab, or by
 
 We record this page as a dated version. A checkout or a granted subscription records the version current when you accepted.
 
-- [Version 1.7](/docs/vendors/plans/v1.7) (this version): recorded December 7, 2026. The closing panel now says your text stays unless you remove it, because an owner seat removes it in the portal.
+- [Version 1.8](/docs/vendors/plans/v1.8) (this version): recorded December 8, 2026. Adds the data a product holds to what every plan edits, on a product that is part of a platform and on the platform. Says how we send search-engine notices: once a day, held for 7 days after one is accepted, and not retried after 7 days. Says that paying by card is offered where it is open for your company. Drops the line that called the details every plan edits the ones that feed search ranking.
+- [Version 1.7](/docs/vendors/plans/v1.7): recorded December 7, 2026. The closing panel now says your text stays unless you remove it, because an owner seat removes it in the portal.
 - [Version 1.6](/docs/vendors/plans/v1.6): recorded November 26, 2026. Quotes the plan panel's new line: payment never changes the order in which products are listed or returned in search, or whether a review is published.
 - [Version 1.5](/docs/vendors/plans/v1.5): recorded November 26, 2026. Adds each product's summary, the one line under its name, to the fields every plan edits and to the text an owner can remove after a subscription ends.
 - [Version 1.4](/docs/vendors/plans/v1.4): recorded November 25, 2026. Says that a subscription already on a product that can no longer hold one keeps renewing there until it is released or ends.

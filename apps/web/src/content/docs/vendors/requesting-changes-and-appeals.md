@@ -3,7 +3,7 @@ title: Requesting changes and appeals
 description: How to ask for a change to a detail on an integration your company does not own, what to do when one of yours is asked about, how to ask AEC Integrations to review an owner's decision, and what happens if we hide your listing or one of its details.
 section: vendors
 order: 9
-last_updated: November 26, 2026
+last_updated: December 7, 2026
 ---
 
 A change request is how a company asks to change one detail of an integration it does not own. An appeal is how it asks AEC Integrations to look again when the owner turns a request down. Both need a seat on your vendor account. Both work on the Free plan. So does an owner deciding a request, on any integration.
@@ -54,7 +54,7 @@ A Sync Service sells and runs finished integrations between two other companies'
 
 - **Remove this integration from our product.** You can use it even when the listing is accurate. Nobody checks it before it takes effect. You choose your reason from a fixed list: "We do not support this integration", "We have not authorised it for our product" or "We no longer work with this company". To say the integration does not exist, use **Report that it is not offered** instead. We record the reason and the time. Once you confirm, the integration leaves the public site at once: the pair page, both product pages and the Sync Service's page. The public pages show nothing about the removal. The Sync Service is told at once that your company gave that reason, and how to object. It cannot restore the integration or add it again. It can object to AEC Integrations on three grounds only: the removal came from an account that should not have had access, it named the wrong product, or its reason is plainly false on its face. For example, your own public pages may show that you support the integration. We answer an objection within five business days of receiving it. If we agree, the removal ends and the integration returns. We may also end a removal where your claim to the product ends or is suspended, or where the law requires it. We tell both companies why. Your company can bring it back too: choose **Withdraw the removal** in **Messages**. If the other product's vendor removed it too, it returns only when both have withdrawn.
 - **Report that it is not offered.** Use it when the integration does not exist or is no longer sold. AEC Integrations decides. The integration stays listed while we check. If we confirm it, we take it off the site within five business days.
-- **Report a wrong data flow.** Choose one data flow, say what is right, and give your reason. Once the Sync Service has claimed the integration, it decides. Before then, AEC Integrations decides. If the Sync Service declines, you can ask AEC Integrations to review it within 30 days, as below. Our view is advice, and the Sync Service decides the listing of that data flow. If a public source shows the flow is wrong, you can still ask for a correction under the [Listing Accuracy Policy](/legal/listing-accuracy). Once the Sync Service has claimed the integration, it maintains the data flows. If a public source we can verify shows one is wrong, we correct it or remove it from the site within five business days. The rest of the integration stays listed. We tell the Sync Service why, and it cannot undo the correction.
+- **Report a wrong data flow.** Choose one data flow, say what is right, and give your reason. Once the Sync Service has claimed the integration, it decides. Before then, AEC Integrations decides. If the Sync Service declines, you can ask AEC Integrations to review it within 30 days, as below. Choose **Ask AEC Integrations to review it** under the report. You cannot ask while your company has another report open on the same data flow. If we agree with the Sync Service, you cannot report that data flow again for 90 days, unless its direction changes. Our view is advice, and the Sync Service decides the listing of that data flow. If a public source shows the flow is wrong, you can still ask for a correction under the [Listing Accuracy Policy](/legal/listing-accuracy). Once the Sync Service has claimed the integration, it maintains the data flows. If a public source we can verify shows one is wrong, we correct it or remove it from the site within five business days. The rest of the integration stays listed. We tell the Sync Service why, and it cannot undo the correction.
 
 You find every removal and report in **Messages**, under **Sync Service integrations on your products**. None of these choices appears on an integration through an integration platform, or one a company builds itself. Use **Request a change** there.
 
@@ -79,7 +79,7 @@ When AEC Integrations accepts a request that changes a value your company holds,
 
 ## Ask AEC Integrations to review an owner's decision
 
-If an owner declined your request, or left it unanswered, you can ask us to review it. Open it on the integration's page or in **Messages** and choose **Ask AEC Integrations to review**.
+If an owner declined your request, or left it unanswered, you can ask us to review it. Open it on the integration's page or in **Messages** and choose **Ask AEC Integrations to review**. The form asks why the proposed value is right, and you must say why. You can also add up to three supporting links. You cannot ask while your company has another open request on the same field of that integration.
 
 The time limits are counted in whole days, and the portal shows each deadline:
 
@@ -95,7 +95,7 @@ Nothing about a request or a review is public. Each side sees the other's reason
 
 ## If you are the owner and a review is requested
 
-You see the request in **Messages** under **Change requests**, and on the integration's own page under Change requests. Every seat on your vendor account also gets an email with the date your reply is due, and a reminder three days before it if you have not replied. You can reply once, within 14 days. Our view is advice to you both. We do not change your integration.
+You see the request in **Messages** under **Change requests**, and on the integration's own page under Change requests. Every seat on your vendor account also gets an email with the date your reply is due, and a reminder three days before it if you have not replied. Choose **Reply**. You can reply once, within 14 days, and add up to three supporting links. Our view is advice to you both. We do not change your integration.
 
 ## If AEC Integrations hides your listing
 

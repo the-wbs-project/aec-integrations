@@ -3,7 +3,7 @@ title: Replying to reviews
 description: How your company posts a public reply to a review of one of its products, how we check it, and how to edit or withdraw it.
 section: vendors
 order: 10
-last_updated: December 3, 2026
+last_updated: December 7, 2026
 ---
 
 Your company can post one public reply to each published review of a product it owns. The reply shows under the review on the product page. We check every reply before anyone sees it. A reply never changes the review.
@@ -28,7 +28,7 @@ Your company gets one reply per review. Nobody can reply to a reply.
 
 ## What we check
 
-We read every reply before it is published. Until we approve it, the portal shows it as **Pending** and readers do not see it.
+We read every reply before it is published. Until we approve it, the portal shows it as **Pending approval** and readers do not see it.
 
 We turn down or remove a reply that:
 
@@ -53,7 +53,7 @@ We do not tell the reviewer that you replied.
 
 Each reply in the portal shows one of these states:
 
-- **Pending.** Waiting for us. You can edit it or withdraw it.
+- **Pending approval.** Waiting for us. You can edit it or withdraw it.
 - **Published.** Live on the product page. You can edit it or withdraw it.
 - **Rejected.** We turned it down. The portal shows our reason. You can resubmit it.
 - **Withdrawn.** You took it down. You can resubmit it.
