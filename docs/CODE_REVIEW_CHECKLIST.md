@@ -35,7 +35,7 @@ The most distinctive concern for this codebase. Code that diverges from the spec
 - If the diff modifies behavior covered by a spec section, does the spec get updated in the same PR?
 - If the PR adds or renames a `docs/*.md` (or root doc) that governs work, is it added to the `AGENTS.md` source-of-truth table in the same PR? (No orphaned governing docs — see AECI-106.)
 - If the diff changes how traffic is classified, does `docs/BOT_TRAFFIC_CLASSIFICATION.md` change in the same PR, including Part 1 where it is affected? `classification-doc-check.yml` goes red when a watched file (`WATCHED_FILES` in `scripts/ci/check-classification-doc.mjs`) changes without the doc, but it cannot judge the edit or the opt-out. Missing, or a `**Classification doc:** no rule impact` line on a change that has one, is a **MAJOR**.
-- If the diff changes a surface the product docs describe (`apps/web/src/content/docs/**`, rendered at `/docs/*`), does the matching docs page change in the same PR? The vendor guide names portal controls by their labels, so a relabelled button makes it wrong. This is the sync rule of `STAGE_2_PRODUCT_DOCS_SPEC.md` §4 (added with the vendor tranche, AECI-1104).
+- If the diff changes a surface the product docs describe (`apps/web/src/content/docs/**`, rendered at `/docs/*`), does the matching docs page change in the same PR? The vendor guide names portal controls by their labels, so a relabelled button makes it wrong. Walk the diff against the `docs/HELP_IMPACT_REVIEW.md` §3 trigger map and read the PR's `**Help impact:**` line (`none` / `text`). A diff that makes a help page wrong with no page change, or a missing or placeholder verdict, is **MAJOR**; `help-impact-check.yml` reads the line, not the diff. A `text` verdict on Plans or How ranking works is also a legal `text` verdict (see "Legal documents"). This is the sync rule of `STAGE_2_PRODUCT_DOCS_SPEC.md` §4 (vendor tranche AECI-1104; verdict AECI-2441).
 - Does the code use the entity types, error codes, and field names defined in `API_CONTRACTS.md` and `DATABASE_SCHEMA.md`?
 - Does the code respect the constraints in `AGENTS.md` (DB access is Drizzle over the D1 `DB` binding via `getDb(env)` — no Prisma, no Accelerate, no pg adapter; atomic writes use `db.batch([...])`; cacheable SSR responses set `Cache-Tag` via the AECI-56 helper; zoneless; light theme only; no pay-for-placement; i18n strings wrapped)? `Lint: ✅` for the statically-checkable half — no Prisma / Accelerate / pg adapter / connection vars, no `zone.js` or `NgZone`, no `dark:` variant or `.theme-dark` block, no forbidden `Vary` (AECI-549). The rest — `db.batch([...])` atomicity, `Cache-Tag` emission, no pay-for-placement, i18n wrapping — is `Lint: 🟡 review-only` and still needs your eyes.
 
@@ -307,6 +307,7 @@ Use exactly one of these. Nothing in between.
 - Accessibility violation that axe-core would catch
 - Error handling gap that will silently swallow real errors
 - A legal page that should state a new fact and does not, with no text step or linked legal issue; a PR with no `**Legal impact:**` verdict
+- A `/docs/*` help page made wrong with no page change in the PR; a PR with no `**Help impact:**` verdict (`docs/HELP_IMPACT_REVIEW.md`)
 - New endpoint missing rate limiting where the spec requires it (`docs/waf-rate-limits.md` §6.2 is the endpoint map, and §6.3 names the two invariants — reads are never limited, and `rateLimit()` goes after the authz guard, never globally)
 
 Below MAJOR is not reported. Don't suggest renaming variables, optimizing trivial code paths, or making style adjustments. The CI gate handles formatting.
@@ -370,5 +371,6 @@ Before posting the review, verify:
 6. The summary matches what you actually checked
 7. You loaded `CODE_REVIEW_EXEMPTIONS.md` and applied every active entry before composing the review — and you noted any expired entries at the bottom
 8. You read the PR's `**Legal impact:**` line and walked the diff against `docs/LEGAL_IMPACT_REVIEW.md` §3, and the summary says so
+9. You read the PR's `**Help impact:**` line and walked the diff against `docs/HELP_IMPACT_REVIEW.md` §3
 
 A review that flags 30 minor things and misses the real bug is worse than a review that says "approved" with no thought. Calibrate.

@@ -1,8 +1,8 @@
 # AEC Integrations — Agent Instructions
 
 Read this before any task, on any model or harness (`CLAUDE.md` only imports it). This **pointer
-file** names the document that governs each topic and the rules never to break. History lives in
-git, Linear and the ADRs. `pnpm lint` keeps this file under 30 KB. Record lessons in the governing
+file** names each topic's governing doc and the rules never to break. History lives in git, Linear
+and the ADRs. `pnpm lint` keeps this file under 30 KB. Record lessons in the governing
 doc, not here.
 
 ## What this project is
@@ -14,12 +14,12 @@ product quality from onboarding experience.
 
 The site is **live in production** (canonical host `www.aecintegrations.com`). The app database is
 Cloudflare D1; Supabase is Auth-only. Catalog data is curated upstream in the review app and pushed
-into D1 via the async promote protocol.
+into D1 by async promote.
 
 ## Sibling repos — check you're in the right one
 
-AECi spans three GitHub repos under `the-wbs-project`. Linear issues for all three are on the
-**AECi** team; the routing signal is the issue's **project** and **title prefix**, not the team.
+AECi spans three GitHub repos under `the-wbs-project`. All three file Linear issues on the
+**AECi** team; route by the issue's **project** and **title prefix**, not the team.
 
 | Repo | What it holds | Linear routing |
 |---|---|---|
@@ -27,8 +27,8 @@ AECi spans three GitHub repos under `the-wbs-project`. Linear issues for all thr
 | **`aec-integrations-review`** | The curation/review app upstream of promote: catalog, connector catalogues/stubs/mappings, `docs/connector-vendors.md`. Read-only from here via the `aeci-review` MCP | Title prefixed **`REVIEW - `**, no project |
 | **`aec-integrations-marketing`** | All Markdown: positioning, strategy, content plan, outreach under `docs/outreach/`. Stricter copy rules (sentence case, no em dashes) | Project **"Marketing"**, no prefix |
 
-Pick the repo before filing an issue. If work belongs in another repo, say so; you cannot commit across
-repos from one workspace.
+Pick the repo before filing an issue. If work belongs in another repo, say so; one workspace cannot
+commit across repos.
 
 ## Where to start
 
@@ -37,18 +37,18 @@ your task.**
 
 1. For any AECI-* task, **invoke the `spec-anchor` skill.** It fetches the Linear issue, resolves
    its `**Spec section:**` line (grammar: `docs/linear-issue-conventions.md`), loads that section,
-   and follows cross-references. An anchor whose heading does not exist is reported, never silently
+   and follows cross-references. An anchor to a missing heading is reported, never silently
    re-pointed.
 2. **Once you have a plan, run the same skill's plan check (step 4.5) before writing code.**
    The check opens with a `**Legal impact:**` verdict (`docs/LEGAL_IMPACT_REVIEW.md`); a
-   `decision` verdict stops the plan until Chris rules.
-3. Not working from an issue? Use the source-of-truth table below. It is the complete index.
+   `decision` verdict stops the plan until Chris rules. A `**Help impact:**` verdict follows.
+3. Not working from an issue? The source-of-truth table below is the complete index.
 4. If the spec is ambiguous or wrong, raise it; don't guess. Docs are stale in known places, so
    check the code before treating a doc/plan divergence as a defect.
 
 ## Documents that are source of truth
 
-If your work touches a topic below, that document is the truth, not your prior knowledge.
+For a topic below, that document is the truth, not your prior knowledge.
 
 | Topic | Source of truth |
 |---|---|
@@ -80,6 +80,7 @@ If your work touches a topic below, that document is the truth, not your prior k
 | Legal pages (`/legal/*`): versions, archives, when to bump; the unversioned `/accessibility` statement, hidden until AECI-1687 (§27.6) | `docs/STAGE_1_SPEC.md` §27; `apps/web/src/content/legal/README.md` |
 | Publishing an agreement version (`/admin/legal`, `legal_versions`, CI-built PDF, `LEGAL_PUBLISH_ENABLED`) | `docs/ADMIN_PANEL_SPEC.md` §5.22; ADR 0054; legal `README.md` |
 | Legal impact of a change: trigger map, the `none` / `text` / `decision` verdict, where it is stated | `docs/LEGAL_IMPACT_REVIEW.md` |
+| Help impact of a change: trigger map from code to help pages, the `none` / `text` verdict | `docs/HELP_IMPACT_REVIEW.md` |
 | Counsel questions and answers (November 2026 review), Chris's rulings on them | `docs/LEGAL_COUNSEL_RECORD.md` |
 | Projects (Pilot, Managed, SEO, Insights, Enhanced, Platform): admission tests, plan versions, retired-section map | `docs/ROADMAP.md` |
 | R2 stores: page-view raw, edge log, archive; plan-change ranking evidence (`evidence/`, 4-year lock); acceptance chain (fingerprints, DigiCert timestamp) | ADR 0041/0045/0050/0056/0057; `docs/ANALYTICS.md` §11–§11e |
@@ -132,11 +133,11 @@ If your work touches a topic below, that document is the truth, not your prior k
 - **Frontend:** Angular 21+ with SSR, zoneless. **Styling:** Tailwind v4 + Spartan UI + Angular
   CDK; new form-control patterns use Angular Aria, Spartan stays for overlays (ADR 0010).
 - **Hosting:** Cloudflare Workers: SSR Worker + private API Worker over a service binding. The API
-  Worker also runs the `PromoteWorkflow` Cloudflare Workflow (ADR 0021).
+  Worker also runs the `PromoteWorkflow` Workflow (ADR 0021).
 - **Database:** Cloudflare D1 via Drizzle over the `DB` binding (ADR 0016). Supabase is Auth only.
   Lead capture lives in D1 (`/api/feedback`, `/api/subscribe`, tokenized soft-delete unsubscribe);
   `docs/email.md`.
-- **Search:** Algolia + InstantSearch Angular. **Auth:** Supabase Auth: email, Microsoft, LinkedIn, Google.
+- **Search:** Algolia + InstantSearch Angular. **Auth:** Supabase: email, Microsoft, LinkedIn, Google.
 - **Observability:** PostHog only (ADR 0024). No observability secret in Workers; the `phc_` key
   is a committed per-env wrangler var. `docs/OBSERVABILITY.md`.
 - **Issue tracker:** Linear. **i18n:** `@angular/localize`, en-US only at launch.
@@ -145,9 +146,9 @@ If your work touches a topic below, that document is the truth, not your prior k
 
 ## Constraints that aren't negotiable
 
-These recur in tasks and are tempting to violate. Don't. Several are enforced by `pnpm lint`
+These recur and are tempting to violate. Don't. Several are enforced by `pnpm lint`
 (`Lint: ✅`); the rule-to-constraint map is `ANGULAR_STYLE_GUIDE.md` §24. The rest are
-`Lint: 🟡 review-only`. Each bullet is the rule plus one pointer; the history is in the pointer.
+`Lint: 🟡 review-only`. Each bullet is the rule plus one pointer, which holds the history.
 
 - **Drizzle over the D1 binding; no Prisma, no pg, no Postgres drivers.** `Lint: ✅`. Get a
   request-scoped client via `getDb(env)`; schema truth is `apps/api/src/db/schema.ts`. D1 has no
@@ -167,15 +168,15 @@ These recur in tasks and are tempting to violate. Don't. Several are enforced by
   `ON DELETE CASCADE` two levels deep and `PRAGMA defer_foreign_keys` does not stop it; statement
   order in a recreate migration is a data-loss control. `docs/migrations.md` §0.
 - **Release every `fetch` body you don't read, and batch fan-out.** `Lint: 🟡`. A Worker holds
-  about six pending connections; a cancelled `fetch` returns a promise that never settles, so the
-  loss is silent. Call `discardResponseBody(res)` on every unread path, prefer one batched request,
+  about six pending connections; a cancelled `fetch` returns a never-settling promise, so the loss
+  is silent. Call `discardResponseBody(res)` on every unread path, prefer one batched request,
   else `mapWithConcurrency(items, WORKER_CONNECTION_LIMIT, fn)`; multi-message Queue producers use
   `sendBatch()`. Promote post-commit hooks go through `dispatchHook` with its 20 s watchdog.
   ADR 0021.
 - **`nodejs_compat` is for SSR, not the DB.** The SSR Worker needs it for `@angular/ssr`; the API
   Worker reaches D1 natively. `apps/web/wrangler.jsonc`.
 - **Cache: tags, native Workers Cache, and `Vary`.** Every cacheable SSR response sets `Cache-Tag`
-  via the helper in `apps/web/src/server/cache-tags.ts`; invalidation is `ctx.cache.purge()`,
+  via `apps/web/src/server/cache-tags.ts`; invalidation is `ctx.cache.purge()`,
   cross-Worker via the `aeci-cache-purge-{env}` Queue. `Vary` may only be `Accept-Language`
   (`Lint: ✅`, tests exempt). Miniflare does not emulate the front cache. `docs/CACHE_STRATEGY.md`.
 - **Cached SSR routes render visitor-state-neutral HTML.** The cache is keyed by URL, not cookies.
@@ -191,7 +192,7 @@ These recur in tasks and are tempting to violate. Don't. Several are enforced by
 - **No pay-for-placement.** Rankings are purely algorithmic. Paid tiers affect profile richness,
   never position. `docs/STAGE_2_PAID_TIERS_SPEC.md`.
 - **i18n from day one.** `Lint: 🟡`. No hardcoded English in templates; use `i18n` attributes or
-  `$localize`. The template i18n ESLint rule was evaluated and rejected; don't re-propose it
+  `$localize`. The template i18n ESLint rule was rejected; don't re-propose it
   without new information (`ANGULAR_STYLE_GUIDE.md` §24).
 - **Light only.** `Lint: ✅` (ESLint for `.ts`, `apps/web/scripts/check-source-constraints.mjs`
   for `.html`/`.css`). No `dark:` variants, no `.theme-dark`, no toggle. Tokens stay in place.
@@ -206,10 +207,13 @@ These recur in tasks and are tempting to violate. Don't. Several are enforced by
   `docs/waf-rate-limits.md` §6, ADR 0026.
 - **Audit logging is transactional.** See "Audit logging" below.
 - **One behavior per pattern.** `Lint: 🟡`. Paging, filters and sort work alike on every page.
-  If a page differs, tell Chris and let him decide. `DESIGN.md` "The Same-Behavior Rule".
+  If a page differs, tell Chris; he decides. `DESIGN.md` "The Same-Behavior Rule".
 - **Code never outruns a legal page.** `Lint: 🟡`. The `/legal/*` pages are live promises. A change
   that makes one false waits for the text; one that alters a promise is Chris's `decision` before
   it is built. Every plan and PR states its verdict. `docs/LEGAL_IMPACT_REVIEW.md`.
+- **Code never outruns a help page.** `Lint: 🟡`. The `/docs/*` pages are public. A change that
+  makes one wrong updates it in the same PR. Every plan and PR states its verdict.
+  `docs/HELP_IMPACT_REVIEW.md`.
 - **Accessibility is built in.** Spartan + CDK give a11y by default; don't break it. Run axe-core
   locally before pushing.
 
@@ -225,8 +229,8 @@ contract.
    `distill` for refinement. Design-system alignment is part of `polish`.
 4. **Polish:** `/impeccable polish`.
 5. **Detect anti-patterns against the RENDERED surface:** `npx impeccable detect <url>` with
-   `pnpm dev:agent` running. A file-path scan reports a false clean here because templates are
-   inline in `.ts`. Resolve every P0 or open a follow-up.
+   `pnpm dev:agent` running. A file-path scan falsely reports clean: templates are inline in
+   `.ts`. Resolve every P0 or open a follow-up.
 6. **Light theme only.**
 7. **Run axe-core locally**; resolve every error and `serious` violation.
 
@@ -241,7 +245,7 @@ middleware converts `ApiError` and `ZodError` to structured responses. No OpenAP
 
 ```bash
 pnpm install
-pnpm dev:agent       # boot SSR + API in an agent workspace (auto-picks free ports from 8790/8789)
+pnpm dev:agent       # boot SSR + API for an agent (auto-picks free ports from 8790/8789)
 pnpm typecheck
 pnpm lint            # ESLint + Prettier --check + source-constraint guards + AGENTS.md size gate
 pnpm lint:fix
@@ -254,20 +258,20 @@ pnpm build
 - **Agents boot with `pnpm dev:agent`, never `dev:conductor` / `dev` / `dev:bound`.** The
   `8788/8787` pair and its dev-registry names are reserved for the human's primary workspace.
   `dev:agent` prints the pair it chose; rebuilds the web bundle and clears the SSR cache first
-  (`DEV_SKIP_BUILD=1` to skip). Launch failures with a SIGTERM symptom are orphaned `workerd`
-  processes; see `docs/local-dev.md`.
+  (`DEV_SKIP_BUILD=1` to skip). Launch failures showing SIGTERM are orphaned `workerd`
+  processes (`docs/local-dev.md`).
 - Local secrets live in `.dev.vars` per Worker; `.dev.vars.example` lists what's required.
-- **Debug a local 500 with SQL, not `console.log`.** `wrangler dev` records OTel traces for every
-  invocation and binding call and serves them over a read-only SQL endpoint. Derive the port from
+- **Debug a local 500 with SQL, not `console.log`.** `wrangler dev` records OTel traces of every
+  invocation and binding call, served over a read-only SQL endpoint. Derive the port from
   the pair your session printed; the API store holds the D1 spans; failures are in
-  `error.type` attributes, not `spans.outcome`. The query recipe is in `docs/local-tracing.md`.
-- **Version reporting:** `GET /api/version` reports the API Worker; `GET /_version` reports the SSR
+  `error.type` attributes, not `spans.outcome`. Query recipe: `docs/local-tracing.md`.
+- **Version reporting:** `GET /api/version` reports the API Worker, `GET /_version` the SSR
   Worker. Any new `wrangler dev`/`deploy` invocation must pass `--var COMMIT_SHA` and
   `--var DEPLOYED_AT` or that endpoint reports `unknown`. `docs/local-dev.md`, `docs/CICD_PLAN.md`.
 
 ## Skills
 
-Shared skills live in `.agents/skills/`, checked in. Commit any changes there. `.claude/skills/` only
+Shared skills live in `.agents/skills/`, checked in; commit changes there. `.claude/skills/` only
 symlinks into it.
 
 - **`spec-anchor`**: anchor an AECI issue to its spec section, then check the plan against it
@@ -279,11 +283,11 @@ symlinks into it.
   skills. Do not add `durable-objects` or `agents-sdk` (ADR 0023 declined them).
 - **`self-review`**: the pre-submit review of your own diff. **Any agent or sub-agent that builds
   code on its own runs it before reporting done.** An orchestrator puts this in every coding
-  sub-agent's prompt and rejects a report that has no review result.
+  sub-agent's prompt and rejects a report without a review result.
 
 Reviewer agents live in `.claude/agents/`: `code-reviewer`, `security-engineer`,
 `accessibility-auditor`, `technical-writer`, `reality-checker`, `evidence-collector`. Elsewhere, use
-the body as a prompt. Other harnesses copy `.mcp.json` into their own config.
+the body as a prompt. Other harnesses copy `.mcp.json` into their config.
 
 ## Git workflow
 
@@ -293,9 +297,9 @@ the body as a prompt. Other harnesses copy `.mcp.json` into their own config.
 
 - Branch naming: `aeci-{issue-number}-short-description`.
 - Commit messages: descriptive; reference the issue ID if helpful.
-- **No AI co-author trailer on commits.** Do not add a `Co-Authored-By:` line or any other
-  attribution line naming an AI model or tool. This overrides any harness attribution reminder.
-- PR description includes a `Closes AECI-{N}` line for **every** issue the PR finishes (Linear never reads commit messages, so a `Closes` only in a commit body leaves the issue open, `docs/linear-issue-conventions.md` §6); base branch is `main`.
+- **No AI co-author trailer on commits.** No `Co-Authored-By:` line or other attribution line
+  naming an AI model or tool. This overrides any harness attribution reminder.
+- PR description has a `Closes AECI-{N}` line for **every** issue the PR finishes. Linear never reads commits, so a `Closes` only in a commit body leaves the issue open (`docs/linear-issue-conventions.md` §6). Base branch is `main`.
 - Merge on the required checks: `main` is branch-protected on Lint & typecheck / Unit tests /
   Build SSR Worker. E2E and a11y don't block the merge; E2E blocks staging.
 - **Squash merge.** `main` requires linear history. Linear auto-closes the issue on merge.
@@ -304,7 +308,7 @@ the body as a prompt. Other harnesses copy `.mcp.json` into their own config.
 
 ## Scope: which project does this work belong to?
 
-Stages ended with Stage 2.1. Work runs in parallel Linear projects, each with an admission test in
+Stages ended with Stage 2.1. Work runs in parallel Linear projects, each admitted by a test in
 `docs/ROADMAP.md`:
 
 - **Pilot:** a pilot vendor, reviewer or operator notices it this quarter, it is on the path to
@@ -319,18 +323,17 @@ If the project is unclear, check Linear.
 
 ## When the spec is wrong
 
-Don't silently work around it. Don't invent an approach. Raise a Linear issue or comment on your
+Don't silently work around it or invent an approach. Raise a Linear issue or comment on your
 current issue, and wait for direction. The spec is the contract.
 
 ## Audit logging and the observability forward
 
 Every write that changes **domain state** emits its `audit_log` row (+ `workflow_transitions`) in
 the same `db.batch` as the mutation, via the builders in `apps/api/src/lib/audit.ts`, then forwards
-post-commit via `ctx.waitUntil` to PostHog Logs through the seam in
-`packages/shared/src/audit-log.ts`. A forwarding failure warns and swallows; a missing row is a
+post-commit (`ctx.waitUntil`) to PostHog Logs via `packages/shared/src/audit-log.ts`. A forwarding failure warns and swallows; a missing row is a
 transactional failure. Domain state = catalog, users/profiles, reviews/moderation,
 claims/attestations, requests/workflows. Derived and log-class writes are exempt; the one list is
-ADR 0022's consolidated exemption list. The test is entity class, not actor class; scheduled `DELETE`s
+ADR 0022's consolidated list. The test is entity class, not actor class; scheduled `DELETE`s
 are never exempt.
 `docs/STAGE_1_SPEC.md` §26, ADR 0022.
 
@@ -338,8 +341,8 @@ are never exempt.
 
 Writes that affect cached pages purge by `Cache-Tag`: producers enqueue a typed message on the
 tier's Queue (promote from the Workflow's post-commit hooks), the SSR consumer delegates
-`ctx.cache.purge()` into `Renderer`, and `POST /admin/purge` purges in-process. Tests for write
-paths assert the queued directive. `docs/CACHE_STRATEGY.md`.
+`ctx.cache.purge()` into `Renderer`, and `POST /admin/purge` purges in-process. Write-path tests
+assert the queued directive. `docs/CACHE_STRATEGY.md`.
 
 ## MCP usage rules
 
@@ -351,38 +354,38 @@ paths assert the queued directive. `docs/CACHE_STRATEGY.md`.
   match reality, comment findings on the issue you're on. Confirm first only when a write lands on
   someone else's work or destroys context.
 - **`aeci-review`**: the curation app upstream of promote. Use the read tools (`list_*`, `get_*`,
-  `find_product`, `compute_*`) to see real catalog shape instead of inventing fixtures. **Write tools
+  `find_product`, `compute_*`) for real catalog shape, not invented fixtures. **Write tools
   are production actions** (`create_*`, `update_*`, `add_attestation`, `promote_product`): never call
   them to try something; confirm with the user first.
-- **`mobbin`**: visual reference library for any UI-touching issue. `authenticate` then
+- **`mobbin`**: visual references for any UI-touching issue. `authenticate` then
   `complete_authentication`. Honour the anchor-site rule.
 
 ## Writing for Chris
 
-Chris reads your final message to decide what to do. Write it so he can act without re-reading.
-These rules apply to every report, finding, plan summary, and Linear comment.
+Chris acts on your final message, so write it to need no re-read. These rules apply to every
+report, finding, plan summary, and Linear comment.
 
-- **Answer first.** Open with the conclusion or the outcome. Evidence and reasoning come after.
+- **Answer first.** Open with the conclusion or outcome. Evidence and reasoning come after.
 - **Every finding has three parts, in this order:** what is wrong, why it matters, what to do. If
-  you cannot fill all three, say which one is missing.
+  you cannot fill all three, say which is missing.
 - **One claim per sentence.** About 20 words. No em dashes, no semicolons joining clauses, no
   parentheticals. Start a new sentence instead.
 - **Say it plainly.** Prefer "the setting is off" to "the configuration is suboptimal". Prefer "we
   do not know" to "this remains to be validated". Never write "plausibly", "arguably", or "it is
   worth noting".
-- **Gloss every term the first time.** Assume Chris knows the product and the stack but not the
+- **Gloss every term the first time.** Assume Chris knows the product and stack but not the
   acronym you just coined.
 - **Numbers and code go in blocks or tables, not prose.** Name at most one file, function, or flag
   per sentence.
 - **End with a bullet summary.** Five to eight bullets, each an action or a decision.
-- **Do not perform expertise.** If a sentence exists to sound authoritative rather than to tell him
+- **Do not perform expertise.** If a sentence exists to sound authoritative, not to tell him
   something, delete it.
 
 ## Commands you hand to the operator
 
-When you write a shell command for the human to paste, hand over the command **and nothing else**:
-no `#` comment lines, no `$` prompt prefixes, no placeholder angle brackets inside a runnable line.
-Put the explanation in prose above or below the block. Applies to every runnable snippet.
+A shell command for the human to paste is the command **and nothing else**: no `#` comment lines,
+no `$` prompt prefixes, no placeholder angle brackets inside a runnable line. Explain in prose above
+or below the block. Applies to every runnable snippet.
 
 ## Closing notes
 

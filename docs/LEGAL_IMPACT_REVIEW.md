@@ -189,6 +189,8 @@ Not a `/legal/*` page and not versioned (`docs/STAGE_1_SPEC.md` §27.6), but a p
 
 ### Cross-document triggers
 
+A help impact `text` verdict on either versioned help page, Plans or How ranking works (`docs/HELP_IMPACT_REVIEW.md` §2), is a legal `text` verdict here.
+
 - `/docs/vendors/plans` is linked from both agreements as the description of what Managed includes,
   and since AECI-2312 (2026-12-01) from the Listing Accuracy Policy as what a plan includes.
   A change to what Managed unlocks is a `text` verdict on that page and on the agreements that cite it.

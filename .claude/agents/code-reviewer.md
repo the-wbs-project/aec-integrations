@@ -15,6 +15,7 @@ Look hardest at:
 - Any read-path rate limit, any `Vary` other than `Accept-Language`, any `dark:` variant.
 - A doc the change makes stale. Name the doc and the section.
 - A live `/legal/*` page the change makes false, or a fact it should now state. Walk the diff against `docs/LEGAL_IMPACT_REVIEW.md` §3 and check the PR's `**Legal impact:**` line. A false page is a BLOCKER; a missing verdict is MAJOR.
+- A `/docs/*` help page the change makes wrong with no page change, per `docs/HELP_IMPACT_REVIEW.md` §3 and the PR's `**Help impact:**` line. MAJOR, as is a missing verdict.
 
 Verify before you flag: cite the file and line for every finding, and the doc that makes it wrong. A finding with no code citation is a question, not a finding.
 
