@@ -5,8 +5,10 @@
  *
  * One table and one list. The table is eight rows over 24h, 7d and 30d rolling
  * windows ending with the reported day (`digest-summary.ts`). The list is
- * "Needs you": open queues, a telemetry outage, and the Unresolved-client
- * alert. Everything else below is still COLLECTED, because `/admin/overview`
+ * "Needs you": open queues and a telemetry outage. The Unresolved-client alert
+ * moved to PostHog (AECI-2365, AECI-2390): the job sends {@link unresolvedTopShares}
+ * as gauges and the alert `unresolved-client-share` reads them. Everything else
+ * below is still COLLECTED, because `/admin/overview`
  * shares the collector and `job_runs.detail` keeps the figures, but the email
  * no longer prints the class breakdown, the three Unresolved lists, the product
  * and source tables or the crawler table. The rest of this header describes
@@ -45,7 +47,8 @@
  *
  * The day's top Unresolved clients follow the classes (AECI-1579). They are read
  * by the job through {@link readDigestUnresolvedClients}, outside the collector
- * `/admin/overview` shares, and passed in as an option. The section reports only.
+ * `/admin/overview` shares, and passed in as an option. The email prints none of
+ * them. They feed the gauges and the `job_runs.detail` counts.
  *
  * **{@link arrivalTelemetryDegraded}** (AECI-869) puts a telemetry outage in the
  * subject line and at the top of "Needs you", so a blind day can never look like
@@ -764,24 +767,6 @@ export function unresolvedClientsDetail(
   };
 }
 
-const ALERT_PERCENT = `${UNRESOLVED_CLIENT_ALERT_SHARE * 100}%`;
-
-function clientNetwork(r: UnresolvedClientRow): string {
-  const asn = r.cfAsn === null ? 'no ASN' : `AS${r.cfAsn}`;
-  return r.asOrganization ? `${asn} ${r.asOrganization}` : asn;
-}
-
-function clientPercent(r: UnresolvedClientRow): string {
-  return `${(r.share * 100).toFixed(1)}%`;
-}
-
-function unresolvedClientAlertSentence(r: UnresolvedClientRow, classified: number): string {
-  return (
-    `${r.hashPrefix ? `Client ${r.hashPrefix}` : 'A client with no user agent'} on ${clientNetwork(r)} passed ${ALERT_PERCENT} of the day's traffic: ` +
-    `${r.views} of ${classified} requests (${clientPercent(r)}).`
-  );
-}
-
 // ── Unresolved browser identities across networks (AECI-1644) ──
 
 /** One listed browser identity, with its share of the day's traffic. */
@@ -837,35 +822,6 @@ export function unresolvedIdentitiesDetail(
     topViews: rows[0]?.views ?? 0,
     topNetworks: rows[0]?.networks ?? 0,
   };
-}
-
-// The alert lines point at the runbook steps, because the lookup
-// (`ops:identify-traffic-client`) needs more than the email prints (AECI-1644 reader test).
-const IDENTITIES_STEPS = 'POST_LAUNCH_MONITORING.md §3b';
-
-function visits(n: number): string {
-  return n.toLocaleString('en-US');
-}
-
-function identityNetworks(r: UnresolvedIdentityRow): string {
-  if (r.networks === 0) return 'from no known network';
-  if (r.networks === 1) return 'from 1 network';
-  return `from ${visits(r.networks)} different networks`;
-}
-
-function identityPercent(r: UnresolvedIdentityRow): string {
-  return `${(r.share * 100).toFixed(1)}%`;
-}
-
-function unresolvedIdentityAlertSentence(r: UnresolvedIdentityRow, classified: number): string {
-  const spread =
-    r.networks > 1 ? 'That usually means one program using rented home connections. ' : '';
-  return (
-    `One browser identity made ${visits(r.views)} of the day's ${visits(classified)} visits ` +
-    `(${identityPercent(r)}), ${identityNetworks(r)}. ` +
-    spread +
-    `To find out what it is and what to do, look up the reference ${r.hashPrefix} using the steps in ${IDENTITIES_STEPS}.`
-  );
 }
 
 // ── Several browsers, one main network (AECI-1647) ──
@@ -956,30 +912,6 @@ export function unresolvedTopShares(
   }));
 }
 
-// Plain words, as for the list above. The network number is printed because the
-// lookup (`ops:identify-traffic-client --asn`) needs it and nothing else.
-
-function groupNetwork(r: UnresolvedNetworkGroupRow): string {
-  const name = r.asOrganization ?? 'an unnamed network';
-  return `${name} (network number ${r.cfAsn})`;
-}
-
-function groupPercent(r: UnresolvedNetworkGroupRow): string {
-  return `${(r.share * 100).toFixed(1)}%`;
-}
-
-function unresolvedNetworkGroupAlertSentence(
-  r: UnresolvedNetworkGroupRow,
-  classified: number,
-): string {
-  return (
-    `${visits(r.identities)} browser identities made ${visits(r.views)} of the day's ${visits(classified)} visits ` +
-    `(${groupPercent(r)}), and each one's busiest network was the same: ${groupNetwork(r)}. ` +
-    'That often means one program changing its browser name. ' +
-    `To find out what it is and what to do, look up that network number using the steps in ${IDENTITIES_STEPS}.`
-  );
-}
-
 export function buildAnalyticsDigest(
   metrics: AnalyticsMetrics,
   opts: AnalyticsDigestOptions,
@@ -1015,7 +947,7 @@ interface SummaryRow {
 interface NeedsYouLine {
   text: string;
   path: string | null;
-  /** The alert lines are styled loudest. */
+  /** The telemetry outage line is styled loudest. */
   alert: boolean;
 }
 
@@ -1024,8 +956,6 @@ interface DigestView {
   /** Sentences printed under the table. */
   notes: string[];
   needsYou: NeedsYouLine[];
-  /** True when any Unresolved list crossed the line. Drives the subject marker. */
-  clientAlert: boolean;
   blind: boolean;
 }
 
@@ -1049,24 +979,6 @@ export const SUMMARY_SHORT_NOTE =
   '* Some days in this window are not classified yet, so the figure is low.';
 export const LIKELY_PEOPLE_NOTE =
   'Likely people: our app ran in the browser and nothing said it was a bot. Unclear visitors: we could not tell.';
-
-/**
- * Why the Unresolved-client checks could not run, or null when all three ran.
- * The classes are the denominator, so a failed or missing class read stops all
- * three. Otherwise each failed list read is named.
- */
-function unresolvedChecksNotRun(
-  metrics: AnalyticsMetrics,
-  ...sections: Array<{ state: 'listed' | 'none' | 'unread' | 'omitted' }>
-): string | null {
-  if (metrics.classification === null) return 'the traffic classes could not be read';
-  if (!metrics.classification.day.summary.classifier_version) {
-    return 'the day has no traffic classes';
-  }
-  const names = ['the per-network list', 'the cross-network list', 'the shared-network list'];
-  const failed = sections.flatMap((sec, i) => (sec.state === 'unread' ? [names[i]!] : []));
-  return failed.length > 0 ? `${failed.join(', ')} could not be read` : null;
-}
 
 function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): DigestView {
   const { counts, classes, queues } = opts.summary;
@@ -1101,42 +1013,14 @@ function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): Di
   const line = (text: string, path: string | null = null, alert = false) =>
     needsYou.push({ text, path, alert });
 
-  // The loudest lines first. AECI-869: a blind day means the traffic rows had no
-  // network input. AECI-1579/1644/1647: the Unresolved-client alert. AECI-2365 added a
-  // PostHog alert on the same figures. These lines stay as a bridge until AECI-2390.
+  // The loudest line first. AECI-869: a blind day means the traffic rows had no
+  // network input. The Unresolved-client alert left this email in AECI-2390: the
+  // PostHog alert `unresolved-client-share` (AECI-2365) reads `unresolvedTopShares`.
   if (blind) {
     const { arrivals, arrivalsWithAsn } = metrics.arrivalCoverage;
     line(
       `${ARRIVAL_TELEMETRY_UNAVAILABLE_NOTE} Only ${arrivalsWithAsn} of ${arrivals} arrivals carried a network, so the traffic rows are not reliable.`,
       '/admin/system',
-      true,
-    );
-  }
-  const clientsSec = unresolvedClientsSection(metrics, opts);
-  const identitiesSec = unresolvedIdentitiesSection(metrics, opts);
-  const groupsSec = unresolvedNetworkGroupsSection(metrics, opts);
-  const steps = ` What to do: ${IDENTITIES_STEPS}.`;
-  const alerts = [
-    ...clientsSec.rows
-      .filter((x) => x.aboveLine)
-      .map((r) => unresolvedClientAlertSentence(r, clientsSec.classified)),
-    ...identitiesSec.rows
-      .filter((x) => x.aboveLine)
-      .map((r) => unresolvedIdentityAlertSentence(r, identitiesSec.classified)),
-    ...groupsSec.rows
-      .filter((x) => x.aboveLine)
-      .map((r) => unresolvedNetworkGroupAlertSentence(r, groupsSec.classified)),
-  ];
-  for (const a of alerts) line(a + steps, null, true);
-  const clientAlert = alerts.length > 0;
-  // Until AECI-2390 this email still carries the alert, so a check that could not run must
-  // say so. Silence would read as "no client above the line".
-  const unchecked = unresolvedChecksNotRun(metrics, clientsSec, identitiesSec, groupsSec);
-  if (unchecked) {
-    line(
-      `The check for one client above ${ALERT_PERCENT} of traffic did not run: ${unchecked}. ` +
-        `A client above the line would not be reported today.${steps}`,
-      null,
       true,
     );
   }
@@ -1173,7 +1057,7 @@ function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): Di
     }
   }
 
-  return { rows, notes, needsYou, clientAlert, blind };
+  return { rows, notes, needsYou, blind };
 }
 
 function buildSubject(view: DigestView, opts: AnalyticsDigestOptions): string {
@@ -1191,18 +1075,14 @@ function buildSubject(view: DigestView, opts: AnalyticsDigestOptions): string {
     parts.push(plural(classes.likelyPeople.counts[1], 'likely person', 'likely people'));
   }
   if (counts) parts.push(plural(counts.listingRequests[1], 'listing request'));
-  // Every line is something to look at, the alert and the failed checks included.
+  // Every line is something to look at, the telemetry outage included.
   const work = view.needsYou.length;
   // AECI-869: a telemetry outage goes in the subject, not only the body.
   const blind = view.blind ? ' · NO NETWORK TELEMETRY' : '';
-  // AECI-1579. The marker never names the client: the job copies this subject into
-  // PostHog Logs, and a hash there would be a new stream of visitor data.
-  const clientAlert = view.clientAlert ? ` · UNRESOLVED CLIENT ABOVE ${ALERT_PERCENT}` : '';
   return (
     `AECi daily, ${opts.dayLabel}: ${parts.length > 0 ? parts.join(', ') : 'summary unavailable'}` +
     (work > 0 ? ` · ${work} need you` : '') +
-    blind +
-    clientAlert
+    blind
   );
 }
 

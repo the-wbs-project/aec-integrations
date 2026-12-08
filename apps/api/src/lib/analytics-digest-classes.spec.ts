@@ -153,8 +153,7 @@ describe('digestMethodSeams: §3d collection-method changes (AECI-1346)', () => 
   });
 });
 
-describe('buildAnalyticsDigest: the Unresolved-client alert in "Needs you" (AECI-2364)', () => {
-  const SUFFIX = ' · UNRESOLVED CLIENT ABOVE 5%';
+describe('buildAnalyticsDigest: the Unresolved-client alert left the email (AECI-2390)', () => {
   const client = (extra: Partial<TopUnresolvedClient> = {}): TopUnresolvedClient => ({
     userAgentHash: '7484a43eaaaaaaaaaaaaaaaaaaaaaaaa',
     cfAsn: 14618,
@@ -180,149 +179,51 @@ describe('buildAnalyticsDigest: the Unresolved-client alert in "Needs you" (AECI
   });
   // 5000 classified, non-internal views.
   const day = { ...base, classification: classification({ views: [3000, 500, 300, 1200] }) };
+  const empty = {
+    ...opts,
+    unresolvedClients: [],
+    unresolvedIdentities: [],
+    unresolvedNetworkGroups: [],
+  };
+  const above = {
+    ...opts,
+    unresolvedClients: [client()],
+    unresolvedIdentities: [identity()],
+    unresolvedNetworkGroups: [group()],
+  };
 
-  it('prints the client alert as a Needs-you line with the runbook, and sets the suffix', () => {
-    const { subject, text, html } = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedClients: [client()],
-    });
-    const sentence =
-      "Client 7484a43e on AS14618 AMAZON-AES passed 5% of the day's traffic: 791 of 5000 requests (15.8%).";
-    expect(subject).toContain(SUFFIX);
-    expect(text).toContain(`- ** ${sentence} What to do: POST_LAUNCH_MONITORING.md §3b.`);
-    expect(text.indexOf(sentence)).toBeGreaterThan(text.indexOf('Needs you'));
-    expect(html).toContain(sentence);
+  it('prints no alert line and no subject marker when every list is above the line', () => {
+    const quiet = buildAnalyticsDigest(day, empty);
+    const loud = buildAnalyticsDigest(day, above);
+    expect(loud.subject).toBe(quiet.subject);
+    expect(loud.text).toBe(quiet.text);
+    expect(loud.html).toBe(quiet.html);
+    expect(loud.subject).not.toContain('UNRESOLVED CLIENT');
   });
 
-  it('prints no list, only the lines that crossed', () => {
-    const { text } = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedClients: [client(), client({ userAgentHash: 'ffff0000', views: 3 })],
-    });
-    expect(text).not.toContain('ffff0000');
-    expect(text).not.toContain('Top Unresolved clients');
-  });
-
-  it('names a client with no user agent as that', () => {
-    const { text } = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedClients: [client({ userAgentHash: null })],
-    });
-    expect(text).toContain(
-      "A client with no user agent on AS14618 AMAZON-AES passed 5% of the day's traffic",
-    );
-  });
-
-  it('alerts strictly above the line: exactly 5% does not', () => {
-    const at = buildAnalyticsDigest(day, { ...opts, unresolvedClients: [client({ views: 250 })] });
-    expect(at.subject).not.toContain('UNRESOLVED CLIENT');
-    expect(at.text).not.toContain('passed 5%');
-    const above = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedClients: [client({ views: 251 })],
-    });
-    expect(above.subject).toContain(SUFFIX);
-    expect(above.text).toContain('passed 5%');
-  });
-
-  it('alerts on a browser identity summed across networks (AECI-1644)', () => {
-    const { subject, text } = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedIdentities: [identity()],
-    });
-    expect(subject).toContain(SUFFIX);
-    expect(text).toContain("One browser identity made 895 of the day's 5,000 visits (17.9%)");
-    expect(text).toContain('reference 069245a2');
-  });
-
-  it('alerts on a group of identities sharing a main network (AECI-1647)', () => {
-    const { subject, text } = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedNetworkGroups: [group()],
-    });
-    expect(subject).toContain(SUFFIX);
-    expect(text).toContain('9 browser identities made 2,356');
-    expect(text).toContain('RapidSeedbox Ltd (network number 214483)');
-  });
-
-  it('keeps one suffix when several lists cross', () => {
-    const { subject } = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedClients: [client()],
-      unresolvedIdentities: [identity()],
-      unresolvedNetworkGroups: [group()],
-    });
-    expect(subject.split('UNRESOLVED CLIENT').length).toBe(2);
-  });
-
-  it('keeps the client, the hash and the network out of the subject (PostHog Logs copies it)', () => {
-    const { subject } = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedClients: [client()],
-      unresolvedIdentities: [identity()],
-      unresolvedNetworkGroups: [group()],
-    });
-    for (const s of ['7484a43e', '14618', '069245a2', '214483', 'RapidSeedbox']) {
+  it('names no client, hash or network anywhere in the email', () => {
+    const { subject, text, html } = buildAnalyticsDigest(day, above);
+    for (const s of ['7484a43e', '14618', '069245a2', '214483', 'RapidSeedbox', 'passed 5%']) {
       expect(subject).not.toContain(s);
+      expect(text).not.toContain(s);
+      expect(html).not.toContain(s);
     }
   });
 
-  it('escapes the holder name in the HTML', () => {
-    const { html } = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedClients: [client({ asOrganization: '<b>Evil</b>' })],
-    });
-    expect(html).not.toContain('<b>Evil</b>');
-    expect(html).toContain('&lt;b&gt;Evil&lt;/b&gt;');
-  });
-
-  it('prints nothing for an empty list', () => {
-    const { subject, text } = buildAnalyticsDigest(day, {
-      ...opts,
-      unresolvedClients: [],
-      unresolvedIdentities: [],
-      unresolvedNetworkGroups: [],
-    });
-    expect(subject).not.toContain('UNRESOLVED CLIENT');
-    expect(text).not.toContain('passed 5%');
-    expect(text).not.toContain('did not run');
-  });
-
-  it('says the check did not run when a list read failed, never silence', () => {
-    const { subject, text } = buildAnalyticsDigest(day, {
+  it('prints no "did not run" line when a list read failed or the day has no classes', () => {
+    const failedLists = buildAnalyticsDigest(day, {
       ...opts,
       unresolvedClients: null,
       unresolvedIdentities: [],
       unresolvedNetworkGroups: null,
     });
-    expect(subject).not.toContain('UNRESOLVED CLIENT');
-    expect(text).toContain(
-      '** The check for one client above 5% of traffic did not run: the per-network list, the shared-network list could not be read.',
-    );
-    // The failed check counts as work, beside the fixture's unread queues.
-    expect(subject).toMatch(/· \d+ need you/);
-  });
-
-  it('cannot alert on a day with no classes to divide by', () => {
+    expect(failedLists.text).not.toContain('did not run');
+    expect(failedLists.subject).toBe(buildAnalyticsDigest(day, empty).subject);
     for (const c of [null, classification({ version: null })]) {
-      const { subject } = buildAnalyticsDigest(
-        { ...base, classification: c },
-        {
-          ...opts,
-          unresolvedClients: [client()],
-          unresolvedIdentities: [identity()],
-          unresolvedNetworkGroups: [group()],
-        },
-      );
-      expect(subject).not.toContain('UNRESOLVED CLIENT');
+      const { text } = buildAnalyticsDigest({ ...base, classification: c }, above);
+      expect(text).not.toContain('did not run');
+      expect(text).not.toContain('passed 5%');
     }
-    const failed = buildAnalyticsDigest({ ...base, classification: null }, opts);
-    expect(failed.text).toContain('did not run: the traffic classes could not be read');
-    const unclassified = buildAnalyticsDigest(
-      { ...base, classification: classification({ version: null }) },
-      opts,
-    );
-    expect(unclassified.text).toContain('did not run: the day has no traffic classes');
   });
 });
 
@@ -434,14 +335,15 @@ describe('the Unresolved-client alert gauges (AECI-2365)', () => {
     ]);
   });
 
-  it('agrees with the email: a share above 5% is the digest alert', () => {
-    // 4% alone does not fire either. 15.8% does.
+  it('crosses the alert line only for a share above 5%', () => {
+    // 4% alone stays under the PostHog alert's bound. 15.8% is over it.
     const below = { ...full, unresolvedClients: [], unresolvedNetworkGroups: [] };
     expect(
       unresolvedTopShares(day, below).every((s) => s.value <= UNRESOLVED_CLIENT_ALERT_SHARE),
     ).toBe(true);
-    expect(buildAnalyticsDigest(day, below).subject).not.toContain('UNRESOLVED CLIENT');
-    expect(buildAnalyticsDigest(day, full).subject).toContain('UNRESOLVED CLIENT');
+    expect(
+      unresolvedTopShares(day, full).some((s) => s.value > UNRESOLVED_CLIENT_ALERT_SHARE),
+    ).toBe(true);
   });
 
   it('sends 0 for an empty list', () => {
