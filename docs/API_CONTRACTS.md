@@ -8112,7 +8112,7 @@ export const PublishLegalVersionRequestSchema = z.object({
   document: z.enum(['vendor_terms', 'managed_plan', 'terms', 'privacy', 'listing_accuracy', 'review_guidelines']),
   version: z.string().trim().min(1).max(20),
   material: z.boolean(),                     // no default; must be true for the two agreements (AECI-1977) and the two policies (AECI-1969); the page asks only for terms and privacy
-  requires_acceptance: z.boolean(),          // no default; true needs material: true; refused for privacy and the two policies
+  requires_acceptance: z.boolean(),          // no default; true needs material: true; refused for privacy and the two policies; must be true for managed_plan (AECI-2431); the page asks only for vendor_terms and terms
   summary: z.array(z.string().trim().min(1).max(300) /* one line, no \p{Cc}, \p{Cf}, U+2028, U+2029 */).min(1).max(10),
   expedited_reason: z.enum(['law', 'error']).nullable().optional(), // Vendor Terms and, since AECI-1969, the two policies
 }).strict();
@@ -8135,7 +8135,7 @@ export const ResendLegalNoticeResponseSchema = z.object({ legal_version: LegalVe
 **Order of checks.** `LEGAL_PUBLISH_ENABLED` first: anything but `"true"` is `409
 LEGAL_PUBLISH_DISABLED`, before the body is read. Then the body: a non-JSON body is `400
 MALFORMED_REQUEST`, and a schema miss (an extra field, a bad summary, `requires_acceptance`
-without `material`, `requires_acceptance` on a Privacy Policy or policy version, `material: false` on anything but a Terms or Privacy version, an expedited reason on anything but the Vendor Terms and the two policies) is `400 VALIDATION_FAILED`.
+without `material`, `requires_acceptance` on a Privacy Policy or policy version, `requires_acceptance: false` on a Managed Plan Agreement version (AECI-2431), `material: false` on anything but a Terms or Privacy version, an expedited reason on anything but the Vendor Terms and the two policies) is `400 VALIDATION_FAILED`.
 Then `422 LEGAL_VERSION_NOT_UPCOMING`, `409 LEGAL_VERSION_EXISTS`, `422 LEGAL_NOTICE_WINDOW` and
 `409 LEGAL_PDF_MISSING`, in that order. The window refusal carries `details.reason`: `passed` or
 `too_soon`, so the page gives the right advice. A bullet holding a control character (tab, CR,

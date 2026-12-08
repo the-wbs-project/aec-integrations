@@ -201,7 +201,9 @@ async function openDialog(
   // AECI-1977 (ruling 62): only the Terms of Service and the Privacy Policy ask it.
   const material = radio(c, doc, 'material', answers.material);
   if (material) await choose(material, ctx.rerender);
-  await choose(radio(c, doc, 'acceptance', answers.acceptance), ctx.rerender);
+  // AECI-2431 (ruling 91): the Managed Plan Agreement card does not ask it.
+  const acceptance = radio(c, doc, 'acceptance', answers.acceptance);
+  if (acceptance) await choose(acceptance, ctx.rerender);
   await type(c, doc, 'Claims end after 90 days without a seat.', ctx.rerender);
   publishButton(c).click();
   await ctx.rerender();
@@ -335,7 +337,7 @@ describe('AdminLegalVersions', () => {
     const mp = card(el, 'managed_plan');
     expect(text(vt)).toContain('liability, indemnity, disputes or the content license');
     expect(text(vt)).not.toContain('pay monthly');
-    expect(text(mp)).toContain('Customers who pay monthly must then click to accept it');
+    expect(text(mp)).toContain('Customers who pay monthly must accept it in the portal');
     expect(text(mp)).not.toContain('indemnity');
     expect(vt.querySelector('aec-select')).not.toBeNull();
     expect(mp.querySelector('aec-select')).toBeNull();
@@ -384,14 +386,45 @@ describe('AdminLegalVersions', () => {
     );
   });
 
-  it('says what acceptance means for the Managed Plan Agreement', async () => {
+  // AECI-2431 (ruling 91): every Managed Plan Agreement version needs acceptance, so the card
+  // asks no question at all and the publish always sends the flag.
+  it('asks no question on the Managed Plan Agreement card and always publishes it as needing acceptance', async () => {
     const ctx = await setup();
-    await openDialog(ctx, { material: 'yes', acceptance: 'yes', doc: 'managed_plan' });
+    const c = card(ctx.el, 'managed_plan');
+    expect(c.querySelector('input[type="radio"]')).toBeNull();
+    expect(c.querySelector('[data-testid="legal-acceptance-question"]')).toBeNull();
+    expect(text(c)).not.toContain('Does it need acceptance?');
+    expect(text(c.querySelector('[data-testid="legal-acceptance-notice"]'))).toBe(
+      'Every version of this agreement needs acceptance. Customers who pay monthly must accept it in the portal before it applies to them. Until an owner seat accepts, their subscriptions renew on the version they are on.',
+    );
+    expect(publishButton(c).disabled).toBe(true);
+    expect(text(c)).toContain('Write the summary to publish.');
+    await type(c, 'managed_plan', 'Monthly renewals now bill on the 1st.', ctx.rerender);
+    expect(publishButton(c).disabled).toBe(false);
+    publishButton(c).click();
+    await ctx.rerender();
     const d = dialogEl()!;
     expect(text(d.querySelector('h2'))).toBe('Publish version 1.2 of the Managed Plan Agreement?');
     expect(text(d.querySelector('[data-testid="legal-dialog-acceptance"]'))).toBe(
-      'You said it needs acceptance. Customers who pay monthly will have to click to accept version 1.2 before it applies to them.',
+      'Every version of this agreement needs acceptance. Customers who pay monthly will have to accept version 1.2 in the portal before it applies to them.',
     );
+    expect(text(d)).not.toContain('You said it');
+    dialogButton('Publish version').click();
+    await ctx.rerender();
+    expect(ctx.api.publish).toHaveBeenCalledWith({
+      document: 'managed_plan',
+      version: '1.2',
+      material: true,
+      requires_acceptance: true,
+      summary: ['Monthly renewals now bill on the 1st.'],
+    });
+  });
+
+  it('keeps the acceptance question on the Vendor Terms card', async () => {
+    const { el } = await setup();
+    const vt = card(el, 'vendor_terms');
+    expect(vt.querySelector('[data-testid="legal-acceptance-question"]')).not.toBeNull();
+    expect(vt.querySelector('[data-testid="legal-acceptance-notice"]')).toBeNull();
   });
 
   it('cannot be closed while the publish is in flight', async () => {

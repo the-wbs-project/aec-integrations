@@ -6,6 +6,7 @@ import {
   PublishLegalVersionRequestSchema,
   hasForbiddenSummaryChar,
   legalDocumentAlwaysMaterial,
+  legalDocumentAlwaysRequiresAcceptance,
   legalDocumentMayBeExpedited,
   legalPdfKey,
   legalVersionPagePath,
@@ -111,6 +112,7 @@ describe('PublishLegalVersionRequestSchema', () => {
       PublishLegalVersionRequestSchema.safeParse({
         ...base,
         document: 'managed_plan',
+        requires_acceptance: true,
         expedited_reason: 'error',
       }).success,
     ).toBe(false);
@@ -118,6 +120,7 @@ describe('PublishLegalVersionRequestSchema', () => {
       PublishLegalVersionRequestSchema.safeParse({
         ...base,
         document: 'managed_plan',
+        requires_acceptance: true,
         expedited_reason: null,
       }).success,
     ).toBe(true);
@@ -153,9 +156,14 @@ describe('PublishLegalVersionRequestSchema', () => {
   // AECI-1977 (ruling 62): both agreements promise the email for every version.
   it('refuses a non-material Vendor Terms or Managed plan version; Terms and Privacy may be', () => {
     for (const document of ['vendor_terms', 'managed_plan']) {
-      const r = PublishLegalVersionRequestSchema.safeParse({ ...base, document, material: false });
+      const r = PublishLegalVersionRequestSchema.safeParse({
+        ...base,
+        document,
+        material: false,
+        requires_acceptance: document === 'managed_plan',
+      });
       expect(r.success).toBe(false);
-      expect(r.error?.issues.map((i) => i.path.join('.'))).toEqual(['material']);
+      expect(r.error?.issues.map((i) => i.path.join('.'))).toContain('material');
     }
     for (const document of ['terms', 'privacy']) {
       expect(
@@ -167,6 +175,33 @@ describe('PublishLegalVersionRequestSchema', () => {
     expect(legalDocumentAlwaysMaterial('listing_accuracy')).toBe(true);
     expect(legalDocumentAlwaysMaterial('terms')).toBe(false);
     expect(legalDocumentAlwaysMaterial('privacy')).toBe(false);
+  });
+
+  // AECI-2431 (ruling 91): every Managed Plan Agreement version needs acceptance from monthly
+  // customers, so the publish refuses it without the flag. The Vendor Terms keep the choice.
+  it('refuses a Managed plan version without requires_acceptance; Vendor Terms may skip it', () => {
+    const mp = { ...base, document: 'managed_plan' };
+    const r = PublishLegalVersionRequestSchema.safeParse({ ...mp, requires_acceptance: false });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues.map((i) => i.path.join('.'))).toEqual(['requires_acceptance']);
+    expect(
+      PublishLegalVersionRequestSchema.safeParse({ ...mp, requires_acceptance: true }).success,
+    ).toBe(true);
+    for (const requires_acceptance of [true, false]) {
+      expect(
+        PublishLegalVersionRequestSchema.safeParse({ ...base, requires_acceptance }).success,
+      ).toBe(true);
+    }
+    expect(legalDocumentAlwaysRequiresAcceptance('managed_plan')).toBe(true);
+    for (const document of [
+      'vendor_terms',
+      'terms',
+      'privacy',
+      'listing_accuracy',
+      'review_guidelines',
+    ]) {
+      expect(legalDocumentAlwaysRequiresAcceptance(document)).toBe(false);
+    }
   });
 
   // AECI-1969 (ruling 54): the two policies the Vendor Terms incorporate publish too.

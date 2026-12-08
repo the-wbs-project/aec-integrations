@@ -193,3 +193,16 @@ acceptance, and every version emails. Annual subscriptions were already told by 
 renewal notice. Only the Terms of Service and the Privacy Policy, which promise the email for a
 material change only, keep the question. The rule is `legalDocumentAlwaysMaterial`.
 
+
+## Amendment 2026-12-08 — every Managed Plan Agreement version needs acceptance (AECI-2431, ruling 91)
+
+Decision 3's "needs acceptance" answer no longer applies to the Managed Plan Agreement. Its
+"Changes to this agreement" section asks monthly customers to accept the new version in the
+portal before their next charge for a material change, and since the 2026-11-20 amendment every
+version of it is material. An operator who answered No published a version that bound monthly
+subscriptions at the next charge with no click, which the text does not allow. Chris ruled on
+2026-12-07 to keep the text and change the build. So the publish refuses
+`requires_acceptance: false` for it, and its card asks no question at all. The Vendor Terms keep
+the operator's choice, because only a rights-reducing change needs acceptance (ruling 25). The
+rule is `legalDocumentAlwaysRequiresAcceptance`. `lib/terms-binding.ts` is unchanged: it already
+holds a monthly subscription on its version until a click covers a flagged version.

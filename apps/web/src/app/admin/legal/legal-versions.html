@@ -134,8 +134,9 @@
         <span i18n="@@admin.legal.answer.no">No</span>
         }
       </dd>
-      <!-- AECI-1637: the Privacy Policy never needs acceptance, so its card omits the row. -->
-      @if (asksAcceptance(entry.document)) {
+      <!-- AECI-1637: the Privacy Policy never needs acceptance, so its card omits the row.
+           AECI-2431: a Managed plan version always does, and its card still shows it. -->
+      @if (asksAcceptance(entry.document) || alwaysNeedsAcceptance(entry.document)) {
       <dt [class]="dtClass" i18n="@@admin.legal.field.acceptance">Needs acceptance</dt>
       <dd [class]="c.pairValue">
         @if (p.requires_acceptance) {
@@ -426,6 +427,19 @@
       </fieldset>
       }
 
+      <!-- AECI-2431 (ruling 91): no acceptance question. Every Managed plan version needs it. -->
+      @if (alwaysNeedsAcceptance(entry.document)) {
+      <p
+        data-testid="legal-acceptance-notice"
+        [class]="c.caption"
+        i18n="@@admin.legal.acceptance.noticeManagedPlan"
+      >
+        Every version of this agreement needs acceptance. Customers who pay monthly must accept it
+        in the portal before it applies to them. Until an owner seat accepts, their subscriptions
+        renew on the version they are on.
+      </p>
+      }
+
       <!-- AECI-1637: no acceptance question for the Privacy Policy (the API refuses it). -->
       @if (asksAcceptance(entry.document)) {
       <fieldset [class]="c.fieldset" data-testid="legal-acceptance-question">
@@ -442,7 +456,7 @@
           holder only from their next sign-in, never on continued use. Until then the earlier
           version applies to them.
         </p>
-        } @else if (entry.document === 'vendor_terms') {
+        } @else {
         <p
           [id]="'admin-legal-' + entry.document + '-acceptance-hint'"
           [class]="c.hint"
@@ -450,15 +464,6 @@
         >
           Answer Yes when the change touches liability, indemnity, disputes or the content license.
           An owner of each company must then accept it before it applies to that company.
-        </p>
-        } @else {
-        <p
-          [id]="'admin-legal-' + entry.document + '-acceptance-hint'"
-          [class]="c.hint"
-          i18n="@@admin.legal.acceptance.hintManagedPlan"
-        >
-          Answer Yes for a material change to this agreement. Customers who pay monthly must then
-          click to accept it before it applies to them.
         </p>
         } @if (materialOf(entry.document) !== 'yes') {
         <p
@@ -590,7 +595,8 @@
         </button>
         @if (!canPublish(entry.document)) {
         <p [id]="'admin-legal-' + entry.document + '-publish-hint'" [class]="c.hint">
-          @if (publishEnabled()) { @if (isPolicy(entry.document)) {
+          @if (publishEnabled()) { @if (!asksMaterial(entry.document) &&
+          !asksAcceptance(entry.document)) {
           <span i18n="@@admin.legal.publishHintSummary">Write the summary to publish.</span>
           } @else if (asksAcceptance(entry.document) && asksMaterial(entry.document)) {
           <span i18n="@@admin.legal.publishHint"
@@ -714,22 +720,25 @@
           <p data-testid="legal-dialog-material" i18n="@@admin.legal.dialog.materialNo">
             You said this is not a material change. No one will be emailed about it.
           </p>
-          } @if (!asksAcceptance(p.document)) {
+          } @if (alwaysNeedsAcceptance(p.document)) {
+          <p
+            data-testid="legal-dialog-acceptance"
+            i18n="@@admin.legal.dialog.acceptManagedPlanAlways"
+          >
+            Every version of this agreement needs acceptance. Customers who pay monthly will have to
+            accept version {{ p.version }} in the portal before it applies to them.
+          </p>
+          } @else if (!asksAcceptance(p.document)) {
           <!-- The Privacy Policy and the two policies: no acceptance question, so no line. -->
           } @else if (draft(p.document).acceptance === 'yes') { @if (p.document === 'terms') {
           <p data-testid="legal-dialog-acceptance" i18n="@@admin.legal.dialog.acceptTerms">
             You said it needs acceptance. Version {{ p.version }} will apply to each account holder
             only from their next sign-in.
           </p>
-          } @else if (p.document === 'vendor_terms') {
+          } @else {
           <p data-testid="legal-dialog-acceptance" i18n="@@admin.legal.dialog.acceptVendorTerms">
             You said it needs acceptance. An owner of each company will have to accept version {{
             p.version }} before it applies to that company.
-          </p>
-          } @else {
-          <p data-testid="legal-dialog-acceptance" i18n="@@admin.legal.dialog.acceptManagedPlan">
-            You said it needs acceptance. Customers who pay monthly will have to click to accept
-            version {{ p.version }} before it applies to them.
           </p>
           } } @else {
           <p data-testid="legal-dialog-acceptance" i18n="@@admin.legal.dialog.acceptNo">
