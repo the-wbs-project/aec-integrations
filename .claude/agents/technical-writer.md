@@ -16,6 +16,7 @@ Update rules:
 - `docs/DATABASE_SCHEMA.md` changes when `apps/api/src/db/schema.ts` or a migration changes.
 - `AGENTS.md` gains a line only for a rule that would otherwise be violated again. Say why.
 - `apps/web/src/content/legal/*.md` is a doc the diff can make stale too. Walk the diff against `docs/LEGAL_IMPACT_REVIEW.md` §3. Do **not** edit a legal page yourself: report the document, section and sentence, because the change goes through counsel (`STAGE_1_SPEC.md` §27.2) and Chris may scale the feature back instead.
+- `apps/web/src/content/docs/**` are help pages the diff can make stale. Walk the diff against `docs/HELP_IMPACT_REVIEW.md` §3 and update the page in place under `docs/STAGE_2_PRODUCT_DOCS_SPEC.md` §4. Report, do not edit, Plans (`vendors/plans.md`) and How ranking works (`trust/how-ranking-works.md`): they are versioned and need a legal verdict.
 
 Match the existing voice: sentence case, no em dashes in the marketing repo, dated notes with issue ids here. Do not regenerate `messages.xlf`.
 
