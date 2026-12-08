@@ -217,6 +217,8 @@ export function createProductDetailHandler(
       dataObjectRows,
       sharedAsSourceRows,
       sharedAsTargetRows,
+      sharedPairsAsARows,
+      sharedPairsAsBRows,
     ] = await db.batch([
       // `findMany` with `limit: 1`, never `findFirst`: drizzle 0.45's D1 batch maps
       // an empty `findFirst` result as `[undefined]` and throws, so an unknown slug
@@ -271,6 +273,10 @@ export function createProductDetailHandler(
         or(
           eq(connectorEvidencedPairs.productAId, productId),
           eq(connectorEvidencedPairs.productBId, productId),
+          // AECI-2407: a connector-delivered pair in the "Through {platform}" lane, filed
+          // on the platform or a sibling, carries its corrections as on its own page.
+          inModuleFamilyOf(db, productId, connectorEvidencedPairs.productAId),
+          inModuleFamilyOf(db, productId, connectorEvidencedPairs.productBId),
         ),
       ),
       // AECi's active value hides (AECI-1238 §11d.7), masked below: the product, every
@@ -295,6 +301,10 @@ export function createProductDetailHandler(
           eq(connectorEvidencedPairs.productAId, productId),
           eq(connectorEvidencedPairs.productBId, productId),
           eq(connectorEvidencedPairs.connectorProductId, productId),
+          // AECI-2407: the lane's connector-delivered pairs. A hide masks them as it
+          // masks the pair on its own record's page.
+          inModuleFamilyOf(db, productId, connectorEvidencedPairs.productAId),
+          inModuleFamilyOf(db, productId, connectorEvidencedPairs.productBId),
         ),
       ),
       vendorHidesQuery(
@@ -311,14 +321,17 @@ export function createProductDetailHandler(
         ),
       ),
       // §14.5, §14.8, §14.9 (AECI-2344): the module relation, the data lists and the
-      // "Through {platform}" lane's superset. Six statements on the slug subquery, so
-      // they add no round trip. See `lib/product-module-read.ts`.
+      // "Through {platform}" lane's superset. Eight statements on the slug subquery, so
+      // they add no round trip. See `lib/product-module-read.ts`. AECI-2407: the last
+      // two read the connector-delivered pairs.
       moduleQueries.moduleOf,
       moduleQueries.modules,
       moduleQueries.siblings,
       moduleQueries.dataObjects,
       moduleQueries.sharedAsSource,
       moduleQueries.sharedAsTarget,
+      moduleQueries.sharedPairsAsA,
+      moduleQueries.sharedPairsAsB,
     ]);
 
     if (!row) throw notFoundError('product', { slug });
@@ -350,6 +363,8 @@ export function createProductDetailHandler(
         dataObjects: dataObjectRows,
         sharedAsSource: sharedAsSourceRows,
         sharedAsTarget: sharedAsTargetRows,
+        sharedPairsAsA: sharedPairsAsARows,
+        sharedPairsAsB: sharedPairsAsBRows,
       }),
       groupHides(productHideRows, integrationHideRows, evidencedHideRows, vendorHideRows),
     );

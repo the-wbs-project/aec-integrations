@@ -13,7 +13,7 @@ We classify every product four ways: what the software does, who uses it, which 
 
 An integration appears only when both products at its ends are listed here. An entry naming a product we had never assessed would be a claim we could not stand behind. If an integration you rely on is missing, tell us.
 
-We record each integration once, between the two products at its ends. A product that runs inside a larger product's account, such as a module of Procore, can also show the larger product's integrations that move data it holds. They sit in their own group, titled "Through" and the larger product's name, and they never count toward the module's integrations. [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules) explains when a row appears there.
+We record each integration once, between the two products at its ends. A product that runs inside a larger product's account, such as a module of Procore, can also show the larger product's integrations that move data it holds. They sit in their own group, titled "Through" and the larger product's name, and they never count toward the module's integrations. Integrations a connector delivers sit in that group too, under "Via" and the connector's name. [Extensions, modules and shared integrations](/docs/getting-started/extensions-and-modules) explains when a row appears there.
 
 ## Where the data comes from
 

@@ -72,6 +72,29 @@ describe('VendorSharedRows', () => {
     ]);
   });
 
+  it('names the connector of a hidden connector-delivered pair (AECI-2407)', async () => {
+    const el = await render({
+      platform,
+      shown: [PROCORE!],
+      hidden: [
+        {
+          ...BLUEBEAM!,
+          via: {
+            id: '00000000-0000-4000-8000-000000005314',
+            slug: 'agave-erp-sync',
+            name: 'Agave ERP Sync',
+          },
+          hidden_by_integration_id: '00000000-0000-4000-8000-000000005320',
+        },
+      ],
+      preview: null,
+    });
+    const item = el.querySelector('[data-testid="shared-rows-hidden-item"]')!;
+    expect(item.textContent).toContain(
+      'is hidden because your own row with this partner through Agave ERP Sync shows instead.',
+    );
+  });
+
   it('shows no warning when nothing is hidden, and nothing at all off a family', async () => {
     let el = await render({ platform, shown: [], hidden: [], preview: null });
     expect(el.querySelector('[data-testid="shared-rows-hidden"]')).toBeNull();

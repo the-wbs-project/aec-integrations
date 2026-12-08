@@ -123,10 +123,16 @@ import {
               <h3 class="break-words">
                 <ng-container [ngTemplateOutlet]="partnerLink" />
               </h3>
-            } @else {
+            } @else if (headingLevel() === 4) {
               <h4 class="break-words">
                 <ng-container [ngTemplateOutlet]="partnerLink" />
               </h4>
+            } @else {
+              <!-- AECI-2407: a card in a "Via {connector}" group inside the "Through
+                   {platform}" lane, under that group's h4. -->
+              <h5 class="break-words">
+                <ng-container [ngTemplateOutlet]="partnerLink" />
+              </h5>
             }
             @if (vendorLine(); as line) {
               <p
@@ -324,8 +330,10 @@ export class ProductIntegrationCard {
   /**
    * 3 on a one-lane page, under the section `<h2>`. 4 inside a lane card or a category
    * group, under its `<h3>` (AECI-2021 removed the list heading, so every level moved up).
+   * 5 inside a "Via {connector}" group of the "Through {platform}" lane, under its `<h4>`
+   * (AECI-2407).
    */
-  readonly headingLevel = input<3 | 4>(3);
+  readonly headingLevel = input<3 | 4 | 5>(3);
   /** Inside a lane card: the nested card surface (tint, no shadow). */
   readonly nested = input(false);
 

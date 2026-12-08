@@ -538,6 +538,10 @@ export class VendorProductDataEditor {
   }
 
   protected previewRow(row: VendorSharedRow): string {
+    // AECI-2407: a connector-delivered pair names its connector, as its group does.
+    if (row.via) {
+      return $localize`:@@vendor.product.data.preview.row.via:${row.partner.name}:PARTNER: through ${row.via.name}:CONNECTOR:, from the integration filed on ${row.filed_on.name}:FILED_ON:`;
+    }
     return $localize`:@@vendor.product.data.preview.row:${row.partner.name}:PARTNER:, from the integration filed on ${row.filed_on.name}:FILED_ON:`;
   }
 

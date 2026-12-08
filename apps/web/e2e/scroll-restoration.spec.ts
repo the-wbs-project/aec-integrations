@@ -1032,7 +1032,8 @@ async function openProductWithIntegrationsJump(page: Page): Promise<string> {
  * top and the section. The instant-jump cases assert exactly two offsets, so that
  * extra scroll failed them in about two runs of three on CI. A DOM click
  * dispatches the same click event without moving the page. The smooth cases keep
- * `click()`: an extra offset cannot make "more than two" false.
+ * `click()`: an extra offset cannot make "more than two" false. The AECI-1849 Back
+ * cases use this too: Back must return to where the click left from.
  */
 async function clickIntegrationsJumpInPlace(page: Page): Promise<void> {
   await page
@@ -1167,14 +1168,14 @@ async function sectionClickThenProducts(
 /**
  * AECI-1907: starts a section jump, waits in the page until the glide is in flight
  * (`scrollY` strictly between 1 and the target), then does `then`: clicks the link
- * that selector names, presses Enter in the field it names, or goes back two entries. Returns where the glide was when
+ * that selector names, presses Enter in the field it names, or goes back one or two entries. Returns where the glide was when
  * `then` ran, or `at: -1` when no glide started within three seconds. Waiting on the
  * glide, not on a fixed gap, makes the race happen on every run.
  */
 async function glideThen(
   page: Page,
   sectionLink: string,
-  then: { click: string } | { enterIn: string } | 'back-two',
+  then: { click: string } | { enterIn: string } | 'back' | 'back-two',
 ): Promise<{ at: number; goal: number }> {
   // A request still loading can hold the page's height, and the glide's target with it.
   await page.waitForLoadState('networkidle');
@@ -1189,7 +1190,8 @@ async function glideThen(
           Math.min(max, target.getBoundingClientRect().top + window.scrollY - margin),
         );
         const act = () => {
-          if (then === 'back-two') history.go(-2);
+          if (then === 'back') history.back();
+          else if (then === 'back-two') history.go(-2);
           else if ('click' in then) document.querySelector<HTMLAnchorElement>(then.click)!.click();
           else
             document
@@ -1593,6 +1595,114 @@ test.describe('a router scroll during a smooth in-page jump stays instant', () =
       before.length,
       `the restore must not glide, saw ${before.join(', ')} before ${end}`,
     ).toBeLessThanOrEqual(2);
+  });
+});
+
+// AECI-1849. Back after a section-nav jump returns to the position the reader left,
+// on the same page. One test per row of the issue's table.
+// - The router saves that position at the NavigationStart of the jump's own
+//   `popstate`. An instant jump has already moved the page then, so it saved the
+//   section, and Back landed on the section again (601px, every time).
+//   `ScrollMarginViewportScroller` now hands it the position from before the jump.
+// - Back pressed mid-glide: the router restored the top, then the glide ran on and
+//   left the page mid-jump (46 to 89px). `InPageSmoothScroll` now cancels the glide
+//   at Back's popstate and NavigationStart, as it does for a route change (AECI-1907).
+//   Back in the glide's first frames is skipped by the router as the same URL, and
+//   the scroller then returns the reader to the position from before the jump.
+test.describe('Back after a section-nav jump returns to where the reader was (AECI-1849)', () => {
+  /** Waits in the page until the URL has no fragment, then for the scroll to hold still. */
+  async function backLandsAt(page: Page, path: string): Promise<number> {
+    await expect(page).toHaveURL(new RegExp(`${path}$`), { timeout: 15_000 });
+    expect(await documentMarked(page), 'Back must stay in the same document').toBe(true);
+    return scrollSettled(page);
+  }
+
+  /**
+   * Records what moves the page, so a CI failure shows the order of events. This
+   * session cannot run a browser, so the trace is how the mid-glide case is read.
+   */
+  async function startTrace(page: Page): Promise<void> {
+    await page.evaluate(() => {
+      const t0 = performance.now();
+      const log: string[] = [];
+      const at = () => Math.round(performance.now() - t0);
+      (window as unknown as { __aeciTrace: string[] }).__aeciTrace = log;
+      addEventListener('scroll', () => log.push(`${at()} scroll ${Math.round(scrollY)}`));
+      addEventListener('popstate', (e) =>
+        log.push(`${at()} popstate ${JSON.stringify(e.state)} ${location.hash} y=${scrollY}`),
+      );
+      const original = window.scrollTo.bind(window);
+      window.scrollTo = ((...args: unknown[]) => {
+        log.push(`${at()} scrollTo ${JSON.stringify(args)} y=${scrollY}`);
+        (original as (...a: unknown[]) => void)(...args);
+      }) as typeof window.scrollTo;
+      new MutationObserver(() =>
+        log.push(`${at()} html class="${document.documentElement.className}" y=${scrollY}`),
+      ).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    });
+  }
+
+  async function readTrace(page: Page): Promise<string> {
+    return page.evaluate(() =>
+      (window as unknown as { __aeciTrace?: string[] }).__aeciTrace!.slice(-60).join('\n'),
+    );
+  }
+
+  for (const delayMs of [0, 500]) {
+    test(`under reduced motion, Back ${delayMs}ms after the jump returns to the top`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const path = await openProductWithIntegrationsJump(page);
+      await untilHydrated(page.locator('aec-section-nav'));
+      await page.waitForLoadState('networkidle');
+
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await markDocument(page);
+      await clickIntegrationsJumpInPlace(page);
+      await expect(page).toHaveURL(/#integrations$/);
+      const section = await scrollSettled(page);
+      expect(section, 'the jump moved the page to the section').toBeGreaterThan(0);
+
+      await page.evaluate((ms) => setTimeout(() => history.back(), ms), delayMs);
+      expect(await backLandsAt(page, path), `Back from ${section} must return to 0`).toBe(0);
+    });
+  }
+
+  test('with smooth scroll, Back pressed mid-glide returns to the top', async ({ page }) => {
+    const path = await openProductWithIntegrationsJump(page);
+    await untilHydrated(page.locator('aec-section-nav'));
+
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await markDocument(page);
+    // Back is pressed while the glide is in flight, on every run.
+    await startTrace(page);
+    const { at, goal } = await glideThen(page, 'aec-section-nav a[href$="#integrations"]', 'back');
+    expect(at, `Back must land mid-glide (target ${goal})`).toBeGreaterThan(1);
+    const landed = await backLandsAt(page, path);
+    expect(landed, `Back at ${at} must return to 0. Trace:\n${await readTrace(page)}`).toBe(0);
+  });
+
+  test('with smooth scroll, Back after the glide ends returns to the top', async ({ page }) => {
+    const path = await openProductWithIntegrationsJump(page);
+    const nav = page.locator('aec-section-nav');
+    await untilHydrated(nav);
+    await page.waitForLoadState('networkidle');
+
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await markDocument(page);
+    await startScrollSampler(page);
+    // In place: Playwright's click() would scroll the nav into view first, and Back
+    // would rightly return there, not to the top.
+    await clickIntegrationsJumpInPlace(page);
+    await expect(page).toHaveURL(/#integrations$/);
+    const section = await scrollSettled(page);
+    expect(section, 'the jump moved the page to the section').toBeGreaterThan(0);
+    expect(await behaviorAtClick(page), 'the click armed smooth scrolling').toBe('smooth');
+    await stopScrollSampler(page);
+
+    await page.evaluate(() => setTimeout(() => history.back(), 400));
+    expect(await backLandsAt(page, path), `Back from ${section} must return to 0`).toBe(0);
   });
 });
 

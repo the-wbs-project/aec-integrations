@@ -1349,7 +1349,8 @@ both extension directions as two statements of the detail read's one `db.batch` 
 scoped to `kind = 'extension'`, using the primary key for hosts and `product_extensions_host_idx`
 for extensions. The module reads (`module_of`, `modules`, the data lists and the "Through
 {platform}" lane, §14.9) are `productModuleQueries` in `apps/api/src/lib/product-module-read.ts`:
-six statements of the same batch, each scoped to `kind = 'module'` and to a visible platform (AECI-2344).
+eight statements of the same batch, each scoped to `kind = 'module'` and to a visible platform (AECI-2344).
+Two of them read `connector_evidenced_pairs` for the lane (AECI-2407).
 The promote purge reads `extensionHostSlugs`: the parents of every kind, plus a module's siblings
 (`CACHE_STRATEGY.md` §3 rule 7). Neither relation is an integration, so no `integration_count`
 expression reads this table.

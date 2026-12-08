@@ -5887,6 +5887,32 @@ describe('promote refreshes every vendor whose reach moved (AECI-1897)', () => {
     expect(extra?.removedVendorIds).toEqual([uuid(10)]);
   });
 
+  it('purges both endpoints and the connector of an evidenced pair (§14.12(b), AECI-2407)', async () => {
+    // A module page carries its platform's and siblings' tags, so the endpoint purge of
+    // a pair filed on the platform or a sibling reaches every module page in the family.
+    await seedProduct(uuid(1), 'navisworks', 'Navisworks');
+    await seedProduct(uuid(2), 'agave-erp-sync', 'Agave ERP Sync', { productRole: 'connector' });
+    const { res, tags } = await run({
+      product: { ref: 'p1', name: 'Revit' },
+      integrations: [
+        {
+          ref: 'i1',
+          sourceProduct: { ref: 'p1' },
+          targetProduct: { supabaseId: uuid(1) },
+          poweredByProduct: { supabaseId: uuid(2) },
+          mechanismKind: 'iPaaS',
+        },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(await t.db.select().from(connectorEvidencedPairs)).toHaveLength(1);
+    const body = (await res.json()) as PromoteResponse;
+    const own = `product:${body.product!.slug}`;
+    expect(tags).toEqual(
+      expect.arrayContaining([own, 'product:navisworks', 'product:agave-erp-sync']),
+    );
+  });
+
   it('names the connector an evidenced pair moved away from, and purges its page', async () => {
     await seedProduct(uuid(1), 'navisworks', 'Navisworks');
     await seedProduct(uuid(2), 'agave-erp-sync', 'Agave ERP Sync', { productRole: 'connector' });

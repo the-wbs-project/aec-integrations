@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -73,7 +74,7 @@ export interface GroupCardLogo {
  */
 @Component({
   selector: 'aec-integration-group-card',
-  imports: [AecCard, LogoOrInitial, RouterLink],
+  imports: [AecCard, LogoOrInitial, NgTemplateOutlet, RouterLink],
   // A custom element is `display: inline` by default, so a parent's `space-y-*`
   // margin would land on an inline box and be dropped. Same fix, same reason as
   // `ProductPoweredHub`.
@@ -92,7 +93,18 @@ export interface GroupCardLogo {
         class="flex flex-wrap items-center gap-x-3 border-b border-(--border-default)
           bg-(--surface-sunken) pe-4"
       >
-        <h3 [id]="headingId()" class="min-w-0 flex-1 basis-72">
+        <!-- AECI-2407: a "Via {connector}" group nested inside the "Through {platform}"
+             lane card takes an h4 under that card's h3. Every other card is an h3. -->
+        @if (headingLevel() === 4) {
+          <h4 [id]="headingId()" class="min-w-0 flex-1 basis-72 font-display font-semibold">
+            <ng-container [ngTemplateOutlet]="trigger" />
+          </h4>
+        } @else {
+          <h3 [id]="headingId()" class="min-w-0 flex-1 basis-72">
+            <ng-container [ngTemplateOutlet]="trigger" />
+          </h3>
+        }
+        <ng-template #trigger>
           <button
             type="button"
             [attr.aria-expanded]="expanded()"
@@ -149,7 +161,7 @@ export interface GroupCardLogo {
               }
             </span>
           </button>
-        </h3>
+        </ng-template>
         @if (link(); as target) {
           <!-- Standalone-link role (DESIGN.md, "The Link Treatment Rule"): off
                accent, because accent belongs to the one primary action on a
@@ -177,7 +189,7 @@ export interface GroupCardLogo {
       <div
         [id]="panelId()"
         role="region"
-        [attr.aria-labelledby]="headingId()"
+        [attr.aria-labelledby]="regionLabelledby()"
         [hidden]="!expanded()"
       >
         <ng-content />
@@ -186,8 +198,13 @@ export interface GroupCardLogo {
   `,
 })
 export class IntegrationGroupCard {
-  /** DOM id of the card's `<h3>`; the panel is named by it and derives its own. */
+  /** DOM id of the card's heading; the panel is named by it and derives its own. */
   readonly headingId = input.required<string>();
+  /**
+   * The heading's level: 3 for a lane or hub card, 4 for a "Via {connector}" group
+   * nested in the "Through {platform}" lane card (AECI-2407).
+   */
+  readonly headingLevel = input<3 | 4>(3);
   /** The group's subject, as a noun phrase. Named `heading` rather than `title`
    *  so it can never be confused with the native `title` attribute on the host. */
   readonly heading = input.required<string>();
@@ -212,5 +229,20 @@ export class IntegrationGroupCard {
   /** Emitted on header click; the owning section flips its collapsed set. */
   readonly toggled = output<void>();
 
+  /**
+   * The id of an enclosing card's heading, read before this card's own in the region's
+   * name (AECI-2407). A "Via {connector}" group inside the "Through {platform}" lane
+   * passes the lane's, so its region reads "Through {platform} … Via {connector}" and
+   * never repeats the name of the section's own "Via {connector}" region (axe
+   * `landmark-unique`).
+   */
+  readonly contextHeadingId = input<string | null>(null);
+
   protected readonly panelId = computed(() => this.headingId() + '-panel');
+
+  /** The region's `aria-labelledby`: the enclosing heading, if any, then this card's. */
+  protected readonly regionLabelledby = computed(() => {
+    const context = this.contextHeadingId();
+    return context ? `${context} ${this.headingId()}` : this.headingId();
+  });
 }
