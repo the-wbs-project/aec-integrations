@@ -25,6 +25,7 @@ import {
   isLegalPolicyDocument,
   isLegalReaderDocument,
   legalDocumentAlwaysMaterial,
+  legalDocumentAlwaysRequiresAcceptance,
   legalDocumentMayBeExpedited,
   legalVersionPagePath,
   type AdminLegalUpcomingEntry,
@@ -180,8 +181,9 @@ export function humanBytes(bytes: number): string {
  * `LEGAL_READER_UPCOMING_VERSIONS`. An unpublished card holds the form: two Yes/No
  * questions with no default, the summary lines and, for the Vendor Terms only, the
  * expedited reason. The Privacy Policy card asks only the first question: the API refuses
- * `requires_acceptance` for it. A Terms of Service or Privacy Policy notice goes to
- * accounts, so its counts say "accounts" where an agreement's say "companies". Publish stays off until both questions are answered
+ * `requires_acceptance` for it. The Managed Plan Agreement card asks neither (AECI-2431,
+ * ruling 91): every version is material and needs acceptance, so it says so and sends both.
+ * A Terms of Service or Privacy Policy notice goes to accounts, so its counts say "accounts" where an agreement's say "companies". Publish stays off until both questions are answered
  * and the summary is valid. "Needs acceptance: Yes" can only be picked once "material"
  * is Yes. A published card shows what was recorded. The effective date is read-only: it
  * comes from the upcoming map. The text itself is not edited here.
@@ -459,7 +461,9 @@ export class AdminLegalVersions {
         document: entry.document,
         version: entry.version,
         material: this.materialOf(entry.document) === 'yes',
-        requires_acceptance: this.asksAcceptance(entry.document) && d.acceptance === 'yes',
+        requires_acceptance:
+          this.alwaysNeedsAcceptance(entry.document) ||
+          (this.asksAcceptance(entry.document) && d.acceptance === 'yes'),
         summary: summaryBullets(d.summary),
         ...(this.mayExpedite(entry.document) ? { expedited_reason: d.expedited } : {}),
       });
@@ -528,10 +532,19 @@ export class AdminLegalVersions {
     return isLegalReaderDocument(document);
   }
 
-  /** The acceptance question applies to every document but the Privacy Policy (ruling 4)
-   *  and the two policies (AECI-1969), which no one is asked to accept. */
+  /** The acceptance question applies to the Vendor Terms and the Terms of Service only. The
+   *  Privacy Policy (ruling 4) and the two policies (AECI-1969) are never accepted, and every
+   *  Managed Plan Agreement version needs acceptance (AECI-2431, ruling 91). */
   protected asksAcceptance(document: LegalPublishableDocument): boolean {
-    return document !== 'privacy' && !this.isPolicy(document);
+    return (
+      document !== 'privacy' && !this.isPolicy(document) && !this.alwaysNeedsAcceptance(document)
+    );
+  }
+
+  /** Every version needs acceptance, so the card says so instead of asking: the Managed Plan
+   *  Agreement (AECI-2431, ruling 91). */
+  protected alwaysNeedsAcceptance(document: LegalPublishableDocument): boolean {
+    return legalDocumentAlwaysRequiresAcceptance(document);
   }
 
   /** A Listing Accuracy Policy or Review Guidelines card (AECI-1969, ruling 54). */

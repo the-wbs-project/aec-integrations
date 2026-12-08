@@ -3421,7 +3421,7 @@ create table legal_versions (
   effective_at integer not null,   -- epoch ms, 12:00 UTC of the entry's effectiveOn day (legalEffectiveAtMs)
   summary_json text not null,      -- JSON array: 1 to 10 one-line bullets, each up to 300 characters
   material integer not null,       -- 0/1: the change is summarised and noticed; always 1 for a policy (AECI-1969) and, from AECI-1977, for an agreement
-  requires_acceptance integer not null, -- 0/1: agreements: an owner seat must accept before it applies; Terms: rights-reducing, binds an account only after it ticks the box at its next sign-in (ruling 53); implies material; never 1 for 'privacy' or a policy
+  requires_acceptance integer not null, -- 0/1: agreements: an owner seat must accept before it applies; Terms: rights-reducing, binds an account only after it ticks the box at its next sign-in (ruling 53); implies material; never 1 for 'privacy' or a policy; 1 for 'managed_plan' publishes since AECI-2431
   expedited_reason text,           -- 'law' | 'error'; Vendor Terms or a policy inside the 30-day window only, else NULL; NO CHECK
   pdf_key text not null,           -- legal/<slug>/v<version>.pdf in UPLOADS
   pdf_sha256 text not null,        -- of the exact bytes read at publish
@@ -3474,9 +3474,10 @@ create unique index legal_versions_document_version_key on legal_versions(docume
   the change email says so.
 - **Not typed by the operator.** `version` and `effective_at` come from
   `LEGAL_AGREEMENT_UPCOMING_VERSIONS` (or `LEGAL_READER_UPCOMING_VERSIONS`), and `pdf_key` is built from them, never from the request.
-- **The two flags are the operator's answers.** `material` and `requires_acceptance` have no
-  default on the page. `requires_acceptance = 1` with `material = 0` is refused by Zod
-  (`PublishLegalVersionRequestSchema`).
+- **The two flags describe the published version.** The page asks for them only where the answer
+  can vary. `requires_acceptance = 1` with `material = 0` is refused by Zod
+  (`PublishLegalVersionRequestSchema`). Since AECI-2431 (ruling 91), a new `managed_plan` publish
+  must have `requires_acceptance = 1`; earlier rows keep their recorded value.
 - **The effective moment is 12:00 UTC**, not midnight, so a version never starts on the evening
   before in the Americas (legal README "The effective moment").
 - **No CHECK and no FK**, the house rule for enum-like text (§8.6d): Zod owns the vocabulary in

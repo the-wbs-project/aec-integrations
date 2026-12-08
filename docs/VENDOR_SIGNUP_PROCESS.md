@@ -333,9 +333,10 @@ Parked for a later discussion, each with a Linear issue (AECI-1342 to AECI-1344,
       `/legal/<slug>/v<version>` and the PDF attached as `aeci-<slug>-v<version>.pdf`. The closing line
       follows the agreement's "Changes" section: Vendor Terms bind on continued use unless the claim
       is given up, or wait for an owner seat's acceptance when the version needs it. A Managed plan
-      version applies from the next renewal or purchase. When it needs acceptance, a company with a
-      live monthly card subscription is asked for an owner seat's acceptance in the portal, and the
-      email says nothing about what happens without one. An expedited Vendor Terms version says why
+      version applies from the next renewal or purchase. Every Managed plan version needs acceptance
+      (AECI-2431, ruling 91), so a company with a live monthly card subscription is asked for an
+      owner seat's acceptance in the portal, and the email says nothing about what happens without
+      one. An expedited Vendor Terms version says why
       it is sooner.
     - **Safe to repeat.** Each address is keyed
       `legal-terms-change:{document}:{version}:{vendorId}:{recipientHash}`, so an address shared by
@@ -345,8 +346,8 @@ Parked for a later discussion, each with a Linear issue (AECI-1342 to AECI-1344,
       were queued, delivered, not yet delivered and not reached, and lists every company not
       reached by name and reason. "Send the notice again" queues only the companies not yet
       delivered (`docs/runbooks/legal.md` "A legal change notice did not go out").
-    - **A company on both kinds of subscription.** When a Managed plan version needs acceptance
-      and the company holds a live monthly card subscription and other ones too, the email adds:
+    - **A company on both kinds of subscription.** When the company holds a live monthly card
+      subscription and other ones too, the email adds:
       "For your other subscriptions it applies from your next renewal or your next purchase,
       whichever comes first."
     - The 45-day renewal notice of step 8 carries the version that binds at the renewal, with its

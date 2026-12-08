@@ -230,7 +230,7 @@ describe('POST /api/admin/legal-versions: refusals, in order', () => {
       ApiErrorCode.LEGAL_VERSION_NOT_UPCOMING,
     );
     await expectRefused(
-      await post(body({ document: 'managed_plan' })),
+      await post(body({ document: 'managed_plan', requires_acceptance: true })),
       422,
       ApiErrorCode.LEGAL_VERSION_NOT_UPCOMING,
     );
@@ -358,7 +358,12 @@ describe('POST /api/admin/legal-versions: refusals, in order', () => {
     await putPdf(PDF, 'legal/managed-plan-agreement/v1.2.pdf');
     const mp: Upcoming = { managed_plan: { version: '1.2', effectiveOn: NEAR_DAY } };
     const res = await post(
-      body({ document: 'managed_plan', version: '1.2', expedited_reason: 'error' }),
+      body({
+        document: 'managed_plan',
+        version: '1.2',
+        requires_acceptance: true,
+        expedited_reason: 'error',
+      }),
       { upcoming: mp },
     );
     expect(res.status).toBe(400);
@@ -620,9 +625,10 @@ describe('POST /api/admin/legal-versions: the notice fan-out', () => {
     await seedLicense(t.db, V1, { source: 'stripe' });
     await seedLicense(t.db, V3, { source: 'complimentary', endsAt: '2027-06-01T00:00:00.000Z' });
     await seedLicense(t.db, V2, { source: 'invoice', endedAt: '2026-10-01T00:00:00.000Z' });
-    const res = await post(body({ document: 'managed_plan', version: '1.2' }), {
-      upcoming: { managed_plan: { version: '1.2', effectiveOn: FAR_DAY } },
-    });
+    const res = await post(
+      body({ document: 'managed_plan', version: '1.2', requires_acceptance: true }),
+      { upcoming: { managed_plan: { version: '1.2', effectiveOn: FAR_DAY } } },
+    );
     expect(res.status).toBe(201);
     // V2's only subscription ended; V3 is a grant-style complimentary account, still told.
     expect(queuedVendorIds(res.legalQueue)).toEqual([V1, V3]);
@@ -670,6 +676,20 @@ describe('POST /api/admin/legal-versions: the notice fan-out', () => {
     );
     await expectRefused(mp, 400, ApiErrorCode.VALIDATION_FAILED);
     expect(mp.legalQueue.sendBatch).not.toHaveBeenCalled();
+  });
+
+  // AECI-2431 (ruling 91): the Managed Plan Agreement asks monthly customers to accept every
+  // new version, so a version without the acceptance flag is refused.
+  it('refuses a Managed plan version that does not need acceptance (400), writing and queuing nothing', async () => {
+    await putPdf(PDF, 'legal/managed-plan-agreement/v1.2.pdf');
+    await seedCompanies();
+    const mp = await post(
+      body({ document: 'managed_plan', version: '1.2', requires_acceptance: false }),
+      { upcoming: { managed_plan: { version: '1.2', effectiveOn: FAR_DAY } } },
+    );
+    await expectRefused(mp, 400, ApiErrorCode.VALIDATION_FAILED);
+    expect(mp.legalQueue.sendBatch).not.toHaveBeenCalled();
+    expect(await t.db.select().from(legalVersions)).toEqual([]);
   });
 
   it('leaves notice_enqueued_at NULL with the partial count when a chunk fails', async () => {

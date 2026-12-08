@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import {
   LEGAL_AGREEMENT_CURRENT_VERSIONS,
   LEGAL_IN_FORCE_MAPS,
+  PublishLegalVersionRequestSchema,
   legalEffectiveAtMs,
   type LegalInForceMaps,
 } from '@aeci/shared';
@@ -315,6 +316,77 @@ describe('loadTermsBinding on D1 (AECI-1690)', () => {
     const b = await loadTermsBinding(t.db, { ...req, interval: 'year' });
     expect(b.bindFrom('1.2').version).toBe('1.4');
     expect(b.accepted).toEqual([]);
+  });
+});
+
+/**
+ * AECI-2431 (ruling 91): the publish refuses a Managed Plan Agreement version without the
+ * acceptance flag, so every published version holds a monthly license on its version until an
+ * owner seat accepts. `terms-binding.ts` is unchanged: the flag is what it already reads.
+ */
+describe('a Managed plan version published through the API (AECI-2431)', () => {
+  let t: TestDb;
+  const VENDOR = '11111111-1111-4111-8111-111111111111';
+  const m = maps('1.2', { version: '1.3', effectiveOn: '2027-03-01' });
+  const at = new Date(MOMENT + DAY);
+  const req = {
+    vendorId: VENDOR,
+    interval: 'month' as const,
+    renewalAt: at,
+    boundVersions: ['1.2'],
+    maps: m,
+  };
+  const request = {
+    document: 'managed_plan',
+    version: '1.3',
+    material: true,
+    summary: ['Monthly renewals now bill on the 1st.'],
+  };
+
+  beforeEach(async () => {
+    t = await makeTestDb();
+    await t.db.insert(vendors).values({ id: VENDOR, slug: 'acme', companyName: 'Acme' });
+    await t.db.insert(billingAccounts).values({ id: 'ba-1', vendorId: VENDOR, name: 'Acme' });
+    // The only shape the publish accepts: requires_acceptance false is refused.
+    expect(
+      PublishLegalVersionRequestSchema.safeParse({ ...request, requires_acceptance: false })
+        .success,
+    ).toBe(false);
+    const body = PublishLegalVersionRequestSchema.parse({ ...request, requires_acceptance: true });
+    await t.db.insert(legalVersions).values({
+      document: body.document,
+      version: body.version,
+      effectiveAt: legalEffectiveAtMs('2027-03-01'),
+      summaryJson: JSON.stringify(body.summary),
+      material: body.material,
+      requiresAcceptance: body.requires_acceptance,
+      pdfKey: 'legal/managed-plan-agreement/v1.3.pdf',
+      pdfSha256: '0'.repeat(64),
+      pdfBytes: 10,
+      publishedBy: 'admin',
+      publishedAt: '2026-11-01T00:00:00.000Z',
+    });
+  });
+  afterEach(() => t.dispose());
+
+  it('holds a monthly license on its version until an owner seat accepts', async () => {
+    expect((await loadTermsBinding(t.db, req)).bindFrom('1.2')).toMatchObject({
+      version: '1.2',
+      withheld: '1.3',
+    });
+    await t.db.insert(agreementAcceptances).values({
+      id: crypto.randomUUID(),
+      document: 'managed_plan',
+      version: '1.3',
+      source: 'portal',
+      email: 'owner@acme.example',
+      vendorId: VENDOR,
+      acceptedAt: new Date(MOMENT).toISOString(),
+    });
+    expect((await loadTermsBinding(t.db, req)).bindFrom('1.2')).toMatchObject({
+      version: '1.3',
+      withheld: null,
+    });
   });
 });
 

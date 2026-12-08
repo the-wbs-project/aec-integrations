@@ -2869,26 +2869,35 @@ of Service and Privacy Policy cards ask the material question.** Both vendor agr
 the change email for every new version, so the Vendor Terms and Managed plan cards show "This
 agreement promises an email for every new version, so every version is a material change.
 Publishing emails every affected company at least 30 days before it takes effect."
-(`@@admin.legal.agreement.notice`) and send `material: true`. They keep the acceptance question,
-open at once, and the publish hint reads "Answer the question and write the summary to
-publish." The confirmation says "Every version of this agreement is a material change. Publishing
+(`@@admin.legal.agreement.notice`) and send `material: true`. The Vendor Terms card keeps the
+acceptance question, open at once, and its publish hint reads "Answer the question and write the
+summary to publish." **Since AECI-2431 (ruling 91, 2026-12-07) the Managed plan card does not ask
+"Does it need acceptance?" either.** The agreement asks monthly customers to accept every new
+version before their next charge, so the card shows "Every version of this agreement needs
+acceptance. Customers who pay monthly must accept it in the portal before it applies to them.
+Until an owner seat accepts, their subscriptions renew on the version they are on."
+(`@@admin.legal.acceptance.noticeManagedPlan`), sends `requires_acceptance: true`, and its publish
+hint reads "Write the summary to publish." The API refuses `requires_acceptance: false` for it.
+The confirmation says "Every version of this agreement is a material change. Publishing
 emails every affected company your summary, a link to this version and its PDF."
 (`@@admin.legal.dialog.materialAgreement`). The API refuses `material: false` for either
 agreement. The law-or-error expedited reason still only shortens the window: the email goes
-first, and the date must still be in the future. The acceptance hint differs per card: the Vendor Terms
-card names liability, indemnity, disputes and the content license, and the Managed plan card
-names monthly customers. Neither hint shows on the other card. The summary is a textarea, one
+first, and the date must still be in the future. The Vendor Terms acceptance hint names liability, indemnity,
+disputes and the content license, and the Managed plan card shows no hint because it asks no
+question. The summary is a textarea, one
 line per bullet, validated with `LegalSummarySchema` (the API's own schema), with the error tied
 to the field by `aria-describedby` and `aria-invalid`. The Vendor Terms card and the two policy cards (AECI-1969) have the
 expedited reason (`AecSelect`: None, the law requires the change, it corrects an error).
-Publish stays disabled, with a hint saying why, until both questions are answered and the
-summary is valid.
+Publish stays disabled, with a hint saying why, until every question the card asks is answered
+and the summary is valid.
 
 **The confirmation.** A Spartan dialog opened from the click handler, never from an `effect()`.
 It says, one sentence per answer, what the answer will cause: a material change emails every
 affected company the summary, the link and the PDF; needs
-acceptance means an owner of each company (Vendor Terms) or each monthly customer (Managed plan)
-must accept before the version applies to them. It ends "A publish cannot be undone." While the
+acceptance means an owner of each company (Vendor Terms) must accept before the version applies
+to it. A Managed plan publish always says "Every version of this agreement needs acceptance.
+Customers who pay monthly will have to accept version X in the portal before it applies to them."
+(`@@admin.legal.dialog.acceptManagedPlanAlways`). It ends "A publish cannot be undone." While the
 request is in flight the dialog cannot be closed: `disableClose` refuses Escape and the backdrop,
 and Cancel is disabled. A failure shows in the dialog and on the card as an alert, with one
 sentence per refusal code. `LEGAL_NOTICE_WINDOW` has two, chosen by `details.reason`: a date

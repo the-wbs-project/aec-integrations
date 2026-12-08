@@ -101,6 +101,17 @@ export function legalDocumentAlwaysMaterial(document: string): boolean {
   return isLegalCompanyNoticeDocument(document);
 }
 
+/**
+ * Whether every version of `document` needs acceptance (AECI-2431, ruling 91). The Managed Plan
+ * Agreement asks monthly customers to accept every new version in the portal before their next
+ * charge, and every version of it is material (ruling 62), so the card does not ask and the API
+ * refuses `requires_acceptance: false`. The Vendor Terms keep the operator's choice: only a
+ * rights-reducing change needs acceptance (ruling 25).
+ */
+export function legalDocumentAlwaysRequiresAcceptance(document: string): boolean {
+  return document === 'managed_plan';
+}
+
 /** Whether `document` may take effect inside the window for a `law` or `error` reason. */
 export function legalDocumentMayBeExpedited(document: string): boolean {
   return document === 'vendor_terms' || isLegalPolicyDocument(document);
@@ -159,7 +170,9 @@ export const LegalSummarySchema = z
  * version publishes too: always `material`, never `requires_acceptance`, and it may be
  * expedited as a Vendor Terms version may, because the Vendor Terms incorporate it. Since
  * AECI-1977 (ruling 62) a Vendor Terms or Managed Plan Agreement version is always
- * `material` as well: both change clauses promise the email for every version.
+ * `material` as well: both change clauses promise the email for every version. Since AECI-2431
+ * (ruling 91) a Managed Plan Agreement version always takes `requires_acceptance` too: its
+ * change clause asks monthly customers to accept every new version before their next charge.
  */
 export const PublishLegalVersionRequestSchema = z
   .object({
@@ -194,6 +207,12 @@ export const PublishLegalVersionRequestSchema = z
   })
   .refine((v) => !isLegalPolicyDocument(v.document) || !v.requires_acceptance, {
     message: 'A policy version never needs acceptance',
+    path: ['requires_acceptance'],
+  })
+  // AECI-2431 (ruling 91): the Managed Plan Agreement asks monthly customers to accept every
+  // new version, so no version of it may be published without the acceptance flag.
+  .refine((v) => !legalDocumentAlwaysRequiresAcceptance(v.document) || v.requires_acceptance, {
+    message: 'Every Managed Plan Agreement version needs acceptance from customers who pay monthly',
     path: ['requires_acceptance'],
   });
 export type PublishLegalVersionRequest = z.infer<typeof PublishLegalVersionRequestSchema>;
