@@ -232,6 +232,13 @@ export const ClaimRequestSchema = ClaimFormSchema.extend({
    * rides the parked payload, so a confirm by emailed link uses the submit's answer.
    */
   routed_notice_shown: z.boolean().optional(),
+  /**
+   * AECI-2428: the claim offer's link token (`api/claim-offers.ts`). It counts only
+   * when the visitor is signed in as the offered address, the typed address is that
+   * address, and the offer is live. Otherwise the claim is a normal claim. Never
+   * parked: the confirm path strips it.
+   */
+  offer_token: z.string().trim().min(1).max(200).optional(),
 });
 export type ClaimRequest = z.infer<typeof ClaimRequestSchema>;
 
@@ -332,6 +339,11 @@ export const RequestSubmitResponseSchema = z.object({
   request_id: z.string().uuid(),
   message: z.string(),
   confirmation_required: z.boolean(),
+  /**
+   * AECI-2428: true when a claim offer approved the claim on submit. The claimant
+   * holds a seat now, and the page sends them to the portal. Absent otherwise.
+   */
+  approved: z.boolean().optional(),
 });
 export type RequestSubmitResponse = z.infer<typeof RequestSubmitResponseSchema>;
 

@@ -462,6 +462,7 @@ describe('VendorDetail', () => {
       'Values under review',
       'Seats',
       'Record ownership',
+      'Claim offers',
     ]);
     // AECI-1415: the return control sits under the roster.
     expect(el.querySelector('aec-return-records-control')).not.toBeNull();

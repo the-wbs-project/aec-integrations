@@ -229,7 +229,8 @@ export async function resolveClaimantIdentity(
  * with the seam's own timeout, then at most two D1 reads.
  */
 export type ClaimAccountCheck =
-  | { outcome: 'clear' }
+  /** `userId`: the account's id when one exists (AECI-2428 reads its marketing opt-out). */
+  | { outcome: 'clear'; userId?: string }
   | { outcome: 'unavailable' }
   | {
       outcome: 'conflict';
@@ -269,6 +270,9 @@ export async function checkClaimAccount(
       case 'unavailable':
       case 'error':
         return { outcome: 'unavailable' };
+      case 'linked':
+      case 'invited':
+        return { outcome: 'clear', userId: resolution.userId };
       default:
         return { outcome: 'clear' };
     }

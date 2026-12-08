@@ -842,6 +842,11 @@ export const AUDIT_ENTITY_HOLD_TIES: Readonly<Record<string, 'entity' | 'row-key
   // The vendor is on the row when there is one: a vendor-target confirmation stamps it,
   // and a hold row carries its own vendor (and has its own release rule, above).
   request_confirmation: 'row-keys',
+  // AECI-2428: a claim offer's rows carry its vendor (made, cancelled, claimed). The
+  // prune and erase rows name no company. An opt-out carries the vendor only when it
+  // cancelled that vendor's live offer.
+  claim_offer: 'row-keys',
+  email_opt_out: 'row-keys',
   litigation_hold: 'row-keys',
   // No company: a listing request names none until it becomes a claim.
   listing_request: 'none',

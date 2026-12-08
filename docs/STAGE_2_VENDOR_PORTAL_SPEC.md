@@ -208,6 +208,19 @@ This amends the grant above. It also supersedes AECI-1215's Free or Managed choi
 - **Connector vendors are approved like anyone else.** See §5.2.
 - **Email.** The `claim-approved` copy is one variant now (§9).
 
+### 3.3 As built (AECI-2428, 2026-12-07): approval on submit by a claim offer
+
+An admin can make a **claim offer**, a link for one email address at one vendor. A claim sent signed in as that address, with the offer live, skips the emailed confirm link. In `approve` mode it is also approved when it is sent. ADR 0062 holds the decision. `API_CONTRACTS.md` §6.16 holds the routes, `DATABASE_SCHEMA.md` §8.1d the table and `docs/runbooks/claim-offers.md` the operator steps.
+
+- **Two batches.** The claim commits first, as the signed-in claim of ADR 0043 does. Its batch also marks the offer claimed and writes `claim_offer.claimed`, behind a guard that aborts the whole batch when the offer is no longer live. Then `approveClaim` runs in a second batch. It is the function an admin's Approve runs (exported from `routes/admin-claims.ts`), so the grant, the billing account, the acceptance links and the ownership stamp are those above.
+- **The actor.** The approver is the admin who made the offer, with `actorType: 'system'`. The audit rows and the AECI-2405 sign-in check name that actor. The check's `path` is `claim_offer` (`AUTH_AND_RLS.md` §3.2), and a refusal answers as it does elsewhere.
+- **What does not approve.** The AECI-1420 account check still runs. A staff address or an address with a seat at another company is auto-rejected, as any claim. A company that already has an owner seat routes the claim to its owners (§11a.10), and the offer only skips the confirm email. A `queue` offer never approves.
+- **A failed approval leaves an open claim.** The claim is already committed. The claimant gets the ordinary receipt email, and the §6.7 reconciliation sweep files the Linear issue the submit held back. Nothing is rolled back and the offer stays claimed.
+- **No Linear issue and no receipt when the approval works.** The claim never reaches the queue, so the issue would open and close in a race. The claimant gets the `claim-approved` email (§9) instead of the receipt. The operator alert on a new claim still goes.
+- **The response.** `POST /api/requests/claim` answers `201` with `approved: true` and the page sends the claimant to `/vendor/:slug`. Without an offer the field is absent.
+- **The claim row.** `vendor_requests.claim_offer_id` names the offer, and `vendor_request.created` carries `claim_offer_id` and `approve_on_submit` in its metadata.
+- **The Vendor Terms promise.** "Who may claim" says that for an invitation, AECi makes the check before it sends the link, and the claim is approved when it is sent. That sentence is true only through this path. Vendor Terms 1.4 carries it (`apps/web/src/content/legal/README.md`).
+
 ---
 
 ## 4. Vendor authorization seam & `/api/vendor/*` (AECI-520)

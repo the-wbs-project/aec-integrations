@@ -148,10 +148,20 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         inputmode="email"
         autocomplete="email"
         [formField]="email()"
+        [readOnly]="emailLocked()"
         [attr.aria-invalid]="email()().touched() && email()().invalid() ? 'true' : null"
         [attr.aria-describedby]="emailDescribedBy()"
         [class]="inputClass"
       />
+      @if (emailLocked()) {
+        <p
+          [id]="idPrefix() + '-email-locked'"
+          class="text-xs text-(--text-secondary)"
+          i18n="@@requests.claim.email.locked"
+        >
+          Your invitation is for this address, so it cannot be changed here.
+        </p>
+      }
       <!-- Work-email nudge (VENDOR_PROGRAM_PAGE_SPEC.md §15.2). Advisory: the claim
            still submits. The live region exists from first render so the notice is
            announced when it appears, without the interruption of role="alert". -->
@@ -213,6 +223,11 @@ export class ClaimantFields {
   readonly legalName = input.required<FieldTree<string>>();
   /** Id stem for every control and message. The claim page and drawer use `claim`. */
   readonly idPrefix = input('claim');
+  /**
+   * AECI-2428: a claim offer's form. The email is the signed-in, offered address, and
+   * the offer counts only for it, so the field is read-only and says why.
+   */
+  readonly emailLocked = input(false);
 
   protected readonly labelClass = FIELD_LABEL_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;
@@ -229,6 +244,7 @@ export class ClaimantFields {
 
   protected readonly emailDescribedBy = computed(() => {
     const ids: string[] = [];
+    if (this.emailLocked()) ids.push(this.idPrefix() + '-email-locked');
     if (this.personalEmail()) ids.push(this.idPrefix() + '-email-personal');
     if (this.showError(this.email())) ids.push(this.idPrefix() + '-email-error');
     return ids.length ? ids.join(' ') : null;

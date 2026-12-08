@@ -640,6 +640,15 @@ export const routes: Routes = [
     path: 'claims/confirm',
     loadComponent: () => import('./claims/claim-confirm').then((m) => m.ClaimConfirmPage),
   },
+  // AECI-2428 — the claim offer page behind an invitation link
+  // (`/claims/offer?token=…`, ADR 0062). The confirm page's rules: NOT cacheable
+  // (absent from `ROUTE_CACHE_PATTERNS`), never-cached even on a 404
+  // (`isNeverCacheablePath`), noindex, no resolver. It asks the API what to show only
+  // after render, and records interest only on the button. Not linked from nav.
+  {
+    path: 'claims/offer',
+    loadComponent: () => import('./claims/claim-offer').then((m) => m.ClaimOfferPage),
+  },
   // AECI-1204 — the confirm page for the "Mute the daily reminder email" link in the daily
   // attestation digest (`/notifications/mute?token=…`). Same rules as
   // `/unsubscribe`: NOT cacheable (absent from `ROUTE_CACHE_PATTERNS`, fail-closed

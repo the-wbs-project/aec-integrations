@@ -1732,6 +1732,7 @@ describe('isNeverCacheablePath (AECI-1442)', () => {
     '/unsubscribe/x',
     '/claims/confirm',
     '/claims/confirm/x',
+    '/claims/offer',
     '/notifications/mute',
     '/notifications/mute/x',
   ])('is true for %s', (path) => {
@@ -1751,6 +1752,7 @@ describe('isNeverCacheablePath (AECI-1442)', () => {
     '/unsubscribed',
     '/claims',
     '/claims/confirmation',
+    '/claims/offers',
     '/notifications',
     '/notifications/muted',
     '/this-route-does-not-exist',

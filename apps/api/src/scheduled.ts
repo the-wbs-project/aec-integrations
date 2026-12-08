@@ -146,6 +146,7 @@ import {
   REQUEST_CONFIRMATION_EXPIRY_SOURCE,
   runRequestConfirmationExpiry,
 } from './lib/request-confirmations';
+import { CLAIM_OFFER_PRUNE_SOURCE, runClaimOfferPrune } from './lib/claim-offers';
 import { runClaimStaleCheck } from './lib/claim-stale-check';
 import { runProtestReplyReminderSweep } from './lib/contest-protest-emails';
 import {
@@ -2929,13 +2930,24 @@ async function runRequestConfirmationExpiryJob(
   try {
     const { db } = cronDb(env);
     const result = await runRequestConfirmationExpiry(db);
-    // The summary audit row, forwarded post-commit like every audit row (§26.5).
+    // AECI-2428: the same daily run prunes claim offers that led to no claim, 400 days
+    // after they ended (the privacy policy's period). Its own batch and audit row.
+    const offers = await runClaimOfferPrune(db);
+    // The summary audit rows, forwarded post-commit like every audit row (§26.5).
     if (result.auditEntry) {
       forwardAuditBatch(
         { env, executionCtx: ctx, req: { raw: req } },
         [result.auditEntry],
         [],
         REQUEST_CONFIRMATION_EXPIRY_SOURCE,
+      );
+    }
+    if (offers.auditEntry) {
+      forwardAuditBatch(
+        { env, executionCtx: ctx, req: { raw: req } },
+        [offers.auditEntry],
+        [],
+        CLAIM_OFFER_PRUNE_SOURCE,
       );
     }
     submitCount(ctx, env, req, REQUEST_CONFIRMATION_EXPIRY_JOB_METRIC, 1, [
@@ -2953,7 +2965,7 @@ async function runRequestConfirmationExpiryJob(
     );
     logToPosthog(ctx, env, req, {
       level: 'info',
-      message: `aeci.request_confirmation.expiry deleted=${result.deleted} unconfirmed=${result.unconfirmed} capped=${result.capped}`,
+      message: `aeci.request_confirmation.expiry deleted=${result.deleted} unconfirmed=${result.unconfirmed} capped=${result.capped} offers_pruned=${offers.deleted}`,
       source: REQUEST_CONFIRMATION_EXPIRY_SOURCE,
     });
     return {
@@ -2963,6 +2975,7 @@ async function runRequestConfirmationExpiryJob(
         deleted: result.deleted,
         unconfirmed: result.unconfirmed,
         capped: result.capped,
+        offersPruned: offers.deleted,
       },
     };
   } catch (error) {

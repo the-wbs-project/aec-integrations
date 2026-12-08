@@ -87,6 +87,7 @@ import {
   type VendorOwnedIntegrations,
   type VendorProductRoles,
 } from '@aeci/shared';
+import type { AuditLogActorType } from '@aeci/shared/audit-log';
 import { licensePlanSnapshot, type EntitlementTier } from '@aeci/shared/entitlements';
 import { and, asc, count, desc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import type { Context } from 'hono';
@@ -119,6 +120,7 @@ import {
   auditActorType,
   type AuthzVariables,
   type SeatGrantCheckDeps,
+  type SeatGrantPath,
 } from '../lib/authz';
 import {
   linkClaimAcceptanceStatements,
@@ -394,12 +396,17 @@ export function createModerateClaimHandler(
     const reason = payload.reason?.trim() ? payload.reason.trim() : null;
 
     return payload.action === 'approve'
-      ? approveClaim(c, db, resolveIdentity, sendClaimDecisionEmail, syncToLinear, grantCheck, {
-          existing,
-          reason,
-          actorId,
-          actorType,
-        })
+      ? json(
+          await approveClaim(
+            c,
+            db,
+            resolveIdentity,
+            sendClaimDecisionEmail,
+            syncToLinear,
+            grantCheck,
+            { existing, reason, actorId, actorType },
+          ),
+        )
       : rejectClaim(c, db, sendClaimDecisionEmail, syncToLinear, {
           existing,
           reason,
@@ -409,22 +416,35 @@ export function createModerateClaimHandler(
   };
 }
 
-interface ApproveArgs {
+export interface ApproveArgs {
   existing: RawAdminVendorRequestRow;
   reason: string | null;
+  /** The approver. The admin on `PATCH /api/admin/claims/:id`. On a claim offer
+   *  (AECI-2428) the admin who made the offer, with `actorType: 'system'`. */
   actorId: string;
-  actorType: ReturnType<typeof auditActorType>;
+  actorType: AuditLogActorType;
+  /** The AECI-2405 sign-in check's `path`. Default `claim_grant`. */
+  grantPath?: SeatGrantPath;
 }
 
-async function approveClaim(
+/**
+ * Approve a claim: the §3 grant batch and its post-commit hooks. Returns the response
+ * body. Every refusal throws an `ApiError` and writes nothing but what that refusal
+ * writes (the AECI-2405 refusal's audit row).
+ *
+ * Exported for the claim offer (AECI-2428, `lib/claim-offers.ts`), which approves on
+ * submit with the offer's creator as the approver. The checks and the batch are the
+ * ones an admin's Approve runs: nothing is skipped.
+ */
+export async function approveClaim(
   c: ClaimContext,
   db: Db,
   resolveIdentity: typeof resolveClaimantIdentity,
   sendClaimDecisionEmail: SendClaimDecisionEmail,
   syncToLinear: PushRequestResolution,
   grantCheck: SeatGrantCheckDeps,
-  { existing, reason, actorId, actorType }: ApproveArgs,
-): Promise<Response> {
+  { existing, reason, actorId, actorType, grantPath = 'claim_grant' }: ApproveArgs,
+): Promise<ModerateClaimResponse> {
   // A `rejected` claim was never granted, so it can never be a valid re-grant or an
   // idempotent no-op — refuse it up front, BEFORE `resolveIdentity`, whose provision
   // branch would otherwise orphan an auth user we'd immediately 422 on.
@@ -536,7 +556,7 @@ async function approveClaim(
         tier,
       });
       validateResponseInDev(c.env, () => ModerateClaimResponseSchema.parse(body));
-      return json(body);
+      return body;
     }
     emitClaimModeration(c, 'approve', 'invalid_state');
     throw new ApiError(
@@ -552,7 +572,13 @@ async function approveClaim(
   const grantable = await assertGrantableAccount(
     c,
     userId,
-    { db, path: 'claim_grant', vendorId: vendor.id, vendorName: vendor.companyName },
+    {
+      db,
+      path: grantPath,
+      vendorId: vendor.id,
+      vendorName: vendor.companyName,
+      actor: { id: actorId, type: actorType },
+    },
     grantCheck,
   ).catch((error: unknown) => {
     // One moderation count per attempt, the refusals included.
@@ -809,7 +835,7 @@ async function approveClaim(
     },
   );
   validateResponseInDev(c.env, () => ModerateClaimResponseSchema.parse(body));
-  return json(body);
+  return body;
 }
 
 interface RejectArgs {

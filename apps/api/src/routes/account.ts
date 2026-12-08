@@ -117,6 +117,7 @@ import {
   profileDetails,
   profiles,
   requestConfirmations,
+  claimOffers,
   reviewResponses,
   reviewUpdates,
   reviews,
@@ -829,6 +830,12 @@ function erasureStatements(
             .delete(requestConfirmations)
             .where(eq(requestConfirmations.submitterEmail, email.trim().toLowerCase())),
         ]
+      : []),
+    // AECI-2428: claim offers made for this address. An offer holds the address and the
+    // company it was for, and the privacy policy keeps it only with the claim it led to.
+    // Deleted, not nulled: a claim it led to keeps `claim_offer_id`, which has no FK.
+    ...(email
+      ? [db.delete(claimOffers).where(eq(claimOffers.email, email.trim().toLowerCase()))]
       : []),
     // AECI-1063 (ruling 2026-10-29, `docs/ANALYTICS.md` §11b): the free-text answer
     // to "How did you find AEC Integrations?" is the person's own words, so it is

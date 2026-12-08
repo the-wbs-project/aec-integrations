@@ -1160,6 +1160,8 @@ const KEY_TABLE: readonly (readonly [string, string, CacheTtl | null])[] = [
   // AECI-1848 — the email token pages are never cached, so the skip link keeps the token.
   ['/unsubscribe?token=abc&utm_source=email', '/unsubscribe', null],
   ['/claims/confirm?token=abc&utm_source=email', '/claims/confirm', null],
+  // AECI-2428 — the claim offer page carries an offer's token the same way.
+  ['/claims/offer?token=abc&utm_source=email', '/claims/offer', null],
   ['/notifications/mute?token=abc&utm_source=email', '/notifications/mute', null],
   ['/claims?token=abc', '/claims', null],
   ['/claim/abc?utm_source=x', '/claim/abc', null],

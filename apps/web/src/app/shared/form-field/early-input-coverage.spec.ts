@@ -53,6 +53,11 @@ const NON_CONSENT_BOXES: readonly { file: string; tag: string; why: string }[] =
     why: 'review update: also change my ratings',
   },
   {
+    file: 'admin/vendors/claim-offers-panel.html',
+    tag: 'parentAck()',
+    why: 'admin claim offer: I checked who should claim this company',
+  },
+  {
     file: 'admin/activity/activity-feed.html',
     tag: 'excludeInternal()',
     why: 'admin filter: hide internal traffic',

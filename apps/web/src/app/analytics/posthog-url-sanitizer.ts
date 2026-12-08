@@ -33,6 +33,14 @@ const SECRET_PARAM = 'token';
 /** The name prefix Signal Forms gives every field (`ng.form9.email`), AECI-1919. */
 const FORM_FIELD_PREFIX = 'ng.form';
 
+/**
+ * AECI-2428: parameters whose value is itself a same-site path, which can carry a
+ * token one level down. The claim offer's sign-in round trip is
+ * `/auth/login?return=%2Fclaims%2Foffer%3Ftoken%3D…`, and a first sign-in adds
+ * `/welcome?next=…`. Their values are cleaned the same way.
+ */
+const NESTED_PATH_PARAM = /^(return|next)$/;
+
 function isSecretKey(key: string): boolean {
   return key === SECRET_PARAM || key.toLowerCase().startsWith(FORM_FIELD_PREFIX);
 }
@@ -63,9 +71,24 @@ function decodeKey(rawKey: string): string {
   }
 }
 
+/** A `return` or `next` pair with the token stripped from the path it holds, or the
+ *  pair unchanged. */
+function cleanNestedPair(pair: string, key: string): string {
+  const eq = pair.indexOf('=');
+  if (eq === -1 || !NESTED_PATH_PARAM.test(key)) return pair;
+  try {
+    const value = decodeURIComponent(pair.slice(eq + 1));
+    const cleaned = stripSecretParams(value);
+    return cleaned === value ? pair : `${pair.slice(0, eq)}=${encodeURIComponent(cleaned)}`;
+  } catch {
+    return pair;
+  }
+}
+
 /**
- * Returns `url` with every `token` and `ng.form*` query parameter removed.
- * Returns the input unchanged when it has no query or no such parameter.
+ * Returns `url` with every `token` and `ng.form*` query parameter removed, also from
+ * the path a `return` or `next` parameter holds. Returns the input unchanged when it
+ * has no query or no such parameter.
  */
 export function stripSecretParams(url: string): string {
   const hashAt = url.indexOf('#');
@@ -77,13 +100,13 @@ export function stripSecretParams(url: string): string {
 
   const base = beforeHash.slice(0, queryAt);
   const pairs = beforeHash.slice(queryAt + 1).split('&');
-  const kept = pairs.filter((pair) => {
+  const kept = pairs.flatMap((pair) => {
     const eq = pair.indexOf('=');
-    const rawKey = eq === -1 ? pair : pair.slice(0, eq);
-    return !isSecretKey(decodeKey(rawKey));
+    const key = decodeKey(eq === -1 ? pair : pair.slice(0, eq));
+    return isSecretKey(key) ? [] : [cleanNestedPair(pair, key)];
   });
 
-  if (kept.length === pairs.length) return url;
+  if (kept.join('&') === pairs.join('&')) return url;
   const query = kept.join('&');
   return `${base}${query ? `?${query}` : ''}${hash}`;
 }

@@ -5135,10 +5135,11 @@ export function sendCronJobFailedAlert(
   });
 }
 
-/** The four paths that grant a vendor seat (AECI-2405), as the alert names them. */
+/** The paths that grant a vendor seat (AECI-2405, AECI-2428), as the alert names them. */
 const SEAT_GRANT_PATH_LABELS: Record<string, string> = {
   invite_accept: 'Invite accepted by the account itself',
   claim_grant: 'Claim approved by an operator',
+  claim_offer: 'Claim approved on submit by a claim offer',
   admin_provision: 'Seat added by an operator',
   seat_unban: 'Seat holder unbanned by an operator',
 };
