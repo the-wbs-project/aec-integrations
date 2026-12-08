@@ -1053,7 +1053,7 @@ One route serves both tables and both kinds of owner.
 
 **After commit.** The by-id Algolia sync of the row, the products and their vendors, behind `dispatchHook` (`syncOwnerWriteSearch`). Purge `pair:` for the old and the new pair, the `product:` tag of each product named, the connector's `product:` tag on a delivered row, the platform and sibling tags §14.12 names when a module is involved, `vendor:{owner}`, `index:products`, `taxonomy` and `sitemap`. Queue the old and new pair URLs and the product URLs for re-crawl, on the create's entitlement rule (§4.7.1). Send the ownership record for every owned vendor the audit rows touch, reason `vendor_edit`, the owner's `deliveredPairs[]` included (`REVIEW_APP_PROMOTE_API.md` §4d).
 
-**Freshness.** The `updated_at` bump moves the endpoint vendors' `integrations` cursor and the owner's owned-rows cursor (`STAGE_2_REALTIME_SPEC.md` §2.2). A company that left the row does not reliably see the change on its `integrations` cursor (AECI-2448 finding). `ownedEndpointJoin` no longer matches the row, so its cursor moves only when the row held that company's latest `updated_at`. Its `notifications` cursor does move, on the `integration_move` ledger row. That notice is its signal on a direct row and on a pair, as for a pair retire (§4.6.2). The portal feed does not render the `integration_move` kind yet. That is open after AECI-2448.
+**Freshness.** The `updated_at` bump moves the endpoint vendors' `integrations` cursor and the owner's owned-rows cursor (`STAGE_2_REALTIME_SPEC.md` §2.2). A company that left the row does not reliably see the change on its `integrations` cursor (AECI-2448 finding). `ownedEndpointJoin` no longer matches the row, so its cursor moves only when the row held that company's latest `updated_at`. Its `notifications` cursor does move, on the `integration_move` ledger row. That notice is its signal on a direct row and on a pair, as for a pair retire (§4.6.2). The portal feed renders the `integration_move` kind since AECI-2453: a title from the recipient's seat (the product it left, joined or kept, or "AEC Integrations moved" on the AECi move) and a note naming what of the recipient's own the move cleared. A change request the move closed reads "Your change request was closed because this integration moved to another product" (`metadata.cause = 'integration_moved'`).
 
 Wire shape and error table: `API_CONTRACTS.md` §6.14. The batch builder is shared with §4.9.9.
 
@@ -1119,6 +1119,8 @@ The admin contract is written into `ADMIN_PANEL_SPEC.md` by the build issue. The
 - **Plain words** (§6.17.8). The screen says "confirmed" and "the company that makes the other product". It never says attestation, lane, claim, pair key or endpoint.
 - **Accessibility** (§6.17.9). The dialog traps focus, each step change is announced through one live region, and focus returns to the trigger on close.
 - **Same behavior.** The dialog uses the confirm pattern the page's other dialogs use. A difference goes to Chris (`DESIGN.md` "The Same-Behavior Rule").
+
+> _As built 2026-12-08 (AECI-2453)._ The opener is a bordered Settings panel, "Move it to another product", with a secondary "Change product" button (`integration-move-panel.ts`), shown to the owner of a live row on both pages. The dialog (`integration-move-dialog.ts`) is a title-first `alertdialog` with the claim dialog's paging: "Step n of 4 · name" over a progress bar, Back and Continue, and focus on each step's heading. Its sentences come from `integration-move-model.ts`, which reads only the server's `lane`, `reason`, `status` and `outcome`. "Move it" is primary on lane 1 and danger on lane 2, since lane 2 clears answers that cannot be given back (`DESIGN.md` danger rule). An owner whose own product is the side being changed is offered only its own products in the search (§4.9.2). The dialog owns one `role="status"` region for step changes, because the CDK hides the portal's live region while a modal is open. The result is announced through the portal's region after close. The status check names the module page's "Through {platform}" group when the read's `module_through` is set (§4.9.5). "Move another" restarts the dialog in place with the same side and new product. The dev preview opens it with `?move=<integration id>`.
 
 #### 4.9.11 The review app
 
@@ -2946,6 +2948,8 @@ Retire and restore, from §4.6, rendered as one panel with the default edge: a s
 | Anyone else                                 | "Only the owner can retire an integration. If it is no longer offered, request a correction and say so."                                                                                                                                                                                                                                                                                                                  |
 
 A connector-powered row follows §4.6.3: the owner sees Retire and Restore as on any row. Writes are pessimistic and announced through the one live region.
+
+Above Retire, the owner of a live row also sees "Move it to another product" and a secondary "Change product" button, which opens the wizard of §4.9.10 (AECI-2453). It is absent on a retired row and for a caller that is not the owner.
 
 #### 6.17.8 Plain-language copy (all sub-issues)
 

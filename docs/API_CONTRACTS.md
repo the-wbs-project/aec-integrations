@@ -10445,6 +10445,7 @@ export const VendorContestNotificationSchema = z.object({   // AECI-1008
   integration_id: z.string().uuid(),
   integration_name: z.string().nullable(),
   field: z.string(),
+  cause: z.enum(['integration_moved']).nullable().optional(), // AECI-2453: set on a closed_by_move the integration move closed
   pair_path: z.string().nullable(),
   created_at: z.string(),
 });
@@ -12143,7 +12144,7 @@ export const IntegrationMoveCheckResponseSchema = z.object({
 
 **`reason`.** `retired`, `vetoed`, `destination_vetoed`, `duplicate` (lane 5), `connector_delivered`, `not_owner` (lane 4), `company_change` (lane 3), `items_cleared` (lane 2). Lane 1 has none. The table runs in §4.9.4's order and the first match decides.
 
-**`status`.** The row's facts are always present: `anchor` (`integration` or `evidenced_pair`), `delivery` (`direct`, `sync_service` or `other_connector`), `caller_role` (`owner` or `endpoint`), `products.a` and `products.b`, `connector`, `owner`, `claimed`, `claim_and_move`, `retired`, `vetoed`, `data_flows`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads` and `promote_writable`. The move's facts are `null` when no move is named: `from_product_id`, `to_product_id`, `to_product`, `same_company`, `in_family`, `changed_side_links`, `duplicates`, `destination_vetoed` and `frame_reversed`. Each duplicate is `{ id, anchor, claimed, retired, retired_by }`.
+**`status`.** The row's facts are always present: `anchor` (`integration` or `evidenced_pair`), `delivery` (`direct`, `sync_service` or `other_connector`), `caller_role` (`owner` or `endpoint`), `products.a` and `products.b`, `connector`, `owner`, `claimed`, `claim_and_move`, `retired`, `vetoed`, `data_flows`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads` and `promote_writable`. The move's facts are `null` when no move is named: `from_product_id`, `to_product_id`, `to_product`, `same_company`, `in_family`, `changed_side_links`, `duplicates`, `destination_vetoed`, `frame_reversed` and `module_through`. Each duplicate is `{ id, anchor, claimed, retired, retired_by }`. `module_through` (AECI-2453, §4.9.5) is `{ module, platform }` on a move from a module to its own platform when the row has a data flow of a type the module holds and the platform does not, and the unchanged product is not itself on that platform. The module's page can then still list the row in its "Through {platform}" group. It is `null` on every other move, and defaults to `null` for deploy skew.
 
 **`outcome`.** Three lists of `{ item, count }`. `item` is one of `record`, `data_flows`, `owner_confirmations`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads`, `unchanged_side_links`, `changed_side_links`, `hides_and_locks` and `pair_address`. `count` is `null` for an item that is not counted. An item with nothing in it is left out. `pair_address` is always in `rekeyed`: the old pair page sends readers to the new one.
 
@@ -12218,6 +12219,8 @@ export const MoveIntegrationResponseSchema = z.object({
 **The audit row.** `integration.endpoint_moved`, entity `integration` or `connector_evidenced_pair`, the seat as actor. `before_state` and `after_state` carry `productIds` and `productSlugs`, each sorted. `metadata` has `source: 'vendor-portal'`, `vendorId`, `lane`, `fromProductId`, `toProductId`, `sameCompany`, `inFamily`, `frameReversed`, `confirmationsReset`, and `claimAndMove`, `connectorPowered` and `anchor` when they apply.
 
 **The notice.** `metadata` names the recipient's `role` (`left`, `joined` or `unchanged`), `fromProduct`, `toProduct`, `unchangedProduct`, and `kept`, `cleared` and `rekeyed` counts of that vendor's own confirmations, contests, reports and links. A closed field contest also sends the contest's `closed_by_move` notice, with `metadata.cause = 'integration_moved'`. A closed report has no notice of its own: the move notice counts it.
+
+**In the feed (AECI-2453).** `GET /api/vendor/notifications` maps each move notice to `VendorIntegrationMoveNotificationSchema` (`packages/shared/src/api/integration-move.ts`): `kind: 'integration_move'`, `id`, `integration_id`, `integration_name`, `owner_name`, `role`, `from_product`, `to_product`, `unchanged_product`, `cleared` (`{ confirmations, contests, reports, links }`), `by_aeci` (`metadata.source === 'admin'`) and `pair_path`. A row whose metadata does not parse is skipped. The contest notice carries `cause: 'integration_moved'` on a `closed_by_move` the move closed.
 
 **After commit.** The by-id Algolia sync of the row, the three products, the connector and the owner, behind `dispatchHook`. Purge both `pair:` tags, `product:` for the three products, the connector on a delivered row and each module's platform and siblings (`extensionHostSlugs`), `vendor:{owner}`, `index:products`, `taxonomy` and `sitemap` (which marks the sitemap dirty). Both pair URLs and the product URLs are queued for re-crawl when `vendorRecrawlEnabled`. The ownership record is re-sent, reason `vendor_edit`, for every owned vendor of the new pair, the owner's `deliveredPairs[]` included, and every owned vendor of the product left.
 

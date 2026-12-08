@@ -34,7 +34,7 @@ import {
   type IntegrationMoveProduct,
   type IntegrationMoveReason,
 } from '@aeci/shared';
-import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, notInArray, or, type SQLWrapper } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import {
@@ -45,6 +45,7 @@ import {
   integrationFieldChallenges,
   integrations,
   integrationVendorLinks,
+  productDataObjects,
   productExtensions,
   products,
   productVendors,
@@ -197,6 +198,16 @@ export interface IntegrationMoveFacts {
   readonly destinationVetoed: boolean;
   readonly frameReversed: boolean;
   readonly toProduct: IntegrationMoveProduct;
+  /**
+   * A move from a module to its own platform, on a row with a data flow of data the
+   * module holds (§4.9.5, `STAGE_1_5_SPEC.md` §14.8): the module page can still list
+   * the row in its "Through {platform}" group. `null` on every other move. The wizard
+   * says so on its outcome step.
+   */
+  readonly moduleThrough: {
+    readonly module: IntegrationMoveProduct;
+    readonly platform: IntegrationMoveProduct;
+  } | null;
 }
 
 /** What {@link checkIntegrationMove} returns. */
@@ -474,6 +485,57 @@ async function inPlatformFamily(db: Db, fromId: string, toId: string): Promise<b
   return fromHost === toId || toHost === fromId || (fromHost !== undefined && fromHost === toHost);
 }
 
+/**
+ * §4.9.5 "The module page still shows the row": true when the move takes a module's
+ * row to that module's own platform, the unchanged product is outside the family
+ * (§14.8 ruling 13), and one of the row's data flows is of data in the module's
+ * effective list (its own list less the platform's, §14.5). The public lane also
+ * applies the public-claim and hide rules (`matchPlatformSharedRows`), so the wizard
+ * says the module page CAN list it, never that it will.
+ */
+async function moduleThroughNote(
+  db: Db,
+  move: {
+    fromProductId: string;
+    toProductId: string;
+    unchangedProductId: string;
+    hasFlows: boolean;
+    flowDataObjects: SQLWrapper;
+  },
+): Promise<boolean> {
+  if (!move.hasFlows) return false;
+  const hosts = await db
+    .select({ productId: productExtensions.productId, hostId: productExtensions.hostProductId })
+    .from(productExtensions)
+    .where(
+      and(
+        eq(productExtensions.kind, 'module'),
+        inArray(productExtensions.productId, [move.fromProductId, move.unchangedProductId]),
+      ),
+    );
+  const host = new Map(hosts.map((r) => [r.productId, r.hostId]));
+  if (host.get(move.fromProductId) !== move.toProductId) return false;
+  if (host.get(move.unchangedProductId) === move.toProductId) return false;
+  const held = await db
+    .select({ id: productDataObjects.dataObjectId })
+    .from(productDataObjects)
+    .where(
+      and(
+        eq(productDataObjects.productId, move.fromProductId),
+        inArray(productDataObjects.dataObjectId, move.flowDataObjects),
+        notInArray(
+          productDataObjects.dataObjectId,
+          db
+            .select({ id: productDataObjects.dataObjectId })
+            .from(productDataObjects)
+            .where(eq(productDataObjects.productId, move.toProductId)),
+        ),
+      ),
+    )
+    .limit(1);
+  return held.length > 0;
+}
+
 function badMove(message: string): ApiError {
   return new ApiError(400, ApiErrorCode.VALIDATION_FAILED, message, { field: 'to_product_id' });
 }
@@ -732,6 +794,19 @@ export async function checkIntegrationMove(
   const sortedHolders = (pid: string) => [...(holders.get(pid) ?? new Set<string>())].sort();
 
   const inFamily = await inPlatformFamily(db, fromProductId, toProductId);
+  const moduleThrough = inFamily
+    ? await moduleThroughNote(db, {
+        fromProductId,
+        toProductId,
+        unchangedProductId,
+        hasFlows: claimRows.length > 0,
+        // A subquery, not the id list, for the same bind limit as `rowClaims`.
+        flowDataObjects: db
+          .select({ id: claims.dataObjectId })
+          .from(claims)
+          .where(anchorClaimWhere),
+      })
+    : false;
 
   let changedSideLinks: MoveLink[] = [];
   let unchangedSideLinkCount = 0;
@@ -849,6 +924,9 @@ export async function checkIntegrationMove(
     destinationVetoed,
     frameReversed,
     toProduct: stripFacts(product(toProductId)),
+    moduleThrough: moduleThrough
+      ? { module: stripFacts(product(fromProductId)), platform: stripFacts(product(toProductId)) }
+      : null,
   };
 
   const leaving = new Set(leavingVendorIds);
@@ -940,6 +1018,7 @@ export function toMoveCheckResponse(check: IntegrationMoveCheck): IntegrationMov
       duplicates: move ? [...move.duplicates] : null,
       destination_vetoed: move?.destinationVetoed ?? null,
       frame_reversed: move?.frameReversed ?? null,
+      module_through: move?.moduleThrough ?? null,
     },
     outcome: check.outcome,
   };

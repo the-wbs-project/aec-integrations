@@ -132,6 +132,16 @@ export const IntegrationMoveStatusSchema = z.object({
   destination_vetoed: z.boolean().nullable(),
   /** The new pair reverses the A and B order of a pair row (§4.9.2). */
   frame_reversed: z.boolean().nullable(),
+  /**
+   * AECI-2453 (§4.9.5): a move from a module to its own platform, on a row with a
+   * data flow of data the module holds. The module page can still list the row in
+   * its "Through {platform}" group, and the wizard says so. `null` on every other
+   * move, and when no move is named. Defaulted for deploy skew.
+   */
+  module_through: z
+    .object({ module: IntegrationMoveProductSchema, platform: IntegrationMoveProductSchema })
+    .nullable()
+    .default(null),
 });
 export type IntegrationMoveStatus = z.infer<typeof IntegrationMoveStatusSchema>;
 
@@ -218,3 +228,46 @@ export const MoveIntegrationResponseSchema = z.object({
   outcome: IntegrationMoveOutcomeSchema,
 });
 export type MoveIntegrationResponse = z.infer<typeof MoveIntegrationResponseSchema>;
+
+// ─── The move notice (AECI-2453) ─────────────────────────────────────────────
+
+/** What one vendor of the three products kept, lost or had re-keyed. Counts only. */
+export const IntegrationMoveNoticeCountsSchema = z.object({
+  confirmations: z.number().int().nonnegative(),
+  contests: z.number().int().nonnegative(),
+  reports: z.number().int().nonnegative(),
+  links: z.number().int().nonnegative(),
+});
+export type IntegrationMoveNoticeCounts = z.infer<typeof IntegrationMoveNoticeCountsSchema>;
+
+/**
+ * An integration on one of this vendor's products moved to another product
+ * (`kind: 'integration_move'` on `GET /api/vendor/notifications`, registry id
+ * `portal-integration-move`, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.7).
+ *
+ * Written in the move's batch, one row per vendor of the product left, the product
+ * joined and the unchanged product, the owner excepted. A snapshot: names as they
+ * were at the time. `role` says which of the three products the recipient holds.
+ */
+export const VendorIntegrationMoveNotificationSchema = z.object({
+  kind: z.literal('integration_move'),
+  /** The `audit_log` row id. */
+  id: z.string().uuid(),
+  integration_id: z.string().uuid(),
+  integration_name: z.string().nullable(),
+  owner_name: z.string().nullable(),
+  role: z.enum(['left', 'joined', 'unchanged']),
+  from_product: IntegrationMoveProductSchema,
+  to_product: IntegrationMoveProductSchema,
+  unchanged_product: IntegrationMoveProductSchema,
+  /** What of the recipient's own the move cleared. */
+  cleared: IntegrationMoveNoticeCountsSchema,
+  /** AECI-1159's rule: the AECi move (AECI-2452) names AEC Integrations. */
+  by_aeci: z.boolean().default(false),
+  /** The new public pair page. */
+  pair_path: z.string().nullable(),
+  created_at: z.string(),
+});
+export type VendorIntegrationMoveNotification = z.infer<
+  typeof VendorIntegrationMoveNotificationSchema
+>;
