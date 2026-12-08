@@ -325,6 +325,8 @@ describe('SeoTrendPanel', () => {
       return respond();
     });
     expect(text(el.querySelector('[role="alert"]'))).toContain("We couldn't load the weekly trend");
+    // AECI-2072: the admin load-failure panel.
+    expect(el.querySelector('[role="alert"]')?.classList.contains('rounded-panel')).toBe(true);
     expect(el.querySelector('table')).toBeNull();
 
     fail = false;

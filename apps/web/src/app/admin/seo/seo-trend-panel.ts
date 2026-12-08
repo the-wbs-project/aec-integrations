@@ -86,7 +86,7 @@ type LaneKey = Exclude<keyof SeoTrendLanes, 'reindex_oldest_tier12_age_days'>;
  * a measurement (§5.24.1, §5.24.6).
  *
  * Fetches its own endpoint after render and fails on its own, with the
- * `/admin/system` error recipe, so a failed trend never blanks Panel 1.
+ * admin load-failure panel (AECI-2072), so a failed trend never blanks Panel 1.
  */
 @Component({
   selector: 'aec-seo-trend-panel',
