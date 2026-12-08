@@ -3,7 +3,7 @@ title: Requesting changes and appeals
 description: How to ask for a change to a detail on an integration your company does not own, what to do when one of yours is asked about, how to ask AEC Integrations to review an owner's decision, and what happens if we hide your listing or one of its details.
 section: vendors
 order: 9
-last_updated: December 7, 2026
+last_updated: December 8, 2026
 ---
 
 A change request is how a company asks to change one detail of an integration it does not own. An appeal is how it asks AEC Integrations to look again when the owner turns a request down. Both need a seat on your vendor account. Both work on the Free plan. So does an owner deciding a request, on any integration.
@@ -46,7 +46,22 @@ Updates about requests appear in the portal, so check the integration's page or 
 
 - **Accepted.** The proposed value replaces the one on record. When AEC Integrations accepts one on an integration nobody has claimed, the change usually arrives with the next catalog update.
 - **Declined.** The value on record stays. You see any note the decider added.
-- **Withdrawn.** You can withdraw your own open request at any time, from a confirmation step so it is not sent by accident. A request also closes as withdrawn if the integration is retired, and restoring it does not reopen the request. A request about **How you get it** closes as withdrawn if AEC Integrations finds the integration is delivered through a connector, because those integrations do not record how you get them. In both cases you get a notice in Messages saying why.
+- **Withdrawn.** You can withdraw your own open request at any time, from a confirmation step so it is not sent by accident. A request also closes as withdrawn if the integration is retired, and restoring it does not reopen the request. A request can also close as withdrawn when the integration moves to another product, as below. A request about **How you get it** closes as withdrawn if AEC Integrations finds the integration is delivered through a connector, because those integrations do not record how you get them. In both cases you get a notice in Messages saying why.
+
+## When an integration moves to another product
+
+The company that owns an integration can move it to another product. See [Move it to another product](/docs/vendors/owning-an-integration#move-it-to-another-product). What happens to an open request depends on who makes the new product.
+
+When the same companies make the old and the new product, every open change request stays open, with whoever was deciding it. On an integration a Sync Service delivers, open data flow reports stay open too.
+
+When the new product belongs to another company:
+
+- On an integration a company builds itself, the owner cannot move it on its own while the company leaving has a change request open on it. That move needs AEC Integrations. Your request stays open until it is decided.
+- On an integration a Sync Service delivers, the change requests and data flow reports that the company leaving sent close as withdrawn. That company is told in **Messages**. Requests and reports from the other company stay open.
+
+A move never ends a removal. An integration cannot be moved while a vendor's removal of it stands. See [For connector vendors](/docs/vendors/connector-vendors#a-sync-service-moves-an-integration-it-delivers).
+
+If an integration on your product is on the wrong product and your company does not own it, you cannot move it, and **Request a change** does not cover the products. Email [support@aecintegrations.com](mailto:support@aecintegrations.com) with a link to the integration.
 
 ## On an integration a Sync Service delivers
 
