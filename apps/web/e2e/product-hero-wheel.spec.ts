@@ -416,16 +416,13 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
   // on a narrow phone, one ring at 294). 360 and 430 are the widths where a server band and
   // a measured layout used to disagree.
   //
-  // The web fonts are blocked here, and that is the one thing excluded. When a web font
-  // arrives, every line of text on the page re-measures: the header nav, the hero name, the
-  // consent banner and the wheel's text alike, on a page with no wheel too. AECI-1892 keeps
-  // that swap still with size-matched fallback faces, but they fit most lines only within
-  // about 1.5%, and Linux CI had no serif face to match until AECI-2054 installed Noto Serif
-  // (seen at about 300ms in run 45347285193). That is the font-loading spec's subject. With
-  // no web font the text never swaps, so any shift left is layout: the server bands,
-  // hydration, the names space, the title row. Blocking the fonts also hides a line that
-  // breaks only in the web font. The next test holds the fonts instead and covers the
-  // wheel's title (AECI-2398).
+  // The web fonts load here, as for a visitor, so the swap is covered too. AECI-1892 keeps
+  // that swap still with size-matched fallback faces. Until AECI-2436 the test blocked the
+  // fonts: the Arial Bold face set every 600 label about 6% narrow, and the swap moved the
+  // header nav, the hero buttons and the block under them (0.0052 on hub-two at 1280px).
+  // One shift is allowed in the wheel: the title re-centring sideways when its name
+  // changes width in Source Serif 4, a few px. It must stay in the title and under the
+  // 0.002 the AECI-2398 test below allows it. A late wrap there scored 0.019.
   const SHIFT_SLUGS = [
     'fx-procore',
     LONG,
@@ -437,10 +434,15 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
     test(`no layout shift anywhere on the page at ${width}px`, async ({ page }) => {
       // Five page loads, each waiting for the network to settle.
       test.setTimeout(120_000);
-      await page.route(/\.woff2(\?|$)/, (route) => route.abort());
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript(() => {
-        type Entry = { t: number; value: number; sources: string[]; inWheel: boolean };
+        type Entry = {
+          t: number;
+          value: number;
+          sources: string[];
+          inWheel: boolean;
+          titleOnly: boolean;
+        };
         const w = window as unknown as { __entries: Entry[]; __hydratedAt: number | null };
         w.__entries = [];
         w.__hydratedAt = null;
@@ -471,6 +473,11 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
                 const el = n instanceof Element ? n : (n?.parentElement ?? null);
                 return !!el?.closest('.aec-wheel');
               }),
+              // Every wheel node it moved is in the title.
+              titleOnly: nodes.every((n) => {
+                const el = n instanceof Element ? n : (n?.parentElement ?? null);
+                return !el?.closest('.aec-wheel') || !!el.closest('.aec-wheel-title');
+              }),
             });
           }
         }).observe({ type: 'layout-shift', buffered: true });
@@ -482,7 +489,13 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
         await page.waitForTimeout(600);
         const { entries, hydratedAt } = await page.evaluate(() => {
           const w = window as unknown as {
-            __entries: { t: number; value: number; sources: string[]; inWheel: boolean }[];
+            __entries: {
+              t: number;
+              value: number;
+              sources: string[];
+              inWheel: boolean;
+              titleOnly: boolean;
+            }[];
             __hydratedAt: number | null;
           };
           return { entries: w.__entries, hydratedAt: w.__hydratedAt };
@@ -501,9 +514,14 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
         // first-paint hero text shift on narrow phones, seen on pages with no wheel too)
         // names the panel, not the wheel's nodes, and is reported, not failed here.
         expect(
-          entries.filter((e) => e.inWheel),
+          entries.filter((e) => e.inWheel && !e.titleOnly),
           `${slug}: ${describe(entries).join('; ')}`,
         ).toEqual([]);
+        // The font swap's sideways re-centre of the title, the one allowed wheel shift.
+        expect(
+          entries.filter((e) => e.inWheel).reduce((sum, e) => sum + e.value, 0),
+          `${slug} title re-centre: ${describe(entries).join('; ')}`,
+        ).toBeLessThan(0.002);
         test.info().annotations.push({
           type: 'layout-shift',
           description: `${width}px ${slug}: ${describe(entries).join('; ') || 'none'}`,
@@ -513,8 +531,8 @@ test.describe('product hero integrations wheel (AECI-2018)', () => {
     });
   }
 
-  // AECI-2398. The test above blocks the web fonts, so it never sees what happens when
-  // Source Serif 4 arrives. At 390px "All integrations" and its arrow fitted the title in
+  // AECI-2398. The test above loads the web fonts as they come, so it cannot pick the
+  // moment Source Serif 4 arrives. At 390px "All integrations" and its arrow fitted the title in
   // the fallback face and wrapped in Source Serif 4, about 2px wider than the room: the
   // title grew 26px and the stage under it moved (layout shift 0.019). Here the fonts are
   // held, not blocked, and released once the wheel is live, as on a slow phone.

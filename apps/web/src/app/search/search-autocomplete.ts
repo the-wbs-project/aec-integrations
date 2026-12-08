@@ -198,10 +198,11 @@ const DEFAULT_SEARCH_NAME = $localize`:@@app.search.autocomplete.landmark:Site s
         @if (shortcutHint(); as hint) {
           <!-- Decorative: the shortcut is announced once, through aria-keyshortcuts
                on the field. The cap has no fill (a second wash fails on contrast),
-               only a 1px edge. -->
+               only a 1px edge. A fixed width, 3px over "Ctrl /" in the web font (49px), so
+               the cap does not move when the font arrives (AECI-2006). -->
           <kbd
             aria-hidden="true"
-            class="aec-on-brand-keycap pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 rounded-mark border px-2 py-0.5 font-sans text-t-13 text-(--text-on-brand-secondary) transition-colors peer-hover:text-(--text-on-brand)"
+            class="aec-on-brand-keycap pointer-events-none absolute end-3 top-1/2 w-[3.25rem] -translate-y-1/2 rounded-mark border px-2 py-0.5 text-center font-sans text-t-13 text-(--text-on-brand-secondary) transition-colors peer-hover:text-(--text-on-brand)"
             >{{ hint }}</kbd
           >
         }

@@ -63,7 +63,12 @@ import { navigateToSearchQuery, navigateToSuggestion } from './search-submit';
 import { BAND_WRAP_CLASS } from '../shared/band-wrap';
 import { BrandLogo } from './brand-logo';
 import { BrowseMenu } from './browse-menu';
-import { HEADER_LINK, HEADER_LINK_ACTIVE, ON_FOREST_FOCUS_RING } from './header-link-classes';
+import {
+  HEADER_ITEM_WIDTH,
+  HEADER_LINK,
+  HEADER_LINK_ACTIVE,
+  ON_FOREST_FOCUS_RING,
+} from './header-link-classes';
 import { NavMenu } from './nav-menu';
 import { isSearchShortcut, SEARCH_SHORTCUT_ARIA } from './search-shortcut';
 import { UserMenu } from './user-menu';
@@ -101,7 +106,13 @@ import { UserMenu } from './user-menu';
         and 48px gutters, so the wordmark lines up with the bands and the footer.
       -->
       <div [class]="rowClass">
-        <aec-brand-logo tone="on-dark" [responsive]="true" />
+        <!-- min-h-11: the row is 44px tall (the toggle, the Sign-in button, the
+             search pill), and the wordmark is 28 to 32px. On a slow connection
+             the browser paints the wordmark before the rest of the row has
+             arrived, so the row grew to 44px under it and it moved down 8px
+             (AECI-2006). Holding the wordmark's box at 44px fixes the row's
+             height from the first paint. -->
+        <aec-brand-logo class="min-h-11" tone="on-dark" [responsive]="true" />
         <!--
           The search pill (AECI-1772, clash 29). It sits after the wordmark and
           takes the free width, up to 460px, so it is the one flexible part of the
@@ -141,7 +152,7 @@ import { UserMenu } from './user-menu';
             routerLink="/docs/trust/how-ranking-works"
             [routerLinkActive]="activeClass"
             ariaCurrentWhenActive="page"
-            [class]="linkClass"
+            [class]="howWeRankClass"
             [attr.data-label]="labels.howWeRank"
             >{{ labels.howWeRank }}</a
           >
@@ -149,7 +160,7 @@ import { UserMenu } from './user-menu';
             routerLink="/vendor-program"
             [routerLinkActive]="activeClass"
             ariaCurrentWhenActive="page"
-            [class]="linkClass"
+            [class]="forVendorsClass"
             [attr.data-label]="labels.forVendors"
             >{{ labels.forVendors }}</a
           >
@@ -220,7 +231,8 @@ export class SiteHeader {
   protected readonly rowClass = `${BAND_WRAP_CLASS} flex items-center gap-3 py-2.5 md:gap-8 md:py-4 lg:gap-4 xl:gap-8`;
   /** The pill's input id, and its label's `for`. Only the input carries it. */
   protected readonly searchInputId = 'header-search';
-  protected readonly linkClass = HEADER_LINK;
+  protected readonly howWeRankClass = `${HEADER_ITEM_WIDTH.howWeRank} ${HEADER_LINK}`;
+  protected readonly forVendorsClass = `${HEADER_ITEM_WIDTH.forVendors} ${HEADER_LINK}`;
   protected readonly activeClass = HEADER_LINK_ACTIVE;
   /** The header search field's one ring set: Bone, 3px at 3px, on Forest. */
   protected readonly focusRing = ON_FOREST_FOCUS_RING;
@@ -228,9 +240,9 @@ export class SiteHeader {
     howWeRank: $localize`:@@app.nav.howWeRank:How we rank`,
     forVendors: $localize`:@@app.nav.forVendors:For vendors`,
   };
-  /** The Bone main button at the header's compact width: 44px high, 16px sides. */
+  /** The Bone main button at the header's compact width: 44px high, a fixed width. */
   protected readonly signInClass =
-    'inline-flex min-h-11 shrink-0 items-center rounded-control bg-(--accent-warm) px-4 text-sm font-semibold whitespace-nowrap text-(--accent-primary) transition-colors hover:bg-(--surface-on-brand-hover) ' +
+    `${HEADER_ITEM_WIDTH.signIn} inline-flex min-h-11 shrink-0 items-center justify-center rounded-control bg-(--accent-warm) px-4 text-sm font-semibold whitespace-nowrap text-(--accent-primary) transition-colors hover:bg-(--surface-on-brand-hover) ` +
     ON_FOREST_FOCUS_RING;
 
   /**
