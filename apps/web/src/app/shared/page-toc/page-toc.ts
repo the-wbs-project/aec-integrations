@@ -11,7 +11,7 @@
  *   rail by tabbing into it (`:focus-within`). Open and closed are CSS only
  *   (`.aec-docs-toc` in `styles.css`).
  * - `variant="list"`, the default, on `/methodology` and `/legal/*`: the labels
- *   shown, in the wide column beside the article, whose 42rem or 70ch measure
+ *   shown, in the wide column beside the article, whose `--measure` width
  *   would otherwise leave the right half of a desktop screen empty. `--t-14`
  *   `--text-secondary` links on a hairline start edge, the current one
  *   `--text-primary` at 600 with a 2px Forest bar on that edge. A visible
@@ -62,7 +62,7 @@ import { injectInPageHrefFor } from '../in-page-href';
 /**
  * The body row of a reading page from `lg`: the article at its own measure in the
  * first column, the list in the second. The article sets its own `max-w`; the
- * first track is `auto` so a 42rem and a 70ch article both fit it.
+ * first track is `auto` so an article at `--measure` fits it.
  */
 export const PROSE_PAGE_GRID_CLASS =
   'lg:grid lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-x-16 xl:gap-x-24';

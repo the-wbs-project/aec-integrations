@@ -89,14 +89,14 @@ describe('LegalPage', () => {
     expect(bands[0].querySelector('h1')).not.toBeNull();
     const article = host.querySelector('article.aec-prose');
     // rem, not ch: a ch measure re-wraps when the web font swaps in.
-    expect(article?.classList).toContain('max-w-[42rem]');
+    expect(article?.classList).toContain('max-w-measure');
     expect(article?.className).not.toMatch(/\dch\]/);
     expect(article?.parentElement?.classList).toContain('max-w-[1328px]');
     // The h1 is the Headline role: no size utility the unlayered h1 rule would kill.
     expect(host.querySelector('h1')?.className).not.toMatch(/text-\d?xl|font-normal/);
   });
 
-  // AECI-1720 layout pass: the article keeps its 42rem, and from lg the "On this
+  // AECI-1720 layout pass: the article keeps `--measure`, and from lg the "On this
   // page" list fills the column beside it. Its words are the page's own h2s.
   it('lists the page headings beside the article and gives each a stable id', () => {
     const { host } = render('terms');

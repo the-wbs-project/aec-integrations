@@ -30,7 +30,7 @@
  *   4. White, after a hairline: "Who it's for" and "Start exploring".
  *
  * Each section row puts its heading left and its content right from `lg`, the
- * home argument band's 5:7 split, so the prose keeps its 70ch measure without a
+ * home argument band's 5:7 split, so the prose keeps the `--measure` width without a
  * blank right half. Section headings take the Section role (`--t-36`) on an inner
  * span. The onward links are standalone links (DESIGN.md "The Link Treatment
  * Rule"). The words, the headings and the section order are unchanged.
@@ -53,7 +53,7 @@ import { BoneBand } from '../shared/bone-band/bone-band';
     <div class="bg-(--surface-base) text-(--text-primary)">
       <!-- 1. Hero: the page's one Bone band. -->
       <aec-bone-band>
-        <div class="max-w-[70ch]">
+        <div class="max-w-measure">
           <p class="aec-overline text-(--text-secondary)" i18n="@@app.about.eyebrow">About</p>
           <h1 class="mt-4 text-(--text-primary)" i18n="@@app.about.headline">
             The directory AEC teams couldn't find anywhere else
@@ -101,7 +101,7 @@ import { BoneBand } from '../shared/bone-band/bone-band';
                   >How we're different</span
                 >
               </h2>
-              <ul class="flex max-w-[70ch] flex-col gap-8">
+              <ul class="flex max-w-measure flex-col gap-8">
                 <li>
                   <h3 class="text-(--text-primary)" i18n="@@app.about.different.taxonomy.title">
                     AEC-native taxonomy
@@ -176,7 +176,7 @@ import { BoneBand } from '../shared/bone-band/bone-band';
               <h2 class="text-(--text-primary)">
                 <span [class]="sectionTitle" i18n="@@app.about.next.heading">Start exploring</span>
               </h2>
-              <div class="max-w-[70ch]">
+              <div class="max-w-measure">
                 <p
                   class="text-t-16 leading-relaxed text-(--text-secondary)"
                   i18n="@@app.about.next.body"
@@ -223,7 +223,7 @@ export class AboutPage {
 
   /** Section prose at the Body role, capped at the reading measure. */
   protected readonly prose =
-    'grid max-w-[70ch] gap-4 text-t-16 leading-relaxed text-(--text-secondary)';
+    'grid max-w-measure gap-4 text-t-16 leading-relaxed text-(--text-secondary)';
 
   /** The body under each "How we're different" item. */
   protected readonly itemBody = 'mt-2 text-t-16 leading-relaxed text-(--text-secondary)';

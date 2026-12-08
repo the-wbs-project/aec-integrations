@@ -25,7 +25,7 @@
  * **Layout (AECI-1801, the `/about` recipe of AECI-1800).** Three bands on the
  * 1328px page wrap (`BAND_WRAP_CLASS`): the hero on `aec-bone-band`, the page's
  * one Bone band, with the h1 at the Headline role (the global h1 size); a white
- * band whose one section is its heading over its prose at the 70ch measure (the
+ * band whose one section is its heading over its prose at the `--measure` width (the
  * 5:7 split left a short heading about 200px from its text, so the AECI-1720
  * layout pass stacked them); and the signup on its white ground (`ground="white"`), so the
  * page no longer carries a second Bone band. The words and their order are
@@ -46,7 +46,7 @@ import { MailingListSignup } from '../shared/mailing-list-signup/mailing-list-si
     <div class="bg-(--surface-base) text-(--text-primary)">
       <!-- 1. Hero: the page's one Bone band, as on /about. -->
       <aec-bone-band>
-        <div class="max-w-[70ch]">
+        <div class="max-w-measure">
           <p class="aec-overline text-(--text-secondary)" i18n="@@app.roadmap.eyebrow">Roadmap</p>
           <h1 class="mt-4 text-(--text-primary)" i18n="@@app.roadmap.headline">
             What we're building next
@@ -74,7 +74,7 @@ import { MailingListSignup } from '../shared/mailing-list-signup/mailing-list-si
               >
             </h2>
             <p
-              class="max-w-[70ch] text-t-16 leading-relaxed text-(--text-secondary)"
+              class="max-w-measure text-t-16 leading-relaxed text-(--text-secondary)"
               i18n="@@app.roadmap.meantime.body"
             >
               The directory grows every week as we add new products, integrations, and reviews. Add
@@ -97,10 +97,10 @@ export class RoadmapPage {
   protected readonly wrap = BAND_WRAP_CLASS;
 
   /**
-   * The one section: the heading over its prose, both at the 70ch measure. Two
+   * The one section: the heading over its prose, both at the `--measure` width. Two
    * lines of prose are too short for `/about`'s heading-left split.
    */
-  protected readonly block = 'grid max-w-[70ch] gap-6';
+  protected readonly block = 'grid max-w-measure gap-6';
 
   /** The Section role on an inner span, so the unlayered h2 rule cannot beat it. */
   protected readonly sectionTitle = 'block text-t-36 leading-[1.1] tracking-[-0.02em]';

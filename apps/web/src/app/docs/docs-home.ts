@@ -59,7 +59,7 @@ const AUDIENCES: readonly Omit<AudienceGroup, 'sections'>[] = [
          intro and the summaries. From lg both lists run two columns. -->
     <div class="px-4 pt-8 pb-16 md:px-6 lg:px-8 lg:pt-12" data-testid="page-canvas">
       <div class="mx-auto max-w-6xl">
-        <header class="max-w-[42rem]">
+        <header class="max-w-measure">
           <h1 class="aec-docs-title text-(--text-primary)" i18n="@@app.docs.home.heading">
             Help center
           </h1>

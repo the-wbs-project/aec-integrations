@@ -331,7 +331,7 @@ test.describe('the current Vendor Terms at their own address (AECI-1610)', () =>
 });
 
 // AECI-1720 layout pass: from lg an "On this page" list of the page's own h2s fills
-// the column beside the 42rem article. The article keeps its measure, and a link
+// the column beside the article at `--measure`. The article keeps its measure, and a link
 // jumps in place to the heading's id.
 test.describe('/legal "On this page" (AECI-1720)', () => {
   test('lists the h2s beside the article and jumps in place', async ({ page }) => {
@@ -344,7 +344,7 @@ test.describe('/legal "On this page" (AECI-1720)', () => {
     await expect(toc.getByRole('link')).toHaveText(h2s.map((t) => t.trim()));
     const a = (await article.boundingBox())!;
     const t = (await toc.boundingBox())!;
-    expect(a.width).toBeLessThanOrEqual(42 * 16 + 1);
+    expect(a.width).toBeLessThanOrEqual(33 * 16 + 1);
     expect(t.x).toBeGreaterThan(a.x + a.width);
     // The host owns the click listener (highlight only); wait for it to hydrate.
     await untilHydrated(page.locator('aec-page-toc'));
