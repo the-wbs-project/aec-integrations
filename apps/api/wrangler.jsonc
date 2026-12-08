@@ -227,6 +227,9 @@
   // unbound (local dev) the producers no-op, which is expected. See
   // docs/adr/0020-workers-cache-and-queue-purge.md and docs/CACHE_STRATEGY.md §5.
   "workers_dev": false,
+  // AECI-2424: no per-version preview URL either, so no workers.dev host reaches
+  // this Worker. wrangler-public-hosts.spec.ts pins all four blocks.
+  "preview_urls": false,
   // Placement (AECI-839): ON in `env.production` only. Kept by ruling on 2026-11-02
   // unless evidence shows the location is wrong (docs/runbooks/alerts.md step 0b).
   // The production D1 primary is in ENAM since 2026-10-05. Read replication is on,
@@ -509,6 +512,7 @@
       // AECI-2336: the `temporal` flag, as at the top level.
       "compatibility_flags": ["temporal"],
       "workers_dev": false,
+      "preview_urls": false,
       // AECI-2259 (ADR 0060, accepted 2026-12-01): Workers Cache on the `CachedReads`
       // entrypoint. The default entrypoint stays uncached: it handles every write and
       // forwards the two URL-only public reads (`lib/api-cache.ts`). Same block in the
@@ -883,6 +887,7 @@
         "CachedReads": { "type": "worker", "cache": { "enabled": true } },
       },
       "workers_dev": false,
+      "preview_urls": false,
       // The public showcase tier. Shares the single Supabase auth project (ADR 0017)
       // and the prod zone, but has its OWN D1, KV, queues and Algolia (`demo_*`)
       // index set.
@@ -1225,6 +1230,7 @@
         "CachedReads": { "type": "worker", "cache": { "enabled": true } },
       },
       "workers_dev": false,
+      "preview_urls": false,
       // AECI-839: run near the ENAM D1 primary, not the visitor's colo.
       "placement": { "region": "aws:us-east-1" },
       "vars": {

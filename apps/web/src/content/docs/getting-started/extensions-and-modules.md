@@ -40,6 +40,9 @@ On a module's page, the Integrations section can have a group titled "Through" a
 
 **Connector products.** Some integrations are recorded between the platform and a connector product: a tool that links the platform to other software. They follow the same rule. When one moves a type of data the module holds, it is listed under "Through" the platform, and the connector product is the other product on its row.
 
+**Integrations a connector delivers.** Some integrations between the platform and another product are delivered by a connector product, such as a Sync Service. On the platform's page they are grouped under "Via" and the connector's name. They follow the same rule. In a "Through" group they come after the other rows, in their own "Via" group for each connector, ordered as the "Via" groups of the Integrations section are. Each "Via" group names its connector and links its page.
+
+
 **The data a module holds.** Each module has a list of the types of data it keeps for its users. Its page shows the list as "Data it holds", in the "Part of" box. Some data belongs to the whole platform, such as projects or the company directory. Every module shares it, so it is left off each module's list. The "Part of" box names that data in one line and links the platform's integrations.
 
 We set each list when we link a module. Once the product's vendor has claimed it, the vendor can change the list. The page's "About this listing" panel then says "Data it holds: Maintained by", the vendor's name and the date it last changed the list.
@@ -52,6 +55,8 @@ We can also correct the list ourselves. The vendor then cannot edit it, and the 
 
 **Rows recorded on another module.** A row can also come from another module of the same platform. That row says "On" and the other module's name, because the group's title names only the platform.
 
+**An example with a connector.** Rivets Sync's integration between QuickBooks Online and Procore Project Financials is recorded on Procore Project Financials. It moves Time & Labor, which Procore Resource Management holds. So the Procore Resource Management page lists it in the "Through Procore" group, under "Via Rivets Sync". Its row says "On Procore Project Financials" and opens the page for Procore Project Financials and QuickBooks Online.
+
 **Each row opens the integration's own page:** the page for the two products the integration is recorded between. There is no separate page for the module and the other product.
 
 The filters in the Integrations section narrow this group as they narrow the others.
@@ -62,8 +67,7 @@ A platform's page can list integrations that none of its modules shows. These ar
 
 - **The data does not match.** An integration appears only when it moves a type of data the module holds. An integration with no types of data listed never appears. A type of data does not count when the company that makes either product at the integration's ends says it is not accurate, and neither company has confirmed it.
 - **It moves only shared data.** An integration that moves only the data every module shares stays on the platform's page.
-- **It is grouped under "Via" a connector on the platform's page.** Those integrations are between the platform and another product, delivered by a connector product. They are not listed under "Through".
-- **The module has its own integration with that product.** Then the module's page shows only its own integration.
+- **The module has its own integration with that product.** Then the module's page shows only its own integration. For an integration a connector delivers, this applies only when the module's own integration with that product runs through the same connector. The module's own direct integration with that product, or one through a different connector, does not hide it.
 - **The other product is in the same family.** An integration between a module and its platform, or between two modules of one platform, is never listed under "Through". An integration between two modules is an ordinary integration, on both modules' pages.
 
 Some integrations are off the public site, so they appear on neither page:

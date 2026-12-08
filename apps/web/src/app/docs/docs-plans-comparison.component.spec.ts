@@ -31,7 +31,7 @@ const row = (label: string) => rows.find((entry) => entry.label === label)!;
 describe('planComparisonGroups', () => {
   // The table must never promise what the API refuses.
   it('reads every capability row from the registry', () => {
-    // AECI-2433 (Plans 1.7): the row names the data a product holds, `product.listing.edit`.
+    // AECI-2433 (Plans 1.8): the row names the data a product holds, `product.listing.edit`.
     expect(
       row(
         'Product description, summary, website, logo and categories, and the data a product holds when it is part of a platform or is the platform',
@@ -76,7 +76,7 @@ describe('planComparisonGroups', () => {
     });
     expect(row('Billing')).toMatchObject({
       free: 'Nothing to pay',
-      // AECI-2433 (Plans 1.7): card payment is offered where it is open for the company.
+      // AECI-2433 (Plans 1.8): card payment is offered where it is open for the company.
       managed: 'By card where it is open for your company, monthly or yearly',
     });
   });

@@ -16,7 +16,11 @@ import type { Env } from '../env';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { buildAppWithHandler, fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import { stubPosthogIntake } from '../test/posthog-intake';
-import { createLinearWebhookHandler } from './webhooks';
+import {
+  createLinearWebhookHandler,
+  LINEAR_WEBHOOK_MAX_BYTES,
+  LINEAR_WEBHOOK_MAX_SKEW_MS,
+} from './webhooks';
 
 const SECRET = 'whsec_test_linear_signing_secret';
 const ISSUE_ID = '11111111-1111-4111-8111-111111111111';
@@ -88,6 +92,7 @@ interface PayloadOpts {
   stateType?: string;
   stateName?: string;
   omitState?: boolean;
+  webhookTimestamp?: number;
 }
 
 function issuePayload(opts: PayloadOpts = {}): Rec {
@@ -106,7 +111,7 @@ function issuePayload(opts: PayloadOpts = {}): Rec {
     url: 'https://linear.app/acme/issue/AECI-1',
     createdAt: '2026-06-12T00:00:00.000Z',
     organizationId: 'org-1',
-    webhookTimestamp: 1_749_600_000_000,
+    webhookTimestamp: opts.webhookTimestamp ?? Date.now(),
   };
 }
 
@@ -168,6 +173,66 @@ describe('POST /api/webhooks/linear — HMAC verification', () => {
     const res = await post(issuePayload(), { environment: envNoSecret });
     expect(res.status).toBe(401);
     await expectNoWrites();
+  });
+});
+
+describe('POST /api/webhooks/linear — body cap and replay window (AECI-2417)', () => {
+  it('413s a declared body over the cap before checking the signature', async () => {
+    await seed();
+    const raw = JSON.stringify(issuePayload());
+    const init = webhookInit(raw, 'not-even-a-signature');
+    (init.headers as Record<string, string>)['content-length'] = String(
+      LINEAR_WEBHOOK_MAX_BYTES + 1,
+    );
+    const res = await app().request('/api/webhooks/linear', init, env, fakeExecutionContext());
+    expect(res.status).toBe(413);
+    await expectNoWrites();
+  });
+
+  it('413s a streamed body that runs past the cap', async () => {
+    await seed();
+    const raw = 'x'.repeat(LINEAR_WEBHOOK_MAX_BYTES + 1);
+    const res = await app().request(
+      '/api/webhooks/linear',
+      webhookInit(raw, sign(raw)),
+      env,
+      fakeExecutionContext(),
+    );
+    expect(res.status).toBe(413);
+    await expectNoWrites();
+  });
+
+  it('401s a signed delivery older than a minute, and writes nothing', async () => {
+    await seedCorrection();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const res = await post(
+      issuePayload({ webhookTimestamp: Date.now() - LINEAR_WEBHOOK_MAX_SKEW_MS - 5_000 }),
+    );
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('UNAUTHENTICATED');
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'webhooks.linear.stale' }),
+    );
+    await expectNoWrites();
+    warn.mockRestore();
+  });
+
+  it('401s a signed delivery dated more than a minute ahead', async () => {
+    await seedCorrection();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const res = await post(
+      issuePayload({ webhookTimestamp: Date.now() + LINEAR_WEBHOOK_MAX_SKEW_MS + 5_000 }),
+    );
+    expect(res.status).toBe(401);
+    await expectNoWrites();
+    vi.mocked(console.warn).mockRestore();
+  });
+
+  it('applies a delivery a few seconds old', async () => {
+    await seedCorrection();
+    const res = await post(issuePayload({ webhookTimestamp: Date.now() - 5_000 }));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Rec).applied).toBe(true);
   });
 });
 

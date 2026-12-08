@@ -4,8 +4,8 @@ description: What the Free and Managed plans give your company on AEC Integratio
 section: vendors
 order: 11
 cta: managed
-version: 1.7
-last_updated: December 7, 2026
+version: 1.8
+last_updated: December 8, 2026
 ---
 
 Your products may already be listed on AEC Integrations. Free lets you keep that listing accurate, including which data each of your integrations moves. Managed lets you tell the full story: how teams use each product and which trades and phases it serves.
@@ -97,7 +97,8 @@ Cancel monthly billing in **Manage billing in Stripe** on the Billing tab, or by
 
 We record this page as a dated version. A checkout or a granted subscription records the version current when you accepted.
 
-- [Version 1.7](/docs/vendors/plans/v1.7) (this version): recorded December 7, 2026. Adds the data a product holds to what every plan edits, on a product that is part of a platform and on the platform. Says how often we tell search engines about an update. Says that paying by card is offered where it is open for your company. Drops the line that called the details every plan edits the ones that feed search ranking.
+- [Version 1.8](/docs/vendors/plans/v1.8) (this version): recorded December 8, 2026. Adds the data a product holds to what every plan edits, on a product that is part of a platform and on the platform. Says how we send search-engine notices: once a day, held for 7 days after one is accepted, and not retried after 7 days. Says that paying by card is offered where it is open for your company. Drops the line that called the details every plan edits the ones that feed search ranking.
+- [Version 1.7](/docs/vendors/plans/v1.7): recorded December 7, 2026. The closing panel now says your text stays unless you remove it, because an owner seat removes it in the portal.
 - [Version 1.6](/docs/vendors/plans/v1.6): recorded November 26, 2026. Quotes the plan panel's new line: payment never changes the order in which products are listed or returned in search, or whether a review is published.
 - [Version 1.5](/docs/vendors/plans/v1.5): recorded November 26, 2026. Adds each product's summary, the one line under its name, to the fields every plan edits and to the text an owner can remove after a subscription ends.
 - [Version 1.4](/docs/vendors/plans/v1.4): recorded November 25, 2026. Says that a subscription already on a product that can no longer hold one keeps renewing there until it is released or ends.

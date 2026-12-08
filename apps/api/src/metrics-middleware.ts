@@ -32,8 +32,9 @@
  * **The slow-request timer (2026-11-03 stall).** The duration metric only exists once
  * a request ends, so a hung request reports nothing while it hangs, and a cancelled
  * one may never report. A timer fires at `SLOW_REQUEST_MS` instead: it logs
- * `api.request.slow` with the D1 calls still open, and counts
- * `aeci.api.request.slow`, which has no tags. The alert reads that count.
+ * `api.request.slow` with the route pattern and the D1 calls still open, and counts
+ * `aeci.api.request.slow`, which has no tags. The alert reads that count. It never
+ * logs the raw path (AECI-2416).
  */
 
 import type { Context, MiddlewareHandler } from 'hono';
@@ -45,12 +46,20 @@ import { logToPosthog, submitCount, submitDistribution } from './posthog';
 export const SLOW_REQUEST_MS = 10_000;
 export const SLOW_REQUEST_METRIC = 'aeci.api.request.slow';
 
+/**
+ * The matched route pattern, never the concrete path (AECI-2416). A path can carry
+ * a secret, such as the token in `/api/seat-invites/:token`, and anyone who reads
+ * the logs could use it. A request no route matched reports `*`.
+ */
+function routePattern(c: Context<{ Bindings: Env }>): string {
+  return c.req.routePath || '*';
+}
+
 function reportSlowRequest(c: Context<{ Bindings: Env }>, start: number): void {
   try {
     const open = snapshotOpenD1Calls();
     const fields = {
-      route: c.req.routePath || c.req.path,
-      path: c.req.path,
+      route: routePattern(c),
       method: c.req.method,
       elapsed_ms: Date.now() - start,
       d1_in_flight: open.count,
@@ -80,7 +89,7 @@ export function metricsMiddleware(): MiddlewareHandler<{ Bindings: Env }> {
     } finally {
       clearTimeout(slowTimer);
       try {
-        const endpoint = c.req.routePath || c.req.path;
+        const endpoint = routePattern(c);
         const status = c.res.status;
         submitDistribution(
           c.executionCtx,

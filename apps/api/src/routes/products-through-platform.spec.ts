@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   attestations,
   claims,
+  connectorEvidencedPairs,
   fieldHides,
   fieldOverrides,
   integrations,
@@ -42,6 +43,22 @@ const PIPEWORKS_ROW = id(2338);
 const LINKMESH_ROW = id(2339);
 // Financials' own connector endpoint row to LinkMesh: a direct row that hides …39.
 const FINANCIALS_LINKMESH_ROW = id(2360);
+// AECI-2407: the connector-delivered pairs. The seed header maps each to its outcome.
+const RELAYSYNC = id(2313);
+const TALLYBRIDGE = id(2314);
+const QUALITY_FIELDSNAP_ROW = id(2365);
+const LEDGERLINE_TALLY_PAIR = id(2400);
+const CREWBOOK_PAIR = id(2401);
+const DOCUVAULT_PAIR = id(2402);
+const PUNCHPRO_PAIR = id(2403);
+const QUALITY_PUNCHPRO_PAIR = id(2404);
+const FIELDSNAP_PAIR = id(2405);
+const COSTLEDGER_PAIR = id(2406);
+const FINANCIALS_COSTLEDGER_PAIR = id(2407);
+const FINANCIALS_SITECAM_PAIR = id(2408);
+const VETOED_PAIR = id(2409);
+// The one pair with the family record in canonical slot B: BidBook (…2290) sorts first.
+const BIDBOOK_PAIR = id(2450);
 
 let t: TestDb;
 beforeEach(async () => {
@@ -65,21 +82,33 @@ async function detail(slug: string): Promise<ProductDetail> {
   return ProductDetailSchema.parse(await res.json());
 }
 
-const laneIds = (p: ProductDetail) => p.integrations_through_platform.map((r) => r.id);
+/** The lane's `integrations` rows, in the server's order. AECI-2407's pairs are `pairIds`. */
+const laneIds = (p: ProductDetail) =>
+  p.integrations_through_platform.filter((r) => r.via === null).map((r) => r.id);
+/** The lane's connector-delivered pairs (AECI-2407), in the server's order. */
+const pairIds = (p: ProductDetail) =>
+  p.integrations_through_platform.filter((r) => r.via !== null).map((r) => r.id);
+/** The page's own rows from both tables, sorted for a set comparison. */
+const ownIds = (rows: readonly { id: string }[]) => rows.map((r) => r.id).sort();
 
 describe('the fixture family matches the seed header', () => {
   it('Quality & Safety: SiteCam and Closeout Hub, by partner name', async () => {
     const p = await detail('fixture-keystone-quality');
     expect(laneIds(p)).toEqual([CLOSEOUT_ROW, SITECAM_ROW]);
-    // The sibling handoff is a direct row (ruling 13), never a shared one.
-    expect(p.integrations_as_source.map((r) => r.id)).toEqual([SIBLING_ROW]);
+    // The sibling handoff is a direct row (ruling 13), never a shared one. …65 is
+    // Quality's own native row to FieldSnap (AECI-2407).
+    expect(ownIds(p.integrations_as_source)).toEqual([SIBLING_ROW, QUALITY_FIELDSNAP_ROW]);
   });
 
   it('Financials: Closeout Hub, FlowBridge and LedgerLine ERP', async () => {
     const p = await detail('fixture-keystone-financials');
     expect(laneIds(p)).toEqual([CLOSEOUT_ROW, FLOWBRIDGE_ROW, LEDGERLINE_ROW]);
-    expect(p.integrations_as_target.map((r) => r.id)).toEqual([SIBLING_ROW]);
-    expect(p.integrations_as_source.map((r) => r.id)).toEqual([FINANCIALS_LINKMESH_ROW]);
+    // AECI-2407: Financials' own pairs …2408 (SiteCam to Financials) and …2407.
+    expect(ownIds(p.integrations_as_target)).toEqual([SIBLING_ROW, FINANCIALS_SITECAM_PAIR]);
+    expect(ownIds(p.integrations_as_source)).toEqual([
+      FINANCIALS_LINKMESH_ROW,
+      FINANCIALS_COSTLEDGER_PAIR,
+    ]);
   });
 
   it('CrewBook and SyncRail (platform-wide data only), DocuVault and PipeWorks (no claims) match no module', async () => {
@@ -311,9 +340,10 @@ describe('connector endpoint rows (Convention A, AECI-2406)', () => {
 
   it('the counts do not move (§14.11)', async () => {
     const p = await detail('fixture-keystone-financials');
-    // Financials' own rows: the sibling handoff and its LinkMesh row. Nothing more.
-    expect(p.integration_count).toBe(2);
-    expect(p.integrations_as_source.length + p.integrations_as_target.length).toBe(2);
+    // Financials' own rows: the sibling handoff, its LinkMesh row and its two pairs
+    // (AECI-2407). Nothing from the lane.
+    expect(p.integration_count).toBe(4);
+    expect(p.integrations_as_source.length + p.integrations_as_target.length).toBe(4);
   });
 });
 
@@ -347,10 +377,232 @@ describe('corrections on a shared row (§14.10)', () => {
 describe('counts do not move (§14.11)', () => {
   it('integration_count and the direct rows ignore shared rows', async () => {
     const p = await detail('fixture-keystone-quality');
-    expect(p.integration_count).toBe(1);
-    expect(p.integrations_as_source.length + p.integrations_as_target.length).toBe(1);
+    // Quality's own rows: the sibling handoff, its FieldSnap row and its PunchPro pair.
+    expect(p.integration_count).toBe(3);
+    expect(p.integrations_as_source.length + p.integrations_as_target.length).toBe(3);
     expect(p.reachable_pair_count).toBe(0);
-    expect(p.integrations_through_platform).toHaveLength(2);
+    // Two plain rows and two connector-delivered pairs (AECI-2407).
+    expect(p.integrations_through_platform).toHaveLength(4);
+  });
+});
+
+describe('connector-delivered pairs (AECI-2407, §14.8)', () => {
+  it('Quality & Safety: FieldSnap and SiteCam by RelaySync, by partner name', async () => {
+    const p = await detail('fixture-keystone-quality');
+    expect(pairIds(p)).toEqual([FIELDSNAP_PAIR, FINANCIALS_SITECAM_PAIR]);
+    // The whole lane is one order: partner name, then id, across both tables.
+    expect(p.integrations_through_platform.map((r) => r.id)).toEqual([
+      CLOSEOUT_ROW,
+      FIELDSNAP_PAIR,
+      SITECAM_ROW,
+      FINANCIALS_SITECAM_PAIR,
+    ]);
+  });
+
+  it('Financials: BidBook and CostLedger by RelaySync, LedgerLine ERP by TallyBridge', async () => {
+    const p = await detail('fixture-keystone-financials');
+    expect(pairIds(p)).toEqual([BIDBOOK_PAIR, COSTLEDGER_PAIR, LEDGERLINE_TALLY_PAIR]);
+    const viaOf = (rowId: string) =>
+      p.integrations_through_platform.find((r) => r.id === rowId)!.via?.id;
+    expect(viaOf(BIDBOOK_PAIR)).toBe(RELAYSYNC);
+    expect(viaOf(COSTLEDGER_PAIR)).toBe(RELAYSYNC);
+    expect(viaOf(LEDGERLINE_TALLY_PAIR)).toBe(TALLYBRIDGE);
+  });
+
+  it('reads a pair filed in canonical slot B, framed on the platform', async () => {
+    // …2450 is stored BidBook (A, …2290) ↔ Keystone (B), a_to_b: BidBook to Keystone.
+    const p = await detail('fixture-keystone-financials');
+    const row = p.integrations_through_platform.find((r) => r.id === BIDBOOK_PAIR)!;
+    expect(row.filed_on.slug).toBe('fixture-keystone');
+    expect(row.via?.slug).toBe('fixture-relaysync');
+    expect(row.source.slug).toBe('fixture-bidbook');
+    expect(row.target.slug).toBe('fixture-keystone');
+    expect(row.context_direction).toBe('inbound');
+    expect(row.partner_vendor_name).toBe('Zz Fieldware Labs');
+    expect(row.data_objects.map((d) => d.slug)).toEqual(['budgets']);
+    // Reversed in the A/B frame, the same pair reads outbound from Keystone.
+    await t.db
+      .update(connectorEvidencedPairs)
+      .set({ direction: 'b_to_a' })
+      .where(eq(connectorEvidencedPairs.id, BIDBOOK_PAIR));
+    await t.db
+      .update(claims)
+      .set({ direction: 'b_to_a' })
+      .where(eq(claims.connectorEvidencedPairId, BIDBOOK_PAIR));
+    const flipped = (
+      await detail('fixture-keystone-financials')
+    ).integrations_through_platform.find((r) => r.id === BIDBOOK_PAIR)!;
+    expect(flipped.context_direction).toBe('outbound');
+  });
+
+  it('drops a pair whose connector is hidden', async () => {
+    await t.db
+      .update(products)
+      .set({ hiddenAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(products.id, TALLYBRIDGE));
+    expect(pairIds(await detail('fixture-keystone-financials'))).toEqual([
+      BIDBOOK_PAIR,
+      COSTLEDGER_PAIR,
+    ]);
+  });
+
+  it('drops a pair whose partner is hidden', async () => {
+    await t.db
+      .update(products)
+      .set({ hiddenAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(products.id, id(2316)));
+    expect(pairIds(await detail('fixture-keystone-quality'))).toEqual([FINANCIALS_SITECAM_PAIR]);
+  });
+
+  it('never matches a pair on an unbacked vendor-added claim (step 6, the pair builder)', async () => {
+    // DocuVault's pair has no claims. A vendor-added punch-lists claim with no backing
+    // passes the SQL superset, and TypeScript must reject it.
+    const [punch] = await t.db
+      .select({ id: taxonomyDataObjects.id })
+      .from(taxonomyDataObjects)
+      .where(eq(taxonomyDataObjects.slug, 'punch-lists'));
+    await t.db.insert(claims).values({
+      id: id(2443),
+      connectorEvidencedPairId: DOCUVAULT_PAIR,
+      dataObjectId: punch!.id,
+      direction: 'a_to_b',
+      origin: 'vendor',
+    });
+    expect(pairIds(await detail('fixture-keystone-quality'))).not.toContain(DOCUVAULT_PAIR);
+    // Backed by AECi, the same claim qualifies.
+    await t.db
+      .update(claims)
+      .set({ origin: 'aeci' })
+      .where(eq(claims.id, id(2443)));
+    await t.db
+      .insert(attestations)
+      .values({ id: id(2444), claimId: id(2443), source: 'aeci', asserted: true });
+    expect(pairIds(await detail('fixture-keystone-quality'))).toContain(DOCUVAULT_PAIR);
+  });
+
+  it('frames a pair on the record it is filed on, through the evidenced-pair builder', async () => {
+    const p = await detail('fixture-keystone-quality');
+    // …2405 is stored Keystone (A) ↔ FieldSnap (B), b_to_a: FieldSnap to Keystone.
+    const fieldsnap = p.integrations_through_platform.find((r) => r.id === FIELDSNAP_PAIR)!;
+    expect(fieldsnap.filed_on.slug).toBe('fixture-keystone');
+    expect(fieldsnap.source.slug).toBe('fixture-fieldsnap');
+    expect(fieldsnap.target.slug).toBe('fixture-keystone');
+    expect(fieldsnap.context_direction).toBe('inbound');
+    expect(fieldsnap.powered_by_product).toBeNull();
+    expect(fieldsnap.via?.slug).toBe('fixture-relaysync');
+    expect(fieldsnap.partner_vendor_name).toBe('Zz Fieldware Labs');
+    expect(fieldsnap.data_objects.map((d) => d.slug)).toEqual(['photos']);
+    // …2408 is filed on the sibling: SiteCam to Financials, inbound to Financials.
+    const sibling = p.integrations_through_platform.find((r) => r.id === FINANCIALS_SITECAM_PAIR)!;
+    expect(sibling.filed_on.slug).toBe('fixture-keystone-financials');
+    expect(sibling.context_direction).toBe('inbound');
+  });
+
+  it('a pair with only platform-wide data, with no claims, or vetoed matches no module', async () => {
+    for (const slug of ['fixture-keystone-quality', 'fixture-keystone-financials']) {
+      const ids = pairIds(await detail(slug));
+      for (const pair of [CREWBOOK_PAIR, DOCUVAULT_PAIR, VETOED_PAIR]) {
+        expect(ids).not.toContain(pair);
+      }
+    }
+  });
+
+  it('a vetoed Sync Service pair shows on no page of the family (§11e)', async () => {
+    // The veto is the only thing keeping it out: lift it and Financials shows it.
+    for (const slug of [
+      'fixture-keystone',
+      'fixture-keystone-quality',
+      'fixture-keystone-financials',
+    ]) {
+      const p = await detail(slug);
+      const all = [
+        ...p.integrations_through_platform,
+        ...p.integrations_as_source,
+        ...p.integrations_as_target,
+      ].map((r) => r.id);
+      expect(all).not.toContain(VETOED_PAIR);
+    }
+    await t.db
+      .update(connectorEvidencedPairs)
+      .set({ vetoedAt: null })
+      .where(eq(connectorEvidencedPairs.id, VETOED_PAIR));
+    expect(pairIds(await detail('fixture-keystone-financials'))).toContain(VETOED_PAIR);
+  });
+
+  it("is hidden by the module's own pair to the same partner through the same connector", async () => {
+    expect(pairIds(await detail('fixture-keystone-quality'))).not.toContain(PUNCHPRO_PAIR);
+    // Retire Quality's own TallyBridge pair, and the platform's shows.
+    await t.db
+      .update(connectorEvidencedPairs)
+      .set({ retiredAt: '2026-12-01T00:00:00.000Z' })
+      .where(eq(connectorEvidencedPairs.id, QUALITY_PUNCHPRO_PAIR));
+    expect(pairIds(await detail('fixture-keystone-quality'))).toContain(PUNCHPRO_PAIR);
+  });
+
+  it("is not hidden by the module's native row to the same partner", async () => {
+    const p = await detail('fixture-keystone-quality');
+    expect(p.integrations_as_source.map((r) => r.id)).toContain(QUALITY_FIELDSNAP_ROW);
+    expect(pairIds(p)).toContain(FIELDSNAP_PAIR);
+  });
+
+  it("is not hidden by the module's pair to the same partner through another connector", async () => {
+    const p = await detail('fixture-keystone-financials');
+    const own = [...p.integrations_as_source, ...p.integrations_as_target];
+    expect(own.find((r) => r.id === FINANCIALS_COSTLEDGER_PAIR)?.via?.id).toBe(TALLYBRIDGE);
+    expect(pairIds(p)).toContain(COSTLEDGER_PAIR);
+  });
+
+  it("a module's own pair hides a plain shared row to the same partner (ruling 10 unchanged)", async () => {
+    // Quality & Safety gains its own TallyBridge pair to Closeout Hub. The plain row
+    // …32 to Closeout Hub hides, as it would for any own row to that partner.
+    await t.db.insert(connectorEvidencedPairs).values({
+      id: id(2440),
+      connectorProductId: TALLYBRIDGE,
+      productAId: QUALITY,
+      productBId: id(2322),
+      direction: 'both',
+    });
+    expect(laneIds(await detail('fixture-keystone-quality'))).toEqual([SITECAM_ROW]);
+  });
+
+  it('masks a pair under an AECi value hide filed on the platform', async () => {
+    await t.db.insert(fieldHides).values({
+      id: id(2441),
+      entityType: 'connector_evidenced_pair',
+      entityId: FIELDSNAP_PAIR,
+      field: 'mechanism_name',
+      reason: 'Checking it.',
+      sourceUrl: 'https://example.com/source',
+      receivedAt: '2026-12-01',
+      setAt: '2026-12-01T00:00:00.000Z',
+    });
+    const p = await detail('fixture-keystone-quality');
+    const row = p.integrations_through_platform.find((r) => r.id === FIELDSNAP_PAIR)!;
+    expect(row.mechanism_name).toBeNull();
+    expect(row.under_review).toEqual(['mechanism_name']);
+  });
+
+  it('carries an AECi correction on a pair filed on a sibling', async () => {
+    await t.db.insert(fieldOverrides).values({
+      id: id(2442),
+      entityType: 'connector_evidenced_pair',
+      entityId: FINANCIALS_SITECAM_PAIR,
+      field: 'mechanism_name',
+      value: 'RelaySync sync',
+      sourceUrl: 'https://example.com/correction',
+      reason: 'Fixed the name.',
+      setAt: '2026-12-01T00:00:00.000Z',
+    });
+    const p = await detail('fixture-keystone-quality');
+    const row = p.integrations_through_platform.find((r) => r.id === FINANCIALS_SITECAM_PAIR)!;
+    expect(row.corrections).toEqual([
+      {
+        field: 'mechanism_name',
+        date: '2026-12-01T00:00:00.000Z',
+        source_url: 'https://example.com/correction',
+        cleared: false,
+      },
+    ]);
   });
 });
 
@@ -443,6 +695,21 @@ describe('cache tags (§14.12(a))', () => {
   });
 });
 
+describe('cache tags for connector-delivered pairs (§14.12(a), AECI-2407)', () => {
+  it('tags each pair, its filed-on record, its partner and its connector', async () => {
+    const p = await detail('fixture-keystone-quality');
+    const tags = apiCacheTags(new URL('http://x/api/products/fixture-keystone-quality'), p)!;
+    expect(tags).toEqual(
+      expect.arrayContaining([
+        'product:fixture-keystone',
+        'product:fixture-keystone-financials',
+        'product:fixture-fieldsnap',
+        'product:fixture-relaysync',
+      ]),
+    );
+  });
+});
+
 describe('query shape on D1 (§14.8 "Respect D1\'s limits")', () => {
   // The harness is better-sqlite3, which allows 32,766 bound parameters and 500
   // compound terms. D1 allows 100 and 5. A result-level test cannot fail on either, so
@@ -469,5 +736,17 @@ describe('query shape on D1 (§14.8 "Respect D1\'s limits")', () => {
     }
     // The family is `IN (subquery)`, never a compound SELECT (§14.8).
     for (const source of lane) expect(source).not.toMatch(compound);
+    // AECI-2407: the two connector-delivered pair statements are in the same batch, key
+    // on the slug subquery (one bound slug per use, never a parameter per family member
+    // or per held term) and correlate the claim test on the root alias.
+    const pairs = [...new Set(prepared.filter((s) => s.includes('"lane_claims"')))];
+    expect(pairs).toHaveLength(2);
+    for (const source of pairs) {
+      expect(source).toContain(
+        '"lane_claims"."connector_evidenced_pair_id" = "connectorEvidencedPairs"."id"',
+      );
+      expect(source).not.toMatch(compound);
+      expect((source.match(/\?/g) ?? []).length).toBeLessThan(100);
+    }
   });
 });

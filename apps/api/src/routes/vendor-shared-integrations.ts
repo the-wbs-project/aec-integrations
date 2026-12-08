@@ -1,9 +1,10 @@
 /**
  * `GET /api/vendor/products/:id/shared-integrations` (AECI-2345, `STAGE_1_5_SPEC.md`
  * §14.7b): the "Through {platform}" lane of a module the vendor owns, as the public page
- * shows it, plus the rows a direct row hid (ruling 10), each with the direct row that
- * hid it. With `?data_object_slugs=a,b` it also previews a staged list: the rows that
- * list would add to the lane and the rows it would drop.
+ * shows it, plus the rows the module's own rows hid (§14.8 step 7), each with the own
+ * row that hid it. Since AECI-2407 the lane includes connector-delivered pairs, and a
+ * row names its connector (`via`). With `?data_object_slugs=a,b` it also previews a
+ * staged list: the rows that list would add to the lane and the rows it would drop.
  *
  * ── ONE MATCH, NOT TWO ──────────────────────────────────────────────────────
  * The candidates come from the lane's own SQL (`platformSharedCandidateQueries` in
@@ -41,6 +42,7 @@ import { validateResponseInDev, type DbFactory } from '../lib/handler-utils';
 import { liveEvidencedPairWhere, liveIntegrationWhere } from '../lib/live-integration';
 import {
   matchPlatformSharedRows,
+  rowConnectorId,
   sharedRowPartner,
   type DirectRowEnds,
 } from '../lib/platform-shared-rows';
@@ -48,6 +50,7 @@ import {
   platformSharedCandidateQueries,
   productModuleQueries,
   toShared,
+  toSharedPair,
 } from '../lib/product-module-read';
 import { requireOwnedProduct, sessionVendorId, type VendorContext } from './vendor-shared';
 
@@ -82,6 +85,17 @@ function stagedSlugs(c: VendorContext): string[] | undefined {
   return [...new Set(slugs)];
 }
 
+/**
+ * The connector a shared row runs through, as the page names it in its "Via {connector}"
+ * group, or `null` for a plain row. Decided by `rowConnectorId`, the step 7 rule.
+ */
+function connectorOf(row: SharedIntegrationItem): VendorSharedRow['via'] {
+  const connectorId = rowConnectorId(row);
+  if (connectorId === null) return null;
+  const connector = row.via?.id === connectorId ? row.via : row.powered_by_product;
+  return connector ? { id: connector.id, slug: connector.slug, name: connector.name } : null;
+}
+
 export function createVendorSharedIntegrationsHandler(
   dbFor: DbFactory = getDb,
 ): (c: VendorContext) => Promise<Response> {
@@ -109,6 +123,8 @@ export function createVendorSharedIntegrationsHandler(
               id: integrations.id,
               sourceId: integrations.sourceProductId,
               targetId: integrations.targetProductId,
+              // AECI-2407: the connector the page groups this row under, for step 7.
+              poweredById: integrations.poweredByProductId,
             })
             .from(integrations)
             .where(
@@ -125,6 +141,7 @@ export function createVendorSharedIntegrationsHandler(
               id: connectorEvidencedPairs.id,
               sourceId: connectorEvidencedPairs.productAId,
               targetId: connectorEvidencedPairs.productBId,
+              connectorId: connectorEvidencedPairs.connectorProductId,
             })
             .from(connectorEvidencedPairs)
             .where(
@@ -179,20 +196,35 @@ export function createVendorSharedIntegrationsHandler(
       (slug) => resolve(slug)!.id,
     );
     const candidateQueries = platformSharedCandidateQueries(db, productId, heldIds);
-    const [asSource, asTarget] = await db.batch([
+    const [asSource, asTarget, pairsAsA, pairsAsB] = await db.batch([
       candidateQueries.sharedAsSource,
       candidateQueries.sharedAsTarget,
+      candidateQueries.sharedPairsAsA,
+      candidateQueries.sharedPairsAsB,
     ]);
     // No corrections map: corrections set captions only, and this read names rows.
     const candidates = [
       ...asSource.map((raw) => toShared(raw, true, new Map())),
       ...asTarget.map((raw) => toShared(raw, false, new Map())),
+      ...pairsAsA.map((raw) => toSharedPair(raw, true, new Map())),
+      ...pairsAsB.map((raw) => toSharedPair(raw, false, new Map())),
     ];
-    const direct: DirectRowEnds[] = [...directRows, ...directPairs].map((r) => ({
-      id: r.id,
-      source: { id: r.sourceId },
-      target: { id: r.targetId },
-    }));
+    // Step 7 reads each own row's connector as the page groups it (`rowConnectorId`):
+    // a pair's connector, or a powering product that is not an endpoint.
+    const direct: DirectRowEnds[] = [
+      ...directRows.map((r) => ({
+        id: r.id,
+        source: { id: r.sourceId },
+        target: { id: r.targetId },
+        powered_by_product: r.poweredById ? { id: r.poweredById } : null,
+      })),
+      ...directPairs.map((r) => ({
+        id: r.id,
+        source: { id: r.sourceId },
+        target: { id: r.targetId },
+        via: { id: r.connectorId },
+      })),
+    ];
     const familyProductIds = [platform.id, ...siblingRows.map((r) => r.id)];
     const match = (held: readonly string[]) =>
       matchPlatformSharedRows({
@@ -212,6 +244,9 @@ export function createVendorSharedIntegrationsHandler(
         name: row.name,
         filed_on: { id: row.filed_on.id, slug: row.filed_on.slug, name: row.filed_on.name },
         partner: { id: partner.id, slug: partner.slug, name: partner.name },
+        // AECI-2407: the connector the row runs through, so a warning or a preview line
+        // can name it. `null` on a plain row.
+        via: connectorOf(row),
         data_objects: row.data_objects
           .filter((d) => heldSet.has(d.slug))
           .map(({ slug, name }) => ({ slug, name })),

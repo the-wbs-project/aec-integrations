@@ -19,10 +19,17 @@
 export const RANKING_PAGE_PATH = '/docs/trust/how-ranking-works';
 
 /** The version the live page shows. The last of `RANKING_PAGE_KNOWN_VERSIONS`. */
-export const RANKING_PAGE_CURRENT_VERSION = '1.4';
+export const RANKING_PAGE_CURRENT_VERSION = '1.5';
 
 /** Every recorded version, oldest first. */
-export const RANKING_PAGE_KNOWN_VERSIONS: readonly string[] = ['1.0', '1.1', '1.2', '1.3', '1.4'];
+export const RANKING_PAGE_KNOWN_VERSIONS: readonly string[] = [
+  '1.0',
+  '1.1',
+  '1.2',
+  '1.3',
+  '1.4',
+  '1.5',
+];
 
 /**
  * The day each version was recorded, as its file's `recorded_on` and the live
@@ -46,11 +53,19 @@ export const RANKING_PAGE_RECORDED_ON: Readonly<Record<string, string>> = {
   // the day 1.3 went live, that "Extensions built within" becomes "Products built within"
   // in 1.3 in place, with no 1.4 and the same date (content/legal/README.md).
   '1.3': 'December 4, 2026',
-  // AECI-2433: the help center audit of 2026-12-07. Chris ruled option B that day: the
-  // taxonomy index's Products sort drops its integration-count tie-break. 1.4 records
-  // that, names the lists 1.3 left out, corrects which listings come last, and says
-  // payment never changes a product's or a vendor's place in the order of any list.
+  // AECI-2407: the connector-delivered pairs inside the "Through {platform}" group, as
+  // "Via {connector}" groups after its other rows (STAGE_1_5_SPEC.md section 14.10). A new
+  // version, because 1.3 went live on its recorded date. The date is meant to be the day
+  // AECI-2407 merges to main. If that day moves, change it in four places together: this
+  // entry, the live page's frontmatter `last_updated` and its `## Versions` line
+  // (docs/trust/how-ranking-works.md), and the archive copy's `recorded_on`
+  // (docs/trust/versions/how-ranking-works/v1.4.md).
   '1.4': 'December 7, 2026',
+  // AECI-2433: the help center audit of 2026-12-07. Chris ruled option B that day: the
+  // taxonomy index's Products sort drops its integration-count tie-break. 1.5 records
+  // that, names the lists earlier versions left out, corrects which listings come last, and says
+  // payment never changes a product's or a vendor's place in the order of any list.
+  '1.5': 'December 8, 2026',
 };
 
 /** One version's archive page: `/docs/trust/how-ranking-works/v<version>`. */
