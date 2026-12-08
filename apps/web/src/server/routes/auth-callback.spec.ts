@@ -416,6 +416,13 @@ describe('postSignInPath', () => {
     expect(postSignInPath('/welcome', true)).toBe('/welcome');
     expect(postSignInPath('/welcome?next=%2Fx', true)).toBe('/welcome?next=%2Fx');
   });
+
+  it('sends a new account on a claim offer straight back to it (AECI-2443)', () => {
+    expect(postSignInPath('/claims/offer?token=tok-1', true)).toBe('/claims/offer?token=tok-1');
+    expect(postSignInPath('/claims/offer', true)).toBe('/claims/offer');
+    // A look-alike path is still diverted.
+    expect(postSignInPath('/claims/offers', true)).toBe('/welcome?next=%2Fclaims%2Foffers');
+  });
 });
 
 describe('the Terms tick box (AECI-1637, ruling 53)', () => {

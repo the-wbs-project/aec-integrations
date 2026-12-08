@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AGREEMENT_CHECKBOX_LABELS, LEGAL_POLICY_CURRENT_VERSIONS } from '@aeci/shared';
 
+import { AccountApi } from '../../account/account-api';
 import { Analytics } from '../../analytics/analytics';
 import { SessionStatus } from '../../auth/session-status';
 import { RequestsApi } from '../../requests/requests-api';
@@ -48,6 +49,8 @@ function setup(
     embedded?: boolean;
     /** A listing the page seeded (`/vendor-program?vendor=`). */
     seed?: ClaimListing;
+    /** AECI-2443: what `GET /api/account` answers. Absent means the read fails. */
+    profile?: unknown;
   } = {},
 ) {
   const analytics = {
@@ -72,6 +75,12 @@ function setup(
         ? vi.fn().mockRejectedValue(new HttpErrorResponse({ status: 500 }))
         : vi.fn().mockResolvedValue({ vendor_id: 'v-1', has_seats: opts.hasSeats ?? false }),
   };
+  // AECI-2443: the account pre-fill read. Fails unless a test gives a profile.
+  const account = {
+    getProfile: opts.profile
+      ? vi.fn().mockResolvedValue(opts.profile)
+      : vi.fn().mockRejectedValue(new Error('no account')),
+  };
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
@@ -79,6 +88,7 @@ function setup(
       { provide: Analytics, useValue: analytics },
       { provide: RequestsApi, useValue: api },
       { provide: SessionStatus, useValue: { email: signal(opts.email ?? null) } },
+      { provide: AccountApi, useValue: account },
     ],
   });
   if (opts.seed) TestBed.inject(ClaimDialogService).setSeed(opts.seed);
@@ -892,6 +902,28 @@ describe('ClaimDialogFlow', () => {
     expect(t.host.querySelector<HTMLInputElement>('#claim-dialog-email')!.value).toBe(
       'me@acme.example',
     );
+  });
+
+  it('pre-fills name and LinkedIn from the account, never the title (AECI-2443)', async () => {
+    const t = setup(
+      { page: 'vendor_program', entry: 'top' },
+      {
+        email: 'me@acme.example',
+        profile: {
+          display_name: 'Dana Reyes',
+          details: { linkedin_url: 'https://www.linkedin.com/in/dana' },
+        },
+      },
+    );
+    await t.fixture.whenStable();
+    t.choose(PRODUCT);
+    await new Promise((resolve) => setTimeout(resolve));
+    await t.fixture.whenStable();
+    t.fixture.detectChanges();
+    const value = (id: string) => t.host.querySelector<HTMLInputElement>(`#${id}`)!.value;
+    expect(value('claim-dialog-name')).toBe('Dana Reyes');
+    expect(value('claim-dialog-linkedin')).toBe('https://www.linkedin.com/in/dana');
+    expect(value('claim-dialog-title')).toBe('');
   });
 
   describe('embedded, from the typed-in step (AECI-1474)', () => {
