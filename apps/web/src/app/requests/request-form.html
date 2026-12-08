@@ -9,6 +9,19 @@
 >
   <div class="lg:grid lg:grid-cols-12 lg:gap-x-12">
     <div class="min-w-0 max-w-2xl lg:col-span-7 lg:col-start-1 lg:row-start-1">
+      <!-- AECI-2428: a dead claim offer link lands here with ?invitation=expired. Read
+           after hydration, so the cached page stays neutral. -->
+      <div aria-live="polite">
+        @if (invitationExpired() && !sent()) {
+        <p
+          class="mb-6 rounded-panel bg-(--accent-warm) px-4 py-3 text-t-14 text-(--accent-secondary-deep)"
+          data-testid="invitation-expired"
+          i18n="@@requests.claim.invitationExpired"
+        >
+          Your invitation has expired or was already used. You can still claim the company below.
+        </p>
+        }
+      </div>
       <aec-request-form-body
         [entity]="entity"
         [kind]="kind"

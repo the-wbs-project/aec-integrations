@@ -125,6 +125,14 @@ import {
 import { createListingRequestHandler } from './routes/listing-requests';
 import { createConfirmRequestHandler } from './routes/request-confirmations';
 import {
+  createAdminClaimOffersListHandler,
+  createClaimOfferPeekHandler,
+  createCreateClaimOfferHandler,
+  createEmailOptOutHandler,
+  createEraseClaimInvitationDataHandler,
+  createUpdateClaimOfferHandler,
+} from './routes/claim-offers';
+import {
   createAdminProductRequestsListHandler,
   createDecideProductRequestHandler,
 } from './routes/admin-product-requests';
@@ -631,6 +639,20 @@ phase28.post(
   '/api/requests/confirm',
   rateLimit('token', { by: 'ip' }),
   createConfirmRequestHandler(),
+);
+// AECI-2428: the claim offer page (`/claims/offer`). `peek` answers what the page shows
+// and stamps the open; `start` is the button. POSTs, so the token never sits in an API
+// URL, and both stamp, so both carry the `token` bucket keyed by IP, as the confirm does.
+// They are not under `/api/requests/`, so zone Rule A does not cap them.
+phase28.post(
+  '/api/claim-offers/peek',
+  rateLimit('token', { by: 'ip' }),
+  createClaimOfferPeekHandler('peek'),
+);
+phase28.post(
+  '/api/claim-offers/start',
+  rateLimit('token', { by: 'ip' }),
+  createClaimOfferPeekHandler('start'),
 );
 // AECI-1368: which company a claim would land on and whether it has an owner seat
 // (`{ vendor_id, has_seats }`), so the claim form can show the routed disclosure
@@ -1326,6 +1348,40 @@ authAdmin.post(
   requireAdmin(),
   rateLimit('write'),
   createProvisionSeatHandler(),
+);
+// AECI-2428: claim offers, a pre-approved claim link for one address
+// (`routes/claim-offers.ts`). The list is a read, so no `rateLimit()`. The create and
+// the cancel are writes, so `rateLimit('write')` after the guard.
+authAdmin.get(
+  '/api/admin/vendors/:id/claim-offers',
+  requireAdmin(),
+  createAdminClaimOffersListHandler(),
+);
+authAdmin.post(
+  '/api/admin/vendors/:id/claim-offers',
+  requireAdmin(),
+  rateLimit('write'),
+  createCreateClaimOfferHandler(),
+);
+authAdmin.patch(
+  '/api/admin/claim-offers/:id',
+  requireAdmin(),
+  rateLimit('write'),
+  createUpdateClaimOfferHandler(),
+);
+// AECI-2428, Chris's outreach rule 2: record a reply opt-out (it cancels the live
+// offer it answers), and erase an address's claim offers and opt-out on request.
+authAdmin.post(
+  '/api/admin/email-opt-outs',
+  requireAdmin(),
+  rateLimit('write'),
+  createEmailOptOutHandler(),
+);
+authAdmin.post(
+  '/api/admin/claim-offers/erase',
+  requireAdmin(),
+  rateLimit('write'),
+  createEraseClaimInvitationDataHandler(),
 );
 // AECI-1370 (E4.1): grant N complimentary or invoice licenses on the vendor's billing
 // account, through `grantLicensesStatements` (`lib/license.ts`). Idempotent on the

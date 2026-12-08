@@ -2059,6 +2059,12 @@ export const vendorRequests = sqliteTable(
     // account deletion and never leaves D1 (ANALYTICS.md §2).
     foundVia: text('found_via'),
     foundViaDetail: text('found_via_detail'),
+    // AECI-2428: the claim offer this claim used (`claim_offers.id`), or NULL. Set only
+    // when the claimant was signed in as the offered address and the offer was live.
+    // The measure is claims per offer and per label. A plain nullable ADD COLUMN with
+    // no FK and no CHECK: this table has FK children, so either would be a recreate
+    // (docs/migrations.md §0). Readers tolerate an offer since deleted.
+    claimOfferId: text('claim_offer_id'),
     domainMatch: text('domain_match').notNull().default('pending'),
 
     body: text('body').notNull(),
@@ -2236,6 +2242,107 @@ export const requestConfirmations = sqliteTable(
     /** The expiry sweep. */
     index('request_confirmations_expires_idx').on(t.expiresAt),
   ],
+);
+
+/**
+ * Claim offers (AECI-2428, ADR 0062, `DATABASE_SCHEMA.md` §8.1d). A claim link an
+ * admin makes for one email address at one vendor, for an invitation email. The
+ * recipient presses the page's button, signs in as that address and sends the usual
+ * claim form. The claim skips the emailed confirm link, and with `mode = 'approve'` it
+ * is approved on submit (`lib/claim-offers.ts`).
+ *
+ * **The token is stored hashed** (the `request_confirmations` precedent). The link is
+ * shown once, at create. A lost link is cancelled and made again.
+ *
+ * **The state is derived** from the stamps (`claimOfferState` in `@aeci/shared`):
+ * cancelled, claimed, expired (`expires_at`, 30 days), then the furthest funnel step.
+ * `opened_at` is a page load and includes mail-scanner traffic, so it is not interest.
+ * `started_at` is the button. `signed_in_at` is the first visit signed in as the
+ * address. Each stamp is set once, by a guarded UPDATE.
+ *
+ * **One live offer per address per vendor** is enforced by the create batch (a
+ * guarded INSERT … WHERE NOT EXISTS plus a sentinel), not an index: "live" depends on
+ * the clock.
+ *
+ * **No FK and no CHECK** (the `request_confirmations` precedent): a new table, so its
+ * migration is a plain CREATE. `mode` is enforced by Zod. A vendor deleted under an
+ * offer leaves the offer dead: the public lookup joins the vendor and finds nothing.
+ *
+ * Domain state: create, cancel and claim write their `audit_log` rows in the same
+ * `db.batch`. The three funnel stamps are telemetry and exempt (ADR 0022). The account
+ * erasure deletes rows by `email`. The daily confirmation-expiry job deletes an offer
+ * that led to no claim 400 days after it ended (`CLAIM_OFFER_RETENTION_DAYS`).
+ */
+export const claimOffers = sqliteTable(
+  'claim_offers',
+  {
+    id: uuidPk(),
+    vendorId: text('vendor_id').notNull(),
+    /** The offered address, trimmed and lowercased. */
+    email: text('email').notNull(),
+    /** SHA-256 hex of the link's token. Never the token. */
+    tokenHash: text('token_hash').notNull(),
+    /** `approve` | `queue`. Zod enforces it; no CHECK. */
+    mode: text('mode').notNull(),
+    /** Free text for the invitation wording track, e.g. `A`. NULL when blank. */
+    label: text('label'),
+    /**
+     * Why we may email this address (Chris's outreach rule 1, 2026-12-07): `us` (a
+     * United States work address), `group_b` (a group B country, its condition met) or
+     * `contacted` (they wrote to us first). Zod enforces it; no CHECK.
+     */
+    basis: text('basis').notNull(),
+    /** Set only when the address had opted out and the person asked us to claim. */
+    optOutOverrideNote: text('opt_out_override_note'),
+    /** The admin who made it. No FK, so the erasure batch has nothing new to null. */
+    createdBy: text('created_by'),
+    createdAt: createdAt(),
+    /** ISO-8601, `created_at` plus 30 days. */
+    expiresAt: text('expires_at').notNull(),
+    openedAt: text('opened_at'),
+    startedAt: text('started_at'),
+    signedInAt: text('signed_in_at'),
+    claimedAt: text('claimed_at'),
+    /** The claim the offer led to (`vendor_requests.id`). Set with `claimed_at`. */
+    claimRequestId: text('claim_request_id'),
+    cancelledAt: text('cancelled_at'),
+    cancelledBy: text('cancelled_by'),
+  },
+  (t) => [
+    uniqueIndex('claim_offers_token_hash_key').on(t.tokenHash),
+    /** The vendor's admin list and the one-live-offer guard. */
+    index('claim_offers_vendor_email_idx').on(t.vendorId, t.email),
+    /** The account erasure. */
+    index('claim_offers_email_idx').on(t.email),
+  ],
+);
+
+/**
+ * Email opt-outs (AECI-2428, Chris's outreach rule 2, 2026-12-07): an address that
+ * asked us not to email it again, most often by replying "no" to a claim invitation.
+ * Creating a claim offer refuses an address listed here, with the other opt-out
+ * stores (`lib/email-opt-outs.ts`). It is kept until the person asks us to delete it.
+ * Account erasure does not delete it, so the opt-out keeps working.
+ *
+ * Domain state (a person's request to us): the insert and the erase write their
+ * `audit_log` row in the same `db.batch` (ADR 0022). No FK and no CHECK.
+ */
+export const emailOptOuts = sqliteTable(
+  'email_opt_outs',
+  {
+    id: uuidPk(),
+    /** Trimmed and lowercased. */
+    email: text('email').notNull(),
+    /** `claim_offer_reply` today. Zod enforces it; no CHECK. */
+    source: text('source').notNull(),
+    /** What the person said, in the operator's words. */
+    note: text('note').notNull(),
+    /** The offer whose email they replied to, when there was one. No FK. */
+    claimOfferId: text('claim_offer_id'),
+    createdBy: text('created_by'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('email_opt_outs_email_key').on(t.email)],
 );
 
 /**
@@ -7104,6 +7211,8 @@ export const schema = {
   vendorRequests,
   listingRequests,
   requestConfirmations,
+  claimOffers,
+  emailOptOuts,
   billingAccounts,
   licenses,
   licenseGrants,

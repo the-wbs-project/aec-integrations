@@ -30,7 +30,7 @@ We keep the acceptance record for as long as the company has a vendor account, a
 
 A claim is on a company, never on a single product. You may claim a company only if you work for it or are authorized to act for it. Use your work email address.
 
-We check each claim before we approve it. We may look at your email domain, your LinkedIn profile, the company's existing seats and any competing claims. We may ask you for more information. We may decline a claim for any reason and we do not have to say why. If the company already has seats, its owners decide whether to accept you. We step in if they have not answered within 7 days.
+We check each claim before we approve it. If we invite you to claim with a link made for your email address, we check that address before we make the link. Your claim can then be approved as soon as you send it, signed in with that address. The other checks in this section still apply, and we may still decline it. We may look at your email domain, your LinkedIn profile, the company's existing seats and any competing claims. We may ask you for more information. We may decline a claim for any reason and we do not have to say why. If the company already has seats, its owners decide whether to accept you. We step in if they have not answered within 7 days.
 
 Claiming a company costs nothing. Every approved claim starts all of the company's products on the Free plan. Plans are per product, not per company. The first approved claimant for a company gets an owner seat.
 

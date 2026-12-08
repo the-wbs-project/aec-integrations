@@ -202,19 +202,20 @@ at our size. What to do about the gap is a decision for Chris and counsel, track
 bullets used to say single-use links "stop working within days". Since Privacy Policy 1.1 (legal
 branch 6, AECI-1363, 2026-11-18) they name three links and their lifetimes: "A sign-in link stops
 working within a day, a confirmation link after 7 days, and a seat invite 14 days after it was last
-sent." The lifetimes behind that sentence:
+sent." Since AECI-2428 (2026-12-07, ruling 91) the sentence also says a claim invitation link "stops working after 30 days, or once it is used or cancelled", and does not call it single-use. The lifetimes behind that sentence:
 
 | Link | Lifetime | Source |
 |---|---|---|
 | Sign-in (magic link) | 1 hour (3600 s, read 2026-11-12) | Supabase Auth "Email OTP Expiration" |
 | Claim and listing confirmation | 7 days | `request_confirmations.expires_at`, swept by `cron-schedules.ts` |
+| Claim invitation link (AECI-2428) | 30 days | `claim_offers.expires_at`, `CLAIM_OFFER_DAYS` in `packages/shared/src/api/claim-offers.ts` |
 | Seat invite | 14 days, reset on a re-send | `INVITE_TTL_DAYS` in `apps/api/src/lib/vendor-seat-invites.ts` |
 
-**Verdict.** The sentence now holds for all three. It names each lifetime, and the seat invite is
+**Verdict.** The sentence now holds for all four. It names each lifetime, and the seat invite is
 counted from the last send, so a re-send moves the date and the text says so. This was the open text item AECI-1681.
 A seat invite also needs a sign-in to the invited mailbox to use, so a leaked invite link alone opens
-nothing. Check the sentence again if `INVITE_TTL_DAYS`, the confirmation expiry or the Supabase
-OTP expiry changes. A longer lifetime makes the text false.
+nothing. Check the sentence again if `INVITE_TTL_DAYS`, `CLAIM_OFFER_DAYS`, the confirmation expiry or the
+Supabase OTP expiry changes. A longer lifetime makes the text false.
 
 ## Accessibility barrier report (AECI-1673)
 
@@ -367,6 +368,8 @@ addresses in three places, so the claim depends on the reviewer and the dates:
 |---|---|---|
 | `agreement_acceptances.ip` | The IP of a person who accepted the Vendor Terms or a plan agreement | 90 days, then the evidence job nulls it |
 | `request_confirmations.ip` | The IP of a person who submitted a claim or listing request | 7 days, then the sweep deletes the row |
+| `claim_offers.email` | The address an admin invited to claim a company, with the company and the dates it was opened, used and signed in to. No IP | 400 days after it expired or was cancelled, then the daily job deletes the row. A claimed offer stays with its claim, for as long as the account exists. Erased with the account, or by `POST /api/admin/claim-offers/erase` for a person with no account |
+| `email_opt_outs.email` | An address that asked us not to email it again, with when and a short note. No IP | Kept until the person asks us to delete it. **Account erasure does not delete it.** Only `POST /api/admin/claim-offers/erase` does |
 | Workers Logs invocation logs | Raw IPs in request headers | On until 2026-11-09 (AECI-1594), 7-day retention. Off since |
 
 Supabase Auth's own logs also record sign-in IPs for the retention of our Supabase plan. Read them in
@@ -511,6 +514,7 @@ records before they run, rather than stopping the job:
 | Raw page-view store lifecycle | R2 objects older than 400 days | Continuous |
 | Acceptance evidence removal | `agreement_acceptances.ip` and `user_agent` after 90 days | Daily 17:00 UTC |
 | Request confirmation sweep | `request_confirmations` rows past `expires_at` (7 days) | Daily 14:30 UTC |
+| Claim offer prune (AECI-2428) | `claim_offers` rows that led to no claim, 400 days after they expired or were cancelled | Daily 14:30 UTC, same job |
 | Workers Logs and traces | Everything after 7 days | Continuous |
 | GitHub Actions artifacts | Axe and e2e artifacts after 7 to 30 days | Continuous |
 | Account deletion | The user's profile, the link from their reviews, and their name in the audit record (AECI-2396). The audit rows stay | When the user asks, or when an operator erases a banned account at its owner's request (`account-requests.md`) |

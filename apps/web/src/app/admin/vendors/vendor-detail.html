@@ -801,6 +801,19 @@
         />
       </div>
     </section>
+
+    <!-- ── Claim offers (AECI-2428, ADR 0062) ─────────────────────────────────
+         Links for one address to claim this company, for invitation emails. -->
+    <section [class]="panelClass" aria-labelledby="admin-vendor-claim-offers">
+      <h3 id="admin-vendor-claim-offers" i18n="@@admin.vendors.detail.claimOffers">Claim offers</h3>
+      <div class="mt-4 grid gap-4">
+        <aec-claim-offers-panel
+          [vendorId]="v.id"
+          idPrefix="detail"
+          (announce)="onAnnounce($event)"
+        />
+      </div>
+    </section>
   </div>
 
   } @else if (tab() === 'billing') {

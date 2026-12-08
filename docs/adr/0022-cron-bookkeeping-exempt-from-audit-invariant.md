@@ -420,6 +420,10 @@ Exempt (derived, log-class, ledger and service-log writes):
 count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
 `taxonomy_*` facet tables, AECI-2257) · the Algolia sync watermark · the `sitemap:*` KV keys.
 
+Three columns of `claim_offers` are exempt too, though the table is not: `opened_at`, `started_at` and
+`signed_in_at` (AECI-2428, 2026-12-07, amendment at the end of this record). They are listed in the
+amendment, not above, because the rest of the table audits.
+
 `vendor_activity_daily` (AECI-1211, the per-vendor roll-up beside `user_activity_daily`) and the
 `sitemap:*` KV keys were listed in `CLAUDE.md` but had no amendment here; this entry records them.
 
@@ -760,3 +764,27 @@ record a `skipped` run and write nothing.
 
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the table, `CODE_REVIEW_EXEMPTIONS.md` EX-002
 names the writer, and the consolidated list in the 2026-10-29 amendment carries it.
+
+## Amendment 2026-12-07: the claim offer funnel stamps (AECI-2428)
+
+Nothing above is reversed. One new exemption, and it covers three columns, not a table.
+`claim_offers` (`DATABASE_SCHEMA.md` §8.1d, ADR 0062) is domain state. Its create, its cancel and its
+claim each write an `audit_log` row in the same `db.batch`, and the daily prune writes one summary row.
+
+**The exempt writes.** `claim_offers.opened_at`, `started_at` and `signed_in_at`. Each is set once by
+a guarded `UPDATE` in `stampClaimOffer` (`apps/api/src/lib/claim-offers.ts`), from
+`POST /api/claim-offers/peek` and `/start`.
+
+**Why they are exempt.** (a) They are append-style telemetry of how far an invitation got. They hold
+no decision. (b) They are invisible on every public surface, because a public answer never carries
+them. Only the admin list reads them. (c) They are reproducible in effect, because a lost stamp costs
+one funnel count and changes no claim, seat or offer state. The state the stamps feed is derived and
+never stored.
+
+**Why the rest audits.** Making, cancelling and using an offer changes what an address may do. Those writes are `claim_offer.created`, `.cancelled` and `.claimed`.
+
+**What would end the exemption.** Any code that reads a stamp to decide who may claim. The offer's
+live test reads `expires_at`, `cancelled_at` and `claimed_at` only.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 and `CODE_REVIEW_EXEMPTIONS.md` EX-002 name the
+writer. `claim_offers` is not on the consolidated list above, because the table audits.

@@ -941,7 +941,12 @@ export type GrantableAccount = {
 };
 
 /** Which grant asked (the audit row's `metadata.path` and the alert's "Path"). */
-export type SeatGrantPath = 'invite_accept' | 'claim_grant' | 'admin_provision' | 'seat_unban';
+export type SeatGrantPath =
+  | 'invite_accept'
+  | 'claim_grant'
+  | 'claim_offer'
+  | 'admin_provision'
+  | 'seat_unban';
 
 /** What the refusal row needs to know about the grant. */
 export interface SeatGrant {
@@ -950,6 +955,12 @@ export interface SeatGrant {
   vendorId: string;
   /** For the operator alert. Null when the caller has no name to hand. */
   vendorName?: string | null;
+  /**
+   * Who the refusal's audit row names. Default: the request's session. A claim offer
+   * (AECI-2428) approves on a request whose session is the claimant's, not an admin's,
+   * so it names the offer's creator as a `system` actor instead.
+   */
+  actor?: { id: string | null; type: AuditLogActorType };
 }
 
 /** The alert sender, injectable so a spec can see it queued. */
@@ -975,6 +986,11 @@ function emitLoginCheck(c: AuthzContext, path: SeatGrantPath, outcome: string): 
   } catch {
     // Telemetry never decides a grant.
   }
+}
+
+function actorOfSession(c: AuthzContext): { id: string | null; type: AuditLogActorType } {
+  const session = c.get('auth');
+  return { id: session.userId, type: auditActorType(session) };
 }
 
 /**
@@ -1016,11 +1032,11 @@ export async function assertGrantableAccount(
     );
   }
 
-  const session = c.get('auth');
+  const actor = grant.actor ?? actorOfSession(c);
   const identityIds = check.logins.map((login) => login.identityId);
   const entry: AuditLogEntry = {
-    actorId: session.userId,
-    actorType: auditActorType(session),
+    actorId: actor.id,
+    actorType: actor.type,
     action: SEAT_GRANT_REFUSED_ACTION,
     vendorId: grant.vendorId,
     entityType: 'vendor',

@@ -53,6 +53,7 @@
  */
 
 import {
+  ApiErrorCode,
   claimantTitle,
   ClaimRequestSchema,
   type StoredClaimRequest,
@@ -123,6 +124,18 @@ import { claimTargetIsPureConnector } from '../lib/vendor-product-roles';
 import { emailOwnersOfRoutedClaim } from '../lib/claim-owner-routing';
 import { vendorHasOwnerSeat } from '../lib/owner-seat';
 import { createPendingConfirmation } from '../lib/request-confirmations';
+import {
+  claimOfferClaimedStatements,
+  findClaimOfferByToken,
+  isClaimOfferGuardAbort,
+  offerIsLive,
+  type ClaimOfferRow,
+} from '../lib/claim-offers';
+import { approveClaim, type SendClaimDecisionEmail } from './admin-claims';
+import { adminVendorRequestConfig, type RawAdminVendorRequestRow } from '../lib/drizzle-helpers';
+import { noopPushRequestResolution } from '../lib/linear';
+import type { SeatGrantCheckDeps } from '../lib/authz';
+import { logToPosthog } from '../posthog';
 import {
   sessionMatchesTypedEmail,
   verifiedSessionEmail,
@@ -388,6 +401,16 @@ export interface CreateRequestOptions {
   /** `metadata.confirmation`: how the typed address was shown to be the claimant's.
    *  `session` for a signed-in match, `email` for a clicked link. Claims only. */
   confirmation?: 'session' | 'email';
+  /** AECI-2428: the claim offer this claim uses. Stored as `claim_offer_id` and named
+   *  in the audit metadata. The offer's own statements ride `extra`. */
+  claimOfferId?: string;
+  /**
+   * AECI-2428: the claim is about to be approved on submit, so no Linear issue and no
+   * "we will review it" receipt. If the approval then fails, the claim is an ordinary
+   * open claim: the submit handler sends the receipt, and the §6.7 reconciliation
+   * sweep opens the Linear issue. The operator alert still goes.
+   */
+  approveOnSubmit?: boolean;
 }
 
 /** The `201` message of a claim that went in. */
@@ -456,6 +479,13 @@ async function createRequest(
           ...(routingWithheld ? { routing_withheld: 'notice_not_shown' } : {}),
           // AECI-1435: how the address was shown to be the claimant's.
           ...(opts.confirmation ? { confirmation: opts.confirmation } : {}),
+          // AECI-2428: the claim offer it used, and whether it is approved on submit.
+          ...(opts.claimOfferId
+            ? {
+                claim_offer_id: opts.claimOfferId,
+                approve_on_submit: opts.approveOnSubmit === true,
+              }
+            : {}),
           // AECI-1063: the self-reported channel, the enum only. Never the detail:
           // this metadata is forwarded to PostHog Logs (docs/ANALYTICS.md §2).
           found_via: insert.foundVia,
@@ -553,6 +583,7 @@ async function createRequest(
       kind,
       ...rowData,
       contextProductId: contextProduct?.id ?? null,
+      claimOfferId: opts.claimOfferId ?? null,
       domainMatch,
       duplicateOfRequestId: duplicate?.id ?? null,
       ...(rejectedAt ? { status: 'rejected', resolvedAt: rejectedAt, resolvedById: null } : {}),
@@ -609,29 +640,34 @@ async function createRequest(
   // work, and the Linear webhook does not guard a terminal D1 status, so any touch on
   // the issue would move the claim `rejected → open`. The §6.7 sweep reads only `open`
   // rows, so it never creates one later either. The alert below still goes.
-  const linearDone: Promise<LinearIssueOutcome | null> = rejectedAtSubmit
-    ? Promise.resolve(null)
-    : createLinearIssueForRequest(c, drizzleLinearStore(db, 'request-submit'), {
-        notification: 'linear-request-issue',
-        requestId,
-        workflowId,
-        kind,
-        targetType: insert.targetType,
-        targetName,
-        slug,
-        submitterEmail: insert.submitterEmail,
-        submitterName: insert.submitterName,
-        submitterTitle: claimantTitle(insert.submitterTitle, insert.submitterRole),
-        submitterLinkedinUrl: insert.submitterLinkedinUrl,
-        contextProduct,
-        body: insert.body,
-        sourceUrl: insert.sourceUrl,
-        // Phase 6.8 signals: `domainMatch:'no_match'` adds the `domain-check-pending`
-        // label; a duplicate adds an informational note on the issue (§7.1/§7.2).
-        domainMatch,
-        duplicateOfRequestId: duplicate?.id ?? null,
-        duplicateLinearIssueId: duplicate?.linearIssueId ?? null,
-      });
+  //
+  // AECI-2428: a claim approved on submit gets none either. Its approval would close
+  // the issue in a race with the create. If the approval fails, the claim stays open
+  // with no issue, and the §6.7 sweep creates it.
+  const linearDone: Promise<LinearIssueOutcome | null> =
+    rejectedAtSubmit || opts.approveOnSubmit
+      ? Promise.resolve(null)
+      : createLinearIssueForRequest(c, drizzleLinearStore(db, 'request-submit'), {
+          notification: 'linear-request-issue',
+          requestId,
+          workflowId,
+          kind,
+          targetType: insert.targetType,
+          targetName,
+          slug,
+          submitterEmail: insert.submitterEmail,
+          submitterName: insert.submitterName,
+          submitterTitle: claimantTitle(insert.submitterTitle, insert.submitterRole),
+          submitterLinkedinUrl: insert.submitterLinkedinUrl,
+          contextProduct,
+          body: insert.body,
+          sourceUrl: insert.sourceUrl,
+          // Phase 6.8 signals: `domainMatch:'no_match'` adds the `domain-check-pending`
+          // label; a duplicate adds an informational note on the issue (§7.1/§7.2).
+          domainMatch,
+          duplicateOfRequestId: duplicate?.id ?? null,
+          duplicateLinearIssueId: duplicate?.linearIssueId ?? null,
+        });
 
   // Operator alert on claim INTAKE — the support inbox learns a claim landed and gets
   // the ticket link in the same message. CLAIMS ONLY: a correction is a low-stakes
@@ -682,25 +718,29 @@ async function createRequest(
           // INSTEAD of the receipt. It goes to the address that holds the seat, so it
           // tells nobody anything they do not know. Bounded per address per UTC day,
           // because the address is typed on an anonymous form.
-          rejectedAtSubmit
-            ? sendClaimDecisionEmail(c, {
-                decision: 'rejected',
-                to: insert.submitterEmail,
-                targetName,
-                reason: accountConflictEmailReason(rejectedAtSubmit),
-                dedupeKey: await claimAutoRejectedDedupeKey(insert.submitterEmail),
-                entity: { type: 'vendor_request', id: requestId },
-              })
-            : sendClaimReceivedEmail(c, {
-                to: insert.submitterEmail,
-                subject: {
-                  kind: 'claim',
-                  requestId,
-                  companyName: targetName,
-                  contextProductName: contextProduct?.name ?? null,
-                  routedToOwnersAt: insert.routedToOwnersAt,
-                },
-              }),
+          // AECI-2428: a claim approved on submit gets the approval email instead.
+          // When the approval fails, the submit handler sends this receipt itself.
+          opts.approveOnSubmit && !rejectedAtSubmit
+            ? undefined
+            : rejectedAtSubmit
+              ? sendClaimDecisionEmail(c, {
+                  decision: 'rejected',
+                  to: insert.submitterEmail,
+                  targetName,
+                  reason: accountConflictEmailReason(rejectedAtSubmit),
+                  dedupeKey: await claimAutoRejectedDedupeKey(insert.submitterEmail),
+                  entity: { type: 'vendor_request', id: requestId },
+                })
+              : sendClaimReceivedEmail(c, {
+                  to: insert.submitterEmail,
+                  subject: {
+                    kind: 'claim',
+                    requestId,
+                    companyName: targetName,
+                    contextProductName: contextProduct?.name ?? null,
+                    routedToOwnersAt: insert.routedToOwnersAt,
+                  },
+                }),
         )
         .then(() => undefined);
     }),
@@ -830,6 +870,19 @@ export interface SubmittedClaim {
    * (the clicker proved the mailbox). The signed-in submit's receipt does not.
    */
   rejection: ClaimRejectionReason | null;
+  /** AECI-2428: the claim used an `approve` offer and was not rejected or routed, so
+   *  the caller approves it now. False on every other claim. */
+  approveOnSubmit: boolean;
+}
+
+/** {@link submitClaimNow}'s options: the shared core's, plus the claim offer. */
+export interface SubmitClaimOptions extends CreateRequestOptions {
+  /**
+   * AECI-2428: a live offer for this vendor and this signed-in address. The claim
+   * records it, and its batch marks the offer claimed behind a sentinel, so a second
+   * submit or a cancel that commits first rolls the whole claim back.
+   */
+  offer?: ClaimOfferRow;
 }
 
 /**
@@ -848,7 +901,7 @@ export async function submitClaimNow(
   payload: ClaimRequest | StoredClaimRequest,
   target: ClaimTarget,
   resolveIdentity: typeof resolveClaimantIdentity,
-  opts: CreateRequestOptions = {},
+  { offer, ...opts }: SubmitClaimOptions = {},
 ): Promise<SubmittedClaim> {
   // AECI-1420: one account belongs to one company (`STAGE_2_SPEC.md` §8.3). A
   // lookup-only check, for every claim: `target.id` is the VENDOR (a product claim
@@ -873,6 +926,25 @@ export async function submitClaimNow(
   const hasOwnerSeat = !rejectedAtSubmit && (await vendorHasOwnerSeat(db, target.id));
   const noticeShown = payload.routed_notice_shown === true;
   const routedToOwnersAt = hasOwnerSeat && noticeShown ? new Date().toISOString() : null;
+
+  // AECI-2428: an `approve` offer approves on submit, unless the account check
+  // rejected the claim or the company has an owner seat. With owners, the offer is an
+  // ordinary request to them (routed) or to AECi (notice not shown).
+  const approveOnSubmit = !!offer && offer.mode === 'approve' && !rejectedAtSubmit && !hasOwnerSeat;
+  if (offer) {
+    const requestId = opts.requestId ?? crypto.randomUUID();
+    const claimed = claimOfferClaimedStatements(db, { offer, requestId, now: new Date() });
+    opts = {
+      ...opts,
+      requestId,
+      claimOfferId: offer.id,
+      approveOnSubmit,
+      extra: {
+        stmts: [...(opts.extra?.stmts ?? []), ...claimed.stmts],
+        auditEntries: [...(opts.extra?.auditEntries ?? []), claimed.auditEntry],
+      },
+    };
+  }
 
   const requestId = await createRequest(
     c,
@@ -910,6 +982,7 @@ export async function submitClaimNow(
     requestId,
     routed: routedToOwnersAt !== null,
     rejection: rejectedAtSubmit ? accountConflictEmailReason(rejectedAtSubmit) : null,
+    approveOnSubmit,
   };
 }
 
@@ -930,21 +1003,48 @@ export function createClaimSubmitHandler(
   dbFor: DbFactory = getDb,
   resolveIdentity: typeof resolveClaimantIdentity = resolveClaimantIdentity,
   sessionEmail: SessionEmailResolver = verifiedSessionEmail,
+  approval: OfferApprovalDeps = {},
 ): (c: Context<{ Bindings: Env }>) => Promise<Response> {
   return async (c) => {
-    const payload = await parseJsonBody(c, ClaimRequestSchema);
+    const parsed = await parseJsonBody(c, ClaimRequestSchema);
+    // AECI-2428: the offer token is never parked with an anonymous claim, and never
+    // stored. Only the offer's id is, and only when the offer is used.
+    const { offer_token: offerToken, ...payload } = parsed;
     const { db } = writeDb(c, dbFor);
     // AECI-1364: a product target is normalised to its company here.
     const target = await resolveClaimTarget(db, payload.target_type, payload.slug);
 
-    if (sessionMatchesTypedEmail(await sessionEmail(c), payload.submitter_email)) {
-      const { requestId } = await submitClaimNow(c, db, payload, target, resolveIdentity, {
+    const session = await sessionEmail(c);
+    if (sessionMatchesTypedEmail(session, payload.submitter_email)) {
+      // AECI-2428: the offer counts only for its own vendor and its own address, and
+      // only while live. Anything else is today's signed-in claim.
+      const offer = offerToken
+        ? await usableClaimOffer(db, offerToken, target.id, session)
+        : undefined;
+      const submitted = await submitClaimNow(c, db, payload, target, resolveIdentity, {
         confirmation: 'session',
+        offer,
+      }).catch((error: unknown) => {
+        // A second submit, or a cancel or expiry that committed first, trips the
+        // offer's sentinel and rolls the claim back. The page shows the offer is gone.
+        if (offer && isClaimOfferGuardAbort(error)) {
+          throw new ApiError(
+            409,
+            ApiErrorCode.INVALID_STATE_TRANSITION,
+            'This invitation was already used or has ended. Nothing was sent.',
+          );
+        }
+        throw error;
       });
+      const approved =
+        offer && submitted.approveOnSubmit
+          ? await approveOfferClaim(c, db, resolveIdentity, approval, offer, submitted.requestId)
+          : false;
       const body: RequestSubmitResponse = {
-        request_id: requestId,
-        message: CLAIM_RECEIVED_MESSAGE,
+        request_id: submitted.requestId,
+        message: approved ? CLAIM_APPROVED_MESSAGE : CLAIM_RECEIVED_MESSAGE,
         confirmation_required: false,
+        ...(offer ? { approved } : {}),
       };
       return json(body, { status: 201 });
     }
@@ -970,6 +1070,121 @@ export function createClaimSubmitHandler(
     };
     return json(body, { status: 201 });
   };
+}
+
+/** The `201` message of a claim a claim offer approved on submit (AECI-2428). */
+export const CLAIM_APPROVED_MESSAGE =
+  'Your claim is approved. You can open your company portal now.';
+
+/** What the approval on submit needs beyond the submit's own seams. Test seams. */
+export interface OfferApprovalDeps {
+  sendDecisionEmail?: SendClaimDecisionEmail;
+  grantCheck?: SeatGrantCheckDeps;
+}
+
+/**
+ * The offer a claim may use: live, for this vendor, and for the signed-in address.
+ * Undefined otherwise, which makes the claim an ordinary signed-in claim.
+ */
+async function usableClaimOffer(
+  db: Db,
+  token: string,
+  vendorId: string,
+  session: string | null,
+): Promise<ClaimOfferRow | undefined> {
+  const found = await findClaimOfferByToken(db, token);
+  if (!found?.vendor || found.offer.vendorId !== vendorId) return undefined;
+  if (!offerIsLive(found.offer, new Date())) return undefined;
+  if (!sessionMatchesTypedEmail(session, found.offer.email)) return undefined;
+  return found.offer;
+}
+
+/**
+ * Approve a claim an `approve` offer sent (AECI-2428, ADR 0062). The admin Approve's
+ * own code (`approveClaim`), with the offer's creator as the approver and
+ * `actorType: 'system'`: every check runs, the AECI-2405 sign-in check included.
+ *
+ * The claim is already committed, open. Any failure leaves it that way, an ordinary
+ * claim in AECi's queue: this sends the receipt the submit held back, and the §6.7
+ * sweep opens its Linear issue. Returns whether the claim was approved.
+ */
+async function approveOfferClaim(
+  c: Context<{ Bindings: Env }>,
+  db: Db,
+  resolveIdentity: typeof resolveClaimantIdentity,
+  deps: OfferApprovalDeps,
+  offer: ClaimOfferRow,
+  requestId: string,
+): Promise<boolean> {
+  try {
+    if (!offer.createdBy) throw new Error('claim offer has no creator to approve as');
+    const existing = (await db.query.vendorRequests.findFirst({
+      ...adminVendorRequestConfig,
+      where: eq(vendorRequests.id, requestId),
+    })) as RawAdminVendorRequestRow | undefined;
+    if (!existing) throw new Error(`claim ${requestId} not found after commit`);
+    await approveClaim(
+      // The public route has no admin session. `approveClaim` reads none when it is
+      // given its actor, and the sign-in check takes the same actor.
+      c as unknown as Parameters<typeof approveClaim>[0],
+      db,
+      resolveIdentity,
+      deps.sendDecisionEmail ?? (sendClaimDecisionEmail as SendClaimDecisionEmail),
+      // The claim has no Linear issue (`approveOnSubmit`), so there is nothing to close.
+      noopPushRequestResolution,
+      deps.grantCheck ?? {},
+      {
+        existing,
+        reason: offer.label
+          ? `Approved on submit by claim offer ${offer.id} (label ${offer.label}).`
+          : `Approved on submit by claim offer ${offer.id}.`,
+        actorId: offer.createdBy,
+        actorType: 'system',
+        grantPath: 'claim_offer',
+      },
+    );
+    return true;
+  } catch (error) {
+    logToPosthog(c.executionCtx, c.env, c.req.raw, {
+      level: 'warn',
+      message: `claim offer ${offer.id}: approval on submit failed, claim ${requestId} left open`,
+      error: error instanceof Error ? error.message : String(error),
+      source: 'claim-offer',
+    });
+    // The claim is committed. A failed read here must not turn the 201 into a 500.
+    await sendOfferFallbackReceipt(c, db, offer, requestId).catch(() => undefined);
+    return false;
+  }
+}
+
+/** The receipt an offer claim gets when its approval on submit failed (AECI-2428). */
+async function sendOfferFallbackReceipt(
+  c: Context<{ Bindings: Env }>,
+  db: Db,
+  offer: ClaimOfferRow,
+  requestId: string,
+): Promise<void> {
+  const companyName = await db.query.vendors
+    .findFirst({ columns: { companyName: true }, where: eq(vendors.id, offer.vendorId) })
+    .then((v) => v?.companyName ?? '');
+  const claimant = await db.query.vendorRequests.findFirst({
+    columns: { submitterEmail: true, routedToOwnersAt: true },
+    where: eq(vendorRequests.id, requestId),
+  });
+  if (claimant) {
+    c.executionCtx.waitUntil(
+      sendClaimReceivedEmail(c, {
+        to: claimant.submitterEmail,
+        subject: {
+          kind: 'claim',
+          requestId,
+          companyName,
+          contextProductName: null,
+          routedToOwnersAt: claimant.routedToOwnersAt,
+        },
+      }).then(() => undefined),
+    );
+  }
 }
 
 // ─── GET /api/requests/claim-target/:type/:slug (AECI-1368) ──────────────────

@@ -172,6 +172,17 @@ Parked for a later discussion, each with a Linear issue (AECI-1342 to AECI-1344,
    send only emails a confirm link and the screen says "Check your inbox". The vendor clicks the
    link and presses "Confirm and send" on `/claims/confirm`. Only then do the record, the alert and
    the email receipt happen. The link works for 7 days.
+   *As built 2026-12-07 (AECI-2428, ADR 0062):* AECi can invite a vendor with a **claim offer**: a
+   link for one email address at one company, made on `/admin/vendors/:id`. The vendor opens the link,
+   presses one button, signs in as that address and sends the usual claim form. No confirm email is
+   sent, because the sign-in proves the mailbox. That replaces the usual path of about seven steps and
+   two emails. A claim sent any other way is a normal claim, even with the link. An offer
+   lasts 30 days. A claim offer has two modes. `queue` skips only the confirm email, and the claim goes
+   to AECi's queue (step 2). `approve` also approves the claim when it is sent, and the vendor lands in
+   the portal. Every check in step 2 still runs on an `approve` claim. A staff address or an address
+   with a seat elsewhere is declined, and a company that already has an owner seat routes the claim to
+   its owners. If the approval fails, the claim stays open in AECi's queue and the vendor gets the
+   ordinary receipt. Operator steps: `docs/runbooks/claim-offers.md`.
 2. **Check.** First the system checks the address (AECI-1420, 2026-10-19). An address that
    already holds a seat on another company, or a staff account, is declined when the claim is
    sent (at confirm since AECI-1435) with an email that says why. The confirm page says why too
@@ -350,12 +361,17 @@ or side paths. If the chart and §3 disagree, §3 wins and the chart is redrawn.
 
 ```mermaid
 flowchart TD
+    invite["Invitation link:<br/>claim offer for one address<br/>(AECI-2428)"] --> offerSignIn["Press the button,<br/>sign in as that address"]
+    offerSignIn --> claim
     claim["Claim the company<br/>and accept vendor terms"] --> signedIn{"Signed in with<br/>the typed address?"}
     signedIn -->|Yes| hasSeats{"Company has<br/>an owner seat?"}
     signedIn -->|No| confirmLink["Email a 7-day confirm link<br/>(AECI-1435)"]
     confirmLink -->|"Clicked and confirmed"| hasSeats
     confirmLink -.->|"Not clicked in 7 days"| expired["Link expires,<br/>nothing was sent"]
     hasSeats -->|No| check{"AECi check"}
+    hasSeats -->|"No, and an approve offer"| onSubmit["Approved on submit<br/>(AECI-2428)"]
+    onSubmit --> create
+    onSubmit -.->|"Approval fails"| check
     hasSeats -->|Yes| owners{"Owners accept<br/>or decline"}
     owners -->|Accept| seat["New seat, by invite"]
     owners -->|Decline| declined["Email, claim ends"]

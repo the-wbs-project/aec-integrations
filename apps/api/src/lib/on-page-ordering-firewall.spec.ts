@@ -1908,7 +1908,7 @@ function countOrderTokens(source: string): number {
 
 /** Not a public read: writes, auth, the admin console, the vendor portal, ops. */
 const OUT_OF_SCOPE_ROUTE =
-  /^(admin-|vendor|account|promote|internal-|webhooks|landing-forms|listing-requests|request|seat-invites|notification-preferences|auth-|page-views|activity-arrival|health|version|logos)/;
+  /^(admin-|vendor|account|promote|internal-|webhooks|landing-forms|listing-requests|request|seat-invites|claim-offers|notification-preferences|auth-|page-views|activity-arrival|health|version|logos)/;
 
 /** Signed-in, preview and dev areas of the web app. Not public pages. */
 const OUT_OF_SCOPE_WEB =

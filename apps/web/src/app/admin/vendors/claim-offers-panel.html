@@ -1,0 +1,667 @@
+<!-- AECI-2428: claim offers on the vendor page. The list is the console table, a cancel
+     opens in the offer's detail row, and the make form opens in place of its secondary
+     opener. The link of a new offer is shown once, here, and never again. -->
+<p [class]="captionClass" class="max-w-[42rem]" i18n="@@admin.claimOffers.intro">
+  A claim offer is a link for one email address at this company. Its holder signs in with that
+  address and sends the claim form, without the confirmation email. An offer lasts {{ offerDays }}
+  days. Opens include mail scanners, so count from "Button pressed".
+</p>
+
+@if (loadFailed()) {
+<p [class]="failedClass" role="alert">
+  <span i18n="@@admin.claimOffers.loadFailed">The offers could not be loaded.</span>
+  <button
+    aecButton
+    variant="ghost"
+    compact
+    type="button"
+    (click)="load()"
+    i18n="@@admin.claimOffers.retry"
+  >
+    Try again
+  </button>
+</p>
+} @else if (data(); as d) { @if (newLink(); as link) {
+<div [class]="noticeClass" class="grid max-w-[42rem] gap-3">
+  <p class="font-semibold" i18n="@@admin.claimOffers.link.heading">
+    Copy this link now. It is shown once.
+  </p>
+  <p i18n="@@admin.claimOffers.link.body">
+    We keep only a fingerprint of the link. If it is lost, cancel the offer and make a new one.
+  </p>
+  <label
+    class="sr-only"
+    [attr.for]="idPrefix() + '-offer-link'"
+    i18n="@@admin.claimOffers.link.label"
+  >
+    Claim offer link
+  </label>
+  <div class="flex flex-wrap gap-3">
+    <input
+      #linkBox
+      type="text"
+      readonly
+      [class]="inputClass"
+      class="min-w-0 flex-1 font-mono"
+      [attr.id]="idPrefix() + '-offer-link'"
+      [value]="link"
+      (focus)="linkBox.select()"
+    />
+    <button aecButton compact type="button" (click)="copyLink()">
+      @if (copied()) {
+      <span i18n="@@admin.claimOffers.link.copied">Copied</span>
+      } @else {
+      <span i18n="@@admin.claimOffers.link.copy">Copy link</span>
+      }
+    </button>
+  </div>
+</div>
+} @if (d.offers.length === 0) {
+<p [class]="captionClass" i18n="@@admin.claimOffers.empty">No claim offers yet.</p>
+} @else {
+<div
+  [class]="t.region"
+  role="region"
+  tabindex="0"
+  [attr.aria-labelledby]="idPrefix() + '-offer-counts-caption'"
+>
+  <table [class]="t.table">
+    <caption
+      [attr.id]="idPrefix() + '-offer-counts-caption'"
+      [class]="t.caption"
+      i18n="@@admin.claimOffers.counts.caption"
+    >
+      Claim offers by label
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col" [class]="t.head" i18n="@@admin.claimOffers.counts.col.label">Label</th>
+        <th scope="col" [class]="t.headNum" i18n="@@admin.claimOffers.counts.col.offers">Offers</th>
+        <th scope="col" [class]="t.headNum" i18n="@@admin.claimOffers.counts.col.started">
+          Button pressed
+        </th>
+        <th scope="col" [class]="t.headNum" i18n="@@admin.claimOffers.counts.col.signedIn">
+          Signed in
+        </th>
+        <th scope="col" [class]="t.headNum" i18n="@@admin.claimOffers.counts.col.claimed">
+          Claimed
+        </th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of d.by_label; track row.label) {
+      <tr [class]="t.row">
+        <td [class]="t.cell">
+          @if (row.label) { {{ row.label }} } @else {
+          <span class="text-(--text-secondary)" i18n="@@admin.claimOffers.noLabel">No label</span>
+          }
+        </td>
+        <td [class]="t.num">{{ row.offers }}</td>
+        <td [class]="t.num">{{ row.started }}</td>
+        <td [class]="t.num">{{ row.signed_in }}</td>
+        <td [class]="t.num" class="font-semibold">{{ row.claimed }}</td>
+      </tr>
+      }
+    </tbody>
+  </table>
+</div>
+<div
+  [class]="t.region"
+  role="region"
+  tabindex="0"
+  [attr.aria-labelledby]="idPrefix() + '-offer-caption'"
+>
+  <table [class]="t.table" class="min-w-[48rem]">
+    <caption
+      [attr.id]="idPrefix() + '-offer-caption'"
+      [class]="t.caption"
+      i18n="@@admin.claimOffers.caption"
+    >
+      Claim offers
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col" [class]="t.head" i18n="@@admin.claimOffers.col.email">Email</th>
+        <th scope="col" [class]="t.head" i18n="@@admin.claimOffers.col.mode">On submit</th>
+        <th scope="col" [class]="t.head" i18n="@@admin.claimOffers.col.label">Label</th>
+        <th scope="col" [class]="t.head" i18n="@@admin.claimOffers.col.made">Made (UTC)</th>
+        <th scope="col" [class]="t.headNum" i18n="@@admin.claimOffers.col.state">State</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (offer of d.offers; track offer.id) {
+      <tr [class]="cancellingId() === offer.id ? t.rowOpen : t.row" [attr.data-offer]="offer.id">
+        <td [class]="t.cell">{{ offer.email }}</td>
+        <td [class]="t.nowrap">{{ modeLabel(offer.mode) }}</td>
+        <td [class]="t.cell">{{ offer.label ?? '' }}</td>
+        <td [class]="t.nowrap" class="text-(--text-secondary)">
+          {{ offer.created_at | date: 'mediumDate' : 'UTC' }}
+          <span [class]="t.sub" i18n="@@admin.claimOffers.expires"
+            >Ends {{ offer.expires_at | date: 'mediumDate' : 'UTC' }}</span
+          >
+        </td>
+        <td [class]="t.act">
+          <span class="font-semibold text-(--text-primary)">{{ stateLabel(offer.state) }}</span>
+          @if (offer.claim_request_id) {
+          <a
+            [class]="linkClass"
+            class="ms-2"
+            [routerLink]="['/admin/claims', offer.claim_request_id]"
+            i18n="@@admin.claimOffers.openClaim"
+            >Open claim</a
+          >
+          } @if (isLive(offer)) {
+          <button
+            aecButton
+            variant="secondary"
+            compact
+            type="button"
+            class="ms-2"
+            [id]="idPrefix() + '-offer-cancel-' + offer.id"
+            [attr.aria-expanded]="cancellingId() === offer.id"
+            [disabled]="cancelPending()"
+            (click)="askCancel(offer.id)"
+            i18n="@@admin.claimOffers.cancel"
+          >
+            Cancel offer
+          </button>
+          }
+          <button
+            aecButton
+            variant="ghost"
+            type="button"
+            class="ms-2"
+            [id]="idPrefix() + '-offer-optout-' + offer.id"
+            [attr.aria-expanded]="optingOutId() === offer.id"
+            [disabled]="optOutPending()"
+            (click)="askOptOut(offer.id)"
+            i18n="@@admin.claimOffers.optOut"
+          >
+            They replied no
+          </button>
+        </td>
+      </tr>
+      @if (cancellingId() === offer.id) {
+      <tr [class]="t.detailRow">
+        <td colspan="5" [class]="t.detailCell">
+          <div [class]="t.detailInner">
+            <form
+              method="dialog"
+              novalidate
+              class="grid gap-3"
+              [attr.aria-busy]="cancelPending() ? 'true' : null"
+              (aecSubmit)="confirmCancel(offer.id)"
+              (keydown.escape)="onCancelEscape($event)"
+            >
+              <p i18n="@@admin.claimOffers.cancelConfirmBody">
+                Cancel the offer for {{ offer.email }}? Its link will show the normal claim page,
+                which says the invitation has expired.
+              </p>
+              @if (cancelFailedMessage()) {
+              <p #cancelFailedAlert tabindex="-1" [class]="failedClass" role="alert">
+                {{ cancelFailedMessage() }}
+              </p>
+              }
+              <div [class]="actionsClass">
+                <button
+                  aecButton
+                  variant="danger"
+                  compact
+                  type="submit"
+                  [id]="idPrefix() + '-offer-cancel-confirm-' + offer.id"
+                  [disabled]="cancelPending()"
+                >
+                  @if (cancelPending()) {
+                  <span i18n="@@admin.claimOffers.cancelPending">Cancelling…</span>
+                  } @else {
+                  <span i18n="@@admin.claimOffers.cancelConfirm">Cancel this offer</span>
+                  }
+                </button>
+                <button
+                  aecButton
+                  variant="ghost"
+                  type="button"
+                  [disabled]="cancelPending()"
+                  (click)="keepOffer()"
+                  i18n="@@admin.claimOffers.keep"
+                >
+                  Keep it
+                </button>
+              </div>
+            </form>
+          </div>
+        </td>
+      </tr>
+      } @if (optingOutId() === offer.id) {
+      <tr [class]="t.detailRow">
+        <td colspan="5" [class]="t.detailCell">
+          <div [class]="t.detailInner">
+            <form
+              method="dialog"
+              novalidate
+              class="grid max-w-[36rem] gap-3"
+              [attr.aria-busy]="optOutPending() ? 'true' : null"
+              (aecSubmit)="confirmOptOut(offer)"
+              (keydown.escape)="onOptOutEscape($event)"
+            >
+              <p i18n="@@admin.claimOffers.optOutBody">
+                Record that {{ offer.email }} asked us not to email them again. We will refuse any
+                new offer to this address, at every company. A live offer is cancelled now.
+              </p>
+              <div [class]="fieldClass">
+                <label
+                  [class]="labelClass"
+                  [attr.for]="idPrefix() + '-offer-optout-note-' + offer.id"
+                  i18n="@@admin.claimOffers.optOutNote"
+                >
+                  What did they say? (required)
+                </label>
+                <textarea
+                  rows="2"
+                  [class]="inputClass"
+                  class="min-h-20 resize-y"
+                  [attr.id]="idPrefix() + '-offer-optout-note-' + offer.id"
+                  maxlength="1000"
+                  aria-required="true"
+                  [attr.aria-invalid]="optOutShowErrors() && !optOutNote().trim() ? 'true' : null"
+                  [attr.aria-describedby]="optOutShowErrors() && !optOutNote().trim() ? idPrefix() + '-offer-optout-note-error' : null"
+                  [value]="optOutNote()"
+                  (input)="onInput('optOutNote', $event)"
+                ></textarea>
+                @if (optOutShowErrors() && !optOutNote().trim()) {
+                <p
+                  [class]="errorClass"
+                  [attr.id]="idPrefix() + '-offer-optout-note-error'"
+                  i18n="@@admin.claimOffers.optOutNoteError"
+                >
+                  Say what they asked, for example "Replied no on 7 December".
+                </p>
+                }
+              </div>
+              @if (optOutFailedMessage()) {
+              <p
+                tabindex="-1"
+                [attr.id]="idPrefix() + '-offer-optout-failed'"
+                [class]="failedClass"
+                role="alert"
+              >
+                {{ optOutFailedMessage() }}
+              </p>
+              }
+              <div [class]="actionsClass">
+                <button aecButton compact type="submit" [disabled]="optOutPending()">
+                  @if (optOutPending()) {
+                  <span i18n="@@admin.claimOffers.optOutPending">Recording…</span>
+                  } @else {
+                  <span i18n="@@admin.claimOffers.optOutConfirm">Record the opt-out</span>
+                  }
+                </button>
+                <button
+                  aecButton
+                  variant="ghost"
+                  type="button"
+                  [disabled]="optOutPending()"
+                  (click)="closeOptOut()"
+                  i18n="@@admin.claimOffers.optOutCancel"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </td>
+      </tr>
+      } }
+    </tbody>
+  </table>
+</div>
+} @if (!formOpen()) {
+<div>
+  <button
+    aecButton
+    variant="secondary"
+    compact
+    type="button"
+    [id]="idPrefix() + '-offer-open'"
+    (click)="openForm()"
+    i18n="@@admin.claimOffers.open"
+  >
+    Make a claim offer
+  </button>
+</div>
+} @else {
+<form
+  method="dialog"
+  novalidate
+  [class]="formClass"
+  [attr.aria-busy]="pending() ? 'true' : null"
+  (aecSubmit)="submit()"
+  (keydown.escape)="onEscape($event)"
+>
+  @if (d.has_owner) {
+  <p [class]="neutralClass" i18n="@@admin.claimOffers.hasOwner">
+    This company already has an owner. A claim from an offer goes to the owners as a request. It is
+    not approved on submit.
+  </p>
+  }
+
+  <div [class]="fieldClass">
+    <label
+      [class]="labelClass"
+      [attr.for]="idPrefix() + '-offer-email'"
+      i18n="@@admin.claimOffers.field.email"
+    >
+      Email address (required)
+    </label>
+    <p
+      [class]="hintClass"
+      [attr.id]="idPrefix() + '-offer-email-hint'"
+      i18n="@@admin.claimOffers.field.emailHint"
+    >
+      Only this address can use the offer. Check it is a work address at this company.
+    </p>
+    <input
+      type="email"
+      autocomplete="off"
+      [class]="inputClass"
+      [attr.id]="idPrefix() + '-offer-email'"
+      [attr.aria-invalid]="showErrors() && !emailValid() ? 'true' : null"
+      [attr.aria-describedby]="
+        idPrefix() + '-offer-email-hint' + (showErrors() && !emailValid() ? ' ' + idPrefix() + '-offer-email-error' : '')
+      "
+      aria-required="true"
+      [value]="email()"
+      (input)="onInput('email', $event)"
+    />
+    @if (showErrors() && !emailValid()) {
+    <p
+      [class]="errorClass"
+      [attr.id]="idPrefix() + '-offer-email-error'"
+      i18n="@@admin.claimOffers.field.emailError"
+    >
+      Enter an email address, like name&#64;company.com.
+    </p>
+    }
+  </div>
+
+  <fieldset class="m-0 border-0 p-0">
+    <legend [class]="labelClass" i18n="@@admin.claimOffers.field.mode">
+      When the claim is sent
+    </legend>
+    <div class="mt-2 grid gap-2">
+      @for (option of modes; track option) {
+      <label class="flex min-h-11 items-center gap-2 text-t-14 text-(--text-primary)">
+        <input
+          type="radio"
+          [class]="choiceClass"
+          [attr.name]="idPrefix() + '-offer-mode'"
+          [attr.id]="idPrefix() + '-offer-mode-' + option"
+          [checked]="mode() === option"
+          (change)="mode.set(option)"
+        />
+        @if (option === 'approve') {
+        <span i18n="@@admin.claimOffers.field.modeApprove"
+          >Approve on submit: the claimant goes straight to the portal</span
+        >
+        } @else {
+        <span i18n="@@admin.claimOffers.field.modeQueue"
+          >Send to the queue: we review it as usual, without the confirmation email</span
+        >
+        }
+      </label>
+      }
+    </div>
+  </fieldset>
+
+  <fieldset
+    class="m-0 border-0 p-0"
+    [attr.aria-describedby]="idPrefix() + '-offer-basis-hint' + (showErrors() && !basisValid() ? ' ' + idPrefix() + '-offer-basis-error' : '')"
+  >
+    <legend [class]="labelClass" i18n="@@admin.claimOffers.field.basis">
+      Why may we email this address? (required)
+    </legend>
+    <p
+      [class]="hintClass"
+      [attr.id]="idPrefix() + '-offer-basis-hint'"
+      i18n="@@admin.claimOffers.field.basisHint"
+    >
+      The country rules are in the claim offers runbook. If you are unsure of the country, do not
+      send a cold invitation.
+    </p>
+    <div class="mt-2 grid gap-2">
+      @for (option of bases; track option) {
+      <label class="flex min-h-11 items-center gap-2 text-t-14 text-(--text-primary)">
+        <input
+          type="radio"
+          [class]="choiceClass"
+          [attr.name]="idPrefix() + '-offer-basis'"
+          [attr.id]="idPrefix() + '-offer-basis-' + option"
+          [attr.aria-invalid]="showErrors() && !basisValid() ? 'true' : null"
+          [checked]="basis() === option"
+          (change)="basis.set(option)"
+        />
+        {{ basisLabel(option) }}
+      </label>
+      }
+    </div>
+    @if (showErrors() && !basisValid()) {
+    <p [class]="errorClass" [attr.id]="idPrefix() + '-offer-basis-error'">
+      @if (optedOut()) {
+      <span i18n="@@admin.claimOffers.field.basisErrorOptedOut"
+        >Choose "They contacted us first". An opted-out address gets an offer only then.</span
+      >
+      } @else {
+      <span i18n="@@admin.claimOffers.field.basisError">Choose why we may email this address.</span>
+      }
+    </p>
+    }
+  </fieldset>
+
+  <div [class]="fieldClass">
+    <label
+      [class]="labelClass"
+      [attr.for]="idPrefix() + '-offer-label'"
+      i18n="@@admin.claimOffers.field.label"
+    >
+      Label (optional)
+    </label>
+    <p
+      [class]="hintClass"
+      [attr.id]="idPrefix() + '-offer-label-hint'"
+      i18n="@@admin.claimOffers.field.labelHint"
+    >
+      Name the invitation wording or batch, so claims can be counted per label.
+    </p>
+    <input
+      type="text"
+      [class]="inputClass"
+      [attr.id]="idPrefix() + '-offer-label'"
+      [attr.maxlength]="labelMax"
+      [attr.aria-describedby]="idPrefix() + '-offer-label-hint'"
+      [value]="label()"
+      (input)="onInput('label', $event)"
+    />
+  </div>
+
+  @if (d.parent_company; as parent) {
+  <div [class]="noticeClass" class="grid gap-3">
+    @if (parent === 'subsidiary') {
+    <p i18n="@@admin.claimOffers.parent.subsidiary">
+      This company is recorded as a subsidiary. Check that the address belongs to someone who should
+      claim it, not the parent company.
+    </p>
+    } @else {
+    <p i18n="@@admin.claimOffers.parent.named">
+      This company's parent is {{ parent }}. Check that the address belongs to someone who should
+      claim it, not the parent company.
+    </p>
+    }
+    <label class="flex min-h-11 items-center gap-2 text-t-14 text-(--text-primary)">
+      <input
+        type="checkbox"
+        [class]="choiceClass"
+        [attr.id]="idPrefix() + '-offer-parent-ack'"
+        [attr.aria-invalid]="showErrors() && !parentAckValid() ? 'true' : null"
+        [attr.aria-describedby]="showErrors() && !parentAckValid() ? idPrefix() + '-offer-parent-error' : null"
+        [checked]="parentAck()"
+        (change)="onParentAck($event)"
+      />
+      <span i18n="@@admin.claimOffers.parent.ack">I checked who should claim this company</span>
+    </label>
+    @if (showErrors() && !parentAckValid()) {
+    <p
+      [class]="errorClass"
+      [attr.id]="idPrefix() + '-offer-parent-error'"
+      i18n="@@admin.claimOffers.parent.error"
+    >
+      Tick the box to make the offer.
+    </p>
+    }
+  </div>
+  } @if (optedOut()) {
+  <div [class]="noticeClass" class="grid gap-3">
+    <p i18n="@@admin.claimOffers.optedOut.body">
+      This address opted out: {{ optedOutText() }}. Make the offer only if they wrote to us asking
+      to claim.
+    </p>
+    <div [class]="fieldClass">
+      <label
+        [class]="labelClass"
+        [attr.for]="idPrefix() + '-offer-override-note'"
+        i18n="@@admin.claimOffers.optedOut.note"
+      >
+        What did they write, and when? (required)
+      </label>
+      <textarea
+        rows="2"
+        [class]="inputClass"
+        class="min-h-20 resize-y"
+        [attr.id]="idPrefix() + '-offer-override-note'"
+        maxlength="1000"
+        aria-required="true"
+        [attr.aria-invalid]="showErrors() && !overrideValid() ? 'true' : null"
+        [attr.aria-describedby]="showErrors() && !overrideValid() ? idPrefix() + '-offer-override-error' : null"
+        [value]="overrideNote()"
+        (input)="onInput('overrideNote', $event)"
+      ></textarea>
+      @if (showErrors() && !overrideValid()) {
+      <p
+        [class]="errorClass"
+        [attr.id]="idPrefix() + '-offer-override-error'"
+        i18n="@@admin.claimOffers.optedOut.noteError"
+      >
+        Say what they wrote asking to claim.
+      </p>
+      }
+    </div>
+  </div>
+  } @if (failedMessage()) {
+  <p #failedAlert tabindex="-1" [class]="failedClass" role="alert">{{ failedMessage() }}</p>
+  }
+  <div [class]="actionsClass">
+    <button aecButton compact type="submit" [disabled]="pending()">
+      @if (pending()) {
+      <span i18n="@@admin.claimOffers.pending">Making…</span>
+      } @else {
+      <span i18n="@@admin.claimOffers.confirm">Make the offer</span>
+      }
+    </button>
+    <button
+      aecButton
+      variant="ghost"
+      type="button"
+      [disabled]="pending()"
+      (click)="closeForm()"
+      i18n="@@admin.claimOffers.formCancel"
+    >
+      Cancel
+    </button>
+  </div>
+</form>
+}
+
+<!-- Erasure on request (AECI-2428): a person without an account asked us to delete their
+     data. Deletes their claim offers at every company and their opt-out. -->
+@if (!eraseOpen()) {
+<div>
+  <button
+    aecButton
+    variant="ghost"
+    type="button"
+    [id]="idPrefix() + '-erase-open'"
+    (click)="openErase()"
+    i18n="@@admin.claimOffers.erase.open"
+  >
+    Delete an address's invitation data
+  </button>
+</div>
+} @else {
+<form
+  method="dialog"
+  novalidate
+  [class]="formClass"
+  [attr.aria-busy]="erasePending() ? 'true' : null"
+  (aecSubmit)="confirmErase()"
+  (keydown.escape)="onEraseEscape($event)"
+>
+  <p i18n="@@admin.claimOffers.erase.body">
+    For a deletion request by email. This deletes every claim offer for the address, at every
+    company, and its opt-out. Check the request first, as the account requests runbook says.
+  </p>
+  <div [class]="fieldClass">
+    <label
+      [class]="labelClass"
+      [attr.for]="idPrefix() + '-erase-email'"
+      i18n="@@admin.claimOffers.erase.email"
+    >
+      Email address (required)
+    </label>
+    <input
+      type="email"
+      autocomplete="off"
+      [class]="inputClass"
+      [attr.id]="idPrefix() + '-erase-email'"
+      aria-required="true"
+      [attr.aria-invalid]="eraseShowErrors() && !eraseEmailValid() ? 'true' : null"
+      [attr.aria-describedby]="eraseShowErrors() && !eraseEmailValid() ? idPrefix() + '-erase-email-error' : null"
+      [value]="eraseEmail()"
+      (input)="onInput('eraseEmail', $event)"
+    />
+    @if (eraseShowErrors() && !eraseEmailValid()) {
+    <p
+      [class]="errorClass"
+      [attr.id]="idPrefix() + '-erase-email-error'"
+      i18n="@@admin.claimOffers.erase.emailError"
+    >
+      Enter an email address, like name&#64;company.com.
+    </p>
+    }
+  </div>
+  @if (eraseFailedMessage()) {
+  <p tabindex="-1" [attr.id]="idPrefix() + '-erase-failed'" [class]="failedClass" role="alert">
+    {{ eraseFailedMessage() }}
+  </p>
+  }
+  <div [class]="actionsClass">
+    <button aecButton variant="danger" compact type="submit" [disabled]="erasePending()">
+      @if (erasePending()) {
+      <span i18n="@@admin.claimOffers.erase.pending">Deleting…</span>
+      } @else {
+      <span i18n="@@admin.claimOffers.erase.confirm">Delete it all</span>
+      }
+    </button>
+    <button
+      aecButton
+      variant="ghost"
+      type="button"
+      [disabled]="erasePending()"
+      (click)="closeErase()"
+      i18n="@@admin.claimOffers.erase.cancel"
+    >
+      Cancel
+    </button>
+  </div>
+</form>
+} } @else {
+<p [class]="captionClass" role="status" i18n="@@admin.claimOffers.loading">Loading offers…</p>
+}

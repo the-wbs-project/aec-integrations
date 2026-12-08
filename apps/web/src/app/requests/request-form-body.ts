@@ -177,6 +177,22 @@ export class RequestFormBody implements OnInit {
   /** AECI-1828: the other product of an empty pair, sent as `pair_slug` on a correction. */
   readonly pairSlug = input<string | null>(null);
 
+  /**
+   * AECI-2428: a claim offer's link token, sent as `offer_token`. Set only by the
+   * `/claims/offer` page, once the visitor is signed in as the offered address.
+   */
+  readonly offerToken = input<string | null>(null);
+
+  /**
+   * AECI-2428: the signed-in, offered address. Seeds the email and locks the field,
+   * because the offer counts only for that address.
+   */
+  readonly lockedEmail = input<string | null>(null);
+
+  /** AECI-2428: emitted when a claim offer approved the claim on submit. The offer page
+   *  sends the claimant to the portal on it. */
+  readonly approved = output<void>();
+
   /** Emitted from the drawer-variant dismiss actions ("Done", the help link). The
    *  drawer listens to close the overlay; the routed page ignores it. */
   readonly done = output<void>();
@@ -339,6 +355,12 @@ export class RequestFormBody implements OnInit {
     if (company && this.kind() === 'claim') {
       this.model.update((m) => ({ ...m, company_legal_name: company }));
     }
+    // AECI-2428: the offer page renders this form only in the browser, signed in.
+    const locked = this.lockedEmail();
+    if (locked && this.kind() === 'claim') {
+      this.prefilledEmail = true;
+      this.model.update((m) => ({ ...m, submitter_email: locked }));
+    }
 
     runInInjectionContext(this.injector, () => {
       // Validate the whole model against the shared Zod schema — the single source
@@ -446,6 +468,7 @@ export class RequestFormBody implements OnInit {
               found_via: v.found_via,
               found_via_detail: v.found_via_detail.trim(),
               routed_notice_shown: noticeShown,
+              ...(this.offerToken() ? { offer_token: this.offerToken()! } : {}),
             })
           : await this.api.submitCorrection(
               target,
@@ -456,6 +479,17 @@ export class RequestFormBody implements OnInit {
               },
               this.pairSlug(),
             );
+      if (res.approved) {
+        this.analytics.claimRequested({
+          target_type: target.targetType,
+          slug: target.slug,
+          request_id: res.request_id,
+          confirmation_required: false,
+          found_via: v.found_via || null,
+        });
+        this.approved.emit();
+        return undefined;
+      }
       this.sentTo.set(v.submitter_email.trim());
       this.sentAsRouted.set(noticeShown);
       this.submitted.set(res);

@@ -277,7 +277,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `REVIEW_UPDATE_WRONG_STATE` | 409 | `PATCH /api/admin/review-updates/:id` named an update that is not in the action's from-state, or lost a race to another admin whose batch committed first. Nothing is written. `details.status` names the status found (`missing` when the row is gone) (AECI-1613, §6.10) |
 | `ENTITLEMENT_REQUIRED` | 403 | The vendor's entitlement tier does not hold the capability this write requires (code minted AECI-610, thrown since AECI-611; since AECI-1355 a write on one product checks THAT product's tier, from its own live subscription, and `details.tier` is the product's; `details: { capability, tier, fields? }` — `fields` is present only on a field-level rejection, `splitPatch` / `assertFieldsEntitled`, and since AECI-1214 that is every refusal on `PATCH /api/vendor/products/:id`). **403, not 402** — 402 Payment Required would leak a billing model into a contract that must stay payer-model-agnostic, and this table has no 402 row. **Reads are never gated**, and the gate never fires before ownership settles on a product write (a 403 there would confirm a foreign product exists). Raised only from `entitlementRequired()` in `apps/api/src/lib/authz.ts`, so the status, copy and `details` shape cannot diverge between the route-level and field-level call sites |
 | `SLUG_CONFLICT` | 409 | Slug collision detected on entity creation |
-| `GRANT_CONFLICT` | 409 | Vendor-claim grant would violate role/vendor exclusivity — the claimant account is a site `admin`, or is already linked to a different vendor (AECI-519; `details.reason` ∈ `already_admin` \| `other_vendor`). Also returned by `POST /api/vendor/seats/invites` when the address already holds a live invite, and by the invite accept when the redeemer is a site admin or belongs to another vendor (AECI-664) |
+| `GRANT_CONFLICT` | 409 | Vendor-claim grant would violate role/vendor exclusivity — the claimant account is a site `admin`, or is already linked to a different vendor (AECI-519; `details.reason` ∈ `already_admin` \| `other_vendor`). Also returned by `POST /api/vendor/seats/invites` when the address already holds a live invite, and by the invite accept when the redeemer is a site admin or belongs to another vendor (AECI-664) Also `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) for a staff address (`already_admin`) or an address that holds a seat at another vendor (`other_vendor`): the AECI-1420 check, refused when the offer is made |
 | `CATALOG_REVIEW_MANAGED` | 409 | The inverse of `CATALOG_VENDOR_MANAGED` (AECI-724). A mapping edit (`PATCH /api/admin/connector-stub-mappings/:id` or `PATCH /api/vendor/connector-stub-mappings/:id`) addressed a catalogue whose `managed_by` is still `review`, so the review-app sync authors it and its next page would overwrite the edit. Nothing is written. Re-checked inside the batch by a sentinel, so a lane reclaimed mid-request also answers this. Resolved only by an operator handing the catalogue over through `PATCH /api/admin/connector-catalogs/:id` |
 | `CONNECTOR_KIND_NOT_CONNECTOR` | 409 | `PATCH /api/admin/products/:id/connector-kind` (AECI-2036) named an `application` product. Only a `connector` or `hybrid` product carries a kind. `details.product_role` names the product's role. Nothing is written. Also answered when a promote moved the product to `application` between the read and the batch: a sentinel aborts the batch |
 | `SYNC_FACTS_NOT_SYNC_SERVICE` | 409 | `PATCH /api/admin/products/:id/sync-facts` (AECI-2046) named a product that is not a Sync Service (`isSyncService`): an `application`, an Integration platform or a connector with no kind. `details` carries `product_role` and `connector_kind`. Nothing is written. Also answered when the kind or role changed between the read and the batch: a sentinel aborts the batch |
@@ -382,7 +382,10 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `VENDOR_HAS_SEATS` | 409 | `POST /api/admin/vendors/:id/return-to-aeci` (AECI-1415) while the vendor holds any `vendor_admin` seat, banned or not. Revoke every seat first. Nothing was written |
 | `VENDOR_SUSPENDED` | 403 | Every `/api/vendor/*` call of a suspended vendor's seat, reads included (AECI-1623). `details` is `{ vendor_slug, vendor_name }`, so the portal can show the notice screen. The one route that does not answer it is `POST /api/vendor/billing/portal`. Also `409` on `POST /api/seat-invites/:token/accept` while the vendor is suspended: the invite survives a lift |
 | `VENDOR_LAST_SEAT_USE_SUSPEND` | 409 | `PATCH /api/admin/reviewers/:id` `ban` of the vendor's last unbanned seat (AECI-1623, ruled 2026-11-05). Nothing was written and no suspension started. Ending a vendor is Suspend then Terminate on `/admin/vendors/:id` |
-| `ACCOUNT_LOGIN_UNVERIFIED` | 403 | A seat grant refused because the account has a sign-in we could not confirm (AECI-2405, `AUTH_AND_RLS.md` §3.2). Raised by `POST /api/seat-invites/:token/accept`, a claim approve on `PATCH /api/admin/claims/:id`, `POST /api/admin/vendors/:id/seats` and a vendor-seat unban on `PATCH /api/admin/reviewers/:id`. `details` is `{ path }`: `invite_accept`, `claim_grant`, `admin_provision` or `seat_unban`. No seat is written. One `vendor_seat.grant_refused` audit row records the refusal. When the sign-in read itself fails the route answers `503 DEPENDENCY_FAILURE` instead and writes nothing |
+| `ACCOUNT_LOGIN_UNVERIFIED` | 403 | A seat grant refused because the account has a sign-in we could not confirm (AECI-2405, `AUTH_AND_RLS.md` §3.2). Raised by `POST /api/seat-invites/:token/accept`, a claim approve on `PATCH /api/admin/claims/:id`, `POST /api/admin/vendors/:id/seats` and a vendor-seat unban on `PATCH /api/admin/reviewers/:id`. A claim approved on submit by a claim offer (AECI-2428) runs the same check, on `POST /api/requests/claim`. A refusal there leaves the claim open and the route still answers `201`. `details` is `{ path }`: `invite_accept`, `claim_grant`, `claim_offer`, `admin_provision` or `seat_unban`. No seat is written. One `vendor_seat.grant_refused` audit row records the refusal. When the sign-in read itself fails the route answers `503 DEPENDENCY_FAILURE` instead and writes nothing |
+| `CLAIM_OFFER_EXISTS` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the address already has a live offer at that vendor. Cancel it first. Nothing was written |
+| `CLAIM_OFFER_OPTED_OUT` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428, 2026-12-07) when the address is in an opt-out store. `details.sources` is a subset of `opt_out_list`, `mailing_list`, `marketing_muted`, `complaint`. Overridable only with basis `contacted` and an `opt_out_override_note`. Nothing was written |
+| `CLAIM_OFFER_PARENT_UNACKNOWLEDGED` | 422 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the vendor records a parent company or is a subsidiary and the body has no `parent_ack: true`. `details.field` is `parent_ack`. Nothing was written |
 | `BAN_REJECT_TOO_MANY` | 422 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` when the person has more than `BAN_REJECT_MAX_ITEMS` (100) pending reviews, review updates and replies in total (AECI-1949). `details` is `{ reviews, review_updates, review_responses, max }`. Nothing was written, the ban included. Reject some from the queues filtered to the person, then ban again. Also `POST /api/admin/vendors/:id/suspension/terminate` when the vendor has more than 100 pending review replies (AECI-2231). `details` is `{ review_responses, max }`. Nothing was written. Reject some from Review replies, then terminate again |
 | `AUTHOR_BANNED` | 409 | An approve on `PATCH /api/admin/reviews/:id`, `PATCH /api/admin/review-updates/:id` or `PATCH /api/admin/review-responses/:id` whose author is banned (`profiles.banned_at` set). The author is the review's reviewer, the update's review's reviewer, or the reply's `author_profile_id`. Also when the ban committed between the handler's read and its batch, which a sentinel then rolled back. Nothing is written. Reject and remove are not refused. Reject the item, or unban the author first (AECI-2232, `ADMIN_PANEL_SPEC.md` §5.21) |
 | `BAN_PENDING_CHANGED` | 409 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` whose batch lost a race: one of the person's pending items was decided, edited or added between the read and the batch (AECI-1949). Nothing was written, the ban included. Reload the counts and confirm again. Also `POST /api/admin/vendors/:id/suspension/terminate` when one of the vendor's pending review replies was decided or added between the read and the batch (AECI-2231). Nothing was written. Reload and terminate again |
@@ -1734,6 +1737,8 @@ Unlike the other submitter fields, the KEY is omittable: it carries `.default(''
 **Routed to the owners (AECI-1368, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11a.10).** When the company has an unbanned owner seat (`lib/owner-seat.ts`) and the body carries `routed_notice_shown: true` (below), the row is stored with `routed_to_owners_at` set to the submit instant, and `status` stays `open`. For an anonymous claim the instant is the confirm's (AECI-1435), so the owners' 7 days start when the claim is sent. The audit metadata carries `routed_to_owners: true | false`. After commit each unbanned owner seat gets `claim-owner-review`, bounded per vendor per UTC day (`waf-rate-limits.md` §6.2). The response shape is unchanged. The Linear issue and `claim-submitted-alert` still go.
 
 **`routed_notice_shown` (AECI-1972, ruling 61, 2026-11-19).** An optional boolean on `ClaimRequestSchema`, not on the form schema. The form sends `true` only when it showed the claimant the routed notice, which names what the owners will see: name, title, work email, LinkedIn link and note. It has no default and the key may be omitted, so a bundle loaded before the field still submits. A value that is not a boolean is `400 VALIDATION_FAILED`. Absent or `false`, a claim on a company with an owner seat is **not routed**: `routed_to_owners_at` stays NULL, no `claim-owner-review` goes, the receipt and alert are the unrouted ones, and AECi decides the claim. The audit metadata then adds `routing_withheld: 'notice_not_shown'`. The flag never routes a claim by itself: the owner-seat predicate and the AECI-1420 account check still apply. On the confirm path it rides `request_confirmations.payload` and decides at confirm with the predicate read then. Do not make it required.
+
+**`offer_token` and `approved` (AECI-2428, 2026-12-07, ADR 0062).** `ClaimRequestSchema` takes an optional `offer_token`, the token of a claim offer link (1 to 200 characters). It counts only when the session's verified email is the typed address, the typed address is the offer's, the offer is for this vendor and the offer is live. Then the claim takes the signed-in path (no confirm email) and `vendor_requests.claim_offer_id` is set. In any other case the field is ignored and the claim is an ordinary one. It is never parked on a `request_confirmations` row and never stored. The submit's batch also holds the offer's sentinel, the guarded update and a `claim_offer.claimed` audit row, so a second submit, or a cancel that committed first, rolls the whole claim back with `409 INVALID_STATE_TRANSITION` ("This invitation was already used or has ended. Nothing was sent."). All the usual checks still run: an auto-rejected address is rejected and a company with an owner seat routes the claim to its owners. With an `approve` offer, no rejection and no owner seat, `approveClaim` runs after the claim commits, in a second batch, as the offer's creator with `actorType` `system`. `RequestSubmitResponse` gains `approved?: boolean`, present only when an offer was used. `true` means the claimant holds a seat, no Linear issue was opened and no receipt was sent. `false` means the approval failed and the claim is open in AECi's queue, with the ordinary receipt sent. The web page sends an approved claimant to `/vendor/:slug`.
 
 #### `GET /api/requests/claim-target/:type/:slug` (AECI-1368)
 
@@ -12406,6 +12411,95 @@ export const IntegrationLinkResponseSchema = z.object({
 **One batch.** The link upsert on `(integration_id, product_id, kind)` (or the DELETE plus a one-row race sentinel), the §13.9 maintenance transfer on the `integrations` row, and an `integration.link_set` / `integration.link_removed` audit row (`entity_type: 'integration'`, before/after `{ product_id, kind, url }`, `metadata.source: 'vendor-portal'`). The transfer moves `integrations.updated_at`, which is what moves the `integrations` freshness cursor for both sides. A `DELETE` on a connector-powered row writes no transfer, because that row stays AECi's to curate: it bumps `updated_at` alone and marks the audit row `metadata.connectorPowered: true`. After commit it purges `pair:{a}__{b}` and both `product:` tags and queues the pair re-crawl. A DELETE of an unset link, or one a concurrent request removed first, writes nothing and answers `200`.
 
 **Links are never routes and never permissions.** Nothing reads a stored URL to decide anything, and promote never writes the table.
+
+### 6.16 Claim offers (AECI-2428)
+
+A claim offer is a link for one email address at one vendor (ADR 0062, `DATABASE_SCHEMA.md` §8.1d). The schemas are `packages/shared/src/api/claim-offers.ts`. The handlers are `apps/api/src/routes/claim-offers.ts`.
+
+#### Admin: `/api/admin/vendors/:id/claim-offers` and `/api/admin/claim-offers/:id`
+
+All five sit behind `requireAdmin()`. The four writes then take `rateLimit('write')`. The list is a read and takes none.
+
+| Route | Answer |
+|---|---|
+| `GET /api/admin/vendors/:id/claim-offers` | `200 AdminClaimOffersResponse`: `offers` (newest first), `by_label`, `parent_company` and `has_owner` |
+| `POST /api/admin/vendors/:id/claim-offers` | `201 CreateClaimOfferResponse`: `{ offer, link }`. The link exists only in this answer |
+| `PATCH /api/admin/claim-offers/:id` | `200 UpdateClaimOfferResponse`: `{ offer }` |
+| `POST /api/admin/email-opt-outs` | `201 { created: true, offer_cancelled }`, or `200 { created: false, offer_cancelled }` when the address is already listed |
+| `POST /api/admin/claim-offers/erase` | `200 { offers_deleted, opt_out_deleted }` |
+
+```typescript
+export const CLAIM_OFFER_DAYS = 30;
+export const ClaimOfferModeSchema = z.enum(['approve', 'queue']);
+export const CreateClaimOfferSchema = z.object({
+  email: z.string().trim().min(1).email().max(200).transform((v) => v.toLowerCase()),
+  mode: ClaimOfferModeSchema,
+  basis: ClaimOfferBasisSchema,                   // required: 'us' | 'group_b' | 'contacted'
+  label: z.string().trim().max(40).default(''),   // blank stores NULL
+  parent_ack: z.boolean().optional(),
+  opt_out_override_note: z.string().trim().max(1000).optional(), // only with basis 'contacted'
+});
+export const CreateEmailOptOutSchema = z.object({
+  email: /* as above */,
+  note: z.string().trim().min(1).max(1000),
+  claim_offer_id: z.string().optional(),
+});
+export const EraseClaimInvitationDataSchema = z.object({ email: /* as above */ });
+export const UpdateClaimOfferSchema = z.object({ action: z.literal('cancel') });
+export const ClaimOfferStateSchema = z.enum([
+  'created', 'opened', 'started', 'signed_in', 'claimed', 'expired', 'cancelled',
+]);
+// AdminClaimOffer: id, vendor_id, email, mode, label | null, state, created_by | null,
+//   created_at, expires_at, opened_at, started_at, signed_in_at, claimed_at, cancelled_at
+//   (each string | null), claim_request_id | null, claim_status | null (the claim's status now).
+// by_label[]: { label | null, offers, started, signed_in, claimed }.
+// parent_company: the vendor's free-text parent, or 'subsidiary', or null.
+// has_owner: the vendor has an unbanned owner seat.
+```
+
+`state` is derived by `claimOfferState`, never stored. The link is `{site origin}/claims/offer?token=…`.
+
+**Create, in this order.**
+
+1. The vendor must exist, else `404 NOT_FOUND`.
+2. A vendor that records a parent company, or is a subsidiary, needs `parent_ack: true`, else `422 CLAIM_OFFER_PARENT_UNACKNOWLEDGED`.
+3. The AECI-1420 account check. A staff address or an address that holds a seat at another vendor is `409 GRANT_CONFLICT`, with `details.reason` `already_admin` or `other_vendor`.
+4. The opt-out check (`findEmailOptOuts`). It reads `email_opt_outs`, `mailing_list.unsubscribed_at`, the account's `notification_preferences.marketing_muted_at` and `notification_delivery_events` with `event_type = 'complained'`. Any hit is `409 CLAIM_OFFER_OPTED_OUT` with `details.sources`. The override is basis `contacted` with a non-empty `opt_out_override_note`. The note is stored on the offer. The audit row says `opt_out_override: true` and never holds the note.
+5. One `db.batch`: a sentinel that aborts when an `email_opt_outs` row appeared since the check (skipped when overriding), a sentinel for a live offer, the insert and the `claim_offer.created` audit row. A live offer for the same address at the same vendor trips the sentinel and the route answers `409 CLAIM_OFFER_EXISTS`.
+
+Nothing is written on a refusal. The audit row carries the vendor id, the mode, the basis and the label, never the address, the token or its hash. It forwards post-commit.
+
+**Record an opt-out.** `POST /api/admin/email-opt-outs` inserts the address into `email_opt_outs` (source `claim_offer_reply`) with one `email_opt_out.created` audit row (entity type `email_opt_out`, no address). When `claim_offer_id` names a live offer for that address, the same batch cancels it (`claim_offer.cancelled`). Created is `201 { created, offer_cancelled }`. An address already listed is `200 { created: false, offer_cancelled: false }` with no write, unless a live offer needs cancelling. An offer id that is missing, or belongs to another address, is `404 NOT_FOUND`. A race is `409 INVALID_STATE_TRANSITION`.
+
+**Erase.** `POST /api/admin/claim-offers/erase` deletes every claim offer for the address at every vendor and its `email_opt_outs` row, with one `claim_offer.erased` audit row of counts and no address. It is the operator step for a person with no account. Returns `{ offers_deleted, opt_out_deleted }`.
+
+**Cancel.** A live offer gets `cancelled_at` and `cancelled_by` and one `claim_offer.cancelled` audit row in one batch. A claimed, expired or already cancelled offer is `422 INVALID_STATE_TRANSITION`. An unknown id is `404 NOT_FOUND`. The cancelled link behaves as an expired one.
+
+Errors also: `VALIDATION_FAILED` (400), `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `RATE_LIMITED` (429, writes only).
+
+#### Public: `POST /api/claim-offers/peek` and `POST /api/claim-offers/start`
+
+Called by the `/claims/offer?token=…` page from the browser, never on the server render, so a mail scanner that fetches the link records nothing. The token travels in the body (`ConfirmRequestSchema`, `{ token }`), never in an API URL. No session is required. Both take `rateLimit('token', { by: 'ip' })`, keyed by IP and never by the token, and are not under `/api/requests/*`, so zone Rule A does not cap them (`waf-rate-limits.md` §6.2).
+
+```typescript
+export const ClaimOfferPeekResponseSchema = z.object({
+  status: z.enum(['live', 'dead']),
+  vendor: z.object({ name: z.string(), slug: z.string() }).nullable(),
+  signed_in_match: z.boolean().optional(),
+});
+```
+
+| Call | Writes |
+|---|---|
+| `peek` | `opened_at`, once. With a session, `signed_in_match` says whether the session's address is the offered one, and a match stamps `signed_in_at`, once |
+| `start` | `started_at`, once, and `signed_in_at` on a matching session as `peek` does. The button's call, the first step that counts as interest. It answers the same shape |
+
+- **A dead offer is a `200`.** An offer that is unknown, expired, cancelled or used answers `{ status: 'dead', vendor }`. The vendor is null when the vendor row is gone or the token matched nothing. The page sends the visitor to `/vendors/:slug/claim?invitation=expired`, which says the invitation has expired and shows the normal claim form. An unknown token shows the page's not-found state.
+- **The offered address never leaves the admin surface.** No public answer carries it. A session on another address learns only that it does not match.
+- **Guarded stamps.** Each stamp is a guarded `UPDATE` that sets the column once, only on a live offer. A failed stamp warns and never fails the answer. `signed_in_match` appears only on a live offer and only when the request carried a session. No audit row (ADR 0022, 2026-12-07 amendment). Nothing here writes a claim, a seat or a cacheable page, so nothing purges.
+- **The claim itself** goes through `POST /api/requests/claim` with `offer_token` (§6.7).
+
+Errors: `MALFORMED_REQUEST` (400), `VALIDATION_FAILED` (400, a blank token), `RATE_LIMITED` (429).
 
 ## 7. Validation rules
 
