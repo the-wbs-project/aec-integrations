@@ -184,6 +184,7 @@ const FOCUS_RING =
               aria-labelledby="built-within-title"
               class="space-y-3"
               [hosts]="p.extension_of"
+              [showHelp]="!p.module_of"
             ></section>
           }
 
