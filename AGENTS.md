@@ -58,7 +58,7 @@ For a topic below, that document is the truth, not your prior knowledge.
 | Connector lane (iPaaS reachability): Addenda B and C, catalog sync, evidenced pairs, reach line, Connectors tab | `docs/STAGE_1_5_SPEC.md` §12 + §13; schema `docs/DATABASE_SCHEMA.md` §9a; sync `docs/REVIEW_APP_PROMOTE_API.md` §3a; commercial model `docs/STAGE_2_SPEC.md` §8.8–§8.10; catalogue truth in the review repo's `docs/connector-vendors.md` |
 | Vendor and product logo editing (validated R2 uploads, promote ownership) | `docs/STAGE_2_5_SPEC.md` §11, ADR 0032 |
 | Vendor-authored "How teams use it" narrative (`product.usefulness.edit`, `usefulness_source` fence) | `docs/STAGE_2_5_SPEC.md` §12, ADR 0033 |
-| Integration ownership: vendor-owned, AECi seeds; claim, retire/restore, vendor create, promote fence, twin guard | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5–§4.7, ADR 0035; `REVIEW_APP_PROMOTE_API.md` §4b–§4c |
+| Integration ownership: vendor-owned, AECi seeds; claim, retire/restore, vendor create, move, promote fence, twin guard | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5–§4.9, ADR 0035; `REVIEW_APP_PROMOTE_API.md` §4b–§4c |
 | Record ownership (`owned_at`, promote refuses them, product proposals, return to AECi); claim end, Unclaimed pages, logo removal | ADR 0042, ADR 0051; `REVIEW_APP_PROMOTE_API.md` §4a |
 | Ownership record and review-app mirror | ADR 0044; `REVIEW_APP_PROMOTE_API.md` §4d |
 | Integration field contests and the protest to AECi | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §11b (protest §11b.12); Sync Service pair veto and reports §11e; queue `docs/ADMIN_PANEL_SPEC.md` §5.12 |
