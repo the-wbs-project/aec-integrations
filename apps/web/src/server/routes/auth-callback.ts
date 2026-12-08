@@ -44,7 +44,8 @@
  * First sign-in goes through `/welcome` (AECI-1296). When the ensure reports
  * `created: true`, the callback sends the user to `/welcome?next=<return>`, the
  * "About you" form (`docs/ACCOUNT_ONBOARDING_SPEC.md`). A seat invitee is not
- * diverted: a `/vendor/invite/…` return goes straight to the accept page.
+ * diverted: a `/vendor/invite/…` return goes straight to the accept page. Nor is a
+ * `/claims/offer` return (AECI-2443): its claim form asks what `/welcome` would.
  *
  * Error contract for the Phase 5.3 login UI: failures land on
  * `/auth/login?error=<code>[&return=<path>]` with codes
@@ -135,16 +136,24 @@ const NO_STORE = 'private, no-store';
 /** The onboarding page a first sign-in lands on (AECI-1296). */
 export const WELCOME_PATH = '/welcome';
 
+/** The claim offer page (AECI-2428). Never diverted to `/welcome`. */
+const CLAIM_OFFER_PATH = '/claims/offer';
+
 /**
  * Where a completed sign-in redirects. A profile created by THIS sign-in goes to
  * `/welcome?next=<returnPath>` so the user can tell us about themselves first.
- * Two returns are never diverted: a seat-invite accept page, which an invitee
- * must reach first, and `/welcome` itself. `returnPath` is already narrowed by
+ * Three returns are never diverted: a seat-invite accept page, which an invitee
+ * must reach first, a claim offer page (AECI-2443), whose claim form asks what
+ * `/welcome` would, and `/welcome` itself. `returnPath` is already narrowed by
  * {@link sanitizeReturnPath}; `/welcome` re-narrows `next` before using it.
  */
 export function postSignInPath(returnPath: string, created: boolean): string {
   if (!created) return returnPath;
   if (returnPath.startsWith('/vendor/invite/')) return returnPath;
+  // AECI-2443: a claim offer's form asks for the same things `/welcome` does.
+  if (returnPath === CLAIM_OFFER_PATH || returnPath.startsWith(`${CLAIM_OFFER_PATH}?`)) {
+    return returnPath;
+  }
   if (returnPath === WELCOME_PATH || returnPath.startsWith(`${WELCOME_PATH}?`)) return returnPath;
   if (returnPath === '/') return WELCOME_PATH;
   return `${WELCOME_PATH}?${new URLSearchParams({ next: returnPath }).toString()}`;

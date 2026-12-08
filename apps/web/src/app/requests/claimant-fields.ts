@@ -148,10 +148,9 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         inputmode="email"
         autocomplete="email"
         [formField]="email()"
-        [readOnly]="emailLocked()"
         [attr.aria-invalid]="email()().touched() && email()().invalid() ? 'true' : null"
         [attr.aria-describedby]="emailDescribedBy()"
-        [class]="inputClass"
+        [class]="lockedInputClass"
       />
       @if (emailLocked()) {
         <p
@@ -198,9 +197,16 @@ import { AecEarlyInput } from '../shared/form-field/early-input';
         autocomplete="organization"
         [formField]="legalName()"
         [attr.aria-invalid]="legalName()().touched() && legalName()().invalid() ? 'true' : null"
-        [attr.aria-describedby]="showError(legalName()) ? idPrefix() + '-legal-name-error' : null"
+        [attr.aria-describedby]="legalNameDescribedBy()"
         [class]="inputClass"
       />
+      <p
+        [id]="idPrefix() + '-legal-name-hint'"
+        class="text-xs text-(--text-secondary)"
+        i18n="@@requests.claim.legalName.hint"
+      >
+        The name used on contracts and invoices. Change it if it is different.
+      </p>
       @if (showError(legalName())) {
         <p
           [id]="idPrefix() + '-legal-name-error'"
@@ -231,6 +237,9 @@ export class ClaimantFields {
 
   protected readonly labelClass = FIELD_LABEL_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;
+  /** AECI-2443: the offer's locked address reads as locked. The form schema sets
+   *  `readonly` (the `[formField]` binding owns the attribute), and this styles it. */
+  protected readonly lockedInputClass = `${FIELD_INPUT_CLASS} read-only:bg-(--surface-sunken) read-only:text-(--text-secondary)`;
 
   /**
    * The address is well formed and at a free mailbox domain (`FREE_EMAIL_DOMAINS`).
@@ -249,6 +258,12 @@ export class ClaimantFields {
     if (this.showError(this.email())) ids.push(this.idPrefix() + '-email-error');
     return ids.length ? ids.join(' ') : null;
   });
+
+  protected readonly legalNameDescribedBy = computed(() =>
+    this.showError(this.legalName())
+      ? `${this.idPrefix()}-legal-name-hint ${this.idPrefix()}-legal-name-error`
+      : `${this.idPrefix()}-legal-name-hint`,
+  );
 
   protected showError(field: FieldTree<string>): boolean {
     return field().touched() && !!field().getError('standardSchema');

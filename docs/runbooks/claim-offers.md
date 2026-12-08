@@ -13,6 +13,10 @@ A claim offer is a link for one email address at one company. The person opens i
 button, signs in as that address and sends the usual claim form. The confirm email is skipped,
 because the sign-in proves the mailbox. An offer lasts 30 days.
 
+The form is the usual one with three changes (AECI-2443). The email is locked to the invited
+address. Name and LinkedIn come from the person's account when it has them. "How did you find AEC
+Integrations?" is not asked. A new account goes straight back to the form, not to `/welcome`.
+
 | Mode | What happens when the claim is sent |
 |---|---|
 | Approve on submit | The claim is approved at once. The person lands in the vendor portal |

@@ -12,6 +12,7 @@ import {
   type RequestSubmitResponse,
 } from '@aeci/shared';
 
+import { AccountApi } from '../account/account-api';
 import { SessionStatus } from '../auth/session-status';
 
 import { FoundViaField } from '../shared/found-via/found-via-field';
@@ -54,6 +55,12 @@ function makeApiMock(): ApiMock {
   };
 }
 
+/** AECI-2443: the account pre-fill read. No account answers unless a test says so. */
+const NO_ACCOUNT = {
+  provide: AccountApi,
+  useValue: { getProfile: vi.fn(async () => Promise.reject(new Error('no account'))) },
+};
+
 /** Stands in for the real post-hydration session probe: `email` is `null` for an
  *  anonymous visitor (and pre-hydration), the session's address once signed in. */
 function makeSessionStub(email: string | null) {
@@ -88,6 +95,7 @@ function setup(
       { provide: ActivatedRoute, useValue: mockRoute(entity, kind, slug, target) },
       { provide: RequestsApi, useValue: api },
       { provide: SessionStatus, useValue: session.stub },
+      NO_ACCOUNT,
     ],
   });
   const fixture = TestBed.createComponent(RequestForm);
@@ -766,6 +774,7 @@ describe('RequestFormBody bodyPrefill (AECI-967)', () => {
         provideRouter([]),
         { provide: RequestsApi, useValue: api },
         { provide: SessionStatus, useValue: session.stub },
+        NO_ACCOUNT,
       ],
     });
     const fixture = TestBed.createComponent(RequestFormBody);
@@ -853,6 +862,7 @@ describe('RequestFormBody drawer confirmation', () => {
         provideRouter([]),
         { provide: RequestsApi, useValue: api },
         { provide: SessionStatus, useValue: session.stub },
+        NO_ACCOUNT,
       ],
     });
     const fixture = TestBed.createComponent(RequestFormBody);
@@ -1167,5 +1177,115 @@ describe('RequestForm vendor terms and routed claims (AECI-1366)', () => {
     );
     expect(el.textContent).not.toContain('Something went wrong');
     expect(document.activeElement).toBe(box);
+  });
+});
+
+// AECI-2443: the claim form after Chris's walk of the claim offer flow.
+describe('RequestFormBody claim pre-fill and the offer lock (AECI-2443)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  function setupClaim(opts: {
+    profile?: unknown;
+    offer?: boolean;
+    email?: string | null;
+    pending?: Promise<unknown>;
+  }) {
+    const session = makeSessionStub(opts.email === undefined ? 'dana@acme.example' : opts.email);
+    const getProfile = opts.pending
+      ? vi.fn().mockReturnValue(opts.pending)
+      : opts.profile
+        ? vi.fn().mockResolvedValue(opts.profile)
+        : vi.fn().mockRejectedValue(new Error('no account'));
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        { provide: RequestsApi, useValue: makeApiMock() },
+        { provide: SessionStatus, useValue: session.stub },
+        { provide: AccountApi, useValue: { getProfile } },
+      ],
+    });
+    const fixture = TestBed.createComponent(RequestFormBody);
+    fixture.componentRef.setInput('entity', 'vendor');
+    fixture.componentRef.setInput('kind', 'claim');
+    fixture.componentRef.setInput('slug', 'acme');
+    fixture.componentRef.setInput('company', 'Acme');
+    if (opts.offer) {
+      fixture.componentRef.setInput('offerToken', 'tok-1');
+      fixture.componentRef.setInput('lockedEmail', 'dana@acme.example');
+    }
+    fixture.detectChanges();
+    return { fixture, getProfile, el: fixture.nativeElement as HTMLElement };
+  }
+
+  async function render(fixture: ComponentFixture<unknown>) {
+    await fixture.whenStable();
+    await settle();
+    fixture.detectChanges();
+    await fixture.whenStable();
+  }
+
+  const value = (el: HTMLElement, id: string) =>
+    el.querySelector<HTMLInputElement>(`#${id}`)!.value;
+
+  it('fills name and LinkedIn from the account, and leaves the title', async () => {
+    const { fixture, el } = setupClaim({
+      profile: {
+        display_name: null,
+        suggested_display_name: 'Dana Reyes',
+        details: { linkedin_url: 'https://www.linkedin.com/in/dana' },
+      },
+    });
+    await render(fixture);
+    expect(value(el, 'claim-name')).toBe('Dana Reyes');
+    expect(value(el, 'claim-linkedin')).toBe('https://www.linkedin.com/in/dana');
+    expect(value(el, 'claim-title')).toBe('');
+  });
+
+  it('never writes over what the visitor typed', async () => {
+    let resolve!: (v: unknown) => void;
+    const pending = new Promise((r) => (resolve = r));
+    const { fixture, el, getProfile } = setupClaim({ pending });
+    await fixture.whenStable();
+    expect(getProfile).toHaveBeenCalledTimes(1);
+    // The visitor types while the read is in flight.
+    type(fixture, '#claim-name', 'D. Reyes');
+    resolve({ display_name: 'Dana Reyes', details: { linkedin_url: null } });
+    await render(fixture);
+    expect(value(el, 'claim-name')).toBe('D. Reyes');
+  });
+
+  it('asks nothing of the account for an anonymous visitor', async () => {
+    const { fixture, getProfile } = setupClaim({ email: null });
+    await render(fixture);
+    expect(getProfile).not.toHaveBeenCalled();
+  });
+
+  it('locks the offered address and hides "How did you find us?" on an offer', async () => {
+    const { fixture, el } = setupClaim({ offer: true });
+    await render(fixture);
+    const email = el.querySelector<HTMLInputElement>('#claim-email')!;
+    expect(email.value).toBe('dana@acme.example');
+    expect(email.readOnly).toBe(true);
+    expect(el.querySelector('aec-found-via-field')).toBeNull();
+  });
+
+  it('keeps the email editable and the question on a normal claim', async () => {
+    const { fixture, el } = setupClaim({});
+    await render(fixture);
+    expect(el.querySelector<HTMLInputElement>('#claim-email')!.readOnly).toBe(false);
+    expect(el.querySelector('aec-found-via-field')).not.toBeNull();
+  });
+
+  it('says what the company legal name is for', async () => {
+    const { fixture, el } = setupClaim({});
+    await render(fixture);
+    const input = el.querySelector<HTMLInputElement>('#claim-legal-name')!;
+    expect(input.getAttribute('aria-describedby')).toBe('claim-legal-name-hint');
+    expect(el.querySelector('#claim-legal-name-hint')?.textContent).toContain(
+      'contracts and invoices',
+    );
   });
 });

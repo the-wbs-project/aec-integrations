@@ -9,6 +9,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AccountApi } from '../../account/account-api';
 import { Analytics } from '../../analytics/analytics';
 import { SessionStatus } from '../../auth/session-status';
 import { RequestsApi } from '../../requests/requests-api';
@@ -21,6 +22,7 @@ function mount() {
     providers: [
       provideRouter([]),
       { provide: SessionStatus, useValue: { email: signal(null) } },
+      { provide: AccountApi, useValue: { getProfile: vi.fn() } },
       { provide: RequestsApi, useValue: { submitClaim: vi.fn(), submitListing: vi.fn() } },
       {
         provide: Analytics,

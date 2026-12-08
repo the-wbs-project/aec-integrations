@@ -31,11 +31,13 @@ import {
   type FoundVia,
 } from '@aeci/shared';
 
+import { AccountApi } from '../../account/account-api';
 import { AecButton } from '../button/button';
 import { Analytics, type ClaimDialogStep } from '../../analytics/analytics';
 import { SessionStatus } from '../../auth/session-status';
 import { ClaimRoutedNotice } from '../../requests/claim-routed-notice';
 import { ClaimantFields } from '../../requests/claimant-fields';
+import { readClaimantPrefill } from '../../requests/claimant-prefill';
 import { CompanyCountryField } from '../../requests/company-country-field';
 import { RequestsApi } from '../../requests/requests-api';
 import { VendorTermsBox, isAcceptedTermsRejection } from '../../requests/vendor-terms-box';
@@ -669,6 +671,7 @@ export class ClaimDialogFlow implements OnInit {
   private readonly api = inject(RequestsApi);
   private readonly analytics = inject(Analytics);
   private readonly session = inject(SessionStatus);
+  private readonly account = inject(AccountApi);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
   private readonly dialog = inject(ClaimDialogService);
@@ -797,6 +800,7 @@ export class ClaimDialogFlow implements OnInit {
     'font-semibold text-(--accent-primary) underline underline-offset-2 hover:text-(--accent-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)';
 
   private prefilledEmail = false;
+  private prefilledAccount = false;
 
   constructor() {
     // The signed-in prefill `RequestFormBody` does: one-shot, never over the visitor.
@@ -809,6 +813,30 @@ export class ClaimDialogFlow implements OnInit {
         this.model.update((m) => ({ ...m, submitter_email: email }));
       });
     });
+    // AECI-2443: name and LinkedIn from the account, as `RequestFormBody` does.
+    effect(() => {
+      if (!this.session.email()) return;
+      untracked(() => {
+        if (this.prefilledAccount) return;
+        this.prefilledAccount = true;
+        void this.prefillFromAccount();
+      });
+    });
+  }
+
+  /** Fills name and LinkedIn while each is empty. A failed read leaves the form alone. */
+  private async prefillFromAccount(): Promise<void> {
+    const prefill = await readClaimantPrefill(this.account);
+    if (!prefill) return;
+    this.model.update((m) => ({
+      ...m,
+      submitter_name:
+        m.submitter_name.trim() === '' && prefill.name ? prefill.name : m.submitter_name,
+      submitter_linkedin_url:
+        m.submitter_linkedin_url.trim() === '' && prefill.linkedin
+          ? prefill.linkedin
+          : m.submitter_linkedin_url,
+    }));
   }
 
   ngOnInit(): void {

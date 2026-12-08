@@ -19,6 +19,7 @@ import {
   type FieldTree,
   FormField,
   form,
+  readonly,
   submit,
   validateStandardSchema,
 } from '@angular/forms/signals';
@@ -33,6 +34,7 @@ import {
   type RequestSubmitResponse,
 } from '@aeci/shared';
 
+import { AccountApi } from '../account/account-api';
 import { Analytics } from '../analytics/analytics';
 import { SessionStatus } from '../auth/session-status';
 import { FoundViaField } from '../shared/found-via/found-via-field';
@@ -40,6 +42,7 @@ import { NewTabIcon } from '../shared/new-tab-icon/new-tab-icon';
 
 import { ClaimRoutedNotice } from './claim-routed-notice';
 import { ClaimantFields } from './claimant-fields';
+import { readClaimantPrefill } from './claimant-prefill';
 import { RequestsApi, type RequestTargetRef } from './requests-api';
 import { VendorTermsBox, isAcceptedTermsRejection } from './vendor-terms-box';
 import { isReplayedEvent } from '../core/event-replay';
@@ -118,7 +121,9 @@ interface RequestModel {
  * the constructor). Prefill, never lock — the endpoints stay public (anonymous
  * submission is supported), and a claim asks for a *work* email that may differ
  * from the account's, which the server's `domain_match` signal compares against
- * the target vendor's website.
+ * the target vendor's website. The one exception is a claim offer (AECI-2428), where
+ * the invited address is locked. A claim also pre-fills name and LinkedIn from the
+ * account (AECI-2443, `claimant-prefill.ts`).
  */
 @Component({
   selector: 'aec-request-form-body',
@@ -142,6 +147,7 @@ export class RequestFormBody implements OnInit {
   private readonly injector = inject(Injector);
   private readonly analytics = inject(Analytics);
   private readonly session = inject(SessionStatus);
+  private readonly account = inject(AccountApi);
   private readonly document = inject(DOCUMENT);
 
   readonly entity = input.required<Entity>();
@@ -323,6 +329,8 @@ export class RequestFormBody implements OnInit {
   /** One-shot latch so a later `email()` emission can't overwrite the visitor's
    *  own edits — including deliberately clearing the field. */
   private prefilledEmail = false;
+  /** One-shot latch for the account pre-fill (AECI-2443). */
+  private prefilledAccount = false;
 
   constructor() {
     afterNextRender(() => this.hydrated.set(true));
@@ -342,6 +350,31 @@ export class RequestFormBody implements OnInit {
         this.model.update((m) => ({ ...m, submitter_email: email }));
       });
     });
+    // AECI-2443: a signed-in claimant's name and LinkedIn come from the account. The
+    // same browser-only gate as the email above, so cached HTML stays neutral.
+    effect(() => {
+      if (!this.session.email()) return;
+      untracked(() => {
+        if (this.prefilledAccount || this.kind() !== 'claim') return;
+        this.prefilledAccount = true;
+        void this.prefillFromAccount();
+      });
+    });
+  }
+
+  /** Fills name and LinkedIn while each is empty. A failed read leaves the form alone. */
+  private async prefillFromAccount(): Promise<void> {
+    const prefill = await readClaimantPrefill(this.account);
+    if (!prefill) return;
+    this.model.update((m) => ({
+      ...m,
+      submitter_name:
+        m.submitter_name.trim() === '' && prefill.name ? prefill.name : m.submitter_name,
+      submitter_linkedin_url:
+        m.submitter_linkedin_url.trim() === '' && prefill.linkedin
+          ? prefill.linkedin
+          : m.submitter_linkedin_url,
+    }));
   }
 
   ngOnInit(): void {
@@ -372,6 +405,9 @@ export class RequestFormBody implements OnInit {
           // The function form: the model holds `accepted_terms` as a boolean, which the
           // schema narrows to `true`, so the schema cannot be the static argument.
           validateStandardSchema(p, () => ClaimFormSchema);
+          // AECI-2443: the invited address is fixed. The `[formField]` binding owns the
+          // input's `readonly` attribute, so the lock lives here, not on the element.
+          readonly(p.submitter_email, () => !!this.lockedEmail());
         } else {
           validateStandardSchema(p, CorrectionFormSchema);
         }

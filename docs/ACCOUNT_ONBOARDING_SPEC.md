@@ -287,9 +287,11 @@ to Z, the onboarding state, and `found_via` / `found_via_detail`. `ADMIN_PANEL_S
 `/auth/callback` reads `created` from the profile-ensure response. When it is `true`, the callback
 redirects with a 303 to `/welcome?next=<return>`. A return of `/` becomes bare `/welcome`.
 
-Two returns are never diverted:
+Three returns are never diverted:
 
 - `/vendor/invite/…`, so a seat invitee reaches the accept page first.
+- `/claims/offer`, a claim offer (ADR 0062). Its claim form asks for name, title and LinkedIn,
+  so `/welcome` would ask the same things twice (AECI-2443, Chris, 2026-12-08).
 - `/welcome` itself.
 
 The return is cleaned by `sanitizeReturnPath` first. `/welcome` cleans `next` again with
@@ -391,6 +393,20 @@ check.
 - It runs only in the browser. Cached HTML never carries a person's answers (Phase 5 spec §5.5).
 - Years using is not pre-filled. It describes the product, not the person.
 - A failed read leaves the form as it was.
+
+### 8.1 Claim form pre-fill
+
+Both claim forms, the routed claim page and the claim dialog, read `GET /api/account` after hydration
+when the visitor is signed in (AECI-2443). The shared reader is `requests/claimant-prefill.ts`.
+
+- Name takes `display_name`, else the sign-in provider's name, while the field is empty.
+- LinkedIn takes `linkedin_url` while the field is empty.
+- Title is not pre-filled. The account holds a role category, not a job title.
+- "How did you find AEC Integrations?" is not pre-filled. On a claim offer it is not asked, because
+  we invited them and the offer records that.
+- Every field stays editable, except the email on a claim offer. That address is the one the offer
+  was made for, so the form schema marks it read-only.
+- The same rules as §8: browser only, and a failed read leaves the form as it was.
 
 ## 9. Privacy and erasure
 
