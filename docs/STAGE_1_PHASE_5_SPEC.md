@@ -125,7 +125,7 @@ Fields → `SubmitReviewSchema` (`API_CONTRACTS.md` §6.6, shared Zod): overall 
 
 - Built with **Signal Forms** (ADR 0009) reusing the shared Zod schema as the single validation source.
 - Star ratings (radio group) and the role-at-company **select** are the **first Angular Aria controls** — this issue satisfies **AECI-133** (ADR 0010): token-styled, axe-clean, full keyboard support. They are realised as Aria **listbox / combobox stand-ins** (Aria@22 ships no `radio`/`select`) and bridge into Signal Forms via `[(value)]`+`(valueChange)`, **not** `[formField]` — the two deviations already recorded in §2 above. (This line read "bound via `[formField]`" and "both themes" until **AECI-600**; `apps/web/src/app/reviews/review-form.html` has always used `ngListbox`/`ngCombobox` + `(valueChange)`, and AECI-226 removed the dark theme. ADR 0010's "Companion docs hardened" note claimed this file was corrected in AECI-231; these two lines were missed.)
-- On submit → `POST /api/reviews` → confirmation: "Thanks — your review will appear once moderated (usually within 24 hours)."
+- On submit → `POST /api/reviews` → confirmation: "Thanks — your review will appear once moderated." *(AECI-2434 dropped the "usually within 24 hours" promise. No page states a moderation time.)*
 
 ### 5.2 `POST /api/reviews` (Phase 5.6)
 
