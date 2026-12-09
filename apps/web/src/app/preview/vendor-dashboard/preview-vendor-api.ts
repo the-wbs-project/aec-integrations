@@ -31,6 +31,11 @@ import type {
   VendorThreadResult,
   ContestAnchorKind,
   RetireIntegrationResponse,
+  IntegrationMoveCheckResponse,
+  IntegrationMoveOutcomeItem,
+  IntegrationMoveProduct,
+  MoveIntegrationRequest,
+  MoveIntegrationResponse,
   ClaimIntegrationResponse,
   CreateVendorIntegrationInput,
   CreateVendorIntegrationResponse,
@@ -219,11 +224,27 @@ import {
   PREVIEW_RECEIVED_VETO_DECIDED,
   PREVIEW_RECEIVED_VETO_OBJECTED,
   PREVIEW_SYNC_EXTRA_OWNED,
+  PREVIEW_VETOED_PAIR_ID,
   previewSyncConnectors,
 } from './preview-sync-fixtures';
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** AECI-2453: what the fixture's move check reads about one row. */
+interface PreviewMoveRow {
+  readonly a: IntegrationMoveProduct;
+  readonly b: IntegrationMoveProduct;
+  readonly connector: IntegrationMoveProduct | null;
+  readonly delivery: 'direct' | 'sync_service' | 'other_connector';
+  readonly owner: boolean;
+  readonly claimed: boolean;
+  readonly retired: boolean;
+  readonly flows: number;
+  /** Rows another company answered on. */
+  readonly others: number;
+  readonly anchor: 'integration' | 'evidenced_pair';
 }
 
 /**
@@ -2865,6 +2886,264 @@ export class PreviewVendorApi extends VendorApi {
         updated_at: now,
       },
       possible_duplicates: duplicates,
+    };
+  }
+
+  // ── AECI-2453: the move's pre-check read and write (§4.9.6, §4.9.7) ──────────
+
+  /** A product the move can name: the caller's own, or one from the catalogue. */
+  private moveProduct(id: string): (IntegrationMoveProduct & { vendorId: string }) | null {
+    const me = this.me;
+    const own = me?.products.find((p) => p.id === id);
+    if (own && me) return { id: own.id, name: own.name, slug: own.slug, vendorId: me.vendor.id };
+    const listed = PREVIEW_CATALOGUE.find((p) => p.id === id);
+    if (listed && listed.vendor) {
+      return { id: listed.id, name: listed.name, slug: listed.slug, vendorId: listed.vendor.id };
+    }
+    return null;
+  }
+
+  /** The row a move names, from the owned list first, then the endpoint list. */
+  private moveRow(id: string): PreviewMoveRow | null {
+    const link = (p: { id: string; name: string; slug: string }) => ({
+      id: p.id,
+      name: p.name,
+      slug: p.slug,
+    });
+    const owned = (this.integrations.owned ?? []).find((row) => row.id === id);
+    if (owned) {
+      return {
+        a: link(owned.product_a),
+        b: link(owned.product_b),
+        connector: owned.connector ? link(owned.connector) : null,
+        delivery: owned.sync_service ? 'sync_service' : 'other_connector',
+        owner: true,
+        claimed: owned.claimed_at !== null,
+        retired: owned.retired_at !== null,
+        flows: owned.flows.length,
+        others: 0,
+        anchor: owned.anchor === 'evidenced_pair' ? 'evidenced_pair' : 'integration',
+      };
+    }
+    const entry = this.integrations.integrations.find((i) => i.id === id);
+    if (!entry) return null;
+    return {
+      a: link(entry.context_product),
+      b: link(entry.other_product),
+      connector: entry.powered_by ? link(entry.powered_by) : null,
+      delivery: entry.powered_by ? 'other_connector' : 'direct',
+      owner: entry.is_owner,
+      claimed: entry.claimed_at !== null,
+      retired: entry.retired_at !== null,
+      flows: entry.claims.length,
+      others: entry.claims.filter((c) => c.counterparty?.asserted === true).length,
+      anchor: 'integration',
+    };
+  }
+
+  /**
+   * The fixture's status check. A small copy of the server's lane table (§4.9.4)
+   * over the fixture's rows, so the wizard's steps are reviewable without a session:
+   * a Sync Service row is lane 1, an owner's own-side move with another company's
+   * answers is lane 2, the pair Trimble removed is lane 5, and a move onto a pair the
+   * vendor already lists is a duplicate.
+   */
+  private previewMoveCheck(
+    id: string,
+    proposal?: { from_product_id: string; to_product_id: string },
+  ): IntegrationMoveCheckResponse {
+    const row = this.moveRow(id);
+    if (!row) throw apiError(404, 'NOT_FOUND', 'Integration not found');
+    const contests = [...this.contests.submitted, ...this.contests.received].filter(
+      (c) => c.integration_id === id && c.status === 'open',
+    ).length;
+    const vetoed = id === PREVIEW_VETOED_PAIR_ID;
+    const me = this.me;
+    const base = {
+      anchor: row.anchor,
+      delivery: row.delivery,
+      caller_role: row.owner ? ('owner' as const) : ('endpoint' as const),
+      products: { a: row.a, b: row.b },
+      connector: row.connector,
+      owner: row.owner && me ? { id: me.vendor.id, name: me.vendor.company_name } : null,
+      claimed: row.claimed,
+      claim_and_move: row.owner && !row.claimed,
+      retired: row.retired,
+      vetoed,
+      data_flows: row.flows,
+      other_confirmations: row.delivery === 'direct' ? row.others : 0,
+      open_contests: contests,
+      open_reports: 0,
+      open_threads: 0,
+      promote_writable: false,
+    };
+    const none = {
+      from_product_id: null,
+      to_product_id: null,
+      to_product: null,
+      same_company: null,
+      in_family: null,
+      changed_side_links: null,
+      duplicates: null,
+      destination_vetoed: null,
+      frame_reversed: null,
+      module_through: null,
+    };
+    if (!proposal) return { lane: null, reason: null, status: { ...base, ...none }, outcome: null };
+
+    const from = proposal.from_product_id;
+    const toId = proposal.to_product_id;
+    if (from !== row.a.id && from !== row.b.id) throw apiError(404, 'NOT_FOUND', 'Not on the row');
+    if (toId === row.a.id || toId === row.b.id || toId === row.connector?.id) {
+      throw apiError(400, 'VALIDATION_FAILED', 'Already on this integration', {
+        field: 'to_product_id',
+      });
+    }
+    const to = this.moveProduct(toId);
+    if (!to) throw apiError(404, 'NOT_FOUND', 'Product not found');
+    const unchanged = from === row.a.id ? row.b : row.a;
+    const sameCompany = (this.moveProduct(from)?.vendorId ?? `unknown:${from}`) === to.vendorId;
+    const rows = [
+      ...this.integrations.integrations.map((i) => ({
+        id: i.id,
+        ends: [i.context_product.id, i.other_product.id],
+        retired: i.retired_at !== null,
+        claimed: i.claimed_at !== null,
+      })),
+      ...(this.integrations.owned ?? []).map((o) => ({
+        id: o.id,
+        ends: [o.product_a.id, o.product_b.id],
+        retired: o.retired_at !== null,
+        claimed: o.claimed_at !== null,
+      })),
+    ];
+    const seen = new Set<string>([id]);
+    const duplicates = rows
+      .filter((o) => {
+        if (seen.has(o.id)) return false;
+        seen.add(o.id);
+        return o.ends.includes(unchanged.id) && o.ends.includes(toId);
+      })
+      .map((o) => ({
+        id: o.id,
+        anchor: 'integration' as const,
+        claimed: o.claimed,
+        retired: o.retired,
+        retired_by: o.retired ? ('owner' as const) : null,
+      }));
+    const decided = row.retired
+      ? { lane: 5 as const, reason: 'retired' as const }
+      : vetoed
+        ? { lane: 5 as const, reason: 'vetoed' as const }
+        : duplicates.length > 0
+          ? { lane: 5 as const, reason: 'duplicate' as const }
+          : row.delivery === 'other_connector'
+            ? { lane: 4 as const, reason: 'connector_delivered' as const }
+            : !row.owner
+              ? { lane: 4 as const, reason: 'not_owner' as const }
+              : row.delivery === 'direct' && !sameCompany && row.others > 0
+                ? { lane: 3 as const, reason: 'company_change' as const }
+                : base.other_confirmations > 0
+                  ? { lane: 2 as const, reason: 'items_cleared' as const }
+                  : { lane: 1 as const, reason: null };
+    const item = (
+      name: IntegrationMoveOutcomeItem['item'],
+      n: number | null = null,
+    ): IntegrationMoveOutcomeItem[] => (n === 0 ? [] : [{ item: name, count: n }]);
+    const direct = row.delivery === 'direct';
+    const outcome = {
+      kept: [
+        ...item('record'),
+        ...item('data_flows', row.flows),
+        ...(direct ? item('owner_confirmations', row.flows) : []),
+        ...item('open_contests', contests),
+        ...(direct ? item('hides_and_locks') : []),
+      ],
+      cleared: direct ? item('other_confirmations', base.other_confirmations) : [],
+      rekeyed: item('pair_address'),
+    };
+    return {
+      ...decided,
+      status: {
+        ...base,
+        ...none,
+        from_product_id: from,
+        to_product_id: toId,
+        to_product: { id: to.id, name: to.name, slug: to.slug },
+        same_company: sameCompany,
+        in_family: false,
+        changed_side_links: 0,
+        duplicates,
+        destination_vetoed: false,
+        frame_reversed: false,
+      },
+      outcome,
+    };
+  }
+
+  override async moveCheck(
+    integrationId: string,
+    proposal?: { from_product_id: string; to_product_id: string },
+  ): Promise<IntegrationMoveCheckResponse> {
+    return this.previewMoveCheck(integrationId, proposal);
+  }
+
+  /** The move write: the lane refusals carry the re-read check, as the server's do. */
+  override async moveIntegration(
+    integrationId: string,
+    body: MoveIntegrationRequest,
+  ): Promise<MoveIntegrationResponse> {
+    const check = this.previewMoveCheck(integrationId, body);
+    if (check.lane !== 1 && check.lane !== 2) {
+      throw apiError(409, 'INTEGRATION_MOVE_DUPLICATE', 'This move cannot go ahead.', {
+        details: check,
+      });
+    }
+    if (check.lane === 2 && body.expected_lane === 1) {
+      throw apiError(409, 'INTEGRATION_MOVE_OUTCOME_CHANGED', 'Something changed.', {
+        details: check,
+      });
+    }
+    const to = check.status.to_product!;
+    const now = '2026-12-08T12:00:00.000Z';
+    const toLink = { id: to.id, slug: to.slug, name: to.name, logo_url: null };
+    const swap = <T extends { id: string }>(p: T): T | typeof toLink =>
+      p.id === body.from_product_id ? toLink : p;
+    const claimedNow = check.status.claim_and_move;
+    const owned = (this.integrations.owned ?? []).find((row) => row.id === integrationId);
+    if (owned) {
+      owned.product_a = swap(owned.product_a);
+      owned.product_b = swap(owned.product_b);
+      if (claimedNow) owned.claimed_at = now;
+    }
+    for (const entry of this.integrations.integrations.filter((i) => i.id === integrationId)) {
+      entry.context_product = swap(entry.context_product);
+      entry.other_product = swap(entry.other_product);
+      if (claimedNow) entry.claimed_at = now;
+    }
+    const { a, b } = check.status.products;
+    const after = {
+      a: a.id === body.from_product_id ? to : a,
+      b: b.id === body.from_product_id ? to : b,
+    };
+    return {
+      integration: {
+        id: integrationId,
+        anchor: check.status.anchor,
+        lane: check.lane,
+        from_product_id: body.from_product_id,
+        to_product_id: body.to_product_id,
+        products: after,
+        frame_reversed: false,
+        claimed_now: claimedNow,
+        claimed_at: now,
+        maintained_by: 'vendor',
+        last_reviewed_at: now,
+        updated_at: now,
+        pair_path: `/products/${after.a.slug}/integrations/${after.b.slug}`,
+        previous_pair_path: `/products/${a.slug}/integrations/${b.slug}`,
+      },
+      outcome: check.outcome!,
     };
   }
 

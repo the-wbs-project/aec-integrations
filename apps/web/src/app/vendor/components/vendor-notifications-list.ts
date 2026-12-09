@@ -19,6 +19,7 @@ import {
   isFacetOverrideField,
   isHttpsUrl,
   type VendorAeciOverrideNotification,
+  type VendorIntegrationMoveNotification,
   type VendorNotification,
   type VendorProductRequestNotification,
   type VendorPairRightNotification,
@@ -451,6 +452,13 @@ export class VendorNotificationsList {
     if (notification.kind === 'thread_message') return [notification.data_object.name];
     // AECI-1548: the title already names the company and the row.
     if (notification.kind === 'thread_closed') return [];
+    // AECI-2453: a move names who moved it and the integration.
+    if (notification.kind === 'integration_move') {
+      return [
+        notification.by_aeci ? null : notification.owner_name,
+        notification.integration_name,
+      ].filter((part): part is string => !!part);
+    }
     // AECI-1180: a review row names the product and quotes the headline. A
     // reply-decision row names the product; its reason is the note.
     if (notification.kind === 'review') {
@@ -698,7 +706,76 @@ function titleOf(notification: VendorNotification): string {
   }
   if (notification.kind === 'product_request') return productRequestTitle(notification);
   if (notification.kind === 'pair_right') return pairRightTitle(notification);
+  if (notification.kind === 'integration_move') return moveTitle(notification);
   return contestNotificationTitle(notification);
+}
+
+/**
+ * The title of a move (AECI-2453, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.7), written
+ * from the recipient's seat: the product it left, joined, or kept.
+ */
+function moveTitle(notification: VendorIntegrationMoveNotification): string {
+  const from = notification.from_product.name;
+  const to = notification.to_product.name;
+  const unchanged = notification.unchanged_product.name;
+  if (notification.by_aeci) {
+    return $localize`:@@vendor.move.notify.aeci:AEC Integrations moved an integration with ${unchanged}:unchanged: from ${from}:from: to ${to}:to:`;
+  }
+  switch (notification.role) {
+    case 'left':
+      return $localize`:@@vendor.move.notify.left:An integration moved off ${from}:from:, to ${to}:to:`;
+    case 'joined':
+      return $localize`:@@vendor.move.notify.joined:An integration moved onto ${to}:to:, from ${from}:from:`;
+    case 'unchanged':
+      return $localize`:@@vendor.move.notify.unchanged:An integration with ${unchanged}:unchanged: moved from ${from}:from: to ${to}:to:`;
+  }
+}
+
+/** The note under a move: what of the recipient's own it cleared, in plain words. */
+function moveNote(notification: VendorIntegrationMoveNotification): string {
+  const c = notification.cleared;
+  const parts: string[] = [];
+  if (c.confirmations > 0) {
+    const n = c.confirmations;
+    parts.push(
+      n === 1
+        ? $localize`:@@vendor.move.notify.cleared.confirmationsOne:1 of your answers`
+        : $localize`:@@vendor.move.notify.cleared.confirmationsMany:${n}:count: of your answers`,
+    );
+  }
+  if (c.contests > 0) {
+    const n = c.contests;
+    parts.push(
+      n === 1
+        ? $localize`:@@vendor.move.notify.cleared.contestsOne:1 open change request`
+        : $localize`:@@vendor.move.notify.cleared.contestsMany:${n}:count: open change requests`,
+    );
+  }
+  if (c.reports > 0) {
+    const n = c.reports;
+    parts.push(
+      n === 1
+        ? $localize`:@@vendor.move.notify.cleared.reportsOne:1 open data flow report`
+        : $localize`:@@vendor.move.notify.cleared.reportsMany:${n}:count: open data flow reports`,
+    );
+  }
+  if (c.links > 0) {
+    const n = c.links;
+    parts.push(
+      n === 1
+        ? $localize`:@@vendor.move.notify.cleared.linksOne:1 of your links`
+        : $localize`:@@vendor.move.notify.cleared.linksMany:${n}:count: of your links`,
+    );
+  }
+  const address = $localize`:@@vendor.move.notify.address:Its old page address sends readers to the new page.`;
+  if (parts.length === 0) {
+    return (
+      $localize`:@@vendor.move.notify.nothingCleared:Nothing of yours on it was cleared.` +
+      ` ${address}`
+    );
+  }
+  const list = parts.join(', ');
+  return $localize`:@@vendor.move.notify.cleared:The move cleared ${list}:list:.` + ` ${address}`;
 }
 
 /**
@@ -826,6 +903,8 @@ function noteOf(
       return threadClosedNote(notification.closed_reason);
     case 'pair_right':
       return pairRightNote(notification);
+    case 'integration_move':
+      return moveNote(notification);
   }
 }
 

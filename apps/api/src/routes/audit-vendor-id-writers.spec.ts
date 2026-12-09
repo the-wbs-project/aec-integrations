@@ -48,6 +48,8 @@ const STAMPED_DOWNSTREAM: Record<string, string> = {
     'claim rows are written only by vendor routes, through `vendorAuditEntry`',
   'lib/integration-owner-writes.ts':
     'owner-write rows are written only by vendor routes, through `vendorAuditEntry`',
+  'lib/integration-move-write.ts':
+    "every non-ledger row passes through the caller's `stampEntry` in `buildMoveBatch`: `vendorAuditEntry` on the vendor route (AECI-2448), the admin stamp on the AECi move (AECI-2452)",
   'lib/integration-create.ts':
     'create rows are written only by `vendor-integration-create.ts`, through `vendorAuditEntry`',
   'routes/admin-contests.ts':
