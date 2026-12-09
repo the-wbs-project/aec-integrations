@@ -1323,6 +1323,7 @@ jobs:
             echo "### 2. App DB restore — Cloudflare D1 time-travel (OPERATOR-RUN; DB is forward-only, NOT auto-restored; see CICD_PLAN.md §6.2)"
             echo "> The app DB is Cloudflare D1 (\`aeci-app-production\`), which keeps **30 days** of time-travel history — a bad migration is reverted by restoring to a bookmark/timestamp just BEFORE this promote ran, with no pre-promote dump needed."
             echo "> WARNING: this DISCARDS every write since that point. Only run if abandoning this promote entirely. **Auth lives in the single shared Supabase project (ADR 0017) and is NOT touched by the promote — do not restore it here.**"
+            echo "> BEFORE restoring: list the deletions to replay, per docs/runbooks/legal.md \"After a D1 Time Travel restore: re-run recorded deletions\" (AECI-2220). A restore brings deleted software lists back."
             echo '```bash'
             echo "cd apps/api"
             echo "# 1) Find a restore point just before the promote (prints the current bookmark + 30-day window):"

@@ -1,7 +1,7 @@
 # Legal runbooks
 
 Procedures for a legal event that carries its own deadline: a data breach, an accessibility barrier
-report or demand letter, a copyright notice or counter-notice, a subpoena for a reviewer's identity, a request for the ranking evidence. The last five sections run our published legal versions: the
+report or demand letter, a copyright notice or counter-notice, a subpoena for a reviewer's identity, an employer's request to delete its staff's software lists, a request for the ranking evidence. A database restore runs the replay of recorded deletions here too. The last five sections run our published legal versions: the
 change notice, the day-of notice when the first versions take effect, the acceptance screen, and the two digest checks on a version's effective date. No alert pages any of them. Alert runbooks are in
 [`alerts.md`](./alerts.md). Subscription and billing procedures are in
 [`subscriptions.md`](./subscriptions.md). Counsel's answers are verbatim in
@@ -545,6 +545,124 @@ themselves for the hold.
 `/admin/legal`, record the end date on the Linear issue and tell everyone who got the notice.
 Four years after the release, the legal retention prune deletes the hold record and its audit
 rows, because the reason can name a person. Copy anything the matter file needs before then.
+
+## Employer asks us to delete its staff's software lists
+
+Use this when an employer asks us to delete the saved software lists ("My stack") of the people who
+work for it. Once we verify the employer, we have actual knowledge. Counsel said the deletion must
+then be fast and complete (Q59). Chris set the deadline: **10 business days from verification**. The
+contract is `docs/MY_STACK_SPEC.md` §11.2. The Privacy Policy promise is in "What we collect",
+"Saved software list".
+
+Nobody reads a list to do this. The script reads an account id and two counts per account. It never
+prints a product, a group name or an email address (§4.2).
+
+1. **Open a Linear issue** for the matter, as for every event here. Date the notice in a comment.
+2. **Verify the employer's identity**, as `listing-submissions.md` §4 verifies a company. The request
+   must come from an address at the employer's own domain. Check the message's
+   `Authentication-Results` header shows `dkim=pass` or `spf=pass` for that domain. If the sender
+   uses a free mailbox, WHOIS is redacted, or the registrant does not match the employer, ask for
+   proof of domain control by one of the two methods in §4. Record the method and the date verified
+   on the issue. The 10 business days start on that date.
+3. **Settle what the notice covers.** It names a domain, named people, or both. A domain covers every
+   account whose sign-in email is at that domain exactly. A subdomain needs its own `--domain`. For a
+   named person, search `/admin/users` for their full address and copy the account id from the page
+   address, the part after `/admin/users/`. Put the ids, one per line, in a file in the matter's hold
+   folder. A named person with no account needs nothing.
+4. **Check for a legal hold.** Open `/admin/legal` and read **Litigation holds**. If a hold names
+   one of these people or the employer, tell Chris before step 6.
+5. **Dry run.** Remote runs need `CLOUDFLARE_API_TOKEN` (Account, D1, Edit) and
+   `CLOUDFLARE_ACCOUNT_ID`. `--domain` also needs `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Set
+   `DOMAIN` to the verified domain and run this from the repo root:
+
+```bash
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --domain "$DOMAIN"
+```
+
+   For named people, use `--ids-file` with the file from step 3 in place of `--domain`. Both can run,
+   one after the other. The run lists one line per account with its item and group counts, then the
+   total. It writes nothing.
+
+6. **Apply, within 10 business days of verification.** Set `COUNT` to the number of accounts the dry
+   run listed and `ISSUE` to the Linear issue id:
+
+```bash
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --domain "$DOMAIN" --apply --allow-production --confirm-count "$COUNT" --operator chrisw@thewbsproject.com --issue "$ISSUE"
+```
+
+   One batch deletes each account's items and groups and writes one `stack.employer_deleted` audit
+   row per account. The row holds the account id and the counts, never contents. Up to 100 accounts
+   go in one batch. A larger run uses more batches. Every account gets a row, even one with nothing
+   saved: the notice covers it, and a database restore could bring back a list it held earlier.
+   The run reads every account again at the end and must print `✓ Deleted.` If it lists an account
+   that still holds rows, run the same command again.
+7. **Record the run on the Linear issue**: the date, the number of accounts and the account id lines
+   the run printed. Ids are not list contents. The issue is the second copy a restore replay needs
+   (next section).
+8. **Reply to the employer.** Fill in the brackets, then send. Do not say how many accounts there
+   were. That would tell the employer which staff use AECi.
+
+> Subject: Your request to delete your staff's software lists
+>
+> Hello [name],
+>
+> We have deleted the saved software lists of every AECi account that signs in with an email
+> address at [domain] [and of the people you named]. Copies in our database backups age out
+> within 30 days.
+>
+> [Your name], AEC Integrations
+
+9. **Close the issue** with the reply date.
+
+**What this does not do.** It does not recompute vendor usage totals (§11.2 steps 3 and 4). No total
+exists yet. The recompute arrives with epic C, AECI-2210, and this section gains a step then. Stack
+data is never cached (§4.5), so there is nothing to purge. An account created at the domain after
+the run is not covered. A new notice is a new run.
+
+## After a D1 Time Travel restore: re-run recorded deletions
+
+A Time Travel restore of the app database brings back every row deleted after the restore point.
+That includes saved software lists their owners or an employer deleted. `docs/MY_STACK_SPEC.md`
+§11.2 says: "After any restore, re-run every whole-list, account and employer deletion recorded in
+`audit_log` after the restore point." Do this after every restore on any tier, as part of the
+restore.
+
+**The restore also deletes the audit rows that record those deletions.** So list the accounts before
+you restore, not after.
+
+1. **Before the restore**, on the tier you will restore, list every account with a whole-list
+   deletion (`stack.deleted`), an account deletion (`account.deleted`), an employer deletion or an
+   earlier replay after the restore point. Set `SINCE` to the restore point as an ISO 8601 time.
+   For a bookmark, `wrangler d1 time-travel info` prints its time. Run it right before the restore,
+   so no later deletion is missed. The ids go to the file. The summary line goes to the terminal.
+
+```bash
+pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env production --replay-since "$SINCE" > /tmp/stack-replay-ids.txt
+```
+
+2. **Restore**, as `docs/environments.md` "Recovering from a bad promote" says.
+3. **Dry run the replay**, then apply it with `--confirm-count` set to the number of accounts the dry
+   run listed. Each account gets a `stack.restore_replayed` audit row.
+
+```bash
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file /tmp/stack-replay-ids.txt --reason restore-replay
+```
+
+```bash
+pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file /tmp/stack-replay-ids.txt --reason restore-replay --apply --allow-production --confirm-count "$COUNT" --operator chrisw@thewbsproject.com
+```
+
+4. **An `account.deleted` id came back as a whole account**, not only a list. The replay deletes its
+   list. The rest of the account has no replay procedure yet. Tell Chris.
+5. **Delete `/tmp/stack-replay-ids.txt`.**
+
+**If the restore already ran without step 1**, the audit rows are gone. Rebuild the list from two
+other copies. Employer runs are on their Linear issues (step 7 above). Self-service deletions are in
+PostHog Logs, which receives a copy of each `stack.deleted` and `account.deleted` audit row.
+
+Single-item edits are not replayed. Their audit rows carry no product id (§4.3), so they are lost like
+any other write after the restore point. Vendor totals are not recomputed here. That arrives with
+epic C, AECI-2210.
 
 ## Pull the ranking evidence for a product
 

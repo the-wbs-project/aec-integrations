@@ -658,6 +658,8 @@ Not supported. Migrations are forward-only.
 
 If a migration broke something, you write a new migration that fixes it (could be a revert if the original was additive). Workers may need to be rolled back to a version compatible with the database state.
 
+The last resort is a D1 Time Travel restore (`docs/environments.md` "Recovering from a bad promote"). A restore brings back deleted rows, including saved software lists. Before any restore, follow `docs/runbooks/legal.md` "After a D1 Time Travel restore: re-run recorded deletions" (AECI-2220). Its first step must run before the restore.
+
 ### 6.3 Cache invalidation on rollback
 
 After any rollback, purge the affected cache **tags** via `POST /admin/purge` with a tag list (see `CACHE_STRATEGY.md` §5 for the endpoint shape, tag vocabulary, and auth). Purge the tags for any pages the rolled-back code rendered; for a drastic rollback, use the coarse route-class tags (`route:detail` / `route:index` / `route:browse`) to repaint whole page classes at once.
