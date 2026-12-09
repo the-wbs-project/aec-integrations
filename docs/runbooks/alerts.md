@@ -2287,7 +2287,7 @@ a **recorded** one: the URLs queue themselves into `gsc_recrawl_queue` and an op
 `/admin/reindex` (`environments.md` → "Request indexing by hand (Google)"). Discovery falls
 back to ordinary sitemap crawling, which is measured in days rather than minutes. **Nothing is
 lost**: the buffered URLs stay in `indexnow_queue` and the next daily send (00:20 UTC) retries
-them, highest tier first, up to a seven-day ceiling. Seven days is seven attempts.
+them, highest tier first, until the nine-day staleness sweep drops them.
 
 **This alert says nothing about the Google side.** The two channels share a gate
 (`INDEXNOW_KEY` + `PUBLIC_SITE_URL`) and nothing else. A 100% IndexNow refusal leaves
@@ -2324,7 +2324,7 @@ by design and the only evidence was a warn log nobody reads (AECI-826).
    healthy daily run (unless a day held more than 10,000 URLs, which leaves tier 4 behind). A number that climbs day over day confirms nothing is getting through.
    Subtract `aeci.indexnow.deferred` first (AECI-1130). Those rows are URLs IndexNow accepted
    in the last 7 days. They wait out the resend window on purpose and are not stranded.
-   `aeci.indexnow.expired` going non-zero means URLs have now been dropped unsent after seven
+   `aeci.indexnow.expired` going non-zero means URLs have now been dropped unsent after nine
    days — that is a real loss of announcement, though the sitemap still covers those pages.
 
 3. **Confirm the cron is alive at all.** A refused submission and an absent cron look

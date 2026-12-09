@@ -4,8 +4,8 @@ description: What the Free and Managed plans give your company on AEC Integratio
 section: vendors
 order: 11
 cta: managed
-version: 1.8
-last_updated: December 8, 2026
+version: 1.9
+last_updated: December 9, 2026
 ---
 
 Your products may already be listed on AEC Integrations. Free lets you keep that listing accurate, including which data each of your integrations moves. Managed lets you tell the full story: how teams use each product and which trades and phases it serves.
@@ -37,7 +37,7 @@ The company name and the product names are not edited in the portal.
 - **How teams use it.** Show buyers, in your own words, what your product does on a real project.
 - **Trades, audiences and phases.** Set the trades, audiences and project phases each product serves, so its listing describes it accurately.
 - **Integrations page and API docs links.** Send evaluators straight from your listing to your docs. They show under **Resources** on your product page.
-- **Search engine notice.** We tell search engines after you update a public page. We send notices once a day. After a notice for a page is accepted, we hold further notices for that page for 7 days. If a notice is refused, we try again the next day. We stop trying 7 days after the update, so a held or refused notice can go unsent.
+- **Search engine notice.** We tell search engines after you update a public page. We send notices once a day. After a notice for a page is accepted, we hold further notices for that page for 7 days. When the hold ends, a held notice is due at the next daily send. If a notice is refused, we try again in a later daily send. A daily send has a size limit, so a notice that is due can wait for a later one. We stop trying 9 days after the update. A notice can still go unsent if the notice service refuses it, our daily send does not run, or our sends stay full, for that long.
 
 On Free, your edits still go live straight away, and search engines find them on their own schedule through our sitemap. Telling a search engine about a page does not decide whether it crawls, indexes or ranks that page. The search engine decides that.
 
@@ -97,7 +97,8 @@ Cancel monthly billing in **Manage billing in Stripe** on the Billing tab, or by
 
 We record this page as a dated version. A checkout or a granted subscription records the version current when you accepted.
 
-- [Version 1.8](/docs/vendors/plans/v1.8) (this version): recorded December 8, 2026. Adds the data a product holds to what every plan edits, on a product that is part of a platform and on the platform. Says how we send search-engine notices: once a day, held for 7 days after one is accepted, and not retried after 7 days. Says that paying by card is offered where it is open for your company. Drops the line that called the details every plan edits the ones that feed search ranking.
+- [Version 1.9](/docs/vendors/plans/v1.9) (this version): recorded December 9, 2026. Says a held search-engine notice is due at the next daily send after its hold ends, that a daily send has a size limit, and that we stop trying 9 days after the update, not 7.
+- [Version 1.8](/docs/vendors/plans/v1.8): recorded December 8, 2026. Adds the data a product holds to what every plan edits, on a product that is part of a platform and on the platform. Says how we send search-engine notices: once a day, held for 7 days after one is accepted, and not retried after 7 days. Says that paying by card is offered where it is open for your company. Drops the line that called the details every plan edits the ones that feed search ranking.
 - [Version 1.7](/docs/vendors/plans/v1.7): recorded December 7, 2026. The closing panel now says your text stays unless you remove it, because an owner seat removes it in the portal.
 - [Version 1.6](/docs/vendors/plans/v1.6): recorded November 26, 2026. Quotes the plan panel's new line: payment never changes the order in which products are listed or returned in search, or whether a review is published.
 - [Version 1.5](/docs/vendors/plans/v1.5): recorded November 26, 2026. Adds each product's summary, the one line under its name, to the fields every plan edits and to the text an owner can remove after a subscription ends.
