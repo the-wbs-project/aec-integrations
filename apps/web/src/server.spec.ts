@@ -35,6 +35,7 @@ import {
   isCacheableRoute,
   isNeverCacheablePath,
   isPreviewPath,
+  isAccountPath,
   isReviewPath,
   stripLocalePrefix,
   stripVisitorStateCookies,
@@ -266,6 +267,8 @@ describe('cacheControlForRoute', () => {
     '/auth/login',
     '/account',
     '/account/settings',
+    // AECI-2218 — My stack is a reader's private list.
+    '/account/stack',
     // AECI-1296 — the onboarding form renders the user's own answers.
     '/welcome',
     // AECI-203 — the admin surface is non-cacheable (fail-closed classifier).
@@ -3169,6 +3172,30 @@ describe('createApp review-route auth gate (AECI-200)', () => {
     expect(res.headers.get('location')).toBe(
       `/auth/login?return=${encodeURIComponent('/account?utm_source=email')}`,
     );
+  });
+
+  // AECI-2218: My stack is private. A logged-out visitor never reaches its render.
+  it('bounces a logged-out /account/stack to login, no-store (AECI-2218)', async () => {
+    const { binding } = recordingApiBinding();
+    const app = createApp({
+      ssrRenderer: fixedRenderer(new Response('SSR shouldn’t run for a logged-out visitor')),
+    });
+    const req = new Request('https://www.aecintegrations.com/account/stack', {
+      headers: { cookie: 'theme=dark' },
+    });
+    const res = await app.fetch(req, binding as unknown as Bindings, fakeExecutionContext());
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/auth/login?return=%2Faccount%2Fstack');
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+  });
+
+  it('matches /account and /account/stack only (AECI-2218)', () => {
+    expect(isAccountPath('/account')).toBe(true);
+    expect(isAccountPath('/account/')).toBe(true);
+    expect(isAccountPath('/account/stack')).toBe(true);
+    expect(isAccountPath('/account/stack/')).toBe(true);
+    expect(isAccountPath('/account/stacks')).toBe(false);
+    expect(isAccountPath('/account/stack/x')).toBe(false);
   });
 
   it('bounces a logged-out /welcome to login with the whole URL as return (AECI-1296)', async () => {

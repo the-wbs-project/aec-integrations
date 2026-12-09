@@ -1,8 +1,9 @@
 # My stack: the saved software list build spec
 
 **Issue:** AECI-2034. **Status:** build contract, written 2026-11-26. Step A's tables and API are built
-(AECI-2216, `API_CONTRACTS.md` §6.8a), and so are the match and filter endpoints (AECI-2217, §13),
-behind the off switch in §1.
+(AECI-2216, `API_CONTRACTS.md` §6.8a), and so are the match and filter endpoints (AECI-2217, §13), and
+`/account/stack`, "Add to my stack", the first-save notice and the totals switch (AECI-2218,
+`apps/web/src/app/account/stack/`), all behind the off switch in §1.
 **Replaces:** `docs/MY_STACK_PLAN.md` as the contract. The plan keeps the reasoning behind each decision.
 **Legal source of truth:** `docs/LEGAL_COUNSEL_RECORD.md`, Q55 to Q59 and Q72, and rulings 16, 28, 32, 37
 to 40, 56 and 57. Where this spec and the record differ, the record wins. Raise the difference.

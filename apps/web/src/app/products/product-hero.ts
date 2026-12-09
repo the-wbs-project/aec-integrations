@@ -1,9 +1,21 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  PLATFORM_ID,
+  afterNextRender,
+  computed,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import type { ProductDetail } from '@aeci/shared';
 import { connectorKindFor } from '@aeci/shared/api/connector-kind';
 
+import { StackNotice } from '../account/stack/stack-notice';
+import { StackSaveButton } from '../account/stack/stack-save-button';
 import type { ExternalLinkContext } from '../analytics/analytics';
 import { ExternalLinkTracker } from '../analytics/external-link-tracker';
 import { ReviewCta } from '../reviews/review-cta';
@@ -47,7 +59,9 @@ import { RoleBadge } from './role-badge';
  *     it (it nulls them under five reviews), at one decimal, then the review count;
  *   - "Visit website" (the one filled button, `on-brand`) and "Write a review"
  *     (`on-brand-secondary`), with the website's under-review line. Every correction and
- *     caption is in "About this listing" (AECI-1666).
+ *     caption is in "About this listing" (AECI-1666);
+ *   - after hydration only, "Add to my stack" for a signed-in reader and its first-save
+ *     notice (AECI-2218). Neither is in the server HTML.
  *
  * The `heroPanel` slot holds the integrations wheel (`aec-product-integration-wheel`,
  * AECI-2018), which replaced ruling R3 decision 1's category hub and pair finder. It
@@ -77,6 +91,8 @@ import { RoleBadge } from './role-badge';
     ReviewStars,
     RoleBadge,
     RouterLink,
+    StackNotice,
+    StackSaveButton,
     UnclaimedNote,
     UnderReviewMarker,
   ],
@@ -299,6 +315,16 @@ import { RoleBadge } from './role-badge';
         </a>
       }
       <aec-review-cta heroActions [slug]="p.slug" [productId]="p.id" variant="on-brand-secondary" />
+      <!-- AECI-2218: "Add to my stack" and its first-save notice. Mounted after
+           hydration only, so the cached server HTML is the same for every reader and
+           holds no trace of either. Each renders nothing until it knows a signed-in
+           reader's list. -->
+      @if (hydrated()) {
+        <aec-stack-save-button heroActions [productId]="p.id" />
+      }
+      @if (hydrated()) {
+        <aec-stack-notice heroNote surface="product_page" tone="on-brand" />
+      }
 
       <!-- AECI-2018: the integrations wheel. Its first slide is in the server HTML. A
            connector shows the products its pairs reach. A connector with nothing on
@@ -324,6 +350,21 @@ import { RoleBadge } from './role-badge';
 })
 export class ProductHero {
   readonly product = input.required<ProductDetail>();
+
+  /**
+   * True after hydration, in the browser only (AECI-2218). It mounts the My stack
+   * button and notice, which read the reader's session and list. During SSR it stays
+   * false, so the cached HTML never holds them.
+   */
+  protected readonly hydrated = signal(false);
+  private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
+
+  constructor() {
+    // `afterNextRender` never runs during SSR. The platform check is a second guard.
+    afterNextRender(() => {
+      if (this.isBrowser) this.hydrated.set(true);
+    });
+  }
 
   protected readonly logoAlt = logoAlt;
 
