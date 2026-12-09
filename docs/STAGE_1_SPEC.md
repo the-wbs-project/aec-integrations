@@ -2315,7 +2315,7 @@ Use `logBatchToPosthog` (`apps/api/src/posthog.ts`) for any caller with N relate
 
 ## 27. Legal Document Lifecycle
 
-Legal pages (Terms, Privacy, Review Guidelines, Listing Accuracy Policy, and since AECI-1359/1360 the Vendor Terms and the Managed Plan Agreement from `docs/VENDOR_SIGNUP_PROCESS.md` §4) require version control, editorial review, and counsel approval. Source of truth is the repo; Linear orchestrates the editorial workflow. The accessibility statement at `/accessibility` is a public promise too, but it is not versioned. It is built and hidden until AECI-1687 (§27.6). The copyright notice log the Terms promise is `/admin/dmca` (AECI-1665), and the operator steps are in `docs/runbooks/legal.md` "Copyright notice or counter-notice".
+Legal pages (Terms, Privacy, Review Guidelines, Listing Accuracy Policy, and since AECI-1359/1360 the Vendor Terms and the Managed Plan Agreement from `docs/VENDOR_SIGNUP_PROCESS.md` §4) require version control and editorial review. Counsel approval was required until ruling 95 (AECI-2461, 2026-12-09): Chris and Bill waived attorney sign-off for all six documents before launch, to be revisited once the product has revenue. Source of truth is the repo; Linear orchestrates the editorial workflow. The accessibility statement at `/accessibility` is a public promise too, but it is not versioned. It is built and hidden until AECI-1687 (§27.6). The copyright notice log the Terms promise is `/admin/dmca` (AECI-1665), and the operator steps are in `docs/runbooks/legal.md` "Copyright notice or counter-notice".
 
 ### 27.1 Source of truth
 
@@ -2355,8 +2355,8 @@ The site renders the current versions on `/legal/*` routes, and each superseded,
 1. **Proposed change** — Chris or Bill identifies needed update (regulatory change, terminology fix, new feature requiring policy update). Since 2026-10-29 a feature's need is surfaced by the `Legal impact` verdict every plan and PR carries (`docs/LEGAL_IMPACT_REVIEW.md`): a `text` verdict is this step, and a `decision` verdict waits for Chris before the feature is built.
 2. **Linear issue created** — describes the change rationale, scope, urgency
 3. **Branch + PR** — proposed text changes committed to a branch, PR opened linking the Linear issue
-4. **Counsel review** — counsel reviews the PR (or the rendered page on staging); their approval is captured in the Linear issue
-5. **Frontmatter updated** — `version` bumped, `effective_date` set, `counsel_approved_by` and `counsel_approved_on` filled in. Where Chris waives the final attorney read for one document, both fields say so plainly and claim no approval (the Listing Accuracy Policy, ruling 73, AECI-2315; the Review Guidelines, ruling 78, AECI-2330). On a bump, the superseded text is archived and the change history updated in the same PR (§27.3)
+4. **Owner review** — Chris rules on the wording, and the ruling is recorded in `docs/LEGAL_COUNSEL_RECORD.md` and the Linear issue. Counsel reads a change only when Chris asks for it. Since ruling 95 (AECI-2461, 2026-12-09) no attorney sign-off is needed before an effective date
+5. **Frontmatter updated** — `version` bumped, `effective_date` set, `counsel_approved_by` and `counsel_approved_on` filled in. Where the final attorney read is waived, both fields say so plainly and claim no approval (the Listing Accuracy Policy, ruling 73, AECI-2315; the Review Guidelines, ruling 78, AECI-2330; all six documents since ruling 95, AECI-2461). On a bump, the superseded text is archived and the change history updated in the same PR (§27.3)
 6. **PR merged** — new version goes live on next deploy
 7. **Linear issue closed** — completed with link to the merged PR and effective date
 

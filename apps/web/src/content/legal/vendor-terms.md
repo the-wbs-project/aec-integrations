@@ -2,13 +2,13 @@
 title: Vendor Terms
 version: 1.4
 effective_date:
-last_updated: December 7, 2026
-counsel_approved_by: pending sign-off
-counsel_approved_on: pending sign-off
+last_updated: December 9, 2026
+counsel_approved_by: not approved; final attorney read waived by Chris Walton and Bill (ruling 95)
+counsel_approved_on: not approved; waived December 9, 2026
 linear_issue: AECI-1359
 ---
 
-> **Draft, pending legal review.** This document is a draft and is not yet in force. The version approved by counsel takes effect on its published effective date.
+> **Draft.** This document is a draft and is not yet in force. It takes effect on its published effective date.
 
 These vendor terms apply when you claim a company on AEC Integrations (the "service") and when you use the vendor portal for it. The service is operated by The WBS Project, Inc., a Delaware corporation with its notice address at 315 SE Saint Lucie Blvd, Stuart, FL 34996, USA ("we", "us"). These terms sit under our [Terms of Service](/legal/terms). Everything in the Terms of Service still applies to you. Where these terms say more about vendors, these terms apply. The [Managed Plan Agreement](/legal/managed-plan-agreement) covers buying and using Managed subscriptions.
 

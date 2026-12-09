@@ -2,13 +2,11 @@
 title: Privacy Policy
 version: 1.1
 effective_date:
-last_updated: December 7, 2026
-counsel_approved_by: pending sign-off
-counsel_approved_on: pending sign-off
+last_updated: December 9, 2026
+counsel_approved_by: not approved; final attorney read waived by Chris Walton and Bill (ruling 95)
+counsel_approved_on: not approved; waived December 9, 2026
 linear_issue: AECI-308
 ---
-
-> **Pending Legal Review**
 
 This policy explains what personal data AEC Integrations (the "service") collects, why, how long we keep it, and the rights you have over it. The service is operated by The WBS Project, Inc. (the "operator", "we", "us"), a Delaware corporation based in Florida, which is responsible for the personal data described here. The service is operated from the United States. Where the law of the place you live gives you rights over your data, including in a US state, the European Union or the United Kingdom, those rights apply and nothing in this policy takes them away.
 
