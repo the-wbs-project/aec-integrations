@@ -90,6 +90,7 @@ import {
   isRemovalEndReason,
   removalReasonWireCode,
   type VendorIntegrationMoveNotification,
+  type VendorIntegrationMoveRequestNotification,
   type VendorIntegrationRetireNotification,
   type VendorIntegrationUpdateNotification,
   type VendorNotification,
@@ -133,6 +134,10 @@ import {
   MOVE_NOTIFICATION_KIND,
   type MoveNotificationMetadata,
 } from '../lib/integration-move-write';
+import {
+  MOVE_REQUEST_NOTIFICATION_KIND,
+  type MoveRequestNotificationMetadata,
+} from '../lib/integration-move-requests';
 import {
   PAIR_RIGHT_NOTIFICATION_KIND,
   type PairRightNotificationMetadata,
@@ -280,6 +285,8 @@ function toVendorNotification(row: {
   if (kind === PAIR_RIGHT_NOTIFICATION_KIND) return toPairRightNotification(row);
   // AECI-2453: an integration moved to another product (§4.9.7).
   if (kind === MOVE_NOTIFICATION_KIND) return toMoveNotification(row);
+  // AECI-2449: a move request sent to AECi, and AECi's answer (§4.9.8).
+  if (kind === MOVE_REQUEST_NOTIFICATION_KIND) return toMoveRequestNotification(row);
   const meta = row.metadata as Partial<NotificationLedgerMetadata> | null;
   if (!meta || !row.entityId) return null;
   if (typeof meta.detector !== 'string' || !DETECTORS.has(meta.detector)) return null;
@@ -371,6 +378,51 @@ function moveProduct(value: unknown): { id: string; name: string; slug: string }
 function moveCount(value: unknown, key: string): number {
   const n = (value as Record<string, unknown> | null | undefined)?.[key];
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+/**
+ * Map one move request ledger row (AECI-2449, `lib/integration-move-requests.ts`), or
+ * `null` when it is not recognisable. The `submitted` row never carries the note, so
+ * none is read. Same tolerance as the other mappers.
+ */
+function toMoveRequestNotification(row: {
+  id: string;
+  entityId: string | null;
+  createdAt: string;
+  metadata: unknown;
+}): VendorIntegrationMoveRequestNotification | null {
+  const meta = row.metadata as Partial<MoveRequestNotificationMetadata> | null;
+  if (!meta || typeof meta.requestId !== 'string' || typeof meta.integrationId !== 'string') {
+    return null;
+  }
+  if (meta.event !== 'submitted' && meta.event !== 'moved' && meta.event !== 'declined') {
+    return null;
+  }
+  const from = moveProduct(meta.fromProduct);
+  const to = moveProduct(meta.toProduct);
+  if (!from || !to) return null;
+  const pair = meta.pairSlugs;
+  const pairSlugs =
+    Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+      ? ([pair[0], pair[1]] as const)
+      : null;
+  return {
+    kind: 'integration_move_request',
+    id: row.id,
+    event: meta.event,
+    request_id: meta.requestId,
+    integration_id: meta.integrationId,
+    integration_name: typeof meta.integrationName === 'string' ? meta.integrationName : null,
+    from_product: from,
+    to_product: to,
+    requester_name:
+      meta.event === 'submitted' && typeof meta.requesterName === 'string'
+        ? meta.requesterName
+        : null,
+    reason: meta.event === 'declined' && typeof meta.reason === 'string' ? meta.reason : null,
+    pair_path: pairPathFor(pairSlugs),
+    created_at: row.createdAt,
+  };
 }
 
 /**

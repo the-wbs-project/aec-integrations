@@ -24,6 +24,9 @@ import type {
   IntegrationMoveCheckResponse,
   MoveIntegrationRequest,
   MoveIntegrationResponse,
+  CreateIntegrationMoveRequest,
+  IntegrationMoveRequestResponse,
+  ListVendorIntegrationMoveRequestsResponse,
   VendorSharedIntegrationsResponse,
   AddOwnerFlowInput,
   ChangeOwnerFlowInput,
@@ -1037,6 +1040,42 @@ export class VendorApi {
         `/api/vendor/integrations/${encodeURIComponent(integrationId)}/move`,
         body,
       ),
+    );
+  }
+
+  // ─── Move requests to AECi (AECI-2449, §4.9.8) ─────────────────────────────
+
+  /** `POST /api/vendor/integrations/:id/move-requests`. Ask AECi to make a move the
+   *  caller cannot make itself. The reason comes from the server's status check. `409
+   *  INTEGRATION_MOVE_NOT_NEEDED` carries the check in `error.details`. */
+  createMoveRequest(
+    integrationId: string,
+    body: CreateIntegrationMoveRequest,
+  ): Promise<IntegrationMoveRequestResponse> {
+    return firstValueFrom(
+      this.http.post<IntegrationMoveRequestResponse>(
+        `/api/vendor/integrations/${encodeURIComponent(integrationId)}/move-requests`,
+        body,
+      ),
+    );
+  }
+
+  /** `POST /api/vendor/move-requests/:id/withdraw`. `409
+   *  INTEGRATION_MOVE_REQUEST_NOT_OPEN` once it is decided or closed. */
+  withdrawMoveRequest(requestId: string): Promise<IntegrationMoveRequestResponse> {
+    return firstValueFrom(
+      this.http.post<IntegrationMoveRequestResponse>(
+        `/api/vendor/move-requests/${encodeURIComponent(requestId)}/withdraw`,
+        null,
+      ),
+    );
+  }
+
+  /** `GET /api/vendor/move-requests`. The vendor's requests, newest first, at most 100.
+   *  Not a cursor scope: the list re-reads when `notifications` moves. */
+  listMoveRequests(): Promise<ListVendorIntegrationMoveRequestsResponse> {
+    return firstValueFrom(
+      this.http.get<ListVendorIntegrationMoveRequestsResponse>('/api/vendor/move-requests'),
     );
   }
 

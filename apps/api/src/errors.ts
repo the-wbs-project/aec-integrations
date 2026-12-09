@@ -42,6 +42,9 @@ type ResourceKind =
   | 'veto'
   // AECI-2192: a Sync Service's objection to a removal.
   | 'veto_objection'
+  // AECI-2449: a request to AECi to move an integration. Another vendor's request
+  // answers this too, indistinguishable from an unknown id.
+  | 'move_request'
   | 'pair_contest'
   | 'vendor_suspension'
   | 'abuse_cost_entry'

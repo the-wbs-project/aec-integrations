@@ -89,6 +89,7 @@ import { type BatchTuple } from '../lib/audit';
 import { auditActorType } from '../lib/authz';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { openThreadsOnAnchor } from '../lib/claim-thread-lifecycle';
+import { openMoveRequestsOn } from '../lib/integration-move-requests';
 import { isRetireRaceError, openContestsOn } from '../lib/integration-retire';
 import {
   integrationRetiredError,
@@ -220,23 +221,26 @@ function handlerFor(mode: Mode, dbFor: DbFactory): (c: VendorContext) => Promise
       located.anchor === 'integration'
         ? [located.row.sourceProductId, located.row.targetProductId]
         : [located.pair.productAId, located.pair.productBId];
-    const [owner, endpointVendors, slugs, contests, threads, owned] = await Promise.all([
-      db.query.vendors.findFirst({
-        columns: { id: true, slug: true, companyName: true },
-        where: eq(vendors.id, vendorId),
-      }),
-      endpointVendorIds(db, located),
-      retireSlugs(db, located),
-      // Either anchor: a pair's contests sit on `evidenced_pair_id` (AECI-1092).
-      mode === 'retire'
-        ? openContestsOn(db, { kind: located.anchor, id: integrationId })
-        : Promise.resolve([]),
-      // AECI-1536: the open threads on the row's claims, which a retire closes too.
-      mode === 'retire' ? openThreadsOnAnchor(db, integrationId) : Promise.resolve([]),
-      // AECI-1376: read before the batch, so its rows can record the cause product's
-      // plan. It used to be a post-commit deferred read.
-      ownedEndpointIds(db, vendorId, { sourceProductId: sourceId, targetProductId: targetId }),
-    ]);
+    const [owner, endpointVendors, slugs, contests, threads, moveRequests, owned] =
+      await Promise.all([
+        db.query.vendors.findFirst({
+          columns: { id: true, slug: true, companyName: true },
+          where: eq(vendors.id, vendorId),
+        }),
+        endpointVendorIds(db, located),
+        retireSlugs(db, located),
+        // Either anchor: a pair's contests sit on `evidenced_pair_id` (AECI-1092).
+        mode === 'retire'
+          ? openContestsOn(db, { kind: located.anchor, id: integrationId })
+          : Promise.resolve([]),
+        // AECI-1536: the open threads on the row's claims, which a retire closes too.
+        mode === 'retire' ? openThreadsOnAnchor(db, integrationId) : Promise.resolve([]),
+        // AECI-2449: the open move requests on the row, which a retire closes too.
+        mode === 'retire' ? openMoveRequestsOn(db, integrationId) : Promise.resolve([]),
+        // AECI-1376: read before the batch, so its rows can record the cause product's
+        // plan. It used to be a post-commit deferred read.
+        ownedEndpointIds(db, vendorId, { sourceProductId: sourceId, targetProductId: targetId }),
+      ]);
     if (!owner) throw notFoundError('vendor', { id: vendorId });
     const causeProductId = ownedSideProductId(owned, sourceId, targetId);
 
@@ -258,6 +262,7 @@ function handlerFor(mode: Mode, dbFor: DbFactory): (c: VendorContext) => Promise
       causeProductPlan: causeProductId ? sessionProductPlan(c, causeProductId) : null,
       pairSlugs: slugs.pairSlugs,
       threads,
+      moveRequests,
     };
     const batch: RetireBatch =
       located.anchor === 'integration'
