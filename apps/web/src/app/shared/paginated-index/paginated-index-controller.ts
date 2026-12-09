@@ -324,7 +324,8 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
     const o = override();
     if (o !== null) {
       parts.push(`@${o.apiPath}`);
-      for (const key of Object.keys(o.params).sort()) parts.push(`${key}=${o.params[key]}`);
+      // Insertion order: one source builds these params, so it is stable.
+      for (const [key, value] of Object.entries(o.params)) parts.push(`${key}=${value}`);
     }
     return parts.join('&');
   });
