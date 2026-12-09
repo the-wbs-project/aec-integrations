@@ -149,10 +149,14 @@ export function toPossibleDuplicate(
  * The create's duplicate warning for the pair `ownProductId` and `otherProductId`,
  * as the caller would add it: no connector (decision 9), no kind in the key, the
  * caller as owner. ONE strong-match query, oldest first. Never a refusal.
+ *
+ * The move's status check (AECI-2447, `lib/integration-move.ts`) runs the same query
+ * for a direct row's new pair, with the row's owner as `vendorId`. A row with no
+ * owner on file passes `null`, which matches any owner, as the twin rule does.
  */
 export async function findPossibleDuplicates(
   db: Db,
-  vendorId: string,
+  vendorId: string | null,
   ownProductId: string,
   otherProductId: string,
 ): Promise<PossibleDuplicateIntegration[]> {

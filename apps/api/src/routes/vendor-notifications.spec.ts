@@ -463,6 +463,102 @@ describe('GET /api/vendor/notifications — thread_closed rows (AECI-1548 / §15
   });
 });
 
+describe('GET /api/vendor/notifications — integration_move rows (AECI-2453 / §4.9.7)', () => {
+  const PROCORE = { id: uuid(50), name: 'Procore', slug: 'procore' };
+  const PPF = { id: uuid(51), name: 'Procore Project Financials', slug: 'procore-pf' };
+  const SAGE = { id: uuid(52), name: 'Sage 300', slug: 'sage-300' };
+  const moved = (vendorId: string, extra: Record<string, unknown> = {}) =>
+    ledgerRow({
+      metadata: {
+        kind: 'integration_move',
+        notificationId: 'portal-integration-move',
+        vendorId,
+        integrationId: uuid(60),
+        anchor: 'evidenced_pair',
+        integrationName: 'Sage 300 and Procore',
+        ownerVendorId: OTHER_VENDOR,
+        ownerName: 'Rivets Sync',
+        role: 'unchanged',
+        fromProduct: PPF,
+        toProduct: PROCORE,
+        unchangedProduct: SAGE,
+        sameCompany: true,
+        inFamily: true,
+        kept: { confirmations: 0, contests: 1, reports: 0, links: 0 },
+        cleared: { confirmations: 2, contests: 0, reports: 1, links: 0 },
+        rekeyed: { confirmations: 0, contests: 0, reports: 0, links: 0 },
+        fromPairSlugs: ['procore-pf', 'sage-300'],
+        pairSlugs: ['procore', 'sage-300'],
+        source: 'vendor-portal',
+        ...extra,
+      },
+    });
+
+  it('maps the ledger row to the integration_move member, and validates the union', async () => {
+    await moved(VENDOR);
+    const { res, body } = await get();
+    expect(res.status).toBe(200);
+    expect(() => ListVendorNotificationsResponseSchema.parse(body)).not.toThrow();
+    expect(body.notifications).toEqual([
+      {
+        kind: 'integration_move',
+        id: expect.any(String),
+        integration_id: uuid(60),
+        integration_name: 'Sage 300 and Procore',
+        owner_name: 'Rivets Sync',
+        role: 'unchanged',
+        from_product: PPF,
+        to_product: PROCORE,
+        unchanged_product: SAGE,
+        cleared: { confirmations: 2, contests: 0, reports: 1, links: 0 },
+        by_aeci: false,
+        pair_path: '/products/procore/integrations/sage-300',
+        created_at: expect.any(String),
+      },
+    ]);
+  });
+
+  it('names AEC Integrations on an AECi move', async () => {
+    await moved(VENDOR, { source: 'admin' });
+    const [row] = (await get()).body.notifications as unknown[];
+    expect(row).toMatchObject({ kind: 'integration_move', by_aeci: true });
+  });
+
+  it('is isolated to its recipient', async () => {
+    await moved(OTHER_VENDOR);
+    expect((await get()).body.notifications).toEqual([]);
+  });
+
+  it('skips a row it cannot read, rather than 500ing the tab', async () => {
+    await moved(VENDOR, { role: 'owner' });
+    await moved(VENDOR, { toProduct: null });
+    const { res, body } = await get();
+    expect(res.status).toBe(200);
+    expect(body.notifications).toEqual([]);
+  });
+
+  it('a contest closed by a move to another product carries the cause', async () => {
+    const contest = (cause: string | undefined) =>
+      ledgerRow({
+        metadata: {
+          kind: 'contest',
+          vendorId: VENDOR,
+          contestId: crypto.randomUUID(),
+          integrationId: uuid(60),
+          integrationName: 'Sage 300 and Procore',
+          field: 'description',
+          event: 'closed_by_move',
+          pairSlugs: ['procore', 'sage-300'],
+          ...(cause ? { cause } : {}),
+        },
+      });
+    await contest('integration_moved');
+    await contest(undefined);
+    const rows = (await get()).body.notifications as Array<{ cause: unknown }>;
+    expect(rows.map((r) => r.cause).sort()).toEqual(['integration_moved', null]);
+  });
+});
+
 describe('GET /api/vendor/notifications — review rows (AECI-1180 / §11c.12)', () => {
   const PRODUCT = { id: uuid(40), slug: 'revit', name: 'Revit' };
   const ADMIN_ACTOR = { actorId: null, actorType: 'admin' as const };

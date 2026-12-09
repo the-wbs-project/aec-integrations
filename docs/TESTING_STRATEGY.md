@@ -654,8 +654,9 @@ test user must be `test@thewbsproject.com` (an admin account in the shared Supab
 and its `role='admin'` D1 profile must exist — seeded automatically by `dev:bound` →
 `db:seed:local` (`apps/api/seed/auth-fixtures.sql`, keyed to that account's Supabase user
 id; update both together if the account is recreated). Env is
-read from `process.env`; locally `playwright.config.ts` hydrates the four `SUPABASE_*` keys
-from `apps/web/.dev.vars`, and in CI they come from the Playwright step `env:` in
+read from `process.env`; locally the Conductor keychain sets the test-user keys
+(AECI-2064, `local-dev.md` §9) and `playwright.config.ts` fills any still-empty
+`SUPABASE_*` key from `apps/web/.dev.vars`, and in CI they come from the Playwright step `env:` in
 `deploy.yml` (warn-and-skip when the secrets are absent). Remaining manual step to activate
 it in CI: set the `SUPABASE_TEST_USER_EMAIL` / `SUPABASE_TEST_USER_PASSWORD` GH secrets.
 

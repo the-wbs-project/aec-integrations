@@ -420,7 +420,7 @@ Same layout pattern for all four (trades became the fourth facet in AECI-544 —
    - Would recommend (yes/no/maybe)
    - Beside the submit button, one line: "By submitting a review, you agree to our Review Guidelines and Terms of Service." Both names link to the documents and open in a new tab. There is no tick box (AECI-2330, ruling 77).
 6. Submit → review saved with `status='pending'`
-7. Confirmation: "Thanks — your review will appear once moderated (usually within 24 hours)"
+7. Confirmation: "Thanks — your review will appear once moderated" *(AECI-2434 dropped the "usually within 24 hours" promise. No page states a moderation time.)*
 
 **Moderation queue:** admin reviews submission, approves/rejects. No public visibility until approved.
 

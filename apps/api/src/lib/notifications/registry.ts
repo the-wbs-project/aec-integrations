@@ -1373,16 +1373,16 @@ export const NOTIFICATIONS = {
     audience: 'external',
     trigger: {
       kind: 'route',
-      ref: 'POST /api/promote → PromoteWorkflow (routes/promote-contests.ts)',
+      ref: 'POST /api/promote → PromoteWorkflow (routes/promote-contests.ts); POST /api/vendor/integrations/:id/move (lib/integration-move-write.ts)',
     },
     envRule: 'any-tier',
-    dedupe: 'One row per closed contest, in the promote batch.',
+    dedupe: 'One row per closed contest, in the promote or move batch.',
     ledger: ['audit_log'],
     optOut: 'none',
     pausable: false,
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §11b.9',
     summary:
-      'Tells the submitter a promote moved the edge to a connector and closed its open mechanism_kind contest.',
+      'Tells the submitter a promote moved the edge to a connector and closed its open mechanism_kind contest, or that a move to another product closed the contest it filed as the company that left.',
     note: 'Not pausable: a portal row, not email.',
   },
   'portal-contest-protested': {
@@ -1496,6 +1496,23 @@ export const NOTIFICATIONS = {
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.5.6',
     summary: 'Tells the other endpoint vendors the owner edited an integration.',
     note: 'Not pausable: a portal row, not email.',
+  },
+  'portal-integration-move': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/vendor/integrations/:id/move (routes/vendor-integration-move.ts, lib/integration-move-write.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe: 'One row per recipient, in the move batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.7',
+    summary:
+      'Tells the vendors of the product left, the product joined and the unchanged product that an integration moved to another product, and what of theirs was kept or cleared.',
+    note: '`metadata.kind` is `integration_move`. The owner is never told of its own move. The portal feed renders it as kind `integration_move` since AECI-2453. Not pausable: a portal row, not email.',
   },
   'portal-integration-create': {
     channel: 'portal',

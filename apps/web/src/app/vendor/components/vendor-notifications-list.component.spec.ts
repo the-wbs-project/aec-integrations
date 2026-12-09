@@ -896,6 +896,55 @@ describe('VendorNotificationsList', () => {
     expect(body).not.toContain('retired');
   });
 
+  it('says a request closed because the integration moved (AECI-2453)', async () => {
+    getNotifications.mockResolvedValue({
+      notifications: [
+        {
+          kind: 'contest',
+          id: '00000000-0000-4000-8000-00000000c2f1',
+          event: 'closed_by_move',
+          cause: 'integration_moved',
+          contest_id: '00000000-0000-4000-8000-00000000c2f2',
+          integration_id: '00000000-0000-4000-8000-00000000c2f3',
+          integration_name: 'Summit ↔ Procore',
+          field: 'name',
+          pair_path: null,
+          created_at: '2026-12-08T12:00:00.000Z',
+        },
+      ],
+    });
+    const body = text(await create());
+    expect(body).toContain('because this integration moved to another product');
+    expect(body).not.toContain('connector');
+  });
+
+  it('titles and explains a move in plain words (AECI-2453 / §4.9.7)', async () => {
+    const product = (id: string, name: string) => ({ id, name, slug: name.toLowerCase() });
+    getNotifications.mockResolvedValue({
+      notifications: [
+        {
+          kind: 'integration_move',
+          id: '00000000-0000-4000-8000-00000000c4a1',
+          integration_id: '00000000-0000-4000-8000-00000000c4a2',
+          integration_name: 'Summit ↔ Procore',
+          owner_name: 'Summit Software',
+          role: 'unchanged',
+          from_product: product('p1', 'Acumatica'),
+          to_product: product('p2', 'Sage'),
+          unchanged_product: product('p3', 'Procore'),
+          cleared: { confirmations: 2, contests: 0, reports: 0, links: 0 },
+          by_aeci: false,
+          pair_path: '/products/procore/integrations/sage',
+          created_at: '2026-12-08T12:00:00.000Z',
+        },
+      ],
+    });
+    const body = text(await create());
+    expect(body).toContain('An integration with Procore moved from Acumatica to Sage');
+    expect(body).toContain('The move cleared 2 of your answers.');
+    expect(body).not.toMatch(/attestation|endpoint|pair key/i);
+  });
+
   it('titles and explains an integration another vendor added (AECI-1011 / AECI-1023)', async () => {
     getNotifications.mockResolvedValue({
       notifications: [
