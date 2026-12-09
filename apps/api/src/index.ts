@@ -70,6 +70,8 @@ import {
   createRemoveStackItemHandler,
   createRenameStackGroupHandler,
   createReorderStackGroupsHandler,
+  createStackMatchesHandler,
+  createStackProductsHandler,
   createUpdateStackSettingsHandler,
 } from './routes/my-stack';
 import { createActivityArrivalHandler } from './routes/activity-arrival';
@@ -889,7 +891,7 @@ authAccount.delete('/api/account', requireAuth(), createDeleteAccountHandler());
 // AECI-2216 My stack (`docs/MY_STACK_SPEC.md` §4). The owner is the session and nothing
 // else. Every route: `requireAuth()`, then the release switch `requireMyStackEnabled()`
 // (404 unless `MY_STACK_ENABLED` is "true"), then on writes only `rateLimit('write')`.
-// The two reads are never limited (`docs/waf-rate-limits.md` §6). Every response is
+// The four reads are never limited (`docs/waf-rate-limits.md` §6). Every response is
 // `private, no-store`.
 authAccount.get(
   '/api/account/stack',
@@ -902,6 +904,20 @@ authAccount.get(
   requireAuth(),
   requireMyStackEnabled(),
   createExportMyStackHandler(),
+);
+// AECI-2217: the match set and the "Works with my stack" filter (§13). Reads: never
+// limited, uncached, `private, no-store`.
+authAccount.get(
+  '/api/account/stack/matches',
+  requireAuth(),
+  requireMyStackEnabled(),
+  createStackMatchesHandler(),
+);
+authAccount.get(
+  '/api/account/stack/products',
+  requireAuth(),
+  requireMyStackEnabled(),
+  createStackProductsHandler(),
 );
 authAccount.delete(
   '/api/account/stack',
