@@ -769,7 +769,7 @@ gh run watch --repo the-wbs-project/aec-integrations
 
 4. Open each Linear Document. Check that the header names a commit, and that the tables render as tables. Then record the key's identity and scope in the `LINEAR_DOCS_MIRROR_API_KEY` row above.
 
-**The `GITHUB_TOKEN` scope.** `deploy.yml`, `lighthouse.yml` and `a11y-nightly.yml` set a top-level `permissions: contents: read`. A job that needs more grants it in its own block:
+**The `GITHUB_TOKEN` scope.** `deploy.yml`, `lighthouse.yml` and `a11y-nightly.yml` set a top-level `permissions: contents: read`. `axe-record.yml` sets `permissions: {}`. A job that needs more grants it in its own block:
 
 | Workflow | Job | Extra scope | Why |
 |---|---|---|---|
@@ -779,6 +779,7 @@ gh run watch --repo the-wbs-project/aec-integrations
 | `a11y-nightly.yml` | `resolve` | `statuses: read` | Reads the existing `a11y-nightly` status |
 | `a11y-nightly.yml` | `suite` | `statuses: write` | Posts the `a11y-nightly` status |
 | `a11y-nightly.yml` | `confirm-alert` | `statuses: write` only | Rewrites a nightly failure to `(nightly)` after the alert lands. It has no `contents: read` and no Linear key |
+| `axe-record.yml` | `record` | `contents: write`, `actions: read` | Reads a finished `deploy` or `a11y-nightly` run's jobs and artifacts, then pushes one line to the unprotected `axe-records` branch, never `main` (AECI-1682, §11a-quater) |
 | `promote-to-demo.yml` | `lighthouse-lookup` | `statuses: read`, `actions: read` | Reads the status, then the run it links to |
 | `promote-to-demo.yml` | `lighthouse-measure` | `statuses: write` | Ceiling for the called `lighthouse.yml` jobs, which post the status |
 
@@ -918,7 +919,7 @@ Two checks run **advisory / non-blocking** rather than as merge gates: coverage 
 
 **axe + Lighthouse wiring (AECI-65 / Phase 2.19).** Both harnesses (scaffolded in AECI-33) run against **every Phase 2 page type** on a local `dev:bound` server, using committed seed fixtures (`apps/api/seed/phase2-fixtures.sql`, seeded into the local D1 by `dev:bound`'s `db:setup:local` → `db:seed:fixtures:local`):
 
-- **axe** runs in the `e2e-shard` jobs of `deploy.yml`, behind the `e2e-and-integration` gate (AECI-2026) (`apps/web/e2e/phase2-a11y.spec.ts`) across all **14 page types** — the 13 originals plus the product-PAIR page added by AECI-303 — plus the open taxonomy-flyout state, for **15 axe assertions**. One pass per URL in the **sole light theme**: AECI-226 removed the dark theme, so there is no second pass and no `emulateMedia` (`AGENTS.md` §"Light only (Stage 1)"). **Zero AA violations**, with **no carve-outs** — header and footer are both fully in scope, the footer's former `.exclude('aec-site-footer')` went away with the dark theme it existed for, and AECI-166 removed the contrast-debt foreground allowlist by fixing the tokens. On **gating**: a red run fails the job and `deploy-staging` needs it, so it **blocks the staging deploy** — but it is **not a required merge check** (see the branch-protection table below, which lists only `Lint & typecheck` / `Unit tests` / `Build SSR Worker`), and the job is **skipped on docs-only PRs** by the `changes` paths filter. So "runs on every code PR", not every PR. The accessibility statement (`/accessibility`, AECI-1673, hidden until AECI-1687) says "we test each release with automated accessibility checks (axe)" on the strength of this job and its staging block. Removing or weakening either is a legal-impact change (`docs/LEGAL_IMPACT_REVIEW.md` §3).
+- **axe** runs in the `e2e-shard` jobs of `deploy.yml`, behind the `e2e-and-integration` gate (AECI-2026) (`apps/web/e2e/phase2-a11y.spec.ts`) across all **14 page types** — the 13 originals plus the product-PAIR page added by AECI-303 — plus the open taxonomy-flyout state, for **15 axe assertions**. One pass per URL in the **sole light theme**: AECI-226 removed the dark theme, so there is no second pass and no `emulateMedia` (`AGENTS.md` §"Light only (Stage 1)"). **Zero AA violations**, with **no carve-outs** — header and footer are both fully in scope, the footer's former `.exclude('aec-site-footer')` went away with the dark theme it existed for, and AECI-166 removed the contrast-debt foreground allowlist by fixing the tokens. On **gating**: a red run fails the job and `deploy-staging` needs it, so it **blocks the staging deploy** — but it is **not a required merge check** (see the branch-protection table below, which lists only `Lint & typecheck` / `Unit tests` / `Build SSR Worker`), and the job is **skipped on docs-only PRs** by the `changes` paths filter. So "runs on every code PR", not every PR. The accessibility statement (`/accessibility`, AECI-1673, hidden until AECI-1687) says "we test each release with automated accessibility checks (axe)" on the strength of this job and its staging block. Removing or weakening either is a legal-impact change (`docs/LEGAL_IMPACT_REVIEW.md` §3). Every run attempt that starts the shards, on a PR or after merge, also gets one durable line on the `axe-records` branch with every URL scanned and every violation axe returned (AECI-1682, §11a-quater), so the per-run record outlives the 7-day artifacts.
 - **Lighthouse** (mobile, simulated throttle, median of 3 runs) runs in its own [`lighthouse.yml`](../.github/workflows/lighthouse.yml) workflow. It runs nightly at 09:00 UTC and as the promote-to-demo gate. It never runs on PRs or merges. §11c has the triggers, the `lighthouse` commit status, and the alert. Budgets (§12 of `STAGE_1_PHASE_2_SPEC.md`: scores ≥ 90, LCP ≤ 2.5s, CLS ≤ 0.1, detail-page JS ≤ 200 KB) are **partially enforced**. Accessibility, Best-Practices, SEO and the `/search` TTFB assert at `'error'`. Performance, LCP, CLS, TBT and the JS budgets stay `'warn'` (`.lighthouserc.cjs`). Budgets must not be lowered to pass, per the AECI-65 note. A red nightly means `main` regressed. Fix forward or revert.
 
 **Search wiring (AECI-145 / Phase 3.12).** The same jobs extend to the search/listing surfaces without any workflow change (both already run every `e2e/*.spec.ts` and `lhci autorun`): `/search` is in the Lighthouse collection as a `noindex`, SEO-exempt page (AECI-146), and AECI-145 adds its **MISS-only TTFB budget** (`server-response-time`, since it's `private, no-store`, now error-level); the AECI-143 facet sidebar gets interaction E2E (`apps/web/e2e/facets.spec.ts`) plus a cache-key unit test (originally `cacheKeyUrl()`, removed in WC-3 / AECI-317 with the manual `caches.default` pipeline; **restored in WC-4 / AECI-318 as `cacheKeyFor()` in `cache-key-url.spec.ts`**, now behind the gateway entrypoint) that proves distinct facets → distinct cache entries. The **Lighthouse run measures `/search` with the real InstantSearch SDK** — `lighthouse.yml` provisions the shared `ALGOLIA_SEARCH_KEY` into `apps/web/.dev.vars` (AECI-188; the key must cover the `staging_*` indexes, which local runs read since AECI-1268) so the `/search` JS-transfer budget and a11y numbers reflect the production page, not the degraded shell. The Playwright live-results flow still self-skips in `deploy.yml` (no Algolia there); see `TESTING_STRATEGY.md` §7.2/§8/§10.5.
@@ -1504,7 +1505,7 @@ records its sha256 and size. The operator steps, in run order, are in
 
 | Workflow | Trigger | What it does | Skips when | On red |
 |---|---|---|---|---|
-| [`a11y-nightly.yml`](../.github/workflows/a11y-nightly.yml) | `40 5 * * *` (05:40 UTC) + `workflow_dispatch` | Runs in the Playwright container image, as the E2E shards do (AECI-2372). Builds the SSR Worker, boots `dev:bound` and runs `pnpm test:a11y:nightly`: the Playwright suite in `apps/web/e2e-a11y/`, over every surface in `apps/web/e2e-a11y/surfaces.ts`. Uploads `a11y-nightly-summary.json` and the HTML report for 30 days. Posts commit status `a11y-nightly` on the SHA, `pending` then `success`, `failure` or `error`, with `(nightly)` or `(manual)` at the end of the description. Concurrency group per SHA, no cancel-in-progress | A scheduled run skips when `main` HEAD already has a bot-posted `success`, or a `failure` whose description ends `(nightly)`. A nightly failure is first posted as `(nightly, alert pending)`. The `confirm-alert` job rewrites it to `(nightly)` only after the Linear alert succeeds, so a failed alert is retried the next night. The status lookup fails open. A dispatch never skips and runs the dispatched ref | A scheduled red files or comments on a Linear issue labelled `a11y-nightly-regression` (`scripts/a11y-nightly-alert.mjs`, `LINEAR_API_KEY`, §7.1). A green night comments "Recovered" on an open issue. No email. `docs/OBSERVABILITY.md` describes the alert |
+| [`a11y-nightly.yml`](../.github/workflows/a11y-nightly.yml) | `40 5 * * *` (05:40 UTC) + `workflow_dispatch` | Runs in the Playwright container image, as the E2E shards do (AECI-2372). Builds the SSR Worker, boots `dev:bound` and runs `pnpm test:a11y:nightly`: the Playwright suite in `apps/web/e2e-a11y/`, over every surface in `apps/web/e2e-a11y/surfaces.ts`. Uploads `a11y-nightly-summary.json` and the HTML report for 30 days. Posts commit status `a11y-nightly` on the SHA, `pending` then `success`, `failure` or `error`, with `(nightly)` or `(manual)` at the end of the description. Concurrency group per SHA, no cancel-in-progress. `axe-record.yml` records each attempt on the `axe-records` branch (below) | A scheduled run skips when `main` HEAD already has a bot-posted `success`, or a `failure` whose description ends `(nightly)`. A nightly failure is first posted as `(nightly, alert pending)`. The `confirm-alert` job rewrites it to `(nightly)` only after the Linear alert succeeds, so a failed alert is retried the next night. The status lookup fails open. A dispatch never skips and runs the dispatched ref | A scheduled red files or comments on a Linear issue labelled `a11y-nightly-regression` (`scripts/a11y-nightly-alert.mjs`, `LINEAR_API_KEY`, §7.1). A green night comments "Recovered" on an open issue. No email. `docs/OBSERVABILITY.md` describes the alert |
 
 **Separate from the PR suite.** The lane has its own config, `apps/web/playwright.a11y-nightly.config.ts`.
 The PR e2e job in `deploy.yml` runs the default config, whose `testDir` is `./e2e`, so it never sees
@@ -1514,6 +1515,32 @@ The PR e2e job in `deploy.yml` runs the default config, whose `testDir` is `./e2
 two status steps receive the `statuses: write` token, as `GH_TOKEN`. The image has no `gh`, so
 those steps post the status with `curl` to the REST API. Every action in the `alert` job is
 pinned to a full commit SHA, the same ones `lighthouse.yml` uses.
+
+**The dated record (AECI-1682).** Counsel (Q40) asked for dated records of every axe run, and the
+artifacts above expire. [`axe-record.yml`](../.github/workflows/axe-record.yml) runs on `workflow_run`
+completion of `deploy` and `a11y-nightly`. For every attempt that started axe, PR or post-merge, fork or
+not, it appends one JSON line to `axe-run-records.jsonl` on the `axe-records` branch.
+
+- **Not `main`.** `main` requires three status checks, so a `GITHUB_TOKEN` push is rejected. A record
+  commit on `main` would also move the commit the nightly measures and defeat its skip rule.
+  `axe-records` is unprotected and holds only the record. If a ruleset ever covers every branch,
+  exempt it.
+- **Not a concurrency group.** GitHub keeps one pending job per group and cancels the older one, which
+  would drop a record. Parallel recorders retry the push instead. Each try refetches the branch and
+  re-appends, and the script skips an attempt already recorded.
+- **Fork PRs.** `workflow_run` runs the file from `main` with a write token. Artifacts from the
+  measured run are parsed as data only, and event values reach the shell only through `env:`.
+- **Reruns.** The line's identity is run id plus attempt, so a red attempt stays on record after a
+  green rerun. Summary artifacts carry the attempt in their name. Each shard's summary comes from the
+  attempt its job ran in, so a re-run shard that never uploaded is reported missing, not stale.
+- **Pull requests record the tested commit.** A PR run checks out GitHub's merge commit. Each shard
+  writes `GITHUB_SHA` into its summary, and the line's `commitSha` is that commit. `headSha` is the PR
+  head.
+- **Download errors fail the job.** The recorder writes nothing until every matching artifact is
+  downloaded, so a re-run of the recorder can still record the attempt in full.
+
+The line schema is `docs/TESTING_STRATEGY.md` §8.5. The legal reader is `docs/runbooks/legal.md`
+"Accessibility demand letter" step 4.
 
 ---
 

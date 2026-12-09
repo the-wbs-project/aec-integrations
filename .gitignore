@@ -17,6 +17,7 @@ dist
 playwright-report/
 playwright-report-a11y/
 a11y-nightly-summary.json
+e2e-axe-summary.json
 test-results/
 .lighthouseci/
 coverage/
