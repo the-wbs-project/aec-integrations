@@ -24,6 +24,8 @@ import {
   profiles,
   requestConfirmations,
   reviews,
+  stackGroups,
+  stackItems,
   termsAcceptances,
   userActivityDaily,
   vendors,
@@ -223,6 +225,17 @@ async function seedPerson(db: TestDb['db']): Promise<void> {
     firstSeenAt: '2026-11-01T10:00:00.000Z',
     lastSeenAt: '2026-11-01T10:00:00.000Z',
   });
+  // AECI-2216: a saved software list with a group, and the admin's own list, which
+  // must survive (My stack §11.1).
+  await db.insert(stackGroups).values([
+    { id: u(70), profileId: TARGET, label: 'Field tools', position: 0 },
+    { id: u(71), profileId: ADMIN, label: 'Mine', position: 0 },
+  ]);
+  await db.insert(stackItems).values([
+    { id: u(72), profileId: TARGET, productId: u(1), groupId: u(70) },
+    { id: u(73), profileId: TARGET, productId: u(1), groupId: null },
+    { id: u(74), profileId: ADMIN, productId: u(1), groupId: u(71) },
+  ]);
 }
 
 /**
@@ -278,6 +291,8 @@ async function snapshot(db: TestDb['db']) {
     confirmations: (await db.select().from(requestConfirmations)).map((r) => r.id),
     mailing: (await db.select().from(mailingList)).map((r) => [r.foundVia, r.foundViaDetail]),
     activity: (await db.select().from(userActivityDaily)).map((r) => r.userId),
+    stackGroups: (await db.select().from(stackGroups)).map((r) => r.profileId),
+    stackItems: (await db.select().from(stackItems)).map((r) => r.profileId),
     // AECI-2396: the named rows stay, with the name cleared.
     auditNames: (await db.select().from(auditLog))
       .filter((r) => r.id === u(60) || r.id === u(61))
@@ -346,6 +361,8 @@ describe('POST /api/admin/users/:id/erase', () => {
       confirmations: [],
       mailing: [['ai_tool', null]],
       activity: [],
+      stackGroups: [ADMIN],
+      stackItems: [ADMIN],
       auditNames: [
         [u(60), { display_name: null }, { display_name: null }],
         [u(61), null, { status: 'resolved', seat_display_name: null }],

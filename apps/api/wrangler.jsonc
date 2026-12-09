@@ -331,6 +331,11 @@
     // production stay "false" until Chris turns threads on (ruled 2026-10-31). Read by `threadsEnabled`
     // (src/lib/claim-threads.ts).
     "THREADS_ENABLED": "true",
+    // AECI-2216: My stack (`docs/MY_STACK_SPEC.md` §1, §12). Off, every
+    // /api/account/stack route answers 404. "true" on local and staging, "false" on
+    // demo and production until the step A legal text is live. Read by `myStackEnabled`
+    // (src/lib/my-stack.ts).
+    "MY_STACK_ENABLED": "true",
     // AECI-1688: the legal publish switch (`POST /api/admin/legal-versions`,
     // ADMIN_PANEL_SPEC.md §5.22). Only "true" lets an admin publish a version; anything
     // else answers 409 LEGAL_PUBLISH_DISABLED. "true" on local dev and staging, "false"
@@ -573,6 +578,8 @@
         "STRIPE_DASHBOARD_ACCOUNT_ID": "acct_1USTpuQn1Dn3MGrP",
         // AECI-1553: threads off for now (see the base-config note).
         "THREADS_ENABLED": "false",
+        // AECI-2216: My stack on (see the base-config note).
+        "MY_STACK_ENABLED": "true",
         // AECI-1688: legal publish on (see the base-config note).
         "LEGAL_PUBLISH_ENABLED": "true",
         // AECI-1715: browser report capture on (see the base-config note).
@@ -938,6 +945,8 @@
         "STRIPE_DASHBOARD_ACCOUNT_ID": "acct_1USTqWH3zp7gNZbr",
         // AECI-1553: threads off for now (see the base-config note).
         "THREADS_ENABLED": "false",
+        // AECI-2216: My stack off while demo mirrors production.
+        "MY_STACK_ENABLED": "false",
         // AECI-1688: legal publish off while demo mirrors production.
         "LEGAL_PUBLISH_ENABLED": "false",
         // AECI-1715: browser report capture on. Demo may run it before production
@@ -1297,6 +1306,8 @@
         "STRIPE_DASHBOARD_ACCOUNT_ID": "",
         // AECI-1553: threads OFF until the legal drafts are in force (§15.15).
         "THREADS_ENABLED": "false",
+        // AECI-2216: My stack OFF until the step A legal text is live.
+        "MY_STACK_ENABLED": "false",
         // AECI-1688: legal publish OFF until the gate list in the legal README has
         // shipped. The release that sets the first effective date turns it on (see the
         // base-config note).

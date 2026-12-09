@@ -1,6 +1,7 @@
 # My stack: the saved software list build spec
 
-**Issue:** AECI-2034. **Status:** build contract, written 2026-11-26. Nothing is built yet.
+**Issue:** AECI-2034. **Status:** build contract, written 2026-11-26. Step A's tables and API are built
+(AECI-2216, `API_CONTRACTS.md` §6.8a), behind the off switch in §1.
 **Replaces:** `docs/MY_STACK_PLAN.md` as the contract. The plan keeps the reasoning behind each decision.
 **Legal source of truth:** `docs/LEGAL_COUNSEL_RECORD.md`, Q55 to Q59 and Q72, and rulings 16, 28, 32, 37
 to 40, 56 and 57. Where this spec and the record differ, the record wins. Raise the difference.
@@ -18,6 +19,12 @@ live (§12).
 | A | The list, groups, the "Works with my stack" filter, the match count, "Download my stack", the first-save notice, the switch that leaves the vendor totals | §3 to §6, §11, §13 | Insights |
 | C | Monthly vendor totals, shown as bands in the vendor portal | §10 | Insights |
 | D | Emails about changes to listed software: the opt-in box, the consent record, the confirmation email, unsubscribe | §7 to §9 | Insights |
+
+**The off switch (AECI-2216).** Step A is switched by the API var `MY_STACK_ENABLED`. Only `"true"`
+is on. Off, every `/api/account/stack` route answers `404 NOT_FOUND` after the session guard, so the
+feature looks absent. It is `"true"` on local dev and staging and `"false"` on demo and production
+until the step A text is live on that tier (`docs/environments.md` "My stack per tier"). Steps C and D
+add their own gates when they are built.
 
 Step B, the public "used by N accounts" count, is gone (ruling 39). No public page shows anything drawn
 from a stack. A sort by match count is not a step. It returns only as its own `decision`, and the ranking

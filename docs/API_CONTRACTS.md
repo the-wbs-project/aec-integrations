@@ -391,6 +391,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `CLAIM_OFFER_EXISTS` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the address already has a live offer at that vendor. Cancel it first. Nothing was written |
 | `CLAIM_OFFER_OPTED_OUT` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428, 2026-12-07) when the address is in an opt-out store. `details.sources` is a subset of `opt_out_list`, `mailing_list`, `marketing_muted`, `complaint`. Overridable only with basis `contacted` and an `opt_out_override_note`. Nothing was written |
 | `CLAIM_OFFER_PARENT_UNACKNOWLEDGED` | 422 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the vendor records a parent company or is a subsidiary and the body has no `parent_ack: true`. `details.field` is `parent_ack`. Nothing was written |
+| `STACK_LIMIT` | 422 | A My stack write that would take the account past 200 items or 20 groups (AECI-2216, `MY_STACK_SPEC.md` §3): `POST /api/account/stack/items` and `POST /api/account/stack/groups` (§6.8a). `details` is `{ limit: 'items' \| 'groups', max }`. A batch sentinel holds the cap against two racing writes. Nothing was written |
 | `BAN_REJECT_TOO_MANY` | 422 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` when the person has more than `BAN_REJECT_MAX_ITEMS` (100) pending reviews, review updates and replies in total (AECI-1949). `details` is `{ reviews, review_updates, review_responses, max }`. Nothing was written, the ban included. Reject some from the queues filtered to the person, then ban again. Also `POST /api/admin/vendors/:id/suspension/terminate` when the vendor has more than 100 pending review replies (AECI-2231). `details` is `{ review_responses, max }`. Nothing was written. Reject some from Review replies, then terminate again |
 | `AUTHOR_BANNED` | 409 | An approve on `PATCH /api/admin/reviews/:id`, `PATCH /api/admin/review-updates/:id` or `PATCH /api/admin/review-responses/:id` whose author is banned (`profiles.banned_at` set). The author is the review's reviewer, the update's review's reviewer, or the reply's `author_profile_id`. Also when the ban committed between the handler's read and its batch, which a sentinel then rolled back. Nothing is written. Reject and remove are not refused. Reject the item, or unban the author first (AECI-2232, `ADMIN_PANEL_SPEC.md` §5.21) |
 | `BAN_PENDING_CHANGED` | 409 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` whose batch lost a race: one of the person's pending items was decided, edited or added between the read and the batch (AECI-1949). Nothing was written, the ban included. Reload the counts and confirm again. Also `POST /api/admin/vendors/:id/suspension/terminate` when one of the vendor's pending review replies was decided or added between the read and the batch (AECI-2231). Nothing was written. Reload and terminate again |
@@ -2240,6 +2241,84 @@ applies until the reader ticks, and it is `null` when the account holds no accep
 links both versions from it.
 
 Errors: `UNAUTHENTICATED` (401) and a banned account (403).
+
+### 6.8a My stack (AECI-2216)
+
+A signed-in reader's private list of the catalog products their firm uses, in optional groups
+with a free-text label. The build contract is `docs/MY_STACK_SPEC.md` §3 to §6. Shapes are in
+`packages/shared/src/api/my-stack.ts`. Handlers are in `apps/api/src/routes/my-stack.ts`, with
+the shared reads, deletes and audit builder in `apps/api/src/lib/my-stack.ts`.
+
+**Rules for every route.**
+
+- **The release switch.** The API var `MY_STACK_ENABLED` must be exactly `"true"`, or every
+  route answers `404 NOT_FOUND` after the session guard and before the limiter. It is `"true"`
+  on local dev and staging and `"false"` on demo and production until the step A legal text is
+  live (`MY_STACK_SPEC.md` §1, §12; `docs/environments.md`).
+- **The owner is the session.** `requireAuth()` runs first, and the owner is
+  `c.get('auth').userId`. No path, query or body names a profile. Every request schema is
+  strict, so a stray `profile_id` key is `400 VALIDATION_FAILED` (§4.1 of the spec). A path id
+  that is not the caller's item or group is `404 NOT_FOUND`.
+- **Reads are never rate-limited.** Writes carry `rateLimit('write')` after the switch.
+- **Every response is `Cache-Control: private, no-store`,** errors and the download included.
+- **Audit.** Every write that changes something emits one `audit_log` row in the same
+  `db.batch`. Its entity is `profile` / the owner's id. It holds no product id, no group id and
+  no label (`MY_STACK_SPEC.md` §4.3). A write that changes nothing writes nothing and audits
+  nothing. Actions: `stack.item_added`, `stack.item_removed`, `stack.item_moved`,
+  `stack.group_created`, `stack.group_renamed`, `stack.group_deleted`,
+  `stack.groups_reordered`, `stack.deleted` (with `metadata.counts`), `stack.notice_seen`,
+  `stack.totals_switch_changed` (with the switch's before and after value).
+- **Every write answers with the whole list after the write** (`MyStackResponse`), so the page
+  never re-reads.
+
+```typescript
+export const StackProductSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string().nullable(),     // null when not listed: no link
+  logo_url: z.string().nullable(), // null when not listed
+  listed: z.boolean(),             // false: "No longer listed" (hidden or not promoted)
+});
+export const StackItemSchema = z.object({
+  id: z.string(),
+  group_id: z.string().nullable(), // null is "no group"
+  added_at: z.string(),
+  product: StackProductSchema,
+});
+export const StackGroupSchema = z.object({ id: z.string(), label: z.string(), position: z.number().int() });
+export const MyStackResponseSchema = z.object({
+  items: z.array(StackItemSchema),   // compareText on the product name, then id
+  groups: z.array(StackGroupSchema), // position, then id
+  settings: z.object({ excluded_from_totals: z.boolean(), notice_seen_at: z.string().nullable() }),
+  limits: z.object({ max_items: z.number().int(), max_groups: z.number().int(), max_label_length: z.number().int() }),
+});
+```
+
+A group label is trimmed, then 1 to 40 characters counted in code points, with no control
+characters (`StackGroupLabelSchema`). Labels may repeat.
+
+| Route | Body | Success | Notes |
+| --- | --- | --- | --- |
+| `GET /api/account/stack` | none | 200 `MyStackResponse` | A read. |
+| `GET /api/account/stack/export?format=json\|csv` | none | 200, `Content-Disposition: attachment; filename="my-stack-YYYY-MM-DD.{json,csv}"` | "Download my stack" (`MY_STACK_SPEC.md` §4.7). A read. JSON is `StackExport` (`exported_at`, `items`, `groups`, `settings`). CSV columns: `product_name,product_slug,listed,group,added_at`, through `@aeci/shared/csv` (formula guard). The group label is included, because it goes to its owner. `format` absent is JSON. Any other value is `400 VALIDATION_FAILED`. |
+| `DELETE /api/account/stack` | none | 200 | Deletes every item and group of the account (§11.1). Audited `stack.deleted` with `metadata.counts`, which carries the account id a Time Travel replay needs (§11.2). An empty list writes nothing. |
+| `POST /api/account/stack/items` | `{ product_id, group_id? }` | 201, or 200 when already saved there | The product must be listed, else `400 VALIDATION_FAILED` (`field: 'product_id'`). A `group_id` that is not the caller's is `400 VALIDATION_FAILED` (`field: 'group_id'`). A product may sit in several groups and once in "no group". Past 200 items: `422 STACK_LIMIT`. |
+| `PATCH /api/account/stack/items/:itemId` | `{ group_id }` (`null` is "no group") | 200 | Moves the item. When the target already holds the product, the moved row is dropped. A move to the item's own group writes nothing. |
+| `DELETE /api/account/stack/items/:itemId` | none | 200 | Deletes the row at once. |
+| `POST /api/account/stack/groups` | `{ label }` | 201 | Adds a group at the end. Past 20 groups: `422 STACK_LIMIT`. |
+| `PUT /api/account/stack/groups/order` | `{ group_ids }` | 200 | Every group id the account holds, once each, in the new order. Anything else is `400 VALIDATION_FAILED` (`field: 'group_ids'`). Positions become 0, 1, 2 and so on. |
+| `PATCH /api/account/stack/groups/:groupId` | `{ label }` | 200 | Renames. The same label writes nothing. |
+| `DELETE /api/account/stack/groups/:groupId` | none | 200 | Deletes the group. Its products are kept and move to "no group". A product already in "no group" is not doubled. |
+| `POST /api/account/stack/notice-seen` | none | 200 | Stamps `profiles.stack_notice_seen_at` the first time (§6). A later call writes nothing. |
+| `PATCH /api/account/stack/settings` | `{ excluded_from_totals }` | 200 | The "Leave my stack out of vendor totals" switch (§6). It takes effect at the next monthly snapshot. |
+
+Errors on every route: `UNAUTHENTICATED` (401), `FORBIDDEN` (403, a banned account),
+`NOT_FOUND` (404, the switch is off, the path id is not the caller's, or a group the write named was deleted while it ran). An unexpected failure is a 500 whose logged message keeps no query params, so no log line holds a product id or a label (`MY_STACK_SPEC.md` §4.6). On writes also
+`MALFORMED_REQUEST` (400), `VALIDATION_FAILED` (400), `STACK_LIMIT` (422) where noted, and
+`RATE_LIMITED` (429, the `write` burst bucket).
+
+Deleting the account deletes every stack row in the erasure batch (`DELETE /api/account` and
+the operator erasure, through `stackErasureStatements`, `AUTH_AND_RLS.md` §8).
 
 ### 6.9 Tracking
 

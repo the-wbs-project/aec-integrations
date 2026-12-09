@@ -495,6 +495,10 @@ export const ApiErrorCode = {
   // rule 2). `details.sources` names where. Allowed only with basis `contacted` and an
   // `opt_out_override_note`. Nothing is written.
   CLAIM_OFFER_OPTED_OUT: 'CLAIM_OFFER_OPTED_OUT',
+  // AECI-2216 My stack (`docs/MY_STACK_SPEC.md` §3, `API_CONTRACTS.md` §4). 422: the
+  // write would take the account past 200 items or 20 groups. `details.limit` is
+  // `items` or `groups`, `details.max` the cap. Nothing is written.
+  STACK_LIMIT: 'STACK_LIMIT',
   RATE_LIMITED: 'RATE_LIMITED',
   // AECI-770: a verified session has no `profiles` row and the self-heal could not
   // create one (503). Retryable. Distinct from UNAUTHENTICATED, which says "sign in

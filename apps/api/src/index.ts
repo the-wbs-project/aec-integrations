@@ -44,6 +44,7 @@ import { ApiError, errorHandler } from './errors';
 import { requireAdmin, requireAuth, requireVendor, type AuthzVariables } from './lib/authz';
 import { requireNonForgeableWrite } from './lib/same-origin';
 import { requireThreadsEnabled } from './lib/claim-threads';
+import { requireMyStackEnabled } from './lib/my-stack';
 import { resolveClaimantIdentity } from './lib/claimant-identity';
 import { sendClaimDecisionEmail, sendSeatInvite } from './lib/email';
 import { pushRequestResolutionToLinear } from './lib/linear';
@@ -57,6 +58,20 @@ import {
   createUpdateAccountHandler,
 } from './routes/account';
 import { createGetAccountReviewsHandler } from './routes/account-reviews';
+import {
+  createAddStackItemHandler,
+  createCreateStackGroupHandler,
+  createDeleteMyStackHandler,
+  createDeleteStackGroupHandler,
+  createExportMyStackHandler,
+  createGetMyStackHandler,
+  createMarkStackNoticeSeenHandler,
+  createMoveStackItemHandler,
+  createRemoveStackItemHandler,
+  createRenameStackGroupHandler,
+  createReorderStackGroupsHandler,
+  createUpdateStackSettingsHandler,
+} from './routes/my-stack';
 import { createActivityArrivalHandler } from './routes/activity-arrival';
 import { createIndexNowRunnerRouter } from './routes/internal-indexnow';
 import { createAdminAuditLogHandler } from './routes/admin-audit';
@@ -871,6 +886,93 @@ authAccount.post(
 // reason an erasure fails. The accepted cost is that a hammering loop reaches the
 // GoTrue seam and a `reviews`-touching batch; the control is `requireAuth()`.
 authAccount.delete('/api/account', requireAuth(), createDeleteAccountHandler());
+// AECI-2216 My stack (`docs/MY_STACK_SPEC.md` §4). The owner is the session and nothing
+// else. Every route: `requireAuth()`, then the release switch `requireMyStackEnabled()`
+// (404 unless `MY_STACK_ENABLED` is "true"), then on writes only `rateLimit('write')`.
+// The two reads are never limited (`docs/waf-rate-limits.md` §6). Every response is
+// `private, no-store`.
+authAccount.get(
+  '/api/account/stack',
+  requireAuth(),
+  requireMyStackEnabled(),
+  createGetMyStackHandler(),
+);
+authAccount.get(
+  '/api/account/stack/export',
+  requireAuth(),
+  requireMyStackEnabled(),
+  createExportMyStackHandler(),
+);
+authAccount.delete(
+  '/api/account/stack',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createDeleteMyStackHandler(),
+);
+authAccount.post(
+  '/api/account/stack/items',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createAddStackItemHandler(),
+);
+authAccount.patch(
+  '/api/account/stack/items/:itemId',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createMoveStackItemHandler(),
+);
+authAccount.delete(
+  '/api/account/stack/items/:itemId',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createRemoveStackItemHandler(),
+);
+authAccount.post(
+  '/api/account/stack/groups',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createCreateStackGroupHandler(),
+);
+authAccount.put(
+  '/api/account/stack/groups/order',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createReorderStackGroupsHandler(),
+);
+authAccount.patch(
+  '/api/account/stack/groups/:groupId',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createRenameStackGroupHandler(),
+);
+authAccount.delete(
+  '/api/account/stack/groups/:groupId',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createDeleteStackGroupHandler(),
+);
+authAccount.post(
+  '/api/account/stack/notice-seen',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createMarkStackNoticeSeenHandler(),
+);
+authAccount.patch(
+  '/api/account/stack/settings',
+  requireAuth(),
+  requireMyStackEnabled(),
+  rateLimit('write'),
+  createUpdateStackSettingsHandler(),
+);
 app.route('/', authAccount);
 
 // AECI-1208 arrival beacon. `requireAuth()` then `rateLimit('write')`, the write

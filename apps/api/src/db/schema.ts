@@ -1743,6 +1743,19 @@ export const profiles = sqliteTable(
     bannedAt: text('banned_at'),
     banReason: text('ban_reason'),
 
+    /**
+     * My stack (AECI-2216, `docs/MY_STACK_SPEC.md` §3, §6): `true` leaves this
+     * account's list out of every vendor total (§10). The account-page switch
+     * writes it, through `PATCH /api/account/stack/settings`. Integer boolean,
+     * default `0`. No CHECK: a CHECK on `profiles` recreates the table
+     * (`docs/migrations.md` §0).
+     */
+    stackExcludedFromTotals: integer('stack_excluded_from_totals', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    /** My stack (AECI-2216, §6): when the first-save notice was shown. Null until then. */
+    stackNoticeSeenAt: text('stack_notice_seen_at'),
+
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -5453,6 +5466,73 @@ export const profileAudiences = sqliteTable(
 );
 
 // ===========================================================================
+// My stack (AECI-2216, `docs/MY_STACK_SPEC.md` §3, DATABASE_SCHEMA.md §7.5)
+//
+// A signed-in reader's private list of the catalog products their firm uses,
+// in optional groups with a free-text label. Only the owner reads it (§4): no
+// admin surface, export, data-quality check or ops script reads a row or a
+// label. Search, ranking and every public read are firewalled from both tables
+// (`lib/ranking-firewall.spec.ts`). Both tables key to `profiles(id)` ON DELETE
+// CASCADE and are ALSO deleted explicitly by the erasure batch
+// (`routes/account.ts`, `stackErasureStatements`, §11.1).
+// ===========================================================================
+
+/** One group in a reader's stack. The label never leaves the account (§5). */
+export const stackGroups = sqliteTable(
+  'stack_groups',
+  {
+    id: uuidPk(),
+    profileId: text('profile_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    /** Trimmed, 1 to 40 characters. The cap lives in Zod (`StackGroupLabelSchema`). */
+    label: text('label').notNull(),
+    /** Display order, 0-based. Rewritten whole by the reorder route. */
+    position: integer('position').notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('stack_groups_profile_idx').on(t.profileId, t.position)],
+);
+
+/**
+ * One saved product in a reader's stack. `group_id` null means "no group". A product
+ * may sit in several groups, and once in "no group". A product that leaves the catalog
+ * keeps its row and reads as "no longer listed". A product deleted outright cascades
+ * the row away.
+ */
+export const stackItems = sqliteTable(
+  'stack_items',
+  {
+    id: uuidPk(),
+    profileId: text('profile_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    groupId: text('group_id').references(() => stackGroups.id, { onDelete: 'cascade' }),
+    addedAt: text('added_at')
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+  },
+  (t) => [
+    // Unique on (profile, product, group). SQLite treats NULLs as distinct in a
+    // UNIQUE index, so "no group" takes its own partial index.
+    uniqueIndex('stack_items_profile_product_group_uq')
+      .on(t.profileId, t.productId, t.groupId)
+      .where(sql`"group_id" IS NOT NULL`),
+    uniqueIndex('stack_items_profile_product_nogroup_uq')
+      .on(t.profileId, t.productId)
+      .where(sql`"group_id" IS NULL`),
+    index('stack_items_group_idx')
+      .on(t.groupId)
+      .where(sql`"group_id" IS NOT NULL`),
+    index('stack_items_product_idx').on(t.productId),
+  ],
+);
+
+// ===========================================================================
 // Per-user daily activity (AECI-1208, DATABASE_SCHEMA.md §9.11)
 //
 // A PER-USER SERVICE LOG (ADR 0022, 2026-10-02 amendment): it records that a
@@ -7240,6 +7320,9 @@ export const schema = {
   jobRuns,
   notificationSends,
   userActivityDaily,
+  // AECI-2216 My stack. No relations entries: every read joins explicitly.
+  stackGroups,
+  stackItems,
   translations,
   connectorCatalogs,
   connectorCatalogSurfaces,

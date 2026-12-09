@@ -197,6 +197,25 @@ check all of these. The first three are built:
 Turning it on for a tier is a one-line change to that block's `vars` in `apps/api/wrangler.jsonc`,
 then a normal deploy.
 
+### My stack per tier (AECI-2216)
+
+The committed API var `MY_STACK_ENABLED` is the release switch for My stack, the reader's
+private software list (`docs/MY_STACK_SPEC.md` §1, §12). Only `"true"` turns it on. Absent or
+any other value is off: every `/api/account/stack` route answers `404 NOT_FOUND` after the
+session guard. It is a plain var, so no secret, no preflight and no web var.
+`apps/api/src/lib/my-stack.spec.ts` pins the four blocks.
+
+| Tier | `MY_STACK_ENABLED` |
+| --- | --- |
+| **Local** | `"true"` |
+| **Staging** | `"true"` |
+| **Demo** | `"false"` |
+| **Production** | `"false"` |
+
+**Switch-on gate.** Demo and production stay off until the step A legal text (AECI-2215, the
+Privacy Policy and Terms sentences in `MY_STACK_SPEC.md` §12) is live on that tier. Turning it on
+is a one-line var change in `apps/api/wrangler.jsonc` and that spec's assertion.
+
 ### Legal publish per tier (AECI-1688)
 
 The committed API var `LEGAL_PUBLISH_ENABLED` is the switch for `POST /api/admin/legal-versions`,

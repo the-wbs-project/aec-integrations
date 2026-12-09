@@ -243,6 +243,19 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'profile.updated': $localize`:@@admin.audit.action.profileUpdated:Account profile updated`,
   'account.deleted': $localize`:@@admin.audit.action.accountDeleted2:Account deleted`,
 
+  // ── My stack (AECI-2216). The rows name the kind of change only, never a product or
+  // a label (`MY_STACK_SPEC.md` §4.3), so the descriptions say no more than that.
+  'stack.item_added': $localize`:@@admin.audit.action.stackItemAdded:Product saved to stack`,
+  'stack.item_removed': $localize`:@@admin.audit.action.stackItemRemoved:Product removed from stack`,
+  'stack.item_moved': $localize`:@@admin.audit.action.stackItemMoved:Stack product moved to another group`,
+  'stack.group_created': $localize`:@@admin.audit.action.stackGroupCreated:Stack group created`,
+  'stack.group_renamed': $localize`:@@admin.audit.action.stackGroupRenamed:Stack group renamed`,
+  'stack.group_deleted': $localize`:@@admin.audit.action.stackGroupDeleted:Stack group deleted`,
+  'stack.groups_reordered': $localize`:@@admin.audit.action.stackGroupsReordered:Stack groups reordered`,
+  'stack.deleted': $localize`:@@admin.audit.action.stackDeleted:Whole stack deleted`,
+  'stack.notice_seen': $localize`:@@admin.audit.action.stackNoticeSeen:Stack privacy notice shown`,
+  'stack.totals_switch_changed': $localize`:@@admin.audit.action.stackTotalsSwitchChanged:Stack vendor-totals switch changed`,
+
   // ── Connector lane (AECI-720 flips, AECI-714 sync) ────────────────────────
   // The sync row is included deliberately: on `/admin/connectors/:id` it is the
   // durable record of when a vendor's feed last delivered anything, so it must

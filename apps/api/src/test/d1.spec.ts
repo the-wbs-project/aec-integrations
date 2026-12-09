@@ -1266,7 +1266,8 @@ describe('connector lane (AECI-714)', () => {
     // silently starts emailing seats that opted out (`DATABASE_SCHEMA.md` §9.10). AECI-1296
     // (migration 0071) added `profile_details` and `profile_audiences`, the "About you"
     // answers (`DATABASE_SCHEMA.md` §7.1a). The same recreate would wipe those, and since
-    // AECI-1534 (0100) every thread read marker in `claim_thread_reads`. SQLite's
+    // AECI-1534 (0100) every thread read marker in `claim_thread_reads`, and since AECI-2216
+    // (0151) every reader's My stack list. SQLite's
     // `DROP TABLE` fires foreign-key ACTIONS and `PRAGMA defer_foreign_keys` does not stop
     // them (`docs/migrations.md` §0). When this list grows, plan the carry tables first.
     //
@@ -1288,6 +1289,9 @@ describe('connector lane (AECI-714)', () => {
       { name: 'notification_preferences', col: 'profile_id' },
       { name: 'profile_audiences', col: 'profile_id' },
       { name: 'profile_details', col: 'profile_id' },
+      // AECI-2216 (0151): My stack. A `profiles` recreate would wipe every reader's list.
+      { name: 'stack_groups', col: 'profile_id' },
+      { name: 'stack_items', col: 'profile_id' },
     ]);
     t.dispose();
   });
@@ -1505,6 +1509,9 @@ describe('connector lane (AECI-714)', () => {
       ['product_vendors', 'product_id', 'CASCADE'],
       ['product_versions', 'product_id', 'CASCADE'],
       ['reviews', 'product_id', 'CASCADE'],
+      // AECI-2216 (0151): a saved product goes with a product deleted outright
+      // (`MY_STACK_SPEC.md` §3). A `products` recreate would wipe every reader's list.
+      ['stack_items', 'product_id', 'CASCADE'],
       // AECI-2042 (0132): a veto keeps its pair key; a product delete ends it with the key.
       ['sync_service_pair_vetoes', 'connector_product_id', 'CASCADE'],
       ['sync_service_pair_vetoes', 'product_a_id', 'CASCADE'],
