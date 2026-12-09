@@ -27,6 +27,8 @@ import {
   CLAIM_OPEN_ID,
   CORRECTION_ID,
   LICENSE_RELEASE_ID,
+  MOVE_REQUESTS,
+  MOVE_REQUEST_ID,
   PRODUCT_REQUEST_ID,
   THREAD_ID,
   stubAdminA1bApi,
@@ -136,7 +138,12 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
     await stubAdminA1bApi(page);
     await page.goto('/admin/requests');
     // Each section fetches on its own. Wait for a row in all three before opening them.
-    for (const section of ['Correction', 'Product request', 'Early-unassign request']) {
+    for (const section of [
+      'Correction',
+      'Product request',
+      'Early-unassign request',
+      'Move request',
+    ]) {
       await expect(
         page.getByRole('button', { name: new RegExp(`^${section} (on|for) `) }).first(),
       ).toBeVisible();
@@ -150,6 +157,7 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
     for (const labelId of [
       'admin-product-requests-status-label',
       'admin-license-releases-status-label',
+      'admin-move-requests-status-label',
     ]) {
       await expect(page.locator(`[aria-labelledby="${labelId}"] button`)).toHaveText([
         'Open',
@@ -172,7 +180,9 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
     await expect(page.locator(`#product-request-${PRODUCT_REQUEST_ID}-reason`)).toBeFocused();
     await page.locator(`#license-release-${LICENSE_RELEASE_ID}-decline`).click();
     await expect(page.locator(`#license-release-${LICENSE_RELEASE_ID}-reason`)).toBeFocused();
-    await expect(page.locator('[data-testid="request-decision-panel"]')).toHaveCount(3);
+    await page.locator(`#move-request-${MOVE_REQUEST_ID}-decline`).click();
+    await expect(page.locator(`#move-request-${MOVE_REQUEST_ID}-reason`)).toBeFocused();
+    await expect(page.locator('[data-testid="request-decision-panel"]')).toHaveCount(4);
 
     // An empty reason is refused in place, before any request.
     await page.locator('[data-testid="request-decision-confirm"]').first().click();
@@ -187,6 +197,47 @@ test.describe('claims, requests and threads — console recipe as an admin (AECI
         (v) => `${v.impact} ${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
       ),
     ).toEqual([]);
+  });
+
+  test('/admin/requests: an admin moves an integration from the move request queue (AECI-2452)', async ({
+    page,
+    context,
+  }) => {
+    await context.addCookies(cookies!);
+    await stubAdminA1bApi(page);
+    // This one write answers as the API does. Nothing reaches the local D1.
+    let sent: unknown = null;
+    await page.route(`**/api/admin/move-requests/${MOVE_REQUEST_ID}`, async (route) => {
+      sent = route.request().postDataJSON();
+      const decided = {
+        ...MOVE_REQUESTS[0],
+        status: 'moved',
+        decision_reason: 'Summit Legacy was retired.',
+        decided_at: '2026-12-09T09:00:00.000Z',
+      };
+      await route.fulfill({ status: 200, json: { request: decided, lane: 2 } });
+    });
+    await page.goto('/admin/requests');
+    const toggle = page.getByRole('button', { name: /^Move request for Procore for Summit BIM/ });
+    await toggle.click();
+    await page.locator(`#move-request-${MOVE_REQUEST_ID}-move`).click();
+    await expect(page.locator(`#move-request-${MOVE_REQUEST_ID}-summary`)).toBeFocused();
+    await page
+      .locator(`#move-request-${MOVE_REQUEST_ID}-reason`)
+      .fill('Summit Legacy was retired.');
+    await page.locator(`#move-request-${MOVE_REQUEST_ID}-internal-note`).fill('Ticket 4411');
+    await page
+      .locator(`[data-move-request="${MOVE_REQUEST_ID}"] [data-testid="request-decision-confirm"]`)
+      .click();
+    await expect(page.locator(`#move-request-${MOVE_REQUEST_ID}-outcome`)).toHaveText(
+      'Moved. Reason: Summit Legacy was retired.',
+    );
+    await expect(page.locator(`#move-request-${MOVE_REQUEST_ID}-outcome`)).toBeFocused();
+    expect(sent).toEqual({
+      action: 'move',
+      reason: 'Summit Legacy was retired.',
+      internalNote: 'Ticket 4411',
+    });
   });
 
   test('a claim row opens, moves focus into Reject, and Escape returns it', async ({

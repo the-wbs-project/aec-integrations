@@ -67,8 +67,9 @@ const ENTRIES = Object.entries(NOTIFICATIONS) as Array<[string, NotificationEntr
  * AECI-2448 added `portal-integration-move`: 114.
  * AECI-2449 added `portal-move-request-submitted`, `portal-move-request-moved` and
  * `portal-move-request-declined`: 117.
+ * AECI-2452 added `portal-integration-moved-by-aeci`: 118.
  */
-const EXPECTED_COUNT = 117;
+const EXPECTED_COUNT = 118;
 
 const sendsEmail = (e: NotificationEntry) => e.channel === 'email' || e.channel === 'email+portal';
 
@@ -133,11 +134,12 @@ describe('notification registry shape', () => {
       // `review-update-removed`. AECI-2339 added `review-withdrawn` and
       // `portal-review-withdrawn`. AECI-1948 added `correction-decided`. AECI-2405 added
       // `seat-login-refused-alert`. AECI-2448 added `portal-integration-move`.
-      // AECI-2449 added the three `portal-move-request-*` notices.
+      // AECI-2449 added the three `portal-move-request-*` notices. AECI-2452 added
+      // `portal-integration-moved-by-aeci`.
       email: 67,
       'email+portal': 1,
       'supabase-email': 1,
-      portal: 43,
+      portal: 44,
       linear: 5,
     });
   });

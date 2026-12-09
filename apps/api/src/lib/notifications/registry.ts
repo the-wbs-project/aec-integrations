@@ -1502,7 +1502,7 @@ export const NOTIFICATIONS = {
     audience: 'external',
     trigger: {
       kind: 'route',
-      ref: 'POST /api/vendor/integrations/:id/move (routes/vendor-integration-move.ts, lib/integration-move-write.ts)',
+      ref: 'POST /api/vendor/integrations/:id/move (routes/vendor-integration-move.ts, lib/integration-move-write.ts); since AECI-2452 also POST /api/admin/integrations/:id/move and PATCH /api/admin/move-requests/:id (routes/admin-integration-move.ts)',
     },
     envRule: 'any-tier',
     dedupe: 'One row per recipient, in the move batch.',
@@ -1512,7 +1512,7 @@ export const NOTIFICATIONS = {
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.7',
     summary:
       'Tells the vendors of the product left, the product joined and the unchanged product that an integration moved to another product, and what of theirs was kept or cleared.',
-    note: '`metadata.kind` is `integration_move`. The owner is never told of its own move. The portal feed renders it as kind `integration_move` since AECI-2453. Not pausable: a portal row, not email.',
+    note: '`metadata.kind` is `integration_move`. The owner is never told of its own move. On the AECi move (AECI-2452, `metadata.source` `admin`) the owner gets `portal-integration-moved-by-aeci` instead, and this row stays generic: it never carries the reason. The portal feed renders it as kind `integration_move` since AECI-2453. Not pausable: a portal row, not email.',
   },
   'portal-move-request-submitted': {
     channel: 'portal',
@@ -1537,7 +1537,7 @@ export const NOTIFICATIONS = {
     audience: 'external',
     trigger: {
       kind: 'route',
-      ref: 'The AECi decision on a move request (AECI-2452), through moveRequestDecisionNotice (lib/integration-move-requests.ts)',
+      ref: 'PATCH /api/admin/move-requests/:id (routes/admin-integration-move.ts), through moveRequestDecisionNotice (lib/integration-move-requests.ts)',
     },
     envRule: 'any-tier',
     dedupe: 'One row per decision, in the decision batch.',
@@ -1547,14 +1547,14 @@ export const NOTIFICATIONS = {
     doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.8',
     summary:
       'Tells the company that asked that AEC Integrations moved the integration to the product it named.',
-    note: '`metadata.kind` is `integration_move_request`, event `moved`. Defined by AECI-2449; AECI-2452 sends it. Not pausable: a portal row, not email.',
+    note: '`metadata.kind` is `integration_move_request`, event `moved`. Defined by AECI-2449; AECI-2452 sends it, in the batch of the move. Not pausable: a portal row, not email.',
   },
   'portal-move-request-declined': {
     channel: 'portal',
     audience: 'external',
     trigger: {
       kind: 'route',
-      ref: 'The AECi decision on a move request (AECI-2452), through moveRequestDecisionNotice (lib/integration-move-requests.ts)',
+      ref: 'PATCH /api/admin/move-requests/:id (routes/admin-integration-move.ts), through moveRequestDecisionNotice (lib/integration-move-requests.ts)',
     },
     envRule: 'any-tier',
     dedupe: 'One row per decision, in the decision batch.',
@@ -1681,7 +1681,7 @@ export const NOTIFICATIONS = {
     pausable: false,
     doc: 'docs/STAGE_2_ATTESTATIONS_SPEC.md §15.8',
     summary: "Tells both companies a private row thread closed, and links the thread's page by id.",
-    note: "Not pausable: a portal row, not email. Sent for every close reason, so a thread whose row is later deleted keeps a link back. The company's Conversations list (AECI-1551) is the path past the 90-day feed. The row carries ids and names, never a message.",
+    note: "Not pausable: a portal row, not email. Sent for every close reason, so a thread whose row is later deleted keeps a link back. The company's Conversations list (AECI-1551) is the path past the 90-day feed. The row carries ids and names, never a message. Since AECI-2452 the AECi move (POST /api/admin/integrations/:id/move, PATCH /api/admin/move-requests/:id) closes a thread with the company that left as `claim_removed` and adds `metadata.cause = 'integration_moved'`, so the portal says the integration moved.",
   },
   'portal-review': {
     channel: 'portal',
@@ -1875,6 +1875,23 @@ export const NOTIFICATIONS = {
     summary:
       'Tells the owner of a Sync Service integration that AECi lifted its correction of a data flow, so the owner maintains it again, and why.',
     note: 'Goes to the owner of the row at the lift. Every plan, no tier rule. Carries the lift reason, never the internal note. Not pausable: a portal row, not email.',
+  },
+  // AECI-2452 (§4.9.9): AECi moves an integration a vendor maintains.
+  'portal-integration-moved-by-aeci': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/admin/integrations/:id/move and PATCH /api/admin/move-requests/:id (routes/admin-integration-move.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe: 'One row per move, in the move batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.9',
+    summary: "Tells an integration's owner that AECi moved it to another product, and why.",
+    note: '`metadata.kind` is `aeci_override`, event `integration_moved`. Goes to the owner on file. None when the row has no owner. The other vendors of the old and new pair get the generic `portal-integration-move` row. Every plan, no tier rule. Carries the reason, never the internal note. Not pausable: a portal row, not email.',
   },
   // AECI-1238 (§11d.6): the admin listing hide and its restore.
   'portal-listing-hidden-by-aeci': {

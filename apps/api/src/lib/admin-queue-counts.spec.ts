@@ -2,12 +2,14 @@
  * `readAdminQueueCounts` (AECI-922; `ADMIN_PANEL_SPEC.md` §5.0c) against the in-memory
  * D1 harness. Pins the `pending_requests` sum: every section of `/admin/requests` adds
  * its open rows, and a claim never does. AECI-1373 added open early-unassign requests.
- * AECI-1705 took open listing requests out: they have no screen.
+ * AECI-1705 took open listing requests out: they have no screen. AECI-2452 added open
+ * integration move requests.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  integrationMoveRequests,
   licenseReleaseRequests,
   listingRequests,
   productRequests,
@@ -95,6 +97,24 @@ describe('readAdminQueueCounts: pending_requests', () => {
     await seedReleaseRequests(['open']);
     expect((await readAdminQueueCounts(t.db)).pending_requests).toBe(1);
     await t.db.update(licenseReleaseRequests).set({ status: 'approved' });
+    expect((await readAdminQueueCounts(t.db)).pending_requests).toBe(0);
+  });
+
+  it('adds open integration move requests, and drops them once decided', async () => {
+    const request = (id: string, status: string) => ({
+      id,
+      integrationId: u(20),
+      vendorId: VENDOR,
+      fromProductId: u(10),
+      toProductId: u(11),
+      reasonCode: 'not_owner',
+      status,
+    });
+    await t.db
+      .insert(integrationMoveRequests)
+      .values([request(u(400), 'open'), request(u(401), 'declined')]);
+    expect((await readAdminQueueCounts(t.db)).pending_requests).toBe(1);
+    await t.db.update(integrationMoveRequests).set({ status: 'moved' });
     expect((await readAdminQueueCounts(t.db)).pending_requests).toBe(0);
   });
 });

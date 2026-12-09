@@ -13,10 +13,15 @@ import {
   viewChild,
 } from '@angular/core';
 
-import { ADMIN_RETIRE_REASON_MAX, type AdminVendorIntegrationRow } from '@aeci/shared';
+import {
+  ADMIN_RETIRE_REASON_MAX,
+  type AdminMoveIntegrationResponse,
+  type AdminVendorIntegrationRow,
+} from '@aeci/shared';
 
 import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
 import { AdminVendorsApi } from './admin-vendors-api';
+import { AdminIntegrationMove } from './integration-move-control';
 import { AecFormSubmit } from '../../shared/form-field/form-submit';
 import { AecButton } from '../../shared/button/button';
 import { Chip, type ConsoleChipTone } from '../../shared/chip/chip';
@@ -53,7 +58,7 @@ export const ADMIN_RETIRE_FORM_START_OPEN = new InjectionToken<string | null>(
   'ADMIN_RETIRE_FORM_START_OPEN',
 );
 
-type Mode = 'retire' | 'restore';
+type Mode = 'retire' | 'restore' | 'move';
 
 /**
  * The Integrations tab on `/admin/vendors/:id` (AECI-1046 / `ADMIN_PANEL_SPEC.md`
@@ -79,10 +84,15 @@ type Mode = 'retire' | 'restore';
  * (`anchor: 'evidenced_pair'`). A pair row names the connector it is delivered
  * through, and its retire form says the row stops counting on that connector too.
  * The action and the route are the same.
+ *
+ * Since AECI-2452 a live row also offers **Move**: the AECi move of §4.9.9, through
+ * `AdminIntegrationMove`, which checks the move and then confirms it in the shared
+ * danger form (§5.0d). After a move the list reloads, because the row's products
+ * changed.
  */
 @Component({
   selector: 'aec-vendor-integrations-panel',
-  imports: [AecButton, AecFormSubmit, Chip, DatePipe, NewTabIcon],
+  imports: [AdminIntegrationMove, AecButton, AecFormSubmit, Chip, DatePipe, NewTabIcon],
   templateUrl: './vendor-integrations-panel.html',
 })
 export class VendorIntegrationsPanel {
@@ -214,7 +224,8 @@ export class VendorIntegrationsPanel {
   }
 
   protected async submit(row: AdminVendorIntegrationRow, mode: Mode): Promise<void> {
-    if (this.pending()) return;
+    // The move has its own form (`AdminIntegrationMove`), never this one.
+    if (this.pending() || mode === 'move') return;
     const reason = this.reason().trim();
     if (!reason) {
       this.formError.set(
@@ -271,6 +282,36 @@ export class VendorIntegrationsPanel {
     } finally {
       this.pending.set(false);
     }
+  }
+
+  /** The move's opener. Its own id, so focus returns to it, not to Retire. */
+  protected moveTriggerId(row: AdminVendorIntegrationRow): string {
+    return `admin-integration-move-action-${row.id}`;
+  }
+
+  protected openMove(row: AdminVendorIntegrationRow): void {
+    this.formFor.set({ id: row.id, mode: 'move' });
+    this.formError.set(null);
+  }
+
+  protected closeMove(row: AdminVendorIntegrationRow): void {
+    this.formFor.set(null);
+    afterNextRender(() => this.document.getElementById(this.moveTriggerId(row))?.focus(), {
+      injector: this.injector,
+    });
+  }
+
+  protected onMoved(row: AdminVendorIntegrationRow, res: AdminMoveIntegrationResponse): void {
+    const { a, b } = res.integration.products;
+    this.formFor.set(null);
+    this.announce.emit(
+      $localize`:@@admin.vendors.integrations.announce.moved:Integration moved. It is now between ${a.name}:A: and ${b.name}:B:, and the vendors were told.`,
+    );
+    void this.load().then(() =>
+      afterNextRender(() => this.document.getElementById(this.moveTriggerId(row))?.focus(), {
+        injector: this.injector,
+      }),
+    );
   }
 
   protected isFormOpen(row: AdminVendorIntegrationRow, mode: Mode): boolean {

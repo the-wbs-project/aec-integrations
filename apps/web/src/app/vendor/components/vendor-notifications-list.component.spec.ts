@@ -1076,6 +1076,54 @@ describe('VendorNotificationsList', () => {
     expect(el(fixture).querySelector('summary')?.textContent).toContain('(2)');
   });
 
+  it('says why a thread closed when AECi moved the integration (AECI-2452)', async () => {
+    getNotifications.mockResolvedValue({
+      notifications: [
+        {
+          kind: 'thread_closed',
+          id: '00000000-0000-4000-8000-00000000e2b1',
+          thread_id: '00000000-0000-4000-8000-00000000e2b2',
+          closed_reason: 'claim_removed',
+          cause: 'integration_moved',
+          data_object: { slug: 'drawings', name: 'Drawings' },
+          other_vendor_name: 'Procore Technologies',
+          created_at: '2026-10-30T12:00:00.000Z',
+        },
+      ],
+    });
+    const body = text(await create());
+    expect(body).toContain('AEC Integrations moved the integration to another product');
+    expect(body).not.toContain('The row was removed from the directory.');
+  });
+
+  it('renders the AECi move with both products and the reason (AECI-2452)', async () => {
+    getNotifications.mockResolvedValue({
+      notifications: [
+        {
+          kind: 'aeci_override',
+          id: '00000000-0000-4000-8000-00000000c2fb',
+          event: 'integration_moved',
+          reason: 'Beta was retired by its vendor.',
+          integration_id: '00000000-0000-4000-8000-00000000c2fc',
+          integration_name: 'Summit for Gamma',
+          field: null,
+          pair_path: '/products/gamma/integrations/summit',
+          logo_subject: null,
+          seat_name: null,
+          move_from_product: { slug: 'beta', name: 'Beta' },
+          move_to_product: { slug: 'gamma', name: 'Gamma' },
+          created_at: '2026-10-04T12:00:00.000Z',
+        },
+      ],
+    });
+    const body = text(await create());
+    expect(body).toContain('AEC Integrations moved one of your integrations to another product');
+    expect(body).toContain('Summit for Gamma');
+    expect(body).toContain('It moved from Beta to Gamma.');
+    expect(body).toContain('Reason: Beta was retired by its vendor.');
+    expect(body).toContain('support@aecintegrations.com');
+  });
+
   it('renders a new-review row with the product, the quoted headline and a Reviews link (AECI-1180)', async () => {
     getNotifications.mockResolvedValue({
       notifications: [

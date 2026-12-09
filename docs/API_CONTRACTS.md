@@ -334,7 +334,9 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | AECI-2448 (§6.14): the move swaps a pair's A and B order, and one data object holds both one-way flows and a two-way one, so no direction is free to rotate through. Nothing is written |
 | `INTEGRATION_MOVE_NOT_NEEDED` | 409 | AECI-2449 (§6.14): `POST /api/vendor/integrations/:id/move-requests` when the caller can make the move itself (lane 1 or 2). `details` is the status check. Nothing is written |
 | `INTEGRATION_MOVE_REQUEST_EXISTS` | 409 | AECI-2449 (§6.14): the vendor already has an open move request on the row. Nothing is written |
-| `INTEGRATION_MOVE_REQUEST_NOT_OPEN` | 409 | AECI-2449 (§6.14): `POST /api/vendor/move-requests/:id/withdraw` on a request that is no longer open. Nothing is written |
+| `INTEGRATION_MOVE_REQUEST_NOT_OPEN` | 409 | AECI-2449 (§6.14): `POST /api/vendor/move-requests/:id/withdraw` on a request that is no longer open, and AECI-2452's `PATCH /api/admin/move-requests/:id` on one. Nothing is written |
+| `INTEGRATION_MOVE_PROMOTE_WRITABLE` | 409 | AECI-2452 (§6.14): `POST /api/admin/integrations/:id/move` on a row promote still writes. Fix it in the review app and promote it. `details` is the status check. Nothing is written |
+| `INTEGRATION_MOVE_REQUEST_STALE` | 409 | AECI-2452 (§6.14): "Move it" on a request whose row is gone, no longer has the product to change, already has the new one, or moved after the request was filed. `details.stale_reason` is `row_gone` or `endpoint_changed`. Nothing is written |
 | `INTEGRATION_RETIRED_BY_AECI` | 403 | `POST /api/vendor/integrations/:id/restore` on a row an AECi admin retired (`retired_by = 'aeci'`). Only an admin restores an admin retire (AECI-1046, ruled 2026-09-22). Nothing is written |
 | `INTEGRATION_RETIRED_BY_OWNER` | 409 | `POST /api/admin/integrations/:id/restore` on a row its owner retired (`retired_by = 'owner'`, or NULL on a retire from before migration 0046). The owner controls its own retire, so the admin restore never undoes it (AECI-1046) |
 | `INTEGRATION_NOT_VENDOR_HELD` | 409 | `POST /api/admin/integrations/:id/retire` or `/restore` on an AECi-held row (not claimed and `origin = 'aeci'`). Promote, the review app and the retraction tools own that row, and a retire here would hide a row the next promote still writes (AECI-1046) |
@@ -12271,6 +12273,55 @@ export const CreateIntegrationMoveRequestSchema = z
 **In the feed.** `GET /api/vendor/notifications` maps the notices to `VendorIntegrationMoveRequestNotificationSchema`: `kind: 'integration_move_request'`, `event` (`submitted`, `moved` or `declined`), `request_id`, `integration_id`, `integration_name`, `from_product`, `to_product`, `requester_name` (on `submitted` only), `reason` (on `declined` only) and `pair_path`. The `moved` and `declined` notices are registered here and sent by AECI-2452.
 
 **The list.** Each `VendorIntegrationMoveRequestSchema` carries `id`, `integration_id`, `anchor`, `integration_name`, `from_product`, `to_product`, `unchanged_product`, `reason_code`, `note`, `status`, `decision_reason`, `decided_at`, `pair_path`, `created_at` and `updated_at`.
+
+#### The AECi move and the move request queue — `/api/admin/integrations/:id/move-check`, `/api/admin/integrations/:id/move`, `/api/admin/move-requests`
+
+AECI-2452 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9, `ADMIN_PANEL_SPEC.md` §5.17c). Zod in `packages/shared/src/api/admin-integration-move.ts`, handlers in `apps/api/src/routes/admin-integration-move.ts`. The batch is the owner move's `buildMoveBatch` (`apps/api/src/lib/integration-move-write.ts`) with `aeci: true`.
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `GET` | `/api/admin/integrations/:id/move-check?from_product_id=&to_product_id=` | `requireAdmin`, never rate-limited | `200 { lane, reason, status, outcome }`, the vendor pre-check's shape with `caller_role: 'aeci'`, `cache-control: private, no-store` |
+| `POST` | `/api/admin/integrations/:id/move` | `requireAdmin`, then `rateLimit('write')` | `200 { integration, outcome }` |
+| `GET` | `/api/admin/move-requests?status=&page=&perPage=` | `requireAdmin`, never rate-limited | `200 { data, page, perPage, total }`, newest first, `id` breaking a tie |
+| `PATCH` | `/api/admin/move-requests/:id` | `requireAdmin`, then `rateLimit('write')` | `200 { request, lane }` |
+
+```typescript
+export const AdminMoveIntegrationSchema = z
+  .object({
+    from_product_id: z.string().uuid(),
+    to_product_id: z.string().uuid(),
+    reason: AdminReasonSchema,             // 1 to 1,000, trimmed; the owner reads it
+    internalNote: AdminInternalNoteSchema, // optional; never shown to a vendor
+  })
+  .strict();
+
+export const DecideMoveRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('move'), reason: AdminReasonSchema, internalNote: AdminInternalNoteSchema }).strict(),
+  z.object({ action: z.literal('decline'), reason: AdminReasonSchema, internalNote: AdminInternalNoteSchema }).strict(),
+]);
+```
+
+There is no `expected_lane`: the console confirms through its danger form, and the route moves in the lane the status check gives at commit. `integration` carries `id`, `anchor`, `lane`, `from_product_id`, `to_product_id`, `products { a, b }`, `frame_reversed`, `same_company`, `updated_at`, `pair_path`, `previous_pair_path` and `closed_thread_ids`.
+
+**Refusals of the move, in order.** Nothing is written for any of them. Each carries the new status check in `details`.
+
+| Refusal | Status | When |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | A malformed body, a blank reason, or an unknown key |
+| `NOT_FOUND` | 404 | The pre-check's `404`s. On a Sync Service row, a new endpoint that is not listed |
+| `INTEGRATION_MOVE_PROMOTE_WRITABLE` | 409 | Promote still writes the row: unclaimed, `origin = 'aeci'`, not removed, and either no endpoint company owns its record or it is a Sync Service pair. The message names the review app |
+| `INTEGRATION_CONNECTOR_POWERED` | 403 | A connector that is not a Sync Service delivers the row, or its owner no longer lists the Sync Service |
+| `INTEGRATION_RETIRED`, `INTEGRATION_VETOED`, `INTEGRATION_MOVE_DUPLICATE` | 409 | The owner move's lane 5 stops |
+| `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | As on the owner move |
+| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A sentinel aborted the batch and the re-run check finds no refusal |
+
+`not_owner` and `company_change` never stop the AECi move. On a change of company the batch also withdraws the leaving company's open contests on a direct row, and closes each open thread with it (`claim_removed`, `claim_id` null, `anchor_snapshot.cause = 'integration_moved'`, a `thread.closed` audit row and a notice to both companies with `metadata.cause`).
+
+**Audit and notices.** The `integration.endpoint_moved` row has the admin as actor and `metadata.source = 'admin'`, `reason`, `reasonVisibility = 'vendor'`, `internalNote` when given, and `ownerVendorId`. The owner gets `portal-integration-moved-by-aeci` (`kind: 'aeci_override'`, `event: 'integration_moved'`) with the reason. Every other vendor of the three products gets the generic `integration_move` notice, without it. After commit: the Algolia sync, the purge of both pairs, every product, the connector, the family and `vendor:{owner}`, the re-crawl, and the ownership record re-sent with reason `admin_edit`.
+
+**The queue.** Each row is `VendorIntegrationMoveRequestSchema` plus `vendor` (the asking company), `owner`, `connector` and `stale_reason` (`row_gone`, `endpoint_changed` or `null`). A request is stale when its row is gone, the product to change is no longer on the row, the new one already is, or an `integration_endpoint_moves` row for the row is newer than the request.
+
+**Deciding.** In order: an unknown id is `404`. A request that is not `open` is `409 INTEGRATION_MOVE_REQUEST_NOT_OPEN`. A `move` on a stale request is `409 INTEGRATION_MOVE_REQUEST_STALE` with `details.stale_reason`. A `move` then runs the refusals above. One batch: the move's statements, the guarded request UPDATE to `moved` or `declined` with `decision_reason`, `decided_by` and `decided_at`, its sentinel, the workflow transition, the `integration.move_request.moved` or `.declined` audit row, and the requester's `portal-move-request-moved` or `portal-move-request-declined` notice. The decline's notice carries the reason. The internal note is on the move's `integration.endpoint_moved` row, or on the decline's audit row, never on the transition or a notice. A decline changes nothing public, so it purges nothing.
 
 #### A Sync Service adds its own pair — `POST /api/vendor/sync-service-pairs`
 

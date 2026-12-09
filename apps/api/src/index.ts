@@ -354,6 +354,13 @@ import {
   createAdminRetireIntegrationHandler,
   createAdminVendorIntegrationsHandler,
 } from './routes/admin-integration-retire';
+// AECI-2452: the AECi move and the move request queue (§4.9.9).
+import {
+  createAdminMoveCheckHandler,
+  createAdminMoveIntegrationHandler,
+  createAdminMoveRequestsListHandler,
+  createDecideMoveRequestHandler,
+} from './routes/admin-integration-move';
 import {
   createAdminHideListingHandler,
   createAdminRestoreListingHandler,
@@ -1319,6 +1326,27 @@ authAdmin.post(
   requireAdmin(),
   rateLimit('write'),
   createAdminRestoreIntegrationHandler(),
+);
+// AECI-2452 (STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.9): the AECi move of a row promote
+// refuses, and the move request queue on /admin/requests. Writes are rate-limited after
+// the guard; the two reads are not.
+authAdmin.get(
+  '/api/admin/integrations/:id/move-check',
+  requireAdmin(),
+  createAdminMoveCheckHandler(),
+);
+authAdmin.post(
+  '/api/admin/integrations/:id/move',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminMoveIntegrationHandler(),
+);
+authAdmin.get('/api/admin/move-requests', requireAdmin(), createAdminMoveRequestsListHandler());
+authAdmin.patch(
+  '/api/admin/move-requests/:id',
+  requireAdmin(),
+  rateLimit('write'),
+  createDecideMoveRequestHandler(),
 );
 // AECI-1238: the listing hide and restore (STAGE_2_VENDOR_PORTAL_SPEC.md §11d.6). A
 // MODERATION write on a company or product listing. Writes only, each rate-limited
