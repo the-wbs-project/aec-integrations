@@ -141,7 +141,9 @@ describe('LegalPage', () => {
     // marked produced block structure the global .aec-prose styles target.
     expect(article!.querySelector('h2')).not.toBeNull();
     expect(article!.querySelector('ul')).not.toBeNull();
-    expect(article!.querySelector('blockquote')?.textContent).toContain('pending legal review');
+    expect(article!.querySelector('blockquote')?.textContent).toContain(
+      'This document is a draft and is not yet in force.',
+    );
     // The sanitizer keeps anchor hrefs, so internal cross-links survive.
     expect(article!.querySelector('a[href="/legal/review-guidelines"]')).not.toBeNull();
   });
@@ -371,7 +373,9 @@ describe('LegalPage', () => {
         expect(host.textContent).toContain('Last updated');
         expect(host.textContent).not.toContain('Effective');
         const article = host.querySelector('article.aec-prose')!;
-        expect(article.querySelector('blockquote')?.textContent).toContain('pending legal review');
+        expect(article.querySelector('blockquote')?.textContent).toContain(
+          'This document is a draft and is not yet in force.',
+        );
       });
 
       it('carries the shared governing law, the ranking sentence, and no arbitration', () => {

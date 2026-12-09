@@ -18,7 +18,7 @@ marketing opt-out. It updated thirteen docs and no legal page. The Privacy Polic
 collect" names every purpose we contact a person for, and marketing is not one of them. The Vendor
 Terms' "Personal data" section says the same. Both were wrong the moment it merged.
 
-A legal text change is slow: it needs a Linear issue, counsel review and, once a document is in
+A legal text change is slow: it needs a Linear issue, Chris's ruling and, once a document is in
 force, a version bump and an archive (§27.2). So the question has to be asked while the plan is
 still cheap to change. Chris may then scale the change back to a version that needs no legal text,
 rethink it, or defer it. That is his decision to make, and he can only make it if the plan says so
@@ -38,7 +38,7 @@ first.
 | Verdict | Meaning | What must follow |
 |---|---|---|
 | `none` | No legal page describes the behaviour the change touches, and the change creates no new promise. | The sentence names which classes in §3 were checked ("no personal data, no vendor, billing or moderation behaviour"). "n/a" alone is not a verdict. |
-| `text` | A legal page already describes this behaviour and the change makes that text wrong, or adds a fact the page should state. | Name the document and the section. The plan carries the §27.2 steps: the legal issue, the text change, counsel review, and the version bump if the document is in force. Code and text merge together, or the code waits. |
+| `text` | A legal page already describes this behaviour and the change makes that text wrong, or adds a fact the page should state. | Name the document and the section. The plan carries the §27.2 steps: the legal issue, the text change, Chris's ruling, and the version bump if the document is in force. No attorney sign-off is needed before launch (ruling 95, 2026-12-09). Code and text merge together, or the code waits. |
 | `decision` | The change would alter a promise we make, create a new obligation, or take a position no legal page takes today. | Name the document and the section, state what the promise becomes, and state the smallest version of the change that would need no legal text, if one exists. **Stop and wait for Chris's ruling before building.** |
 
 The verdict goes in three places, and it is the same verdict in each:
@@ -221,6 +221,14 @@ A help impact `text` verdict on either versioned help page, Plans or How ranking
   in every new stamp, from 12:00 UTC of its effective day with no deploy
   (`packages/shared/src/api/legal-in-force.ts`). A change to when a version takes effect, or to
   which document needs a publish before it does, changes what the pages' effective dates promise.
+- The draft notice and the sign-off fields. Since ruling 95 (AECI-2461, 2026-12-09) no legal page
+  may say a lawyer will review or has approved it. Five pages open with "Draft. This document is a
+  draft and is not yet in force. It takes effect on its published effective date." The Privacy
+  Policy has no notice, because Google's OAuth brand review read "not yet in force" as no policy and
+  LinkedIn's sign-in app links the page. Adding a notice back to it is a `decision`. `counsel_approved_by` and `counsel_approved_on` say
+  the read was waived and claim no approval. No code reads them. Wording that promises or claims a
+  counsel review, on a legal page, a help page, an email or the portal, is a `text` verdict.
+  `legal-signoff-waived.spec.ts` checks the six pages.
 - The DMCA block in the Terms and the U.S. Copyright Office registration must stay identical.
 
 ## 4. How to check, at plan time
