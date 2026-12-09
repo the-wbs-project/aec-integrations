@@ -315,22 +315,27 @@ complete: the lists, the totals they fed, caches and backups.
 
 1. Verify the employer's identity, as `docs/runbooks/listing-submissions.md` verifies a company.
 2. Within 10 business days of verification (Chris, 2026-11-26), delete every list whose owner's sign-in email is at the
-   employer's verified domain, or whose owner the employer names. The operator runs a scripted deletion that
-   takes account ids. It never displays list contents.
+   employer's verified domain, or whose owner the employer names. The operator runs
+   `pnpm --filter @aeci/api ops:stack-employer-delete` (`apps/api/scripts/stack-employer-delete.ts`,
+   AECI-2220). It takes account ids or a domain, and prints account ids and counts only. It never
+   displays list contents.
 3. Recompute the current period's snapshot for every product those lists held, at once, outside the monthly
    cycle. This is the one exception to the monthly rule, and it only ever lowers a band.
 4. Purge any cache that holds a vendor performance response for those products.
-5. Write one `audit_log` row per account, with no contents.
+5. Write one `audit_log` row per account, with no contents: `stack.employer_deleted`, in the same batch
+   as that account's deletes. Steps 3 and 4 arrive with epic C (AECI-2210). Until then no total exists.
 6. Reply to the employer that the lists are deleted and that backups age out within 30 days.
 
 A Time Travel restore inside those 30 days would bring deleted lists back. After any restore, re-run every
 whole-list, account and employer deletion recorded in `audit_log` after the restore point. Those rows carry
 the account id, which is all a replay needs. Single-item edits carry no product id (§4.3), so they are lost
-like any other write after the restore point. No D1 restore runbook exists today. The build adds this step
-to `docs/runbooks/legal.md` and points at it from wherever the restore procedure is first written.
+like any other write after the restore point. The restore also removes those audit rows, so the replay
+list is read before the restore (`--replay-since`). A replay writes `stack.restore_replayed` per account.
+The step is `docs/runbooks/legal.md` "After a D1 Time Travel restore: re-run recorded deletions". The
+restore procedures in `docs/environments.md` and `docs/CICD_PLAN.md` §6.2 point at it.
 
-The build adds an "Employer asks us to delete its staff's software lists" entry to
-`docs/runbooks/legal.md`.
+The operator steps are `docs/runbooks/legal.md` "Employer asks us to delete its staff's software
+lists".
 
 ## 12. Legal text gates (Q60)
 

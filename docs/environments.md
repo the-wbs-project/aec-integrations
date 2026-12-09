@@ -538,6 +538,8 @@ pnpm exec wrangler d1 time-travel info aeci-app-production --env production
 pnpm exec wrangler d1 time-travel restore aeci-app-production --env production --timestamp=<ISO8601-before-promote>
 ```
 
+**Before you restore, list the deletions to replay.** A restore brings back rows deleted after the restore point, including saved software lists that their owners or an employer deleted. Follow `docs/runbooks/legal.md` "After a D1 Time Travel restore: re-run recorded deletions" (AECI-2220, `MY_STACK_SPEC.md` §11.2). Its first step reads the audit log, so it must run before the restore.
+
 > **As-built note (2026-10-04, AECI-1161).** The databases on The WBS Project account are new, imported from a dump. Their time-travel history starts at the import, so a restore point earlier than the cutover does not exist. The pre-move history stays on the old account until it is deleted (30 days after the cutover). Time-travel is the last-resort rollback for the first 30 days.
 
 Auth lives in the single shared Supabase project (ADR 0017) and is **not** touched by the promote — recover it via a Supabase point-in-time restore only if ever needed.

@@ -255,6 +255,8 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'stack.deleted': $localize`:@@admin.audit.action.stackDeleted:Whole stack deleted`,
   'stack.notice_seen': $localize`:@@admin.audit.action.stackNoticeSeen:Stack privacy notice shown`,
   'stack.totals_switch_changed': $localize`:@@admin.audit.action.stackTotalsSwitchChanged:Stack vendor-totals switch changed`,
+  'stack.employer_deleted': $localize`:@@admin.audit.action.stackEmployerDeleted:Stack deleted on an employer's notice`,
+  'stack.restore_replayed': $localize`:@@admin.audit.action.stackRestoreReplayed:Stack deletion re-run after a database restore`,
 
   // ── Connector lane (AECI-720 flips, AECI-714 sync) ────────────────────────
   // The sync row is included deliberately: on `/admin/connectors/:id` it is the
