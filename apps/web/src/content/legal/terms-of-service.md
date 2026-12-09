@@ -2,7 +2,7 @@
 title: Terms of Service
 version: 1.1
 effective_date:
-last_updated: December 4, 2026
+last_updated: December 9, 2026
 counsel_approved_by: pending sign-off
 counsel_approved_on: pending sign-off
 linear_issue: AECI-308
@@ -41,6 +41,8 @@ When you use the service, including submitting a review, request or correction, 
 - attempt to disrupt, overload, scrape, crawl or extract data in bulk by automated means without our written permission, reverse-engineer, or gain unauthorized access to the service, except that a crawler that follows our [robots.txt](/robots.txt) file may crawl the pages it allows, so that search and answer engines can read and cite them;
 - copy our listings in bulk to build another directory or dataset, even from pages our robots.txt file allows; or
 - use the service in violation of any applicable law.
+
+If you save a list of the software your firm uses, you confirm that you are allowed to share that information with us.
 
 You retain ownership of content you submit, but you grant the operator a non-exclusive, worldwide, royalty-free, irrevocable license to host, store, reproduce, format, excerpt, resize, crop, compress, index, make accessible and display that content in connection with operating the service, and to moderate it under our policies. You also authorize our service providers to do these things on our behalf. The license does not let us reword what you wrote. Content a vendor publishes through its vendor account, including product and integration details it edits or adds, is content it submits for the purposes of these terms, and the vendor is responsible for it.
 
