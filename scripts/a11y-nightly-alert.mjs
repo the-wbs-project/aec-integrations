@@ -186,7 +186,10 @@ export function issueTitle(summary) {
 function totalsLine(totals) {
   if (!totals) return null;
   const n = (k) => (typeof totals[k] === 'number' ? totals[k] : 0);
-  return `${n('passed')} passed, ${n('failed')} failed, ${n('skipped')} skipped, ${n('expectedFailures')} known failures.`;
+  // `notRun` (AECI-1682): tests an interrupted run never reached. Named only when
+  // there are some, so a whole run reads as before.
+  const notRun = n('notRun') > 0 ? `, ${n('notRun')} not run` : '';
+  return `${n('passed')} passed, ${n('failed')} failed, ${n('skipped')} skipped${notRun}, ${n('expectedFailures')} known failures.`;
 }
 
 function failingSection(summary) {
