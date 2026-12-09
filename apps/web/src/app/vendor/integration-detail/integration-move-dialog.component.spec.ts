@@ -1,0 +1,261 @@
+/**
+ * AECI-2453 — the "Change product" wizard (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.10),
+ * mounted directly over a fake API: the title-first dialog, the four counted steps,
+ * a lane 1 move to the receipt, a lane 2 confirm in danger, a lane 5 stop, and a
+ * refused save that re-renders step 3 from the error body.
+ */
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { IntegrationMoveCheckResponse, IntegrationMoveStatus } from '@aeci/shared';
+
+import { expectTitleFirstDialog } from '../../core/testing/title-first-dialog.harness';
+import { VendorPortalAnnouncer } from '../vendor-announcer';
+import { VendorApi } from '../vendor-api';
+import { VENDOR_ME_FIXTURE } from '../vendor-fixtures';
+import { VendorPortalStore } from '../vendor-portal-store';
+
+import { IntegrationMoveDialog } from './integration-move-dialog';
+
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve));
+
+const A = { id: 'prod-a', name: 'Procore', slug: 'procore' };
+const B = { id: 'prod-b', name: 'Acumatica', slug: 'acumatica' };
+const TO = { id: 'prod-to', name: 'Sage Intacct', slug: 'sage-intacct' };
+const ROW = '00000000-0000-4000-8000-000000005263';
+
+function read(
+  lane: IntegrationMoveCheckResponse['lane'],
+  reason: IntegrationMoveCheckResponse['reason'] = null,
+  status: Partial<IntegrationMoveStatus> = {},
+): IntegrationMoveCheckResponse {
+  return {
+    lane,
+    reason,
+    outcome:
+      lane === null
+        ? null
+        : {
+            kept: [{ item: 'record', count: null }],
+            cleared: lane === 2 ? [{ item: 'other_confirmations', count: 2 }] : [],
+            rekeyed: [{ item: 'pair_address', count: null }],
+          },
+    status: {
+      anchor: 'integration',
+      delivery: 'sync_service',
+      caller_role: 'owner',
+      products: { a: A, b: B },
+      connector: { id: 'prod-sync', name: 'Summit Sync', slug: 'summit-sync' },
+      owner: { id: 'v-1', name: 'Summit Software' },
+      claimed: true,
+      claim_and_move: false,
+      retired: false,
+      vetoed: false,
+      data_flows: 2,
+      other_confirmations: 0,
+      open_contests: 0,
+      open_reports: 0,
+      open_threads: 0,
+      promote_writable: false,
+      from_product_id: lane === null ? null : B.id,
+      to_product_id: lane === null ? null : TO.id,
+      to_product: lane === null ? null : TO,
+      same_company: lane === null ? null : false,
+      in_family: lane === null ? null : false,
+      changed_side_links: lane === null ? null : 0,
+      duplicates: lane === null ? null : [],
+      destination_vetoed: lane === null ? null : false,
+      frame_reversed: lane === null ? null : false,
+      module_through: null,
+      ...status,
+    },
+  };
+}
+
+let api: { moveCheck: ReturnType<typeof vi.fn>; moveIntegration: ReturnType<typeof vi.fn> };
+let revalidate: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  TestBed.resetTestingModule();
+  api = { moveCheck: vi.fn(), moveIntegration: vi.fn() };
+  revalidate = vi.fn().mockResolvedValue(undefined);
+  TestBed.configureTestingModule({
+    providers: [
+      provideZonelessChangeDetection(),
+      provideHttpClient(),
+      provideRouter([]),
+      { provide: VendorApi, useValue: api as unknown as VendorApi },
+      { provide: VendorPortalAnnouncer, useValue: { announce: vi.fn() } },
+      {
+        provide: VendorPortalStore,
+        useValue: {
+          me: signal(VENDOR_ME_FIXTURE),
+          integrations: signal([]),
+          ownedIntegrations: signal([]),
+          revalidate,
+        },
+      },
+    ],
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => n.remove());
+});
+
+async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
+  for (let i = 0; i < 4; i += 1) {
+    fixture.detectChanges();
+    await flush();
+  }
+  fixture.detectChanges();
+}
+
+const dialog = () => document.querySelector<HTMLElement>('.cdk-overlay-container .aec-dialog')!;
+const byTestId = (id: string) => dialog().querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const text = () => dialog().textContent?.replace(/\s+/g, ' ') ?? '';
+
+/** Open on the row with the side and new product already chosen, as "Move another" does. */
+async function openPrefilled(
+  proposal: IntegrationMoveCheckResponse,
+): Promise<ComponentFixture<IntegrationMoveDialog>> {
+  api.moveCheck.mockImplementation(async (_id: string, p?: unknown) => (p ? proposal : read(null)));
+  const fixture = TestBed.createComponent(IntegrationMoveDialog);
+  fixture.componentRef.setInput('routedProduct', { id: A.id, slug: A.slug });
+  await settle(fixture);
+  fixture.componentInstance.open(
+    { id: ROW, title: 'Procore and Acumatica' },
+    { fromProductId: B.id, toProduct: TO },
+  );
+  await settle(fixture);
+  return fixture;
+}
+
+async function next(fixture: ComponentFixture<unknown>, id = 'move-continue'): Promise<void> {
+  byTestId(id)!.click();
+  await settle(fixture);
+}
+
+describe('IntegrationMoveDialog', () => {
+  it('opens title first on step 1 of 4', async () => {
+    await openPrefilled(read(1));
+    expectTitleFirstDialog('Change product');
+    expect(byTestId('move-progress')?.textContent).toContain('Step 1 of 4');
+    expect(text()).toContain('Which product should change?');
+  });
+
+  it('walks a lane 1 move to the receipt and refreshes the list', async () => {
+    const proposal = read(1);
+    const fixture = await openPrefilled(proposal);
+    api.moveIntegration.mockResolvedValue({
+      integration: {
+        id: ROW,
+        anchor: 'integration',
+        lane: 1,
+        from_product_id: B.id,
+        to_product_id: TO.id,
+        products: { a: A, b: TO },
+        frame_reversed: false,
+        claimed_now: false,
+        claimed_at: '2026-12-08T12:00:00.000Z',
+        maintained_by: 'vendor',
+        last_reviewed_at: '2026-12-08T12:00:00.000Z',
+        updated_at: '2026-12-08T12:00:00.000Z',
+        pair_path: '/products/procore/integrations/sage-intacct',
+        previous_pair_path: '/products/procore/integrations/acumatica',
+      },
+      outcome: proposal.outcome,
+    });
+
+    await next(fixture);
+    expect(byTestId('move-progress')?.textContent).toContain('Step 2 of 4');
+    expect(byTestId('move-status')).not.toBeNull();
+
+    await next(fixture);
+    expect(byTestId('move-progress')?.textContent).toContain('Step 3 of 4');
+    expect(byTestId('move-stays')?.textContent).toContain('Stays');
+    expect(byTestId('move-cleared')?.textContent).toContain('Is cleared');
+    expect(byTestId('move-moves')?.textContent).toContain('Moves to the new product');
+
+    await next(fixture);
+    const confirm = byTestId('move-confirm')!;
+    expect(confirm.textContent?.trim()).toBe('Move it');
+    expect(confirm.getAttribute('data-variant')).toBe('primary');
+
+    await next(fixture, 'move-confirm');
+    expect(api.moveIntegration).toHaveBeenCalledWith(ROW, {
+      from_product_id: B.id,
+      to_product_id: TO.id,
+      expected_lane: 1,
+    });
+    expect(revalidate).toHaveBeenCalledWith(['integrations']);
+    expect(byTestId('move-open-integration')).not.toBeNull();
+    expect(byTestId('move-public-page')?.getAttribute('href')).toBe(
+      '/products/procore/integrations/sage-intacct',
+    );
+  });
+
+  it('lane 2 confirms in danger, and a claim-and-move says so', async () => {
+    const fixture = await openPrefilled(
+      read(2, 'items_cleared', { claim_and_move: true, claimed: false }),
+    );
+    await next(fixture);
+    await next(fixture);
+    expect(byTestId('move-cleared')?.textContent).toContain('2 answers other companies confirmed');
+    await next(fixture);
+    const confirm = byTestId('move-confirm')!;
+    expect(confirm.textContent?.trim()).toBe('Claim and move');
+    expect(confirm.getAttribute('data-variant')).toBe('danger');
+  });
+
+  it('lane 5 ends in the reason, with no move button', async () => {
+    const fixture = await openPrefilled(read(5, 'vetoed', { vetoed: true }));
+    await next(fixture);
+    await next(fixture);
+    expect(byTestId('move-stop')?.textContent).toContain('removed this integration');
+    expect(byTestId('move-confirm')).toBeNull();
+    expect(byTestId('move-close')).not.toBeNull();
+  });
+
+  it('a refused save re-renders step 3 from the error body', async () => {
+    const fixture = await openPrefilled(read(1));
+    api.moveIntegration.mockRejectedValue(
+      new HttpErrorResponse({
+        status: 409,
+        error: {
+          error: {
+            code: 'INTEGRATION_MOVE_DUPLICATE',
+            details: read(5, 'duplicate', {
+              duplicates: [
+                { id: 'x', anchor: 'integration', claimed: true, retired: false, retired_by: null },
+              ],
+            }),
+          },
+        },
+      }),
+    );
+    await next(fixture);
+    await next(fixture);
+    await next(fixture);
+    await next(fixture, 'move-confirm');
+    expect(byTestId('move-progress')?.textContent).toContain('Step 3 of 4');
+    expect(byTestId('move-refusal')?.textContent).toContain('Something changed');
+    expect(byTestId('move-existing')?.getAttribute('href')).toBe(
+      '/products/procore/integrations/sage-intacct',
+    );
+    expect(byTestId('move-confirm')).toBeNull();
+  });
+
+  it('never shows the banned words on any step', async () => {
+    const fixture = await openPrefilled(read(1));
+    const seen: string[] = [text()];
+    await next(fixture);
+    seen.push(text());
+    await next(fixture);
+    seen.push(text());
+    expect(seen.join(' ')).not.toMatch(/attestation|\blane\b|pair key|endpoint/i);
+  });
+});

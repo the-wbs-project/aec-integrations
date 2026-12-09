@@ -2,6 +2,9 @@ node_modules
 .wrangler
 dist
 .context
+# Git worktrees Claude Code creates for isolated sub-agents. Each is a full checkout;
+# `git add -A` would stage it as an embedded repo. .claude/agents and .claude/skills stay tracked.
+.claude/worktrees/
 .dev.vars
 .vars.dev
 .DS_Store
@@ -14,6 +17,7 @@ dist
 playwright-report/
 playwright-report-a11y/
 a11y-nightly-summary.json
+e2e-axe-summary.json
 test-results/
 .lighthouseci/
 coverage/

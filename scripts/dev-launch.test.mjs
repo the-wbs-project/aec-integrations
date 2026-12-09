@@ -102,10 +102,18 @@ function seedLock(root, port, pid, workspace = '/work/other') {
 
 const lines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : []);
 
-function run(extra = {}, seed = () => {}) {
+function run(extra = {}, seed = () => {}, { viaSymlink = false } = {}) {
   const root = fixture();
   seed(root);
-  const res = spawnSync('bash', [join(root, 'scripts', 'dev-launch.sh')], {
+  // viaSymlink launches through a symlink to the workspace, so the launcher's logical $PWD differs
+  // from its physical path, as a Conductor workspace or macOS /var -> /private/var does.
+  let home = root;
+  if (viaSymlink) {
+    home = `${root}-link`;
+    symlinkSync(root, home);
+    roots.push(home);
+  }
+  const res = spawnSync('bash', [join(home, 'scripts', 'dev-launch.sh')], {
     env: envFor(root, extra),
     encoding: 'utf8',
     timeout: 30_000,
@@ -207,6 +215,14 @@ test('a lock names the owning launcher and its workspace', () => {
   const [owner] = lines(join(r.root, 'state', 'owner'));
   assert.match(owner, /^\d+@/);
   assert.equal(owner.slice(owner.indexOf('@') + 1), realpathSync(r.root));
+});
+
+test('a lock names the physical workspace path when launched through a symlink', () => {
+  const r = run({}, () => {}, { viaSymlink: true });
+  assert.equal(r.status, 0);
+  const [owner] = lines(join(r.root, 'state', 'owner'));
+  assert.equal(owner.slice(owner.indexOf('@') + 1), realpathSync(r.root));
+  assert.doesNotMatch(owner, /-link$/);
 });
 
 test('the scan skips a pair another live launcher has claimed, though nothing listens yet', () => {

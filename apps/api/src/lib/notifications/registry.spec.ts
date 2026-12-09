@@ -64,8 +64,9 @@ const ENTRIES = Object.entries(NOTIFICATIONS) as Array<[string, NotificationEntr
  * AECI-2331 added `review-removed` and `review-update-removed`: 109. AECI-2339 added
  * `review-withdrawn` and `portal-review-withdrawn`: 111. AECI-1948 added
  * `correction-decided`: 112. AECI-2405 added `seat-login-refused-alert`: 113.
+ * AECI-2448 added `portal-integration-move`: 114.
  */
-const EXPECTED_COUNT = 113;
+const EXPECTED_COUNT = 114;
 
 const sendsEmail = (e: NotificationEntry) => e.channel === 'email' || e.channel === 'email+portal';
 
@@ -129,11 +130,11 @@ describe('notification registry shape', () => {
       // `pair-report-submitted-owner`. AECI-2331 added `review-removed` and
       // `review-update-removed`. AECI-2339 added `review-withdrawn` and
       // `portal-review-withdrawn`. AECI-1948 added `correction-decided`. AECI-2405 added
-      // `seat-login-refused-alert`.
+      // `seat-login-refused-alert`. AECI-2448 added `portal-integration-move`.
       email: 67,
       'email+portal': 1,
       'supabase-email': 1,
-      portal: 39,
+      portal: 40,
       linear: 5,
     });
   });

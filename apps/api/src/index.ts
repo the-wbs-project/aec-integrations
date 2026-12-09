@@ -338,6 +338,8 @@ import {
   createAdminListPairContestsHandler,
 } from './routes/admin-pair-contests';
 import { createPossibleDuplicatesHandler } from './routes/vendor-integration-duplicates';
+import { createIntegrationMoveCheckHandler } from './routes/vendor-integration-move-check';
+import { createMoveIntegrationHandler } from './routes/vendor-integration-move';
 import {
   createDeleteIntegrationLinkHandler,
   createPutIntegrationLinkHandler,
@@ -1873,6 +1875,13 @@ authVendor.get(
   requireVendor(),
   createPossibleDuplicatesHandler(),
 );
+// AECI-2447 (§4.9.6): the move's pre-check read. The status check the move write
+// shares (`lib/integration-move.ts`). A read: `requireVendor()` only, never a limiter.
+authVendor.get(
+  '/api/vendor/integrations/:id/move-check',
+  requireVendor(),
+  createIntegrationMoveCheckHandler(),
+);
 // AECI-1011 / ADR 0035 decision 7: a vendor CREATES an integration on one of its own
 // products. A SEAT IS THE WHOLE GATE (decision 15): no `requireCapability`. The
 // endpoint checks (own product 404, promoted counterpart 404) are in the handler. The
@@ -2174,6 +2183,16 @@ authVendor.post(
   requireVendor(),
   rateLimit('write'),
   createRestoreIntegrationHandler(),
+);
+// AECI-2448 (§4.9.7): the owner moves its integration to another product, on either
+// table. Same gates as the retire above: `requireVendor()` → `rateLimit('write')` → the
+// status check inside the handler (`lib/integration-move.ts`), shared with the
+// pre-check read. A seat is the whole gate.
+authVendor.post(
+  '/api/vendor/integrations/:id/move',
+  requireVendor(),
+  rateLimit('write'),
+  createMoveIntegrationHandler(),
 );
 // AECI-2039: the owner of a claimed Sync Service pair maintains its data flows
 // (`routes/vendor-owner-flows.ts`). A SEAT IS THE WHOLE GATE, on any plan (AECI-2038).

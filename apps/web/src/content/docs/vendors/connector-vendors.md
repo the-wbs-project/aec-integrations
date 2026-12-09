@@ -1,9 +1,9 @@
 ---
 title: For connector vendors
-description: The two kinds of connector product, the seat a company that makes one can have, how the Catalog tab works, and how integrations delivered through a connector are owned.
+description: The two kinds of connector product, the seat a company that makes one can have, how the Catalog tab works, and how integrations delivered through a connector are owned and moved.
 section: vendors
 order: 15
-last_updated: December 7, 2026
+last_updated: December 8, 2026
 ---
 
 A connector product carries data between other products. This page is for the company that makes one. It also covers integrations delivered through a connector, which matter to the vendors at their ends too.
@@ -47,7 +47,7 @@ Once the catalog is yours, the seat's work is on the **Catalog** tab of your con
 
 ## Integrations delivered through a connector
 
-Where a connector product carries the data and your company holds neither product, the company recorded as the owner can claim the integration, on any plan. That includes a company that sells the connector and makes neither product. Those integrations appear on your Integrations tab under **Integrations your company offers**, as a list of cards. Each card has **Open details**, which opens the integration's own page: Overview with its details and **Edit details**, **Data that's shared**, the **Change requests** sent about it, and **Settings** with retire and restore. Once you claim one, AEC Integrations stops updating it. You can then edit its details and retire or restore it, from the card or its page, on any plan. Its type is set by AEC Integrations and cannot be edited. Retiring it also stops it counting on the connector product. No company can add links to one. A Sync Service can add a new one it delivers, as below. An integration platform cannot add one. Other companies can still request a change on one that appears on their Integrations tab.
+Where a connector product carries the data and your company holds neither product, the company recorded as the owner can claim the integration, on any plan. That includes a company that sells the connector and makes neither product. Those integrations appear on your Integrations tab under **Integrations your company offers**, as a list of cards. Each card has **Open details**, which opens the integration's own page: Overview with its details and **Edit details**, **Data that's shared**, the **Change requests** sent about it, and **Settings** with retire and restore. Once you claim one, AEC Integrations stops updating it. You can then edit its details and retire or restore it, from the card or its page, on any plan. Its type is set by AEC Integrations and cannot be edited. Retiring it also stops it counting on the connector product. No company can add links to one. A Sync Service can add a new one it delivers, and move one it delivers to another product, as below. An integration platform cannot add one. Other companies can still request a change on one that appears on their Integrations tab.
 
 ### Pairs recorded under another company
 
@@ -60,6 +60,24 @@ If your product is a Sync Service, its Integrations tab has **Add an integration
 The integration goes live without review. Your company owns it and has claimed it from the start. The vendors of both products are told that you added it. It then appears under **Integrations your company offers** on the same tab, where you add the data it syncs. If it is already on record through your Sync Service, you are told so and nothing is added. If you retired it, restore it instead. If AEC Integrations retired it, the form says "Only AEC Integrations can restore it." To ask about it, email [support@aecintegrations.com](mailto:support@aecintegrations.com).
 
 **Before you add one:** the vendor of either product can remove it from its product at any time, even when the listing is accurate. It must state one reason from a fixed list. You are told at once, and you can object to us on three narrow grounds. [When a product's vendor objects](/docs/vendors/connector-vendors#when-a-products-vendor-objects) explains how.
+
+### A Sync Service moves an integration it delivers
+
+If an integration your Sync Service delivers is filed on the wrong product, move it. For example, it may be filed on a module and belong on the platform the module is part of. Open the integration and choose **Change product** in its **Settings** section. If your company is its owner on record but has not claimed it yet, the last step reads **Claim and move**, and the integration is claimed and moved at once. [Move it to another product](/docs/vendors/owning-an-integration#move-it-to-another-product) describes the four steps.
+
+Your company makes neither product, so you can change either one, to any product listed on the site. Your own Sync Service is not offered as the new product.
+
+The integration keeps its details, its data rows and your answers on them. Each data row keeps its direction between the two products. When the same companies make the old and the new product, open change requests and data flow reports stay open. When the new product belongs to another company, the change requests and data flow reports that the company leaving sent are closed as withdrawn. The dialog lists them before you confirm. The vendors of the products at both ends, before and after the move, are told in **Messages**.
+
+A move cannot get around a removal:
+
+- An integration a product's vendor has removed from its product cannot be moved while the removal stands.
+- No integration can be moved onto two products where a vendor's removal of your Sync Service's integration between them stands.
+- If your Sync Service already has an integration on record between the two new products, live or retired, the move stops and links to it.
+
+After the move, the vendors of the new products have the same rights on it as on any integration you deliver. See [When a product's vendor objects](/docs/vendors/connector-vendors#when-a-products-vendor-objects).
+
+An integration delivered through an integration platform, or through a connector we have not classified yet, cannot be moved from the portal. To ask about one, email [support@aecintegrations.com](mailto:support@aecintegrations.com).
 
 ### The data rows on a Sync Service integration
 

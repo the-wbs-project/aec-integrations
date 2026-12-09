@@ -16,11 +16,25 @@
  * a text field. The values are recorded in the page (`recordTypedValues`) and checked
  * once the test ends, so a request sent after the last keystroke is still caught.
  *
+ * AECI-1682: it also keeps what every axe scan found. `AxeBuilder.prototype.analyze` is
+ * wrapped once per worker, and each test's scans are attached as `axe-scans`
+ * (`axe-capture.ts`). `axe-summary-reporter.ts` turns them into the shard's summary
+ * for the dated axe-run record. The wrapper returns axe's results unchanged.
+ *
  * Import `test` and `expect` from here, never from `@playwright/test`. ESLint enforces
  * it for `e2e/**` (`apps/web/eslint.config.mjs`). Types still come from
  * `@playwright/test`. The rule itself lives in `outside-hosts.ts`.
  */
+import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect, type BrowserContext } from '@playwright/test';
+
+import {
+  AXE_ATTACHMENT,
+  NAVIGATIONS_ATTACHMENT,
+  pathOf,
+  scanOf,
+  type AxeScan,
+} from './axe-capture';
 
 import {
   TYPED_BINDING,
@@ -45,12 +59,37 @@ interface Sink {
  */
 let current: Sink | null = null;
 
+/** The running test's axe scans. `null` outside a test, so a `beforeAll` scan is not kept. */
+let axeScans: AxeScan[] | null = null;
+
+/**
+ * Path and query of every main-frame document the running test's pages committed, in
+ * order. It is the evidence that a test reached a route: a test that failed while
+ * minting a session never navigates, and a redirect commits the target, not the
+ * route asked for. `null` outside a test.
+ */
+let navigations: string[] | null = null;
+
+// Wrapped once, when the worker first loads this module. Every spec imports this
+// module before it builds an `AxeBuilder`, and both resolve the same package copy.
+const analyze = AxeBuilder.prototype.analyze;
+AxeBuilder.prototype.analyze = async function analyzeAndKeep(this: AxeBuilder) {
+  const results = await analyze.call(this);
+  axeScans?.push(scanOf(results));
+  return results;
+};
+
 /** Install the guard on one context. Runs before the context opens any page. */
 async function guardContext(context: BrowserContext, baseURL: string | undefined): Promise<void> {
   await context.exposeBinding(TYPED_BINDING, (_source, id: string, value: string) => {
     current?.typed.set(id, value);
   });
   await context.addInitScript(recordTypedValues, TYPED_BINDING);
+  context.on('page', (page) => {
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) navigations?.push(pathOf(frame.url()));
+    });
+  });
   await context.route(outsideOriginPattern(baseURL), (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -64,7 +103,10 @@ async function guardContext(context: BrowserContext, baseURL: string | undefined
   });
 }
 
-export const test = base.extend<{ _outsideHosts: void }, { _guardedBrowser: void }>({
+export const test = base.extend<
+  { _outsideHosts: void; _axeCapture: void },
+  { _guardedBrowser: void }
+>({
   // Every context in the worker, the default one included, comes from
   // `browser.newContext()`; `browser.newPage()` calls it too. Wrapping it here is
   // what reaches the contexts a spec makes for itself.
@@ -95,6 +137,35 @@ export const test = base.extend<{ _outsideHosts: void }, { _guardedBrowser: void
         findLeaks(sink.typed.values(), sink.analytics),
         'no value the test typed reached a PostHog request',
       ).toEqual([]);
+    },
+    { auto: true },
+  ],
+
+  // AECI-1682: attach the test's axe scans for `axe-summary-reporter.ts`, and the
+  // documents its pages committed for the nightly `summary-reporter.ts`. A test that
+  // ran no scan, or opened no page, attaches nothing for it.
+  _axeCapture: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, testInfo) => {
+      const scans: AxeScan[] = [];
+      const visited: string[] = [];
+      axeScans = scans;
+      navigations = visited;
+      await use();
+      axeScans = null;
+      navigations = null;
+      if (visited.length > 0) {
+        await testInfo.attach(NAVIGATIONS_ATTACHMENT, {
+          body: JSON.stringify(visited),
+          contentType: 'application/json',
+        });
+      }
+      if (scans.length > 0) {
+        await testInfo.attach(AXE_ATTACHMENT, {
+          body: JSON.stringify(scans),
+          contentType: 'application/json',
+        });
+      }
     },
     { auto: true },
   ],

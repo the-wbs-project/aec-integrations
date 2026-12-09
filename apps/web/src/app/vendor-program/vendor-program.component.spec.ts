@@ -390,7 +390,7 @@ describe('VendorProgramPage', () => {
         "No. One claim gives you a seat on your company's account, and it covers every product your company makes. Managed is sold per product. An owner buys subscriptions on the Billing tab and puts one on each product you want on Managed.",
       );
       expect(answer(faq[3])).toBe(
-        'Managed costs $25 USD a month or $250 USD a year per product. Monthly has no commitment: cancel any time. An annual subscription renews each year unless you opt out before the renewal date. We refund in full if you ask within 14 days of the first charge. You pay by card through Stripe, from the Billing tab.',
+        'Managed costs $25 USD a month or $250 USD a year per product. Monthly has no commitment: cancel any time. An annual subscription renews each year unless you opt out before the renewal date. We refund in full if you ask within 14 days of the first charge. Where paying by card is open for your company, an owner pays by card through Stripe on the Billing tab. Otherwise, contact us.',
       );
       expect(answer(faq[4])).toBe(
         'Yes, on the monthly plan. Monthly has no commitment: cancel any time, and your subscriptions run to the end of the month you paid for. An annual subscription runs to its renewal date. If you opt out of renewal, it ends on that date.',

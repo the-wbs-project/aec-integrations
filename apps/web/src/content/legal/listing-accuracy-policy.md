@@ -2,7 +2,7 @@
 title: Listing Accuracy Policy
 version: 1.1
 effective_date:
-last_updated: December 1, 2026
+last_updated: December 8, 2026
 counsel_approved_by: not approved; final attorney read waived by Chris Walton (ruling 73)
 counsel_approved_on: not approved; waived December 1, 2026
 linear_issue: AECI-308
@@ -23,6 +23,8 @@ A listing is a factual catalog entry, not an advertisement. We do not sell listi
 An integration is a listing of how two products connect. It belongs to the vendor that built and offers it, which the listing names on its "Offered by" line, as recorded from that vendor's own documentation. We record integrations from public sources to start the catalog. The vendor named as the owner may then claim the integration through its vendor account. Once it does, the owner maintains the integration's details, its edits are published without review by us, and our own catalog updates no longer change that integration, except a correction under Requesting a correction below. A vendor may also add an integration of its own, which it maintains from the start. An integration delivered through a third-party connector product can be claimed, edited and contested in the same way by its owner. A correction request applies to it at any time.
 
 An owner may **retire** an integration it has claimed. A retired integration is taken off the public site but is not deleted, and the owner may restore it. The owner cannot restore it while a vendor's removal of it from its product stands. We may also retire an integration a vendor maintains, where this policy lets us remove a listing: to correct an error, or to enforce our terms. Only we may restore an integration we retired.
+
+An owner may also **move** an integration to another product, for example when it was filed on the wrong one. If the owner has not yet claimed the integration, the move claims it first. Some moves need a request to us instead, and the vendor account says which. After a move, the integration's old page address sends readers to its new page. Where another company has confirmed details of the integration, those confirmations stay when the old and the new product belong to one platform: a platform and one of its modules, or two modules of the same platform. Otherwise they are cleared. Each other company whose product the integration names, before or after the move, is told. We may also move an integration a vendor maintains, and we tell the vendor our reason.
 
 ## We aim for accuracy, but we don't guarantee it
 
@@ -79,6 +81,8 @@ A Sync Service is a connector product that sells and runs a fixed list of finish
 Each report is accepted, declined or withdrawn, and the decider is fixed when the report is sent. While a report is open, the listing does not show that it exists. These rights apply only where the connector is a Sync Service. They do not apply to an integration a vendor builds itself, or to one delivered through any other connector.
 
 The Sync Service may object to a removal, from its vendor account or by email to [support@aecintegrations.com](mailto:support@aecintegrations.com). We look at an objection after the removal has taken effect, and on three grounds only. The removal came from an account that should not have had access to that product. It named the wrong product. Or its reason is plainly false on its face, for example where the vendor's own public materials show that it supports the integration. We do not decide whether the vendor should support the integration. We may also end a removal where the vendor's claim to that product ends or is suspended, or where the law requires it. When we end a removal, the integration returns as it was, unless the other vendor has removed it too. We tell both vendors why. If we do not agree with an objection, we tell the Sync Service why. We answer an objection within five business days of receiving it. While an objection is open, the integration stays off the site.
+
+A Sync Service may **move** an integration it delivers to another product, for example from a module to the platform it belongs to. The vendors of the products at both ends, before and after the move, are told. A move cannot get around a removal. An integration cannot be moved while a vendor's removal of it stands. No integration can be moved onto two products where a vendor's removal of that Sync Service's integration between them stands.
 
 A contest is separate from a correction request. Anyone may still ask us for a correction under the section above.
 

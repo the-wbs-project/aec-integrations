@@ -35,6 +35,7 @@ export * from './integration-claims';
 export * from './integration-retire';
 export * from './integration-edits';
 export * from './integration-create';
+export * from './integration-move';
 export * from './sync-service-pair-create';
 export * from './sync-service-pair-rights';
 export * from './sync-service-removal';

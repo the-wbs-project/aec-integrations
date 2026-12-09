@@ -333,7 +333,7 @@ No step switches on until its text is live. Each step's PR states its verdict
 | C | Vendor Terms: the promise not to identify accounts. Privacy Policy: the public re-identification commitment and the bands. Balancing test on file | `text` |
 | D | Privacy Policy: list emails, the consent record and its retention, the confirmation email, how to withdraw | `text` |
 
-**Every sentence is conditional (ruling 93, 2026-12-09).** The text reads "If you save a list of the
+**Every sentence is conditional (ruling 94, 2026-12-09).** The text reads "If you save a list of the
 software your firm uses…", so it is true on any day, built or not, switched on or off. A step's text can
 then land in the first version without holding up the first effective date, which ruling 74 shares across
 all six documents. The vendor total is worded as something we "may" do, because it does not exist until

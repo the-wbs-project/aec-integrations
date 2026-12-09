@@ -62,7 +62,7 @@ if [ "$status" != "200" ]; then
   hint=''
   case "$status" in
     401) hint=" The Worker's ADMIN_PURGE_TOKEN secret is missing or differs from the GH secret this script presented — check 'wrangler secret list --env <env>' from apps/web and confirm the 'Push cache-purge credentials to web Worker' step ran BEFORE this one (docs/CACHE_STRATEGY.md §5a)." ;;
-    502) hint=" Auth passed but the Cloudflare purge call failed — usually a missing/mis-scoped CF_PURGE_API_TOKEN or CF_ZONE_ID on the Worker (token must be Zone.Cache Purge on aecintegrations.com)." ;;
+    502) hint=" Auth passed but ctx.cache.purge() rejected the purge — usually the native purge rate limit (5 calls a minute, burst 25). The errors[] below name the cause. No Cloudflare API token is involved: CF_PURGE_API_TOKEN was retired in WC-10 (docs/CACHE_STRATEGY.md §5)." ;;
     403) hint=" Cloudflare Access rejected the request — the CF_ACCESS_* service token may be expired or removed from the app's policy (docs/access.md)." ;;
   esac
   echo "::warning::purge-cache: POST $HOST/admin/purge returned HTTP $status (tags: $PURGE_TAGS). Cache will self-heal at TTL; not blocking the release.${hint}"

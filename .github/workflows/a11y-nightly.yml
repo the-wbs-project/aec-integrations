@@ -244,12 +244,15 @@ jobs:
             echo "::warning::SUPABASE_VENDOR_TEST_USER_EMAIL/PASSWORD not set. The vendor surfaces will skip."
           fi
           pnpm test:a11y:nightly
-      # The alert job reads the summary. AECI-1682 will read it for the dated record.
+      # The alert job reads the summary to name the failing surfaces. After the
+      # run, axe-record.yml reads it into the dated axe-run record (AECI-1682).
+      # The attempt is in the name so a rerun never collides with, or hides,
+      # the earlier attempt's summary.
       - name: Keep the test summary
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
-          name: a11y-nightly-summary
+          name: a11y-nightly-summary-${{ github.run_attempt }}
           path: apps/web/a11y-nightly-summary.json
           if-no-files-found: warn
           retention-days: 30
@@ -337,7 +340,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: a11y-nightly-summary
+          name: a11y-nightly-summary-${{ github.run_attempt }}
           path: a11y-results
       - name: Linear (file, comment, or recover)
         env:

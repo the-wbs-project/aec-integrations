@@ -172,7 +172,7 @@ export function copyCausesToSubmissions(
  * Delete every cause on `channel` whose URL is no longer in that channel's queue.
  *
  * Run after any delete of queue rows, in the same batch: the drain's success
- * commit, its all-retired commit and its 7-day expiry, and the admin worklist
+ * commit, its all-retired commit and its 9-day expiry, and the admin worklist
  * clear. Sweeping by absence rather than by the deleted ids also removes a cause
  * that landed just after a drain deleted its URL's queue row. Binds one
  * parameter.
