@@ -26,6 +26,9 @@ import { BAND_WRAP_CLASS } from '../band-wrap';
  *  - default content: lede and ratings, under the name row.
  *  - `heroActions`: the buttons. The main one is `aecButton variant="on-brand"`,
  *    a second one is `variant="on-brand-secondary"`.
+ *  - `heroNote`: a note under the actions, full text-column width, with no wrapper
+ *    and no spacing of its own. The projected element sets its own top margin. The
+ *    product hero's My stack first-save notice uses it (AECI-2218).
  *  - `heroPanel`: an optional panel on `--surface-hero-panel`. At `lg` it takes a
  *    400px right column, and 540px from `xl` (mock-up 6). Below `lg` it stacks under
  *    the text. With nothing projected the column and its gap are not rendered. The
@@ -91,6 +94,7 @@ import { BAND_WRAP_CLASS } from '../band-wrap';
             >
               <ng-content select="[heroActions]" />
             </div>
+            <ng-content select="[heroNote]" />
           </div>
           <div [class]="panelClass()">
             <ng-content select="[heroPanel]" />

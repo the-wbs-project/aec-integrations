@@ -8,7 +8,7 @@
  */
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { PLATFORM_ID, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -160,5 +160,47 @@ describe('ProductHero connector kind (AECI-2037)', () => {
     expect(el.querySelector('.aec-wheel-name')?.textContent?.trim()).toBe(
       kind === 'sync_service' ? 'Products it syncs' : 'Products it connects',
     );
+  });
+});
+
+// AECI-2218: "Add to my stack" and its notice mount after hydration only, so the first
+// render, which is what SSR serialises, is the same for every reader and holds neither.
+describe('ProductHero My stack (AECI-2218)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  it('a server render holds no My stack element or text', async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        // `afterNextRender` never runs on the server platform, as in SSR.
+        { provide: PLATFORM_ID, useValue: 'server' },
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: Analytics, useValue: { capture: vi.fn(), track: vi.fn() } },
+      ],
+    });
+    const fixture = TestBed.createComponent(ProductHero);
+    fixture.componentRef.setInput('product', buildProduct());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+
+    expect(el.querySelector('aec-stack-save-button')).toBeNull();
+    expect(el.querySelector('aec-stack-notice')).toBeNull();
+    expect(el.textContent).not.toContain('Add to my stack');
+    expect(el.textContent).toContain('Write a review');
+  });
+
+  it('mounts the button in the browser, empty until it knows a signed-in reader', async () => {
+    const { fixture, el } = setup(buildProduct());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // Auth is unconfigured here, so the reader is anonymous: the host renders nothing.
+    expect(el.querySelector('aec-stack-save-button')).not.toBeNull();
+    expect(el.querySelector('[data-testid="stack-save-button"]')).toBeNull();
+    expect(el.textContent).not.toContain('Add to my stack');
   });
 });
