@@ -34,7 +34,7 @@ page changes first (plan finding 5.1).
 | Catalog only | A reader can add only catalog products in v1 | Plan §3 |
 | Matches | Every integration counts toward a match | Plan §3 |
 | Co-usage | None. No "accounts that use X also use Y" | Plan §3 |
-| Legal basis | A notice, not consent. Contract for the reader's own filtering. Legitimate interests for the vendor total | Ruling 37 (Q55) |
+| Legal basis | A notice, not consent. Contract for the reader's own filtering. Legitimate interests for the vendor total, with the balancing test in §17 | Ruling 37 (Q55) |
 | Leaving the totals | A switch on the account page | Ruling 37 |
 | First notice | Names the vendor total from day one. The switch ships in the same step | Ruling 57 |
 | Groups | General groups with a free-text label. Not an office list. Labels never leave the account | Ruling 38 (Q59) |
@@ -283,7 +283,7 @@ self-reported and counts accounts, not firms.
   that totals are shown only as ranges. Counsel said the promise counts toward the "deidentified"
   definition of Cal. Civ. Code 1798.140(m) together with a public commitment and technical measures (Q57
   follow-up). The bands, the floor and the monthly refresh are the technical measures.
-- The written legitimate-interests balancing test, on file (ruling 37). The Privacy Policy states the basis.
+- The written legitimate-interests balancing test, on file (ruling 37, §17). The Privacy Policy states the basis.
 
 ## 11. Retention and deletion (ruling 56, Q59)
 
@@ -329,9 +329,18 @@ No step switches on until its text is live. Each step's PR states its verdict
 
 | Step | Text that must be live first | Expected verdict |
 |---|---|---|
-| A | Privacy Policy: the stack and its groups under "What we collect"; filtering on contract; the vendor total on legitimate interests; the switch; only the reader sees it, except where the law compels us; kept while the account exists, deleted with it, out of backups within 30 days. Terms: the reader confirms they may share the information. `/docs/account/your-data`: "Download my stack". `LEGAL_IMPACT_REVIEW.md` §3 gains a trigger row for personal lists and per-user filtering | `text` |
+| A | Privacy Policy: the stack and its groups under "What we collect"; filtering on contract; the vendor total on legitimate interests; the switch; only the reader sees it, except where the law compels us; kept while the account exists, deleted with it, out of backups within 30 days. Terms: the reader confirms they may share the information. `LEGAL_IMPACT_REVIEW.md` §3 gains a trigger row for personal lists and per-user filtering. The balancing test (§17) is on file. Written by AECI-2215 | `text` |
 | C | Vendor Terms: the promise not to identify accounts. Privacy Policy: the public re-identification commitment and the bands. Balancing test on file | `text` |
 | D | Privacy Policy: list emails, the consent record and its retention, the confirmation email, how to withdraw | `text` |
+
+**Every sentence is conditional (ruling 93, 2026-12-09).** The text reads "If you save a list of the
+software your firm uses…", so it is true on any day, built or not, switched on or off. A step's text can
+then land in the first version without holding up the first effective date, which ruling 74 shares across
+all six documents. The vendor total is worded as something we "may" do, because it does not exist until
+step C.
+
+The "Download my stack" line on `/docs/account/your-data` is a help page, not legal text. It ships with
+the download button in AECI-2218 (A4), because that page is live.
 
 Text added before the first effective date is part of the first version and owes no 30-day notice (Q60).
 Text added after it is a material change and needs the notice and the `legal-account-change` email.
@@ -386,3 +395,44 @@ Step A has no open question.
   Privacy Policy link render beside it (AECI-2032); a test that the stored text matches the rendered text
   and the hash; a test that nothing sends before `confirmed_at`; a test that an unsubscribe link still works
   60 days after its send.
+
+## 17. Legitimate-interests balancing test: the vendor total (ruling 37, Q55)
+
+Written 2026-12-09 (AECI-2215), as counsel advised at Q55. It covers use 3 of §6, the monthly total a
+vendor sees for its own products (§10). The reader's own filtering rests on contract and needs no test.
+Review it when step C is built and whenever §10 changes.
+
+**1. Purpose.** Show a vendor on a paid plan how many readers say their firm uses each of its products. It
+tells the vendor whether its product is in use among the directory's readers. It is part of what the
+Insights plan sells (`docs/STAGE_2_PAID_TIERS_SPEC.md` §3). Readers benefit indirectly: the directory is
+funded without selling placement or advertising.
+
+**2. Necessity.** The total is the least data that serves the purpose.
+
+- It is a range, never an exact number (§10.3).
+- It is never shown below 5 accounts.
+- It is computed once a month, so a vendor cannot watch it move after one save (ruling 32).
+- It counts accounts per product only. It names no account, firm, group label or co-used product.
+- Only the band is stored. The exact count exists only in the job's memory (§10.2).
+
+There is no less intrusive way to give a usage figure.
+
+**3. Balance.**
+
+| Factor | Assessment |
+|---|---|
+| What the data is | Which catalog products a reader says their firm uses. Commercial, not sensitive under any state law or GDPR Art. 9 (Q55). |
+| Reasonable expectation | The reader is told at first save, before any total exists, that the total is made (§6, ruling 57). The Privacy Policy says so too. |
+| Effect on the reader | Small. The total names nobody. The one effect is the inference in the next row: a vendor that already suspects one firm uses its product may read a band change as a sign that the firm listed it. |
+| Re-identification risk | Low, not zero. The total never names an account. It can still leak membership at a band boundary. If a band moves from "5 to 9" to "10 to 24", a vendor that knows one firm joined that month can infer the firm's staff listed the product. The same holds for a drop below 5. The employer recompute (§11.2) adds one more signal: a band that falls between monthly totals tells the vendor that some lists were deleted on notice. What limits it: only bands are shown, never the exact count; the floor of 5 hides small counts; the monthly refresh pools every save, deletion and switch of the month into one change, so a single reader's action rarely stands alone; the recompute can only lower a band. Before any vendor sees a band, the Vendor Terms forbid trying to identify the accounts behind it, and the Privacy Policy commits us publicly not to (§10.4, Q57). The inference needs outside knowledge of one firm, and it reveals only that someone there listed the product, which counsel called commercial, not sensitive (Q55). |
+| Who is left out | Accounts with a vendor role or seat, banned accounts, and readers who use the switch (§10.2). |
+| Control | The account-page switch leaves a list out from the next monthly total, without leaving the feature (ruling 37). Deleting the list or the account has the same effect. |
+| Security | Only the reader sees the list. No operator surface reads it, and labels never leave the account (§4, §5). |
+| Children | The service is for people 18 and over (Terms of Service). |
+
+**4. Outcome.** Our interest in the total does not override the reader's interests or rights, given the
+safeguards above. The band-boundary inference is the residual risk. It is accepted, because it needs outside
+knowledge, reveals only a commercial fact, and the reader can leave the totals with the switch. Legitimate interests (GDPR Art. 6(1)(f)) is the basis for the vendor total. The test
+holds only while every safeguard in step 3 is built. A change to the floor, the bands, the refresh or the
+switch reopens it.
+
