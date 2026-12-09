@@ -53,7 +53,8 @@
  */
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+
+import { isEntryPoint } from './lib/is-entry-point.mjs';
 
 export const RECORD_FILE = 'axe-run-records.jsonl';
 export const SCHEMA_VERSION = 1;
@@ -404,6 +405,6 @@ export function main(argv, env, stdout = process.stdout, stderr = process.stderr
   return 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntryPoint(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2), process.env);
 }
