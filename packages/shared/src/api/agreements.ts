@@ -160,11 +160,11 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
     '1.1': '9ab3fe5b38411a45e2d0c6e5134c4e44fe9b7b44ba385af669901c2e214b1ca0',
     '1.2': '5a9592f8db571b06352dede158bb442c2ebd5a7cc4ad29e8211391577dcae043',
     '1.3': '1260bad4f5329dc082c2434fb2b227483fbdb9cbb8eba204b64fe80429631adb',
-    '1.4': '0b55fd6c8065ab33ac42200e715e03cc5cbef676ee6971714484a9e319c83d18',
+    '1.4': '3bb58d30e90b59edd628616fa6c6ca55dfd69a861f5eb7607ae51342a3fdbc74',
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
-    '1.1': '89beadfa611e62add04c5409535e4298becc2b655fdf2f8069ed365afb5ee45c',
+    '1.1': 'e62d643e8b0e90d90fc9815938fa4fb8ccc6b6f1989e18ee345e243fac0fa33b',
   },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string>>;
 
@@ -381,7 +381,7 @@ export const TERMS_CHANGE_BOX_LABEL = 'I have read and accept the updated Terms 
  * (`agreement_acceptances.plans_page_version`) and the SHA-256 of that version's snapshot
  * file (`plans_page_sha256`), so the record points at the page as it stood.
  */
-export const PLANS_PAGE_CURRENT_VERSION = '1.8';
+export const PLANS_PAGE_CURRENT_VERSION = '1.10';
 
 /** Every Plans version that was ever current, oldest first. The current one is last. */
 export const PLANS_PAGE_KNOWN_VERSIONS = [
@@ -394,6 +394,8 @@ export const PLANS_PAGE_KNOWN_VERSIONS = [
   '1.6',
   '1.7',
   '1.8',
+  '1.9',
+  '1.10',
 ] as const;
 
 /**
@@ -412,6 +414,8 @@ export const PLANS_PAGE_SHA256: Record<string, string> = {
   '1.6': '2deb2876ae14dffd923f99ad2d0a7e86049447070ef019263c2aac22c56ed1d6',
   '1.7': 'ca0fbd9df84949178e1a83a18b63bab00e2eb2c0c86dabd07e2c650f8e27cb7d',
   '1.8': '367b1831e2b34054ee777295b6381d16a59f3671e9ef8f98990e932b26705ab8',
+  '1.9': 'c8c8e962840165ea7f71a36249a04652a12232a311dbee7137e4c4fe5ae67cf5',
+  '1.10': 'cf88e2cd94769ec4717c2e467bad8339f96a24e0074614e1b8da63c7e697b30c',
 };
 
 /** Whether `version` was ever a published Plans version. */

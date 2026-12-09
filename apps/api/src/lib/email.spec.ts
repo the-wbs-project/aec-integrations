@@ -703,7 +703,11 @@ describe('sendClaimApprovedEmail', () => {
     // Block 3: how Managed works, with no price.
     expect(text).toContain("subscriptions on your company's billing account");
     expect(text).toContain('each subscription goes on one product');
-    expect(text).toContain('from Billing in your vendor portal');
+    // AECI-2435: a member seat cannot open Billing, so the line names the owner seat.
+    expect(text).toContain(
+      'An owner seat can put a subscription on a product later, from Billing in the vendor portal.',
+    );
+    expect(text).not.toContain('You can subscribe');
     expect(text).not.toMatch(/\$\d/);
     // No Managed-only promise, and no AECI-1215 Managed variant.
     expect(text).not.toContain('attestation');

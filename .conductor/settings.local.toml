@@ -11,6 +11,10 @@ CLOUDFLARE_ZONE_ID = "conductor-keychain"
 DD_API_KEY = "conductor-keychain"
 DD_APP_KEY = "conductor-keychain"
 LINEAR_API_KEY = "conductor-keychain"
+SUPABASE_TEST_USER_EMAIL = "conductor-keychain"
+SUPABASE_TEST_USER_PASSWORD = "conductor-keychain"
+SUPABASE_VENDOR_TEST_USER_EMAIL = "conductor-keychain"
+SUPABASE_VENDOR_TEST_USER_PASSWORD = "conductor-keychain"
 
 [prompts]
 code_review = "Use @docs/CODE_REVIEW_CHECKLIST.md to perform code reviews. If the finding is a doc issue, go ahead and address it automatically. Give an indicator it was fixed when telling me about it and mark approved if there's no other issues."

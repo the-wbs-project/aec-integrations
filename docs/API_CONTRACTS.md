@@ -327,7 +327,11 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `VENDOR_STILL_BANNED` | 409 | `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589). The vendor has no unbanned `vendor_admin` seat, so subscriptions for the ban term would land on a banned vendor. Unban a seat first. Nothing was written. Also `POST /api/admin/vendors/:id/licenses` (AECI-1589, ruled 2026-11-03) when the vendor has `vendor_admin` seats and every one is banned. A vendor that has never been claimed has no billing account, so the grant answers `404` and is not grantable (ruled 2026-11-20, AECI-1975). A replay of a grant made before the ban is still `200` |
 | `LICENSE_PRODUCT_ALREADY_LICENSED` | 409 | `POST /api/admin/vendors/:id/licenses/ban-term` (AECI-1589). A product the request names already holds a live subscription on any billing account, so a second would break `licenses_live_product_idx`. Nothing was written |
 | `INTEGRATION_NOT_CONNECTOR_DELIVERED` | 409 | AECI-2045: `PUT /api/admin/integrations/:id/owner` named an `integrations` row no connector delivers. Its owner changes through an `owner` contest instead. |
-| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A retire, restore, owner edit or claim (AECI-1089) whose batch lost a race, when the re-read finds no other refusal to give: a contest was filed on the row between the read and the batch, say, or (for a claim) promote moved the row to the other table. Nothing was written. Reload and try again (AECI-1010) |
+| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A retire, restore, owner edit or claim (AECI-1089) whose batch lost a race, when the re-read finds no other refusal to give: a contest was filed on the row between the read and the batch, say, or (for a claim) promote moved the row to the other table. Nothing was written. Reload and try again (AECI-1010). The move (AECI-2448, §6.14) answers it too, with the re-run status check in `details` |
+| `INTEGRATION_MOVE_DUPLICATE` | 409 | AECI-2448 (§6.14): `POST /api/vendor/integrations/:id/move` when the new pair already has a record (lane 5, ruling 2). `details` is the new status check. Nothing is written |
+| `INTEGRATION_MOVE_NEEDS_AECI` | 409 | AECI-2448 (§6.14): the move changes the company on a direct row and the leaving company has a live confirmation, an open contest or an open thread on it (lane 3). `details` is the new status check. Nothing is written |
+| `INTEGRATION_MOVE_OUTCOME_CHANGED` | 409 | AECI-2448 (§6.14): the move's body said lane 1 and the status check now says lane 2. `details` is the new status check. Nothing is written |
+| `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | AECI-2448 (§6.14): the move swaps a pair's A and B order, and one data object holds both one-way flows and a two-way one, so no direction is free to rotate through. Nothing is written |
 | `INTEGRATION_RETIRED_BY_AECI` | 403 | `POST /api/vendor/integrations/:id/restore` on a row an AECi admin retired (`retired_by = 'aeci'`). Only an admin restores an admin retire (AECI-1046, ruled 2026-09-22). Nothing is written |
 | `INTEGRATION_RETIRED_BY_OWNER` | 409 | `POST /api/admin/integrations/:id/restore` on a row its owner retired (`retired_by = 'owner'`, or NULL on a retire from before migration 0046). The owner controls its own retire, so the admin restore never undoes it (AECI-1046) |
 | `INTEGRATION_NOT_VENDOR_HELD` | 409 | `POST /api/admin/integrations/:id/retire` or `/restore` on an AECi-held row (not claimed and `origin = 'aeci'`). Promote, the review app and the retraction tools own that row, and a retire here would hide a row the next promote still writes (AECI-1046) |
@@ -10441,6 +10445,7 @@ export const VendorContestNotificationSchema = z.object({   // AECI-1008
   integration_id: z.string().uuid(),
   integration_name: z.string().nullable(),
   field: z.string(),
+  cause: z.enum(['integration_moved']).nullable().optional(), // AECI-2453: set on a closed_by_move the integration move closed
   pair_path: z.string().nullable(),
   created_at: z.string(),
 });
@@ -12109,6 +12114,115 @@ export const PossibleDuplicatesResponseSchema = z.object({
 **The list is the create's.** The same strong-match query, oldest first, with the caller as owner and no connector. So a create run straight after returns the same `possible_duplicates`, unless a row landed in between.
 
 **Nothing else.** No audit row, no purge, no cache tag. The response is `private, no-store`. It exposes nothing new: every match sits on the caller's own product, so `GET /api/vendor/integrations` already lists it.
+
+#### Move pre-check — `GET /api/vendor/integrations/:id/move-check`
+
+AECI-2447 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.3, §4.9.4, §4.9.6). The status check of a move, read before the move. The wizard calls it with no products for step 1, then with the side to change and the new product. Zod in `packages/shared/src/api/integration-move.ts`, handler in `apps/api/src/routes/vendor-integration-move-check.ts`, the status check in `apps/api/src/lib/integration-move.ts` (`checkIntegrationMove`). The move write (AECI-2448) and the AECi move (AECI-2452) call the same function.
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `GET` | `/api/vendor/integrations/:id/move-check?from_product_id=&to_product_id=` | seat; the owner, or a vendor holding an endpoint | `200 { lane, reason, status, outcome }` |
+
+**No rate limit.** It is a read (`waf-rate-limits.md` §6). No capability gate: a seat is the whole gate, as for the move.
+
+```typescript
+export const IntegrationMoveCheckQuerySchema = z
+  .object({
+    from_product_id: z.string().uuid().optional(),   // the endpoint to change
+    to_product_id: z.string().uuid().optional(),     // the new product
+  })
+  .strict()                                          // an unknown key is a 400
+  .refine(bothOrNeither);                            // one without the other: 400
+
+export const IntegrationMoveCheckResponseSchema = z.object({
+  lane: z.union([1, 2, 3, 4, 5]).nullable(),         // null when no move is named
+  reason: IntegrationMoveReasonSchema.nullable(),    // null on lane 1 and with no move
+  status: IntegrationMoveStatusSchema,               // §4.9.3
+  outcome: z.object({ kept, cleared, rekeyed }).nullable(),   // §4.9.5; null with no move
+});
+```
+
+**`reason`.** `retired`, `vetoed`, `destination_vetoed`, `duplicate` (lane 5), `connector_delivered`, `not_owner` (lane 4), `company_change` (lane 3), `items_cleared` (lane 2). Lane 1 has none. The table runs in §4.9.4's order and the first match decides.
+
+**`status`.** The row's facts are always present: `anchor` (`integration` or `evidenced_pair`), `delivery` (`direct`, `sync_service` or `other_connector`), `caller_role` (`owner` or `endpoint`), `products.a` and `products.b`, `connector`, `owner`, `claimed`, `claim_and_move`, `retired`, `vetoed`, `data_flows`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads` and `promote_writable`. The move's facts are `null` when no move is named: `from_product_id`, `to_product_id`, `to_product`, `same_company`, `in_family`, `changed_side_links`, `duplicates`, `destination_vetoed`, `frame_reversed` and `module_through`. Each duplicate is `{ id, anchor, claimed, retired, retired_by }`. `module_through` (AECI-2453, §4.9.5) is `{ module, platform }` on a move from a module to its own platform when the row has a data flow of a type the module holds and the platform does not, and the unchanged product is not itself on that platform. The module's page can then still list the row in its "Through {platform}" group. It is `null` on every other move, and defaults to `null` for deploy skew.
+
+**`outcome`.** Three lists of `{ item, count }`. `item` is one of `record`, `data_flows`, `owner_confirmations`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads`, `unchanged_side_links`, `changed_side_links`, `hides_and_locks` and `pair_address`. `count` is `null` for an item that is not counted. An item with nothing in it is left out. `pair_address` is always in `rekeyed`: the old pair page sends readers to the new one.
+
+**Order of refusals.**
+
+| Refusal | Status | When |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | A malformed id, an unknown key, or one product without the other |
+| `NOT_FOUND` | 404 | An unknown id, or a row the caller neither owns nor holds an endpoint of. One answer for both |
+| `NOT_FOUND` | 404 | A `from_product_id` that is not an endpoint of the row |
+| `VALIDATION_FAILED` | 400 | A `to_product_id` equal to either endpoint or to the connector |
+| `NOT_FOUND` | 404 | A `to_product_id` that is not a promoted, visible product. On a direct row, an endpoint owner that changes its own side to a product it does not hold (§4.9.2) gets the same answer |
+
+**How the facts are read.** The row is found in `integrations` first, then in `connector_evidenced_pairs`. `same_company` is true when every vendor holding the old product also holds the new one. The leaving company is every vendor holding the old product and not the new one, less the owner. `in_family` reads `product_extensions` rows of kind `module`. `duplicates` is `findPossibleDuplicates` on a direct row's new pair, with the row's owner, less this row. On a Sync Service row it is `findSyncServicePairBlock` on the new pair key, and a removal in force on that key sets `destination_vetoed` instead. `other_confirmations` counts live vendor attestations not by the owner, and is always `0` on a connector-delivered row. `frame_reversed` is true only on a pair whose new product sorts past the unchanged one.
+
+**Nothing else.** No audit row, no purge, no cache tag. The response is `private, no-store`. Every count is of records on a row the caller already lists.
+
+#### Move — `POST /api/vendor/integrations/:id/move`
+
+AECI-2448 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.5, §4.9.7). The owner moves its integration to another product, on either table. Zod in `packages/shared/src/api/integration-move.ts`, handler in `apps/api/src/routes/vendor-integration-move.ts`, the batch in `apps/api/src/lib/integration-move-write.ts` (`buildMoveBatch`, shared with the AECi move of §4.9.9). The handler runs `checkIntegrationMove`, the function the pre-check above calls.
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `POST` | `/api/vendor/integrations/:id/move` | seat, `rateLimit('write')`; the owner on file | `200 { integration, outcome }` |
+
+```typescript
+export const MoveIntegrationSchema = z
+  .object({
+    from_product_id: z.string().uuid(),              // the endpoint to change
+    to_product_id: z.string().uuid(),                // the new product
+    expected_lane: z.union([z.literal(1), z.literal(2)]),   // the lane the wizard showed
+  })
+  .strict();                                         // an unknown key is a 400
+
+export const MoveIntegrationResponseSchema = z.object({
+  integration: z.object({
+    id, anchor, lane,                                // lane 1 or 2
+    from_product_id, to_product_id,
+    products: z.object({ a, b }),                    // the endpoints after the move
+    frame_reversed: z.boolean(),                     // a pair whose A and B swapped
+    claimed_now: z.boolean(),                        // "Claim and move" claimed it first
+    claimed_at, maintained_by: 'vendor', last_reviewed_at, updated_at,
+    pair_path, previous_pair_path,                   // the old one now answers 301
+  }),
+  outcome: IntegrationMoveOutcomeSchema,             // the pre-check's three lists
+});
+```
+
+**Refusals, in order.** Every lane refusal carries the new status check, the pre-check's `200` body, in `error.details`, so the wizard re-renders its outcome step. Nothing is written for any of them.
+
+| Refusal | Status | When |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | A malformed body or id, or an unknown key. Then the pre-check's `400` |
+| `NOT_FOUND` | 404 | The pre-check's `404`s. Also an unchanged endpoint of a Sync Service row that is no longer listed, as the create answers |
+| `INTEGRATION_RETIRED` | 409 | Lane 5, `retired` |
+| `INTEGRATION_VETOED` | 409 | Lane 5, `vetoed` or `destination_vetoed`. `details.reason` says which |
+| `INTEGRATION_MOVE_DUPLICATE` | 409 | Lane 5, `duplicate`. `details.status.duplicates` names the matches |
+| `INTEGRATION_CONNECTOR_POWERED` | 403 | Lane 4, `connector_delivered`. Also a Sync Service row whose owner no longer holds the connector as a listed Sync Service: the read says lane 1 there, so `details.lane` is `1` |
+| `INTEGRATION_NOT_OWNER` | 403 | Lane 4, `not_owner` |
+| `INTEGRATION_MOVE_NEEDS_AECI` | 409 | Lane 3, `company_change` |
+| `INTEGRATION_MOVE_OUTCOME_CHANGED` | 409 | The check says lane 2 and the body said 1. A lane 1 result when the body said 2 moves |
+| `INTEGRATION_CONNECTOR_UNRESOLVED` | 409 | "Claim and move" on a row the claim refuses for an unrecorded connector |
+| `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | The move swaps a pair's A and B, and one data object holds both one-way flows and a two-way one. No direction is free to rotate through (below) |
+| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A sentinel aborted the batch and the re-run check still allows the move. `details` carries it |
+
+**One batch.** On an unclaimed row whose owner on file is the caller, the claim's own statements come first (`planOwnerClaim`, the claim route's batch). Then, in order: snapshot sentinels (the open contests, open reports, other vendors' live confirmations when they would be cleared, and on a reversed frame every claim and vendor slot are still the ones read); the destination sentinel; the guarded UPDATE and `ownerWriteSentinel`; the frame reversal; the `integration_endpoint_moves` row; the `integration.endpoint_moved` audit row; the retractions; the link re-key or delete; on a Sync Service row with a change of company the leaving company's contest and report closes; one `notification.sent` row per vendor of the three products, less the owner, `metadata.kind: 'integration_move'`; then `integration_count` for the product left and the product joined, and the taxonomy counts. The destination sentinel runs before the UPDATE, because after it the moved row sits on the new key and would match itself. A direct row's is "no strong match on the new pair". A Sync Service row's are the create's three (`syncServicePairCreateSentinels`).
+
+**The guarded UPDATE.** Keyed on the owner, `claimed_at IS NOT NULL`, `retired_at IS NULL`, `vetoed_at IS NULL`, both endpoints and the connector as read, and on a reversed frame the direction as read. It writes §13.9's maintenance transfer, `vendor_edited_at` and `updated_at`. On a pair it writes `product_a_id < product_b_id`.
+
+**A reversed frame.** Only on a pair. The row's `direction`, each claim's direction, each vendor slot, each open `direction` contest's two values and each open report's two directions are reversed. Every claim keeps its id on its real flow, so owner answers, corrections, reports and threads keyed by `claim_id` stay right. A data object with both one-way claims rotates them through `both`, because `claims_identity_key` is checked row by row. When it also has a `both` claim, no value is free, and the move is refused with `INTEGRATION_MOVE_FRAME_CONFLICT`. Each change writes `claim.reframed`, `attestation.reframed`, `integration.contest.reframed` or `integration.pair_contest.reframed`, with `metadata.cause = 'integration_moved'`.
+
+**The audit row.** `integration.endpoint_moved`, entity `integration` or `connector_evidenced_pair`, the seat as actor. `before_state` and `after_state` carry `productIds` and `productSlugs`, each sorted. `metadata` has `source: 'vendor-portal'`, `vendorId`, `lane`, `fromProductId`, `toProductId`, `sameCompany`, `inFamily`, `frameReversed`, `confirmationsReset`, and `claimAndMove`, `connectorPowered` and `anchor` when they apply.
+
+**The notice.** `metadata` names the recipient's `role` (`left`, `joined` or `unchanged`), `fromProduct`, `toProduct`, `unchangedProduct`, and `kept`, `cleared` and `rekeyed` counts of that vendor's own confirmations, contests, reports and links. A closed field contest also sends the contest's `closed_by_move` notice, with `metadata.cause = 'integration_moved'`. A closed report has no notice of its own: the move notice counts it.
+
+**In the feed (AECI-2453).** `GET /api/vendor/notifications` maps each move notice to `VendorIntegrationMoveNotificationSchema` (`packages/shared/src/api/integration-move.ts`): `kind: 'integration_move'`, `id`, `integration_id`, `integration_name`, `owner_name`, `role`, `from_product`, `to_product`, `unchanged_product`, `cleared` (`{ confirmations, contests, reports, links }`), `by_aeci` (`metadata.source === 'admin'`) and `pair_path`. A row whose metadata does not parse is skipped. The contest notice carries `cause: 'integration_moved'` on a `closed_by_move` the move closed.
+
+**After commit.** The by-id Algolia sync of the row, the three products, the connector and the owner, behind `dispatchHook`. Purge both `pair:` tags, `product:` for the three products, the connector on a delivered row and each module's platform and siblings (`extensionHostSlugs`), `vendor:{owner}`, `index:products`, `taxonomy` and `sitemap` (which marks the sitemap dirty). Both pair URLs and the product URLs are queued for re-crawl when `vendorRecrawlEnabled`. The ownership record is re-sent, reason `vendor_edit`, for every owned vendor of the new pair, the owner's `deliveredPairs[]` included, and every owned vendor of the product left.
 
 #### A Sync Service adds its own pair — `POST /api/vendor/sync-service-pairs`
 

@@ -484,3 +484,44 @@ the staging sandbox, so the portal configuration ids in `apps/api/wrangler.jsonc
 A `stripe trigger` fixture carries no `billing_account_id`, so the route answers
 `200 { outcome: 'unlinked' }`; a 404 from the forwarder means the wrong port. Per-tier
 secrets and the checkout gate are in `environments.md` §Stripe secrets per tier.
+
+## 9. Signed-in e2e and a11y locally (AECI-2064)
+
+The signed-in Playwright specs mint a real Supabase session for two test accounts. They cover
+the admin, account, review and vendor portal surfaces, and the accessibility nightly. Without
+the credentials, `mintSessionCookies` in `apps/web/e2e/auth-session.ts` returns null and every
+one of those specs **skips**. A skipped suite looks like a pass, so check for it.
+
+**The one way to supply them is the Conductor keychain.** `.conductor/settings.local.toml`
+lists four keys as `conductor-keychain`. Conductor sets them in every workspace's environment,
+cloud ones included.
+
+| Key | Account | D1 profile (`apps/api/seed/auth-fixtures.sql`) |
+| --- | --- | --- |
+| `SUPABASE_TEST_USER_EMAIL` / `SUPABASE_TEST_USER_PASSWORD` | `test@thewbsproject.com` | `role='admin'` |
+| `SUPABASE_VENDOR_TEST_USER_EMAIL` / `SUPABASE_VENDOR_TEST_USER_PASSWORD` | `vendor@thewbsproject.com` | `role='vendor_admin'`, fixture vendor `...061` |
+
+The values are the same as the GitHub secrets of the same names that `deploy.yml` uses.
+
+Leave the four keys empty in `apps/web/.dev.vars`. An environment value wins over that file in
+both consumers:
+
+- `apps/web/playwright.config.ts` fills a key from `.dev.vars` only when the environment has
+  none. The a11y nightly config imports the same code.
+- `apps/web/scripts/mint-dev-session.mjs` runs under `node --env-file=.dev.vars`, which never
+  overrides a variable that is already set.
+
+Do not put the passwords in the main checkout's `.dev.vars` either. Conductor copies that file
+into every workspace, which is how the empty values spread in the first place.
+
+**Check that it works.** Run `pnpm dev:agent` and note the web port it prints. Then run the
+signed-in specs against that port. The example uses `8790`; replace it with your port.
+
+```bash
+AECI_WEB_PORT=8790 pnpm --filter @aeci/web test:e2e authed-console vendor-dashboard
+```
+
+The specs run and pass, and no `[auth-session] Missing env` line prints. That line, or a
+`Sign-in failed` line, means a keychain entry is missing or wrong. Outside Conductor, set the
+four keys in your shell or in `apps/web/.dev.vars`. Account and seed detail:
+`environments.md` "Local dev: Supabase auth (Phase 5)", step 5.

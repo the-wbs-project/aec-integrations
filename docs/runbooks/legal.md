@@ -244,10 +244,24 @@ Circuit, but a plaintiff can sue where any reader lives. Treat every letter as r
    |---|---|---|
    | Dated manual and tool-assisted audits | `docs/ACCESSIBILITY_AUDIT.md`, with git history as the date record | Permanent |
    | The manual pass checklist | `docs/a11y-manual-testing-checklist.md` | Permanent |
-   | Every CI axe run | GitHub Actions artifacts from `.github/workflows/deploy.yml` | 7 to 30 days, then GitHub deletes them |
+   | Every CI run attempt that started axe | `axe-run-records.jsonl` on the `axe-records` branch, one line per attempt, with git history as the date record | Permanent |
+   | Per-run reports | GitHub Actions artifacts from `.github/workflows/deploy.yml` and `.github/workflows/a11y-nightly.yml` | 7 to 30 days, then GitHub deletes them |
 
-   Download every CI artifact that still exists into the hold folder on receipt. Those are the only
-   per-run axe records, and they expire. A durable per-run record is AECI-1682.
+   Export the record into the hold folder:
+
+   ```bash
+   git fetch origin axe-records
+   git show origin/axe-records:axe-run-records.jsonl > axe-run-records.jsonl
+   ```
+
+   Each line (AECI-1682) gives the date, the commit tested, the branch and PR, the run URL with
+   its attempt, and the outcome. For a pull request the commit tested is GitHub's merge commit;
+   `headSha` is the PR head. A pull request run line and a post-merge line list every URL axe
+   scanned and every violation axe returned, including ones a spec tolerated. A nightly line lists
+   the routes its tests loaded and, apart, the routes skipped, never started, or not loaded. The nightly suite
+   does not run axe yet (AECI-1876). `docs/TESTING_STRATEGY.md` §8.5 explains every field. Still
+   download any artifact that exists: the HTML reports carry screenshots and traces the record
+   does not.
 5. **Retain an attorney before replying.** Counsel did not say what the reply should contain. It
    depends on the letter. Do not reply without one, and do not promise a fix date or a standard in
    writing without the attorney.

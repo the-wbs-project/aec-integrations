@@ -55,6 +55,7 @@ import {
   INDEXNOW_EXPIRED_METRIC,
   INDEXNOW_SUBMIT_METRIC,
   INDEXNOW_SUBMITTED_URLS_METRIC,
+  prepareIndexNowBatch,
   type IndexNowDrainLogSink,
 } from './indexnow-drain';
 import {
@@ -64,6 +65,7 @@ import {
   INDEXNOW_DELETE_IDS_PER_STATEMENT,
   INDEXNOW_DRAIN_BATCH_SIZE,
   INDEXNOW_INSERT_ROWS_PER_STATEMENT,
+  INDEXNOW_EXPIRY_MARGIN_DAYS,
   INDEXNOW_QUEUE_MAX_AGE_DAYS,
   INDEXNOW_RESEND_MIN_DAYS,
   indexNowEntriesByTier,
@@ -1089,9 +1091,85 @@ describe('drainIndexNowQueue — resend window (AECI-1130)', () => {
     });
   }
 
-  it('keeps the resend window equal to the max age, so a deferred row cannot expire unsent', () => {
+  it('keeps the max age two days past the resend window (AECI-2437)', () => {
     expect(INDEXNOW_RESEND_MIN_DAYS).toBe(7);
-    expect(INDEXNOW_RESEND_MIN_DAYS).toBe(INDEXNOW_QUEUE_MAX_AGE_DAYS);
+    expect(INDEXNOW_EXPIRY_MARGIN_DAYS).toBe(2);
+    expect(INDEXNOW_QUEUE_MAX_AGE_DAYS).toBe(9);
+    expect(INDEXNOW_QUEUE_MAX_AGE_DAYS - INDEXNOW_RESEND_MIN_DAYS).toBeGreaterThanOrEqual(2);
+  });
+
+  // The worked example on AECI-2437. The day-7 send starts 15 minutes earlier in the
+  // day than the day-0 send that was accepted, so the hold still covers it. With
+  // equal 7-day windows the 00:05 sweep on day 8 deleted the row unsent.
+  it('sends a held URL at the first daily send after its hold ends, before any sweep', async () => {
+    const clockAt = (iso: string) => () => new Date(iso);
+    const s = sinks();
+    const day = (n: number, hhmm: string) =>
+      new Date(Date.parse(`2026-09-0${1 + n}T${hhmm}:00.000Z`)).toISOString();
+
+    // Day 0: the page is queued, the send starts late at 00:40 and is accepted.
+    await enqueueIndexNowUrls(t.db, [url('held')], 'vendor', clockAt('2026-08-31T22:00:00.000Z'));
+    const first = await drainIndexNowQueue({
+      db: t.db,
+      env: ENV,
+      ...s.deps,
+      fetchImpl: respond(200),
+      now: clockAt(day(0, '00:40')),
+      sleep: async () => {},
+    });
+    expect(first).toMatchObject({ ok: true, submitted: 1 });
+
+    // Day 0, 09:00: the vendor edits again. The row is held for 7 days.
+    await enqueueIndexNowUrls(t.db, [url('held')], 'vendor', clockAt(day(0, '09:00')));
+
+    // Day 7: the sweep keeps it, and a send starting at 00:25 still holds it back.
+    const hk7 = await runIndexNowHousekeeping({
+      db: t.db,
+      env: ENV,
+      ...s.deps,
+      now: clockAt(day(7, '00:05')),
+    });
+    expect(hk7).toMatchObject({ ok: true, expired: 0, deferred: 1 });
+    const plan7 = await prepareIndexNowBatch({
+      db: t.db,
+      env: ENV,
+      log: s.deps.log,
+      now: clockAt(day(7, '00:25')),
+    });
+    expect(plan7).toEqual({ kind: 'empty', retired: 0 });
+    expect(await queued()).toEqual([url('held')]);
+
+    // Day 8: the sweep does not drop it, and the next send carries it.
+    const hk8 = await runIndexNowHousekeeping({
+      db: t.db,
+      env: ENV,
+      ...s.deps,
+      now: clockAt(day(8, '00:05')),
+    });
+    expect(hk8).toMatchObject({ ok: true, expired: 0, deferred: 0, pending: 1 });
+    const plan8 = await prepareIndexNowBatch({
+      db: t.db,
+      env: ENV,
+      log: s.deps.log,
+      now: clockAt(day(8, '00:20')),
+    });
+    expect(plan8).toMatchObject({ kind: 'ready', urls: [url('held')] });
+  });
+
+  it('still drops a held URL no send reaches for the whole max age', async () => {
+    const queuedAt = new Date(NOW.getTime() - (INDEXNOW_QUEUE_MAX_AGE_DAYS * DAY + 60_000));
+    await logged(url('stuck'), 'accepted', new Date(queuedAt.getTime() - 60_000).toISOString());
+    await enqueueIndexNowUrls(t.db, [url('stuck')], 'vendor', () => queuedAt);
+
+    const result = await runIndexNowHousekeeping({
+      db: t.db,
+      env: ENV,
+      ...sinks().deps,
+      now: () => NOW,
+    });
+
+    expect(result).toMatchObject({ ok: true, expired: 1, pending: 0 });
+    expect(await queued()).toEqual([]);
   });
 
   it('defers a URL accepted 2 days ago: not sent, still queued, causes kept, no audit', async () => {

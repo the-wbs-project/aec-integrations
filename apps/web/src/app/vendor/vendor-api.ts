@@ -21,6 +21,9 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type {
+  IntegrationMoveCheckResponse,
+  MoveIntegrationRequest,
+  MoveIntegrationResponse,
   VendorSharedIntegrationsResponse,
   AddOwnerFlowInput,
   ChangeOwnerFlowInput,
@@ -998,6 +1001,40 @@ export class VendorApi {
     return firstValueFrom(
       this.http.patch<OwnerFlowsResponse>(
         `/api/vendor/owned-flows/${encodeURIComponent(claimId)}`,
+        body,
+      ),
+    );
+  }
+
+  /** `GET /api/vendor/integrations/:id/move-check` (AECI-2447, §4.9.6). The move's
+   *  status check. With no products it answers the row's own facts (the wizard's
+   *  step 1). A read: never rate limited. */
+  moveCheck(
+    integrationId: string,
+    proposal?: { from_product_id: string; to_product_id: string },
+  ): Promise<IntegrationMoveCheckResponse> {
+    const params = new URLSearchParams();
+    if (proposal) {
+      params.set('from_product_id', proposal.from_product_id);
+      params.set('to_product_id', proposal.to_product_id);
+    }
+    const query = params.toString();
+    return firstValueFrom(
+      this.http.get<IntegrationMoveCheckResponse>(
+        `/api/vendor/integrations/${encodeURIComponent(integrationId)}/move-check${query ? `?${query}` : ''}`,
+      ),
+    );
+  }
+
+  /** `POST /api/vendor/integrations/:id/move` (AECI-2448, §4.9.7). Every lane refusal
+   *  carries the re-read check in `error.details`, so the wizard re-renders step 3. */
+  moveIntegration(
+    integrationId: string,
+    body: MoveIntegrationRequest,
+  ): Promise<MoveIntegrationResponse> {
+    return firstValueFrom(
+      this.http.post<MoveIntegrationResponse>(
+        `/api/vendor/integrations/${encodeURIComponent(integrationId)}/move`,
         body,
       ),
     );

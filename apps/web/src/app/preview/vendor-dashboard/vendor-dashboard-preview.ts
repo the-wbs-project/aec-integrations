@@ -15,6 +15,7 @@ import { VendorDashboardTabbed } from '../../vendor/vendor-dashboard-tabbed';
 import { VENDOR_CREATE_FORM_START_OPEN } from '../../vendor/components/vendor-integration-create';
 import { VENDOR_EDIT_FORM_START_OPEN } from '../../vendor/components/vendor-integration-edit-form';
 import { VENDOR_RETIRE_CONFIRM_START_OPEN } from '../../vendor/components/vendor-owned-retire';
+import { VENDOR_MOVE_WIZARD_START_OPEN } from '../../vendor/integration-detail/integration-move-dialog';
 import { VendorApi } from '../../vendor/vendor-api';
 import { VendorLegalAcceptanceState } from '../../vendor/vendor-legal-acceptance-state';
 import {
@@ -193,6 +194,18 @@ const SINGLE_SEAT_FIXTURE: readonly VendorSeat[] = [
     {
       provide: VENDOR_RETIRE_CONFIRM_START_OPEN,
       useFactory: () => inject(ActivatedRoute).snapshot.queryParamMap.get('retire'),
+    },
+    // AECI-2453: `?move=<integration id>` opens the "Change product" wizard on that
+    // row's page once it renders. The claimed Sync Service pair is
+    // `00000000-0000-4000-8000-000000005263` under summit-sync (`?fixture=sync-service`).
+    {
+      provide: VENDOR_MOVE_WIZARD_START_OPEN,
+      useFactory: () => {
+        const route = inject(ActivatedRoute);
+        let leaf = route.snapshot;
+        while (leaf.firstChild) leaf = leaf.firstChild;
+        return leaf.queryParamMap.get('move');
+      },
     },
   ],
   template: `

@@ -53,12 +53,14 @@ export function managedRenewalLine(): string {
  * The vendor program FAQ's "What does Managed cost?" answer (E8.2, 2026-10-19): both
  * prices from the two constants, monthly with no commitment, annual renewal and the
  * 14-day refund. AECI-1396 (2026-10-28) added the payment method: by card through
- * Stripe, from the Billing tab.
+ * Stripe, from the Billing tab. AECI-2435 (Chris, 2026-12-09) hedges it as Plans 1.8
+ * does, because card checkout is not open for every company: where it is open, an
+ * owner pays on the Billing tab, and otherwise the vendor contacts us.
  */
 export function managedCostAnswer(locale: string): string {
   const monthly = formatPlanPrice(MANAGED_LIST_PRICE_CENTS, locale);
   const annual = formatPlanPrice(MANAGED_ANNUAL_PRICE_CENTS, locale);
-  return $localize`:@@vendorProgram.faq.billing.a:Managed costs ${monthly}:MONTHLY: USD a month or ${annual}:ANNUAL: USD a year per product. Monthly has no commitment: cancel any time. An annual subscription renews each year unless you opt out before the renewal date. We refund in full if you ask within 14 days of the first charge. You pay by card through Stripe, from the Billing tab.`;
+  return $localize`:@@vendorProgram.faq.billing.aCard:Managed costs ${monthly}:MONTHLY: USD a month or ${annual}:ANNUAL: USD a year per product. Monthly has no commitment: cancel any time. An annual subscription renews each year unless you opt out before the renewal date. We refund in full if you ask within 14 days of the first charge. Where paying by card is open for your company, an owner pays by card through Stripe on the Billing tab. Otherwise, contact us.`;
 }
 
 /** The closing panel's statements (`PlanCtaPanelComponent`, `placement: bottom`). */
