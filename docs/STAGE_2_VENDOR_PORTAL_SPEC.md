@@ -1081,6 +1081,13 @@ A vendor asks AECi to make a move it cannot make itself. One table and one queue
 - **AECi is told** by the email an AECi-routed contest sends (§11b.8). The vendor reads the request and its state in Messages, and hears back on either decision.
 - **The owner is told when another vendor asks.** A `not_owner` request on a claimed row writes one notice to the owner. It names the two products and never the note.
 
+_As built (AECI-2449, 2026-12-09):_ migration `0151_integration_move_requests`, contract `API_CONTRACTS.md` §6.14 "Move request", table `DATABASE_SCHEMA.md` §8.1f. Four choices the table above does not name:
+
+- The table adds `workflow_id`, because a transition needs a workflow instance. The instance type is `correction_request`, because the type list is a closed CHECK.
+- `decided_by` is `SET NULL` and nulled by account erasure, like `profile_id`.
+- A Sync Service owner that no longer lists its connector as a Sync Service is accepted as `connector_delivered`, not refused as not needed. The move refuses it with "ask AEC Integrations".
+- A withdraw and a retire close notify nobody. The registered `portal-move-request-moved` and `portal-move-request-declined` notices are AECI-2452's to send.
+
 #### 4.9.9 The AECi move
 
 `POST /api/admin/integrations/:id/move`. It is an AECi override (§11d.1) and follows the reason rule (§11d.2): a required reason the vendor reads, an optional internal note, and `metadata.reasonVisibility = 'vendor'` on the audit row.

@@ -2397,6 +2397,74 @@ export const productRequests = sqliteTable(
 );
 
 /**
+ * Integration move requests (AECI-2449, `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8): a
+ * seated vendor asks AECi to move an integration to another product, when the status
+ * check says it cannot make the move itself (lane 3 `company_change`, lane 4
+ * `connector_delivered` or `not_owner`). Written by
+ * `POST /api/vendor/integrations/:id/move-requests`, withdrawn by
+ * `POST /api/vendor/move-requests/:id/withdraw`, closed by a retire of the row, and
+ * decided in `/admin/requests` (AECI-2452).
+ *
+ * **Its own table.** A field contest cannot name the products, because the `field`
+ * CHECK on `integration_field_challenges` cannot change without a recreate. A
+ * `product_requests` row carries no integration.
+ *
+ * **Keys.** `integration_id` names a row in either anchor table, so it has no FK, as on
+ * `integration_endpoint_moves`: the request outlives a deleted row. `vendor_id`,
+ * `from_product_id` and `to_product_id` have none either, as on `product_requests`, so
+ * a product retraction or a vendor delete is never blocked by a request. `profile_id`
+ * and `decided_by` are `ON DELETE SET NULL` and nulled explicitly by the erasure batch
+ * (`AUTH_AND_RLS.md` §8). `workflow_id` is `ON DELETE SET NULL`, so the legal retention
+ * prune can delete the instance; the next action re-creates it (`lib/workflow-restore.ts`).
+ *
+ * **No CHECK.** `status` (`open`, `moved`, `declined`, `withdrawn`, `closed`) and
+ * `reason_code` (`company_change`, `connector_delivered`, `not_owner`) are Zod-validated
+ * (`packages/shared/src/api/integration-move-requests.ts`). A CHECK change is a table
+ * recreate. One open request per vendor and row, by the partial unique index.
+ *
+ * Domain state (a request): every write emits its `audit_log` row and its workflow
+ * transition in the same `db.batch` (ADR 0022).
+ */
+export const integrationMoveRequests = sqliteTable(
+  'integration_move_requests',
+  {
+    id: uuidPk(),
+    /** The row's id, in `integrations` or `connector_evidenced_pairs`. No FK. */
+    integrationId: text('integration_id').notNull(),
+    /** The asking vendor. Every seat of it sees the request. */
+    vendorId: text('vendor_id').notNull(),
+    /** The seat that asked. Nulled by account erasure; the request stays. */
+    profileId: text('profile_id').references(() => profiles.id, { onDelete: 'set null' }),
+    /** The endpoint to change: names the side. */
+    fromProductId: text('from_product_id').notNull(),
+    toProductId: text('to_product_id').notNull(),
+    /** From the status check at submit, never from the body. */
+    reasonCode: text('reason_code').notNull(),
+    /** The vendor's optional note, at most 2,000 characters. Never sent to the owner. */
+    note: text('note'),
+    status: text('status').notNull().default('open'),
+    /** AECi's answer. Required on a decline, and shown to the vendor. */
+    decisionReason: text('decision_reason'),
+    decidedBy: text('decided_by').references(() => profiles.id, { onDelete: 'set null' }),
+    decidedAt: text('decided_at'),
+    /** The `correction_request` workflow instance (the closed type list is a CHECK). */
+    workflowId: text('workflow_id').references(() => workflowInstances.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('integration_move_requests_open_key')
+      .on(t.vendorId, t.integrationId)
+      .where(sql`"status" = 'open'`),
+    index('integration_move_requests_integration_idx').on(t.integrationId, t.status),
+    index('integration_move_requests_vendor_created_idx').on(t.vendorId, t.createdAt),
+    index('integration_move_requests_status_created_idx').on(t.status, t.createdAt),
+  ],
+);
+
+/**
  * Billing accounts (AECI-1350, E1.1 of `docs/VENDOR_SIGNUP_PROCESS.md` §5; decisions 5
  * and 16 in §2). The thing Managed licenses are sold on: one bill, one term, one Stripe
  * customer. One row per vendor today, created at claim approval by the seat-grant batch
@@ -7180,6 +7248,8 @@ export const schema = {
   syncServicePairContests,
   // AECI-2192.
   syncServiceVetoObjections,
+  // AECI-2449.
+  integrationMoveRequests,
   vendorSuspensions,
   vendorAbuseCostEntries,
   vendorTerminationRefunds,

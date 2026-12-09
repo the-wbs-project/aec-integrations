@@ -2,6 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 
 import {
+  CreateIntegrationMoveRequestSchema,
   FileVetoObjectionSchema,
   REMOVAL_ELECTION_FIELDS,
   REMOVAL_REASON_LABELS,
@@ -32,6 +33,10 @@ import type {
   ContestAnchorKind,
   RetireIntegrationResponse,
   IntegrationMoveCheckResponse,
+  CreateIntegrationMoveRequest,
+  IntegrationMoveRequestResponse,
+  ListVendorIntegrationMoveRequestsResponse,
+  VendorIntegrationMoveRequest,
   IntegrationMoveOutcomeItem,
   IntegrationMoveProduct,
   MoveIntegrationRequest,
@@ -824,6 +829,8 @@ export class PreviewVendorApi extends VendorApi {
   private nextCreateSeq = 0;
   private nextProductSeq = 0;
   private productRequests: VendorProductRequest[] = clone([...VENDOR_PRODUCT_REQUESTS_FIXTURE]);
+  /** AECI-2449: starts empty, as a vendor that has not asked AECi to move anything. */
+  private moveRequests: VendorIntegrationMoveRequest[] = [];
   private nextRequestSeq = 0;
   private checklistState: ChecklistFixtureState = NOTHING_CHECKED;
 
@@ -3086,6 +3093,83 @@ export class PreviewVendorApi extends VendorApi {
     proposal?: { from_product_id: string; to_product_id: string },
   ): Promise<IntegrationMoveCheckResponse> {
     return this.previewMoveCheck(integrationId, proposal);
+  }
+
+  /** The vendor's move requests (AECI-2449), newest first. */
+  override async listMoveRequests(): Promise<ListVendorIntegrationMoveRequestsResponse> {
+    return { requests: clone(this.moveRequests) };
+  }
+
+  /** The request, fixture-side: the schema, the lane refusals and the open-request `409`
+   *  the handler applies (§4.9.8). */
+  override async createMoveRequest(
+    integrationId: string,
+    body: CreateIntegrationMoveRequest,
+  ): Promise<IntegrationMoveRequestResponse> {
+    const parsed = CreateIntegrationMoveRequestSchema.safeParse(body);
+    if (!parsed.success) throw apiError(400, 'VALIDATION_FAILED', 'Check the body');
+    const check = this.previewMoveCheck(integrationId, parsed.data);
+    if (check.lane === 5) {
+      const code =
+        check.reason === 'retired'
+          ? 'INTEGRATION_RETIRED'
+          : check.reason === 'duplicate'
+            ? 'INTEGRATION_MOVE_DUPLICATE'
+            : 'INTEGRATION_VETOED';
+      throw apiError(409, code, 'This move cannot go ahead.', { details: check });
+    }
+    if (
+      check.reason !== 'company_change' &&
+      check.reason !== 'connector_delivered' &&
+      check.reason !== 'not_owner'
+    ) {
+      throw apiError(409, 'INTEGRATION_MOVE_NOT_NEEDED', 'You can move it yourself.', {
+        details: check,
+      });
+    }
+    const existing = this.moveRequests.find(
+      (r) => r.status === 'open' && r.integration_id === integrationId,
+    );
+    if (existing) {
+      throw apiError(409, 'INTEGRATION_MOVE_REQUEST_EXISTS', 'Already asked', {
+        details: { request_id: existing.id },
+      });
+    }
+    const row = this.moveRow(integrationId)!;
+    const from = parsed.data.from_product_id === row.a.id ? row.a : row.b;
+    const unchanged = from === row.a ? row.b : row.a;
+    const now = '2026-12-08T12:00:00.000Z';
+    const request: VendorIntegrationMoveRequest = {
+      id: `00000000-0000-4000-8000-${String(920000000000 + this.nextRequestSeq++)}`,
+      integration_id: integrationId,
+      anchor: row.anchor,
+      integration_name: null,
+      from_product: from,
+      to_product: check.status.to_product,
+      unchanged_product: unchanged,
+      reason_code: check.reason,
+      note: parsed.data.note ?? null,
+      status: 'open',
+      decision_reason: null,
+      decided_at: null,
+      pair_path: null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.moveRequests = [request, ...this.moveRequests];
+    return { request: clone(request) };
+  }
+
+  /** The withdraw, fixture-side: `404` for an unknown id, `409` once it is not open. */
+  override async withdrawMoveRequest(requestId: string): Promise<IntegrationMoveRequestResponse> {
+    const request = this.moveRequests.find((r) => r.id === requestId);
+    if (!request) throw apiError(404, 'NOT_FOUND', 'Request not found');
+    if (request.status !== 'open') {
+      throw apiError(409, 'INTEGRATION_MOVE_REQUEST_NOT_OPEN', 'No longer open');
+    }
+    request.status = 'withdrawn';
+    request.updated_at = '2026-12-08T12:00:00.000Z';
+    return { request: clone(request) };
   }
 
   /** The move write: the lane refusals carry the re-read check, as the server's do. */

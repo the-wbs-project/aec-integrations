@@ -527,11 +527,11 @@ export const NOTIFICATIONS = {
     audience: 'operator',
     trigger: {
       kind: 'route',
-      ref: 'POST /api/vendor/integrations/:id/contests (routes/vendor-contests.ts); since AECI-2042 also POST /api/vendor/integrations/:id/pair-contests (routes/vendor-pair-contests.ts); since AECI-2192 also POST /api/vendor/vetoes/:id/objections (routes/vendor-sync-service-vetoes.ts)',
+      ref: 'POST /api/vendor/integrations/:id/contests (routes/vendor-contests.ts); since AECI-2042 also POST /api/vendor/integrations/:id/pair-contests (routes/vendor-pair-contests.ts); since AECI-2192 also POST /api/vendor/vetoes/:id/objections (routes/vendor-sync-service-vetoes.ts); since AECI-2449 also POST /api/vendor/integrations/:id/move-requests (routes/vendor-integration-move-requests.ts)',
     },
     envRule: 'any-tier',
     dedupe:
-      'None. Sent only when the contest or Sync Service pair report routes to AECi, and on every objection to a removal (which always routes to AECi).',
+      'None. Sent only when the contest or Sync Service pair report routes to AECi, on every objection to a removal (which always routes to AECi), and on every move request (AECI-2449, which always routes to AECi).',
     ledger: ['notification_sends'],
     optOut: 'none',
     pausable: true,
@@ -1513,6 +1513,58 @@ export const NOTIFICATIONS = {
     summary:
       'Tells the vendors of the product left, the product joined and the unchanged product that an integration moved to another product, and what of theirs was kept or cleared.',
     note: '`metadata.kind` is `integration_move`. The owner is never told of its own move. The portal feed renders it as kind `integration_move` since AECI-2453. Not pausable: a portal row, not email.',
+  },
+  'portal-move-request-submitted': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'POST /api/vendor/integrations/:id/move-requests (routes/vendor-integration-move-requests.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe:
+      'One row per request, in the submit batch, only on a `not_owner` request on a claimed row.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.8',
+    summary:
+      'Tells the owner of a claimed integration that another company asked AEC Integrations to move it to another product.',
+    note: '`metadata.kind` is `integration_move_request`, event `submitted`. It names the two products and the asking company, never the note. Not pausable: a portal row, not email.',
+  },
+  'portal-move-request-moved': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'The AECi decision on a move request (AECI-2452), through moveRequestDecisionNotice (lib/integration-move-requests.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe: 'One row per decision, in the decision batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.8',
+    summary:
+      'Tells the company that asked that AEC Integrations moved the integration to the product it named.',
+    note: '`metadata.kind` is `integration_move_request`, event `moved`. Defined by AECI-2449; AECI-2452 sends it. Not pausable: a portal row, not email.',
+  },
+  'portal-move-request-declined': {
+    channel: 'portal',
+    audience: 'external',
+    trigger: {
+      kind: 'route',
+      ref: 'The AECi decision on a move request (AECI-2452), through moveRequestDecisionNotice (lib/integration-move-requests.ts)',
+    },
+    envRule: 'any-tier',
+    dedupe: 'One row per decision, in the decision batch.',
+    ledger: ['audit_log'],
+    optOut: 'none',
+    pausable: false,
+    doc: 'docs/STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.8',
+    summary:
+      'Tells the company that asked that AEC Integrations declined its move request, with the reason.',
+    note: '`metadata.kind` is `integration_move_request`, event `declined`. Carries the decline reason, never an internal note. Defined by AECI-2449; AECI-2452 sends it. Not pausable: a portal row, not email.',
   },
   'portal-integration-create': {
     channel: 'portal',

@@ -945,6 +945,39 @@ describe('VendorNotificationsList', () => {
     expect(body).not.toMatch(/attestation|endpoint|pair key/i);
   });
 
+  it('titles and explains a move request and AECi’s answer (AECI-2449 / §4.9.8)', async () => {
+    const product = (id: string, name: string) => ({ id, name, slug: name.toLowerCase() });
+    const notice = (n: number, event: 'submitted' | 'moved' | 'declined') => ({
+      kind: 'integration_move_request' as const,
+      id: `00000000-0000-4000-8000-00000000c5a${n}`,
+      event,
+      request_id: '00000000-0000-4000-8000-00000000c5b1',
+      integration_id: '00000000-0000-4000-8000-00000000c5b2',
+      integration_name: 'Summit ↔ Procore',
+      from_product: product('p1', 'Procore Project Financials'),
+      to_product: product('p2', 'Procore'),
+      requester_name: event === 'submitted' ? 'Sage' : null,
+      reason: event === 'declined' ? 'The module is the right product.' : null,
+      pair_path: '/products/procore-pf/integrations/sage',
+      created_at: `2026-12-0${n}T12:00:00.000Z`,
+    });
+    getNotifications.mockResolvedValue({
+      notifications: [notice(3, 'declined'), notice(2, 'moved'), notice(1, 'submitted')],
+    });
+    const body = text(await create());
+    expect(body).toContain(
+      'Sage asked AEC Integrations to move an integration you own from Procore Project Financials to Procore',
+    );
+    expect(body).toContain(
+      'AEC Integrations moved the integration you asked about from Procore Project Financials to Procore',
+    );
+    expect(body).toContain(
+      'AEC Integrations did not move the integration you asked about from Procore Project Financials to Procore',
+    );
+    expect(body).toContain('Reason: The module is the right product.');
+    expect(body).not.toMatch(/attestation|endpoint|pair key|lane/i);
+  });
+
   it('titles and explains an integration another vendor added (AECI-1011 / AECI-1023)', async () => {
     getNotifications.mockResolvedValue({
       notifications: [

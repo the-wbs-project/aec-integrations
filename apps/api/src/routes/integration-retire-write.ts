@@ -70,6 +70,7 @@ import {
   type openContestsOn,
   type RetireNotificationMetadata,
 } from '../lib/integration-retire';
+import { retireMoveRequestCloses, type MoveRequestRow } from '../lib/integration-move-requests';
 import { publicSiteBase } from '../lib/public-urls';
 import { integrationCountRecomputeStmt } from '../lib/recompute-counts';
 import { taxonomyCountRecomputeStmts } from '../lib/taxonomy-counts';
@@ -110,6 +111,9 @@ export interface RetireBatchInput {
   /** The open private row threads on the row's claims, from `openThreadsOnAnchor`
    *  (a retire, AECI-1536). Empty on a restore: a restore reopens none (§15.10). */
   threads: readonly OpenThread[];
+  /** The open move requests on the row, from `openMoveRequestsOn` (a retire,
+   *  AECI-2449, §4.9.8). Each closes `closed` in the retire batch. Empty on a restore. */
+  moveRequests: readonly MoveRequestRow[];
   /** The acting vendor (the owner), or `null` for an admin. A contest it filed
    *  itself gets no closed-by-retire notice. */
   actingVendorId: string | null;
@@ -240,7 +244,14 @@ export function buildRetireBatch(db: Db, input: RetireBatchInput): RetireBatch {
   // AECI-1536: and every open thread on the row's claims closes `retired` (§15.10).
   const threadCloses = retireThreadCloses(db, input, integrationId);
   stmts.push(...threadCloses.stmts);
-  const audits: AuditLogEntry[] = [...closes.audits, ...threadCloses.audits];
+  // AECI-2449 (§4.9.8): and every open move request on it closes `closed`.
+  const requestCloses = retireRequestCloses(db, input, integrationId);
+  stmts.push(...requestCloses.stmts);
+  const audits: AuditLogEntry[] = [
+    ...closes.audits,
+    ...threadCloses.audits,
+    ...requestCloses.audits,
+  ];
 
   audits.unshift(integrationAudit, ...notices);
   stmts.push(auditInsert(db, integrationAudit), ...notices.map((n) => auditInsert(db, n)));
@@ -411,6 +422,43 @@ function retireThreadCloses(
 /** The token `retireRaceSentinel` raises, so `isRetireRaceError` matches a thread race. */
 const RETIRE_RACE_TOKEN = 'integration-retire-race';
 
+/**
+ * The move request closes a retire writes (AECI-2449, `STAGE_2_VENDOR_PORTAL_SPEC.md`
+ * §4.9.8), beside the contest and thread closes and with the same guards: per request a
+ * guarded UPDATE to `closed` with its sentinel, its transition and its
+ * `integration.move_request.closed` audit row, then a sentinel that no request on the row
+ * is still open. Both raise the retire's race token. Restore writes nothing: a closed
+ * request never reopens.
+ */
+function retireRequestCloses(
+  db: Db,
+  input: Pick<
+    RetireBatchInput,
+    | 'mode'
+    | 'now'
+    | 'actor'
+    | 'source'
+    | 'moveRequests'
+    | 'retiredBy'
+    | 'owner'
+    | 'ownerPlan'
+    | 'causeProductPlan'
+  >,
+  anchorId: string,
+): { stmts: BatchStmt[]; audits: AuditLogEntry[] } {
+  if (input.mode !== 'retire') return { stmts: [], audits: [] };
+  return retireMoveRequestCloses(db, {
+    requests: input.moveRequests,
+    integrationId: anchorId,
+    now: input.now,
+    actor: input.actor,
+    source: input.source,
+    retiredBy: input.retiredBy,
+    stamp: ownerStamp(input),
+    token: RETIRE_RACE_TOKEN,
+  });
+}
+
 type EvidencedPairRow = typeof connectorEvidencedPairs.$inferSelect;
 
 /** {@link RetireBatchInput} for a `connector_evidenced_pairs` row (AECI-1091). The
@@ -489,7 +537,14 @@ export function buildPairRetireBatch(db: Db, input: PairRetireBatchInput): Retir
     rowName: pair.name,
   });
   const threadCloses = retireThreadCloses(db, input, pairId);
-  const audits = [pairAudit, ...notices, ...closes.audits, ...threadCloses.audits];
+  const requestCloses = retireRequestCloses(db, input, pairId);
+  const audits = [
+    pairAudit,
+    ...notices,
+    ...closes.audits,
+    ...threadCloses.audits,
+    ...requestCloses.audits,
+  ];
 
   const productIds = [...new Set([pair.productAId, pair.productBId, pair.connectorProductId])];
   const stmts: BatchStmt[] = [
@@ -513,6 +568,8 @@ export function buildPairRetireBatch(db: Db, input: PairRetireBatchInput): Retir
     // connector-powered, so §15.2 opens no thread on it, and a move in from
     // `integrations` closes its threads `not_attestable`. Usually a no-op.
     ...threadCloses.stmts,
+    // AECI-2449: the open move requests on the pair, as on `integrations`.
+    ...requestCloses.stmts,
     auditInsert(db, pairAudit),
     ...notices.map((entry) => auditInsert(db, entry)),
     // Last: all three counts, over the pair as this batch leaves it.

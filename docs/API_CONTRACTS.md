@@ -332,6 +332,9 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `INTEGRATION_MOVE_NEEDS_AECI` | 409 | AECI-2448 (§6.14): the move changes the company on a direct row and the leaving company has a live confirmation, an open contest or an open thread on it (lane 3). `details` is the new status check. Nothing is written |
 | `INTEGRATION_MOVE_OUTCOME_CHANGED` | 409 | AECI-2448 (§6.14): the move's body said lane 1 and the status check now says lane 2. `details` is the new status check. Nothing is written |
 | `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | AECI-2448 (§6.14): the move swaps a pair's A and B order, and one data object holds both one-way flows and a two-way one, so no direction is free to rotate through. Nothing is written |
+| `INTEGRATION_MOVE_NOT_NEEDED` | 409 | AECI-2449 (§6.14): `POST /api/vendor/integrations/:id/move-requests` when the caller can make the move itself (lane 1 or 2). `details` is the status check. Nothing is written |
+| `INTEGRATION_MOVE_REQUEST_EXISTS` | 409 | AECI-2449 (§6.14): the vendor already has an open move request on the row. Nothing is written |
+| `INTEGRATION_MOVE_REQUEST_NOT_OPEN` | 409 | AECI-2449 (§6.14): `POST /api/vendor/move-requests/:id/withdraw` on a request that is no longer open. Nothing is written |
 | `INTEGRATION_RETIRED_BY_AECI` | 403 | `POST /api/vendor/integrations/:id/restore` on a row an AECi admin retired (`retired_by = 'aeci'`). Only an admin restores an admin retire (AECI-1046, ruled 2026-09-22). Nothing is written |
 | `INTEGRATION_RETIRED_BY_OWNER` | 409 | `POST /api/admin/integrations/:id/restore` on a row its owner retired (`retired_by = 'owner'`, or NULL on a retire from before migration 0046). The owner controls its own retire, so the admin restore never undoes it (AECI-1046) |
 | `INTEGRATION_NOT_VENDOR_HELD` | 409 | `POST /api/admin/integrations/:id/retire` or `/restore` on an AECi-held row (not claimed and `origin = 'aeci'`). Promote, the review app and the retraction tools own that row, and a retire here would hide a row the next promote still writes (AECI-1046) |
@@ -12224,6 +12227,51 @@ export const MoveIntegrationResponseSchema = z.object({
 
 **After commit.** The by-id Algolia sync of the row, the three products, the connector and the owner, behind `dispatchHook`. Purge both `pair:` tags, `product:` for the three products, the connector on a delivered row and each module's platform and siblings (`extensionHostSlugs`), `vendor:{owner}`, `index:products`, `taxonomy` and `sitemap` (which marks the sitemap dirty). Both pair URLs and the product URLs are queued for re-crawl when `vendorRecrawlEnabled`. The ownership record is re-sent, reason `vendor_edit`, for every owned vendor of the new pair, the owner's `deliveredPairs[]` included, and every owned vendor of the product left.
 
+#### Move request — `POST /api/vendor/integrations/:id/move-requests`, `POST /api/vendor/move-requests/:id/withdraw`, `GET /api/vendor/move-requests`
+
+AECI-2449 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8). The request to AECi for a move the caller cannot make itself. Zod in `packages/shared/src/api/integration-move-requests.ts`, handlers in `apps/api/src/routes/vendor-integration-move-requests.ts`, statements in `apps/api/src/lib/integration-move-requests.ts`, table `DATABASE_SCHEMA.md` §8.1f. AECI-2452 decides requests.
+
+| Method | Path | Gate | Success |
+|---|---|---|---|
+| `POST` | `/api/vendor/integrations/:id/move-requests` | seat, `rateLimit('write')` | `201 { request }` |
+| `POST` | `/api/vendor/move-requests/:id/withdraw` | seat, `rateLimit('write')`, the caller's own request | `200 { request }` |
+| `GET` | `/api/vendor/move-requests` | seat, never rate-limited | `200 { requests }`, newest first, at most 100 |
+
+```typescript
+export const CreateIntegrationMoveRequestSchema = z
+  .object({
+    from_product_id: z.string().uuid(),
+    to_product_id: z.string().uuid(),
+    note: z.string().trim().max(2000).optional(), // blank is dropped
+  })
+  .strict();
+```
+
+`:id` is the row id or the pair anchor, as on the move. `reason_code` is never in the body. It comes from the status check: lane 3 is `company_change`, lane 4 is `not_owner` or `connector_delivered`.
+
+**Refusals, in order.** Nothing is written for any of them.
+
+| Refusal | Status | When |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | A malformed body or id, or an unknown key such as `reason_code`. Then the pre-check's `400` |
+| `NOT_FOUND` | 404 | The pre-check's `404`s |
+| `INTEGRATION_RETIRED`, `INTEGRATION_VETOED`, `INTEGRATION_MOVE_DUPLICATE` | 409 | Lane 5, with the move's own code |
+| `INTEGRATION_MOVE_NOT_NEEDED` | 409 | Lane 1 or 2: the caller can make the move. `details` is the status check. A Sync Service owner that no longer lists its connector as a Sync Service is accepted as `connector_delivered`, because the move refuses it with `INTEGRATION_CONNECTOR_POWERED` |
+| `INTEGRATION_MOVE_REQUEST_EXISTS` | 409 | The vendor already has an open request on the row. `details.request_id` names it |
+| `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A sentinel aborted the batch and the re-run check still allows the request |
+
+**One batch.** The `correction_request` workflow instance, the insert, a sentinel that the row still exists and is neither retired nor vetoed, the `open` transition, the `integration.move_request.submitted` audit row (`after_state.has_note`, never the note), and on a `not_owner` request on a claimed row one `notification.sent` row to the owner (`portal-move-request-submitted`). The notice names the two products and the asking company, never the note.
+
+**Withdraw.** Another vendor's request or an unknown id is `404`. A request that is not `open` is `409 INTEGRATION_MOVE_REQUEST_NOT_OPEN`. One batch: the guarded UPDATE `WHERE status = 'open'`, its `changes()` sentinel, the `cancelled` transition and the `integration.move_request.withdrawn` audit row. No notice.
+
+**A retire closes open requests.** The vendor retire, the pair retire and the AECi retire set each open request on the row to `closed` in the retire batch, with `integration.move_request.closed` and the `cancelled` transition.
+
+**After commit.** The audit forward. A submit also sends the `contest-submitted-alert` email to `SUPPORT_EMAIL`, as an AECi-routed contest does (§11b.8). Nothing public changes, so neither write purges a tag.
+
+**In the feed.** `GET /api/vendor/notifications` maps the notices to `VendorIntegrationMoveRequestNotificationSchema`: `kind: 'integration_move_request'`, `event` (`submitted`, `moved` or `declined`), `request_id`, `integration_id`, `integration_name`, `from_product`, `to_product`, `requester_name` (on `submitted` only), `reason` (on `declined` only) and `pair_path`. The `moved` and `declined` notices are registered here and sent by AECI-2452.
+
+**The list.** Each `VendorIntegrationMoveRequestSchema` carries `id`, `integration_id`, `anchor`, `integration_name`, `from_product`, `to_product`, `unchanged_product`, `reason_code`, `note`, `status`, `decision_reason`, `decided_at`, `pair_path`, `created_at` and `updated_at`.
+
 #### A Sync Service adds its own pair — `POST /api/vendor/sync-service-pairs`
 
 AECI-2040 (rulings 7 and 11 on AECI-2035, 2026-11-24; `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.7.7). A sibling of the vendor create above, which keeps its contract: its `.strict()` body still refuses a connector. Zod in `packages/shared/src/api/sync-service-pair-create.ts`, handler in `apps/api/src/routes/vendor-sync-service-pair-create.ts`, refusals and sentinels in `apps/api/src/lib/sync-service-pair-create.ts`, the twin guard in `apps/api/src/lib/integration-twins.ts` (`findSyncServicePairBlock`).
@@ -12411,7 +12459,7 @@ export const RetireIntegrationResponseSchema = z.object({
 
 **Order: row → ownership → claimed → state.** The row is looked up in `integrations`, then in `connector_evidenced_pairs` (AECI-1091). The ownership answers are the claim route's (`404`, `403 INTEGRATION_NOT_OWNER`, `409 INTEGRATION_OWNER_UNKNOWN`); on a pair the two endpoints are `product_a_id` and `product_b_id`. Then `409 INTEGRATION_NOT_CLAIMED`, and the idempotency refusals `409 INTEGRATION_RETIRED` (retire) and `409 INTEGRATION_NOT_RETIRED` (restore). Since AECI-1046 a restore of a row an AECi admin retired answers `403 INTEGRATION_RETIRED_BY_AECI`. A refusal writes nothing.
 
-**One batch.** The guarded `UPDATE integrations SET retired_at, retired_by, updated_at WHERE retired_at IS [NOT] NULL AND claimed_at IS NOT NULL AND built_by_vendor_id = <caller>` (restore adds `AND (retired_by IS NULL OR retired_by = 'owner')`; retire writes `retired_by = 'owner'`, restore clears it), a race sentinel right after it; on retire, every open contest on the row closed as `withdrawn` (its own guarded UPDATE and sentinel, the workflow instance moved to `withdrawn` / `cancelled`, a `workflow_transitions` row with reason `integration retired`, an `integration.contest.withdrawn` audit row, and a `notification.sent` row to the submitter vendor with `metadata.kind: 'contest'`, `event: 'closed_by_retire'`) and a final sentinel that no open contest remains; then the `integration.retired` / `integration.restored` audit row and one `notification.sent` row (`metadata.kind: 'integration_retire'`, `event: 'retired' | 'restored'`) per vendor of either endpoint other than the owner; last, both endpoints' `products.integration_count` recomputed over the row as the batch leaves it (derived writes, no audit row). Restore reopens no contest. A lost race writes nothing and re-derives the refusal, or answers `409 INTEGRATION_CHANGED_WHILE_SAVING` when none applies.
+**One batch.** The guarded `UPDATE integrations SET retired_at, retired_by, updated_at WHERE retired_at IS [NOT] NULL AND claimed_at IS NOT NULL AND built_by_vendor_id = <caller>` (restore adds `AND (retired_by IS NULL OR retired_by = 'owner')`; retire writes `retired_by = 'owner'`, restore clears it), a race sentinel right after it; on retire, every open contest on the row closed as `withdrawn` (its own guarded UPDATE and sentinel, the workflow instance moved to `withdrawn` / `cancelled`, a `workflow_transitions` row with reason `integration retired`, an `integration.contest.withdrawn` audit row, and a `notification.sent` row to the submitter vendor with `metadata.kind: 'contest'`, `event: 'closed_by_retire'`) and a final sentinel that no open contest remains; on retire, every open move request on the row set to `closed` (AECI-2449: guarded UPDATE, sentinel, workflow to `closed` / `cancelled`, transition, `integration.move_request.closed`, no notice) and a sentinel that none remains open; then the `integration.retired` / `integration.restored` audit row and one `notification.sent` row (`metadata.kind: 'integration_retire'`, `event: 'retired' | 'restored'`) per vendor of either endpoint other than the owner; last, both endpoints' `products.integration_count` recomputed over the row as the batch leaves it (derived writes, no audit row). Restore reopens no contest. A lost race writes nothing and re-derives the refusal, or answers `409 INTEGRATION_CHANGED_WHILE_SAVING` when none applies.
 
 **After commit:** a by-id Algolia sync of the integration (a retire deletes its record, a restore re-adds it), both products, the owner vendor and every vendor of either product (the vendor count is reach, AECI-1897) (`trigger:vendor` on `aeci.algolia.sync`), behind promote's `dispatchHook` watchdog, with each failed entity logged as `aeci.api.vendor.retire_algolia_sync_failed`; then purge `pair:{a}__{b}`, both `product:` tags, `vendor:{ownerSlug}`, `index:products` and `taxonomy` through the queue, mark the sitemap dirty (AECI-1505), and queue the pair and both product URLs for re-crawl so a crawler sees the pair page go `noindex`. The home stats are left to their daily cron.
 

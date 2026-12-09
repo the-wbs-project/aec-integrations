@@ -4233,6 +4233,72 @@ export function sendVetoObjectionSubmittedNotification(
   });
 }
 
+/** Why a move request needs AECi, as the operator reads it (§4.9.4 rows 5 to 7). */
+const MOVE_REQUEST_REASON_TEXT: Record<
+  'company_change' | 'connector_delivered' | 'not_owner',
+  string
+> = {
+  company_change:
+    'The move changes the company on the integration, and that company has confirmed data, filed a request or started a conversation on it',
+  connector_delivered:
+    'A connector that is not a Sync Service delivers this integration, so its owner cannot move it',
+  not_owner: 'The company asking makes one of the products but does not own the integration',
+};
+
+/**
+ * Operator alert: a vendor asked AECi to move an integration to another product
+ * (AECI-2449, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8). Same template id, inbox and timing
+ * as {@link sendContestSubmittedNotification} (§11b.8): after the batch commits, through
+ * `ctx.waitUntil`, never changing the `201`. A request always routes to AECi. The CTA
+ * opens `/admin/requests`, where the move request section decides it (AECI-2452).
+ */
+export function sendMoveRequestSubmittedNotification(
+  c: EmailContext,
+  opts: {
+    requestId: string;
+    integrationName: string;
+    fromProductName: string;
+    toProductName: string;
+    unchangedProductName: string;
+    requesterVendorName: string;
+    reasonCode: keyof typeof MOVE_REQUEST_REASON_TEXT;
+    note: string | null;
+    pairSlugs: readonly [string, string] | null;
+  },
+): Promise<EmailOutcome> {
+  const base = siteUrl(c.env);
+  const host = environmentHost(c.env);
+  const subject = `[AECi] Move request: ${opts.integrationName}`;
+  const intro = `${opts.requesterVendorName} asks AECi to move ${opts.integrationName} from ${opts.fromProductName} to ${opts.toProductName}. AECi decides it.`;
+  const introHtml = `${escapeHtml(opts.requesterVendorName)} asks AECi to move <strong>${escapeHtml(opts.integrationName)}</strong> from ${escapeHtml(opts.fromProductName)} to ${escapeHtml(opts.toProductName)}. AECi decides it.`;
+  const rows: Array<[string, string]> = [
+    ['Integration', opts.integrationName],
+    ['Product to replace', opts.fromProductName],
+    ['New product', opts.toProductName],
+    ['Other product', opts.unchangedProductName],
+    ['Asked by', opts.requesterVendorName],
+    ['Why AECi decides', MOVE_REQUEST_REASON_TEXT[opts.reasonCode]],
+    ['Note', opts.note ?? 'none'],
+    ['Request id', opts.requestId],
+  ];
+  if (host) rows.push(['Environment', host]);
+  const pair = opts.pairSlugs ? pairUrl(c.env, opts.pairSlugs[0], opts.pairSlugs[1]) : null;
+  const shared = (link: LinkTagger) => ({
+    preheader: intro,
+    heading: subject.replace('[AECi] ', ''),
+    table: pair ? [...rows, ['Pair page', link(pair)] as const] : rows,
+    ...(base
+      ? { cta: { label: 'Open the request queue', url: link(`${base}/admin/requests`) } }
+      : {}),
+  });
+  return sendTransactionalEmail(c, {
+    to: c.env.SUPPORT_EMAIL ?? '',
+    template: 'contest-submitted-alert',
+    subject,
+    render: (link) => houseBody(shared(link), [intro], [introHtml]),
+  });
+}
+
 /**
  * Tell the support inbox a seat asked AECi to look at a private row thread
  * (AECI-1535, `STAGE_2_ATTESTATIONS_SPEC.md` §15.3). Modelled on

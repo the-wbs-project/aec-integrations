@@ -20,6 +20,7 @@ import {
   isHttpsUrl,
   type VendorAeciOverrideNotification,
   type VendorIntegrationMoveNotification,
+  type VendorIntegrationMoveRequestNotification,
   type VendorNotification,
   type VendorProductRequestNotification,
   type VendorPairRightNotification,
@@ -459,6 +460,10 @@ export class VendorNotificationsList {
         notification.integration_name,
       ].filter((part): part is string => !!part);
     }
+    // AECI-2449: a move request names the integration. The title names the products.
+    if (notification.kind === 'integration_move_request') {
+      return [notification.integration_name].filter((part): part is string => !!part);
+    }
     // AECI-1180: a review row names the product and quotes the headline. A
     // reply-decision row names the product; its reason is the note.
     if (notification.kind === 'review') {
@@ -707,6 +712,7 @@ function titleOf(notification: VendorNotification): string {
   if (notification.kind === 'product_request') return productRequestTitle(notification);
   if (notification.kind === 'pair_right') return pairRightTitle(notification);
   if (notification.kind === 'integration_move') return moveTitle(notification);
+  if (notification.kind === 'integration_move_request') return moveRequestTitle(notification);
   return contestNotificationTitle(notification);
 }
 
@@ -728,6 +734,40 @@ function moveTitle(notification: VendorIntegrationMoveNotification): string {
       return $localize`:@@vendor.move.notify.joined:An integration moved onto ${to}:to:, from ${from}:from:`;
     case 'unchanged':
       return $localize`:@@vendor.move.notify.unchanged:An integration with ${unchanged}:unchanged: moved from ${from}:from: to ${to}:to:`;
+  }
+}
+
+/**
+ * The title of a move request notice (AECI-2449, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8).
+ * `submitted` reaches the owner when another company asks. `moved` and `declined`
+ * reach the company that asked.
+ */
+function moveRequestTitle(notification: VendorIntegrationMoveRequestNotification): string {
+  const from = notification.from_product.name;
+  const to = notification.to_product.name;
+  switch (notification.event) {
+    case 'submitted': {
+      const who =
+        notification.requester_name ??
+        $localize`:@@vendor.moveRequest.notify.someone:Another company`;
+      return $localize`:@@vendor.moveRequest.notify.submitted:${who}:company: asked AEC Integrations to move an integration you own from ${from}:from: to ${to}:to:`;
+    }
+    case 'moved':
+      return $localize`:@@vendor.moveRequest.notify.moved:AEC Integrations moved the integration you asked about from ${from}:from: to ${to}:to:`;
+    case 'declined':
+      return $localize`:@@vendor.moveRequest.notify.declined:AEC Integrations did not move the integration you asked about from ${from}:from: to ${to}:to:`;
+  }
+}
+
+/** The note under a move request notice. A decline carries AECi's reason. */
+function moveRequestNote(notification: VendorIntegrationMoveRequestNotification): string | null {
+  switch (notification.event) {
+    case 'submitted':
+      return $localize`:@@vendor.moveRequest.notify.submitted.note:AEC Integrations decides it and tells you if it moves.`;
+    case 'moved':
+      return $localize`:@@vendor.moveRequest.notify.moved.note:Its old page address sends readers to the new page.`;
+    case 'declined':
+      return notification.reason ? reasonSentence(notification.reason) : null;
   }
 }
 
@@ -905,6 +945,8 @@ function noteOf(
       return pairRightNote(notification);
     case 'integration_move':
       return moveNote(notification);
+    case 'integration_move_request':
+      return moveRequestNote(notification);
   }
 }
 

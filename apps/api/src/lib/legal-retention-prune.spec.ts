@@ -34,6 +34,7 @@ import {
   connectorStubs,
   dmcaNotices,
   integrationFieldChallenges,
+  integrationMoveRequests,
   integrations,
   licenseGrants,
   licenses,
@@ -2202,6 +2203,15 @@ describe('a vendor hold keeps Sync Service records for every party (AECI-2191, r
       name: 'Thing',
       maker: 'Maker',
     });
+    // AECI-2449: a move request A sent about the pair, naming B's product as the old one.
+    await t.db.insert(integrationMoveRequests).values({
+      id: 'mr-1',
+      integrationId: 'i-ss',
+      vendorId: 'v-a',
+      fromProductId: 'p-b',
+      toProductId: 'p-a',
+      reasonCode: 'not_owner',
+    });
     await t.db.insert(dmcaNotices).values({
       id: 'dm-1',
       kind: 'notice',
@@ -2219,6 +2229,7 @@ describe('a vendor hold keeps Sync Service records for every party (AECI-2191, r
       ['al-review-update', 'review_update', 'ru-1'],
       ['al-version', 'product_version', 'ver-1'],
       ['al-product-request', 'product_request', 'pr-1'],
+      ['al-move-request', 'integration_move_request', 'mr-1'],
       ['al-billing', 'billing_account', 'ba-v-b'],
       ['al-dmca', 'dmca_notice', 'dm-1'],
     ];

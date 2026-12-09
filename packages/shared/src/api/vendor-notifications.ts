@@ -8,6 +8,7 @@ import {
 } from './integration-retire';
 import { VendorIntegrationUpdateNotificationSchema } from './integration-edits';
 import { VendorIntegrationMoveNotificationSchema } from './integration-move';
+import { VendorIntegrationMoveRequestNotificationSchema } from './integration-move-requests';
 import { ContextDirectionSchema } from './integrations';
 import { ListingHideKindSchema } from './listing-hides';
 import { PRODUCT_REQUEST_OUTCOMES } from './product-requests';
@@ -525,6 +526,8 @@ export const VendorNotificationSchema = z.union([
   VendorPairRightNotificationSchema,
   // AECI-2453: an integration moved to another product (§4.9.7).
   VendorIntegrationMoveNotificationSchema,
+  // AECI-2449: a move request sent to AECi, and AECi's answer (§4.9.8).
+  VendorIntegrationMoveRequestNotificationSchema,
   VendorAttestationNotificationSchema,
 ]);
 export type VendorNotification = z.infer<typeof VendorNotificationSchema>;
@@ -536,7 +539,8 @@ export type VendorNotification = z.infer<typeof VendorNotificationSchema>;
  *  (`claim_added` since AECI-1153, `review` and `review_response` since
  *  AECI-1180, `aeci_override` since AECI-1159, `product_request` since AECI-1377,
  *  `thread_message` since AECI-1539, `thread_closed` since AECI-1548,
- *  `review_update` since AECI-1613, `integration_move` since AECI-2453). */
+ *  `review_update` since AECI-1613, `integration_move` since AECI-2453,
+ *  `integration_move_request` since AECI-2449). */
 export function isAttestationNotification(
   notification: VendorNotification,
 ): notification is VendorAttestationNotification {
@@ -555,7 +559,8 @@ export function isAttestationNotification(
     notification.kind !== 'thread_message' &&
     notification.kind !== 'thread_closed' &&
     notification.kind !== 'pair_right' &&
-    notification.kind !== 'integration_move'
+    notification.kind !== 'integration_move' &&
+    notification.kind !== 'integration_move_request'
   );
 }
 

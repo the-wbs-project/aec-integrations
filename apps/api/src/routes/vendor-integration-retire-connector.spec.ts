@@ -415,6 +415,7 @@ describe('owner retire on an evidenced pair (AECI-1091)', () => {
       pairSlugs: ['procore', 'sage-intacct'],
       contests: [],
       threads: [],
+      moveRequests: [],
     });
     // `retireRaceSentinel`, right after the guarded UPDATE, raises on `changes() = 0`,
     // so the audit row and the notifications roll back with it.
@@ -516,6 +517,7 @@ describe('contests on the pair (AECI-1091 over AECI-1092)', () => {
       pairSlugs: ['procore', 'sage-intacct'],
       contests: [],
       threads: [],
+      moveRequests: [],
     });
     await seedPairContest();
     await expect(t.db.batch(batch.stmts as never)).rejects.toThrow(/malformed JSON|retire-race/i);

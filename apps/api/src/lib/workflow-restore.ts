@@ -21,6 +21,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import {
   integrationFieldChallenges,
+  integrationMoveRequests,
   syncServicePairContests,
   workflowInstances,
 } from '../db/schema';
@@ -33,7 +34,8 @@ export type RestoredWorkflowKind =
   | 'contest'
   | 'protest'
   | 'pair-report'
-  | 'pair-protest';
+  | 'pair-protest'
+  | 'move-request';
 
 /** The deterministic id of a restored instance. Text, like every `uuidPk` value: nothing
  *  parses a workflow id as a UUID. */
@@ -133,6 +135,57 @@ export function pairContestWorkflowStmts(
         .update(syncServicePairContests)
         .set(which === 'report' ? { workflowId } : { protestWorkflowId: workflowId })
         .where(and(eq(syncServicePairContests.id, report.id), isNull(column))),
+    ],
+  };
+}
+
+/**
+ * {@link contestWorkflowStmts} for an integration move request (AECI-2449,
+ * `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8). The same rule on
+ * `integration_move_requests.workflow_id`: with the link gone (the retention prune
+ * deleted the instance), the instance is re-created under its deterministic id and
+ * relinked, before the transition that names it.
+ */
+export function moveRequestWorkflowStmts(
+  db: Db,
+  request: { id: string; workflowId: string | null },
+  now: string,
+  state?: { currentState: string; completedAt?: string; finalOutcome?: string },
+): { workflowId: string; stmts: BatchStmt[] } {
+  if (request.workflowId) {
+    return {
+      workflowId: request.workflowId,
+      stmts: state
+        ? [
+            db
+              .update(workflowInstances)
+              .set(state)
+              .where(eq(workflowInstances.id, request.workflowId)),
+          ]
+        : [],
+    };
+  }
+  const workflowId = restoredWorkflowId('move-request', request.id);
+  return {
+    workflowId,
+    stmts: [
+      db.insert(workflowInstances).values({
+        id: workflowId,
+        workflowType: 'correction_request',
+        entityId: request.id,
+        initiatedAt: now,
+        currentState: 'open',
+        ...state,
+      }),
+      db
+        .update(integrationMoveRequests)
+        .set({ workflowId })
+        .where(
+          and(
+            eq(integrationMoveRequests.id, request.id),
+            isNull(integrationMoveRequests.workflowId),
+          ),
+        ),
     ],
   };
 }

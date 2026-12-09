@@ -132,6 +132,15 @@ export const ApiErrorCode = {
   INTEGRATION_MOVE_NEEDS_AECI: 'INTEGRATION_MOVE_NEEDS_AECI',
   INTEGRATION_MOVE_OUTCOME_CHANGED: 'INTEGRATION_MOVE_OUTCOME_CHANGED',
   INTEGRATION_MOVE_FRAME_CONFLICT: 'INTEGRATION_MOVE_FRAME_CONFLICT',
+  // AECI-2449 the request to AECi (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8, `API_CONTRACTS.md`
+  // §6.14), all 409. `INTEGRATION_MOVE_NOT_NEEDED`: the status check says the caller can
+  // make the move itself (lane 1 or 2), with the check in `details`.
+  // `INTEGRATION_MOVE_REQUEST_EXISTS`: the vendor already has an open request on the row
+  // (the partial unique index). `INTEGRATION_MOVE_REQUEST_NOT_OPEN`: a withdraw of a
+  // request that is no longer open. Nothing is written for any of them.
+  INTEGRATION_MOVE_NOT_NEEDED: 'INTEGRATION_MOVE_NOT_NEEDED',
+  INTEGRATION_MOVE_REQUEST_EXISTS: 'INTEGRATION_MOVE_REQUEST_EXISTS',
+  INTEGRATION_MOVE_REQUEST_NOT_OPEN: 'INTEGRATION_MOVE_REQUEST_NOT_OPEN',
   // AECI-989: a seat revoke or ban lost a race with another seat write on the same
   // vendor (a double-click, or two seats removed at once), so the planned hand-back
   // or contest re-route no longer matches the seats left. Nothing was written.
