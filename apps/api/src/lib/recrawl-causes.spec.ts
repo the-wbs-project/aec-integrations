@@ -29,7 +29,7 @@ import type { Env } from '../env';
 import { makeTestDb, type TestDb } from '../test/d1';
 
 import { runIndexNowPipeline as drainIndexNowQueue } from '../test/indexnow-pipeline';
-import { enqueueIndexNowUrls } from './indexnow-queue';
+import { enqueueIndexNowUrls, INDEXNOW_QUEUE_MAX_AGE_DAYS } from './indexnow-queue';
 import {
   copyCausesToSubmissions,
   enqueueRecrawlCauses,
@@ -238,8 +238,8 @@ describe('the drain copies and sweeps causes', () => {
     expect((await submissionCauses()).map((c) => c.vendorId)).toEqual(['vendor-a']);
   });
 
-  it('the 7-day expiry sweeps the expired URLs causes and copies nothing', async () => {
-    const old = new Date(NOW.getTime() - 8 * 24 * 60 * 60 * 1_000);
+  it('the 9-day expiry sweeps the expired URLs causes and copies nothing', async () => {
+    const old = new Date(NOW.getTime() - (INDEXNOW_QUEUE_MAX_AGE_DAYS + 1) * 24 * 60 * 60 * 1_000);
     await produce([url('stale')], VENDOR_A, old);
 
     // A refused run, so the expiry is the only thing that removes rows.

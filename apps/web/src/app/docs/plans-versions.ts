@@ -33,6 +33,7 @@ export const PLANS_PAGE_RECORDED_ON: Readonly<Record<string, string>> = {
   '1.6': 'November 26, 2026',
   '1.7': 'December 7, 2026',
   '1.8': 'December 8, 2026',
+  '1.9': 'December 9, 2026',
 };
 
 /** One version's snapshot page: `/docs/vendors/plans/v<version>`. */

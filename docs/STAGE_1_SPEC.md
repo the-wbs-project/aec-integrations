@@ -1503,7 +1503,7 @@ This runs as part of the single write-event pipeline described in Section 20.5. 
 >   | 3 | A new pair page, a newly published trade page, or a material change to a vendor page | `pair.created`, `trade.published`, `vendor.updated` |
 >   | 4 | A change to an existing pair page, or any minor edit | `pair.updated`, `product.minor`, `vendor.minor` |
 >
-> - **Nothing ages a Google row out, and nothing must.** `indexnow_queue` drops rows past `INDEXNOW_QUEUE_MAX_AGE_DAYS` (7) because a missed ping is recoverable from the sitemap. A row silently dropped from the Google worklist is work no human ever saw. There is no staleness sweep here and there must not be one.
+> - **Nothing ages a Google row out, and nothing must.** `indexnow_queue` drops rows past `INDEXNOW_QUEUE_MAX_AGE_DAYS` (9) because a missed ping is recoverable from the sitemap. A row silently dropped from the Google worklist is work no human ever saw. There is no staleness sweep here and there must not be one.
 > - **Both queues gate on `INDEXNOW_KEY` AND `PUBLIC_SITE_URL`.** That reuse looks wrong for a table with nothing to do with IndexNow and is deliberate. The API Worker has no `ALLOW_INDEXING` var, that one lives on the SSR Worker, and `INDEXNOW_KEY` is provisioned only where `ALLOW_INDEXING="true"`. It is therefore the only available "this environment is public and indexable" signal inside this Worker. A second var expressing the same fact would mean five more wrangler blocks to keep in step.
 >
 > **The operator surface is `/admin/reindex`** (AECI-946, `ADMIN_PANEL_SPEC.md` §5.11), an Operations-group screen with a nav badge, over `GET /api/admin/reindex` and `DELETE /api/admin/reindex/:id`. Done **deletes** the row rather than flagging it, so an empty screen means genuinely nothing is pending. That delete emits one `audit_log` row, `action='reindex.cleared'`, in the same `db.batch`, attributed to the admin. See §26.1 for why the scheduled-deletion summary-row allowance does not reach it. Since AECI-1185 Done asks whether the operator requested indexing, and the DELETE requires `?outcome=requested|not_requested`. A `requested` clear also writes one `gsc_manual` row to `recrawl_submissions` with the row's causes, in the same batch, and the audit row carries `metadata.outcome` and `metadata.batchId`. A `not_requested` clear writes no submission row. Either is the operator's account of what they did, never evidence that Google indexed the page.
@@ -1584,7 +1584,8 @@ This runs as part of the single write-event pipeline described in Section 20.5. 
 >   promote that moves an existing product between categories queues no facet page; the sitemap covers it.
 > - **A URL IndexNow accepted in the last `INDEXNOW_RESEND_MIN_DAYS` (7) days is deferred, not sent.** It stays
 >   queued with its causes and goes out on the first drain after the window. The `aeci.indexnow.deferred`
->   gauge counts what is held.
+>   gauge counts what is held. The expiry is two days longer than the hold (AECI-2437), so a held
+>   row gets at least one daily send after its hold ends before the sweep can drop it.
 >
 > **The evidence that it is fixed is `aeci.indexnow.submit{outcome:ok}` going non-zero in
 > production** (`source:cron` until AECI-1476, `source:runner` since), not this paragraph. Three secondary guards ship with it: a bounded retry with backoff in the

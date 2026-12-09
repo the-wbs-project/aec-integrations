@@ -2324,7 +2324,7 @@ by design and the only evidence was a warn log nobody reads (AECI-826).
    healthy daily run (unless a day held more than 10,000 URLs, which leaves tier 4 behind). A number that climbs day over day confirms nothing is getting through.
    Subtract `aeci.indexnow.deferred` first (AECI-1130). Those rows are URLs IndexNow accepted
    in the last 7 days. They wait out the resend window on purpose and are not stranded.
-   `aeci.indexnow.expired` going non-zero means URLs have now been dropped unsent after seven
+   `aeci.indexnow.expired` going non-zero means URLs have now been dropped unsent after nine
    days — that is a real loss of announcement, though the sitemap still covers those pages.
 
 3. **Confirm the cron is alive at all.** A refused submission and an absent cron look

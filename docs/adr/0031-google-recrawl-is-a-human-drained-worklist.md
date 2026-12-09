@@ -99,7 +99,7 @@ the type level, so a new reason cannot ship untiered.
 
 ### 3. Nothing ages a row out
 
-`indexnow_queue` drops rows past `INDEXNOW_QUEUE_MAX_AGE_DAYS` (7), because a missed ping is
+`indexnow_queue` drops rows past `INDEXNOW_QUEUE_MAX_AGE_DAYS` (7, and 9 since AECI-2437), because a missed ping is
 recoverable: the sitemap covers the URL within days and dropping it decided nothing.
 
 **Here an aged-out row is work silently discarded that nobody ever saw.** There is no staleness

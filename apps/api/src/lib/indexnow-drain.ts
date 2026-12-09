@@ -146,7 +146,8 @@ export const INDEXNOW_BATCH_METRIC = 'aeci.indexnow.batch';
 export const INDEXNOW_PENDING_METRIC = 'aeci.indexnow.pending';
 
 /** URLs dropped by the staleness sweep. Non-zero is always a finding — it means
- *  the channel was down for a week. */
+ *  no accepted send reached the URL for nine days, so the channel was down, or the
+ *  daily send did not run, for that long. */
 export const INDEXNOW_EXPIRED_METRIC = 'aeci.indexnow.expired';
 
 /** URLs accepted by IndexNow in one run, one data point per tier, tagged

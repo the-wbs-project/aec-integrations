@@ -133,7 +133,7 @@ distinction real; see the Amendment.
   retention and the rule is written without that distinction; following it costs one statement
   and is wanted anyway, because a bug there silently drops URLs out of the only automated
   discovery channel we have.
-- **The buffer needs its own bound.** Seven days
+- **The buffer needs its own bound.** Seven days, nine since AECI-2437
   (`INDEXNOW_QUEUE_MAX_AGE_DAYS`), swept before each read. If IndexNow stays hostile the table
   would otherwise grow without limit, and by then the sitemap has covered those URLs for six
   days. Dropped rows are counted (`aeci.indexnow.expired`), because a non-zero value is a
@@ -358,6 +358,10 @@ was hub and facet pages that changed only because a product on them was edited. 
    rows after each run, and `job_runs.detail.deferred` records the same number. Deferred rows are
    part of `pending`. The window equals the seven-day expiry on purpose: a row queued after an
    acceptance is younger than the window when it becomes sendable, so it cannot expire unsent.
+   *Amended by AECI-2437 (2026-12-09):* that held only if every send ran at the same time of
+   day. The hold runs from the accepted send's time and the daily send's start drifts, so a held
+   row could be skipped minutes before its hold ended and swept the next morning. The expiry is
+   now the hold plus two days (`INDEXNOW_EXPIRY_MARGIN_DAYS`), 9 days.
 
 **Known miss.** A promote that moves an existing product between categories announces no facet
 page. The promote response echoes the product's current terms but not its earlier ones, so it
