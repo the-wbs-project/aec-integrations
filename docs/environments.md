@@ -1959,8 +1959,8 @@ Open a detail page on `www.aecintegrations.com`, then click to a second page.
   `apps/web/src/app/core/turnstile-config.ts`. Keep the function itself: the browser report's gate
   (`browser-evidence-config.ts`, AECI-1714) still calls it.
 - **The policy sentences.** The exclusion sentence in the bot-check bullet and in "Cookies and similar
-  technologies" (`apps/web/src/content/legal/privacy-policy.md`). This text goes through counsel
-  (`STAGE_1_SPEC.md` §27.2).
+  technologies" (`apps/web/src/content/legal/privacy-policy.md`). This text goes through the legal
+  change workflow (`STAGE_1_SPEC.md` §27.2).
 - **The legal note.** The AECI-1581 paragraph in `apps/web/src/content/legal/README.md`.
 
 Then grep for `AECI-1581` and `geo;desc` and correct what is left, including the specs, EX-006 and

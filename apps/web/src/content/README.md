@@ -102,7 +102,7 @@ guide's Your seat page"). A deliberate exception goes on `GENERAL_TO_VENDOR_LINK
 shorthand "AECi". Body copy may say "we" and "us" instead. Copy is US English: "catalog",
 "labeled", "canceled", and `last_updated` written as "Month D, YYYY" (AECI-1262, AECI-1267).
 
-The legal set has its own stricter workflow (versioning, counsel sign-off, frontmatter schema) in
+The legal set has its own stricter workflow (versioning, the sign-off fields, frontmatter schema) in
 `legal/README.md`. **Read that one before touching anything under `legal/`.** This file covers the
 mechanism both families share.
 

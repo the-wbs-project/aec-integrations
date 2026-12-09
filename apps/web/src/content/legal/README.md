@@ -55,8 +55,8 @@ title: Privacy Policy
 version: 1.0
 effective_date: 2026-08-01      # blank while a doc is an unapproved draft
 last_updated: June 23, 2026
-counsel_approved_by:            # blank until counsel signs off
-counsel_approved_on:            # blank until counsel signs off
+counsel_approved_by:            # who waived the read, since ruling 95 (see below)
+counsel_approved_on:            # the day it was waived
 linear_issue: AECI-237
 ---
 ```
@@ -69,22 +69,7 @@ US English throughout.
 
 ## Status: pre-launch drafts
 
-These remain **drafts pending counsel review** (AECI-308). The `counsel_approved_by` /
-`counsel_approved_on` frontmatter now carries the literal marker `pending sign-off` — the
-"not yet approved" signal (it was blank as of AECI-237; no code reads it) — and each body still
-opens with a visible "Draft, pending legal review" notice. **The Listing Accuracy Policy
-is the exception (ruling 73, AECI-2315).** Chris waived its final attorney read, so its fields read
-"not approved; final attorney read waived by Chris Walton (ruling 73)" and "not approved; waived
-December 1, 2026", and its notice reads "Draft. This document is a draft and is not yet in force.
-It takes effect on its published effective date." It still promises no counsel approval. **The
-Review Guidelines are the second exception (ruling 78, AECI-2330).** Chris waived their final
-attorney read on December 2, 2026. Their fields read "not approved; final attorney read waived by
-Chris Walton (ruling 78)" and "not approved; waived December 2, 2026", and their notice reads as the
-Listing Accuracy Policy's does. The Privacy Policy's notice is shortened
-to "Pending Legal Review", because Google's OAuth brand review read "not yet in force" as no
-policy at all. It also carries the "Signing in with Google" disclosure that review requires.
-`effective_date` stays blank until launch. The counsel review is a human gate tracked separately and verified at completion
-checkpoint 7.12; it does not block the page scaffolding.
+These remain **drafts** until their first effective date. **No attorney sign-off is needed before launch (ruling 95, AECI-2461).** On December 9, 2026 Chris and Bill waived it for all six documents. The documents go live as they are, and the owners accept the risk. Sign-off is revisited once the product has revenue. Rulings 73 and 78 did the same for the Listing Accuracy Policy and the Review Guidelines first. They are now the general rule. The `counsel_approved_by` and `counsel_approved_on` fields say the read was waived and claim no approval. On the Terms of Service, the Privacy Policy, the Vendor Terms and the Managed Plan Agreement they read "not approved; final attorney read waived by Chris Walton and Bill (ruling 95)" and "not approved; waived December 9, 2026". The two policies keep their ruling 73 and 78 values. No code or page renders the fields. Five pages open with "Draft. This document is a draft and is not yet in force. It takes effect on its published effective date." **The Privacy Policy has no notice (Chris, December 9, 2026, AECI-2461).** Google's OAuth brand review read "not yet in force" as no policy at all (September 17, 2026). The version Google then reviewed carried no "not in force" wording: it opened with only "Pending Legal Review", which ruling 95 removes. LinkedIn's sign-in app also links this page as its privacy policy (`docs/environments.md` "LinkedIn app"). A notice saying the policy is not in force could fail either check. The Change history line still says "draft, not yet in force", unchanged. Do not add a notice back without Chris's ruling. The page also carries the "Signing in with Google" disclosure that review requires. `effective_date` stays blank until launch. All six documents take it on one day (ruling 74).
 
 The governing law and venue in `terms-of-service.md` are filled with the **AECI-306** values
 (State of Florida; state courts of Martin County, Florida, plus the U.S. District Court for the
@@ -357,6 +342,14 @@ On December 9, 2026 **AECI-2437** bumped the Plans page to 1.9. Chris ruled opti
 - **The search-engine notice.** "We tell search engines after you update a public page. We send notices once a day. After a notice for a page is accepted, we hold further notices for that page for 7 days. If a notice is refused, we try again the next day. We stop trying 7 days after the update, so a held or refused notice can go unsent." now reads "We tell search engines after you update a public page. We send notices once a day. After a notice for a page is accepted, we hold further notices for that page for 7 days. When the hold ends, a held notice is due at the next daily send. If a notice is refused, we try again in a later daily send. A daily send has a size limit, so a notice that is due can wait for a later one. We stop trying 9 days after the update. A notice can still go unsent if the notice service refuses it, our daily send does not run, or our sends stay full, for that long." The comparison row, "We tell search engines after you update a page, in a daily send", is unchanged. The legal agent first approved "a held notice goes out at the next daily send" and "we try again at the next daily send". The PR review found both false when a send is full: one send carries at most the notice service's limit of 10,000 pages, most important first (`INDEXNOW_MAX_URLS`), and the rest wait. The legal agent replaced them in place before merge, the same day, with "is due at", "in a later daily send", a sentence on the size limit, and full sends as a third reason a notice can go unsent. It left out the number and the order, because the limit is the notice service's and the order is tuning. The page promises no delivery. Chris declined a promise that a held notice is always sent, because it would depend on GitHub's scheduler and on an outside notice service.
 - **Not changed.** The Managed Plan Agreement 1.1 notice sentences (AECI-2432) stay as written: "not every update leads to a notice" is still true.
 
+On December 9, 2026 **AECI-2461** removed the attorney sign-off wording from the Terms of Service 1.1, the Privacy Policy 1.1, the Vendor Terms 1.4 and the Managed Plan Agreement 1.1, in place and without a bump. Chris and Bill ruled the same day that no attorney signs off before launch (ruling 95, `docs/LEGAL_COUNSEL_RECORD.md`), verdict `text`. No promise to a user changed. A read-only query of production D1 that day found no `terms_acceptances` row, no `agreement_acceptances` row for the Vendor Terms at 1.4 (twelve rows at 1.0 to 1.3) and none for the Managed Plan Agreement, no `license_grants` row, no `legal_versions` row, and both `licenses` rows with a null `terms_version`. No table records a Privacy Policy version. So all four changed in place and nobody re-accepts. `LEGAL_AGREEMENT_TEXT_SHA256.vendor_terms['1.4']` and `.managed_plan['1.1']` are regenerated, because the notice sits inside the hashed text. `last_updated` is December 9, 2026 on all four, and no effective date is set. The Change histories are unchanged.
+
+- **The notice.** "Draft, pending legal review. This document is a draft and is not yet in force. The version approved by counsel takes effect on its published effective date." now reads "Draft. This document is a draft and is not yet in force. It takes effect on its published effective date.", as on the two policies.
+- **The Privacy Policy notice.** "Pending Legal Review" is deleted, with no replacement (Chris, December 9, 2026). Why is under "Status: pre-launch drafts".
+- **The sign-off fields.** `pending sign-off` is replaced on all four, as described under "Status: pre-launch drafts".
+- **The gates.** Counsel sign-off is off the gate list above and off launch gate F1. The change workflow's step 4 no longer requires a counsel review.
+- **The check.** `legal-signoff-waived.spec.ts` fails a page whose body names legal review, a lawyer or an attorney, or whose fields still read `pending sign-off`. It checks that the Privacy Policy opens with no notice.
+
 On November 24, 2026 **AECI-1913** added the workflow tables (`workflow_instances`, `workflow_transitions`) to the legal retention prune, four years after the action, under ruling 51. No text changed. They record who moved a request and when, so the "Audit record for abuse prevention" bullet already covers them: "kept for four years after the action". A vendor hold keeps that company's workflow rows by the same categories the hold sentence names. No acceptance record depends on a workflow row, so the kept-longer sentence is unaffected.
 
 **The portal acceptance screen is built (AECI-1677, November 12, 2026).** It makes text item 13.12 true and gives counsel's Q42 answer its screen. No text changed. Rulings 24 and 25 set the rules (`docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §6.24).
@@ -444,7 +437,7 @@ Built rules that match the current text, for the legal stream to know:
 - **AECI-1894, ranking page 1.1, "A product page".** The order of every list `main`'s product page renders, taken from the code. The redesign's lists (Similar products, the long-list groups, the hero category list, the empty-pair closest matches) and its Browse menu section go into the redesign branch's ranking bump, which becomes 1.2.
 - **AECI-1915, `/account` delete text.** The sentence saying published reviews are anonymized now reads "Reviews you've published stay online, but they are no longer linked to your account." That wording is ruling 3 of 2026-11-18. The confirmation dialog says the same ("Your published reviews stay online, but are no longer linked to your account."). The missing space before "Read the Retention section" is back. Both the page and the dialog gained one line for the rest of the Privacy Policy's "Deletion" list, which the screen did not name before (the audit record, an agreement accepted for a company, and the new legal-preservation copy), so "The deletion screen tells you what is kept" holds. The em dash guard for `.html` templates is still open on that issue. **Superseded on November 19, 2026 by ruling 59 (AECI-1972):** both now read "Reviews you've published stay online. They never showed your name or profile, and they are no longer linked to your account. The text stays as written, so anything in it that identifies you will remain visible."
 
-**The gate list after legal branch 6.** Every counsel text item for the documents as they stand today is applied. The Q53 screening disclosure waits for the screening build (ruling 29). Every build issue named on the November 5 list, AECI-1677, AECI-1638, AECI-1665 and AECI-1690 is Done in Linear. AECI-1621 reads On Hold in Linear, though this README records it built on November 16, 2026. Before the first effective date, these remain: counsel's sign-off on the drafts (with the sentences counsel has not seen, listed on AECI-1363), except the Listing Accuracy Policy and the Review Guidelines, whose final attorney reads Chris waived on December 1 and December 2, 2026 (rulings 73 and 78; each other document is ruled separately, and counsel's sign-off still stands for it), and the open item above (the first in-force version number; the policy-change email was built by AECI-1969). Item 14.13's wording is drafted (AECI-2404, December 7, 2026) and not yet applied: it goes into the version that takes the first effective date, so it gates that date until that change lands. The AECI-1870 notice for the day the first versions take effect is built (November 26, 2026), and its band waits for the `/legal` page (AECI-2237).
+**The gate list after legal branch 6.** Every counsel text item for the documents as they stand today is applied. The Q53 screening disclosure waits for the screening build (ruling 29). Every build issue named on the November 5 list, AECI-1677, AECI-1638, AECI-1665 and AECI-1690 is Done in Linear. AECI-1621 reads On Hold in Linear, though this README records it built on November 16, 2026. Before the first effective date, these remain: AECI-2431, which makes every Managed Plan Agreement version need acceptance at publish (merged December 8, 2026; it must be in the production release), the first in-force Vendor Terms (item 14.13, above), and production card checkout staying off until the effective date (`STRIPE_CHECKOUT_ENABLED` is `"false"` on production). Counsel's sign-off is off the gate list since ruling 95 (AECI-2461, December 9, 2026). The sentences counsel has not seen stay listed on AECI-1363 for the review after revenue. Item 14.13's wording is drafted (AECI-2404, December 7, 2026) and not yet applied: it goes into the version that takes the first effective date, so it gates that date until that change lands. The AECI-1870 notice for the day the first versions take effect is built (November 26, 2026), and its band waits for the `/legal` page (AECI-2237).
 
 On November 6, 2026 **AECI-1625** added one clause to the Privacy Policy's "Vendor claims and seats" bullet: a buyer of Managed subscriptions is asked for their title, and we use the company's legal name on record. An owner seat invited by a colleague has no claim, so checkout asks its title. It went into the v1.1 draft in place, without a bump, because that draft has never taken effect. The "Agreement acceptance records" bullet is left as counsel batch 2 (AECI-1363) wrote it, which says the signer fields go to Stripe with the checkout. Counsel should check the clause with AECI-308.
 
@@ -718,9 +711,12 @@ To change a legal document:
 2. **Linear issue** — open one describing the rationale, scope, and urgency.
 3. **Branch + PR** — commit the text change on a branch; open a PR linking the Linear issue.
    Reviewers (and counsel) can read the rendered change from the diff, or by running the branch locally. There is no per-PR preview deploy (retired 2026-10-10, AECI-1268).
-4. **Counsel review** — counsel reviews the PR diff; capture their approval in the Linear issue.
-5. **Bump frontmatter** — increment `version`, set `effective_date`, fill `counsel_approved_by` /
-   `counsel_approved_on`, update `last_updated`, and remove the draft notice. Archive the
+4. **Owner review** — Chris rules on the wording; record the ruling in
+   `docs/LEGAL_COUNSEL_RECORD.md` and the Linear issue. No counsel review is needed before an
+   effective date (ruling 95). Ask counsel only when Chris wants a question answered.
+5. **Bump frontmatter** — increment `version`, set `effective_date`, keep `counsel_approved_by` /
+   `counsel_approved_on` saying the read was waived (never claim an approval that did not
+   happen), update `last_updated`, and remove the draft notice. Archive the
    superseded text and add its `## Change history` line in the same PR (see above). For the
    vendor terms or the Managed Plan Agreement, add the new version to
    `LEGAL_AGREEMENT_EFFECTIVE_ON` with the same day (AECI-1677). The first effective date of
