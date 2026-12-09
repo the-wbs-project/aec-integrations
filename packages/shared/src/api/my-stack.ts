@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+import { AGREEMENT_STATES } from '../agreement';
+import { ProductsListQuerySchema } from './products';
+
 /**
  * My stack contracts (AECI-2216, `docs/MY_STACK_SPEC.md` §3 to §6, `API_CONTRACTS.md`
  * §6.8a). "My stack" is a signed-in reader's private list of the catalog products their
@@ -172,6 +175,87 @@ export const STACK_EXPORT_CSV_COLUMNS = [
   'group',
   'added_at',
 ] as const satisfies readonly (keyof StackExportRow)[];
+
+// ─── Matches and the filtered browse (A3, §13) ──────────────────────────────────
+
+/** Most product ids one `GET /api/account/stack/matches` call takes: a loaded page. */
+export const STACK_MATCHES_MAX_IDS = 100;
+
+/**
+ * `GET /api/account/stack/matches?product_ids=a,b,c`: the products on the loaded page,
+ * comma-separated, 1 to {@link STACK_MATCHES_MAX_IDS} after trimming and de-duplication.
+ * The order is kept. The query takes no group: the client scopes the count to a group
+ * from its own `MyStackResponse.items[].group_id` (§5).
+ */
+export const StackMatchesQuerySchema = z.object({
+  product_ids: z.string().transform((raw, ctx) => {
+    const ids = [
+      ...new Set(
+        raw
+          .split(',')
+          .map((value) => value.trim())
+          .filter((value) => value.length > 0),
+      ),
+    ];
+    if (ids.length === 0) {
+      ctx.addIssue({ code: 'custom', message: 'Expected at least one product id' });
+      return z.NEVER;
+    }
+    if (ids.length > STACK_MATCHES_MAX_IDS) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `At most ${STACK_MATCHES_MAX_IDS} product ids`,
+      });
+      return z.NEVER;
+    }
+    if (ids.some((id) => id.length > 100)) {
+      ctx.addIssue({ code: 'custom', message: 'A product id is too long' });
+      return z.NEVER;
+    }
+    return ids;
+  }),
+});
+export type StackMatchesQuery = z.infer<typeof StackMatchesQuerySchema>;
+
+/**
+ * One stack product a page product integrates with. `agreement` rolls up the
+ * verification state of every live edge between the two, by the product page's rule
+ * (`computeAgreement` per claim, `integrationAgreement` across claims and edges).
+ * `null` when no edge lists a flow to agree on.
+ */
+export const StackMatchSchema = z.object({
+  product: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
+  agreement: z.enum(AGREEMENT_STATES).nullable(),
+});
+export type StackMatch = z.infer<typeof StackMatchSchema>;
+
+/** One requested page product and the stack products it integrates with. */
+export const StackProductMatchesSchema = z.object({
+  product_id: z.string(),
+  /** `compareText` on the name, then id. Empty when nothing matches. */
+  matches: z.array(StackMatchSchema),
+});
+export type StackProductMatches = z.infer<typeof StackProductMatchesSchema>;
+
+/**
+ * `GET /api/account/stack/matches`: one entry per requested id, in request order.
+ * Carries no group id and no group label.
+ */
+export const StackMatchesResponseSchema = z.object({
+  data: z.array(StackProductMatchesSchema),
+});
+export type StackMatchesResponse = z.infer<typeof StackMatchesResponseSchema>;
+
+/**
+ * `GET /api/account/stack/products`: every `GET /api/products` param, plus an optional
+ * `group_id` that scopes the filter to one of the caller's groups. The group is named by
+ * id, never by label (§5). Non-strict like the products query, so a stray param is
+ * ignored and never read. The response is `ProductsListResponse`.
+ */
+export const StackProductsQuerySchema = ProductsListQuerySchema.extend({
+  group_id: z.string().min(1).max(100).optional(),
+});
+export type StackProductsQuery = z.infer<typeof StackProductsQuerySchema>;
 
 // ─── Audit actions (§4.3) ──────────────────────────────────────────────────────
 

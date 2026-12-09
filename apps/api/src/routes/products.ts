@@ -17,6 +17,7 @@ import {
   ProductsListQuerySchema,
   ProductsListResponseSchema,
   type ProductDetail,
+  type ProductsListQuery,
   type ProductsListResponse,
 } from '@aeci/shared';
 import { and, asc, count, desc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -78,6 +79,44 @@ import {
 import { resolveProductOrderBy } from '../lib/sort';
 import { orderUsefulness, phaseDisplayOrdersQuery, toPhaseOrderMap } from '../lib/usefulness-order';
 
+/**
+ * One page of the products list: the filters, the sort, the paging and the total. The
+ * one builder behind `GET /api/products` and the "Works with my stack" filter
+ * (`GET /api/account/stack/products`, AECI-2217), so the two cannot drift.
+ *
+ * `narrow` is an extra WHERE clause ANDed onto the filters. It can only remove
+ * products. It never reaches the ORDER BY, which comes from `query.sort` alone
+ * (`MY_STACK_SPEC.md` §13: the filter changes which products appear, never their order).
+ */
+export async function readProductsPage(
+  db: Db,
+  query: ProductsListQuery,
+  narrow?: SQL,
+): Promise<ProductsListResponse> {
+  const filters = buildProductsWhere(db, query);
+  const where = narrow ? and(filters, narrow) : filters;
+  const orderBy = resolveProductOrderBy(query.sort);
+  const offset = (query.page - 1) * query.perPage;
+
+  const [rows, countRows] = await Promise.all([
+    db.query.products.findMany({
+      ...productListConfig,
+      where,
+      orderBy,
+      limit: query.perPage,
+      offset,
+    }),
+    db.select({ value: count() }).from(products).where(where),
+  ]);
+
+  return {
+    data: rows.map(toProductListItem),
+    page: query.page,
+    perPage: query.perPage,
+    total: countRows[0]?.value ?? 0,
+  };
+}
+
 export function createProductsListHandler(
   dbFor: DbFactory = getDb,
 ): (c: Context<{ Bindings: Env }>) => Promise<Response> {
@@ -87,27 +126,7 @@ export function createProductsListHandler(
     );
 
     const { db } = dbFor(c.env);
-    const where = buildProductsWhere(db, query);
-    const orderBy = resolveProductOrderBy(query.sort);
-    const offset = (query.page - 1) * query.perPage;
-
-    const [rows, countRows] = await Promise.all([
-      db.query.products.findMany({
-        ...productListConfig,
-        where,
-        orderBy,
-        limit: query.perPage,
-        offset,
-      }),
-      db.select({ value: count() }).from(products).where(where),
-    ]);
-
-    const body: ProductsListResponse = {
-      data: rows.map(toProductListItem),
-      page: query.page,
-      perPage: query.perPage,
-      total: countRows[0]?.value ?? 0,
-    };
+    const body = await readProductsPage(db, query);
 
     reportMissingVendors(c, body.data);
 
