@@ -761,6 +761,8 @@ function toAeciOverrideNotification(row: {
     data_object_name: null,
     source_url: null,
     flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: row.createdAt,
   };
   switch (meta.event as AeciOverrideNotificationEvent) {
@@ -877,6 +879,27 @@ function toAeciOverrideNotification(row: {
         data_object_name: meta.dataObjectName,
         source_url: typeof meta.sourceUrl === 'string' ? meta.sourceUrl : null,
         flow_redirected: meta.event === 'flow_corrected' && meta.flowRedirected === true,
+      };
+    }
+    // AECI-2452 (§4.9.9): the AECi move names the row, its new pair page and the two
+    // products, as they were named at the move.
+    case 'integration_moved': {
+      const from = productRef(meta.moveFromProduct);
+      const to = productRef(meta.moveToProduct);
+      if (typeof meta.integrationId !== 'string' || !from || !to) return null;
+      const pair = meta.pairSlugs;
+      const pairSlugs =
+        Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+          ? ([pair[0], pair[1]] as const)
+          : null;
+      return {
+        ...base,
+        event: 'integration_moved',
+        integration_id: meta.integrationId,
+        integration_name: typeof meta.integrationName === 'string' ? meta.integrationName : null,
+        pair_path: pairPathFor(pairSlugs),
+        move_from_product: from,
+        move_to_product: to,
       };
     }
     // AECI-1373: an early-unassign decision names the product the license was on, or
@@ -1019,6 +1042,8 @@ function toThreadClosedNotification(row: {
     closed_reason: meta.closedReason as ThreadClosedReason,
     data_object: productRef(meta.dataObject),
     other_vendor_name: typeof meta.otherVendorName === 'string' ? meta.otherVendorName : null,
+    // AECI-2452: a close the AECi move made, not a delete.
+    cause: meta.cause === 'integration_moved' ? 'integration_moved' : null,
     created_at: row.createdAt,
   };
 }

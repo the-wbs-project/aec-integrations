@@ -141,6 +141,13 @@ export const ApiErrorCode = {
   INTEGRATION_MOVE_NOT_NEEDED: 'INTEGRATION_MOVE_NOT_NEEDED',
   INTEGRATION_MOVE_REQUEST_EXISTS: 'INTEGRATION_MOVE_REQUEST_EXISTS',
   INTEGRATION_MOVE_REQUEST_NOT_OPEN: 'INTEGRATION_MOVE_REQUEST_NOT_OPEN',
+  // AECI-2452 the AECi move (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9, `API_CONTRACTS.md`
+  // §6.10), both 409. `INTEGRATION_MOVE_PROMOTE_WRITABLE`: promote still writes the row, so
+  // its fix belongs in the review app, or the next promote would undo the move.
+  // `INTEGRATION_MOVE_REQUEST_STALE`: an accept of a request whose row no longer has the
+  // endpoints it was filed against. Nothing is written for either.
+  INTEGRATION_MOVE_PROMOTE_WRITABLE: 'INTEGRATION_MOVE_PROMOTE_WRITABLE',
+  INTEGRATION_MOVE_REQUEST_STALE: 'INTEGRATION_MOVE_REQUEST_STALE',
   // AECI-989: a seat revoke or ban lost a race with another seat write on the same
   // vendor (a double-click, or two seats removed at once), so the planned hand-back
   // or contest re-route no longer matches the seats left. Nothing was written.

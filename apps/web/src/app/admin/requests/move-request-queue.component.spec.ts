@@ -1,0 +1,236 @@
+/**
+ * The move request section of `/admin/requests` (AECI-2452, `docs/ADMIN_PANEL_SPEC.md`
+ * §5.17c): the row, "Move it" with its required reason and the internal note, the
+ * required decline reason, the badge decrement, the stale notice and the stale refusal,
+ * and the "Already decided" reload on a lost race (no decrement).
+ */
+import { HttpErrorResponse } from '@angular/common/http';
+import { provideZonelessChangeDetection } from '@angular/core';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { AdminIntegrationMoveRequest } from '@aeci/shared';
+
+import { AdminSummaryStore } from '../admin-summary.store';
+import { AdminRequestsApi } from './admin-requests-api';
+import { MoveRequestQueue } from './move-request-queue';
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const REQUEST = uuid(90);
+
+function row(over: Partial<AdminIntegrationMoveRequest> = {}): AdminIntegrationMoveRequest {
+  return {
+    id: REQUEST,
+    integration_id: uuid(20),
+    anchor: 'integration',
+    integration_name: 'Summit for Beta',
+    from_product: { id: uuid(11), slug: 'beta', name: 'Beta' },
+    to_product: { id: uuid(12), slug: 'gamma', name: 'Gamma' },
+    unchanged_product: { id: uuid(10), slug: 'summit', name: 'Summit' },
+    reason_code: 'not_owner',
+    note: 'Beta is retired.',
+    status: 'open',
+    decision_reason: null,
+    decided_at: null,
+    pair_path: '/products/beta/integrations/summit',
+    created_at: '2026-12-01T08:00:00.000Z',
+    updated_at: '2026-12-01T08:00:00.000Z',
+    vendor: { id: uuid(3), slug: 'stay', name: 'Stay Co' },
+    owner: { id: uuid(1), slug: 'summit-co', name: 'Summit Co' },
+    connector: null,
+    stale_reason: null,
+    ...over,
+  };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+function apiError(status: number, code: string, details?: unknown): HttpErrorResponse {
+  return new HttpErrorResponse({ status, error: { error: { code, message: code, details } } });
+}
+
+async function setup(
+  rows: AdminIntegrationMoveRequest[],
+  decide = vi.fn(async () => row({ status: 'moved', decision_reason: 'Beta is gone.' })),
+) {
+  TestBed.resetTestingModule();
+  const api = {
+    listMoveRequests: vi.fn(async () => ({
+      data: rows,
+      page: 1,
+      perPage: 100,
+      total: rows.length,
+    })),
+    decideMoveRequest: decide,
+  };
+  TestBed.configureTestingModule({
+    providers: [
+      provideZonelessChangeDetection(),
+      provideRouter([]),
+      { provide: AdminRequestsApi, useValue: api },
+    ],
+  });
+  const store = TestBed.inject(AdminSummaryStore);
+  const decrement = vi.spyOn(store, 'decrement');
+  const fixture = TestBed.createComponent(MoveRequestQueue);
+  fixture.detectChanges();
+  await fixture.whenStable();
+  await settle();
+  fixture.detectChanges();
+  return { fixture, api, decrement, el: fixture.nativeElement as HTMLElement };
+}
+
+async function render(fixture: ComponentFixture<unknown>): Promise<void> {
+  fixture.detectChanges();
+  await settle();
+  fixture.detectChanges();
+}
+
+const text = (el: Element | null | undefined) =>
+  (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+const action = (el: HTMLElement, key: string) =>
+  el.querySelector<HTMLButtonElement>(`[data-decision="${key}"]`)!;
+const live = (el: HTMLElement) => text(el.querySelector('[role="status"]'));
+
+async function type(
+  fixture: ComponentFixture<unknown>,
+  area: HTMLTextAreaElement,
+  value: string,
+): Promise<void> {
+  area.value = value;
+  area.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  await render(fixture);
+}
+
+async function submit(fixture: ComponentFixture<unknown>, el: HTMLElement): Promise<void> {
+  el.querySelector('form')!.dispatchEvent(new Event('submit'));
+  await render(fixture);
+}
+
+describe('MoveRequestQueue', () => {
+  it('renders its own section, reads the open tab, and shows the request', async () => {
+    const { el, api } = await setup([row()]);
+    expect(api.listMoveRequests).toHaveBeenCalledWith({ status: 'open', page: 1, perPage: 100 });
+    expect(text(el.querySelector('h2'))).toBe('Move requests');
+    const body = text(el.querySelector('tbody'));
+    expect(body).toContain('Summit for Beta');
+    expect(body).toContain('Stay Co');
+    expect(body).toContain('Beta to Gamma');
+    expect(body).toContain('They do not maintain this integration');
+    expect(body).toContain('Beta is retired.');
+  });
+
+  it('"Move it" needs a reason, sends it with the internal note, and decrements the badge', async () => {
+    const { fixture, el, api, decrement } = await setup([row()]);
+    action(el, 'move').click();
+    await render(fixture);
+    expect(text(el.querySelector('[data-testid="request-decision-summary"]'))).toContain(
+      'moves from Beta to Gamma',
+    );
+
+    await submit(fixture, el);
+    expect(api.decideMoveRequest).not.toHaveBeenCalled();
+    expect(text(el.querySelector('[role="alert"]'))).toBe(
+      'Enter a reason. This decision always needs one.',
+    );
+
+    await type(
+      fixture,
+      el.querySelector<HTMLTextAreaElement>('[data-testid="move-request-internal-note"]')!,
+      'Ticket 4411',
+    );
+    await type(
+      fixture,
+      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      'Beta is gone.',
+    );
+    await submit(fixture, el);
+    expect(api.decideMoveRequest).toHaveBeenCalledWith(REQUEST, {
+      action: 'move',
+      reason: 'Beta is gone.',
+      internalNote: 'Ticket 4411',
+    });
+    expect(decrement).toHaveBeenCalledWith('requests');
+    expect(text(el.querySelector('[data-testid="move-request-outcome"]'))).toBe(
+      'Moved. Reason: Beta is gone.',
+    );
+    expect(live(el)).toBe('Summit for Beta moved. The vendors have been told.');
+  });
+
+  it('"Decline" needs a reason and leaves out a blank note', async () => {
+    const decide = vi.fn(async () => row({ status: 'declined', decision_reason: 'Not yet.' }));
+    const { fixture, el, api } = await setup([row()], decide);
+    action(el, 'decline').click();
+    await render(fixture);
+    await submit(fixture, el);
+    expect(api.decideMoveRequest).not.toHaveBeenCalled();
+    await type(
+      fixture,
+      el.querySelector<HTMLTextAreaElement>('[aria-required="true"]')!,
+      'Not yet.',
+    );
+    await submit(fixture, el);
+    expect(api.decideMoveRequest).toHaveBeenCalledWith(REQUEST, {
+      action: 'decline',
+      reason: 'Not yet.',
+    });
+  });
+
+  it('disables "Move it" on a stale request and says why', async () => {
+    const { el } = await setup([row({ stale_reason: 'endpoint_changed' })]);
+    expect(action(el, 'move').disabled).toBe(true);
+    expect(action(el, 'decline').disabled).toBe(false);
+    expect(text(el.querySelector('[data-testid="move-request-stale"]'))).toContain(
+      'no longer has the products this request was filed against',
+    );
+  });
+
+  it('a stale refusal shows the notice and the alert, and never decrements', async () => {
+    const decide = vi.fn(async () => {
+      throw apiError(409, 'INTEGRATION_MOVE_REQUEST_STALE', { stale_reason: 'row_gone' });
+    });
+    const { fixture, el, decrement } = await setup([row()], decide);
+    action(el, 'move').click();
+    await render(fixture);
+    await type(
+      fixture,
+      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      'Beta is gone.',
+    );
+    await submit(fixture, el);
+    expect(decrement).not.toHaveBeenCalled();
+    expect(text(el.querySelector('[role="alert"]'))).toContain('no longer on record');
+    expect(el.querySelector('[data-testid="move-request-stale"]')).not.toBeNull();
+  });
+
+  it('names the review app when promote still writes the row', async () => {
+    const decide = vi.fn(async () => {
+      throw apiError(409, 'INTEGRATION_MOVE_PROMOTE_WRITABLE');
+    });
+    const { fixture, el } = await setup([row()], decide);
+    action(el, 'move').click();
+    await render(fixture);
+    await type(
+      fixture,
+      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      'Beta is gone.',
+    );
+    await submit(fixture, el);
+    expect(text(el.querySelector('[role="alert"]'))).toContain('review app');
+  });
+
+  it('reloads on "Already decided" without touching the badge', async () => {
+    const decide = vi.fn(async () => {
+      throw apiError(409, 'INTEGRATION_MOVE_REQUEST_NOT_OPEN');
+    });
+    const { fixture, el, api, decrement } = await setup([row()], decide);
+    action(el, 'decline').click();
+    await render(fixture);
+    await type(fixture, el.querySelector<HTMLTextAreaElement>('[aria-required="true"]')!, 'No.');
+    await submit(fixture, el);
+    expect(decrement).not.toHaveBeenCalled();
+    expect(api.listMoveRequests).toHaveBeenCalledTimes(2);
+    expect(live(el)).toBe('Already decided. The list has been reloaded.');
+  });
+});

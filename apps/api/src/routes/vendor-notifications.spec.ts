@@ -431,6 +431,7 @@ describe('GET /api/vendor/notifications — thread_closed rows (AECI-1548 / §15
         id: expect.any(String),
         thread_id: THREAD,
         closed_reason: 'claim_removed',
+        cause: null,
         data_object: { slug: 'rfis', name: 'RFIs' },
         other_vendor_name: 'Bentley',
         created_at: expect.any(String),
@@ -797,6 +798,8 @@ describe('GET /api/vendor/notifications — AECi override rows (AECI-1159 / §11
       data_object_name: null,
       source_url: null,
       flow_redirected: false,
+      move_from_product: null,
+      move_to_product: null,
       created_at: expect.any(String),
     };
     expect(body.notifications).toEqual([

@@ -16,6 +16,7 @@ import {
   THREAD_ACK_TEXT_VERSION,
   THREAD_MESSAGE_BODY_MAX,
   type ThreadClosedReason,
+  type ThreadCloseCause,
   type ThreadCompany,
   type VendorThread,
   type VendorThreadById,
@@ -104,7 +105,11 @@ import {
  * Integrations was asked.
  */
 /** A thread as the component holds it: by claim, or by id with no row left. */
-type ThreadView = Omit<VendorThread, 'claim_id'> & { claim_id: string | null };
+/** `closed_cause` is on the by-id read only (AECI-2452). The claim read has none. */
+type ThreadView = Omit<VendorThread, 'claim_id'> & {
+  claim_id: string | null;
+  closed_cause?: ThreadCloseCause | null;
+};
 
 @Component({
   selector: 'aec-integration-row-thread',
@@ -325,7 +330,7 @@ type ThreadView = Omit<VendorThread, 'claim_id'> & { claim_id: string | null };
 
             @if (t?.closed_reason; as reason) {
               <p class="mt-2 max-w-prose text-(--text-primary)" data-testid="thread-closed">
-                {{ closedSentence(reason) }}
+                {{ closedSentence(reason, t?.closed_cause ?? null) }}
               </p>
             }
 
@@ -631,7 +636,11 @@ export class IntegrationRowThread {
   }
 
   /** One sentence on why the thread closed (§15.10). */
-  protected closedSentence(reason: ThreadClosedReason): string {
+  protected closedSentence(reason: ThreadClosedReason, cause: ThreadCloseCause | null): string {
+    // AECI-2452 (§4.9.9, ruling 6): the row stayed, but one company left it.
+    if (cause === 'integration_moved') {
+      return $localize`:@@vendor.im.thread.closed.moved:This conversation closed when AEC Integrations moved the integration to another product and one of your two companies left it. It is read-only.`;
+    }
     switch (reason) {
       case 'retired':
         return $localize`:@@vendor.im.thread.closed.retired:This conversation closed when the integration was retired. It is read-only.`;

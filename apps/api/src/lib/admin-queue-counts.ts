@@ -18,8 +18,10 @@
  *                     product_requests.status = 'open' (AECI-1377: a vendor asking us
  *                     to add a product, also on /admin/requests), PLUS
  *                     license_release_requests.status = 'open' (AECI-1373: an owner
- *                     asking us to free a license early), so the badge counts what
- *                     /admin/requests lists. Three tables, so the three terms cannot
+ *                     asking us to free a license early), PLUS
+ *                     integration_move_requests.status = 'open' (AECI-2452: a vendor
+ *                     asking us to move an integration), so the badge counts what
+ *                     /admin/requests lists. Four tables, so the four terms cannot
  *                     overlap. Open listing requests are NOT counted (AECI-1705): they
  *                     have no screen, and the operator works them from the
  *                     `listing-request-alert` email.
@@ -88,6 +90,7 @@ import {
   vendorRequests,
   productRequests,
   licenseReleaseRequests,
+  integrationMoveRequests,
 } from '../db/schema';
 
 /** The seven counters, in the wire shape both endpoints return. */
@@ -120,6 +123,7 @@ export async function readAdminQueueCounts(db: Db): Promise<AdminQueueCounts> {
     pairReportRows,
     objectionRows,
     retractionRows,
+    moveRequestRows,
   ] = await db.batch([
     db.select({ value: count() }).from(reviews).where(eq(reviews.status, 'pending')),
     db
@@ -196,6 +200,12 @@ export async function readAdminQueueCounts(db: Db): Promise<AdminQueueCounts> {
       .from(syncServiceVetoObjections)
       .where(eq(syncServiceVetoObjections.status, 'open')),
     retractionCount(db),
+    // AECI-2452: open move requests, a section of `/admin/requests`. Served by
+    // `integration_move_requests_status_created_idx`.
+    db
+      .select({ value: count() })
+      .from(integrationMoveRequests)
+      .where(eq(integrationMoveRequests.status, 'open')),
   ]);
 
   return {
@@ -203,7 +213,8 @@ export async function readAdminQueueCounts(db: Db): Promise<AdminQueueCounts> {
     pending_requests:
       (requestRows[0]?.value ?? 0) +
       (productRequestRows[0]?.value ?? 0) +
-      (releaseRequestRows[0]?.value ?? 0),
+      (releaseRequestRows[0]?.value ?? 0) +
+      (moveRequestRows[0]?.value ?? 0),
     pending_claims: claimRows[0]?.value ?? 0,
     pending_reindex: reindexRows[0]?.value ?? 0,
     pending_contests:

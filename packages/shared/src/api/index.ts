@@ -9,6 +9,8 @@ export * from './admin-email';
 export * from './admin-licenses';
 export * from './admin-panel';
 export * from './admin-reason';
+// AECI-2452: the AECi move and the move request queue.
+export * from './admin-integration-move';
 export * from './admin-reindex';
 export * from './admin-requests';
 export * from './admin-seo';

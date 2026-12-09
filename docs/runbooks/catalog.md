@@ -783,6 +783,32 @@ The vendor can always edit a hidden field. A save that changes it ends the hide 
 - **The digest reports `field_hide_decision_overdue`.** A hide is past its "Decide by" date with no status reply. Decide it now, or send the requester a status reply and record it.
 - **A hidden value is still in search.** The by-id sync failed. Check Workers Logs for the field-hide Algolia sync failure, then see `docs/runbooks/alerts.md` "Algolia sync failed".
 
+## Move an integration to another product
+
+Not an alert. This is the procedure for moving an integration whose product is wrong, when the vendor cannot move it itself (AECI-2452, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9). The screens are `ADMIN_PANEL_SPEC.md` §5.17c.
+
+**First, who fixes it.** The badge on Operations counts open move requests with the other requests. A move keeps the integration and changes one of its two products. Where it is done depends on who writes the row:
+
+- **Promote still writes it.** The row is unclaimed, AECi seeded it, and no company on it owns its record, or it is an unclaimed Sync Service pair. The console refuses the move with "Promote still writes this integration". Fix its products in the review app and promote. A move made here would be undone by the next promote. Then decline the request with that reason.
+- **A vendor maintains it.** Move it from the console, as below.
+- **An integration platform or an unclassified connector delivers it.** Nobody can move it in this build. Decline the request with that reason.
+
+**From a request.** Open `/admin/requests` and find "Move requests". Open the row. It shows why the vendor could not move it, its note, the owner on file and the public page.
+
+1. If the row says it no longer has the products the request named, "Move it" is off. Decline the request and say why. If the vendor still wants a move, it files a new request, or you move it from the vendor's page.
+2. Choose **Move it**. Read the sentence. It says what the move keeps and clears.
+3. Write the reason. The owner reads it in its portal messages. The vendor that asked is told the integration moved.
+4. Add an internal note if you need one. No vendor sees it.
+5. Confirm. The row turns to Moved. If the panel shows a refusal, the integration changed since the request. Decline the request with the refusal's reason.
+
+**With no request.** Open `/admin/vendors/:id` for the owner, then **Integrations**. Choose **Move** on the row. Pick the product to change and the new product, then **Check this move**. If the check says the move cannot go ahead, it says why. Otherwise read the three lists, write the reason, add a note if you need one, choose **Continue to the move**, then **Move integration now**. An unclaimed row on an owned product is not on that tab. Move it from its request.
+
+**What happens.** One write moves the row, keeps its owner, data flows and the owner's answers, and writes the old page's redirect. On a change of company, the old product's links are deleted, and the company that leaves loses its confirmations, its open change requests and its open private conversations on the row. Other companies' confirmations are cleared unless both products are in one platform family. Every vendor of the products is told. The pair pages are purged, and the review app's ownership record is re-sent.
+
+**Undo.** There is no undo. Moving it back writes a second move and does not restore what the first one cleared. Before a move that clears confirmations, check the outcome lists.
+
+**Decline.** Choose **Decline**, write the reason the vendor reads, and confirm. Nothing public changes.
+
 ## Rename a live slug
 
 Not an alert. This is the procedure for changing the slug of a vendor or product that stays live, for example after a rebrand. Retiring a row is a different case: it seeds only the redirect.

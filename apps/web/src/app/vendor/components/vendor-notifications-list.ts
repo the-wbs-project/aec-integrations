@@ -25,6 +25,7 @@ import {
   type VendorProductRequestNotification,
   type VendorPairRightNotification,
   type ThreadClosedReason,
+  type ThreadCloseCause,
 } from '@aeci/shared';
 
 import { AecButton } from '../../shared/button/button';
@@ -520,15 +521,18 @@ export class VendorNotificationsList {
                       ]
                     : notification.event === 'listing_restored'
                       ? []
-                      : // AECI-2139: a data flow correction names the data type and the row.
-                        notification.event === 'flow_corrected' ||
-                          notification.event === 'flow_correction_lifted'
-                        ? [notification.data_object_name, notification.integration_name]
-                        : // AECI-1237: a correction or a lift names the field and the record.
-                          [
-                            notification.field ? fieldOverrideLabel(notification.field) : null,
-                            notification.record_subject?.name ?? notification.integration_name,
-                          ];
+                      : // AECI-2452: a move names the integration. The note names both products.
+                        notification.event === 'integration_moved'
+                        ? [notification.integration_name]
+                        : // AECI-2139: a data flow correction names the data type and the row.
+                          notification.event === 'flow_corrected' ||
+                            notification.event === 'flow_correction_lifted'
+                          ? [notification.data_object_name, notification.integration_name]
+                          : // AECI-1237: a correction or a lift names the field and the record.
+                            [
+                              notification.field ? fieldOverrideLabel(notification.field) : null,
+                              notification.record_subject?.name ?? notification.integration_name,
+                            ];
       return parts.filter((part): part is string => !!part);
     }
     // AECI-1046: an AECi retire names AEC Integrations in the title, so the owner name
@@ -697,6 +701,9 @@ function titleOf(notification: VendorNotification): string {
           : $localize`:@@vendor.override.notify.flowRemoved:AEC Integrations removed a data flow from your integration`;
       case 'flow_correction_lifted':
         return $localize`:@@vendor.override.notify.flowLifted:AEC Integrations lifted its correction of a data flow`;
+      // AECI-2452 (§4.9.9): AECi moved an integration the vendor maintains.
+      case 'integration_moved':
+        return $localize`:@@vendor.override.notify.integrationMoved:AEC Integrations moved one of your integrations to another product`;
     }
   }
   if (notification.kind === 'review_response') {
@@ -940,7 +947,7 @@ function noteOf(
       return $localize`:@@vendor.thread.notify.note:Only your two companies and AEC Integrations can read it.`;
     case 'thread_closed':
       // AECI-1548 (§15.10): why it closed. The messages stay readable by its link.
-      return threadClosedNote(notification.closed_reason);
+      return threadClosedNote(notification.closed_reason, notification.cause);
     case 'pair_right':
       return pairRightNote(notification);
     case 'integration_move':
@@ -973,7 +980,11 @@ function pairRightNote(notification: VendorPairRightNotification): string | null
 }
 
 /** One sentence on why a thread closed (AECI-1548, §15.10). No message text. */
-function threadClosedNote(reason: ThreadClosedReason): string {
+function threadClosedNote(reason: ThreadClosedReason, cause: ThreadCloseCause | null): string {
+  // AECI-2452 (§4.9.9, ruling 6): the claim stayed, but one company left the integration.
+  if (cause === 'integration_moved') {
+    return $localize`:@@vendor.thread.closedNotify.note.moved:AEC Integrations moved the integration to another product, and one of your two companies is no longer on it. The conversation is read-only, and its messages are kept.`;
+  }
   switch (reason) {
     case 'retired':
       return $localize`:@@vendor.thread.closedNotify.note.retired:The integration was retired. The conversation is read-only, and its messages are kept.`;
@@ -1085,6 +1096,18 @@ function overrideNote(notification: VendorAeciOverrideNotification): string {
     case 'flow_correction_lifted':
       meaning = $localize`:@@vendor.override.notify.note.flowLifted:You maintain this data flow again. Your own answer on it applies again.`;
       break;
+    // AECI-2452 (§4.9.9): what stays with it, and where it went.
+    case 'integration_moved': {
+      const from = notification.move_from_product?.name;
+      const to = notification.move_to_product?.name;
+      const moved =
+        from && to
+          ? $localize`:@@vendor.override.notify.note.movedNamed:It moved from ${from}:from: to ${to}:to:.`
+          : $localize`:@@vendor.override.notify.note.movedUnnamed:It moved to another product.`;
+      const kept = $localize`:@@vendor.override.notify.note.movedKept:Who maintains it does not change, and its data flows and your answers stay. Its old page sends readers to the new one.`;
+      meaning = `${moved} ${kept}`;
+      break;
+    }
     // AECI-1371: decision 14, the hand-back. Nothing the vendor entered is removed.
     case 'license_revoked': {
       const product = notification.license_product?.name;

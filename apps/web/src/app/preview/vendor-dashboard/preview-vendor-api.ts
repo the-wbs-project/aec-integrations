@@ -405,6 +405,7 @@ const PREVIEW_DETACHED_THREAD: VendorThreadById = {
   vendor_b: PREVIEW_PROCORE,
   closed_at: '2026-10-20T09:00:00.000Z',
   closed_reason: 'claim_removed',
+  closed_cause: null,
   help_requested_at: null,
   created_at: '2026-10-01T09:00:00.000Z',
   messages: [
@@ -441,6 +442,7 @@ function listItem(
     last_activity_at: times.reduce((a, b) => (b > a ? b : a)),
     closed_at: t.closed_at,
     closed_reason: t.closed_reason,
+    closed_cause: null,
     help_requested_at: t.help_requested_at,
   };
 }
@@ -1866,6 +1868,7 @@ export class PreviewVendorApi extends VendorApi {
           !!integration &&
           !integration.retired_at &&
           this.firstPostTo(integration) !== null,
+        closed_cause: null,
         acknowledged: this.isAcknowledged(thread.claim_id, other),
       },
     };

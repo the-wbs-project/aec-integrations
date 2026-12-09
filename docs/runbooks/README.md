@@ -7,7 +7,7 @@ them by name.
 | File | Open it when |
 |---|---|
 | [`alerts.md`](./alerts.md) | An alert, a failed-job email, or the CI liveness sweep paged you. Its "Alert → runbook" table maps every signal to a section |
-| [`catalog.md`](./catalog.md) | A promote job failed or stuck, the strand audit is red, retractions are pending, you retracted a product or vendor by hand, you promote a connector and its pairs or withdraw one, the review-app mirror drifted, someone asked for a removal, a data flow on a Sync Service integration is wrong, a live slug must change, or a deploy added an Algolia record field |
+| [`catalog.md`](./catalog.md) | A promote job failed or stuck, the strand audit is red, retractions are pending, you retracted a product or vendor by hand, you promote a connector and its pairs or withdraw one, the review-app mirror drifted, someone asked for a removal, a data flow on a Sync Service integration is wrong, a live slug must change, a deploy added an Algolia record field, or an integration must move to another product |
 | [`catalog-freshness.md`](./catalog-freshness.md) | It is the first week of the month. The monthly check for live products that were retired, discontinued, renamed, merged or pivoted out of AEC |
 | [`help-docs-audit.md`](./help-docs-audit.md) | It is the first week of the month, or a large epic just merged. The check for help pages under `/docs/*` that the code has made wrong |
 | [`subscriptions.md`](./subscriptions.md) | A Stripe refund, opt-out, webhook or reconcile issue, a pilot or granted term, or a vendor must be suspended or ended |

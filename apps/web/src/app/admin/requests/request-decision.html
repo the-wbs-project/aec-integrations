@@ -49,6 +49,8 @@
     [attr.maxlength]="reasonMaxLength()"
     [value]="reason()"
     (input)="onReason($event)"
+    [attr.aria-required]="note.required ? 'true' : null"
+    [attr.aria-invalid]="note.required && reasonError() ? 'true' : null"
     [attr.aria-describedby]="reasonDescribedBy()"
     [class]="inputClass"
     class="min-h-24 resize-y py-3"
