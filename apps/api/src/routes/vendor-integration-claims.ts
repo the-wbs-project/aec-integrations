@@ -213,7 +213,11 @@ async function callerHoldsAnEndpoint(
  * Order: ownership (404, 403 NOT_OWNER, 409 OWNER_UNKNOWN), then already-claimed, then
  * an unrecorded connector (409 CONNECTOR_UNRESOLVED, AECI-2047).
  */
-async function refusalFor(db: Db, vendorId: string, target: ClaimTarget): Promise<ApiError | null> {
+export async function claimRefusalFor(
+  db: Db,
+  vendorId: string,
+  target: ClaimTarget,
+): Promise<ApiError | null> {
   if (target.builtByVendorId !== vendorId) {
     if (!(await callerHoldsAnEndpoint(db, vendorId, target))) {
       return notFoundError('integration', { id: target.id });
@@ -304,11 +308,122 @@ function guardedClaimUpdate(db: Db, target: ClaimTarget, vendorId: string, now: 
     );
 }
 
+/** What {@link planOwnerClaim} returns: the claim's statements, in batch order, and
+ *  the facts its post-commit tail reads. */
+export interface OwnerClaimPlan {
+  /** The guarded UPDATE, `claimRaceSentinel`, then the audit inserts. */
+  stmts: BatchStmt[];
+  audits: AuditLogEntry[];
+  pairSlugs: readonly [string, string] | null;
+  connector: string | null;
+  causeProductId: string | null;
+}
+
+/**
+ * The claim's batch statements and audit rows (§4.5.2): the guarded UPDATE,
+ * `claimRaceSentinel` right after it, the `integration.claimed` audit row and one
+ * `notification.sent` row per other endpoint vendor. The claim route runs them alone.
+ * The move write (AECI-2448, "Claim and move") puts them first in its own batch, so
+ * the claim is written exactly as here. The caller has already asked
+ * {@link claimRefusalFor}.
+ */
+export async function planOwnerClaim(
+  c: VendorContext,
+  db: Db,
+  target: ClaimTarget,
+  vendorId: string,
+  now: string,
+): Promise<OwnerClaimPlan> {
+  const session = c.get('auth');
+  const integrationId = target.id;
+  const [sourceId, targetId] = target.endpointIds;
+  const [owner, endpointVendors, pairSlugs, connector, owned] = await Promise.all([
+    db.query.vendors.findFirst({
+      columns: { id: true, companyName: true },
+      where: eq(vendors.id, vendorId),
+    }),
+    endpointVendorIds(db, target),
+    endpointSlugs(db, sourceId, targetId),
+    connectorSlug(db, target),
+    // AECI-1376: read before the batch, so the audit rows can record the cause
+    // product's plan. It used to be a post-commit deferred read.
+    ownedEndpointIds(db, vendorId, { sourceProductId: sourceId, targetProductId: targetId }),
+  ]);
+  if (!owner) throw notFoundError('vendor', { id: vendorId });
+
+  // Every vendor of either endpoint, except the owner itself. A third-party owner
+  // (neither endpoint's vendor) therefore notifies both sides.
+  const recipients = [...new Set(endpointVendors)].filter((id) => id !== vendorId).sort();
+
+  const actor = { actorId: session.userId, actorType: auditActorType(session) };
+  const evidenced = target.table === 'evidenced';
+  const audits: AuditLogEntry[] = [
+    {
+      ...actor,
+      action: INTEGRATION_CLAIMED_ACTION,
+      // The same entity vocabulary promote writes for each table.
+      entityType: evidenced ? 'connector_evidenced_pair' : 'integration',
+      entityId: integrationId,
+      beforeState: {
+        claimed_at: null,
+        built_by_vendor_id: target.builtByVendorId,
+        maintained_by: target.maintainedBy,
+        last_reviewed_at: target.lastReviewedAt,
+      },
+      afterState: {
+        claimed_at: now,
+        built_by_vendor_id: vendorId,
+        maintained_by: 'vendor',
+        last_reviewed_at: now,
+      },
+      metadata: {
+        source: AUDIT_SOURCE,
+        vendorId,
+        reason: 'owner-claim',
+        // Present only on the hand-changing write, never as `false` (§13.9).
+        ...(isMaintenanceTransfer(target) ? { maintenanceTransfer: true } : {}),
+        // AECI-1089: present only on the carve-out, so the audit log can count
+        // connector-powered claims and which table they landed in.
+        ...(target.connectorPowered
+          ? { connectorPowered: true, anchor: evidenced ? 'evidenced_pair' : 'integration' }
+          : {}),
+      },
+    },
+    ...recipients.map((recipient) =>
+      claimNotificationAudit(
+        'portal-integration-claim',
+        actor,
+        {
+          vendorId: recipient,
+          integrationId,
+          integrationName: target.name,
+          ownerVendorId: vendorId,
+          ownerName: owner.companyName,
+          pairSlugs,
+        },
+        evidenced ? 'evidenced_pair' : 'integration',
+      ),
+    ),
+  ];
+
+  // AECI-1184 / AECI-1376: the endpoint the claimant's vendor sells, source (A)
+  // first, is the cause product. `null` for a third-party owner that sells neither.
+  // One value for the audit stamp and the recrawl below.
+  const causeProductId = ownedSideProductId(owned, sourceId, targetId);
+  stampCauseProductPlan(c, audits, causeProductId);
+  const stmts: BatchStmt[] = [
+    guardedClaimUpdate(db, target, vendorId, now),
+    // Immediately after the guarded UPDATE: a lost race aborts the batch here.
+    claimRaceSentinel(db, integrationId),
+    ...audits.map((entry) => auditInsert(db, vendorAuditEntry(c, entry))),
+  ];
+  return { stmts, audits, pairSlugs, connector, causeProductId };
+}
+
 export function createClaimIntegrationHandler(
   dbFor: DbFactory = getDb,
 ): (c: VendorContext) => Promise<Response> {
   return async (c) => {
-    const session = c.get('auth');
     const vendorId = sessionVendorId(c);
     const integrationId = c.req.param('id');
     if (!integrationId) {
@@ -322,91 +437,17 @@ export function createClaimIntegrationHandler(
     if (!target) throw notFoundError('integration', { id: integrationId });
 
     // 2. Ownership, then state.
-    const refusal = await refusalFor(db, vendorId, target);
+    const refusal = await claimRefusalFor(db, vendorId, target);
     if (refusal) throw refusal;
 
-    const [sourceId, targetId] = target.endpointIds;
-    const [owner, endpointVendors, pairSlugs, connector, owned] = await Promise.all([
-      db.query.vendors.findFirst({
-        columns: { id: true, companyName: true },
-        where: eq(vendors.id, vendorId),
-      }),
-      endpointVendorIds(db, target),
-      endpointSlugs(db, sourceId, targetId),
-      connectorSlug(db, target),
-      // AECI-1376: read before the batch, so the audit rows can record the cause
-      // product's plan. It used to be a post-commit deferred read.
-      ownedEndpointIds(db, vendorId, { sourceProductId: sourceId, targetProductId: targetId }),
-    ]);
-    if (!owner) throw notFoundError('vendor', { id: vendorId });
-
-    // Every vendor of either endpoint, except the owner itself. A third-party owner
-    // (neither endpoint's vendor) therefore notifies both sides.
-    const recipients = [...new Set(endpointVendors)].filter((id) => id !== vendorId).sort();
-
     const now = new Date().toISOString();
-    const actor = { actorId: session.userId, actorType: auditActorType(session) };
-    const evidenced = target.table === 'evidenced';
-    const audits: AuditLogEntry[] = [
-      {
-        ...actor,
-        action: INTEGRATION_CLAIMED_ACTION,
-        // The same entity vocabulary promote writes for each table.
-        entityType: evidenced ? 'connector_evidenced_pair' : 'integration',
-        entityId: integrationId,
-        beforeState: {
-          claimed_at: null,
-          built_by_vendor_id: target.builtByVendorId,
-          maintained_by: target.maintainedBy,
-          last_reviewed_at: target.lastReviewedAt,
-        },
-        afterState: {
-          claimed_at: now,
-          built_by_vendor_id: vendorId,
-          maintained_by: 'vendor',
-          last_reviewed_at: now,
-        },
-        metadata: {
-          source: AUDIT_SOURCE,
-          vendorId,
-          reason: 'owner-claim',
-          // Present only on the hand-changing write, never as `false` (§13.9).
-          ...(isMaintenanceTransfer(target) ? { maintenanceTransfer: true } : {}),
-          // AECI-1089: present only on the carve-out, so the audit log can count
-          // connector-powered claims and which table they landed in.
-          ...(target.connectorPowered
-            ? { connectorPowered: true, anchor: evidenced ? 'evidenced_pair' : 'integration' }
-            : {}),
-        },
-      },
-      ...recipients.map((recipient) =>
-        claimNotificationAudit(
-          'portal-integration-claim',
-          actor,
-          {
-            vendorId: recipient,
-            integrationId,
-            integrationName: target.name,
-            ownerVendorId: vendorId,
-            ownerName: owner.companyName,
-            pairSlugs,
-          },
-          evidenced ? 'evidenced_pair' : 'integration',
-        ),
-      ),
-    ];
-
-    // AECI-1184 / AECI-1376: the endpoint the claimant's vendor sells, source (A)
-    // first, is the cause product. `null` for a third-party owner that sells neither.
-    // One value for the audit stamp and the recrawl below.
-    const causeProductId = ownedSideProductId(owned, sourceId, targetId);
-    stampCauseProductPlan(c, audits, causeProductId);
-    const stmts: BatchStmt[] = [
-      guardedClaimUpdate(db, target, vendorId, now),
-      // Immediately after the guarded UPDATE: a lost race aborts the batch here.
-      claimRaceSentinel(db, integrationId),
-      ...audits.map((entry) => auditInsert(db, vendorAuditEntry(c, entry))),
-    ];
+    const { stmts, audits, pairSlugs, connector, causeProductId } = await planOwnerClaim(
+      c,
+      db,
+      target,
+      vendorId,
+      now,
+    );
     try {
       await db.batch(stmts as BatchTuple);
     } catch (error) {
@@ -419,7 +460,7 @@ export function createClaimIntegrationHandler(
       // Nothing was written. Answer as retire does, so the portal says "reload and
       // try again" rather than "already claimed".
       throw (
-        (await refusalFor(db, vendorId, current)) ??
+        (await claimRefusalFor(db, vendorId, current)) ??
         new ApiError(
           409,
           ApiErrorCode.INTEGRATION_CHANGED_WHILE_SAVING,

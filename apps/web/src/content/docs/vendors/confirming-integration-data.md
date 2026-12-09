@@ -1,9 +1,9 @@
 ---
 title: Confirming integration data
-description: How to say whether the data flows recorded under an integration are right, what readers see as a result, what happens when the two companies disagree, and how to talk a row over with the other company.
+description: How to say whether the data flows recorded under an integration are right, what readers see as a result, what happens when the two companies disagree, how to talk a row over with the other company, and what a move to another product does to your answers.
 section: vendors
 order: 7
-last_updated: November 24, 2026
+last_updated: December 8, 2026
 ---
 
 An integration's own page lists the data that moves between two products: a model, a schedule, an RFI, and so on, each in one direction. We call each of those a data flow. In the portal they are the rows under **Data that's shared**. The public integration page shows the same rows as types of data, under headings such as "Sends to (other product)". Most of them were recorded by AEC Integrations from public sources. Answering Yes or No on that page is how the company at either end says whether a flow is right.
@@ -124,6 +124,19 @@ Each conversation has its own page, linked from the list and from both conversat
 A conversation is deleted 2 years after its last message, whether it is open or closed. All its messages go with it. Deleting a message does not restart the 2 years. Retiring the integration or removing the row does not shorten them.
 
 If you delete your account, your messages stay until the conversation is deleted, with your name removed. They read "Former member of (Company)". The [Privacy Policy](/legal/privacy) says how we handle messages.
+
+## When an integration moves to another product
+
+The company that owns an integration can move it to another product, for example from a module to the platform the module is part of. See [Move it to another product](/docs/vendors/owning-an-integration#move-it-to-another-product). The owner's own answers always stay. What happens to the other companies' answers depends on the two products:
+
+- When the old and the new product belong to one platform, other companies' Yes and No answers stay. That means a platform and one of its modules, or two modules of the same platform.
+- In every other case, other companies' Yes and No answers are cleared. If yours are cleared, those rows read as if your company had not answered, and you can answer them again on the integration's page.
+
+Either way, if your company is not the owner, it is told in **Messages**, with what of yours was kept or cleared. Conversations stay open after a move the owner makes.
+
+If your company makes the product being replaced, and not the new one, the owner cannot move the integration on its own while your company has an answer, an open change request or an open conversation on it. That move needs AEC Integrations.
+
+On an integration delivered through a connector, only the owner answers the data rows, so a move clears no other company's answers.
 
 ## What readers see
 
