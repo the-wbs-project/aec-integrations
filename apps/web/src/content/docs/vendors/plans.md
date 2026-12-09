@@ -4,7 +4,7 @@ description: What the Free and Managed plans give your company on AEC Integratio
 section: vendors
 order: 11
 cta: managed
-version: 1.9
+version: 1.10
 last_updated: December 9, 2026
 ---
 
@@ -97,7 +97,8 @@ Cancel monthly billing in **Manage billing in Stripe** on the Billing tab, or by
 
 We record this page as a dated version. A checkout or a granted subscription records the version current when you accepted.
 
-- [Version 1.9](/docs/vendors/plans/v1.9) (this version): recorded December 9, 2026. Says a held search-engine notice is due at the next daily send after its hold ends, that a daily send has a size limit, and that we stop trying 9 days after the update, not 7.
+- [Version 1.10](/docs/vendors/plans/v1.10) (this version): recorded December 9, 2026. The Managed card says search engines are notified after you update a page, in a daily send.
+- [Version 1.9](/docs/vendors/plans/v1.9): recorded December 9, 2026. Says a held search-engine notice is due at the next daily send after its hold ends, that a daily send has a size limit, and that we stop trying 9 days after the update, not 7.
 - [Version 1.8](/docs/vendors/plans/v1.8): recorded December 8, 2026. Adds the data a product holds to what every plan edits, on a product that is part of a platform and on the platform. Says how we send search-engine notices: once a day, held for 7 days after one is accepted, and not retried after 7 days. Says that paying by card is offered where it is open for your company. Drops the line that called the details every plan edits the ones that feed search ranking.
 - [Version 1.7](/docs/vendors/plans/v1.7): recorded December 7, 2026. The closing panel now says your text stays unless you remove it, because an owner seat removes it in the portal.
 - [Version 1.6](/docs/vendors/plans/v1.6): recorded November 26, 2026. Quotes the plan panel's new line: payment never changes the order in which products are listed or returned in search, or whether a review is published.
