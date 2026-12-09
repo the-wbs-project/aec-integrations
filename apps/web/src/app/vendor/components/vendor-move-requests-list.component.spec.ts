@@ -122,6 +122,32 @@ describe('VendorMoveRequestsList', () => {
     expect(rows(fixture)[4]!.textContent).toContain('Procore Project Financials and Sage 300');
   });
 
+  it('AECI-2456: shows the note, the decided date, and the new page of a moved request', async () => {
+    listMoveRequests.mockResolvedValue({
+      requests: [
+        { ...base, note: 'It is on the module.' },
+        {
+          ...base,
+          id: id(2),
+          status: 'moved',
+          decided_at: '2026-12-03T00:00:00.000Z',
+          pair_path: '/products/procore/integrations/sage-300',
+        },
+      ],
+    });
+    const fixture = await create();
+    const [open, moved] = rows(fixture);
+    expect(open!.querySelector('[data-testid="request-note"]')?.textContent).toContain(
+      'Your note: It is on the module.',
+    );
+    expect(open!.querySelector('[data-testid="request-public-page"]')).toBeNull();
+    expect(moved!.textContent).toContain('Decided Dec 3, 2026');
+    expect(moved!.querySelector('[data-testid="request-public-page"]')?.getAttribute('href')).toBe(
+      '/products/procore/integrations/sage-300',
+    );
+    expect(moved!.querySelector('[data-testid="request-note"]')).toBeNull();
+  });
+
   it('re-reads when the notification feed moves, and not before it has loaded', async () => {
     const fixture = await create();
     expect(listMoveRequests).toHaveBeenCalledTimes(1);

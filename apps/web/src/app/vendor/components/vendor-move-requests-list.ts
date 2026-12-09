@@ -5,6 +5,9 @@ import type { VendorIntegrationMoveRequest } from '@aeci/shared';
 
 import { AecButton } from '../../shared/button/button';
 import { AecCard } from '../../shared/card/card';
+import { NewTabIcon } from '../../shared/new-tab-icon/new-tab-icon';
+import { IN_TEXT_LINK } from '../integration-detail/integration-detail-styles';
+import { moveRequestProductsLine } from '../integration-detail/integration-move-model';
 import { VendorApi } from '../vendor-api';
 import { VendorPortalStore } from '../vendor-portal-store';
 
@@ -17,9 +20,10 @@ type LoadState = 'idle' | 'loading' | 'loaded' | 'failed';
  *
  * ── WHAT IT SHOWS ───────────────────────────────────────────────────────────
  * Newest first, as `GET /api/vendor/move-requests` returns them: the integration, the
- * product to replace and the new one, the date, and where the request stands
- * ("Waiting for AEC Integrations", "Moved", "Declined: {reason}", "Withdrawn", "Closed
- * because the integration was retired"). It renders nothing when there are no
+ * product to replace and the new one, the date sent and decided, where the request
+ * stands ("Waiting for AEC Integrations", "Moved", "Declined: {reason}", "Withdrawn",
+ * "Closed because the integration was retired"), the company's own note, and on a
+ * moved request a link to the new public page. It renders nothing when there are no
  * requests, so the page keeps its parts until a vendor sends one. The request is sent,
  * and withdrawn, from the integration page (AECI-2456).
  *
@@ -34,7 +38,7 @@ type LoadState = 'idle' | 'loading' | 'loaded' | 'failed';
  */
 @Component({
   selector: 'aec-vendor-move-requests-list',
-  imports: [AecButton, AecCard, DatePipe],
+  imports: [AecButton, AecCard, DatePipe, NewTabIcon],
   host: { class: 'block' },
   template: `
     @if (state() === 'failed') {
@@ -73,11 +77,39 @@ type LoadState = 'idle' | 'loading' | 'loaded' | 'failed';
               <p class="text-xs text-(--text-secondary)">
                 <span>{{ productsLine(request) }}</span>
                 <span aria-hidden="true"> · </span>
-                <span>{{ request.created_at | date: 'mediumDate' }}</span>
+                <ng-container i18n="@@vendor.moveRequests.sent">Sent</ng-container>
+                {{ request.created_at | date: 'mediumDate' }}
+                @if (request.decided_at; as decided) {
+                  <span aria-hidden="true"> · </span>
+                  <ng-container i18n="@@vendor.moveRequests.decided">Decided</ng-container>
+                  {{ decided | date: 'mediumDate' }}
+                }
               </p>
               <p class="max-w-prose text-xs text-(--text-primary)" data-testid="request-status">
                 {{ statusLine(request) }}
               </p>
+              @if (request.note) {
+                <p
+                  class="max-w-prose text-xs break-words whitespace-pre-line text-(--text-secondary)"
+                  data-testid="request-note"
+                >
+                  <span class="font-semibold" i18n="@@vendor.moveRequests.note">Your note:</span>
+                  {{ request.note }}
+                </p>
+              }
+              @if (request.status === 'moved' && request.pair_path) {
+                <p class="text-xs">
+                  <a
+                    [href]="request.pair_path"
+                    target="_blank"
+                    rel="noopener"
+                    [class]="inTextLink + ' whitespace-nowrap'"
+                    data-testid="request-public-page"
+                    ><span i18n="@@vendor.moveRequests.public">View its public page</span
+                    ><aec-new-tab-icon
+                  /></a>
+                </p>
+              }
             </li>
           }
         </ul>
@@ -139,12 +171,12 @@ export class VendorMoveRequestsList {
     return $localize`:@@vendor.moveRequests.unnamed:An integration`;
   }
 
+  /** Shared with the integration page's open request, so the two read alike. */
   protected productsLine(request: VendorIntegrationMoveRequest): string {
-    const gone = $localize`:@@vendor.moveRequests.productGone:a product no longer listed`;
-    const from = request.from_product?.name ?? gone;
-    const to = request.to_product?.name ?? gone;
-    return $localize`:@@vendor.moveRequests.products:From ${from}:FROM: to ${to}:TO:`;
+    return moveRequestProductsLine(request);
   }
+
+  protected readonly inTextLink = IN_TEXT_LINK;
 
   protected statusLine(request: VendorIntegrationMoveRequest): string {
     switch (request.status) {

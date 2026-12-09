@@ -8,7 +8,7 @@
  * native fragment anchors with Overview current on first render; focus moving to
  * a section heading on a nav choice.
  */
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { Component, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -471,5 +471,112 @@ describe('a Sync Service row an endpoint vendor sees (AECI-2110, §11e.6)', () =
       `/products/${PRIMARY}/integrations/${INTEGRATION_PROCORE_DETAIL.id}`,
     );
     expect(root.querySelector('[data-sync-service-rights]')).toBeNull();
+  });
+});
+
+describe('AECI-2456: the request to AECi in Settings', () => {
+  const PROCORE_PAGE = `/products/${PRIMARY}/integrations/${INTEGRATION_PROCORE_DETAIL.id}`;
+  const settingsMove = (root: HTMLElement) =>
+    root.querySelector<HTMLElement>('#settings [data-testid="settings-move"]');
+  const OPEN = {
+    id: '00000000-0000-4000-8000-000000009101',
+    integration_id: INTEGRATION_PROCORE_DETAIL.id,
+    anchor: 'integration' as const,
+    integration_name: null,
+    from_product: { id: 'p-from', name: 'Procore', slug: 'procore' },
+    to_product: { id: 'p-to', name: 'Procore Project Financials', slug: 'procore-pf' },
+    unchanged_product: { id: 'p-un', name: 'Summit Model Coordination', slug: 'smc' },
+    reason_code: 'not_owner' as const,
+    note: null,
+    status: 'open' as const,
+    decision_reason: null,
+    decided_at: null,
+    pair_path: null,
+    created_at: '2026-12-08T12:00:00.000Z',
+    updated_at: '2026-12-08T12:00:00.000Z',
+  };
+
+  async function settle(harness: RouterTestingHarness): Promise<void> {
+    for (let n = 0; n < 3; n++) {
+      harness.detectChanges();
+      await flush();
+    }
+  }
+
+  it('offers "Report wrong product" to a company that is not the owner', async () => {
+    const { root } = await open(PROCORE_PAGE);
+    const panel = settingsMove(root)!;
+    expect(panel.textContent).toContain('Listed on the wrong product?');
+    expect(panel.querySelector('[data-testid="move-open"]')?.textContent?.trim()).toBe(
+      'Report wrong product',
+    );
+    expect(panel.textContent).not.toContain('Change product');
+  });
+
+  it('keeps "Change product" for the owner', async () => {
+    const { root } = await open(
+      `/products/${PRIMARY}/integrations/${INTEGRATION_OWNED_CLAIMED.id}`,
+    );
+    expect(
+      settingsMove(root)?.querySelector('[data-testid="move-open"]')?.textContent?.trim(),
+    ).toBe('Change product');
+  });
+
+  it('shows an open request with its date and Withdraw, in place of the opener', async () => {
+    api.listMoveRequests.mockResolvedValue({ requests: [OPEN] });
+    const { root } = await open(PROCORE_PAGE);
+    const panel = settingsMove(root)!;
+    expect(panel.querySelector('[data-testid="move-open"]')).toBeNull();
+    expect(panel.textContent).toContain('You asked AEC Integrations to move it');
+    expect(panel.textContent).toContain('From Procore to Procore Project Financials');
+    expect(panel.textContent).toContain('Dec 8, 2026');
+    expect(panel.querySelector('[data-testid="move-request-withdraw"]')).not.toBeNull();
+  });
+
+  it('Withdraw confirms inline, closes the request and brings the opener back', async () => {
+    api.listMoveRequests.mockResolvedValue({ requests: [OPEN] });
+    api.withdrawMoveRequest.mockResolvedValue({ request: { ...OPEN, status: 'withdrawn' } });
+    const { harness, root } = await open(PROCORE_PAGE);
+    settingsMove(root)!
+      .querySelector<HTMLButtonElement>('[data-testid="move-request-withdraw"]')!
+      .click();
+    await settle(harness);
+    const confirm = settingsMove(root)!.querySelector<HTMLButtonElement>(
+      '[data-testid="move-request-withdraw-confirm"]',
+    )!;
+    expect(settingsMove(root)!.textContent).toContain('Withdraw this request?');
+    expect(confirm.getAttribute('data-variant')).toBe('danger');
+    expect(document.activeElement).toBe(confirm);
+    confirm.click();
+    await settle(harness);
+    expect(api.withdrawMoveRequest).toHaveBeenCalledWith(OPEN.id);
+    const opener = settingsMove(root)!.querySelector('[data-testid="move-open"]');
+    expect(opener?.textContent?.trim()).toBe('Report wrong product');
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('a withdraw AECi already decided says so, and re-reads', async () => {
+    api.listMoveRequests
+      .mockResolvedValueOnce({ requests: [OPEN] })
+      .mockResolvedValue({ requests: [{ ...OPEN, status: 'declined' }] });
+    api.withdrawMoveRequest.mockRejectedValue(
+      new HttpErrorResponse({
+        status: 409,
+        error: { error: { code: 'INTEGRATION_MOVE_REQUEST_NOT_OPEN', message: 'Not open' } },
+      }),
+    );
+    const { harness, root } = await open(PROCORE_PAGE);
+    settingsMove(root)!
+      .querySelector<HTMLButtonElement>('[data-testid="move-request-withdraw"]')!
+      .click();
+    await settle(harness);
+    settingsMove(root)!
+      .querySelector<HTMLButtonElement>('[data-testid="move-request-withdraw-confirm"]')!
+      .click();
+    await settle(harness);
+    expect(settingsMove(root)!.querySelector('[role="alert"]')?.textContent).toContain(
+      'already decided or closed',
+    );
+    expect(settingsMove(root)!.querySelector('[data-testid="move-open"]')).not.toBeNull();
   });
 });
