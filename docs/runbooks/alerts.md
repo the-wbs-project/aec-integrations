@@ -2287,7 +2287,7 @@ a **recorded** one: the URLs queue themselves into `gsc_recrawl_queue` and an op
 `/admin/reindex` (`environments.md` → "Request indexing by hand (Google)"). Discovery falls
 back to ordinary sitemap crawling, which is measured in days rather than minutes. **Nothing is
 lost**: the buffered URLs stay in `indexnow_queue` and the next daily send (00:20 UTC) retries
-them, highest tier first, up to a seven-day ceiling. Seven days is seven attempts.
+them, highest tier first, until the nine-day staleness sweep drops them.
 
 **This alert says nothing about the Google side.** The two channels share a gate
 (`INDEXNOW_KEY` + `PUBLIC_SITE_URL`) and nothing else. A 100% IndexNow refusal leaves

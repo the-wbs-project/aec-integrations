@@ -390,7 +390,7 @@ limit we were hitting was spent by other tenants. The probe workflow is deleted.
 
 | Step | Where | What |
 |---|---|---|
-| Expire and count | the 00:05 `indexnow-drain` cron | Expires rows past seven days, emits `pending`, `deferred` and the `aeci.indexnow.drain` heartbeat. Never reads a drain set, never calls IndexNow |
+| Expire and count | the 00:05 `indexnow-drain` cron | Expires rows past seven days (nine since AECI-2437), emits `pending`, `deferred` and the `aeci.indexnow.drain` heartbeat. Never reads a drain set, never calls IndexNow |
 | Read and filter | `POST /api/internal/indexnow/batch` | The same read as before: tier order, up to 10,000 in keyset pages, resend window, retired slugs last. Retired rows are deleted and audited (`reason: 'retired'`) here. Mints the `batchId`. Returns the URLs, their ids and the public host, key and key location |
 | Send | `apps/api/scripts/indexnow-runner.ts`, `indexnow-send.yml` at 00:20 UTC | One `callIndexNow` request, same retry gate: a bare 429 is never retried |
 | Record | `POST /api/internal/indexnow/batch/:batchId/result` | Idempotent on `batchId`. Re-reads the posted ids. On a 2xx: log rows, cause copy, delete, sweep and audit row in one `db.batch`. On a refusal: log rows in a best-effort batch, no delete. Then one `job_runs` row, job `indexnow-send` |

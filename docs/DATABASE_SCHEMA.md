@@ -4977,7 +4977,7 @@ Worker's.
 create table indexnow_queue (
   id integer primary key autoincrement,   -- the drain's delete handle and final sort key
   url text not null,                      -- ABSOLUTE public URL, e.g. https://www.aecintegrations.com/products/revit
-  queued_at text not null,                -- drives the 7-day staleness sweep; kept on conflict
+  queued_at text not null,                -- drives the 9-day staleness sweep; kept on conflict
   source text not null default 'promote', -- what appended it; 'promote' or, since AECI-944, 'vendor'
   priority integer not null default 4     -- tier 1 (most important) .. 4; AECI-1136, no CHECK
 );

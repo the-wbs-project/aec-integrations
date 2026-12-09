@@ -203,8 +203,8 @@ A help impact `text` verdict on either versioned help page, Plans or How ranking
   by card is offered where it is open for the company, adds "Data it holds" to what every plan edits,
   and drops the line that called the Free fields the ones that feed search ranking. The legal agent
   ruled it `text` and approved the notice wording as written on 2026-12-08. The Managed Plan Agreement's own notice sentence changed with it (AECI-2432).
-  Version 1.9 (2026-12-09, AECI-2437) says a held notice goes out at the next daily send after its
-  hold ends, and that we stop trying 9 days after the update. Chris ruled it `text` (ruling 93),
+  Version 1.9 (2026-12-09, AECI-2437) says a held notice is due at the next daily send after its
+  hold ends, that a daily send has a size limit, and that we stop trying 9 days after the update. Chris ruled it `text` (ruling 93),
   with no delivery promise. The Managed Plan Agreement did not change.
 - `/docs/trust/how-ranking-works` is linked from the Terms of Service ("Search ranking is algorithmic. Payment never changes the
   order in which products are listed or returned in search", since 2026-11-26, AECI-2230, with "If that page and these terms conflict, these terms control") and from the Vendor
