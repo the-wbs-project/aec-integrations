@@ -3,6 +3,8 @@ import { ActivatedRoute, Router } from '@angular/router';
 
 import type { ProductsListResponse } from '@aeci/shared';
 
+import { StackBrowseFilter } from '../account/stack/stack-browse-filter';
+import { createStackRowMatches } from '../account/stack/stack-row-matches';
 import { listingCanonicalUrl } from '../core/canonical';
 import { BROWSE_HEADER_CLASS } from '../layouts/browse-header';
 import { BrowseLayout } from '../layouts/browse-layout';
@@ -117,10 +119,19 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
           @if (idx.items().length > 0) {
             @switch (listingView.view()) {
               @case ('table') {
-                <aec-product-table [rows]="idx.items()" />
+                <aec-product-table
+                  [rows]="idx.items()"
+                  [stackMatches]="stackMatches.bySlug()"
+                  [stackScope]="stackMatches.scope()"
+                />
               }
               @default {
-                <aec-product-card-grid [products]="idx.items()" [featuredLead]="showFeatured()" />
+                <aec-product-card-grid
+                  [products]="idx.items()"
+                  [featuredLead]="showFeatured()"
+                  [stackMatches]="stackMatches.bySlug()"
+                  [stackScope]="stackMatches.scope()"
+                />
               }
             }
 
@@ -147,7 +158,13 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
             </p>
           } @else {
             <aec-empty-state>
-              <p i18n="@@products.index.empty">No products match these filters.</p>
+              @if (stackFilter.active()) {
+                <p i18n="@@products.index.empty.stack">
+                  No products that work with your stack match these filters.
+                </p>
+              } @else {
+                <p i18n="@@products.index.empty">No products match these filters.</p>
+              }
             </aec-empty-state>
           }
         </div>
@@ -167,6 +184,14 @@ export class ProductsIndex {
 
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+
+  /**
+   * AECI-2219 — "Works with my stack" (`MY_STACK_SPEC.md` §13). Browser only, after
+   * hydration: while it is on, the list reads `GET /api/account/stack/products`
+   * through the same controller, with the same paging, sort and filters. Declared
+   * before `idx`, which reads it.
+   */
+  protected readonly stackFilter = inject(StackBrowseFilter);
 
   /** `?view=` ownership — shared with the taxonomy browse pages (AECI-657). */
   protected readonly listingView = createListingView();
@@ -191,7 +216,14 @@ export class ProductsIndex {
     // it, but a navigation can: `/products?page=2`, then the header link to
     // `/products`, reuses this component.
     canonicalPath: () => '/products',
+    requestOverride: () => {
+      const request = this.stackFilter.request();
+      return request && { apiPath: request.listPath, params: request.params };
+    },
   });
+
+  /** AECI-2219 — each row's match count, with the filter on or off. Post-hydration. */
+  protected readonly stackMatches = createStackRowMatches(() => this.idx.items());
 
   protected readonly sortOptions = productSortOptions();
 

@@ -9,8 +9,10 @@
  */
 
 import {
+  ProductFacetsResponseSchema,
   ProductsListResponseSchema,
   StackMatchesResponseSchema,
+  type ProductFacetsResponse,
   type ProductsListResponse,
   type StackMatchesResponse,
 } from '@aeci/shared';
@@ -36,7 +38,12 @@ import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
-import { createStackMatchesHandler, createStackProductsHandler } from './my-stack';
+import {
+  createStackMatchesHandler,
+  createStackProductFacetsHandler,
+  createStackProductsHandler,
+} from './my-stack';
+import { createProductFacetsHandler } from './product-facets';
 import { createProductsListHandler } from './products';
 
 vi.mock('../posthog', async (importOriginal) => ({
@@ -183,7 +190,9 @@ function app(userId = ME) {
   });
   a.get('/api/account/stack/matches', createStackMatchesHandler(t.factory) as never);
   a.get('/api/account/stack/products', createStackProductsHandler(t.factory) as never);
+  a.get('/api/account/stack/products/facets', createStackProductFacetsHandler(t.factory) as never);
   a.get('/api/products', createProductsListHandler(t.factory) as never);
+  a.get('/api/products/facets', createProductFacetsHandler(t.factory) as never);
   return a;
 }
 
@@ -276,6 +285,54 @@ describe('GET /api/account/stack/products', () => {
   it('refuses a bad browse param as GET /api/products does', async () => {
     expect((await get('/api/products?perPage=500')).status).toBe(400);
     expect((await get('/api/account/stack/products?perPage=500')).status).toBe(400);
+  });
+});
+
+async function facets(path: string): Promise<ProductFacetsResponse> {
+  const res = await get(path);
+  expect(res.status, path).toBe(200);
+  return ProductFacetsResponseSchema.parse(await res.json());
+}
+
+const catCount = (body: ProductFacetsResponse) =>
+  body.categories.find((term) => term.id === CAT)?.product_count;
+
+describe('GET /api/account/stack/products/facets (AECI-2219)', () => {
+  it('counts only the products the filtered list shows', async () => {
+    // A, F and G carry CAT. F has no edge to the stack, so the filtered count is 2.
+    expect(catCount(await facets('/api/products/facets'))).toBe(3);
+    const body = await facets('/api/account/stack/products/facets');
+    expect(catCount(body)).toBe(2);
+    // Each count equals the filtered list's total under that term.
+    const list = await page(`/api/account/stack/products?category_id=${CAT}`);
+    expect(list.total).toBe(2);
+  });
+
+  it('lists the same terms in the same order as GET /api/products/facets', async () => {
+    const all = await facets('/api/products/facets');
+    const narrowed = await facets('/api/account/stack/products/facets');
+    expect(narrowed.categories.map((term) => term.id)).toEqual(all.categories.map((t) => t.id));
+    expect(narrowed.connector_kinds.map((k) => k.kind)).toEqual(
+      all.connector_kinds.map((k) => k.kind),
+    );
+  });
+
+  it('scopes to one group, chosen by id', async () => {
+    // G1 holds S1: A and G match, both carry CAT. G2 holds S2: B and G, only G does.
+    expect(catCount(await facets(`/api/account/stack/products/facets?group_id=${G1}`))).toBe(2);
+    expect(catCount(await facets(`/api/account/stack/products/facets?group_id=${G2}`))).toBe(1);
+  });
+
+  it("answers 404 for a group that is not the caller's", async () => {
+    const res = await get(`/api/account/stack/products/facets?group_id=${G_OTHER}`);
+    expect(res.status).toBe(404);
+  });
+
+  it('is private and carries no group label', async () => {
+    const res = await get(`/api/account/stack/products/facets?group_id=${G1}`);
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    const text = await res.text();
+    for (const secret of [LABEL_1, LABEL_2, G1]) expect(text).not.toContain(secret);
   });
 });
 

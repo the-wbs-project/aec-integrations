@@ -911,6 +911,8 @@ export type ProductsListResponse = z.infer<typeof ProductsListResponseSchema>;
 
 Scoped facet counts for the API-backed filter sidebar (AECI-143) on `/products` and the taxonomy browse pages — driven by the existing `/api` filter params, not Algolia, so these pages stay edge-cacheable. Takes the **same filter params** as `GET /api/products` minus the pagination/sort triple (`page`, `perPage`, `sort`); deriving the query with `.omit(...)` keeps the two shapes from drifting. That includes the `{kind}_slug` filters, which are disjunctive exactly like their `{kind}_id` siblings (a dimension's own slug is excluded from its own counts). For each taxonomy dimension (category / audience / phase / trade) it returns the product count per term under the *other* active filters (disjunctive faceting — a dimension's own filter is excluded from its own counts). **`connector_kinds` (AECI-1662)** is the "Connector type" group: always both kinds, in vocabulary order, each with the count of products the `connector_kind` filter would match under the other active filters (its own `?connector_kind=` is excluded). Unclassified connectors and applications are in neither count. Server-side Drizzle/D1 aggregation. `Cache-Control: private, no-store` like the list/detail siblings.
 
+The signed-in twin, `GET /api/account/stack/products/facets` (§6.8a, AECI-2219), takes the same params plus `group_id` and runs the same builder (`readProductFacets`), narrowed by the "Works with my stack" clause. The sidebar reads it while that filter is on.
+
 ```typescript
 export const ProductFacetsQuerySchema = ProductsListQuerySchema.omit({
   page: true,
@@ -2307,6 +2309,7 @@ characters (`StackGroupLabelSchema`). Labels may repeat.
 | `GET /api/account/stack/export?format=json\|csv` | none | 200, `Content-Disposition: attachment; filename="my-stack-YYYY-MM-DD.{json,csv}"` | "Download my stack" (`MY_STACK_SPEC.md` §4.7). A read. JSON is `StackExport` (`exported_at`, `items`, `groups`, `settings`). CSV columns: `product_name,product_slug,listed,group,added_at`, through `@aeci/shared/csv` (formula guard). The group label is included, because it goes to its owner. `format` absent is JSON. Any other value is `400 VALIDATION_FAILED`. |
 | `GET /api/account/stack/matches?product_ids=` | none | 200 `StackMatchesResponse` | The match count (`MY_STACK_SPEC.md` §13). A read. See "Matches and the filter" below. |
 | `GET /api/account/stack/products?<GET /api/products params>[&group_id=]` | none | 200 `ProductsListResponse` | The "Works with my stack" filter (§13). A read. See "Matches and the filter" below. |
+| `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_id=]` | none | 200 `ProductFacetsResponse` | The sidebar's counts while the filter is on (AECI-2219). A read. See "Matches and the filter" below. |
 | `DELETE /api/account/stack` | none | 200 | Deletes every item and group of the account (§11.1). Audited `stack.deleted` with `metadata.counts`, which carries the account id a Time Travel replay needs (§11.2). An empty list writes nothing. |
 | `POST /api/account/stack/items` | `{ product_id, group_id? }` | 201, or 200 when already saved there | The product must be listed, else `400 VALIDATION_FAILED` (`field: 'product_id'`). A `group_id` that is not the caller's is `400 VALIDATION_FAILED` (`field: 'group_id'`). A product may sit in several groups and once in "no group". Past 200 items: `422 STACK_LIMIT`. |
 | `PATCH /api/account/stack/items/:itemId` | `{ group_id }` (`null` is "no group") | 200 | Moves the item. When the target already holds the product, the moved row is dropped. A move to the item's own group writes nothing. |
@@ -2362,8 +2365,13 @@ export const StackMatchesResponseSchema = z.object({
   `group_id` scopes the filter to one of the caller's groups, chosen by id. A group that is not
   the caller's, or is unknown, is `404 NOT_FOUND`. An empty stack answers an empty page. It
   does not report missing vendors to PostHog, because those product ids would be the match set
-  (`MY_STACK_SPEC.md` §4.4). Facet COUNTS are not stack-scoped: `GET /api/products/facets`
-  has no stack twin.
+  (`MY_STACK_SPEC.md` §4.4).
+- `GET /api/account/stack/products/facets` (AECI-2219) takes every `GET /api/products/facets`
+  param (§6.1) plus the same optional `group_id` (`StackProductFacetsQuerySchema`). It answers
+  `ProductFacetsResponse`. It runs the facets endpoint's own builder (`readProductFacets` in
+  `routes/product-facets.ts`) with the same stack WHERE clause as the filter, so each count is
+  the number of products the filtered list shows under that term. The terms and their order
+  are the public endpoint's. `group_id` behaves as on the filter.
 
 Neither response carries a group label, and the matches carry no group id (§5).
 

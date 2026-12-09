@@ -121,6 +121,21 @@ export interface PaginatedIndexConfig extends PaginatedIndexRequestConfig {
    * into a client-side buffer on top of that same fetch.
    */
   mode?: 'replace' | 'append';
+  /**
+   * A browser-only switch to another endpoint with the same params and response
+   * shape (AECI-2219, "Works with my stack"). While it returns a value, the list reads
+   * `apiPath` with `params` added after the usual ones, and the buffer starts over at
+   * the URL's first page, as on a filter change. While it returns `null`, nothing
+   * changes. It must return `null` during SSR and on the first client render, so the
+   * prefetched page and the cached HTML stay the public ones.
+   */
+  requestOverride?: () => IndexRequestOverride | null;
+}
+
+/** See {@link PaginatedIndexConfig.requestOverride}. */
+export interface IndexRequestOverride {
+  readonly apiPath: string;
+  readonly params: Readonly<Record<string, string>>;
 }
 
 export interface PaginatedIndex<TResponse extends PaginatedResponse<unknown>> {
@@ -259,6 +274,22 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
   const parseSort = (raw: string | null): string =>
     raw && config.validSorts.has(raw) ? raw : config.defaultSort;
 
+  // AECI-2219: the endpoint switch, compared by value so a recomputation that names
+  // the same endpoint and params changes nothing below.
+  const override = computed<IndexRequestOverride | null>(() => config.requestOverride?.() ?? null, {
+    equal: sameOverride,
+  });
+  // The request config as it stands: `config`, or `config` on the override's path.
+  const requestConfig = computed<PaginatedIndexRequestConfig>(() => {
+    const o = override();
+    return o === null ? config : { ...config, apiPath: o.apiPath };
+  });
+  /** The usual params, then the override's. */
+  const withOverride = (params: Record<string, string | number>) => {
+    const o = override();
+    return o === null ? params : { ...params, ...o.params };
+  };
+
   if (config.meta) meta.setEntityMeta(config.meta);
 
   // Active query params as a signal. Emits synchronously on subscribe (the
@@ -290,6 +321,11 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
       for (const key of Object.keys(base).sort()) parts.push(`${key}=${base[key] ?? ''}`);
     }
     for (const key of passthroughParams) parts.push(`${key}=${qp.get(key) ?? ''}`);
+    const o = override();
+    if (o !== null) {
+      parts.push(`@${o.apiPath}`);
+      for (const key of Object.keys(o.params).sort()) parts.push(`${key}=${o.params[key]}`);
+    }
     return parts.join('&');
   });
 
@@ -328,17 +364,19 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
   // transfer-cache key stays byte-identical across server and client.
   const requestParams = computed<Record<string, string | number> | undefined>(() => {
     if (config.enabled && !config.enabled()) return undefined;
-    return buildIndexParams(config, queryParamMap(), {
-      // Append mode advances via the internal `targetPage` signal (URL stays
-      // clean); replace mode reads the page straight from `?page=`.
-      page: mode === 'append' ? targetPage() : parsePage(queryParamMap().get('page')),
-    });
+    return withOverride(
+      buildIndexParams(config, queryParamMap(), {
+        // Append mode advances via the internal `targetPage` signal (URL stays
+        // clean); replace mode reads the page straight from `?page=`.
+        page: mode === 'append' ? targetPage() : parsePage(queryParamMap().get('page')),
+      }),
+    );
   });
   // The request line the resource is asking for now, or `null` while disabled.
   // Built the way the resolver builds its TransferState key.
   const requestLine = computed<string | null>(() => {
     const params = requestParams();
-    return params === undefined ? null : indexRequestLine(config, params);
+    return params === undefined ? null : indexRequestLine(requestConfig(), params);
   });
 
   // AECI-1900: on Back or Forward, the pages this listing showed when the reader
@@ -382,7 +420,7 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
   const resource = httpResource<TResponse>(() => {
     const params = requestParams();
     if (params === undefined || restoreActive()) return undefined;
-    return { url: config.apiPath, params };
+    return { url: requestConfig().apiPath, params };
   });
 
   // AECI-1863: the page the server rendered, read synchronously on the first
@@ -564,8 +602,8 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
     const first = loaded[0];
     if (first === undefined) return;
     const line = indexRequestLine(
-      config,
-      buildIndexParams(config, queryParamMap(), { page: first.page }),
+      requestConfig(),
+      withOverride(buildIndexParams(config, queryParamMap(), { page: first.page })),
     );
     // The entry on screen may carry a new id after a Back or Forward. Its old
     // id's entries are dead, so they stop holding slots of the bound.
@@ -638,4 +676,13 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
       overrideError.set(err);
     },
   };
+}
+
+function sameOverride(a: IndexRequestOverride | null, b: IndexRequestOverride | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a.apiPath !== b.apiPath) return false;
+  const keys = Object.keys(a.params);
+  return (
+    keys.length === Object.keys(b.params).length && keys.every((k) => a.params[k] === b.params[k])
+  );
 }

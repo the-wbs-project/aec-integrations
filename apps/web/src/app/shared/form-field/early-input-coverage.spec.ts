@@ -48,6 +48,11 @@ const NON_CONSENT_BOXES: readonly { file: string; tag: string; why: string }[] =
     why: 'About you: the taxonomy terms the reader works with',
   },
   {
+    file: 'account/stack/stack-browse-filter-control.ts',
+    tag: 'filter.active()',
+    why: 'browse filter: Works with my stack (AECI-2219)',
+  },
+  {
     file: 'account/review-update-panel.html',
     tag: 'rerate()',
     why: 'review update: also change my ratings',

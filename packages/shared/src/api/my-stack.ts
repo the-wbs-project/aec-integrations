@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { AGREEMENT_STATES } from '../agreement';
+import { ProductFacetsQuerySchema } from './product-facets';
 import { ProductsListQuerySchema } from './products';
 
 /**
@@ -256,6 +257,17 @@ export const StackProductsQuerySchema = ProductsListQuerySchema.extend({
   group_id: z.string().min(1).max(100).optional(),
 });
 export type StackProductsQuery = z.infer<typeof StackProductsQuerySchema>;
+
+/**
+ * `GET /api/account/stack/products/facets` (AECI-2219): every `GET /api/products/facets`
+ * param, plus the same optional `group_id` as {@link StackProductsQuerySchema}. The
+ * sidebar's counts while "Works with my stack" is on, narrowed by the same stack
+ * condition as the list. The response is `ProductFacetsResponse`.
+ */
+export const StackProductFacetsQuerySchema = ProductFacetsQuerySchema.extend({
+  group_id: z.string().min(1).max(100).optional(),
+});
+export type StackProductFacetsQuery = z.infer<typeof StackProductFacetsQuerySchema>;
 
 // ─── Audit actions (§4.3) ──────────────────────────────────────────────────────
 

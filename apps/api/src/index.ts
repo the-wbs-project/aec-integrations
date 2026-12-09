@@ -72,6 +72,7 @@ import {
   createReorderStackGroupsHandler,
   createStackMatchesHandler,
   createStackProductsHandler,
+  createStackProductFacetsHandler,
   createUpdateStackSettingsHandler,
 } from './routes/my-stack';
 import { createActivityArrivalHandler } from './routes/activity-arrival';
@@ -891,7 +892,7 @@ authAccount.delete('/api/account', requireAuth(), createDeleteAccountHandler());
 // AECI-2216 My stack (`docs/MY_STACK_SPEC.md` §4). The owner is the session and nothing
 // else. Every route: `requireAuth()`, then the release switch `requireMyStackEnabled()`
 // (404 unless `MY_STACK_ENABLED` is "true"), then on writes only `rateLimit('write')`.
-// The four reads are never limited (`docs/waf-rate-limits.md` §6). Every response is
+// The reads are never limited (`docs/waf-rate-limits.md` §6). Every response is
 // `private, no-store`.
 authAccount.get(
   '/api/account/stack',
@@ -918,6 +919,13 @@ authAccount.get(
   requireAuth(),
   requireMyStackEnabled(),
   createStackProductsHandler(),
+);
+// AECI-2219: the sidebar's counts while the filter is on. A read, as above.
+authAccount.get(
+  '/api/account/stack/products/facets',
+  requireAuth(),
+  requireMyStackEnabled(),
+  createStackProductFacetsHandler(),
 );
 authAccount.delete(
   '/api/account/stack',

@@ -165,6 +165,10 @@ export type ClaimDialogStep = 'find' | 'you' | 'comments' | 'done';
 /** Where a My stack action happened (AECI-2218): the product page's hero, or `/account/stack`. */
 export type StackSurface = 'product_page' | 'stack_page';
 
+/** What "Works with my stack" matches against (`stack_filter_changed.scope`, AECI-2219).
+ *  Never which group. */
+export type StackFilterScope = 'stack' | 'group';
+
 /** The kind of edit on `/account/stack` (`stack_edited.change`, AECI-2218). */
 export type StackEditChange =
   | 'item_removed'
@@ -528,6 +532,19 @@ export class Analytics {
   /** "Download my stack" was chosen. */
   stackDownloaded(input: StackCounts & { format: 'json' | 'csv' }): void {
     this.capture('stack_downloaded', { format: input.format, ...stackCountProperties(input) });
+  }
+
+  /**
+   * "Works with my stack" on a browse page was turned on or off, or its scope changed
+   * (AECI-2219). `scope` says whether it is the whole stack or one group, never which
+   * group. Counts and on/off only.
+   */
+  stackFilterChanged(input: StackCounts & { enabled: boolean; scope: StackFilterScope }): void {
+    this.capture('stack_filter_changed', {
+      enabled: input.enabled,
+      scope: input.scope,
+      ...stackCountProperties(input),
+    });
   }
 
   /** The "Leave my stack out of vendor totals" switch changed. `excluded` is the new value. */
