@@ -40,7 +40,9 @@ MAX_ATTEMPTS="${AECI_DEV_RETRIES:-3}"
 LOG=".wrangler/dev-launch.log"
 LOCK_ROOT="${AECI_DEV_LOCK_DIR:-${TMPDIR:-/tmp}/aeci-dev-ports}"
 LOCK_ROOT="${LOCK_ROOT%/}"
-ME="$$@$PWD"
+# Physical path: on macOS /var is a symlink to /private/var, and $PWD keeps the
+# logical form while callers resolve it (AECI-2410). pwd -P makes both sides match.
+ME="$$@$(pwd -P)"
 MINE=""
 
 port_busy() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
