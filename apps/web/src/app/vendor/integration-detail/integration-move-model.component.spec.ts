@@ -13,20 +13,26 @@ import type {
   IntegrationMoveStatus,
   OwnedIntegration,
   VendorIntegration,
+  VendorIntegrationMoveRequest,
 } from '@aeci/shared';
 
 import { INTEGRATION_OWNED_CLAIMED, INTEGRATION_PROCORE_DETAIL } from '../vendor-fixtures';
 
 import {
+  existingRequestIdFromError,
   moveAnotherTargets,
   moveBeforeAfter,
   moveCheckFromError,
   movedContextSlug,
+  moveIsRequest,
   moveOutcomeLists,
   moveRefusalNotice,
+  moveRequestProductsLine,
+  moveRequestRefusalNotice,
   moveStatusLines,
   moveStop,
   moveThroughNote,
+  openMoveRequestFor,
 } from './integration-move-model';
 
 const A = { id: 'prod-a', name: 'Summit Coordination', slug: 'summit-coordination' };
@@ -147,13 +153,124 @@ describe('moveStop', () => {
     expect(stop).toMatchObject({ kind: 'removal', href: null });
   });
 
-  it('lanes 3 and 4 end in one sentence to email support', () => {
+  it('AECI-2456: lanes 3 and 4 end in a request, with why AECi is needed, never email', () => {
     for (const reason of ['company_change', 'connector_delivered', 'not_owner'] as const) {
-      const stop = moveStop(check({ lane: reason === 'company_change' ? 3 : 4, reason }));
-      expect(stop?.kind).toBe('support');
-      expect(stop?.text).toContain('support@aecintegrations.com');
-      expect(stop?.text).not.toMatch(/Report wrong product/i);
+      const read = check({
+        lane: reason === 'company_change' ? 3 : 4,
+        reason,
+        status: { from_product_id: A.id, to_product_id: TO.id, to_product: TO },
+      });
+      const stop = moveStop(read);
+      expect(stop?.kind).toBe('request');
+      expect(stop?.href).toBeNull();
+      expect(stop?.text).toContain('AEC Integrations');
+      expect(stop?.text).toContain('or tell you why not');
+      expect(stop?.text).not.toContain('@');
+      expect(moveIsRequest(read)).toBe(true);
     }
+  });
+
+  it('names each reason in its own words', () => {
+    const at = (reason: 'company_change' | 'connector_delivered' | 'not_owner') =>
+      moveStop(
+        check({
+          lane: reason === 'company_change' ? 3 : 4,
+          reason,
+          status: { from_product_id: A.id, to_product_id: TO.id, to_product: TO },
+        }),
+      )!.text;
+    expect(at('company_change')).toContain(
+      'Summit Platform is made by a different company than Summit Coordination',
+    );
+    expect(at('connector_delivered')).toContain('A connector product delivers this integration');
+    expect(at('not_owner')).toContain('that is not your company');
+  });
+
+  it('lanes 1, 2 and 5 are not requests', () => {
+    expect(moveIsRequest(check())).toBe(false);
+    expect(moveIsRequest(check({ lane: 2, reason: 'items_cleared' }))).toBe(false);
+    expect(moveIsRequest(check({ lane: 5, reason: 'retired' }))).toBe(false);
+    expect(moveIsRequest(null)).toBe(false);
+  });
+});
+
+describe('the request to AECi (AECI-2456)', () => {
+  const request = (over: Partial<VendorIntegrationMoveRequest> = {}) =>
+    ({
+      id: 'req-1',
+      integration_id: 'int-1',
+      anchor: 'integration',
+      integration_name: null,
+      from_product: A,
+      to_product: TO,
+      unchanged_product: B,
+      reason_code: 'not_owner',
+      note: null,
+      status: 'open',
+      decision_reason: null,
+      decided_at: null,
+      pair_path: null,
+      created_at: '2026-12-08T12:00:00.000Z',
+      updated_at: '2026-12-08T12:00:00.000Z',
+      ...over,
+    }) as VendorIntegrationMoveRequest;
+
+  it('finds the open request on this row, newest first, and ignores closed ones', () => {
+    const list = [
+      request({ id: 'old', created_at: '2026-12-01T00:00:00.000Z' }),
+      request({ id: 'new', created_at: '2026-12-05T00:00:00.000Z' }),
+      request({ id: 'gone', status: 'withdrawn', created_at: '2026-12-07T00:00:00.000Z' }),
+      request({ id: 'other', integration_id: 'int-2' }),
+    ];
+    expect(openMoveRequestFor(list, 'int-1')?.id).toBe('new');
+    expect(openMoveRequestFor(list, 'int-3')).toBeNull();
+    expect(openMoveRequestFor([request({ status: 'declined' })], 'int-1')).toBeNull();
+  });
+
+  it('names the two products, or says one is gone', () => {
+    expect(moveRequestProductsLine(request())).toBe('From Summit Coordination to Summit Platform');
+    expect(moveRequestProductsLine(request({ to_product: null }))).toBe(
+      'From Summit Coordination to a product no longer listed',
+    );
+  });
+
+  it('reads the open request id from a duplicate refusal, and nothing else', () => {
+    const exists = new HttpErrorResponse({
+      status: 409,
+      error: {
+        error: {
+          code: 'INTEGRATION_MOVE_REQUEST_EXISTS',
+          message: 'Already',
+          details: { request_id: 'req-9' },
+        },
+      },
+    });
+    expect(existingRequestIdFromError(exists)).toBe('req-9');
+    const bare = new HttpErrorResponse({
+      status: 409,
+      error: { error: { code: 'INTEGRATION_MOVE_REQUEST_EXISTS', message: 'Already' } },
+    });
+    expect(existingRequestIdFromError(bare)).toBe('');
+    const other = new HttpErrorResponse({
+      status: 409,
+      error: { error: { code: 'INTEGRATION_MOVE_NOT_NEEDED', message: 'No' } },
+    });
+    expect(existingRequestIdFromError(other)).toBeNull();
+  });
+
+  it('a refused request says nothing was sent, and why', () => {
+    expect(moveRequestRefusalNotice('INTEGRATION_MOVE_NOT_NEEDED', check())).toContain(
+      'Your company can now move it itself',
+    );
+    expect(moveRequestRefusalNotice('INTEGRATION_CHANGED_WHILE_SAVING', null)).toContain(
+      'nothing was sent',
+    );
+    expect(
+      moveRequestRefusalNotice(
+        'INTEGRATION_MOVE_DUPLICATE',
+        check({ lane: 5, reason: 'duplicate' }),
+      ),
+    ).toContain('nothing was sent');
   });
 });
 
@@ -163,6 +280,9 @@ describe('plain words (§6.17.8)', () => {
       check({ status: { claim_and_move: true, claimed: false, other_confirmations: 2 } }),
       check({ lane: 5, reason: 'destination_vetoed', status: { destination_vetoed: true } }),
       check({ status: { delivery: 'sync_service', connector: TO, in_family: true } }),
+      check({ lane: 3, reason: 'company_change', status: { to_product: TO } }),
+      check({ lane: 4, reason: 'connector_delivered', status: { to_product: TO } }),
+      check({ lane: 4, reason: 'not_owner', status: { to_product: TO } }),
     ];
     const text = reads
       .flatMap((r) => [

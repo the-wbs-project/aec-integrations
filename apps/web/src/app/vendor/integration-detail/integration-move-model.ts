@@ -4,6 +4,7 @@ import type {
   IntegrationMoveProduct,
   OwnedIntegration,
   VendorIntegration,
+  VendorIntegrationMoveRequest,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 
@@ -32,8 +33,8 @@ export interface MovePrefill {
   readonly toProduct: IntegrationMoveProduct;
 }
 
-/** The four counted steps, then the receipt. */
-export type MoveStep = 'pick' | 'check' | 'outcome' | 'confirm' | 'done';
+/** The four counted steps, then the receipt: of a move (`done`) or of a request (`sent`). */
+export type MoveStep = 'pick' | 'check' | 'outcome' | 'confirm' | 'done' | 'sent';
 export const MOVE_COUNTED_STEPS: readonly MoveStep[] = ['pick', 'check', 'outcome', 'confirm'];
 
 export function moveStepName(step: MoveStep): string {
@@ -48,6 +49,8 @@ export function moveStepName(step: MoveStep): string {
       return $localize`:@@vendor.move.step.confirm:Confirm`;
     case 'done':
       return $localize`:@@vendor.move.step.done:Moved`;
+    case 'sent':
+      return $localize`:@@vendor.move.step.sent:Request sent`;
   }
 }
 
@@ -312,9 +315,13 @@ export function moveThroughNote(check: IntegrationMoveCheckResponse): string | n
     : $localize`:@@vendor.move.through:${module}:module:'s page can still list it, in its "Through ${platform}:platform:" group, because it shares data that ${module}:module: holds.`;
 }
 
-/** What step 3 shows when the move cannot go ahead: lanes 3, 4 and 5. */
+/**
+ * What step 3 shows when the caller cannot make the move itself: lanes 3, 4 and 5.
+ * `request` (lanes 3 and 4) goes on to a request to AEC Integrations (AECI-2456). The
+ * other kinds stop the dialog on step 3.
+ */
 export interface MoveStop {
-  readonly kind: 'restore' | 'duplicate' | 'removal' | 'support';
+  readonly kind: 'restore' | 'duplicate' | 'removal' | 'request';
   readonly text: string;
   /** Lane 5 `duplicate`: the public page of the integration already on record. */
   readonly href: string | null;
@@ -324,8 +331,9 @@ export const SUPPORT_EMAIL = 'support@aecintegrations.com';
 
 /**
  * Lanes 3, 4 and 5 (§4.9.10). Lane 5 gives the reason, with a link to the existing
- * record or to Restore. Until AECI-2456 ships, lanes 3 and 4 end in one sentence to
- * email support. `null` on lanes 1 and 2.
+ * record or to Restore. Lanes 3 and 4 say in plain words why AEC Integrations has to
+ * make the move, and the dialog goes on to the request (§4.9.8). `null` on lanes 1
+ * and 2.
  */
 export function moveStop(check: IntegrationMoveCheckResponse): MoveStop | null {
   if (check.lane === null || check.lane === 1 || check.lane === 2) return null;
@@ -361,25 +369,79 @@ export function moveStop(check: IntegrationMoveCheckResponse): MoveStop | null {
         href: live && to ? `/products/${unchanged.slug}/integrations/${to.slug}` : null,
       };
     }
-    case 'company_change':
+    case 'company_change': {
+      const from = moveSides(check).from.name;
       return {
-        kind: 'support',
-        text: $localize`:@@vendor.move.stop.companyChange:This move changes the company on the integration, and that company has confirmed data, sent a change request or started a conversation on it. To move it, email ${SUPPORT_EMAIL}:email: and say which product it belongs on.`,
+        kind: 'request',
+        text: $localize`:@@vendor.move.request.companyChange:${toName}:to: is made by a different company than ${from}:from:. The company that makes ${from}:from: has confirmed data, sent a change request or started a conversation on this integration. A move would clear that, so AEC Integrations decides it. Send a request and we will move it or tell you why not.`,
         href: null,
       };
+    }
     case 'connector_delivered':
       return {
-        kind: 'support',
-        text: $localize`:@@vendor.move.stop.connector:A connector product delivers this integration, so AEC Integrations moves it. Email ${SUPPORT_EMAIL}:email: and say which product it belongs on.`,
+        kind: 'request',
+        text: $localize`:@@vendor.move.request.connector:A connector product delivers this integration, so only AEC Integrations can move it. Send a request and we will move it or tell you why not.`,
         href: null,
       };
     default:
       return {
-        kind: 'support',
-        text: $localize`:@@vendor.move.stop.notOwner:Only the company that keeps this integration up to date can move it. To report the wrong product, email ${SUPPORT_EMAIL}:email:.`,
+        kind: 'request',
+        text: $localize`:@@vendor.move.request.notOwner:Only the company that keeps this integration up to date can move it, and that is not your company. Send a request and AEC Integrations will move it or tell you why not.`,
         href: null,
       };
   }
+}
+
+/** Lanes 3 and 4 end in a request to AEC Integrations (§4.9.8, §4.9.10). */
+export function moveIsRequest(check: IntegrationMoveCheckResponse | null): boolean {
+  return check?.lane === 3 || check?.lane === 4;
+}
+
+/** The sentence above a re-rendered step 3 when a request was refused with a new read. */
+export function moveRequestRefusalNotice(
+  code: string | null,
+  check: IntegrationMoveCheckResponse | null,
+): string {
+  if (code === 'INTEGRATION_MOVE_NOT_NEEDED' || check?.lane === 1 || check?.lane === 2) {
+    return $localize`:@@vendor.move.request.refused.notNeeded:Something changed since you checked. Your company can now move it itself, so nothing was sent. Read the outcome, then continue.`;
+  }
+  if (code === 'INTEGRATION_CHANGED_WHILE_SAVING') {
+    return $localize`:@@vendor.move.request.refused.whileSaving:The integration changed while the request was being sent, so nothing was sent. Read the outcome, then send again.`;
+  }
+  return $localize`:@@vendor.move.request.refused.changed:Something changed since you checked, so nothing was sent. This is what applies now.`;
+}
+
+/**
+ * The open request a `409 INTEGRATION_MOVE_REQUEST_EXISTS` names: its id, `''` when the
+ * body names none, or `null` for any other error.
+ */
+export function existingRequestIdFromError(err: unknown): string | null {
+  const info = readVendorApiError(err);
+  if (!info || info.code !== 'INTEGRATION_MOVE_REQUEST_EXISTS') return null;
+  const id = info.details?.['request_id'];
+  return typeof id === 'string' ? id : '';
+}
+
+/** The caller's open request on this row, or `null`. The newest wins. */
+export function openMoveRequestFor(
+  requests: readonly VendorIntegrationMoveRequest[],
+  integrationId: string,
+): VendorIntegrationMoveRequest | null {
+  let found: VendorIntegrationMoveRequest | null = null;
+  for (const r of requests) {
+    if (r.status !== 'open' || r.integration_id !== integrationId) continue;
+    if (!found || r.created_at > found.created_at) found = r;
+  }
+  return found;
+}
+
+/** "From {old} to {new}". A product gone from the catalog is named so. Shared with
+ *  Messages, so the two read alike. */
+export function moveRequestProductsLine(request: VendorIntegrationMoveRequest): string {
+  const gone = $localize`:@@vendor.moveRequests.productGone:a product no longer listed`;
+  const from = request.from_product?.name ?? gone;
+  const to = request.to_product?.name ?? gone;
+  return $localize`:@@vendor.moveRequests.products:From ${from}:FROM: to ${to}:TO:`;
 }
 
 /** "{A} and {B}": a row's two products, in the read's order. */

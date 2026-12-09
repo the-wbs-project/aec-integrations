@@ -61,7 +61,9 @@ When the new product belongs to another company:
 
 A move never ends a removal. An integration cannot be moved while a vendor's removal of it stands. See [For connector vendors](/docs/vendors/connector-vendors#a-sync-service-moves-an-integration-it-delivers).
 
-If an integration on your product is on the wrong product and your company does not own it, you cannot move it, and **Request a change** does not cover the products. Email [support@aecintegrations.com](mailto:support@aecintegrations.com) with a link to the integration.
+If an integration on your product is on the wrong product and your company does not own it, you cannot move it, and **Request a change** does not cover the products. Open the integration's **Settings** section and choose **Report wrong product** instead. It sends AEC Integrations a request, and we move it or tell you why not. See [Ask AEC Integrations to move it](/docs/vendors/owning-an-integration#ask-aec-integrations-to-move-it).
+
+An open request to move an integration closes when the integration is retired. **Messages** then shows it as "Closed because the integration was retired".
 
 ## On an integration a Sync Service delivers
 

@@ -62,7 +62,8 @@ import { IntegrationDetailState } from './integration-detail-state';
 import { ID_STYLES, IN_TEXT_LINK } from './integration-detail-styles';
 import { IntegrationLinksSection } from './integration-links';
 import { IntegrationMoveDialog, VENDOR_MOVE_WIZARD_START_OPEN } from './integration-move-dialog';
-import { IntegrationMovePanel } from './integration-move-panel';
+import { IntegrationMovePanel, type MovePanelMode } from './integration-move-panel';
+import { IntegrationMoveRequestsState } from './integration-move-requests-state';
 import { IntegrationOverview } from './integration-overview';
 import { IntegrationSettings } from './integration-settings';
 import {
@@ -127,7 +128,7 @@ const SPY_TOP_PX = 80;
     IntegrationMoveDialog,
     IntegrationMovePanel,
   ],
-  providers: [IntegrationDetailState],
+  providers: [IntegrationDetailState, IntegrationMoveRequestsState],
   styles: [ID_STYLES],
   template: `
     <nav
@@ -384,11 +385,14 @@ const SPY_TOP_PX = 80;
               >
                 Settings
               </h3>
-              <!-- AECI-2453 (§4.9.10): "Change product" sits above Retire, for the owner. -->
-              @if (i.is_owner && !i.retired_at) {
+              <!-- AECI-2453 (§4.9.10): "Change product" sits above Retire, for the owner.
+                   AECI-2456: "Report wrong product" for a company that is not. -->
+              @if (!i.retired_at) {
                 <aec-integration-move-panel
                   class="mt-4"
-                  (openMove)="openMove(i.id, title(), $event)"
+                  [integrationId]="i.id"
+                  [mode]="i.is_owner ? 'move' : 'report'"
+                  (openMove)="openMove(i.id, title(), $event, i.is_owner ? 'move' : 'report')"
                 />
               }
               <div class="mt-4"><aec-integration-settings [integration]="i" /></div>
@@ -526,7 +530,8 @@ const SPY_TOP_PX = 80;
                 <aec-integration-move-panel
                   class="mt-4"
                   [framed]="false"
-                  (openMove)="openMove(o.id, title(), $event)"
+                  [integrationId]="o.id"
+                  (openMove)="openMove(o.id, title(), $event, 'move')"
                 />
               }
               @if (o.claimed_at || o.retired_at) {
@@ -620,18 +625,28 @@ export class VendorIntegrationDetailPage {
   private readonly moveStartOpenEffect = effect(() => {
     const id = this.moveStartOpen;
     if (!id || this.moveStartedOpen) return;
-    const row = this.integration() ?? this.ownedRow();
+    const entry = this.integration();
+    const row = entry ?? this.ownedRow();
     if (!row || row.id !== id || !this.moveDialog()) return;
     this.moveStartedOpen = true;
     const title = untracked(() => this.title());
+    const mode: MovePanelMode = entry && !entry.is_owner ? 'report' : 'move';
     // Out of the reactive context: a dialog never opens from an effect (NG0602).
-    setTimeout(() => this.moveDialog()?.open({ id, title }), 0);
+    setTimeout(() => this.moveDialog()?.open({ id, title }, null, mode), 0);
   });
 
-  /** AECI-2453: open the "Change product" wizard on this row. From a click only. */
-  protected openMove(id: string, title: string, trigger: HTMLButtonElement): void {
+  /**
+   * AECI-2453: open the "Change product" wizard on this row. AECI-2456: the same
+   * dialog in `report` mode is "Report wrong product". From a click only.
+   */
+  protected openMove(
+    id: string,
+    title: string,
+    trigger: HTMLButtonElement,
+    mode: MovePanelMode,
+  ): void {
     this.moveTrigger = trigger;
-    this.moveDialog()?.open({ id, title });
+    this.moveDialog()?.open({ id, title }, null, mode);
   }
 
   /**
@@ -646,6 +661,14 @@ export class VendorIntegrationDetailPage {
         if (active && active !== this.document.body) return;
         if (this.moveTrigger?.isConnected) {
           this.moveTrigger.focus();
+          return;
+        }
+        // AECI-2456: a sent request swaps the opener for the open request.
+        const request = this.document.querySelector<HTMLElement>(
+          '[data-testid="move-request-heading"]',
+        );
+        if (request) {
+          request.focus();
           return;
         }
         const title = this.titleHeadingEl()?.nativeElement;
