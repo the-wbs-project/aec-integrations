@@ -423,15 +423,16 @@ There is no less intrusive way to give a usage figure.
 |---|---|
 | What the data is | Which catalog products a reader says their firm uses. Commercial, not sensitive under any state law or GDPR Art. 9 (Q55). |
 | Reasonable expectation | The reader is told at first save, before any total exists, that the total is made (§6, ruling 57). The Privacy Policy says so too. |
-| Effect on the reader | None that we can find. The total identifies nobody, and a vendor cannot act on any one reader. |
-| Re-identification risk | Low. The floor of 5, the bands and the monthly refresh are the technical measures. Before any vendor sees a band, the Vendor Terms forbid trying to identify the accounts behind it, and the Privacy Policy commits us publicly not to (§10.4, Q57). |
+| Effect on the reader | Small. The total names nobody. The one effect is the inference in the next row: a vendor that already suspects one firm uses its product may read a band change as a sign that the firm listed it. |
+| Re-identification risk | Low, not zero. The total never names an account. It can still leak membership at a band boundary. If a band moves from "5 to 9" to "10 to 24", a vendor that knows one firm joined that month can infer the firm's staff listed the product. The same holds for a drop below 5. The employer recompute (§11.2) adds one more signal: a band that falls between monthly totals tells the vendor that some lists were deleted on notice. What limits it: only bands are shown, never the exact count; the floor of 5 hides small counts; the monthly refresh pools every save, deletion and switch of the month into one change, so a single reader's action rarely stands alone; the recompute can only lower a band. Before any vendor sees a band, the Vendor Terms forbid trying to identify the accounts behind it, and the Privacy Policy commits us publicly not to (§10.4, Q57). The inference needs outside knowledge of one firm, and it reveals only that someone there listed the product, which counsel called commercial, not sensitive (Q55). |
 | Who is left out | Accounts with a vendor role or seat, banned accounts, and readers who use the switch (§10.2). |
 | Control | The account-page switch leaves a list out from the next monthly total, without leaving the feature (ruling 37). Deleting the list or the account has the same effect. |
 | Security | Only the reader sees the list. No operator surface reads it, and labels never leave the account (§4, §5). |
 | Children | The service is for people 18 and over (Terms of Service). |
 
 **4. Outcome.** Our interest in the total does not override the reader's interests or rights, given the
-safeguards above. Legitimate interests (GDPR Art. 6(1)(f)) is the basis for the vendor total. The test
+safeguards above. The band-boundary inference is the residual risk. It is accepted, because it needs outside
+knowledge, reveals only a commercial fact, and the reader can leave the totals with the switch. Legitimate interests (GDPR Art. 6(1)(f)) is the basis for the vendor total. The test
 holds only while every safeguard in step 3 is built. A change to the floor, the bands, the refresh or the
 switch reopens it.
 
