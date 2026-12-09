@@ -207,6 +207,8 @@ A help impact `text` verdict on either versioned help page, Plans or How ranking
   Version 1.9 (2026-12-09, AECI-2437) says a held notice is due at the next daily send after its
   hold ends, that a daily send has a size limit, and that we stop trying 9 days after the update. Chris ruled it `text` (ruling 93),
   with no delivery promise. The Managed Plan Agreement did not change.
+  Version 1.10 (2026-12-09, AECI-2435) changes the Managed card line to "Search engines notified
+  after you update a page, in a daily send". The legal agent ruled it `text`. No legal page changed.
 - `/docs/trust/how-ranking-works` is linked from the Terms of Service ("Search ranking is algorithmic. Payment never changes the
   order in which products are listed or returned in search", since 2026-11-26, AECI-2230, with "If that page and these terms conflict, these terms control") and from the Vendor
   Terms. Counsel Q23 makes it part of our representations, so since AECI-1621 (2026-11-16) it is

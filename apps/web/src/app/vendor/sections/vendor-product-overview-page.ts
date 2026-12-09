@@ -8,6 +8,7 @@ import { productChecklistRows } from '../checklist-rows';
 import { VendorChecklist } from '../components/vendor-checklist';
 import { VendorPlanPanel } from '../components/vendor-plan-panel';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
+import { hasProductFamily } from '../vendor-capabilities';
 import { VendorPortalStore } from '../vendor-portal-store';
 
 import { vendorProductContext } from './vendor-product-context';
@@ -78,6 +79,7 @@ import { vendorProductContext } from './vendor-product-context';
           [productRole]="p.product_role"
           [connectorKind]="p.connector_kind"
           [connectorCatalogManagedBy]="p.connector_catalog_managed_by"
+          [holdsData]="holdsData(p)"
           [billingLink]="billingLink()"
           [electionProductId]="store.me()?.seat_owner === true ? p.id : null"
           headingId="vendor-product-plan-h"
@@ -89,6 +91,8 @@ import { vendorProductContext } from './vendor-product-context';
 })
 export class VendorProductOverviewPage {
   protected readonly store = inject(VendorPortalStore);
+  /** A module or a platform: its plan panel names the data it holds (AECI-2435). */
+  protected readonly holdsData = hasProductFamily;
   private readonly announcer = inject(VendorPortalAnnouncer);
   private readonly ctx = vendorProductContext();
   private readonly browser = isPlatformBrowser(inject(PLATFORM_ID));

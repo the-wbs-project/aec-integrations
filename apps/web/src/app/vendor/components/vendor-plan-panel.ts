@@ -265,6 +265,9 @@ import { VendorRemovalElection } from './vendor-removal-election';
       <ul [class]="listClass" data-testid="plan-free-list">
         <li i18n="@@vendor.plan.free.listing">The product listing, published as it is</li>
         <li i18n="@@vendor.plan.free.basics">Edit its description, website, logo and categories</li>
+        @if (holdsData()) {
+          <li i18n="@@vendor.plan.free.data">Edit the data it holds</li>
+        }
         <li i18n="@@vendor.plan.free.looksRight">
           Mark its details and its integration list as checked
         </li>
@@ -306,6 +309,12 @@ export class VendorPlanPanel {
    * product, and only then does the panel show the `catalogue` state.
    */
   readonly connectorCatalogManagedBy = input<string | null>(null);
+  /**
+   * Whether this product carries a data list: a module or a platform
+   * (`hasProductFamily`, `STAGE_1_5_SPEC.md` §14.4). The Free list then names the data
+   * it holds, editable on every plan (AECI-2345, Plans 1.8, AECI-2435).
+   */
+  readonly holdsData = input(false);
   /** Unique per page, so two panels never share a heading id. */
   readonly headingId = input('vendor-plan-panel-h');
   /**
