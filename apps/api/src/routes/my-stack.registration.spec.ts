@@ -56,6 +56,8 @@ const READS: ReadonlyArray<{ method: string; path: string }> = [
   // AECI-2217: the match set and the "Works with my stack" filter.
   { method: 'GET', path: `/api/account/stack/matches?product_ids=${ITEM}` },
   { method: 'GET', path: '/api/account/stack/products' },
+  // AECI-2219: the sidebar's counts while the filter is on.
+  { method: 'GET', path: '/api/account/stack/products/facets' },
 ];
 
 const WRITES: ReadonlyArray<{ method: string; path: string }> = [

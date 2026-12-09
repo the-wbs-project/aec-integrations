@@ -3,7 +3,10 @@ import { RouterLink } from '@angular/router';
 
 import { AecCard, CARD_GRID_CLASS } from '../shared/card/card';
 
-import type { ProductListItem } from '@aeci/shared';
+import type { ProductListItem, StackMatch } from '@aeci/shared';
+
+import { StackMatchList } from '../account/stack/stack-match-list';
+import type { StackFilterScope } from '../analytics/analytics';
 
 import { RatingSummary } from '../reviews/rating-summary';
 import { LogoOrInitial } from '../shared/logo-or-initial/logo-or-initial';
@@ -36,7 +39,15 @@ export type ProductCardGridColumns = 1 | 2 | 3;
 
 @Component({
   selector: 'aec-product-card-grid',
-  imports: [RouterLink, AecCard, LogoOrInitial, RoleBadge, IntegrationStat, RatingSummary],
+  imports: [
+    RouterLink,
+    AecCard,
+    LogoOrInitial,
+    RoleBadge,
+    IntegrationStat,
+    RatingSummary,
+    StackMatchList,
+  ],
   template: `
     <ul role="list" [class]="gridClass" [attr.data-columns]="columns()">
       @if (featured(); as product) {
@@ -101,6 +112,9 @@ export type ProductCardGridColumns = 1 | 2 | 3;
               [kind]="product.connector_kind"
               variant="inline"
             />
+            @if (stackMatches()?.get(product.slug); as matches) {
+              <aec-stack-match-list [matches]="matches" [scope]="stackScope()" />
+            }
           </div>
         </li>
       }
@@ -150,6 +164,10 @@ export type ProductCardGridColumns = 1 | 2 | 3;
               [ratingOverall]="product.rating_overall_avg"
               [reviewCount]="product.review_count"
             />
+            <!-- AECI-2219: the reader's My stack matches. Post-hydration only. -->
+            @if (stackMatches()?.get(product.slug); as matches) {
+              <aec-stack-match-list [matches]="matches" [scope]="stackScope()" />
+            }
           </div>
         </li>
       }
@@ -182,6 +200,15 @@ export class ProductCardGrid {
    * `.aec-card-grid` in `styles.css`, because an unlayered grid rule beats a utility.
    */
   readonly columns = input<ProductCardGridColumns | null>(null);
+
+  /**
+   * AECI-2219 — the reader's My stack matches per row, keyed by slug, from
+   * `createStackRowMatches`. `null`, the default, renders nothing, which is every
+   * server render and every reader without a stack (`MY_STACK_SPEC.md` §13).
+   */
+  readonly stackMatches = input<ReadonlyMap<string, readonly StackMatch[]> | null>(null);
+  /** Whole stack or one group, for the match count's wording. */
+  readonly stackScope = input<StackFilterScope>('stack');
 
   protected readonly featured = computed<ProductListItem | null>(() =>
     this.featuredLead() ? (this.products()[0] ?? null) : null,

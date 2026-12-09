@@ -8,6 +8,8 @@ import type { ProductsListResponse } from '@aeci/shared';
 
 import type { TaxonomyKind } from '../shared/taxonomy-badge/taxonomy-badge';
 
+import { StackBrowseFilter } from '../account/stack/stack-browse-filter';
+import { createStackRowMatches } from '../account/stack/stack-row-matches';
 import { KIND_PATH_SEGMENT, type TaxonomyTermDetail } from '../core/api/taxonomy';
 import { BROWSE_HEADER_CLASS } from '../layouts/browse-header';
 import { BrowseLayout } from '../layouts/browse-layout';
@@ -190,9 +192,18 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
           >
             @if (idx.items().length > 0) {
               @if (listingView.view() === 'table') {
-                <aec-product-table [rows]="idx.items()" />
+                <aec-product-table
+                  [rows]="idx.items()"
+                  [stackMatches]="stackMatches.bySlug()"
+                  [stackScope]="stackMatches.scope()"
+                />
               } @else {
-                <aec-product-card-grid [products]="idx.items()" [featuredLead]="showFeatured()" />
+                <aec-product-card-grid
+                  [products]="idx.items()"
+                  [featuredLead]="showFeatured()"
+                  [stackMatches]="stackMatches.bySlug()"
+                  [stackScope]="stackMatches.scope()"
+                />
               }
             } @else if (idx.pending()) {
               <p
@@ -211,7 +222,13 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
               </p>
             } @else {
               <aec-empty-state>
-                <p i18n="@@taxonomy.browse.cards.empty">No products match these filters.</p>
+                @if (stackFilter.active()) {
+                  <p i18n="@@taxonomy.browse.cards.empty.stack">
+                    No products that work with your stack match these filters.
+                  </p>
+                } @else {
+                  <p i18n="@@taxonomy.browse.cards.empty">No products match these filters.</p>
+                }
               </aec-empty-state>
             }
           </div>
@@ -257,6 +274,12 @@ export class TaxonomyBrowsePage {
     { initialValue: (this.route.snapshot.data['term'] ?? null) as TaxonomyTermDetail | null },
   );
 
+  /**
+   * AECI-2219 — "Works with my stack", as on `/products`. Browser only, after
+   * hydration. Declared before `idx`, which reads it.
+   */
+  protected readonly stackFilter = inject(StackBrowseFilter);
+
   /** Toolbar options + `?view=` ownership, shared with `/products` (AECI-657). */
   protected readonly sortOptions = productSortOptions();
   protected readonly listingView = createListingView();
@@ -286,7 +309,14 @@ export class TaxonomyBrowsePage {
       const slug = this.term()?.slug;
       return slug ? `/${KIND_PATH_SEGMENT[this.kind()]}/${slug}` : null;
     },
+    requestOverride: () => {
+      const request = this.stackFilter.request();
+      return request && { apiPath: request.listPath, params: request.params };
+    },
   });
+
+  /** AECI-2219 — each row's match count, with the filter on or off. Post-hydration. */
+  protected readonly stackMatches = createStackRowMatches(() => this.idx.items());
 
   /**
    * The card grid's "Recently added" featured lead, gated exactly as on

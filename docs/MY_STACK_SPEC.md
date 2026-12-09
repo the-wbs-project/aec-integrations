@@ -3,7 +3,8 @@
 **Issue:** AECI-2034. **Status:** build contract, written 2026-11-26. Step A's tables and API are built
 (AECI-2216, `API_CONTRACTS.md` §6.8a), and so are the match and filter endpoints (AECI-2217, §13), and
 `/account/stack`, "Add to my stack", the first-save notice and the totals switch (AECI-2218,
-`apps/web/src/app/account/stack/`), all behind the off switch in §1.
+`apps/web/src/app/account/stack/`), and the browse filter and match count (AECI-2219, §13), all
+behind the off switch in §1.
 **Replaces:** `docs/MY_STACK_PLAN.md` as the contract. The plan keeps the reasoning behind each decision.
 **Legal source of truth:** `docs/LEGAL_COUNSEL_RECORD.md`, Q55 to Q59 and Q72, and rulings 16, 28, 32, 37
 to 40, 56 and 57. Where this spec and the record differ, the record wins. Raise the difference.
@@ -386,9 +387,30 @@ Text added after it is a material change and needs the notice and the `legal-acc
     `GET /api/products`, with the same paging, sort and facet filters, through the same query builder. It
     keeps only the products that match the stack, or one group's products when `group_id` names one of the
     reader's groups.
-  - Neither response carries a group label. `API_CONTRACTS.md` §6.8a has the shapes.
+  - A third read, `GET /api/account/stack/products/facets` (AECI-2219), gives the sidebar's counts
+    while the filter is on. It runs the public facets builder with the same stack clause, so each
+    count is what the filtered list shows under that term.
+  - None of the responses carries a group label. `API_CONTRACTS.md` §6.8a has the shapes.
 - **Rulings (Chris, 2026-11-26).** The filter's on/off state is not in the page URL. `/search` is out of
   v1: the filter runs on the browse pages only.
+- **How the pages show it (AECI-2219).** `/products` and the four taxonomy term pages.
+  - "Works with my stack" is the first group of the filter panel, a checkbox drawn like the other
+    filter rows. When the reader has groups, a radio list under it picks "My whole stack" or one
+    group, by the reader's own label. The choice also scopes the match count.
+  - With the filter on, the list reads `GET /api/account/stack/products` through the same paged
+    list as `GET /api/products`, with the same paging, sort and filters. The sidebar counts read
+    the facets twin. "Clear filters" turns the filter off with the rest.
+  - The on/off state and the group live in the browser tab's memory (`StackBrowseFilter`). They
+    follow the reader between the browse pages and survive Back. A reload starts with the filter
+    off. They are never in the URL, storage, a cookie or a server render.
+  - Each row shows "Works with N products in your stack", or "in this group", with the filter on or
+    off, and names each matched product with `aec-agreement-badge`. A match with no flow to agree
+    on (`agreement: null`) shows "Listed by AEC Integrations". A row with no match shows nothing.
+  - Everything appears after hydration. The server HTML and the edge cache are the same for every
+    reader (`CACHE_STRATEGY.md` §6.1).
+  - This is a second ruled difference from `DESIGN.md` "The Same-Behavior Rule": the other filters
+    live in the URL and this one does not. Ruling 7 in §15 sets it. One result is that a shared or
+    bookmarked link never carries anything from a reader's stack.
 
 ## 14. Issue map
 

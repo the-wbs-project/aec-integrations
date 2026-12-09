@@ -39,6 +39,8 @@ import {
   StackMatchesQuerySchema,
   StackMatchesResponseSchema,
   StackProductsQuerySchema,
+  StackProductFacetsQuerySchema,
+  ProductFacetsResponseSchema,
   ProductsListResponseSchema,
   UpdateStackSettingsSchema,
   type StackExport,
@@ -76,6 +78,7 @@ import {
   withScrubbedErrors,
 } from '../lib/my-stack';
 import { readStackMatches, stackPartnerWhere } from '../lib/my-stack-matches';
+import { readProductFacets } from './product-facets';
 import { readProductsPage } from './products';
 
 type StackContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
@@ -262,6 +265,28 @@ export function createStackProductsHandler(dbFor: DbFactory = getDb): Handler {
     const body = await readProductsPage(db, query, stackPartnerWhere(db, userId, groupId));
     validateResponseInDev(c.env, () => {
       ProductsListResponseSchema.parse(body);
+    });
+    return json(body);
+  });
+}
+
+/**
+ * `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_id=]`:
+ * the sidebar's counts while "Works with my stack" is on (AECI-2219). The same
+ * builder as `GET /api/products/facets` (`readProductFacets`), narrowed by the same
+ * stack condition as {@link createStackProductsHandler}, so each count is the number
+ * of products the filtered list would show under that term. A `group_id` that is not
+ * the caller's is `404 NOT_FOUND`. A read: never rate-limited.
+ */
+export function createStackProductFacetsHandler(dbFor: DbFactory = getDb): Handler {
+  return withScrubbedErrors(async (c) => {
+    const { group_id: groupId, ...query } = StackProductFacetsQuerySchema.parse(queryOf(c));
+    const { db } = dbFor(c.env);
+    const userId = c.get('auth').userId;
+    if (groupId !== undefined && !(await ownGroup(db, userId, groupId))) throw notFound('group');
+    const body = await readProductFacets(db, query, stackPartnerWhere(db, userId, groupId));
+    validateResponseInDev(c.env, () => {
+      ProductFacetsResponseSchema.parse(body);
     });
     return json(body);
   });

@@ -1,5 +1,9 @@
 import { Component, input } from '@angular/core';
 
+import type { StackMatch } from '@aeci/shared';
+
+import type { StackFilterScope } from '../analytics/analytics';
+
 import { ProductCard, type ProductRow } from './product-card';
 
 /**
@@ -60,7 +64,12 @@ const TH_CLASS = TABLE_HEADER_CELL_CLASS;
       </thead>
       <tbody>
         @for (row of rows(); track row.slug) {
-          <tr aec-product-card [product]="row"></tr>
+          <tr
+            aec-product-card
+            [product]="row"
+            [stackMatches]="stackMatches()?.get(row.slug) ?? null"
+            [stackScope]="stackScope()"
+          ></tr>
         }
       </tbody>
     </table>
@@ -69,6 +78,15 @@ const TH_CLASS = TABLE_HEADER_CELL_CLASS;
 export class ProductTable {
   /** The rows, in the order the host already sorted them. */
   readonly rows = input.required<readonly ProductRow[]>();
+
+  /**
+   * AECI-2219 — the reader's My stack matches per row, keyed by slug, from
+   * `createStackRowMatches`. `null`, the default, renders nothing, which is every
+   * server render and every reader without a stack (`MY_STACK_SPEC.md` §13).
+   */
+  readonly stackMatches = input<ReadonlyMap<string, readonly StackMatch[]> | null>(null);
+  /** Whole stack or one group, for the match count's wording. */
+  readonly stackScope = input<StackFilterScope>('stack');
 
   protected readonly thStart = `${TH_CLASS} text-start`;
   protected readonly thEnd = `${TH_CLASS} text-end`;
