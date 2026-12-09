@@ -1,4 +1,4 @@
-import { DOCUMENT } from '@angular/common';
+import { DatePipe, DOCUMENT } from '@angular/common';
 import {
   Component,
   ElementRef,
@@ -21,10 +21,12 @@ import {
   BrnDialogTitle,
 } from '@spartan-ng/brain/dialog';
 
-import type {
-  IntegrationMoveCheckResponse,
-  IntegrationMoveProduct,
-  MoveIntegrationResponse,
+import {
+  MOVE_REQUEST_NOTE_MAX,
+  type IntegrationMoveCheckResponse,
+  type IntegrationMoveProduct,
+  type MoveIntegrationResponse,
+  type VendorIntegrationMoveRequest,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 
@@ -34,6 +36,7 @@ import {
   CHOICE_INPUT_CLASS,
   FIELD_ERROR_CLASS,
   FIELD_HINT_CLASS,
+  FIELD_INPUT_CLASS,
   FIELD_LABEL_CLASS,
 } from '../../shared/form-field/form-field-classes';
 import { AecIcon } from '../../shared/icon/icon';
@@ -52,11 +55,15 @@ import {
   MOVE_COUNTED_STEPS,
   moveAnotherTargets,
   moveBeforeAfter,
+  existingRequestIdFromError,
   moveCheckFromError,
   movedContextSlug,
   moveFrameConflictText,
+  moveIsRequest,
   moveOutcomeLists,
   moveRefusalNotice,
+  moveRequestProductsLine,
+  moveRequestRefusalNotice,
   moveSides,
   moveStatusLines,
   moveStepName,
@@ -67,6 +74,8 @@ import {
   type MoveStep,
   type MoveTarget,
 } from './integration-move-model';
+import type { MovePanelMode } from './integration-move-panel';
+import { IntegrationMoveRequestsState } from './integration-move-requests-state';
 import { IN_TEXT_LINK } from './integration-detail-styles';
 
 const ID = 'vendor-move';
@@ -90,8 +99,17 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
  * `status` as a plain checklist, then `lane`, `reason` and `outcome`. The client
  * holds no lane logic. Lanes 1 and 2 end in the move ("Move it", or "Claim and move"
  * on an unclaimed row the caller owns). Lane 5 ends in the reason, with a link to the
- * record already on the new pair or to Restore. Lanes 3 and 4 end in one sentence to
- * email support until AECI-2456 ships the request.
+ * record already on the new pair or to Restore. Lanes 3 and 4 end in a request to AEC
+ * Integrations (AECI-2456, §4.9.8): step 3 says why AECi is needed and takes an
+ * optional note, step 4 is "Send request", and the receipt says AECi will move it or
+ * say why not. "Report wrong product" (a company that makes one of the products but
+ * does not keep the integration up to date) opens this same dialog in `report` mode,
+ * which only changes the title and description. The server decides the lane.
+ *
+ * ── A REFUSED REQUEST ───────────────────────────────────────────────────────
+ * `INTEGRATION_MOVE_NOT_NEEDED` and the lane 5 codes carry the re-read check, so
+ * step 3 re-renders from it. `INTEGRATION_MOVE_REQUEST_EXISTS` names the open request,
+ * which step 3 then shows. A lost race re-reads the check.
  *
  * ── A REFUSED SAVE ──────────────────────────────────────────────────────────
  * Every lane refusal of the move write carries the re-read check in `error.details`
@@ -130,6 +148,7 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
     BrnDialogDescription,
     AecButton,
     AecIcon,
+    DatePipe,
     NewTabIcon,
     ProductCombobox,
     RouterLink,
@@ -153,9 +172,12 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
               brnDialogTitle
               tabindex="-1"
               class="rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
-              i18n="@@vendor.move.title"
             >
-              Change product
+              @if (mode() === 'report') {
+                <ng-container i18n="@@vendor.move.title.report">Report wrong product</ng-container>
+              } @else {
+                <ng-container i18n="@@vendor.move.title">Change product</ng-container>
+              }
             </h2>
             <button
               aecButton
@@ -337,13 +359,14 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
                 }
               }
               @case ('outcome') {
-                <h3
-                  #stepHeading
-                  tabindex="-1"
-                  [class]="headingClass"
-                  i18n="@@vendor.move.outcome.h"
-                >
-                  What the move does
+                <h3 #stepHeading tabindex="-1" [class]="headingClass">
+                  @if (isRequest()) {
+                    <ng-container i18n="@@vendor.move.request.outcome.h"
+                      >Why AEC Integrations makes this move</ng-container
+                    >
+                  } @else {
+                    <ng-container i18n="@@vendor.move.outcome.h">What the move does</ng-container>
+                  }
                 </h3>
                 @if (refusal(); as notice) {
                   <p
@@ -353,13 +376,70 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
                     {{ notice }}
                   </p>
                 }
-                @if (frameConflict()) {
+                @if (existing(); as ex) {
+                  <!-- §4.9.8: one open request per company and integration. A second
+                       send shows the one already open. -->
+                  <div
+                    class="mt-3 max-w-prose rounded-control border border-(--border-default) px-4 py-3 text-sm"
+                    data-testid="move-request-existing"
+                  >
+                    <p
+                      class="font-semibold text-(--text-primary)"
+                      i18n="@@vendor.move.request.existing"
+                    >
+                      Your company already asked AEC Integrations to move this integration.
+                    </p>
+                    @if (ex !== 'unknown') {
+                      <p class="mt-1 text-(--text-secondary)">
+                        <span>{{ existingLine() }}</span>
+                        <span aria-hidden="true"> · </span>
+                        <ng-container i18n="@@vendor.move.panel.sent">Sent</ng-container>
+                        {{ ex.created_at | date: 'mediumDate' }}
+                      </p>
+                    }
+                    <p
+                      class="mt-1 text-(--text-secondary)"
+                      i18n="@@vendor.move.request.existing.next"
+                    >
+                      It is waiting for AEC Integrations. To ask for something else, withdraw it in
+                      Settings first.
+                    </p>
+                  </div>
+                } @else if (frameConflict()) {
                   <p class="mt-3 max-w-prose text-sm text-(--text-primary)" data-testid="move-stop">
                     {{ frameConflictText }}
                   </p>
                 } @else if (stop(); as s) {
                   <div class="mt-3 max-w-prose text-sm" data-testid="move-stop">
                     <p class="text-(--text-primary)">{{ s.text }}</p>
+                    @if (s.kind === 'request') {
+                      <div class="mt-4 space-y-1">
+                        <label
+                          [for]="ids.note"
+                          [class]="labelClass"
+                          i18n="@@vendor.move.request.note"
+                          >Note for AEC Integrations (optional)</label
+                        >
+                        <p
+                          [id]="ids.noteHint"
+                          [class]="hintClass"
+                          i18n="@@vendor.move.request.noteHint"
+                        >
+                          Say why it belongs on the new product, if it helps. The other company does
+                          not see your note.
+                        </p>
+                        <textarea
+                          [id]="ids.note"
+                          rows="4"
+                          [attr.maxlength]="noteMax"
+                          [value]="note()"
+                          (input)="setNote($event)"
+                          [attr.aria-describedby]="ids.noteHint"
+                          [class]="inputClass"
+                          data-testid="move-request-note"
+                        ></textarea>
+                      </div>
+                    }
                     @if (s.href) {
                       <p class="mt-3">
                         <a
@@ -470,14 +550,23 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
                 }
               }
               @case ('confirm') {
-                <h3
-                  #stepHeading
-                  tabindex="-1"
-                  [class]="headingClass"
-                  i18n="@@vendor.move.confirm.h"
-                >
-                  Move it now?
+                <h3 #stepHeading tabindex="-1" [class]="headingClass">
+                  @if (isRequest()) {
+                    <ng-container i18n="@@vendor.move.request.confirm.h"
+                      >Send this request?</ng-container
+                    >
+                  } @else {
+                    <ng-container i18n="@@vendor.move.confirm.h">Move it now?</ng-container>
+                  }
                 </h3>
+                @if (isRequest()) {
+                  <p
+                    class="mt-1 max-w-prose text-sm text-(--text-secondary)"
+                    i18n="@@vendor.move.request.confirm.lede"
+                  >
+                    Nothing moves yet. AEC Integrations makes the move, or tells you why not.
+                  </p>
+                }
                 @if (beforeAfter(); as ba) {
                   <dl class="mt-4 grid gap-3 text-sm" data-testid="move-before-after">
                     <div class="rounded-control border border-(--border-default) px-4 py-3">
@@ -514,9 +603,37 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
                     </ul>
                   </section>
                 }
+                @if (isRequest() && trimmedNote()) {
+                  <dl class="mt-3 text-sm" data-testid="move-request-note-review">
+                    <dt [class]="listHeadingClass" i18n="@@vendor.move.request.noteReview">
+                      Your note
+                    </dt>
+                    <dd class="m-0 mt-1 break-words whitespace-pre-line text-(--text-primary)">
+                      {{ trimmedNote() }}
+                    </dd>
+                  </dl>
+                }
                 @if (saveError(); as message) {
                   <p role="alert" [class]="errorClass" class="mt-4">{{ message }}</p>
                 }
+              }
+              @case ('sent') {
+                <h3 #stepHeading tabindex="-1" [class]="headingClass" i18n="@@vendor.move.sent.h">
+                  Request sent
+                </h3>
+                <p
+                  class="mt-2 max-w-prose text-sm text-(--text-primary)"
+                  i18n="@@vendor.move.sent.line"
+                >
+                  AEC Integrations will move it or tell you why not.
+                </p>
+                <p
+                  class="mt-2 max-w-prose text-sm text-(--text-secondary)"
+                  i18n="@@vendor.move.sent.next"
+                >
+                  You can follow it in Messages. While it is open, it shows in this integration's
+                  Settings, where you can withdraw it.
+                </p>
               }
               @case ('done') {
                 <h3 #stepHeading tabindex="-1" [class]="headingClass" i18n="@@vendor.move.done.h">
@@ -637,6 +754,17 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
                   Done
                 </button>
               }
+              @case ('sent') {
+                <button
+                  aecButton
+                  brnDialogClose
+                  type="button"
+                  data-testid="move-done"
+                  i18n="@@vendor.move.done"
+                >
+                  Done
+                </button>
+              }
               @default {
                 <button
                   aecButton
@@ -650,7 +778,22 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
                 >
                   Back
                 </button>
-                @if (step() === 'confirm') {
+                @if (step() === 'confirm' && isRequest()) {
+                  <button
+                    aecButton
+                    variant="primary"
+                    type="button"
+                    [disabled]="busy()"
+                    (click)="sendRequest()"
+                    data-testid="move-confirm"
+                  >
+                    @if (busy()) {
+                      <span i18n="@@vendor.move.request.sending">Sending…</span>
+                    } @else {
+                      <span i18n="@@vendor.move.request.send">Send request</span>
+                    }
+                  </button>
+                } @else if (step() === 'confirm') {
                   <button
                     aecButton
                     [variant]="check()?.lane === 2 ? 'danger' : 'primary'"
@@ -667,7 +810,7 @@ export const VENDOR_MOVE_WIZARD_START_OPEN = new InjectionToken<string | null>(
                       <span i18n="@@vendor.move.moveIt">Move it</span>
                     }
                   </button>
-                } @else if (step() === 'outcome' && !canMove()) {
+                } @else if (step() === 'outcome' && !canProceed()) {
                   <button
                     aecButton
                     variant="secondary"
@@ -708,6 +851,7 @@ export class IntegrationMoveDialog {
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
   private readonly router = inject(Router);
+  private readonly requests = inject(IntegrationMoveRequestsState);
 
   /** The product the page is routed under, for the receipt's portal link. */
   readonly routedProduct = input.required<{ readonly id: string; readonly slug: string }>();
@@ -729,7 +873,11 @@ export class IntegrationMoveDialog {
     moves: `${ID}-moves`,
     another: `${ID}-another`,
     confirmClears: `${ID}-confirm-clears`,
+    note: `${ID}-note`,
+    noteHint: `${ID}-note-hint`,
   };
+
+  protected readonly noteMax = MOVE_REQUEST_NOTE_MAX;
 
   protected readonly stepCount = MOVE_COUNTED_STEPS.length;
 
@@ -751,13 +899,22 @@ export class IntegrationMoveDialog {
   protected readonly result = signal<MoveIntegrationResponse | null>(null);
   protected readonly another = signal<readonly MoveTarget[]>([]);
   protected readonly live = signal('');
+  /** The owner's move, or another company's "Report wrong product" (AECI-2456). */
+  protected readonly mode = signal<MovePanelMode>('move');
+  /** The optional note of a request (§4.9.8). */
+  protected readonly note = signal('');
+  /** The request the server says is already open, `'unknown'` when it is not listed. */
+  protected readonly existing = signal<VendorIntegrationMoveRequest | 'unknown' | null>(null);
+  /** The request just sent, for the receipt. */
+  protected readonly sent = signal<VendorIntegrationMoveRequest | null>(null);
 
   private prefill: MovePrefill | null = null;
   private restoreAfterClose = false;
   private loadSeq = 0;
 
   /** Called from a click handler only (NG0602). */
-  open(target: MoveTarget, prefill: MovePrefill | null = null): void {
+  open(target: MoveTarget, prefill: MovePrefill | null = null, mode: MovePanelMode = 'move'): void {
+    this.mode.set(mode);
     this.start(target, prefill);
     this.dialog()?.open();
   }
@@ -765,6 +922,9 @@ export class IntegrationMoveDialog {
   private start(target: MoveTarget, prefill: MovePrefill | null): void {
     this.target.set(target);
     this.prefill = prefill;
+    this.note.set('');
+    this.existing.set(null);
+    this.sent.set(null);
     this.step.set('pick');
     this.initial.set(null);
     this.check.set(null);
@@ -974,12 +1134,31 @@ export class IntegrationMoveDialog {
     return !this.frameConflict() && (lane === 1 || lane === 2);
   });
 
+  /** Lanes 3 and 4 end in a request to AEC Integrations (AECI-2456, §4.9.8). */
+  protected readonly isRequest = computed(() => moveIsRequest(this.check()));
+
+  /** Step 3 goes on to step 4: a move, or a request when none is open already. */
+  protected readonly canProceed = computed(
+    () => this.canMove() || (this.isRequest() && !this.frameConflict() && this.existing() === null),
+  );
+
+  protected readonly trimmedNote = computed(() => this.note().trim());
+
+  protected setNote(event: Event): void {
+    this.note.set((event.target as HTMLTextAreaElement).value);
+  }
+
+  protected readonly existingLine = computed(() => {
+    const ex = this.existing();
+    return ex && ex !== 'unknown' ? moveRequestProductsLine(ex) : '';
+  });
+
   protected readonly frameConflictText = moveFrameConflictText();
 
   protected forward(): void {
     const step = this.step();
     if (step === 'check') this.goTo('outcome');
-    else if (step === 'outcome' && this.canMove()) this.goTo('confirm');
+    else if (step === 'outcome' && this.canProceed()) this.goTo('confirm');
   }
 
   protected back(): void {
@@ -989,8 +1168,82 @@ export class IntegrationMoveDialog {
     else if (step === 'outcome') {
       this.refusal.set(null);
       this.frameConflict.set(false);
+      this.existing.set(null);
       this.goTo('check');
     } else if (step === 'confirm') this.goTo('outcome');
+  }
+
+  /**
+   * "Send request" (§4.9.8, §4.9.10). The server takes the reason from its own status
+   * check, never from the body. A refusal re-renders step 3 from its body: a new read
+   * (`INTEGRATION_MOVE_NOT_NEEDED`, a lane 5 stop), the request already open
+   * (`INTEGRATION_MOVE_REQUEST_EXISTS`), or a fresh read after a lost race. Only a
+   * failure with no answer at all is an error line.
+   */
+  protected async sendRequest(): Promise<void> {
+    const c = this.check();
+    const target = this.target();
+    if (this.busy() || !c || !target || !moveIsRequest(c)) return;
+    const from = c.status.from_product_id;
+    const to = c.status.to_product_id;
+    if (!from || !to) return;
+    const note = this.trimmedNote();
+    this.busy.set(true);
+    this.saveError.set(null);
+    try {
+      const res = await this.api.createMoveRequest(target.id, {
+        from_product_id: from,
+        to_product_id: to,
+        ...(note ? { note } : {}),
+      });
+      this.busy.set(false);
+      this.requests.put(res.request);
+      this.sent.set(res.request);
+      this.goTo('sent');
+    } catch (err) {
+      this.busy.set(false);
+      const existingId = existingRequestIdFromError(err);
+      if (existingId !== null) {
+        await this.showExisting(existingId);
+        return;
+      }
+      const refused = moveCheckFromError(err);
+      if (refused.check) {
+        this.check.set(refused.check);
+        this.refusal.set(moveRequestRefusalNotice(refused.code, refused.check));
+        this.goTo('outcome');
+        return;
+      }
+      if (refused.code === 'INTEGRATION_CHANGED_WHILE_SAVING') {
+        try {
+          const read = await this.api.moveCheck(target.id, {
+            from_product_id: from,
+            to_product_id: to,
+          });
+          this.check.set(read);
+          this.refusal.set(moveRequestRefusalNotice(refused.code, read));
+          this.goTo('outcome');
+          return;
+        } catch {
+          // Fall through to the error line: the re-read itself failed.
+        }
+      }
+      this.saveError.set(
+        $localize`:@@vendor.move.request.failed:The request could not be sent. Check your connection and try again.`,
+      );
+    }
+  }
+
+  /** A second request: show the one already open, and let the page show it too. */
+  private async showExisting(id: string): Promise<void> {
+    let request = id ? this.requests.byId(id) : null;
+    if (!request) {
+      await this.requests.reload();
+      request = id ? this.requests.byId(id) : null;
+    }
+    this.existing.set(request ?? 'unknown');
+    this.refusal.set(null);
+    this.goTo('outcome');
   }
 
   protected async confirm(): Promise<void> {
@@ -1112,6 +1365,12 @@ export class IntegrationMoveDialog {
     if (this.step() === 'done') {
       return $localize`:@@vendor.move.description.done:${title}:title: is on its new product.`;
     }
+    if (this.step() === 'sent') {
+      return $localize`:@@vendor.move.description.sent:Your request about ${title}:title: is with AEC Integrations.`;
+    }
+    if (this.mode() === 'report') {
+      return $localize`:@@vendor.move.description.report:Tell AEC Integrations which product ${title}:title: belongs on. You see what we found before anything is sent.`;
+    }
     return $localize`:@@vendor.move.description:Move ${title}:title: to another product. You see what changes before anything moves.`;
   });
 
@@ -1160,6 +1419,10 @@ export class IntegrationMoveDialog {
       this.announcer.announce(
         $localize`:@@vendor.move.live.moved:Integration moved. It now connects ${pair}:pair:.`,
       );
+    } else if (this.sent()) {
+      this.announcer.announce(
+        $localize`:@@vendor.move.live.requested:Request sent to AEC Integrations. It shows in Settings while it is open.`,
+      );
     }
     if (this.restoreAfterClose) {
       this.restoreAfterClose = false;
@@ -1174,6 +1437,7 @@ export class IntegrationMoveDialog {
     this.loadSeq++;
     this.target.set(null);
     this.result.set(null);
+    this.sent.set(null);
     this.live.set('');
     this.closed.emit();
   }
@@ -1187,6 +1451,7 @@ export class IntegrationMoveDialog {
   protected readonly labelClass = FIELD_LABEL_CLASS;
   protected readonly hintClass = FIELD_HINT_CLASS;
   protected readonly errorClass = FIELD_ERROR_CLASS;
+  protected readonly inputClass = FIELD_INPUT_CLASS;
   protected readonly inTextLink = IN_TEXT_LINK;
   /** A step 2 finding that stops the move: the refusal note's warm tone. */
   protected readonly blockingRow = 'bg-(--accent-warm) px-3';

@@ -10,7 +10,7 @@ We keep you up to date in two places: the **Messages** tab in your vendor portal
 
 ## The Messages tab
 
-**Messages** is on your company's tabs. Everyone with a seat sees the same messages, on every plan. It has four parts, and a fifth when your company has Sync Service removals or reports.
+**Messages** is on your company's tabs. Everyone with a seat sees the same messages, on every plan. It has four parts. Two more show only when they have something in them: the integrations your company asked us to move, and Sync Service removals and reports.
 
 ### Claim and correction status
 
@@ -19,6 +19,10 @@ Each claim on your listing, and each correction someone suggested to your compan
 ### Change requests
 
 The requests your company sent about integrations, and the ones other companies sent about integrations you own, with where each stands. [Requesting changes and appeals](/docs/vendors/requesting-changes-and-appeals) covers them in full.
+
+### Integrations you asked us to move
+
+This part shows only when your company has asked AEC Integrations to move an integration to another product. Each request shows the integration, the product to replace and the new one, and the date it was sent. It also shows where the request stands: "Waiting for AEC Integrations", "Moved", "Declined" with our reason, "Withdrawn", or "Closed because the integration was retired". Your note shows under it, and a moved one links to its new public page. You send and withdraw a request from the integration's own page. See [Ask AEC Integrations to move it](/docs/vendors/owning-an-integration#ask-aec-integrations-to-move-it).
 
 ### Daily reminder email
 
@@ -46,6 +50,7 @@ Everything we noted for your company in the last 90 days. It includes:
 - a conversation that closed. It reads "Your conversation with (Company) about (data) closed" and says why,
 - new reviews of your products, updates their reviewers published, reviews their reviewers withdrew, and our decisions on your replies,
 - our answer when you ask us to add a product,
+- requests to move an integration to another product. When another company asks about an integration your company owns, it reads "(Company) asked AEC Integrations to move an integration you own from (product) to (product)". Our answer to your own request reads "AEC Integrations moved the integration you asked about from (product) to (product)", or "AEC Integrations did not move the integration you asked about from (product) to (product)" with our reason,
 - on a Sync Service integration your company owns, a data flow we removed or corrected, and a correction we lifted,
 - changes AEC Integrations made to what your company holds, with our reason. That includes a corrected or locked field, a replaced logo, a removed seat, a subscription we ended, a listing we hid from the public site or put back ([If AEC Integrations hides your listing](/docs/vendors/requesting-changes-and-appeals#if-aec-integrations-hides-your-listing)), and one detail we hid while we check it, then put back or corrected ([If AEC Integrations hides one detail](/docs/vendors/requesting-changes-and-appeals#if-aec-integrations-hides-one-detail)). It also holds our answer when you ask us to take a subscription off a product early.
 

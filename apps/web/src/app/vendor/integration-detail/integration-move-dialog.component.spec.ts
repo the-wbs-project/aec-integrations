@@ -10,7 +10,11 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { IntegrationMoveCheckResponse, IntegrationMoveStatus } from '@aeci/shared';
+import type {
+  IntegrationMoveCheckResponse,
+  IntegrationMoveStatus,
+  VendorIntegrationMoveRequest,
+} from '@aeci/shared';
 
 import { expectTitleFirstDialog } from '../../core/testing/title-first-dialog.harness';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
@@ -19,6 +23,7 @@ import { VENDOR_ME_FIXTURE } from '../vendor-fixtures';
 import { VendorPortalStore } from '../vendor-portal-store';
 
 import { IntegrationMoveDialog } from './integration-move-dialog';
+import { IntegrationMoveRequestsState } from './integration-move-requests-state';
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve));
 
@@ -75,18 +80,53 @@ function read(
   };
 }
 
-let api: { moveCheck: ReturnType<typeof vi.fn>; moveIntegration: ReturnType<typeof vi.fn> };
+let api: {
+  moveCheck: ReturnType<typeof vi.fn>;
+  moveIntegration: ReturnType<typeof vi.fn>;
+  createMoveRequest: ReturnType<typeof vi.fn>;
+  listMoveRequests: ReturnType<typeof vi.fn>;
+};
 let revalidate: ReturnType<typeof vi.fn>;
+
+/** A request as the server returns it (AECI-2456). */
+function moveRequest(
+  over: Partial<VendorIntegrationMoveRequest> = {},
+): VendorIntegrationMoveRequest {
+  return {
+    id: '00000000-0000-4000-8000-000000009001',
+    integration_id: ROW,
+    anchor: 'integration',
+    integration_name: null,
+    from_product: B,
+    to_product: TO,
+    unchanged_product: A,
+    reason_code: 'not_owner',
+    note: null,
+    status: 'open',
+    decision_reason: null,
+    decided_at: null,
+    pair_path: null,
+    created_at: '2026-12-08T12:00:00.000Z',
+    updated_at: '2026-12-08T12:00:00.000Z',
+    ...over,
+  };
+}
 
 beforeEach(() => {
   TestBed.resetTestingModule();
-  api = { moveCheck: vi.fn(), moveIntegration: vi.fn() };
+  api = {
+    moveCheck: vi.fn(),
+    moveIntegration: vi.fn(),
+    createMoveRequest: vi.fn(),
+    listMoveRequests: vi.fn().mockResolvedValue({ requests: [] }),
+  };
   revalidate = vi.fn().mockResolvedValue(undefined);
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
       provideHttpClient(),
       provideRouter([]),
+      IntegrationMoveRequestsState,
       { provide: VendorApi, useValue: api as unknown as VendorApi },
       { provide: VendorPortalAnnouncer, useValue: { announce: vi.fn() } },
       {
@@ -95,6 +135,7 @@ beforeEach(() => {
           me: signal(VENDOR_ME_FIXTURE),
           integrations: signal([]),
           ownedIntegrations: signal([]),
+          notifications: signal([]),
           revalidate,
         },
       },
@@ -121,6 +162,7 @@ const text = () => dialog().textContent?.replace(/\s+/g, ' ') ?? '';
 /** Open on the row with the side and new product already chosen, as "Move another" does. */
 async function openPrefilled(
   proposal: IntegrationMoveCheckResponse,
+  mode: 'move' | 'report' = 'move',
 ): Promise<ComponentFixture<IntegrationMoveDialog>> {
   api.moveCheck.mockImplementation(async (_id: string, p?: unknown) => (p ? proposal : read(null)));
   const fixture = TestBed.createComponent(IntegrationMoveDialog);
@@ -129,6 +171,7 @@ async function openPrefilled(
   fixture.componentInstance.open(
     { id: ROW, title: 'Procore and Acumatica' },
     { fromProductId: B.id, toProduct: TO },
+    mode,
   );
   await settle(fixture);
   return fixture;
@@ -257,5 +300,131 @@ describe('IntegrationMoveDialog', () => {
     await next(fixture);
     seen.push(text());
     expect(seen.join(' ')).not.toMatch(/attestation|\blane\b|pair key|endpoint/i);
+  });
+});
+
+describe('IntegrationMoveDialog: the request to AECi (AECI-2456)', () => {
+  const notOwner = () => read(4, 'not_owner', { caller_role: 'endpoint', owner: null });
+
+  it('"Report wrong product" opens title first, and lane 4 ends in "Send request"', async () => {
+    const fixture = await openPrefilled(notOwner(), 'report');
+    expectTitleFirstDialog('Report wrong product');
+    expect(text()).toContain('Tell AEC Integrations which product');
+    api.createMoveRequest.mockResolvedValue({ request: moveRequest({ note: 'On Sage.' }) });
+
+    await next(fixture);
+    await next(fixture);
+    expect(byTestId('move-progress')?.textContent).toContain('Step 3 of 4');
+    expect(text()).toContain('Why AEC Integrations makes this move');
+    expect(byTestId('move-stop')?.textContent).toContain('that is not your company');
+    const note = byTestId('move-request-note') as HTMLTextAreaElement;
+    expect(note.getAttribute('maxlength')).toBe('2000');
+    note.value = '  On Sage.  ';
+    note.dispatchEvent(new Event('input'));
+    await settle(fixture);
+
+    await next(fixture);
+    expect(byTestId('move-progress')?.textContent).toContain('Step 4 of 4');
+    expect(text()).toContain('Send this request?');
+    expect(byTestId('move-request-note-review')?.textContent).toContain('On Sage.');
+    const send = byTestId('move-confirm')!;
+    expect(send.textContent?.trim()).toBe('Send request');
+    expect(send.getAttribute('data-variant')).toBe('primary');
+
+    await next(fixture, 'move-confirm');
+    expect(api.createMoveRequest).toHaveBeenCalledWith(ROW, {
+      from_product_id: B.id,
+      to_product_id: TO.id,
+      note: 'On Sage.',
+    });
+    expect(text()).toContain('Request sent');
+    expect(text()).toContain('AEC Integrations will move it or tell you why not.');
+    expect(api.moveIntegration).not.toHaveBeenCalled();
+    expect(TestBed.inject(IntegrationMoveRequestsState).openFor(ROW)?.id).toBe(moveRequest().id);
+  });
+
+  it('lane 3 is a request from the owner too, and a blank note is no note', async () => {
+    const fixture = await openPrefilled(
+      read(3, 'company_change', { delivery: 'direct', connector: null, other_confirmations: 1 }),
+    );
+    api.createMoveRequest.mockResolvedValue({
+      request: moveRequest({ reason_code: 'company_change' }),
+    });
+    await next(fixture);
+    await next(fixture);
+    expect(byTestId('move-stop')?.textContent).toContain('made by a different company');
+    await next(fixture);
+    await next(fixture, 'move-confirm');
+    expect(api.createMoveRequest).toHaveBeenCalledWith(ROW, {
+      from_product_id: B.id,
+      to_product_id: TO.id,
+    });
+  });
+
+  it('a second request shows the one already open, with its date, and no send', async () => {
+    const existing = moveRequest({ id: '00000000-0000-4000-8000-000000009002' });
+    api.listMoveRequests.mockResolvedValue({ requests: [existing] });
+    const fixture = await openPrefilled(notOwner(), 'report');
+    api.createMoveRequest.mockRejectedValue(
+      new HttpErrorResponse({
+        status: 409,
+        error: {
+          error: {
+            code: 'INTEGRATION_MOVE_REQUEST_EXISTS',
+            message: 'Already',
+            details: { request_id: existing.id },
+          },
+        },
+      }),
+    );
+    await next(fixture);
+    await next(fixture);
+    await next(fixture);
+    await next(fixture, 'move-confirm');
+    expect(byTestId('move-progress')?.textContent).toContain('Step 3 of 4');
+    const shown = byTestId('move-request-existing')!;
+    expect(shown.textContent).toContain('already asked AEC Integrations');
+    expect(shown.textContent).toContain('From Acumatica to Sage Intacct');
+    expect(shown.textContent).toContain('Dec 8, 2026');
+    expect(byTestId('move-confirm')).toBeNull();
+    expect(byTestId('move-continue')).toBeNull();
+    expect(byTestId('move-close')).not.toBeNull();
+  });
+
+  it('a refused request re-renders step 3 from the error body: the owner can now move it', async () => {
+    const fixture = await openPrefilled(read(4, 'connector_delivered'));
+    api.createMoveRequest.mockRejectedValue(
+      new HttpErrorResponse({
+        status: 409,
+        error: {
+          error: { code: 'INTEGRATION_MOVE_NOT_NEEDED', message: 'No', details: read(1) },
+        },
+      }),
+    );
+    await next(fixture);
+    await next(fixture);
+    await next(fixture);
+    await next(fixture, 'move-confirm');
+    expect(byTestId('move-progress')?.textContent).toContain('Step 3 of 4');
+    expect(byTestId('move-refusal')?.textContent).toContain('can now move it itself');
+    expect(byTestId('move-stays')).not.toBeNull();
+    await next(fixture);
+    expect(byTestId('move-confirm')?.textContent?.trim()).toBe('Move it');
+  });
+
+  it('a lost race re-reads the check, never a generic error', async () => {
+    const fixture = await openPrefilled(notOwner(), 'report');
+    api.createMoveRequest.mockRejectedValue(
+      new HttpErrorResponse({
+        status: 409,
+        error: { error: { code: 'INTEGRATION_CHANGED_WHILE_SAVING', message: 'Changed' } },
+      }),
+    );
+    await next(fixture);
+    await next(fixture);
+    await next(fixture);
+    await next(fixture, 'move-confirm');
+    expect(byTestId('move-refusal')?.textContent).toContain('nothing was sent');
+    expect(dialog().querySelector('[role="alert"]')).toBeNull();
   });
 });
