@@ -1,7 +1,8 @@
 # My stack: the saved software list build spec
 
 **Issue:** AECI-2034. **Status:** build contract, written 2026-11-26. Step A's tables and API are built
-(AECI-2216, `API_CONTRACTS.md` §6.8a), behind the off switch in §1.
+(AECI-2216, `API_CONTRACTS.md` §6.8a), and so are the match and filter endpoints (AECI-2217, §13),
+behind the off switch in §1.
 **Replaces:** `docs/MY_STACK_PLAN.md` as the contract. The plan keeps the reasoning behind each decision.
 **Legal source of truth:** `docs/LEGAL_COUNSEL_RECORD.md`, Q55 to Q59 and Q72, and rulings 16, 28, 32, 37
 to 40, 56 and 57. Where this spec and the record differ, the record wins. Raise the difference.
@@ -106,8 +107,9 @@ Rate limits follow `docs/waf-rate-limits.md` §6: writes only, after the guard. 
   location or a deal. Use neutral examples such as "Preconstruction" or "Field tools".
 - A label never leaves the account. It appears in no total, report, email, notification, analytics event,
   audit row or log line. "Download my stack" is the one place it leaves the page, to its own owner.
-- The filter and the match count can apply to the whole stack or to one group. The group is chosen on the
-  client and never sent in a URL.
+- The filter and the match count can apply to the whole stack or to one group. The group is chosen by its
+  id, never by its label. The filter's API call may carry the group id (`group_id`, §13). A label never
+  goes in a URL, an API call or a response other than the owner's own read and download.
 
 ## 6. Step A: the first-save notice and the switch (Q55, rulings 37 and 57)
 
@@ -362,8 +364,25 @@ Text added after it is a material change and needs the notice and the `legal-acc
   a reader with an empty stack, sees no filter and no match count (Chris, 2026-11-26). This is a ruled
   exception to `DESIGN.md` "The Same-Behavior Rule", which says a page that differs goes to Chris. It
   keeps the help page sentence "Browsing the directory needs no account" true.
-- The filter and the count are computed on the client from the reader's stack and the page's data, or by an
-  uncached authenticated API call. The cached HTML never changes.
+- **What counts as a match.** A live edge with the product at one end and a listed stack product at the
+  other: an `integrations` row or a connector-evidenced pair, either way round (§2, "Every integration
+  counts toward a match"). A retired or vetoed edge, or one with a hidden endpoint, never counts
+  (`apps/api/src/lib/live-integration.ts`). A product that only powers an edge as its connector is not an
+  endpoint of it. A saved product that is no longer listed matches nothing (§3).
+- **Two endpoints compute it (AECI-2217).** Both are reads behind `requireAuth()` and the switch, never
+  rate-limited, and `Cache-Control: private, no-store`. The cached HTML never changes. The browse pages load
+  one page at a time from `GET /api/products`, and Algolia records hold no partner ids, so the filter cannot
+  run in the browser alone (§4.5 keeps the stack out of Algolia).
+  - `GET /api/account/stack/matches?product_ids=` takes up to 100 product ids from the loaded page. For
+    each, it names the stack products it integrates with, each with its agreement state from
+    `computeAgreement`. It takes no group. The page scopes the count to a group from its own read.
+  - `GET /api/account/stack/products` takes the same params and returns the same shape as
+    `GET /api/products`, with the same paging, sort and facet filters, through the same query builder. It
+    keeps only the products that match the stack, or one group's products when `group_id` names one of the
+    reader's groups.
+  - Neither response carries a group label. `API_CONTRACTS.md` §6.8a has the shapes.
+- **Rulings (Chris, 2026-11-26).** The filter's on/off state is not in the page URL. `/search` is out of
+  v1: the filter runs on the browse pages only.
 
 ## 14. Issue map
 
@@ -388,6 +407,8 @@ Chris ruled on 2026-11-26:
 | 4 | How a signed-out reader sees the filter | Hidden (§13) |
 | 5 | Project and structure | Each step is its own epic, in Insights (§14) |
 | 6 | Deadline to delete lists after an employer's verified notice | 10 business days (§11.2) |
+| 7 | Is the filter's on/off state in the page URL | No (§13) |
+| 8 | Does the filter run on `/search` in v1 | No. The browse pages only (§13) |
 
 Step A has no open question.
 

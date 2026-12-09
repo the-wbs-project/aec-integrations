@@ -23,7 +23,13 @@
  * and read the plan's end, so nothing that ranks may read them (§13.4).
  *
  * The AECI-2216 My stack tables join too: a reader's private software list is read by
- * its owner only (`MY_STACK_SPEC.md` §4.5), and nothing that ranks may read it.
+ * its owner only (`MY_STACK_SPEC.md` §4.5), and nothing that ranks may read it. The
+ * AECI-2217 filter (`GET /api/account/stack/products`) reads them from
+ * `lib/my-stack-matches.ts`, outside the firewalled paths, and reaches the products list
+ * only as an extra WHERE clause passed to `readProductsPage`. It narrows the set on an
+ * authenticated, uncached endpoint and never touches the ORDER BY (§13), so this scan
+ * needs no exception for it. `my-stack-matches.spec.ts` pins the order against
+ * `GET /api/products`.
  *
  * The AECI-1621 plan-change evidence ledger joins too. A snapshot records a product's
  * plan beside its positions, so a ranking that read it would read the plan. Its modules

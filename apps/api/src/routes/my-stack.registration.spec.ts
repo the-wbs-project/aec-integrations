@@ -5,7 +5,7 @@
  * Same technique as `vendor-threads.registration.spec.ts`: `requireAuth` is swapped for
  * a stub that seats a reader, and a refusing write limiter must answer 429 before the
  * handler. The key it saw carries the reader's user id, which proves it runs after the
- * guard. The two reads must never consult it.
+ * guard. The four reads must never consult it.
  *
  * With `MY_STACK_ENABLED` anything but `"true"`, every route answers `404 NOT_FOUND`
  * after the guard and before the limiter, and the answer is `private, no-store`.
@@ -53,6 +53,9 @@ vi.mock('../posthog', async (importOriginal) => ({
 const READS: ReadonlyArray<{ method: string; path: string }> = [
   { method: 'GET', path: '/api/account/stack' },
   { method: 'GET', path: '/api/account/stack/export' },
+  // AECI-2217: the match set and the "Works with my stack" filter.
+  { method: 'GET', path: `/api/account/stack/matches?product_ids=${ITEM}` },
+  { method: 'GET', path: '/api/account/stack/products' },
 ];
 
 const WRITES: ReadonlyArray<{ method: string; path: string }> = [

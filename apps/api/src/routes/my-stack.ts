@@ -36,6 +36,10 @@ import {
   STACK_MAX_ITEMS,
   StackExportFormatSchema,
   StackGroupInputSchema,
+  StackMatchesQuerySchema,
+  StackMatchesResponseSchema,
+  StackProductsQuerySchema,
+  ProductsListResponseSchema,
   UpdateStackSettingsSchema,
   type StackExport,
   type StackExportRow,
@@ -59,7 +63,7 @@ import {
   type BatchTuple,
 } from '../lib/audit';
 import type { AuthzVariables } from '../lib/authz';
-import { writeDb, type DbFactory } from '../lib/handler-utils';
+import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import {
   isStackLimitAbort,
@@ -71,6 +75,8 @@ import {
   stackListedOn,
   withScrubbedErrors,
 } from '../lib/my-stack';
+import { readStackMatches, stackPartnerWhere } from '../lib/my-stack-matches';
+import { readProductsPage } from './products';
 
 type StackContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 type Handler = (c: StackContext) => Promise<Response>;
@@ -206,6 +212,58 @@ export function createExportMyStackHandler(
       settings: stack.settings,
     };
     return json(body, { headers });
+  });
+}
+
+// ─── Matches and the filtered browse (A3, §13) ─────────────────────────────────
+
+/** The query string as a plain object, the way `GET /api/products` reads it. */
+function queryOf(c: StackContext): Record<string, string> {
+  return Object.fromEntries(new URL(c.req.url).searchParams);
+}
+
+/**
+ * `GET /api/account/stack/matches?product_ids=a,b,c`: for each product on the loaded
+ * page (up to 100), the listed stack products a live edge joins it to, each with its
+ * agreement state (§13 "Match count"). One entry per requested id, in request order.
+ * No group id or label: the client scopes the count to a group from its own read (§5).
+ * A read: never rate-limited.
+ */
+export function createStackMatchesHandler(dbFor: DbFactory = getDb): Handler {
+  return withScrubbedErrors(async (c) => {
+    const { product_ids } = StackMatchesQuerySchema.parse(queryOf(c));
+    const { db } = dbFor(c.env);
+    const body = await readStackMatches(db, c.get('auth').userId, product_ids);
+    validateResponseInDev(c.env, () => {
+      StackMatchesResponseSchema.parse(body);
+    });
+    return json(body);
+  });
+}
+
+/**
+ * `GET /api/account/stack/products?<GET /api/products params>[&group_id=]`: the
+ * "Works with my stack" filter (§13). The same params, paging, sort and shape as
+ * `GET /api/products`, through the same builder (`readProductsPage`), narrowed to the
+ * products a live edge joins to the stack or to one of the caller's groups. It changes
+ * which products appear, never their order. A `group_id` that is not the caller's is
+ * `404 NOT_FOUND`, the same answer as an unknown one.
+ *
+ * It does not call `reportMissingVendors`: that sends product ids to PostHog, and here
+ * they would be the match set, which analytics never carries (§4.4). A read: never
+ * rate-limited.
+ */
+export function createStackProductsHandler(dbFor: DbFactory = getDb): Handler {
+  return withScrubbedErrors(async (c) => {
+    const { group_id: groupId, ...query } = StackProductsQuerySchema.parse(queryOf(c));
+    const { db } = dbFor(c.env);
+    const userId = c.get('auth').userId;
+    if (groupId !== undefined && !(await ownGroup(db, userId, groupId))) throw notFound('group');
+    const body = await readProductsPage(db, query, stackPartnerWhere(db, userId, groupId));
+    validateResponseInDev(c.env, () => {
+      ProductsListResponseSchema.parse(body);
+    });
+    return json(body);
   });
 }
 

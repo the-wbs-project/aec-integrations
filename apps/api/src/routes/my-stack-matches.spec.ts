@@ -1,0 +1,362 @@
+/**
+ * AECI-2217: the My stack match set and the "Works with my stack" filter
+ * (`docs/MY_STACK_SPEC.md` §13, `API_CONTRACTS.md` §6.8a), against the in-memory D1
+ * harness. The switch, the session guard and the limiter are pinned on the real Worker
+ * in `my-stack.registration.spec.ts`.
+ *
+ * The acceptance tests: paging, sort and facets on the filter match `GET /api/products`;
+ * retired and vetoed edges never count; no response carries a group label.
+ */
+
+import {
+  ProductsListResponseSchema,
+  StackMatchesResponseSchema,
+  type ProductsListResponse,
+  type StackMatchesResponse,
+} from '@aeci/shared';
+import { Hono } from 'hono';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  attestations,
+  claims,
+  connectorEvidencedPairs,
+  integrations,
+  productCategories,
+  products,
+  profiles,
+  stackGroups,
+  stackItems,
+  taxonomyCategories,
+  taxonomyDataObjects,
+  vendors,
+} from '../db/schema';
+import type { Env } from '../env';
+import { errorHandler } from '../errors';
+import type { AuthzVariables } from '../lib/authz';
+import { makeTestDb, type TestDb } from '../test/d1';
+import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
+import { createStackMatchesHandler, createStackProductsHandler } from './my-stack';
+import { createProductsListHandler } from './products';
+
+vi.mock('../posthog', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../posthog')>()),
+  logToPosthog: vi.fn(),
+  logBatchToPosthog: vi.fn(),
+  submitCount: vi.fn(),
+}));
+
+const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const ME = u(900);
+const OTHER = u(901);
+
+// The stack: S1 in group G1, S2 in group G2. SH is hidden and SU is not promoted, so
+// neither is listed and neither may match anything.
+const S1 = u(1);
+const S2 = u(2);
+const SH = u(3);
+const SU = u(4);
+// The browse set.
+const A = u(11); // A → S1, live, two vendors confirm its one flow
+const B = u(12); // S2 – B, a live evidenced pair, no claims
+const C = u(13); // C → S1, retired
+const D = u(14); // S1 → D, vetoed
+const E = u(15); // E → SH, the stack side is hidden
+const F = u(16); // no edges
+const G = u(17); // S1 → G and S2 – G, both live
+const H = u(18); // H → OTHER's saved product only
+const J = u(19); // J → SU, the stack side is not promoted
+const CONNECTOR = u(20);
+const OTHERS = u(21);
+
+const G1 = u(31);
+const G2 = u(32);
+const G_OTHER = u(33);
+const LABEL_1 = 'Preconstruction tools';
+const LABEL_2 = 'Field tools';
+const CAT = u(41);
+const DATA_OBJECT = u(42);
+const V1 = u(51);
+const V2 = u(52);
+
+let t: TestDb;
+beforeEach(async () => {
+  t = await makeTestDb();
+  await t.db.insert(profiles).values([{ id: ME }, { id: OTHER }]);
+  const p = (
+    id: string,
+    name: string,
+    extra: Partial<typeof products.$inferInsert> = {},
+  ): typeof products.$inferInsert => ({
+    id,
+    name,
+    slug: name.toLowerCase().replaceAll(' ', '-'),
+    promotionStatus: 'promoted',
+    ...extra,
+  });
+  await t.db
+    .insert(products)
+    .values([
+      p(S1, 'Stack One'),
+      p(S2, 'stack Two'),
+      p(SH, 'Stack Hidden', { hiddenAt: '2026-12-01T00:00:00.000Z' }),
+      p(SU, 'Stack Draft', { promotionStatus: 'pending' }),
+      p(A, 'alpha', { reviewCount: 3, createdAt: '2026-01-03T00:00:00.000Z' }),
+      p(B, 'Bravo', { reviewCount: 9, createdAt: '2026-01-01T00:00:00.000Z' }),
+      p(C, 'Charlie', { reviewCount: 5 }),
+      p(D, 'Delta', { reviewCount: 6 }),
+      p(E, 'Echo'),
+      p(F, 'Foxtrot', { reviewCount: 7 }),
+      p(G, 'golf', { reviewCount: 1, createdAt: '2026-01-02T00:00:00.000Z' }),
+      p(H, 'Hotel'),
+      p(J, 'Juliet'),
+      p(CONNECTOR, 'Connector', { productRole: 'connector' }),
+      p(OTHERS, 'Theirs'),
+    ]);
+  await t.db.insert(taxonomyCategories).values({ id: CAT, slug: 'cde', name: 'CDE' });
+  await t.db.insert(productCategories).values([
+    { productId: A, categoryId: CAT },
+    { productId: G, categoryId: CAT },
+    { productId: F, categoryId: CAT },
+  ]);
+  await t.db.insert(vendors).values([
+    { id: V1, slug: 'v1', companyName: 'Vendor One' },
+    { id: V2, slug: 'v2', companyName: 'Vendor Two' },
+  ]);
+  await t.db.insert(integrations).values([
+    { id: u(61), sourceProductId: A, targetProductId: S1, name: 'A to S1' },
+    { id: u(62), sourceProductId: S1, targetProductId: G, name: 'S1 to G' },
+    {
+      id: u(63),
+      sourceProductId: C,
+      targetProductId: S1,
+      retiredAt: '2026-12-01T00:00:00.000Z',
+    },
+    { id: u(64), sourceProductId: S1, targetProductId: D, vetoedAt: '2026-12-01T00:00:00.000Z' },
+    { id: u(65), sourceProductId: E, targetProductId: SH },
+    { id: u(66), sourceProductId: H, targetProductId: OTHERS },
+    { id: u(67), sourceProductId: J, targetProductId: SU },
+  ]);
+  await t.db.insert(connectorEvidencedPairs).values([
+    { id: u(71), connectorProductId: CONNECTOR, productAId: S2, productBId: B },
+    { id: u(72), connectorProductId: CONNECTOR, productAId: S2, productBId: G },
+  ]);
+  await t.db.insert(taxonomyDataObjects).values({ id: DATA_OBJECT, slug: 'rfi', name: 'RFI' });
+  await t.db.insert(claims).values({
+    id: u(81),
+    integrationId: u(61),
+    dataObjectId: DATA_OBJECT,
+    direction: 'a_to_b',
+  });
+  await t.db.insert(attestations).values([
+    { id: u(82), claimId: u(81), source: 'vendor_a', asserted: true, attestedByVendorId: V1 },
+    { id: u(83), claimId: u(81), source: 'vendor_b', asserted: true, attestedByVendorId: V2 },
+  ]);
+  await t.db.insert(stackGroups).values([
+    { id: G1, profileId: ME, label: LABEL_1, position: 0 },
+    { id: G2, profileId: ME, label: LABEL_2, position: 1 },
+    { id: G_OTHER, profileId: OTHER, label: 'Their group', position: 0 },
+  ]);
+  await t.db.insert(stackItems).values([
+    { profileId: ME, productId: S1, groupId: G1 },
+    { profileId: ME, productId: S2, groupId: G2 },
+    { profileId: ME, productId: SH, groupId: null },
+    { profileId: ME, productId: SU, groupId: null },
+    { profileId: OTHER, productId: OTHERS, groupId: G_OTHER },
+  ]);
+});
+afterEach(() => t.dispose());
+
+function app(userId = ME) {
+  const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
+  a.onError(errorHandler());
+  a.use('/api/account/*', async (c, next) => {
+    c.set('auth', {
+      userId,
+      email: 'me@example.com',
+      role: 'reviewer',
+      vendorId: null,
+      entitlementTier: 'unclaimed',
+      entitlement: null,
+    });
+    await next();
+  });
+  a.get('/api/account/stack/matches', createStackMatchesHandler(t.factory) as never);
+  a.get('/api/account/stack/products', createStackProductsHandler(t.factory) as never);
+  a.get('/api/products', createProductsListHandler(t.factory) as never);
+  return a;
+}
+
+async function get(path: string, userId = ME): Promise<Response> {
+  return app(userId).request(path, {}, TEST_ENV, fakeExecutionContext());
+}
+
+async function page(path: string, userId = ME): Promise<ProductsListResponse> {
+  const res = await get(path, userId);
+  expect(res.status, path).toBe(200);
+  return ProductsListResponseSchema.parse(await res.json());
+}
+
+async function matches(ids: string[]): Promise<StackMatchesResponse> {
+  const res = await get(`/api/account/stack/matches?product_ids=${ids.join(',')}`);
+  expect(res.status).toBe(200);
+  return StackMatchesResponseSchema.parse(await res.json());
+}
+
+const ids = (body: ProductsListResponse) => body.data.map((row) => row.id);
+
+describe('GET /api/account/stack/products', () => {
+  it('keeps only the products a live edge joins to a listed stack product', async () => {
+    const body = await page('/api/account/stack/products?sort=name&perPage=100');
+    // C (retired), D (vetoed), E (hidden stack side), J (unpromoted stack side), F (no
+    // edge) and H (another account's stack) are out. So are S1 and S2: no edge joins
+    // either to the rest of the stack.
+    expect(ids(body)).toEqual([A, B, G]);
+    expect(body.total).toBe(3);
+  });
+
+  it.each(['created', 'name', 'updated', 'rating', 'reviews'])(
+    'pages and sorts exactly as GET /api/products does (sort=%s)',
+    async (sort) => {
+      const all = await page(`/api/products?sort=${sort}&perPage=100`);
+      const keep = new Set([A, B, G]);
+      const expected = ids(all).filter((id) => keep.has(id));
+
+      const first = await page(`/api/account/stack/products?sort=${sort}&perPage=2&page=1`);
+      const second = await page(`/api/account/stack/products?sort=${sort}&perPage=2&page=2`);
+      expect([...ids(first), ...ids(second)]).toEqual(expected);
+      expect(first.page).toBe(1);
+      expect(second.page).toBe(2);
+      expect(first.perPage).toBe(2);
+      expect(first.total).toBe(3);
+      expect(second.total).toBe(3);
+      // The rows are the same rows the public list serves.
+      for (const row of [...first.data, ...second.data]) {
+        expect(row).toEqual(all.data.find((r) => r.id === row.id));
+      }
+    },
+  );
+
+  it('applies the facet filters exactly as GET /api/products does', async () => {
+    const all = await page(`/api/products?category_id=${CAT}&sort=name`);
+    expect(ids(all)).toEqual([A, F, G]);
+    const filtered = await page(`/api/account/stack/products?category_id=${CAT}&sort=name`);
+    expect(ids(filtered)).toEqual([A, G]);
+    const bySlug = await page('/api/account/stack/products?category_slug=cde&sort=name');
+    expect(ids(bySlug)).toEqual([A, G]);
+    const searched = await page('/api/account/stack/products?search=olf');
+    expect(ids(searched)).toEqual([G]);
+  });
+
+  it('scopes to one group, chosen by id', async () => {
+    expect(ids(await page(`/api/account/stack/products?group_id=${G1}&sort=name`))).toEqual([A, G]);
+    expect(ids(await page(`/api/account/stack/products?group_id=${G2}&sort=name`))).toEqual([B, G]);
+  });
+
+  it("answers 404 for a group that is not the caller's, and for an unknown one", async () => {
+    for (const group of [G_OTHER, u(999)]) {
+      const res = await get(`/api/account/stack/products?group_id=${group}`);
+      expect(res.status).toBe(404);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('NOT_FOUND');
+    }
+  });
+
+  it('reads the session owner only, whatever the query names', async () => {
+    const body = await page(`/api/account/stack/products?profile_id=${OTHER}&user_id=${OTHER}`);
+    expect(ids(body)).not.toContain(H);
+    expect(ids(await page('/api/account/stack/products', OTHER))).toEqual([H]);
+  });
+
+  it('is empty for an empty stack', async () => {
+    const body = await page('/api/account/stack/products', u(902));
+    expect(body.data).toEqual([]);
+    expect(body.total).toBe(0);
+  });
+
+  it('refuses a bad browse param as GET /api/products does', async () => {
+    expect((await get('/api/products?perPage=500')).status).toBe(400);
+    expect((await get('/api/account/stack/products?perPage=500')).status).toBe(400);
+  });
+});
+
+describe('GET /api/account/stack/matches', () => {
+  it('names the stack products each page product integrates with, with the agreement', async () => {
+    const unknown = u(998);
+    const body = await matches([G, A, B, C, D, E, F, J, unknown]);
+    const byId = new Map(body.data.map((row) => [row.product_id, row.matches]));
+    expect(body.data.map((row) => row.product_id)).toEqual([G, A, B, C, D, E, F, J, unknown]);
+    // Two distinct vendors affirm A → S1's one flow.
+    expect(byId.get(A)).toEqual([
+      { product: { id: S1, name: 'Stack One', slug: 'stack-one' }, agreement: 'confirmed' },
+    ]);
+    // No claim on the edge: nothing to agree on.
+    expect(byId.get(B)).toEqual([
+      { product: { id: S2, name: 'stack Two', slug: 'stack-two' }, agreement: null },
+    ]);
+    // Both arms count, in name order (case-blind).
+    expect(byId.get(G)!.map((m) => m.product.id)).toEqual([S1, S2]);
+    // Retired, vetoed, unlisted stack side, no edge, unknown id: nothing.
+    for (const id of [C, D, E, F, J, unknown]) expect(byId.get(id)).toEqual([]);
+  });
+
+  it('matches a stack product against the rest of the stack', async () => {
+    await t.db
+      .insert(integrations)
+      .values({ id: u(68), sourceProductId: S2, targetProductId: S1, name: 'S2 to S1' });
+    const body = await matches([S1, S2]);
+    expect(body.data.map((row) => row.matches.map((m) => m.product.id))).toEqual([[S2], [S1]]);
+  });
+
+  it('never counts a retired or a vetoed edge, even beside a live one', async () => {
+    await t.db.insert(integrations).values([
+      { id: u(69), sourceProductId: S2, targetProductId: C, vetoedAt: '2026-12-02T00:00:00.000Z' },
+      { id: u(70), sourceProductId: D, targetProductId: S2, retiredAt: '2026-12-02T00:00:00.000Z' },
+    ]);
+    const body = await matches([C, D]);
+    expect(body.data.every((row) => row.matches.length === 0)).toBe(true);
+    const filtered = await page('/api/account/stack/products?perPage=100');
+    expect(ids(filtered)).not.toContain(C);
+    expect(ids(filtered)).not.toContain(D);
+  });
+
+  it('de-duplicates the ids and keeps their order', async () => {
+    const body = await matches([A, A, ` ${B} `]);
+    expect(body.data.map((row) => row.product_id)).toEqual([A, B]);
+  });
+
+  it('takes 1 to 100 ids', async () => {
+    expect((await get('/api/account/stack/matches')).status).toBe(400);
+    expect((await get('/api/account/stack/matches?product_ids=,')).status).toBe(400);
+    const many = Array.from({ length: 101 }, (_, i) => u(5000 + i)).join(',');
+    expect((await get(`/api/account/stack/matches?product_ids=${many}`)).status).toBe(400);
+    const hundred = Array.from({ length: 100 }, (_, i) => u(5000 + i));
+    hundred[0] = A;
+    const body = await matches(hundred);
+    expect(body.data).toHaveLength(100);
+    expect(body.data[0]!.matches.map((m) => m.product.id)).toEqual([S1]);
+  });
+});
+
+describe('§5: no response carries a group label', () => {
+  it('holds for both endpoints, grouped or not', async () => {
+    const paths = [
+      '/api/account/stack/products?perPage=100',
+      `/api/account/stack/products?group_id=${G1}`,
+      `/api/account/stack/products?group_id=${G2}`,
+      `/api/account/stack/matches?product_ids=${[A, B, G].join(',')}`,
+    ];
+    for (const path of paths) {
+      const res = await get(path);
+      expect(res.status, path).toBe(200);
+      expect(res.headers.get('Cache-Control'), path).toBe('private, no-store');
+      const text = await res.text();
+      for (const secret of [LABEL_1, LABEL_2, 'Their group']) {
+        expect(text, path).not.toContain(secret);
+      }
+      // The matches carry no group id either.
+      if (path.includes('matches')) {
+        for (const group of [G1, G2]) expect(text).not.toContain(group);
+      }
+    }
+  });
+});
