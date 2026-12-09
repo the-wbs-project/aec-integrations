@@ -19,8 +19,9 @@
  *   - `vendor` → a `role='vendor_admin'` account with a non-null `vendor_id` (drives
  *     `vendor-dashboard.spec.ts`, AECI-522).
  *
- * Env (read from `process.env`; for local runs `playwright.config.ts` hydrates these
- * from `apps/web/.dev.vars`):
+ * Env (read from `process.env`; in a Conductor workspace the keychain sets the four
+ * credential keys, and `playwright.config.ts` fills any still-empty key from
+ * `apps/web/.dev.vars`; `docs/local-dev.md` §9):
  *   SUPABASE_URL, SUPABASE_ANON_KEY, and one credential pair per persona —
  *   admin: SUPABASE_TEST_USER_EMAIL / SUPABASE_TEST_USER_PASSWORD,
  *   vendor: SUPABASE_VENDOR_TEST_USER_EMAIL / SUPABASE_VENDOR_TEST_USER_PASSWORD.
@@ -67,7 +68,7 @@ export async function mintSessionCookies(
     console.warn(
       `[auth-session] Missing env for ${persona}: ${missing.join(', ')}. ` +
         `${persona === 'vendor' ? 'Vendor-dashboard' : 'Authed-console'} cases will be SKIPPED. ` +
-        'See docs/environments.md (SUPABASE_TEST_USER_* / SUPABASE_VENDOR_TEST_USER_*).',
+        'Locally they come from the Conductor keychain: see docs/local-dev.md §9.',
     );
     return null;
   }
