@@ -1058,6 +1058,13 @@
       "when": 1796686360141,
       "tag": "0150_claim_offers",
       "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "6",
+      "when": 1796797802825,
+      "tag": "0151_my_stack",
+      "breakpoints": true
     }
   ]
 }

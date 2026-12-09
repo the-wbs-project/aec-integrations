@@ -1465,6 +1465,15 @@ create table profiles (
   banned_at timestamptz,
   ban_reason text,
 
+  -- My stack (AECI-2216, docs/MY_STACK_SPEC.md §6, §7.5 below). 1 leaves the
+  -- account's list out of every vendor total. Written only by
+  -- PATCH /api/account/stack/settings. Integer boolean, no CHECK (a CHECK on
+  -- profiles recreates the table, docs/migrations.md §0).
+  stack_excluded_from_totals integer not null default 0,
+  -- When the first-save notice was shown. Null until then. Written only by
+  -- POST /api/account/stack/notice-seen.
+  stack_notice_seen_at text,
+
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -1760,6 +1769,62 @@ create index review_updates_review_status_published_idx on review_updates(review
 - **It reaches ranking only through the averages.** The effective rating rule in §11.2 is the one
   reader. No count, Algolia attribute, sort key or `listing_tier` input names it
   (`STAGE_2_PAID_TIERS_SPEC.md` §3.2 assertion 6).
+
+
+### 7.5 `stack_groups` and `stack_items` (AECI-2216, migration `0151_my_stack`)
+
+"My stack": a signed-in reader's private list of the catalog products their firm uses, in
+optional groups with a free-text label. Contract: `docs/MY_STACK_SPEC.md` §3 to §6, §11.
+Routes: `API_CONTRACTS.md` §6.8a. The migration is purely additive: two `CREATE TABLE`s, their
+indexes, and two plain `ADD COLUMN`s on `profiles` (§7.1). No table is rebuilt.
+
+```sql
+create table stack_groups (
+  id text primary key,
+  profile_id text not null references profiles(id) on delete cascade,
+  label text not null,        -- trimmed, 1 to 40 characters; the cap is in Zod only
+  position integer not null,  -- display order, 0-based
+  created_at text not null,
+  updated_at text not null
+);
+create index stack_groups_profile_idx on stack_groups(profile_id, position);
+
+create table stack_items (
+  id text primary key,
+  profile_id text not null references profiles(id) on delete cascade,
+  product_id text not null references products(id) on delete cascade,
+  group_id text references stack_groups(id) on delete cascade,  -- null is "no group"
+  added_at text not null
+);
+-- Unique on (profile, product, group). SQLite treats NULLs as distinct in a UNIQUE
+-- index, so "no group" takes its own partial index.
+create unique index stack_items_profile_product_group_uq
+  on stack_items(profile_id, product_id, group_id) where group_id is not null;
+create unique index stack_items_profile_product_nogroup_uq
+  on stack_items(profile_id, product_id) where group_id is null;
+create index stack_items_group_idx on stack_items(group_id) where group_id is not null;
+create index stack_items_product_idx on stack_items(product_id);
+```
+
+- **Only the owner reads a row.** No admin page, admin endpoint, export, data-quality check or
+  ops script reads list rows or labels (`MY_STACK_SPEC.md` §4.2). Admin reports may show counts.
+  Search, ranking and every public read are firewalled from both tables
+  (`lib/ranking-firewall.spec.ts`).
+- **A product can sit in several groups, and once in "no group".** The vendor total (step C)
+  counts an account once per product.
+- **A product that leaves the catalog keeps its row.** It reads as "No longer listed"
+  (`stackListedOn`: hidden, or not promoted). A product deleted outright cascades its rows away.
+- **Deleting a group keeps its products.** The route moves them to "no group" first. The
+  `group_id` cascade is a backstop only.
+- **Caps: 200 items and 20 groups per account,** in the routes, held against races by a batch
+  sentinel (`422 STACK_LIMIT`).
+- **Two more inbound FKs to `profiles`,** both `ON DELETE CASCADE`. The erasure batch also
+  deletes both tables' rows explicitly, before its audit row (`stackErasureStatements`,
+  `AUTH_AND_RLS.md` §8, `MY_STACK_SPEC.md` §11.1).
+- **Audit rows hold no contents.** Every write emits a `stack.*` row whose entity is the
+  owner's profile, with no product id, group id or label (§8.4 action list below,
+  `MY_STACK_SPEC.md` §4.3).
+- **Retention.** Kept while the account exists. Deleted with the list or the account (ruling 56).
 
 ---
 
@@ -2437,6 +2502,7 @@ is invisible rather than a constraint violation:
 | `notification_preferences.created` | `profile` | AECI-1204 — `lib/notification-preferences.ts` | Actor `system`. The attestation sweep creates a seat's row lazily, only for seats it is about to email, in the same batch. Since AECI-1305 the vendor claim nudge does the same for the accounts it is about to email (`metadata.source` `vendor-claim-nudge`). `metadata` holds no token. |
 | `notification_preferences.updated` | `profile` | AECI-1204 — `routes/notification-preferences.ts` | Every mute or unmute. `entity_id` is the profile id. `before_state` and `after_state` are `{ nudgesMuted }`, or `{ marketingMuted }` for the marketing opt-out (AECI-1305). `metadata.source` is `vendor-portal` or `one-click`. A no-op writes nothing. AECI-1305 also writes it, actor `system` and `metadata.marketingTokenMinted`, when the claim nudge mints a marketing token on an existing row. Marketing rows carry `vendor_id` null: they are about the account, not a listing. No token is ever audited. |
 | `profile.updated` | `profile` | AECI-202, AECI-1296 — `routes/account.ts` | Every `PATCH /api/account`. `entity_id` is the profile id. `before_state` and `after_state` hold the touched keys among `display_name`, `listing_view_preference`, `onboarding` and `found_via` (the channel enum or NULL, AECI-2208 ruling 1), or are NULL when none was touched. The other About-you answers, `found_via_detail` included, are named in `metadata.about_you_fields` and their values are never stored (AECI-1869, `AUTH_AND_RLS.md` §8). Rows the 2026-11 scrub changed carry `metadata.about_you_scrubbed`. Erasure sets `display_name` to `null` and adds `metadata.names_cleared` (AECI-2396). |
+| `stack.item_added` / `.item_removed` / `.item_moved` / `.group_created` / `.group_renamed` / `.group_deleted` / `.groups_reordered` / `.deleted` / `.notice_seen` / `.totals_switch_changed` | `profile` | AECI-2216 — `routes/my-stack.ts` | One row per My stack write (§7.5). `entity_id` is the owner's profile id. It never holds a product id, a group id or a label (`MY_STACK_SPEC.md` §4.3): `product_id` is NULL, and `metadata` is `{ source: 'account' }`, plus `counts` on `stack.deleted`. `stack.totals_switch_changed` holds `{ excluded_from_totals }` before and after. A whole-list deletion carries the account id a Time Travel replay needs (§11.2). |
 | `audit_log.about_you_scrubbed` | `audit_log` | AECI-1869 — `scripts/ops/2026-11-about-you-audit-scrub/apply.sql` | Actor `system`. One row per environment, written by the one-time scrub that removed About-you values from earlier `profile.updated` rows. `entity_id` is NULL. `metadata.rows` is the number of rows changed. |
 | `notification_settings.updated` | `notification_setting` | AECI-1224 — `routes/admin-email-switches.ts` via `lib/notifications/switches.ts` | Every pause or resume of a sending switch (§9.13). Actor is the admin. `entity_id` is the key: a registry id or `support-copy`. `before_state` and `after_state` are `{ enabled }`. `metadata` is `{ source: 'admin-email-switches', tier, reason? }`. A request naming the current state writes nothing. |
 

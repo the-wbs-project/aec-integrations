@@ -241,6 +241,11 @@ export const PRODUCT_FK_HANDLING: Readonly<Record<string, FkOutcome>> = {
   // detached above, so the views leave the product. The CASCADE does the same to the
   // rollup, which is rebuildable and holds nothing to tombstone.
   'page_view_product_daily.product_id': 'fk-action',
+  // AECI-2216 (0151): a reader's saved product (My stack). "A product deleted outright
+  // cascades its item rows away" (`MY_STACK_SPEC.md` §3). Never named in the plan: no ops
+  // script may read list rows, even to count them (§4.2). Item rows carry no audit
+  // contents, so there is nothing to tombstone.
+  'stack_items.product_id': 'fk-action',
 };
 
 /** Every FK into a table this lane DELETEs from (other than `products` itself),

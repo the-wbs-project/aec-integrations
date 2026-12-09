@@ -316,6 +316,14 @@ export type Env = {
    */
   THREADS_ENABLED?: string;
   /**
+   * `"true"` turns My stack on (AECI-2216, `docs/MY_STACK_SPEC.md` §1, §12). Anything
+   * else, or absent, is off: every `/api/account/stack` route answers `404 NOT_FOUND`
+   * after the session guard. `"true"` on local and staging, `"false"` on demo and
+   * production until the step A legal text is live. Read only through `myStackEnabled`
+   * (`lib/my-stack.ts`).
+   */
+  MY_STACK_ENABLED?: string;
+  /**
    * `"true"` lets an admin publish a legal version on this tier (AECI-1688,
    * `ADMIN_PANEL_SPEC.md` §5.22). Anything else, or absent, is off: every
    * `POST /api/admin/legal-versions` answers `409 LEGAL_PUBLISH_DISABLED` and the GET
