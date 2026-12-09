@@ -653,7 +653,7 @@ pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids-file
 ```
 
 4. **An `account.deleted` id came back as a whole account**, not only a list. The replay deletes its
-   list. The rest of the account has no replay procedure yet. Tell Chris.
+   list. The rest of the account has no replay procedure yet (AECI-2463). Tell Chris.
 5. **Delete `/tmp/stack-replay-ids.txt`.**
 
 **If the restore already ran without step 1**, the audit rows are gone. Rebuild the list from two
