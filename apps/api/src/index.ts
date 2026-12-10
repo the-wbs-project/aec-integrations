@@ -341,6 +341,11 @@ import { createPossibleDuplicatesHandler } from './routes/vendor-integration-dup
 import { createIntegrationMoveCheckHandler } from './routes/vendor-integration-move-check';
 import { createMoveIntegrationHandler } from './routes/vendor-integration-move';
 import {
+  createListVendorMoveRequestsHandler,
+  createSubmitMoveRequestHandler,
+  createWithdrawMoveRequestHandler,
+} from './routes/vendor-integration-move-requests';
+import {
   createDeleteIntegrationLinkHandler,
   createPutIntegrationLinkHandler,
 } from './routes/vendor-integration-links';
@@ -349,6 +354,13 @@ import {
   createAdminRetireIntegrationHandler,
   createAdminVendorIntegrationsHandler,
 } from './routes/admin-integration-retire';
+// AECI-2452: the AECi move and the move request queue (§4.9.9).
+import {
+  createAdminMoveCheckHandler,
+  createAdminMoveIntegrationHandler,
+  createAdminMoveRequestsListHandler,
+  createDecideMoveRequestHandler,
+} from './routes/admin-integration-move';
 import {
   createAdminHideListingHandler,
   createAdminRestoreListingHandler,
@@ -1315,6 +1327,27 @@ authAdmin.post(
   rateLimit('write'),
   createAdminRestoreIntegrationHandler(),
 );
+// AECI-2452 (STAGE_2_VENDOR_PORTAL_SPEC.md §4.9.9): the AECi move of a row promote
+// refuses, and the move request queue on /admin/requests. Writes are rate-limited after
+// the guard; the two reads are not.
+authAdmin.get(
+  '/api/admin/integrations/:id/move-check',
+  requireAdmin(),
+  createAdminMoveCheckHandler(),
+);
+authAdmin.post(
+  '/api/admin/integrations/:id/move',
+  requireAdmin(),
+  rateLimit('write'),
+  createAdminMoveIntegrationHandler(),
+);
+authAdmin.get('/api/admin/move-requests', requireAdmin(), createAdminMoveRequestsListHandler());
+authAdmin.patch(
+  '/api/admin/move-requests/:id',
+  requireAdmin(),
+  rateLimit('write'),
+  createDecideMoveRequestHandler(),
+);
 // AECI-1238: the listing hide and restore (STAGE_2_VENDOR_PORTAL_SPEC.md §11d.6). A
 // MODERATION write on a company or product listing. Writes only, each rate-limited
 // after the guard; the hide state reads ride the admin vendor and product reads.
@@ -2194,6 +2227,22 @@ authVendor.post(
   rateLimit('write'),
   createMoveIntegrationHandler(),
 );
+// AECI-2449 (§4.9.8): the request to AECi for a move the caller cannot make, its
+// withdraw, and the vendor's own list for Messages. Each write: `requireVendor()` →
+// `rateLimit('write')` → the status check in the handler. The list is a read.
+authVendor.post(
+  '/api/vendor/integrations/:id/move-requests',
+  requireVendor(),
+  rateLimit('write'),
+  createSubmitMoveRequestHandler(),
+);
+authVendor.post(
+  '/api/vendor/move-requests/:id/withdraw',
+  requireVendor(),
+  rateLimit('write'),
+  createWithdrawMoveRequestHandler(),
+);
+authVendor.get('/api/vendor/move-requests', requireVendor(), createListVendorMoveRequestsHandler());
 // AECI-2039: the owner of a claimed Sync Service pair maintains its data flows
 // (`routes/vendor-owner-flows.ts`). A SEAT IS THE WHOLE GATE, on any plan (AECI-2038).
 // Gate order: `requireVendor()` → `rateLimit('write')` → owner → Sync Service →

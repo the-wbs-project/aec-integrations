@@ -85,6 +85,7 @@ import {
 import { createAdminVendorAcceptancesHandler } from './admin-vendor-acceptances';
 import { createAdminVendorBillingHandler } from './admin-vendors-billing';
 import { createAdminLicenseReleaseRequestsListHandler } from './admin-license-release-requests';
+import { createAdminMoveRequestsListHandler } from './admin-integration-move';
 import { createAdminLitigationHoldsHandler } from './admin-litigation-holds';
 import {
   createAdminSeoFunnelHandler,
@@ -169,6 +170,10 @@ const ROUTES = [
     name: 'GET /api/admin/license-release-requests',
     url: '/api/admin/license-release-requests',
   },
+  // AECI-2452 — the move request queue. The move's status check 404s on an unknown
+  // row, which this 200-for-an-admin matrix cannot address. It sits behind the same
+  // `requireAdmin` in `index.ts`.
+  { name: 'GET /api/admin/move-requests', url: '/api/admin/move-requests' },
   // AECI-692 — the §5.8 user surface. Two reads; ban/reinstate is not here at
   // all, it reuses `PATCH /api/admin/reviewers/:id` unchanged, so this file
   // stays `get()`-shaped. The detail 404s on an unknown id and this matrix
@@ -351,6 +356,11 @@ function makeApp() {
     '/api/admin/license-release-requests',
     requireAdmin(guard),
     createAdminLicenseReleaseRequestsListHandler(t.factory),
+  );
+  app.get(
+    '/api/admin/move-requests',
+    requireAdmin(guard),
+    createAdminMoveRequestsListHandler(t.factory),
   );
   // AECI-692. Same reasoning as `noEmails`: the record seam's default would
   // reach GoTrue, and `available: true` with an empty map is the "seam up, no

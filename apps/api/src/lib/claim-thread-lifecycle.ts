@@ -28,7 +28,7 @@
  * No audit row carries message text (§15.7).
  */
 
-import type { ThreadClosedReason } from '@aeci/shared';
+import type { ThreadCloseCause, ThreadClosedReason } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { and, asc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
@@ -80,6 +80,9 @@ export function threadClosedNoticeStatements(
     actor: Pick<AuditLogEntry, 'actorId' | 'actorType'>;
     onlyIfOpen?: boolean;
     notification: Extract<PortalNotificationId, 'portal-thread-closed'>;
+    /** AECI-2452: why a `claim_removed` close happened when the claim was not deleted.
+     *  Written as `metadata.cause`, which the feed reads. */
+    cause?: ThreadCloseCause;
   },
 ): BatchStmt[] {
   const row = {
@@ -108,6 +111,9 @@ export function threadClosedNoticeStatements(
       'dataObject', json(CASE WHEN ${taxonomyDataObjects.id} IS NULL THEN NULL
         ELSE json_object('slug', ${taxonomyDataObjects.slug}, 'name', ${taxonomyDataObjects.name}) END)
     )`;
+    // AECI-2452: the cause joins the object only when there is one, so every other
+    // close writes the same JSON as before.
+    const withCause = args.cause ? sql`json_set(${metadata}, '$.cause', ${args.cause})` : metadata;
     return db.insert(auditLog).select(
       db
         .select({
@@ -119,7 +125,7 @@ export function threadClosedNoticeStatements(
           entityId: sql`${claimThreads.id}`.as('entity_id'),
           beforeState: sql`NULL`.as('before_state'),
           afterState: sql`NULL`.as('after_state'),
-          metadata: metadata.as('metadata'),
+          metadata: withCause.as('metadata'),
           // AECI-1192: `notification.sent` carries the RECIPIENT in `vendor_id`.
           vendorId: sql`${recipient}`.as('vendor_id'),
           productId: sql`NULL`.as('product_id'),
@@ -448,6 +454,91 @@ export async function anyThreadDetachRaced(
     const ids = new Set(entry.claimIds);
     return detachFingerprint(live.filter((t) => ids.has(t.claimId))) !== entry.fingerprint;
   });
+}
+
+// ─── The AECi move: close the threads with the company that left ────────────
+
+/** An open thread on one of a moved row's claims, with the claim's data object. */
+export interface MovedThread {
+  id: string;
+  claimId: string;
+  dataObjectId: string;
+}
+
+/**
+ * The AECi move closes each open thread with the company that leaves the row
+ * (AECI-2452, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9, ruling 6). It takes the path a
+ * deleted claim takes (§15.10), one thread at a time, because the claim stays on the
+ * row and only these threads leave it:
+ *
+ *   1. The guarded UPDATE: `claim_id` NULLed, `anchor_snapshot` written with the row,
+ *      the data object and `cause: 'integration_moved'`, closed `claim_removed`.
+ *      `WHERE closed_at IS NULL`, so a thread closed in between is not closed again.
+ *   2. A `changes() = 0` sentinel raising `token`, so that race rolls the move back.
+ *   3. The two `portal-thread-closed` notices, with `metadata.cause`.
+ *
+ * The `thread.closed` entries are returned, not inserted: the caller stamps and
+ * inserts them in the same batch. They carry `metadata.cause = 'integration_moved'`.
+ * No schema change: `claim_removed` is an existing close reason, and the cause rides
+ * the snapshot JSON and the metadata. A null `claim_id` keeps the thread off the claim,
+ * which now sits between two other companies, and both companies still read it by id
+ * through `vendor_a_id` / `vendor_b_id` (AECI-1548).
+ */
+export function planMovedThreadCloses(
+  db: Db,
+  args: {
+    threads: readonly MovedThread[];
+    anchorId: string;
+    now: string;
+    actor: Pick<AuditLogEntry, 'actorId' | 'actorType'>;
+    metadata: Record<string, unknown>;
+    token: string;
+  },
+): { stmts: BatchStmt[]; audits: AuditLogEntry[] } {
+  const cause: ThreadCloseCause = 'integration_moved';
+  const stmts: BatchStmt[] = [];
+  const audits: AuditLogEntry[] = [];
+  for (const thread of args.threads) {
+    // The column is `mode: 'json'`, so Drizzle encodes the object once. The other
+    // detaches write raw SQL and pass a string instead.
+    const snapshot = { anchorId: args.anchorId, dataObjectId: thread.dataObjectId, cause };
+    stmts.push(
+      db
+        .update(claimThreads)
+        .set({
+          claimId: null,
+          anchorSnapshot: snapshot,
+          closedAt: args.now,
+          closedReason: 'claim_removed',
+        })
+        .where(and(eq(claimThreads.id, thread.id), isNull(claimThreads.closedAt))),
+      threadStillOpenSentinel(db, args.token),
+      // After the detach, so the notice reads the data object from the snapshot.
+      ...threadClosedNoticeStatements(db, {
+        notification: THREAD_CLOSED_NOTIFICATION_ID,
+        threadId: thread.id,
+        claimId: thread.claimId,
+        reason: 'claim_removed',
+        now: args.now,
+        actor: args.actor,
+        cause,
+      }),
+    );
+    audits.push({
+      ...args.actor,
+      action: THREAD_CLOSED_ACTION,
+      entityType: THREAD_ENTITY_TYPE,
+      entityId: thread.id,
+      afterState: { closedAt: args.now, closedReason: 'claim_removed' },
+      metadata: {
+        ...args.metadata,
+        claimId: thread.claimId,
+        closedReason: 'claim_removed',
+        cause,
+      },
+    });
+  }
+  return { stmts, audits };
 }
 
 // ─── Closes ─────────────────────────────────────────────────────────────────

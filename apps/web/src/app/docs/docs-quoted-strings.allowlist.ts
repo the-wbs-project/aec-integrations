@@ -200,6 +200,7 @@ export const PROSE_LEAD_INS: Readonly<Record<string, readonly string[]>> = {
     'A seat',
     'One detail under review',
     'A whole listing',
+    'A product an integration connects',
     'Already listed',
   ],
   'vendors/plans.md': ['Integrations page and API docs links', 'Search engine notice'],

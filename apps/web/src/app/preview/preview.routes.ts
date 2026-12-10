@@ -93,6 +93,16 @@ export const previewRoutes: Routes = [
         (m) => m.AdminProductRequestsPreview,
       ),
   },
+  // AECI-2452: the "Move requests" section of `/admin/requests` over a fake API, so
+  // "Move it" with its required reason and the stale notice render without a session.
+  {
+    path: 'admin-move-requests',
+    providers: [provideAdminChipTones()],
+    loadComponent: () =>
+      import('./admin-move-requests/admin-move-requests-preview').then(
+        (m) => m.AdminMoveRequestsPreview,
+      ),
+  },
   // AECI-1177 — the `/admin/review-responses` queue over a fixture-backed fake API,
   // so every card state and the reason form render without an admin session.
   {

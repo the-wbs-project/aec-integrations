@@ -534,6 +534,7 @@ describe('by thread id (AECI-1548, AECI-1551)', () => {
     }),
     claim_id: null,
     data_object: { slug: 'rfis', name: 'RFIs' },
+    closed_cause: null,
     can_write: false,
     acknowledged: true,
     ...over,
@@ -548,6 +549,12 @@ describe('by thread id (AECI-1548, AECI-1551)', () => {
       can_write: true,
       ...over,
     });
+
+  it('says AECi moved the integration when that closed the thread (AECI-2452)', async () => {
+    const { fixture } = await mountById(detached({ closed_cause: 'integration_moved' }));
+    expect(text(fixture)).toContain('AEC Integrations moved the integration to another product');
+    expect(text(fixture)).not.toContain('removed from the directory');
+  });
 
   it('reads by id, shows the messages and the close sentence, and never a composer', async () => {
     const { fixture, api, loaded } = await mountById(detached());

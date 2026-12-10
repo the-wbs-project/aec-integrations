@@ -1,0 +1,245 @@
+<!-- AECI-2452: integration move requests, the fourth section (§5.17c). The same console
+     table and decision panel as the early-unassign section above it. -->
+<section aria-labelledby="admin-move-requests-heading" data-testid="move-request-queue">
+  <h2
+    id="admin-move-requests-heading"
+    tabindex="-1"
+    class="text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3"
+    i18n="@@admin.moveRequests.heading"
+  >
+    Move requests
+  </h2>
+  <p [class]="captionClass" class="mt-2 max-w-[56ch] text-pretty" i18n="@@admin.moveRequests.lede">
+    Vendors asking us to move an integration to another product, when they cannot move it
+    themselves. Moving it tells every vendor of the products. The owner reads your reason.
+  </p>
+
+  <aec-request-status-tabs
+    labelId="admin-move-requests-status-label"
+    [value]="tab()"
+    (changed)="setTab($event)"
+  />
+
+  <p class="sr-only" role="status" aria-live="polite">{{ liveMessage() }}</p>
+
+  @if (loading()) {
+  <p class="mt-6 text-t-16 text-(--text-secondary)" i18n="@@admin.moveRequests.loading">
+    Loading move requests…
+  </p>
+  } @else if (loadFailed()) {
+  <p class="mt-6 text-t-16 font-semibold text-(--text-primary)" role="alert">
+    <span i18n="@@admin.moveRequests.loadFailed">We couldn't load move requests.</span>
+    {{ ' ' }}
+    <button aecButton variant="ghost" (click)="load()" i18n="@@admin.requests.retry">
+      Try again
+    </button>
+  </p>
+  } @else if (rows().length === 0) {
+  <p [class]="t.empty" class="mt-6" i18n="@@admin.moveRequests.empty">
+    No move requests match this filter.
+  </p>
+  } @else { @if (truncated()) {
+  <p
+    [class]="captionClass"
+    class="mt-6"
+    data-testid="move-requests-capped"
+    i18n="@@admin.moveRequests.cappedNote"
+  >
+    Showing the first {{ rows().length }} of {{ total() }} move requests. Decide these to see the
+    rest.
+  </p>
+  }
+  <div
+    [class]="t.region"
+    class="mt-6"
+    role="region"
+    tabindex="0"
+    aria-labelledby="admin-move-requests-caption"
+  >
+    <table [class]="t.table" class="min-w-[52rem]">
+      <caption
+        id="admin-move-requests-caption"
+        [class]="t.caption"
+        i18n="@@admin.moveRequests.heading"
+      >
+        Move requests
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col" [class]="t.head">
+            <span class="sr-only" i18n="@@admin.reviews.col.details">Details</span>
+          </th>
+          <th scope="col" [class]="t.head" i18n="@@admin.moveRequests.col.integration">
+            Integration
+          </th>
+          <th scope="col" [class]="t.head" i18n="@@admin.moveRequests.col.askedBy">Asked by</th>
+          <th scope="col" [class]="t.head" i18n="@@admin.moveRequests.col.change">Change</th>
+          <th scope="col" [class]="t.head" i18n="@@admin.requests.meta.submitted">Submitted</th>
+          <th scope="col" [class]="t.head" i18n="@@admin.requests.filter.status.label">Status</th>
+        </tr>
+      </thead>
+      @for (r of rows(); track r.id) {
+      <tbody [attr.data-move-request]="r.id">
+        <tr [class]="isOpen(r.id) ? t.rowOpen : t.row">
+          <td [class]="t.disclosure">
+            <aec-admin-disclosure-button
+              [expanded]="isOpen(r.id)"
+              [controls]="'move-request-' + r.id + '-detail'"
+              [label]="rowLabel(r)"
+              (toggled)="toggleRow(r.id)"
+            />
+          </td>
+          <th scope="row" [id]="'move-request-' + r.id" [class]="t.rowHead">
+            {{ integrationName(r) }}
+          </th>
+          <td [class]="t.cell">
+            @if (r.vendor; as vendor) {
+            <a [routerLink]="['/admin/vendors', vendor.id]" [class]="t.link">{{ vendor.name }}</a>
+            } @else {
+            <span class="text-(--text-secondary)" i18n="@@admin.productRequests.gone"
+              >No longer on record</span
+            >
+            }
+          </td>
+          <td [class]="t.cell">
+            <span i18n="@@admin.moveRequests.change"
+              >{{ productName(r.from_product) }} to {{ productName(r.to_product) }}</span
+            >
+          </td>
+          <td [class]="t.nowrap">{{ r.created_at | date: 'medium' }}</td>
+          <td [class]="t.cell">
+            <aec-chip density="dense" [tone]="statusTone(r.status)"
+              >{{ statusLabel(r.status) }}</aec-chip
+            >
+          </td>
+        </tr>
+        <tr
+          [id]="'move-request-' + r.id + '-detail'"
+          [class]="t.detailRow"
+          [hidden]="!isOpen(r.id)"
+        >
+          <td [attr.colspan]="columnCount" [class]="t.detailCell">
+            <div [class]="t.detailInner">
+              <div [class]="detailGridClass">
+                <div class="grid min-w-0 content-start gap-4">
+                  <div>
+                    <p [class]="labelClass" i18n="@@admin.moveRequests.whyLabel">
+                      Why they could not move it
+                    </p>
+                    <p [class]="bodyClass" class="mt-2">{{ reasonCodeLine(r.reason_code) }}</p>
+                  </div>
+                  @if (r.note) {
+                  <div>
+                    <p [class]="labelClass" i18n="@@admin.moveRequests.noteLabel">Their note</p>
+                    <p [class]="bodyClass" class="mt-2">{{ r.note }}</p>
+                  </div>
+                  }
+                  <dl class="grid gap-2 text-t-14">
+                    <div class="flex flex-wrap gap-x-2">
+                      <dt class="text-(--text-secondary)" i18n="@@admin.moveRequests.owner">
+                        Owner on file
+                      </dt>
+                      <dd class="text-(--text-primary)">
+                        @if (r.owner; as owner) {
+                        <a [routerLink]="['/admin/vendors', owner.id]" [class]="t.link"
+                          >{{ owner.name }}</a
+                        >
+                        } @else {
+                        <span i18n="@@admin.moveRequests.noOwner">None</span>
+                        }
+                      </dd>
+                    </div>
+                    <div class="flex flex-wrap gap-x-2">
+                      <dt class="text-(--text-secondary)" i18n="@@admin.moveRequests.otherSide">
+                        Other side
+                      </dt>
+                      <dd class="text-(--text-primary)">{{ productName(r.unchanged_product) }}</dd>
+                    </div>
+                    @if (r.connector; as connector) {
+                    <div class="flex flex-wrap gap-x-2">
+                      <dt class="text-(--text-secondary)" i18n="@@admin.moveRequests.connector">
+                        Delivered by
+                      </dt>
+                      <dd class="text-(--text-primary)">{{ connector.name }}</dd>
+                    </div>
+                    }
+                  </dl>
+                  @if (r.pair_path; as path) {
+                  <a
+                    [routerLink]="path"
+                    [class]="t.link"
+                    class="text-t-14"
+                    i18n="@@admin.moveRequests.pairLink"
+                    >Open the public pair page</a
+                  >
+                  }
+                </div>
+
+                <div class="grid min-w-0 content-start gap-4">
+                  @if (r.status === 'open' && r.stale_reason; as stale) {
+                  <p [class]="noticeClass" data-testid="move-request-stale">
+                    {{ staleLine(stale) }}
+                  </p>
+                  } @if (r.status !== 'open') {
+                  <p
+                    [id]="'move-request-' + r.id + '-outcome'"
+                    tabindex="-1"
+                    class="text-t-14 text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3"
+                    data-testid="move-request-outcome"
+                  >
+                    {{ outcomeLine(r) }}
+                  </p>
+                  } @else {
+                  <aec-request-decision
+                    [idBase]="'move-request-' + r.id"
+                    [describedBy]="'move-request-' + r.id"
+                    [options]="decisionOptions().get(r.id) ?? []"
+                    [reasonHint]="reasonHint"
+                    [reasonMaxLength]="reasonMaxLength"
+                    [busy]="pendingId() === r.id"
+                    [error]="errorFor(r.id)"
+                    [held]="openId() === null || openId() === r.id"
+                    (opened)="onOpened(r.id)"
+                    (cancelled)="onClosed()"
+                    (confirmed)="decide(r, $event)"
+                  >
+                    <!-- The internal note, projected into both panels. No vendor sees it. -->
+                    @if (openId() === r.id) {
+                    <label
+                      [for]="'move-request-' + r.id + '-internal-note'"
+                      [class]="labelClass"
+                      i18n="@@admin.moveRequests.internalNote.label"
+                      >Internal note (optional)</label
+                    >
+                    <textarea
+                      [id]="'move-request-' + r.id + '-internal-note'"
+                      rows="2"
+                      [attr.maxlength]="reasonMaxLength"
+                      [value]="internalNote()"
+                      (input)="onNote($event)"
+                      [attr.aria-describedby]="'move-request-' + r.id + '-internal-note-hint'"
+                      [class]="inputClass"
+                      class="min-h-16 resize-y py-3"
+                      data-testid="move-request-internal-note"
+                    ></textarea>
+                    <p
+                      [id]="'move-request-' + r.id + '-internal-note-hint'"
+                      [class]="hintClass"
+                      i18n="@@admin.moveRequests.internalNote.hint"
+                    >
+                      Only AECi sees this. It is kept in the audit log.
+                    </p>
+                    }
+                  </aec-request-decision>
+                  }
+                </div>
+              </div>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+      }
+    </table>
+  </div>
+  }
+</section>

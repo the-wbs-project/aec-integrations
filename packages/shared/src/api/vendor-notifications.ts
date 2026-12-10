@@ -8,11 +8,12 @@ import {
 } from './integration-retire';
 import { VendorIntegrationUpdateNotificationSchema } from './integration-edits';
 import { VendorIntegrationMoveNotificationSchema } from './integration-move';
+import { VendorIntegrationMoveRequestNotificationSchema } from './integration-move-requests';
 import { ContextDirectionSchema } from './integrations';
 import { ListingHideKindSchema } from './listing-hides';
 import { PRODUCT_REQUEST_OUTCOMES } from './product-requests';
 import { VendorPairRightNotificationSchema } from './sync-service-pair-rights';
-import { ThreadClosedReasonSchema } from './vendor-threads';
+import { ThreadCloseCauseSchema, ThreadClosedReasonSchema } from './vendor-threads';
 
 /**
  * Vendor notification list (`GET /api/vendor/notifications`, AECI-302 /
@@ -320,6 +321,10 @@ export type VendorReviewUpdateNotification = z.infer<typeof VendorReviewUpdateNo
  *     owner cannot undo it. Goes to the row's owner.
  *   - `flow_correction_lifted` (AECI-2139): AECi lifted that correction. The owner
  *     maintains the flow again. `reason` is the lift reason.
+ *   - `integration_moved` (AECI-2452, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9): AECi
+ *     moved an integration the vendor maintains from `move_from_product` to
+ *     `move_to_product`. Goes to the row's owner. The other vendors of the old and new
+ *     pair get the generic `integration_move` row, with no reason.
  */
 export const AECI_OVERRIDE_NOTIFICATION_EVENTS = [
   'field_overridden',
@@ -336,6 +341,7 @@ export const AECI_OVERRIDE_NOTIFICATION_EVENTS = [
   'field_hide_cleared',
   'flow_corrected',
   'flow_correction_lifted',
+  'integration_moved',
 ] as const;
 export type AeciOverrideNotificationEvent = (typeof AECI_OVERRIDE_NOTIFICATION_EVENTS)[number];
 
@@ -406,6 +412,10 @@ export const VendorAeciOverrideNotificationSchema = z.object({
   source_url: z.string().nullable().default(null),
   /** AECI-2139, `flow_corrected`: AECi also listed the flow in the right direction. */
   flow_redirected: z.boolean().default(false),
+  /** AECI-2452, `integration_moved`: the product the integration left and the one it
+   *  joined. `pair_path` is the new pair page. `null` on every other event. */
+  move_from_product: NotificationProductRefSchema.nullable().default(null),
+  move_to_product: NotificationProductRefSchema.nullable().default(null),
   created_at: z.string(),
 });
 export type VendorAeciOverrideNotification = z.infer<typeof VendorAeciOverrideNotificationSchema>;
@@ -493,6 +503,10 @@ export const VendorThreadClosedNotificationSchema = z.object({
   data_object: NotificationProductRefSchema.nullable(),
   /** The company on the other side of the thread, at close time. */
   other_vendor_name: z.string().nullable(),
+  /** AECI-2452: why a `claim_removed` close happened, when it was not a delete.
+   *  `integration_moved`: AECi moved the integration to another product and this
+   *  company left it (§4.9.9, ruling 6). `null` on every other close. */
+  cause: ThreadCloseCauseSchema.nullable().default(null),
   created_at: z.string(),
 });
 export type VendorThreadClosedNotification = z.infer<typeof VendorThreadClosedNotificationSchema>;
@@ -525,6 +539,8 @@ export const VendorNotificationSchema = z.union([
   VendorPairRightNotificationSchema,
   // AECI-2453: an integration moved to another product (§4.9.7).
   VendorIntegrationMoveNotificationSchema,
+  // AECI-2449: a move request sent to AECi, and AECi's answer (§4.9.8).
+  VendorIntegrationMoveRequestNotificationSchema,
   VendorAttestationNotificationSchema,
 ]);
 export type VendorNotification = z.infer<typeof VendorNotificationSchema>;
@@ -536,7 +552,8 @@ export type VendorNotification = z.infer<typeof VendorNotificationSchema>;
  *  (`claim_added` since AECI-1153, `review` and `review_response` since
  *  AECI-1180, `aeci_override` since AECI-1159, `product_request` since AECI-1377,
  *  `thread_message` since AECI-1539, `thread_closed` since AECI-1548,
- *  `review_update` since AECI-1613, `integration_move` since AECI-2453). */
+ *  `review_update` since AECI-1613, `integration_move` since AECI-2453,
+ *  `integration_move_request` since AECI-2449). */
 export function isAttestationNotification(
   notification: VendorNotification,
 ): notification is VendorAttestationNotification {
@@ -555,7 +572,8 @@ export function isAttestationNotification(
     notification.kind !== 'thread_message' &&
     notification.kind !== 'thread_closed' &&
     notification.kind !== 'pair_right' &&
-    notification.kind !== 'integration_move'
+    notification.kind !== 'integration_move' &&
+    notification.kind !== 'integration_move_request'
   );
 }
 

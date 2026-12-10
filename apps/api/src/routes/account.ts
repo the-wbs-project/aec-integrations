@@ -108,6 +108,7 @@ import {
   syncServicePairContests,
   syncServicePairVetoes,
   syncServiceVetoObjections,
+  integrationMoveRequests,
   licenseReleaseRequests,
   licenses,
   listingRequests,
@@ -936,6 +937,18 @@ function erasureStatements(
       .update(syncServiceVetoObjections)
       .set({ decidedBy: null })
       .where(eq(syncServiceVetoObjections.decidedBy, userId)),
+    // AECI-2449 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8): a move request, under the same
+    // rule. Both columns are `ON DELETE SET NULL` and nulled here too. The request
+    // survives: it is the vendor's record. `updated_at` is pinned to itself, so an erasure
+    // does not look like a change to the request.
+    db
+      .update(integrationMoveRequests)
+      .set({ profileId: null, updatedAt: sql`${integrationMoveRequests.updatedAt}` })
+      .where(eq(integrationMoveRequests.profileId, userId)),
+    db
+      .update(integrationMoveRequests)
+      .set({ decidedBy: null, updatedAt: sql`${integrationMoveRequests.updatedAt}` })
+      .where(eq(integrationMoveRequests.decidedBy, userId)),
     // AECI-2139: AECi's flow corrections, under the same rule. The correction
     // survives: it is AECi's record of a public source, not the person's.
     db

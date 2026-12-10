@@ -642,6 +642,18 @@ const fieldContestOfVendor = (vendorId: SQL, contestId: SQL) => sql`EXISTS (
           OR ${evidencedPairOfVendor(vendorId, sql`"ov_fc"."evidenced_pair_id"`)})
     )`;
 
+/** A move request (AECI-2449): the company sent it, names one of its products as the old
+ *  or the new product, or the row it is about is the company's. */
+const moveRequestOfVendor = (vendorId: SQL, requestId: SQL) => sql`EXISTS (
+      SELECT 1 FROM "integration_move_requests" "ov_mr"
+      WHERE "ov_mr"."id" = ${requestId}
+        AND ("ov_mr"."vendor_id" = ${vendorId}
+          OR "ov_mr"."from_product_id" IN (${productsOf(vendorId)})
+          OR "ov_mr"."to_product_id" IN (${productsOf(vendorId)})
+          OR ${integrationOfVendor(vendorId, sql`"ov_mr"."integration_id"`)}
+          OR ${evidencedPairOfVendor(vendorId, sql`"ov_mr"."integration_id"`)})
+    )`;
+
 /** A reply to a review: the company wrote it, or the review is of its product. */
 const reviewResponseOfVendor = (vendorId: SQL, responseId: SQL) => sql`EXISTS (
       SELECT 1 FROM "review_responses" "ov_rr"
@@ -772,6 +784,7 @@ export function auditRowOfVendor(vendorId: SQL): SQL {
       WHEN 'claim_thread_message' THEN ${threadMessageOfVendor(vendorId, id)}
       WHEN 'claim_thread_acknowledgment' THEN ${threadAckOfVendor(vendorId, id)}
       WHEN 'integration_field_challenge' THEN ${fieldContestOfVendor(vendorId, id)}
+      WHEN 'integration_move_request' THEN ${moveRequestOfVendor(vendorId, id)}
       WHEN 'review_response' THEN ${reviewResponseOfVendor(vendorId, id)}
       WHEN 'review_update' THEN ${reviewUpdateOfVendor(vendorId, id)}
       WHEN 'product_version' THEN ${productVersionOfVendor(vendorId, id)}
@@ -833,6 +846,7 @@ export const AUDIT_ENTITY_HOLD_TIES: Readonly<Record<string, 'entity' | 'row-key
   claim_thread_message: 'entity',
   claim_thread_acknowledgment: 'entity',
   integration_field_challenge: 'entity',
+  integration_move_request: 'entity',
   sync_service_pair_veto: 'entity',
   sync_service_veto_objection: 'entity',
   sync_service_pair_contest: 'entity',
@@ -899,6 +913,8 @@ export function workflowRowOfVendor(vendorId: SQL): SQL {
               OR "wv_fc"."owner_vendor_id" = ${vendorId}
               OR ${integrationOfVendor(vendorId, sql`"wv_fc"."integration_id"`)}
               OR ${evidencedPairOfVendor(vendorId, sql`"wv_fc"."evidenced_pair_id"`)})))
+    OR ("workflow_instances"."workflow_type" = 'correction_request'
+      AND ${moveRequestOfVendor(vendorId, entity)})
     OR ("workflow_instances"."workflow_type" = 'review_moderation'
       AND ${reviewOfVendor(vendorId, entity)})
     OR ("workflow_instances"."workflow_type" = 'reviewer_ban' AND ${entity} IN (${seatsOf(vendorId)}))

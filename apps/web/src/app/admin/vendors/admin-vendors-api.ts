@@ -19,6 +19,9 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type {
+  AdminMoveIntegrationRequest,
+  AdminMoveIntegrationResponse,
+  IntegrationMoveCheckResponse,
   ListDataObjectsResponse,
   AdminCorrectFlowInput,
   AdminFlowCorrectionResponse,
@@ -141,6 +144,42 @@ export class AdminVendorsApi {
       this.http.post<RetireIntegrationResponse>(
         `/api/admin/integrations/${encodeURIComponent(integrationId)}/${mode}`,
         overrideReasonBody(reason, internalNote),
+      ),
+    );
+  }
+
+  /**
+   * `GET /api/admin/integrations/:id/move-check` (AECI-2452): the status check of a
+   * proposed move, with AECi as the caller. A read: it writes nothing.
+   */
+  checkIntegrationMove(
+    integrationId: string,
+    fromProductId: string,
+    toProductId: string,
+  ): Promise<IntegrationMoveCheckResponse> {
+    const params = new HttpParams()
+      .set('from_product_id', fromProductId)
+      .set('to_product_id', toProductId);
+    return firstValueFrom(
+      this.http.get<IntegrationMoveCheckResponse>(
+        `/api/admin/integrations/${encodeURIComponent(integrationId)}/move-check`,
+        { params },
+      ),
+    );
+  }
+
+  /**
+   * `POST /api/admin/integrations/:id/move` (AECI-2452): AECi moves one side of the row
+   * to another product. The reason is shown to the owner. The internal note is not.
+   */
+  moveIntegration(
+    integrationId: string,
+    body: AdminMoveIntegrationRequest,
+  ): Promise<AdminMoveIntegrationResponse> {
+    return firstValueFrom(
+      this.http.post<AdminMoveIntegrationResponse>(
+        `/api/admin/integrations/${encodeURIComponent(integrationId)}/move`,
+        body,
       ),
     );
   }

@@ -2,11 +2,16 @@ import { Component, Injectable, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 
 import type {
+  AdminMoveIntegrationRequest,
+  AdminMoveIntegrationResponse,
   AdminVendorIntegrationRow,
   AdminVendorIntegrationsResponse,
+  IntegrationMoveCheckResponse,
+  ProductsListResponse,
   RetireIntegrationResponse,
 } from '@aeci/shared';
 
+import { AdminRequestsApi } from '../../admin/requests/admin-requests-api';
 import { AdminVendorsApi } from '../../admin/vendors/admin-vendors-api';
 import {
   ADMIN_RETIRE_FORM_START_OPEN,
@@ -21,6 +26,10 @@ import {
  *
  * `?retire=<row id>` opens that row's form once the list loads. The live evidenced
  * pair is `00000000-0000-4000-8000-000000000502`.
+ *
+ * AECI-2452: Move runs over the same fake. The product search offers Procore Pay
+ * and Sage 300. A move to Sage 300 checks as one promote still writes, so the stop
+ * shows too. Any other move checks as lane 2 and moves.
  *
  * Dev-only, like every `/preview` route: blocked on the public tiers by the SSR Worker
  * (`isPreviewPath`). Writes resolve locally and change nothing.
@@ -108,6 +117,80 @@ class PreviewAdminVendorsApi extends AdminVendorsApi {
       withdrawn_contest_ids: [],
     };
   }
+
+  override async checkIntegrationMove(
+    _integrationId: string,
+    _fromProductId: string,
+    toProductId: string,
+  ): Promise<IntegrationMoveCheckResponse> {
+    return {
+      lane: 2,
+      reason: 'items_cleared',
+      status: {
+        promote_writable: toProductId === SAGE_300.id,
+      } as IntegrationMoveCheckResponse['status'],
+      outcome: {
+        kept: [
+          { item: 'record', count: null },
+          { item: 'data_flows', count: 6 },
+          { item: 'owner_confirmations', count: 6 },
+        ],
+        cleared: [
+          { item: 'other_confirmations', count: 2 },
+          { item: 'open_threads', count: 1 },
+        ],
+        rekeyed: [{ item: 'pair_address', count: null }],
+      },
+    };
+  }
+
+  override async moveIntegration(
+    integrationId: string,
+    body: AdminMoveIntegrationRequest,
+  ): Promise<AdminMoveIntegrationResponse> {
+    const row = this.rows.find((r) => r.id === integrationId)!;
+    const to = body.to_product_id === PROCORE_PAY.id ? PROCORE_PAY : SAGE_300;
+    const source = row.source.id === body.from_product_id ? to : row.source;
+    const target = row.target.id === body.from_product_id ? to : row.target;
+    this.rows = this.rows.map((r) => (r.id === integrationId ? { ...r, source, target } : r));
+    return {
+      integration: {
+        id: integrationId,
+        anchor: row.anchor,
+        lane: 2,
+        from_product_id: body.from_product_id,
+        to_product_id: body.to_product_id,
+        products: { a: source, b: target },
+        frame_reversed: false,
+        same_company: false,
+        updated_at: '2026-12-09T12:00:00.000Z',
+        pair_path: `/products/${source.slug}/integrations/${target.slug}`,
+        previous_pair_path: row.pair_path ?? '',
+        closed_thread_ids: [],
+      },
+      outcome: { kept: [], cleared: [], rekeyed: [] },
+    };
+  }
+}
+
+const PROCORE_PAY = { id: uuid(15), slug: 'procore-pay', name: 'Procore Pay' };
+const SAGE_300 = { id: uuid(16), slug: 'sage-300', name: 'Sage 300' };
+
+// eslint-disable-next-line @angular-eslint/use-injectable-provided-in -- component-provided preview fake
+@Injectable()
+class PreviewAdminRequestsApi extends AdminRequestsApi {
+  override async searchProducts(query: string, perPage = 8): Promise<ProductsListResponse> {
+    const needle = query.trim().toLowerCase();
+    const data = [PROCORE_PAY, SAGE_300]
+      .filter((p) => p.name.toLowerCase().includes(needle))
+      .map((p) => ({ ...p, logo_url: null, vendor: null }));
+    return {
+      data: data as unknown as ProductsListResponse['data'],
+      total: data.length,
+      page: 1,
+      perPage,
+    };
+  }
 }
 
 @Component({
@@ -115,6 +198,7 @@ class PreviewAdminVendorsApi extends AdminVendorsApi {
   imports: [VendorIntegrationsPanel],
   providers: [
     { provide: AdminVendorsApi, useClass: PreviewAdminVendorsApi },
+    { provide: AdminRequestsApi, useClass: PreviewAdminRequestsApi },
     {
       provide: ADMIN_RETIRE_FORM_START_OPEN,
       useFactory: () => inject(ActivatedRoute).snapshot.queryParamMap.get('retire'),

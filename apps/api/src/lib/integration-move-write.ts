@@ -27,7 +27,9 @@
  *   6. Retractions of other vendors' confirmations (step 7).
  *   7. The changed side's links: re-keyed, or deleted on a change of company (step 8).
  *   8. On a Sync Service row with a change of company, the leaving company's open
- *      contests and reports close as `withdrawn` (step 9).
+ *      contests and reports close as `withdrawn` (step 9). The AECi move (`aeci`) does
+ *      the same on a direct row, and closes the leaving company's private threads
+ *      through the deleted-claim path (§4.9.9, ruling 6).
  *   9. One `integration_move` notice per vendor of the three products, less the owner
  *      (step 10).
  *  10. `integration_count` for the product left and the product joined, then the
@@ -50,6 +52,7 @@ import type { Db } from '../db/client';
 import {
   attestations,
   claims,
+  claimThreads,
   connectorEvidencedPairs,
   integrationEndpointMoves,
   integrationFieldChallenges,
@@ -66,6 +69,7 @@ import {
 } from '../routes/vendor-integration-links';
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
 import { auditInsert, type BatchStmt } from './audit';
+import { planMovedThreadCloses } from './claim-thread-lifecycle';
 import { flipClaimDirection, reframeOpAudit, type ReframeOp } from './claim-frame';
 import { ONE_ROW } from './integration-claims';
 import {
@@ -167,6 +171,14 @@ export interface MoveBatchInput {
   /** Stamps each non-notice audit row with the session's vendor and plan, as
    *  `vendorAuditEntry` does. Identity on the AECi move. */
   readonly stampEntry: (entry: AuditLogEntry) => AuditLogEntry;
+  /**
+   * The AECi move (AECI-2452, §4.9.9). On a change of company it also closes what the
+   * leaving company filed or said on a DIRECT row, which lane 3 keeps from the owner's
+   * move: its open contests, as on a Sync Service row, and its open private threads,
+   * through the deleted-claim path (ruling 6). Absent or false on the owner's move,
+   * whose batch is unchanged.
+   */
+  readonly aeci?: boolean;
 }
 
 export interface MoveBatch {
@@ -182,6 +194,8 @@ export interface MoveBatch {
   readonly retractedConfirmationIds: readonly string[];
   readonly closedContestIds: readonly string[];
   readonly closedReportIds: readonly string[];
+  /** The private threads the AECi move closed. Always empty on the owner's move. */
+  readonly closedThreadIds: readonly string[];
   readonly recipients: readonly string[];
 }
 
@@ -323,22 +337,16 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
   const changeOfCompany = !move.sameCompany;
 
   // ── What this move clears (§4.9.5), decided once ────────────────────────────
-  // Other vendors' confirmations: kept in family, retracted otherwise. On a change of
-  // company the leaving company's go even in family (§4.9.9; a vendor reaches that
-  // case only through AECi, because lane 3 stops it).
+  // Other vendors' confirmations: kept in family, whatever the company change, and
+  // retracted otherwise (§4.9.1 rulings 1 and 9).
   const retracted =
-    check.delivery !== 'direct'
-      ? []
-      : move.inFamily
-        ? changeOfCompany
-          ? check.otherConfirmations.filter(
-              (a) => a.attestedByVendorId !== null && leaving.has(a.attestedByVendorId),
-            )
-          : []
-        : [...check.otherConfirmations];
+    check.delivery !== 'direct' || move.inFamily ? [] : [...check.otherConfirmations];
   // A Sync Service row with a change of company: the leaving company's open contests
-  // and reports close (step 9). On a direct row lane 3 stops a vendor's move first.
-  const closesRequests = check.delivery === 'sync_service' && changeOfCompany;
+  // and reports close (step 9). On a direct row lane 3 stops a vendor's move first, so
+  // only the AECi move closes them there (§4.9.9).
+  const aeciCompanyChange = input.aeci === true && changeOfCompany;
+  const closesRequests =
+    changeOfCompany && (check.delivery === 'sync_service' || aeciCompanyChange);
   const closedContests = closesRequests
     ? check.openContests.filter((c) => leaving.has(c.submitterVendorId))
     : [];
@@ -347,6 +355,17 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
     : [];
   const closedContestIds = new Set(closedContests.map((c) => c.id));
   const closedReportIds = new Set(closedReports.map((r) => r.id));
+  // Ruling 6: the AECi move closes each open thread with the company that leaves.
+  const dataObjectOf = new Map(check.claims.map((c) => [c.id, c.dataObjectId]));
+  const closedThreads = aeciCompanyChange
+    ? check.openThreads.flatMap((t) =>
+        t.claimId !== null &&
+        dataObjectOf.has(t.claimId) &&
+        (leaving.has(t.vendorAId) || leaving.has(t.vendorBId))
+          ? [{ id: t.id, claimId: t.claimId, dataObjectId: dataObjectOf.get(t.claimId)! }]
+          : [],
+      )
+    : [];
 
   // ── A reversed frame, planned before anything is pushed ─────────────────────
   const claimFlip = move.frameReversed ? planMoveClaimFlip(check.claims) : null;
@@ -384,6 +403,22 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
       check.openReports.map((r) => r.id),
     ),
   );
+  if (aeciCompanyChange) {
+    // A thread opened with the leaving company after the read would stay open on a
+    // claim that now sits between two other companies.
+    stmts.push(
+      exactIdSetSentinel(
+        db,
+        sql`${claimThreads}`,
+        sql`${claimThreads.id}`,
+        and(
+          sql`${claimThreads.claimId} IN (SELECT ${claims.id} FROM ${claims} WHERE ${claimAnchorWhere})`,
+          isNull(claimThreads.closedAt),
+        )!,
+        check.openThreads.map((t) => t.id),
+      ),
+    );
+  }
   if (retracted.length > 0 || (check.delivery === 'direct' && !move.inFamily)) {
     // A confirmation added after the read would survive a move that clears the rest.
     stmts.push(
@@ -858,6 +893,20 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
     });
   }
 
+  // ── 8b. The AECi move: the leaving company's private threads (§4.9.9) ──────────
+  if (closedThreads.length > 0) {
+    const threadCloses = planMovedThreadCloses(db, {
+      threads: closedThreads,
+      anchorId: row.id,
+      now,
+      actor,
+      metadata: { source, integrationId: row.id },
+      token: MOVE_CHANGED_TOKEN,
+    });
+    stmts.push(...threadCloses.stmts);
+    for (const entry of threadCloses.audits) insert(entry);
+  }
+
   // ── 9. One notice per vendor of the three products, less the owner (step 10) ─
   const unchangedProduct = move.changedSlot === 'a' ? check.productB : check.productA;
   const fromProduct = move.changedSlot === 'a' ? check.productA : check.productB;
@@ -926,6 +975,7 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
     retractedConfirmationIds: retracted.map((a) => a.id),
     closedContestIds: [...closedContestIds],
     closedReportIds: [...closedReportIds],
+    closedThreadIds: closedThreads.map((t) => t.id),
     recipients,
   };
 }

@@ -72,6 +72,7 @@ import { pairPathFor } from '../lib/integration-contests';
 import { vendorHeldEvidencedPairWhere, vendorHeldIntegrationWhere } from '../lib/integration-twins';
 import { liveEvidencedPairWhere, liveIntegrationWhere } from '../lib/live-integration';
 import { openThreadsOnAnchor } from '../lib/claim-thread-lifecycle';
+import { openMoveRequestsOn } from '../lib/integration-move-requests';
 import { isRetireRaceError, openContestsOn } from '../lib/integration-retire';
 import {
   integrationRetiredError,
@@ -236,25 +237,30 @@ export async function planAdminRetire(
   const { reason, internalNote } = args;
   const notifyEndpoints = args.notifyEndpointVendors ?? true;
   {
-    const [owner, ownerLicenses, endpointVendors, slugs, contests, threads] = await Promise.all([
-      target.builtByVendorId
-        ? db.query.vendors.findFirst({
-            columns: { id: true, slug: true, companyName: true },
-            where: eq(vendors.id, target.builtByVendorId),
-          })
-        : Promise.resolve(undefined),
-      // The owner's plan for the audit rows (AECI-1193), from its licenses
-      // (AECI-1355), in the same wave.
-      target.builtByVendorId ? loadVendorLicenses(db, target.builtByVendorId) : Promise.resolve([]),
-      notifyEndpoints ? endpointVendorIds(db, located) : Promise.resolve([]),
-      retireSlugs(db, located),
-      // Either anchor: a pair's contests sit on `evidenced_pair_id` (AECI-1092).
-      mode === 'retire'
-        ? openContestsOn(db, { kind: located.anchor, id: integrationId })
-        : Promise.resolve([]),
-      // AECI-1536: the open threads on the row's claims, which a retire closes too.
-      mode === 'retire' ? openThreadsOnAnchor(db, integrationId) : Promise.resolve([]),
-    ]);
+    const [owner, ownerLicenses, endpointVendors, slugs, contests, threads, moveRequests] =
+      await Promise.all([
+        target.builtByVendorId
+          ? db.query.vendors.findFirst({
+              columns: { id: true, slug: true, companyName: true },
+              where: eq(vendors.id, target.builtByVendorId),
+            })
+          : Promise.resolve(undefined),
+        // The owner's plan for the audit rows (AECI-1193), from its licenses
+        // (AECI-1355), in the same wave.
+        target.builtByVendorId
+          ? loadVendorLicenses(db, target.builtByVendorId)
+          : Promise.resolve([]),
+        notifyEndpoints ? endpointVendorIds(db, located) : Promise.resolve([]),
+        retireSlugs(db, located),
+        // Either anchor: a pair's contests sit on `evidenced_pair_id` (AECI-1092).
+        mode === 'retire'
+          ? openContestsOn(db, { kind: located.anchor, id: integrationId })
+          : Promise.resolve([]),
+        // AECI-1536: the open threads on the row's claims, which a retire closes too.
+        mode === 'retire' ? openThreadsOnAnchor(db, integrationId) : Promise.resolve([]),
+        // AECI-2449: the open move requests on the row, which a retire closes too.
+        mode === 'retire' ? openMoveRequestsOn(db, integrationId) : Promise.resolve([]),
+      ]);
 
     // The owner and every vendor of either endpoint. The owner did not act, so it is
     // told too.
@@ -276,6 +282,7 @@ export async function planAdminRetire(
       ownerPlan: licensePlanSnapshot(ownerLicenses, now),
       pairSlugs: slugs.pairSlugs,
       threads,
+      moveRequests,
       ...(args.existenceReportId ? { existenceReportId: args.existenceReportId } : {}),
     };
     const batch: RetireBatch =
