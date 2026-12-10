@@ -334,17 +334,14 @@ jobs:
             printf 'ALGOLIA_SEARCH_KEY="%s"\n' "$ALGOLIA_SEARCH_KEY_VALUE"
             printf 'ALLOW_INDEXING="true"\n'
           } > apps/web/.dev.vars
+      # AECI-2409: migrate outside the health wait, from the cache when the
+      # migrations are unchanged. See .github/actions/local-d1/action.yml.
+      - name: Migrated local D1
+        if: steps.shard.outputs.run == 'true'
+        uses: ./.github/actions/local-d1
       - name: Boot dev:bound (API + SSR) and wait for /api/health
         if: steps.shard.outputs.run == 'true'
-        run: |
-          nohup pnpm dev:bound > dev-bound.log 2>&1 &
-          for i in $(seq 1 90); do
-            if curl -fsS -o /dev/null --max-time 2 http://localhost:8788/api/health; then
-              echo "dev:bound healthy after ${i}s"; exit 0
-            fi
-            sleep 1
-          done
-          echo "::error::dev:bound did not become healthy on :8788 within 90s"; tail -200 dev-bound.log; exit 1
+        run: bash scripts/ci/boot-dev-bound.sh 90
       # Guard: /search must serve the real Algolia config, or every /search
       # number is measured against the degraded shell (see the .dev.vars step
       # above — this catches a regression in the SSR injection itself). Every
