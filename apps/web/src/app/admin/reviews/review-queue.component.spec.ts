@@ -26,6 +26,7 @@ import type {
 } from '@aeci/shared';
 
 import { expectTitleFirstDialog } from '../../core/testing/title-first-dialog.harness';
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { ReviewerBansApi } from '../reviewers/reviewer-bans-api';
 import { AdminUsersApi } from '../users/admin-users-api';
@@ -663,7 +664,10 @@ describe('ReviewQueue', () => {
     api.listPending.mockRejectedValueOnce(new Error('boom'));
     const { el, fixture } = await setup(api);
 
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain("couldn't load");
+    expectLoadFailurePanel(
+      el,
+      "We couldn't load the moderation queue. Your session may have expired.",
+    );
     buttonByText(el, 'Try again').click();
     await settle();
     fixture.detectChanges();

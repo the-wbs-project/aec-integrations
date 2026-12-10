@@ -31,6 +31,7 @@ import { CONSOLE_FILTER } from '../console/console-filter';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
+  CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
 } from '../console/console-table';
 import { AdminDisclosureButton } from '../console/disclosure-button';
@@ -133,6 +134,7 @@ export class ClaimQueue {
   // AECI-2111: the console recipe (`admin/console/`) and the queues' shared
   // detail-row classes (`admin/reviews/queue-classes.ts`, AECI-2102).
   protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
   protected readonly f = CONSOLE_FILTER;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;

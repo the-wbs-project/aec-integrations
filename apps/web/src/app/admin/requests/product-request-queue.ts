@@ -33,6 +33,7 @@ import { AdminRequestsApi } from './admin-requests-api';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
+  CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
 } from '../console/console-table';
 import { AdminDisclosureButton } from '../console/disclosure-button';
@@ -131,13 +132,22 @@ const TAB_STATUSES: Record<SectionTab, readonly ProductRequestStatus[]> = {
           Loading product requests…
         </p>
       } @else if (loadFailed()) {
-        <p class="mt-6 text-t-16 font-semibold text-(--text-primary)" role="alert">
-          <span i18n="@@admin.productRequests.loadFailed">We couldn't load product requests.</span>
-          {{ ' ' }}
-          <button aecButton variant="ghost" (click)="load()" i18n="@@admin.requests.retry">
+        <div role="alert" [class]="panelClass" class="mt-6">
+          <p class="text-t-16 font-semibold text-(--text-primary)">
+            <span i18n="@@admin.productRequests.loadFailed"
+              >We couldn't load product requests.</span
+            >
+          </p>
+          <button
+            aecButton
+            variant="secondary"
+            class="mt-4"
+            (click)="load()"
+            i18n="@@admin.requests.retry"
+          >
             Try again
           </button>
-        </p>
+        </div>
       } @else if (rows().length === 0) {
         <p [class]="t.empty" class="mt-6" i18n="@@admin.productRequests.empty">
           No product requests match this filter.
@@ -390,6 +400,7 @@ export class ProductRequestQueue {
 
   // AECI-2111: the console recipe and the queues' shared detail-row classes.
   protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;
   protected readonly hintClass = FIELD_HINT_CLASS;

@@ -34,6 +34,7 @@ import type {
   ModerateClaimResponse,
 } from '@aeci/shared';
 
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminClaimsApi } from './admin-claims-api';
 import { ClaimQueue } from './claim-queue';
@@ -953,7 +954,10 @@ describe('ClaimQueue', () => {
     const api = makeApiMock([makeClaim({ id: 'c1' })]);
     api.listClaims.mockRejectedValueOnce(new Error('boom'));
     const { el, fixture } = await setup(api);
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain("couldn't load");
+    expectLoadFailurePanel(
+      el,
+      "We couldn't load the claim-review queue. Your session may have expired.",
+    );
     buttonByText(el, 'Try again').click();
     await settle();
     fixture.detectChanges();

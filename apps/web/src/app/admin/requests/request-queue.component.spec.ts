@@ -31,6 +31,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminVendorRequest, ListVendorRequestsResponse } from '@aeci/shared';
 
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminRequestsApi } from './admin-requests-api';
 import { RequestQueue } from './request-queue';
@@ -551,7 +552,10 @@ describe('RequestQueue', () => {
     const api = makeApiMock([makeRequest({ id: 'r1' })]);
     api.listRequests.mockRejectedValueOnce(new Error('boom'));
     const { el, fixture } = await setup(api);
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain("couldn't load");
+    expectLoadFailurePanel(
+      el,
+      "We couldn't load the requests queue. Your session may have expired.",
+    );
     buttonByText(el, 'Try again').click();
     await settle();
     fixture.detectChanges();

@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AdminIntegrationMoveRequest } from '@aeci/shared';
 
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminRequestsApi } from './admin-requests-api';
 import { MoveRequestQueue } from './move-request-queue';
@@ -54,6 +55,7 @@ function apiError(status: number, code: string, details?: unknown): HttpErrorRes
 async function setup(
   rows: AdminIntegrationMoveRequest[],
   decide = vi.fn(async () => row({ status: 'moved', decision_reason: 'Beta is gone.' })),
+  failLoad = false,
 ) {
   TestBed.resetTestingModule();
   const api = {
@@ -65,6 +67,7 @@ async function setup(
     })),
     decideMoveRequest: decide,
   };
+  if (failLoad) api.listMoveRequests.mockRejectedValueOnce(new Error('offline'));
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
@@ -110,6 +113,14 @@ async function submit(fixture: ComponentFixture<unknown>, el: HTMLElement): Prom
 }
 
 describe('MoveRequestQueue', () => {
+  it('shows a retryable panel when the load fails, then recovers', async () => {
+    const { fixture, el, api } = await setup([], undefined, true);
+    expectLoadFailurePanel(el, "We couldn't load move requests.").click();
+    await render(fixture);
+    expect(api.listMoveRequests).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('renders its own section, reads the open tab, and shows the request', async () => {
     const { el, api } = await setup([row()]);
     expect(api.listMoveRequests).toHaveBeenCalledWith({ status: 'open', page: 1, perPage: 100 });

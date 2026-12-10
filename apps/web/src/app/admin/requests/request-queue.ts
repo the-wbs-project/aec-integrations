@@ -25,6 +25,7 @@ import { ProductRequestQueue } from './product-request-queue';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
+  CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
 } from '../console/console-table';
 import { AdminDisclosureButton } from '../console/disclosure-button';
@@ -153,6 +154,7 @@ export class RequestQueue {
 
   // AECI-2111: the console recipe and the queues' shared detail-row classes.
   protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;
   protected readonly inlineLinkClass = CONSOLE_FOREST_LINK_CLASS;

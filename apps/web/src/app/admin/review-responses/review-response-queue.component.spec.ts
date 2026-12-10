@@ -20,6 +20,7 @@ import type {
   ListAdminReviewResponsesResponse,
 } from '@aeci/shared';
 
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminReviewResponsesApi } from './admin-review-responses-api';
 import { ReviewResponseQueue } from './review-response-queue';
@@ -493,7 +494,7 @@ describe('ReviewResponseQueue', () => {
     const api = makeApiMock([]);
     api.listReplies.mockRejectedValueOnce(new Error('offline'));
     const { fixture, el } = await setup(api);
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain("couldn't load");
+    expectLoadFailurePanel(el, "We couldn't load review replies. Your session may have expired.");
     buttonByText(el, 'Try again').click();
     await flush(fixture);
     expect(api.listReplies).toHaveBeenCalledTimes(2);

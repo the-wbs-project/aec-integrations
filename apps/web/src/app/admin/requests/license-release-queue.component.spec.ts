@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AdminLicenseReleaseRequest } from '@aeci/shared';
 
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminRequestsApi } from './admin-requests-api';
 import { LicenseReleaseQueue } from './license-release-queue';
@@ -52,7 +53,11 @@ function apiError(status: number, code: string): HttpErrorResponse {
   return new HttpErrorResponse({ status, error: { error: { code, message: code } } });
 }
 
-async function setup(rows: AdminLicenseReleaseRequest[], decide = vi.fn(async () => row())) {
+async function setup(
+  rows: AdminLicenseReleaseRequest[],
+  decide = vi.fn(async () => row()),
+  failLoad = false,
+) {
   TestBed.resetTestingModule();
   const api = {
     listLicenseReleaseRequests: vi.fn(async () => ({
@@ -63,6 +68,7 @@ async function setup(rows: AdminLicenseReleaseRequest[], decide = vi.fn(async ()
     })),
     decideLicenseReleaseRequest: decide,
   };
+  if (failLoad) api.listLicenseReleaseRequests.mockRejectedValueOnce(new Error('offline'));
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
@@ -115,6 +121,14 @@ async function typeReason(fixture: ComponentFixture<unknown>, el: HTMLElement, v
 }
 
 describe('LicenseReleaseQueue', () => {
+  it('shows a retryable panel when the load fails, then recovers', async () => {
+    const { fixture, el, api } = await setup([], undefined, true);
+    expectLoadFailurePanel(el, "We couldn't load early-unassign requests.").click();
+    await render(fixture);
+    expect(api.listLicenseReleaseRequests).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('names the product on every decision button (AECI-2111)', async () => {
     const { fixture, el } = await setup([row()]);
     for (const key of ['approve', 'decline']) {

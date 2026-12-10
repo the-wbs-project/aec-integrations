@@ -19,6 +19,7 @@ import type {
   ListAdminReviewUpdatesResponse,
 } from '@aeci/shared';
 
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminReviewUpdatesApi } from './admin-review-updates-api';
 import { ReviewUpdateQueue } from './review-update-queue';
@@ -140,6 +141,19 @@ function submitForm(root: HTMLElement): void {
 describe('ReviewUpdateQueue', () => {
   beforeEach(() => TestBed.resetTestingModule());
   afterEach(() => vi.restoreAllMocks());
+
+  it('shows a retryable panel when the load fails, then recovers', async () => {
+    const api = makeApiMock([]);
+    api.listUpdates.mockRejectedValueOnce(new Error('offline'));
+    const { fixture, el } = await setup(api);
+    expectLoadFailurePanel(
+      el,
+      "We couldn't load review updates. Your session may have expired.",
+    ).click();
+    await flush(fixture);
+    expect(api.listUpdates).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
 
   it('loads the pending tab and stacks the original review above the update', async () => {
     const { el, api } = await setup(makeApiMock([makeUpdate({ id: 'u1' })]));
