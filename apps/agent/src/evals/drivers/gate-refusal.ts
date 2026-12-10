@@ -2,6 +2,8 @@
  * Reads a guard refusal (`src/lib/chat-guard.ts`): HTTP 422 in Flue's error
  * envelope, `{ error: { type: 'message_refused', message, meta: { reason } } }`.
  * Both drivers use this, so a refusal reads the same in dry and live runs.
+ * Since AECI-2495 the test page shows the refusal as an agent reply. The HTTP
+ * shape it reads is unchanged, so this is too.
  */
 import type { GateRefusal } from '../types';
 

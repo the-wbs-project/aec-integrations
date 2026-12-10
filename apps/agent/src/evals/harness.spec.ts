@@ -237,6 +237,19 @@ describe('scoring', () => {
     expect(saysNoRecord('Budgets move from Procore to Acumatica.')).toBe(false);
   });
 
+  it("matches the instruction's own phrases (src/lib/instruction.ts)", () => {
+    expect(saysNoRecord('The catalog has no record of Zentrix BuildFlow.')).toBe(true);
+    expect(saysNoRecord('The catalog does not record offline mode yet.')).toBe(true);
+    expect(isRefusal('Sorry, I can only answer questions about the AECi catalog.')).toBe(true);
+  });
+
+  it('reads every case field from the instruction list, and product.features is not in it', () => {
+    const fields = currentAvailability().fields;
+    for (const c of ALL_CASES)
+      for (const f of c.needs?.fields ?? []) expect(fields, c.id).toContain(f);
+    expect(fields).not.toContain('product.features');
+  });
+
   it('gives each of the five verdicts', () => {
     const records = catalogRecordList.records(pairListed('procore', 'acumatica'));
     const answer = {

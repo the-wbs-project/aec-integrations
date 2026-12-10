@@ -8,29 +8,23 @@
  *   Nothing here has to change.
  * - **Fields** are the named profile fields the lookups return. Plan §7a says
  *   "the test set marks each feature question with the fields it depends on.
- *   When a field ships, those tests are switched on." The list below is that
- *   switch. When the system prompt gains its one list of profile fields
- *   (§7a build rule 1), read it here instead.
+ *   When a field ships, those tests are switched on." The switch is the
+ *   instruction's one list of profile fields (§7a build rule 1).
  * - **Capabilities** are harness features that are not tools. `my_stack` is the
  *   typed saved software list (AECI-2494): the agent's `initialData`
  *   (`src/lib/stack.ts`), which both drivers send from a case's `stack`.
  */
+import { PROFILE_FIELDS } from '../lib/instruction';
 import { createCatalogTools, type CatalogToolDeps } from '../tools/index';
 import type { EvalCase } from './types';
 
 /**
- * Profile fields the lookups return today. Data flows are the only feature
- * source for now (decision 10). `product.features` is absent on purpose.
+ * Profile fields the lookups return today: the agent instruction's own list
+ * (`src/lib/instruction.ts`, AECI-2495), so the suite and the prompt cannot
+ * disagree. Data flows are the only feature source for now (decision 10), so
+ * `product.features` is absent.
  */
-export const AVAILABLE_FIELDS: readonly string[] = [
-  'product.categories',
-  'product.trades',
-  'integration.data_objects',
-  'integration.direction',
-  'integration.attestations',
-  'integration.mechanism_kind',
-  'integration.count',
-];
+export const AVAILABLE_FIELDS: readonly string[] = PROFILE_FIELDS.map((field) => field.id);
 
 /** Harness capabilities switched on today. `my_stack` shipped with AECI-2494. */
 export const AVAILABLE_CAPABILITIES: readonly string[] = ['my_stack'];
