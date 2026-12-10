@@ -337,19 +337,10 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
   const changeOfCompany = !move.sameCompany;
 
   // ── What this move clears (§4.9.5), decided once ────────────────────────────
-  // Other vendors' confirmations: kept in family, retracted otherwise. On a change of
-  // company the leaving company's go even in family (§4.9.9; a vendor reaches that
-  // case only through AECi, because lane 3 stops it).
+  // Other vendors' confirmations: kept in family, whatever the company change, and
+  // retracted otherwise (§4.9.1 rulings 1 and 9).
   const retracted =
-    check.delivery !== 'direct'
-      ? []
-      : move.inFamily
-        ? changeOfCompany
-          ? check.otherConfirmations.filter(
-              (a) => a.attestedByVendorId !== null && leaving.has(a.attestedByVendorId),
-            )
-          : []
-        : [...check.otherConfirmations];
+    check.delivery !== 'direct' || move.inFamily ? [] : [...check.otherConfirmations];
   // A Sync Service row with a change of company: the leaving company's open contests
   // and reports close (step 9). On a direct row lane 3 stops a vendor's move first, so
   // only the AECi move closes them there (§4.9.9).

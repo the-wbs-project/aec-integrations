@@ -26,17 +26,13 @@
  * `buildMoveBatch` (`lib/integration-move-write.ts`) with the admin as actor,
  * `metadata.source: 'admin'` and `aeci: true`. The `integration.endpoint_moved` row
  * carries the reason with `reasonVisibility: 'vendor'` and the internal note (§11d.2).
- * On a change of company the batch retracts the leaving company's confirmations,
- * closes the contests and reports it filed, deletes its changed-side links and closes
- * its private threads (ruling 6). Then the owner's `aeci_override` notice, event
+ * On a change of company the batch closes the contests and reports the leaving
+ * company filed, deletes its changed-side links and closes its private threads
+ * (ruling 6). Confirmations follow family alone: kept in family, the leaving
+ * company's too, and retracted otherwise (rulings 1 and 9). Then the owner's `aeci_override` notice, event
  * `integration_moved`, with the reason. The other endpoint vendors get the builder's
  * generic `integration_move` notice. A request accept adds the request's close to
  * `moved` and the requester's notice to the same batch.
- *
- * OPEN RULING (AECI-2447 comment of 2026-12-08, point 3): on an in-family change of
- * company the builder clears only the leaving company's confirmations. The §4.9.5 table
- * would clear every other vendor's. Only this route reaches that case. The behaviour is
- * kept until Chris rules, and `admin-integration-move.spec.ts` pins it.
  *
  * ── 4. AFTER COMMIT ─────────────────────────────────────────────────────────
  * As the owner move: the by-id Algolia sync, the purge of both pairs, every product
