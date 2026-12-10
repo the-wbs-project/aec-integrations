@@ -8,7 +8,18 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { classifyTraffic, datacenterAsnEntries } from './bot-classification';
+import {
+  AI_CRAWLER_LABELS,
+  BOT_PURPOSES,
+  botPurposeEntries,
+  botPurposeOf,
+  classifyTraffic,
+  datacenterAsnEntries,
+  GENERIC_BOT_LABEL,
+  LEGACY_MERGED_LABELS,
+  namedBotEntries,
+  RETIRED_NAMED_BOT_LABELS,
+} from './bot-classification';
 
 const CHROME =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -150,6 +161,130 @@ describe('classifyTraffic', () => {
     expect(classifyTraffic(null, 15169)).toEqual({ isBot: true, botName: 'Datacenter (Google)' });
     expect(classifyTraffic(null, 7922)).toEqual({ isBot: false, botName: null });
     expect(classifyTraffic(null, null)).toEqual({ isBot: false, botName: null });
+  });
+});
+
+/**
+ * AECI-762: one label, one purpose. The UAs are the vendors' published forms (OpenAI,
+ * Anthropic, Perplexity, Mistral, DuckDuckGo, Common Crawl and Meta crawler pages).
+ */
+describe('purpose split (AECI-762)', () => {
+  it.each([
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot',
+      'OAI-SearchBot (OpenAI)',
+      'index',
+    ],
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot',
+      'ChatGPT-User (OpenAI)',
+      'assistant_fetch',
+    ],
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.1; +https://openai.com/gptbot',
+      'GPTBot (OpenAI)',
+      'training',
+    ],
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +Claude-SearchBot@anthropic.com)',
+      'Claude-SearchBot (Anthropic)',
+      'index',
+    ],
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +claudebot@anthropic.com)',
+      'Claude-SearchBot (Anthropic)',
+      'index',
+    ],
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +claudebot@anthropic.com)',
+      'Claude-User (Anthropic)',
+      'assistant_fetch',
+    ],
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)',
+      'ClaudeBot (Anthropic)',
+      'training',
+    ],
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)',
+      'Perplexity-User',
+      'assistant_fetch',
+    ],
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)',
+      'PerplexityBot',
+      'index',
+    ],
+    [
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-User/1.0; +https://docs.mistral.ai/robots)',
+      'MistralAI-User',
+      'assistant_fetch',
+    ],
+    [
+      'DuckAssistBot/1.2; (+http://duckduckgo.com/duckassistbot.html)',
+      'DuckAssistBot',
+      'assistant_fetch',
+    ],
+    ['DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)', 'DuckDuckBot', 'index'],
+    ['CCBot/2.0 (https://commoncrawl.org/faq/)', 'CCBot (Common Crawl)', 'training'],
+    [
+      'meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)',
+      'Meta-ExternalAgent (Meta)',
+      'training',
+    ],
+    [
+      'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+      'Facebook (link preview)',
+      'preview',
+    ],
+    ['Mozilla/5.0 (compatible; Google-InspectionTool/1.0;)', 'Google-InspectionTool', 'other'],
+    [GOOGLEBOT, 'Googlebot', 'index'],
+    [
+      'Mozilla/5.0 (compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)',
+      'Uptime monitor',
+      'other',
+    ],
+    ['python-requests/2.31.0', GENERIC_BOT_LABEL, 'other'],
+  ] as const)('labels %s', (ua, botName, purpose) => {
+    expect(classifyTraffic(ua, null)).toEqual({ isBot: true, botName });
+    expect(botPurposeOf(botName)).toBe(purpose);
+  });
+
+  it('gives a datacenter label `other` and a link previewer `preview`', () => {
+    expect(botPurposeOf(classifyTraffic(CHROME, 16509).botName)).toBe('other');
+    expect(botPurposeOf(classifyTraffic(CHROME, 40793).botName)).toBe('preview');
+    expect(botPurposeOf(classifyTraffic(CHROME, 62041).botName)).toBe('preview');
+  });
+
+  it('gives a human row no purpose', () => {
+    expect(botPurposeOf(classifyTraffic(CHROME, 7922).botName)).toBeNull();
+  });
+
+  it('maps every label a NAMED_BOTS rule writes, each to one known purpose', () => {
+    const mapped = new Map(botPurposeEntries());
+    for (const [, , label] of namedBotEntries()) {
+      expect(mapped.has(label), label).toBe(true);
+    }
+    expect(mapped.get(GENERIC_BOT_LABEL)).toBe('other');
+    for (const purpose of mapped.values()) expect(BOT_PURPOSES).toContain(purpose);
+  });
+
+  it('no longer writes the retired labels, and the classifier still knows them', () => {
+    const written = new Set(namedBotEntries().map(([, , label]) => label));
+    for (const label of RETIRED_NAMED_BOT_LABELS) {
+      expect(written.has(label), label).toBe(false);
+      expect(LEGACY_MERGED_LABELS.has(label), label).toBe(true);
+    }
+  });
+
+  it('watches only labels a rule writes or once wrote', () => {
+    const known = new Set([
+      ...namedBotEntries().map(([, , label]) => label),
+      ...RETIRED_NAMED_BOT_LABELS,
+    ]);
+    for (const label of AI_CRAWLER_LABELS) expect(known.has(label), label).toBe(true);
+    for (const label of LEGACY_MERGED_LABELS) expect(known.has(label), label).toBe(true);
+    expect(AI_CRAWLER_LABELS).not.toContain('Meta');
   });
 });
 

@@ -1844,7 +1844,8 @@ Cloudflare Worker runs daily at 04:00 UTC. Checks for:
 > a live taxonomy term with no description — the shape promote's old find-or-create mint wrote, and
 > the AECI-926 defect. Since AECI-1048 promote no longer mints, so the check now guards seed and manual edits. AECI-876 added `landing_cf_coverage`, the lead-capture sibling of
 > `arrival_cf_coverage`. AECI-1715 added `browser_evidence_coverage`, the third telemetry check,
-> over the browser report path. AECI-1060 added `outbound_links_dead` and `outbound_links_unverifiable`, which read the weekly dead-link check's results. **`ADMIN_PANEL_SPEC.md` §14.1 is the enumerated inventory and the only
+> over the browser report path. AECI-762 added `ai_crawler_rows_absent`, the fourth, which fires when
+> AI crawlers stop reaching the site. AECI-1060 added `outbound_links_dead` and `outbound_links_unverifiable`, which read the weekly dead-link check's results. **`ADMIN_PANEL_SPEC.md` §14.1 is the enumerated inventory and the only
 > place that states the count**; the bullets above are the roster and this paragraph deliberately
 > no longer restates a number. It used to, which made two live counts that had to agree — the
 > exact drift (nineteen sites in two months) the §14.1 rule exists to stop.

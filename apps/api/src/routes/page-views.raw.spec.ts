@@ -127,6 +127,8 @@ describe('raw page-view store (AECI-1384)', () => {
     expect(envelope.derived.user_agent_hash).toBe(row!.userAgentHash);
     expect(envelope.derived.referrer_source).toBe('Google');
     expect(envelope.derived.dedupe_keys?.current).toBe(row!.dedupeKey);
+    // AECI-762: the envelope carries the purpose the row stores (NULL for a person).
+    expect(envelope.derived.bot_purpose).toBe(row!.botPurpose);
     expect(envelope.body).toEqual(ARRIVAL);
 
     const serialized = JSON.stringify(envelope);

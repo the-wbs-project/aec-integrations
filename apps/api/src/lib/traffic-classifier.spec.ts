@@ -378,6 +378,31 @@ describe('classifyPageView', () => {
     ]);
   });
 
+  it('keeps a retired merged label self-declared at purpose_unknown (AECI-762)', () => {
+    // No rule writes `OpenAI` or `Meta` since tc-2026.12.1, but stored rows keep them.
+    for (const botName of ['OpenAI', 'Meta']) {
+      const r = classifyPageView(row({ isBot: true, botName }), ctx());
+      expect(r.class).toBe('identified_automation');
+      expect(r.reasonCodes).toEqual(['ua_self_declared', 'purpose_unknown']);
+    }
+  });
+
+  it.each([
+    ['ChatGPT-User (OpenAI)', 'purpose_assistant_retrieval'],
+    ['Perplexity-User', 'purpose_assistant_retrieval'],
+    ['MistralAI-User', 'purpose_assistant_retrieval'],
+    ['DuckAssistBot', 'purpose_assistant_retrieval'],
+    ['OAI-SearchBot (OpenAI)', 'purpose_indexing'],
+    ['Claude-SearchBot (Anthropic)', 'purpose_indexing'],
+    ['CCBot (Common Crawl)', 'purpose_ai_training'],
+    ['Meta-ExternalAgent (Meta)', 'purpose_ai_training'],
+    ['Facebook (link preview)', 'purpose_preview'],
+  ] as const)('reads the split label %s as %s (AECI-762)', (botName, purpose) => {
+    const r = classifyPageView(row({ isBot: true, botName }), ctx());
+    expect(r.class).toBe('identified_automation');
+    expect(r.reasonCodes).toEqual(['ua_self_declared', purpose]);
+  });
+
   it('leaves a stored ClaudeBot label at purpose_unknown', () => {
     // Rows written before the Claude-User rule keep this label, whichever form sent them.
     const r = classifyPageView(row({ isBot: true, botName: 'ClaudeBot (Anthropic)' }), ctx());
@@ -755,8 +780,8 @@ describe('classifier version pin', () => {
     // A rule input changed if this fails. Bump TRAFFIC_CLASSIFIER_VERSION in
     // traffic-classifier.ts, then update BOTH literals below in the same change.
     const PINNED = {
-      version: 'tc-2026.11.3',
-      fingerprint: '5d0f6d643ff868ec6a6e15588668a09396cf70c3997abde158ab5574a02c0bba',
+      version: 'tc-2026.12.1',
+      fingerprint: '95e94c1d7db144524001f19c899a25833f12c2d12efb0ca835e314a96a294fc2',
     };
     expect(
       { version: TRAFFIC_CLASSIFIER_VERSION, fingerprint: await classifierFingerprint() },

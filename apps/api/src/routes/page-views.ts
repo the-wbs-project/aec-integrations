@@ -23,7 +23,7 @@ import type { Context } from 'hono';
 
 import { getDb } from '../db/client';
 import { logToPosthog, submitCount } from '../posthog';
-import { classifyTraffic } from '../lib/bot-classification';
+import { botPurposeOf, classifyTraffic } from '../lib/bot-classification';
 import { monthlyIpHash, sha256Hex } from '../lib/hash';
 import { writeRawEnvelope, type IpHashState } from '../lib/page-view-raw';
 
@@ -382,9 +382,12 @@ async function preparePageView(
   // Classify human vs. bot NOW, while the raw UA is still available (only its hash
   // is persisted). ASN unmasks headless scrapers that spoof a browser UA. AECI-526.
   const { isBot, botName } = classifyTraffic(ua, cf.asn);
+  // AECI-762. The label's purpose, stored beside it while the label is fresh.
+  const botPurpose = botPurposeOf(botName);
   derived.user_agent_hash = userAgentHash;
   derived.is_bot = isBot;
   derived.bot_name = botName;
+  derived.bot_purpose = botPurpose;
   // Traffic source from the forwarded eyeball `Referer` (the SSR gateway's
   // `firePageView`). Store the host only (privacy) + a coarse source label the
   // digest groups on. AECI-526.
@@ -449,6 +452,7 @@ async function preparePageView(
     locale: localeFromRoute(payload.route),
     isBot,
     botName,
+    botPurpose,
     referrer: referrerHost,
     referrerSource,
     // Request-shape annotation (AECI-658). Never read by the bot classifier.

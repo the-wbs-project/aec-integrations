@@ -712,7 +712,8 @@ is a 400 before that point and writes nothing.
 - `cf` is the whole `request.cf`. `headers` is every header the API received, minus the ones below.
 - `eyeball_url` is set for arrival writes only. For `browser-spa` it is null and the page URL is
   `headers.referer`.
-- `derived` holds what the API worked out at ingest: user-agent hash, bot flags, referrer source and
+- `derived` holds what the API worked out at ingest: user-agent hash, bot flags, the bot's purpose
+  (`bot_purpose`, AECI-762, absent on envelopes written before it), referrer source and
   host, client signals, dedupe keys, operator and owner flags, the resolved entity ids, the locale and
   `turnstile_verdict` (AECI-1457). That verdict is set only on a `browser-spa` capture that carried a
   token. A landing view's verdict arrives later by UPDATE on the D1 row, so it is never in an envelope.
