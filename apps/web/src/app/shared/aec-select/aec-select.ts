@@ -4,11 +4,13 @@ import { OverlayModule } from '@angular/cdk/overlay';
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   computed,
   input,
   linkedSignal,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { FIELD_LABEL_CLASS, FIELD_LABEL_TYPE_CLASS } from '../form-field/form-field-classes';
 import { AecIcon } from '../icon/icon';
@@ -83,6 +85,7 @@ let nextAecSelectId = 0;
         <button
           ngCombobox
           #cb="ngCombobox"
+          #trigger
           [id]="triggerId()"
           type="button"
           [disabled]="disabled()"
@@ -232,6 +235,7 @@ export class AecSelect {
   protected readonly triggerId = computed(() => `${this.idBase()}-trigger`);
 
   protected readonly expanded = signal(false);
+  private readonly triggerRef = viewChild.required<ElementRef<HTMLButtonElement>>('trigger');
 
   protected readonly wrapperClass = computed(() =>
     this.layout() === 'stacked' ? 'flex w-full flex-col gap-2' : 'inline-flex items-center gap-2',
@@ -293,6 +297,11 @@ export class AecSelect {
   protected onChange(): void {
     const chosen = this.selection()[0];
     this.expanded.set(false);
+    // A click on an option takes focus off the trigger, and the option leaves with the
+    // popup, so focus fell to <body>. Hand it back to the trigger, as a native select
+    // keeps it (AECI-2476). By keyboard the trigger never lost it, and this is a no-op.
+    const trigger = this.triggerRef().nativeElement;
+    if (trigger.ownerDocument.activeElement !== trigger) trigger.focus({ preventScroll: true });
     if (chosen && chosen.value !== this.value()) this.changed.emit(chosen.value);
   }
 }

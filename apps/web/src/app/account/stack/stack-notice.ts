@@ -39,7 +39,8 @@ export const STACK_PRIVACY_FRAGMENT = 'what-we-collect';
  *     accounts list each of their products, never for fewer than 5 accounts and never
  *     who." A "may", as the Privacy Policy words it (ruling 94);
  *  4. the control that leaves the list out of those totals: `aec-stack-totals-control`,
- *     held in the notice itself, "Leave me out" or "Count me in";
+ *     held in the notice itself, "Leave me out" or "Count me in". On the stack page the
+ *     Privacy card holds it, so the notice says where instead ({@link holdsControl});
  *  5. the Privacy Policy: "Privacy details", to the section that holds the list.
  *
  * It stays open until "Got it": across pages and reloads, on every surface that holds
@@ -65,9 +66,23 @@ export const STACK_PRIVACY_FRAGMENT = 'what-we-collect';
           Vendors on a paid plan may see a monthly range of how many accounts list each of their
           products, never for fewer than 5 accounts and never who.
         </p>
-        <div class="mt-3 border-t pt-3" [class]="ruleClass()">
-          <aec-stack-totals-control [tone]="tone()" [showHelp]="false" />
-        </div>
+        @if (holdsControl()) {
+          <div class="mt-3 border-t pt-3" [class]="ruleClass()">
+            <aec-stack-totals-control [tone]="tone()" [showHelp]="false" />
+          </div>
+        } @else {
+          <!-- The stack page holds the control in its Privacy card, so the notice
+               points to it rather than showing it twice (AECI-2476). The card sits
+               beside the list on a wide screen and below it on a phone, so the
+               sentence names no direction. -->
+          <p
+            class="mt-2"
+            data-testid="stack-notice-control-pointer"
+            i18n="@@myStack.notice.controlPointer"
+          >
+            You can leave the totals under Privacy on this page.
+          </p>
+        }
         <div class="mt-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
           <a
             [class]="linkClass()"
@@ -101,6 +116,12 @@ export class StackNotice {
   readonly surface = input.required<StackSurface>();
   /** `on-brand` on the product hero's Forest ground, `default` on a white page. */
   readonly tone = input<'default' | 'on-brand'>('default');
+  /**
+   * Whether the notice holds the totals control itself (item 4). True on the product
+   * page. The stack page passes `false`: its Privacy card holds the control, so the
+   * notice names where it is in one sentence instead of showing it twice.
+   */
+  readonly holdsControl = input(true);
 
   /**
    * "Got it" was pressed. The host may move focus to the control that opened the

@@ -136,6 +136,13 @@ export interface PaginatedIndexConfig extends PaginatedIndexRequestConfig {
 export interface IndexRequestOverride {
   readonly apiPath: string;
   readonly params: Readonly<Record<string, string>>;
+  /**
+   * The version of what the endpoint answers from, when it can change while its params
+   * do not (AECI-2476: the reader's stack). Never sent. A new value starts the buffer
+   * over and reads again, like a filter change, and it keys the Back/Forward restore, so
+   * pages read for an old version are never restored for a new one.
+   */
+  readonly revision?: number;
 }
 
 export interface PaginatedIndex<TResponse extends PaginatedResponse<unknown>> {
@@ -289,6 +296,16 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
     const o = override();
     return o === null ? params : { ...params, ...o.params };
   };
+  /**
+   * The request line for these params: the one the resolver builds, plus the override's
+   * revision when it has one. The line keys the Back/Forward restore, so the revision
+   * keeps a list read for an older version out of it. Never part of the URL fetched.
+   */
+  const lineFor = (params: Record<string, string | number>): string => {
+    const line = indexRequestLine(requestConfig(), params);
+    const revision = override()?.revision;
+    return revision === undefined ? line : `${line}#r${revision}`;
+  };
 
   if (config.meta) meta.setEntityMeta(config.meta);
 
@@ -326,6 +343,7 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
       parts.push(`@${o.apiPath}`);
       // Insertion order: one source builds these params, so it is stable.
       for (const [key, value] of Object.entries(o.params)) parts.push(`${key}=${value}`);
+      if (o.revision !== undefined) parts.push(`#r${o.revision}`);
     }
     return parts.join('&');
   });
@@ -377,7 +395,7 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
   // Built the way the resolver builds its TransferState key.
   const requestLine = computed<string | null>(() => {
     const params = requestParams();
-    return params === undefined ? null : indexRequestLine(requestConfig(), params);
+    return params === undefined ? null : lineFor(params);
   });
 
   // AECI-1900: on Back or Forward, the pages this listing showed when the reader
@@ -602,8 +620,7 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
     const loaded = pages();
     const first = loaded[0];
     if (first === undefined) return;
-    const line = indexRequestLine(
-      requestConfig(),
+    const line = lineFor(
       withOverride(buildIndexParams(config, queryParamMap(), { page: first.page })),
     );
     // The entry on screen may carry a new id after a Back or Forward. Its old
@@ -681,7 +698,9 @@ export function createPaginatedIndex<TResponse extends PaginatedResponse<unknown
 
 function sameOverride(a: IndexRequestOverride | null, b: IndexRequestOverride | null): boolean {
   if (a === b) return true;
-  if (a === null || b === null || a.apiPath !== b.apiPath) return false;
+  if (a === null || b === null || a.apiPath !== b.apiPath || a.revision !== b.revision) {
+    return false;
+  }
   const keys = Object.keys(a.params);
   return (
     keys.length === Object.keys(b.params).length && keys.every((k) => a.params[k] === b.params[k])

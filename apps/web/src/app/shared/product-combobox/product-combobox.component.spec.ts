@@ -66,7 +66,9 @@ const PROJECTSIGHT: ProductComboboxItem = {
         inputId="pc"
         [search]="search"
         [exclude]="exclude()"
+        [saved]="saved()"
         (picked)="picked.push($event)"
+        (savedPicked)="savedPicks.push($event)"
         (announce)="announced.push($event)"
         (queryChange)="queries.push($event)"
         (noMatch)="misses.push($event)"
@@ -77,7 +79,9 @@ const PROJECTSIGHT: ProductComboboxItem = {
 class TestHost {
   search: ProductComboboxSearch = async () => ({ data: [] });
   readonly exclude = signal<readonly string[]>([]);
+  readonly saved = signal<readonly string[]>([]);
   readonly picked: ProductComboboxItem[] = [];
+  readonly savedPicks: ProductComboboxItem[] = [];
   readonly announced: string[] = [];
   readonly queries: string[] = [];
   readonly misses: string[] = [];
@@ -350,6 +354,34 @@ describe('ProductCombobox', () => {
     row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await settle(fixture);
     expect(host.picked.map((p) => p.name)).toEqual(['Procore']);
+  });
+
+  // AECI-2476 D4: a saved row is never a pick, but choosing it is reported, so the host
+  // can say why nothing was added.
+  it('reports Enter on a saved row as savedPicked, never as a pick', async () => {
+    const { fixture, host, input } = mount(async () => ({ data: [ACONEX, PROCORE] }));
+    host.saved.set([ACONEX.id]);
+    await typeAndSettle(fixture, input, 'co');
+    expect(options()[0]!.getAttribute('data-saved')).toBe('true');
+
+    await press(fixture, input, 'ArrowDown');
+    expect(input.getAttribute('aria-activedescendant')).toBe(options()[0]!.id);
+    await press(fixture, input, 'Enter');
+
+    expect(host.picked).toEqual([]);
+    expect(host.savedPicks.map((p) => p.name)).toEqual(['Aconex']);
+    // Nothing clears: the reader can move on to another row.
+    expect(input.value).toBe('co');
+  });
+
+  it('sends no savedPicked for Enter on a row that is not saved', async () => {
+    const { fixture, host, input } = mount(async () => ({ data: [ACONEX, PROCORE] }));
+    host.saved.set([PROCORE.id]);
+    await typeAndSettle(fixture, input, 'co');
+    await press(fixture, input, 'ArrowDown');
+    await press(fixture, input, 'Enter');
+    expect(host.picked.map((p) => p.name)).toEqual(['Aconex']);
+    expect(host.savedPicks).toEqual([]);
   });
 
   it('never submits the surrounding form on Enter while closed', async () => {

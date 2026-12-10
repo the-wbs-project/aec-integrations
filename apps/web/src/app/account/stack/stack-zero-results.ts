@@ -22,6 +22,9 @@ import { StackBrowseFilter } from './stack-browse-filter';
  *    filters." and "Clear the other filters", which clears every filter in the URL but
  *    the page's own term, and keeps the stack filter on (5c).
  *
+ * With a group chosen, each sentence names the group in place of "your stack", as the
+ * count line does (AECI-2476). The label is the reader's own, on their own screen.
+ *
  * Each button's control goes away when it acts, so focus moves to the filter itself
  * (`focusStackFilterControl`). The page mounts this only while the filter is on,
  * which is never during SSR.
@@ -32,10 +35,17 @@ import { StackBrowseFilter } from './stack-browse-filter';
   imports: [AecButton, EmptyState],
   template: `
     <aec-empty-state data-testid="stack-zero">
+      @let group = filter.groupLabel();
       @if (otherFilters()) {
-        <p class="text-(--text-primary)" i18n="@@myStack.browse.zero.otherFilters">
-          Nothing that works with your stack matches these filters.
-        </p>
+        @if (group !== null) {
+          <p class="text-(--text-primary)" i18n="@@myStack.browse.zero.otherFiltersGroup">
+            Nothing that works with {{ group }} matches these filters.
+          </p>
+        } @else {
+          <p class="text-(--text-primary)" i18n="@@myStack.browse.zero.otherFilters">
+            Nothing that works with your stack matches these filters.
+          </p>
+        }
         <p class="mt-4">
           <button
             aecButton
@@ -50,8 +60,18 @@ import { StackBrowseFilter } from './stack-browse-filter';
         </p>
       } @else {
         @if (termName(); as term) {
-          <p class="text-(--text-primary)" i18n="@@myStack.browse.zero.term">
-            No listed product in {{ term }} has a recorded integration with your stack yet.
+          @if (group !== null) {
+            <p class="text-(--text-primary)" i18n="@@myStack.browse.zero.termGroup">
+              No listed product in {{ term }} has a recorded integration with {{ group }} yet.
+            </p>
+          } @else {
+            <p class="text-(--text-primary)" i18n="@@myStack.browse.zero.term">
+              No listed product in {{ term }} has a recorded integration with your stack yet.
+            </p>
+          }
+        } @else if (group !== null) {
+          <p class="text-(--text-primary)" i18n="@@myStack.browse.zero.stackOnlyGroup">
+            No listed product has a recorded integration with {{ group }} yet.
           </p>
         } @else {
           <p class="text-(--text-primary)" i18n="@@myStack.browse.zero.stackOnly">
@@ -75,7 +95,7 @@ import { StackBrowseFilter } from './stack-browse-filter';
   `,
 })
 export class StackZeroResults {
-  private readonly filter = inject(StackBrowseFilter);
+  protected readonly filter = inject(StackBrowseFilter);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly doc = inject(DOCUMENT);

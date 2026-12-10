@@ -21,6 +21,7 @@ import { request as playwrightRequest } from '@playwright/test';
 import { mintSessionCookies } from './auth-session';
 import { E2E_BASE_URL as BASE_URL } from './base-url';
 import { expect, test } from './fixtures';
+import { untilHydrated } from './hydration';
 
 const PRODUCT_SLUG = 'fixture-procore';
 const PRODUCT_PATH = `/products/${PRODUCT_SLUG}`;
@@ -112,10 +113,14 @@ test.describe('My stack — signed out, the button goes to sign-in (AECI-2508)',
     await page.goto(PRODUCT_PATH);
     const link = page.getByTestId('stack-save-sign-in');
     await expect(link).toHaveText('Add to my stack');
+    // Before hydration the server's link is a plain link: it goes to sign-in and records
+    // nothing, as with no script (§6). The intent is the hydrated link's job, so press
+    // that one. Pressed earlier, as CI's fast runner did, the read below found null.
+    await untilHydrated(link);
     await link.click();
     await expect(page).toHaveURL(/\/auth\/login\?return=%2Fproducts%2Ffixture-procore$/);
     const intent = await page.evaluate(() => localStorage.getItem('aeci.myStack.saveIntent'));
-    expect(intent).toContain('"productId"');
+    expect(JSON.parse(intent ?? 'null')).toEqual({ productId: PRODUCT_ID, at: expect.any(Number) });
   });
 });
 

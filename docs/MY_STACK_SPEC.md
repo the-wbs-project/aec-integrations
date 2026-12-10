@@ -174,7 +174,7 @@ It names, in plain words:
 3. that vendors on a paid plan see a monthly total of how many accounts list each of their own products,
    shown as a range, never below 5, never who;
 4. the control that leaves their list out of those totals, which the notice holds itself and which is
-   also on the account page;
+   also on the account page. On the stack page the notice names the page's own copy instead (below);
 5. a link to the Privacy Policy section on the stack.
 
 Use 3 is named from day one even though totals are off until step C (ruling 57). Step C then adds no new
@@ -197,6 +197,11 @@ details" link (item 5) and a "Got it" button:
   reader who reloads in another browser does not see the notice again there (AECI-2508).
 - On the product page it sits under the save row. On the stack page it renders under the list, so the
   product just added stays in view.
+- On the stack page the notice does not hold the totals control (item 4). The page's Privacy card
+  already holds it, and two copies read back to back on a phone. In its place the notice says where the
+  control is: "You can leave the totals under Privacy on this page." The card sits beside the list on a
+  wide screen and below it on a phone, so the sentence names no direction. The notice on the product
+  page keeps its control. Both copies name all five items (AECI-2476).
 
 **The totals control (Chris, 2026-12-10).** A sentence that says the state, and one button that changes it.
 It is not a switch: a switch that was off but meant "counted" read as opt-in.
@@ -239,7 +244,8 @@ It is not a switch: a switch that was off but meant "counted" read as opt-in.
     removed by the first signed-in product page that reads it, whichever product that page shows. It
     therefore survives Google, Microsoft and LinkedIn sign-in, the emailed link opened in the same
     browser, the Terms tick box and `/welcome`. An emailed link opened in another browser signs the
-    reader in but saves nothing: the reader presses the button again.
+    reader in but saves nothing: the reader presses the button again. So does a press before the page
+    has hydrated: the server's link goes to sign-in like the no-script link and records nothing.
   - **Local storage is legal text.** The Privacy Policy names every local-storage key ("Cookies and
     similar technologies", `docs/LEGAL_IMPACT_REVIEW.md` §3). These two keys join the step A text gate
     in §12.
@@ -250,13 +256,16 @@ sits under it: "Saved to your stack. View my stack". When the reader has groups,
 "Add to a group" select.
 
 - Built by AECI-2508 (`account/stack/stack-save-button.ts`, `stack-save-status.ts`, `stack-save-state.ts`).
-  The toggle carries `aria-pressed`. For a signed-in reader the status row is 44px tall from the moment
-  the list loads, so nothing under it moves.
+  The toggle carries `aria-pressed`. For a signed-in reader the status row reserves one 44px line from
+  the moment the list loads, so saving and removing move nothing under it. On a phone, when the "Add to a
+  group" select shows, the row may grow to two lines, as mock-up 1d draws it (AECI-2476).
 - Pressing "In my stack" removes the product from every group it is in. The line reads "Removed from
   your stack. Undo", and Undo saves it again in each group it was in.
-- "Add to a group" moves the item this visit saved, and the line reads "Saved to Field tools.".
-- The line is a polite live region. It also says "Saving…", that the stack is full, or that a save,
-  removal or move failed.
+- "Add to a group" moves the item this visit saved, and the line reads "Saved to Field tools.". Focus
+  stays on the select. Undo goes away as it acts, so focus moves to the toggle (AECI-2476).
+- The line's sentence is a polite live region. It also says "Saving…", that the stack is full, or that a
+  save, removal or move failed. Undo, "View my stack" and the select sit beside the region, not in it,
+  so their labels are not read as part of the line.
 
 **The stack page (mock-ups 3a to 3i, 4).**
 
@@ -267,12 +276,13 @@ sits under it: "Saved to your stack. View my stack". When the reader has groups,
   are disabled.
 - The add box searches the catalog with name-prefix matches first, then names that contain the text
   (`sort=name_prefix`, `API_CONTRACTS.md` §6.1). A result shows its tile, name and vendor. A saved product
-  shows as "In your stack" and cannot be added again. After adding, the text clears and focus stays in
+  shows as "In your stack" and cannot be added again. Enter on it adds nothing, and the line under the
+  box reads "Already in your stack." (AECI-2476). After adding, the text clears and focus stays in
   the box. Once the reader has groups, the box keeps a group picker.
 - A row: the logo or initial tile, the name, the vendor name, and one actions menu (`RowActionsMenu`)
   with "Move to" each group, then "Remove". An unclaimed product shows its initial tile, never a logo.
 - A group header: the label, a product count and one actions menu: "Rename", "Move up", "Move down",
-  "Delete". "New group" sits in the list header and opens the input in place, with the placeholder
+  "Delete group" (mock-up 3d). "New group" sits in the list header and opens the input in place, with the placeholder
   "Preconstruction" (§5).
 - A label the reader already uses is refused, ignoring case: "You already have a group called Field
   tools." The page checks first, and the API refuses it too (`409 STACK_GROUP_DUPLICATE`).
@@ -284,7 +294,9 @@ sits under it: "Saved to your stack. View my stack". When the reader has groups,
 - A move confirms on the moved row, "Moved to Field tools.", and focus follows the row to its new place.
 - Every save shows a visible status line, not only a screen-reader one.
 - Each row shows "Works with 6 others in your stack", from the matches endpoint (§13). A row with none
-  shows nothing. A "Filter your list" box shows once the list holds 15 or more products.
+  shows nothing. A "Filter your list" box shows once the list holds 15 or more products. While it
+  filters, each group header reads "2 of 4 products". When the list drops below 15 the box hides and its
+  text clears, so it never filters out of sight (AECI-2476).
 
 **Terms sentence.** The Terms gain a sentence in which the reader confirms they may share this
 information. Counsel called it weak protection (Q59). We keep it.
@@ -590,6 +602,12 @@ Text added after it is a material change and needs the notice and the `legal-acc
     "Nothing that works with your stack matches these filters." and "Clear the other filters", which
     clears every filter in the URL but the page's own term and keeps the stack filter. Sort and view
     are kept. Each button moves focus to the filter's checkbox, or on a phone to the "Filters" button.
+    With a group chosen, each message names the group as the count line does: "No listed product has
+    a recorded integration with Field tools yet." (AECI-2476).
+  - A change to the products in scope while the filter is on, on any page, reads the filtered list,
+    its total and the sidebar counts again. That holds on a Back to the browse page too: a list kept
+    for Back from before the change is never shown after it. A move between groups that leaves the
+    whole stack the same reads nothing again (AECI-2476).
   - Compact match names. A row names one product, two joined by "and", or two then "and 3 more",
     which expands the full list in place with each match's verification label, then "Show fewer". A
     row with one or two matches has a "Details" button that expands the same way. The verification

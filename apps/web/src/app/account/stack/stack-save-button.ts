@@ -39,20 +39,22 @@ import { StackSaveState } from './stack-save-state';
  * The status line, Undo and "Add to a group" are `aec-stack-save-status`, under the
  * actions row. Both read the hero's one `StackSaveState`.
  *
- * The host is `display: contents`, so the control is a column of the hero's action grid.
+ * The host is one item of the hero's actions row, and its control grows to fill it, as
+ * `aec-review-cta` does. With nothing to show (`hidden`) the host is empty and hides
+ * itself, so it takes no slot in the row.
  */
 @Component({
   selector: 'aec-stack-save-button',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [AecButton, AecIcon, RouterLink],
-  host: { class: 'contents' },
+  host: { class: 'inline-flex empty:hidden' },
   template: `
     @if (state.view() === 'reader') {
       <button
         #toggle
         aecButton
         type="button"
-        class="aria-pressed:bg-(--surface-on-brand-wash-hover)"
+        class="grow aria-pressed:bg-(--surface-on-brand-wash-hover)"
         [variant]="variant()"
         [attr.aria-pressed]="state.inStack() ? 'true' : 'false'"
         [attr.aria-busy]="state.busy() ? 'true' : null"
@@ -71,11 +73,12 @@ import { StackSaveState } from './stack-save-state';
              and with no script. nofollow: crawlers have no reason to follow it. -->
       <a
         aecButton
+        class="grow"
         [variant]="variant()"
         routerLink="/auth/login"
         [queryParams]="signInParams()"
         rel="nofollow"
-        (click)="state.recordIntent()"
+        (click)="state.recordIntent(productId())"
         data-testid="stack-save-sign-in"
       >
         <span i18n="@@myStack.save.add">Add to my stack</span>

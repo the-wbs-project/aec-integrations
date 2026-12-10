@@ -131,9 +131,7 @@ describe('StackTotalsControl (AECI-2501, MY_STACK_SPEC.md §6)', () => {
     t.release();
     await settle();
     t.fixture.detectChanges();
-    expect(t.text('stack-totals-status')).toBe(
-      'Saved. Your stack is left out from the next monthly total.',
-    );
+    expect(t.text('stack-totals-status')).toBe('Saved. This applies from the next monthly total.');
     expect(t.q('stack-totals-button')!.getAttribute('aria-disabled')).toBeNull();
     expect(t.analytics.stackTotalsSwitchChanged).toHaveBeenCalledWith({ excluded: true });
     expect(t.q('stack-totals-error')).toBeNull();
@@ -147,9 +145,7 @@ describe('StackTotalsControl (AECI-2501, MY_STACK_SPEC.md §6)', () => {
     await settle();
     t.fixture.detectChanges();
     expect(t.text('stack-totals-state')).toBe('Your stack counts toward vendor totals.');
-    expect(t.text('stack-totals-status')).toBe(
-      'Saved. Your stack counts from the next monthly total.',
-    );
+    expect(t.text('stack-totals-status')).toBe('Saved. This applies from the next monthly total.');
     expect(t.api.updateStackSettings).toHaveBeenCalledWith(false);
   });
 

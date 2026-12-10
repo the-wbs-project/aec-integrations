@@ -62,6 +62,7 @@
           [invalid]="addError() !== ''"
           [disabled]="full()"
           (picked)="onPicked($event)"
+          (savedPicked)="onSavedPicked()"
           (announce)="announcement.set($event)"
           (noMatch)="noMatchQuery.set($event)"
           (queryChange)="onQueryChange($event)"
@@ -287,13 +288,7 @@
                 class="text-t-13 whitespace-nowrap text-(--text-secondary)"
                 data-testid="stack-group-count"
               >
-                @if (section.count === 1) {
-                <ng-container i18n="@@myStack.group.countOne">1 product</ng-container>
-                } @else {
-                <ng-container i18n="@@myStack.group.countMany"
-                  >{{ section.count }} products</ng-container
-                >
-                }
+                <ng-container *ngTemplateOutlet="sectionCount; context: { $implicit: section }" />
               </span>
             </div>
             <aec-row-actions-menu
@@ -313,13 +308,7 @@
               class="text-t-13 whitespace-nowrap text-(--text-secondary)"
               data-testid="stack-group-count"
             >
-              @if (section.count === 1) {
-              <ng-container i18n="@@myStack.group.countOne">1 product</ng-container>
-              } @else {
-              <ng-container i18n="@@myStack.group.countMany"
-                >{{ section.count }} products</ng-container
-              >
-              }
+              <ng-container *ngTemplateOutlet="sectionCount; context: { $implicit: section }" />
             </span>
           </div>
           } @if (section.rows.length === 0) {
@@ -358,7 +347,9 @@
 
       <!-- The first-save notice renders under the list, so the product just added stays
            in view (§6). -->
-      <aec-stack-notice class="empty:hidden" surface="stack_page" />
+      <!-- The Privacy card holds the totals control, so the notice points to it rather
+           than showing a second copy (AECI-2476, §6). -->
+      <aec-stack-notice class="empty:hidden" surface="stack_page" [holdsControl]="false" />
     </div>
 
     <div class="min-w-0 space-y-10 lg:col-span-4">
@@ -597,6 +588,24 @@
     >
       Undo
     </button>
+  </ng-template>
+
+  <!-- A group header's count. While "Filter your list" filters, "2 of 4 products"
+       (AECI-2476), so the header never claims rows the filter hides. -->
+  <ng-template #sectionCount let-section>
+    @if (filtering()) { @if (section.count === 1) {
+    <ng-container i18n="@@myStack.group.countShownOne"
+      >{{ section.shown }} of 1 product</ng-container
+    >
+    } @else {
+    <ng-container i18n="@@myStack.group.countShownMany"
+      >{{ section.shown }} of {{ section.count }} products</ng-container
+    >
+    } } @else if (section.count === 1) {
+    <ng-container i18n="@@myStack.group.countOne">1 product</ng-container>
+    } @else {
+    <ng-container i18n="@@myStack.group.countMany">{{ section.count }} products</ng-container>
+    }
   </ng-template>
   }
 </section>

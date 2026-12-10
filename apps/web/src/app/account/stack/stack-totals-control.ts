@@ -174,10 +174,10 @@ export class StackTotalsControl {
       const saved = res.settings.excluded_from_totals;
       this.excluded.set(saved);
       this.analytics.stackTotalsSwitchChanged({ excluded: saved });
+      // One line for both directions: the sentence above already says the new state
+      // (AECI-2476), so the status only confirms the save and when it takes effect.
       this.status.set(
-        saved
-          ? $localize`:@@myStack.totals.savedOut:Saved. Your stack is left out from the next monthly total.`
-          : $localize`:@@myStack.totals.savedIn:Saved. Your stack counts from the next monthly total.`,
+        $localize`:@@myStack.totals.saved:Saved. This applies from the next monthly total.`,
       );
     } catch {
       this.excluded.set(previous);

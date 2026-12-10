@@ -110,10 +110,14 @@ export class StackSaveState {
     }
   }
 
-  /** Signed out: remember the press, then the link goes to sign-in. */
-  recordIntent(): void {
-    const id = this.productId();
-    if (id !== null) recordStackSaveIntent(id);
+  /**
+   * Signed out: remember the press, then the link goes to sign-in. The button passes
+   * its own product id, so a press is recorded from hydration on, even before
+   * {@link reconcile} has run. A press before hydration is a plain link: it goes to
+   * sign-in and records nothing, as with no script (§6).
+   */
+  recordIntent(productId: string): void {
+    recordStackSaveIntent(productId);
   }
 
   /** The toggle: save, or remove from every group. */
@@ -153,7 +157,8 @@ export class StackSaveState {
       await this.store.moveItem(item.id, groupId);
       // A move onto a group that already held the product merges into that row.
       this.savedItemId.set(this.itemIdIn(groupId));
-      this.status.set('moved');
+      // Back to no group: "Saved to your stack.", never "Saved to ." (AECI-2476).
+      this.status.set(groupId === null ? 'added' : 'moved');
     } catch {
       this.status.set('move-failed');
     } finally {

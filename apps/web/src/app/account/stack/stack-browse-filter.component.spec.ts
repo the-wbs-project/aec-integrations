@@ -27,6 +27,7 @@ import { settle } from '../../core/testing/index-page.harness';
 import { ProductsIndex } from '../../products/products-index';
 import { StackBrowseFilter } from './stack-browse-filter';
 import { MY_STACK_ON } from './my-stack-flag';
+import { MyStackStore } from './my-stack-store';
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -495,6 +496,47 @@ describe('AECI-2509: the rebuilt browse parts', () => {
     verify(s);
   });
 
+  // AECI-2476 D1: with a group chosen, the zero message names it, as the count line does.
+  it('with a group chosen and nothing matching, names the group', async () => {
+    const s = await mount();
+    flushMatches(s);
+    await turnOn(s, LIST);
+    s.root
+      .querySelectorAll<HTMLInputElement>(
+        '[data-testid="stack-filter-scope"] input[type="radio"]',
+      )[1]!
+      .click();
+    await refresh(s);
+    s.http.expectOne((r) => r.url === '/api/account/stack/products').flush(EMPTY);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    await refresh(s);
+
+    expect(textOf(byTestId(s.root, 'stack-zero'))).toBe(
+      `No listed product has a recorded integration with ${LABEL_1} yet. Show all products`,
+    );
+    verify(s);
+  });
+
+  it('with a group chosen and other filters on, names the group', async () => {
+    const s = await mount({ url: '/products?category_id=cat-1' });
+    flushMatches(s);
+    await turnOn(s, LIST);
+    s.root
+      .querySelectorAll<HTMLInputElement>(
+        '[data-testid="stack-filter-scope"] input[type="radio"]',
+      )[2]!
+      .click();
+    await refresh(s);
+    s.http.expectOne((r) => r.url === '/api/account/stack/products').flush(EMPTY);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    await refresh(s);
+
+    expect(textOf(byTestId(s.root, 'stack-zero'))).toBe(
+      `Nothing that works with ${LABEL_2} matches these filters. Clear the other filters`,
+    );
+    verify(s);
+  });
+
   it('with other filters on too, "Clear the other filters" clears them and keeps the stack filter', async () => {
     const s = await mount({ url: '/products?category_id=cat-1&sort=name' });
     flushMatches(s);
@@ -537,6 +579,50 @@ describe('AECI-2509: the rebuilt browse parts', () => {
       item_count: 2,
       group_count: 2,
     });
+    verify(s);
+  });
+
+  // AECI-2476 blocker: the stack changed on another surface (the product page's
+  // toggle) while the filter was on. The marks and match lines followed the store,
+  // but the list, its total and the sidebar counts were the old stack's.
+  it('reads the list, the total and the counts again when the stack changes', async () => {
+    const s = await mount();
+    flushMatches(s);
+    await turnOn(s, LIST);
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('2 products work with your stack');
+
+    // The reader removes Stack One elsewhere. The store holds the API's answer.
+    TestBed.inject(MyStackStore).stack.set(stack([STACK_ITEMS[1]!]));
+    await refresh(s);
+    const list = s.http.expectOne((r) => r.url === '/api/account/stack/products');
+    expect(list.request.params.get('page')).toBe('1');
+    list.flush({ ...LIST, data: [LIST.data[1]!], total: 1 });
+    s.http.expectOne((r) => r.url === '/api/account/stack/products/facets').flush(FACETS);
+    s.http.expectOne((r) => r.url === '/api/account/stack/matches').flush(MATCHES);
+    await refresh(s);
+
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('1 product works with your stack');
+    const names = [...s.root.querySelectorAll('aec-product-card h3, aec-product-card a')].map(
+      (el) => textOf(el),
+    );
+    expect(names.join(' ')).not.toContain('Alpha');
+    expect(matchLists(s.root)).toEqual(['Works with 1 product in your stack Stack Two Details']);
+    verify(s);
+  });
+
+  it('reads nothing again when a move leaves the products in scope the same', async () => {
+    const s = await mount();
+    flushMatches(s);
+    await turnOn(s, LIST);
+    // Stack One moves to Ungrouped: the whole stack holds the same products.
+    TestBed.inject(MyStackStore).stack.set(
+      stack([{ ...STACK_ITEMS[0]!, group_id: null }, STACK_ITEMS[1]!]),
+    );
+    await refresh(s);
+    s.http.expectNone((r) => r.url === '/api/account/stack/products');
+    s.http.expectNone((r) => r.url === '/api/account/stack/products/facets');
+    // The match cache starts over with a new list, as before.
+    drain(s.http, '/api/account/stack/matches', MATCHES);
     verify(s);
   });
 

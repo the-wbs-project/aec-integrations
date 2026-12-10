@@ -97,6 +97,8 @@ function setup(opts: {
     ],
   });
   const fixture = TestBed.createComponent(TestHero);
+  // In the document, so focus can be read.
+  document.body.appendChild(fixture.nativeElement as HTMLElement);
   return { fixture, api, el: fixture.nativeElement as HTMLElement };
 }
 
@@ -110,15 +112,24 @@ async function hydrate(fixture: ReturnType<typeof setup>['fixture']): Promise<vo
 }
 
 const q = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+/** The announced region's text: the sentence only (AECI-2476). */
 const statusText = (el: HTMLElement) =>
   (q(el, 'stack-save-status')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+/** The visible line: the sentence and the controls beside it, but not the select. */
+const rowText = (el: HTMLElement) =>
+  [...(q(el, 'stack-save-status')?.parentElement?.children ?? [])]
+    .map((child) => (child.textContent ?? '').replace(/\s+/g, ' ').trim())
+    .join(' ');
 
 describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
   beforeEach(() => {
     TestBed.resetTestingModule();
     localStorage.clear();
   });
-  afterEach(() => localStorage.clear());
+  afterEach(() => {
+    localStorage.clear();
+    document.body.innerHTML = '';
+  });
 
   it('first renders one neutral sign-in link, and reads nothing', () => {
     const { fixture, el, api } = setup({});
@@ -182,8 +193,11 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     const button = q(el, 'stack-save-button')!;
     expect(button.textContent?.trim()).toBe('In my stack');
     expect(button.getAttribute('aria-pressed')).toBe('true');
-    expect(statusText(el)).toBe('Saved to your stack. View my stack');
+    expect(rowText(el)).toBe('Saved to your stack. View my stack');
     expect(q(el, 'stack-save-view')?.getAttribute('href')).toBe('/account/stack');
+    // AECI-2476: the live region holds the sentence only. The link sits beside it.
+    expect(statusText(el)).toBe('Saved to your stack.');
+    expect(q(el, 'stack-save-view')?.closest('[role="status"]')).toBeNull();
     // No groups, no picker (mock-up 1e).
     expect(q(el, 'stack-save-group')).toBeNull();
   });
@@ -209,13 +223,20 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     expect(api.removeStackItem).toHaveBeenCalledWith('a');
     expect(api.removeStackItem).toHaveBeenCalledWith('b');
     expect(q(el, 'stack-save-button')?.getAttribute('aria-pressed')).toBe('false');
-    expect(statusText(el)).toBe('Removed from your stack. Undo');
+    expect(rowText(el)).toBe('Removed from your stack. Undo');
+    expect(statusText(el)).toBe('Removed from your stack.');
+    expect(q(el, 'stack-save-undo')?.closest('[role="status"]')).toBeNull();
 
+    q(el, 'stack-save-undo')!.focus();
     q(el, 'stack-save-undo')!.click();
+    // AECI-2476: Undo goes away as it acts, so focus is on the toggle at once.
+    expect(document.activeElement).toBe(q(el, 'stack-save-button'));
     await hydrate(fixture);
     expect(api.addStackItem).toHaveBeenCalledWith(PRODUCT_ID, GROUP.id);
     expect(api.addStackItem).toHaveBeenCalledWith(PRODUCT_ID, null);
-    expect(statusText(el)).toBe('Back in your stack. View my stack');
+    expect(rowText(el)).toBe('Back in your stack. View my stack');
+    expect(q(el, 'stack-save-undo')).toBeNull();
+    expect(document.activeElement).toBe(q(el, 'stack-save-button'));
   });
 
   it('offers "Add to a group" once the reader has groups, and moves the saved item', async () => {
@@ -239,7 +260,19 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     await hydrate(fixture);
 
     expect(api.moveStackItem).toHaveBeenCalledWith('new', GROUP.id);
-    expect(statusText(el)).toBe('Saved to Field tools. View my stack');
+    expect(rowText(el)).toBe('Saved to Field tools. View my stack');
+    // AECI-2476: the select is beside the announced sentence, not in it.
+    expect(statusText(el)).toBe('Saved to Field tools.');
+    expect(q(el, 'stack-save-group')?.closest('[role="status"]')).toBeNull();
+
+    // AECI-2476: back to Ungrouped read "Saved to ." with no group name.
+    api.moveStackItem.mockImplementation(async () =>
+      stack([{ productId: PRODUCT_ID, groupId: null, id: 'new' }], [GROUP]),
+    );
+    await fixture.debugElement.injector.get(StackSaveState).moveTo(null);
+    await hydrate(fixture);
+    expect(api.moveStackItem).toHaveBeenLastCalledWith('new', null);
+    expect(statusText(el)).toBe('Saved to your stack.');
   });
 
   it('says so when the stack is full, and when a save fails', async () => {
@@ -266,7 +299,7 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
 
     expect(api.addStackItem).toHaveBeenCalledTimes(1);
     expect(api.addStackItem).toHaveBeenCalledWith(PRODUCT_ID, null);
-    expect(statusText(el)).toBe('Saved to your stack. View my stack');
+    expect(rowText(el)).toBe('Saved to your stack. View my stack');
     expect(localStorage.getItem(STACK_SAVE_INTENT_KEY)).toBeNull();
   });
 

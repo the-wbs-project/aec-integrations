@@ -349,11 +349,15 @@ test.describe('product detail — table names and section-nav location (AECI-831
   });
 });
 
-// AECI-1778 review: below md every hero action is on one line and 44px tall. From 480px
-// to md they are equal columns. Below 480px they stack full width (AECI-1780), because two
-// columns at 390px wrapped "Sign in to review" to two lines.
+// AECI-1778 review: below md every hero action is on one line and 44px tall. Below 480px
+// they stack full width (AECI-1780), because two columns at 390px wrapped "Sign in to
+// review" to two lines. From 480px to md the actions on a row share it in equal widths,
+// and one with no room wraps to fill its own row (AECI-2476). "Visit website" and the
+// review button always share the first row. While the tier's My stack switch is on,
+// "Add to my stack" is a third action (mock-up 1a): at 640px all three share the row, at
+// 480px it fills the row under the first two. With the switch off there are two.
 test.describe('product hero actions below md (AECI-1778)', () => {
-  for (const width of [320, 390, 640]) {
+  for (const width of [320, 390, 480, 640]) {
     const stacked = width < 480;
     test(`at ${width}px "Visit website" and "Write a review" are ${stacked ? 'full width' : 'equal'} and on one line`, async ({
       page,
@@ -395,32 +399,60 @@ test.describe('product hero actions below md (AECI-1778)', () => {
             const lines = tops.filter((t, i) => i === 0 || t - tops[i - 1]! > 6).length;
             return {
               text: el.textContent!.trim(),
+              top: r.top,
               width: r.width,
               height: r.height,
               lines,
             };
           }),
         );
+      // The tier's My stack switch, as the SSR Worker wrote it into the page (§1).
+      const stackOn = await page.evaluate(
+        () =>
+          (globalThis as { __AECI_MY_STACK__?: { enabled?: unknown } }).__AECI_MY_STACK__
+            ?.enabled === true,
+      );
       expect(boxes.map((b) => b.text)).toEqual([
         expect.stringContaining('Visit website'),
         // Signed-out visitors see either label, depending on the auth config of the stack.
         expect.stringMatching(/^(Write a review|Sign in to review)$/),
+        // On, as on local dev and staging, "Add to my stack" is the third (AECI-2508).
+        ...(stackOn ? ['Add to my stack'] : []),
       ]);
-      const [visit, review] = boxes;
-      expect(Math.abs(visit!.width - review!.width), JSON.stringify(boxes)).toBeLessThanOrEqual(1);
+      const [visit, review, stack] = boxes;
+      const all = JSON.stringify(boxes);
+      expect(Math.abs(visit!.width - review!.width), all).toBeLessThanOrEqual(1);
       const row = await band
         .locator('[data-testid="hero-band-actions"]')
         .evaluate((el) => el.getBoundingClientRect().width);
       if (stacked) {
         // One column: each action spans the whole row, one under the other.
         for (const b of boxes) {
-          expect(Math.abs(b.width - row), JSON.stringify(boxes)).toBeLessThanOrEqual(1);
+          expect(Math.abs(b.width - row), all).toBeLessThanOrEqual(1);
+        }
+        for (let i = 1; i < boxes.length; i++) {
+          expect(boxes[i]!.top, all).toBeGreaterThan(boxes[i - 1]!.top);
         }
       } else {
-        // Two equal columns of one row: each is about half the row, less the 12px gap.
-        expect(Math.abs(visit!.width - (row - 12) / 2), JSON.stringify(boxes)).toBeLessThanOrEqual(
-          1,
-        );
+        // "Visit website" and the review button share the first row.
+        expect(Math.abs(visit!.top - review!.top), all).toBeLessThanOrEqual(1);
+        // Every row is shared in equal widths and filled, less the 12px gaps.
+        const rows = new Map<number, typeof boxes>();
+        for (const b of boxes) {
+          const key = [...rows.keys()].find((t) => Math.abs(t - b.top) <= 1) ?? b.top;
+          rows.set(key, [...(rows.get(key) ?? []), b]);
+        }
+        for (const inRow of rows.values()) {
+          const share = (row - 12 * (inRow.length - 1)) / inRow.length;
+          for (const b of inRow) expect(Math.abs(b.width - share), all).toBeLessThanOrEqual(1);
+        }
+        if (stack && width >= 640) {
+          // Three fit one row at 640px.
+          expect(Math.abs(stack.top - visit!.top), all).toBeLessThanOrEqual(1);
+        } else if (stack) {
+          // At 480px "Add to my stack" fills the row under the first two.
+          expect(stack.top, all).toBeGreaterThan(visit!.top);
+        }
       }
       for (const b of boxes) {
         expect(b.lines, `${b.text} at ${width}px: ${JSON.stringify(boxes)}`).toBe(1);

@@ -94,15 +94,13 @@ describe('aec-hero-band (AECI-1766)', () => {
   it('puts the actions in a wrapping row and the panel in its own surface', () => {
     const actions = q('[data-testid="action"]')!.parentElement!;
     expect(actions.className).toContain('flex-wrap');
-    expect(actions.className).not.toContain('flex-col');
-    // From 480px to md: equal columns of one row (AECI-1778). Below 480px the grid keeps
-    // its default row flow, so the actions stack full width (the AECI-1778 follow-up).
     const classes = actions.className.split(/\s+/);
-    expect(classes).toContain('max-md:grid');
-    expect(classes).toContain('min-[480px]:max-md:grid-flow-col');
-    expect(classes).toContain('min-[480px]:max-md:auto-cols-fr');
-    expect(classes).not.toContain('max-md:grid-flow-col');
-    expect(classes).not.toContain('max-md:auto-cols-fr');
+    // Only below 480px do the actions stack full width (the AECI-1778 follow-up).
+    expect(classes).not.toContain('flex-col');
+    // From 480px to md each action starts at 11rem and grows, so the actions on a row
+    // are equal and one with no room wraps to fill its own row (AECI-2476).
+    expect(classes).toContain('min-[480px]:max-md:*:flex-[1_1_11rem]');
+    expect(classes).toContain('max-[480px]:flex-col');
     expect(actions.className).toContain('mt-6');
     const panel = q('.aec-hero-panel')!;
     expect(panel.classList.contains('bg-(--surface-hero-panel)')).toBe(true);

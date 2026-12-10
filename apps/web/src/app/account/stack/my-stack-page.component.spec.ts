@@ -20,10 +20,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiErrorCode, type MyStackResponse, type StackItem } from '@aeci/shared';
 
 import { Analytics } from '../../analytics/analytics';
+import { ProductCombobox } from '../../shared/product-combobox/product-combobox';
 import { RowActionsMenu } from '../../shared/row-actions-menu/row-actions-menu';
 import { AccountApi } from '../account-api';
 import { MyStackPage } from './my-stack-page';
 import { MY_STACK_ON } from './my-stack-flag';
+import { MyStackStore } from './my-stack-store';
 import { StackItemRow } from './stack-item-row';
 
 const PRECON = 'group-1';
@@ -436,6 +438,95 @@ describe('MyStackPage (AECI-2507)', () => {
     box.dispatchEvent(new Event('input'));
     await render(fixture);
     expect(el.querySelectorAll('[data-testid="stack-item"]')).toHaveLength(1);
+  });
+
+  // AECI-2476 D2: a header never claims rows the filter hides.
+  it('while filtering, each group header reads "2 of 4 products"', async () => {
+    const many = [
+      ...Array.from({ length: 10 }, (_, i) => item(`g-${i}`, `Tool ${i}`, PRECON)),
+      ...Array.from({ length: 5 }, (_, i) => item(`u-${i}`, `Kit ${i}`, null)),
+    ];
+    const { fixture, el } = setup({ getStack: vi.fn(async () => stack({ items: many })) });
+    await render(fixture);
+    const counts = () =>
+      [...el.querySelectorAll('[data-testid="stack-group-count"]')].map((c) =>
+        (c.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      );
+    expect(counts()).toEqual(['10 products', '0 products', '5 products']);
+
+    const box = el.querySelector<HTMLInputElement>('[data-testid="stack-filter"]')!;
+    box.value = 'tool 1';
+    box.dispatchEvent(new Event('input'));
+    await render(fixture);
+    // Only Preconstruction holds a match. The groups with none hide.
+    expect(counts()).toEqual(['1 of 10 products']);
+  });
+
+  // AECI-2476 D3: a box that hides never filters out of sight.
+  it('clears the filter text when the list drops below 15 and the box hides', async () => {
+    const many = Array.from({ length: 15 }, (_, i) =>
+      item(`item-${i}`, `Tool ${String.fromCharCode(65 + i)}`, null),
+    );
+    const { fixture, el } = setup({
+      getStack: vi.fn(async () => stack({ items: many, groups: [] })),
+    });
+    await render(fixture);
+    const box = el.querySelector<HTMLInputElement>('[data-testid="stack-filter"]')!;
+    box.value = 'tool c';
+    box.dispatchEvent(new Event('input'));
+    await render(fixture);
+    expect(el.querySelectorAll('[data-testid="stack-item"]')).toHaveLength(1);
+
+    const store = TestBed.inject(MyStackStore);
+    store.stack.set(stack({ items: many.slice(0, 14), groups: [] }));
+    await render(fixture);
+    expect(el.querySelector('[data-testid="stack-filter"]')).toBeNull();
+    expect(el.querySelectorAll('[data-testid="stack-item"]')).toHaveLength(14);
+
+    // Back to 15: the box shows empty, and nothing is filtered by the old text.
+    store.stack.set(stack({ items: many, groups: [] }));
+    await render(fixture);
+    expect(el.querySelector<HTMLInputElement>('[data-testid="stack-filter"]')?.value).toBe('');
+    expect(el.querySelectorAll('[data-testid="stack-item"]')).toHaveLength(15);
+  });
+
+  // AECI-2476 D4: Enter on a result marked "In your stack" says why nothing was added.
+  it('says "Already in your stack." for a saved result, in place of an earlier "Added"', async () => {
+    const added = stack({ items: [...stack().items, item('item-9', 'Navisworks', null)] });
+    const { fixture, el } = setup({
+      getStack: vi.fn(async () => stack()),
+      addStackItem: vi.fn(async () => added),
+    });
+    await render(fixture);
+    const box = fixture.debugElement.query(By.directive(ProductCombobox))
+      .componentInstance as ProductCombobox;
+    box.picked.emit({ id: 'p-item-9', name: 'Navisworks', slug: 'navisworks' } as never);
+    await render(fixture);
+    const status = () =>
+      (el.querySelector('[data-testid="stack-add-status"]')?.textContent ?? '').trim();
+    expect(status()).toBe('Added Navisworks to your stack.');
+
+    box.savedPicked.emit({ id: 'p-item-1', name: 'Procore', slug: 'procore' } as never);
+    await render(fixture);
+    expect(status()).toBe('Already in your stack.');
+    expect(el.querySelector('[data-testid="stack-live"]')?.textContent?.trim()).toBe(
+      'Already in your stack.',
+    );
+  });
+
+  // AECI-2476 C3: one totals control on the page, in the Privacy card.
+  it('with the first-save notice open, shows the totals control once, in the Privacy card', async () => {
+    const { fixture, el } = setup({ getStack: vi.fn(async () => stack()) });
+    await render(fixture);
+    TestBed.inject(MyStackStore).noticeOpen.set(true);
+    await render(fixture);
+
+    const notice = el.querySelector('[data-testid="stack-notice"]');
+    expect(notice).not.toBeNull();
+    const controls = el.querySelectorAll('aec-stack-totals-control');
+    expect(controls).toHaveLength(1);
+    expect(controls[0]!.closest('[data-testid="stack-privacy"]')).not.toBeNull();
+    expect(notice?.textContent).toContain('You can leave the totals under Privacy on this page.');
   });
 
   it('has no filter box under 15 products', async () => {
