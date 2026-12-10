@@ -879,7 +879,7 @@
       "replaces": {
         "datadogMonitor": null,
         "datadogQuery": null,
-        "_note": "NEW with AECI-2025, no Datadog predecessor. Before AECI-2025 the same page returned 500. Fires on Tier B only (reason:uncacheable_product_tags_dropped): a page that is not stored renders on every visit. Tier A (degraded_ttl, cached for 60 s) is the insight's degraded_renders column, a watch that does not fire. Not applied to PostHog by AECI-2025: apply.sh is run by hand."
+        "_note": "NEW with AECI-2025, no Datadog predecessor. Before AECI-2025 the same page returned 500. Fires on Tier B only (reason:uncacheable_product_tags_dropped): a page that is not stored renders on every visit. Tier A (degraded_ttl, cached for 60 s) is the insight's degraded_renders column, a watch that does not fire. Applied 2026-12-04 (AECI-2094)."
       },
       "runbook": "docs/runbooks/alerts.md — 'Cache tags cut to fit'."
     }
