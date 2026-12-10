@@ -19,7 +19,9 @@
  *      blocks the new key (`syncServicePairBlockWhere`, a removal in force included).
  *   2. The guarded UPDATE of the product columns (step 1), then `ownerWriteSentinel`
  *      (step 2). Keyed on the owner, `retired_at IS NULL`, `vetoed_at IS NULL`, both
- *      endpoints and the connector as read, plus the caller's own guard.
+ *      endpoints and the connector as read, plus the caller's own guard. A rename
+ *      (AECI-2481, §4.9.15) writes `name` in the same UPDATE, keyed also on the name as
+ *      read, after a sentinel that aborts when AECi locked the name since the read.
  *   3. On a reversed frame (a pair only): every claim's direction, every vendor slot,
  *      and the direction on each open `direction` contest and data flow report (step 4).
  *   4. The `integration_endpoint_moves` row for the old pair (step 5).
@@ -77,7 +79,13 @@ import {
   contestNotificationAudit,
   contestStillOpenSentinel,
 } from './integration-contests';
-import type { IntegrationMoveCheck, IntegrationMoveFacts, MoveClaim } from './integration-move';
+import { fieldsUnlockedSentinel } from './field-overrides';
+import type {
+  IntegrationMoveCheck,
+  IntegrationMoveFacts,
+  MoveClaim,
+  MoveRename,
+} from './integration-move';
 import { ownerWriteSentinel } from './integration-owner-writes';
 import { strongMatchWhere } from './integration-twins';
 import type { PortalNotificationId } from './notifications/registry';
@@ -179,12 +187,21 @@ export interface MoveBatchInput {
    * whose batch is unchanged.
    */
   readonly aeci?: boolean;
+  /**
+   * AECI-2481 (§4.9.15): the new name, from `moveRenameOf`, written on the moved row in
+   * this batch. Its `{ from, to }` joins the `integration.endpoint_moved` row's
+   * `metadata.name`, and every notice the batch writes quotes the new name. `null` or
+   * absent: the name stays. Never a field lock, on either path.
+   */
+  readonly rename?: MoveRename | null;
 }
 
 export interface MoveBatch {
   readonly stmts: BatchStmt[];
   /** Every audit row the batch inserts, notices included, for the post-commit forward. */
   readonly audits: AuditLogEntry[];
+  /** The row's name after the move (AECI-2481), for the caller's own notices. */
+  readonly integrationName: string | null;
   /** The old and new pair, as slugs. */
   readonly fromPairSlugs: readonly [string, string];
   readonly toPairSlugs: readonly [string, string];
@@ -335,6 +352,9 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
   };
   const leaving = new Set(move.leavingVendorIds);
   const changeOfCompany = !move.sameCompany;
+  const rename = input.rename ?? null;
+  // Every notice quotes the row as it reads after the move.
+  const integrationName = rename ? rename.to : row.name;
 
   // ── What this move clears (§4.9.5), decided once ────────────────────────────
   // Other vendors' confirmations: kept in family, whatever the company change, and
@@ -491,6 +511,11 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
     ? { maintainedBy: 'vendor' as const, lastReviewedAt: now, vendorEditedAt: now }
     : {};
   const newDirection = move.frameReversed ? flip(row.direction) : row.direction;
+  if (rename) {
+    // A lock AECi set after the read aborts the move here, as on the owner edit.
+    const lockSentinel = fieldsUnlockedSentinel(db, entityType, row.id, ['name']);
+    if (lockSentinel) stmts.push(lockSentinel);
+  }
   if (evidenced) {
     const p = connectorEvidencedPairs;
     stmts.push(
@@ -500,6 +525,7 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
           productAId: move.newProductAId,
           productBId: move.newProductBId,
           ...(move.frameReversed ? { direction: newDirection } : {}),
+          ...(rename ? { name: rename.to } : {}),
           ...stamps,
           updatedAt: now,
         })
@@ -513,6 +539,7 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
             eq(p.productBId, row.productBId),
             eq(p.connectorProductId, row.connectorProductId ?? ''),
             ...(move.frameReversed ? [sql`${p.direction} IS ${row.direction}`] : []),
+            ...(rename ? [sql`${p.name} IS ${row.name}`] : []),
             ...(input.guard ? [input.guard] : []),
           ),
         ),
@@ -526,6 +553,7 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
           ...(move.changedSlot === 'a'
             ? { sourceProductId: move.toProductId }
             : { targetProductId: move.toProductId }),
+          ...(rename ? { name: rename.to } : {}),
           ...stamps,
           updatedAt: now,
         })
@@ -538,6 +566,7 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
             eq(i.sourceProductId, row.productAId),
             eq(i.targetProductId, row.productBId),
             sql`${i.poweredByProductId} IS ${row.connectorProductId}`,
+            ...(rename ? [sql`${i.name} IS ${row.name}`] : []),
             ...(input.guard ? [input.guard] : []),
           ),
         ),
@@ -723,6 +752,7 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
       inFamily: move.inFamily,
       frameReversed: move.frameReversed,
       confirmationsReset: retracted.length,
+      ...(rename ? { name: { from: rename.from, to: rename.to } } : {}),
       ...(check.delivery !== 'direct' ? { connectorPowered: true } : {}),
       ...(evidenced ? { anchor: 'evidenced_pair' } : {}),
     },
@@ -850,7 +880,7 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
       contestId: contest.id,
       integrationId: row.id,
       ...(evidenced ? { anchor: 'evidenced_pair' as const } : {}),
-      integrationName: row.name,
+      integrationName,
       field: contest.field as IntegrationContestField,
       event: 'closed_by_move',
       pairSlugs: slugs.to,
@@ -933,7 +963,7 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
       vendorId,
       integrationId: row.id,
       anchor: row.anchor,
-      integrationName: row.name,
+      integrationName,
       ownerVendorId: ownerId,
       ownerName: check.owner?.name ?? null,
       role: roleOf.get(vendorId)!,
@@ -968,6 +998,7 @@ export function buildMoveBatch(db: Db, input: MoveBatchInput): MoveBatch {
   return {
     stmts,
     audits,
+    integrationName,
     fromPairSlugs: slugs.from,
     toPairSlugs: slugs.to,
     productAId: move.newProductAId,

@@ -7,6 +7,7 @@ import {
   IntegrationMoveLaneSchema,
   IntegrationMoveOutcomeSchema,
   IntegrationMoveProductSchema,
+  MoveIntegrationNameSchema,
 } from './integration-move';
 import {
   IntegrationMoveRequestStatusSchema,
@@ -34,7 +35,9 @@ import {
  * required and shown to the owner, `internalNote` is optional and never shown to a
  * vendor. `.strict()`: an unknown key is a `400`. There is no `expected_lane`: the
  * console confirms the move through its danger form, and the route answers the lane
- * the status check gives at commit.
+ * the status check gives at commit. `name` (AECI-2481) renames the row in the move's
+ * batch, on the owner edit's rule (`MoveIntegrationNameSchema`). An AECi rename sets
+ * no field lock.
  */
 export const AdminMoveIntegrationSchema = z
   .object({
@@ -42,6 +45,7 @@ export const AdminMoveIntegrationSchema = z
     to_product_id: z.string().uuid(),
     reason: AdminReasonSchema,
     internalNote: AdminInternalNoteSchema,
+    name: MoveIntegrationNameSchema,
   })
   .strict();
 export type AdminMoveIntegrationRequest = z.input<typeof AdminMoveIntegrationSchema>;
@@ -109,6 +113,12 @@ export const AdminIntegrationMoveRequestSchema = VendorIntegrationMoveRequestSch
   /** The connector that delivers the row, or `null` on a direct row. */
   connector: IntegrationMoveProductSchema.nullable(),
   stale_reason: MoveRequestStaleReasonSchema.nullable(),
+  /**
+   * AECI-2481: AECi locked the row's name (§11d.5), so "Move it" cannot rename it and
+   * the console shows the name read-only. `integration_name` is the current name. `false`
+   * when the row is gone. Defaulted for deploy skew.
+   */
+  name_locked: z.boolean().default(false),
 });
 export type AdminIntegrationMoveRequest = z.infer<typeof AdminIntegrationMoveRequestSchema>;
 
@@ -128,7 +138,8 @@ export type ListAdminMoveRequestsResponse = z.infer<typeof ListAdminMoveRequests
  *
  *   - `move`: AECi runs the move the request names and sets the request `moved`, in one
  *     batch. `reason` is the AECi move's own (§11d.2), shown to the owner.
- *     `internalNote` is optional and never shown.
+ *     `internalNote` is optional and never shown. `name` (AECI-2481) renames the row in
+ *     the same batch, as on the AECi move.
  *   - `decline`: `reason` is shown to the vendor that asked.
  */
 export const DecideMoveRequestSchema = z.discriminatedUnion('action', [
@@ -137,6 +148,7 @@ export const DecideMoveRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('move'),
       reason: AdminReasonSchema,
       internalNote: AdminInternalNoteSchema,
+      name: MoveIntegrationNameSchema,
     })
     .strict(),
   z

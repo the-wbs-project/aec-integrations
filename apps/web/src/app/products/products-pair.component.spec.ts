@@ -701,8 +701,12 @@ describe('ProductsPairPage', () => {
         ),
       ).el;
       expect(el.textContent).toContain('A company says no');
-      expect(el.textContent).not.toContain('Listed by AEC Integrations');
-      expect(el.textContent).not.toContain('Companies disagree');
+      // The row's Sources panel still lists the AECi seed (AECI-2022 put it in the
+      // render), so the label check reads the page with the panels taken out.
+      const page = el.cloneNode(true) as HTMLElement;
+      page.querySelectorAll('[data-testid="claim-provenance-panel"]').forEach((p) => p.remove());
+      expect(page.textContent).not.toContain('Listed by AEC Integrations');
+      expect(page.textContent).not.toContain('Companies disagree');
     });
 
     // AECI-1140: nothing counts, so the heading is empty, but it must not say
@@ -2123,7 +2127,11 @@ describe('ProductsPairPage: the mock-up 12 layout (AECI-1798)', () => {
         claim('rfis', 'RFIs', 'inbound'),
       ]),
     );
-    expect(el.querySelectorAll('[data-testid="pair-lanes"] li')).toHaveLength(2);
+    // The Sources panels carry lists of their own (AECI-2022), so count lane rows only.
+    const rows = Array.from(el.querySelectorAll('[data-testid="pair-lanes"] li')).filter(
+      (li) => !li.closest('[popover]'),
+    );
+    expect(rows).toHaveLength(2);
     expect(el.querySelectorAll('aec-claim-provenance')).toHaveLength(2);
   });
 

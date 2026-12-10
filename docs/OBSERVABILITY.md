@@ -1341,6 +1341,37 @@ D5 — replay is off at the project level as well as in the client config.~~
 section. Replay is enabled at the project level on both projects; D5 is held by the
 client alone, everywhere.
 
+### Reading field CLS from `$web_vitals` (AECI-2469, AECI-2502)
+
+Field layout shift (CLS) is easy to misread. Four rules:
+
+1. **CLS covers the whole browser document, not one route.** web-vitals reports
+   it once, when the tab is hidden. PostHog stamps the event with the URL open at
+   that moment. In this single-page app, a shift on one page is charged to the
+   last page the visitor saw. Do not read a per-path CLS table as "this page
+   shifts". To tell landing-page readings from navigated ones, compare the
+   session's first `$web_vitals` URL with the CLS event's URL.
+2. **Read the element, not the path.** Since AECI-2502, a CLS event with an
+   attributable shift carries `$web_vitals_CLS_event.attribution.largestShiftTarget`
+   (a CSS selector), `largestShiftTime` and `largestShiftValue`. Group by
+   `largestShiftTarget` first. Before AECI-2502 the `entries` arrived as empty objects.
+   `$web_vitals` runs before consent, so `before_send` keeps only an allowlist:
+   timings, `loadState`, `interactionType` and cleaned selectors
+   (`posthog-web-vitals-sanitizer.ts`). An element id with anything but letters
+   and hyphens shows as `[id]`, because some ids embed a user id. URLs and raw
+   performance entries, `entries` included, are dropped.
+3. **Judge at p75, not p90.** Google's bands are defined at p75. The PostHog web
+   vitals tab defaults to p90, and on about 100 readings a week a few visits move
+   it.
+4. **Exclude internal users.** Our own signed-in sessions were about 45% of all
+   CLS readings in November and December 2026. Most of them were admin screens.
+   Filter on `$user_id` or the project's test-account filter before drawing a
+   conclusion.
+
+The attribution build loads through `apps/web/src/app/analytics/posthog-sdk.ts`.
+The `web_vitals_attribution` flag alone does nothing with the self-contained
+bundle. The header of `posthog-client.ts` explains why.
+
 ## Known coverage limitation (`aeci.page.render.duration_ms`)
 
 The `aeci.page.render.duration_ms` **distribution** is emitted only for **cacheable** routes
@@ -1617,7 +1648,7 @@ daily maximum of 2 and an hourly maximum of 1. The full basis is in each entry's
 
 **Turnstile alert (AECI-1457).** `pageviews-turnstile-unknown` reads `aeci.pageviews.turnstile`. It counts `unknown / (pass + fail + unknown)` over 1 h, hourly, and fires above 20% once at least 20 verdicts ran. `absent` is not a verdict and sits on neither side. An `unknown` costs the classifier one piece of evidence and never costs a row. The threshold is initial, set before any enabled tier existed. A local run with test keys saw 2 of 14 siteverify calls hit the 4 s timeout. That is about 14% `unknown` from timeouts alone. Watch the `unknown` share on staging before trusting the 20% threshold, then re-tune it from the first 14 days of production data. A wrong or rotated secret makes siteverify refuse every call, which reads as about 100% `unknown`. So the runbook checks the secret first. Committed, not applied. A tier with the secret but no site key emits only `verdict:absent`, which the alert excludes, so it reads 0 there. Production carries a site key since AECI-1581, so the alert can fire there once applied. An excluded visitor emits only `verdict:absent`, so the ratio counts visitors outside the exclusion.
 
-**Cache tag alert (AECI-2025).** `cache-tags-truncated` reads `aeci.cache.tags.truncated` over 24 h, daily, and fires on any Tier B count (`reason:uncacheable_product_tags_dropped`). That page loads with a 200 but is never stored, so every visit renders it. This alert is a "look at this page" notice, not an outage. Tier A (`degraded_ttl`, cached for 60 s) is the insight's `degraded_renders` column, a watch that does not fire. It is committed and not applied: `apply.sh` is run by hand, and its query has not been run against PostHog. The daily config check reports it as MISSING until it is applied. Runbook: `docs/runbooks/alerts.md` "Cache tags cut to fit".
+**Cache tag alert (AECI-2025).** `cache-tags-truncated` reads `aeci.cache.tags.truncated` over 24 h, daily, and fires on any Tier B count (`reason:uncacheable_product_tags_dropped`). That page loads with a 200 but is never stored, so every visit renders it. This alert is a "look at this page" notice, not an outage. Tier A (`degraded_ttl`, cached for 60 s) is the insight's `degraded_renders` column, a watch that does not fire. Live since 2026-12-04. Its query was run read-only on 2026-12-10 and returned one row of zeros (AECI-2094). Runbook: `docs/runbooks/alerts.md` "Cache tags cut to fit".
 
 **The two delivery alerts (AECI-1222) have INITIAL thresholds, set before any delivery data
 existed.** Re-tune both from the first 14 days of production data. Until then, at a few emails
@@ -1982,6 +2013,9 @@ anyway, so `$web_vitals` would simply never fire. The alternative was opening
 `script-src` to a third-party origin, overturning AECI-239's documented decision to
 keep it closed. Measured cost on a real production build: 61,450 B → 131,483 B
 brotli on a **post-hydration lazy chunk**; the initial bundle total is unchanged.
+Since AECI-2502 that chunk is `app/analytics/posthog-sdk.ts`. It also imports
+`posthog-js/dist/web-vitals-with-attribution` (12 kB raw) so `$web_vitals`
+carries attribution.
 Reversible in one import line.
 
 **How it loads (cache-neutral).** The SSR Worker inlines the public config as

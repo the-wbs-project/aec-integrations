@@ -55,6 +55,7 @@ function request(
     owner: { id: uuid(32), slug: 'procore-technologies', name: 'Procore Technologies' },
     connector: null,
     stale_reason: null,
+    name_locked: false,
     ...over,
   };
 }

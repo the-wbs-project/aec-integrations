@@ -1034,7 +1034,7 @@ One route serves both tables and both kinds of owner.
 | Rule | Contract |
 | --- | --- |
 | Gate | `requireVendor()` → `rateLimit('write')` → the status check in the handler. A seat is the whole gate |
-| Body | `from_product_id`, `to_product_id`, and `expected_lane` (1 or 2). `.strict()` |
+| Body | `from_product_id`, `to_product_id`, and `expected_lane` (1 or 2). Optional `name`, the new name (§4.9.15). `.strict()` |
 | Refusals | The read's `404` and `400`. Then, by lane: `409 INTEGRATION_RETIRED`, `409 INTEGRATION_VETOED` for either removal test, `409 INTEGRATION_MOVE_DUPLICATE` with the matches, `403 INTEGRATION_CONNECTOR_POWERED`, `403 INTEGRATION_NOT_OWNER`, `409 INTEGRATION_MOVE_NEEDS_AECI`. A lane 2 result when the body said 1: `409 INTEGRATION_MOVE_OUTCOME_CHANGED` with the new outcome, and nothing written. On a Sync Service row, a caller that no longer holds the connector as a listed Sync Service: `403 INTEGRATION_CONNECTOR_POWERED`. A reversed frame on a data object that has a claim in each direction and a `both` claim: `409 INTEGRATION_MOVE_FRAME_CONFLICT`. Every refusal carries the re-read result (AECI-2448) |
 | Claim and move | On an unclaimed row whose owner on file is the caller, the batch first writes the claim exactly as §4.5.2 does, with its `integration.claimed` audit row |
 
@@ -1100,6 +1100,7 @@ _As built (AECI-2449, 2026-12-09):_ migration `0151_integration_move_requests`, 
 | Confirmations | §4.9.5's rule, unchanged. The owner's stay. Other vendors' stay only in family |
 | Change of company | When the move is not in family, the batch retracts the leaving company's live attestations. In family they stay (ruling 9). Either way the batch closes the open contests and reports it filed as `withdrawn` with a `closed_by_move` notice, deletes its links on the changed side, and closes its private threads |
 | Batch | The builder of §4.9.7. The audit row's actor is the admin and `metadata.source` is `admin` |
+| Body | `from_product_id`, `to_product_id`, the required `reason`, an optional `internalNote` and an optional `name` (§4.9.15). A request's "Move it" takes `reason`, `internalNote` and `name`. `.strict()` |
 | Who is told | The owner gets an `aeci_override` notice, event `integration_moved`, with the reason. Every other endpoint vendor of the old and new pair gets the generic `integration_move` notice |
 | Mirror | The ownership record is re-sent with reason `admin_edit` |
 
@@ -1120,7 +1121,7 @@ The admin contract is written into `ADMIN_PANEL_SPEC.md` by the build issue. The
 | 1. Pick | The two products as cards. The vendor picks the one to change, then searches for the new product with `aec-product-combobox`. A Sync Service's own product is left out of the search, as on its create form | The read with no products named |
 | 2. Status check | A plain checklist of what was found: who holds it, how many data flows, what the other company has confirmed, open requests and conversations, links, any removal, and any integration already on the new pair | `status` |
 | 3. Outcome | The one lane. For lanes 1 and 2: three lists, "Stays", "Is cleared" and "Moves to the new product", and the line that the old page address will send readers to the new one. For lanes 3 and 4: why AECi is needed, and an optional note. For lane 5: the reason, with a link to the existing record or to Restore | `lane`, `reason`, `outcome` |
-| 4. Confirm | Before and after, as two pair lines. One button: "Move it", "Claim and move" or "Send request" | The same read |
+| 4. Confirm | Before and after, as two pair lines. On a move, the "Integration name" field (§4.9.15). One button: "Move it", "Claim and move" or "Send request" | The same read |
 
 - **The vendor never chooses a lane.** Steps 2 to 4 render from the read. The client holds no lane logic.
 - **A refused save re-renders step 3.** `409 INTEGRATION_MOVE_OUTCOME_CHANGED` and every lane refusal carry the new result, so the dialog shows what changed and never a generic error.
@@ -1176,8 +1177,37 @@ The review app keeps a copy of every record an owned company holds, and of the p
 | AECI-2449 | The request to AECi | §4.9.8 | Second |
 | AECI-2452 | The AECi move and the request queue | §4.9.9 | Second |
 | AECI-2456 | The wizard's request steps and "Report wrong product" | §4.9.10, §4.9.8 | Second |
+| AECI-2481 | Rename in the move, in the wizard and the request decision | §4.9.15 | Follow-up |
 
 **Order.** The critical path is what a Sync Service needs to move its own pairs: AECI-2446, then AECI-2447, then AECI-2448 with AECI-2450, then AECI-2453 with AECI-2455. AECI-2451 runs beside it. The second path follows: AECI-2449, then AECI-2452 and AECI-2456.
+
+#### 4.9.15 Rename in the move (AECI-2481, 2026-12-10)
+
+**Why.** An integration's name often names its products. After a move from Procore Project Financials to Procore, a pair still read "Procore Project Financials integrates with Intuit Enterprise Suite", and the only fix was a separate edit. The name is a free-text owner-edit field (`integrations.name`, `connector_evidenced_pairs.name`, §4.5.6), and it may be null.
+
+**The rule.** A move takes an optional `name` and writes it on the moved row in the move's own batch. The owner's move, the AECi move and a request's "Move it" all take it.
+
+| Rule | Contract |
+| --- | --- |
+| Value | The owner edit's field and rule (`integrationEditValueProblem`): trimmed, capped, and never cleared. An empty name is `422 INTEGRATION_INVALID_VALUE` |
+| No-op | A name equal to the current one changes nothing and asks no lock |
+| Lock | A changed name on a row whose name AECi locked (§11d.5) is `409 FIELD_LOCKED_BY_AECI`, the owner edit's code, on all three paths. A lock that lands between the read and the batch aborts it the same way (`fieldsUnlockedSentinel`) |
+| Write | The guarded UPDATE also writes `name`, keyed on the name as read |
+| Audit | The `integration.endpoint_moved` row adds `metadata.name = { from, to }` |
+| Notices | Every notice in the batch quotes the new name: the move notices, a contest's `closed_by_move`, the AECi override notice, the requester's decision notice and, on "Claim and move", the claim notices |
+| Hide | The owner's own rename ends an AECi hide on the name, as the owner edit does (§11d.7). The AECi move leaves a hide to the hide's own clear |
+| Locks | An AECi rename sets no field lock |
+| After commit | Unchanged. The by-id search sync of the row and the purge of both pairs and every product already cover the name |
+
+**The read.** The status check (§4.9.3) adds `name`, the row's current name, and `name_locked`. The admin queue adds `name_locked` to each request, whose `integration_name` is the current name. All three are defaulted for deploy skew.
+
+**The suggestion.** `suggestMovedIntegrationName(name, fromName, toName)` in `@aeci/shared` replaces each case-insensitive, whole-word mention of the old product with the new product, in one pass. A mention inside a mention of the new product is left alone, so a move from Procore to Procore Project Financials never doubles the words. It returns `null` when the name is null or does not mention the old product.
+
+**The wizard.** Step 4 shows a labelled "Integration name" field under the before and after lines, on a move only, never on a request. It starts with the suggestion, else the current name. When the suggestion applied, the hint says the name mentioned the old product and now names the new one. A locked name is read-only, with "AEC Integrations set this name, so the move keeps it." The field is a `method="dialog"` form, so Enter confirms the move. The body carries `name` only when it differs from the current name. "Move another" reads its own row, so each pass makes its own suggestion. Step 4 holds the name because that is where the vendor sees the new pair line and confirms. A name typed on step 1 could go stale when a refusal re-renders step 3.
+
+**The console.** The request's "Move it" panel projects the same field, prefilled the same way (`ADMIN_PANEL_SPEC.md` §5.17c). The AECi move from the vendor's Integrations tab takes `name` on the API now, and its form gains the field in a later change.
+
+**Legal impact:** none. The owner can already edit the name, and the move only saves a second step. **Help impact:** text. `vendors/owning-an-integration.md` "Move it to another product" gains the name step.
 
 ---
 
@@ -1362,7 +1392,7 @@ Shipped as the Angular `/vendor` surface (singular — the public `/vendors/:slu
 
 - **Product taxonomy: a summary on the page, a modal to change it** (AECI-915, superseding the `aria-pressed` toggle-chip fieldsets AECI-522 shipped). **Superseded by §6.12 (AECI-994):** each facet is now its own tab with the vocabulary inline and a page Save, and both modals were deleted. The rules below are kept as the record of why the modal existed; rules 2 (descriptions beside each term), 3 (a `<label>` around a real checkbox) and 4 (never scroll a `<fieldset>`) carry over unchanged. The four facets used to render every term as a chip — **107 of them** across categories (32), audiences (36), phases (5) and trades (34) — so reading "what is this product tagged as" meant diffing pressed against unpressed, and the per-term `taxonomy_*.description` had nowhere to render. Four rules:
   1. **The page is a summary, two columns from `md` up.** One card per facet: the facet name, a pencil, and one row per **assigned** term. The full vocabulary is not on the page at all.
-  2. **Every explanation is an `<aec-info-hint>`** (`shared/info-hint/`), whose **accessible name is the text**, not a `title` attribute and not an `aria-describedby` on the panel — the same contract `shared/relative-time/` established, so a keyboard or screen-reader user gets the copy without the overlay ever mounting. Two levels of it: the AECI-913 **facet hint** beside the heading, and each assigned term's **AECI-911 `description`** beside its row. The picker (`vendor-taxonomy-facet-dialog.ts`) then writes the facet hint out in full at the top and gives every term its description as its own column, because that is the moment the guidance is actually wanted.
+  2. **Every explanation is an `<aec-info-hint>`** (`shared/info-hint/`, deleted by AECI-2022 once nothing imported it), whose **accessible name is the text**, not a `title` attribute and not an `aria-describedby` on the panel — the same contract `shared/relative-time/` established, so a keyboard or screen-reader user gets the copy without the overlay ever mounting. Two levels of it: the AECI-913 **facet hint** beside the heading, and each assigned term's **AECI-911 `description`** beside its row. The picker (`vendor-taxonomy-facet-dialog.ts`) then writes the facet hint out in full at the top and gives every term its description as its own column, because that is the moment the guidance is actually wanted.
      Assigned-term rows keep `items-start` so long names can wrap; their hint alone carries `mt-0.5` to align its 16px trigger with the first 20px text line. The heading hint remains unoffset inside its `items-center` row, and the shared `InfoHint` geometry stays context-neutral.
   3. **A picker row is a `<label>` around a real `<input type="checkbox">`**, not `role="checkbox"` on a button. Clicking anywhere in the row toggles it, Space works, and the description sits inside the label so it is part of the control's accessible name rather than outside the click target.
   4. **The picker scrolls in a `<div>`, never in the `<fieldset>`.** A `<fieldset>` given `overflow-y: auto` reports a scroll range and still refuses to clip: Chrome applies `overflow` to the anonymous fieldset content box, so with the full 33-term category vocabulary the rows painted straight down the page, past the card's bottom edge and over the page behind it (AECI-925, verified in Chrome 152). The fieldset keeps the grouping semantics and nothing else; a plain `<div class="min-h-0 flex-1 overflow-y-auto">` wraps it and does the scrolling. The sibling dialogs (`vendor-seat-invite-dialog.ts`, `home-feedback-dialog.ts`) never hit this because they put `max-h`/`overflow` on the card itself — this is the only one with a sticky header and footer around a scrolling middle.
@@ -3019,7 +3049,7 @@ The page never says attestation, claim, provenance, data object, contest, counte
 
 #### 6.17.9 Accessibility (all sub-issues)
 
-- **Tooltips meet WCAG 1.4.13.** Every `i`, pill and flag tooltip is built the way `shared/info-hint/info-hint.ts` is: a real `<button>` trigger and a `cdkConnectedOverlay` panel that portals out of clipping containers. The panel opens on hover, focus and click. It stays open while the pointer moves onto it, with a short grace period across the gap (hoverable). Escape closes it from anywhere without moving focus or the pointer (dismissible). An Escape that closes an open panel is spent on it, so a nested form around the trigger stays open (AECI-2133). It stays until the pointer leaves, focus leaves or Escape (persistent). The full text is also the trigger's `aria-describedby` target, always in the DOM and visually hidden, so assistive tech never depends on the overlay. A panel holds no link or control.
+- **Tooltips meet WCAG 1.4.13.** Every `i`, pill and flag tooltip is `vendor-tip.ts`: a real `<button>` trigger and a `cdkConnectedOverlay` panel that portals out of clipping containers. The panel opens on hover, focus and click. It stays open while the pointer moves onto it, with a short grace period across the gap (hoverable). Escape closes it from anywhere without moving focus or the pointer (dismissible). An Escape that closes an open panel is spent on it, so a nested form around the trigger stays open (AECI-2133). It stays until the pointer leaves, focus leaves or Escape (persistent). The full text is also the trigger's `aria-describedby` target, always in the DOM and visually hidden, so assistive tech never depends on the overlay. A panel holds no link or control.
 - **Target size.** Every `i`, pencil and flag button is at least 24 by 24 CSS pixels (WCAG 2.5.8).
 - **Focus.** A nav jump focuses the section heading. A flag or "Things that need you" jump focuses the target item. A form focuses its first control when it opens and returns focus to its trigger when it closes. Since AECI-2133 that holds for the request form opened from a row's "Request a change" and for a change request's reason form: Cancel returns to the button that opened it, where it used to land on the section heading or the item. A form in a dialog opens on the dialog's title instead (DESIGN.md "The Title-First Dialog Rule", AECI-1861). After a save, focus returns to the control that opened the editor. Programmatic focus targets carry `tabindex="-1"`.
 - **Escape is Cancel** (AECI-2133, ruled 2026-11-25). In every portal nested form, inline and not in a dialog, Escape does exactly what the form's Cancel does: the same draft handling and the same focus return. It is ignored while the form's request is in flight, during an input-method composition, and when a control inside the form already spent it: an open combobox or `aec-select` list, an open native `<select>` list (`:open`, because Chromium still sends that Escape to the page), or an open tooltip. The form stops the Escape there, so a parent row or panel does not also close. The shared piece is `aecCloseOnEscape` (`vendor/shared/close-on-escape.ts`). A form inside a dialog leaves Escape to the dialog.

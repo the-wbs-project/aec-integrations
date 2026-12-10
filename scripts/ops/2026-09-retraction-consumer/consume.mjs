@@ -289,9 +289,12 @@ const HOLD_REASON =
 // reset in the change that recorded the run. What ran is in the README.
 // 2026-11-26 (AECI-2095): pinned to `1 / 0 / 1` for the Procore -> Extractus by Smoothx row,
 // reset in the change that recorded the run. What ran is in the README.
+// 2026-12-01 (AECI-2320): pinned to `1 / 0 / 1` for the Enlaye -> Autodesk Forma row. The
+// pin reached main by mistake in AECI-2312's merge and was reset by AECI-2147's change. The
+// run was recorded on 2026-12-10. What ran is in the README.
 // 2026-12-01 (AECI-2147): pinned to `2 / 2 / 0` for CDE Sync's two evidenced pairs, reset
-// in the change that recorded the run. The file read `1 / 0 / 1` before it, a pin that
-// AECI-2312's merge committed by mistake. What ran is in the README.
+// in the change that recorded the run. The file read `1 / 0 / 1` before it, the AECI-2320
+// pin that AECI-2312's merge committed by mistake. What ran is in the README.
 const EXPECTED = { total: 0, inPairs: 0, inIntegrations: 0 };
 /**
  * The cascade ceiling: the most curation data a single run is authorised to let go. ZERO,

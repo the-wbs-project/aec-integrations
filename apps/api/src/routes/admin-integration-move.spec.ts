@@ -24,6 +24,7 @@ import {
   claimThreads,
   claims,
   connectorEvidencedPairs,
+  fieldOverrides,
   integrationEndpointMoves,
   integrationFieldChallenges,
   integrationMoveRequests,
@@ -456,6 +457,71 @@ describe('POST /api/admin/integrations/:id/move: a change of company on a direct
   });
 });
 
+describe('rename in the AECi move (AECI-2481)', () => {
+  const lockName = () =>
+    t.db.insert(fieldOverrides).values({
+      entityType: 'integration',
+      entityId: I_MAIN,
+      field: 'name',
+      value: 'Alpha for Beta',
+      reason: 'Corrected',
+      setAt: '2026-12-01T00:00:00.000Z',
+    });
+  const row = async () =>
+    (await t.db.query.integrations.findFirst({ where: eq(integrations.id, I_MAIN) }))!;
+
+  it('writes the name in the move batch, records it, and sets no lock', async () => {
+    const res = await move(I_MAIN, P_BETA, P_GAMMA, { name: 'Alpha for Gamma' });
+    expect(res.status).toBe(200);
+    expect(await row()).toMatchObject({ targetProductId: P_GAMMA, name: 'Alpha for Gamma' });
+    const [moved] = await auditsFor('integration.endpoint_moved');
+    expect(moved!.metadata).toMatchObject({
+      source: 'admin',
+      name: { from: 'Alpha for Beta', to: 'Alpha for Gamma' },
+    });
+    expect(await t.db.select().from(fieldOverrides)).toEqual([]);
+    // The owner's override notice and the generic notices quote the new name.
+    const [owner] = (await notices('aeci_override')).filter((n) => n.vendorId === V_OWNER);
+    expect((owner!.metadata as { integrationName?: string }).integrationName).toBe(
+      'Alpha for Gamma',
+    );
+    for (const n of await notices('integration_move')) {
+      expect((n.metadata as { integrationName?: string }).integrationName).toBe('Alpha for Gamma');
+    }
+    expect(res.tags).toEqual(expect.arrayContaining(['pair:alpha__beta', 'pair:alpha__gamma']));
+  });
+
+  it('treats the current name as a no-op', async () => {
+    const res = await move(I_MAIN, P_BETA, P_GAMMA, { name: 'Alpha for Beta' });
+    expect(res.status).toBe(200);
+    const [moved] = await auditsFor('integration.endpoint_moved');
+    expect(moved!.metadata).not.toHaveProperty('name');
+  });
+
+  it('refuses an empty name: 422, nothing written', async () => {
+    const res = await move(I_MAIN, P_BETA, P_GAMMA, { name: '' });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('INTEGRATION_INVALID_VALUE');
+    expect((await row()).targetProductId).toBe(P_BETA);
+  });
+
+  it('refuses to change a locked name: 409 FIELD_LOCKED_BY_AECI, nothing written', async () => {
+    await lockName();
+    const res = await move(I_MAIN, P_BETA, P_GAMMA, { name: 'Alpha for Gamma' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('FIELD_LOCKED_BY_AECI');
+    expect(await row()).toMatchObject({ targetProductId: P_BETA, name: 'Alpha for Beta' });
+  });
+
+  it('the move check reports the name and its lock', async () => {
+    const open = await call('GET', `/api/admin/integrations/${I_MAIN}/move-check`);
+    expect(open.body.status).toMatchObject({ name: 'Alpha for Beta', name_locked: false });
+    await lockName();
+    const locked = await call('GET', `/api/admin/integrations/${I_MAIN}/move-check`);
+    expect(locked.body.status.name_locked).toBe(true);
+  });
+});
+
 describe('the refusals', () => {
   it('a row promote still writes: 409 naming the review app, nothing written', async () => {
     const res = await move(I_PLAIN, P_DELTA, P_GAMMA);
@@ -650,6 +716,53 @@ describe('the move request queue', () => {
     const row = await t.db.query.integrations.findFirst({ where: eq(integrations.id, I_MAIN) });
     expect(row!.targetProductId).toBe(P_BETA);
     expect(res.tags).toEqual([]);
+  });
+
+  it('"Move it" with a name renames the row, and the requester reads the new name', async () => {
+    await seedRequest();
+    const listed = await call('GET', '/api/admin/move-requests');
+    expect(listed.body.data[0]).toMatchObject({
+      integration_name: 'Alpha for Beta',
+      name_locked: false,
+    });
+    const res = await decide({ action: 'move', reason: REASON, name: 'Alpha for Gamma' });
+    expect(res.status).toBe(200);
+    const row = await t.db.query.integrations.findFirst({ where: eq(integrations.id, I_MAIN) });
+    expect(row).toMatchObject({ targetProductId: P_GAMMA, name: 'Alpha for Gamma' });
+    const [moved] = await auditsFor('integration.endpoint_moved');
+    expect(moved!.metadata).toMatchObject({
+      moveRequestId: REQUEST,
+      name: { from: 'Alpha for Beta', to: 'Alpha for Gamma' },
+    });
+    const [requester] = (await notices('integration_move_request')).filter(
+      (n) => n.vendorId === V_STAY,
+    );
+    expect((requester!.metadata as { integrationName?: string }).integrationName).toBe(
+      'Alpha for Gamma',
+    );
+    expect(res.tags).toEqual(expect.arrayContaining(['pair:alpha__gamma']));
+  });
+
+  it('"Move it" refuses a locked name and an empty one, and the list flags the lock', async () => {
+    await seedRequest();
+    expect((await decide({ action: 'move', reason: REASON, name: ' ' })).status).toBe(422);
+    await t.db.insert(fieldOverrides).values({
+      entityType: 'integration',
+      entityId: I_MAIN,
+      field: 'name',
+      reason: 'Corrected',
+      setAt: '2026-12-01T00:00:00.000Z',
+    });
+    const listed = await call('GET', '/api/admin/move-requests');
+    expect(listed.body.data[0].name_locked).toBe(true);
+    const res = await decide({ action: 'move', reason: REASON, name: 'Alpha for Gamma' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('FIELD_LOCKED_BY_AECI');
+    expect((await requestRow()).status).toBe('open');
+    expect(await auditsFor('integration.endpoint_moved')).toEqual([]);
+    // The locked name resent unchanged is a no-op: the move runs.
+    const ok = await decide({ action: 'move', reason: REASON, name: 'Alpha for Beta' });
+    expect(ok.status).toBe(200);
   });
 
   it('a stale request: 409 with the reason, and nothing written', async () => {

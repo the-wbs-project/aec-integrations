@@ -257,10 +257,18 @@
                 // 41 bytes each). The faces themselves sit in `index.html`, outside
                 // the budget. The zod check above passed: the chunk with
                 // `ZodBase64URL` is not named in `index.csr.html`.
+                //
+                // AECI-2503 raised the line to 827kB on 2026-12-10. `ng build`
+                // measured 826.00 kB at `76d7090e`, about 3 bytes under 826kB, and
+                // 826.23 kB with this change. The growth is the eager `footerKey`
+                // in `app.ts`, which re-creates the footer on each navigation so
+                // Back stops scoring a 0.82 layout shift. The app shell is eager by
+                // definition. The zod check above passed: the chunk with
+                // `ZodBase64URL` is not named in `index.csr.html`.
                 {
                   "type": "initial",
                   "maximumWarning": "500kB",
-                  "maximumError": "826kB"
+                  "maximumError": "827kB"
                 },
                 {
                   "type": "anyComponentStyle",

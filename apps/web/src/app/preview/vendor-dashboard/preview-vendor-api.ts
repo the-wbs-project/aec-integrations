@@ -250,6 +250,8 @@ interface PreviewMoveRow {
   /** Rows another company answered on. */
   readonly others: number;
   readonly anchor: 'integration' | 'evidenced_pair';
+  /** AECI-2481: the row's name, for the wizard's name field. */
+  readonly name: string | null;
 }
 
 /**
@@ -2933,6 +2935,7 @@ export class PreviewVendorApi extends VendorApi {
         flows: owned.flows.length,
         others: 0,
         anchor: owned.anchor === 'evidenced_pair' ? 'evidenced_pair' : 'integration',
+        name: owned.name,
       };
     }
     const entry = this.integrations.integrations.find((i) => i.id === id);
@@ -2948,6 +2951,7 @@ export class PreviewVendorApi extends VendorApi {
       flows: entry.claims.length,
       others: entry.claims.filter((c) => c.counterparty?.asserted === true).length,
       anchor: 'integration',
+      name: entry.name,
     };
   }
 
@@ -2986,6 +2990,8 @@ export class PreviewVendorApi extends VendorApi {
       open_reports: 0,
       open_threads: 0,
       promote_writable: false,
+      name: row.name,
+      name_locked: false,
     };
     const none = {
       from_product_id: null,
@@ -3202,11 +3208,13 @@ export class PreviewVendorApi extends VendorApi {
       owned.product_a = swap(owned.product_a);
       owned.product_b = swap(owned.product_b);
       if (claimedNow) owned.claimed_at = now;
+      if (body.name) owned.name = body.name;
     }
     for (const entry of this.integrations.integrations.filter((i) => i.id === integrationId)) {
       entry.context_product = swap(entry.context_product);
       entry.other_product = swap(entry.other_product);
       if (claimedNow) entry.claimed_at = now;
+      if (body.name) entry.name = body.name;
     }
     const { a, b } = check.status.products;
     const after = {

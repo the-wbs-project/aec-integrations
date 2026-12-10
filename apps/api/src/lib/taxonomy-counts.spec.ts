@@ -212,17 +212,16 @@ describe('the verbatim copies of the recompute SQL', () => {
     }
   });
 
-  it('seed/taxonomy-counts.sql is exactly the shared statements, and runs last in the seed chain', () => {
+  it('seed/taxonomy-counts.sql is exactly the shared statements, and runs last in the seed chain', async () => {
     const seedSql = readFileSync(join(API_ROOT, 'seed/taxonomy-counts.sql'), 'utf8');
     const statements = seedSql.split('\n').filter((line) => line.trim() && !line.startsWith('--'));
     expect(statements).toEqual(TAXONOMY_COUNT_RECOMPUTE_SQL.map((s) => `${s};`));
 
-    const pkg = JSON.parse(readFileSync(join(API_ROOT, 'package.json'), 'utf8')) as {
-      scripts: Record<string, string>;
-    };
-    const chain = pkg.scripts['db:seed:local']!.split(' && ');
-    const seeds = chain.filter((step) => step.startsWith('pnpm db:seed:'));
-    expect(seeds.at(-1)).toBe('pnpm db:seed:taxonomy-counts:local');
+    // AECI-2409: `db:seed:local` applies the files in this list's order, in one call.
+    // A variable path keeps tsc from resolving the untyped `.mjs` module.
+    const modulePath = join(API_ROOT, 'scripts', 'lib', 'local-seeds.mjs');
+    const { LOCAL_SEED_FILES } = (await import(modulePath)) as { LOCAL_SEED_FILES: string[] };
+    expect(LOCAL_SEED_FILES.at(-1)).toBe('taxonomy-counts.sql');
   });
 });
 

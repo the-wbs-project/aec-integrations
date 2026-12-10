@@ -38,6 +38,14 @@
  * race on any sentinel writes nothing. The handler re-runs the status check and answers
  * what it says, or `409 INTEGRATION_CHANGED_WHILE_SAVING` when it still allows the move.
  *
+ * ── 4a. RENAME IN THE MOVE (AECI-2481, §4.9.15) ─────────────────────────────
+ * An optional `name` renames the row in the same batch, on the owner edit's rules
+ * (`moveRenameOf`): an empty name is `422 INTEGRATION_INVALID_VALUE`, the current name
+ * is a no-op, and a change to a name AECi locked is `409 FIELD_LOCKED_BY_AECI`, also
+ * when the lock lands between the read and the batch (`lockRaceRefusal`). The vendor's
+ * own rename ends an AECi hide on the name, as the owner edit does (§11d.7). The by-id
+ * search sync and the pair and product purges below already cover the new name.
+ *
  * ── 5. AFTER COMMIT ─────────────────────────────────────────────────────────
  * The by-id Algolia sync of the row, the three products, the connector and the owner,
  * behind `dispatchHook`. Purge both pairs, each product's `product:` tag, the connector's
@@ -61,12 +69,15 @@ import { getDb } from '../db/client';
 import { connectorEvidencedPairs, integrations, vendors } from '../db/schema';
 import { ApiError, notFoundError } from '../errors';
 import { json } from '../http';
-import { type BatchStmt, type BatchTuple } from '../lib/audit';
+import { landedAuditEntries, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { auditActorType } from '../lib/authz';
+import { lockRaceRefusal } from '../lib/field-overrides';
+import { vendorEditHideClears } from '../lib/field-hides';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { pairPathFor } from '../lib/integration-contests';
 import {
   checkIntegrationMove,
+  moveRenameOf,
   toMoveCheckResponse,
   type IntegrationMoveCheck,
 } from '../lib/integration-move';
@@ -262,6 +273,9 @@ export function createMoveIntegrationHandler(
     if (refusal) throw refusal;
     const move = check.move!;
     const row = check.row;
+    const entityType = row.anchor === 'evidenced_pair' ? 'connector_evidenced_pair' : 'integration';
+    // AECI-2481: the rename's own refusals (422, 409 FIELD_LOCKED_BY_AECI), after the lanes.
+    const rename = moveRenameOf(check, body.name);
 
     // 3. Claim and move: the claim's own refusals (already claimed cannot happen here;
     //    an unrecorded connector can), then its statements, first in the batch.
@@ -269,7 +283,8 @@ export function createMoveIntegrationHandler(
     let claimStmts: BatchStmt[] = [];
     let claimAudits: AuditLogEntry[] = [];
     if (check.claimAndMove) {
-      const target = claimTargetOf(check);
+      // The claim's notices quote the name the row has after the move (AECI-2481).
+      const target = { ...claimTargetOf(check), ...(rename ? { name: rename.to } : {}) };
       const claimRefusal = await claimRefusalFor(db, vendorId, target);
       if (claimRefusal) throw claimRefusal;
       const plan = await planOwnerClaim(c, db, target, vendorId, now);
@@ -295,9 +310,14 @@ export function createMoveIntegrationHandler(
     });
     if (!ownerRow) throw notFoundError('vendor', { id: vendorId });
 
+    const actor = { actorId: session.userId, actorType: auditActorType(session) };
+    const stampEntry = (entry: AuditLogEntry) => {
+      stampCauseProductPlan(c, entry, causeProductId);
+      return vendorAuditEntry(c, entry);
+    };
     const batch = buildMoveBatch(db, {
       check,
-      actor: { actorId: session.userId, actorType: auditActorType(session) },
+      actor,
       source: AUDIT_SOURCE,
       now,
       connectorHolderVendorId: vendorId,
@@ -307,16 +327,31 @@ export function createMoveIntegrationHandler(
           : isNotNull(integrations.claimedAt),
       ownerStamps: true,
       metadata: { vendorId, ...(check.claimAndMove ? { claimAndMove: true } : {}) },
-      stampEntry: (entry) => {
-        stampCauseProductPlan(c, entry, causeProductId);
-        return vendorAuditEntry(c, entry);
-      },
+      stampEntry,
+      rename,
     });
+    // §11d.7: the vendor's own rename ends an AECi hide on the name, as the edit does.
+    const hideClear = rename
+      ? await vendorEditHideClears(db, {
+          entityType,
+          entityId: row.id,
+          changedFields: ['name'],
+          actor,
+          stampEntry,
+          at: now,
+          source: AUDIT_SOURCE,
+        })
+      : { stmts: [], audits: [] };
 
     try {
-      await db.batch([...claimStmts, ...batch.stmts] as BatchTuple);
+      await db.batch([...claimStmts, ...batch.stmts, ...hideClear.stmts] as BatchTuple);
     } catch (error) {
       if (!isMoveRaceError(error)) throw error;
+      // A lock AECi set on the name since the read: the owner edit's 409.
+      if (rename) {
+        const locked = await lockRaceRefusal(db, entityType, row.id, ['name']);
+        if (locked) throw locked;
+      }
       // Nothing was written. Answer what the read says now, so a race and a pre-check a
       // moment later agree.
       const again = await checkIntegrationMove(db, caller, integrationId, proposal);
@@ -388,7 +423,10 @@ export function createMoveIntegrationHandler(
         productId: causeProductId,
       };
     }
-    const audits = [...claimAudits, ...batch.audits];
+    const landedClears = hideClear.audits.length
+      ? await landedAuditEntries(db, hideClear.audits)
+      : [];
+    const audits = [...claimAudits, ...batch.audits, ...landedClears];
     afterVendorWrite(c, tags, audits, recrawl, db);
     // The edge's own rows resolve its NEW endpoints, so the owned vendors of the product
     // it left are named here. `dispatchMirrorSync` reads only the entity it is handed.
