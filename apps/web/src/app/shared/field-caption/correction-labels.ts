@@ -30,7 +30,6 @@ const LABELS: Readonly<Record<string, () => string>> = {
   facebook_url: () => $localize`:@@correctionLabel.facebook:Facebook`,
   instagram_url: () => $localize`:@@correctionLabel.instagram:Instagram`,
   youtube_url: () => $localize`:@@correctionLabel.youtube:YouTube`,
-  crunchbase_url: () => $localize`:@@correctionLabel.crunchbase:Crunchbase`,
   wiki_url: () => $localize`:@@correctionLabel.wiki:Wikipedia`,
   github_org: () => $localize`:@@correctionLabel.github:GitHub organization`,
   // AECI-1628: an admin logo overwrite on a held record is recorded as a correction.

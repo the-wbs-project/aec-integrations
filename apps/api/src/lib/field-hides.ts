@@ -89,7 +89,6 @@ export const HIDE_COLUMNS = {
     facebook_url: vendors.facebookUrl,
     instagram_url: vendors.instagramUrl,
     youtube_url: vendors.youtubeUrl,
-    crunchbase_url: vendors.crunchbaseUrl,
     wiki_url: vendors.wikiUrl,
     github_org: vendors.githubOrg,
     description: vendors.description,
