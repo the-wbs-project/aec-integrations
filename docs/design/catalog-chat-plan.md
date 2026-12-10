@@ -209,6 +209,8 @@ Every question should leave a usage record:
 
 Where it goes is an open question. PostHog is our only observability tool (ADR 0024), and its LLM analytics product fits this data.
 
+**Built in Phase A (AECI-2490, AECI-2492).** The record goes to PostHog as two plain events, `chat_message_gated` and `chat_question_settled`, joined on `submission_id`. They are not PostHog LLM analytics events, and they hold no chat text. How it works: `apps/agent/README.md` "Usage records". Moving to LLM analytics later needs the transcript decision first (question 18).
+
 Transcripts are a separate question from usage records. Keeping the text of what people asked is the most useful data for tuning, and also the biggest privacy commitment.
 
 Chat text is saved by default in up to three places. Each must be set to match the retention rule before Phase B.
@@ -334,14 +336,14 @@ Each question has a suggested default. Answer the ones marked **blocking** befor
 ### Guardrails and limits
 
 14. Daily spend cap for Phase A and Phase B. *Default: $5 per day total.*
-15. Message and turn caps. *Default: 500 characters, 10 turns.*
+15. Message and turn caps. *Default: 500 characters, 10 turns.* **Built** with these values as config (AECI-2490, `apps/agent/src/lib/chat-config.ts`).
 16. **Decided.** Signed-in users only.
 17. Does chat get a written exception to "reads are never rate-limited"? A per-user spend limit may be enough on its own. *Needed by Phase B.*
 
 ### Privacy and legal
 
 18. **Blocking for Phase B.** Do we keep transcripts? If so, for how long, and who can read them? *Default: keep for 30 days in Phase B with invitees told in advance. Decide Phase C separately.*
-19. Where do usage records go: PostHog LLM analytics, or D1? *Default: PostHog.*
+19. Where do usage records go: PostHog LLM analytics, or D1? *Default: PostHog.* **Built** as plain PostHog events with no chat text (AECI-2492, §6).
 20. The Privacy Policy needs text naming the AI processors (Anthropic, Cloudflare Workers AI) before Phase B. It also needs chat text added to what we collect, retention and deletion. This is a `decision` under `docs/LEGAL_IMPACT_REVIEW.md`.
 20a. **Decided.** Users accept terms for this feature, recorded once per account. Open: is it a new document, or a section of the Terms of Service? What does it say about answers that may be wrong?
 20b. The vendor-text screening job (§5a) has its own gates in Q53: the Privacy Policy names automated screening, and existing text needs advance notice. The EU and UK question goes back to counsel when the job is scheduled (ruling 29).

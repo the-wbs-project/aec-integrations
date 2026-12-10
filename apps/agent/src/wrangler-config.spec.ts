@@ -128,6 +128,25 @@ describe('wrangler.jsonc data bindings (AECI-2486)', () => {
   });
 });
 
+describe('wrangler.jsonc PostHog vars (AECI-2492)', () => {
+  it.each(BLOCKS)('$label sets the PostHog ingest host, not the management host', ({ vars }) => {
+    expect(vars['POSTHOG_HOST']).toBe('https://us.i.posthog.com');
+  });
+
+  it.each(BLOCKS)('$label sets a publishable phc_ project key', ({ vars }) => {
+    expect(vars['POSTHOG_PROJECT_KEY']).toMatch(/^phc_[A-Za-z0-9]+$/);
+  });
+
+  it.each(BLOCKS)(
+    '$label reports to the dev PostHog project while Phase A is internal',
+    ({ vars }) => {
+      // Ruling on PR #1785: Phase A is an internal tool, so even the production
+      // block reports to `aec-integrations-dev` (525793), not the production project.
+      expect(vars['POSTHOG_PROJECT_KEY']).toBe('phc_pY8FDQ9FNAmFUJFFd85jNKAAUCMvndUsyGMMV8TR97MD');
+    },
+  );
+});
+
 describe('wrangler.jsonc Algolia name matching (AECI-2489)', () => {
   it.each(BLOCKS)('$label matches names against the production products index', ({ vars }) => {
     // Guards: both blocks read the production database (AECI-2486), so a

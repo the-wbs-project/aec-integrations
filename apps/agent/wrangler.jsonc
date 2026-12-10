@@ -74,6 +74,12 @@
     // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
     "ACCESS_AUD": "cccc1e20ad7d9da26dd5a7fe67716b39102bc74e4eceb9eab66afb5786d7b632",
     "ACCESS_TEAM_DOMAIN": "the-wbs-project.cloudflareaccess.com",
+    // PostHog, for the per-question usage record and the gate record (AECI-2492,
+    // src/lib/posthog-capture.ts). The `phc_` key is PUBLISHABLE, a committed var
+    // as in apps/api and apps/web (AECI-640). Both blocks report to the dev
+    // project `aec-integrations-dev` (525793) while Phase A is internal.
+    "POSTHOG_HOST": "https://us.i.posthog.com",
+    "POSTHOG_PROJECT_KEY": "phc_pY8FDQ9FNAmFUJFFd85jNKAAUCMvndUsyGMMV8TR97MD",
     // AECI-2489: the Algolia index find_products matches typed names against.
     // Production, because this block reads the production database. The app
     // id and the search-only key are secrets (`ALGOLIA_APP_ID`,
@@ -150,6 +156,11 @@
         // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
         "ACCESS_AUD": "cccc1e20ad7d9da26dd5a7fe67716b39102bc74e4eceb9eab66afb5786d7b632",
         "ACCESS_TEAM_DOMAIN": "the-wbs-project.cloudflareaccess.com",
+        // PostHog (AECI-2492). The DEV project `aec-integrations-dev` (525793),
+        // like the default block. Ruling on PR #1785: Phase A is an internal tool,
+        // so this production block does not report to the production project.
+        "POSTHOG_HOST": "https://us.i.posthog.com",
+        "POSTHOG_PROJECT_KEY": "phc_pY8FDQ9FNAmFUJFFd85jNKAAUCMvndUsyGMMV8TR97MD",
         // AECI-2489: same index as the default block, for the same reason.
         "ALGOLIA_PRODUCTS_INDEX": "production_products",
         // AECI-74: overridden at deploy time via
