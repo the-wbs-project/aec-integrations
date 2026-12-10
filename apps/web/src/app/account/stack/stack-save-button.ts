@@ -52,7 +52,7 @@ import { StackSaveState } from './stack-save-state';
         #toggle
         aecButton
         type="button"
-        class="grow aria-pressed:bg-(--surface-on-brand-wash-hover)"
+        class="aria-pressed:bg-(--surface-on-brand-wash-hover)"
         [variant]="variant()"
         [attr.aria-pressed]="state.inStack() ? 'true' : 'false'"
         [attr.aria-busy]="state.busy() ? 'true' : null"
@@ -71,7 +71,6 @@ import { StackSaveState } from './stack-save-state';
              and with no script. nofollow: crawlers have no reason to follow it. -->
       <a
         aecButton
-        class="grow"
         [variant]="variant()"
         routerLink="/auth/login"
         [queryParams]="signInParams()"

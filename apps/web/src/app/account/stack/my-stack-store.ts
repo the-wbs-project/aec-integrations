@@ -201,6 +201,8 @@ export class MyStackStore {
    */
   async markNoticeSeen(): Promise<void> {
     if (this.noticeMarked) return;
+    // Already recorded: a notice reopened after a reload sends nothing again.
+    if (this.settings()?.notice_seen_at) return;
     this.noticeMarked = true;
     try {
       const res = await this.api.markStackNoticeSeen();
