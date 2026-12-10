@@ -3,6 +3,7 @@ import {
   Component,
   computed,
   inject,
+  input,
   linkedSignal,
   signal,
 } from '@angular/core';
@@ -51,11 +52,7 @@ let nextId = 0;
     @if (ready()) {
       <div data-testid="stack-totals">
         <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <p
-            [id]="stateId"
-            class="min-w-0 flex-[1_1_12rem] text-t-16 leading-snug font-semibold text-(--text-primary) max-sm:basis-full"
-            data-testid="stack-totals-state"
-          >
+          <p [id]="stateId" [class]="stateClass()" data-testid="stack-totals-state">
             @if (excluded()) {
               <ng-container i18n="@@myStack.totals.stateOut"
                 >Your stack is left out of vendor totals.</ng-container
@@ -68,10 +65,10 @@ let nextId = 0;
           </p>
           <button
             aecButton
-            variant="secondary"
+            [variant]="onBrand() ? 'on-brand-secondary' : 'secondary'"
             type="button"
             class="shrink-0"
-            [attr.aria-describedby]="stateId + ' ' + helpId"
+            [attr.aria-describedby]="showHelp() ? stateId + ' ' + helpId : stateId"
             [attr.aria-disabled]="saving() ? 'true' : null"
             (click)="toggle()"
             data-testid="stack-totals-button"
@@ -83,18 +80,21 @@ let nextId = 0;
             }
           </button>
         </div>
-        <p
-          [id]="helpId"
-          class="mt-2 max-w-prose text-sm leading-relaxed text-(--text-secondary)"
-          i18n="@@myStack.totals.help"
-        >
-          Vendors on a paid plan may see roughly how many accounts list each of their products. They
-          never see who. This applies from the next monthly total.
-        </p>
+        @if (showHelp()) {
+          <p
+            [id]="helpId"
+            class="mt-2 max-w-prose text-sm leading-relaxed text-(--text-secondary)"
+            i18n="@@myStack.totals.help"
+          >
+            Vendors on a paid plan may see roughly how many accounts list each of their products.
+            They never see who. This applies from the next monthly total.
+          </p>
+        }
         <!-- Always in the DOM, so a screen reader is watching it before the first
              press. Empty, it has no height. -->
         <p
-          class="text-sm font-semibold text-(--text-primary)"
+          class="text-sm font-semibold"
+          [class]="onBrand() ? 'text-(--text-on-brand)' : 'text-(--text-primary)'"
           [class.mt-2]="status() !== ''"
           role="status"
           aria-live="polite"
@@ -104,7 +104,8 @@ let nextId = 0;
         </p>
         @if (failed()) {
           <p
-            class="mt-2 text-sm font-semibold text-(--status-error)"
+            class="mt-2 text-sm font-semibold"
+            [class]="onBrand() ? 'text-(--text-on-brand)' : 'text-(--status-error)'"
             role="alert"
             data-testid="stack-totals-error"
             i18n="@@myStack.totals.failed"
@@ -120,6 +121,26 @@ export class StackTotalsControl {
   private readonly store = inject(MyStackStore);
   private readonly api = inject(AccountApi);
   private readonly analytics = inject(Analytics);
+
+  /**
+   * `on-brand` inside the product hero's first-save notice, on the Forest ground
+   * (AECI-2508, mock-up 1e): Bone text, the on-brand secondary button, the sentence at
+   * 14px. `default` on a white page.
+   */
+  readonly tone = input<'default' | 'on-brand'>('default');
+  /**
+   * The help text under the sentence. The first-save notice hides it: its own second
+   * sentence already says what vendors may see (mock-up 1e, `MY_STACK_SPEC.md` §6).
+   */
+  readonly showHelp = input(true);
+
+  protected readonly onBrand = computed(() => this.tone() === 'on-brand');
+
+  protected readonly stateClass = computed(
+    () =>
+      'min-w-0 flex-[1_1_12rem] leading-snug font-semibold max-sm:basis-full ' +
+      (this.onBrand() ? 'text-t-14 text-(--text-on-brand)' : 'text-t-16 text-(--text-primary)'),
+  );
 
   private readonly uid = nextId++;
   protected readonly stateId = `aec-stack-totals-state-${this.uid}`;

@@ -170,4 +170,19 @@ describe('AecSelect', () => {
     expect(btn.getAttribute('role')).toBe('combobox');
     expect(btn.getAttribute('aria-expanded')).toBe('false');
   });
+
+  // AECI-2508: "Add to a group" on the product hero's Forest ground.
+  it('on-brand with a hidden label: the label names the trigger for assistive tech only', () => {
+    const { el } = setup(null, OPTIONS, {
+      tone: 'on-brand',
+      labelHidden: true,
+      placeholder: 'Add to a group',
+    });
+    const label = el.querySelector('[id$="-label"]')!;
+    expect(label.className).toBe('sr-only');
+    const btn = trigger(el);
+    expect(btn.getAttribute('aria-labelledby')).toContain(label.id);
+    expect(btn.className).toContain('aec-btn-on-brand-secondary');
+    expect(btn.className).not.toContain('aec-field-control');
+  });
 });
