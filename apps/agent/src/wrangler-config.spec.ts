@@ -125,3 +125,21 @@ describe('wrangler.jsonc data bindings (AECI-2486)', () => {
     );
   });
 });
+
+describe('wrangler.jsonc PostHog vars (AECI-2492)', () => {
+  it.each(BLOCKS)('$label sets the PostHog ingest host, not the management host', ({ vars }) => {
+    expect(vars['POSTHOG_HOST']).toBe('https://us.i.posthog.com');
+  });
+
+  it.each(BLOCKS)('$label sets a publishable phc_ project key', ({ vars }) => {
+    expect(vars['POSTHOG_PROJECT_KEY']).toMatch(/^phc_[A-Za-z0-9]+$/);
+  });
+
+  it('reports the two tiers to different PostHog projects', () => {
+    // Same split as apps/api and apps/web: only a production block reports to
+    // the production project.
+    expect(config.vars?.['POSTHOG_PROJECT_KEY']).not.toBe(
+      config.env['production']?.vars?.['POSTHOG_PROJECT_KEY'],
+    );
+  });
+});

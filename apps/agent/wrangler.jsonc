@@ -74,6 +74,12 @@
     // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
     "ACCESS_AUD": "cccc1e20ad7d9da26dd5a7fe67716b39102bc74e4eceb9eab66afb5786d7b632",
     "ACCESS_TEAM_DOMAIN": "the-wbs-project.cloudflareaccess.com",
+    // PostHog, for the per-question usage record and the gate record (AECI-2492,
+    // src/lib/posthog-capture.ts). The `phc_` key is PUBLISHABLE, a committed var
+    // as in apps/api and apps/web (AECI-640). This tier reports to the dev project
+    // `aec-integrations-dev` (525793), like every non-production tier there.
+    "POSTHOG_HOST": "https://us.i.posthog.com",
+    "POSTHOG_PROJECT_KEY": "phc_pY8FDQ9FNAmFUJFFd85jNKAAUCMvndUsyGMMV8TR97MD",
     // AECI-74 convention: overridden at dev/deploy time via
     // `wrangler --var COMMIT_SHA:<sha> --var DEPLOYED_AT:<iso>`.
     "COMMIT_SHA": "unknown",
@@ -144,6 +150,11 @@
         // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
         "ACCESS_AUD": "cccc1e20ad7d9da26dd5a7fe67716b39102bc74e4eceb9eab66afb5786d7b632",
         "ACCESS_TEAM_DOMAIN": "the-wbs-project.cloudflareaccess.com",
+        // PostHog (AECI-2492). The production project `aec-integrations` (354071),
+        // the same split apps/api and apps/web use: only a production block
+        // reports there.
+        "POSTHOG_HOST": "https://us.i.posthog.com",
+        "POSTHOG_PROJECT_KEY": "phc_Ka6zXrunFnSKZS6jQTqG6GNQHKuya9RTMZzQvcY7reJ",
         // AECI-74: overridden at deploy time via
         // `wrangler --var COMMIT_SHA:<sha> --var DEPLOYED_AT:<iso>`.
         "COMMIT_SHA": "unknown",

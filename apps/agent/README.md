@@ -23,6 +23,9 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | Vendor-text rule | `src/lib/vendor-text.ts` | Every free-text field the lookups return, kept or dropped, and why. |
 | Retrieval corpus | `src/lib/corpus.ts` | One markdown document per published product, written to R2. No registered tool reads it in Phase A. |
 | Test chat page | `public/index.html` | Internal tool. Served by the Worker at `GET /`. |
+| Chat guard | `src/lib/chat-guard.ts`, `src/lib/gate.ts` | Input caps and the Clef-flash topic gate, in front of the agent mount (AECI-2490). |
+| Chat limits | `src/lib/chat-config.ts` | Every cap, gate threshold and price the guard uses. Nothing else holds one. |
+| Usage records | `src/lib/usage-record.ts`, `src/lib/usage-observer.ts` | One record per question from Flue's runtime events, sent to PostHog (AECI-2492). |
 
 The five tools the agent has:
 
@@ -124,7 +127,88 @@ Since AECI-2486, both blocks bind the **production** app database and API Worker
 
 It holds D1 read-only. It runs no migrations, and `wrangler.jsonc` deliberately declares no `migrations_dir`. The only thing it writes anywhere is the R2 corpus, which is a derived projection of rows promote already wrote and already audited. That is the same class as the Algolia index and `stats_cache`, both of which ADR 0022 exempts by name.
 
+It also sends usage and gate records to PostHog ("Usage records" below). Those are observability, the log class ADR 0022 exempts, not domain state.
+
 Do not "fix" this by adding an audit write. There is no batch to put it in, so an audit row here would have to be a separate non-atomic INSERT, which is the exact anti-pattern §26.1 exists to prevent. Operator identity is already captured: `requireAccess()` sets `c.get('operator')` and the reindex response echoes it.
+
+---
+
+## The guard in front of the agent
+
+`src/lib/chat-guard.ts` is Hono middleware on `POST /agents/catalog/:id`, registered after `requireAccess()` and before the mount (AECI-2490). It runs before Flue admits the message, so a refused message is never stored and never reaches Sonnet. Plan: `docs/design/catalog-chat-plan.md` §5.
+
+It checks, cheapest first:
+
+| Step | Refuses when | Calls Clef |
+| --- | --- | --- |
+| 1 | The message is a `signal` or carries attachments. A signal would otherwise skip the gate and still reach the model. | No |
+| 2 | The message is over the character cap. | No |
+| 3 | The conversation already holds the turn cap. Turns are the user messages in Flue's snapshot (`GET /:id`). | No |
+| 4 | Clef-flash scores it clearly off topic or clearly an instruction attack. | Yes |
+
+**Why middleware and not an agent hook.** In Flue 2.3.1 no hook can skip the model call. `useAgentStart` can only append or throw, and a throw lands after the message is already in the conversation's history, so Sonnet would read it next turn.
+
+**The gate** (`src/lib/gate.ts`) calls `@cf/cloudflare/clef-flash` through `env.AI.run()` with `{ gateway: { id: 'aeci-agent-spike' } }`, the same gateway as Sonnet. It asks three typed questions: `on_topic` and `instruction_attack` (yes/no probabilities) and `question_type` (one of seven kinds, recorded only). It blocks clear misses only. The uncertain middle goes on to Sonnet. If Clef errors, times out or answers in an unknown shape, the message goes on to Sonnet and the record says why.
+
+**Every number is config.** Caps, thresholds, the timeout and Clef's price are in `src/lib/chat-config.ts`. The thresholds are first guesses for the eval suite (AECI-2493) to tune.
+
+| Setting | Value |
+| --- | --- |
+| `maxMessageChars` | 500 |
+| `maxTurns` | 10 |
+| Block when on-topic is at or below | 0.05 |
+| Block when instruction attack is at or above | 0.95 |
+| Clef timeout | 4,000 ms |
+| Clef-flash price | $0.038 per million input tokens, output free (model page, 2026-12-10) |
+
+**What a refusal looks like.** Flue cannot add an assistant reply to a conversation without a model call. So a refusal is HTTP 422 in Flue's own error envelope: `{ error: { type: 'message_refused', message: '<polite text>', details, meta: { reason } } }`. The test page already prints a non-202 send as `422 message_refused: <polite text>`. Off-topic and attack refusals share one text, so a sender is not told which check fired.
+
+**Not verified live.** The Clef request and response shapes come from the model page and its JSON schemas. No call has been made from this code.
+
+## Usage records
+
+One record per question, with no chat text (AECI-2492). Plan: `docs/design/catalog-chat-plan.md` §6.
+
+Two PostHog events make one question's record. They are split because the guard and the agent run in different isolates.
+
+| Event | Sent from | Holds |
+| --- | --- | --- |
+| `chat_message_gated` | The guard, in the router Worker, via `ctx.waitUntil` | Gate scores and decision, cap results, message length, Clef tokens and cost, the `submission_id` Flue admitted it under. |
+| `chat_question_settled` | A Flue `observe()` subscriber, in the agent's Durable Object | Tokens in and out, cache reads and writes, cost, model calls, each lookup with its time, total latency, time to first token. |
+
+Join them on `submission_id`. A refused message has only the first. `conversation_id` on both is the id in the chat URL. Property lists: `docs/ANALYTICS.md` §4.
+
+**Where the numbers come from.** Each `turn` event's `response.usage` gives tokens and cost. Flue computes cost from its model catalog rates (`src/model.spec.ts` pins Sonnet 5.5's), so it is list price, not the gateway bill. Tool timings come from each `tool` event. Latency runs from the submission's first event to `submission_settled`. Time to first token runs to its first `text_delta`.
+
+**No text, by construction.** The record copies named numbers and codes only. It never copies a message, a text delta, a tool's arguments or result, or an error message. `src/lib/usage-record.spec.ts` asserts it.
+
+**A failed send never breaks an answer.** The send runs after the submission settles. Flue holds the subscriber's returned promise and hands it to the Durable Object's `waitUntil`. A failure is one `console.warn`. No `POSTHOG_PROJECT_KEY` means no send. The response body is always released.
+
+**PostHog projects.** The default (preview) block reports to the dev project. The production block reports to the production project, the split apps/api and apps/web use.
+
+### Reading cost in the eval suite
+
+`src/lib/usage-record.ts` is pure, so the eval suite (AECI-2493) can use it two ways.
+
+**In-process.** Register a collector with Flue's `observe()` in the eval file. Each settled question returns its record.
+
+```ts
+import { observe } from '@flue/runtime';
+import { createUsageCollector, rollUpConversation } from '../lib/usage-record';
+
+const collector = createUsageCollector();
+const records = [];
+observe((event) => {
+  const record = collector.push(event);
+  if (record) records.push(record);
+});
+// …run the conversation…
+const perConversation = rollUpConversation(records);
+```
+
+`record.costUsd.total` is the model cost of one question. `rollUpConversation(records, gateRecords)` adds up a conversation, with gate cost when gate records are passed. `runGate()` and `decideGate()` from `src/lib/gate.ts` score a message directly when the suite runs in-process and skips the guard.
+
+**Over HTTP.** The guard runs, but the records go to PostHog only. Query both events by `conversation_id` and join on `submission_id`. `buildUsageRecord(submissionId, events)` builds one record from a recorded event list.
 
 ---
 

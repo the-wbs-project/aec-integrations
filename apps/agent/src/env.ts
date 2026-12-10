@@ -49,6 +49,12 @@ export type Env = {
   /** Sonnet 5.5 effort level: `low`, `medium` or `high`. Absent or anything
    *  else → `low`. Read by `modelEffort()` in `src/model.ts`. */
   MODEL_EFFORT?: string;
+  /** PostHog ingest origin (`https://us.i.posthog.com`), never the management host. Read by
+   *  `src/lib/posthog-capture.ts` for the usage and gate records (AECI-2492). */
+  POSTHOG_HOST?: string;
+  /** Publishable `phc_` project token, a committed per-env var as in apps/api and apps/web.
+   *  Absent → no record is sent. Unit tests run without it. */
+  POSTHOG_PROJECT_KEY?: string;
   /** AECI-74: injected via `wrangler --var COMMIT_SHA:<sha>`; absent → "unknown". */
   COMMIT_SHA?: string;
   /** AECI-74: injected via `wrangler --var DEPLOYED_AT:<iso>`; absent → epoch. */
