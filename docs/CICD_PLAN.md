@@ -402,6 +402,9 @@ to skip themselves in the lite lane.
 >
 > `scripts/ci/boot-dev-bound.sh` boots and waits. Its 90 s wait is wall-clock seconds. The old
 > loop counted passes of up to 3 s each.
+> `lighthouse.yml` checks out the measured commit, which the demo promote gate can date from
+> before these helpers. It takes both from its own revision (`github.workflow_sha`) in a sparse
+> checkout at `.ci-helpers/`.
 >
 > **AECI-2027 (2026-11): the suite itself got smaller.** An audit cut redundant and misplaced
 > tests, from 1,083 tests to 838. The first sharded run on `main` (run `45148898743`) spent
