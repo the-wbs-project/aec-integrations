@@ -170,6 +170,20 @@ describe('VendorPlanPanel: the states', () => {
     expect(cta(f)).toBeNull();
   });
 
+  // AECI-2435 (Plans 1.8): the data a product holds is editable on every plan, but only
+  // a module or a platform carries a data list, so only its panel names it.
+  it('Free names the data it holds for a module or a platform, and only for one', () => {
+    const list = (f: ComponentFixture<VendorPlanPanel>) =>
+      el(f).querySelector('[data-testid="plan-free-list"]')?.textContent?.replace(/\s+/g, ' ') ??
+      '';
+    const plain = create(FREE);
+    expect(list(plain)).not.toContain('Edit the data it holds');
+    const family = create(FREE);
+    family.componentRef.setInput('holdsData', true);
+    family.detectChanges();
+    expect(list(family)).toContain('Edit the data it holds');
+  });
+
   it('Managed with no term says so rather than inventing a date', () => {
     expect(text(create(managedIn(null)))).toContain('with no end date on record');
   });

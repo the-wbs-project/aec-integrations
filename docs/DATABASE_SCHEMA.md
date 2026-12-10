@@ -5016,7 +5016,7 @@ Worker's.
 create table indexnow_queue (
   id integer primary key autoincrement,   -- the drain's delete handle and final sort key
   url text not null,                      -- ABSOLUTE public URL, e.g. https://www.aecintegrations.com/products/revit
-  queued_at text not null,                -- drives the 7-day staleness sweep; kept on conflict
+  queued_at text not null,                -- drives the 9-day staleness sweep; kept on conflict
   source text not null default 'promote', -- what appended it; 'promote' or, since AECI-944, 'vendor'
   priority integer not null default 4     -- tier 1 (most important) .. 4; AECI-1136, no CHECK
 );
@@ -5082,16 +5082,19 @@ served by `recrawl_submissions_url_submitted_at_idx`, and it binds one parameter
 deferred row is not sent, not deleted and not audited, and its causes stay (§9.6b). The first
 drain after the window sends it. A `refused` or `failed` row does not defer. The
 `aeci.indexnow.deferred` gauge and `job_runs.detail.deferred` count the held rows after each
-cron run (and the gauge after each recorded send, `trigger:runner`), and they are part of `pending`. The window equals `INDEXNOW_QUEUE_MAX_AGE_DAYS` on purpose.
-A row queued after an acceptance is younger than the window when it becomes sendable, so a
-deferred row cannot expire unsent. Change the two together.
+cron run (and the gauge after each recorded send, `trigger:runner`), and they are part of `pending`. The window is two days shorter than
+`INDEXNOW_QUEUE_MAX_AGE_DAYS` on purpose (AECI-2437). The hold runs from the accepted send's
+time, the expiry from `queued_at`, and the daily send starts at a different time each day. With
+equal windows a held row could be skipped by a send that started minutes before its hold ended,
+then swept unsent the next morning. The margin is `INDEXNOW_EXPIRY_MARGIN_DAYS` (2), and
+`indexnow-drain.spec.ts` replays that case.
 
 **Bounded by a staleness sweep, not by retention.** Rows older than
-`INDEXNOW_QUEUE_MAX_AGE_DAYS` (7) are dropped by the 00:05 cron, before the runner's 00:20 read. That is a
+`INDEXNOW_QUEUE_MAX_AGE_DAYS` (9, the 7-day hold plus 2) are dropped by the 00:05 cron, before the runner's 00:20 read. That is a
 containment rule rather than a freshness judgement: if IndexNow stays hostile the table
 would otherwise grow without limit, and by then the sitemap's `<lastmod>` has covered the URL
-for six days. Dropped rows are counted and emitted as `aeci.indexnow.expired` — non-zero is
-always a finding. With a daily drain, seven days is seven attempts. The §7.4 prune deliberately does not touch this table; the drain owns its
+for eight days. Dropped rows are counted and emitted as `aeci.indexnow.expired` — non-zero is
+always a finding. With a daily drain, nine days is nine attempts, or two after a 7-day hold. The §7.4 prune deliberately does not touch this table; the drain owns its
 own bound.
 
 **`audit_log`: the INSERTs are exempt, the DELETEs are not.** Appending is derived, log-class
@@ -5232,12 +5235,12 @@ no FK cannot be emptied by a D1 recreate cascade (`docs/migrations.md` §0).
 (`apps/api/src/lib/retention-prune.ts`, `ADMIN_PANEL_SPEC.md` §7.4).
 `apps/api/src/lib/retention-prune.spec.ts` asserts a real run leaves it untouched.
 
-**Growth bound.** The worst case is a 10,000-URL backlog refused every day for its 7-day queue
-life (`INDEXNOW_QUEUE_MAX_AGE_DAYS`). That writes 70,000 `recrawl_submissions` rows, plus one
+**Growth bound.** The worst case is a 10,000-URL backlog refused every day for its 9-day queue
+life (`INDEXNOW_QUEUE_MAX_AGE_DAYS`). That writes 90,000 `recrawl_submissions` rows, plus one
 `recrawl_submission_causes` copy per cause per row per attempt. A submission row is roughly 350
-bytes with its three indexes, and a cause row roughly 200 bytes with its two. So one such week
-with one cause per URL is about 40 MB. Both tables are kept forever by design, against D1's
-10 GB per-database limit. That is about 250 worst-case weeks, so watch the database size if
+bytes with its three indexes, and a cause row roughly 200 bytes with its two. So one such run of
+nine days with one cause per URL is about 50 MB. Both tables are kept forever by design, against D1's
+10 GB per-database limit. That is about 200 worst-case runs, so watch the database size if
 refusals ever persist.
 
 **Migration `0061`** is a plain `CREATE TABLE` plus three `CREATE INDEX`. It is not a recreate and
@@ -5319,7 +5322,7 @@ and never fails the write or the queue upsert. Statements chunk at
 **`recrawl_queue_causes` is deleted by** `sweepOrphanCauses(db, channel)`
 (`apps/api/src/lib/recrawl-causes.ts`), which removes every cause on a channel whose URL is no
 longer in that channel's queue. It runs in the same batch as each queue delete: the drain's
-success commit (after the deletes), its all-retired commit, its 7-day expiry, and the admin
+success commit (after the deletes), its all-retired commit, its 9-day expiry, and the admin
 worklist clear (`channel = 'gsc'`). It binds one parameter. A refused drain run does not sweep,
 because its URLs stay queued. A row deferred by the resend window (AECI-1130, §9.6) is not
 deleted, so its causes stay too.
@@ -6224,7 +6227,7 @@ spends the quota top-down, and leaves tier 4 unreached on a busy week. The failu
 "I did not get to it", which is visible on the screen, rather than "it never existed".
 
 **No age-based prune, and there must not be one.** `indexnow_queue` ages rows out after
-`INDEXNOW_QUEUE_MAX_AGE_DAYS` (7) because a missed ping is recoverable, since the sitemap covers
+`INDEXNOW_QUEUE_MAX_AGE_DAYS` (9) because a missed ping is recoverable, since the sitemap covers
 the URL anyway. Here an aged-out row is work silently discarded that nobody ever saw. Rows
 persist until a human clears them, or until the inspection run finds Google has recrawled the page
 since its last change (AECI-1236). That is evidence, not age. The screen displays age and nothing

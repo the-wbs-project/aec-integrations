@@ -78,7 +78,6 @@ export const ALLOWED_QUOTES: readonly AllowedQuote[] = [
   // how-ranking-works.md names the wheel.
   { text: 'The integrations wheel', reason: 'emphasis' },
   // editing-profile-and-products.md list lead-ins.
-  { text: 'On a product that is part of a platform', reason: 'emphasis' },
   { text: 'On the platform', reason: 'emphasis' },
   { text: 'On both', reason: 'emphasis' },
   { text: 'No line', reason: 'emphasis' },

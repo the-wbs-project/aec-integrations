@@ -60,7 +60,7 @@ export function planCardsCopy(locale: string): PlanCardsCopy {
         $localize`:@@app.docs.plans.managed.h1:"How teams use it", in your own words`,
         $localize`:@@app.docs.plans.managed.h2:The trades, audiences and phases you serve`,
         $localize`:@@app.docs.plans.managed.links:Links to your integrations page and API docs`,
-        $localize`:@@app.docs.plans.managed.h7:Search engines notified when you update a page`,
+        $localize`:@@app.docs.plans.managed.notice:Search engines notified after you update a page, in a daily send`,
       ],
     },
   };

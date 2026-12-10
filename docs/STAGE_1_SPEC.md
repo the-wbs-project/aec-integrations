@@ -420,7 +420,7 @@ Same layout pattern for all four (trades became the fourth facet in AECI-544 —
    - Would recommend (yes/no/maybe)
    - Beside the submit button, one line: "By submitting a review, you agree to our Review Guidelines and Terms of Service." Both names link to the documents and open in a new tab. There is no tick box (AECI-2330, ruling 77).
 6. Submit → review saved with `status='pending'`
-7. Confirmation: "Thanks — your review will appear once moderated (usually within 24 hours)"
+7. Confirmation: "Thanks — your review will appear once moderated" *(AECI-2434 dropped the "usually within 24 hours" promise. No page states a moderation time.)*
 
 **Moderation queue:** admin reviews submission, approves/rejects. No public visibility until approved.
 
@@ -1503,7 +1503,7 @@ This runs as part of the single write-event pipeline described in Section 20.5. 
 >   | 3 | A new pair page, a newly published trade page, or a material change to a vendor page | `pair.created`, `trade.published`, `vendor.updated` |
 >   | 4 | A change to an existing pair page, or any minor edit | `pair.updated`, `product.minor`, `vendor.minor` |
 >
-> - **Nothing ages a Google row out, and nothing must.** `indexnow_queue` drops rows past `INDEXNOW_QUEUE_MAX_AGE_DAYS` (7) because a missed ping is recoverable from the sitemap. A row silently dropped from the Google worklist is work no human ever saw. There is no staleness sweep here and there must not be one.
+> - **Nothing ages a Google row out, and nothing must.** `indexnow_queue` drops rows past `INDEXNOW_QUEUE_MAX_AGE_DAYS` (9) because a missed ping is recoverable from the sitemap. A row silently dropped from the Google worklist is work no human ever saw. There is no staleness sweep here and there must not be one.
 > - **Both queues gate on `INDEXNOW_KEY` AND `PUBLIC_SITE_URL`.** That reuse looks wrong for a table with nothing to do with IndexNow and is deliberate. The API Worker has no `ALLOW_INDEXING` var, that one lives on the SSR Worker, and `INDEXNOW_KEY` is provisioned only where `ALLOW_INDEXING="true"`. It is therefore the only available "this environment is public and indexable" signal inside this Worker. A second var expressing the same fact would mean five more wrangler blocks to keep in step.
 >
 > **The operator surface is `/admin/reindex`** (AECI-946, `ADMIN_PANEL_SPEC.md` §5.11), an Operations-group screen with a nav badge, over `GET /api/admin/reindex` and `DELETE /api/admin/reindex/:id`. Done **deletes** the row rather than flagging it, so an empty screen means genuinely nothing is pending. That delete emits one `audit_log` row, `action='reindex.cleared'`, in the same `db.batch`, attributed to the admin. See §26.1 for why the scheduled-deletion summary-row allowance does not reach it. Since AECI-1185 Done asks whether the operator requested indexing, and the DELETE requires `?outcome=requested|not_requested`. A `requested` clear also writes one `gsc_manual` row to `recrawl_submissions` with the row's causes, in the same batch, and the audit row carries `metadata.outcome` and `metadata.batchId`. A `not_requested` clear writes no submission row. Either is the operator's account of what they did, never evidence that Google indexed the page.
@@ -1584,12 +1584,13 @@ This runs as part of the single write-event pipeline described in Section 20.5. 
 >   promote that moves an existing product between categories queues no facet page; the sitemap covers it.
 > - **A URL IndexNow accepted in the last `INDEXNOW_RESEND_MIN_DAYS` (7) days is deferred, not sent.** It stays
 >   queued with its causes and goes out on the first drain after the window. The `aeci.indexnow.deferred`
->   gauge counts what is held.
+>   gauge counts what is held. The expiry is two days longer than the hold (AECI-2437), so a held
+>   row gets at least one daily send after its hold ends before the sweep can drop it.
 >
 > **The evidence that it is fixed is `aeci.indexnow.submit{outcome:ok}` going non-zero in
 > production** (`source:cron` until AECI-1476, `source:runner` since), not this paragraph. Three secondary guards ship with it: a bounded retry with backoff in the
 > transport, gated since AECI-833 so it fires on an isolated fault and never on a bare rate limit
-> (`isRetryableStatus`, `apps/api/src/lib/indexnow.ts`), a seven-day staleness sweep so a prolonged outage
+> (`isRetryableStatus`, `apps/api/src/lib/indexnow.ts`), a staleness sweep (nine days since AECI-2437) so a prolonged outage
 > cannot grow the table without limit, and a PostHog alert on a sustained failure ratio — the check whose absence let this run silent
 > for at least three days (`docs/OBSERVABILITY.md`, `docs/runbooks/alerts.md`).
 >
@@ -1620,7 +1621,7 @@ This runs as part of the single write-event pipeline described in Section 20.5. 
 
 > **The send moved to a GitHub Actions runner (AECI-1476, 2026-10-27).** From the API Worker, IndexNow refused the one daily request with HTTP 429 on most days. A one-shot probe from a GitHub-hosted runner (run 40286642092) got a 200 the same UTC day. Cloudflare Worker egress IPs are shared with every other Worker, so the limit was not ours. Only the outbound POST moved. The Worker keeps every decision and every ledger write. ADR 0025's 2026-10-27 amendment is the record.
 >
-> - **00:05 UTC, the cron** (`indexnow-drain`, `runIndexNowHousekeeping`). It expires rows past the seven-day window and emits the `pending` and `deferred` gauges and the `aeci.indexnow.drain` heartbeat. It never reads a drain set and never calls IndexNow.
+> - **00:05 UTC, the cron** (`indexnow-drain`, `runIndexNowHousekeeping`). It expires rows past the nine-day window and emits the `pending` and `deferred` gauges and the `aeci.indexnow.drain` heartbeat. It never reads a drain set and never calls IndexNow.
 > - **00:20 UTC, the runner** (`.github/workflows/indexnow-send.yml`, `apps/api/scripts/indexnow-runner.ts`). It calls `POST /api/internal/indexnow/batch`, which reads the drain set exactly as before: `priority ASC, queued_at ASC, id ASC`, up to 10,000 in keyset pages, resend window applied, retired slugs filtered last. Retired rows are consumed there, delete plus an `indexnow.drained` audit row with `reason: 'retired'`, in one batch. The route mints the `batchId` and returns the URLs, their queue ids and the public host, key and key location. The runner sends them in one `callIndexNow` request and posts the status to `POST /api/internal/indexnow/batch/:batchId/result`.
 > - **The result route** is idempotent on `batchId`: if any `recrawl_submissions` row carries it, or its `indexnow-send` `job_runs` row exists, it writes nothing. It re-reads the posted ids from `indexnow_queue` and ignores any no longer there, so the tiers come from the rows. On a 2xx it writes the log rows, the cause copy, the delete, the orphan sweep and the audit row in one `db.batch`. On a refusal it writes the log rows in a best-effort batch of their own and deletes nothing. With `attempts: 0` it logs nothing. Every non-replayed result then writes one `job_runs` row, job `indexnow-send`, whose `detail` names the `batchId`, outcome, status, attempts and counts, and the reason on a refusal. That row is the durable record of a refused batch, which has no audit row (ruling 2026-10-27). A failed `job_runs` write changes neither the response nor the ledger.
 > - **Auth.** Both routes take `Authorization: Bearer <INDEXNOW_RUNNER_TOKEN>`, a production-only Worker secret pushed by `promote-to-prod.yml`. They are not rate-limited (`docs/waf-rate-limits.md` §6.2). Staging and demo have no `INDEXNOW_KEY`, so the batch route answers `{ skipped: 'no_creds' }`. Contracts: `API_CONTRACTS.md` §6.12a.
@@ -2315,7 +2316,7 @@ Use `logBatchToPosthog` (`apps/api/src/posthog.ts`) for any caller with N relate
 
 ## 27. Legal Document Lifecycle
 
-Legal pages (Terms, Privacy, Review Guidelines, Listing Accuracy Policy, and since AECI-1359/1360 the Vendor Terms and the Managed Plan Agreement from `docs/VENDOR_SIGNUP_PROCESS.md` §4) require version control, editorial review, and counsel approval. Source of truth is the repo; Linear orchestrates the editorial workflow. The accessibility statement at `/accessibility` is a public promise too, but it is not versioned. It is built and hidden until AECI-1687 (§27.6). The copyright notice log the Terms promise is `/admin/dmca` (AECI-1665), and the operator steps are in `docs/runbooks/legal.md` "Copyright notice or counter-notice".
+Legal pages (Terms, Privacy, Review Guidelines, Listing Accuracy Policy, and since AECI-1359/1360 the Vendor Terms and the Managed Plan Agreement from `docs/VENDOR_SIGNUP_PROCESS.md` §4) require version control and editorial review. Counsel approval was required until ruling 95 (AECI-2461, 2026-12-09): Chris and Bill waived attorney sign-off for all six documents before launch, to be revisited once the product has revenue. Source of truth is the repo; Linear orchestrates the editorial workflow. The accessibility statement at `/accessibility` is a public promise too, but it is not versioned. It is built and hidden until AECI-1687 (§27.6). The copyright notice log the Terms promise is `/admin/dmca` (AECI-1665), and the operator steps are in `docs/runbooks/legal.md` "Copyright notice or counter-notice".
 
 ### 27.1 Source of truth
 
@@ -2355,8 +2356,8 @@ The site renders the current versions on `/legal/*` routes, and each superseded,
 1. **Proposed change** — Chris or Bill identifies needed update (regulatory change, terminology fix, new feature requiring policy update). Since 2026-10-29 a feature's need is surfaced by the `Legal impact` verdict every plan and PR carries (`docs/LEGAL_IMPACT_REVIEW.md`): a `text` verdict is this step, and a `decision` verdict waits for Chris before the feature is built.
 2. **Linear issue created** — describes the change rationale, scope, urgency
 3. **Branch + PR** — proposed text changes committed to a branch, PR opened linking the Linear issue
-4. **Counsel review** — counsel reviews the PR (or the rendered page on staging); their approval is captured in the Linear issue
-5. **Frontmatter updated** — `version` bumped, `effective_date` set, `counsel_approved_by` and `counsel_approved_on` filled in. Where Chris waives the final attorney read for one document, both fields say so plainly and claim no approval (the Listing Accuracy Policy, ruling 73, AECI-2315; the Review Guidelines, ruling 78, AECI-2330). On a bump, the superseded text is archived and the change history updated in the same PR (§27.3)
+4. **Owner review** — Chris rules on the wording, and the ruling is recorded in `docs/LEGAL_COUNSEL_RECORD.md` and the Linear issue. Counsel reads a change only when Chris asks for it. Since ruling 95 (AECI-2461, 2026-12-09) no attorney sign-off is needed before an effective date
+5. **Frontmatter updated** — `version` bumped, `effective_date` set, `counsel_approved_by` and `counsel_approved_on` filled in. Where the final attorney read is waived, both fields say so plainly and claim no approval (the Listing Accuracy Policy, ruling 73, AECI-2315; the Review Guidelines, ruling 78, AECI-2330; all six documents since ruling 95, AECI-2461). On a bump, the superseded text is archived and the change history updated in the same PR (§27.3)
 6. **PR merged** — new version goes live on next deploy
 7. **Linear issue closed** — completed with link to the merged PR and effective date
 

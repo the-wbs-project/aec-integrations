@@ -654,8 +654,9 @@ test user must be `test@thewbsproject.com` (an admin account in the shared Supab
 and its `role='admin'` D1 profile must exist — seeded automatically by `dev:bound` →
 `db:seed:local` (`apps/api/seed/auth-fixtures.sql`, keyed to that account's Supabase user
 id; update both together if the account is recreated). Env is
-read from `process.env`; locally `playwright.config.ts` hydrates the four `SUPABASE_*` keys
-from `apps/web/.dev.vars`, and in CI they come from the Playwright step `env:` in
+read from `process.env`; locally the Conductor keychain sets the test-user keys
+(AECI-2064, `local-dev.md` §9) and `playwright.config.ts` fills any still-empty
+`SUPABASE_*` key from `apps/web/.dev.vars`, and in CI they come from the Playwright step `env:` in
 `deploy.yml` (warn-and-skip when the secrets are absent). Remaining manual step to activate
 it in CI: set the `SUPABASE_TEST_USER_EMAIL` / `SUPABASE_TEST_USER_PASSWORD` GH secrets.
 
@@ -701,6 +702,13 @@ The pure decisions live in `apps/web/e2e/outside-hosts.ts` and are pinned by
 `outside-hosts.unit.spec.ts`, which runs in the plain Vitest lane. One mode is not guarded: Playwright's reuse-context
 mode (`PW_TEST_REUSE_CONTEXT`, used by the VS Code extension) builds its context without
 `browser.newContext()`. CI and `pnpm test:e2e` never use it.
+
+The fixture also keeps every axe scan (AECI-1682). It wraps `AxeBuilder.prototype.analyze` once per
+worker and attaches each test's scans as `axe-scans`. The wrapper returns axe's results unchanged, so
+specs keep calling `new AxeBuilder({ page }).analyze()` as before. It also attaches
+`page-navigations`, the path and query of every main-frame document the test's pages committed. The
+nightly summary uses it to say whether a test reached its route. CI's shards add
+`e2e/axe-summary-reporter.ts`, whose output feeds the dated record (§8.5).
 
 ### 7.7 Cross-browser & real-device — none
 
@@ -902,16 +910,16 @@ anywhere else in `e2e-a11y/`, or a call without a literal `'AECI-<n>'`, fails `p
 (`scripts/a11y-known-failures.test.mjs`).
 
 **The summary.** `e2e-a11y/summary-reporter.ts` writes `apps/web/a11y-nightly-summary.json` after every
-run. CI keeps it as an artifact for 30 days. The alert reads it to name the failing surfaces, and
-AECI-1682 will read it for the dated record.
+run. CI keeps it as an artifact for 30 days, named `a11y-nightly-summary-<attempt>`. The alert reads
+it to name the failing surfaces, and `axe-record.yml` reads it into the dated record (§8.5).
 
 | Field | Meaning |
 |---|---|
 | `schemaVersion` | `1`. Changes only when a field changes meaning or goes away |
 | `generatedAt`, `commitSha`, `trigger`, `runUrl` | When, which commit, `nightly` or `manual`, and the Actions run |
 | `status` | Playwright's overall result |
-| `totals` | `passed`, `failed`, `skipped`, `expectedFailures` |
-| `tests[]` | `title`, `surfaceId`, `route`, `outcome`, and `knownFailure` (the issue ID or `null`) |
+| `totals` | `passed`, `failed`, `skipped`, `notRun`, `expectedFailures` |
+| `tests[]` | `title`, `surfaceId`, `route`, `outcome`, `reached` and `knownFailure` (the issue ID or `null`). `outcome` `skipped` means the test skipped itself; `not-run` means the run ended before it started. `reached` is `true` only when the test's last attempt committed a document at its route (§7.6a), so a test that failed while minting a session, or was redirected, is `false` |
 | `axe.violationsByImpact` | `null` until AECI-1876 adds the axe sweep |
 
 **Adding a check.** Write a new spec in `e2e-a11y/` that loops over `SURFACES`. Add the
@@ -919,6 +927,57 @@ AECI-1682 will read it for the dated record.
 surface. Mint sessions with `personaCredentials()` and skip the same way. Add a surface to `surfaces.ts`,
 never to a spec. When you change the manifest, change the manual checklist §1 with it.
 `apps/web/e2e-a11y/README.md` is the short version.
+
+### 8.5 The dated axe-run record (AECI-1682)
+
+Counsel (Q40) asked for dated records of every axe run. Actions artifacts expire after 7 to 30 days, so
+`.github/workflows/axe-record.yml` keeps one JSON line per run attempt in `axe-run-records.jsonl` on the
+**`axe-records` branch**. Git history is the date record. Never edit or rewrite that branch.
+
+**What is recorded.** Every attempt of every `deploy` run (pull request and post-merge, fork PRs
+included) and every `a11y-nightly` run (schedule and manual) in which axe started. A run whose axe job
+was skipped (docs-only, the lite lane, the nightly's quiet-main skip) writes nothing. A cancelled run
+that started axe is recorded with outcome `cancelled`. A rerun adds its own line, so a red first
+attempt stays on record after a green rerun.
+
+**How.** The recorder runs on `workflow_run` completion, from `main`, with `contents: write` and
+`actions: read`. It reads the measured attempt's jobs list and summary artifacts, runs
+`scripts/axe-run-record.mjs record`, and pushes to `axe-records` with a fetch-and-retry loop. It
+fetches only artifact names that match a strict pattern. No match is normal. Any listing or download
+error fails the job before a line is written, so re-running the recorder records the attempt in full. It has
+no concurrency group, because GitHub cancels an older pending job in a group and that would drop a
+record. A push that fails ten times turns the job red.
+
+**Where the e2e detail comes from.** `apps/web/e2e/fixtures.ts` wraps `AxeBuilder.prototype.analyze`
+and attaches each test's scans (`e2e/axe-capture.ts`). `e2e/axe-summary-reporter.ts` writes
+`apps/web/e2e-axe-summary.json` per shard, uploaded as `e2e-axe-<attempt>-<shard>`. A "re-run failed
+jobs" attempt uploads only the shards it re-ran. The jobs API gives each job the attempt it ran in, so
+the recorder takes each shard's summary from exactly that attempt. A re-run shard that died before
+uploading is listed in `coverage.missing`, never covered by its older upload. A scan records what axe returned, not what the spec asserted. A spec
+that tolerates a violation still shows it.
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion` | `1`. Changes only when a field changes meaning or goes away |
+| `recordedAt` | When the line was written |
+| `source` | `deploy-e2e` or `a11y-nightly` |
+| `runId`, `runAttempt`, `runUrl` | The measured run; `runUrl` links the attempt. The pair is the line's identity |
+| `event`, `branch` | The run's event and head branch |
+| `commitSha` | The commit the run tested, from the summaries. On a pull request that is GitHub's merge commit, not the PR head. `null` when no summary arrived or shards disagree |
+| `headSha` | The run's `head_sha`: the PR head on a pull request |
+| `pullRequests`, `headRepository` | PR numbers (empty for a fork PR) and the head repository |
+| `outcome` | `passed`, `failed` or `cancelled`, from the job that gates the axe result |
+| `coverage` | `runnerJobs` that ran axe, `summaries` read, and `missing`: the runner jobs with no summary from the attempt they ran in (shard numbers; `""` is the nightly suite) |
+| `urlsChecked` | Every URL axe scanned (deploy), or every route a nightly test reached by `reached: true` |
+| `urlsNotChecked` | Nightly only: `{ url, reason }`, reason `skipped`, `not-run` or `not-reached` (the test ran but never committed the route). `null` for deploy |
+| `tests` | Deploy: `{ withAxe }`. Nightly: the summary's `totals` |
+| `axe.scans` | Deploy: scans run, CI retries included. Nightly: `null` |
+| `axe.violationsByImpact` | Deploy: summed over every scan. Nightly: copied from the summary, `null` until AECI-1876 |
+| `axe.violations` | Deploy: one entry per rule per scan with `url`, `ruleId`, `impact`, `nodes`, `test`, `retry`, `testStatus`. Nightly: `null` |
+
+To read the record: `git fetch origin axe-records` and then
+`git show origin/axe-records:axe-run-records.jsonl`. `docs/runbooks/legal.md` "Accessibility demand
+letter" step 4 is the legal reader.
 
 ---
 

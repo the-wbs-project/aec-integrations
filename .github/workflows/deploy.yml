@@ -810,8 +810,9 @@ jobs:
             echo "::warning::SUPABASE_VENDOR_TEST_USER_EMAIL/PASSWORD not set — vendor-dashboard.spec.ts (AECI-522) will skip its authed vendor-portal checks."
           fi
           # `--reporter` replaces the config's CI reporters: `github` for the
-          # annotations, `blob` for `e2e-report` to merge into one HTML report.
-          pnpm --filter @aeci/web exec playwright test --shard=${{ matrix.shard }}/4 --reporter=github,blob
+          # annotations, `blob` for `e2e-report` to merge into one HTML report,
+          # and the axe summary for the dated axe-run record (AECI-1682).
+          pnpm --filter @aeci/web exec playwright test --shard=${{ matrix.shard }}/4 --reporter=github,blob,./e2e/axe-summary-reporter.ts
       # Edge-cache assertions against the same server. It needs a running server
       # and takes about 2 seconds, so it runs on shard 1 only. `!cancelled()` so it
       # still runs (and reports) even if the e2e step above failed.
@@ -824,6 +825,19 @@ jobs:
         with:
           name: blob-e2e-${{ matrix.shard }}
           path: apps/web/blob-report
+          retention-days: 7
+          if-no-files-found: warn
+      # AECI-1682: every axe scan this shard ran, with its URL and violations.
+      # axe-record.yml reads it when the run completes, so 7 days is plenty; the
+      # durable copy is the line it writes to the `axe-records` branch. The
+      # attempt is in the name: a "re-run failed jobs" attempt uploads only the
+      # shards it re-ran, and the recorder takes each shard's latest attempt.
+      - name: Upload the axe summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: e2e-axe-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: apps/web/e2e-axe-summary.json
           retention-days: 7
           if-no-files-found: warn
       # AECI-64 — the internal-link-graph crawler writes its reachability

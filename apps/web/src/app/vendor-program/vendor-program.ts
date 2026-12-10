@@ -314,9 +314,11 @@ const EXAMPLE_UPDATED_AT_KEY = makeStateKey<string>('aeci.vendor-program.example
               </div>
               <ul [class]="benefitList" role="list">
                 <li aec-vendor-program-benefit [benefitTitle]="freeTitles.details">
-                  <ng-container i18n="@@vendorProgram.free.details.body">
+                  <ng-container i18n="@@vendorProgram.free.details.bodyData">
                     Buyers read a page your team wrote, marked "Vendor maintained" with the date you
-                    last checked it. Keep the description, website, logo and categories current.
+                    last checked it. Keep the description, website, logo and categories current. On
+                    a product that is part of a platform, and on the platform itself, keep the data
+                    it holds current too.
                     <a
                       routerLink="/docs/vendors/checklists"
                       target="_blank"
@@ -710,7 +712,8 @@ export class VendorProgramPage {
   /**
    * The FAQ's "What does Managed cost?" answer (E8.2, 2026-10-19): both prices from the
    * shared constants, monthly with no commitment, annual renewal and the 14-day refund.
-   * It ends with the card line (AECI-1396): by card through Stripe, from the Billing tab.
+   * It ends with the card line (AECI-1396), hedged as Plans 1.8 hedges it (AECI-2435):
+   * by card on the Billing tab where card payment is open for the company, else contact us.
    */
   protected readonly costAnswer = managedCostAnswer(inject(LOCALE_ID));
   /**

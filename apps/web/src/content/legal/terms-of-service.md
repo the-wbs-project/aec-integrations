@@ -2,13 +2,13 @@
 title: Terms of Service
 version: 1.1
 effective_date:
-last_updated: December 4, 2026
-counsel_approved_by: pending sign-off
-counsel_approved_on: pending sign-off
+last_updated: December 9, 2026
+counsel_approved_by: not approved; final attorney read waived by Chris Walton and Bill (ruling 95)
+counsel_approved_on: not approved; waived December 9, 2026
 linear_issue: AECI-308
 ---
 
-> **Draft, pending legal review.** This document is a draft and is not yet in force. The version approved by counsel takes effect on its published effective date.
+> **Draft.** This document is a draft and is not yet in force. It takes effect on its published effective date.
 
 These terms govern your use of AEC Integrations (the "service"), an independent directory and review platform for software integrations used in the architecture, engineering, and construction (AEC) industry. The service is operated by The WBS Project, Inc., a Delaware corporation with its notice address at 315 SE Saint Lucie Blvd, Stuart, FL 34996, USA (the "operator", "we", "us"). By accessing or using the service you agree to these terms. If you do not agree, do not use the service. The service is for professional use. You must be at least 18 years old to create an account or submit content. If you claim a company, the [Vendor Terms](/legal/vendor-terms) also apply, and the [Managed Plan Agreement](/legal/managed-plan-agreement) where you hold subscriptions. Where those documents and these terms directly conflict on the same subject, they take precedence for vendor matters, as the General terms section of each of those documents says. The [Listing Accuracy Policy](/legal/listing-accuracy) and the [Review Guidelines](/legal/review-guidelines) are part of these terms. These terms, and the two policies, apply only to people who use the service and to companies that have claimed a listing. Nothing in them imposes any obligation on, or limits the rights of, anyone who has not accepted them. Our [Privacy Policy](/legal/privacy) explains how we handle personal data.
 

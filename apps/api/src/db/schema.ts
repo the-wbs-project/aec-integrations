@@ -5980,7 +5980,7 @@ export const recrawlSubmissions = sqliteTable(
  * keeps the first row's id, and a cause written for a URL that was already queued
  * must still attach. When the drain sends a URL it copies its causes into
  * `recrawl_submission_causes` in the same batch, then sweeps every cause whose
- * URL is no longer queued (the orphan sweep). The 7-day expiry, the all-retired
+ * URL is no longer queued (the orphan sweep). The 9-day expiry, the all-retired
  * path and the admin worklist clear run the same sweep.
  *
  * Ordinary ADR 0022 derived log class: its rows are reconstructable intent, never

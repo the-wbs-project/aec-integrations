@@ -1212,7 +1212,8 @@ export function sendVendorReviewPublishedEmail(
  *     (top right on a phone, inside the menu), or `/vendor` as an inline link. Sign in stays the one button.
  *  2. **What Free includes**, from `STAGE_2_PAID_TIERS_SPEC.md` §13.3.
  *  3. **How Managed works:** licenses on the company's billing account, one per
- *     product, bought later from Billing. It names no price.
+ *     product, put on a product later by an owner seat from Billing (AECI-2435: a
+ *     member seat cannot open Billing). It names no price.
  *
  * It names the vendor (the company the seat belongs to, even when the claim named a
  * product). It has no "attestations" line. Confirming data flows is on every plan
@@ -1254,7 +1255,7 @@ export function sendClaimApprovedEmail(
 
   // Block 3: how Managed works. It names no price.
   const managed =
-    "Managed adds more to each product. It is sold as subscriptions on your company's billing account, and each subscription goes on one product. You can subscribe a product later from Billing in your vendor portal.";
+    "Managed adds more to each product. It is sold as subscriptions on your company's billing account, and each subscription goes on one product. An owner seat can put a subscription on a product later, from Billing in the vendor portal.";
 
   const accountStatus =
     'A vendor account means this company can manage its AEC Integrations profile. It does not verify product quality or integration accuracy, and payment never changes the order in which products are listed or returned in search.';
