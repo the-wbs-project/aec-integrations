@@ -8,6 +8,21 @@ function caller(stub: ReturnType<typeof makeApiStub>) {
 }
 
 describe('get_vendor', () => {
+  it('leaves vendor-written text out of the payload (AECI-2487)', async () => {
+    // Guards: the wiring. `src/lib/vendor-text.spec.ts` owns the field list.
+    const stub = makeApiStub(() => ({
+      status: 200,
+      body: {
+        slug: 'acme',
+        company_name: 'Acme Software',
+        description: 'vendor text',
+        headquarters: 'vendor text',
+      },
+    }));
+    const out = await getVendor(caller(stub), { slug: 'acme' });
+    expect(out).toEqual({ found: true, vendor: { slug: 'acme', company_name: 'Acme Software' } });
+  });
+
   it('calls the public vendor endpoint and returns its payload', async () => {
     const stub = makeApiStub(() => ({
       status: 200,

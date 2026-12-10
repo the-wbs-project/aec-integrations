@@ -18,7 +18,11 @@ import type { Env } from './env';
 
 const ENV = { TOOL_TOKEN: 'secret' } as Env;
 
-const AGENT_PATHS = ['/agents/catalog/conversation-1', '/agents/catalog-claude/conversation-1'];
+/** The one agent mount (AECI-2485 retired the Workers AI mount). */
+const AGENT_PATHS = ['/agents/catalog/conversation-1'];
+
+/** The spike's second mount. It must not answer, even with a credential. */
+const RETIRED_AGENT_PATH = '/agents/catalog-claude/conversation-1';
 
 describe('the app gate', () => {
   it.each(AGENT_PATHS)('403s %s with no credential', async (path) => {
@@ -75,9 +79,9 @@ describe('the app gate', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/html');
     const html = await res.text();
-    // The page is only useful if it addresses BOTH mounts; a silently
-    // single-model page would make the spike's comparison impossible.
-    expect(html).toContain('/agents/catalog-claude');
+    // The page addresses the one mount and nothing else.
+    expect(html).toContain("'/agents/catalog'");
+    expect(html).not.toContain('/agents/catalog-claude');
     expect(html).toContain('view=updates');
   });
 
@@ -94,5 +98,16 @@ describe('the app gate', () => {
       const res = await app.request(path, { headers: { Authorization: 'Bearer secret' } }, ENV);
       expect(res.status).not.toBe(403);
     }
+  });
+
+  it('no longer mounts the retired second agent path', async () => {
+    // Guards: AECI-2485 mount map. With a valid credential the request clears
+    // the gate, so a 404 here means no router is mounted at that path.
+    const res = await app.request(
+      RETIRED_AGENT_PATH,
+      { headers: { Authorization: 'Bearer secret' } },
+      ENV,
+    );
+    expect(res.status).toBe(404);
   });
 });

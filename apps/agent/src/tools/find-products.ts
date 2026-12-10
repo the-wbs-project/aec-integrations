@@ -129,9 +129,9 @@ export const findProductsTool = (db: D1Database) =>
   defineTool({
     name: 'find_products',
     description:
-      'Find AEC software products in the AECi catalog by name substring, category slug, trade slug, ' +
-      'product role (application, connector or hybrid), and whether the product publishes API ' +
-      'documentation. Every filter is optional; with none, it returns the first products by name. ' +
+      'Find AEC software products in the AECi catalog by name substring, category slug, trade slug ' +
+      'and product role (application, connector or hybrid). Every filter is optional; with none, ' +
+      'it returns the first products by name. ' +
       'Returns a short row per product — slug, name, primary vendor name and product role — not the ' +
       `full record. Use get_product with a returned slug for detail. At most ${MAX_ROWS} rows.`,
     input: FindProductsInput,

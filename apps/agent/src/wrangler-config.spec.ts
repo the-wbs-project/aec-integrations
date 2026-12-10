@@ -19,9 +19,25 @@ const RAW = readFileSync(join(__dirname, '..', 'wrangler.jsonc'), 'utf8');
 
 type Vars = Record<string, string | undefined>;
 
+type Migration = { tag: string; new_sqlite_classes?: string[]; deleted_classes?: string[] };
+
+type D1Binding = { binding: string; database_name: string; database_id: string; remote?: boolean };
+
+type ServiceBinding = { binding: string; service: string; remote?: boolean };
+
+type Block = {
+  vars?: Vars;
+  d1_databases?: D1Binding[];
+  services?: ServiceBinding[];
+  migrations_dir?: string;
+};
+
 /** Strip whole-line `//` comments and trailing commas. Sound only while no
  *  comment shares a line with code, which the first test asserts. */
-function parseWrangler(): { vars?: Vars; env: Record<string, { vars?: Vars }> } {
+function parseWrangler(): Block & {
+  migrations?: Migration[];
+  env: Record<string, Block>;
+} {
   const stripped = RAW.split('\n')
     .filter((line) => !line.trim().startsWith('//'))
     .join('\n')
@@ -31,9 +47,13 @@ function parseWrangler(): { vars?: Vars; env: Record<string, { vars?: Vars }> } 
 
 const config = parseWrangler();
 
-const BLOCKS: { label: string; vars: Vars }[] = [
-  { label: 'base (preview)', vars: config.vars ?? {} },
-  { label: 'production', vars: config.env['production']?.vars ?? {} },
+const BLOCKS: { label: string; vars: Vars; block: Block }[] = [
+  { label: 'base (preview)', vars: config.vars ?? {}, block: config },
+  {
+    label: 'production',
+    vars: config.env['production']?.vars ?? {},
+    block: config.env['production'] ?? {},
+  },
 ];
 
 describe('wrangler.jsonc Access vars', () => {
@@ -55,5 +75,53 @@ describe('wrangler.jsonc Access vars', () => {
 
   it.each(BLOCKS)('$label sets a real ACCESS_TEAM_DOMAIN', ({ vars }) => {
     expect(vars['ACCESS_TEAM_DOMAIN']).toMatch(/^[a-z0-9-]+\.cloudflareaccess\.com$/);
+  });
+});
+
+describe('wrangler.jsonc agent classes and model config', () => {
+  it('declares exactly one agent class, the Claude agent', () => {
+    // Guards: AECI-2485 retired the Workers AI agent. The spike was never
+    // deployed, so its tag is removed outright. A `deleted_classes` tag for a
+    // class Cloudflare never saw would fail the deploy.
+    expect(config.migrations).toEqual([
+      { tag: 'flue-class-FlueCatalogClaudeAgent', new_sqlite_classes: ['FlueCatalogClaudeAgent'] },
+    ]);
+  });
+
+  it.each(BLOCKS)('$label starts the model at low effort', ({ vars }) => {
+    expect(vars['MODEL_EFFORT']).toBe('low');
+  });
+});
+
+describe('wrangler.jsonc data bindings (AECI-2486)', () => {
+  it.each(BLOCKS)('$label reads the production app database', ({ block }) => {
+    expect(block.d1_databases).toEqual([
+      {
+        binding: 'DB',
+        database_name: 'aeci-app-production',
+        database_id: '1f4378db-dabb-4724-b5b8-d0a9ab6c6a3b',
+        // `vite dev` reads the real database, not an empty local one.
+        remote: true,
+      },
+    ]);
+  });
+
+  it.each(BLOCKS)('$label calls the production API Worker', ({ block }) => {
+    expect(block.services).toEqual([
+      { binding: 'API', service: 'aeci-api-production', remote: true },
+    ]);
+  });
+
+  it.each(BLOCKS)('$label declares no migrations_dir', ({ block }) => {
+    // Guards: this Worker must never run D1 migrations. apps/api owns the schema.
+    expect(block.migrations_dir).toBeUndefined();
+  });
+
+  it('binds no retired preview resource anywhere', () => {
+    // AECI-1268 retired `aeci-app-preview` and `aeci-api-preview`. Checked on
+    // the parsed config, so a comment may still name them.
+    expect(JSON.stringify(config)).not.toMatch(
+      /aeci-app-preview|aeci-api-preview|40b2021f-9023-4f4a-affb-9d2c657bb7e3/,
+    );
   });
 });

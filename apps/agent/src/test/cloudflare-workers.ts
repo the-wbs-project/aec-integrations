@@ -7,9 +7,9 @@
  * fails to resolve it. `vitest.config.ts` aliases the specifier here.
  *
  * `AI` is a no-op binding rather than `undefined` because `src/app.ts` calls
- * `cloudflareBindingProvider({ binding: env.AI, … })` at module scope. The stub
- * only has to be constructible; no test drives a model, and nothing here reaches
- * Workers AI or Anthropic.
+ * `catalogModelProvider({ binding: env.AI, … })` at module scope. The stub only
+ * has to be constructible. `src/model.spec.ts` drives the provider with its own
+ * recording binding, and nothing here reaches Cloudflare or Anthropic.
  */
 export const env = {
   AI: {

@@ -26,9 +26,11 @@
   // No `migrations_dir`: this Worker must NEVER run D1 migrations — apps/api
   // owns the schema.
   //
-  // Two wrangler environments only: the default block (preview tier) and
-  // `env.production`. Bindings are NOT inherited into a named environment, so
-  // every one of them is repeated in the production block.
+  // Two wrangler environments only: the default block (the `preview` tier,
+  // Worker `aeci-agent`) and `env.production`. Bindings are NOT inherited into
+  // a named environment, so every one of them is repeated in the production
+  // block. Both tiers read the PRODUCTION database and API Worker (AECI-2486);
+  // they differ in Worker name, corpus bucket and AI Search instance.
   "compatibility_date": "2026-07-10",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
@@ -41,20 +43,22 @@
     "traces": { "enabled": true, "head_sampling_rate": 1 },
   },
   // Flue's generated Durable Object classes. ONE ENTRY PER AGENT; the class name
-  // follows the exported function's name (`Catalog` → `FlueCatalogAgent`,
-  // `CatalogClaude` → `FlueCatalogClaudeAgent`). Renaming a function is a
-  // storage-identity change — express it with `renamed_classes`, never by
-  // editing a deployed tag.
+  // follows the exported function's name (`CatalogClaude` →
+  // `FlueCatalogClaudeAgent`). Renaming a function is a storage-identity
+  // change — express it with `renamed_classes`, never by editing a deployed tag.
   //
-  // The scaffold's `flue-class-FlueHelloAgent` tag is GONE rather than followed
-  // by a `deleted_classes` entry: `Hello` was never deployed, so no account ever
-  // saw that class and there is no stored state to migrate. A `deleted_classes`
-  // tag for a class Cloudflare never knew about would fail the deploy.
+  // A removed agent's tag is GONE here rather than followed by a
+  // `deleted_classes` entry, because Cloudflare never saw the class and there
+  // is no stored state to migrate. A `deleted_classes` tag for a class
+  // Cloudflare never knew about would fail the deploy. Two removals so far:
+  //   - `flue-class-FlueHelloAgent`, the scaffold's `Hello` agent.
+  //   - `flue-class-FlueCatalogAgent`, the spike's Workers AI agent `Catalog`,
+  //     retired by AECI-2485. Checked on 2026-12-10: no Worker named
+  //     `aeci-agent` or `aeci-agent-production` exists on the account, so the
+  //     spike was never deployed.
+  // Once this Worker HAS been deployed, removing an agent needs a new
+  // `deleted_classes` tag instead, and that destroys the agent's conversations.
   "migrations": [
-    {
-      "tag": "flue-class-FlueCatalogAgent",
-      "new_sqlite_classes": ["FlueCatalogAgent"],
-    },
     {
       "tag": "flue-class-FlueCatalogClaudeAgent",
       "new_sqlite_classes": ["FlueCatalogClaudeAgent"],
@@ -62,6 +66,9 @@
   ],
   "vars": {
     "ENV": "preview",
+    // Sonnet 5.5 effort: low, medium or high (src/model.ts). Plan question
+    // 12: start at low, measure medium.
+    "MODEL_EFFORT": "low",
     // Cloudflare Access, read by src/access.ts. Without BOTH, the middleware
     // skips JWT verification and every signed-in request is a 403. Values are
     // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
@@ -72,11 +79,24 @@
     "COMMIT_SHA": "unknown",
     "DEPLOYED_AT": "1970-01-01T00:00:00.000Z",
   },
+  // The PRODUCTION app database, on this tier too (AECI-2486). Phase A of the
+  // catalog chat reads real catalog data. The retired preview database
+  // (`aeci-app-preview`, AECI-1268) is no longer bound.
+  //
+  // READ-ONLY BY CODE, NOT BY BINDING. D1 has no read-only binding, so this
+  // binding could write. Nothing here does: no tool, route or library issues
+  // a write statement, `src/read-only.spec.ts` scans the source for one, and
+  // there is no `migrations_dir`.
+  //
+  // `remote: true` makes `vite dev` read the real production database instead
+  // of an empty local one. It has no effect on a deployed Worker.
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "aeci-app-preview",
-      "database_id": "40b2021f-9023-4f4a-affb-9d2c657bb7e3",
+      "database_name": "aeci-app-production",
+      // AECI-839: ENAM copy, Cloudflare name aeci-app-production-us
+      "database_id": "1f4378db-dabb-4724-b5b8-d0a9ab6c6a3b",
+      "remote": true,
     },
   ],
   "ai": {
@@ -100,10 +120,15 @@
       "bucket_name": "aeci-agent-corpus-preview",
     },
   ],
+  // The production API Worker, on this tier too (AECI-2486). `remote: true`
+  // makes `vite dev` call the deployed Worker; the agent only sends it GETs to
+  // public read endpoints. `API_BASE_URL` in `.dev.vars` still overrides it
+  // with a local API Worker.
   "services": [
     {
       "binding": "API",
-      "service": "aeci-api-preview",
+      "service": "aeci-api-production",
+      "remote": true,
     },
   ],
   "env": {
@@ -112,6 +137,8 @@
       "workers_dev": true,
       "vars": {
         "ENV": "production",
+        // Sonnet 5.5 effort: low, medium or high (src/model.ts).
+        "MODEL_EFFORT": "low",
         // Cloudflare Access, read by src/access.ts. Without BOTH, the middleware
         // skips JWT verification and every signed-in request is a 403. Values are
         // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
@@ -130,12 +157,14 @@
         },
         "traces": { "enabled": true, "head_sampling_rate": 1 },
       },
+      // Same production database as the default block. Read-only by code.
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "aeci-app-production",
           // AECI-839: ENAM copy, Cloudflare name aeci-app-production-us
           "database_id": "1f4378db-dabb-4724-b5b8-d0a9ab6c6a3b",
+          "remote": true,
         },
       ],
       "ai": {
@@ -158,6 +187,7 @@
         {
           "binding": "API",
           "service": "aeci-api-production",
+          "remote": true,
         },
       ],
     },

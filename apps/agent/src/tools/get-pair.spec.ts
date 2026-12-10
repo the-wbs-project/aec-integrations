@@ -8,6 +8,27 @@ function caller(stub: ReturnType<typeof makeApiStub>) {
 }
 
 describe('get_pair', () => {
+  it('leaves vendor-written text out of the payload (AECI-2487)', async () => {
+    // Guards: the wiring. `src/lib/vendor-text.spec.ts` owns the field list.
+    const stub = makeApiStub(() => ({
+      status: 200,
+      body: {
+        mechanisms: [
+          {
+            mechanism: 'api',
+            mechanism_name: 'vendor text',
+            description: 'vendor text',
+            pricing_model: 'vendor text',
+            maturity: 'vendor text',
+          },
+        ],
+        version_diff: null,
+      },
+    }));
+    const out = await getPair(caller(stub), { slug: 'procore', otherSlug: 'sage-intacct' });
+    expect(out).toEqual({ found: true, pair: { mechanisms: [{ mechanism: 'api' }] } });
+  });
+
   it('calls the real pair route, context product first', async () => {
     // Guards: the endpoint is GET /api/products/:slug/integrations/:otherSlug and
     // the FIRST slug is the context the response is oriented to.

@@ -118,7 +118,7 @@ The model can do only what its tools allow. This is the main guardrail.
 
 | Tool | Reads | Keep? |
 |---|---|---|
-| `find_products` | D1 | Keep. Its description mentions an "API documentation" filter, but the input schema has no such field since AECI-534. Fix the description. |
+| `find_products` | D1 | Keep. Its description mentioned an "API documentation" filter that the input schema has not had since AECI-534. Fixed in AECI-2487. |
 | `count_integrations` | D1 | Keep. |
 | `get_product` | API Worker | Keep. |
 | `get_vendor` | API Worker | Keep. |
@@ -314,7 +314,7 @@ Each question has a suggested default. Answer the ones marked **blocking** befor
 3. Are vendor support questions in scope? Example: "How do I set up the Procore API key?" *Default: no. Link to the vendor's docs.*
 4. Should it recommend products ("what should a 50-person GC use for estimating?") or only report facts? Recommending is more useful and carries more placement risk. *Default: facts plus "products in this category that integrate with what you use", with no ranking beyond the site's own sort.* **Updated 2026-12-10:** Chris wants advice questions answered (§7a rows 11 to 14). **Decided:** advice is given as data points, never as AECi's pick (§0 item 9). Still open: the new text for the ranking page.
 5. Should it answer about products not in the catalog? *Default: no. Say the catalog has no record and offer the listing request form.*
-6. Should it mention reviews and ratings? *Default: later phase.*
+6. Should it mention reviews and ratings? *Default: later phase.* Phase A applies the default: the lookups drop reviews, review counts and rating averages (AECI-2487).
 
 ### Tools and data
 
@@ -395,10 +395,10 @@ An earlier session stated some of §3 and §11 from memory. These were checked a
 
 | Claim | Finding |
 |---|---|
-| Flue turns on Anthropic prompt caching by default | Wrong on our path. `cloudflareBindingProvider` defaults `cacheRetention` to `"none"`. It must be set explicitly. |
+| Flue turns on Anthropic prompt caching by default | Wrong on our path. `cloudflareBindingProvider` defaults `cacheRetention` to `"none"`. It must be set explicitly. **AECI-2485 sets `"short"`.** |
 | Flue exposes an `onPayload` hook | Not in 2.1.0. No public hook adds request fields Flue does not model. |
-| The model id uses dashes | Cloudflare's catalog lists `anthropic/claude-sonnet-5.5`, with dots. The README rule is to be re-checked when the model is switched. |
-| Flue knows Sonnet 5.5 | Not in 2.1.0. Its bundled model list (`@earendil-works/pi-ai` 0.83) stops at Sonnet 5. An unknown model resolves with zero cost, no thinking level and no context window. `@flue/runtime` 2.3.1 depends on pi-ai 1.x, whose list has Sonnet 5.5. |
+| The model id uses dashes | Cloudflare's catalog lists `anthropic/claude-sonnet-5.5`, with dots, for the binding. Flue's catalog uses dashes. **Resolved in AECI-2485:** the binding is sent the dotted id with the catalog metadata (`apps/agent/src/model.ts`). Not verified by a live call. |
+| Flue knows Sonnet 5.5 | Not in 2.1.0. Its bundled model list (`@earendil-works/pi-ai` 0.83) stops at Sonnet 5. An unknown model resolves with zero cost, no thinking level and no context window. `@flue/runtime` 2.3.1 depends on pi-ai 1.x, whose list has Sonnet 5.5. **AECI-2485 moved the agent to 2.3.1.** |
 | Sonnet 5.5 price through the gateway | $2.00 input, $10.00 output, $0.10 cache read, $2.50 cache write, per million tokens. |
 | Clef-flash exists | Yes. `@cf/cloudflare/clef-flash`, a 9B decision model: typed questions in, one probability per option out. |
 

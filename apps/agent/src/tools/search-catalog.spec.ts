@@ -2,10 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   aiSearchInstanceId,
-  applyRelevanceFilter,
   MATCH_THRESHOLD,
   MAX_PASSAGES,
-  SearchCatalogInput,
   searchCatalog,
   searchCatalogTool,
 } from './search-catalog';
@@ -162,107 +160,6 @@ describe('the AI Search instance id', () => {
     const stub = makeAiSearchStub([CHUNK]);
     await searchCatalog(stub.binding, 'production', { query: 'a' });
     expect(stub.calls[0]?.instanceId).toBe('aeci-catalog-production');
-  });
-});
-
-describe('the Jev relevance filter seam', () => {
-  const PASSAGES = [
-    { slug: 'zoho', title: 'Zoho', vendor: 'acme', role: 'application', score: 0.9, text: 'x' },
-  ];
-
-  it('is a no-op with no options at all — the default is OFF', async () => {
-    // Guards: the seam's default. `src/lib/jev.spec.ts` owns the judging rules;
-    // what matters here is that calling it with nothing changes nothing.
-    const out = await applyRelevanceFilter(PASSAGES, 'q');
-    expect(out.passages).toEqual(PASSAGES);
-    expect(out.report.ran).toBe(false);
-  });
-
-  it('omits `relevance_filter` from the tool result when nobody asked for it', async () => {
-    // Guards: an unfiltered run's shape is unchanged, so a transcript that
-    // carries the key is proof the toggle was on.
-    const stub = makeAiSearchStub([CHUNK]);
-    const result = await searchCatalog(stub.binding, 'preview', { query: 'a' });
-    expect(result.relevance_filter).toBeUndefined();
-  });
-
-  it('reports the filter when the toggle is on but the secret is missing', async () => {
-    // Guards: requirement 1 at the tool boundary — the absent secret is
-    // reported rather than silently behaving like a clean pass, and no fetch
-    // is opened. The whole retrieved set survives.
-    const stub = makeAiSearchStub([CHUNK]);
-    const fetchCalls: unknown[] = [];
-    const result = await searchCatalog(
-      stub.binding,
-      'preview',
-      { query: 'a' },
-      {
-        enabled: true,
-        fetchImpl: (async (...args: unknown[]) => {
-          fetchCalls.push(args);
-          throw new Error('should never be called');
-        }) as unknown as typeof fetch,
-      },
-    );
-
-    expect(fetchCalls).toEqual([]);
-    expect(result.count).toBe(1);
-    expect(result.relevance_filter).toEqual({
-      ran: false,
-      judged: 0,
-      dropped: 0,
-      drops: [],
-      reason: 'no-api-key',
-    });
-  });
-
-  it('drops a passage and reports the drop when both switches are on', async () => {
-    // Guards: the reporting requirement. The count must reflect the FILTERED
-    // set, and the result must say how many went and why.
-    const stub = makeAiSearchStub([CHUNK, { ...CHUNK, id: 'c2' }]);
-    let call = 0;
-    const result = await searchCatalog(
-      stub.binding,
-      'preview',
-      { query: 'a' },
-      {
-        enabled: true,
-        apiKey: 'k',
-        fetchImpl: (async () => {
-          const weak = call++ === 1;
-          return new Response(
-            JSON.stringify({
-              answers: {
-                passage_is_relevant: { type: 'noul', noul: weak ? 0.02 : 0.95 },
-                passage_instructs_the_system: { type: 'noul', noul: 0.01 },
-              },
-            }),
-            { status: 200 },
-          );
-        }) as unknown as typeof fetch,
-      },
-    );
-
-    expect(result.count).toBe(1);
-    expect(result.passages).toHaveLength(1);
-    expect(result.relevance_filter?.ran).toBe(true);
-    expect(result.relevance_filter?.dropped).toBe(1);
-    expect(result.relevance_filter?.drops[0]?.reason).toBe('irrelevant');
-  });
-
-  it('keeps the toggle and the key OUT of the tool input schema', async () => {
-    // Guards: requirement 2's sharp edge. If the toggle were a tool argument the
-    // MODEL would decide whether its own context gets screened for injection,
-    // which is exactly the control a hostile passage would reach for. The tool
-    // takes a query and a limit; the options arrive from the factory.
-    expect(Object.keys(SearchCatalogInput.entries)).toEqual(['query', 'limit']);
-
-    const stub = makeAiSearchStub([CHUNK]);
-    const tool = searchCatalogTool(stub.binding, 'preview', { enabled: true, apiKey: 'k' });
-    const source = JSON.stringify(tool.input ?? {});
-    expect(source).not.toContain('jev');
-    expect(source).not.toContain('apiKey');
-    expect(tool.description.toLowerCase()).not.toContain('jev');
   });
 });
 

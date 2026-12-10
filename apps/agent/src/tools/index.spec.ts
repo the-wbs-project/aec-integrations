@@ -34,34 +34,6 @@ import type { ShimHandle } from '../test/d1';
  * `note` is present on purpose: the public pair payload carries that KEY (its
  * value is always null, AECI-1139), so the key must NOT be on the denylist.
  */
-/**
- * A stub of the `ai_search_namespaces` binding, returning one passage shaped
- * like a real corpus chunk. The document it stands for is rendered by
- * `src/lib/corpus.ts`, whose own spec asserts the denylist over the markdown —
- * what THIS suite proves about `search_catalog` is that the tool wrapper adds no
- * denied key of its own on the way out.
- */
-function aiSearchStub() {
-  return {
-    get: () => ({
-      search: async () => ({
-        search_query: 'q',
-        chunks: [
-          {
-            id: 'c1',
-            score: 0.8,
-            text: '# Zoho\n\n- Slug: zoho',
-            item: {
-              key: 'products/zoho.md',
-              metadata: { type: 'product', slug: 'zoho', vendor: 'acme', role: 'application' },
-            },
-          },
-        ],
-      }),
-    }),
-  };
-}
-
 function publicApiStub() {
   return makeApiStub(() => ({
     status: 200,
@@ -84,7 +56,6 @@ async function invokeEveryTool(
 ): Promise<{ name: string; output: unknown }[]> {
   const tools = createCatalogTools({
     DB: t.db,
-    AI_SEARCH: aiSearchStub(),
     API: stub.fetcher as unknown as Fetcher,
   });
 
@@ -94,7 +65,6 @@ async function invokeEveryTool(
     get_product: { slug: 'zoho' },
     get_vendor: { slug: 'acme' },
     get_pair: { slug: 'zoho', otherSlug: 'esub' },
-    search_catalog: { query: 'estimating' },
   };
 
   const out: { name: string; output: unknown }[] = [];
@@ -110,13 +80,12 @@ async function invokeEveryTool(
 }
 
 describe('catalog tool registry', () => {
-  it('registers exactly the six documented tools, with unique names', () => {
+  it('registers exactly the five Phase A tools, with unique names', () => {
     // Guards: a duplicate name throws at tool-set assembly inside Flue, which is
     // a runtime failure in the agent rather than a build one.
     const stub = publicApiStub();
     const names = createCatalogTools({
       DB: {} as D1Database,
-      AI_SEARCH: aiSearchStub(),
       API: stub.fetcher as unknown as Fetcher,
     }).map((t) => t.name);
     expect(names).toEqual([
@@ -125,61 +94,20 @@ describe('catalog tool registry', () => {
       'get_product',
       'get_vendor',
       'get_pair',
-      'search_catalog',
     ]);
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it('leaves the Jev relevance filter OFF when no options are passed', async () => {
-    // Guards: the registry's default. `createCatalogTools(env)` with no second
-    // argument must not screen anything, whatever secrets the env carries —
-    // both switches are opt-in and the toggle is one of them.
+  it('does not register search_catalog (AECI-2487)', () => {
+    // Guards: plan question 7. The corpus search_catalog reads copies
+    // vendor-written text verbatim, and Phase A leaves vendor text out of every
+    // lookup. Registering it again needs the corpus to change first.
     const stub = publicApiStub();
-    let fetched = 0;
-    const tools = createCatalogTools({
+    const names = createCatalogTools({
       DB: {} as D1Database,
-      AI_SEARCH: aiSearchStub(),
       API: stub.fetcher as unknown as Fetcher,
-      TYPESAFE_API_KEY: 'a-real-looking-key',
-    });
-    const search = tools.find((t) => t.name === 'search_catalog')!;
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async () => {
-      fetched += 1;
-      throw new Error('the filter must not call out when the toggle is off');
-    }) as unknown as typeof fetch;
-
-    try {
-      const envelope = await (
-        search.run as (ctx: { data: unknown }) => Promise<{ output?: unknown }>
-      )({ data: { query: 'estimating' } });
-      expect(fetched).toBe(0);
-      expect((envelope.output as { relevance_filter?: unknown }).relevance_filter).toBeUndefined();
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it('never exposes the toggle or the key as a tool argument', () => {
-    // Guards: the model must not be able to switch off the screening applied to
-    // its own retrieved context. The toggle enters from the agent function's
-    // `useInitialData()`, which nothing the model emits can reach.
-    const stub = publicApiStub();
-    const tools = createCatalogTools(
-      {
-        DB: {} as D1Database,
-        AI_SEARCH: aiSearchStub(),
-        API: stub.fetcher as unknown as Fetcher,
-        TYPESAFE_API_KEY: 'k',
-      },
-      { jevFilter: true },
-    );
-    for (const tool of tools) {
-      const schema = JSON.stringify(tool.input ?? {}).toLowerCase();
-      for (const forbidden of ['jev', 'typesafe', 'apikey', 'threshold']) {
-        expect(schema, `tool "${tool.name}" exposes "${forbidden}"`).not.toContain(forbidden);
-      }
-    }
+    }).map((t) => t.name);
+    expect(names).not.toContain('search_catalog');
   });
 
   it('every tool has a description the model can act on', () => {
@@ -187,7 +115,6 @@ describe('catalog tool registry', () => {
     const stub = publicApiStub();
     for (const tool of createCatalogTools({
       DB: {} as D1Database,
-      AI_SEARCH: aiSearchStub(),
       API: stub.fetcher as unknown as Fetcher,
     })) {
       expect(tool.description.length).toBeGreaterThan(60);
