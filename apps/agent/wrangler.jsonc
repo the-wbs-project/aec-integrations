@@ -74,6 +74,12 @@
     // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
     "ACCESS_AUD": "cccc1e20ad7d9da26dd5a7fe67716b39102bc74e4eceb9eab66afb5786d7b632",
     "ACCESS_TEAM_DOMAIN": "the-wbs-project.cloudflareaccess.com",
+    // AECI-2489: the Algolia index find_products matches typed names against.
+    // Production, because this block reads the production database. The app
+    // id and the search-only key are secrets (`ALGOLIA_APP_ID`,
+    // `ALGOLIA_SEARCH_KEY`), as on apps/web. Without them the tool uses its
+    // D1 substring match.
+    "ALGOLIA_PRODUCTS_INDEX": "production_products",
     // AECI-74 convention: overridden at dev/deploy time via
     // `wrangler --var COMMIT_SHA:<sha> --var DEPLOYED_AT:<iso>`.
     "COMMIT_SHA": "unknown",
@@ -144,6 +150,8 @@
         // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
         "ACCESS_AUD": "cccc1e20ad7d9da26dd5a7fe67716b39102bc74e4eceb9eab66afb5786d7b632",
         "ACCESS_TEAM_DOMAIN": "the-wbs-project.cloudflareaccess.com",
+        // AECI-2489: same index as the default block, for the same reason.
+        "ALGOLIA_PRODUCTS_INDEX": "production_products",
         // AECI-74: overridden at deploy time via
         // `wrangler --var COMMIT_SHA:<sha> --var DEPLOYED_AT:<iso>`.
         "COMMIT_SHA": "unknown",
