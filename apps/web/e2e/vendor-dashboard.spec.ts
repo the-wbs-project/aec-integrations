@@ -94,6 +94,12 @@ async function gotoIntegrations(page: Page) {
   await expect(page.locator('aec-vendor-integrations-section')).toBeAttached();
 }
 
+/** Open every counterpart group, which start collapsed, so each row is visible. */
+async function openAllGroups(page: Page) {
+  const closed = page.locator('[data-testid^="group-toggle-"][aria-expanded="false"]');
+  while ((await closed.count()) > 0) await closed.first().click();
+}
+
 const ANNOUNCER = '[role="status"].sr-only';
 
 let sessionCookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
@@ -230,7 +236,7 @@ test.describe('vendor dashboard — authed /vendor (AECI-522)', () => {
         .locator('[data-testid^="integration-row-"]')
         .first()
         .or(page.getByText('No integrations')),
-    ).toBeVisible();
+    ).toBeAttached();
     await waitForHydrationSettle(page);
 
     // §6.4 asks for the axe pass to run WITH the live region present, because a
@@ -273,6 +279,8 @@ test.describe('vendor dashboard — authed /vendor (AECI-522)', () => {
     let found = false;
     for (let n = 0; n < Math.min(rowCount, 5) && !found; n++) {
       if (n > 0) await gotoIntegrations(page);
+      await expect(rows.first()).toBeAttached();
+      await openAllGroups(page);
       await rows.nth(n).click();
       await expect(page).toHaveURL(/\/integrations\/[0-9a-f-]{36}$/);
       await expect(page.getByTestId('integration-title')).toBeVisible();

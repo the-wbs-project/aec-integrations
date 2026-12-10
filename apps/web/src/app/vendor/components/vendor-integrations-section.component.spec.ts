@@ -127,11 +127,42 @@ describe('VendorIntegrationsSection — rows link to the page (§6.17.1)', () =>
   it('shows a counterpart with one integration as a row, and several as a named group', async () => {
     const fixture = await create({ contextProductId: PRIMARY });
     // Procore has two integrations under the primary product: a group with a heading.
-    const headings = [...el(fixture).querySelectorAll('h2')].map((h) => h.textContent?.trim());
+    const headings = [...el(fixture).querySelectorAll('h2')].map((h) =>
+      (h.querySelector('[data-group-name]') ?? h).textContent?.trim(),
+    );
     expect(headings).toContain('Procore');
     // Acumatica has one: no heading, the row itself names it.
     expect(headings).not.toContain('Acumatica');
     expect(text(fixture)).toContain('Acumatica');
+  });
+
+  it('starts a counterpart group collapsed, and opens it on a press', async () => {
+    const fixture = await create({ contextProductId: PRIMARY });
+    const toggle = el(fixture).querySelector<HTMLButtonElement>('[data-testid^="group-toggle-"]')!;
+    const panel = el(fixture).querySelector<HTMLElement>(
+      `[id="${toggle.getAttribute('aria-controls')}"]`,
+    )!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(panel.hidden).toBe(true);
+    // The rows stay in the DOM while collapsed.
+    expect(panel.querySelectorAll('a[data-testid^="integration-row-"]').length).toBe(2);
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.hidden).toBe(false);
+    toggle.click();
+    fixture.detectChanges();
+    expect(panel.hidden).toBe(true);
+  });
+
+  it('opens every group while a filter is on', async () => {
+    const fixture = await create({ contextProductId: PRIMARY });
+    const input = el(fixture).querySelector<HTMLInputElement>('#vendor-integrations-query')!;
+    input.value = 'Procore';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const toggle = el(fixture).querySelector<HTMLButtonElement>('[data-testid^="group-toggle-"]')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('says "Your product" on an integration between two of the caller’s products', async () => {

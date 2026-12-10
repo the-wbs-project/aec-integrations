@@ -3,7 +3,7 @@ title: For connector vendors
 description: The two kinds of connector product, the seat a company that makes one can have, how the Catalog tab works, and how integrations delivered through a connector are owned and moved.
 section: vendors
 order: 15
-last_updated: December 8, 2026
+last_updated: December 10, 2026
 ---
 
 A connector product carries data between other products. This page is for the company that makes one. It also covers integrations delivered through a connector, which matter to the vendors at their ends too.
@@ -47,7 +47,7 @@ Once the catalog is yours, the seat's work is on the **Catalog** tab of your con
 
 ## Integrations delivered through a connector
 
-Where a connector product carries the data and your company holds neither product, the company recorded as the owner can claim the integration, on any plan. That includes a company that sells the connector and makes neither product. Those integrations appear on your Integrations tab under **Integrations your company offers**, as a list of cards. Each card has **Open details**, which opens the integration's own page: Overview with its details and **Edit details**, **Data that's shared**, the **Change requests** sent about it, and **Settings** with retire and restore. Once you claim one, AEC Integrations stops updating it. You can then edit its details and retire or restore it, from the card or its page, on any plan. Its type is set by AEC Integrations and cannot be edited. Retiring it also stops it counting on the connector product. No company can add links to one. A Sync Service can add a new one it delivers, and move one it delivers to another product, as below. An integration platform cannot add one. Other companies can still request a change on one that appears on their Integrations tab.
+Where a connector product carries the data and your company holds neither product, the company recorded as the owner can claim the integration, on any plan. That includes a company that sells the connector and makes neither product. Those integrations appear on your Integrations tab under **Integrations your company offers**, as a list of cards. Each card starts closed, showing the integration's name, its route and its status. Choose the name to open it. An open card has **Open details**, which opens the integration's own page: Overview with its details and **Edit details**, **Data that's shared**, the **Change requests** sent about it, and **Settings** with retire and restore. Once you claim one, AEC Integrations stops updating it. You can then edit its details and retire or restore it, from the card or its page, on any plan. Its type is set by AEC Integrations and cannot be edited. Retiring it also stops it counting on the connector product. No company can add links to one. A Sync Service can add a new one it delivers, and move one it delivers to another product, as below. An integration platform cannot add one. Other companies can still request a change on one that appears on their Integrations tab.
 
 ### Pairs recorded under another company
 

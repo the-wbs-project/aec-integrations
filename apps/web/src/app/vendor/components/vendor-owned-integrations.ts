@@ -17,6 +17,7 @@ import { isSyncService, type OwnedIntegration } from '@aeci/shared';
 
 import { AecButton } from '../../shared/button/button';
 import { AecCard } from '../../shared/card/card';
+import { AecIcon } from '../../shared/icon/icon';
 import { VendorPortalAnnouncer } from '../vendor-announcer';
 import { VendorApi } from '../vendor-api';
 import { VendorPortalStore } from '../vendor-portal-store';
@@ -26,7 +27,7 @@ import { VENDOR_EDIT_FORM_START_OPEN } from './vendor-integration-edit-form';
 import { VendorDocsLink } from './vendor-docs-link';
 import { claimErrorMessage } from './vendor-integration-ownership-labels';
 import { VendorNotOurs, selfDisclaimOn, selfDisclaimStands } from './vendor-not-ours';
-import { VendorOwnedRetire } from './vendor-owned-retire';
+import { VENDOR_RETIRE_CONFIRM_START_OPEN, VendorOwnedRetire } from './vendor-owned-retire';
 import { VendorOwnedFlows } from './vendor-owned-flows';
 import {
   ownedRowClaimedAnnouncement,
@@ -112,6 +113,7 @@ export function ownedRowsInScope(
   imports: [
     AecButton,
     AecCard,
+    AecIcon,
     RouterLink,
     VendorDocsLink,
     VendorIntegrationEditForm,
@@ -162,25 +164,38 @@ export function ownedRowsInScope(
         <!-- AECI-1811: one card, the rows divided by hairlines. -->
         <ul aecCard class="m-0 list-none divide-y divide-(--border-default) p-0">
           @for (row of rows(); track row.id) {
-            <li class="p-6" [attr.data-owned-row]="row.id">
-              <div>
-                <h3 class="m-0">{{ title(row) }}</h3>
-                <p class="mt-1 text-sm text-(--text-secondary)" data-testid="owned-route">
-                  {{ route(row) }}
-                </p>
-                <!-- AECI-2045: each owned row has its own page. -->
-                <p class="mt-2">
-                  <a
-                    [routerLink]="detailLink(row)"
-                    [attr.aria-label]="detailAria(row)"
-                    [class]="detailLinkClass"
-                    data-testid="owned-detail-link"
-                    i18n="@@vendor.ownedIntegrations.openDetails"
-                    >Open details</a
-                  >
-                </p>
-              </div>
-              <div class="mt-4">
+            <li [attr.data-owned-row]="row.id">
+              <!-- Collapsed by default: the header names the row and says its state; the
+                   actions, flows and retire open under it. The panel stays in the DOM. -->
+              <h3 class="m-0">
+                <button
+                  type="button"
+                  [attr.aria-expanded]="isOpen(row)"
+                  [attr.aria-controls]="formPrefix(row) + '-panel'"
+                  (click)="toggleRow(row)"
+                  [attr.data-toggle-for]="row.id"
+                  data-testid="owned-row-toggle"
+                  class="flex w-full cursor-pointer items-start gap-4 px-6 pt-4 pb-1 text-start text-(--text-primary) transition-colors hover:text-(--accent-primary) focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-(--accent-primary)"
+                >
+                  <span class="min-w-0 flex-1">
+                    <span class="block text-t-20 leading-tight break-words">{{ title(row) }}</span>
+                    <span
+                      class="mt-1 block font-body text-sm font-normal text-(--text-secondary)"
+                      data-testid="owned-route"
+                      >{{ route(row) }}</span
+                    >
+                  </span>
+                  <span class="mt-1 flex shrink-0 text-(--text-secondary)">
+                    <aec-icon
+                      name="chevron-down"
+                      decorative
+                      class="transition-transform"
+                      [class.rotate-180]="isOpen(row)"
+                    />
+                  </span>
+                </button>
+              </h3>
+              <div class="px-6 pb-4">
                 <p
                   #status
                   tabindex="-1"
@@ -189,6 +204,25 @@ export function ownedRowsInScope(
                   data-testid="owned-status"
                 >
                   {{ statusLine(row) }}
+                </p>
+              </div>
+              <div
+                [id]="formPrefix(row) + '-panel'"
+                role="region"
+                [attr.aria-label]="title(row)"
+                [hidden]="!isOpen(row)"
+                class="px-6 pb-6"
+              >
+                <!-- AECI-2045: each owned row has its own page. -->
+                <p class="m-0">
+                  <a
+                    [routerLink]="detailLink(row)"
+                    [attr.aria-label]="detailAria(row)"
+                    [class]="detailLinkClass"
+                    data-testid="owned-detail-link"
+                    i18n="@@vendor.ownedIntegrations.openDetails"
+                    >Open details</a
+                  >
                 </p>
                 @switch (stateOf(row)) {
                   @case ('claimed') {
@@ -329,6 +363,29 @@ export class VendorOwnedIntegrations {
   protected readonly editingId = signal<string | null>(
     inject(VENDOR_EDIT_FORM_START_OPEN, { optional: true }) ?? null,
   );
+
+  /** The rows the vendor has opened. Every row starts collapsed, except one the
+   *  preview's `?edit=` or `?retire=` opens, so the detector can read the form or the
+   *  confirmation inside it. The list otherwise reads as a list of names first. */
+  private readonly openIds = signal<ReadonlySet<string>>(
+    new Set(
+      [this.editingId(), inject(VENDOR_RETIRE_CONFIRM_START_OPEN, { optional: true })].filter(
+        (id): id is string => typeof id === 'string' && id !== '',
+      ),
+    ),
+  );
+
+  protected isOpen(row: OwnedIntegration): boolean {
+    return this.openIds().has(row.id);
+  }
+
+  protected toggleRow(row: OwnedIntegration): void {
+    this.openIds.update((open) => {
+      const next = new Set(open);
+      if (!next.delete(row.id)) next.add(row.id);
+      return next;
+    });
+  }
 
   protected readonly claimingId = signal<string | null>(null);
   protected readonly notice = signal<{ id: string; message: string } | null>(null);
