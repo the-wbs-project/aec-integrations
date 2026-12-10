@@ -23,6 +23,10 @@ import { expect, test } from './fixtures';
 const PRODUCT_SLUG = 'fixture-procore';
 const PRODUCT_PATH = `/products/${PRODUCT_SLUG}`;
 
+// Several tests write to the one signed-in reader's stack. Run the file in order, so a
+// local `fullyParallel` run never races two of them.
+test.describe.configure({ mode: 'default' });
+
 let productSeeded = false;
 let sessionCookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
 
@@ -48,11 +52,15 @@ function heroActionsRegion(html: string): string {
 /** `fixture-procore`'s id in `apps/api/seed/phase2-fixtures.sql`. */
 const PRODUCT_ID = '00000000-0000-4000-8000-000000000062';
 
+/** A write needs a same-origin `Origin` header, as the browser sends one. */
+const WRITE_HEADERS = { origin: BASE_URL };
+
 /** Empty the signed-in reader's stack, then save `fixture-procore` into Ungrouped. */
 async function resetStack(page: import('@playwright/test').Page): Promise<void> {
-  const del = await page.request.delete('/api/account/stack');
+  const del = await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
   expect(del.ok()).toBe(true);
   const add = await page.request.post('/api/account/stack/items', {
+    headers: WRITE_HEADERS,
     data: { product_id: PRODUCT_ID, group_id: null },
   });
   expect(add.ok()).toBe(true);
@@ -169,7 +177,9 @@ test.describe('My stack — the stack page flows (AECI-2507, mock-ups 3b to 3i)'
   });
 
   test.afterEach(async ({ page }) => {
-    if (sessionCookies) await page.request.delete('/api/account/stack');
+    if (sessionCookies) {
+      await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+    }
   });
 
   test('new group, move with the row menu, remove, then undo', async ({ page }) => {
