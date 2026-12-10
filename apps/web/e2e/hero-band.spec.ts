@@ -316,15 +316,46 @@ test.describe('hero band rendered (AECI-1766)', () => {
         });
       expect(row.mt).toBe(24);
       expect(row.mb).toBe(below);
+      // 24px above the actions and a 12px gap between them (mock-up 6 `.hacts`): side by
+      // side from md, stacked below 480px. Measured on the boxes the reader sees.
+      const look = await actionBoxes(page);
+      expect(look.marginTop).toBe(24);
+      const [first, second] = look.boxes;
+      if (width >= 768) {
+        expect(second.top, JSON.stringify(look)).toBeCloseTo(first.top, 0);
+        expect(second.left - first.right, JSON.stringify(look)).toBeCloseTo(12, 0);
+      } else {
+        expect(second.left, JSON.stringify(look)).toBeCloseTo(first.left, 0);
+        expect(second.top - first.bottom, JSON.stringify(look)).toBeCloseTo(12, 0);
+      }
     }
-    const actions = withPanel(page).getByTestId('hero-main-action').locator('..');
-    expect(
-      await actions.evaluate((el) => {
-        const s = getComputedStyle(el);
-        return `${s.marginTop} ${s.rowGap} ${s.flexWrap} ${s.flexDirection}`;
-      }),
-    ).toBe('24px 12px wrap row');
   });
+
+  /** The action row's top margin and each action's box, to 0.01px. */
+  async function actionBoxes(page: Page) {
+    return withPanel(page)
+      .getByTestId('hero-main-action')
+      .locator('..')
+      .evaluate((el) => {
+        const px = (n: number) => Math.round(n * 100) / 100;
+        const r = el.getBoundingClientRect();
+        return {
+          marginTop: parseFloat(getComputedStyle(el).marginTop),
+          row: px(r.width),
+          boxes: [...el.children].map((c) => {
+            const b = c.getBoundingClientRect();
+            return {
+              left: px(b.left),
+              right: px(b.right),
+              top: px(b.top),
+              bottom: px(b.bottom),
+              width: px(b.width),
+              height: px(b.height),
+            };
+          }),
+        };
+      });
+  }
 
   test('is flat against the real header: the band top row equals the header ground', async ({
     page,
@@ -381,34 +412,34 @@ test.describe('hero band rendered (AECI-1766)', () => {
     await expectNoSidewaysScroll(page);
     // Below 480px the actions stack in one full-width column (AECI-1780), so a long label
     // such as "Sign in to review" stays on one line.
-    const actions = withPanel(page).getByTestId('hero-main-action').locator('..');
-    const look = await actions.evaluate((el) => {
-      const s = getComputedStyle(el);
-      const row = Math.round(el.getBoundingClientRect().width);
-      const widths = [...el.children].map((c) => Math.round(c.getBoundingClientRect().width));
-      return { display: s.display, flow: s.gridAutoFlow, row, widths };
-    });
-    expect(look.display).toBe('grid');
-    expect(look.flow).toBe('row');
-    for (const w of look.widths) expect(w, JSON.stringify(look)).toBe(look.row);
+    const look = await actionBoxes(page);
+    const [first, second] = look.boxes;
+    // One column: every action is the row's full width, the second 12px under the first.
+    for (const b of look.boxes) {
+      expect(b.width, JSON.stringify(look)).toBeCloseTo(look.row, 0);
+      expect(b.height, JSON.stringify(look)).toBeCloseTo(44, 0);
+    }
+    expect(second.left, JSON.stringify(look)).toBeCloseTo(first.left, 0);
+    expect(second.top - first.bottom, JSON.stringify(look)).toBeCloseTo(12, 0);
   });
 
-  test('from 480px to md the actions are equal columns of one row', async ({ page }) => {
-    await page.setViewportSize({ width: 640, height: 900 });
-    await open(page);
-    // AECI-1778: equal columns of one row, so one, two or three actions share the width.
-    const actions = withPanel(page).getByTestId('hero-main-action').locator('..');
-    const look = await actions.evaluate((el) => {
-      const s = getComputedStyle(el);
-      const tops = [...el.children].map((c) => Math.round(c.getBoundingClientRect().top));
-      const widths = [...el.children].map((c) => Math.round(c.getBoundingClientRect().width));
-      return { display: s.display, flow: s.gridAutoFlow, tops, widths };
+  for (const width of [480, 640, 767]) {
+    test(`at ${width}px (480px to md) the two actions share one row in equal widths`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page);
+      // AECI-1778: the actions on one row share it evenly, 12px apart, and fill it.
+      const look = await actionBoxes(page);
+      const [first, second] = look.boxes;
+      expect(look.boxes, JSON.stringify(look)).toHaveLength(2);
+      expect(second.top, JSON.stringify(look)).toBeCloseTo(first.top, 0);
+      expect(second.width, JSON.stringify(look)).toBeCloseTo(first.width, 0);
+      expect(second.left - first.right, JSON.stringify(look)).toBeCloseTo(12, 0);
+      expect(first.width + second.width + 12, JSON.stringify(look)).toBeCloseTo(look.row, 0);
+      for (const b of look.boxes) expect(b.height, JSON.stringify(look)).toBeCloseTo(44, 0);
     });
-    expect(look.display).toBe('grid');
-    expect(look.flow).toBe('column');
-    expect(new Set(look.widths).size, JSON.stringify(look.widths)).toBe(1);
-    expect(new Set(look.tops).size, JSON.stringify(look.tops)).toBe(1);
-  });
+  }
 
   test('is axe clean', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
