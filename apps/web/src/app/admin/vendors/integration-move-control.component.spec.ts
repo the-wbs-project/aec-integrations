@@ -1,7 +1,9 @@
 /**
  * AECI-2452 — the AECi move from an integration's admin row (`ADMIN_PANEL_SPEC.md`
  * §5.17c): the setup and its check, a check that stops the move, and the two-step
- * danger form that sends the reason and the internal note.
+ * danger form that sends the reason and the internal note. Since AECI-2482 this is
+ * the body of a dialog the Integrations tab owns: the danger form has no opener of
+ * its own, one Cancel shows at a time, and both ask the host to close.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -84,6 +86,10 @@ async function ready(result: IntegrationMoveCheckResponse) {
   fixture.componentRef.setInput('row', ROW);
   const moved: unknown[] = [];
   fixture.componentInstance.moved.subscribe((m) => moved.push(m));
+  const closed: unknown[] = [];
+  fixture.componentInstance.closed.subscribe(() => closed.push(true));
+  const busy: boolean[] = [];
+  fixture.componentInstance.busyChange.subscribe((b) => busy.push(b));
   document.body.appendChild(fixture.nativeElement);
   await settle(fixture);
   const el = fixture.nativeElement as HTMLElement;
@@ -93,7 +99,7 @@ async function ready(result: IntegrationMoveCheckResponse) {
     NEW_PRODUCT,
   );
   await settle(fixture);
-  return { fixture, el, moved };
+  return { fixture, el, moved, closed, busy };
 }
 
 describe('AdminIntegrationMove', () => {
@@ -128,7 +134,7 @@ describe('AdminIntegrationMove', () => {
       integration: { products: { a: ROW.source, b: NEW_PRODUCT } },
       outcome: check().outcome,
     });
-    const { fixture, el, moved } = await ready(check());
+    const { fixture, el, moved, busy } = await ready(check());
     el.querySelector<HTMLButtonElement>('[data-testid="admin-integration-move-check"]')!.click();
     await settle(fixture);
 
@@ -155,6 +161,31 @@ describe('AdminIntegrationMove', () => {
       internalNote: 'Ticket 9',
     });
     expect(moved).toHaveLength(1);
+    // The host's dialog refuses every close while the move sends.
+    expect(busy).toEqual([true, false]);
+  });
+
+  it('AECI-2482: the danger form has no opener, and one Cancel shows at a time', async () => {
+    const { fixture, el, closed } = await ready(check());
+    expect(button(el, 'Move integration')).toBeUndefined();
+    const cancels = () => [...el.querySelectorAll('button')].filter((b) => text(b) === 'Cancel');
+    expect(cancels()).toHaveLength(1);
+    el.querySelector<HTMLButtonElement>('[data-testid="admin-integration-move-check"]')!.click();
+    await settle(fixture);
+    // The danger form is open, without its opener. Its Cancel replaces the setup's.
+    expect(button(el, 'Move integration')).toBeUndefined();
+    expect(button(el, 'Continue to the move')).toBeTruthy();
+    expect(cancels()).toHaveLength(1);
+    cancels()[0]!.click();
+    await settle(fixture);
+    expect(closed).toHaveLength(1);
+  });
+
+  it("AECI-2482: the setup's Cancel asks the host to close", async () => {
+    const { fixture, el, closed } = await ready(check());
+    button(el, 'Cancel')!.click();
+    await settle(fixture);
+    expect(closed).toHaveLength(1);
   });
 
   it('a refusal at commit shows in the form', async () => {

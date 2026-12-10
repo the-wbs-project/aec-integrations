@@ -21,10 +21,10 @@ import {
 /**
  * AECI-1091 — the Integrations tab of `/admin/vendors/:id`, fed synthetic rows
  * through a component-provided fake of {@link AdminVendorsApi}, so the pair rows and
- * the retire form can be reviewed, axe-scanned and `impeccable detect`-ed without an
+ * the retire dialog can be reviewed, axe-scanned and `impeccable detect`-ed without an
  * admin session (the real route is behind the SSR admin gate).
  *
- * `?retire=<row id>` opens that row's form once the list loads. The live evidenced
+ * `?retire=<row id>` opens that row's dialog once the list loads. The live evidenced
  * pair is `00000000-0000-4000-8000-000000000502`.
  *
  * AECI-2452: Move runs over the same fake. The product search offers Procore Pay

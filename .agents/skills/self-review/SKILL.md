@@ -16,6 +16,11 @@ heading, element `id`, accessible name and route your diff changed in `apps/web`
 E2E is not in `pnpm test`, so a stale assertion surfaces only in CI after the PR opens
 (`docs/CODE_REVIEW_CHECKLIST.md` § Tests). An errored search is not a clean one: quote globs in zsh.
 
+**Flag a detached form.** A new form opened from a button in a list row, a table or a card must
+open in a dialog, in the portal and the console (`DESIGN.md` "The Detached-Form Rule",
+`docs/CODE_REVIEW_CHECKLIST.md` § Spec alignment). A form that expands inline under the row is a
+finding.
+
 Sub-agents usually run in their own git worktree. There, `mcp__conductor__GetWorkspaceDiff` shows
 the parent workspace, not your worktree, so use the git fallback below. If the Conductor diff
 comment tools are not available to you, return the findings in your report instead.

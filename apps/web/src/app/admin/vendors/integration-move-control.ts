@@ -17,7 +17,7 @@ import {
   type ProductComboboxSearch,
 } from '../../shared/product-combobox/product-combobox';
 import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
-import { CONSOLE_CAPTION_CLASS, CONSOLE_LABEL_CLASS } from '../console/console-table';
+import { CONSOLE_LABEL_CLASS } from '../console/console-table';
 import { AdminDangerAction, type AdminDangerConfirmStep } from '../console/danger-action';
 import { AdminRequestsApi } from '../requests/admin-requests-api';
 import { QUEUE_FAILED_CLASS } from '../reviews/queue-classes';
@@ -29,13 +29,21 @@ type Side = 'source' | 'target';
  * The AECi move started from an integration's admin row, with no request (AECI-2452,
  * `ADMIN_PANEL_SPEC.md` §5.17c, `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9).
  *
+ * The body of the Move dialog (AECI-2482). `VendorIntegrationsPanel` owns the
+ * `BrnDialog`, its title and its description, and opens it from the row's Move
+ * button (`DESIGN.md` "The Detached-Form Rule"). This component is what sits inside.
+ *
  * Two parts. The setup picks the side to change and the new product, and runs the
  * status check (`GET /api/admin/integrations/:id/move-check`). A check that stops the
- * move says why and offers nothing. A check that allows it hands over to the console's
- * shared danger form (`<aec-admin-danger-action>`, §5.0d): the outcome as read-only
- * facts, a required reason the owner reads, an optional internal note, and a two-step
- * confirm. The setup's controls sit outside the danger form, because a control inside
- * its facts would submit it on Enter.
+ * move says why and offers nothing. A check that allows it opens the console's
+ * shared danger form in its `embedded` mode (`<aec-admin-danger-action>`, §5.0d): the
+ * outcome as read-only facts, a required reason the owner reads, an optional internal
+ * note, and a two-step confirm. The setup's controls sit outside the danger form,
+ * because a control inside its facts would submit it on Enter.
+ *
+ * One Cancel at a time: the setup's until the danger form opens, then the danger
+ * form's. Both emit `closed`, and the host closes the dialog. While the move sends,
+ * `busyChange` is true and the host refuses every close.
  *
  * Changing the side or the product drops the last check, so the form never confirms a
  * move the operator did not check. The write answers the lane it ran in. A refusal at
@@ -46,14 +54,6 @@ type Side = 'source' | 'target';
   imports: [AdminDangerAction, AecButton, ProductCombobox],
   template: `
     <div class="grid gap-4" data-testid="admin-integration-move">
-      <p class="text-t-16 font-semibold text-(--text-primary)" [id]="idBase() + '-title'">
-        <span i18n="@@admin.integrationMove.title">Move this integration as AEC Integrations</span>
-      </p>
-      <p [class]="captionClass" class="max-w-prose" i18n="@@admin.integrationMove.lede">
-        Change one of its two products. Its owner, data flows and owner answers stay. Check the move
-        first to see what else it keeps and clears.
-      </p>
-
       <fieldset class="grid gap-2">
         <legend [class]="labelClass" i18n="@@admin.integrationMove.side.legend">
           The product to change
@@ -134,16 +134,17 @@ type Side = 'source' | 'target';
             <span i18n="@@admin.integrationMove.check">Check this move</span>
           }
         </button>
-        <button
-          aecButton
-          variant="ghost"
-          type="button"
-          [disabled]="busy()"
-          (click)="closed.emit()"
-          i18n="@@admin.vendors.integrations.cancel"
-        >
-          Cancel
-        </button>
+        @if (!formOpen()) {
+          <button
+            aecButton
+            variant="ghost"
+            type="button"
+            (click)="closed.emit()"
+            i18n="@@admin.vendors.integrations.cancel"
+          >
+            Cancel
+          </button>
+        }
       </div>
 
       @if (checkFailed()) {
@@ -159,6 +160,7 @@ type Side = 'source' | 'target';
           </p>
         } @else {
           <aec-admin-danger-action
+            embedded
             [openerLabel]="openerLabel"
             [confirmLabel]="confirmLabel"
             [busyLabel]="busyLabel"
@@ -176,7 +178,7 @@ type Side = 'source' | 'target';
             [(open)]="formOpen"
             [(note)]="internalNote"
             (confirmed)="confirm($event)"
-            (cancelled)="error.set(null)"
+            (cancelled)="onCancelled()"
           >
             <div
               dangerFacts
@@ -194,6 +196,11 @@ type Side = 'source' | 'target';
                 </div>
               }
             </div>
+            <!-- AECI-2481 follow-up: the "Integration name" field goes here, in the
+                 confirm step after the outcome lists and before the reason. It cannot
+                 be projected through dangerFacts (a control there submits the form on
+                 Enter), so it needs its own slot in the danger form, locked on step two
+                 like the reason. -->
           </aec-admin-danger-action>
         }
       }
@@ -205,12 +212,13 @@ export class AdminIntegrationMove {
   readonly moved = output<AdminMoveIntegrationResponse>();
   readonly closed = output<void>();
   readonly announce = output<string>();
+  /** The move is sending. The host's dialog refuses every close while it is true. */
+  readonly busyChange = output<boolean>();
 
   private readonly api = inject(AdminVendorsApi);
   private readonly requestsApi = inject(AdminRequestsApi);
 
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
-  protected readonly captionClass = CONSOLE_CAPTION_CLASS;
   protected readonly hintClass = FIELD_HINT_CLASS;
   protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
   protected readonly failedClass = QUEUE_FAILED_CLASS;
@@ -361,7 +369,7 @@ export class AdminIntegrationMove {
     const to = this.chosen()?.id;
     if (!from || !to) return;
     this.error.set(null);
-    this.busy.set(true);
+    this.setBusy(true);
     const note = this.internalNote().trim();
     try {
       const res = await this.api.moveIntegration(this.row().id, {
@@ -370,13 +378,24 @@ export class AdminIntegrationMove {
         reason,
         ...(note ? { internalNote: note } : {}),
       });
-      this.busy.set(false);
+      this.setBusy(false);
       this.formOpen.set(false);
       this.moved.emit(res);
     } catch (err) {
-      this.busy.set(false);
+      this.setBusy(false);
       this.error.set(moveErrorMessage(err));
     }
+  }
+
+  private setBusy(busy: boolean): void {
+    this.busy.set(busy);
+    this.busyChange.emit(busy);
+  }
+
+  /** The danger form's Cancel or Escape. It never fires while the move sends. */
+  protected onCancelled(): void {
+    this.error.set(null);
+    this.closed.emit();
   }
 }
 

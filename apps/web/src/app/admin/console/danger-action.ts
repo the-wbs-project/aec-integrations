@@ -4,6 +4,7 @@ import {
   ElementRef,
   Injector,
   TemplateRef,
+  booleanAttribute,
   afterNextRender,
   computed,
   effect,
@@ -89,6 +90,10 @@ export interface AdminDangerConfirmStep {
  *   Read-only text only ("3 open product proposals will be discarded"): a control
  *   inside it would submit the form on Enter.
  * - `open`: two-way. Outputs: `confirmed` (the trimmed reason), `cancelled`.
+ * - `embedded` (AECI-2482): the form is inside a dialog the host opened from a row's
+ *   button. No opener renders and the host sets `open`. Cancel and Escape fire
+ *   `(cancelled)`, and the host closes its dialog on it. The dialog, not the piece,
+ *   returns focus. `openerLabel` is still required but not shown.
  *
  * Opening and closing
  * - Every open starts on step one with no refusal showing, however it opened.
@@ -144,19 +149,21 @@ export interface AdminDangerConfirmStep {
   imports: [AecButton, NgTemplateOutlet],
   host: { class: 'block' },
   template: `
-    <button
-      #opener
-      aecButton
-      variant="secondary"
-      compact
-      [attr.aria-expanded]="open()"
-      [attr.aria-controls]="ids.form"
-      [attr.aria-describedby]="openerDescribedBy()"
-      [attr.aria-disabled]="openerDisabled() ? 'true' : null"
-      (click)="toggle()"
-    >
-      {{ openerLabel() }}
-    </button>
+    @if (!embedded()) {
+      <button
+        #opener
+        aecButton
+        variant="secondary"
+        compact
+        [attr.aria-expanded]="open()"
+        [attr.aria-controls]="ids.form"
+        [attr.aria-describedby]="openerDescribedBy()"
+        [attr.aria-disabled]="openerDisabled() ? 'true' : null"
+        (click)="toggle()"
+      >
+        {{ openerLabel() }}
+      </button>
+    }
 
     <form
       [id]="ids.form"
@@ -164,7 +171,8 @@ export interface AdminDangerConfirmStep {
       method="dialog"
       novalidate
       [attr.aria-busy]="busy() ? 'true' : null"
-      class="mt-4 grid max-w-[36rem] gap-4 border-t border-(--border-default) pt-4"
+      class="grid max-w-[36rem] gap-4"
+      [class]="embedded() ? '' : 'mt-4 border-t border-(--border-default) pt-4'"
       (submit)="submit($event)"
       (keydown.escape)="onEscape($event)"
     >
@@ -317,6 +325,14 @@ export class AdminDangerAction {
   /** The note as typed, two-way. Cleared on open after a Cancel or a close by the parent. The caller trims it. */
   readonly note = model('');
   readonly open = model(false);
+  /**
+   * AECI-2482: the form sits inside a dialog the host opened from a row's button
+   * (`DESIGN.md` "The Detached-Form Rule"). No opener is rendered: the host sets
+   * `open`. Cancel and Escape still fire `(cancelled)`, which the host answers by
+   * closing its dialog; the dialog returns focus to the row's button, so the piece
+   * moves no focus on a close. Everything else is unchanged.
+   */
+  readonly embedded = input(false, { transform: booleanAttribute });
   /** The confirm pressed with a valid reason: the trimmed reason. */
   readonly confirmed = output<string>();
   readonly cancelled = output<void>();
@@ -366,7 +382,7 @@ export class AdminDangerAction {
   /** The native cap applies only when there is no message to explain a refusal. */
   protected readonly hardCap = computed(() => (this.lengthMessage() ? null : this.maxLength()));
 
-  private readonly opener = viewChild.required<ElementRef<HTMLButtonElement>>('opener');
+  private readonly opener = viewChild<ElementRef<HTMLButtonElement>>('opener');
   private readonly reasonEl = viewChild.required<ElementRef<HTMLTextAreaElement>>('reason');
   private readonly errorEl = viewChild<ElementRef<HTMLElement>>('errorEl');
   private readonly stepEl = viewChild<ElementRef<HTMLElement>>('stepEl');
@@ -573,7 +589,7 @@ export class AdminDangerAction {
         const host = this.host.nativeElement;
         const active = host.ownerDocument.activeElement;
         const lost = active === null || active === host.ownerDocument.body;
-        if (always || lost || host.contains(active)) this.opener().nativeElement.focus();
+        if (always || lost || host.contains(active)) this.opener()?.nativeElement.focus();
       },
       { injector: this.injector },
     );
