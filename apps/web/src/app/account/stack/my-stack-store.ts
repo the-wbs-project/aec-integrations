@@ -48,9 +48,18 @@ export type StackSaveOutcome = 'added' | 'limit' | 'off' | 'error';
  * re-reads the list to tell the two apart.
  *
  * ── THE FIRST-SAVE NOTICE (§6) ─────────────────────────────────────────────
- * A save while `settings.notice_seen_at` is null sets {@link noticeSurface} to the
- * surface that saved. `aec-stack-notice` on that surface renders the notice, then
- * calls {@link markNoticeSeen}. The save itself never waits for it.
+ * A save while `settings.notice_seen_at` is null opens the notice ({@link noticeOpen})
+ * and records the surface that saved ({@link noticeSurface}). `aec-stack-notice`
+ * renders it wherever it sits, then calls {@link markNoticeSeen}. The save itself never
+ * waits for it.
+ *
+ * The notice stays open until the reader presses "Got it" (AECI-2508, ruling 11):
+ * across pages in this tab through {@link noticeOpen}, and across reloads through one
+ * local-storage flag ({@link STACK_NOTICE_OPEN_KEY}, the value `'1'`). The flag is
+ * written once the API has stamped `notice_seen_at`, read back only for a list whose
+ * `notice_seen_at` is set, and removed by {@link dismissNotice}. It holds no id and is
+ * never sent anywhere. "Got it" records nothing on the server: `notice_seen_at`
+ * already says the notice was shown.
  */
 @Injectable({ providedIn: 'root' })
 export class MyStackStore {
@@ -99,8 +108,14 @@ export class MyStackStore {
     group_count: this.groups().length,
   }));
 
-  /** Where the first-save notice is showing, or `null`. */
+  /** Where the first-save notice was opened, or `null`. */
   readonly noticeSurface = signal<StackSurface | null>(null);
+
+  /**
+   * True while the first-save notice is open: from the first save until "Got it"
+   * (AECI-2508). Every surface that holds an `aec-stack-notice` shows it.
+   */
+  readonly noticeOpen = signal(false);
 
   private pending: Promise<void> | null = null;
   private noticeMarked = false;
@@ -156,7 +171,10 @@ export class MyStackStore {
       return 'error';
     }
     const firstSave = res.settings.notice_seen_at === null && !this.noticeMarked;
-    if (firstSave) this.noticeSurface.set(surface);
+    if (firstSave) {
+      this.noticeSurface.set(surface);
+      this.noticeOpen.set(true);
+    }
     this.analytics.stackItemAdded({ surface, first_save: firstSave, ...this.counts() });
     return 'added';
   }
@@ -186,20 +204,76 @@ export class MyStackStore {
     this.noticeMarked = true;
     try {
       const res = await this.api.markStackNoticeSeen();
+      // Keep it open across a reload until "Got it" (AECI-2508). Only once the stamp
+      // has landed: a notice the API never recorded shows again on the next save.
+      if (this.noticeOpen()) writeNoticeFlag(true);
       this.apply(res);
     } catch {
       this.noticeMarked = false;
     }
   }
 
-  /** The surface that showed the notice was left. A notice shows on one surface only. */
-  clearNotice(surface: StackSurface): void {
-    if (this.noticeSurface() === surface) this.noticeSurface.set(null);
+  /** "Got it" (AECI-2508): close the notice on every surface, and forget the flag. */
+  dismissNotice(): void {
+    this.noticeOpen.set(false);
+    this.noticeSurface.set(null);
+    writeNoticeFlag(false);
+  }
+
+  /**
+   * Remove a product from the list: every item that holds it, in every group
+   * (AECI-2508, the product hero's toggle). Resolves to the items removed, so the
+   * caller can undo by saving each one again. Throws when a removal fails. Counts
+   * only go to analytics.
+   */
+  async removeProduct(productId: string): Promise<StackItem[]> {
+    const items = this.items().filter((i) => i.product.id === productId);
+    for (const item of items) {
+      await this.write(() => this.api.removeStackItem(item.id));
+    }
+    if (items.length > 0) {
+      this.analytics.stackEdited({ change: 'item_removed', ...this.counts() });
+    }
+    return items;
+  }
+
+  /** Move one saved item to a group, or to "no group" with `null` (AECI-2508). */
+  async moveItem(itemId: string, groupId: string | null): Promise<void> {
+    await this.write(() => this.api.moveStackItem(itemId, groupId));
+    this.analytics.stackEdited({ change: 'item_moved', ...this.counts() });
   }
 
   private apply(res: MyStackResponse): void {
     this.stack.set(res);
     this.availability.set('ready');
+    // A reload while the notice was open opens it again (AECI-2508). Only for a list
+    // whose notice was recorded as shown.
+    if (!this.noticeOpen() && res.settings.notice_seen_at !== null && readNoticeFlag()) {
+      this.noticeOpen.set(true);
+    }
+  }
+}
+
+/**
+ * The local-storage key that keeps the first-save notice open across reloads until
+ * "Got it" (AECI-2508). The value is `'1'`. Not an identifier, and never sent to us.
+ */
+export const STACK_NOTICE_OPEN_KEY = 'aeci.myStack.noticeOpen';
+
+function readNoticeFlag(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(STACK_NOTICE_OPEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeNoticeFlag(open: boolean): void {
+  try {
+    if (open) globalThis.localStorage?.setItem(STACK_NOTICE_OPEN_KEY, '1');
+    else globalThis.localStorage?.removeItem(STACK_NOTICE_OPEN_KEY);
+  } catch {
+    // Storage blocked: the notice still stays open for this tab.
   }
 }
 

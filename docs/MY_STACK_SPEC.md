@@ -187,8 +187,14 @@ details" link (item 5) and a "Got it" button:
 > Vendors on a paid plan may see a monthly range of how many accounts list each of their products, never
 > for fewer than 5 accounts and never who.
 
-- It stays until the reader closes it with "Got it". Nothing closes it on a timer.
-- "Got it" only closes it. It records nothing the save has not already recorded.
+- It stays until the reader closes it with "Got it". Nothing closes it on a timer. It stays open across
+  pages and on both surfaces: every page that holds the notice shows it while it is open (AECI-2508).
+- "Got it" only closes it. It records nothing the save has not already recorded. `notice_seen_at` is
+  stamped when the notice is shown, so the server already knows it was shown, and "closed" is kept in this
+  browser only: the local-storage key `aeci.myStack.noticeOpen` (`'1'`) keeps it open across a reload,
+  and "Got it" removes the key. The key is written once the stamp lands and read back only for a list
+  whose `notice_seen_at` is set. It holds no id, is never sent to us and is never in a server render. A
+  reader who reloads in another browser does not see the notice again there (AECI-2508).
 - On the product page it sits under the save row. On the stack page it renders under the list, so the
   product just added stays in view.
 
@@ -219,11 +225,38 @@ It is not a switch: a switch that was off but meant "counted" read as opt-in.
 - A signed-out reader sees "Add to my stack" on the product page (mock-up 1a). It goes to sign-in. After
   sign-in the reader returns to the product and the product is saved without a second click. The
   sign-in pop-up of mock-up 1b is its own issue.
+  - **The cached page (AECI-2508).** While the switch is on, the server renders one neutral control for
+    every visitor, as `ReviewCta` does: "Add to my stack", a link to `/auth/login?return=/products/<slug>`.
+    It reads nothing about the visitor, so the HTML is the same signed in or out. After hydration it
+    becomes the toggle for a signed-in reader, stays the link for a signed-out one, and goes for a
+    signed-in reader whose list is off or failed.
+  - **The save intent.** A press while signed out records the product in the local-storage key
+    `aeci.myStack.saveIntent` (the public product id and the time). The return path stays the plain
+    product path. A flag in the URL would reach the analytics pageview with the product saved (§4 rule
+    4), and a bookmarked or shared copy would save the product for whoever opened it later. Back on the
+    product page and signed in, the hero takes the intent: it saves the product once, with the same
+    status line and, on a first save, the notice. The intent lasts 30 minutes, names one product, and is
+    removed by the first signed-in product page that reads it, whichever product that page shows. It
+    therefore survives Google, Microsoft and LinkedIn sign-in, the emailed link opened in the same
+    browser, the Terms tick box and `/welcome`. An emailed link opened in another browser signs the
+    reader in but saves nothing: the reader presses the button again.
+  - **Local storage is legal text.** The Privacy Policy names every local-storage key ("Cookies and
+    similar technologies", `docs/LEGAL_IMPACT_REVIEW.md` §3). These two keys join the step A text gate
+    in §12.
 
 **The product page (mock-ups 1c to 1e).** One toggle button. "Add to my stack" becomes "In my stack" with
 a check mark, and pressing it again removes the product. The row keeps a fixed height. One status line
 sits under it: "Saved to your stack. View my stack". When the reader has groups, the status line adds an
 "Add to a group" select.
+
+- Built by AECI-2508 (`account/stack/stack-save-button.ts`, `stack-save-status.ts`, `stack-save-state.ts`).
+  The toggle carries `aria-pressed`. For a signed-in reader the status row is 44px tall from the moment
+  the list loads, so nothing under it moves.
+- Pressing "In my stack" removes the product from every group it is in. The line reads "Removed from
+  your stack. Undo", and Undo saves it again in each group it was in.
+- "Add to a group" moves the item this visit saved, and the line reads "Saved to Field tools.".
+- The line is a polite live region. It also says "Saving…", that the stack is full, or that a save,
+  removal or move failed.
 
 **The stack page (mock-ups 3a to 3i, 4).**
 
@@ -471,7 +504,7 @@ No step switches on until its text is live. Each step's PR states its verdict
 
 | Step | Text that must be live first | Expected verdict |
 |---|---|---|
-| A | Privacy Policy: the stack and its groups under "What we collect"; filtering on contract; the vendor total on legitimate interests; the switch; only the reader sees it; our team looks at it only in three named cases, and we disclose it to others only where the law compels us (ruling 96, AECI-2473); kept while the account exists, deleted with it, out of backups within 30 days. Terms: the reader confirms they may share the information. `LEGAL_IMPACT_REVIEW.md` §3 gains a trigger row for personal lists and per-user filtering. The balancing test (§17) is on file. Written by AECI-2215 | `text` |
+| A | Privacy Policy: the stack and its groups under "What we collect"; filtering on contract; the vendor total on legitimate interests; the switch; the two local-storage keys of §6 under "Cookies and similar technologies", `aeci.myStack.saveIntent` and `aeci.myStack.noticeOpen` (AECI-2508); only the reader sees it; our team looks at it only in three named cases, and we disclose it to others only where the law compels us (ruling 96, AECI-2473); kept while the account exists, deleted with it, out of backups within 30 days. Terms: the reader confirms they may share the information. `LEGAL_IMPACT_REVIEW.md` §3 gains a trigger row for personal lists and per-user filtering. The balancing test (§17) is on file. Written by AECI-2215 | `text` |
 | C | Vendor Terms: the promise not to identify accounts. Privacy Policy: the public re-identification commitment and the bands. Balancing test on file | `text` |
 | D | Privacy Policy: list emails, the consent record and its retention, the confirmation email, how to withdraw | `text` |
 
