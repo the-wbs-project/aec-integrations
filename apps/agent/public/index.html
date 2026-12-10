@@ -175,6 +175,21 @@
         border-color: #e6d5ab;
         color: var(--warn);
       }
+      /* A refusal from the guard in front of the agent (src/lib/chat-guard.ts).
+         Shown as the agent's reply, marked so it is not read as a model answer. */
+      .turn.refused {
+        border-left: 4px solid var(--warn);
+      }
+      .refused-mark {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 2px 8px;
+        border: 1px solid #e6d5ab;
+        border-radius: 4px;
+        background: #fdf6e8;
+        color: var(--warn);
+        font-size: 12.5px;
+      }
       .turn.error {
         background: #fdeeee;
         border-color: #e6b4b4;
@@ -480,6 +495,27 @@
           return 'HTTP ' + status;
         }
 
+        // A refusal from the chat guard (`src/lib/chat-guard.ts`): HTTP 422
+        // with `type: 'message_refused'`. The message never reached the model.
+        function isRefusal(status, body) {
+          return (
+            status === 422 && !!body && !!body.error && body.error.type === 'message_refused'
+          );
+        }
+
+        // Shown as the agent's reply, not as an error, and marked so it is not
+        // read as an answer the model wrote.
+        function addRefusal(error) {
+          var turn = addTurn('assistant refused', 'agent · refused');
+          turn.body.textContent = error.message;
+          var mark = document.createElement('div');
+          mark.className = 'refused-mark';
+          var reason = error.meta && error.meta.reason ? ' (' + error.meta.reason + ')' : '';
+          mark.textContent =
+            'Refused before the model: the message was not delivered' + reason + '.';
+          turn.turn.appendChild(mark);
+        }
+
         // ── SSE, read over fetch ──────────────────────────────────────────
         // `EventSource` cannot carry an `Authorization` header, and the bearer
         // token is the only credential available outside Cloudflare Access. So
@@ -636,6 +672,10 @@
             /* not a JSON envelope */
           }
 
+          if (isRefusal(res.status, body)) {
+            addRefusal(body.error);
+            return;
+          }
           if (res.status !== 202 || !body) {
             addError('Send rejected: ' + errorText(res.status, body));
             return;

@@ -264,9 +264,21 @@ export function recordsFromToolResult(toolName: string, output: unknown): Catalo
 }
 
 /**
- * Append `next` to `previous`, once per type and slug, keeping first-seen
- * order. A later sighting fills in a name the first one lacked, so a
- * `count_integrations` slug picks up its name from a later `get_product`.
+ * The identity a record is merged on. For an integration, the two product
+ * slugs in either order: `procore/sage` and `sage/procore` are one pair, so a
+ * `get_pair` asked the other way round from `list_integrations` does not list
+ * it twice (AECI-2495).
+ */
+export function recordKey(record: CatalogRecord): string {
+  if (record.type !== 'integration') return `${record.type}:${record.slug}`;
+  return `integration:${record.slug.split('/').sort().join('/')}`;
+}
+
+/**
+ * Append `next` to `previous`, once per {@link recordKey}, keeping first-seen
+ * order. The first sighting's slug and link win. A later sighting fills in a
+ * name the first one lacked, so a `count_integrations` slug picks up its name
+ * from a later `get_product`.
  */
 export function mergeRecords(
   previous: readonly CatalogRecord[],
@@ -274,7 +286,8 @@ export function mergeRecords(
 ): CatalogRecord[] {
   const merged = previous.map((record) => ({ ...record }));
   for (const record of next) {
-    const existing = merged.find((r) => r.type === record.type && r.slug === record.slug);
+    const key = recordKey(record);
+    const existing = merged.find((r) => recordKey(r) === key);
     if (!existing) merged.push({ ...record });
     else if (existing.name === null && record.name !== null) existing.name = record.name;
   }
