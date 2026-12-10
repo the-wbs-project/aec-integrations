@@ -555,7 +555,9 @@ contract is `docs/MY_STACK_SPEC.md` §11.2. The Privacy Policy promise is in "Wh
 "Saved software list".
 
 Nobody reads a list to do this. The script reads an account id and two counts per account. It never
-prints a product, a group name or an email address (§4.2).
+prints a product, a group name or an email address (§4.2). Do not query the stack tables yourself to
+check its work, not even to count rows. The script is the only standing path to them on a deployed tier
+(§4 rule 9).
 
 1. **Open a Linear issue** for the matter, as for every event here. Date the notice in a comment.
 2. **Verify the employer's identity**, as `listing-submissions.md` §4 verifies a company. The request

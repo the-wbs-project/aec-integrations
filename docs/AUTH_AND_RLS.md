@@ -1084,6 +1084,31 @@ that `POST /api/promote` emits.
 
 Where role _is_ cached is the browser, for UI only: `AdminStatus` (`apps/web/src/app/admin/admin-status.ts`) keeps the last probed role in `sessionStorage` so the header's admin affordances paint without a round trip. That is a hint, not a grant — every destination behind it re-enters this layer (the `/admin` SSR redirect + resolver, `requireAdmin()` on `/api/admin/*`), so a forged or stale client-side role buys nothing.
 
+### 4.5a Things nobody does with database access: the stack tables (AECI-2473)
+
+The Worker guard is the only authorization layer, and it guards requests. It does not guard a person or
+an agent holding a database token. So this rule is a working rule, not a control. It keeps a Privacy
+Policy sentence true: "Our team does not look at it unless you ask us to help with it, we need to fix a
+fault or protect the service, or the law requires it" (ruling 96, `docs/LEGAL_COUNSEL_RECORD.md`).
+
+- **Do not query `stack_items` or `stack_groups` on staging, demo or production.** The same holds for any
+  later `stack_*` table that holds account data. Not to debug something else, not to check a migration,
+  and not even to count rows.
+- **It binds humans and agents alike, by every route.** `wrangler d1 execute`, the Cloudflare dashboard,
+  the Cloudflare MCP, D1 Time Travel and exports are all covered.
+- **Three cases allow a look.** The list's owner asks us to help with it. We need to fix a fault or
+  protect the service. The law requires it.
+- **Record each use on a Linear issue, before the query.** Say who looked, when, which case applied and
+  which accounts. Read the fewest rows that settle the matter, and prefer ids and counts to contents.
+  Never paste a product, a group label or a list into the issue, a log or a chat.
+- **One standing path needs no case.** `pnpm --filter @aeci/api ops:stack-employer-delete` prints account
+  ids and counts only (`docs/runbooks/legal.md`).
+- **An agent that is unsure stops and asks.** A task that seems to need a stack query is raised with
+  Chris first.
+
+Local dev databases hold seed data and are not covered. The contract is `docs/MY_STACK_SPEC.md` §4 rules
+8 and 9.
+
 ### 4.6 Cross-site forgery on cookie-authenticated writes (AECI-2361, AECI-2375)
 
 The session rides on the Supabase cookie. `c.req.json()` ignores the content type. So a form on another site can post `text/plain` with a JSON-shaped body and the cookie attached. That is a "simple" request, so the browser sends no CORS preflight. SameSite=Lax stops it from another site. It does not stop it from another `*.aecintegrations.com` host.
