@@ -3183,19 +3183,105 @@ describe('createApp review-route auth gate (AECI-200)', () => {
     const req = new Request('https://www.aecintegrations.com/account/stack', {
       headers: { cookie: 'theme=dark' },
     });
-    const res = await app.fetch(req, binding as unknown as Bindings, fakeExecutionContext());
+    const env = { ...binding, MY_STACK_ENABLED: 'true' } as unknown as Bindings;
+    const res = await app.fetch(req, env, fakeExecutionContext());
     expect(res.status).toBe(303);
     expect(res.headers.get('location')).toBe('/auth/login?return=%2Faccount%2Fstack');
     expect(res.headers.get('cache-control')).toBe('private, no-store');
   });
 
   it('matches /account and /account/stack only (AECI-2218)', () => {
-    expect(isAccountPath('/account')).toBe(true);
-    expect(isAccountPath('/account/')).toBe(true);
-    expect(isAccountPath('/account/stack')).toBe(true);
-    expect(isAccountPath('/account/stack/')).toBe(true);
-    expect(isAccountPath('/account/stacks')).toBe(false);
-    expect(isAccountPath('/account/stack/x')).toBe(false);
+    expect(isAccountPath('/account', true)).toBe(true);
+    expect(isAccountPath('/account/', true)).toBe(true);
+    expect(isAccountPath('/account/stack', true)).toBe(true);
+    expect(isAccountPath('/account/stack/', true)).toBe(true);
+    expect(isAccountPath('/account/stacks', true)).toBe(false);
+    expect(isAccountPath('/account/stack/x', true)).toBe(false);
+  });
+
+  // AECI-2474: with the switch off, `/account/stack` is not a route, like `/account/nope`.
+  it('matches /account but not /account/stack while My stack is off (AECI-2474)', () => {
+    expect(isAccountPath('/account', false)).toBe(true);
+    expect(isAccountPath('/account/', false)).toBe(true);
+    expect(isAccountPath('/account/stack', false)).toBe(false);
+    expect(isAccountPath('/account/stack/', false)).toBe(false);
+  });
+
+  // AECI-2474: with `MY_STACK_ENABLED` off on the SSR Worker, `/account/stack` must be
+  // indistinguishable from `/account/nope`, signed in or out (`MY_STACK_SPEC.md` §1).
+  describe('/account/stack and the My stack switch (AECI-2474)', () => {
+    /** Stands in for Angular: `**` renders the not-found page unless the stack route matches. */
+    function switchAwareRenderer(seen: boolean[]): SsrRenderer {
+      return async (req, ctx) => {
+        seen.push(ctx.myStackEnabled);
+        const { pathname } = new URL(req.url);
+        if (pathname === '/account/stack' && ctx.myStackEnabled) {
+          return htmlResponse('<html><head><title>My stack</title></head><body></body></html>');
+        }
+        return htmlResponse(
+          '<html><head><title>Not found · AEC Integrations</title></head><body></body></html>',
+          404,
+        );
+      };
+    }
+
+    async function get(path: string, env: Record<string, unknown>, cookie: string) {
+      const seen: boolean[] = [];
+      const { binding } = recordingApiBinding();
+      const app = createApp({ ssrRenderer: switchAwareRenderer(seen) });
+      const req = new Request(`https://www.aecintegrations.com${path}`, { headers: { cookie } });
+      const res = await app.fetch(
+        req,
+        { ...binding, ...env } as unknown as Bindings,
+        fakeExecutionContext(),
+      );
+      return { res, body: await res.text(), seen };
+    }
+
+    const OFF_TIERS = [{}, { MY_STACK_ENABLED: 'false' }, { MY_STACK_ENABLED: 'TRUE' }];
+    const VISITORS = [
+      { who: 'signed out', cookie: 'theme=dark' },
+      { who: 'signed in', cookie: 'sb-proj-auth-token=session' },
+    ];
+
+    it.each(OFF_TIERS.flatMap((env) => VISITORS.map((v) => ({ env, ...v }))))(
+      '$who, env $env: /account/stack answers exactly as /account/nope',
+      async ({ env, cookie }) => {
+        const stack = await get('/account/stack', env, cookie);
+        const nope = await get('/account/nope', env, cookie);
+
+        expect(stack.res.status).toBe(404);
+        expect(stack.res.status).toBe(nope.res.status);
+        expect(stack.body).toBe(nope.body);
+        expect(stack.body).not.toContain('My stack');
+        expect(stack.res.headers.get('location')).toBeNull();
+        expect(stack.res.headers.get('set-cookie')).toBeNull();
+        expect([...stack.res.headers.entries()]).toEqual([...nope.res.headers.entries()]);
+        // The render was told the switch is off, so Angular's route cannot match.
+        expect(stack.seen).toEqual([false]);
+      },
+    );
+
+    it('tells the render the switch is on when it is, and keeps the sign-in bounce', async () => {
+      const signedIn = await get(
+        '/account/stack',
+        { MY_STACK_ENABLED: 'true' },
+        'sb-proj-auth-token=session',
+      );
+      expect(signedIn.seen).toEqual([true]);
+      expect(signedIn.res.status).toBe(200);
+
+      const signedOut = await get('/account/stack', { MY_STACK_ENABLED: 'true' }, 'theme=dark');
+      expect(signedOut.res.status).toBe(303);
+      expect(signedOut.seen).toEqual([]);
+    });
+
+    it('tells a cacheable render the switch too, so a browse page can leave out the host', async () => {
+      const off = await get('/products', { MY_STACK_ENABLED: 'false' }, 'theme=dark');
+      const on = await get('/products', { MY_STACK_ENABLED: 'true' }, 'theme=dark');
+      expect(off.seen).toEqual([false]);
+      expect(on.seen).toEqual([true]);
+    });
   });
 
   it('bounces a logged-out /welcome to login with the whole URL as return (AECI-1296)', async () => {

@@ -23,11 +23,22 @@ live (§12).
 | C | Monthly vendor totals, shown as bands in the vendor portal | §10 | Insights |
 | D | Emails about changes to listed software: the opt-in box, the consent record, the confirmation email, unsubscribe | §7 to §9 | Insights |
 
-**The off switch (AECI-2216).** Step A is switched by the API var `MY_STACK_ENABLED`. Only `"true"`
-is on. Off, every `/api/account/stack` route answers `404 NOT_FOUND` after the session guard, so the
-feature looks absent. It is `"true"` on local dev and staging and `"false"` on demo and production
-until the step A text is live on that tier (`docs/environments.md` "My stack per tier"). Steps C and D
-add their own gates when they are built.
+**The off switch (AECI-2216, AECI-2474).** Step A is switched by the var `MY_STACK_ENABLED`, set to
+the same value on both Workers. Only `"true"` is on. Off, the feature looks absent to anyone, signed
+in or out:
+
+- Every `/api/account/stack` route answers `404 NOT_FOUND` before the session guard, the same
+  answer as a route that does not exist.
+- `/account/stack` answers like `/account/nope`: a 404 with the not-found page and title, no
+  "My stack" text in the server HTML, and no sign-in redirect.
+- No page renders an `aec-stack-*` element, and the browser never asks for the list. The SSR
+  Worker writes `window.__AECI_MY_STACK__` into the page only when the switch is on. The browser
+  still treats an API `404` as off, for the moment a deploy leaves the two Workers apart.
+
+It is `"true"` on local dev and staging and `"false"` on demo and production until the step A text is
+live on that tier (`docs/environments.md` "My stack per tier"). Turning it on changes both
+`wrangler.jsonc` files in one PR. `apps/web/src/my-stack-enabled.spec.ts` fails when they differ.
+Steps C and D add their own gates when they are built.
 
 Step B, the public "used by N accounts" count, is gone (ruling 39). No public page shows anything drawn
 from a stack. A sort by match count is not a step. It returns only as its own `decision`, and the ranking

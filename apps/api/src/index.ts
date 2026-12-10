@@ -902,110 +902,113 @@ authAccount.post(
 // GoTrue seam and a `reviews`-touching batch; the control is `requireAuth()`.
 authAccount.delete('/api/account', requireAuth(), createDeleteAccountHandler());
 // AECI-2216 My stack (`docs/MY_STACK_SPEC.md` §4). The owner is the session and nothing
-// else. Every route: `requireAuth()`, then the release switch `requireMyStackEnabled()`
-// (404 unless `MY_STACK_ENABLED` is "true"), then on writes only `rateLimit('write')`.
+// else. Every route: the release switch `requireMyStackEnabled()` (404 unless
+// `MY_STACK_ENABLED` is "true"), then `requireAuth()`, then on writes only
+// `rateLimit('write')`. AECI-2474 put the switch first: it reads only the env, so
+// answering before the guard reveals nothing and grants nothing, and off, a signed-out
+// probe gets the catch-all's own 404, not a 401 that names a real route.
 // The reads are never limited (`docs/waf-rate-limits.md` §6). Every response is
 // `private, no-store`.
 authAccount.get(
   '/api/account/stack',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   createGetMyStackHandler(),
 );
 authAccount.get(
   '/api/account/stack/export',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   createExportMyStackHandler(),
 );
 // AECI-2217: the match set and the "Works with my stack" filter (§13). Reads: never
 // limited, uncached, `private, no-store`.
 authAccount.get(
   '/api/account/stack/matches',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   createStackMatchesHandler(),
 );
 authAccount.get(
   '/api/account/stack/products',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   createStackProductsHandler(),
 );
 // AECI-2219: the sidebar's counts while the filter is on. A read, as above.
 authAccount.get(
   '/api/account/stack/products/facets',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   createStackProductFacetsHandler(),
 );
 authAccount.delete(
   '/api/account/stack',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createDeleteMyStackHandler(),
 );
 authAccount.post(
   '/api/account/stack/items',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createAddStackItemHandler(),
 );
 authAccount.patch(
   '/api/account/stack/items/:itemId',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createMoveStackItemHandler(),
 );
 authAccount.delete(
   '/api/account/stack/items/:itemId',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createRemoveStackItemHandler(),
 );
 authAccount.post(
   '/api/account/stack/groups',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createCreateStackGroupHandler(),
 );
 authAccount.put(
   '/api/account/stack/groups/order',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createReorderStackGroupsHandler(),
 );
 authAccount.patch(
   '/api/account/stack/groups/:groupId',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createRenameStackGroupHandler(),
 );
 authAccount.delete(
   '/api/account/stack/groups/:groupId',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createDeleteStackGroupHandler(),
 );
 authAccount.post(
   '/api/account/stack/notice-seen',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createMarkStackNoticeSeenHandler(),
 );
 authAccount.patch(
   '/api/account/stack/settings',
-  requireAuth(),
   requireMyStackEnabled(),
+  requireAuth(),
   rateLimit('write'),
   createUpdateStackSettingsHandler(),
 );

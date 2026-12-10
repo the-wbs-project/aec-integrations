@@ -6,14 +6,16 @@ import { ApiErrorCode, type MyStackResponse, type StackItem } from '@aeci/shared
 
 import { Analytics, type StackCounts, type StackSurface } from '../../analytics/analytics';
 import { AccountApi } from '../account-api';
+import { MY_STACK_ON } from './my-stack-flag';
 
 /**
  * Whether My stack can be used in this browser session.
  *
  *  - `unknown`: nothing asked yet (and always during SSR).
  *  - `loading`: the first read is in flight.
- *  - `off`: the API answered `404`, so the release switch `MY_STACK_ENABLED` is off
- *    on this tier (`MY_STACK_SPEC.md` §1). Every surface hides the feature.
+ *  - `off`: the release switch `MY_STACK_ENABLED` is off on this tier
+ *    (`MY_STACK_SPEC.md` §1). The page said so (`MY_STACK_ON`, AECI-2474), or the API
+ *    answered `404`. Every surface hides the feature.
  *  - `ready`: the list is loaded.
  *  - `failed`: the read failed for another reason (signed out, network, 5xx).
  */
@@ -36,8 +38,11 @@ export type StackSaveOutcome = 'added' | 'limit' | 'off' | 'error';
  * hands `Analytics` an item count and a group count, never an id or a label.
  *
  * ── THE OFF SWITCH ─────────────────────────────────────────────────────────
- * The API answers `404 NOT_FOUND` on every stack route while `MY_STACK_ENABLED` is
- * off. A `404` on the read sets {@link availability} to `off`, and every surface hides.
+ * The page says whether the tier's switch is on (`MY_STACK_ON`, AECI-2474). Off,
+ * {@link load} sets {@link availability} to `off` and sends no request.
+ * As a fallback for a tier whose two Workers briefly disagree, the API answers
+ * `404 NOT_FOUND` on every stack route while `MY_STACK_ENABLED` is off on the API.
+ * A `404` on the read sets {@link availability} to `off`, and every surface hides.
  * A `404` on a write can also mean the item or group went away, so a write's `404`
  * re-reads the list to tell the two apart.
  *
@@ -51,6 +56,8 @@ export class MyStackStore {
   private readonly api = inject(AccountApi);
   private readonly analytics = inject(Analytics);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
+  /** The tier's switch, read from the page (`MY_STACK_ON`), never from the API. */
+  private readonly switchOn = inject(MY_STACK_ON);
 
   readonly availability = signal<StackAvailability>('unknown');
   /** The last list the API returned, or `null` before the first read. */
@@ -103,6 +110,11 @@ export class MyStackStore {
    */
   load(force = false): Promise<void> {
     if (!this.isBrowser) return Promise.resolve();
+    // The tier's switch is off (AECI-2474): no request, not even a forced one.
+    if (!this.switchOn) {
+      this.availability.set('off');
+      return Promise.resolve();
+    }
     if (!force && (this.availability() === 'ready' || this.availability() === 'off')) {
       return Promise.resolve();
     }

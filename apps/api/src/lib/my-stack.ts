@@ -51,9 +51,11 @@ export function myStackEnabled(env: Pick<Env, 'MY_STACK_ENABLED'>): boolean {
 }
 
 /**
- * Mounted on every stack route right after `requireAuth()`, before the write limiter
- * and the handler. Off, the route answers the catch-all's own `404 NOT_FOUND`, so the
- * feature looks absent, and nothing is read, written, audited or rate-limited.
+ * Mounted first on every stack route, before `requireAuth()`, the write limiter and the
+ * handler (AECI-2474). Off, the route answers the catch-all's own `404 NOT_FOUND` to
+ * every caller, signed in or not, so the feature looks absent, and nothing is
+ * verified, read, written, audited or rate-limited. It reads only the env, so running
+ * before the guard reveals nothing about the caller and grants nothing.
  */
 export function requireMyStackEnabled(): MiddlewareHandler<{
   Bindings: Env;

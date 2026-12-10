@@ -199,13 +199,21 @@ then a normal deploy.
 
 ### My stack per tier (AECI-2216)
 
-The committed API var `MY_STACK_ENABLED` is the release switch for My stack, the reader's
-private software list (`docs/MY_STACK_SPEC.md` §1, §12). Only `"true"` turns it on. Absent or
-any other value is off: every `/api/account/stack` route answers `404 NOT_FOUND` after the
-session guard. It is a plain var, so no secret, no preflight and no web var.
-`apps/api/src/lib/my-stack.spec.ts` pins the four blocks.
+The committed var `MY_STACK_ENABLED` is the release switch for My stack, the reader's private
+software list (`docs/MY_STACK_SPEC.md` §1, §12). Both Workers carry it. Only `"true"` turns it
+on. Absent or any other value is off:
 
-| Tier | `MY_STACK_ENABLED` |
+- **API Worker** (`apps/api/wrangler.jsonc`): every `/api/account/stack` route answers
+  `404 NOT_FOUND`, before the session guard (AECI-2474).
+- **SSR Worker** (`apps/web/wrangler.jsonc`, AECI-2474): `/account/stack` renders the not-found
+  page with a 404, no page renders an `aec-stack-*` element, and the page carries no
+  `window.__AECI_MY_STACK__`, so the browser never asks for the list.
+
+It is a plain var, so no secret and no preflight. `apps/api/src/lib/my-stack.spec.ts` pins the
+API's four blocks. `apps/web/src/my-stack-enabled.spec.ts` fails when any web block differs from
+the same API block.
+
+| Tier | `MY_STACK_ENABLED` (both Workers) |
 | --- | --- |
 | **Local** | `"true"` |
 | **Staging** | `"true"` |
@@ -214,7 +222,23 @@ session guard. It is a plain var, so no secret, no preflight and no web var.
 
 **Switch-on gate.** Demo and production stay off until the step A legal text (AECI-2215, the
 Privacy Policy and Terms sentences in `MY_STACK_SPEC.md` §12) is live on that tier. Turning it on
-is a one-line var change in `apps/api/wrangler.jsonc` and that spec's assertion.
+is one PR that changes the tier's block in both `wrangler.jsonc` files and the API spec's
+assertion, then a normal deploy of both Workers.
+
+**Flipping it and the edge cache.** The switch shapes cached HTML: with it on, `/products` and
+the taxonomy pages carry the empty `aec-stack-browse-filter` host and the
+`window.__AECI_MY_STACK__` script, and with it off they carry neither. That is tier state, not
+visitor state, so it is allowed in cached HTML (`CACHE_STRATEGY.md` §6.1). A flip needs no
+manual purge as things stand. Changing a var is a new Worker version, and each version is its own
+cache namespace (`CACHE_STRATEGY.md` "Deploy behavior"), so the web deploy starts an empty cache.
+One case needs a purge: if `cross_version_cache` has been turned on for the SSR Worker, cached
+pages outlive the deploy and keep the old state. Then purge the tier's whole SSR cache after both
+deploys, with `POST /admin/purge` and the body `{ "purgeEverything": true }`
+(`CACHE_STRATEGY.md` §5).
+
+While the two Workers' deploys are apart, the browser falls back to the API's answer, and a
+`404` hides everything. Turning it on with the web Worker deployed first can show the
+`/account/stack` heading until the API's `404` arrives. Deploy the API Worker first to avoid that.
 
 ### Legal publish per tier (AECI-1688)
 
