@@ -97,6 +97,30 @@ describe('StackNotice (AECI-2508, MY_STACK_SPEC.md §6, option B)', () => {
     expect(text(el).toLowerCase()).not.toContain('switch');
   });
 
+  // AECI-2476: on the stack page the Privacy card holds the control, so the notice
+  // names where it is instead of a second copy. It still names all five items of §6.
+  it('on the stack page, points to the Privacy card instead of holding the control', async () => {
+    const { fixture, el } = setup(true, 'default');
+    fixture.componentRef.setInput('surface', 'stack_page');
+    fixture.componentRef.setInput('holdsControl', false);
+    await render(fixture);
+
+    expect(el.querySelector('aec-stack-totals-control')).toBeNull();
+    expect(text(el.querySelector('[data-testid="stack-notice-control-pointer"]')).trim()).toBe(
+      'You can leave the totals under Privacy on this page.',
+    );
+    const all = text(el);
+    // Items 1 and 2.
+    expect(all).toContain('Only you see your stack.');
+    expect(all).toContain('We use it to show what works with your software.');
+    // Item 3.
+    expect(all).toContain('never for fewer than 5 accounts and never who');
+    // Item 5.
+    expect(el.querySelector('[data-testid="stack-notice-policy"]')).not.toBeNull();
+    // No direction word that a layout could make false.
+    expect(all).not.toMatch(/\b(below|above|beside|left|right)\b/);
+  });
+
   it('links the Privacy Policy section on the stack as "Privacy details"', async () => {
     const { fixture, el } = setup(true);
     await render(fixture);

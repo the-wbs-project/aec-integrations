@@ -21,8 +21,14 @@ const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'move
  *  - "Removed from your stack. Undo". Undo saves it again, in each group it was in;
  *  - saving, the 200-product limit and each failure.
  *
- * The line is a polite live region, in the DOM before the first press, so every change
- * is announced. Nothing here reaches analytics beyond the store's counts.
+ * The sentence is a polite live region, in the DOM before the first press, so every
+ * change is announced. The controls (Undo, "View my stack", the group select) sit beside
+ * it, outside the region, so their labels are never read as part of the line. Undo hands
+ * focus to the toggle, and the select keeps focus while it moves the item. Nothing here
+ * reaches analytics beyond the store's counts.
+ *
+ * The row reserves one 44px line. On a phone, when the group select shows, it may grow
+ * to two lines (mock-up 1d, `MY_STACK_SPEC.md` §6).
  */
 @Component({
   selector: 'aec-stack-save-status',
@@ -35,64 +41,69 @@ const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'move
         class="mt-3 flex min-h-11 flex-wrap items-center gap-x-5 gap-y-2 text-t-14 text-(--text-on-brand)"
         data-testid="stack-save-status-row"
       >
-        <p
-          class="flex flex-wrap items-center gap-x-2 gap-y-1.5"
-          role="status"
-          aria-live="polite"
-          data-testid="stack-save-status"
-        >
-          @if (confirmed()) {
-            <aec-icon name="check" decorative [size]="4" />
-          }
-          @switch (state.status()) {
-            @case ('saving') {
-              <span i18n="@@myStack.save.saving">Saving…</span>
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <!-- The announced region holds the sentence only. Undo and "View my stack" sit
+             beside it, so a screen reader never reads their labels as part of the line. -->
+          <p
+            class="flex items-center gap-x-2"
+            role="status"
+            aria-live="polite"
+            data-testid="stack-save-status"
+          >
+            @if (confirmed()) {
+              <aec-icon name="check" decorative [size]="4" />
             }
-            @case ('removing') {
-              <span i18n="@@myStack.save.removing">Removing…</span>
+            @switch (state.status()) {
+              @case ('saving') {
+                <span i18n="@@myStack.save.saving">Saving…</span>
+              }
+              @case ('removing') {
+                <span i18n="@@myStack.save.removing">Removing…</span>
+              }
+              @case ('added') {
+                <span i18n="@@myStack.save.added">Saved to your stack.</span>
+              }
+              @case ('already') {
+                <span i18n="@@myStack.save.already">Already in your stack.</span>
+              }
+              @case ('moved') {
+                <span i18n="@@myStack.save.moved">Saved to {{ groupLabel() }}.</span>
+              }
+              @case ('restored') {
+                <span i18n="@@myStack.save.restored">Back in your stack.</span>
+              }
+              @case ('removed') {
+                <span i18n="@@myStack.save.removed">Removed from your stack.</span>
+              }
+              @case ('limit') {
+                <span i18n="@@myStack.save.limit"
+                  >Your stack is full. Remove a product from it first.</span
+                >
+              }
+              @case ('save-failed') {
+                <span i18n="@@myStack.save.failed">Could not save. Try again.</span>
+              }
+              @case ('remove-failed') {
+                <span i18n="@@myStack.save.removeFailed">Could not remove it. Try again.</span>
+              }
+              @case ('move-failed') {
+                <span i18n="@@myStack.save.moveFailed">Could not move it. Try again.</span>
+              }
             }
-            @case ('added') {
-              <span i18n="@@myStack.save.added">Saved to your stack.</span>
-            }
-            @case ('already') {
-              <span i18n="@@myStack.save.already">Already in your stack.</span>
-            }
-            @case ('moved') {
-              <span i18n="@@myStack.save.moved">Saved to {{ groupLabel() }}.</span>
-            }
-            @case ('restored') {
-              <span i18n="@@myStack.save.restored">Back in your stack.</span>
-            }
-            @case ('removed') {
-              <span i18n="@@myStack.save.removed">Removed from your stack.</span>
-              <button
-                type="button"
-                [class]="linkClass"
-                (click)="state.undo()"
-                data-testid="stack-save-undo"
-                i18n="@@myStack.save.undo"
-              >
-                Undo
-              </button>
-            }
-            @case ('limit') {
-              <span i18n="@@myStack.save.limit"
-                >Your stack is full. Remove a product from it first.</span
-              >
-            }
-            @case ('save-failed') {
-              <span i18n="@@myStack.save.failed">Could not save. Try again.</span>
-            }
-            @case ('remove-failed') {
-              <span i18n="@@myStack.save.removeFailed">Could not remove it. Try again.</span>
-            }
-            @case ('move-failed') {
-              <span i18n="@@myStack.save.moveFailed">Could not move it. Try again.</span>
-            }
+          </p>
+          @if (state.status() === 'removed') {
+            <button
+              type="button"
+              [class]="linkClass"
+              (click)="undo()"
+              data-testid="stack-save-undo"
+              i18n="@@myStack.save.undo"
+            >
+              Undo
+            </button>
           }
           @if (confirmed() || state.status() === 'limit') {
-            <!-- A real space, so the live region reads "stack. View", not "stack.View". -->
-            &ngsp;<a
+            <a
               routerLink="/account/stack"
               [class]="linkClass"
               data-testid="stack-save-view"
@@ -100,7 +111,7 @@ const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'move
               >View my stack</a
             >
           }
-        </p>
+        </div>
         @if (groupOptions(); as options) {
           <aec-select
             tone="on-brand"
@@ -126,6 +137,15 @@ export class StackSaveStatus {
   /** A Bone link on Forest with a permanent underline and the Bone ring, 44px tall. */
   protected readonly linkClass =
     'inline-flex min-h-11 items-center rounded-mark font-semibold text-(--text-on-brand) underline underline-offset-3 hover:decoration-2 focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--focus-ring-on-brand)';
+
+  /**
+   * Undo goes away as it acts, so focus moves to the toggle first, before the line
+   * changes (AECI-2476). The toggle then reads "In my stack" again.
+   */
+  protected undo(): void {
+    this.state.focusToggle();
+    void this.state.undo();
+  }
 
   protected readonly confirmed = computed(() => {
     const status = this.state.status();

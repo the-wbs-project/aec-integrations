@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common';
 import { Combobox, ComboboxPopup, ComboboxWidget } from '@angular/aria/combobox';
 import { Listbox, Option } from '@angular/aria/listbox';
 import { OverlayModule } from '@angular/cdk/overlay';
@@ -195,6 +196,7 @@ type Phase = 'idle' | 'short' | 'loading' | 'done' | 'error';
                     [class]="optionClass()"
                     data-product-option
                     [attr.data-saved]="isSaved ? 'true' : null"
+                    [attr.data-product-id]="p.id"
                   >
                     <aec-logo-or-initial
                       [claimStatus]="'server-filtered'"
@@ -276,6 +278,11 @@ export class ProductCombobox {
 
   /** A product was chosen. The query and the results clear. */
   readonly picked = output<ProductComboboxItem>();
+  /**
+   * Enter on a {@link saved} row, the active one (AECI-2476). Aria never selects it.
+   * It is not a pick: nothing clears, and the host says why nothing was added.
+   */
+  readonly savedPicked = output<ProductComboboxItem>();
   /** Text for the host's single polite live region: the result count, or the failure. */
   readonly announce = output<string>();
   /**
@@ -422,6 +429,7 @@ export class ProductCombobox {
   private seq = 0;
 
   private readonly destroyRef = inject(DestroyRef);
+  private readonly doc = inject(DOCUMENT);
 
   constructor() {
     // Aria expands on every keystroke. With no rows to point at, an expanded
@@ -446,6 +454,19 @@ export class ProductCombobox {
   protected onEnterKey(event: Event): void {
     if (isReplayedEvent(event)) return;
     event.preventDefault();
+    // Aria never selects a disabled row, so Enter on a saved one did nothing at all.
+    const saved = this.activeSavedRow();
+    if (saved !== null) this.savedPicked.emit(saved);
+  }
+
+  /** The active row, when the reader has moved onto one and it is a saved product. */
+  private activeSavedRow(): ProductComboboxItem | null {
+    if (!this.navigated()) return null;
+    const activeId = this.popupListbox()?.activeDescendant();
+    if (!activeId) return null;
+    const productId = this.doc.getElementById(activeId)?.getAttribute('data-product-id');
+    if (!productId || !this.savedSet().has(productId)) return null;
+    return this.visible().find((p) => p.id === productId) ?? null;
   }
 
   protected onInput(event: Event): void {

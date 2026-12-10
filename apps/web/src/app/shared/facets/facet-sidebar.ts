@@ -175,10 +175,20 @@ export class FacetSidebar {
     () => this.stackFilter.request()?.facetsPath ?? PUBLIC_FACETS_PATH,
   );
 
+  /**
+   * The stack filter's revision while it is on (AECI-2476): a change of the reader's
+   * stack changes the counts with the same params. Never sent. It makes the counts read
+   * again and keys the Back restore, so counts read for an older stack never show.
+   */
+  private readonly stackRevision = computed(() => this.stackFilter.request()?.revision ?? null);
+
   /** The counts request line, `null` while there is no request. Part of the store key. */
   private readonly facetLine = computed<string | null>(() => {
     const params = this.facetParams();
-    return params === null ? null : facetRequestLine(this.facetsPath(), params);
+    if (params === null) return null;
+    const line = facetRequestLine(this.facetsPath(), params);
+    const revision = this.stackRevision();
+    return revision === null ? line : `${line}#r${revision}`;
   });
 
   // AECI-1900: on Back or Forward, the counts this panel showed when the reader
@@ -218,11 +228,14 @@ export class FacetSidebar {
 
   /**
    * Scoped facet counts from `GET /api/products/facets`. Runs during SSR
-   * (transfer-cache captured) and re-fetches only when `facetParams` changes.
+   * (transfer-cache captured) and re-fetches only when `facetParams` changes, or the
+   * stack changes while "Works with my stack" is on (`stackRevision`).
    * Asks for nothing while restored counts stand in for the request.
    */
   private readonly facets = httpResource<ProductFacetsResponse>(() => {
     const params = this.facetParams();
+    // Read so a new stack revision builds a new request, which the resource fetches.
+    this.stackRevision();
     if (params === null || this.restored() !== null) return undefined;
     return { url: this.facetsPath(), params };
   });

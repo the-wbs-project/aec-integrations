@@ -7,6 +7,7 @@ import {
   afterNextRender,
   computed,
   inject,
+  linkedSignal,
   signal,
   viewChild,
 } from '@angular/core';
@@ -80,6 +81,8 @@ interface Section {
   readonly rows: readonly Row[];
   /** Products saved in the block, whatever the filter shows. */
   readonly count: number;
+  /** Products the filter shows in the block. The same as `count` with no filter. */
+  readonly shown: number;
 }
 
 const GROUP_ACTION = {
@@ -254,11 +257,18 @@ export class MyStackPage {
   private readonly renameForm = viewChild<StackGroupForm>('renameForm');
 
   // ─── Filter your list (phase 2) ──────────────────────────────────────────
-  protected readonly filter = signal('');
   protected readonly showFilter = computed(() => this.itemCount() >= STACK_FILTER_FROM);
+  /**
+   * The box's text. It clears whenever the box hides or shows again (AECI-2476), so a
+   * list that drops below {@link STACK_FILTER_FROM} and grows back never filters by
+   * text the reader can no longer see.
+   */
+  protected readonly filter = linkedSignal({ source: this.showFilter, computation: () => '' });
   private readonly activeFilter = computed(() =>
     this.showFilter() ? this.filter().trim().toLocaleLowerCase() : '',
   );
+  /** True while the box filters the list: each group header reads "2 of 4 products". */
+  protected readonly filtering = computed(() => this.activeFilter() !== '');
 
   // ─── Delete the whole list ───────────────────────────────────────────────
   protected readonly deleting = signal(false);
@@ -280,9 +290,10 @@ export class MyStackPage {
       item.product.name.toLocaleLowerCase().includes(needle) ||
       (item.product.vendor_name ?? '').toLocaleLowerCase().includes(needle);
 
-    const rowsFor = (groupId: string | null): { rows: Row[]; count: number } => {
+    const rowsFor = (groupId: string | null): { rows: Row[]; count: number; shown: number } => {
       const own = items.filter((i) => i.group_id === groupId);
       const rows: Row[] = own.filter(shown).map((item) => ({ kind: 'item', item }));
+      const shownCount = rows.length;
       if (undo?.kind === 'item') {
         const home =
           undo.item.group_id !== null && known.has(undo.item.group_id) ? undo.item.group_id : null;
@@ -293,7 +304,7 @@ export class MyStackPage {
           rows.splice(at < 0 ? rows.length : at, 0, { kind: 'undo', item: undo.item });
         }
       }
-      return { rows, count: own.length };
+      return { rows, count: own.length, shown: shownCount };
     };
 
     const out: Section[] = groups.map((group) => ({
@@ -309,6 +320,7 @@ export class MyStackPage {
         group: undo.group,
         rows: [],
         count: 0,
+        shown: 0,
       });
     }
     const loose = rowsFor(null);
@@ -389,6 +401,18 @@ export class MyStackPage {
     }
     // Focus stays in the box, so the reader adds the next one (mock-up 3h).
     this.combobox()?.focus();
+  }
+
+  /**
+   * Enter on a result marked "In your stack" (AECI-2476). Nothing is added,
+   * so the line under the box says why, in place of any earlier "Added …".
+   */
+  protected onSavedPicked(): void {
+    if (this.adding()) return;
+    this.clearTransient();
+    const text = $localize`:@@myStack.add.already:Already in your stack.`;
+    this.addStatus.set(text);
+    this.announce(text);
   }
 
   // ─── Items ───────────────────────────────────────────────────────────────
