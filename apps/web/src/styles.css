@@ -2534,14 +2534,11 @@ aec-section-nav
    the banner cannot hide their focus. There the margin only hurt: the menu's last control
    asked for more scroll than its panel had, and the browser took the rest from the page the
    menu had locked (`overflow: hidden` still scrolls by script), moving it by about 120px at
-   844 by 390. `e2e/nav-menu.spec.ts` "landscape phone" guards that. */
-html[data-consent-reserve]
-  :is(a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]):not(
-    [aria-modal='true'] *,
-    .cdk-overlay-container *
-  ) {
-  scroll-margin-bottom: calc(var(--aec-consent-reserve) + 0.5rem);
-}
+   844 by 390. `e2e/nav-menu.spec.ts` "landscape phone" guards that.
+   The rule itself is in `src/index.html`, not here (AECI-2005). The banner can show before
+   this stylesheet loads, and the critical-CSS inliner keeps only rules that match the
+   server HTML, which never carries `data-consent-reserve`. A `<style>` in the page's own
+   HTML applies on every page from the first paint. */
 
 /* The product page's metadata aside (`DetailLayout`, `.aec-detail-aside`) sticks 2rem under
    the bar from `lg`. A sticky box taller than the space below the bar has its foot cut off
@@ -2567,15 +2564,10 @@ html[data-consent-reserve]
    window, so then the list sticks only from 54rem (864px). Below that it scrolls with the
    page. `e2e/legal.spec.ts` tabs to the last link at 1024 by 600 and by 768 with the
    banner, and checks the threshold still holds for the tallest list. Unlayered, so it
-   beats the `lg:sticky` utility. */
+   beats the `lg:sticky` utility. The 54rem rule, keyed on `data-consent-reserve`, is in
+   `src/index.html` with the banner's scroll-margin rule, for the same reason. */
 @media (min-width: 64rem) and (max-height: 45.99rem) {
   aec-page-toc {
-    position: static;
-  }
-}
-
-@media (min-width: 64rem) and (max-height: 53.99rem) {
-  html[data-consent-reserve] aec-page-toc {
     position: static;
   }
 }
