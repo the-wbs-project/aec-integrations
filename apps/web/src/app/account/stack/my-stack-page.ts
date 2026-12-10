@@ -735,10 +735,11 @@ export class MyStackPage {
     return (event.target as HTMLInputElement).value;
   }
 
-  /** The undo line and the moved mark last until the next action (§6). */
+  /** The undo line, the moved mark and the last status last until the next action (§6). */
   private clearTransient(): void {
     this.undo.set(null);
     this.moved.set(null);
+    this.listStatus.set('');
     this.editError.set('');
     this.addError.set('');
     this.addStatus.set('');

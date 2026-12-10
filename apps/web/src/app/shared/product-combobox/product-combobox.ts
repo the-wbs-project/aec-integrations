@@ -365,7 +365,7 @@ export class ProductCombobox {
 
   protected readonly optionClass = computed(
     () =>
-      `flex cursor-pointer items-center gap-3 rounded-mark ${this.size() === 'large' ? 'min-h-13 px-3 py-1.5' : 'px-2 py-2'} aria-disabled:cursor-default group-data-[navigated=true]:data-[active=true]:bg-(--surface-sunken)`,
+      `flex cursor-pointer items-center gap-3 rounded-mark ${this.size() === 'large' ? 'min-h-14 px-3 py-2' : 'px-2 py-2'} aria-disabled:cursor-default group-data-[navigated=true]:data-[active=true]:bg-(--surface-sunken)`,
   );
 
   private readonly nameSize = computed(() => (this.size() === 'large' ? 'text-t-14' : 'text-sm'));
