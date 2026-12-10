@@ -18,7 +18,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | The agent | `src/agents/catalog.ts` | One instruction, one tool set, one `useModel(...)` call. |
 | The model | `src/model.ts` | The specifier, the id the binding receives, prompt caching, effort level. |
 | Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. |
-| Five tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
+| Eight tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
 | Privacy denylist | `src/lib/columns.ts` | Denied tables and denied column names. |
 | Vendor-text rule | `src/lib/vendor-text.ts` | Every free-text field the lookups return, kept or dropped, and why. |
 | Retrieval corpus | `src/lib/corpus.ts` | One markdown document per published product, written to R2. No registered tool reads it in Phase A. |
@@ -26,15 +26,18 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | Software list (stand-in for My stack) | `src/lib/stack.ts`, `src/routes/stack.ts` | Typed names resolved to slugs, fixed when a conversation is created. |
 | Test chat page | `public/index.html` | Internal tool. Served by the Worker at `GET /`. |
 
-The five tools the agent has:
+The eight tools the agent has:
 
 | Tool | Reads |
 | --- | --- |
-| `find_products` | D1 directly, parameterised SQL, explicit column list. |
+| `find_products` | D1 directly, parameterised SQL, explicit column list. A typed name also matches through the site's Algolia index, which tolerates typos (AECI-2489, `src/lib/algolia.ts`). Algolia only says which slugs match; D1 still applies every filter and the A to Z order. Any Algolia failure leaves the D1 substring match. |
 | `count_integrations` | D1 directly. Reads both delivered-tier tables. |
 | `get_product` | The API Worker's `GET /api/products/:slug`, minus vendor-written text. |
 | `get_vendor` | The API Worker's `GET /api/vendors/:slug`, minus vendor-written text. |
 | `get_pair` | The API Worker's `GET /api/products/:slug/integrations/:otherSlug`, minus vendor-written text. |
+| `list_integrations` | The integration rows of `GET /api/products/:slug`, in the product page's order (`src/lib/integration-lanes.ts`, checked against the page's own function in its spec). Filters by partner category, partner trade (read from D1), data object and delivery. Named fields only (AECI-2488). |
+| `resolve_terms` | The `taxonomy_categories`, `taxonomy_trades` and `taxonomy_data_objects` tables. Turns a plain word into slugs; never invents one (AECI-2489). |
+| `similar_products` | The `related_products` list of `GET /api/products/:slug`: the page's "Similar products", in its order. Named fields only (AECI-2489). |
 
 `search_catalog` (AI Search over the R2 corpus) is **not registered** since AECI-2487. The corpus copies vendor-written text verbatim, and Phase A answers from structured lookups only (plan question 7). Its code and spec stay in `src/tools/search-catalog.ts` for a later measurement. `src/tools/index.spec.ts` asserts it stays unregistered.
 
@@ -167,6 +170,8 @@ What is dropped:
 | `get_vendor` | `description`, `headquarters`, and the `headquarters` and `parent_company` company facts |
 | `get_pair` | each mechanism's `mechanism_name`, `description`, `pricing_model` and `maturity`, the `version_diff`, and the attestation version labels |
 
+`list_integrations` and `similar_products` read the same product payload but do not filter it. They build each row from named fields, one at a time, and no vendor-written field is among them (AECI-2488, AECI-2489). Their specs feed vendor text in and assert it never comes out. `resolve_terms` reads only AECi's vocabulary terms.
+
 What is kept, and why, is listed field by field in `TEXT_FIELDS`. Product and company names are kept: the agent cannot answer without them. `src/lib/vendor-text.spec.ts` fails if a payload fixture carries a string field the list does not classify.
 
 Reviews and ratings are left out too, for a different reason: the plan leaves them to a later phase (`docs/design/catalog-chat-plan.md` §9 question 6). All three lookups drop the keys in `REVIEW_KEYS` wherever they occur. That is the `reviews` array with its vendor replies, `review_count`, and both rating averages, on the record and on every nested product card. Other counts, such as `integration_count`, stay.
@@ -289,6 +294,15 @@ pnpm --filter @aeci/agent deploy
 ```
 
 **Do not deploy either tier before migration `0049` is applied to production D1.** Both tiers read it. Since AECI-1091 the agent's queries filter `connector_evidenced_pairs.retired_at` without probing for the column, so on a database without `0049` every catalog query fails.
+
+**Optional: typo-tolerant name matching (AECI-2489).** `find_products` asks Algolia only when both `ALGOLIA_APP_ID` and `ALGOLIA_SEARCH_KEY` are set. Use the production search-only key, never the management key. Both are secrets only to keep the values out of git, as on `apps/web`; the site already ships both in every page. The index name is the plain var `ALGOLIA_PRODUCTS_INDEX`, `production_products` on both blocks. Without the two secrets the tool uses its D1 substring match. Set them after the build, the same way as `TOOL_TOKEN`:
+
+```bash
+pnpm --filter @aeci/agent exec wrangler secret put ALGOLIA_APP_ID -c dist/aeci_agent/wrangler.json
+pnpm --filter @aeci/agent exec wrangler secret put ALGOLIA_SEARCH_KEY -c dist/aeci_agent/wrangler.json
+```
+
+The search key carries a cap of 500 queries per hour per IP address. Calls from this Worker share Cloudflare's addresses, so heavy use may hit the cap. The tool then falls back to D1.
 
 For production, build the production config first so the secret and the deploy both target `aeci-agent-production`:
 
