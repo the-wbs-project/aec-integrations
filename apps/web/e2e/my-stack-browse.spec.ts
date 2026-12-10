@@ -276,6 +276,8 @@ test.describe('My stack browse — the phone chip and the empty-stack prompt (AE
     await expect(chip).toHaveCount(0);
     // The checkbox sits in the closed drawer, so focus goes to the drawer's button.
     await expect(filters).toBeFocused();
+    // The unfiltered list reloads dimmed. Axe reads the dim as low contrast, so wait it out.
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
     expect(await axeBlocking(page)).toEqual([]);
   });
 
