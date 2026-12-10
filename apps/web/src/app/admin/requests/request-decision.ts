@@ -39,9 +39,11 @@ export interface RequestDecisionOption {
    * An optional note on an accept (AECI-1948: the corrections section's Resolve, whose
    * note is emailed to the sender). The panel then shows a textarea that may be left
    * empty, under this label and hint, and emits the note as `reason`. Ignored on a
-   * decline, whose reason is always required.
+   * decline, whose reason is always required. `required` (AECI-2452: the move request
+   * section's "Move it", an AECi override whose reason the owner reads) makes the
+   * field required, with the decline's rule: empty sends nothing and keeps focus.
    */
-  readonly note?: { readonly label: string; readonly hint: string };
+  readonly note?: { readonly label: string; readonly hint: string; readonly required?: boolean };
 }
 
 /** What `(confirmed)` emits: the decision and its trimmed reason. On an accept it is
@@ -184,6 +186,13 @@ export class RequestDecision {
     if (option.kind === 'decline' && reason === '') {
       this.reasonError.set(
         $localize`:@@admin.requests.decision.reasonRequired:Enter a reason. A decline always needs one.`,
+      );
+      this.focusAfterRender(`${this.idBase()}-reason`);
+      return;
+    }
+    if (option.kind === 'accept' && option.note?.required && reason === '') {
+      this.reasonError.set(
+        $localize`:@@admin.requests.decision.noteRequired:Enter a reason. This decision always needs one.`,
       );
       this.focusAfterRender(`${this.idBase()}-reason`);
       return;

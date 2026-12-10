@@ -88,6 +88,24 @@ export const D1_BUDGET_ALLOWLIST: ReadonlyArray<{ match: string; reason: string 
       "vendor's reach count, after a promote or a vendor write. A queue job, never a " +
       'public read. The public vendor reads select other columns (AECI-2393).',
   },
+  {
+    match: 'as t, count(*) as n, 0 as e from',
+    reason:
+      'tableCounts (routes/admin-system.ts): the exact row count of every table, one ' +
+      'UNION ALL per chunk, on the /admin/system screen behind requireAdmin() (AECI-2475).',
+  },
+  {
+    match: 'select count(*) from "recrawl_submissions"',
+    reason:
+      'The recrawl history total on /admin/reindex (routes/admin-reindex.ts), behind ' +
+      'requireAdmin(). Its size is the submission log (AECI-2475).',
+  },
+  {
+    match: 'as bytes from "',
+    reason:
+      'measure (apps/datatool/src/copy.ts): count(*) and summed column bytes per table, ' +
+      'run by the Access-gated datatool before an env-to-env copy. Operator-only (AECI-2475).',
+  },
 ];
 
 export type D1InsightsCredentials = {

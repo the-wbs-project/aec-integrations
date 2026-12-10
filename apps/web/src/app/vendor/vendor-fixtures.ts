@@ -2043,6 +2043,8 @@ export const VENDOR_OVERRIDE_NOTIFICATIONS_FIXTURE: readonly VendorAeciOverrideN
     data_object_name: null,
     source_url: null,
     flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: daysFromNow(-1),
   },
   {
@@ -2065,6 +2067,8 @@ export const VENDOR_OVERRIDE_NOTIFICATIONS_FIXTURE: readonly VendorAeciOverrideN
     data_object_name: null,
     source_url: null,
     flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: daysFromNow(-3),
   },
   {
@@ -2087,6 +2091,8 @@ export const VENDOR_OVERRIDE_NOTIFICATIONS_FIXTURE: readonly VendorAeciOverrideN
     data_object_name: null,
     source_url: null,
     flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: daysFromNow(-5),
   },
   {
@@ -2109,6 +2115,8 @@ export const VENDOR_OVERRIDE_NOTIFICATIONS_FIXTURE: readonly VendorAeciOverrideN
     data_object_name: null,
     source_url: null,
     flow_redirected: false,
+    move_from_product: null,
+    move_to_product: null,
     created_at: daysFromNow(-6),
   },
 ];

@@ -35,6 +35,7 @@ export const AUDIT_ENTITY_TYPES: readonly string[] = [
   'indexnow_queue',
   'integration',
   'integration_field_challenge',
+  'integration_move_request',
   'legal_version',
   'license_grant',
   'listing_request',

@@ -46,7 +46,9 @@ export type MockApi = Record<
   | 'changeOwnerFlow'
   | 'getOwnerFlowHistory'
   | 'listVetoes'
-  | 'listPairContests',
+  | 'listPairContests'
+  | 'listMoveRequests'
+  | 'withdrawMoveRequest',
   ReturnType<typeof vi.fn>
 >;
 
@@ -103,6 +105,9 @@ export function makeApi(
     // AECI-2045: an owned Sync Service pair's page reads the owner's reports and removals.
     listVetoes: vi.fn().mockResolvedValue({ filed: [], received: [] }),
     listPairContests: vi.fn().mockResolvedValue({ submitted: [], received: [] }),
+    // AECI-2456: Settings reads the company's open requests to move an integration.
+    listMoveRequests: vi.fn().mockResolvedValue({ requests: [] }),
+    withdrawMoveRequest: vi.fn(),
   };
 }
 

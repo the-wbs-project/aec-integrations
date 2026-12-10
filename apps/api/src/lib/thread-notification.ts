@@ -16,7 +16,7 @@
  * integration page.
  */
 
-import { orderedPairSlugs } from '@aeci/shared';
+import { orderedPairSlugs, type ThreadCloseCause } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 
 import { NOTIFICATION_SENT_ACTION } from './attestation-notify';
@@ -120,4 +120,6 @@ export interface ThreadClosedNotificationMetadata {
   claimId: string | null;
   closedReason: string;
   dataObject: { slug: string; name: string } | null;
+  /** AECI-2452: why a `claim_removed` close happened when the claim was not deleted. */
+  cause?: ThreadCloseCause;
 }

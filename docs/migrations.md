@@ -585,7 +585,7 @@ come back through the traffic classification backfill, which rebuilds each day i
 
 
 **`profiles` gained two cascade children, and `products` a third, on 2026-12-09.** AECI-2216's
-`0151_my_stack.sql` added My stack (`DATABASE_SCHEMA.md` §7.5): `stack_groups` and `stack_items`, two plain
+`0152_my_stack.sql` added My stack (`DATABASE_SCHEMA.md` §7.5): `stack_groups` and `stack_items`, two plain
 `CREATE TABLE`s, and two plain `ADD COLUMN`s on `profiles` with no CHECK. Both tables' `profile_id` is
 `ON DELETE CASCADE`, and so is `stack_items.product_id`. A recreate of `profiles` or `products` in
 generated order would delete every reader's saved list, and nothing rebuilds it. Carry both tables through

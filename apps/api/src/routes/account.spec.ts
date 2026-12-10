@@ -14,6 +14,7 @@ import {
   billingAccounts,
   claimThreadAcknowledgments,
   dmcaNotices,
+  integrationMoveRequests,
   claimThreadMessages,
   claimThreadReads,
   claimThreads,
@@ -1000,6 +1001,52 @@ describe('DELETE /api/account', () => {
     ]);
   });
 
+  it('nulls integration_move_requests.profile_id / decided_by and keeps the request (AECI-2449)', async () => {
+    const STAMP = '2026-12-01T00:00:00.000Z';
+    await t.db.insert(profiles).values({ id: USER, displayName: 'Ada', role: 'vendor_admin' });
+    const base = {
+      integrationId: u(7),
+      vendorId: u(2),
+      fromProductId: u(3),
+      toProductId: u(4),
+      reasonCode: 'not_owner',
+      note: 'Filed on the wrong product.',
+      createdAt: STAMP,
+      updatedAt: STAMP,
+    };
+    await t.db.insert(integrationMoveRequests).values([
+      { ...base, id: u(60), profileId: USER, status: 'open' },
+      {
+        ...base,
+        id: u(61),
+        vendorId: u(5),
+        profileId: null,
+        status: 'declined',
+        decisionReason: 'The product is right.',
+        decidedBy: USER,
+        decidedAt: STAMP,
+      },
+    ]);
+    const res = await run(
+      createDeleteAccountHandler(
+        t.factory,
+        vi.fn(async () => ({ ok: true })),
+      ),
+      'delete',
+    );
+    expect(res.status).toBe(200);
+    const rows = await t.db
+      .select()
+      .from(integrationMoveRequests)
+      .orderBy(integrationMoveRequests.id);
+    expect(
+      rows.map((r) => [r.id, r.status, r.profileId, r.decidedBy, r.note, r.updatedAt]),
+    ).toEqual([
+      [u(60), 'open', null, null, base.note, STAMP],
+      [u(61), 'declined', null, null, base.note, STAMP],
+    ]);
+  });
+
   it('nulls dmca_notices.account_id and keeps the notice (AECI-1665, ruling 1A)', async () => {
     await t.db.insert(profiles).values({ id: USER, displayName: 'Ada' });
     await t.db.insert(dmcaNotices).values({
@@ -1027,7 +1074,7 @@ describe('DELETE /api/account', () => {
     ]);
   });
 
-  it('pins the inbound FKs to profiles(id) at thirty-four — AUTH_AND_RLS.md §8 is the register', () => {
+  it('pins the inbound FKs to profiles(id) at thirty-six — AUTH_AND_RLS.md §8 is the register', () => {
     // A new FK to `profiles` must be nulled in the erasure batch (or be SET NULL and
     // nulled explicitly) and added to the §8 table. This count fails first, so the
     // person adding the column is sent to both places.
@@ -1055,6 +1102,9 @@ describe('DELETE /api/account', () => {
       'integration_field_challenges.protest_replied_by',
       'integration_field_challenges.protested_by',
       'integration_field_challenges.submitted_by',
+      // AECI-2449 (0151). SET NULL, and nulled explicitly by the erasure.
+      'integration_move_requests.decided_by',
+      'integration_move_requests.profile_id',
       'notification_preferences.profile_id',
       'profile_audiences.profile_id',
       'profile_details.profile_id',
@@ -1064,7 +1114,7 @@ describe('DELETE /api/account', () => {
       'review_updates.moderated_by',
       'reviews.moderated_by',
       'reviews.reviewer_id',
-      // AECI-2216 (0151). CASCADE, and deleted explicitly by the erasure (My stack §11.1).
+      // AECI-2216 (0152). CASCADE, and deleted explicitly by the erasure (My stack §11.1).
       'stack_groups.profile_id',
       'stack_items.profile_id',
       // AECI-2042 (0132). SET NULL, and nulled explicitly by the erasure.

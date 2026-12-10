@@ -77,7 +77,7 @@ A move cannot get around a removal:
 
 After the move, the vendors of the new products have the same rights on it as on any integration you deliver. See [When a product's vendor objects](/docs/vendors/connector-vendors#when-a-products-vendor-objects).
 
-An integration delivered through an integration platform, or through a connector we have not classified yet, cannot be moved from the portal. To ask about one, email [support@aecintegrations.com](mailto:support@aecintegrations.com).
+An integration delivered through an integration platform, or through a connector we have not classified yet, cannot be moved from the portal. **Change product** on it ends in **Send request**, which asks AEC Integrations to move it. A company that makes one of its two products, but does not keep it up to date, uses **Report wrong product** in the integration's **Settings** for the same request. See [Ask AEC Integrations to move it](/docs/vendors/owning-an-integration#ask-aec-integrations-to-move-it).
 
 ### The data rows on a Sync Service integration
 

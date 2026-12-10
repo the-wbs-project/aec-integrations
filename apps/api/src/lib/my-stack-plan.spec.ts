@@ -3,10 +3,10 @@
  *
  * Both unique indexes on `stack_items` are partial (`group_id IS NOT NULL`, and
  * `group_id IS NULL`), so SQLite can use neither for `WHERE profile_id = ?` on its own.
- * Until migration `0152` the list read, the item cap, the match subquery, the employer
+ * Until migration `0153` the list read, the item cap, the match subquery, the employer
  * script's count and the erasure delete each scanned the whole table. This spec plans
  * each statement the way `live-integration-count.spec.ts` does, and plans the same
- * statements on the schema before `0152` to prove the pin fails without the index.
+ * statements on the schema before `0153` to prove the pin fails without the index.
  * The one read that names a group could already use the partial unique index.
  */
 import { count, eq } from 'drizzle-orm';
@@ -19,7 +19,7 @@ import { listedStackProductIds } from './my-stack-matches';
 import { stackCountsQuery } from './stack-employer-deletion';
 
 const INDEX = 'stack_items_profile_group_idx';
-const MIGRATION = migrationFiles().find((f) => f.includes('0152_'))!;
+const MIGRATION = migrationFiles().find((f) => f.includes('0153_'))!;
 const ME = '00000000-0000-4000-8000-000000000900';
 const GROUP = '00000000-0000-4000-8000-000000000031';
 
@@ -102,7 +102,7 @@ describe('AECI-2468: stack_items reads by account', () => {
   });
   afterAll(() => t.dispose());
 
-  it('migration 0152 is one CREATE INDEX and nothing else', () => {
+  it('migration 0153 is one CREATE INDEX and nothing else', () => {
     expect(MIGRATION).toBeDefined();
     const indexes = t.raw
       .prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?`)
@@ -136,7 +136,7 @@ describe('AECI-2468: stack_items reads by account', () => {
     }
   });
 
-  it('before 0152 none of those reads could reach stack_items by profile_id', async () => {
+  it('before 0153 none of those reads could reach stack_items by profile_id', async () => {
     const before = await makeTestDb({ upToExclusive: MIGRATION });
     try {
       const reads = await accountReads(before);

@@ -9,6 +9,8 @@ export * from './admin-email';
 export * from './admin-licenses';
 export * from './admin-panel';
 export * from './admin-reason';
+// AECI-2452: the AECi move and the move request queue.
+export * from './admin-integration-move';
 export * from './admin-reindex';
 export * from './admin-requests';
 export * from './admin-seo';
@@ -36,6 +38,7 @@ export * from './integration-retire';
 export * from './integration-edits';
 export * from './integration-create';
 export * from './integration-move';
+export * from './integration-move-requests';
 export * from './sync-service-pair-create';
 export * from './sync-service-pair-rights';
 export * from './sync-service-removal';

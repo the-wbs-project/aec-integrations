@@ -94,6 +94,21 @@
             } @if (!row.retired_at) {
             <!-- The opener is a secondary button. The retire confirm is danger: a retire closes
                  other companies' open requests and row threads, and Restore reopens none. -->
+            <!-- AECI-2452: the AECi move. The opener shows the setup and check; the confirm
+                 is the shared danger form inside it. -->
+            <button
+              aecButton
+              variant="secondary"
+              compact
+              type="button"
+              [id]="moveTriggerId(row)"
+              [attr.aria-expanded]="isFormOpen(row, 'move')"
+              [attr.aria-controls]="formId(row, 'move')"
+              (click)="isFormOpen(row, 'move') ? closeMove(row) : openMove(row)"
+              i18n="@@admin.vendors.integrations.move"
+            >
+              Move
+            </button>
             <button
               aecButton
               variant="secondary"
@@ -133,7 +148,20 @@
           </div>
         </td>
       </tr>
-      @if (formFor()?.id === row.id) {
+      @if (isFormOpen(row, 'move')) {
+      <tr [class]="t.detailRow">
+        <td colspan="4" [class]="t.detailCell">
+          <div [class]="t.detailInner" [id]="formId(row, 'move')">
+            <aec-admin-integration-move
+              [row]="row"
+              (moved)="onMoved(row, $event)"
+              (closed)="closeMove(row)"
+              (announce)="announce.emit($event)"
+            />
+          </div>
+        </td>
+      </tr>
+      } @else if (formFor()?.id === row.id) {
       <tr [class]="t.detailRow">
         <td colspan="4" [class]="t.detailCell">
           <div [class]="t.detailInner">

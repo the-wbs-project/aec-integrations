@@ -33,6 +33,7 @@ const ROUTES = [
   '/preview/admin-field-corrections',
   '/preview/admin-flow-corrections',
   '/preview/admin-litigation-holds',
+  '/preview/admin-move-requests',
   '/preview/admin-product-requests',
   '/preview/admin-review-responses',
   '/preview/admin-review-updates',

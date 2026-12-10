@@ -20,6 +20,7 @@ import type { AdminVendorRequest, ListVendorRequestsQuery } from '@aeci/shared';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminRequestsApi } from './admin-requests-api';
 import { LicenseReleaseQueue } from './license-release-queue';
+import { MoveRequestQueue } from './move-request-queue';
 import { ProductRequestQueue } from './product-request-queue';
 import {
   CONSOLE_CAPTION_CLASS,
@@ -121,6 +122,11 @@ type Decision = 'resolve' | 'reject';
  * The third section, `LicenseReleaseQueue`: vendor owners asking us to free a license
  * before renewal (`ADMIN_PANEL_SPEC.md` §5.17). Counted in the badge and decremented on
  * a committed approve or decline, never on a lost race.
+ *
+ * ── MOVE REQUESTS (AECI-2452) ────────────────────────────────────────────────
+ * The fourth section, `MoveRequestQueue`: vendors asking AECi to move an integration
+ * they cannot move themselves (`ADMIN_PANEL_SPEC.md` §5.17c). Counted in the badge, the
+ * same way.
  */
 @Component({
   selector: 'aec-request-queue',
@@ -130,6 +136,7 @@ type Decision = 'resolve' | 'reject';
     Chip,
     DatePipe,
     LicenseReleaseQueue,
+    MoveRequestQueue,
     NewTabIcon,
     ProductRequestQueue,
     RequestDecision,

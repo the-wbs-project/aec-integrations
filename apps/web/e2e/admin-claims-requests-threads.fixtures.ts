@@ -17,6 +17,7 @@ import type {
   AdminClaim,
   AdminClaimAuditResponse,
   AdminClaimDetail,
+  AdminIntegrationMoveRequest,
   AdminLicenseReleaseRequest,
   AdminProductRequest,
   AdminThreadDetailResponse,
@@ -33,6 +34,8 @@ export const THREAD_ID = uuid(9301);
 export const CORRECTION_ID = uuid(9201);
 export const PRODUCT_REQUEST_ID = uuid(9211);
 export const LICENSE_RELEASE_ID = uuid(9221);
+/** AECI-2452: the open row of the move requests section. */
+export const MOVE_REQUEST_ID = uuid(9231);
 
 /** The Procore product and the vendor that makes it, so a product claim's resolved
  *  vendor (`entitlement_vendor`) is the product's own maker. */
@@ -358,6 +361,31 @@ export const THREAD_DETAIL = {
   },
 } satisfies AdminThreadDetailResponse;
 
+/** AECI-2452: one open move request, from Summit, to move a Procore integration. */
+export const MOVE_REQUESTS = [
+  {
+    id: MOVE_REQUEST_ID,
+    integration_id: uuid(9232),
+    anchor: 'integration',
+    integration_name: 'Procore for Summit BIM',
+    from_product: { id: uuid(9233), slug: 'summit-legacy', name: 'Summit Legacy' },
+    to_product: { id: uuid(9234), slug: 'summit-field', name: 'Summit Field' },
+    unchanged_product: PROCORE,
+    reason_code: 'not_owner',
+    note: 'Summit Legacy was retired. The integration runs with Summit Field now.',
+    status: 'open',
+    decision_reason: null,
+    decided_at: null,
+    pair_path: '/products/procore/integrations/summit-legacy',
+    created_at: '2026-11-25T09:00:00.000Z',
+    updated_at: '2026-11-25T09:00:00.000Z',
+    vendor: SUMMIT,
+    owner: PROCORE_VENDOR,
+    connector: null,
+    stale_reason: null,
+  },
+] satisfies AdminIntegrationMoveRequest[];
+
 function page<T>(data: readonly T[], perPage = 100) {
   return { data, page: 1, perPage, total: data.length };
 }
@@ -369,7 +397,7 @@ function page<T>(data: readonly T[], perPage = 100) {
  */
 export async function stubAdminA1bApi(target: Page): Promise<void> {
   await target.route(
-    /\/api\/admin\/(claims|requests|product-requests|license-release-requests|threads)(\/|\?|$)/,
+    /\/api\/admin\/(claims|requests|product-requests|license-release-requests|move-requests|threads)(\/|\?|$)/,
     (route) => {
       const req = route.request();
       if (req.method() !== 'GET') {
@@ -388,6 +416,7 @@ export async function stubAdminA1bApi(target: Page): Promise<void> {
       if (path === '/api/admin/requests') return json(page(CORRECTIONS));
       if (path === '/api/admin/product-requests') return json(page(PRODUCT_REQUESTS));
       if (path === '/api/admin/license-release-requests') return json(page(LICENSE_RELEASES));
+      if (path === '/api/admin/move-requests') return json(page(MOVE_REQUESTS));
       if (path === '/api/admin/threads') {
         const help = url.searchParams.get('help');
         return json(page(help === 'requested' ? THREADS.slice(0, 1) : THREADS, 24));

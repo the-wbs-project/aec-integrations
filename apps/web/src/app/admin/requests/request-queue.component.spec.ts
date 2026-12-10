@@ -76,6 +76,8 @@ interface ApiMock {
   listProductRequests: ReturnType<typeof vi.fn>;
   /** AECI-1373: the third section's list, empty here; pinned in its own spec. */
   listLicenseReleaseRequests: ReturnType<typeof vi.fn>;
+  /** AECI-2452: the fourth section's list, empty here; pinned in its own spec. */
+  listMoveRequests: ReturnType<typeof vi.fn>;
 }
 
 function makeApiMock(rows: AdminVendorRequest[], total = rows.length): ApiMock {
@@ -93,6 +95,7 @@ function makeApiMock(rows: AdminVendorRequest[], total = rows.length): ApiMock {
       perPage: 100,
       total: 0,
     })),
+    listMoveRequests: vi.fn(async () => ({ data: [], page: 1, perPage: 100, total: 0 })),
   };
 }
 
@@ -585,11 +588,12 @@ describe('RequestQueue', () => {
       expect(el.querySelectorAll('h1')).toHaveLength(0);
       // Corrections, then the AECI-1377 product requests and the AECI-1373
       // early-unassign requests (both empty here). AECI-1705 removed the listing
-      // requests section.
+      // requests section. AECI-2452 added the move requests section.
       expect([...el.querySelectorAll('h2')].map((h) => h.textContent?.trim())).toEqual([
         'Correction requests',
         'Product requests from vendors',
         'Early-unassign requests',
+        'Move requests',
       ]);
       // The table replaced the h3 cards: no heading below the section h2s.
       expect(el.querySelector('h3, h4, h5, h6')).toBeNull();
@@ -609,9 +613,10 @@ describe('RequestQueue', () => {
       const { el } = await setup(makeApiMock([makeRequest({ id: 'r1' })]));
       // One status group per section: AECI-922 retired the kind filter, AECI-1377
       // added the product requests section, and AECI-1373 the early-unassign section.
-      // AECI-1705 removed the listing requests section and its group.
+      // AECI-1705 removed the listing requests section and its group. AECI-2452 added
+      // the move requests section.
       const groups = [...el.querySelectorAll('[role="group"]')];
-      expect(groups).toHaveLength(3);
+      expect(groups).toHaveLength(4);
       for (const g of groups) {
         const labelId = g.getAttribute('aria-labelledby');
         expect(labelId).toBeTruthy();

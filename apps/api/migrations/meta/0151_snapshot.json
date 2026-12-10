@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5212c3fe-7da0-45d1-8c73-7e1e0c8b1681",
+  "id": "fd834551-e245-4eb2-84c3-1ff04f4aa111",
   "prevId": "838981a4-a956-4ddc-8c76-f38b61e44e18",
   "tables": {
     "acceptance_chain_exports": {
@@ -4420,6 +4420,196 @@
           "value": "\"status\" IN ('open', 'accepted', 'declined', 'withdrawn')"
         }
       }
+    },
+    "integration_move_requests": {
+      "name": "integration_move_requests",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "integration_id": {
+          "name": "integration_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "vendor_id": {
+          "name": "vendor_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "profile_id": {
+          "name": "profile_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "from_product_id": {
+          "name": "from_product_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "to_product_id": {
+          "name": "to_product_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason_code": {
+          "name": "reason_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'open'"
+        },
+        "decision_reason": {
+          "name": "decision_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "workflow_id": {
+          "name": "workflow_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "integration_move_requests_open_key": {
+          "name": "integration_move_requests_open_key",
+          "columns": [
+            "vendor_id",
+            "integration_id"
+          ],
+          "isUnique": true,
+          "where": "\"status\" = 'open'"
+        },
+        "integration_move_requests_integration_idx": {
+          "name": "integration_move_requests_integration_idx",
+          "columns": [
+            "integration_id",
+            "status"
+          ],
+          "isUnique": false
+        },
+        "integration_move_requests_vendor_created_idx": {
+          "name": "integration_move_requests_vendor_created_idx",
+          "columns": [
+            "vendor_id",
+            "created_at"
+          ],
+          "isUnique": false
+        },
+        "integration_move_requests_status_created_idx": {
+          "name": "integration_move_requests_status_created_idx",
+          "columns": [
+            "status",
+            "created_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "integration_move_requests_profile_id_profiles_id_fk": {
+          "name": "integration_move_requests_profile_id_profiles_id_fk",
+          "tableFrom": "integration_move_requests",
+          "tableTo": "profiles",
+          "columnsFrom": [
+            "profile_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "integration_move_requests_decided_by_profiles_id_fk": {
+          "name": "integration_move_requests_decided_by_profiles_id_fk",
+          "tableFrom": "integration_move_requests",
+          "tableTo": "profiles",
+          "columnsFrom": [
+            "decided_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "integration_move_requests_workflow_id_workflow_instances_id_fk": {
+          "name": "integration_move_requests_workflow_id_workflow_instances_id_fk",
+          "tableFrom": "integration_move_requests",
+          "tableTo": "workflow_instances",
+          "columnsFrom": [
+            "workflow_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "integration_vendor_links": {
       "name": "integration_vendor_links",
@@ -9354,21 +9544,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "stack_excluded_from_totals": {
-          "name": "stack_excluded_from_totals",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
-        "stack_notice_seen_at": {
-          "name": "stack_notice_seen_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "text",
@@ -10569,201 +10744,6 @@
           "value": "\"from_slug\" <> \"to_slug\""
         }
       }
-    },
-    "stack_groups": {
-      "name": "stack_groups",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "profile_id": {
-          "name": "profile_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "stack_groups_profile_idx": {
-          "name": "stack_groups_profile_idx",
-          "columns": [
-            "profile_id",
-            "position"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "stack_groups_profile_id_profiles_id_fk": {
-          "name": "stack_groups_profile_id_profiles_id_fk",
-          "tableFrom": "stack_groups",
-          "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "stack_items": {
-      "name": "stack_items",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "profile_id": {
-          "name": "profile_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "product_id": {
-          "name": "product_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "group_id": {
-          "name": "group_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "added_at": {
-          "name": "added_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "stack_items_profile_product_group_uq": {
-          "name": "stack_items_profile_product_group_uq",
-          "columns": [
-            "profile_id",
-            "product_id",
-            "group_id"
-          ],
-          "isUnique": true,
-          "where": "\"group_id\" IS NOT NULL"
-        },
-        "stack_items_profile_product_nogroup_uq": {
-          "name": "stack_items_profile_product_nogroup_uq",
-          "columns": [
-            "profile_id",
-            "product_id"
-          ],
-          "isUnique": true,
-          "where": "\"group_id\" IS NULL"
-        },
-        "stack_items_group_idx": {
-          "name": "stack_items_group_idx",
-          "columns": [
-            "group_id"
-          ],
-          "isUnique": false,
-          "where": "\"group_id\" IS NOT NULL"
-        },
-        "stack_items_product_idx": {
-          "name": "stack_items_product_idx",
-          "columns": [
-            "product_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "stack_items_profile_id_profiles_id_fk": {
-          "name": "stack_items_profile_id_profiles_id_fk",
-          "tableFrom": "stack_items",
-          "tableTo": "profiles",
-          "columnsFrom": [
-            "profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "stack_items_product_id_products_id_fk": {
-          "name": "stack_items_product_id_products_id_fk",
-          "tableFrom": "stack_items",
-          "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "stack_items_group_id_stack_groups_id_fk": {
-          "name": "stack_items_group_id_stack_groups_id_fk",
-          "tableFrom": "stack_items",
-          "tableTo": "stack_groups",
-          "columnsFrom": [
-            "group_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
     },
     "stats_cache": {
       "name": "stats_cache",

@@ -135,6 +135,7 @@ Tables grouped by domain:
 - `request_confirmations`: anonymous claims and listing requests waiting on the emailed link (§8.1c, AECI-1435, ADR 0043)
 - `claim_offers`: a claim link an admin makes for one email address at one vendor (§8.1d, AECI-2428, ADR 0062)
 - `product_requests` — a seated vendor asking AECi to add the other product of an integration (§8.1b, AECI-1377)
+- `integration_move_requests`: a vendor asking AECi to move an integration it cannot move itself (§8.1f, AECI-2449)
 - `workflow_instances` — multi-step process tracking
 - `workflow_transitions` — state transitions for workflows
 - `audit_log` — every state-changing event
@@ -1771,12 +1772,12 @@ create index review_updates_review_status_published_idx on review_updates(review
   (`STAGE_2_PAID_TIERS_SPEC.md` §3.2 assertion 6).
 
 
-### 7.5 `stack_groups` and `stack_items` (AECI-2216, migrations `0151_my_stack` and `0152_stack_items_profile_idx`)
+### 7.5 `stack_groups` and `stack_items` (AECI-2216, migrations `0152_my_stack` and `0153_stack_items_profile_idx`)
 
 "My stack": a signed-in reader's private list of the catalog products their firm uses, in
 optional groups with a free-text label. Contract: `docs/MY_STACK_SPEC.md` §3 to §6, §11.
 Routes: `API_CONTRACTS.md` §6.8a. The migration is purely additive: two `CREATE TABLE`s, their
-indexes, and two plain `ADD COLUMN`s on `profiles` (§7.1). No table is rebuilt. `0152` (AECI-2468) is
+indexes, and two plain `ADD COLUMN`s on `profiles` (§7.1). No table is rebuilt. `0153` (AECI-2468) is
 one `CREATE INDEX` and nothing else.
 
 **Do not query these two tables on staging, demo or production (AECI-2473).** Not to debug, and not
@@ -1809,7 +1810,7 @@ create unique index stack_items_profile_product_nogroup_uq
   on stack_items(profile_id, product_id) where group_id is null;
 create index stack_items_group_idx on stack_items(group_id) where group_id is not null;
 create index stack_items_product_idx on stack_items(product_id);
--- 0152 (AECI-2468). The plain index for every read by account. Both unique indexes
+-- 0153 (AECI-2468). The plain index for every read by account. Both unique indexes
 -- above are partial, so neither can serve `where profile_id = ?` on its own.
 create index stack_items_profile_group_idx on stack_items(profile_id, group_id);
 ```
@@ -1825,7 +1826,7 @@ create index stack_items_profile_group_idx on stack_items(profile_id, group_id);
   (`lib/retract-product.ts`, `MY_STACK_SPEC.md` §3).
 - **Reads by account use `stack_items_profile_group_idx`.** The list read, the item cap, the match
   subquery, the employer script's count and the erasure delete all filter on `profile_id`. Before
-  `0152` each one scanned the table. `lib/my-stack-plan.spec.ts` pins the query plans.
+  `0153` each one scanned the table. `lib/my-stack-plan.spec.ts` pins the query plans.
 - **Never copied between tiers.** The data tool clears both tables on the destination and never
   reloads them (`NEVER_COPY_TABLES` in `apps/datatool/src/copy.ts`, `MY_STACK_SPEC.md` §4 rule 2).
 - **Deleting a group keeps its products.** The route moves them to "no group" first. The
@@ -2246,6 +2247,44 @@ create unique index email_opt_outs_email_key on email_opt_outs(email);
 - **Kept until the person asks us to delete it.** The daily prune does not touch it. **Account erasure does not delete it**, so we keep honouring the request. Only `POST /api/admin/claim-offers/erase` removes it.
 - **The create reads four stores.** This table, `mailing_list.unsubscribed_at` (lower-cased match), `notification_preferences.marketing_muted_at` for the account on that address if one exists, and `notification_delivery_events` rows with `event_type = 'complained'` matched by the recipient hash. A hit is `409 CLAIM_OFFER_OPTED_OUT`. The create batch also holds a sentinel that aborts when a row here appeared after the check. An override skips it.
 - **Domain state, audited.** `email_opt_out.created` (entity type `email_opt_out`) and `claim_offer.erased` carry counts and ids, never the address.
+
+### 8.1f `integration_move_requests` (AECI-2449, migration `0151_integration_move_requests`)
+
+A seated vendor asking AECi to move an integration to another product when the vendor cannot make the move itself (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.8). Written by `POST /api/vendor/integrations/:id/move-requests` and `POST /api/vendor/move-requests/:id/withdraw`, closed by every retire path, read by `GET /api/vendor/move-requests`. AECI-2452 decides open rows.
+
+```sql
+create table integration_move_requests (
+  id              text primary key,   -- uuid
+  integration_id  text not null,      -- integrations.id or evidenced_pairs.id; NO FK
+  vendor_id       text not null,      -- the requesting vendor; NO FK
+  profile_id      text references profiles(id) on delete set null,  -- the seat that asked
+  from_product_id text not null,      -- the endpoint the vendor wants to leave
+  to_product_id   text not null,      -- the product it should sit on
+  reason_code     text not null,      -- not_owner | company_change | connector_delivered; Zod, NO CHECK
+  note            text,               -- up to 2,000 characters; never in audit rows or notices
+  status          text not null default 'open', -- open | moved | declined | withdrawn | closed; Zod, NO CHECK
+  decision_reason text,               -- AECi's reason on a decline
+  decided_by      text references profiles(id) on delete set null,
+  decided_at      text,
+  workflow_id     text references workflow_instances(id) on delete set null,
+  created_at      text not null,
+  updated_at      text not null
+);
+create unique index integration_move_requests_open_key
+  on integration_move_requests(vendor_id, integration_id) where status = 'open';
+create index integration_move_requests_integration_idx on integration_move_requests(integration_id, status);
+create index integration_move_requests_vendor_created_idx on integration_move_requests(vendor_id, created_at);
+create index integration_move_requests_status_created_idx on integration_move_requests(status, created_at);
+```
+
+- **One open request per vendor and row.** The partial unique index holds it. A second is `409 INTEGRATION_MOVE_REQUEST_EXISTS`.
+- **`reason_code` comes from the move status check**, never the body.
+- **No FK on `integration_id`.** The row may sit in either table, and it may be moved or retired while the request stays.
+- **Erasure nulls `profile_id` and `decided_by`.** The row and the note stay, as with change requests (`AUTH_AND_RLS.md` §8).
+- **A retire closes open rows** (`status = 'closed'`) in the retire batch, on the vendor, pair and AECi retire paths.
+- **Each request has a `correction_request` workflow instance** in `workflow_id`. The type list is a closed CHECK, so no type was added. Moved is `approved`, declined is `rejected`, withdrawn and closed are `cancelled`.
+- **Domain state, audited.** `integration.move_request.submitted`, `.withdrawn`, `.closed`, `.moved` and `.declined` (entity type `integration_move_request`) land in the same `db.batch`. The audit row carries `has_note`, never the note. Every row sets `audit_log.vendor_id` (§8.4).
+- **Retention.** The legal-retention prune ties these audit rows and workflows to the vendor's hold, like other vendor entities.
 
 ### 8.2 `workflow_instances`
 

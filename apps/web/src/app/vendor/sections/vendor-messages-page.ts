@@ -4,6 +4,7 @@ import { AecCard } from '../../shared/card/card';
 import { VendorContestsList } from '../components/vendor-contests-list';
 import { VendorPairRightsList } from '../components/vendor-pair-rights-list';
 import { VendorDocsLink } from '../components/vendor-docs-link';
+import { VendorMoveRequestsList } from '../components/vendor-move-requests-list';
 import { VendorNotificationsList } from '../components/vendor-notifications-list';
 import { VendorNudgeMuteToggle } from '../components/vendor-nudge-mute-toggle';
 import { VendorRequestStatus } from '../components/vendor-request-status';
@@ -53,6 +54,9 @@ import { VendorPortalStore } from '../vendor-portal-store';
  * events ALSO appear in the archive as history, which is not a duplicate: the
  * archive says what happened when, the contests block says where each one
  * stands now.
+ *
+ * Move requests (AECI-2449) follow the contests for the same reason: each carries a
+ * status. The block renders nothing until the vendor has sent one.
  */
 @Component({
   selector: 'aec-vendor-messages-page',
@@ -61,6 +65,7 @@ import { VendorPortalStore } from '../vendor-portal-store';
     VendorPairRightsList,
     VendorContestsList,
     VendorDocsLink,
+    VendorMoveRequestsList,
     VendorNotificationsList,
     VendorNudgeMuteToggle,
     VendorRequestStatus,
@@ -94,6 +99,10 @@ import { VendorPortalStore } from '../vendor-portal-store';
         </section>
 
         <aec-vendor-contests-list />
+
+        <!-- AECI-2449: requests to AEC Integrations to move an integration. Renders
+             nothing until the vendor has sent one. -->
+        <aec-vendor-move-requests-list />
 
         <!-- AECI-2042: removals and reports on Sync Service pairs. -->
         <aec-vendor-pair-rights-list />
