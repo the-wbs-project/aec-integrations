@@ -157,6 +157,49 @@ async function findVersionedPair(
   return null;
 }
 
+/** A pair whose page renders at least one claim row, so it has a Sources pop-out. */
+async function findClaimedPair(
+  request: import('@playwright/test').APIRequestContext,
+): Promise<{ context: string; other: string } | null> {
+  for (const { context, other } of await findCatalogPairs(request, {
+    limit: 50,
+    maxProducts: 25,
+  })) {
+    const pairRes = await request.get(`/api/products/${context}/integrations/${other}`);
+    if (!pairRes.ok()) continue;
+    const pair = (await pairRes.json()) as { mechanisms?: { claims?: unknown[] }[] };
+    if (pair.mechanisms?.some((m) => (m.claims?.length ?? 0) > 0)) return { context, other };
+  }
+  return null;
+}
+
+/**
+ * AECI-2022: the claim "Sources" pop-out is the browser's own popover, as the vendor
+ * page's Company facts one is (`vendors-detail.spec.ts`). Its lines are in the server
+ * HTML, and the "i" opens and Escape closes it with no script.
+ */
+test.describe('product-PAIR page — claim sources with JavaScript off (AECI-2022)', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('the "i" opens the Sources popover with no script', async ({ page, request }) => {
+    const pair = await findClaimedPair(request);
+    test.skip(pair === null, 'no pair in this environment renders a claim');
+    await page.goto(`/products/${pair!.context}/integrations/${pair!.other}`);
+
+    const panel = page.getByTestId('claim-provenance-panel').first();
+    await expect(panel).toBeHidden();
+    // The closing line ("Neither company has confirmed this yet.", or who has not
+    // answered) is in the server HTML before any script runs.
+    await expect(panel.locator('p').last()).toContainText(/\w/);
+
+    await page.getByTestId('claim-provenance-trigger').first().click();
+    await expect(panel).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Sources' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+  });
+});
+
 test.describe('product-PAIR page — version selection interaction (AECI-303)', () => {
   test('a selector click navigates AND refetches, while ?view= stays client-side', async ({
     page,
@@ -217,7 +260,9 @@ test.describe('product-PAIR page — version selection interaction (AECI-303)', 
 
     await page.goto(`/products/${pair!.context}/integrations/${pair!.other}`);
     await page.locator('aec-claim-provenance button').last().click();
-    await expect(page.getByText('Sources', { exact: true })).toBeVisible();
+    // Every row's panel is in the HTML (AECI-2022). Only the opened one is a
+    // visible dialog.
+    await expect(page.getByRole('dialog', { name: 'Sources' })).toBeVisible();
     // A fixed wait on purpose. The test proves that opening the popover fetches
     // nothing, and no condition marks the end of "nothing happened".
     await page.waitForTimeout(300);

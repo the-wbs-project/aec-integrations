@@ -1571,7 +1571,7 @@ textarea:-webkit-autofill:focus {
    so a caller's utility (`max-sm:rounded-none`, `p-6`) overrides them.
    `.aec-dialog` is a modal panel and `.aec-drawer` a drawer: 24px radius, white
    fill, `--shadow-modal`. `.aec-popover` is a menu pane, listbox, autocomplete
-   panel, info hint or tooltip body: 12px radius, white fill, `--shadow-menu`.
+   panel, info pop-out or tooltip body: 12px radius, white fill, `--shadow-menu`.
    Layout (width, padding, height, position) stays with the caller. Z-index stays
    with the CDK overlay container.
    EDGE: a real 1px hairline. The colour is the `@layer base` border default

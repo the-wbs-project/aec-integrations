@@ -1,9 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
-import { BrnPopover, BrnPopoverContent, BrnPopoverTrigger } from '@spartan-ng/brain/popover';
 
 import type { ProductPairClaim } from '@aeci/shared';
 
 import { AecIcon } from '../shared/icon/icon';
+import { INFO_POP_STYLES } from '../shared/info-pop/info-pop-styles';
+
+let nextId = 0;
 
 /**
  * One rendered source line: who spoke and what they said. `stance` is `null`
@@ -35,22 +37,28 @@ interface ProvenanceEntry {
  * live attestations reach it — the read path filters `retracted_at IS NULL`, so
  * a withdrawn assertion neither votes nor renders here.
  *
- * `BrnPopover` (Spartan) — the popover surface is the one place a shadow is
- * allowed under DESIGN.md's borders-not-shadows rule. Opened by user click
- * (never from an `effect()` — Spartan's `open()` calls `effect()` internally),
- * keyboard-reachable and Escape-dismissable. Cache-neutral: derives only from
- * the claim payload and the two vendor names.
+ * The browser's own popover (`popovertarget`, AECI-2022), the same info pop-out as
+ * the vendor page's Company facts (DESIGN.md "Info pop-out"). The source lines ship in
+ * the server HTML for crawlers and no-JS readers, and the "i" opens them with no
+ * script. Click, Enter or Space opens it, Escape or a click outside closes it, Tab
+ * moves from the "i" into it, and closing returns focus to the "i". Every row has its
+ * own trigger, so the panel id, its heading id and its anchor name come from a
+ * per-instance counter. The popover surface is the one place a shadow is allowed under
+ * DESIGN.md's borders-not-shadows rule. Cache-neutral: derives only from the claim
+ * payload and the two vendor names.
  */
 @Component({
   selector: 'aec-claim-provenance',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AecIcon, BrnPopover, BrnPopoverContent, BrnPopoverTrigger],
+  imports: [AecIcon],
+  styles: [INFO_POP_STYLES],
   template: `
     <button
-      brnPopoverTrigger
-      [brnPopoverTriggerFor]="provPop"
       type="button"
-      class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full
+      [attr.popovertarget]="panelId"
+      [style.--aec-pop-anchor]="anchorName"
+      data-testid="claim-provenance-trigger"
+      class="aec-info-pop-trigger inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full
         text-(--text-secondary) transition-colors duration-fast ease-standard
         hover:bg-(--surface-sunken) hover:text-(--text-primary) focus-visible:outline-3
         focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
@@ -59,40 +67,53 @@ interface ProvenanceEntry {
       <aec-icon name="info" decorative [size]="5" />
     </button>
 
-    <brn-popover #provPop="brnPopover" class="contents" align="end" [sideOffset]="6">
-      <ng-template brnPopoverContent>
-        <div class="aec-popover w-[min(90vw,20rem)] space-y-3 p-4">
-          <!-- aec-overline, not text-xs utilities: the unlayered h3 rule in
-               styles.css beats layered utilities and rendered this heading at
-               the 20px serif size. The class is the sanctioned override. -->
-          <h3 class="aec-overline text-(--text-secondary)" i18n="@@pair.claim.provenance.title">
-            Sources
-          </h3>
+    <div
+      [id]="panelId"
+      popover
+      role="dialog"
+      [attr.aria-labelledby]="titleId"
+      [style.--aec-pop-anchor]="anchorName"
+      data-testid="claim-provenance-panel"
+      class="aec-popover aec-info-pop space-y-3 p-4"
+    >
+      <!-- A <p>, not a heading: every row's panel is in the server HTML, and a
+           heading here would add one "Sources" per row to the page outline. The
+           title names the dialog through aria-labelledby. -->
+      <p
+        [id]="titleId"
+        class="aec-overline text-(--text-secondary)"
+        i18n="@@pair.claim.provenance.title"
+      >
+        Sources
+      </p>
 
-          <ul class="space-y-2">
-            @for (e of entries(); track e.key) {
-              <li class="space-y-1">
-                <p class="text-sm font-semibold text-(--text-primary)">
-                  {{ e.who }}
-                  @if (e.stance) {
-                    <span
-                      class="font-normal"
-                      [class]="e.affirms ? 'text-(--text-secondary)' : 'text-(--status-error)'"
-                      >{{ e.stance }}</span
-                    >
-                  }
-                </p>
-              </li>
-            }
-          </ul>
+      <ul class="space-y-2">
+        @for (e of entries(); track e.key) {
+          <li class="space-y-1">
+            <p class="text-sm font-semibold text-(--text-primary)">
+              {{ e.who }}
+              @if (e.stance) {
+                <span
+                  class="font-normal"
+                  [class]="e.affirms ? 'text-(--text-secondary)' : 'text-(--status-error)'"
+                  >{{ e.stance }}</span
+                >
+              }
+            </p>
+          </li>
+        }
+      </ul>
 
-          <p class="text-xs leading-relaxed text-(--text-secondary)">{{ closing() }}</p>
-        </div>
-      </ng-template>
-    </brn-popover>
+      <p class="text-xs leading-relaxed text-(--text-secondary)">{{ closing() }}</p>
+    </div>
   `,
 })
 export class ClaimProvenance {
+  private readonly uid = ++nextId;
+  protected readonly panelId = `claim-sources-${this.uid}`;
+  protected readonly titleId = `claim-sources-title-${this.uid}`;
+  protected readonly anchorName = `--claim-sources-${this.uid}`;
+
   readonly claim = input.required<ProductPairClaim>();
 
   /** The context product's vendor name, for attributing a `context` attestor.
