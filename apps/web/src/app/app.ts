@@ -1,6 +1,8 @@
 import { DOCUMENT } from '@angular/common';
-import { ApplicationRef, Component, afterNextRender, inject } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { ApplicationRef, Component, afterNextRender, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
+import { filter, skip } from 'rxjs';
 
 import { ConsentBanner } from './analytics/consent-banner';
 import { AppUpdateService } from './core/app-update/app-update.service';
@@ -41,7 +43,15 @@ import { WaitlistWelcome } from './waitlist/waitlist-welcome';
       <main id="main" tabindex="-1" class="flex-1 outline-none">
         <router-outlet />
       </main>
-      <aec-site-footer />
+      <!--
+        AECI-2503: the footer and the consent reserve are re-created on every
+        client-side navigation, so a route swap never moves an existing node.
+        See footerKey below.
+      -->
+      @for (key of [footerKey()]; track key) {
+        <aec-site-footer />
+        <div aria-hidden="true" class="h-(--aec-consent-reserve)"></div>
+      }
       <aec-consent-banner />
       <aec-update-banner />
     </div>
@@ -62,8 +72,28 @@ export class App {
   // after the first render is enabled from its first frame (`shared/form-field/consent-box.ts`).
   protected readonly appLive = inject(AppLive);
   private readonly document = inject(DOCUMENT);
+  private readonly router = inject(Router);
+
+  /**
+   * AECI-2503 — bumped on every `NavigationEnd` after the first, which re-creates the
+   * footer and the consent reserve below `<main>`. On Back and Forward the router swaps
+   * the page and restores scroll in one frame. A footer that persists across routes then
+   * lands on screen somewhere new, and Chrome scores that as a layout shift of about 0.8.
+   * Back is not input on the page, so the browser never excuses it. A node inserted in
+   * that frame is not scored. The first `NavigationEnd` is skipped, so the server
+   * render and hydration keep the SSR footer.
+   */
+  protected readonly footerKey = signal(0);
 
   constructor() {
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        skip(1),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => this.footerKey.update((k) => k + 1));
+
     // AECI-151 — count in-app (client-side) navigations as page-views. The SSR
     // Worker only fires for full-document loads, so without this every
     // routerLink navigation after the first goes uncounted. No-op on the server.
