@@ -1,10 +1,12 @@
 /**
  * AECI-2218 — My stack on the web (`docs/MY_STACK_SPEC.md` §4.5, §6, §16 A).
  *
- * 1. **The cached product page does not change.** "Add to my stack" and its notice
- *    mount after hydration only. These read the raw SSR HTML (`request.get`, no JS),
- *    which is what the edge caches, and compare the hero for a signed-out reader, a
- *    session-shaped cookie and, when one can be minted, a real session.
+ * 1. **The cached product page does not change.** The server renders one neutral "Add
+ *    to my stack" sign-in link for every visitor (AECI-2508); the toggle, its status row
+ *    and the notice mount after hydration only. These read the raw SSR HTML
+ *    (`request.get`, no JS), which is what the edge caches, and compare the hero
+ *    for a signed-out reader, a session-shaped cookie and, when one can be minted, a real
+ *    session.
  * 2. **`/account/stack` is private.** A signed-out visitor is sent to sign in and the
  *    answer is `private, no-store`.
  * 3. **axe** on `/account/stack` and on the product hero with the button, for a real
@@ -70,8 +72,8 @@ function cookieHeader(cookies: { name: string; value: string }[]): string {
   return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
 }
 
-test.describe('My stack — the cached product page is the same for every reader (AECI-2218)', () => {
-  test('SSR HTML holds no My stack element or text, signed in or out', async ({ request }) => {
+test.describe('My stack — the cached product page is the same for every reader (AECI-2508)', () => {
+  test('SSR HTML is the neutral sign-in link only, signed in or out', async ({ request }) => {
     test.skip(!productSeeded, 'fixture-procore not seeded');
 
     const anonymous = await (await request.get(PRODUCT_PATH, { maxRedirects: 0 })).text();
@@ -91,13 +93,29 @@ test.describe('My stack — the cached product page is the same for every reader
     }
 
     for (const html of renders) {
-      expect(html).not.toContain('aec-stack-save-button');
+      // MY_STACK_ENABLED is "true" on local dev and staging, where this runs.
+      expect(html).toContain('data-testid="stack-save-sign-in"');
+      expect(html).toContain('/auth/login?return=%2Fproducts%2Ffixture-procore');
+      expect(html).not.toContain('data-testid="stack-save-button"');
+      expect(html).not.toContain('aec-stack-save-status');
       expect(html).not.toContain('aec-stack-notice');
-      expect(html).not.toContain('Add to my stack');
-      expect(html).not.toContain('In your stack');
+      expect(html).not.toContain('In my stack');
     }
     const region = heroActionsRegion(anonymous);
     for (const html of renders.slice(1)) expect(heroActionsRegion(html)).toBe(region);
+  });
+});
+
+test.describe('My stack — signed out, the button goes to sign-in (AECI-2508)', () => {
+  test('a press records the intent for this product and opens sign-in', async ({ page }) => {
+    test.skip(!productSeeded, 'fixture-procore not seeded');
+    await page.goto(PRODUCT_PATH);
+    const link = page.getByTestId('stack-save-sign-in');
+    await expect(link).toHaveText('Add to my stack');
+    await link.click();
+    await expect(page).toHaveURL(/\/auth\/login\?return=%2Fproducts%2Ffixture-procore$/);
+    const intent = await page.evaluate(() => localStorage.getItem('aeci.myStack.saveIntent'));
+    expect(intent).toContain('"productId"');
   });
 });
 
@@ -155,7 +173,8 @@ test.describe('My stack — signed in, axe (AECI-2218)', () => {
   }) => {
     test.skip(!productSeeded, 'fixture-procore not seeded');
     await page.goto(PRODUCT_PATH);
-    await expect(page.getByTestId('stack-save')).toBeVisible();
+    await expect(page.getByTestId('stack-save-button')).toBeVisible();
+    await expect(page.getByTestId('stack-save-status-row')).toBeVisible();
     const results = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .include('aec-product-hero')

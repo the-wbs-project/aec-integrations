@@ -186,4 +186,18 @@ describe('StackTotalsControl (AECI-2501, MY_STACK_SPEC.md §6)', () => {
     )!.id;
     expect(a).not.toBe(b);
   });
+
+  // AECI-2508: inside the first-save notice, on the Forest hero, without the help text.
+  it('in the notice: on-brand, no help text, the sentence alone describes the button', () => {
+    const { fixture, q } = setup({ excluded_from_totals: false, notice_seen_at: null });
+    fixture.componentRef.setInput('tone', 'on-brand');
+    fixture.componentRef.setInput('showHelp', false);
+    fixture.detectChanges();
+
+    expect(q('stack-totals')!.textContent).not.toContain('This applies from the next monthly');
+    const button = q('stack-totals-button')!;
+    expect(button.getAttribute('data-variant')).toBe('on-brand-secondary');
+    expect(button.getAttribute('aria-describedby')).toBe(q('stack-totals-state')!.id);
+    expect(q('stack-totals-state')!.className).toContain('text-(--text-on-brand)');
+  });
 });

@@ -164,17 +164,19 @@ describe('ProductHero connector kind (AECI-2037)', () => {
   });
 });
 
-// AECI-2218: "Add to my stack" and its notice mount after hydration only, so the first
-// render, which is what SSR serialises, is the same for every reader and holds neither.
-describe('ProductHero My stack (AECI-2218)', () => {
+// AECI-2218, AECI-2508: while the tier's switch is on, the server render holds one
+// neutral "Add to my stack" link, the same for every visitor (the `ReviewCta` pattern).
+// The status row and the notice mount after hydration only. Off, nothing at all.
+describe('ProductHero My stack (AECI-2508)', () => {
   beforeEach(() => TestBed.resetTestingModule());
 
-  it('a server render holds no My stack element or text', async () => {
+  function serverRender(switchOn: boolean) {
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         // `afterNextRender` never runs on the server platform, as in SSR.
         { provide: PLATFORM_ID, useValue: 'server' },
+        { provide: MY_STACK_ON, useValue: switchOn },
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -184,36 +186,54 @@ describe('ProductHero My stack (AECI-2218)', () => {
     const fixture = TestBed.createComponent(ProductHero);
     fixture.componentRef.setInput('product', buildProduct());
     fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
-    const el = fixture.nativeElement as HTMLElement;
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  it('a server render with the switch on holds only the neutral sign-in link', async () => {
+    const el = serverRender(true);
+
+    const link = el.querySelector('[data-testid="stack-save-sign-in"]');
+    expect(link?.textContent?.trim()).toBe('Add to my stack');
+    expect(link?.getAttribute('href')).toMatch(/^\/auth\/login\?return=%2Fproducts%2F/);
+    // Nothing that depends on the visitor: no toggle, no status row, no notice.
+    expect(el.querySelector('[data-testid="stack-save-button"]')).toBeNull();
+    expect(el.querySelector('aec-stack-save-status')).toBeNull();
+    expect(el.querySelector('aec-stack-notice')).toBeNull();
+    expect(el.textContent).not.toContain('In my stack');
+    expect(el.textContent).toContain('Write a review');
+  });
+
+  it('a server render with the switch off holds no My stack element or text', async () => {
+    const el = serverRender(false);
 
     expect(el.querySelector('aec-stack-save-button')).toBeNull();
     expect(el.querySelector('aec-stack-notice')).toBeNull();
     expect(el.textContent).not.toContain('Add to my stack');
-    expect(el.textContent).toContain('Write a review');
   });
 
-  it('mounts the button in the browser, empty until it knows a signed-in reader', async () => {
+  it('in the browser, mounts the status row and notice hosts, empty for a visitor', async () => {
     TestBed.overrideProvider(MY_STACK_ON, { useValue: true });
     const { fixture, el } = setup(buildProduct());
     await fixture.whenStable();
     fixture.detectChanges();
 
-    // Auth is unconfigured here, so the reader is anonymous: the host renders nothing.
-    expect(el.querySelector('aec-stack-save-button')).not.toBeNull();
-    expect(el.querySelector('[data-testid="stack-save-button"]')).toBeNull();
-    expect(el.textContent).not.toContain('Add to my stack');
+    // Auth is unconfigured here, so the reader is anonymous: the link stays, and the
+    // status row and notice render nothing.
+    expect(el.querySelector('aec-stack-save-status')).not.toBeNull();
+    expect(el.querySelector('[data-testid="stack-save-status-row"]')).toBeNull();
+    expect(el.querySelector('[data-testid="stack-notice"]')).toBeNull();
+    expect(el.querySelector('[data-testid="stack-save-sign-in"]')).not.toBeNull();
   });
 
-  // AECI-2474: with the tier's switch off, neither host is mounted, even in the browser.
-  it('mounts neither host in the browser while the switch is off', async () => {
+  // AECI-2474: with the tier's switch off, no host is mounted, even in the browser.
+  it('mounts no host in the browser while the switch is off', async () => {
     TestBed.overrideProvider(MY_STACK_ON, { useValue: false });
     const { fixture, el } = setup(buildProduct());
     await fixture.whenStable();
     fixture.detectChanges();
 
     expect(el.querySelector('aec-stack-save-button')).toBeNull();
+    expect(el.querySelector('aec-stack-save-status')).toBeNull();
     expect(el.querySelector('aec-stack-notice')).toBeNull();
   });
 });
