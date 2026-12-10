@@ -182,6 +182,7 @@ type Side = 'source' | 'target';
             (confirmed)="confirm($event)"
             (cancelled)="onCancelled()"
             (lockedChange)="stepTwo.set($event)"
+            [fieldsProblem]="nameProblem()"
           >
             <div
               dangerFacts
@@ -403,6 +404,17 @@ export class AdminIntegrationMove {
     return $localize`:@@admin.moveRequests.name.hint:Shown on the integration's public page. Edit it if it names the old product.`;
   });
 
+  /**
+   * An emptied name, caught on "Continue" by the danger form (`fieldsProblem`), so the
+   * operator fixes it while the field is still editable. A row with no name may stay
+   * without one. The queue's message.
+   */
+  protected readonly nameProblem = computed(() =>
+    !this.nameLocked() && this.currentName() !== null && this.nameDraft().trim() === ''
+      ? $localize`:@@admin.moveRequests.name.required:Enter a name. An integration's name cannot be left empty.`
+      : null,
+  );
+
   protected onName(event: Event): void {
     this.nameDraft.set((event.target as HTMLInputElement).value);
   }
@@ -464,15 +476,11 @@ export class AdminIntegrationMove {
     const from = this.fromProductId();
     const to = this.chosen()?.id;
     if (!from || !to) return;
-    // AECI-2481: the name, sent only when it differs from the current one.
+    // AECI-2481: the name, sent only when it differs from the current one. An emptied
+    // name never gets here: the danger form stops it on "Continue" (`nameProblem`).
     const current = this.currentName();
     const name = this.nameLocked() ? null : this.nameDraft().trim();
-    if (name === '' && current !== null) {
-      this.error.set(
-        $localize`:@@admin.moveRequests.name.required:Enter a name. An integration's name cannot be left empty.`,
-      );
-      return;
-    }
+    if (this.nameProblem()) return;
     const rename = name && name !== current ? name : null;
     this.error.set(null);
     this.setBusy(true);

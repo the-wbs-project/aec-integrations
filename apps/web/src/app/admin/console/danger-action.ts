@@ -94,6 +94,12 @@ export interface AdminDangerConfirmStep {
  *   caller owns their values and reads them in `(confirmed)`. Enter in a text input
  *   there never submits the form. `(lockedChange)` says when step two locks the
  *   reason, and the caller sets its fields read-only to match.
+ * - `fieldsProblem` (AECI-2481): the caller's verdict on its `dangerFields`, or null
+ *   (the default: nothing changes). While it is set, a press of "Continue" (or of
+ *   the confirm on a one-step form) stays on step one, shows the message in the
+ *   form's error spot and focuses the first input, textarea or select in
+ *   `[dangerFields]`. It is checked before the reason, in the order the form reads.
+ *   The message clears once the caller sets it back to null.
  * - `open`: two-way. Outputs: `confirmed` (the trimmed reason), `cancelled`,
  *   `lockedChange`.
  * - `embedded` (AECI-2482): the form is inside a dialog the host opened from a row's
@@ -344,12 +350,16 @@ export class AdminDangerAction {
   /** The confirm pressed with a valid reason: the trimmed reason. */
   readonly confirmed = output<string>();
   readonly cancelled = output<void>();
+  /** The caller's own fields are not ready (an emptied name). Null: no problem. */
+  readonly fieldsProblem = input<string | null>(null);
   /** Step two locked the reason (`true`), or step one unlocked it (`false`). */
   readonly lockedChange = output<boolean>();
 
   protected readonly draft = signal('');
   /** The reason's own refusal on the last confirm, until the operator fixes it. */
   protected readonly problem = signal<'missing' | 'long' | null>(null);
+  /** The last press was refused for `fieldsProblem`, so its message shows. */
+  private readonly fieldsRefused = signal(false);
   /** On step two of a two-step form. */
   protected readonly locked = signal(false);
   /** One emit per attempt: set on confirm, cleared when the parent answers. */
@@ -414,12 +424,17 @@ export class AdminDangerAction {
             this.note.set('');
           }
           this.problem.set(null);
+          this.fieldsRefused.set(false);
           this.staleError.set(false);
           this.keepDraft = false;
         }
         wasOpen = isOpen;
         this.inFlight = false;
       });
+    });
+    // The caller's fields are fixed: the refusal ends, so a later problem waits for a press.
+    effect(() => {
+      if (this.fieldsProblem() === null) untracked(() => this.fieldsRefused.set(false));
     });
     // The parent answered with a new error: it ends the attempt and is shown on either step.
     effect(() => {
@@ -488,6 +503,8 @@ export class AdminDangerAction {
     const problem = this.problem();
     if (problem === 'missing') return this.reasonRequired();
     if (problem === 'long') return this.lengthMessage();
+    const fields = this.fieldsRefused() ? this.fieldsProblem() : null;
+    if (fields) return fields;
     return this.parentError();
   }
 
@@ -529,6 +546,18 @@ export class AdminDangerAction {
   protected submit(event: Event): void {
     event.preventDefault();
     if (this.busy() || this.inFlight) return;
+    // The caller's fields come before the reason in the form, so they are checked first.
+    if (!this.locked() && this.fieldsProblem()) {
+      this.problem.set(null);
+      this.fieldsRefused.set(true);
+      this.host.nativeElement
+        .querySelector<HTMLElement>(
+          '[dangerFields] input:not([readonly]), [dangerFields] textarea:not([readonly]), [dangerFields] select',
+        )
+        ?.focus();
+      return;
+    }
+    this.fieldsRefused.set(false);
     const reason = this.draft().trim();
     const problem = this.check(reason);
     if (problem) {

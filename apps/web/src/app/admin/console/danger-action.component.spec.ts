@@ -871,6 +871,7 @@ describe('AdminDangerAction embedded in a dialog (AECI-2482)', () => {
       [(open)]="open"
       (confirmed)="reasons.push($event)"
       (lockedChange)="locks.push($event)"
+      [fieldsProblem]="fieldsProblem()"
     >
       <div dangerFields>
         <label for="f-name">Integration name</label>
@@ -884,6 +885,7 @@ class FieldsHost {
   readonly open = signal(true);
   readonly reasons: string[] = [];
   readonly locks: boolean[] = [];
+  readonly fieldsProblem = signal<string | null>(null);
 }
 
 describe('AdminDangerAction caller fields (AECI-2481)', () => {
@@ -929,5 +931,61 @@ describe('AdminDangerAction caller fields (AECI-2481)', () => {
     button('Edit the reason').click();
     await settle();
     expect(host.locks).toEqual([true, false]);
+  });
+
+  async function fields() {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+    const fixture = TestBed.createComponent(FieldsHost);
+    document.body.appendChild(fixture.nativeElement);
+    await fixture.whenStable();
+    const settle = async () => {
+      TestBed.tick();
+      await fixture.whenStable();
+      await new Promise((r) => setTimeout(r));
+      TestBed.tick();
+    };
+    const root = fixture.nativeElement as HTMLElement;
+    const button = (label: string) =>
+      [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
+    const area = root.querySelector('textarea')!;
+    area.value = 'Renamed.';
+    area.dispatchEvent(new Event('input'));
+    return { root, host: fixture.componentInstance, settle, button, area };
+  }
+
+  it('fieldsProblem keeps Continue on step one, shows the message and focuses the field', async () => {
+    const { root, host, settle, button, area } = await fields();
+    host.fieldsProblem.set('Enter a name.');
+    await settle();
+    // Nothing shows before a press.
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    button('Continue to removal')!.click();
+    await settle();
+    expect(root.querySelector('[role="group"]')).toBeNull();
+    expect(host.locks).toEqual([]);
+    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('Enter a name.');
+    expect(document.activeElement).toBe(root.querySelector('#f-name'));
+    // The reason is not the field at fault.
+    expect(area.getAttribute('aria-invalid')).toBeNull();
+
+    host.fieldsProblem.set(null);
+    await settle();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    button('Continue to removal')!.click();
+    await settle();
+    expect(host.locks).toEqual([true]);
+    // A problem that returns later waits for the next press.
+    host.fieldsProblem.set('Enter a name.');
+    await settle();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('a form that never sets fieldsProblem moves to step two as before', async () => {
+    const { root, host, settle, button } = await fields();
+    button('Continue to removal')!.click();
+    await settle();
+    expect(root.querySelector('[role="group"]')).not.toBeNull();
+    expect(host.reasons).toEqual([]);
   });
 });

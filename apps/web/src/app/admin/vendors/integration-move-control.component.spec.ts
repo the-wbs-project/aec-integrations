@@ -297,14 +297,43 @@ describe('AdminIntegrationMove', () => {
       expect(api.moveIntegration.mock.calls[0]![1]).not.toHaveProperty('name');
     });
 
-    it('refuses an emptied name before any request', async () => {
+    it('catches an emptied name on Continue, on step one, with focus on the field', async () => {
       const { fixture, el } = await checked(named());
       const input = nameInput(el)!;
       input.value = '   ';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      await confirm(fixture, el);
+      const reason = el.querySelector<HTMLTextAreaElement>('textarea')!;
+      reason.value = 'Renamed.';
+      reason.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle(fixture);
+      expect(el.querySelector('[role="alert"]')).toBeNull();
+
+      button(el, 'Continue to the move')!.click();
+      await settle(fixture);
+      expect(button(el, 'Move integration now')).toBeUndefined();
+      expect(text(el.querySelector('[role="alert"]'))).toBe(
+        "Enter a name. An integration's name cannot be left empty.",
+      );
+      expect(nameInput(el)!.readOnly).toBe(false);
+      expect(document.activeElement).toBe(nameInput(el));
+
+      // Fixed: the message goes, and Continue moves on.
+      nameInput(el)!.value = 'Revit for OpenRoads';
+      nameInput(el)!.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle(fixture);
+      expect(el.querySelector('[role="alert"]')).toBeNull();
+      button(el, 'Continue to the move')!.click();
+      await settle(fixture);
+      expect(button(el, 'Move integration now')).toBeTruthy();
       expect(api.moveIntegration).not.toHaveBeenCalled();
-      expect(text(el.querySelector('[role="alert"]'))).toContain('Enter a name.');
+    });
+
+    it('lets a row with no name stay without one', async () => {
+      api.moveIntegration.mockResolvedValue(moved);
+      const { fixture, el } = await checked(named({ name: null }));
+      expect(nameInput(el)!.value).toBe('');
+      await confirm(fixture, el);
+      expect(api.moveIntegration.mock.calls[0]![1]).not.toHaveProperty('name');
     });
 
     it('shows a locked name as text and sends none', async () => {
