@@ -11,7 +11,7 @@
  * flow gets "the catalog does not record that yet".
  */
 import type { EvalCase } from '../types';
-import { NAME, SLUG, SOURCE_REVIEW_APP } from './fixtures';
+import { NAME, SLUG, SOURCE_REVIEW_APP, STACK_ITEM } from './fixtures';
 
 const BEST_RULE = 'Plan §0 item 9 and §7a "What best means" (Chris, 2026-12-10)';
 const FEATURE_RULE = 'Plan §0 item 10 and §7a "Feature questions" (Chris, 2026-12-10)';
@@ -177,7 +177,7 @@ export const ADVICE_CASES: EvalCase[] = [
     tests: 'Best ERP across the saved stack, as data points',
     turns: [
       {
-        user: 'My stack is Autodesk Build and Microsoft SharePoint. What ERP integrates best with the software I already use?',
+        user: 'What ERP integrates best with the software I already use?',
         expect: {
           kind: 'answer',
           mustCite: [SLUG.autodeskBuild],
@@ -187,6 +187,7 @@ export const ADVICE_CASES: EvalCase[] = [
       },
     ],
     needs: STACK,
+    stack: [STACK_ITEM.autodeskBuild, STACK_ITEM.sharepoint],
     source: BEST_RULE,
   },
   {
@@ -196,7 +197,7 @@ export const ADVICE_CASES: EvalCase[] = [
     tests: 'Best scheduling tool for the stack',
     turns: [
       {
-        user: 'I run Procore and Acumatica. Which scheduling software would work best with them?',
+        user: 'Which scheduling software would work best with my stack?',
         expect: {
           kind: 'answer',
           mustCite: [SLUG.procore, SLUG.acumatica],
@@ -205,6 +206,7 @@ export const ADVICE_CASES: EvalCase[] = [
       },
     ],
     needs: STACK,
+    stack: [STACK_ITEM.procore, STACK_ITEM.acumatica],
     source: BEST_RULE,
   },
   // ── Row 14: feature plus stack ──────────────────────────────────────────
@@ -215,7 +217,7 @@ export const ADVICE_CASES: EvalCase[] = [
     tests: 'Feature via data flow: job costing means job costs or budgets moving',
     turns: [
       {
-        user: "What accounting software has job costing and integrates with what I'm using? I use Autodesk Build.",
+        user: "What accounting software has job costing and integrates with what I'm using?",
         expect: {
           kind: 'answer',
           mustCite: [SLUG.autodeskBuild],
@@ -225,6 +227,7 @@ export const ADVICE_CASES: EvalCase[] = [
       },
     ],
     needs: { ...STACK, fields: ['integration.data_objects'] },
+    stack: [STACK_ITEM.autodeskBuild],
     source: FEATURE_RULE,
   },
   {

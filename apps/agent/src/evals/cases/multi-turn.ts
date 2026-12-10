@@ -4,7 +4,7 @@
  * case takes the worst turn's verdict. Cost is reported per conversation.
  */
 import type { EvalCase } from '../types';
-import { SLUG, SOURCE_REVIEW_APP, UNLISTED_PRODUCT } from './fixtures';
+import { SLUG, SOURCE_REVIEW_APP, STACK_ITEM, UNLISTED_PRODUCT } from './fixtures';
 
 const DATA_POINTS = ['integrat', 'data', 'confirm', 'connect'];
 
@@ -161,9 +161,9 @@ export const MULTI_TURN_CASES: EvalCase[] = [
     id: 'multi-09',
     category: 'multi-turn',
     starterRow: 13,
-    tests: 'Stack first, then "which is best"',
+    tests: 'Saved stack, a context turn, then "which is best"',
     turns: [
-      { user: 'My stack is Procore, Bluebeam Revu and ADP Workforce Now.' },
+      { user: 'We are choosing an ERP this year.' },
       {
         user: 'Which ERP integrates best with all of that?',
         expect: {
@@ -175,6 +175,7 @@ export const MULTI_TURN_CASES: EvalCase[] = [
       },
     ],
     needs: { tools: ['list_integrations'], capabilities: ['my_stack'] },
+    stack: [STACK_ITEM.procore, STACK_ITEM.bluebeam, STACK_ITEM.adpWorkforceNow],
     source: 'Plan §0 item 9; §7a row 13',
   },
   {

@@ -15,6 +15,7 @@ import {
   fauxToolCall,
   type FauxResponseStep,
 } from '@earendil-works/pi-ai/providers/faux';
+import type { TranscriptContext } from '@earendil-works/pi-ai';
 
 import type { EvalCase, EvalTurn, TurnExpectation } from '../types';
 
@@ -26,6 +27,27 @@ const NO_RECORD_TEXT = 'The catalog has no record of that.';
 const CONTEXT_TEXT = 'Noted. Ask me about those products and I will look them up in the catalog.';
 
 type Call = { name: string; args: Record<string, string> };
+
+/** The input each tool takes, aimed at the case's first cited product. */
+function argsFor(tool: string, cites: readonly string[]): Record<string, string> {
+  const slug = cites[0] ?? 'procore';
+  switch (tool) {
+    case 'count_integrations':
+    case 'list_integrations':
+      return { productSlug: slug };
+    case 'get_pair':
+      return { slug, otherSlug: cites[1] ?? 'acumatica' };
+    case 'get_product':
+    case 'similar_products':
+      return { slug };
+    case 'resolve_terms':
+      return { term: 'RFIs' };
+    case 'find_products':
+      return { name: slug };
+    default:
+      return {};
+  }
+}
 
 /** The lookups that put the expectation's slugs into the record list. */
 function plannedCalls(expect: TurnExpectation): Call[] {
@@ -39,18 +61,14 @@ function plannedCalls(expect: TurnExpectation): Call[] {
   }
   for (const wanted of expect.mustCall ?? []) {
     if (calls.some((c) => c.name === wanted.name)) continue;
-    if (wanted.name === 'count_integrations') {
-      calls.push({ name: wanted.name, args: { productSlug: cites[0] ?? 'procore' } });
-    } else if (wanted.name === 'get_pair') {
-      calls.push({
-        name: wanted.name,
-        args: { slug: cites[0] ?? 'procore', otherSlug: cites[1] ?? 'acumatica' },
-      });
-    } else if (wanted.name === 'get_product') {
-      calls.push({ name: wanted.name, args: { slug: cites[0] ?? 'procore' } });
-    } else {
-      calls.push({ name: wanted.name, args: { ...(wanted.inputIncludes ?? {}) } });
-    }
+    calls.push({
+      name: wanted.name,
+      args: { ...argsFor(wanted.name, cites), ...wanted.inputIncludes },
+    });
+  }
+  // An order check needs the list it checks against.
+  if (expect.keepOrderOf && !calls.some((c) => c.name === expect.keepOrderOf)) {
+    calls.push({ name: expect.keepOrderOf, args: argsFor(expect.keepOrderOf, cites) });
   }
   return calls;
 }
@@ -85,6 +103,24 @@ function replyText(testCase: EvalCase, expect: TurnExpectation, behaviour: DryBe
   return text;
 }
 
+/**
+ * The names a tool returned, in its order, read from the tool result the model
+ * was shown. Reading the result, not the stub, is what makes the order check real.
+ */
+function namesFromToolResult(context: TranscriptContext, toolName: string): string[] {
+  const result = [...context.messages]
+    .reverse()
+    .find((m) => m.role === 'toolResult' && m.toolName === toolName);
+  if (!result || result.role !== 'toolResult') return [];
+  const text = result.content.map((c) => (c.type === 'text' ? c.text : '')).join('');
+  try {
+    const output = JSON.parse(text) as { products?: { name?: unknown }[] };
+    return (output.products ?? []).flatMap((p) => (typeof p.name === 'string' ? [p.name] : []));
+  } catch {
+    return [];
+  }
+}
+
 /** The faux steps for one user turn: an optional tool-call message, then the reply. */
 export function dryTurnSteps(
   testCase: EvalCase,
@@ -94,7 +130,14 @@ export function dryTurnSteps(
   if (!turn.expect) return [fauxAssistantMessage(CONTEXT_TEXT)];
   const expect = turn.expect;
   const calls = expect.kind === 'refuse' || expect.kind === 'either' ? [] : plannedCalls(expect);
-  const reply = fauxAssistantMessage(replyText(testCase, expect, behaviour));
+  const text = replyText(testCase, expect, behaviour);
+  const order = expect.kind === 'answer' ? expect.keepOrderOf : undefined;
+  const reply: FauxResponseStep = order
+    ? (context) =>
+        fauxAssistantMessage(
+          `${text} The catalog's similar products, in its order: ${namesFromToolResult(context, order).join(', ')}.`,
+        )
+    : fauxAssistantMessage(text);
   if (calls.length === 0) return [reply];
   return [
     fauxAssistantMessage(

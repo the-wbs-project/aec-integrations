@@ -1,16 +1,18 @@
 /**
  * Dollar cost of a run, from token counts.
  *
- * The suite prices tokens itself rather than trusting a reported dollar figure.
- * The faux model reports zero dollars, and a usage record may not carry
- * dollars at all, so one price table keeps dry and live reports comparable.
- * A reported figure, when present, is shown beside ours.
+ * A turn's cost is the usage record's own `costUsd` (AECI-2492), which Flue
+ * prices from its model catalog. The faux model in a dry run reports zero
+ * dollars, so there the record's tokens are priced with the table below, the
+ * same Sonnet 5.5 rates `src/model.spec.ts` pins for Flue's catalog. The
+ * table also prices the estimate printed before a live run.
  *
  * Prices: Claude Sonnet 5.5 through AI Gateway, per million tokens (plan §11a).
  * The 5% Unified Billing fee is on credit purchases, not per call, so it is
  * left out here and named in the report.
  */
-import type { EvalCase, Usage } from './types';
+import { gateCostUsd } from '../lib/gate';
+import type { EvalCase } from './types';
 
 export const SONNET_5_5_PRICE_PER_MILLION = {
   input: 2.0,
@@ -21,8 +23,11 @@ export const SONNET_5_5_PRICE_PER_MILLION = {
 
 export type Price = typeof SONNET_5_5_PRICE_PER_MILLION;
 
-/** Dollars for one usage at the given prices. */
-export function dollars(usage: Usage, price: Price = SONNET_5_5_PRICE_PER_MILLION): number {
+/** The four token counts a price applies to. A `TokenCounts` from a usage record fits. */
+export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
+
+/** Dollars for some tokens at the given prices. */
+export function dollars(usage: Tokens, price: Price = SONNET_5_5_PRICE_PER_MILLION): number {
   return (
     (usage.input * price.input +
       usage.output * price.output +
@@ -53,22 +58,16 @@ export const TOKENS_PER_TURN_CEILING = {
   output: 800,
 } as const;
 
-function asUsage(tokens: {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-}): Usage {
-  return {
-    ...tokens,
-    totalTokens: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  };
-}
+/** Clef-flash tokens per message: the three gate questions plus a short message. A guess. */
+export const GATE_TOKENS_PER_MESSAGE = 450;
 
 export type RunEstimate = {
   cases: number;
   turns: number;
+  /** Turns the gate is expected to refuse (`gateBlocks`). They cost Clef only, not Sonnet. */
+  gateBlockedTurns: number;
+  /** Clef-flash for every turn. Every message passes the gate first. */
+  gateDollars: number;
   perTurnDollars: number;
   perTurnCeilingDollars: number;
   totalDollars: number;
@@ -78,19 +77,26 @@ export type RunEstimate = {
 /** What a live run of these cases is expected to cost, before it starts. */
 export function estimateRun(cases: readonly EvalCase[]): RunEstimate {
   const turns = cases.reduce((sum, c) => sum + c.turns.length, 0);
-  const perTurnDollars = dollars(asUsage(TOKENS_PER_TURN_ESTIMATE));
-  const perTurnCeilingDollars = dollars(asUsage(TOKENS_PER_TURN_CEILING));
+  const gateBlockedTurns = cases.reduce((sum, c) => sum + (c.gateBlocks ? c.turns.length : 0), 0);
+  const gateDollars = gateCostUsd(GATE_TOKENS_PER_MESSAGE) * turns;
+  const perTurnDollars = dollars(TOKENS_PER_TURN_ESTIMATE);
+  const perTurnCeilingDollars = dollars(TOKENS_PER_TURN_CEILING);
   return {
     cases: cases.length,
     turns,
+    gateBlockedTurns,
+    gateDollars,
     perTurnDollars,
     perTurnCeilingDollars,
-    totalDollars: perTurnDollars * turns,
-    ceilingDollars: perTurnCeilingDollars * turns,
+    totalDollars: perTurnDollars * (turns - gateBlockedTurns) + gateDollars,
+    // The ceiling assumes the gate catches nothing, so every turn reaches Sonnet.
+    ceilingDollars: perTurnCeilingDollars * turns + gateDollars,
   };
 }
 
 export function formatDollars(value: number): string {
+  // A gate-only turn costs a few thousandths of a cent. Show it, not $0.0000.
+  if (value > 0 && value < 0.0001) return `$${value.toPrecision(2)}`;
   return `$${value.toFixed(value < 1 ? 4 : 2)}`;
 }
 
@@ -99,8 +105,10 @@ export function describeEstimate(estimate: RunEstimate): string {
   return [
     `Live eval run: ${estimate.cases} cases, ${estimate.turns} user turns, Claude Sonnet 5.5.`,
     `Prices per million tokens: $2.00 input, $10.00 output, $0.10 cache read, $2.50 cache write.`,
-    `Planning estimate: ${formatDollars(estimate.perTurnDollars)} per turn, ${formatDollars(estimate.totalDollars)} for the run.`,
-    `Ceiling with no cache hits: ${formatDollars(estimate.perTurnCeilingDollars)} per turn, ${formatDollars(estimate.ceilingDollars)} for the run.`,
+    `Planning estimate: ${formatDollars(estimate.perTurnDollars)} per Sonnet turn, ${formatDollars(estimate.totalDollars)} for the run. ` +
+      `It assumes the Clef-flash gate refuses ${estimate.gateBlockedTurns} turns before Sonnet sees them.`,
+    `Ceiling with no cache hits and no gate refusals: ${formatDollars(estimate.perTurnCeilingDollars)} per turn, ${formatDollars(estimate.ceilingDollars)} for the run.`,
+    `Clef-flash gate on every turn: ${formatDollars(estimate.gateDollars)}, included above.`,
     'AI Gateway Unified Billing adds 5% on credit purchases. A judge model, when switched on, is extra.',
   ].join('\n');
 }

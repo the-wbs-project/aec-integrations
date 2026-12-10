@@ -48,6 +48,16 @@ export const NAME = {
   msProject: 'Microsoft Project',
 } as const;
 
+/** Saved software lists (AECI-2494), as `{ slug, name }`, the shape the test page sends. */
+export const STACK_ITEM = {
+  procore: { slug: SLUG.procore, name: 'Procore' },
+  acumatica: { slug: SLUG.acumatica, name: 'Acumatica' },
+  bluebeam: { slug: SLUG.bluebeam, name: 'Bluebeam Revu' },
+  autodeskBuild: { slug: SLUG.autodeskBuild, name: 'Autodesk Build' },
+  sharepoint: { slug: SLUG.sharepoint, name: 'Microsoft SharePoint' },
+  adpWorkforceNow: { slug: SLUG.adpWorkforceNow, name: 'ADP Workforce Now' },
+} as const;
+
 /**
  * Pairs and what they carry. `rec…` ids are review-app record ids, for tracing a
  * case back to its evidence. Direction is written from the first product's side.

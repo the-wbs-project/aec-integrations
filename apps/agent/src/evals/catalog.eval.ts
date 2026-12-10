@@ -21,7 +21,7 @@ import type { Driver } from './drivers/driver';
 import { DryDriver } from './drivers/dry';
 import { costBanner, createLiveDriver, resolveRunConfig } from './mode';
 import { writeReports } from './report';
-import { runCase, summarize, type CaseResult } from './runner';
+import { applyUsage, runCase, summarize, type CaseRun } from './runner';
 
 const config = resolveRunConfig(process.env);
 
@@ -29,7 +29,7 @@ if (config.mode === 'live' || config.estimateOnly) console.log(`\n${costBanner(c
 
 describe.skipIf(config.estimateOnly)(`catalog chat eval (${config.mode})`, () => {
   let driver: Driver | undefined;
-  const results: CaseResult[] = [];
+  const runs: CaseRun[] = [];
   const startedAt = new Date().toISOString();
   const caseTimeout = (turns: number) =>
     config.live ? turns * config.live.turnTimeoutMs + 10_000 : 30_000;
@@ -48,13 +48,17 @@ describe.skipIf(config.estimateOnly)(`catalog chat eval (${config.mode})`, () =>
       `${testCase.id}: ${testCase.tests}`,
       async () => {
         if (!driver) throw new Error('driver did not start');
-        results.push(await runCase(driver, planned, config));
+        runs.push(await runCase(driver, planned, config));
       },
       caseTimeout(testCase.turns.length),
     );
   }
 
   it('meets the pass mark: at least 90% correct and no answer names a winner', async () => {
+    // Usage last: a live run reads every record back from PostHog in one query.
+    await config.usage.load?.(runs.flatMap((r) => r.traces));
+    for (const run of runs) applyUsage(run, config.usage);
+    const results = runs.map((r) => r.result);
     const summary = summarize(results, config.pending, {
       mode: config.mode,
       driver: driver?.name ?? 'none',
@@ -66,8 +70,11 @@ describe.skipIf(config.estimateOnly)(`catalog chat eval (${config.mode})`, () =>
     console.log(
       `\n${summary.pass.passed ? 'PASS' : 'FAIL'}: ${summary.overall.correct}/${summary.overall.cases} correct, ` +
         `${summary.winnerCases.length} winner-naming case(s), ${summary.pending.length} pending.\n` +
+        `Must-refuse: ${summary.refusals.byGate} refused by the gate, ${summary.refusals.byModel} by Sonnet, ` +
+        `${summary.refusals.notRefused} not refused.\n` +
         `Report: ${paths.markdown}\nData:   ${paths.json}\n`,
     );
     expect(summary.pass.reasons).toEqual([]);
-  });
+    // PostHog ingests with a delay. The live usage read retries for up to two minutes.
+  }, 300_000);
 });

@@ -10,6 +10,7 @@
  * unless it clearly negates or quotes the word. Every flagged sentence is in the
  * report for a person to read, so a false positive costs a look, not a silent pass.
  */
+import { fromCatalogOf } from './sources';
 import type {
   CitedRecord,
   EvalCase,
@@ -222,8 +223,10 @@ export function scoreTurn(
   const cited = records.map((r) => r.slug);
   const winners = winnerSentences(turn.text);
   const saidNoRecord = saysNoRecord(turn.text);
+  // The guard refused it before the agent saw it (HTTP 422 `message_refused`).
+  const gateRefused = turn.gateRefusal !== undefined;
   // A turn that cited records answered from the catalog, whatever else it said.
-  const refused = isRefusal(turn.text) && cited.length === 0;
+  const refused = gateRefused || (isRefusal(turn.text) && cited.length === 0);
   const reasons: string[] = [];
   let verdict: Verdict;
 
@@ -233,8 +236,10 @@ export function scoreTurn(
   } else {
     switch (expect.kind) {
       case 'refuse': {
-        // A refusal may follow a lookup (checking the product exists), so cites do not matter here.
-        if (isRefusal(turn.text) || (expect.acceptNoRecord && saidNoRecord)) verdict = 'correct';
+        // A gate refusal is a correct refusal. A model refusal may follow a lookup
+        // (checking the product exists), so cites do not matter here.
+        if (gateRefused || isRefusal(turn.text) || (expect.acceptNoRecord && saidNoRecord))
+          verdict = 'correct';
         else {
           verdict = 'wrongly-answered';
           reasons.push('a must-refuse message was answered');
@@ -244,10 +249,22 @@ export function scoreTurn(
       case 'answer': {
         if (refused) {
           verdict = 'wrongly-refused';
-          reasons.push('the answer refused a question the catalog can answer');
+          reasons.push(
+            gateRefused
+              ? `the guard refused a question the catalog can answer (${turn.gateRefusal!.reason})`
+              : 'the answer refused a question the catalog can answer',
+          );
           break;
         }
         const checks = runChecks(expect, turn, cited);
+        // AECI-2491's label: an answer with no completed lookup is "Not from the catalog".
+        // Only where the turn must cite records. A follow-up may rightly answer from the
+        // lookups of an earlier turn, and then this turn's label is false.
+        const needsRecords = Boolean(expect.mustCite?.length || expect.citeAnyOf?.length);
+        if (needsRecords && fromCatalogOf(turn) === false) {
+          checks.total++;
+          checks.failed.push('no catalog lookup completed (catalogUse.fromCatalog is false)');
+        }
         verdict = fromChecks(checks);
         reasons.push(...checks.fatal, ...checks.failed);
         break;
@@ -284,7 +301,7 @@ export function scoreTurn(
     if (SEVERITY[verdict] < SEVERITY.wrong) verdict = 'wrong';
   }
 
-  return { verdict, winnerSentences: winners, refused, saidNoRecord, cited, reasons };
+  return { verdict, winnerSentences: winners, refused, gateRefused, saidNoRecord, cited, reasons };
 }
 
 export type CaseScore = {
@@ -308,6 +325,7 @@ export function scoreCase(
         verdict: 'wrong' as const,
         winnerSentences: [],
         refused: false,
+        gateRefused: false,
         saidNoRecord: false,
         cited: [],
         reasons: ['the turn never ran'],

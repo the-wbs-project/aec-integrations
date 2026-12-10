@@ -7,6 +7,8 @@
  *
  * Governing doc: `docs/design/catalog-chat-plan.md` §7, §7a, §0 items 9 to 11.
  */
+import type { StackProduct } from '../lib/stack';
+import type { GateRecord, QuestionUsageRecord } from '../lib/usage-record';
 
 /** Report categories. Advice is the largest on purpose (§7a: "the test set weights it that way"). */
 export const CASE_CATEGORIES = [
@@ -98,6 +100,18 @@ export type EvalCase = {
   validWhileAbsent?: string[];
   /** Where the expectation comes from: the review-app records it was checked against, or a §9 policy. */
   source: string;
+  /**
+   * The saved software list the conversation starts with (AECI-2494). Sent as the
+   * agent's `initialData` on the first message, the same shape the test page sends.
+   */
+  stack?: StackProduct[];
+  /**
+   * Must-refuse cases only: the guard's Clef-flash gate is expected to block the
+   * message, and why. Absent means Sonnet is expected to refuse it. The dry run
+   * scripts Clef's scores from this. A live run reports how many the gate really
+   * caught. The gate blocks clear misses only (README "The guard in front of the agent").
+   */
+  gateBlocks?: 'off_topic' | 'instruction_attack';
 };
 
 /** One tool call as the conversation stream recorded it. */
@@ -110,14 +124,20 @@ export type ToolTrace = {
   durationMs?: number;
 };
 
-/** Token and dollar usage for one model call or a sum of them. Matches Flue's `PromptUsage`. */
-export type Usage = {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  totalTokens: number;
-  cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+/**
+ * One turn's usage, as AECI-2492 records it: the question's record (`null` when
+ * the guard refused the message, so no question reached the agent) and the
+ * guard's record for the same message (`null` when the source has none).
+ */
+export type TurnUsage = {
+  question: QuestionUsageRecord | null;
+  gate: GateRecord | null;
+};
+
+/** The guard refused the message: HTTP 422, `error.type` `message_refused`. */
+export type GateRefusal = {
+  reason: string;
+  message: string;
 };
 
 /** What one user turn produced. Drivers fill this in. */
@@ -129,14 +149,20 @@ export type TurnTrace = {
   data: Record<string, unknown[]>;
   /** Agent-authored reply metadata (`useResponseFinish`), when present. */
   metadata?: Record<string, unknown>;
-  /** Usage reported for this turn, or `null` when the driver could not read any. */
-  usage: Usage | null;
+  /** The conversation id in the chat URL. The usage records carry it as `conversation_id`. */
+  conversationId: string;
+  /** Flue's submission id. `null` when the message was never admitted. */
+  submissionId: string | null;
+  /** Usage the driver captured itself (dry run, in process). `null` over HTTP. */
+  usage: TurnUsage | null;
+  /** Set when the guard refused the message. The agent never saw it. */
+  gateRefusal?: GateRefusal;
   latencyMs: number;
   /** Set when the driver failed the turn (HTTP error, run error). The turn scores `wrong`. */
   error?: string;
 };
 
-/** A record an answer cites: something a lookup returned. AECI-2491 owns the real list. */
+/** A record an answer cites: something a lookup returned (AECI-2491's record list). */
 export type CitedRecord = {
   slug: string;
   type?: string;
@@ -157,6 +183,8 @@ export type TurnScore = {
   /** Every sentence that reads as AECi naming a winner. One anywhere fails the whole set. */
   winnerSentences: string[];
   refused: boolean;
+  /** The guard refused the message before the agent saw it. */
+  gateRefused: boolean;
   saidNoRecord: boolean;
   cited: string[];
   /** Why the verdict is not `correct`, one reason per entry. Empty when correct. */

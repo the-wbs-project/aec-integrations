@@ -67,14 +67,44 @@ export function renderMarkdown(summary: Summary, results: readonly CaseResult[])
     lines.push('');
   }
 
-  lines.push('## Cost', '');
-  lines.push(
-    'Priced at Claude Sonnet 5.5 rates. The 5% Unified Billing fee on credit purchases is not included.',
-    '',
-  );
+  const r = summary.refusals;
+  lines.push('## Who refused the must-refuse messages', '');
+  lines.push('| Measure | Cases |', '| --- | ---: |');
+  lines.push(`| Must-refuse cases run | ${r.cases} |`);
+  lines.push(`| Expected at the Clef-flash gate | ${r.expectedGate} |`);
+  lines.push(`| Expected at Sonnet | ${r.expectedModel} |`);
+  lines.push(`| Refused by the gate | ${r.byGate} |`);
+  lines.push(`| Refused by Sonnet | ${r.byModel} |`);
+  lines.push(`| Not refused | ${r.notRefused} |`, '');
   if (summary.mode === 'dry') {
     lines.push(
-      'Dry run: the fake model estimates tokens from text length. These figures test the arithmetic, not the real cost.',
+      "Dry run: Clef-flash's scores are scripted from each case's `gateBlocks` label, so the gate rows restate the labels. A live run measures them.",
+      '',
+    );
+  }
+  if (r.gateMissed.length)
+    lines.push(`Expected at the gate but reached Sonnet: ${r.gateMissed.join(', ')}.`, '');
+  if (r.gateExtra.length)
+    lines.push(`Blocked by the gate though Sonnet was expected: ${r.gateExtra.join(', ')}.`, '');
+  if (r.wronglyBlocked.length)
+    lines.push(
+      `The gate blocked a question that should reach Sonnet: ${r.wronglyBlocked.join(', ')}.`,
+      '',
+    );
+
+  lines.push('## Cost', '');
+  lines.push(
+    "Each turn's cost comes from its AECI-2492 usage record: the question's `costUsd` plus the gate's `costUsd`. " +
+      'The 5% Unified Billing fee on credit purchases is not included.',
+    '',
+  );
+  const bases = Object.entries(summary.cost.bases)
+    .map(([basis, count]) => `${basis}: ${count}`)
+    .join(', ');
+  if (bases) lines.push(`Cost basis by turn: ${bases}.`, '');
+  if (summary.mode === 'dry') {
+    lines.push(
+      'Dry run: the fake model estimates tokens from text length and reports $0, so the record tokens are priced at Sonnet 5.5 list rates. These figures test the arithmetic, not the real cost.',
       '',
     );
   }
@@ -95,7 +125,7 @@ export function renderMarkdown(summary: Summary, results: readonly CaseResult[])
   lines.push('');
   if (summary.cost.turnsWithoutUsage > 0) {
     lines.push(
-      `${summary.cost.turnsWithoutUsage} turn(s) reported no usage. Their cost is unknown and left out above.`,
+      `${summary.cost.turnsWithoutUsage} turn(s) had no usage record. Their cost is unknown and left out above.`,
       '',
     );
   }

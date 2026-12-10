@@ -12,7 +12,8 @@
  *   switch. When the system prompt gains its one list of profile fields
  *   (§7a build rule 1), read it here instead.
  * - **Capabilities** are harness features that are not tools. `my_stack` is the
- *   typed stand-in for the saved software list (plan §10 item 12).
+ *   typed saved software list (AECI-2494): the agent's `initialData`
+ *   (`src/lib/stack.ts`), which both drivers send from a case's `stack`.
  */
 import { createCatalogTools, type CatalogToolDeps } from '../tools/index';
 import type { EvalCase } from './types';
@@ -31,8 +32,8 @@ export const AVAILABLE_FIELDS: readonly string[] = [
   'integration.count',
 ];
 
-/** Harness capabilities switched on today. `my_stack` waits for plan §10 item 12. */
-export const AVAILABLE_CAPABILITIES: readonly string[] = [];
+/** Harness capabilities switched on today. `my_stack` shipped with AECI-2494. */
+export const AVAILABLE_CAPABILITIES: readonly string[] = ['my_stack'];
 
 /** Names of the tools the agent registers. Building the tools reads no binding. */
 export function registeredToolNames(): string[] {

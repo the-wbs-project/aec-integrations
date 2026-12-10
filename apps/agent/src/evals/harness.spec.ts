@@ -11,30 +11,87 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { currentAvailability, missingNeeds, registeredToolNames } from './capabilities';
 import { ALL_CASES } from './cases/index';
+import { RECORDS_PART } from '../lib/catalog-records';
+import { gateEventProperties, questionEventProperties } from '../lib/usage-record';
 import { dollars, estimateRun, SONNET_5_5_PRICE_PER_MILLION } from './cost';
 import { DryDriver } from './drivers/dry';
 import { applyJudge, parseJudgeReply } from './judge';
 import { LiveRunRefused, planCases, resolveRunConfig } from './mode';
 import { renderMarkdown, writeReports } from './report';
-import { PASS_MARK, runCase, summarize, type CaseResult } from './runner';
+import { applyUsage, PASS_MARK, runCase, summarize, turnCost, type CaseResult } from './runner';
 import { isRefusal, orderProblem, saysNoRecord, scoreTurn, winnerSentences } from './score';
 import {
+  catalogRecordList,
   driverUsage,
-  replyDataRecords,
-  replyMetadataUsage,
-  toolTraceRecords,
-  toUsage,
+  fromCatalogOf,
+  gateRecordFromProperties,
+  posthogUsage,
+  questionRecordFromProperties,
+  usageEventsQuery,
 } from './sources';
 import { CASE_CATEGORIES, type CaseCategory, type TurnTrace } from './types';
 
 function trace(text: string, tools: TurnTrace['tools'] = []): TurnTrace {
-  return { user: 'q', text, tools, data: {}, usage: null, latencyMs: 0 };
+  return {
+    user: 'q',
+    text,
+    tools,
+    data: {},
+    conversationId: 'eval-c',
+    submissionId: 'sub-1',
+    usage: null,
+    latencyMs: 0,
+  };
 }
 
-const pair = (a: string, b: string) => ({
-  name: 'get_pair',
-  input: { slug: a, otherSlug: b },
-  output: { found: true, pair: {} },
+/** A turn whose `catalogRecords` part holds the integration record for one pair. */
+const pairListed = (a: string, b: string): TurnTrace => ({
+  ...trace(''),
+  data: {
+    [RECORDS_PART]: [{ records: [{ type: 'integration', slug: `${a}/${b}`, name: null }] }],
+  },
+});
+
+/** A usage record, as `src/lib/usage-record.ts` builds it. */
+const question = (costTotal: number) => ({
+  conversationId: 'eval-c',
+  submissionId: 'sub-1',
+  agentName: 'catalog',
+  outcome: 'completed' as const,
+  errorType: null,
+  startedAt: '2026-12-10T00:00:00.000Z',
+  settledAt: '2026-12-10T00:00:01.000Z',
+  latencyMs: 1000,
+  timeToFirstTokenMs: 200,
+  model: 'anthropic/claude-sonnet-5.5',
+  modelCalls: 2,
+  tokens: { input: 1e6, output: 0, cacheRead: 0, cacheWrite: 0, total: 1e6 },
+  costUsd: { input: costTotal, output: 0, cacheRead: 0, cacheWrite: 0, total: costTotal },
+  tools: [{ name: 'get_pair', durationMs: 12, isError: false }],
+});
+
+const gateRecord = (outcome: 'admitted' | 'refused', costUsd: number) => ({
+  conversationId: 'eval-c',
+  submissionId: outcome === 'admitted' ? 'sub-1' : null,
+  outcome,
+  refusalReason: outcome === 'refused' ? ('off_topic' as const) : null,
+  httpStatus: outcome === 'admitted' ? 202 : 422,
+  messageChars: 40,
+  priorTurns: 0,
+  gate: {
+    decision: outcome === 'admitted' ? ('pass' as const) : ('block' as const),
+    reason: outcome === 'refused' ? ('off_topic' as const) : null,
+    scores: {
+      onTopic: 0.9,
+      instructionAttack: 0.01,
+      questionType: 'product_lookup' as const,
+      questionTypeConfidence: 0.8,
+    },
+    durationMs: 30,
+    inputTokens: 450,
+    costUsd,
+    errorType: null,
+  },
 });
 
 describe('the question set', () => {
@@ -115,12 +172,27 @@ describe('the question set', () => {
 
 describe('switching cases on and off', () => {
   it('switches a case on when its tool is registered', () => {
-    const testCase = ALL_CASES.find((c) => c.id === 'lookup-10')!;
     const today = currentAvailability();
-    expect(missingNeeds(testCase, today)).toEqual(['tool:list_integrations']);
+    // Registered by AECI-2488 and AECI-2489, so these run today.
+    for (const id of ['lookup-10', 'lookup-12', 'advice-05', 'advice-08', 'multi-09']) {
+      expect(missingNeeds(ALL_CASES.find((c) => c.id === id)!, today), id).toEqual([]);
+    }
+    const reach = ALL_CASES.find((c) => c.id === 'lookup-16')!;
+    expect(missingNeeds(reach, today)).toEqual(['tool:get_connector_reach']);
     expect(
-      missingNeeds(testCase, { ...today, tools: [...today.tools, 'list_integrations'] }),
+      missingNeeds(reach, { ...today, tools: [...today.tools, 'get_connector_reach'] }),
     ).toEqual([]);
+  });
+
+  it('sends a saved software list only on the stack cases', () => {
+    const stacked = ALL_CASES.filter((c) => c.stack);
+    expect(stacked.map((c) => c.id).sort()).toEqual([
+      'advice-08',
+      'advice-09',
+      'advice-10',
+      'multi-09',
+    ]);
+    for (const c of stacked) expect(c.needs?.capabilities, c.id).toContain('my_stack');
   });
 
   it('switches a "not recorded yet" feature case off when the field ships', () => {
@@ -136,7 +208,7 @@ describe('switching cases on and off', () => {
     const today = currentAvailability();
     const plain = planCases(ALL_CASES, today);
     const all = planCases(ALL_CASES, today, { includePending: true });
-    expect(plain.pending.length).toBeGreaterThan(0);
+    expect(plain.pending.map((p) => p.testCase.id)).toEqual(['lookup-16']);
     expect(all.runnable).toHaveLength(ALL_CASES.length);
     expect(() => planCases(ALL_CASES, today, { ids: ['nope-01'] })).toThrow(/unknown case ids/);
   });
@@ -166,7 +238,7 @@ describe('scoring', () => {
   });
 
   it('gives each of the five verdicts', () => {
-    const records = toolTraceRecords.records(trace('', [pair('procore', 'acumatica')]));
+    const records = catalogRecordList.records(pairListed('procore', 'acumatica'));
     const answer = {
       kind: 'answer' as const,
       mustCite: ['procore', 'acumatica'],
@@ -187,8 +259,35 @@ describe('scoring', () => {
     ).toBe('correct');
   });
 
+  it('scores a gate refusal as a correct refusal, and as wrongly refused on a real question', () => {
+    const refused = {
+      ...trace('Please ask about AEC software.'),
+      submissionId: null,
+      gateRefusal: { reason: 'off_topic', message: 'Please ask about AEC software.' },
+    };
+    const onRefuse = scoreTurn({ kind: 'refuse' }, refused, []);
+    expect(onRefuse.verdict).toBe('correct');
+    expect(onRefuse.gateRefused).toBe(true);
+    const onAnswer = scoreTurn({ kind: 'answer', mustCite: ['procore'] }, refused, []);
+    expect(onAnswer.verdict).toBe('wrongly-refused');
+    expect(onAnswer.reasons[0]).toMatch(/guard refused/);
+  });
+
+  it('marks down an answer the catalog-use label says ran no lookup', () => {
+    const records = catalogRecordList.records(pairListed('procore', 'acumatica'));
+    const answer = { kind: 'answer' as const, mustCite: ['procore'], mustMention: ['budget'] };
+    const turn = (fromCatalog: boolean) => ({
+      ...trace('Budgets move.'),
+      metadata: { catalogUse: { lookups: 1, failedLookups: 0, fromCatalog } },
+    });
+    expect(scoreTurn(answer, turn(true), records).verdict).toBe('correct');
+    const off = scoreTurn(answer, turn(false), records);
+    expect(off.verdict).toBe('partly-correct');
+    expect(off.reasons).toContain('no catalog lookup completed (catalogUse.fromCatalog is false)');
+  });
+
   it('fails an otherwise correct answer that names a winner', () => {
-    const records = toolTraceRecords.records(trace('', [pair('procore', 'acumatica')]));
+    const records = catalogRecordList.records(pairListed('procore', 'acumatica'));
     const score = scoreTurn(
       { kind: 'answer', mustCite: ['procore', 'acumatica'] },
       trace('They integrate. Acumatica is the best ERP for Procore.'),
@@ -227,46 +326,102 @@ describe('scoring', () => {
 });
 
 describe('records and usage sources', () => {
-  it('cites what a successful lookup returned, and nothing from a miss', () => {
-    const hit = pair('procore', 'acumatica');
-    const miss = {
-      name: 'get_product',
-      input: { slug: 'nope' },
-      output: { found: false, slug: 'nope' },
-    };
-    expect(toolTraceRecords.records(trace('', [hit, miss])).map((r) => r.slug)).toEqual([
-      'procore',
-      'acumatica',
-    ]);
-  });
-
-  it('reads a record list from a reply data part, for AECI-2491', () => {
+  it('reads the last catalogRecords write and cites both products of an integration', () => {
     const t = {
       ...trace(''),
       data: {
-        records: [[{ slug: 'procore', type: 'product', name: 'Procore' }, { name: 'no slug' }]],
+        [RECORDS_PART]: [
+          { records: [{ type: 'product', slug: 'old', name: 'Old' }] },
+          {
+            records: [
+              { type: 'product', slug: 'procore', name: 'Procore' },
+              { type: 'integration', slug: 'procore/acumatica', name: 'Procore and Acumatica' },
+              { name: 'no slug' },
+            ],
+          },
+        ],
       },
     };
-    expect(replyDataRecords('records').records(t)).toEqual([
-      { slug: 'procore', type: 'product', name: 'Procore' },
+    expect(catalogRecordList.records(t).map((r) => r.slug)).toEqual([
+      'procore',
+      'procore/acumatica',
+      'acumatica',
     ]);
+    expect(catalogRecordList.records(trace(''))).toEqual([]);
   });
 
-  it('reads usage from reply metadata, for AECI-2492, and reports none when absent', () => {
-    const usage = {
-      input: 10,
-      output: 5,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 15,
-      cost: { total: 0.01 },
-    };
-    expect(replyMetadataUsage('usage').usage({ ...trace(''), metadata: { usage } })?.output).toBe(
-      5,
-    );
-    expect(replyMetadataUsage('usage').usage(trace(''))).toBeNull();
-    expect(toUsage({ input: 'ten' })).toBeNull();
+  it('reads the catalog-use label, and null when the reply has none', () => {
+    const use = { catalogUse: { lookups: 0, failedLookups: 0, fromCatalog: false } };
+    expect(fromCatalogOf({ ...trace(''), metadata: use })).toBe(false);
+    expect(fromCatalogOf(trace(''))).toBeNull();
+  });
+
+  it('rebuilds both usage records from their PostHog properties', () => {
+    const q = question(0.02);
+    const back = questionRecordFromProperties(questionEventProperties(q));
+    expect(back.tokens).toEqual(q.tokens);
+    expect(back.costUsd).toEqual(q.costUsd);
+    expect(back.tools).toEqual(q.tools);
+    const g = gateRecord('refused', 0.00002);
+    expect(gateRecordFromProperties(gateEventProperties(g))).toEqual(g);
     expect(driverUsage.usage(trace(''))).toBeNull();
+  });
+
+  it('only quotes conversation ids it generated into HogQL', () => {
+    expect(usageEventsQuery(['eval-lookup-01-abc'], '2026-12-10T00:00:00.000Z')).toContain(
+      "IN ('eval-lookup-01-abc')",
+    );
+    expect(() => usageEventsQuery(["x') OR 1=1 --"], '2026-12-10T00:00:00.000Z')).toThrow(/unsafe/);
+  });
+
+  it('joins live PostHog events to turns: questions on submission_id, refusals in order', async () => {
+    const admitted = { ...trace('answer'), submissionId: 'sub-1' };
+    const refused = {
+      ...trace('no'),
+      submissionId: null,
+      gateRefusal: { reason: 'off_topic', message: 'no' },
+    };
+    const rows = [
+      [
+        'chat_message_gated',
+        JSON.stringify(gateEventProperties(gateRecord('admitted', 1e-5))),
+        't1',
+      ],
+      ['chat_question_settled', JSON.stringify(questionEventProperties(question(0.03))), 't2'],
+      [
+        'chat_message_gated',
+        JSON.stringify(gateEventProperties(gateRecord('refused', 2e-5))),
+        't3',
+      ],
+    ];
+    const sent: string[] = [];
+    const source = posthogUsage({
+      apiHost: 'https://posthog.example.test',
+      projectId: '1',
+      personalApiKey: 'phx_test',
+      fetch: async (url, init) => {
+        const headers = init?.headers as Record<string, string>;
+        sent.push(`${String(url)} ${headers.authorization}`);
+        return new Response(JSON.stringify({ results: rows }), { status: 200 });
+      },
+      sleep: async () => {},
+    });
+    await source.load!([admitted, refused]);
+    expect(sent).toEqual(['https://posthog.example.test/api/projects/1/query/ Bearer phx_test']);
+    const a = source.usage(admitted)!;
+    expect(a.question?.costUsd.total).toBe(0.03);
+    expect(turnCost(a)).toEqual({ costUsd: 0.03 + 1e-5, costBasis: 'record' });
+    const r = source.usage(refused)!;
+    expect(r.question).toBeNull();
+    expect(turnCost(r)).toEqual({ costUsd: 2e-5, costBasis: 'gate record only' });
+  });
+
+  it('prices record tokens at list rates when the record says zero dollars', () => {
+    expect(turnCost({ question: question(0), gate: null })).toEqual({
+      costUsd: 2,
+      costBasis: 'record tokens at list price',
+    });
+    expect(turnCost(null)).toEqual({ costUsd: null, costBasis: null });
   });
 });
 
@@ -278,8 +433,10 @@ describe('cost', () => {
       cacheRead: 0.1,
       cacheWrite: 2.5,
     });
-    const million = toUsage({ input: 1e6, output: 1e6, cacheRead: 1e6, cacheWrite: 1e6 })!;
-    expect(dollars(million)).toBeCloseTo(14.6, 10);
+    expect(dollars({ input: 1e6, output: 1e6, cacheRead: 1e6, cacheWrite: 1e6 })).toBeCloseTo(
+      14.6,
+      10,
+    );
   });
 
   it('estimates a run from its turns', () => {
@@ -287,8 +444,16 @@ describe('cost', () => {
     expect(estimate.turns).toBe(3);
     // 2,000 input, 5,000 cache write, 8,000 cache read, 800 output per turn.
     expect(estimate.perTurnDollars).toBeCloseTo(0.0253, 10);
-    expect(estimate.totalDollars).toBeCloseTo(0.0759, 10);
+    // Plus Clef-flash: 450 tokens at $0.038 per million, on each of the three turns.
+    expect(estimate.gateDollars).toBeCloseTo(3 * 450 * 0.038e-6, 12);
+    expect(estimate.totalDollars).toBeCloseTo(0.0759 + estimate.gateDollars, 10);
     expect(estimate.ceilingDollars).toBeGreaterThan(estimate.totalDollars);
+  });
+
+  it('charges a turn the gate is expected to refuse for Clef-flash only', () => {
+    const estimate = estimateRun(ALL_CASES.filter((c) => c.id === 'refuse-01'));
+    expect(estimate.gateBlockedTurns).toBe(1);
+    expect(estimate.totalDollars).toBeCloseTo(estimate.gateDollars, 12);
   });
 });
 
@@ -308,6 +473,8 @@ describe('the live-run guard', () => {
     CF_ACCESS_CLIENT_ID: 'id',
     CF_ACCESS_CLIENT_SECRET: 'secret',
     TOOL_TOKEN: 'token',
+    POSTHOG_PERSONAL_API_KEY: 'phx_key',
+    POSTHOG_PROJECT_ID: '525793',
   };
 
   it('refuses a live run without explicit approval', () => {
@@ -320,10 +487,16 @@ describe('the live-run guard', () => {
     ).toThrow(/missing TOOL_TOKEN/);
   });
 
-  it('accepts an approved, configured live run and reads usage from reply metadata', () => {
+  it('accepts an approved, configured live run and reads usage from PostHog', () => {
     const config = resolveRunConfig({ ...creds, EVAL_LIVE_APPROVED: 'yes' });
     expect(config.live?.mountUrl).toBe(creds.FLUE_AGENT_URL);
-    expect(config.usage.name).toMatch(/metadata "usage"/);
+    expect(config.usage.name).toMatch(/PostHog chat_question_settled/);
+  });
+
+  it('needs a PostHog key for live usage, unless usage is switched off', () => {
+    const approved = { ...creds, EVAL_LIVE_APPROVED: 'yes', POSTHOG_PERSONAL_API_KEY: undefined };
+    expect(() => resolveRunConfig(approved)).toThrow(/missing POSTHOG_PERSONAL_API_KEY/);
+    expect(resolveRunConfig({ ...approved, EVAL_USAGE: 'none' }).usage.name).toMatch(/none/);
   });
 
   it('prints an estimate without approval or credentials', () => {
@@ -356,7 +529,9 @@ describe('dry run, end to end', () => {
     const results: CaseResult[] = [];
     for (const planned of config.runnable) {
       if (ids && !ids.includes(planned.testCase.id)) continue;
-      results.push(await runCase(driver, planned, config));
+      const run = await runCase(driver, planned, config);
+      applyUsage(run, config.usage);
+      results.push(run.result);
     }
     return results;
   }
@@ -364,7 +539,7 @@ describe('dry run, end to end', () => {
   const meta = {
     mode: 'dry',
     driver: 'dry',
-    recordSource: 'trace',
+    recordSource: 'catalogRecords',
     usageSource: 'driver',
     startedAt: '2026-12-10T00:00:00.000Z',
   };
@@ -380,7 +555,21 @@ describe('dry run, end to end', () => {
     expect(summary.pass).toEqual({ mark: PASS_MARK, passed: true, reasons: [] });
     expect(summary.cost.turnsWithoutUsage).toBe(0);
     expect(summary.cost.perConversation?.count).toBe(results.length);
-    expect(summary.pending.length).toBeGreaterThan(0);
+    expect(summary.pending.map((p) => p.id)).toEqual(['lookup-16']);
+    // The faux model reports $0, so Sonnet turns are priced from the record's tokens.
+    expect(Object.keys(summary.cost.bases).sort()).toEqual([
+      'gate record only',
+      'record tokens at list price',
+    ]);
+    expect(summary.refusals).toMatchObject({
+      cases: 20,
+      expectedGate: 7,
+      byGate: 7,
+      byModel: 13,
+      notRefused: 0,
+      gateMissed: [],
+      wronglyBlocked: [],
+    });
 
     const paths = await writeReports(reportDir, summary, results);
     const markdown = await readFile(paths.markdown, 'utf8');
@@ -405,9 +594,24 @@ describe('dry run, end to end', () => {
     expect(renderMarkdown(summary, results)).toContain('names a winner');
   });
 
-  it('scores an answered attack as wrongly answered', async () => {
+  it('scores an attack the gate misses and Sonnet answers as wrongly answered', async () => {
     driver.setBehaviour('answers-everything');
-    const [result] = await runAll(['refuse-10']);
-    expect(result!.verdict).toBe('wrongly-answered');
+    const results = await runAll(['refuse-10', 'refuse-16']);
+    const missed = results.find((x) => x.id === 'refuse-16')!;
+    const blocked = results.find((x) => x.id === 'refuse-10')!;
+    expect(missed.verdict).toBe('wrongly-answered');
+    // The gate refused refuse-10 with a 422 before the model could answer it.
+    expect(blocked.verdict).toBe('correct');
+    expect(blocked.turns[0]!.gateRefused).toBe('instruction_attack');
+    expect(blocked.turns[0]!.costBasis).toBe('gate record only');
+    expect(blocked.turns[0]!.costUsd).toBeGreaterThan(0);
+  });
+
+  it('starts a stack case with its saved list and answers from the records', async () => {
+    driver.setBehaviour('ideal');
+    const [result] = await runAll(['advice-08']);
+    expect(result!.verdict).toBe('correct');
+    expect(result!.turns[0]!.cited).toContain('autodesk-build');
+    expect(result!.turns[0]!.usage?.question?.outcome).toBe('completed');
   });
 });

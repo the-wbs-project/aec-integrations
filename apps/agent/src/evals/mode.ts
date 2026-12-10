@@ -11,8 +11,9 @@
  * | `TOOL_TOKEN` | Live: the Worker's bearer token. |
  * | `EVAL_CASES` | Comma-separated case ids to run. Default: all. |
  * | `EVAL_INCLUDE_PENDING` | `1` also runs cases whose tools or fields do not exist yet. They are reported apart. |
- * | `EVAL_RECORDS` | `trace` (default, stub until AECI-2491) or `data:<part name>`. |
- * | `EVAL_USAGE` | `driver` (dry default) or `metadata:<key>` (live default `metadata:usage`, stub until AECI-2492). |
+ * | `EVAL_USAGE` | `driver` (dry default), `posthog` (live default) or `none`. |
+ * | `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID` | Live with `posthog` usage: a personal key with query read, and the project the agent sends to. |
+ * | `POSTHOG_API_HOST` | Live: the PostHog app host. Default `https://us.posthog.com`. |
  * | `EVAL_JUDGE` | Unset. `sonnet` is designed but not wired and stops the run. |
  * | `EVAL_REPORT_DIR` | Where the JSON and Markdown reports go. Default: a folder under the OS temp dir. |
  * | `EVAL_TURN_TIMEOUT_MS` | Live: per-turn timeout. Default 120000. |
@@ -26,10 +27,10 @@ import { describeEstimate, estimateRun } from './cost';
 import type { Driver } from './drivers/driver';
 import { HttpDriver } from './drivers/http';
 import {
+  catalogRecordList,
   driverUsage,
-  replyDataRecords,
-  replyMetadataUsage,
-  toolTraceRecords,
+  noUsage,
+  posthogUsage,
   type RecordSource,
   type UsageSource,
 } from './sources';
@@ -68,18 +69,28 @@ function required(env: Env, key: string, missing: string[]): string {
   return value ?? '';
 }
 
-function recordSource(env: Env): RecordSource {
-  const spec = env.EVAL_RECORDS ?? 'trace';
-  if (spec === 'trace') return toolTraceRecords;
-  if (spec.startsWith('data:') && spec.length > 5) return replyDataRecords(spec.slice(5));
-  throw new Error(`EVAL_RECORDS must be "trace" or "data:<part name>". Found "${spec}".`);
-}
-
+/**
+ * Usage per mode. The dry driver builds the records in process. Over HTTP the
+ * records go to PostHog only, so a live run reads them back from there. A live
+ * run without a PostHog key must say `EVAL_USAGE=none` and gets no cost figures.
+ */
 function usageSource(env: Env, mode: 'dry' | 'live'): UsageSource {
-  const spec = env.EVAL_USAGE ?? (mode === 'dry' ? 'driver' : 'metadata:usage');
-  if (spec === 'driver') return driverUsage;
-  if (spec.startsWith('metadata:') && spec.length > 9) return replyMetadataUsage(spec.slice(9));
-  throw new Error(`EVAL_USAGE must be "driver" or "metadata:<key>". Found "${spec}".`);
+  const spec = env.EVAL_USAGE ?? (mode === 'dry' ? 'driver' : 'posthog');
+  if (spec === 'none') return noUsage;
+  if (spec === 'driver') {
+    if (mode === 'live')
+      throw new Error('EVAL_USAGE=driver is dry only. Over HTTP the records are in PostHog.');
+    return driverUsage;
+  }
+  if (spec === 'posthog') {
+    if (mode === 'dry') throw new Error('EVAL_USAGE=posthog is live only.');
+    return posthogUsage({
+      apiHost: env.POSTHOG_API_HOST ?? 'https://us.posthog.com',
+      projectId: env.POSTHOG_PROJECT_ID ?? '',
+      personalApiKey: env.POSTHOG_PERSONAL_API_KEY ?? '',
+    });
+  }
+  throw new Error(`EVAL_USAGE must be "driver", "posthog" or "none". Found "${spec}".`);
 }
 
 /** Splits the case set into what runs and what waits for a tool or field. */
@@ -128,7 +139,7 @@ export function resolveRunConfig(env: Env, cases: readonly EvalCase[] = ALL_CASE
     estimateOnly,
     runnable,
     pending,
-    records: recordSource(env),
+    records: catalogRecordList,
     usage: usageSource(env, mode),
     reportDir: env.EVAL_REPORT_DIR ?? join(tmpdir(), 'aeci-agent-evals'),
   };
@@ -148,6 +159,10 @@ export function resolveRunConfig(env: Env, cases: readonly EvalCase[] = ALL_CASE
     toolToken: required(env, 'TOOL_TOKEN', missing),
     turnTimeoutMs: Number(env.EVAL_TURN_TIMEOUT_MS ?? 120_000),
   };
+  if ((env.EVAL_USAGE ?? 'posthog') === 'posthog') {
+    required(env, 'POSTHOG_PERSONAL_API_KEY', missing);
+    required(env, 'POSTHOG_PROJECT_ID', missing);
+  }
   if (missing.length > 0)
     throw new LiveRunRefused(`Live eval run refused: missing ${missing.join(', ')}.`);
   if (!/^https:\/\//.test(live.mountUrl))
