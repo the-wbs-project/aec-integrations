@@ -194,7 +194,9 @@ Each answer carries two things the model never sees:
 How it works:
 
 - **Every catalog tool is wrapped.** The wrapper sees the tool's own return value and takes the records from it. A tool that throws adds nothing.
-- **One extractor per lookup** reads that lookup's documented output. It takes the record the lookup was asked for, not nested references such as a product's integration partners. A `get_pair` with no mechanisms gives the two products, because no integration is on record. `count_integrations` returns no name, so its record has `name: null` until another lookup names it.
+- **One extractor per lookup** reads that lookup's documented output. It takes the records the lookup was asked for, not nested references such as the partners inside a `get_product` result. A `get_pair` with no mechanisms gives the two products, because no integration is on record. `count_integrations` returns no name, so its record has `name: null` until another lookup names it.
+- **`list_integrations` gives the product, then one integration per returned row.** `similar_products` gives the product, then its "Similar products" list. Both keep the page's order.
+- **`resolve_terms` gives taxonomy terms,** typed `category`, `trade` or `data_object`. A category or trade links to its page. A data object has no page on the site, so its `href` is `null` and the test page shows it as plain text.
 - **Flue keeps one part per name per answer, and a later write replaces it.** So every write carries the whole list so far. The list so far lives in persistent state, reset when a message is delivered.
 - **A lookup that found nothing still writes the list, empty.** "The lookups found nothing" and "no lookup ran" are different answers.
 - **The label comes from Flue's own aggregate of the answer's tool calls.** An answer where no catalog lookup completed has `fromCatalog: false`, and the page labels it "Not from the catalog".
@@ -206,7 +208,7 @@ A new lookup needs an entry in `RECORD_EXTRACTORS`. Without one it still counts 
 
 **Phase A has no site sign-in, so the agent cannot read a saved "My stack" list** (AECI-2494, plan §7a row 13). The test page takes a typed list of product names instead. The logic is in `src/lib/stack.ts`.
 
-- **Names resolve to catalog slugs before the conversation starts.** The page calls `POST /stack/resolve` with `{ "names": [...] }`. The resolver uses `find_products`' query: an exact name match wins, else a single substring match, else the name is unknown and up to five candidates come back. `resolveStack` takes the resolver as an argument, so a better name matcher can replace it.
+- **Names resolve to catalog slugs before the conversation starts.** The page calls `POST /stack/resolve` with `{ "names": [...] }`. The resolver uses `find_products`' query: an exact name match wins, else a single substring match, else the name is unknown and up to five candidates come back. `resolveStack` takes the resolver as an argument, so a better name matcher can replace it. It does not use the Algolia name matching `find_products` has since AECI-2489. That needs the Algolia settings passed to the resolver, which is more than a one-line change.
 - **Unknown names stop the send.** The page lists them, with candidates, and the user edits the list.
 - **The list is set when the conversation is created, never by the model.** It is the agent's `initialData`, which Flue records once on the creating send and ignores after. There is no tool argument for it. Changing the list on the page starts a new conversation.
 - **The agent gets the list as one extra instruction,** a line saying the list exists and one line per product with its slug. A conversation with no list gets no extra text.

@@ -267,8 +267,14 @@
           </div>
 
           <div class="field stack-field">
-            <label for="stack">Your software, one per line or comma-separated (stands in for My stack)</label>
-            <textarea id="stack" rows="2" placeholder="Procore, Bluebeam Revu, ADP Workforce Now"></textarea>
+            <label for="stack"
+              >Your software, one per line or comma-separated (stands in for My stack)</label
+            >
+            <textarea
+              id="stack"
+              rows="2"
+              placeholder="Procore, Bluebeam Revu, ADP Workforce Now"
+            ></textarea>
           </div>
 
           <div class="field">
@@ -416,11 +422,15 @@
             var kind = document.createElement('span');
             kind.className = 'kind';
             kind.textContent = r.type + ': ';
-            var link = document.createElement('a');
-            // Only an https page link is rendered as a link.
-            if (/^https:\/\//.test(r.href)) link.href = r.href;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
+            // Only an https page link is rendered as a link. A record with no
+            // page (a data object has none) is plain text.
+            var hasPage = typeof r.href === 'string' && /^https:\/\//.test(r.href);
+            var link = document.createElement(hasPage ? 'a' : 'span');
+            if (hasPage) {
+              link.href = r.href;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+            }
             link.textContent = r.name || r.slug;
             item.appendChild(kind);
             item.appendChild(link);

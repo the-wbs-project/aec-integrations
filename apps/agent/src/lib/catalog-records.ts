@@ -67,7 +67,19 @@ export const LEDGER_STATE = 'catalogRecordLedger';
 /** The words the test page shows when no lookup succeeded. */
 export const NOT_FROM_CATALOG_LABEL = 'Not from the catalog';
 
-export const RECORD_TYPES = ['product', 'vendor', 'integration'] as const;
+/**
+ * `category`, `trade` and `data_object` are taxonomy terms from `resolve_terms`.
+ * A category and a trade have a public page. A data object has none, so its
+ * `href` is `null`.
+ */
+export const RECORD_TYPES = [
+  'product',
+  'vendor',
+  'integration',
+  'category',
+  'trade',
+  'data_object',
+] as const;
 export type CatalogRecordType = (typeof RECORD_TYPES)[number];
 
 export const CatalogRecordSchema = v.object({
@@ -76,8 +88,8 @@ export const CatalogRecordSchema = v.object({
   name: v.nullable(v.string()),
   /** The slug. For an integration, `context/other`, the pair page's two segments. */
   slug: v.string(),
-  /** The public page, absolute. */
-  href: v.string(),
+  /** The public page, absolute. `null` for a record with no page (a data object). */
+  href: v.nullable(v.string()),
 });
 export type CatalogRecord = v.InferOutput<typeof CatalogRecordSchema>;
 
@@ -121,6 +133,39 @@ function productRef(value: unknown): CatalogRecord | null {
   if (!isObject(value)) return null;
   const slug = text(value.slug);
   return slug ? productRecord(slug, text(value.name)) : null;
+}
+
+/** The integration record for a pair, linked to its pair page. */
+function integrationRecord(context: CatalogRecord, other: CatalogRecord): CatalogRecord {
+  return {
+    type: 'integration',
+    name: context.name && other.name ? `${context.name} and ${other.name}` : null,
+    slug: `${context.slug}/${other.slug}`,
+    href:
+      `${SITE_ORIGIN}/products/${encodeURIComponent(context.slug)}` +
+      `/integrations/${encodeURIComponent(other.slug)}`,
+  };
+}
+
+/** The taxonomy pages the site has (`apps/web/src/app/app.routes.ts`). */
+const TERM_PAGES: Readonly<Partial<Record<CatalogRecordType, string>>> = {
+  category: 'categories',
+  trade: 'trades',
+};
+
+/** A `resolve_terms` candidate: `{ facet, slug, name, … }`. */
+function termRecord(value: unknown): CatalogRecord | null {
+  if (!isObject(value)) return null;
+  const slug = text(value.slug);
+  const facet = value.facet;
+  if (!slug || (facet !== 'category' && facet !== 'trade' && facet !== 'data_object')) return null;
+  const page = TERM_PAGES[facet];
+  return {
+    type: facet,
+    name: text(value.name),
+    slug,
+    href: page ? `${SITE_ORIGIN}/${page}/${encodeURIComponent(slug)}` : null,
+  };
 }
 
 type Extractor = (output: unknown) => CatalogRecord[];
@@ -176,16 +221,39 @@ export const RECORD_EXTRACTORS: Readonly<Record<string, Extractor>> = {
     if (!context || !other) return [];
     const mechanisms = output.pair.mechanisms;
     if (!Array.isArray(mechanisms) || mechanisms.length === 0) return [context, other];
-    return [
-      {
-        type: 'integration',
-        name: context.name && other.name ? `${context.name} and ${other.name}` : null,
-        slug: `${context.slug}/${other.slug}`,
-        href:
-          `${SITE_ORIGIN}/products/${encodeURIComponent(context.slug)}` +
-          `/integrations/${encodeURIComponent(other.slug)}`,
-      },
-    ];
+    return [integrationRecord(context, other)];
+  },
+
+  // `{ product_slug, found: true, product_name, integrations: [{ partner: { slug, name } }] }`.
+  // The product, then one integration per returned row, in the page's order.
+  // A result with unknown filters carries no `found` and gives nothing.
+  list_integrations(output) {
+    if (!isObject(output) || output.found !== true) return [];
+    const slug = text(output.product_slug);
+    if (!slug) return [];
+    const product = productRecord(slug, text(output.product_name));
+    const rows = Array.isArray(output.integrations) ? output.integrations : [];
+    const integrations = rows.flatMap((row) => {
+      const partner = isObject(row) ? productRef(row.partner) : null;
+      return partner ? [integrationRecord(product, partner)] : [];
+    });
+    return [product, ...integrations];
+  },
+
+  // `{ term, count, truncated, candidates: [{ facet, slug, name, match, matched_on }] }`.
+  // Every candidate is a taxonomy term the lookup returned.
+  resolve_terms(output) {
+    if (!isObject(output) || !Array.isArray(output.candidates)) return [];
+    return output.candidates.flatMap((candidate) => termRecord(candidate) ?? []);
+  },
+
+  // `{ found: true, slug, name, products: [{ slug, name, … }] }`.
+  // The product asked about, then its "Similar products" in the page's order.
+  similar_products(output) {
+    if (!isObject(output) || output.found !== true) return [];
+    const subject = productRef(output);
+    const products = Array.isArray(output.products) ? output.products : [];
+    return [...(subject ? [subject] : []), ...products.flatMap((row) => productRef(row) ?? [])];
   },
 };
 

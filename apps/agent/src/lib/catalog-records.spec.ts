@@ -129,11 +129,111 @@ describe('recordsFromToolResult: lookups with records', () => {
     );
   });
 
+  it('list_integrations gives the product, then one integration per row in order', () => {
+    const output = {
+      product_slug: 'zoho',
+      found: true,
+      product_name: 'Zoho',
+      total_on_record: 2,
+      matched: 2,
+      returned: 2,
+      truncated: false,
+      integrations: [
+        { partner: { slug: 'esub', name: 'eSUB', vendor_name: null } },
+        { partner: { slug: 'isqft', name: 'iSqFt', vendor_name: null } },
+      ],
+    };
+    expect(recordsFromToolResult('list_integrations', output)).toEqual([
+      product('zoho', 'Zoho'),
+      {
+        type: 'integration',
+        name: 'Zoho and eSUB',
+        slug: 'zoho/esub',
+        href: `${SITE_ORIGIN}/products/zoho/integrations/esub`,
+      },
+      {
+        type: 'integration',
+        name: 'Zoho and iSqFt',
+        slug: 'zoho/isqft',
+        href: `${SITE_ORIGIN}/products/zoho/integrations/isqft`,
+      },
+    ]);
+  });
+
+  it('list_integrations with no matching rows still gives the product', () => {
+    const output = { product_slug: 'zoho', found: true, product_name: 'Zoho', integrations: [] };
+    expect(recordsFromToolResult('list_integrations', output)).toEqual([product('zoho', 'Zoho')]);
+  });
+
+  it('resolve_terms gives each term, linked when the site has a page for it', () => {
+    const output = {
+      term: 'electrical',
+      count: 3,
+      truncated: false,
+      candidates: [
+        { facet: 'trade', slug: 'electrical', name: 'Electrical', match: 'exact', matched_on: 'x' },
+        {
+          facet: 'category',
+          slug: 'estimating',
+          name: 'Estimating',
+          match: 'partial',
+          matched_on: 'x',
+        },
+        { facet: 'data_object', slug: 'rfi', name: 'RFIs', match: 'partial', matched_on: 'x' },
+      ],
+    };
+    expect(recordsFromToolResult('resolve_terms', output)).toEqual([
+      {
+        type: 'trade',
+        name: 'Electrical',
+        slug: 'electrical',
+        href: `${SITE_ORIGIN}/trades/electrical`,
+      },
+      {
+        type: 'category',
+        name: 'Estimating',
+        slug: 'estimating',
+        href: `${SITE_ORIGIN}/categories/estimating`,
+      },
+      // A data object has no page on the site.
+      { type: 'data_object', name: 'RFIs', slug: 'rfi', href: null },
+    ]);
+  });
+
+  it('resolve_terms skips a candidate with an unknown facet', () => {
+    const output = { candidates: [{ facet: 'audience', slug: 'gc', name: 'GCs' }] };
+    expect(recordsFromToolResult('resolve_terms', output)).toEqual([]);
+  });
+
+  it('similar_products gives the product asked about, then the list in its order', () => {
+    const output = {
+      found: true,
+      slug: 'zoho',
+      name: 'Zoho',
+      basis: 'x',
+      count: 2,
+      products: [
+        { slug: 'isqft', name: 'iSqFt' },
+        { slug: 'esub', name: 'eSUB' },
+      ],
+    };
+    expect(recordsFromToolResult('similar_products', output)).toEqual([
+      product('zoho', 'Zoho'),
+      product('isqft', 'iSqFt'),
+      product('esub', 'eSUB'),
+    ]);
+  });
+
   it('every record passes the data part schema', () => {
-    const records = recordsFromToolResult('find_products', {
-      count: 1,
-      products: [{ slug: 'zoho', name: 'Zoho' }],
-    });
+    const records = [
+      ...recordsFromToolResult('find_products', {
+        count: 1,
+        products: [{ slug: 'zoho', name: 'Zoho' }],
+      }),
+      ...recordsFromToolResult('resolve_terms', {
+        candidates: [{ facet: 'data_object', slug: 'rfi', name: 'RFIs' }],
+      }),
+    ];
     expect(v.is(CatalogRecordsPartSchema, { records })).toBe(true);
   });
 });
@@ -145,6 +245,13 @@ describe('recordsFromToolResult: lookups with none', () => {
     ['get_product', { found: false, slug: 'nope', message: 'Not found' }],
     ['get_vendor', { found: false, slug: 'nope', message: 'Not found' }],
     ['get_pair', { found: false, slug: 'a', other_slug: 'b', message: 'Not found' }],
+    ['list_integrations', { product_slug: 'nope', found: false, message: 'Not found' }],
+    [
+      'list_integrations',
+      { product_slug: 'zoho', unknown_filters: [{ facet: 'trade', slug: 'x' }], message: 'x' },
+    ],
+    ['resolve_terms', { term: 'zzz', count: 0, truncated: false, candidates: [] }],
+    ['similar_products', { found: false, slug: 'nope', message: 'Not found' }],
   ])('%s with a not-found result gives no records', (tool, output) => {
     expect(recordsFromToolResult(tool, output)).toEqual([]);
   });
