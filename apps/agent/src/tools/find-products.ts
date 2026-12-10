@@ -21,6 +21,7 @@
 import { defineTool } from '@flue/runtime';
 import * as v from 'valibot';
 
+import { ALGOLIA_MAX_HITS, algoliaProductSlugs, type AlgoliaCaller } from '../lib/algolia';
 import { orderByTextThenId } from '../lib/collation';
 
 /** Hard ceiling on rows returned, whatever the model asks for. */
@@ -67,7 +68,11 @@ function likeContains(value: string): string {
  * The query. Exported separately from the tool so it is testable without a Flue
  * agent session, and so the SQL is readable in one piece.
  */
-export async function findProducts(db: D1Database, args: FindProductsArgs): Promise<ProductRow[]> {
+export async function findProducts(
+  db: D1Database,
+  args: FindProductsArgs,
+  algoliaSlugs: readonly string[] = [],
+): Promise<ProductRow[]> {
   // The first bind belongs to the vendor JOIN, which precedes the WHERE clause
   // in the statement; placeholders are positional, so its value goes first.
   const joinBinds: unknown[] = [PROMOTED];
@@ -75,8 +80,13 @@ export async function findProducts(db: D1Database, args: FindProductsArgs): Prom
   const binds: unknown[] = [PROMOTED];
 
   if (args.name !== undefined && args.name.trim() !== '') {
-    where.push("p.name LIKE ? ESCAPE '\\'");
-    binds.push(likeContains(args.name.trim()));
+    // AECI-2489: a name matches by substring OR because Algolia matched it
+    // (typos, short names). The slugs travel as bound values, one placeholder
+    // each. With no Algolia slugs this is the substring match alone.
+    const slugs = algoliaSlugs.slice(0, ALGOLIA_MAX_HITS);
+    const slugClause = slugs.length > 0 ? ` OR p.slug IN (${slugs.map(() => '?').join(', ')})` : '';
+    where.push(`(p.name LIKE ? ESCAPE '\\'${slugClause})`);
+    binds.push(likeContains(args.name.trim()), ...slugs);
   }
   if (args.category !== undefined && args.category.trim() !== '') {
     where.push(
@@ -125,18 +135,50 @@ export async function findProducts(db: D1Database, args: FindProductsArgs): Prom
   return results;
 }
 
-export const findProductsTool = (db: D1Database) =>
+/** How a name was matched, reported so a miss can be read correctly. */
+export type NameMatch = 'typo-tolerant' | 'exact-substring';
+
+export type FindProductsResult = {
+  count: number;
+  name_match?: NameMatch;
+  products: ProductRow[];
+};
+
+/**
+ * The tool's whole run: ask Algolia for the slugs a typed name could mean, then
+ * read the rows from D1. Algolia failing in any way leaves the substring match.
+ */
+export async function runFindProducts(
+  deps: { DB: D1Database } & AlgoliaCaller,
+  args: FindProductsArgs,
+): Promise<FindProductsResult> {
+  const name = args.name?.trim();
+  if (!name) {
+    const rows = await findProducts(deps.DB, args);
+    return { count: rows.length, products: rows };
+  }
+  const algolia = await algoliaProductSlugs(deps, name);
+  const rows = await findProducts(deps.DB, args, algolia.ok ? algolia.slugs : []);
+  return {
+    count: rows.length,
+    name_match: algolia.ok ? 'typo-tolerant' : 'exact-substring',
+    products: rows,
+  };
+}
+
+export const findProductsTool = (deps: { DB: D1Database } & AlgoliaCaller) =>
   defineTool({
     name: 'find_products',
     description:
-      'Find AEC software products in the AECi catalog by name substring, category slug, trade slug ' +
+      'Find AEC software products in the AECi catalog by name, category slug, trade slug ' +
       'and product role (application, connector or hybrid). Every filter is optional; with none, ' +
-      'it returns the first products by name. ' +
-      'Returns a short row per product — slug, name, primary vendor name and product role — not the ' +
-      `full record. Use get_product with a returned slug for detail. At most ${MAX_ROWS} rows.`,
+      'it returns the first products by name. Names match with typo tolerance when site search ' +
+      'is reachable, else by exact substring; "name_match" says which. ' +
+      'Returns a short row per product, A to Z by name: slug, name, primary vendor name and ' +
+      'product role, not the full record. Use get_product with a returned slug for detail. ' +
+      `At most ${MAX_ROWS} rows.`,
     input: FindProductsInput,
     async run({ data }) {
-      const rows = await findProducts(db, data);
-      return { output: { count: rows.length, products: rows } };
+      return { output: await runFindProducts(deps, data) };
     },
   });

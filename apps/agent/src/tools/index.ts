@@ -17,21 +17,28 @@
  */
 import type { ToolDefinition } from '@flue/runtime';
 
+import type { AlgoliaCaller } from '../lib/algolia';
 import type { ApiCaller } from '../lib/api-client';
 import { countIntegrationsTool } from './count-integrations';
 import { findProductsTool } from './find-products';
 import { getPairTool } from './get-pair';
 import { getProductTool } from './get-product';
 import { getVendorTool } from './get-vendor';
+import { listIntegrationsTool } from './list-integrations';
+import { resolveTermsTool } from './resolve-terms';
+import { similarProductsTool } from './similar-products';
 
 /** The bindings the catalog tools need. Narrower than `Env` so specs can stub it. */
 export type CatalogToolDeps = {
   DB: D1Database;
-} & ApiCaller;
+} & ApiCaller &
+  AlgoliaCaller;
 
 /**
- * The five catalog tools: two straight over D1 and three over the API Worker's
- * public endpoints.
+ * The eight catalog tools. Over D1: `find_products` (with Algolia for typed
+ * names, AECI-2489), `count_integrations` and `resolve_terms`. Over the API
+ * Worker's public endpoints: `get_product`, `get_vendor`, `get_pair`,
+ * `similar_products` and `list_integrations` (which also reads trades from D1).
  *
  * `search_catalog` (AI Search over the R2 corpus) is deliberately NOT here
  * (AECI-2487). Its corpus copies vendor-written text, and Phase A leaves vendor
@@ -40,10 +47,13 @@ export type CatalogToolDeps = {
  */
 export function createCatalogTools(env: CatalogToolDeps): ToolDefinition[] {
   return [
-    findProductsTool(env.DB),
+    findProductsTool(env),
     countIntegrationsTool(env.DB),
     getProductTool(env),
     getVendorTool(env),
     getPairTool(env),
+    listIntegrationsTool(env),
+    resolveTermsTool(env.DB),
+    similarProductsTool(env),
   ] as ToolDefinition[];
 }

@@ -46,6 +46,47 @@ function publicApiStub() {
       // there, AECI-1139), so denying the key `note` outright would be wrong.
       note: null,
       maintenance: { maintained_by: 'aeci', last_reviewed_at: null },
+      // The product payload's integration rows and "Similar products" cards,
+      // which list_integrations and similar_products read (AECI-2488/2489).
+      integrations_as_source: [
+        {
+          id: '10000000-0000-4000-8000-000000000001',
+          name: 'Zoho to eSUB',
+          mechanism_kind: 'api',
+          mechanism_name: null,
+          direction: 'source_to_target',
+          source: { id: IDS.zoho, slug: 'zoho', name: 'Zoho', logo_url: null },
+          target: { id: IDS.esub, slug: 'esub', name: 'eSUB', logo_url: null },
+          via: null,
+          context_direction: 'outbound',
+          powered_by_product: null,
+          data_object_slugs: ['rfis'],
+          data_objects: [{ slug: 'rfis', name: 'RFIs' }],
+          partner_categories: [],
+          partner_vendor_name: 'Hidden Co',
+          partner_vendor_slug: 'hidden-co',
+          agreement: 'unverified',
+          under_review: [],
+          created_at: '2026-01-01T00:00:00.000Z',
+          updated_at: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      integrations_as_target: [],
+      related_products: [
+        {
+          id: IDS.isqft,
+          slug: 'isqft',
+          name: 'iSqFt',
+          logo_url: null,
+          product_role: 'application',
+          connector_kind: null,
+          vendor: { id: IDS.vendorAcme, slug: 'acme', name: 'Acme Software' },
+          integration_count: 1,
+          review_count: 0,
+          rating_overall_avg: null,
+          rating_onboarding_avg: null,
+        },
+      ],
     },
   }));
 }
@@ -65,6 +106,10 @@ async function invokeEveryTool(
     get_product: { slug: 'zoho' },
     get_vendor: { slug: 'acme' },
     get_pair: { slug: 'zoho', otherSlug: 'esub' },
+    // `trade` makes the D1 half of list_integrations run too.
+    list_integrations: { productSlug: 'zoho', trade: 'roofing' },
+    resolve_terms: { term: 'roofing' },
+    similar_products: { slug: 'zoho' },
   };
 
   const out: { name: string; output: unknown }[] = [];
@@ -80,7 +125,7 @@ async function invokeEveryTool(
 }
 
 describe('catalog tool registry', () => {
-  it('registers exactly the five Phase A tools, with unique names', () => {
+  it('registers exactly the eight Phase A tools, with unique names', () => {
     // Guards: a duplicate name throws at tool-set assembly inside Flue, which is
     // a runtime failure in the agent rather than a build one.
     const stub = publicApiStub();
@@ -94,6 +139,9 @@ describe('catalog tool registry', () => {
       'get_product',
       'get_vendor',
       'get_pair',
+      'list_integrations',
+      'resolve_terms',
+      'similar_products',
     ]);
     expect(new Set(names).size).toBe(names.length);
   });
