@@ -15,6 +15,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { indexNamesFor } from '@aeci/shared/algolia';
+
 const RAW = readFileSync(join(__dirname, '..', 'wrangler.jsonc'), 'utf8');
 
 type Vars = Record<string, string | undefined>;
@@ -143,4 +145,20 @@ describe('wrangler.jsonc PostHog vars (AECI-2492)', () => {
       expect(vars['POSTHOG_PROJECT_KEY']).toBe('phc_pY8FDQ9FNAmFUJFFd85jNKAAUCMvndUsyGMMV8TR97MD');
     },
   );
+});
+
+describe('wrangler.jsonc Algolia name matching (AECI-2489)', () => {
+  it.each(BLOCKS)('$label matches names against the production products index', ({ vars }) => {
+    // Guards: both blocks read the production database (AECI-2486), so a
+    // matched slug must come from the same tier's index.
+    expect(vars['ALGOLIA_PRODUCTS_INDEX']).toBe(indexNamesFor('production').products);
+  });
+
+  it('puts no Algolia key in a committed var', () => {
+    // Guards: the app id and the search key are secrets, as on apps/web, so
+    // their values stay out of git. The management key never belongs here.
+    for (const { vars } of BLOCKS) {
+      expect(Object.keys(vars).filter((k) => /ALGOLIA_.*(KEY|APP_ID)/.test(k))).toEqual([]);
+    }
+  });
 });

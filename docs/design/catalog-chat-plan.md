@@ -118,19 +118,20 @@ The model can do only what its tools allow. This is the main guardrail.
 
 | Tool | Reads | Keep? |
 |---|---|---|
-| `find_products` | D1 | Keep. Its description mentioned an "API documentation" filter that the input schema has not had since AECI-534. Fixed in AECI-2487. |
+| `find_products` | D1, plus Algolia for typed names | Keep. Its description mentioned an "API documentation" filter that the input schema has not had since AECI-534. Fixed in AECI-2487. Names match with typo tolerance through Algolia since AECI-2489. |
 | `count_integrations` | D1 | Keep. |
 | `get_product` | API Worker | Keep. |
 | `get_vendor` | API Worker | Keep. |
 | `get_pair` | API Worker | Keep. This is the most valuable tool. |
 | `search_catalog` | AI Search over an R2 copy of the catalog | Open question. It covers vague questions, but it adds a second copy of the catalog that can go stale or leak. |
+| `list_integrations` | API Worker, plus D1 for trades | Built in AECI-2488. One product's partners in the product page's order, filtered by category, trade, data object or delivery. |
+| `resolve_terms` | D1 vocabularies | Built in AECI-2489. |
+| `similar_products` | API Worker | Built in AECI-2489. The product page's "Similar products" list, in its order. |
 
 ### Tools we probably need
 
 | Tool | Answers | Notes |
 |---|---|---|
-| `list_integrations` | "What does Procore connect to for estimating?" | Lists one product's integration partners, filtered by category, trade, data object or delivery mechanism. Today the model can count partners but cannot list them. |
-| `resolve_terms` | Matches "takeoff" or "MEP" to taxonomy slugs | Reads the controlled vocabularies (categories, trades, data objects). Stops the model guessing slugs. |
 | `get_connector_reach` | "Can I connect X and Y through Zapier or Workato?" | Connector-lane data (Stage 1.5 §12–§13). |
 | `compare_products` | Side-by-side of 2 to 4 products | Could be left to the model calling `get_product` several times. Decide based on cost and quality. |
 

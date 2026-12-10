@@ -19,6 +19,13 @@
       (node_modules/@flue/runtime/docs/reference/streaming-protocol.md):
         POST <mount>/<conversationId>   -> 202 { streamUrl, offset, submissionId, uid }
         GET  <mount>/<conversationId>?view=updates&offset=<o>&live=sse
+      Two more things ride that stream, both written by the Worker's code
+      (`src/lib/catalog-records.ts`), never by the model: the records the
+      lookups returned (a `data-part` chunk named `catalogRecords`) and the
+      catalog-use label (`catalogUse` in a `message-metadata` chunk).
+
+      The software list is resolved by `POST /stack/resolve` before the first
+      send, then sent once as `initialData.stack` (`src/lib/stack.ts`).
       SSE is read with `fetch` plus a manual parser rather than `EventSource`,
       because `EventSource` cannot send an `Authorization` header and the
       bearer-token path is the only way in during local development.
@@ -192,6 +199,32 @@
         border-left: 3px solid var(--line);
         padding-left: 8px;
       }
+      .records {
+        margin-top: 8px;
+        border-top: 1px solid var(--line);
+        padding-top: 6px;
+        font-size: 13px;
+      }
+      .records ul {
+        margin: 4px 0 0;
+        padding-left: 18px;
+      }
+      .records .kind {
+        color: var(--muted);
+      }
+      .label-off {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 2px 8px;
+        border: 1px solid #e6d5ab;
+        border-radius: 4px;
+        background: #fdf6e8;
+        color: var(--warn);
+        font-size: 12.5px;
+      }
+      .stack-field {
+        flex: 1 1 320px;
+      }
       .composer {
         border: 1px solid var(--line);
         border-radius: 6px;
@@ -233,11 +266,26 @@
             />
           </div>
 
+          <div class="field stack-field">
+            <label for="stack"
+              >Your software, one per line or comma-separated (stands in for My stack)</label
+            >
+            <textarea
+              id="stack"
+              rows="2"
+              placeholder="Procore, Bluebeam Revu, ADP Workforce Now"
+            ></textarea>
+          </div>
+
           <div class="field">
             <button id="new-conversation" type="button" class="secondary">New conversation</button>
           </div>
         </div>
 
+        <p class="meta">
+          The software list is matched to the catalog before the first message, and is fixed for the
+          conversation. Changing it starts a new conversation.
+        </p>
         <p class="meta">Conversation: <span id="conversation-id">—</span></p>
       </fieldset>
 
@@ -266,6 +314,7 @@
         var MOUNT = '/agents/catalog';
 
         var tokenEl = document.getElementById('token');
+        var stackEl = document.getElementById('stack');
         var newEl = document.getElementById('new-conversation');
         var idEl = document.getElementById('conversation-id');
         var transcriptEl = document.getElementById('transcript');
@@ -274,8 +323,15 @@
         var sendEl = document.getElementById('send');
 
         // ── Conversation state ────────────────────────────────────────────
+        // The software list is recorded when the conversation is CREATED.
+        // Flue consults `initialData` only on the creating send, so a later
+        // edit cannot reach a live conversation. `startConversation` is the
+        // only way to change it.
         var state = {
           id: '',
+          created: false,
+          // The resolved list for this conversation, or null until resolved.
+          stack: null,
           busy: false,
         };
 
@@ -286,6 +342,8 @@
 
         function startConversation(noticeText) {
           state.id = newConversationId();
+          state.created = false;
+          state.stack = null;
           idEl.textContent = MOUNT + '/' + state.id;
           if (noticeText) addNotice(noticeText);
         }
@@ -336,6 +394,63 @@
             turn.appendChild(box);
           }
           return box;
+        }
+
+        // The records the lookups returned, rebuilt on every write. Flue keeps
+        // one `catalogRecords` part per answer and each write carries the whole
+        // list so far, so the latest write replaces the box.
+        function renderRecords(turn, data) {
+          var box = turn.querySelector('.records');
+          if (!box) {
+            box = document.createElement('div');
+            box.className = 'records';
+            turn.appendChild(box);
+          }
+          box.textContent = '';
+          var records = data && Array.isArray(data.records) ? data.records : [];
+          var head = document.createElement('div');
+          head.className = 'kind';
+          head.textContent = records.length
+            ? 'Records the lookups returned (' + records.length + ')'
+            : 'The lookups returned no records.';
+          box.appendChild(head);
+          if (!records.length) return;
+          var list = document.createElement('ul');
+          for (var i = 0; i < records.length; i++) {
+            var r = records[i];
+            var item = document.createElement('li');
+            var kind = document.createElement('span');
+            kind.className = 'kind';
+            kind.textContent = r.type + ': ';
+            // Only an https page link is rendered as a link. A record with no
+            // page (a data object has none) is plain text.
+            var hasPage = typeof r.href === 'string' && /^https:\/\//.test(r.href);
+            var link = document.createElement(hasPage ? 'a' : 'span');
+            if (hasPage) {
+              link.href = r.href;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+            }
+            link.textContent = r.name || r.slug;
+            item.appendChild(kind);
+            item.appendChild(link);
+            item.appendChild(document.createTextNode(' (' + r.slug + ')'));
+            list.appendChild(item);
+          }
+          box.appendChild(list);
+        }
+
+        // The label our code sets when no catalog lookup completed.
+        function renderCatalogUse(turn, use) {
+          if (!use || use.fromCatalog !== false || turn.querySelector('.label-off')) return;
+          var label = document.createElement('div');
+          label.className = 'label-off';
+          label.textContent =
+            'Not from the catalog: ' +
+            (use.lookups
+              ? 'every lookup failed (' + use.failedLookups + ').'
+              : 'no lookup ran for this answer.');
+          turn.appendChild(label);
         }
 
         function shorten(value, max) {
@@ -466,6 +581,14 @@
                     var badText = '← failed: ' + chunk.errorText;
                     if (badLine) badLine.textContent += '\n' + badText;
                     else activityLine(turn.turn, badText);
+                  } else if (chunk.type === 'data-part' && chunk.name === 'catalogRecords') {
+                    renderRecords(turn.turn, chunk.data);
+                  } else if (
+                    (chunk.type === 'message-metadata' || chunk.type === 'message-started') &&
+                    chunk.metadata &&
+                    chunk.metadata.catalogUse
+                  ) {
+                    renderCatalogUse(turn.turn, chunk.metadata.catalogUse);
                   } else if (chunk.type === 'submission-settled') {
                     if (chunk.submissionId !== submissionId) continue;
                     if (chunk.outcome !== 'completed') {
@@ -494,6 +617,11 @@
           var conversationId = state.id;
 
           var payload = { kind: 'user', body: message };
+          // `initialData` is consulted ONLY by the send that creates the
+          // conversation, so it is sent once.
+          if (!state.created && state.stack && state.stack.length) {
+            payload.initialData = { stack: state.stack };
+          }
 
           var res = await fetch(mount + '/' + encodeURIComponent(conversationId), {
             method: 'POST',
@@ -513,8 +641,78 @@
             return;
           }
 
+          state.created = true;
           var turn = addTurn('assistant', 'agent');
           await followSubmission(mount, conversationId, body.offset, body.submissionId, turn);
+        }
+
+        // ── Software list ─────────────────────────────────────────────────
+
+        function typedNames() {
+          return stackEl.value
+            .split(/[\n,]/)
+            .map(function (n) {
+              return n.trim();
+            })
+            .filter(function (n) {
+              return n.length > 0;
+            });
+        }
+
+        function unknownLine(n) {
+          if (!n.candidates.length) return '- ' + n.input + ': no match.';
+          var names = n.candidates.map(function (c) {
+            return c.name;
+          });
+          return '- ' + n.input + ': did you mean ' + names.join(', ') + '?';
+        }
+
+        // Resolve the typed list before the conversation is created. Returns
+        // true when the send may go ahead. Any name the catalog cannot match
+        // stops the send, so a conversation never starts with a list the user
+        // did not mean.
+        async function resolveStackOnce() {
+          if (state.created || state.stack) return true;
+          var names = typedNames();
+          if (!names.length) {
+            state.stack = [];
+            return true;
+          }
+          var res = await fetch('/stack/resolve', {
+            method: 'POST',
+            headers: headers({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ names: names }),
+          });
+          var body = null;
+          try {
+            body = await res.json();
+          } catch (e) {
+            /* not JSON */
+          }
+          if (!res.ok || !body || !Array.isArray(body.names)) {
+            addError(
+              'Could not match the software list: ' +
+                (body && body.error ? body.error : 'HTTP ' + res.status),
+            );
+            return false;
+          }
+          var unknown = body.names.filter(function (n) {
+            return n.status !== 'resolved';
+          });
+          if (unknown.length) {
+            addNotice(
+              'Not sent. These names did not match one catalog product. Edit the list and send ' +
+                'again.\n' +
+                unknown.map(unknownLine).join('\n'),
+            );
+            return false;
+          }
+          state.stack = body.stack;
+          var listed = body.stack.map(function (p) {
+            return p.name + ' (' + p.slug + ')';
+          });
+          addNotice('Software list for this conversation: ' + listed.join(', ') + '.');
+          return true;
         }
 
         // ── Wiring ────────────────────────────────────────────────────────
@@ -532,10 +730,11 @@
           var message = promptEl.value.trim();
           if (!message) return;
 
-          addTurn('user', 'you').body.textContent = message;
-          promptEl.value = '';
           setBusy(true);
           try {
+            if (!(await resolveStackOnce())) return;
+            addTurn('user', 'you').body.textContent = message;
+            promptEl.value = '';
             await send(message);
           } catch (error) {
             addError('Request failed: ' + (error && error.message ? error.message : error));
@@ -549,6 +748,16 @@
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             formEl.requestSubmit();
+          }
+        });
+
+        // A list change cannot reach a live conversation, so it starts a fresh
+        // one and says so rather than appearing to take effect.
+        stackEl.addEventListener('change', function () {
+          if (state.created) {
+            startConversation('Software list changed. New conversation started.');
+          } else {
+            state.stack = null;
           }
         });
 

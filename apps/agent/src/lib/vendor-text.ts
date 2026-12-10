@@ -30,6 +30,10 @@
  * INTERNAL columns (`src/lib/columns.ts`); this is a second, separate rule about
  * AUTHORSHIP of public text, which the public site still shows.
  *
+ * `list_integrations` and `similar_products` read the same product payload
+ * but do not run this filter. They pick named fields one at a time and pick no
+ * vendor-written one (AECI-2488, AECI-2489). Their specs assert it.
+ *
  * ── THE INVENTORY ───────────────────────────────────────────────────────────
  * {@link TEXT_FIELDS} names every free-text field the three endpoints return,
  * kept or dropped, with the reason. `vendor-text.spec.ts` fails if a fixture

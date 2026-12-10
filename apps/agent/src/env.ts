@@ -66,9 +66,14 @@ export type Env = {
    *  assertion. Absent/placeholder → the Access-JWT path can't verify (use
    *  TOOL_TOKEN). */
   ACCESS_TEAM_DOMAIN?: string;
+  /** The Algolia products index `find_products` matches typed names against
+   *  (AECI-2489, `src/lib/algolia.ts`). `production_products` on both blocks,
+   *  because both read the production database (AECI-2486). */
+  ALGOLIA_PRODUCTS_INDEX?: string;
 
   // ── Secrets ────────────────────────────────────────────────────────────────
-  //    One, and it is optional. There is NO model-provider secret: the model
+  //    Three, all optional: `TOOL_TOKEN` and the two public Algolia values
+  //    (AECI-2489). There is NO model-provider secret: the model
   //    runs over the `AI` binding (`cloudflare/anthropic/...`), which AI Gateway
   //    authenticates against Cloudflare's own Unified Billing credits. The
   //    Worker holds no Anthropic key and there is no Anthropic account behind it.
@@ -78,6 +83,14 @@ export type Env = {
    *  `src/access.ts`. Absent → only the Access JWT authenticates; a request
    *  carrying neither is 403. */
   TOOL_TOKEN?: string;
+
+  /** Algolia application id (AECI-2489). A secret only to keep the value out
+   *  of git, the same convention as `apps/web`. Absent → name matching skips
+   *  Algolia and uses the D1 substring match. */
+  ALGOLIA_APP_ID?: string;
+  /** The production SEARCH-ONLY key: query-only, and already public in every
+   *  page the site serves. Never the management key. Absent → D1 only. */
+  ALGOLIA_SEARCH_KEY?: string;
 
   // ── Local development only ─────────────────────────────────────────────────
   /** Absolute origin of a LOCAL API Worker. Set it to work against a local

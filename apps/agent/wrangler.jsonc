@@ -80,6 +80,12 @@
     // project `aec-integrations-dev` (525793) while Phase A is internal.
     "POSTHOG_HOST": "https://us.i.posthog.com",
     "POSTHOG_PROJECT_KEY": "phc_pY8FDQ9FNAmFUJFFd85jNKAAUCMvndUsyGMMV8TR97MD",
+    // AECI-2489: the Algolia index find_products matches typed names against.
+    // Production, because this block reads the production database. The app
+    // id and the search-only key are secrets (`ALGOLIA_APP_ID`,
+    // `ALGOLIA_SEARCH_KEY`), as on apps/web. Without them the tool uses its
+    // D1 substring match.
+    "ALGOLIA_PRODUCTS_INDEX": "production_products",
     // AECI-74 convention: overridden at dev/deploy time via
     // `wrangler --var COMMIT_SHA:<sha> --var DEPLOYED_AT:<iso>`.
     "COMMIT_SHA": "unknown",
@@ -155,6 +161,8 @@
         // so this production block does not report to the production project.
         "POSTHOG_HOST": "https://us.i.posthog.com",
         "POSTHOG_PROJECT_KEY": "phc_pY8FDQ9FNAmFUJFFd85jNKAAUCMvndUsyGMMV8TR97MD",
+        // AECI-2489: same index as the default block, for the same reason.
+        "ALGOLIA_PRODUCTS_INDEX": "production_products",
         // AECI-74: overridden at deploy time via
         // `wrangler --var COMMIT_SHA:<sha> --var DEPLOYED_AT:<iso>`.
         "COMMIT_SHA": "unknown",

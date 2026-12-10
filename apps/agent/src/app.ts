@@ -16,6 +16,7 @@ import { chatGuard, countTurnsFromRouter } from './lib/chat-guard';
 import { registerUsageObserver } from './lib/usage-observer';
 import { catalogModelProvider } from './model';
 import { reindexRoutes } from './routes/reindex';
+import { stackRoutes } from './routes/stack';
 
 /**
  * The AI Gateway every model call from this Worker routes through.
@@ -129,5 +130,9 @@ app.route('/agents/catalog', catalogRouter);
 // indexes. Mounted AFTER the `use('*', …)` above for the same registration-order
 // reason the agent mounts are, and `src/routes/reindex.spec.ts` asserts the 403.
 app.route('/admin', reindexRoutes);
+
+// The test page's product-list resolver (AECI-2494). Behind the gate for the
+// same registration-order reason; `src/routes/stack.spec.ts` asserts the 403.
+app.route('/stack', stackRoutes);
 
 export default app;
