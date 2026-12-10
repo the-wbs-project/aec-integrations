@@ -39,7 +39,7 @@ import { AecIcon } from '../icon/icon';
       aecButton
       variant="secondary"
       type="button"
-      class="w-full md:hidden"
+      [class]="'w-full md:hidden'"
       [attr.aria-expanded]="open()"
       [attr.aria-controls]="panelId()"
       (click)="toggle()"
@@ -58,7 +58,7 @@ import { AecIcon } from '../icon/icon';
         </span>
         <!-- The rotation sits on a wrapper: aec-icon's host is display:contents. -->
         <span
-          class="inline-flex text-(--text-secondary) transition-transform duration-fast ease-standard"
+          [class]="'inline-flex text-(--text-secondary) transition-transform duration-fast ease-standard'"
           [class.rotate-180]="open()"
         >
           <aec-icon name="chevron-down" decorative [size]="4" />
@@ -73,7 +73,7 @@ import { AecIcon } from '../icon/icon';
     -->
     <div
       [id]="panelId()"
-      class="mt-4 min-w-0 flex-col gap-6 md:mt-0 md:flex"
+      [class]="'mt-4 min-w-0 flex-col gap-6 md:mt-0 md:flex'"
       [class.flex]="open()"
       [class.hidden]="!open()"
     >

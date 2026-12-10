@@ -179,7 +179,7 @@ export class PlanCtaActionsComponent extends PlanCta {}
   host: { class: 'block', 'data-plans-cta': 'bottom' },
   template: `
     <section
-      class="aec-card rounded-card border bg-(--accent-primary) p-8 text-(--text-on-brand) shadow-card"
+      [class]="'aec-card rounded-card border bg-(--accent-primary) p-8 text-(--text-on-brand) shadow-card'"
       [class.lg:grid]="split()"
       [class.lg:grid-cols-12]="split()"
       [class.lg:items-center]="split()"
@@ -203,7 +203,7 @@ export class PlanCtaActionsComponent extends PlanCta {}
       </div>
       <div [class.lg:col-span-6]="split()" [class.xl:col-span-5]="split()">
         <div
-          class="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-6"
+          [class]="'mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-6'"
           [class.lg:mt-0]="split()"
           [class.lg:flex-col]="split()"
           [class.lg:items-start]="split()"
@@ -215,7 +215,7 @@ export class PlanCtaActionsComponent extends PlanCta {}
               [routerLink]="portalPath"
               aecButton
               variant="on-brand"
-              class="w-full sm:w-auto"
+              [class]="'w-full sm:w-auto'"
               i18n="@@planCta.portal"
               >Go to your portal</a
             >
@@ -227,7 +227,7 @@ export class PlanCtaActionsComponent extends PlanCta {}
               (click)="track('free', 'bottom')"
               aecButton
               variant="on-brand"
-              class="w-full sm:w-auto"
+              [class]="'w-full sm:w-auto'"
               i18n="@@planCta.claim"
               >Claim your listing</a
             >
@@ -284,7 +284,7 @@ export class PlanCtaPanelComponent extends PlanCta {
         </p>
         <p class="mt-1 text-xs leading-snug text-(--text-secondary)">{{ price }}</p>
         @if (portal()) {
-          <a [routerLink]="portalPath" aecButton class="mt-3 w-full" i18n="@@planCta.portal"
+          <a [routerLink]="portalPath" aecButton [class]="'mt-3 w-full'" i18n="@@planCta.portal"
             >Go to your portal</a
           >
         } @else {
@@ -294,7 +294,7 @@ export class PlanCtaPanelComponent extends PlanCta {
             [aecClaimDialogPage]="page()"
             (click)="track('managed', 'rail')"
             aecButton
-            class="mt-3 w-full"
+            [class]="'mt-3 w-full'"
             i18n="@@planCta.claim"
             >Claim your listing</a
           >
@@ -336,7 +336,12 @@ export class PlanCtaRailComponent extends PlanCta {
             <span class="text-(--text-secondary)"> · {{ price }}</span>
           </p>
           @if (portal()) {
-            <a [routerLink]="portalPath" aecButton compact class="shrink-0" i18n="@@planCta.portal"
+            <a
+              [routerLink]="portalPath"
+              aecButton
+              compact
+              [class]="'shrink-0'"
+              i18n="@@planCta.portal"
               >Go to your portal</a
             >
           } @else {
@@ -347,7 +352,7 @@ export class PlanCtaRailComponent extends PlanCta {
               (click)="track('managed', 'mobile_bar')"
               aecButton
               compact
-              class="shrink-0"
+              [class]="'shrink-0'"
               i18n="@@planCta.claim"
               >Claim your listing</a
             >

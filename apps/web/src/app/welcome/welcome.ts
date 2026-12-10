@@ -171,7 +171,7 @@ export function welcomeNextPath(raw: string | null): string {
               method="dialog"
               aecCard
               phoneFlush
-              class="mt-6 sm:mt-10"
+              [class]="'mt-6 sm:mt-10'"
               novalidate
               (aecSubmit)="onSave()"
             >
@@ -227,7 +227,7 @@ export function welcomeNextPath(raw: string | null): string {
                 }
               </div>
 
-              <div class="px-6 py-4 sm:px-8" [class]="footerClass">
+              <div [class]="'px-6 py-4 sm:px-8 ' + footerClass">
                 <button
                   aecButton
                   variant="secondary"
@@ -235,7 +235,7 @@ export function welcomeNextPath(raw: string | null): string {
                   (click)="onSkip()"
                   [disabled]="saving()"
                   data-testid="welcome-skip"
-                  class="sm:me-auto"
+                  [class]="'sm:me-auto'"
                   i18n="@@welcome.skip"
                 >
                   Skip for now

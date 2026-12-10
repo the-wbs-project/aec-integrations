@@ -48,14 +48,15 @@ type CtaState = 'neutral' | 'anon' | 'authed' | 'reviewed';
   template: `
     @if (state() === 'reviewed') {
       <span
-        class="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"
-        [class]="onBrand() ? 'text-(--text-on-brand-secondary)' : 'text-(--text-secondary)'"
+        [class]="
+          'inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-sm ' +
+          (onBrand() ? 'text-(--text-on-brand-secondary)' : 'text-(--text-secondary)')
+        "
       >
         <span i18n="@@products.detail.reviews.cta.reviewed">You've already reviewed this</span>
         <a
           routerLink="/account"
-          class="font-semibold underline-offset-2"
-          [class]="reviewedLinkClass()"
+          [class]="'font-semibold underline-offset-2 ' + reviewedLinkClass()"
           i18n="@@products.detail.reviews.cta.viewYourReview"
           >View your review</a
         >
@@ -65,7 +66,7 @@ type CtaState = 'neutral' | 'anon' | 'authed' | 'reviewed';
            equal columns below md, AECI-1778). With a content-sized host it changes nothing. -->
       <a
         aecButton
-        class="grow"
+        [class]="'grow'"
         [variant]="variant()"
         [routerLink]="linkCommands()"
         [queryParams]="queryParams()"

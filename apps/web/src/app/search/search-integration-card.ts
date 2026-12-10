@@ -35,7 +35,7 @@ import { Chip } from '../shared/chip/chip';
   imports: [RouterLink, AecCard, Chip],
   host: { class: 'group/card block h-full' },
   template: `
-    <article aecCard interactive class="flex h-full flex-col p-6">
+    <article aecCard interactive [class]="'flex h-full flex-col p-6'">
       <h3 class="text-(--text-primary)">
         <!-- The card title is the heading's link (a stretched link). The size sits on the
              block anchor, not the h3: the unlayered h3 rule beats a text-* utility on
@@ -46,7 +46,7 @@ import { Chip } from '../shared/chip/chip';
         >
           {{ record().source_product_name }}
           <span
-            class="inline-block text-(--text-secondary)"
+            [class]="'inline-block text-(--text-secondary)'"
             [class.rtl:-scale-x-100]="record().direction === 'one-way'"
             aria-hidden="true"
             >{{ glyph() }}</span

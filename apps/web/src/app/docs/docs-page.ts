@@ -136,7 +136,7 @@ export function docsSegments(blocks: readonly DocsBlock[]): readonly DocsSegment
           } @else if (segment.widget === 'plans-cta') {
             <aec-plan-cta-panel class="mt-6 mb-6" page="docs_plans" />
           } @else {
-            <div class="aec-prose" [class.mt-6]="first" aecProseTableScroll>
+            <div [class]="'aec-prose'" [class.mt-6]="first" aecProseTableScroll>
               @for (block of segment.blocks; track $index) {
                 @if (block.heading; as heading) {
                   @if (heading.level === 2) {

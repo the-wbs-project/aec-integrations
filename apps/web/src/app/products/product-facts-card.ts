@@ -98,7 +98,7 @@ const FOCUS_RING =
   host: { class: 'block' },
   template: `
     @let p = product();
-    <div aecCard class="overflow-hidden" data-testid="product-facts">
+    <div aecCard [class]="'overflow-hidden'" data-testid="product-facts">
       <!-- The top row: the mock-up's column ratios from xl, three columns when there is
            no Categories group. From md to xl an odd last column spans both. -->
       <div [class]="topRowClass()">
@@ -134,7 +134,7 @@ const FOCUS_RING =
           </aec-figure>
         </div>
 
-        <div [class]="column" class="space-y-6">
+        <div [class]="'space-y-6 ' + column">
           <section aria-labelledby="vendor-card-title" class="space-y-3">
             <h2 id="vendor-card-title" [class]="groupHeading">
               <aec-icon name="building" decorative [size]="4" />
@@ -205,7 +205,7 @@ const FOCUS_RING =
         </div>
 
         @if (hasCategories()) {
-          <section aria-labelledby="categories-label" [class]="column" class="space-y-3">
+          <section aria-labelledby="categories-label" [class]="'space-y-3 ' + column">
             <h2 id="categories-label" [class]="groupHeading">
               <aec-icon name="tag" decorative [size]="4" />
               <span i18n="@@products.detail.metadata.categories">Categories</span>
@@ -218,7 +218,7 @@ const FOCUS_RING =
           </section>
         }
 
-        <div [class]="column" class="space-y-6">
+        <div [class]="'space-y-6 ' + column">
           <!-- AECI-1309: the two Managed doc links. Shown on every plan when the product
                has a value. Managed is what lets the vendor edit them. -->
           @if (

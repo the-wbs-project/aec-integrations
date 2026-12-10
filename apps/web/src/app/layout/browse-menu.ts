@@ -93,8 +93,10 @@ export function isBrowseSection(url: string): boolean {
       }}<span
         aria-hidden="true"
         data-browse-cue
-        class="pointer-events-none absolute inset-x-3.5 -bottom-4 h-[3px] rounded-t-[3px] bg-(--accent-secondary) transition-transform duration-slow ease-standard"
-        [class]="isOpen() ? '[scale:none]' : '[scale:0_1]'"
+        [class]="
+          'pointer-events-none absolute inset-x-3.5 -bottom-4 h-[3px] rounded-t-[3px] bg-(--accent-secondary) transition-transform duration-slow ease-standard ' +
+          (isOpen() ? '[scale:none]' : '[scale:0_1]')
+        "
       ></span
     ></a>
 

@@ -44,7 +44,7 @@ export function homeCrumb(): BreadcrumbItem {
   template: `
     <nav i18n-aria-label="@@shared.breadcrumb.aria" aria-label="Breadcrumb" class="min-w-0">
       <ol
-        class="m-0 flex min-w-0 list-none items-center gap-2 p-0 text-t-14"
+        [class]="'m-0 flex min-w-0 list-none items-center gap-2 p-0 text-t-14'"
         [class.flex-wrap]="!truncate()"
         [class.flex-nowrap]="truncate()"
       >
@@ -57,8 +57,10 @@ export function homeCrumb(): BreadcrumbItem {
               <a
                 [routerLink]="item.link"
                 [fragment]="item.fragment"
-                class="rounded-mark underline-offset-3 hover:underline focus-visible:outline-3 focus-visible:outline-offset-3"
-                [class]="linkClass()"
+                [class]="
+                  'rounded-mark underline-offset-3 hover:underline focus-visible:outline-3 focus-visible:outline-offset-3 ' +
+                  linkClass()
+                "
                 >{{ item.label }}</a
               >
             } @else if (last) {

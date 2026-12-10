@@ -174,7 +174,7 @@ interface Idea {
           aecButton
           variant="on-brand"
           routerLink="/docs/trust/how-ranking-works"
-          class="col-start-1 row-start-3 mt-8 justify-self-start md:col-start-2 md:row-start-1 md:mt-0"
+          [class]="'col-start-1 row-start-3 mt-8 justify-self-start md:col-start-2 md:row-start-1 md:mt-0'"
           i18n="@@app.nav.howWeRank"
           >How we rank</a
         >

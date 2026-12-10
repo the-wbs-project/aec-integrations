@@ -183,8 +183,7 @@ const UNDER_REVIEW_MARKED_FIELDS = [
             <section
               id="about"
               aria-labelledby="description-title"
-              class="grid scroll-mt-20 items-start"
-              [class]="aboutColumns()"
+              [class]="'grid scroll-mt-20 items-start ' + aboutColumns()"
             >
               <!-- The label, "About {product}" and the description (AECI-1720 restore). -->
               <aec-product-about [product]="p" />

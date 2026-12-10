@@ -128,7 +128,7 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'error';
 
             <!-- Signup card. A stable bordered container whose inner content swaps
                  form <-> success panel, so the surrounding layout does not shift. -->
-            <div aecCard class="p-8 lg:p-12">
+            <div aecCard [class]="'p-8 lg:p-12'">
               @if (subscribed()) {
                 <div>
                   <h2 #successHeading tabindex="-1" class="text-(--text-primary) outline-none">
@@ -147,7 +147,7 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'error';
                   <a
                     aecButton
                     routerLink="/products"
-                    class="mt-6"
+                    [class]="'mt-6'"
                     i18n="@@app.updates.success.browse"
                   >
                     Browse integrations

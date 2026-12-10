@@ -35,7 +35,7 @@ import { HomeFeedbackDialog } from './home-feedback-dialog';
     <section
       aecCard
       aria-labelledby="home-cta-heading"
-      class="grid md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
+      [class]="'grid md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'"
     >
       <div class="p-8 lg:p-12">
         <p class="aec-overline text-(--text-secondary)" i18n="@@home.cta.vendor.eyebrow">
@@ -56,7 +56,7 @@ import { HomeFeedbackDialog } from './home-feedback-dialog';
           listing to correct the facts and keep them current, and position in the directory is never
           for sale.
         </p>
-        <a aecButton routerLink="/vendor-program" class="mt-8" i18n="@@home.cta.vendor.action">
+        <a aecButton routerLink="/vendor-program" [class]="'mt-8'" i18n="@@home.cta.vendor.action">
           Claim or list your product
         </a>
       </div>
@@ -78,7 +78,7 @@ import { HomeFeedbackDialog } from './home-feedback-dialog';
           variant="secondary"
           type="button"
           (click)="openFeedback()"
-          class="mt-6 self-start"
+          [class]="'mt-6 self-start'"
           i18n="@@home.cta.feedback.action"
         >
           Suggest a tool

@@ -52,7 +52,7 @@ export type ProductCardGridColumns = 1 | 2 | 3;
     <ul role="list" [class]="gridClass" [attr.data-columns]="columns()">
       @if (featured(); as product) {
         <li class="group/card md:col-span-2">
-          <div aecCard interactive tone="warm" class="flex h-full w-full flex-col gap-4 p-8">
+          <div aecCard interactive tone="warm" [class]="'flex h-full w-full flex-col gap-4 p-8'">
             <div class="flex items-start justify-between gap-4">
               <aec-logo-or-initial
                 [claimStatus]="'server-filtered'"
@@ -121,7 +121,7 @@ export type ProductCardGridColumns = 1 | 2 | 3;
 
       @for (product of rest(); track product.id) {
         <li class="group/card">
-          <div aecCard interactive class="flex h-full w-full flex-col gap-4 p-6">
+          <div aecCard interactive [class]="'flex h-full w-full flex-col gap-4 p-6'">
             <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
               <aec-logo-or-initial
                 [claimStatus]="'server-filtered'"

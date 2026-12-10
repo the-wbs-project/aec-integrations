@@ -31,7 +31,7 @@ import { LogoOrInitial } from '../shared/logo-or-initial/logo-or-initial';
   imports: [RouterLink, AecCard, IntegrationStat, LogoOrInitial, RatingSummary, RoleBadge],
   host: { class: 'group/card block h-full' },
   template: `
-    <div aecCard interactive class="flex h-full flex-col gap-4 p-6">
+    <div aecCard interactive [class]="'flex h-full flex-col gap-4 p-6'">
       <div class="flex items-start justify-between gap-3">
         <aec-logo-or-initial
           [claimStatus]="'server-filtered'"

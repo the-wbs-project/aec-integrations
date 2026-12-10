@@ -781,7 +781,7 @@ function writePairViewCookie(mode: PairViewMode): void {
               <a
                 aecButton
                 variant="on-brand"
-                class="max-md:w-full"
+                [class]="'max-md:w-full'"
                 aecRequestTrigger
                 [entity]="'product'"
                 [kind]="'correction'"
@@ -835,7 +835,7 @@ function writePairViewCookie(mode: PairViewMode): void {
               <div [class]="side.offsetClass">
                 <div
                   aecCard
-                  class="p-6 text-(--text-primary)"
+                  [class]="'p-6 text-(--text-primary)'"
                   [attr.data-testid]="'pair-side-' + side.key"
                 >
                   <div class="flex min-w-0 items-center gap-4">
@@ -939,7 +939,7 @@ function writePairViewCookie(mode: PairViewMode): void {
           @let pv = v.provenance;
           @if (pv.groups.length === 0 && pv.corrections.length === 0 && pv.underReviewCount === 0) {
             <aec-listing-provenance
-              class="mt-12 block"
+              [class]="'mt-12 block'"
               data-testid="listing-provenance"
               variant="line"
               [maintainedBy]="v.pair.maintenance.maintained_by"
@@ -949,7 +949,7 @@ function writePairViewCookie(mode: PairViewMode): void {
             />
           } @else {
             <aec-listing-provenance
-              class="mt-12 block"
+              [class]="'mt-12 block'"
               data-testid="listing-provenance"
               variant="card"
               [maintainedBy]="v.pair.maintenance.maintained_by"
@@ -961,7 +961,7 @@ function writePairViewCookie(mode: PairViewMode): void {
               [page]="v.captionPage"
             />
             <aec-listing-provenance
-              class="mt-12 block"
+              [class]="'mt-12 block'"
               variant="disclosure"
               [maintainedBy]="v.pair.maintenance.maintained_by"
               [reviewedAt]="null"
@@ -1074,7 +1074,7 @@ function writePairViewCookie(mode: PairViewMode): void {
                the shared card (ruling A7). Headings nest h2, h3, h4 (ruling 10). -->
             <div class="grid gap-8">
               @for (m of v.mechanisms; track m.id) {
-                <article aecCard class="space-y-4 p-6 md:p-8">
+                <article aecCard [class]="'space-y-4 p-6 md:p-8'">
                   <header class="flex flex-wrap items-center gap-x-3 gap-y-2">
                     @if (m.name) {
                       <!-- AECI-1142: the kind lives in "How you get it" when a name
@@ -1347,12 +1347,12 @@ function writePairViewCookie(mode: PairViewMode): void {
                     <!-- Lanes in DIRECTION_ORDER. Nested Forest-soft panels; two or more sit
                        side by side from lg, in the same reading order (mock-up 12). -->
                     <div
-                      class="grid items-start gap-4"
+                      [class]="'grid items-start gap-4'"
                       [class.lg:grid-cols-2]="m.claimGroups.length > 1"
                       data-testid="pair-lanes"
                     >
                       @for (g of m.claimGroups; track g.direction) {
-                        <div aecCard nested class="p-4">
+                        <div aecCard nested [class]="'p-4'">
                           <div class="flex items-center gap-3">
                             <!-- The lane heading beside it says the same words, so the glyph
                                is decorative. An aria-label on a plain span is not reliably
@@ -1377,11 +1377,13 @@ function writePairViewCookie(mode: PairViewMode): void {
                                badge: left = what changed in this version, right = who
                                agrees about it. Two questions, two zones. -->
                               <li
-                                class="flex min-h-13 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-control border bg-(--surface-base) py-1 ps-4 pe-1"
-                                [class]="r.rowClass"
+                                [class]="
+                                  'flex min-h-13 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-control border bg-(--surface-base) py-1 ps-4 pe-1 ' +
+                                  r.rowClass
+                                "
                               >
                                 <span class="flex min-w-0 flex-col gap-1">
-                                  <span class="text-sm" [class]="r.nameClass">{{
+                                  <span [class]="'text-sm ' + r.nameClass">{{
                                     r.claim.data_object_name
                                   }}</span>
                                   @if (r.diffLabel) {
@@ -1472,7 +1474,7 @@ function writePairViewCookie(mode: PairViewMode): void {
                disclosure below it. Only the card copy carries the test id. -->
             @let pv = v.provenance;
             <aec-listing-provenance
-              class="mt-8"
+              [class]="'mt-8'"
               data-testid="listing-provenance"
               variant="card"
               [maintainedBy]="v.pair.maintenance.maintained_by"
@@ -1484,7 +1486,7 @@ function writePairViewCookie(mode: PairViewMode): void {
               [page]="v.captionPage"
             />
             <aec-listing-provenance
-              class="mt-8"
+              [class]="'mt-8'"
               variant="disclosure"
               [maintainedBy]="v.pair.maintenance.maintained_by"
               [reviewedAt]="null"

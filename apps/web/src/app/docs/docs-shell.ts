@@ -144,7 +144,7 @@ const GUIDE_LINK =
           iconOnly
           #menuButton
           type="button"
-          class="lg:hidden"
+          [class]="'lg:hidden'"
           aria-controls="docs-nav-panel"
           [attr.aria-expanded]="menuOpen()"
           i18n-aria-label="@@app.docs.nav.toggle.aria"
@@ -168,7 +168,7 @@ const GUIDE_LINK =
 
       <div
         id="docs-nav-panel"
-        class="border-b border-(--border-default) bg-(--surface-raised) lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:block lg:border-e lg:border-b-0"
+        [class]="'border-b border-(--border-default) bg-(--surface-raised) lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:block lg:border-e lg:border-b-0'"
         [class.hidden]="!menuOpen()"
       >
         <div class="px-4 py-4 lg:sticky lg:top-0 lg:max-h-dvh lg:overflow-y-auto lg:py-6">

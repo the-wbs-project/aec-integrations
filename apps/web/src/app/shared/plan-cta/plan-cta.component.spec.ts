@@ -184,6 +184,20 @@ describe('Plans calls to action', () => {
     expect(contact.classList).toContain('focus-visible:outline-3');
   });
 
+  // AECI-1938: the card and its button row bind their base classes, with no static `class`,
+  // so hydration keeps the split layout. The base and split classes must render together.
+  it('bottom panel split: the card and button row keep their base classes beside the split ones', () => {
+    const { host } = render(PlanCtaPanelComponent, true, { page: 'vendor_program', split: true });
+    const card = host.querySelector('section')!;
+    for (const cls of ['aec-card', 'p-8', 'lg:grid', 'lg:grid-cols-12', 'lg:p-12']) {
+      expect(card.classList).toContain(cls);
+    }
+    const row = card.querySelector('div.mt-6')!;
+    for (const cls of ['flex', 'flex-col', 'sm:flex-row', 'lg:mt-0', 'lg:flex-col']) {
+      expect(row.classList).toContain(cls);
+    }
+  });
+
   it('bottom panel as a section: an h2', () => {
     const { host } = render(PlanCtaPanelComponent, true, {
       page: 'vendor_program',

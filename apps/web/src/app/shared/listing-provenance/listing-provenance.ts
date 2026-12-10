@@ -88,7 +88,7 @@ export type ListingProvenanceVariant = 'card' | 'disclosure' | 'line';
       <section
         aecCard
         aria-labelledby="listing-provenance-title"
-        class="grid gap-4 p-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16"
+        [class]="'grid gap-4 p-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16'"
       >
         <div class="min-w-0">
           <h2 id="listing-provenance-title" class="aec-overline text-(--text-secondary)">
@@ -110,7 +110,7 @@ export type ListingProvenanceVariant = 'card' | 'disclosure' | 'line';
         </div>
       </section>
     } @else if (variant() === 'disclosure') {
-      <details aecCard class="group">
+      <details aecCard [class]="'group'">
         <summary
           class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4
             rounded-card px-6 py-4 text-(--text-secondary) hover:text-(--text-primary)

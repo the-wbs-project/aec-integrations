@@ -181,7 +181,7 @@ const POPULAR_LINK_CLASS =
         </div>
       </div>
 
-      <div aecCard class="min-w-0 p-6 sm:p-8">
+      <div aecCard [class]="'min-w-0 p-6 sm:p-8'">
         <h2 id="hero-pair-title" class="text-(--text-primary)" i18n="@@home.hero.pair.title">
           Do these two connect?
         </h2>
@@ -233,7 +233,7 @@ const POPULAR_LINK_CLASS =
             (suggestionChosen)="choose('other', $event)"
             (querySubmitted)="submitPair()"
           />
-          <button aecButton type="submit" class="mt-2 w-full" i18n="@@home.hero.pair.submit">
+          <button aecButton type="submit" [class]="'mt-2 w-full'" i18n="@@home.hero.pair.submit">
             Show integrations
           </button>
         </form>

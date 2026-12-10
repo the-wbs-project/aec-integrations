@@ -80,7 +80,7 @@ export interface GroupCardLogo {
   // `ProductPoweredHub`.
   host: { class: 'block' },
   template: `
-    <section aecCard class="overflow-hidden">
+    <section aecCard [class]="'overflow-hidden'">
       <!-- The header wraps on its own width, not on a viewport breakpoint
            (AECI-1117). The card sits in the body column, whose width is not the
            viewport's (see the Browse-table container lesson), so a sm: rule would
@@ -112,14 +112,11 @@ export interface GroupCardLogo {
             (click)="toggled.emit()"
             [class.rounded-t-card]="expanded()"
             [class.rounded-card]="!expanded()"
-            class="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-start
-              text-(--text-primary) transition-colors hover:text-(--accent-primary)
-              focus-visible:outline-2 focus-visible:-outline-offset-2
-              focus-visible:outline-(--accent-primary)"
+            [class]="'flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-start text-(--text-primary) transition-colors hover:text-(--accent-primary) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent-primary)'"
           >
             <svg
               aria-hidden="true"
-              class="h-4 w-4 shrink-0 transition-transform"
+              [class]="'h-4 w-4 shrink-0 transition-transform'"
               [class.rotate-180]="expanded()"
               viewBox="0 0 24 24"
               fill="none"

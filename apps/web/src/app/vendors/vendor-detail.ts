@@ -272,7 +272,7 @@ const UNDER_REVIEW_MARKED_FIELDS: readonly string[] = [
           two cells.
         -->
         <div slot="metadata" data-testid="vendor-facts">
-          <div aecCard class="overflow-hidden">
+          <div aecCard [class]="'overflow-hidden'">
             <div [class]="factsGridClass()">
               <section
                 aria-labelledby="vendor-stats-title"
@@ -315,7 +315,7 @@ const UNDER_REVIEW_MARKED_FIELDS: readonly string[] = [
 
               @if (hasCompanyFacts()) {
                 <aec-company-facts
-                  class="min-w-0 border-t p-6 md:border-t-0 md:border-s"
+                  [class]="'min-w-0 border-t p-6 md:border-t-0 md:border-s'"
                   [facts]="v.company_facts"
                   [underReview]="v.under_review ?? []"
                 />

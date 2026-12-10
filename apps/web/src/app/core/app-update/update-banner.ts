@@ -52,7 +52,7 @@ import { AecButton } from '../../shared/button/button';
               id="app-update-refresh"
               type="button"
               (click)="refresh()"
-              class="mt-3"
+              [class]="'mt-3'"
               i18n="@@appUpdate.banner.refresh"
             >
               Refresh
@@ -67,7 +67,7 @@ import { AecButton } from '../../shared/button/button';
             (click)="dismiss()"
             aria-label="Dismiss"
             i18n-aria-label="@@appUpdate.banner.dismiss"
-            class="-m-2"
+            [class]="'-m-2'"
           >
             <aec-icon name="x" decorative [size]="5" />
           </button>

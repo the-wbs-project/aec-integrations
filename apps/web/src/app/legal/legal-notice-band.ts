@@ -131,7 +131,7 @@ function writeDismissed(ids: readonly string[]): void {
             type="button"
             (click)="dismiss(notice)"
             [attr.aria-label]="dismissLabel(notice)"
-            class="-my-2"
+            [class]="'-my-2'"
             data-testid="legal-notice-dismiss"
           >
             <aec-icon name="x" decorative [size]="5" />
