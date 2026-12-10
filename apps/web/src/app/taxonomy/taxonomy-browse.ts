@@ -9,7 +9,10 @@ import type { ProductsListResponse } from '@aeci/shared';
 import type { TaxonomyKind } from '../shared/taxonomy-badge/taxonomy-badge';
 
 import { StackBrowseFilter } from '../account/stack/stack-browse-filter';
+import { StackBrowseLead } from '../account/stack/stack-browse-lead';
+import { StackResultCount, createStackResultCount } from '../account/stack/stack-result-count';
 import { createStackRowMatches } from '../account/stack/stack-row-matches';
+import { StackZeroResults } from '../account/stack/stack-zero-results';
 import { KIND_PATH_SEGMENT, type TaxonomyTermDetail } from '../core/api/taxonomy';
 import { BROWSE_HEADER_CLASS } from '../layouts/browse-header';
 import { BrowseLayout } from '../layouts/browse-layout';
@@ -100,6 +103,9 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
     ProductCardGrid,
     ProductTable,
     RouterLink,
+    StackBrowseLead,
+    StackResultCount,
+    StackZeroResults,
   ],
   template: `
     <!--
@@ -173,6 +179,9 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
         />
 
         <div slot="grid" class="space-y-6">
+          <!-- AECI-2509: on a phone, the "Works with my stack" chip or the empty-stack
+               prompt above the list (mock-ups 5d, 5e). Post-hydration only. -->
+          <aec-stack-browse-lead class="mb-4" />
           <aec-listing-toolbar
             [sortOptions]="sortOptions"
             [sort]="idx.sort()"
@@ -180,6 +189,9 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
             (sortChange)="idx.onSortChange($event)"
             (viewChange)="listingView.set($event)"
           />
+          <!-- AECI-2509: "42 products work with your stack" while the filter is on
+               (mock-up 5a). A polite live region, empty in the server HTML. -->
+          <aec-stack-result-count [count]="stackCount()" />
 
           <!-- Append mode: dim only while a filter/sort RESET refetches (page 1),
                keeping the current rows on screen (no blank flash). Loading MORE
@@ -196,6 +208,7 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
                   [rows]="idx.items()"
                   [stackMatches]="stackMatches.bySlug()"
                   [stackScope]="stackMatches.scope()"
+                  [stackSaved]="stackMatches.savedSlugs()"
                 />
               } @else {
                 <aec-product-card-grid
@@ -203,6 +216,7 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
                   [featuredLead]="showFeatured()"
                   [stackMatches]="stackMatches.bySlug()"
                   [stackScope]="stackMatches.scope()"
+                  [stackSaved]="stackMatches.savedSlugs()"
                 />
               }
             } @else if (idx.pending()) {
@@ -220,15 +234,13 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
               >
                 Couldn't load products. Refresh to try again.
               </p>
+            } @else if (stackFilter.active()) {
+              <!-- AECI-2509: which filter emptied the list (mock-ups 5b, 5c). The
+                   term narrows the list too, so the stack-only line names it. -->
+              <aec-stack-zero-results [lockedKind]="kind()" [termName]="t.name" />
             } @else {
               <aec-empty-state>
-                @if (stackFilter.active()) {
-                  <p i18n="@@taxonomy.browse.cards.empty.stack">
-                    No products that work with your stack match these filters.
-                  </p>
-                } @else {
-                  <p i18n="@@taxonomy.browse.cards.empty">No products match these filters.</p>
-                }
+                <p i18n="@@taxonomy.browse.cards.empty">No products match these filters.</p>
               </aec-empty-state>
             }
           </div>
@@ -317,6 +329,9 @@ export class TaxonomyBrowsePage {
 
   /** AECI-2219 — each row's match count, with the filter on or off. Post-hydration. */
   protected readonly stackMatches = createStackRowMatches(() => this.idx.items());
+
+  /** AECI-2509 — the count line's number while the filter is on. No new request. */
+  protected readonly stackCount = createStackResultCount(this.idx);
 
   /**
    * The card grid's "Recently added" featured lead, gated exactly as on

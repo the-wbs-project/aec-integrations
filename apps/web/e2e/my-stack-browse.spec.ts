@@ -8,7 +8,10 @@
  *    products, and compares the whole browse layout. Neither holds the filter or a
  *    match count.
  * 2. **Signed in, after hydration**: the filter shows, turns on, scopes to a group,
- *    and the page has no serious or critical axe violation with it on.
+ *    and the page has no serious or critical axe violation with it on. AECI-2509 adds
+ *    the rebuilt parts (mock-ups 5a to 5e): the count line, the compact match line and
+ *    its expansion, the "In your stack" mark, the phone chip, and the empty-stack
+ *    prompt.
  *
  * The signed-in cases need a minted Supabase session (`auth-session.ts`) and skip
  * without one. They set the test user's stack through the API first: this runs on
@@ -25,6 +28,10 @@ import { E2E_BASE_URL as BASE_URL } from './base-url';
 import { expect, test } from './fixtures';
 
 const GROUP_LABEL = 'Field tools';
+
+// One test user's stack is shared by every test here, and the empty-stack test clears
+// it. In parallel, one worker's seed or clear would race another's reads.
+test.describe.configure({ mode: 'serial' });
 
 let sessionCookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
 let categoryPath: string | null = null;
@@ -156,6 +163,12 @@ test.describe('My stack browse — the cached HTML is the same with and without 
         expect(html).not.toContain('data-testid="stack-browse-filter"');
         expect(html).not.toContain('data-testid="stack-match-list"');
         expect(html).not.toContain(GROUP_LABEL);
+        // AECI-2509: none of the rebuilt parts is in the server HTML either.
+        for (const id of ['stack-filter-chip', 'stack-empty-prompt', 'stack-saved-mark']) {
+          expect(html).not.toContain(`data-testid="${id}"`);
+        }
+        expect(html).not.toContain('work with your stack');
+        expect(html).not.toContain('Save the software you use');
       }
       const region = browseRegion(anonymous);
       for (const html of renders.slice(1)) expect(browseRegion(html)).toBe(region);
@@ -204,6 +217,18 @@ test.describe('My stack browse — signed in, with a stack (AECI-2219)', () => {
     await toggle.check();
     expect((await filtered).ok()).toBe(true);
     await expect(page.getByTestId('stack-match-list').first()).toBeVisible();
+    // AECI-2509: the count line reads the filtered total.
+    await expect(page.getByTestId('stack-result-count')).toHaveText(
+      /^\d+ products? works? with your stack$/,
+    );
+    // The compact line expands in place to every match with its label.
+    const first = page.getByTestId('stack-match-list').first();
+    await expect(first.locator('aec-agreement-badge')).toHaveCount(0);
+    await first.getByTestId('stack-match-toggle').click();
+    await expect(first.getByTestId('stack-match-full')).toBeFocused();
+    await expect(first.locator('aec-agreement-badge').first()).toBeVisible();
+    await first.getByTestId('stack-match-toggle').click();
+    await expect(first.locator('aec-agreement-badge')).toHaveCount(0);
     // The state never reaches the URL (§15 ruling 7).
     expect(new URL(page.url()).search).toBe('');
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -222,5 +247,60 @@ test.describe('My stack browse — signed in, with a stack (AECI-2219)', () => {
     await page.evaluate(() => window.scrollTo(0, 0));
     await shoot(page, 'group');
     expect(await axeBlocking(page)).toEqual([]);
+  });
+});
+
+test.describe('My stack browse — the phone chip and the empty-stack prompt (AECI-2509)', () => {
+  test.beforeEach(async ({ context }) => {
+    test.skip(!sessionCookies, 'No minted Supabase session — see docs/environments.md.');
+    test.skip(!stackReady, 'The test stack could not be set (switch off, or no integrations).');
+    await context.addCookies(sessionCookies!);
+  });
+
+  test('on a phone, the chip shows while the filter is on and its close button turns it off', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/products');
+    const decline = page.getByRole('button', { name: 'Decline' });
+    if (await decline.isVisible().catch(() => false)) await decline.click();
+    const filters = page.getByRole('button', { name: /^Filters/ });
+    await filters.click();
+    await page.getByTestId('stack-filter-toggle').check();
+    await filters.click();
+
+    const chip = page.getByTestId('stack-filter-chip');
+    await expect(chip).toBeVisible();
+    await expect(page.getByTestId('stack-result-count')).toBeVisible();
+    await page.getByTestId('stack-filter-chip-close').click();
+    await expect(chip).toHaveCount(0);
+    // The checkbox sits in the closed drawer, so focus goes to the drawer's button.
+    await expect(filters).toBeFocused();
+    expect(await axeBlocking(page)).toEqual([]);
+  });
+
+  test('an empty stack shows the prompt, in the panel on a wide screen and above the list on a phone', async ({
+    page,
+  }) => {
+    const api = await playwrightRequest.newContext({ baseURL: BASE_URL });
+    const headers = { cookie: cookieHeader(sessionCookies!), origin: BASE_URL };
+    try {
+      await api.delete('/api/account/stack', { headers });
+      await page.setViewportSize({ width: 1280, height: 1000 });
+      await page.goto('/products');
+      const panelPrompt = page.getByTestId('stack-browse-prompt');
+      await expect(panelPrompt).toBeVisible();
+      await expect(panelPrompt.getByRole('link')).toHaveAttribute('href', '/account/stack');
+      await expect(page.getByTestId('stack-browse-filter')).toHaveCount(0);
+      await expect(page.getByTestId('stack-empty-prompt')).toBeHidden();
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(page.getByTestId('stack-empty-prompt')).toBeVisible();
+      await expect(panelPrompt).toBeHidden();
+      expect(await axeBlocking(page)).toEqual([]);
+    } finally {
+      stackReady = await seedStack(api);
+      await api.dispose();
+    }
   });
 });
