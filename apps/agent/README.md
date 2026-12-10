@@ -16,6 +16,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | --- | --- | --- |
 | Route map | `src/app.ts` | The access gate, the chat page, one agent mount, `POST /admin/reindex`, `POST /stack/resolve`. |
 | The agent | `src/agents/catalog.ts` | One instruction, one tool set, one `useModel(...)` call. |
+| The instruction | `src/lib/instruction.ts` | Built from one list of profile fields and one line per lookup (AECI-2495). See "The instruction". |
 | The model | `src/model.ts` | The specifier, the id the binding receives, prompt caching, effort level. |
 | Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. |
 | Eight tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
@@ -166,7 +167,7 @@ It checks, cheapest first:
 | Clef timeout | 4,000 ms |
 | Clef-flash price | $0.038 per million input tokens, output free (model page, 2026-12-10) |
 
-**What a refusal looks like.** Flue cannot add an assistant reply to a conversation without a model call. So a refusal is HTTP 422 in Flue's own error envelope: `{ error: { type: 'message_refused', message: '<polite text>', details, meta: { reason } } }`. The test page already prints a non-202 send as `422 message_refused: <polite text>`. Off-topic and attack refusals share one text, so a sender is not told which check fired.
+**What a refusal looks like.** Flue cannot add an assistant reply to a conversation without a model call. So a refusal is HTTP 422 in Flue's own error envelope: `{ error: { type: 'message_refused', message: '<polite text>', details, meta: { reason } } }`. The test page shows the polite text as the agent's reply, marked "agent · refused" with the reason, not as a red error (AECI-2495). Off-topic and attack refusals share one text, so a sender is not told which check fired.
 
 **Not verified live.** The Clef request and response shapes come from the model page and its JSON schemas. No call has been made from this code.
 
@@ -282,17 +283,39 @@ How it works:
 - **`list_integrations` gives the product, then one integration per returned row.** `similar_products` gives the product, then its "Similar products" list. Both keep the page's order.
 - **`resolve_terms` gives taxonomy terms,** typed `category`, `trade` or `data_object`. A category or trade links to its page. A data object has no page on the site, so its `href` is `null` and the test page shows it as plain text.
 - **Flue keeps one part per name per answer, and a later write replaces it.** So every write carries the whole list so far. The list so far lives in persistent state, reset when a message is delivered.
+- **A pair is one record in either order.** `zoho/esub` and `esub/zoho` merge into one integration, and the first sighting's slug and link win (AECI-2495). Without this, `list_integrations` from one side and `get_pair` from the other listed the integration twice.
 - **A lookup that found nothing still writes the list, empty.** "The lookups found nothing" and "no lookup ran" are different answers.
 - **The label comes from Flue's own aggregate of the answer's tool calls.** An answer where no catalog lookup completed has `fromCatalog: false`, and the page labels it "Not from the catalog".
 - **Links point at the production site,** because the agent reads production data on every tier.
 
 A new lookup needs an entry in `RECORD_EXTRACTORS`. Without one it still counts toward the label, but its records never reach the list. `src/lib/catalog-records.spec.ts` fails for a mounted tool with no entry.
 
+## The instruction
+
+The system instruction is built in `src/lib/instruction.ts` (AECI-2495, plan §0 items 9 to 11, §7a). It carries the decided rules:
+
+- **Never name a winner.** The answer never writes "best", "better", "recommended", "recommend" or "top choice" as AECi's view. A "best" question is restated as data points, and the answer says which ones it used.
+- **Lists keep the site's order.** A list is sorted by a data point only when the user asked for that data point by name, and the answer says so.
+- **No paid plan, claim status, record maintainer or commercial relationship is ever a data point.**
+- **Feature questions come from data flows only.** A feature that maps to no data object gets "The catalog does not record it yet". "How teams use it" is never read for features.
+- **"The catalog has no record"** when the lookups return nothing.
+
+Two lists drive it, so neither can drift from the instruction:
+
+| List | Holds | A change is |
+| --- | --- | --- |
+| `PROFILE_FIELDS` | Every named field the lookups return: its id, plain description, the lookups that return it, and whether it is a data point, never a data point, or a feature source. The profile, data-point and never-a-data-point sections are generated from it. | One entry. A `product.features` field, for example, is one addition. |
+| `TOOL_GUIDE` | One line per registered lookup, saying when to use it. | One line per new tool. |
+
+Field ids match the eval suite's field names (`AVAILABLE_FIELDS` in `src/evals/capabilities.ts`), so the suite can read its list from here. `src/lib/instruction.spec.ts` fails when a registered tool has no guide line, a field names an unregistered lookup, or a field is missing from the text.
+
+The instruction is built once, at module load, and holds no date or per-request text. So the system prompt is the same bytes on every call, and the prompt cache holds. The software list below is the one per-conversation addition.
+
 ## The software list, a stand-in for My stack
 
 **Phase A has no site sign-in, so the agent cannot read a saved "My stack" list** (AECI-2494, plan §7a row 13). The test page takes a typed list of product names instead. The logic is in `src/lib/stack.ts`.
 
-- **Names resolve to catalog slugs before the conversation starts.** The page calls `POST /stack/resolve` with `{ "names": [...] }`. The resolver uses `find_products`' query: an exact name match wins, else a single substring match, else the name is unknown and up to five candidates come back. `resolveStack` takes the resolver as an argument, so a better name matcher can replace it. It does not use the Algolia name matching `find_products` has since AECI-2489. That needs the Algolia settings passed to the resolver, which is more than a one-line change.
+- **Names resolve to catalog slugs before the conversation starts.** The page calls `POST /stack/resolve` with `{ "names": [...] }`. The resolver runs `find_products`' own lookup, so a typed name matches through Algolia with typo tolerance, plus the D1 substring match (AECI-2495). Without the Algolia settings, or when Algolia fails, it is the D1 substring match alone. An exact name match wins, else a single match, else the name is unknown and up to five candidates come back, A to Z. `resolveStack` takes the resolver as an argument, so another matcher can replace it.
 - **Unknown names stop the send.** The page lists them, with candidates, and the user edits the list.
 - **The list is set when the conversation is created, never by the model.** It is the agent's `initialData`, which Flue records once on the creating send and ignores after. There is no tool argument for it. Changing the list on the page starts a new conversation.
 - **The agent gets the list as one extra instruction,** a line saying the list exists and one line per product with its slug. A conversation with no list gets no extra text.
@@ -450,6 +473,8 @@ SSE is read with `fetch` and a hand-written frame parser rather than `EventSourc
 It reads two more things from the same stream: the `catalogRecords` data part and the `catalogUse` metadata. It shows the records under the answer, with links to the production pages. It shows "Not from the catalog" when no lookup completed. See "What each answer carries besides its text".
 
 The page has two settings: the token and the software list. The list is matched with `POST /stack/resolve` before the first message and sent once, as `initialData`, on the send that creates the conversation. Changing it starts a new conversation, and the page says so. There is one mount and one model, and "New conversation" starts a fresh conversation id.
+
+A message the guard refuses (HTTP 422, `message_refused`) is shown as the agent's reply, marked "agent · refused", with a note that it was refused before the model and the reason. Any other non-202 send is still a red "Send rejected" error.
 
 ---
 

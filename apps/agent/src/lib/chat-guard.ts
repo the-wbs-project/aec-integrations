@@ -13,9 +13,9 @@
  * ── What a refusal looks like ──────────────────────────────────────────────────────────────
  * Flue has no way to put an assistant reply into a conversation without a model call. So a
  * refusal is an HTTP 422 in Flue's own error envelope, `{ error: { type, message, details, meta
- * } }`, with `type: 'message_refused'` and the polite text as `message`. The test page already
- * prints any non-202 send as `<status> <type>: <message>`. The refused message is not in the
- * conversation, so it does not count as a turn.
+ * } }`, with `type: 'message_refused'` and the polite text as `message`. The test page shows
+ * that text as the agent's reply, marked as a refusal (AECI-2495). The refused message is not in
+ * the conversation, so it does not count as a turn.
  *
  * ── Order, cheapest first ──────────────────────────────────────────────────────────────────
  *   1. Not a plain typed question (a `signal`, or attachments): refused. The plan allows no

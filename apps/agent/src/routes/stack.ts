@@ -33,5 +33,6 @@ stackRoutes.post('/resolve', async (c) => {
   if (!parsed.success) {
     return c.json({ error: v.summarize(parsed.issues) }, 400);
   }
-  return c.json(await resolveStack(c.env.DB, parsed.output.names));
+  // `c.env` carries `DB` and the Algolia settings; absent settings mean D1 only.
+  return c.json(await resolveStack(c.env, parsed.output.names));
 });

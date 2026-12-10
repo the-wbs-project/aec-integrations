@@ -15,15 +15,16 @@
  *
  * ── NO `stack_*` TABLE IS READ ──────────────────────────────────────────────
  * `docs/MY_STACK_SPEC.md` §4.9: nothing here touches the saved-stack tables.
- * The resolver reads `products` through `find_products`' query, the same
- * public, promoted-only read the agent's own lookup makes. `stack.spec.ts`
- * scans the source for the table prefix.
+ * The resolver reads `products` through `find_products`' own run, the same
+ * public, promoted-only read the agent's lookup makes, Algolia name matching
+ * included. `stack.spec.ts` scans the source for the table prefix.
  */
 import * as v from 'valibot';
 
 import { compareText } from '@aeci/shared/text-sort';
 
-import { findProducts, MAX_ROWS, type ProductRow } from '../tools/find-products';
+import { MAX_ROWS, runFindProducts, type ProductRow } from '../tools/find-products';
+import type { AlgoliaCaller } from './algolia';
 
 /** Most products a list may hold. Well above any real stack, low enough to bound the lookups. */
 export const MAX_STACK = 25;
@@ -93,11 +94,11 @@ export type NameResolution =
   | { input: string; status: 'resolved'; product: StackProduct }
   | { input: string; status: 'unknown'; candidates: StackProduct[] };
 
-/**
- * Resolve one typed name to one catalog product. THE seam the Algolia name
- * matcher (plan §10 item 10) can replace: anything with this signature works.
- */
-export type StackNameResolver = (db: D1Database, name: string) => Promise<NameResolution>;
+/** The bindings the resolver reads: D1, and the Algolia settings when they are set. */
+export type StackResolverDeps = { DB: D1Database } & AlgoliaCaller;
+
+/** Resolve one typed name to one catalog product. Anything with this signature works. */
+export type StackNameResolver = (deps: StackResolverDeps, name: string) => Promise<NameResolution>;
 
 function toStackProduct(row: ProductRow): StackProduct {
   return { slug: row.slug, name: row.name };
@@ -109,8 +110,11 @@ function sameName(a: string, b: string): boolean {
 }
 
 /**
- * The Phase A resolver, over `find_products`' own query: the name is a
- * substring filter on promoted products.
+ * The Phase A resolver, over `find_products`' own run (AECI-2495). A typed name
+ * matches through the site's Algolia index, which tolerates typos, plus the
+ * D1 substring match. Without the Algolia settings, or when Algolia fails in
+ * any way, it is the D1 substring match alone (`src/lib/algolia.ts`). D1
+ * still decides membership and the A to Z order either way.
  *
  *  - A product whose name equals the typed name resolves.
  *  - Otherwise, exactly one match resolves.
@@ -121,8 +125,8 @@ function sameName(a: string, b: string): boolean {
  * exact name that sorts after five longer names containing it still resolves.
  * A short name contained in more than that many names can still miss.
  */
-export const resolveStackNameBySubstring: StackNameResolver = async (db, name) => {
-  const rows = await findProducts(db, { name, limit: MAX_ROWS });
+export const resolveStackName: StackNameResolver = async (deps, name) => {
+  const { products: rows } = await runFindProducts(deps, { name, limit: MAX_ROWS });
   const exact = rows.find((row) => sameName(row.name, name));
   if (exact) return { input: name, status: 'resolved', product: toStackProduct(exact) };
   const only = rows.length === 1 ? rows[0] : undefined;
@@ -160,16 +164,17 @@ export type StackResolution = {
 
 /**
  * Resolve a typed list. Names run one at a time: the list is at most
- * {@link MAX_STACK} short D1 reads, and sequential reads keep the load on the
- * production database flat. Two names that land on one product give one entry.
+ * {@link MAX_STACK} Algolia queries and short D1 reads, and sequential calls
+ * keep the load on both flat and stay inside the Worker's connection limit.
+ * Two names that land on one product give one entry.
  */
 export async function resolveStack(
-  db: D1Database,
+  deps: StackResolverDeps,
   names: readonly string[],
-  resolve: StackNameResolver = resolveStackNameBySubstring,
+  resolve: StackNameResolver = resolveStackName,
 ): Promise<StackResolution> {
   const results: NameResolution[] = [];
-  for (const name of names) results.push(await resolve(db, name));
+  for (const name of names) results.push(await resolve(deps, name));
 
   const stack: StackProduct[] = [];
   for (const result of results) {

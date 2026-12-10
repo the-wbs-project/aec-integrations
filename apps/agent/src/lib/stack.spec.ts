@@ -7,7 +7,7 @@ import {
   CatalogInitialDataSchema,
   MAX_STACK,
   resolveStack,
-  resolveStackNameBySubstring,
+  resolveStackName,
   stackInstruction,
   stackOf,
   StackResolveRequestSchema,
@@ -91,10 +91,10 @@ describe('StackResolveRequestSchema: the typed list', () => {
   });
 });
 
-describe('resolveStackNameBySubstring: names to catalog slugs', () => {
+describe('resolveStackName: names to catalog slugs', () => {
   it('resolves a name to its product, ignoring case', async () => {
     const t = await seedCatalog();
-    expect(await resolveStackNameBySubstring(t.db, 'ESUB')).toEqual({
+    expect(await resolveStackName({ DB: t.db }, 'ESUB')).toEqual({
       input: 'ESUB',
       status: 'resolved',
       product: { slug: 'esub', name: 'eSUB' },
@@ -107,14 +107,14 @@ describe('resolveStackNameBySubstring: names to catalog slugs', () => {
     // both names equal "ADP Workforce Now" ignoring case, and the id tiebreaker
     // makes the pick stable.
     const t = await seedCatalog();
-    const result = await resolveStackNameBySubstring(t.db, 'ADP Workforce Now');
+    const result = await resolveStackName({ DB: t.db }, 'ADP Workforce Now');
     expect(result).toMatchObject({ status: 'resolved', product: { slug: 'adp-workforce-now' } });
     t.dispose();
   });
 
   it('resolves a partial name when only one product matches', async () => {
     const t = await seedCatalog();
-    expect(await resolveStackNameBySubstring(t.db, 'Coins')).toMatchObject({
+    expect(await resolveStackName({ DB: t.db }, 'Coins')).toMatchObject({
       status: 'resolved',
       product: { slug: 'access-coins-evo', name: 'Access Coins Evo' },
     });
@@ -123,7 +123,7 @@ describe('resolveStackNameBySubstring: names to catalog slugs', () => {
 
   it('a name that matches several products is unknown, with the candidates', async () => {
     const t = await seedCatalog();
-    const result = await resolveStackNameBySubstring(t.db, 'o');
+    const result = await resolveStackName({ DB: t.db }, 'o');
     expect(result.status).toBe('unknown');
     if (result.status === 'unknown') expect(result.candidates.length).toBeGreaterThan(1);
     t.dispose();
@@ -142,7 +142,7 @@ describe('resolveStackNameBySubstring: names to catalog slugs', () => {
       insert.run(`p-box-${prefix}`, `${prefix.toLowerCase()}-box`, `${prefix} Box`);
     }
     insert.run('p-box', 'box', 'Box');
-    expect(await resolveStackNameBySubstring(t.db, 'box')).toMatchObject({
+    expect(await resolveStackName({ DB: t.db }, 'box')).toMatchObject({
       status: 'resolved',
       product: { slug: 'box', name: 'Box' },
     });
@@ -151,7 +151,7 @@ describe('resolveStackNameBySubstring: names to catalog slugs', () => {
 
   it('an unknown name lists at most five candidates', async () => {
     const t = await seedCatalog();
-    const result = await resolveStackNameBySubstring(t.db, 'o');
+    const result = await resolveStackName({ DB: t.db }, 'o');
     if (result.status !== 'unknown') throw new Error('expected unknown');
     expect(result.candidates.length).toBeLessThanOrEqual(5);
     t.dispose();
@@ -159,7 +159,7 @@ describe('resolveStackNameBySubstring: names to catalog slugs', () => {
 
   it('a name the catalog does not have is unknown, with no candidates', async () => {
     const t = await seedCatalog();
-    expect(await resolveStackNameBySubstring(t.db, 'Procore')).toEqual({
+    expect(await resolveStackName({ DB: t.db }, 'Procore')).toEqual({
       input: 'Procore',
       status: 'unknown',
       candidates: [],
@@ -169,7 +169,7 @@ describe('resolveStackNameBySubstring: names to catalog slugs', () => {
 
   it('an unpublished product is unknown', async () => {
     const t = await seedCatalog();
-    expect(await resolveStackNameBySubstring(t.db, 'Hidden Product')).toMatchObject({
+    expect(await resolveStackName({ DB: t.db }, 'Hidden Product')).toMatchObject({
       status: 'unknown',
       candidates: [],
     });
@@ -177,10 +177,89 @@ describe('resolveStackNameBySubstring: names to catalog slugs', () => {
   });
 });
 
+/** A stubbed Algolia that answers every query with `respond()`. No spec reaches the network. */
+function algolia(respond: () => Response) {
+  const calls: string[] = [];
+  return {
+    calls,
+    env: {
+      ALGOLIA_APP_ID: 'APPID123',
+      ALGOLIA_SEARCH_KEY: 'search-only-key',
+      ALGOLIA_PRODUCTS_INDEX: 'production_products',
+      algoliaFetch: (async (_url: string, init?: RequestInit) => {
+        calls.push(String(init?.body ?? ''));
+        return respond();
+      }) as unknown as typeof fetch,
+    },
+  };
+}
+
+describe('resolveStackName: the Algolia name matcher (AECI-2495)', () => {
+  it('resolves a misspelt name Algolia matched to one product', async () => {
+    // Guards: the carried-in follow-up. "Zohoo" is no substring of any name.
+    const t = await seedCatalog();
+    const a = algolia(() => Response.json({ hits: [{ slug: 'zoho' }] }));
+    expect(await resolveStackName({ DB: t.db, ...a.env }, 'Zohoo')).toEqual({
+      input: 'Zohoo',
+      status: 'resolved',
+      product: { slug: 'zoho', name: 'Zoho' },
+    });
+    expect(a.calls).toHaveLength(1);
+    t.dispose();
+  });
+
+  it('a misspelt name Algolia matched to several products is unknown, with them as candidates', async () => {
+    const t = await seedCatalog();
+    const a = algolia(() => Response.json({ hits: [{ slug: 'zoho' }, { slug: 'esub' }] }));
+    expect(await resolveStackName({ DB: t.db, ...a.env }, 'Zesub')).toEqual({
+      input: 'Zesub',
+      status: 'unknown',
+      candidates: [
+        { slug: 'esub', name: 'eSUB' },
+        { slug: 'zoho', name: 'Zoho' },
+      ],
+    });
+    t.dispose();
+  });
+
+  it('an exact name still wins over the other Algolia hits', async () => {
+    const t = await seedCatalog();
+    const a = algolia(() => Response.json({ hits: [{ slug: 'esub' }, { slug: 'zoho' }] }));
+    expect(await resolveStackName({ DB: t.db, ...a.env }, 'zoho')).toMatchObject({
+      status: 'resolved',
+      product: { slug: 'zoho' },
+    });
+    t.dispose();
+  });
+
+  it('falls back to the D1 substring match when Algolia fails', async () => {
+    const t = await seedCatalog();
+    const a = algolia(() => new Response('{}', { status: 503 }));
+    expect(await resolveStackName({ DB: t.db, ...a.env }, 'Zohoo')).toMatchObject({
+      status: 'unknown',
+      candidates: [],
+    });
+    expect(await resolveStackName({ DB: t.db, ...a.env }, 'Coins')).toMatchObject({
+      status: 'resolved',
+      product: { slug: 'access-coins-evo' },
+    });
+    t.dispose();
+  });
+
+  it('never calls Algolia when its settings are absent', async () => {
+    const t = await seedCatalog();
+    const a = algolia(() => Response.json({ hits: [{ slug: 'zoho' }] }));
+    const result = await resolveStackName({ DB: t.db, algoliaFetch: a.env.algoliaFetch }, 'Zohoo');
+    expect(result.status).toBe('unknown');
+    expect(a.calls).toEqual([]);
+    t.dispose();
+  });
+});
+
 describe('resolveStack', () => {
   it('keeps typed order, drops repeats of one product, and reports every name', async () => {
     const t = await seedCatalog();
-    const result = await resolveStack(t.db, ['Zoho', 'Procore', 'eSUB', 'zoho']);
+    const result = await resolveStack({ DB: t.db }, ['Zoho', 'Procore', 'eSUB', 'zoho']);
     expect(result.stack).toEqual([
       { slug: 'zoho', name: 'Zoho' },
       { slug: 'esub', name: 'eSUB' },
@@ -195,18 +274,18 @@ describe('resolveStack', () => {
   });
 
   it('uses the resolver it is given, so a better matcher can replace the default', async () => {
-    const resolver: StackNameResolver = async (_db, name) => ({
+    const resolver: StackNameResolver = async (_deps, name) => ({
       input: name,
       status: 'resolved',
       product: { slug: 'procore', name: 'Procore' },
     });
-    const result = await resolveStack({} as D1Database, ['Pro core'], resolver);
+    const result = await resolveStack({ DB: {} as D1Database }, ['Pro core'], resolver);
     expect(result.stack).toEqual([{ slug: 'procore', name: 'Procore' }]);
   });
 
   it('the resolved list is valid creation data', async () => {
     const t = await seedCatalog();
-    const { stack } = await resolveStack(t.db, ['Zoho', 'Coins', 'iSqFt']);
+    const { stack } = await resolveStack({ DB: t.db }, ['Zoho', 'Coins', 'iSqFt']);
     expect(v.is(CatalogInitialDataSchema, { stack })).toBe(true);
     t.dispose();
   });

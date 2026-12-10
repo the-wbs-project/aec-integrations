@@ -35,6 +35,33 @@ describe('POST /stack/resolve', () => {
     t.dispose();
   });
 
+  it('passes the Algolia settings to the resolver, so a misspelt name resolves (AECI-2495)', async () => {
+    const t = await seedCatalog();
+    const algoliaFetch = (async () => Response.json({ hits: [{ slug: 'zoho' }] })) as typeof fetch;
+    const env = {
+      ...ENV,
+      DB: t.db,
+      ALGOLIA_APP_ID: 'APPID123',
+      ALGOLIA_SEARCH_KEY: 'search-only-key',
+      ALGOLIA_PRODUCTS_INDEX: 'production_products',
+    };
+    const original = globalThis.fetch;
+    globalThis.fetch = algoliaFetch;
+    try {
+      const res = await app.request(
+        '/stack/resolve',
+        { method: 'POST', headers: AUTH, body: JSON.stringify({ names: ['Zohoo'] }) },
+        env as unknown as Env,
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as StackResolution;
+      expect(body.stack).toEqual([{ slug: 'zoho', name: 'Zoho' }]);
+    } finally {
+      globalThis.fetch = original;
+    }
+    t.dispose();
+  });
+
   it.each([
     ['not JSON', 'names: Zoho'],
     ['an empty list', JSON.stringify({ names: [] })],
