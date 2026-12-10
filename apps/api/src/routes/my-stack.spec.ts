@@ -14,10 +14,19 @@ import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { auditLog, products, profiles, stackGroups, stackItems } from '../db/schema';
+import {
+  auditLog,
+  productVendors,
+  products,
+  profiles,
+  stackGroups,
+  stackItems,
+  vendors,
+} from '../db/schema';
 import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
+import { isStackLimitAbort, stackGroupDuplicateSentinel } from '../lib/my-stack';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import {
@@ -159,10 +168,40 @@ describe('GET /api/account/stack', () => {
       name: 'Gone Tool',
       slug: null,
       logo_url: null,
+      vendor_name: null,
       listed: false,
     });
     expect(stack.items[0]!.product.listed).toBe(true);
     expect(stack.items[0]!.product.slug).toBe('bluebeam');
+  });
+
+  it("names each listed product's primary vendor, and no hidden company (AECI-2501)", async () => {
+    const V1 = u(70);
+    const V2 = u(71);
+    const V3 = u(72);
+    await t.db.insert(vendors).values([
+      { id: V1, slug: 'bluebeam-inc', companyName: 'Bluebeam' },
+      { id: V2, slug: 'nemetschek', companyName: 'Nemetschek' },
+      { id: V3, slug: 'gone-co', companyName: 'Gone Co', hiddenAt: '2026-12-01T00:00:00.000Z' },
+    ]);
+    await t.db.insert(productVendors).values([
+      // P1 has a primary and a secondary link: the primary is named.
+      { productId: P1, vendorId: V2, isPrimary: false },
+      { productId: P1, vendorId: V1, isPrimary: true },
+      // P2's only company is hidden: no name.
+      { productId: P2, vendorId: V3, isPrimary: true },
+      // A product that left the catalog names no vendor.
+      { productId: HIDDEN, vendorId: V1, isPrimary: true },
+    ]);
+    await addItem(P1);
+    await addItem(P2);
+    await t.db.insert(stackItems).values({ id: u(51), profileId: ME, productId: HIDDEN });
+    const stack = await stackOf(await call('GET', '/api/account/stack'));
+    expect(stack.items.map((i) => [i.product.name, i.product.vendor_name])).toEqual([
+      ['AutoCAD', null],
+      ['bluebeam Revu', 'Bluebeam'],
+      ['Gone Tool', null],
+    ]);
   });
 
   it("never shows another account's list", async () => {
@@ -334,6 +373,61 @@ describe('groups', () => {
     expect(
       (await call('PATCH', `/api/account/stack/groups/${a}`, { label: 'x' }, OTHER)).status,
     ).toBe(404);
+  });
+
+  it('refuses a duplicate label on create, ignoring case and spaces (AECI-2501)', async () => {
+    await addGroup('Field tools');
+    const auditBefore = (await t.db.select().from(auditLog)).length;
+    for (const label of ['field TOOLS', '  Field tools  ']) {
+      const res = await call('POST', '/api/account/stack/groups', { label });
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as { error: { code: string; field?: string } };
+      expect(body.error.code).toBe('STACK_GROUP_DUPLICATE');
+      expect(body.error.field).toBe('label');
+      // The answer carries no label (§5).
+      expect(JSON.stringify(body)).not.toMatch(/field tools/i);
+    }
+    expect(await t.db.select().from(stackGroups)).toHaveLength(1);
+    expect(await t.db.select().from(auditLog)).toHaveLength(auditBefore);
+    // Another account may use the same name.
+    expect(
+      (await call('POST', '/api/account/stack/groups', { label: 'Field tools' }, OTHER)).status,
+    ).toBe(201);
+  });
+
+  it('refuses a rename to another group’s name, but allows a case change of its own', async () => {
+    const a = await addGroup('Field tools');
+    const b = await addGroup('Estimating');
+    const dup = await call('PATCH', `/api/account/stack/groups/${b}`, { label: 'FIELD tools' });
+    expect(dup.status).toBe(409);
+    expect(((await dup.json()) as { error: { code: string } }).error.code).toBe(
+      'STACK_GROUP_DUPLICATE',
+    );
+    const own = await call('PATCH', `/api/account/stack/groups/${a}`, { label: 'Field Tools' });
+    expect(own.status).toBe(200);
+    expect((await stackOf(own)).groups.map((g) => g.label)).toEqual(['Field Tools', 'Estimating']);
+    expect(
+      (await t.db.select().from(auditLog)).filter((r) => r.action === 'stack.group_renamed'),
+    ).toHaveLength(1);
+  });
+
+  it('the duplicate sentinel rolls back a batch that a racing write would duplicate', async () => {
+    // A racing create already landed "Field tools" after this request's own read.
+    await t.db.insert(stackGroups).values({ profileId: ME, label: 'Field tools', position: 0 });
+    const { db } = t.factory(TEST_ENV);
+    await expect(
+      db.batch([
+        db.insert(stackGroups).values({ profileId: ME, label: 'field tools', position: 1 }),
+        stackGroupDuplicateSentinel(db, ME, 'field tools'),
+      ] as never),
+    ).rejects.toSatisfy(isStackLimitAbort);
+    expect(await t.db.select().from(stackGroups)).toHaveLength(1);
+    // A different name passes the same sentinel.
+    await db.batch([
+      db.insert(stackGroups).values({ profileId: ME, label: 'Estimating', position: 1 }),
+      stackGroupDuplicateSentinel(db, ME, 'Estimating'),
+    ] as never);
+    expect(await t.db.select().from(stackGroups)).toHaveLength(2);
   });
 
   it('deletes a group and keeps its products in no group, without doubling', async () => {
