@@ -125,8 +125,10 @@
       @if (empty() && !undo()) {
       <!-- ── Empty (mock-up 3a) ──────────────────────────────────────────── -->
       <aec-empty-state data-testid="stack-empty">
-        <h2 class="text-t-20 text-(--text-primary)" i18n="@@myStack.empty.heading">
-          Add the software your firm uses.
+        <h2 class="text-(--text-primary)">
+          <span class="text-t-20" i18n="@@myStack.empty.heading">
+            Add the software your firm uses.
+          </span>
         </h2>
         <p class="mt-2 max-w-prose leading-relaxed" i18n="@@myStack.empty.body">
           Then turn on Works with my stack on any products page to see what connects to it.
