@@ -1771,12 +1771,13 @@ create index review_updates_review_status_published_idx on review_updates(review
   (`STAGE_2_PAID_TIERS_SPEC.md` §3.2 assertion 6).
 
 
-### 7.5 `stack_groups` and `stack_items` (AECI-2216, migration `0151_my_stack`)
+### 7.5 `stack_groups` and `stack_items` (AECI-2216, migrations `0151_my_stack` and `0152_stack_items_profile_idx`)
 
 "My stack": a signed-in reader's private list of the catalog products their firm uses, in
 optional groups with a free-text label. Contract: `docs/MY_STACK_SPEC.md` §3 to §6, §11.
 Routes: `API_CONTRACTS.md` §6.8a. The migration is purely additive: two `CREATE TABLE`s, their
-indexes, and two plain `ADD COLUMN`s on `profiles` (§7.1). No table is rebuilt.
+indexes, and two plain `ADD COLUMN`s on `profiles` (§7.1). No table is rebuilt. `0152` (AECI-2468) is
+one `CREATE INDEX` and nothing else.
 
 ```sql
 create table stack_groups (
@@ -1804,6 +1805,9 @@ create unique index stack_items_profile_product_nogroup_uq
   on stack_items(profile_id, product_id) where group_id is null;
 create index stack_items_group_idx on stack_items(group_id) where group_id is not null;
 create index stack_items_product_idx on stack_items(product_id);
+-- 0152 (AECI-2468). The plain index for every read by account. Both unique indexes
+-- above are partial, so neither can serve `where profile_id = ?` on its own.
+create index stack_items_profile_group_idx on stack_items(profile_id, group_id);
 ```
 
 - **Only the owner reads a row.** No admin page, admin endpoint, export, data-quality check or
@@ -1812,8 +1816,14 @@ create index stack_items_product_idx on stack_items(product_id);
   (`lib/ranking-firewall.spec.ts`).
 - **A product can sit in several groups, and once in "no group".** The vendor total (step C)
   counts an account once per product.
-- **A product that leaves the catalog keeps its row.** It reads as "No longer listed"
-  (`stackListedOn`: hidden, or not promoted). A product deleted outright cascades its rows away.
+- **A hidden product keeps its row.** It reads as "No longer listed" (`stackListedOn`: hidden, or
+  not promoted). A retracted product is deleted outright, and its item rows cascade away with it
+  (`lib/retract-product.ts`, `MY_STACK_SPEC.md` §3).
+- **Reads by account use `stack_items_profile_group_idx`.** The list read, the item cap, the match
+  subquery, the employer script's count and the erasure delete all filter on `profile_id`. Before
+  `0152` each one scanned the table. `lib/my-stack-plan.spec.ts` pins the query plans.
+- **Never copied between tiers.** The data tool clears both tables on the destination and never
+  reloads them (`NEVER_COPY_TABLES` in `apps/datatool/src/copy.ts`, `MY_STACK_SPEC.md` §4 rule 2).
 - **Deleting a group keeps its products.** The route moves them to "no group" first. The
   `group_id` cascade is a backstop only.
 - **Caps: 200 items and 20 groups per account,** in the routes, held against races by a batch

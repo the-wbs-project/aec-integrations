@@ -22,8 +22,16 @@
  *     the number of accounts the dry run listed. Production needs `--allow-production`.
  *   - `--replay-since` is read-only. It prints the ids to replay, one per line.
  *
+ *   - `--domain` on a remote tier (any `--env`) reads SUPABASE_URL and
+ *     SUPABASE_SERVICE_ROLE_KEY from the shell environment only. `.dev.vars` names the
+ *     local sign-in project, so it is refused there. `--local` keeps the fallback.
+ *   - The run prints the sign-in project's host before the plan.
+ *   - A `--domain` that matches no sign-in account exits 1. It is never "nothing to do":
+ *     the usual cause is the wrong sign-in project.
+ *   - A free mailbox domain (`packages/shared/src/free-email-domains.ts`) is refused.
+ *
  * USAGE (from the repo root; remote needs CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID;
- * `--domain` needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY, else `.dev.vars`):
+ * `--domain` needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY in the shell):
  *   pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --domain acme.com
  *   pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --ids <id>,<id>
  *   pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --domain acme.com \
@@ -31,7 +39,8 @@
  *   pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --replay-since 2026-12-01T00:00:00Z
  *   pnpm --filter @aeci/api ops:stack-employer-delete -- --local --ids <id>
  *
- * Exit codes: 0 done · 1 a read or write failed, or a guard refused · 2 usage.
+ * Exit codes: 0 done · 1 a read or write failed, a guard refused, or `--domain` matched
+ * no sign-in account · 2 usage.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -52,8 +61,10 @@ import {
   parseIdsFile,
   renderStatementsSql,
   replayIdsQuery,
+  resolveSignInProject,
   stackCountsQuery,
   type EmployerDeletionArgs,
+  type SignInProject,
 } from '../src/lib/stack-employer-deletion';
 import { listAllAuthUserRecords } from '../src/lib/supabase-admin';
 import { isEntryPoint } from '../../../scripts/lib/is-entry-point.mjs';
@@ -120,7 +131,8 @@ export interface Io {
   error: (line: string) => void;
   readFile: (path: string) => string;
   listAuthRecords: (env: Env) => ReturnType<typeof listAllAuthUserRecords>;
-  supabaseEnv: () => Env;
+  /** The sign-in project for a `--domain` lookup. `remote` is true for any `--env`. */
+  signInProject: (remote: boolean) => SignInProject;
 }
 
 const defaultIo: Io = {
@@ -129,12 +141,7 @@ const defaultIo: Io = {
   error: (line) => console.error(line),
   readFile: (path) => readFileSync(path, 'utf8'),
   listAuthRecords: listAllAuthUserRecords,
-  supabaseEnv: () =>
-    ({
-      SUPABASE_URL: process.env.SUPABASE_URL || readDevVar('SUPABASE_URL'),
-      SUPABASE_SERVICE_ROLE_KEY:
-        process.env.SUPABASE_SERVICE_ROLE_KEY || readDevVar('SUPABASE_SERVICE_ROLE_KEY'),
-    }) as Env,
+  signInProject: (remote) => resolveSignInProject(remote, process.env, readDevVar),
 };
 
 export async function main(argv: string[], io: Io = defaultIo): Promise<number> {
@@ -176,7 +183,16 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
     ids = file.ids;
   }
   if (args.domains.length > 0) {
-    const lookup = await io.listAuthRecords(io.supabaseEnv());
+    const project = io.signInProject(target.remote);
+    if (!project.ok) {
+      io.error(project.error);
+      return 1;
+    }
+    io.log(`Sign-in project: ${project.host}`);
+    const lookup = await io.listAuthRecords({
+      SUPABASE_URL: project.url,
+      SUPABASE_SERVICE_ROLE_KEY: project.serviceRoleKey,
+    } as Env);
     if (!lookup.available) {
       io.error(
         `Could not list sign-in accounts (${lookup.reason}). Check SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.`,
@@ -186,6 +202,13 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
     ids = accountIdsAtDomains(lookup.records, args.domains);
     basis = 'domain';
     io.log(`Sign-in accounts at ${args.domains.join(', ')}: ${ids.length}.`);
+    if (ids.length === 0) {
+      io.error(
+        `No sign-in account is at ${args.domains.join(', ')} in the sign-in project ${project.host}. ` +
+          `Check that SUPABASE_URL names the sign-in project of ${target.label}, and that the domain is spelled as the employer's addresses are. Nothing deleted.`,
+      );
+      return 1;
+    }
   }
   if (ids.length === 0) {
     io.log('No accounts to delete. Nothing to do.');

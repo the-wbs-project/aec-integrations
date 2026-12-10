@@ -572,8 +572,12 @@ prints a product, a group name or an email address (§4.2).
 4. **Check for a legal hold.** Open `/admin/legal` and read **Litigation holds**. If a hold names
    one of these people or the employer, tell Chris before step 6.
 5. **Dry run.** Remote runs need `CLOUDFLARE_API_TOKEN` (Account, D1, Edit) and
-   `CLOUDFLARE_ACCOUNT_ID`. `--domain` also needs `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Set
-   `DOMAIN` to the verified domain and run this from the repo root:
+   `CLOUDFLARE_ACCOUNT_ID` in your shell. `--domain` also needs `SUPABASE_URL` and
+   `SUPABASE_SERVICE_ROLE_KEY` in your shell, set to the production sign-in project. With `--env`
+   the script does not read `apps/api/.dev.vars` for these two. That file names the local sign-in
+   project, where the employer's domain matches nobody. If either is missing the run stops with
+   exit code 1 and reads nothing. Set `DOMAIN` to the verified domain and run this from the repo
+   root:
 
 ```bash
 pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --domain "$DOMAIN"
@@ -582,6 +586,22 @@ pnpm --filter @aeci/api ops:stack-employer-delete -- --env production --domain "
    For named people, use `--ids-file` with the file from step 3 in place of `--domain`. Both can run,
    one after the other. The run lists one line per account with its item and group counts, then the
    total. It writes nothing.
+
+   **Read the `Sign-in project:` line first.** A `--domain` run prints the host of the sign-in
+   project it read, before the plan. Check it is the production project. The host is the one in
+   Supabase under Project Settings, API, Project URL.
+
+   **A domain that matches no account is a failure, not a clean result.** The run prints
+   `No sign-in account is at` the domain, exits with code 1 and deletes nothing. It never prints
+   "Nothing to do" for a domain. Check the `Sign-in project:` host, then the spelling of the domain
+   against the employer's own addresses. A subdomain needs its own `--domain`. If both are right, no
+   account signs in at that domain. Record that on the issue, skip steps 6 and 7, and send the
+   reply in step 8.
+
+   **A free mailbox domain is refused.** `--domain gmail.com`, or any domain in
+   `packages/shared/src/free-email-domains.ts`, stops with a usage error and exit code 2. No
+   employer owns one, and it would name every reader who signs in with a personal address. A notice
+   that names staff by personal address is a named-people notice: use `--ids-file`.
 
 6. **Apply, within 10 business days of verification.** Set `COUNT` to the number of accounts the dry
    run listed and `ISSUE` to the Linear issue id:

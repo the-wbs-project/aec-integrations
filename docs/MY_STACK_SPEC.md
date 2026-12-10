@@ -62,14 +62,23 @@ migration that recreates a table here.
 | Table | Step | Columns |
 |---|---|---|
 | `stack_groups` | A | `id`, `profile_id`, `label` (text, 1 to 40 characters, trimmed), `position`, `created_at`, `updated_at` |
-| `stack_items` | A | `id`, `profile_id`, `product_id`, `group_id` (null means "no group"), `added_at`. Unique on (`profile_id`, `product_id`, `group_id`) |
+| `stack_items` | A | `id`, `profile_id`, `product_id`, `group_id` (null means "no group"), `added_at`. Unique on (`profile_id`, `product_id`, `group_id`). A plain index on (`profile_id`, `group_id`) serves every read by account (AECI-2468) |
 | `profiles.stack_excluded_from_totals` | A | Integer boolean, default `0`. `1` leaves the list out of every vendor total (§10) |
 | `profiles.stack_notice_seen_at` | A | When the first-save notice was shown (§6). Null until then |
 | `stack_email_consents` | D | §8 |
 | `stack_usage_snapshots` | C | `product_id`, `period` (`YYYY-MM`), `band` (text from §10.3, or null below the floor), `computed_at`. Primary key (`product_id`, `period`). Holds no account id and no exact count |
 
-A product the reader saved can later leave the catalog. The item row stays, the list shows it as "No
-longer listed", and it counts toward nothing. A product deleted outright cascades its item rows away.
+A product the reader saved can later leave the catalog, in one of two ways (corrected by AECI-2468).
+
+- **Hidden.** AECi hides the product and the product row stays. The item row stays too. The list shows it
+  as "No longer listed", and it counts toward no match and no total (`stackListedOn`). It reads as listed
+  again if the product is unhidden.
+- **Retracted.** A retraction deletes the product row (`apps/api/src/lib/retract-product.ts`). The item
+  rows cascade away with it, through `stack_items.product_id`. The reader's list simply no longer holds
+  the product. Nothing shows as "No longer listed", and nothing records that the item was there.
+
+Only a hidden product ever shows as "No longer listed". The retraction plan never names or counts the
+item rows it removes, because no ops path may read list rows (§4 rule 2).
 
 Caps: 200 items and 20 groups per account. They stop abuse and bound the match query. A write over a cap
 returns `422 STACK_LIMIT`.
@@ -84,6 +93,14 @@ These rules are the "real access controls".
    account's list. `docs/AUTH_AND_RLS.md` §4 is the guard model.
 2. **No operator surface.** No admin page, admin endpoint, export, data-quality check or ops script reads
    list rows or labels. Admin reports may show counts of lists and items, never their contents.
+   **A copy between tiers never carries a list (AECI-2468).** The data tool (`apps/datatool`) copies the
+   database from one tier to another. It never loads `stack_items` or `stack_groups`. It clears the
+   destination's rows and leaves both tables empty, and no option turns that off (`NEVER_COPY_TABLES` in
+   `apps/datatool/src/copy.ts`). A copy on staging or demo would outlive the owner's account deletion and
+   an employer's notice (§11). Every later `stack_*` table that holds per-reader data joins that list.
+   `stack_email_consents` (step D) will. `stack_usage_snapshots` (step C) holds no account id, so it is
+   copied with the catalog. A test in `apps/datatool/src/copy.spec.ts` fails until a new `stack_*` table
+   is put on one list or the other.
 3. **Audit rows record the change, not the contents.** Each write is domain state, so it emits an
    `audit_log` row in the same `db.batch` (`apps/api/src/lib/audit.ts`). The row's action says what kind of
    change it was, for example `stack.item_added`. It holds no product id, no group id and no label. This
@@ -223,6 +240,12 @@ Qualifying changes in v1:
 - a published integration of a listed product retired;
 - a listed product leaving the catalog.
 
+**The third change needs its trigger before the retraction cascade (AECI-2468).** A retraction deletes
+the product row, and the reader's item rows cascade away in the same statement (§3). After it, nothing
+says which readers had saved the product. So step D must capture who to tell before the delete runs. A
+hidden product keeps its item rows, so that case can be read afterwards. Step D's build issue owns the
+design. Anything it stores per reader is per-reader data, so the copy rule in §4 rule 2 applies to it.
+
 The email names products and integrations. It never names a group label. It never says how many other
 readers list a product. We write and send it. No vendor pays for it, picks its content or receives the
 reader's address (Q56).
@@ -319,7 +342,9 @@ complete: the lists, the totals they fed, caches and backups.
    employer's verified domain, or whose owner the employer names. The operator runs
    `pnpm --filter @aeci/api ops:stack-employer-delete` (`apps/api/scripts/stack-employer-delete.ts`,
    AECI-2220). It takes account ids or a domain, and prints account ids and counts only. It never
-   displays list contents.
+   displays list contents. Since AECI-2468 a domain run on a remote tier reads the sign-in project
+   from the shell environment only and prints its host. It fails when the domain matches no sign-in
+   account, and it refuses a free mailbox domain such as `gmail.com`.
 3. Recompute the current period's snapshot for every product those lists held, at once, outside the monthly
    cycle. This is the one exception to the monthly rule, and it only ever lowers a band.
 4. Purge any cache that holds a vendor performance response for those products.
@@ -356,7 +381,8 @@ all six documents. The vendor total is worded as something we "may" do, because 
 step C.
 
 The "Download my stack" line on `/docs/account/your-data` is a help page, not legal text. It ships with
-the download button in AECI-2218 (A4), because that page is live.
+AECI-2464 (A7), the issue that switches My stack on in demo and production. The download button itself
+shipped in AECI-2218 (A4) behind the off switch, with no help text (corrected by AECI-2468).
 
 Text added before the first effective date is part of the first version and owes no 30-day notice (Q60).
 Text added after it is a material change and needs the notice and the `legal-account-change` email.

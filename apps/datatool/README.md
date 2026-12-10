@@ -7,7 +7,8 @@ three D1 environments (`staging` / `demo` / `production` — one per deploy tier
 
 1. **Copy data env→env** — a **full clone** in **replace/mirror** mode: the
    destination becomes an exact copy of the source, table for table. By default the
-   four log tables are emptied instead of copied (below). The
+   four log tables are emptied instead of copied (below). Saved software lists are
+   never copied, whatever the options (below). The
    destination is `staging` or `demo`. Production can be the source, never the
    destination (AECI-1946).
 2. **Seed reviews** — generate ~150–200 deterministic anonymous reviews against
@@ -57,6 +58,20 @@ that tier's own SSR Worker consumes.
   `skipLogTables: false` to copy them as before. `page_view_product_daily` is not a
   log table here: the home page's Most viewed and trending reads use it, so it is
   copied. Nor is `promote_jobs` (below).
+- **Saved software lists are never copied, and no option changes that** (AECI-2468,
+  `docs/MY_STACK_SPEC.md` §4 rule 2). `NEVER_COPY_TABLES` in `copy.ts` lists
+  `stack_items` and `stack_groups`, a reader's private "My stack" list and its group
+  names. The destination's rows are cleared and not reloaded, so both tables end
+  empty. A copy on another tier would outlive the owner's account deletion and an
+  employer's deletion notice. `skipLogTables: false` does not bring them back, and
+  `copyExecute` checks the list again, so an edited plan cannot load them either. The
+  source is asked for a row count only. Both tables always appear in `skippedTables`,
+  and the dry run also returns the list as `neverCopiedTables`. Nothing outside the
+  list references either table, so the empty tables leave every FK valid.
+  **Adding a `stack_*` table:** put it in `NEVER_COPY_TABLES` when it holds per-reader
+  data, or in `STACK_TABLES_WITHOUT_ACCOUNT_DATA` when it holds none
+  (`stack_usage_snapshots` has no account id). `copy.spec.ts` fails until it is on
+  one of the two.
 - **Cross-env auth coherence (post-ADR 0017).** A full clone copies `profiles` /
   `reviews` etc. whose ids reference Supabase `auth.users`. Per
   [ADR 0017](../../docs/adr/0017-single-supabase-auth-project-across-environments.md)
@@ -256,7 +271,7 @@ Access cookie. curl sends no `Origin`, so the commands below pass as written.
 
 | Route | Body | Notes |
 |---|---|---|
-| `/api/copy` | `{ source, dest, dryRun?, skipLogTables?, confirmName?, refresh? }` | `dest` is `staging` or `demo`; `dest:"production"` ⇒ **400 `PRODUCTION_WRITE_REFUSED`**, dry run included. `dryRun` defaults **true** (per-table count diff + `skippedTables` + `estimatedQueries` / `queryBudget`). `skipLogTables` defaults **true** (log tables cleared, not reloaded); a non-boolean ⇒ **400 `BAD_REQUEST`**. Over budget ⇒ **400 `COPY_TOO_LARGE`**, nothing written. Execute needs `confirmName === "aeci-app-<dest>"`. |
+| `/api/copy` | `{ source, dest, dryRun?, skipLogTables?, confirmName?, refresh? }` | `dest` is `staging` or `demo`; `dest:"production"` ⇒ **400 `PRODUCTION_WRITE_REFUSED`**, dry run included. `dryRun` defaults **true** (per-table count diff + `skippedTables` + `neverCopiedTables` + `estimatedQueries` / `queryBudget`). `skipLogTables` defaults **true** (log tables cleared, not reloaded); a non-boolean ⇒ **400 `BAD_REQUEST`**. `stack_items` and `stack_groups` are cleared and never reloaded, whatever the body says. Over budget ⇒ **400 `COPY_TOO_LARGE`**, nothing written. Execute needs `confirmName === "aeci-app-<dest>"`. |
 | `/api/seed` | `{ target, action:"apply"\|"teardown", seed?, dryRun?, confirmName?, prodConfirm?, refresh? }` | `seed` default `24301` (`0x5eed`). `apply` on `production` ⇒ **400 `PRODUCTION_WRITE_REFUSED`**. `teardown` on `production` needs `prodConfirm:true`, and the UI does not offer it (use curl). |
 | `/api/reindex` | `{ target, entities?, purge? }` | Rebuild search from current D1 (no DB write). |
 | `/api/prune-integrations` | `{ target, ids, dryRun?, confirmName?, prodConfirm?, refresh? }` | `ids` = a JSON array **or** a pasted blob (newline/comma separated); non-UUIDs throw rather than being dropped, max 500. `dryRun` defaults **true**. Returns `footprint`, `guards`, `blocked`, `affectedSlugs`, and `rollbackSql`. A tripped guard ⇒ **409 `GUARD_TRIPPED`**; a vendor-held id ⇒ **409 `VENDOR_HELD`**, not overridable (AECI-1005); same confirm rules as above. |

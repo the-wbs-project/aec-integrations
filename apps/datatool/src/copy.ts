@@ -20,6 +20,11 @@
  * about three quarters of the query budget. No other table references a log table,
  * so a cleared, empty log table leaves every FK valid.
  *
+ * Saved software lists (`NEVER_COPY_TABLES`) are never copied, and no option changes
+ * that (AECI-2468, `docs/MY_STACK_SPEC.md` §4 rule 2). The destination's rows are
+ * cleared and not reloaded, like a skipped log table. A copy on another tier would
+ * outlive the owner's account deletion and an employer's deletion notice.
+ *
  * Two Worker limits shape the reload, and both bit production → demo in 2026-10
  * once the analytics tables passed ~300k rows:
  *   - Memory (128 MB). Rows are streamed: read one page, write it, drop it. Page
@@ -69,8 +74,33 @@ export const LOG_TABLES: readonly string[] = [
   'job_runs',
 ];
 
+/**
+ * Per-reader saved software lists ("My stack"): cleared on the destination and NEVER
+ * reloaded. No option, request field or plan can turn this off (AECI-2468,
+ * `docs/MY_STACK_SPEC.md` §4 rule 2). A copy on another tier would survive the owner's
+ * account deletion and an employer's notice (§11), and it would put list contents and
+ * group labels in front of whoever can read that tier.
+ *
+ * `stack_items` references `stack_groups`, and both reference `profiles`. Nothing
+ * outside the list references either, so the emptied tables leave every FK valid.
+ * `copy.spec.ts` fails when a `stack_*` table in `apps/api/src/db/schema.ts` is in
+ * neither this list nor {@link STACK_TABLES_WITHOUT_ACCOUNT_DATA}.
+ */
+export const NEVER_COPY_TABLES: readonly string[] = ['stack_items', 'stack_groups'];
+
+/**
+ * `stack_*` tables that are safe to copy because they hold no account data. Adding a
+ * name here is a privacy decision: the table must have no `profile_id` and no column
+ * that names or describes one reader. `stack_usage_snapshots` (epic C, not built yet)
+ * is a product id, a month and a band, with no account id and no exact count
+ * (`docs/MY_STACK_SPEC.md` §3), so it travels with the catalog. A table that keys to a
+ * reader, `stack_email_consents` for one, belongs in {@link NEVER_COPY_TABLES}.
+ */
+export const STACK_TABLES_WITHOUT_ACCOUNT_DATA: readonly string[] = ['stack_usage_snapshots'];
+
 export interface CopyOptions {
-  /** Clear the `LOG_TABLES` on the destination but do not reload them. Default true. */
+  /** Clear the `LOG_TABLES` on the destination but do not reload them. Default true.
+   * It has no effect on `NEVER_COPY_TABLES`, which are never reloaded. */
   skipLogTables?: boolean;
 }
 
@@ -216,8 +246,9 @@ async function measure(
   const names = schema.insertOrder;
   const statements = names.map((name) => {
     const cols = schema.tablesByName.get(name)!.columns;
+    // A never-copied table is counted, never sized: sizing reads every column.
     const bytes =
-      withBytes && cols.length
+      withBytes && cols.length && !NEVER_COPY_TABLES.includes(name)
         ? `coalesce(sum(${cols.map((c) => `coalesce(length("${c}"),0)`).join('+')}),0)`
         : '0';
     return db.prepare(`SELECT count(*) AS n, ${bytes} AS bytes FROM "${name}"`);
@@ -263,7 +294,8 @@ async function* readPages(db: D1Database, table: string, pageSize: number): Asyn
 
 /** Preflight + per-table count diff + query estimate. Default path of
  * `POST /api/copy` (no writes). Skipped tables stay in the count diff, marked
- * `skipped`, and add nothing to the estimate. */
+ * `skipped`, and add nothing to the estimate. `NEVER_COPY_TABLES` are skipped
+ * whatever the options say. */
 export async function copyDryRun(
   source: D1Database,
   dest: D1Database,
@@ -284,7 +316,7 @@ export async function copyDryRun(
     const src = sourceSizes.get(table)!;
     const count = { table, sourceRows: src.rows, destRows: destSizes.get(table)!.rows };
     const sized = sizeTable(sourceSchema.tablesByName.get(table)!, count, src.bytes);
-    const skip = skipLogTables && LOG_TABLES.includes(table);
+    const skip = NEVER_COPY_TABLES.includes(table) || (skipLogTables && LOG_TABLES.includes(table));
     const plan = skip ? { ...sized, skipped: true, queries: 0 } : sized;
     if (skip) skippedTables.push(table);
     tables.push(plan);
@@ -387,7 +419,8 @@ export async function copyExecute(
 
   for (const sizing of plan.tables) {
     const table = schema.tablesByName.get(sizing.table)!;
-    if (sizing.skipped) {
+    // The never-copy check is repeated here so a hand-built plan cannot load a list.
+    if (sizing.skipped || NEVER_COPY_TABLES.includes(table.name)) {
       perTable[table.name] = 0;
       continue;
     }

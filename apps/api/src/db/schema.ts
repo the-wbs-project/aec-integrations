@@ -5529,6 +5529,11 @@ export const stackItems = sqliteTable(
       .on(t.groupId)
       .where(sql`"group_id" IS NOT NULL`),
     index('stack_items_product_idx').on(t.productId),
+    // The plain index for every read by account (AECI-2468). Both unique indexes are
+    // partial, so SQLite cannot use either for `WHERE profile_id = ?` alone, and the
+    // list read, the caps and the erasure deletes scanned the table.
+    // `my-stack-plan.spec.ts` pins the plans.
+    index('stack_items_profile_group_idx').on(t.profileId, t.groupId),
   ],
 );
 
