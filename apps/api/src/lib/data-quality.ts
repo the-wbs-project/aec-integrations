@@ -1904,8 +1904,9 @@ export const LEGAL_UNPUBLISHED_WARN_DAYS = 30;
  * agreement or (AECI-1637) Terms of Service or Privacy Policy version whose effective moment is 30 days away or less, or already past, and
  * that has no `legal_versions` row. Unpublished, it never becomes the version in force
  * (`legalAgreementVersionInForce`), so the page keeps "takes effect on <date>" past the
- * date, and the 30-day notice can no longer be given in time. Publish it, or move the
- * date. `warn`: nothing false is stamped, and a seeded database has no upcoming entry, so
+ * date, and for a later version the 30-day notice can no longer be given in time. Publish
+ * it, or move the date. A document's first version (AECI-2478) may still be published up
+ * to its moment: it needs only a future date. `warn`: nothing false is stamped, and a seeded database has no upcoming entry, so
  * it is clean. Reads nothing while no entry is in the window.
  */
 export async function checkLegalAgreementUnpublished(

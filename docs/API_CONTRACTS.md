@@ -411,7 +411,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `LEGAL_PUBLISH_DISABLED` | 409 | `POST /api/admin/legal-versions` (AECI-1688) and its `/:id/notice` re-send (AECI-1620) on a tier whose `LEGAL_PUBLISH_ENABLED` var is not `"true"`: demo and production until every issue on the legal gate list has shipped and the release that sets the first effective date turns them on (AECI-1677). Checked first, before the body. Nothing is written |
 | `LEGAL_VERSION_NOT_UPCOMING` | 422 | `POST /api/admin/legal-versions` (AECI-1688) when the `version` is not the document's entry in `LEGAL_AGREEMENT_UPCOMING_VERSIONS`. `field: 'version'`. Nothing is written |
 | `LEGAL_VERSION_EXISTS` | 409 | `POST /api/admin/legal-versions` (AECI-1688) when a `legal_versions` row exists for that document and version. Also the loser of two publishes racing on the unique index `legal_versions_document_version_key`: the batch rolls back and answers this, never a `500`. `field: 'version'` |
-| `LEGAL_NOTICE_WINDOW` | 422 | `POST /api/admin/legal-versions` (AECI-1688) when the version takes effect (12:00 UTC of its `effectiveOn` day) less than 30 days from now. A Vendor Terms version with an `expedited_reason` (`law` or `error`) only has to be in the future. `field: 'version'`. `details.reason` is `passed` (the moment is not in the future: move the date, an expedited reason does not help) or `too_soon` (inside 30 days: move the date, or expedite a Vendor Terms change). Nothing is written |
+| `LEGAL_NOTICE_WINDOW` | 422 | `POST /api/admin/legal-versions` (AECI-1688) when the version takes effect (12:00 UTC of its `effectiveOn` day) less than 30 days from now. Two kinds of version only have to be in the future: a document's first version (AECI-2478, ruling 97, `legalPublishIsFirstVersion`), and a later Vendor Terms or policy version with an `expedited_reason` (`law` or `error`). `field: 'version'`. `details.reason` is `passed` (the moment is not in the future: move the date, an expedited reason does not help) or `too_soon` (inside 30 days: move the date, or expedite a Vendor Terms or policy change). A first version is never `too_soon`. Nothing is written |
 | `LEGAL_PDF_MISSING` | 409 | `POST /api/admin/legal-versions` (AECI-1688) when the CI-built PDF at `legal/<slug>/v<version>.pdf` in `UPLOADS` is absent, does not start with `%PDF-`, is over 5 MB, or the bucket is unbound. `details` is `{ pdf_key, problem }`, `problem` one of `missing`, `not_pdf`, `too_large`, `unbound`. Run `legal-pdf.yml` first. Nothing is written |
 | `LEGAL_NOTICE_NOT_MATERIAL` | 409 | `POST /api/admin/legal-versions/:id/notice` (AECI-1620) for a version published as not material: it has no notice. Nothing is written |
 | `LEGAL_NOTICE_TOO_LATE` | 422 | `POST /api/admin/legal-versions/:id/notice` (AECI-1620) once the version's `effective_at` has passed: the email says the version has not taken effect yet. Nothing is written |
@@ -8223,6 +8223,7 @@ export const AdminLegalUpcomingEntrySchema = z.object({
   effective_on: z.string(),                  // YYYY-MM-DD, from the upcoming map
   effective_at: z.string(),                  // ISO, 12:00 UTC of effective_on
   current_version: z.string(),               // LEGAL_AGREEMENT_, LEGAL_READER_ or LEGAL_POLICY_CURRENT_VERSIONS[document]
+  first_version: z.boolean(),                // AECI-2478: publishing it publishes the document's first version, so it needs only a future moment
   published: LegalVersionSchema.nullable(),  // the row for exactly this version, or null
   // AECI-1620: the notice's ADDRESSES, each counted once by the outcome of its latest
   // `legal-terms-change` ledger row for this version (`duplicate` rows ignored), so an
@@ -8262,12 +8263,16 @@ export const PublishLegalVersionRequestSchema = z.object({
   material: z.boolean(),                     // no default; must be true for the two agreements (AECI-1977) and the two policies (AECI-1969); the page asks only for terms and privacy
   requires_acceptance: z.boolean(),          // no default; true needs material: true; refused for privacy and the two policies; must be true for managed_plan (AECI-2431); the page asks only for vendor_terms and terms
   summary: z.array(z.string().trim().min(1).max(300) /* one line, no \p{Cc}, \p{Cf}, U+2028, U+2029 */).min(1).max(10),
-  expedited_reason: z.enum(['law', 'error']).nullable().optional(), // Vendor Terms and, since AECI-1969, the two policies
+  expedited_reason: z.enum(['law', 'error']).nullable().optional(), // Vendor Terms and, since AECI-1969, the two policies; ignored on a first version (AECI-2478)
 }).strict();
 // 201: { legal_version: LegalVersion }
 // LegalVersion: id, document, version, effective_at, material, requires_acceptance, summary,
-//   expedited_reason, pdf_key, pdf_sha256, pdf_bytes, published_by, published_at,
+//   expedited_reason, short_window_reason, pdf_key, pdf_sha256, pdf_bytes, published_by, published_at,
 //   notice_enqueued_at, notice_vendor_count (both null in the 201: the fan-out runs after it)
+//
+// short_window_reason (AECI-2478): 'first_version' | null. 'first_version' when a document's
+// first version was published less than 30 days before its moment. Never set together with
+// expedited_reason. An unknown stored value reads as null.
 //
 // The two notice columns (AECI-1620), as the last publish or re-send left them:
 //   both null                          no fan-out recorded (not material, still queuing, or
@@ -8286,12 +8291,20 @@ MALFORMED_REQUEST`, and a schema miss (an extra field, a bad summary, `requires_
 without `material`, `requires_acceptance` on a Privacy Policy or policy version, `requires_acceptance: false` on a Managed Plan Agreement version (AECI-2431), `material: false` on anything but a Terms or Privacy version, an expedited reason on anything but the Vendor Terms and the two policies) is `400 VALIDATION_FAILED`.
 Then `422 LEGAL_VERSION_NOT_UPCOMING`, `409 LEGAL_VERSION_EXISTS`, `422 LEGAL_NOTICE_WINDOW` and
 `409 LEGAL_PDF_MISSING`, in that order. The window refusal carries `details.reason`: `passed` or
-`too_soon`, so the page gives the right advice. A bullet holding a control character (tab, CR,
+`too_soon`, so the page gives the right advice. **Since AECI-2478 (ruling 97, 2026-12-10) a
+document's first version needs only a future moment.** It is first when no `legal_versions` row
+of the document names another version, whatever its moment, and no committed version of it has
+an effective day in `LEGAL_AGREEMENT_EFFECTIVE_ON` or `LEGAL_READER_EFFECTIVE_ON`
+(`legalPublishIsFirstVersion`). The rows are read only when the window is short. A passed moment
+is still `passed`, and `too_soon` happens only for a later version. A first version never stores
+an expedited reason, even when the request sends one. It stores `short_window_reason =
+'first_version'` when the window was short, else NULL. The `legal_version.published` audit
+`afterState` carries the same field. A bullet holding a control character (tab, CR,
 LF), a format character (zero-width, bidi) or U+2028/U+2029 is a `400`. Summaries are stored and
 returned as unescaped plain text; every renderer escapes them. The 300 limit counts UTF-16 code
 units. The effective moment is `legalEffectiveAtMs(effectiveOn)`,
 12:00 UTC of the day, for the row and the 30-day check alike. An expedited reason is stored only
-when the window needed it, else NULL. The R2 key is built from the upcoming entry after the
+when the window needed it and the version is not a first version, else NULL. The R2 key is built from the upcoming entry after the
 upcoming check, never from the request. The PDF's size is checked on `head` before any download,
 and `pdf_sha256` and `pdf_bytes` describe the exact bytes read. Then ONE `db.batch`: the insert
 and the `legal_version.published` audit row. A unique-index race is the same `409
@@ -8309,7 +8322,7 @@ The 201 has already gone, so its body shows both columns null. Each company gets
 `notice_enqueued_at` over the consumer's expiry; the audit row then says `outcome_written: false`.
 
 **Reader documents (AECI-1637).** A `terms` or `privacy` publish follows the same checks, the
-same 30-day window and the same single batch, with no expedite. A material one fans out
+same 30-day window for a later version and the same single batch, with no expedite. A material one fans out
 through `fanOutReaderLegalNotice` instead: the audience is every unbanned account in the tier,
 one `{ kind: 'reader', legalVersionId, profileIds }` message per 25 accounts on the same
 `LEGAL_NOTICE_QUEUE`, `sendBatch()` in chunks of 100, and a `legal_notice_reader_deliveries`
@@ -8321,7 +8334,7 @@ skips `delivered` accounts, and its error copy says "accounts".
 
 **The two policies (AECI-1969, counsel Q68, ruling 54).** A `listing_accuracy` or
 `review_guidelines` publish follows the Vendor Terms path exactly: the same checks, the 30-day
-window with the same expedite, the same single batch, and the company fan-out
+window for a later version with the same expedite, the same single batch, and the company fan-out
 (`fanOutLegalNotice`) to the Vendor Terms audience, every company with an unbanned seat. The
 consumer emails every unbanned seat and the billing emails, keyed
 `legal-terms-change:{document}:{version}:{vendorId}:{hash}`, with the closing `vendor-policy`.

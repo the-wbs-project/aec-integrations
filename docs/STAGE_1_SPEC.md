@@ -2407,6 +2407,8 @@ Not pursued in Stage 1 — counsel-driven changes are expected to be infrequent 
 
 *Note 2026-11-19 (AECI-1969, counsel Q68, ruling 54): six documents are publishable now. The Listing Accuracy Policy and the Review Guidelines join on the Vendor Terms path: the same window and expedite, the company notice (`legal-terms-change`) to every claimed company, always material, never `requires_acceptance`, and the row-gated switch (§27.3).*
 
+*Note 2026-12-10 (AECI-2478, ruling 97): a document's first in-force version needs only an effective moment in the future, not 30 days. Counsel's Q60 answer says text in a first version is not a change, so no 30-day notice is owed. Every later version keeps the 30-day window and the expedite rules above. "First" is decided from data: no `legal_versions` row of the document names another version, and no committed version of it has an effective day (`legalPublishIsFirstVersion`). A first version is never expedited. When it takes effect less than 30 days after its publish, its row records `short_window_reason = 'first_version'`. It still sends the change notice (ruling 62).*
+
 ### 27.6 Accessibility statement
 
 **Built, not yet published.** `ACCESSIBILITY_STATEMENT_PUBLISHED` (`apps/web/src/app/accessibility/accessibility-published.ts`) is `false` until AECI-1687 runs the first real VoiceOver and NVDA pass. Until then the route, the footer link, the sitemap entry, the cache TTL and the cache tag are all off, and `/accessibility` is a 404. AECI-1687's last step sets the flag to `true`.

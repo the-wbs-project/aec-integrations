@@ -25,11 +25,13 @@ import {
   AdminLegalVersionsResponseSchema,
   ApiErrorCode,
   LEGAL_AGREEMENT_CURRENT_VERSIONS,
+  LEGAL_IN_FORCE_MAPS,
   LEGAL_PDF_MAX_BYTES,
   PublishLegalVersionResponseSchema,
   ResendLegalNoticeResponseSchema,
   type LegalAgreementDocument,
   type LegalAgreementUpcomingVersion,
+  type LegalInForceMaps,
 } from '@aeci/shared';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -85,6 +87,21 @@ const NEAR_DAY = '2026-11-22';
 type Upcoming = Partial<Record<LegalAgreementDocument, LegalAgreementUpcomingVersion>>;
 const VT_UPCOMING: Upcoming = { vendor_terms: { version: '1.4', effectiveOn: FAR_DAY } };
 
+/**
+ * AECI-2478: the committed maps with each agreement's and reader document's build version
+ * DATED, so its next version is a LATER version and keeps the 30-day window. With the real
+ * maps every document is still a draft, so every publish here would be a first version.
+ * The policies have no effective-day map: a later policy version needs an earlier row.
+ */
+const LATER: LegalInForceMaps = {
+  ...LEGAL_IN_FORCE_MAPS,
+  agreementEffectiveOn: {
+    vendor_terms: { '1.3': '2026-06-01' },
+    managed_plan: { '1.1': '2026-06-01' },
+  },
+  readerEffectiveOn: { terms: { '1.1': '2026-06-01' }, privacy: { '1.1': '2026-06-01' } },
+};
+
 let t: TestDb;
 let bucket: FakeR2Bucket;
 beforeEach(async () => {
@@ -95,7 +112,12 @@ beforeEach(async () => {
 });
 afterEach(() => t.dispose());
 
-function app(upcoming: Upcoming, factory: DbFactory = t.factory, now: Date | (() => Date) = NOW) {
+function app(
+  upcoming: Upcoming,
+  factory: DbFactory = t.factory,
+  now: Date | (() => Date) = NOW,
+  maps: LegalInForceMaps = LEGAL_IN_FORCE_MAPS,
+) {
   const a = new Hono<{ Bindings: Env; Variables: AuthzVariables }>();
   a.onError(errorHandler());
   a.use('*', async (c, next) => {
@@ -109,7 +131,7 @@ function app(upcoming: Upcoming, factory: DbFactory = t.factory, now: Date | (()
     });
     await next();
   });
-  const deps = { now: typeof now === 'function' ? now : () => now, upcoming };
+  const deps = { now: typeof now === 'function' ? now : () => now, upcoming, maps };
   a.get('/api/admin/legal-versions', createAdminLegalVersionsHandler(factory, deps));
   a.post('/api/admin/legal-versions', createPublishLegalVersionHandler(factory, deps));
   a.post('/api/admin/legal-versions/:id/notice', createResendLegalNoticeHandler(factory, deps));
@@ -151,11 +173,13 @@ async function post(
     env?: Partial<Record<string, unknown>>;
     factory?: DbFactory;
     now?: Date;
+    /** AECI-2478: `LATER` makes the version a later one, so the 30-day window applies. */
+    maps?: LegalInForceMaps;
   } = {},
 ) {
   const ctx = fakeExecutionContext();
   const { env, queue, legalQueue } = envWith(opts.env);
-  const res = await app(opts.upcoming ?? VT_UPCOMING, opts.factory, opts.now).request(
+  const res = await app(opts.upcoming ?? VT_UPCOMING, opts.factory, opts.now, opts.maps).request(
     '/api/admin/legal-versions',
     {
       method: 'POST',
@@ -275,7 +299,7 @@ describe('POST /api/admin/legal-versions: refusals, in order', () => {
   it('refuses a version inside the 30-day window (422 LEGAL_NOTICE_WINDOW, reason too_soon)', async () => {
     await putPdf();
     const near: Upcoming = { vendor_terms: { version: '1.4', effectiveOn: NEAR_DAY } };
-    const res = await post(body(), { upcoming: near });
+    const res = await post(body(), { upcoming: near, maps: LATER });
     await expectRefused(res, 422, ApiErrorCode.LEGAL_NOTICE_WINDOW);
     const out = (await res.json()) as { error: { message: string; details: { reason: string } } };
     expect(out.error.details.reason).toBe('too_soon');
@@ -306,11 +330,11 @@ describe('POST /api/admin/legal-versions: refusals, in order', () => {
     const edge: Upcoming = { vendor_terms: { version: '1.4', effectiveOn: '2026-12-12' } };
     // One millisecond later it is 30 days less 1 ms away: refused.
     await expectRefused(
-      await post(body(), { upcoming: edge, now: new Date(NOW.getTime() + 1) }),
+      await post(body(), { upcoming: edge, now: new Date(NOW.getTime() + 1), maps: LATER }),
       422,
       ApiErrorCode.LEGAL_NOTICE_WINDOW,
     );
-    const res = await post(body(), { upcoming: edge });
+    const res = await post(body(), { upcoming: edge, maps: LATER });
     expect(res.status).toBe(201);
     const [row] = await t.db.select().from(legalVersions);
     expect(new Date(row!.effectiveAt).toISOString()).toBe('2026-12-12T12:00:00.000Z');
@@ -319,7 +343,7 @@ describe('POST /api/admin/legal-versions: refusals, in order', () => {
   it('checks the window before the PDF (422 beats 409)', async () => {
     const near: Upcoming = { vendor_terms: { version: '1.4', effectiveOn: NEAR_DAY } };
     await expectRefused(
-      await post(body(), { upcoming: near }),
+      await post(body(), { upcoming: near, maps: LATER }),
       422,
       ApiErrorCode.LEGAL_NOTICE_WINDOW,
     );
@@ -329,22 +353,23 @@ describe('POST /api/admin/legal-versions: refusals, in order', () => {
     await putPdf();
     const past: Upcoming = { vendor_terms: { version: '1.4', effectiveOn: '2026-11-01' } };
     await expectRefused(
-      await post(body({ expedited_reason: 'law' }), { upcoming: past }),
+      await post(body({ expedited_reason: 'law' }), { upcoming: past, maps: LATER }),
       422,
       ApiErrorCode.LEGAL_NOTICE_WINDOW,
     );
     // Today at 12:00 UTC is NOW itself: not in the future.
     const today: Upcoming = { vendor_terms: { version: '1.4', effectiveOn: '2026-11-12' } };
     await expectRefused(
-      await post(body({ expedited_reason: 'error' }), { upcoming: today }),
+      await post(body({ expedited_reason: 'error' }), { upcoming: today, maps: LATER }),
       422,
       ApiErrorCode.LEGAL_NOTICE_WINDOW,
     );
     const near: Upcoming = { vendor_terms: { version: '1.4', effectiveOn: NEAR_DAY } };
-    const res = await post(body({ expedited_reason: 'law' }), { upcoming: near });
+    const res = await post(body({ expedited_reason: 'law' }), { upcoming: near, maps: LATER });
     expect(res.status).toBe(201);
     const [row] = await t.db.select().from(legalVersions);
     expect(row?.expeditedReason).toBe('law');
+    expect(row?.shortWindowReason).toBeNull();
   });
 
   it('records no expedited reason on a version that gave the full 30 days', async () => {
@@ -1016,6 +1041,7 @@ describe('the reader documents (AECI-1637)', () => {
     await expectRefused(expedited, 400, ApiErrorCode.VALIDATION_FAILED);
     const near = await post(body({ document: 'terms', version: '1.2' }), {
       upcoming: { terms: { version: '1.2', effectiveOn: NEAR_DAY } } as unknown as Upcoming,
+      maps: LATER,
     });
     await expectRefused(near, 422, ApiErrorCode.LEGAL_NOTICE_WINDOW);
   });
@@ -1160,22 +1186,34 @@ describe('the two policies (AECI-1969)', () => {
     await expectRefused(accept, 400, ApiErrorCode.VALIDATION_FAILED);
   });
 
-  it('applies the 30-day window, and lets an expedited policy change in sooner', async () => {
+  it('applies the 30-day window to a later policy version, and lets an expedited one in sooner', async () => {
     await putPdf(PDF, KEYS.review_guidelines);
+    // AECI-2478: a policy has no effective-day map, so an earlier published row is what
+    // makes 1.2 a later version.
+    await putPdf(PDF, 'legal/review-guidelines/v1.1.pdf');
+    const first = await post(body({ document: 'review_guidelines', version: '1.1' }), {
+      upcoming: {
+        review_guidelines: { version: '1.1', effectiveOn: FAR_DAY },
+      } as unknown as Upcoming,
+    });
+    expect(first.status).toBe(201);
     const near = {
       review_guidelines: { version: '1.2', effectiveOn: NEAR_DAY },
     } as unknown as Upcoming;
     const refused = await post(body({ document: 'review_guidelines', version: '1.2' }), {
       upcoming: near,
     });
-    await expectRefused(refused, 422, ApiErrorCode.LEGAL_NOTICE_WINDOW);
+    expect(refused.status).toBe(422);
+    expect(await codeOf(refused)).toBe(ApiErrorCode.LEGAL_NOTICE_WINDOW);
+    expect((await t.db.select().from(legalVersions)).map((r) => r.version)).toEqual(['1.1']);
     const ok = await post(
       body({ document: 'review_guidelines', version: '1.2', expedited_reason: 'error' }),
       { upcoming: near },
     );
     expect(ok.status).toBe(201);
-    const [row] = await t.db.select().from(legalVersions);
+    const row = (await t.db.select().from(legalVersions)).find((r) => r.version === '1.2');
     expect(row?.expeditedReason).toBe('error');
+    expect(row?.shortWindowReason).toBeNull();
   });
 
   it('GET lists the policy entries with their build version as the one they replace', async () => {
@@ -1186,5 +1224,147 @@ describe('the two policies (AECI-1969)', () => {
       ['listing_accuracy', '1.1'],
       ['review_guidelines', '1.1'],
     ]);
+  });
+});
+
+describe("a document's first version (AECI-2478, ruling 97)", () => {
+  /** The day after NOW: its moment is exactly 24 hours away. */
+  const TOMORROW = '2026-11-13';
+  const VT_TOMORROW: Upcoming = { vendor_terms: { version: '1.4', effectiveOn: TOMORROW } };
+  const VT_15_TOMORROW: Upcoming = { vendor_terms: { version: '1.5', effectiveOn: TOMORROW } };
+
+  it('publishes a first version dated tomorrow, records its own reason and still emails', async () => {
+    await putPdf();
+    await seedCompanies();
+    const res = await post(body({ requires_acceptance: true }), { upcoming: VT_TOMORROW });
+    expect(res.status).toBe(201);
+    const out = PublishLegalVersionResponseSchema.parse(await res.json());
+    expect(out.legal_version).toMatchObject({
+      effective_at: '2026-11-13T12:00:00.000Z',
+      short_window_reason: 'first_version',
+      expedited_reason: null,
+    });
+    const [row] = await t.db.select().from(legalVersions);
+    expect(row).toMatchObject({ shortWindowReason: 'first_version', expeditedReason: null });
+    const [audit] = await publishedAudits();
+    expect(audit?.afterState).toMatchObject({
+      short_window_reason: 'first_version',
+      expedited_reason: null,
+    });
+    // Ruling 62: every Vendor Terms version sends the change email, the first one included.
+    expect(queuedVendorIds(res.legalQueue)).toEqual([V1, V2]);
+  });
+
+  it('never records a first version as expedited, even when a reason was sent', async () => {
+    await putPdf();
+    const res = await post(body({ expedited_reason: 'law' }), { upcoming: VT_TOMORROW });
+    expect(res.status).toBe(201);
+    const [row] = await t.db.select().from(legalVersions);
+    expect(row).toMatchObject({ shortWindowReason: 'first_version', expeditedReason: null });
+  });
+
+  it('accepts any future moment: published at 11:59:59 UTC for noon the same day', async () => {
+    await putPdf();
+    const today: Upcoming = { vendor_terms: { version: '1.4', effectiveOn: '2026-11-12' } };
+    const res = await post(body(), { upcoming: today, now: new Date(NOW.getTime() - 1000) });
+    expect(res.status).toBe(201);
+  });
+
+  it('still refuses a moment that has passed or is now (reason passed)', async () => {
+    await putPdf();
+    for (const day of ['2026-11-01', '2026-11-12']) {
+      const res = await post(body(), {
+        upcoming: { vendor_terms: { version: '1.4', effectiveOn: day } },
+      });
+      await expectRefused(res, 422, ApiErrorCode.LEGAL_NOTICE_WINDOW);
+      const out = (await res.json()) as { error: { details: { reason: string } } };
+      expect(out.error.details.reason).toBe('passed');
+    }
+  });
+
+  it('records no reason on a first version that gave the full 30 days', async () => {
+    await putPdf();
+    expect((await post(body())).status).toBe(201);
+    const [row] = await t.db.select().from(legalVersions);
+    expect(row).toMatchObject({ shortWindowReason: null, expeditedReason: null });
+  });
+
+  it('refuses a second version dated tomorrow while the first is still pending', async () => {
+    await putPdf();
+    await putPdf(PDF, 'legal/vendor-terms/v1.5.pdf');
+    expect((await post(body(), { upcoming: VT_TOMORROW })).status).toBe(201);
+    // The upcoming entry moved on to 1.5 before 1.4 took effect: 1.4 was still published,
+    // so 1.5 is a later version and keeps the 30-day window.
+    const second = await post(body({ version: '1.5' }), { upcoming: VT_15_TOMORROW });
+    expect(second.status).toBe(422);
+    const out = (await second.json()) as { error: { code: string; details: { reason: string } } };
+    expect(out.error.code).toBe(ApiErrorCode.LEGAL_NOTICE_WINDOW);
+    expect(out.error.details.reason).toBe('too_soon');
+    expect((await t.db.select().from(legalVersions)).map((r) => r.version)).toEqual(['1.4']);
+  });
+
+  it('refuses a second version dated tomorrow once the first is in force', async () => {
+    await putPdf();
+    await putPdf(PDF, 'legal/vendor-terms/v1.5.pdf');
+    expect((await post(body(), { upcoming: VT_TOMORROW })).status).toBe(201);
+    const later = new Date('2026-11-20T12:00:00.000Z');
+    const second = await post(body({ version: '1.5' }), {
+      upcoming: { vendor_terms: { version: '1.5', effectiveOn: '2026-11-21' } },
+      now: later,
+    });
+    expect(second.status).toBe(422);
+    expect(await codeOf(second)).toBe(ApiErrorCode.LEGAL_NOTICE_WINDOW);
+  });
+
+  it('a document with a dated build version is not on its first version', async () => {
+    await putPdf();
+    const res = await post(body(), { upcoming: VT_TOMORROW, maps: LATER });
+    await expectRefused(res, 422, ApiErrorCode.LEGAL_NOTICE_WINDOW);
+  });
+
+  it("another document's row does not count", async () => {
+    await putPdf();
+    await putPdf(PDF, 'legal/terms/v1.2.pdf');
+    const both = {
+      ...VT_TOMORROW,
+      terms: { version: '1.2', effectiveOn: TOMORROW },
+    } as unknown as Upcoming;
+    expect(
+      (await post(body({ document: 'terms', version: '1.2' }), { upcoming: both })).status,
+    ).toBe(201);
+    expect((await post(body(), { upcoming: both })).status).toBe(201);
+  });
+
+  it('a first Managed Plan Agreement version dated tomorrow still needs acceptance (AECI-2431)', async () => {
+    await putPdf(PDF, 'legal/managed-plan-agreement/v1.2.pdf');
+    const mp: Upcoming = { managed_plan: { version: '1.2', effectiveOn: TOMORROW } };
+    await expectRefused(
+      await post(body({ document: 'managed_plan', version: '1.2' }), { upcoming: mp }),
+      400,
+      ApiErrorCode.VALIDATION_FAILED,
+    );
+    const res = await post(
+      body({ document: 'managed_plan', version: '1.2', requires_acceptance: true }),
+      { upcoming: mp },
+    );
+    expect(res.status).toBe(201);
+    const [row] = await t.db.select().from(legalVersions);
+    expect(row).toMatchObject({ requiresAcceptance: true, shortWindowReason: 'first_version' });
+  });
+
+  it('GET says whether each entry is a first version, and keeps it once published', async () => {
+    await putPdf();
+    const { env } = envWith();
+    const list = async (upcoming: Upcoming, maps?: LegalInForceMaps) =>
+      AdminLegalVersionsResponseSchema.parse(
+        await (
+          await app(upcoming, t.factory, NOW, maps).request('/api/admin/legal-versions', {}, env)
+        ).json(),
+      ).upcoming.map((e) => [e.version, e.first_version, e.published?.short_window_reason ?? null]);
+    expect(await list(VT_TOMORROW)).toEqual([['1.4', true, null]]);
+    expect(await list(VT_TOMORROW, LATER)).toEqual([['1.4', false, null]]);
+    expect((await post(body(), { upcoming: VT_TOMORROW })).status).toBe(201);
+    expect(await list(VT_TOMORROW)).toEqual([['1.4', true, 'first_version']]);
+    expect(await list(VT_15_TOMORROW)).toEqual([['1.5', false, null]]);
   });
 });

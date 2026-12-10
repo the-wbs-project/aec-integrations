@@ -41,6 +41,7 @@ for customers, or what file they would be sent.
 4. **The effective moment is 12:00 UTC on the manifest's day.** One shared helper,
    `legalEffectiveAtMs`, sets `effective_at` and measures the 30-day window. Midnight UTC is the
    evening before in the Americas, which would start a version early there and shorten the notice.
+   Since the 2026-12-10 amendment the window applies to a later version only.
 5. **Publishing is switched per tier.** `LEGAL_PUBLISH_ENABLED` is `"true"` on local and staging,
    `"false"` on demo and production, so a publish cannot stand in for the legal README's list of
    issues that must ship before any effective date. Demo and production stay off until that
@@ -206,3 +207,19 @@ subscriptions at the next charge with no click, which the text does not allow. C
 the operator's choice, because only a rights-reducing change needs acceptance (ruling 25). The
 rule is `legalDocumentAlwaysRequiresAcceptance`. `lib/terms-binding.ts` is unchanged: it already
 holds a monthly subscription on its version until a click covers a flagged version.
+
+## Amendment 2026-12-10 — a document's first version needs only a future date (AECI-2478, ruling 97)
+
+Decision 4's 30-day window no longer applies to a document's first in-force version. Counsel's
+Q60 answer says text in a first version is not a change, so the change clause's 30 days are not
+owed. Q42 says a vendor who accepted a draft is bound by the acceptance screen, not by an email.
+Chris ruled on 2026-12-10 without a new counsel question. So the publish needs only a future
+moment for a first version. Every later version keeps the 30 days and the law-or-error expedite.
+"First" is decided from data, never from an operator's answer (`legalPublishIsFirstVersion`). No
+row of the document may name another version, whatever its moment, and no committed version of
+it may have an effective day. A row is never withdrawn, so once any version is published, every
+later one needs 30 days, even before the first takes effect. That side can only ask for more
+notice. A first version is never expedited. When its window is short, the row records
+`short_window_reason = 'first_version'` in its own nullable column (migration 0154), not in
+`expedited_reason`, so no notice calls it expedited. The change notice still goes (the
+2026-11-20 amendment), and `GET /api/admin/legal-versions` returns `first_version` per entry.

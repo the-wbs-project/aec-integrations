@@ -136,6 +136,7 @@ async function seedVersion(over: Partial<LegalVersionRow> = {}): Promise<LegalVe
     material: true,
     requiresAcceptance: false,
     expeditedReason: null,
+    shortWindowReason: null,
     pdfKey: 'legal/vendor-terms/v1.4.pdf',
     pdfSha256: await sha256OfBytes(PDF.slice()),
     pdfBytes: PDF.length,

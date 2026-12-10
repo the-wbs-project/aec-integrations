@@ -3542,7 +3542,7 @@ create table legal_versions (
   summary_json text not null,      -- JSON array: 1 to 10 one-line bullets, each up to 300 characters
   material integer not null,       -- 0/1: the change is summarised and noticed; always 1 for a policy (AECI-1969) and, from AECI-1977, for an agreement
   requires_acceptance integer not null, -- 0/1: agreements: an owner seat must accept before it applies; Terms: rights-reducing, binds an account only after it ticks the box at its next sign-in (ruling 53); implies material; never 1 for 'privacy' or a policy; 1 for 'managed_plan' publishes since AECI-2431
-  expedited_reason text,           -- 'law' | 'error'; Vendor Terms or a policy inside the 30-day window only, else NULL; NO CHECK
+  expedited_reason text,           -- 'law' | 'error'; a later Vendor Terms or policy version inside the 30-day window only, never a first version (AECI-2478), else NULL; NO CHECK
   pdf_key text not null,           -- legal/<slug>/v<version>.pdf in UPLOADS
   pdf_sha256 text not null,        -- of the exact bytes read at publish
   pdf_bytes integer not null,      -- at most 5 MB
@@ -3550,7 +3550,8 @@ create table legal_versions (
   published_at text not null,      -- ISO-8601
   notice_enqueued_at text,         -- ISO-8601: the last fan-out queued every company (AECI-1620)
   notice_vendor_count integer,     -- companies queued by the last fan-out, complete or not (AECI-1620); ACCOUNTS on a terms or privacy row (AECI-1637)
-  first_effective_notice_enqueued_at text -- ISO-8601: the day-of notice for this row's moment was queued (AECI-1870, migration 0139_legal_first_effective_notice); NULL until then, and for good on a later version
+  first_effective_notice_enqueued_at text, -- ISO-8601: the day-of notice for this row's moment was queued (AECI-1870, migration 0139_legal_first_effective_notice); NULL until then, and for good on a later version
+  short_window_reason text         -- 'first_version' (LEGAL_SHORT_WINDOW_REASONS): a document's first version published less than 30 days before its moment (AECI-2478, migration 0154_legal_short_window_reason); else NULL; never set with expedited_reason; NO CHECK
 );
 
 create unique index legal_versions_document_version_key on legal_versions(document, version);
@@ -3583,6 +3584,13 @@ create unique index legal_versions_document_version_key on legal_versions(docume
   again, so a second run sends nothing. A fan-out that did not finish stamps nothing. A later
   version of a document, a draft or a row whose date moved stays NULL for good. Added by a plain
   `ALTER TABLE ADD`, not a recreate (`docs/migrations.md` §0).
+- **The short-window reason (AECI-2478, ruling 97).** A document's first version owes no 30-day
+  notice (counsel Q60), so the publish needs only a future moment for it
+  (`legalPublishIsFirstVersion`). When such a version is published less than 30 days before its
+  moment, the insert records `short_window_reason = 'first_version'`. It never records an
+  expedited reason as well, so no notice calls a first version expedited. Every other row, and
+  every row before migration 0154, is NULL. An unknown value reads as null (`shortWindowReasonOf`).
+  Added by a plain `ALTER TABLE ADD`, not a recreate (`docs/migrations.md` §0).
 - **Reader rows (AECI-1637).** `notice_vendor_count` keeps its name and holds the number of
   accounts queued when `document` is `terms` or `privacy`. No rename, because it is a D1 column
   rename and the shared response field is the same. The per-account outcome lives in
