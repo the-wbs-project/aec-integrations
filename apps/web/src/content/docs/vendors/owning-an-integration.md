@@ -12,7 +12,7 @@ Everything here needs a seat on your company's vendor account ([Your seat](/docs
 
 ## Find your integrations
 
-Open the vendor portal, choose one of your products, and open its Integrations tab. Each row shows the other product, a line saying what is shared, and a status such as "Ready to claim", "No owner yet" or "All up to date". Open a row to reach that integration's own page. Its **Overview** section has the full ownership detail, in an "Ownership" group:
+Open the vendor portal, choose one of your products, and open its Integrations tab. Each row shows the other product, a line saying what is shared, and a status such as "Ready to claim", "No owner yet" or "All up to date". When you have more than one integration with the same product, they sit under that product's name, closed. Choose the name to show them. Any search or filter opens every group. Open a row to reach that integration's own page. Its **Overview** section has the full ownership detail, in an "Ownership" group:
 
 | What Overview says | What it means |
 | --- | --- |

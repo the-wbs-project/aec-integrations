@@ -57,6 +57,9 @@ test.describe('integration detail page (preview)', () => {
   test('a list row opens the integration’s page', async ({ page }) => {
     await page.goto(LIST);
     const row = page.getByTestId(`integration-row-${PROCORE}`);
+    // Procore has two integrations here, so its rows sit in a group that starts collapsed.
+    const group = page.getByRole('button', { name: /^Procore \d+ integrations$/ });
+    await clickUntil(group, () => expect(row).toBeVisible({ timeout: 1_000 }));
     await clickUntil(row, () =>
       expect(page).toHaveURL(new RegExp(`/integrations/${PROCORE}$`), { timeout: 1_000 }),
     );
