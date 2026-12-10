@@ -1,0 +1,1 @@
+CREATE INDEX `stack_items_profile_group_idx` ON `stack_items` (`profile_id`,`group_id`);

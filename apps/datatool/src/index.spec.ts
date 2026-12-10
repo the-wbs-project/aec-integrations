@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import app from './index';
 import type * as CopyModule from './copy';
-import { LOG_TABLES } from './copy';
+import { LOG_TABLES, NEVER_COPY_TABLES } from './copy';
 import { makeShimDb, type ShimHandle } from './test/d1';
 import { seedCatalog, seedProducts } from './test/seed-fixture';
 
@@ -24,7 +24,7 @@ vi.mock('./copy', async (importOriginal) => {
       if (estimateOverride.value !== null) {
         return { ...plan, estimatedQueries: estimateOverride.value };
       }
-      if (logTableCost.value !== null && plan.skippedTables.length === 0) {
+      if (logTableCost.value !== null && !plan.skippedTables.includes('audit_log')) {
         return { ...plan, estimatedQueries: plan.estimatedQueries + logTableCost.value };
       }
       return plan;
@@ -238,21 +238,28 @@ describe('datatool routes', () => {
         tables: { table: string; skipped: boolean }[];
       };
       expect(json.skipLogTables).toBe(true);
-      expect([...json.skippedTables].sort()).toEqual([...LOG_TABLES].sort());
+      expect([...json.skippedTables].sort()).toEqual([...LOG_TABLES, ...NEVER_COPY_TABLES].sort());
       expect(json.tables.find((t) => t.table === 'audit_log')!.skipped).toBe(true);
       expect(json.tables.find((t) => t.table === 'products')!.skipped).toBe(false);
     });
 
-    it('dry run with skipLogTables: false skips nothing', async () => {
+    it('dry run with skipLogTables: false still skips the saved software lists', async () => {
       seedCatalog(production.raw);
       const res = await call(
         '/api/copy',
         { source: 'production', dest: 'staging', dryRun: true, skipLogTables: false },
         TOKEN,
       );
-      const json = (await res.json()) as { skipLogTables: boolean; skippedTables: string[] };
+      const json = (await res.json()) as {
+        skipLogTables: boolean;
+        skippedTables: string[];
+        neverCopiedTables: string[];
+        note: string;
+      };
       expect(json.skipLogTables).toBe(false);
-      expect(json.skippedTables).toEqual([]);
+      expect([...json.skippedTables].sort()).toEqual([...NEVER_COPY_TABLES].sort());
+      expect(json.neverCopiedTables).toEqual([...NEVER_COPY_TABLES]);
+      expect(json.note).toContain('never copied');
     });
 
     it('offers the skip as a checkbox, checked by default, sent with dry run and execute', async () => {

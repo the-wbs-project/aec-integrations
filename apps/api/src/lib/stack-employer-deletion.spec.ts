@@ -7,6 +7,7 @@
  */
 
 import { STACK_AUDIT_ACTIONS } from '@aeci/shared';
+import { FREE_EMAIL_DOMAINS } from '@aeci/shared/free-email-domains';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -23,6 +24,7 @@ import {
   parseEmployerDeletionArgs,
   parseIdsFile,
   renderStatementsSql,
+  resolveSignInProject,
   stackCountsQuery,
 } from './stack-employer-deletion';
 import type { AuthUserRecord } from './supabase-admin';
@@ -85,7 +87,12 @@ function io(overrides: Partial<Io> = {}): Io & { out: string[]; calls: string[] 
     error: (l) => out.push(l),
     readFile: () => '',
     listAuthRecords: async () => ({ available: true, records: new Map(), reason: 'ok' }),
-    supabaseEnv: () => ({}) as Env,
+    signInProject: () => ({
+      ok: true,
+      url: 'https://signin-test.supabase.co',
+      serviceRoleKey: 'service-role',
+      host: 'signin-test.supabase.co',
+    }),
     ...overrides,
     out,
     calls,
@@ -217,6 +224,72 @@ describe('stack-employer-delete main()', () => {
     expect(JSON.stringify(meta)).not.toContain('acme');
   });
 
+  it('--domain prints the sign-in host before the plan and reads that project', async () => {
+    const records = new Map([[ANA, record('ana@acme.com')]]);
+    const seen: Env[] = [];
+    const x = io({
+      listAuthRecords: async (env) => {
+        seen.push(env);
+        return { available: true, records, reason: 'ok' };
+      },
+    });
+    expect(await main(['--local', '--domain', 'acme.com'], x)).toBe(0);
+    const host = x.out.indexOf('Sign-in project: signin-test.supabase.co');
+    const plan = x.out.findIndex((l) => l.includes('stack-employer-delete'));
+    expect(host).toBeGreaterThanOrEqual(0);
+    expect(plan).toBeGreaterThan(host);
+    expect(seen).toEqual([
+      {
+        SUPABASE_URL: 'https://signin-test.supabase.co',
+        SUPABASE_SERVICE_ROLE_KEY: 'service-role',
+      },
+    ]);
+  });
+
+  it('--domain that matches no sign-in account fails and names the project to check', async () => {
+    const records = new Map([[ANA, record('ana@other.com')]]);
+    for (const argv of [
+      ['--local', '--domain', 'acme.com'],
+      ['--env', 'production', '--domain', 'acme.com'],
+    ]) {
+      const x = io({ listAuthRecords: async () => ({ available: true, records, reason: 'ok' }) });
+      expect(await main(argv, x)).toBe(1);
+      const text = x.out.join('\n');
+      expect(text).toContain('Sign-in project: signin-test.supabase.co');
+      expect(text).toContain('No sign-in account is at acme.com');
+      expect(text).toContain('Check that SUPABASE_URL names the sign-in project');
+      expect(text).not.toContain('Nothing to do');
+      expect(x.calls).toHaveLength(0); // no D1 read, no write
+    }
+  });
+
+  it('--domain asks for the remote sign-in project on any --env, the local one on --local', async () => {
+    const asked: boolean[] = [];
+    const x = io({
+      signInProject: (remote) => {
+        asked.push(remote);
+        return { ok: false, error: 'refused for the test' };
+      },
+      listAuthRecords: async () => {
+        throw new Error('must not be read');
+      },
+    });
+    expect(await main(['--env', 'staging', '--domain', 'acme.com'], x)).toBe(1);
+    expect(await main(['--local', '--domain', 'acme.com'], x)).toBe(1);
+    expect(asked).toEqual([true, false]);
+    expect(x.out).toContain('refused for the test');
+    expect(x.calls).toHaveLength(0);
+  });
+
+  it('--ids never reads the sign-in project', async () => {
+    const x = io({
+      signInProject: () => {
+        throw new Error('must not be read');
+      },
+    });
+    expect(await main(['--local', '--ids', ANA], x)).toBe(0);
+  });
+
   it('--domain refuses when the sign-in list cannot be read', async () => {
     const x = io({
       listAuthRecords: async () => ({ available: false, records: new Map(), reason: 'error' }),
@@ -286,6 +359,61 @@ describe('stack-employer-delete main()', () => {
       STACK_AUDIT_ACTIONS.restoreReplayed,
     ]);
     expect((rows[0]!.metadata as Record<string, unknown>).basis).toBe('replay');
+  });
+});
+
+describe('resolveSignInProject', () => {
+  const SHELL = {
+    SUPABASE_URL: 'https://prod-ref.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'shell-key',
+  };
+  const devVars = (name: string) =>
+    ({ SUPABASE_URL: 'http://127.0.0.1:54321', SUPABASE_SERVICE_ROLE_KEY: 'dev-key' })[name] ?? '';
+
+  it('a remote tier takes both values from the shell and names the host', () => {
+    expect(resolveSignInProject(true, SHELL, devVars)).toEqual({
+      ok: true,
+      url: 'https://prod-ref.supabase.co',
+      serviceRoleKey: 'shell-key',
+      host: 'prod-ref.supabase.co',
+    });
+  });
+
+  it('a remote tier never falls back to .dev.vars', () => {
+    const read: string[] = [];
+    const spy = (name: string) => (read.push(name), devVars(name));
+    for (const shell of [
+      {},
+      { SUPABASE_URL: SHELL.SUPABASE_URL },
+      { SUPABASE_SERVICE_ROLE_KEY: 'shell-key' },
+      { SUPABASE_URL: '  ', SUPABASE_SERVICE_ROLE_KEY: '' },
+    ]) {
+      const got = resolveSignInProject(true, shell, spy);
+      expect(got.ok).toBe(false);
+      if (got.ok) continue;
+      expect(got.error).toContain('in the shell environment');
+      expect(got.error).toContain('.dev.vars is not read for a remote tier');
+    }
+    expect(read).toEqual([]);
+    const one = resolveSignInProject(true, { SUPABASE_URL: SHELL.SUPABASE_URL }, devVars);
+    expect(one.ok ? '' : one.error).toContain('needs SUPABASE_SERVICE_ROLE_KEY in');
+  });
+
+  it('a local run keeps the .dev.vars fallback, and the shell wins', () => {
+    expect(resolveSignInProject(false, {}, devVars)).toEqual({
+      ok: true,
+      url: 'http://127.0.0.1:54321',
+      serviceRoleKey: 'dev-key',
+      host: '127.0.0.1:54321',
+    });
+    const mixed = resolveSignInProject(false, { SUPABASE_URL: SHELL.SUPABASE_URL }, devVars);
+    expect(mixed.ok && mixed.host).toBe('prod-ref.supabase.co');
+    expect(resolveSignInProject(false, {}, () => '').ok).toBe(false);
+  });
+
+  it('refuses a SUPABASE_URL that is not a URL', () => {
+    const got = resolveSignInProject(true, { ...SHELL, SUPABASE_URL: 'prod-ref' }, devVars);
+    expect(got).toEqual({ ok: false, error: 'SUPABASE_URL is not a URL. Nothing read.' });
   });
 });
 
@@ -367,6 +495,38 @@ describe('parseEmployerDeletionArgs', () => {
 
   it('ignores the bare -- that pnpm passes through', () => {
     expect(parseEmployerDeletionArgs(['--', '--local', '--ids', ANA]).ok).toBe(true);
+  });
+
+  it.each(['gmail.com', 'GMAIL.com', '@outlook.com', 'yahoo.co.uk'])(
+    'refuses the free mailbox domain %s, alone or beside an employer domain',
+    (domain) => {
+      for (const argv of [
+        ['--env', 'production', '--domain', domain],
+        ['--local', '--domain', 'acme.com', '--domain', domain],
+      ]) {
+        const r = parseEmployerDeletionArgs(argv);
+        expect(r.ok).toBe(false);
+        expect(r.ok ? '' : r.error).toContain('refuses a free mailbox domain');
+        expect(r.ok ? '' : r.error).toContain(domain.toLowerCase().replace(/^@/, ''));
+      }
+    },
+  );
+
+  it('refuses every domain on the shared free-mailbox list', () => {
+    expect(FREE_EMAIL_DOMAINS.size).toBeGreaterThan(0);
+    for (const domain of FREE_EMAIL_DOMAINS) {
+      expect(parseEmployerDeletionArgs(['--local', '--domain', domain]).ok, domain).toBe(false);
+    }
+  });
+
+  it('main() refuses a free mailbox domain as a usage error, before any read', async () => {
+    const x = io({
+      signInProject: () => {
+        throw new Error('must not be read');
+      },
+    });
+    expect(await main(['--env', 'production', '--domain', 'gmail.com'], x)).toBe(2);
+    expect(x.calls).toHaveLength(0);
   });
 
   it('lowercases a domain and drops a leading @', () => {

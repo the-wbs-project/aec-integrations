@@ -19,6 +19,7 @@
 
 import { STACK_AUDIT_ACTIONS, type StackAuditAction } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
+import { FREE_EMAIL_DOMAINS } from '@aeci/shared/free-email-domains';
 import { and, asc, desc, gt, inArray, sql } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
@@ -147,6 +148,15 @@ export function parseEmployerDeletionArgs(rawArgv: readonly string[]): ParseResu
   if (badId !== undefined) return { ok: false, error: `Not an account id: ${badId}` };
   const badDomain = domains.find((d) => !DOMAIN.test(d));
   if (badDomain !== undefined) return { ok: false, error: `Not a domain: ${badDomain}` };
+  // A free mailbox domain is no employer's own. It would name every reader who signs in
+  // with a personal address (AECI-2468).
+  const freeDomain = domains.find((d) => FREE_EMAIL_DOMAINS.has(d));
+  if (freeDomain !== undefined) {
+    return {
+      ok: false,
+      error: `--domain refuses a free mailbox domain: ${freeDomain}. An employer's notice covers its own domain. Name the people with --ids or --ids-file.`,
+    };
+  }
   if (replaySince !== undefined && Number.isNaN(Date.parse(replaySince))) {
     return { ok: false, error: `--replay-since must be an ISO 8601 time. Got: ${replaySince}` };
   }
@@ -202,6 +212,50 @@ export function parseIdsFile(
   const bad = ids.find((id) => !ACCOUNT_ID.test(id));
   if (bad !== undefined) return { ok: false, error: `Not an account id in the file: ${bad}` };
   return { ok: true, ids: [...new Set(ids)] };
+}
+
+// ─── The sign-in project ─────────────────────────────────────────────────────
+
+export type SignInProject =
+  | { ok: true; url: string; serviceRoleKey: string; host: string }
+  | { ok: false; error: string };
+
+/**
+ * The Supabase project a `--domain` lookup reads. On a remote tier both values must be
+ * in the shell environment, and `.dev.vars` is never read: it names the local project,
+ * where a real employer's domain matches nobody and the run would look clean
+ * (AECI-2468). A local run keeps the `.dev.vars` fallback. `host` is printed before the
+ * plan so the operator sees which project answered.
+ */
+export function resolveSignInProject(
+  remote: boolean,
+  shell: Readonly<Record<string, string | undefined>>,
+  readDevVar: (name: string) => string,
+): SignInProject {
+  const read = (name: string): string =>
+    shell[name]?.trim() || (remote ? '' : readDevVar(name).trim());
+  const url = read('SUPABASE_URL');
+  const serviceRoleKey = read('SUPABASE_SERVICE_ROLE_KEY');
+  const missing = [
+    ...(url ? [] : ['SUPABASE_URL']),
+    ...(serviceRoleKey ? [] : ['SUPABASE_SERVICE_ROLE_KEY']),
+  ];
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      error: remote
+        ? `--domain on a remote tier needs ${missing.join(' and ')} in the shell environment. apps/api/.dev.vars is not read for a remote tier: it names the local sign-in project. Nothing read.`
+        : `--domain needs ${missing.join(' and ')} in the shell environment or apps/api/.dev.vars. Nothing read.`,
+    };
+  }
+  let host: string;
+  try {
+    host = new URL(url).host;
+  } catch {
+    host = '';
+  }
+  if (!host) return { ok: false, error: 'SUPABASE_URL is not a URL. Nothing read.' };
+  return { ok: true, url, serviceRoleKey, host };
 }
 
 // ─── Domain → accounts ───────────────────────────────────────────────────────

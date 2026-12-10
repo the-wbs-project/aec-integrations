@@ -1,6 +1,6 @@
 /**
  * `/api/account/stack` (AECI-2216, `docs/MY_STACK_SPEC.md` §3 to §6, `API_CONTRACTS.md`
- * §6.8c): a signed-in reader's private list of the catalog products their firm uses.
+ * §6.8a): a signed-in reader's private list of the catalog products their firm uses.
  *
  * Every route is mounted `requireAuth()` → `requireMyStackEnabled()` → (writes only)
  * `rateLimit('write')` → handler (`src/index.ts`). The owner is `c.get('auth').userId`

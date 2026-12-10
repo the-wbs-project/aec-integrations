@@ -16,6 +16,7 @@ import {
   type ProductsListResponse,
   type StackMatchesResponse,
 } from '@aeci/shared';
+import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -374,6 +375,140 @@ describe('GET /api/account/stack/matches', () => {
     const filtered = await page('/api/account/stack/products?perPage=100');
     expect(ids(filtered)).not.toContain(C);
     expect(ids(filtered)).not.toContain(D);
+  });
+
+  // AECI-2468: the three match rules the header of `lib/my-stack-matches.ts` states and
+  // no test held.
+  describe('a saved product that only powers an edge matches nothing', () => {
+    const POWERED = u(73);
+    const SAVER = u(903);
+    beforeEach(async () => {
+      // SAVER's whole stack is the connector. It powers both evidenced pairs (S2 – B,
+      // S2 – G) and one direct integration (F → H). It is an endpoint of none of them.
+      await t.db.insert(profiles).values({ id: SAVER });
+      await t.db.insert(stackItems).values({ profileId: SAVER, productId: CONNECTOR });
+      await t.db.insert(integrations).values({
+        id: POWERED,
+        sourceProductId: F,
+        targetProductId: H,
+        poweredByProductId: CONNECTOR,
+        name: 'F to H via Connector',
+      });
+    });
+
+    it('in the match set', async () => {
+      // The edges are live: the same integration matches for a stack that holds an end.
+      await t.db.insert(stackItems).values({ profileId: ME, productId: H, groupId: null });
+      const mine = await matches([F]);
+      expect(mine.data[0]!.matches.map((m) => m.product.id)).toEqual([H]);
+
+      const res = await get(
+        `/api/account/stack/matches?product_ids=${[S2, B, G, F, H, CONNECTOR].join(',')}`,
+        SAVER,
+      );
+      expect(res.status).toBe(200);
+      const body = StackMatchesResponseSchema.parse(await res.json());
+      expect(body.data).toHaveLength(6);
+      for (const row of body.data) expect(row.matches, row.product_id).toEqual([]);
+    });
+
+    it('in the filtered list and its facets', async () => {
+      const body = await page('/api/account/stack/products?perPage=100', SAVER);
+      expect(body.data).toEqual([]);
+      expect(body.total).toBe(0);
+      const res = await get('/api/account/stack/products/facets', SAVER);
+      expect(res.status).toBe(200);
+      const counts = ProductFacetsResponseSchema.parse(await res.json());
+      expect(counts.categories.every((term) => term.product_count === 0)).toBe(true);
+    });
+  });
+
+  describe('a self-edge matches nothing', () => {
+    const SOLO = u(904);
+    beforeEach(async () => {
+      // Both tables forbid a self-edge by CHECK. The match rule must not lean on that,
+      // so the rows go in with the checks off. SOLO's whole stack is S1.
+      await t.db.insert(profiles).values({ id: SOLO });
+      await t.db.insert(stackItems).values({ profileId: SOLO, productId: S1 });
+      t.raw.pragma('ignore_check_constraints = ON');
+      t.raw
+        .prepare(
+          `INSERT INTO integrations (id, source_product_id, target_product_id, name, created_at, updated_at)
+           SELECT ?, ?, ?, 'S1 to S1', created_at, updated_at FROM integrations WHERE id = ?`,
+        )
+        .run(u(74), S1, S1, u(61));
+      t.raw
+        .prepare(
+          `INSERT INTO connector_evidenced_pairs (id, connector_product_id, product_a_id, product_b_id, created_at, updated_at)
+           SELECT ?, connector_product_id, ?, ?, created_at, updated_at FROM connector_evidenced_pairs WHERE id = ?`,
+        )
+        .run(u(75), S1, S1, u(71));
+      t.raw.pragma('ignore_check_constraints = OFF');
+    });
+
+    it('the rows exist, on both arms', () => {
+      const n = (table: string, a: string, b: string) =>
+        (
+          t.raw
+            .prepare(`SELECT count(*) AS n FROM ${table} WHERE ${a} = ? AND ${b} = ?`)
+            .get(S1, S1) as { n: number }
+        ).n;
+      expect(n('integrations', 'source_product_id', 'target_product_id')).toBe(1);
+      expect(n('connector_evidenced_pairs', 'product_a_id', 'product_b_id')).toBe(1);
+    });
+
+    it('in the match set', async () => {
+      const res = await get(`/api/account/stack/matches?product_ids=${S1}`, SOLO);
+      expect(res.status).toBe(200);
+      const body = StackMatchesResponseSchema.parse(await res.json());
+      expect(body.data).toEqual([{ product_id: S1, matches: [] }]);
+    });
+
+    it('in the filtered list: the saved product does not list itself', async () => {
+      // A and G still match S1 through their real edges. S1 does not match S1.
+      const body = await page('/api/account/stack/products?sort=name&perPage=100', SOLO);
+      expect(ids(body)).toEqual([A, G]);
+    });
+  });
+
+  describe('an edge whose connector is hidden does not count', () => {
+    const POWERED = u(76);
+    beforeEach(async () => {
+      // F → S1, powered by the connector. The connector also powers S2 – B and S2 – G.
+      await t.db.insert(integrations).values({
+        id: POWERED,
+        sourceProductId: F,
+        targetProductId: S1,
+        poweredByProductId: CONNECTOR,
+        name: 'F to S1 via Connector',
+      });
+    });
+
+    it('counts while the connector is listed, and stops when it is hidden', async () => {
+      const partners = async (id: string) =>
+        (await matches([id])).data[0]!.matches.map((m) => m.product.id);
+      expect(await partners(F)).toEqual([S1]);
+      expect(await partners(B)).toEqual([S2]);
+      expect(await partners(G)).toEqual([S1, S2]);
+      expect(ids(await page('/api/account/stack/products?sort=name&perPage=100'))).toEqual([
+        A,
+        B,
+        F,
+        G,
+      ]);
+
+      await t.db
+        .update(products)
+        .set({ hiddenAt: '2026-12-02T00:00:00.000Z' })
+        .where(eq(products.id, CONNECTOR));
+
+      // Both arms: the powered integration and the two evidenced pairs are gone. G
+      // keeps S1 through its direct edge, which no connector powers.
+      expect(await partners(F)).toEqual([]);
+      expect(await partners(B)).toEqual([]);
+      expect(await partners(G)).toEqual([S1]);
+      expect(ids(await page('/api/account/stack/products?sort=name&perPage=100'))).toEqual([A, G]);
+    });
   });
 
   it('de-duplicates the ids and keeps their order', async () => {

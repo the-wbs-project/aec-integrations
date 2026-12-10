@@ -26,7 +26,7 @@ import {
   type ReindexResult,
 } from './algolia-reindex';
 import { purgeEnvCache, type PurgeEnqueueOutcome } from './cache-purge';
-import { copyDryRun, copyExecute } from './copy';
+import { copyDryRun, copyExecute, NEVER_COPY_TABLES } from './copy';
 import type { Env } from './env';
 import {
   MIN_ACK_REASON_LENGTH,
@@ -218,14 +218,13 @@ app.post('/api/copy', requireAccess(), async (c) => {
       mode: 'replace',
       skipLogTables,
       skippedTables: plan.skippedTables,
+      neverCopiedTables: NEVER_COPY_TABLES,
       tables: plan.tables,
       totalSourceRows: plan.totalSourceRows,
       totalDestRows: plan.totalDestRows,
       estimatedQueries: plan.estimatedQueries,
       queryBudget: plan.queryBudget,
-      note: plan.skippedTables.length
-        ? `Full clone except ${plan.skippedTables.join(', ')}: those are cleared on the destination and left empty. Executing replaces every other destination row, including reviews/auth.`
-        : 'Full clone (all tables). Executing replaces every destination row, including reviews/auth/analytics.',
+      note: `Full clone except ${plan.skippedTables.join(', ')}: those are cleared on the destination and left empty. Saved software lists (${NEVER_COPY_TABLES.join(', ')}) are never copied. Executing replaces every other destination row, including reviews/auth.`,
     });
   }
 
