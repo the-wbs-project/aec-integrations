@@ -857,3 +857,135 @@ describe('AdminDangerAction embedded in a dialog (AECI-2482)', () => {
     expect(reachedDocument).toBe(false);
   });
 });
+
+@Component({
+  imports: [AdminDangerAction],
+  template: `
+    <aec-admin-danger-action
+      id="f"
+      openerLabel="Move"
+      confirmLabel="Move now"
+      reasonLabel="Reason"
+      reasonRequired="Enter a reason."
+      [confirmStep]="step"
+      [(open)]="open"
+      (confirmed)="reasons.push($event)"
+      (lockedChange)="locks.push($event)"
+      [fieldsProblem]="fieldsProblem()"
+    >
+      <div dangerFields>
+        <label for="f-name">Integration name</label>
+        <input id="f-name" type="text" />
+      </div>
+    </aec-admin-danger-action>
+  `,
+})
+class FieldsHost {
+  readonly step = STEP;
+  readonly open = signal(true);
+  readonly reasons: string[] = [];
+  readonly locks: boolean[] = [];
+  readonly fieldsProblem = signal<string | null>(null);
+}
+
+describe('AdminDangerAction caller fields (AECI-2481)', () => {
+  afterEach(() => document.body.replaceChildren());
+
+  it('projects the fields before the reason, never submits on Enter in them, and reports the lock', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+    const fixture = TestBed.createComponent(FieldsHost);
+    document.body.appendChild(fixture.nativeElement);
+    await fixture.whenStable();
+    const settle = async () => {
+      TestBed.tick();
+      await fixture.whenStable();
+      await new Promise((r) => setTimeout(r));
+      TestBed.tick();
+    };
+    const root = fixture.nativeElement as HTMLElement;
+    const host = fixture.componentInstance;
+    const form = root.querySelector('form')!;
+    const input = root.querySelector<HTMLInputElement>('#f-name')!;
+    const area = root.querySelector('textarea')!;
+    expect(form.contains(input)).toBe(true);
+    expect(input.compareDocumentPosition(area)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    area.value = 'Renamed.';
+    area.dispatchEvent(new Event('input'));
+    const press = () => {
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      input.dispatchEvent(enter);
+      return enter;
+    };
+    expect(press().defaultPrevented).toBe(true);
+
+    const button = (label: string) =>
+      [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)!;
+    button('Continue to removal').click();
+    await settle();
+    expect(host.locks).toEqual([true]);
+    // On step two the default button is the danger confirm. Enter in the field must not reach it.
+    expect(press().defaultPrevented).toBe(true);
+    expect(host.reasons).toEqual([]);
+    button('Edit the reason').click();
+    await settle();
+    expect(host.locks).toEqual([true, false]);
+  });
+
+  async function fields() {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+    const fixture = TestBed.createComponent(FieldsHost);
+    document.body.appendChild(fixture.nativeElement);
+    await fixture.whenStable();
+    const settle = async () => {
+      TestBed.tick();
+      await fixture.whenStable();
+      await new Promise((r) => setTimeout(r));
+      TestBed.tick();
+    };
+    const root = fixture.nativeElement as HTMLElement;
+    const button = (label: string) =>
+      [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
+    const area = root.querySelector('textarea')!;
+    area.value = 'Renamed.';
+    area.dispatchEvent(new Event('input'));
+    return { root, host: fixture.componentInstance, settle, button, area };
+  }
+
+  it('fieldsProblem keeps Continue on step one, shows the message and focuses the field', async () => {
+    const { root, host, settle, button, area } = await fields();
+    host.fieldsProblem.set('Enter a name.');
+    await settle();
+    // Nothing shows before a press.
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    button('Continue to removal')!.click();
+    await settle();
+    expect(root.querySelector('[role="group"]')).toBeNull();
+    expect(host.locks).toEqual([]);
+    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('Enter a name.');
+    expect(document.activeElement).toBe(root.querySelector('#f-name'));
+    // The reason is not the field at fault.
+    expect(area.getAttribute('aria-invalid')).toBeNull();
+
+    host.fieldsProblem.set(null);
+    await settle();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    button('Continue to removal')!.click();
+    await settle();
+    expect(host.locks).toEqual([true]);
+    // A problem that returns later waits for the next press.
+    host.fieldsProblem.set('Enter a name.');
+    await settle();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('a form that never sets fieldsProblem moves to step two as before', async () => {
+    const { root, host, settle, button } = await fields();
+    button('Continue to removal')!.click();
+    await settle();
+    expect(root.querySelector('[role="group"]')).not.toBeNull();
+    expect(host.reasons).toEqual([]);
+  });
+});
