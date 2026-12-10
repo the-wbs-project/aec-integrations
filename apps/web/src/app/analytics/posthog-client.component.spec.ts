@@ -13,6 +13,15 @@ vi.mock('posthog-js/dist/module.full.no-external', async () => {
   return posthogJsModuleMock();
 });
 
+// AECI-2502: records how many `init` calls had happened when the attribution
+// build was evaluated. It must load after the bundle and before `init`.
+const attribution = vi.hoisted(() => ({ initCallsWhenLoaded: -1 }));
+vi.mock('posthog-js/dist/web-vitals-with-attribution', async () => {
+  const { posthogJsFake: fake } = await import('./posthog-js.harness');
+  attribution.initCallsWhenLoaded = fake.init.mock.calls.length;
+  return {};
+});
+
 import {
   createPostHogClient,
   TIER_2_OPERATIONAL_CONFIG,
@@ -70,7 +79,12 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     await createPostHogClient();
     const cfg = lastInitConfig();
     expect(cfg['capture_exceptions']).toBe(true);
-    expect(cfg['capture_performance']).toEqual({ web_vitals: true });
+    expect(cfg['capture_performance']).toEqual({ web_vitals: true, web_vitals_attribution: true });
+  });
+
+  it('loads the web-vitals attribution build before init (AECI-2502)', async () => {
+    await createPostHogClient();
+    expect(attribution.initCallsWhenLoaded).toBe(0);
   });
 
   it('sets respect_dnt FALSE so DNT does not suppress the operational slice (D2)', async () => {
@@ -113,6 +127,22 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
       properties: { $current_url: 'https://www.aecintegrations.com/unsubscribe?token=s3cret' },
     });
     expect(out?.properties['$current_url']).toBe('https://www.aecintegrations.com/unsubscribe');
+  });
+
+  it('wires before_send to strip identifiers from web-vitals attribution (AECI-2502)', async () => {
+    await createPostHogClient();
+    const beforeSend = lastInitConfig()['before_send'] as (cr: unknown) => unknown;
+    const userId = '9ce19c73-6d54-4b97-b6bf-c724ab8e9bad';
+    const out = beforeSend({
+      event: '$web_vitals',
+      properties: {
+        $web_vitals_INP_event: {
+          name: 'INP',
+          attribution: { interactionTarget: `td>#vendor-seat-remove-start-${userId}` },
+        },
+      },
+    });
+    expect(JSON.stringify(out)).not.toContain(userId);
   });
 
   it('wires before_send to drop an exception thrown by a browser-injected script', async () => {
