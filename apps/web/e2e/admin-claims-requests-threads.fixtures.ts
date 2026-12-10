@@ -311,6 +311,7 @@ const THREAD_ROW = {
   help_requested_at: '2026-11-22T15:05:00.000Z',
   closed_at: null,
   closed_reason: null,
+  closed_cause: null,
   created_at: '2026-11-20T10:00:00.000Z',
 } satisfies AdminThreadRow;
 

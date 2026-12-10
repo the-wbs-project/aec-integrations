@@ -2575,7 +2575,10 @@ reads what, §15.12 for this screen). `API_CONTRACTS.md` §6.10 has the two endp
   `app/admin/threads/thread-list.ts` and `thread-detail.ts`, client `admin-threads-api.ts`.
 - **The list.** One row per thread, newest activity first: the data row, the two companies, the
   message count, the last message date, whether help was requested, and the state (open, or closed
-  and why). A thread whose claim is gone is still named, from `anchor_snapshot` (§15.10).
+  and why). A thread whose claim is gone is still named, from `anchor_snapshot` (§15.10). A thread
+  a move closed reads "Closed: integration moved", not "Closed: row removed": the move closes it
+  through the `claim_removed` path and stamps `cause: 'integration_moved'` on `anchor_snapshot`,
+  which the read returns as `closed_cause` (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9, AECI-2466).
 - **One filter.** An `aec-select` labelled "Show": All threads (the default) or Help requested,
   which keeps the threads a seat asked AECi to look at (`help_requested_at` set). A filter change
   returns to page 1. Paging is the shared `aec-admin-paginator` at 24 rows, as on
@@ -2591,7 +2594,8 @@ reads what, §15.12 for this screen). `API_CONTRACTS.md` §6.10 has the two endp
   reads write no `audit_log` row and no `claim_thread_reads` marker: an operator is not a seat of
   either company. Reads are never rate-limited.
 - **Tests.** `apps/api/src/routes/admin-threads.spec.ts` pins the order, the filter, paging, the
-  anchor-snapshot name, the deleted text, the 404, the no-write rule and the deny matrix.
+  anchor-snapshot name, the close cause, the deleted text, the 404, the no-write rule and the deny
+  matrix.
   `app/admin/threads/thread-list.component.spec.ts` covers both screens.
 
 ### 5.20 Reviewer updates to published reviews (AECI-1613, 2026-11-06)
