@@ -41,20 +41,22 @@
     "traces": { "enabled": true, "head_sampling_rate": 1 },
   },
   // Flue's generated Durable Object classes. ONE ENTRY PER AGENT; the class name
-  // follows the exported function's name (`Catalog` → `FlueCatalogAgent`,
-  // `CatalogClaude` → `FlueCatalogClaudeAgent`). Renaming a function is a
-  // storage-identity change — express it with `renamed_classes`, never by
-  // editing a deployed tag.
+  // follows the exported function's name (`CatalogClaude` →
+  // `FlueCatalogClaudeAgent`). Renaming a function is a storage-identity
+  // change — express it with `renamed_classes`, never by editing a deployed tag.
   //
-  // The scaffold's `flue-class-FlueHelloAgent` tag is GONE rather than followed
-  // by a `deleted_classes` entry: `Hello` was never deployed, so no account ever
-  // saw that class and there is no stored state to migrate. A `deleted_classes`
-  // tag for a class Cloudflare never knew about would fail the deploy.
+  // A removed agent's tag is GONE here rather than followed by a
+  // `deleted_classes` entry, because Cloudflare never saw the class and there
+  // is no stored state to migrate. A `deleted_classes` tag for a class
+  // Cloudflare never knew about would fail the deploy. Two removals so far:
+  //   - `flue-class-FlueHelloAgent`, the scaffold's `Hello` agent.
+  //   - `flue-class-FlueCatalogAgent`, the spike's Workers AI agent `Catalog`,
+  //     retired by AECI-2485. Checked on 2026-12-10: no Worker named
+  //     `aeci-agent` or `aeci-agent-production` exists on the account, so the
+  //     spike was never deployed.
+  // Once this Worker HAS been deployed, removing an agent needs a new
+  // `deleted_classes` tag instead, and that destroys the agent's conversations.
   "migrations": [
-    {
-      "tag": "flue-class-FlueCatalogAgent",
-      "new_sqlite_classes": ["FlueCatalogAgent"],
-    },
     {
       "tag": "flue-class-FlueCatalogClaudeAgent",
       "new_sqlite_classes": ["FlueCatalogClaudeAgent"],
@@ -62,6 +64,9 @@
   ],
   "vars": {
     "ENV": "preview",
+    // Sonnet 5.5 effort: low, medium or high (src/model.ts). Plan question
+    // 12: start at low, measure medium.
+    "MODEL_EFFORT": "low",
     // Cloudflare Access, read by src/access.ts. Without BOTH, the middleware
     // skips JWT verification and every signed-in request is a 403. Values are
     // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
@@ -112,6 +117,8 @@
       "workers_dev": true,
       "vars": {
         "ENV": "production",
+        // Sonnet 5.5 effort: low, medium or high (src/model.ts).
+        "MODEL_EFFORT": "low",
         // Cloudflare Access, read by src/access.ts. Without BOTH, the middleware
         // skips JWT verification and every signed-in request is a 403. Values are
         // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.

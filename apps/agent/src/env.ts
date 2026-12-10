@@ -17,9 +17,10 @@ export type Env = {
   //    owns it, which is why there is no `migrations_dir` in wrangler.jsonc.
   DB: D1Database;
 
-  // ── Workers AI ─────────────────────────────────────────────────────────────
-  //    Flue reaches Workers AI models (`cloudflare/...` specifiers) through
-  //    this binding, so no provider API key is needed for those models.
+  // ── Workers AI binding ─────────────────────────────────────────────────────
+  //    Flue reaches Claude through this binding (`cloudflare/anthropic/...`),
+  //    routed through AI Gateway Unified Billing, so no provider API key is
+  //    needed. See `src/model.ts`.
   AI: Ai;
 
   // ── AI Search (formerly AutoRAG) ───────────────────────────────────────────
@@ -43,6 +44,9 @@ export type Env = {
   // ── Vars (plain, public) ───────────────────────────────────────────────────
   /** `preview` or `production` — the deploy tier, not a Flue concept. */
   ENV?: string;
+  /** Sonnet 5.5 effort level: `low`, `medium` or `high`. Absent or anything
+   *  else → `low`. Read by `modelEffort()` in `src/model.ts`. */
+  MODEL_EFFORT?: string;
   /** AECI-74: injected via `wrangler --var COMMIT_SHA:<sha>`; absent → "unknown". */
   COMMIT_SHA?: string;
   /** AECI-74: injected via `wrangler --var DEPLOYED_AT:<iso>`; absent → epoch. */
@@ -56,11 +60,10 @@ export type Env = {
   ACCESS_TEAM_DOMAIN?: string;
 
   // ── Secrets ────────────────────────────────────────────────────────────────
-  //    Two, and BOTH are optional. There is NO model-provider secret: both legs
-  //    run over the `AI` binding (`cloudflare/@cf/...` and
-  //    `cloudflare/anthropic/...`), which AI Gateway authenticates against
-  //    Cloudflare's own Unified Billing credits. The Worker holds no Anthropic
-  //    key and there is no Anthropic account behind it.
+  //    Two, and BOTH are optional. There is NO model-provider secret: the model
+  //    runs over the `AI` binding (`cloudflare/anthropic/...`), which AI Gateway
+  //    authenticates against Cloudflare's own Unified Billing credits. The
+  //    Worker holds no Anthropic key and there is no Anthropic account behind it.
 
   /** Optional shared-secret bearer fallback for curl/CI/local dev when the
    *  Cloudflare Access assertion isn't present. Compared constant-time in

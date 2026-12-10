@@ -4,39 +4,36 @@ import { useInitialData, useModel, useTool } from '@flue/runtime';
 import * as v from 'valibot';
 
 import type { Env } from '../env';
+import { MODEL_SPECIFIER, modelEffort } from '../model';
 import { createCatalogTools, type CatalogToolOptions } from '../tools/index';
 
 /**
- * The catalog agent, mounted TWICE — once on a Workers AI model and once on
- * Claude — over ONE instruction string and ONE tool set.
+ * The catalog agent: one model, one instruction, one tool set.
  *
- * ── WHY TWO EXPORTS AND NOT A PARAMETER ─────────────────────────────────────
- * The spike's question is "which model answers catalog questions better over the
- * same harness", so the two must differ in exactly one thing. Everything shared
- * lives in {@link INSTRUCTION} and `createCatalogTools()`; each exported function
- * is four lines and a `useModel(...)`.
+ * ── ONE AGENT SINCE PHASE A ─────────────────────────────────────────────────
+ * The spike mounted this agent twice, on a Workers AI model and on Claude, to
+ * compare the two. Phase A of the catalog chat keeps Claude only
+ * (`docs/design/catalog-chat-plan.md` §10 item 2). The Workers AI export
+ * (`Catalog`) is gone.
  *
- * ── EACH EXPORT IS A DURABLE OBJECT ─────────────────────────────────────────
- * The exported function NAME is the agent's storage identity. Flue generates one
- * Durable Object class and binding per agent, from that name:
+ * ── THE EXPORT NAME IS STORAGE IDENTITY ─────────────────────────────────────
+ * Flue generates one Durable Object class and binding per agent from the
+ * exported function NAME:
  *
- *     Catalog        ->  class FlueCatalogAgent        binding FLUE_CATALOG_AGENT
  *     CatalogClaude  ->  class FlueCatalogClaudeAgent  binding FLUE_CATALOG_CLAUDE_AGENT
  *
- * So each needs its OWN `new_sqlite_classes` migration tag in `wrangler.jsonc`,
- * and renaming either function is a storage migration (`renamed_classes`), not a
- * rename. Renaming this FILE changes nothing.
+ * The name keeps its spike-era "Claude" suffix on purpose. Renaming it is a
+ * storage migration (`renamed_classes`), not a rename, and buys nothing.
+ * Renaming this FILE changes nothing.
  *
- * ── MODELS ──────────────────────────────────────────────────────────────────
- * Both legs go through the `AI` binding. Workers AI models are `cloudflare/@cf/…`
- * and Claude is `cloudflare/anthropic/…`, which Flue's built-in `cloudflare`
- * provider handles natively through AI Gateway Unified Billing. There is no
- * Anthropic API key and no Anthropic account. Model ids use DASHES
- * (`claude-sonnet-4-6`), never dots. The named gateway those calls route through
- * is pinned once in `src/app.ts`.
+ * ── MODEL ───────────────────────────────────────────────────────────────────
+ * Claude Sonnet 5.5 through the `AI` binding and AI Gateway Unified Billing.
+ * There is no Anthropic API key and no Anthropic account. The specifier, the
+ * id the binding receives, prompt caching and the effort level all live in
+ * `src/model.ts`. The named gateway is pinned once in `src/app.ts`.
  */
 
-/** The shared system instruction. One string, both agents. */
+/** The system instruction. */
 const INSTRUCTION = [
   'You answer questions about the AECi catalog: software products used in',
   'architecture, engineering and construction, the companies that make them, and',
@@ -85,18 +82,11 @@ function toolOptions(): CatalogToolOptions {
   return { jevFilter: data?.jevFilter === true };
 }
 
-/** The Workers AI leg. */
-export function Catalog() {
-  useModel('cloudflare/@cf/zai-org/glm-5.3-flash');
-  for (const tool of createCatalogTools(env as unknown as Env, toolOptions())) useTool(tool);
-  return INSTRUCTION;
-}
-Catalog.initialData = InitialData;
-
-/** The Claude leg — identical instruction, identical tools, different model. */
+/** The catalog agent. Mounted at `/agents/catalog` in `src/app.ts`. */
 export function CatalogClaude() {
-  useModel('cloudflare/anthropic/claude-sonnet-4-6');
-  for (const tool of createCatalogTools(env as unknown as Env, toolOptions())) useTool(tool);
+  const deps = env as unknown as Env;
+  useModel(MODEL_SPECIFIER, { thinkingLevel: modelEffort(deps.MODEL_EFFORT) });
+  for (const tool of createCatalogTools(deps, toolOptions())) useTool(tool);
   return INSTRUCTION;
 }
 CatalogClaude.initialData = InitialData;

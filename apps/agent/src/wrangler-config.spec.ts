@@ -21,7 +21,13 @@ type Vars = Record<string, string | undefined>;
 
 /** Strip whole-line `//` comments and trailing commas. Sound only while no
  *  comment shares a line with code, which the first test asserts. */
-function parseWrangler(): { vars?: Vars; env: Record<string, { vars?: Vars }> } {
+type Migration = { tag: string; new_sqlite_classes?: string[]; deleted_classes?: string[] };
+
+function parseWrangler(): {
+  vars?: Vars;
+  migrations?: Migration[];
+  env: Record<string, { vars?: Vars }>;
+} {
   const stripped = RAW.split('\n')
     .filter((line) => !line.trim().startsWith('//'))
     .join('\n')
@@ -55,5 +61,20 @@ describe('wrangler.jsonc Access vars', () => {
 
   it.each(BLOCKS)('$label sets a real ACCESS_TEAM_DOMAIN', ({ vars }) => {
     expect(vars['ACCESS_TEAM_DOMAIN']).toMatch(/^[a-z0-9-]+\.cloudflareaccess\.com$/);
+  });
+});
+
+describe('wrangler.jsonc agent classes and model config', () => {
+  it('declares exactly one agent class, the Claude agent', () => {
+    // Guards: AECI-2485 retired the Workers AI agent. The spike was never
+    // deployed, so its tag is removed outright. A `deleted_classes` tag for a
+    // class Cloudflare never saw would fail the deploy.
+    expect(config.migrations).toEqual([
+      { tag: 'flue-class-FlueCatalogClaudeAgent', new_sqlite_classes: ['FlueCatalogClaudeAgent'] },
+    ]);
+  });
+
+  it.each(BLOCKS)('$label starts the model at low effort', ({ vars }) => {
+    expect(vars['MODEL_EFFORT']).toBe('low');
   });
 });

@@ -221,8 +221,8 @@
     <header>
       <h1>AECi catalog agent — internal test page</h1>
       <p class="sub">
-        Spike. Two models, one harness. Not a product surface, and not behind any of the rules that
-        govern the public site.
+        Phase A test page. One model: Claude Sonnet 5.5. Not a product surface, and not behind any
+        of the rules that govern the public site.
       </p>
     </header>
 
@@ -230,16 +230,6 @@
       <fieldset>
         <legend>Conversation settings</legend>
         <div class="row">
-          <div class="field">
-            <label for="model">Model</label>
-            <select id="model">
-              <option value="/agents/catalog" selected>
-                Workers AI — @cf/zai-org/glm-5.3-flash
-              </option>
-              <option value="/agents/catalog-claude">Claude — anthropic/claude-sonnet-4-6</option>
-            </select>
-          </div>
-
           <div class="field">
             <label for="token">Bearer token (local dev only)</label>
             <input
@@ -262,8 +252,8 @@
         </div>
 
         <p class="meta">
-          Model and the Jev filter are fixed when a conversation is created. Changing either starts a
-          new conversation, and the transcript says so.
+          The Jev filter is fixed when a conversation is created. Changing it starts a new
+          conversation, and the transcript says so.
         </p>
         <p class="meta">Conversation: <span id="conversation-id">—</span></p>
       </fieldset>
@@ -289,7 +279,9 @@
 
         var TOKEN_KEY = 'aeci-agent-tool-token';
 
-        var modelEl = document.getElementById('model');
+        // The one agent mount (`src/app.ts`).
+        var MOUNT = '/agents/catalog';
+
         var jevEl = document.getElementById('jev');
         var tokenEl = document.getElementById('token');
         var newEl = document.getElementById('new-conversation');
@@ -300,12 +292,11 @@
         var sendEl = document.getElementById('send');
 
         // ── Conversation state ────────────────────────────────────────────
-        // `mount` and `jevFilter` are recorded when the conversation is
-        // CREATED. Flue consults `initialData` only on the creating send, so a
-        // later flip cannot reach an existing conversation. `startConversation`
-        // is therefore the only way to change either.
+        // `jevFilter` is recorded when the conversation is CREATED. Flue
+        // consults `initialData` only on the creating send, so a later flip
+        // cannot reach an existing conversation. `startConversation` is
+        // therefore the only way to change it.
         var state = {
-          mount: modelEl.value,
           jevFilter: false,
           id: '',
           created: false,
@@ -318,17 +309,15 @@
         }
 
         function startConversation(noticeText) {
-          state.mount = modelEl.value;
           state.jevFilter = jevEl.checked;
           state.id = newConversationId();
           state.created = false;
-          idEl.textContent = state.mount + '/' + state.id;
+          idEl.textContent = MOUNT + '/' + state.id;
           if (noticeText) addNotice(noticeText);
         }
 
         function settingsLabel() {
-          var model = modelEl.options[modelEl.selectedIndex].text;
-          return model + ', Jev filter ' + (jevEl.checked ? 'ON' : 'off');
+          return 'Jev filter ' + (jevEl.checked ? 'ON' : 'off');
         }
 
         // ── Rendering ─────────────────────────────────────────────────────
@@ -531,7 +520,7 @@
         // ── Send ──────────────────────────────────────────────────────────
 
         async function send(message) {
-          var mount = state.mount;
+          var mount = MOUNT;
           var conversationId = state.id;
 
           var payload = { kind: 'user', body: message };
@@ -608,7 +597,6 @@
           }
         }
 
-        modelEl.addEventListener('change', onSettingChange);
         jevEl.addEventListener('change', onSettingChange);
 
         newEl.addEventListener('click', function () {

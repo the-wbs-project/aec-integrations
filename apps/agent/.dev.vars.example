@@ -20,11 +20,10 @@ TOOL_TOKEN=
 # wrangler.jsonc env block declares it.
 # API_BASE_URL=
 #
-# There is NO model-provider secret. Both model families are reached through the
-# `AI` binding: Workers AI as `cloudflare/@cf/...` and Claude as
-# `cloudflare/anthropic/...`. AI Gateway authenticates the Anthropic leg against
-# Cloudflare's Unified Billing credits, so there is no Anthropic API key and no
-# Anthropic account. Traffic is pinned to the named gateway in src/app.ts.
+# There is NO model-provider secret. Claude is reached through the `AI` binding
+# as `cloudflare/anthropic/...` (src/model.ts). AI Gateway authenticates the call
+# against Cloudflare's Unified Billing credits, so there is no Anthropic API key
+# and no Anthropic account. Traffic is pinned to the named gateway in src/app.ts.
 #
 # TYPESAFE_API_KEY — OPTIONAL, and leaving it unset is the supported default.
 #

@@ -1,6 +1,5 @@
 import { env } from 'cloudflare:workers';
 import { setProvider } from '@flue/runtime';
-import { cloudflareBindingProvider } from '@flue/runtime/cloudflare/workers-ai';
 import { createAgentRouter } from '@flue/runtime/routing';
 import { Hono } from 'hono';
 
@@ -11,8 +10,9 @@ import { Hono } from 'hono';
 // sets `publicDir: false` so this file has exactly one delivery path.
 import chatPage from '../public/index.html?raw';
 import { requireAccess, type AccessVariables } from './access';
-import { Catalog, CatalogClaude } from './agents/catalog';
+import { CatalogClaude } from './agents/catalog';
 import type { Env } from './env';
+import { catalogModelProvider } from './model';
 import { reindexRoutes } from './routes/reindex';
 
 /**
@@ -29,13 +29,16 @@ import { reindexRoutes } from './routes/reindex';
  * entirely. We pass an options object.
  *
  * **One constant, one registration.** `setProvider()` is module-scope and
- * process-wide, so this covers BOTH agents — the id is not repeated in
- * `agents/catalog.ts`, and adding a third agent inherits it. A user
+ * process-wide, so this covers every agent — the id is not repeated in
+ * `agents/catalog.ts`, and a second agent would inherit it. A user
  * registration wins over the generated worker entry's, which is why this must
  * live in `app.ts` rather than in an agent module.
  *
  * It rides the EXISTING `AI` binding. No new binding, no secret: AI Gateway
- * authenticates the Anthropic leg against Cloudflare Unified Billing credits.
+ * authenticates the Anthropic call against Cloudflare Unified Billing credits.
+ *
+ * The provider itself is built in `src/model.ts`, which also turns prompt
+ * caching on and fixes the model id the binding receives.
  *
  * A plain constant rather than a var, deliberately: an unset var would silently
  * fall back to the default gateway, which is exactly the outcome this exists to
@@ -44,7 +47,7 @@ import { reindexRoutes } from './routes/reindex';
 const AI_GATEWAY_ID = 'aeci-agent-test';
 
 setProvider(
-  cloudflareBindingProvider({
+  catalogModelProvider({
     binding: (env as unknown as Env).AI,
     gateway: { id: AI_GATEWAY_ID },
   }),
@@ -84,7 +87,7 @@ app.get('/health', (c) => c.json({ status: 'ok' }));
  *
  * It is a developer tool, not a product surface: no i18n, no design system, no
  * framework, no npm dependency. The rules in `AGENTS.md` that govern rendered UI
- * apply to `apps/web`, and this is not that. It posts to the agent mounts below
+ * apply to `apps/web`, and this is not that. It posts to the agent mount below
  * and reads the reply from the documented SSE updates stream.
  *
  * It carries NO credential of its own. The browser reaches it the same way it
@@ -94,16 +97,17 @@ app.get('/health', (c) => c.json({ status: 'ok' }));
 app.get('/', (c) =>
   c.body(chatPage, 200, {
     'content-type': 'text/html; charset=utf-8',
-    // Nothing on this Worker is public, and the page names both mounts.
+    // Nothing on this Worker is public, and the page names the agent mount.
     'cache-control': 'no-store',
     'x-robots-tag': 'noindex, nofollow',
   }),
 );
 
-// One mount per agent. The mount PATH is not part of the storage identity, so
+// One agent, one mount. The mount PATH is not part of the storage identity, so
 // re-mounting needs no migration; the exported function NAME is, and does.
-app.route('/agents/catalog', createAgentRouter(Catalog));
-app.route('/agents/catalog-claude', createAgentRouter(CatalogClaude));
+// `CatalogClaude` keeps its name (class `FlueCatalogClaudeAgent`) and moves to
+// `/agents/catalog`, the path the retired Workers AI agent used.
+app.route('/agents/catalog', createAgentRouter(CatalogClaude));
 
 // The operator surface: `POST /admin/reindex` rebuilds the R2 corpus AI Search
 // indexes. Mounted AFTER the `use('*', …)` above for the same registration-order

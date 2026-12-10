@@ -2,7 +2,9 @@
 
 A Cloudflare Worker that answers natural-language questions about the AECi catalog. It is a **spike**, not a shipped surface. Nothing on the public site links to it, and it is deployed by hand rather than by CI. The PR suite still lints, typechecks and unit-tests it (see "Not deployed by CI").
 
-The question it exists to answer is narrow. Two models, one harness, one instruction string, one tool set: which one answers catalog questions better. Everything else here is scaffolding for that comparison.
+It began as a comparison of two models over one harness. Phase A of the catalog chat (`docs/design/catalog-chat-plan.md`) keeps one: Claude Sonnet 5.5. The Workers AI comparison leg was retired by AECI-2485.
+
+**It has never been deployed.** On 2026-12-10 the account had no Worker named `aeci-agent` or `aeci-agent-production`, and no AI Gateway named `aeci-agent-test`. Every hostname and gateway below is what a first deploy would create.
 
 Built on [Flue](https://flueframework.com/), the Astro team's agent framework. Flue generates one SQLite-backed Durable Object per agent, so each conversation is durable on its own.
 
@@ -12,8 +14,9 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 
 | Piece | File | Note |
 | --- | --- | --- |
-| Route map | `src/app.ts` | The access gate, the chat page, two agent mounts, `POST /admin/reindex`. |
-| The agent, mounted twice | `src/agents/catalog.ts` | One instruction, one tool set, two `useModel(...)` calls. |
+| Route map | `src/app.ts` | The access gate, the chat page, one agent mount, `POST /admin/reindex`. |
+| The agent | `src/agents/catalog.ts` | One instruction, one tool set, one `useModel(...)` call. |
+| The model | `src/model.ts` | The specifier, the id the binding receives, prompt caching, effort level. |
 | Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. |
 | Six tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
 | Privacy denylist | `src/lib/columns.ts` | Denied tables and denied column names. |
@@ -34,14 +37,13 @@ The six tools:
 
 ---
 
-## The two models
+## The model
 
-| Mount | Model specifier |
-| --- | --- |
-| `/agents/catalog` | `cloudflare/@cf/zai-org/glm-5.3-flash` |
-| `/agents/catalog-claude` | `cloudflare/anthropic/claude-sonnet-4-6` |
+| Mount | Agent function | Model specifier |
+| --- | --- | --- |
+| `/agents/catalog` | `CatalogClaude` | `cloudflare/anthropic/claude-sonnet-5.5` |
 
-Both legs go through the one `AI` binding. Claude reaches Anthropic through **Cloudflare AI Gateway Unified Billing**, on the named gateway `aeci-agent-test` pinned in `src/app.ts`.
+The call goes through the `AI` binding. It reaches Anthropic through **Cloudflare AI Gateway Unified Billing**, on the named gateway `aeci-agent-test` pinned in `src/app.ts`.
 
 Three consequences worth stating plainly.
 
@@ -49,7 +51,24 @@ Three consequences worth stating plainly.
 2. **There is no Anthropic account behind it.** Cloudflare is the counterparty. The `ANTHROPIC_API_KEY` in `docs/environments.md` belongs to the API Worker's review toxicity scoring and is unrelated.
 3. **Credits cost 5% on top.** Unified Billing charges a **5% fee on every AI Gateway credit purchase**. Budget for it.
 
-Model ids use dashes, never dots. `claude-sonnet-4-6` is correct; `claude-sonnet-4.6` is not.
+### The model id: dots for the binding, dashes in Flue's catalog
+
+The old rule here, "dashes, never dots", was wrong for this path. Two catalogs disagree.
+
+| Catalog | Id | Used for |
+| --- | --- | --- |
+| Cloudflare's model catalog | `anthropic/claude-sonnet-5.5` | The Workers AI binding, which is our path |
+| pi-ai's gateway catalog, inside Flue 2.3.1 | `claude-sonnet-5-5`, prefixed by Flue to `anthropic/claude-sonnet-5-5` | Cost, context window and reasoning metadata |
+
+Flue passes the resolved model's id verbatim to `env.AI.run()`. It also treats `-` and `.` between digits as the same id. So either spelling would resolve to the dashed entry, and the binding would receive dashes. `src/model.ts` adds the dashed entry's metadata under the dotted id, so the dotted id resolves exactly and reaches `env.AI.run()`.
+
+**Not verified live.** No call has been made through the binding. If the binding wants dashes after all, set `BINDING_MODEL_ID` to `CATALOG_MODEL_ID` in `src/model.ts`. `src/model.spec.ts` pins both strings and the cost.
+
+### Prompt caching and effort
+
+- **Caching is on.** Flue's binding provider defaults to `cacheRetention: "none"`, which sends no cache markers. `src/model.ts` sets `"short"`, the 5-minute cache. The last tool and the last user message carry a marker. The system prompt is cached as part of that prefix. `src/model.spec.ts` asserts the markers on the request.
+- **Effort is a var.** `MODEL_EFFORT` in `wrangler.jsonc` takes `low`, `medium` or `high`, and starts at `low` (plan question 12). Anything else falls back to `low`. Sonnet 5.5 has no "off" setting.
+- **Flue 2.3.1 is required.** Flue 2.1.0 did not know Sonnet 5.5 and resolved it with zero cost and no context window.
 
 ---
 
@@ -194,7 +213,7 @@ The name is pinned rather than read from a var on purpose. An unset var would si
 
 **Dashboard-only. There is no command.**
 
-Cloudflare dashboard → **AI** → **AI Gateway** → **Unified Billing**, then purchase credits. Credit purchases carry a **5% fee**. Without credits the Claude mount fails at the gateway and the Workers AI mount is unaffected, so a half-working comparison is the symptom.
+Cloudflare dashboard → **AI** → **AI Gateway** → **Unified Billing**, then purchase credits. Credit purchases carry a **5% fee**. Without credits every model call fails at the gateway.
 
 ### 5. Set the access token and deploy
 
@@ -218,7 +237,7 @@ pnpm --filter @aeci/agent exec wrangler secret put TOOL_TOKEN -c dist/aeci_agent
 pnpm --filter @aeci/agent deploy:production
 ```
 
-The deployed hostnames are `https://aeci-agent.thewbsproject.workers.dev` and `https://aeci-agent-production.thewbsproject.workers.dev`. Both already sit behind the existing `AECi Non-Prod` Access app, which lists `aeci-*.thewbsproject.workers.dev` as a destination. No new Access app is needed, and per `docs/access.md` a second overlapping app has been observed to break Worker requests.
+A first deploy creates the hostnames `https://aeci-agent.thewbsproject.workers.dev` and `https://aeci-agent-production.thewbsproject.workers.dev`. Both fall under the existing `AECi Non-Prod` Access app, which lists `aeci-*.thewbsproject.workers.dev` as a destination. No new Access app is needed, and per `docs/access.md` a second overlapping app has been observed to break Worker requests.
 
 ### 6. Build the corpus and index it
 
@@ -267,7 +286,7 @@ Sends are fire-and-forget. There is no wait-for-the-reply mode, and `?wait` is r
 
 SSE is read with `fetch` and a hand-written frame parser rather than `EventSource`, because `EventSource` cannot send an `Authorization` header and the bearer token is the only credential available outside Cloudflare Access.
 
-**Flipping the Jev toggle starts a new conversation, and the page says so.** The toggle is `initialData.jevFilter`, which Flue consults only on the send that creates the conversation. A later flip would be silently ignored. Changing the model does the same thing, for a different reason: each mount is a separate Durable Object class, so the same conversation id under the other mount is a different conversation.
+**Flipping the Jev toggle starts a new conversation, and the page says so.** The toggle is `initialData.jevFilter`, which Flue consults only on the send that creates the conversation. A later flip would be silently ignored. The page has no model choice: there is one mount.
 
 ---
 
@@ -331,4 +350,11 @@ Always a triple, and all three are required:
 2. A mount in `src/app.ts`.
 3. A new, uniquely tagged `new_sqlite_classes` migration in `wrangler.jsonc`.
 
-The exported function **name** is the agent's storage identity, not the file name and not the mount path. `Catalog` becomes class `FlueCatalogAgent`; `CatalogClaude` becomes `FlueCatalogClaudeAgent`. Renaming either function is a storage migration (`renamed_classes`), not a rename. Moving a mount needs no migration at all.
+The exported function **name** is the agent's storage identity, not the file name and not the mount path. `CatalogClaude` becomes class `FlueCatalogClaudeAgent`. Renaming it is a storage migration (`renamed_classes`), not a rename. Moving a mount needs no migration at all, which is how `CatalogClaude` moved to `/agents/catalog`.
+
+### Removing an agent
+
+Removing one is also a triple: the export, the mount, and the migration. What happens to the migration depends on whether Cloudflare has ever seen the class.
+
+- **Never deployed:** delete its `new_sqlite_classes` entry outright. A `deleted_classes` tag for a class Cloudflare never saw fails the deploy. This is how the scaffold's `Hello` and the spike's Workers AI agent `Catalog` (AECI-2485) were removed.
+- **Deployed:** keep its old entry and append a new, uniquely tagged `deleted_classes` migration. That destroys every conversation the agent stored.

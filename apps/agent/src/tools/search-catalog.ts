@@ -11,9 +11,8 @@
  * tools. Calling the generation form would put a SECOND, unbriefed model between
  * the corpus and the agent: its answer would arrive as an opaque paragraph with
  * no per-passage provenance, the agent would have to trust or re-derive it, and
- * the spike's actual question (which of two models answers catalog questions
- * better over one harness) would be measuring a third model nobody chose. So this
- * tool returns passages and the agent does the answering.
+ * any measurement of the agent would be measuring a second model nobody chose.
+ * So this tool returns passages and the agent does the answering.
  *
  * Docs read for the call shape:
  *   https://developers.cloudflare.com/ai-search/api/search/workers-binding/

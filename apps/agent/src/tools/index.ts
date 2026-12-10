@@ -1,12 +1,11 @@
 /**
  * The agent's tool set, in ONE place.
  *
- * Two reasons this is a registry rather than five imports in the agent file:
+ * Two reasons this is a registry rather than imports in the agent file:
  *
- *  1. **Both agents mount the identical set.** `Catalog` and `CatalogClaude`
- *     differ only in `useModel(...)` — that is the whole point of the pairing,
- *     since the spike compares two models over one harness. A second import list
- *     would let them drift.
+ *  1. **One list, one place.** The agent mounts exactly what this returns. When
+ *     the spike ran two agents over one tool set, a second import list would
+ *     have let them drift, and the same holds for any agent added later.
  *  2. **The privacy test is data-driven off this function.** `index.spec.ts`
  *     runs EVERY tool this returns and asserts no denied column name appears in
  *     its output (`src/lib/columns.ts`). A tool added here is covered

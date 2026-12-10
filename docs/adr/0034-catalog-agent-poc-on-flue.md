@@ -10,7 +10,7 @@ Build the catalog question-answering spike as a hand-deployed Cloudflare Worker 
 
 1. **Flue** as the agent framework, not a hand-rolled loop and not the Cloudflare Agents SDK.
 2. **Cloudflare AI Search** for retrieval over an R2 corpus, not Algolia and not Vectorize directly.
-3. **AI Gateway Unified Billing** for the Claude leg, not a bring-your-own Anthropic key.
+3. **AI Gateway Unified Billing** for Claude, not a bring-your-own Anthropic key.
 4. **Jev** as an optional, off-by-default relevance filter, not a dependency.
 
 The complete build record is `apps/agent/README.md`.
@@ -45,7 +45,7 @@ Managed chunking, embedding and indexing over an R2 bucket is the whole appeal: 
 
 ## Why Unified Billing over a bring-your-own Anthropic key
 
-Both model legs run over the one `AI` binding: Workers AI as `cloudflare/@cf/…` and Claude as `cloudflare/anthropic/…`, pinned to the named gateway `aeci-agent-test`.
+The model runs over the `AI` binding as `cloudflare/anthropic/…`, pinned to the named gateway `aeci-agent-test`. Until 2026-12-10 a second, Workers AI leg (`cloudflare/@cf/…`) ran over the same binding for comparison. See the 2026-12-10 amendment.
 
 The consequence is the reason. **This Worker holds no model-provider secret, and there is no Anthropic account behind it.** For a spike that is the right trade: no key to provision, no key to rotate, no key to leak, no second vendor relationship, and one place — the named gateway — where this spike's traffic is visible in analytics and logs separately from everything else on the account.
 
@@ -99,3 +99,16 @@ Each row below is a blocker on its own:
 GA also starts billing for this spike on **2026-11-01**. The rates are $0.75 per 1k semantic queries and $0.10 per 1k keyword queries, after 1,000 free of each per month. Ingestion is $0.75 per 1M tokens after 5M free, and storage is $2.00 per GB-month after 10 GB free. Spike volume should stay near the free tier. Nobody has measured it.
 
 The re-open trigger is unchanged: faceted browse itself starts failing. A second trigger is now named. Re-check if AI Search ships facet counts and filterable string arrays, because those two rows are the hard blockers. A natural-language search box beside Algolia remains possible under ADR 0006's own revisit line. It would be a separate decision, not a migration.
+
+## Amendment (2026-12-10): one model, Sonnet 5.5, caching on (AECI-2485)
+
+Phase A of the catalog chat (`docs/design/catalog-chat-plan.md` §10 item 2) keeps one model. The Workers AI comparison leg is retired. Its agent `Catalog` and its mount are gone. The remaining agent keeps its name, `CatalogClaude`, so its storage identity is unchanged, and moves to `/agents/catalog`.
+
+- **The Worker was never deployed.** On 2026-12-10 the account had no `aeci-agent` Worker and no `aeci-agent-test` gateway. So the retired class's migration entry is deleted outright, not followed by a `deleted_classes` tag, which would fail the deploy for a class Cloudflare never saw.
+- **Flue moves from 2.1.0 to 2.3.1.** 2.1.0 did not know Sonnet 5.5 and resolved it with zero cost, no context window and no effort level.
+- **The model id reaching the binding is dotted.** Cloudflare's catalog names the model `anthropic/claude-sonnet-5.5` for the binding. Flue's catalog names it `claude-sonnet-5-5`. `apps/agent/src/model.ts` registers the catalog metadata under the dotted id. This is not verified by a live call.
+- **Prompt caching is on.** Flue's binding provider defaults to none. The agent sets the 5-minute cache.
+- **Effort is the `MODEL_EFFORT` var,** starting at `low`.
+
+The "Why Unified Billing" section still holds for one model: no Anthropic key, no Anthropic account, and a 5% fee on credit purchases.
+
