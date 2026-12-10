@@ -100,3 +100,86 @@ export function refusalMessage(reason: RefusalReason, limits: ChatLimits = CHAT_
       return 'I can only answer questions about software for architecture, engineering and construction, the companies that make it, and how products integrate. Try asking about a product or an integration.';
   }
 }
+
+// ── The accuracy check after the answer (AECI-2496) ─────────────────────────────────────────
+
+/** The two checkers Phase A compares (plan §9 question 13a). Stable: recorded in PostHog. */
+export const ACCURACY_CHECKERS = ['clef', 'sonnet'] as const;
+export type AccuracyCheckerName = (typeof ACCURACY_CHECKERS)[number];
+
+/** Plan §9 question 13a: measure both. Clef runs unless the `ACCURACY_CHECKER` var says Sonnet. */
+export const DEFAULT_ACCURACY_CHECKER: AccuracyCheckerName = 'clef';
+
+/** Read the `ACCURACY_CHECKER` var. Absent or unrecognised means the default. */
+export function accuracyCheckerOf(value: string | undefined): AccuracyCheckerName {
+  return (ACCURACY_CHECKERS as readonly string[]).includes(value ?? '')
+    ? (value as AccuracyCheckerName)
+    : DEFAULT_ACCURACY_CHECKER;
+}
+
+/** USD per million tokens. */
+export type TokenPrice = {
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+};
+
+export type AccuracyCheckConfig = {
+  /**
+   * The most evidence, in characters of JSON, a check will send. More makes the check an `error`
+   * (`evidence_too_large`), never a silently cut one: a cut would turn true claims into
+   * unsupported ones. About 30,000 tokens.
+   */
+  readonly maxEvidenceChars: number;
+  /** The longest answer, in characters, a check will read. Longer is `answer_too_long`. */
+  readonly maxAnswerChars: number;
+  readonly clef: {
+    readonly model: string;
+    readonly clefModel: 'clef' | 'clef-flash';
+    /**
+     * At most this many claim questions per call. Clef takes up to 64. A longer answer has its
+     * sentences grouped so the count fits.
+     */
+    readonly maxClaims: number;
+    /** A claim fails when Clef's probability that the records support it is at or below this. */
+    readonly claimFailAtOrBelow: number;
+    readonly timeoutMs: number;
+    /** USD per million input tokens. Output is free. The same rate as the gate. */
+    readonly inputUsdPerMillionTokens: number;
+  };
+  readonly sonnet: {
+    /** The id the `AI` binding receives: Cloudflare's dotted id, as `src/model.ts` sends. */
+    readonly model: string;
+    /** Room for adaptive thinking plus a short JSON reply. */
+    readonly maxTokens: number;
+    readonly effort: 'low' | 'medium' | 'high';
+    readonly timeoutMs: number;
+    /** Sonnet 5.5 list price through the gateway (plan §11a). `src/model.spec.ts` pins the same. */
+    readonly price: TokenPrice;
+  };
+};
+
+/**
+ * First guesses, like the gate's. The eval suite (`EVAL_CHECKER`) measures how each checker agrees
+ * with the suite's own scoring before any number here is tuned.
+ */
+export const ACCURACY_CHECK_CONFIG: AccuracyCheckConfig = {
+  maxEvidenceChars: 120_000,
+  maxAnswerChars: 12_000,
+  clef: {
+    model: '@cf/cloudflare/clef-flash',
+    clefModel: 'clef-flash',
+    maxClaims: 48,
+    claimFailAtOrBelow: 0.3,
+    timeoutMs: 10_000,
+    inputUsdPerMillionTokens: 0.038,
+  },
+  sonnet: {
+    model: 'anthropic/claude-sonnet-5.5',
+    maxTokens: 4_000,
+    effort: 'low',
+    timeoutMs: 45_000,
+    price: { input: 2.0, output: 10.0, cacheRead: 0.1, cacheWrite: 2.5 },
+  },
+};

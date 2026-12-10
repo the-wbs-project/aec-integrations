@@ -14,7 +14,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 
 | Piece | File | Note |
 | --- | --- | --- |
-| Route map | `src/app.ts` | The access gate, the chat page, one agent mount, `POST /admin/reindex`, `POST /stack/resolve`. |
+| Route map | `src/app.ts` | The access gate, the chat page, one agent mount, `POST /admin/reindex`, `POST /stack/resolve`, `POST /check`. |
 | The agent | `src/agents/catalog.ts` | One instruction, one tool set, one `useModel(...)` call. |
 | The instruction | `src/lib/instruction.ts` | Built from one list of profile fields and one line per lookup (AECI-2495). See "The instruction". |
 | The model | `src/model.ts` | The specifier, the id the binding receives, prompt caching, effort level. |
@@ -29,6 +29,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | Chat guard | `src/lib/chat-guard.ts`, `src/lib/gate.ts` | Input caps and the Clef-flash topic gate, in front of the agent mount (AECI-2490). |
 | Chat limits | `src/lib/chat-config.ts` | Every cap, gate threshold and price the guard uses. Nothing else holds one. |
 | Usage records | `src/lib/usage-record.ts`, `src/lib/usage-observer.ts` | One record per question from Flue's runtime events, sent to PostHog (AECI-2492). |
+| Accuracy check | `src/lib/accuracy-check.ts`, `src/routes/check.ts` | Clef or Sonnet reads the answer against the lookup results, after the answer ends (AECI-2496). See "The accuracy check after the answer". |
 
 The eight tools the agent has:
 
@@ -290,6 +291,75 @@ How it works:
 
 A new lookup needs an entry in `RECORD_EXTRACTORS`. Without one it still counts toward the label, but its records never reach the list. `src/lib/catalog-records.spec.ts` fails for a mounted tool with no entry.
 
+## The accuracy check after the answer
+
+**A second model reads each answer against the lookup results and says whether the answer claims anything they do not support** (AECI-2496, plan §5b, §9 question 13a). It runs after the answer ends and never holds the stream. The logic is in `src/lib/accuracy-check.ts`. The route is `src/routes/check.ts`.
+
+**How it runs.** When the page sees `submission-settled` for a completed answer, it sends `POST /check` with `{ conversationId, submissionId }`. The Worker reads that conversation's own snapshot from the agent (`GET <mount>/<id>`). It takes the answer text and every lookup result that completed, from that submission only. The page never sends the answer or the records, so a caller cannot check text the agent did not write. The tool arguments, failed lookups and the model's own claims about its sources are never checker input.
+
+| Reply | When |
+| --- | --- |
+| `200 { results: [...] }` | One result per checker: `verdict` is `pass`, `fail` or `error`. A fail lists `unsupportedClaims`. |
+| `400` | The body is not JSON ids, or names an unknown or repeated checker. `error` holds the validation message. |
+| `404`, `error` is `conversation_not_found` or `answer_not_found` | No such conversation, or no answer for that submission. |
+| `409`, `error` is `not_settled` or `not_completed` | The answer is still running, or it failed or was aborted. No model is called. |
+| `502` | The conversation could not be read from the agent. |
+
+**Two checkers, one interface.** Both take the answer and the lookup results and return the same result shape. Neither ever throws: a timeout, a bad reply or a refused call is an `error` result with a code.
+
+| Checker | Model | How | Cost per question (estimate) |
+| --- | --- | --- | --- |
+| `clef` (default) | `@cf/cloudflare/clef-flash` | The answer is split into sentences, at most 48 per call. Each sentence is one yes-or-no question: is it supported by the records? A sentence scored 0.3 or lower is unsupported. One call per answer. | About 10,000 input tokens at $0.038 per million: **$0.0004**. Output is free. |
+| `sonnet` | `anthropic/claude-sonnet-5.5` | One Messages call straight through the `AI` binding and the gateway, not a second Flue agent. Effort `low`, `max_tokens` 4,000, no streaming. It replies with a JSON verdict and the unsupported claims. | About 9,000 input and 600 output tokens: **$0.024**, about the same again as a whole answer ($0.025 planning estimate). |
+
+The token counts are guesses until a live run measures them. Sonnet's adaptive thinking is on, because Sonnet 5.5 rejects `thinking: disabled`, so its output tokens may run higher.
+
+**Which checker runs.** The var `ACCURACY_CHECKER`, `clef` in both blocks. Any other value falls back to `clef`. A caller can ask for one or both by name in `checkers`, which is how the eval suite compares them.
+
+**Limits.** Every cap is in `ACCURACY_CHECK_CONFIG` in `src/lib/chat-config.ts`. An answer over 12,000 characters or records over 120,000 characters are an `error`, never cut down. Clef stays under its 64K context that way. Clef times out at 10 seconds, Sonnet at 45.
+
+**Cost is recorded.** Each result goes to PostHog as `chat_answer_checked`, after the response, with tokens and cost (`docs/ANALYTICS.md` §4). It never carries the claims, because they are answer text. `rollUpConversation` and `questionCostUsd` in `src/lib/usage-record.ts` take check records too.
+
+**On the test page.** A pass shows a quiet "Checked against the catalog". A fail shows a warning box on that answer, with the unsupported claims. An error shows a quiet "Not checked against the catalog" and its code, nothing alarming. A gate refusal, a failed answer or an empty answer is not checked.
+
+**No rate limit, as the agent mount.** The route is behind the same Access gate and bearer token. Each check costs money, so the gateway spend limit (plan item 9) caps it. Phase B needs a per-person limit (plan question 17).
+
+### Citations on lookup results: works only with a named change
+
+Anthropic's API can return each sentence of an answer with a pointer to the record text it came from (plan §11). **On our path this does not work today. It needs a change on both the request side and the response side.** Checked against `@flue/runtime` 2.3.1 and `@earendil-works/pi-ai` 1.9.0 as installed, the Anthropic docs and Cloudflare's model page, 2026-12-10.
+
+What citations need, from the Anthropic docs: a tool result whose content is a `search_result` block (`source`, `title`, `content: [{ type: "text", text }]`, `citations: { enabled: true }`). Sonnet 5.5 supports it. When streaming, citations arrive as `citations_delta` events, each holding a `search_result_location` with `cited_text`. Two limits: citations cannot be combined with `output_config.format` (a 400), and every search result in one request must use the same `citations.enabled`.
+
+| Step | Finding | Evidence |
+| --- | --- | --- |
+| Flue's binding client sends the body unchanged | **Works.** For the Messages format the request body goes to `ai.run()` as built. | `dist/cloudflare/workers-ai-provider.mjs`, `prepareAnthropicBindingRequest` |
+| Cloudflare accepts a `search_result` block | **Probably.** The model page's input schema allows extra properties on content blocks and leaves the block `type` open. It does not name `search_result`. Unverified live. | The `anthropic/claude-sonnet-5.5` model page, input schema |
+| pi-ai sends a tool result as a `search_result` | **No.** `convertToolResult` sends `tool_result.content` as a plain string or text blocks. Nothing in pi-ai's `dist` mentions citations. | `dist/api/anthropic-messages.js`, `convertToolResult` |
+| A hook can rewrite the request | **Only through the provider.** pi-ai has `options.onPayload` (line 542). Flue sets it only for document attachments, in `prepareDocumentRequest`, and chains a caller's. Flue has no public hook. But we own the provider object in `src/model.ts`, so a wrapper around its stream function can pass an `onPayload` that rewrites each `tool_result` into `search_result` blocks. | `dist/dispatch-DTmMreLV.mjs` lines 116 to 145 |
+| pi-ai reads the citations back | **No.** The stream parser handles `text_delta`, `thinking_delta`, `input_json_delta` and `signature_delta` only. A `citations_delta` is dropped. | `dist/api/anthropic-messages.js` lines 661 to 700 |
+
+**The named change, two parts.** (1) Wrap the provider's stream function in `src/model.ts` so `onPayload` turns each catalog lookup's `tool_result` into one `search_result` block per record, with `citations.enabled`. (2) Wrap the `binding` handed to `cloudflareBindingProvider` so it tees the raw SSE and collects `citations_delta` events per text block, then write them to a data part, as `catalogRecords` is written. Part 2 is the larger risk, because it reads Flue's raw stream outside pi-ai. A pi-ai patch is the other route.
+
+**What it would buy.** A cited sentence names its record, so the check would only need the uncited sentences. It does not replace the check: an answer can cite a record and still misstate it.
+
+**The live probe, one call, under $0.01.** Not run: this issue allows no live model call. It needs Chris's approval. One `env.AI.run('anthropic/claude-sonnet-5.5', body, { gateway: { id: 'aeci-agent-spike' }, returnRawResponse: true })` from a Worker on the preview tier, with this body:
+
+```json
+{
+  "model": "anthropic/claude-sonnet-5.5",
+  "max_tokens": 300,
+  "stream": true,
+  "messages": [
+    { "role": "user", "content": "Does Procore integrate with Revit?" },
+    { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_probe", "name": "get_pair", "input": { "slug": "procore", "otherSlug": "revit" } }] },
+    { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu_probe", "content": [{ "type": "search_result", "source": "https://www.aecintegrations.com/products/procore/integrations/revit", "title": "Procore and Revit", "content": [{ "type": "text", "text": "Procore integrates with Revit through a vendor-built connector. Delivery: native." }], "citations": { "enabled": true } }] }] }
+  ],
+  "tools": [{ "name": "get_pair", "description": "Look up one integration.", "input_schema": { "type": "object", "properties": { "slug": { "type": "string" }, "otherSlug": { "type": "string" } } } }]
+}
+```
+
+About 600 input and 200 output tokens, roughly $0.004. **Proof it works:** HTTP 200, and the SSE holds a `content_block_delta` whose `delta.type` is `citations_delta`, with `citation.type` `search_result_location` and `cited_text` from the record. A 400 naming `search_result` means the gateway rejects the block. A 200 with no `citations_delta` means the block passed but citations were dropped on the way.
+
 ## The instruction
 
 The system instruction is built in `src/lib/instruction.ts` (AECI-2495, plan §0 items 9 to 11, §7a). It carries the decided rules:
@@ -423,6 +493,8 @@ pnpm --filter @aeci/agent deploy:production
 
 A first deploy creates the hostnames `https://aeci-agent.thewbsproject.workers.dev` and `https://aeci-agent-production.thewbsproject.workers.dev`. Both fall under the existing `AECi Non-Prod` Access app, which lists `aeci-*.thewbsproject.workers.dev` as a destination. No new Access app is needed, and per `docs/access.md` a second overlapping app has been observed to break Worker requests.
 
+**Version preview URLs are off** (`"preview_urls": false` in both blocks, AECI-2506). A preview URL is a second hostname per uploaded version. Wrangler leaves an existing setting alone when the key is missing, so it is set explicitly. `src/wrangler-config.spec.ts` asserts it.
+
 ### 6. Build the corpus and index it
 
 A `curl` has to clear **two** gates: Cloudflare Access at the edge, and `requireAccess()` in the Worker. A browser behind Access clears the first for free; a script needs the `aeci-gh-actions` service token.
@@ -473,6 +545,8 @@ SSE is read with `fetch` and a hand-written frame parser rather than `EventSourc
 It reads two more things from the same stream: the `catalogRecords` data part and the `catalogUse` metadata. It shows the records under the answer, with links to the production pages. It shows "Not from the catalog" when no lookup completed. See "What each answer carries besides its text".
 
 The page has two settings: the token and the software list. The list is matched with `POST /stack/resolve` before the first message and sent once, as `initialData`, on the send that creates the conversation. Changing it starts a new conversation, and the page says so. There is one mount and one model, and "New conversation" starts a fresh conversation id.
+
+After a completed answer the page calls `POST /check` without waiting on it, and shows the result under the answer. See "The accuracy check after the answer".
 
 A message the guard refuses (HTTP 422, `message_refused`) is shown as the agent's reply, marked "agent · refused", with a note that it was refused before the model and the reason. Any other non-202 send is still a red "Send rejected" error.
 
@@ -547,6 +621,7 @@ pnpm --filter @aeci/agent evals
 - **Records and cost come from the agent's own output.** Citations are read from the `catalogRecords` data part and the `catalogUse` label. Cost is the usage record of each question plus the gate record of each message. A dry run builds both in process. A live run reads them back from PostHog, so it also needs `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID`, or `EVAL_USAGE=none` to run without cost figures.
 - **A gate refusal counts.** A 422 `message_refused` scores as a correct refusal on a must-refuse case and as wrongly refused on a real question. The report says how many must-refuse messages the gate stopped and how many Sonnet did.
 - **Cases switch on by themselves.** A case that needs a tool the registry does not have yet is reported as pending, not failed. A case with a `stack` starts its conversation with that saved software list.
+- **The accuracy checkers are measured against the suite** (AECI-2496). `EVAL_CHECKER` is `clef`, `sonnet`, `both` or `none`. Dry runs `both` by default, in process against a stub binding that passes everything, so it proves the wiring, not the checkers. Live runs `clef` by default, through the deployed `POST /check`. `both` runs the two on the same answers, so one live run compares them. The report gives each checker's agreement with the suite, false passes, false fails, errors, cost per question and added wait. The reference is the suite verdict: `correct` should pass, anything else should fail. The suite also marks answers down for reasons a checker does not look at, so read false passes against the case's reasons. The live estimate includes the check.
 - **Reports** are a JSON and a Markdown file in a folder under the OS temp dir, or `EVAL_REPORT_DIR`.
 
 ---

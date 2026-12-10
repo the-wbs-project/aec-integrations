@@ -34,6 +34,12 @@
   "compatibility_date": "2026-07-10",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  // AECI-2506: no version preview URLs. A preview hostname starts with the
+  // version id (`<version>-aeci-agent.thewbsproject.workers.dev`), so the
+  // `aeci-*.thewbsproject.workers.dev` Access app does not cover it, and the
+  // bearer token would be the only gate. Repeated in `env.production` on
+  // purpose, like every other key here. Omitting it leaves the setting as it is.
+  "preview_urls": false,
   "observability": {
     "redact_query_string": true,
     "logs": {
@@ -69,6 +75,9 @@
     // Sonnet 5.5 effort: low, medium or high (src/model.ts). Plan question
     // 12: start at low, measure medium.
     "MODEL_EFFORT": "low",
+    // AECI-2496: which model checks an answer after it ends, `clef` or
+    // `sonnet` (src/lib/chat-config.ts). Plan question 13a: measure both.
+    "ACCURACY_CHECKER": "clef",
     // Cloudflare Access, read by src/access.ts. Without BOTH, the middleware
     // skips JWT verification and every signed-in request is a 403. Values are
     // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.
@@ -147,10 +156,14 @@
     "production": {
       "name": "aeci-agent-production",
       "workers_dev": true,
+      // AECI-2506: no version preview URLs, as in the default block.
+      "preview_urls": false,
       "vars": {
         "ENV": "production",
         // Sonnet 5.5 effort: low, medium or high (src/model.ts).
         "MODEL_EFFORT": "low",
+        // AECI-2496: the after-answer checker, `clef` or `sonnet`.
+        "ACCURACY_CHECKER": "clef",
         // Cloudflare Access, read by src/access.ts. Without BOTH, the middleware
         // skips JWT verification and every signed-in request is a 403. Values are
         // the `AECi Non-Prod` app (docs/access.md §1), same as apps/datatool.

@@ -130,6 +130,8 @@ export function renderMarkdown(summary: Summary, results: readonly CaseResult[])
     );
   }
 
+  lines.push(...accuracyCheckLines(summary));
+
   const failures = results.filter((r) => r.verdict !== 'correct');
   lines.push('## Cases not correct', '');
   if (failures.length === 0) lines.push('None.', '');
@@ -172,4 +174,57 @@ export async function writeReports(
   await writeFile(json, `${JSON.stringify({ summary, results }, null, 2)}\n`);
   await writeFile(markdown, `${renderMarkdown(summary, results)}\n`);
   return { json, markdown };
+}
+
+/** The per-checker section (AECI-2496). Says so when no checker ran. */
+function accuracyCheckLines(summary: Summary): string[] {
+  const lines: string[] = ['## Accuracy check', ''];
+  if (summary.checkers.length === 0) {
+    lines.push(`No checker ran (${summary.checkSource}).`, '');
+    return lines;
+  }
+  lines.push(
+    `Source: ${summary.checkSource}. Every checker ran on the same answers. ` +
+      'The reference is the suite verdict: `correct` should pass, anything else should fail. ' +
+      'The suite also marks answers down for reasons a checker does not look at, such as a missing link. ' +
+      "Read each false pass against that case's reasons. " +
+      'A checker error is counted apart and left out of agreement. ' +
+      "The check's cost is shown here and is not in the Cost section above.",
+    '',
+  );
+  if (summary.mode === 'dry') {
+    lines.push(
+      'Dry run: a stub AI binding passes every answer and reports fixed token counts. ' +
+        'These figures test the wiring and the arithmetic, not the checkers.',
+      '',
+    );
+  }
+  lines.push(
+    '| Checker | Checked | Pass | Fail | Error | Agreement | False passes | False fails | Cost per question (mean) | Cost (total) | Added wait (mean) | Added wait (max) |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+  );
+  for (const c of summary.checkers) {
+    const agreement =
+      c.agreement === null
+        ? 'n/a'
+        : `${Math.round(c.agreement * 100)}% (${c.agreed}/${c.compared})`;
+    const cost = c.costPerQuestion;
+    const wait = c.addedWaitMs;
+    lines.push(
+      `| ${c.checker} | ${c.checked} | ${c.pass} | ${c.fail} | ${c.error} | ${agreement} | ` +
+        `${c.falsePasses.length} | ${c.falseFails.length} | ` +
+        `${cost ? money(cost.mean) : 'not reported'} | ${cost ? money(cost.total) : ''} | ` +
+        `${wait ? `${Math.round(wait.mean)} ms` : ''} | ${wait ? `${Math.round(wait.max)} ms` : ''} |`,
+    );
+  }
+  lines.push('');
+  for (const c of summary.checkers) {
+    if (c.falsePasses.length)
+      lines.push(`${c.checker} false passes: ${c.falsePasses.join(', ')}.`, '');
+    if (c.falseFails.length)
+      lines.push(`${c.checker} false fails: ${c.falseFails.join(', ')}.`, '');
+    const errors = Object.entries(c.errorTypes).map(([type, n]) => `${type}: ${n}`);
+    if (errors.length) lines.push(`${c.checker} errors by type: ${errors.join(', ')}.`, '');
+  }
+  return lines;
 }

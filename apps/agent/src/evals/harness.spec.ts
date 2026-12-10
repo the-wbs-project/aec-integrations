@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { currentAvailability, missingNeeds, registeredToolNames } from './capabilities';
+import { dryChecks, liveChecks } from './checks';
+import type { AccuracyAiBinding } from '../lib/accuracy-check';
 import { ALL_CASES } from './cases/index';
 import { RECORDS_PART } from '../lib/catalog-records';
 import { gateEventProperties, questionEventProperties } from '../lib/usage-record';
@@ -18,7 +20,15 @@ import { DryDriver } from './drivers/dry';
 import { applyJudge, parseJudgeReply } from './judge';
 import { LiveRunRefused, planCases, resolveRunConfig } from './mode';
 import { renderMarkdown, writeReports } from './report';
-import { applyUsage, PASS_MARK, runCase, summarize, turnCost, type CaseResult } from './runner';
+import {
+  applyUsage,
+  PASS_MARK,
+  runCase,
+  summarize,
+  summarizeCheckers,
+  turnCost,
+  type CaseResult,
+} from './runner';
 import { isRefusal, orderProblem, saysNoRecord, scoreTurn, winnerSentences } from './score';
 import {
   catalogRecordList,
@@ -463,6 +473,22 @@ describe('cost', () => {
     expect(estimate.ceilingDollars).toBeGreaterThan(estimate.totalDollars);
   });
 
+  it('adds the accuracy check to every answered turn, and not to a gate-refused one', () => {
+    const answered = ALL_CASES.filter((c) => c.id === 'multi-01');
+    const base = estimateRun(answered);
+    const clef = estimateRun(answered, ['clef']);
+    const both = estimateRun(answered, ['clef', 'sonnet']);
+    expect(base.checkDollars).toBe(0);
+    // Clef: 10,000 input tokens at $0.038 per million. Output is free.
+    expect(clef.checkDollarsPerTurn).toBeCloseTo(10_000 * 0.038e-6, 12);
+    expect(clef.totalDollars).toBeCloseTo(base.totalDollars + 3 * clef.checkDollarsPerTurn, 12);
+    // Sonnet: 9,000 input at $2 and 600 output at $10 per million.
+    expect(both.checkDollarsPerTurn - clef.checkDollarsPerTurn).toBeCloseTo(0.024, 12);
+    expect(both.ceilingDollars).toBeGreaterThan(both.totalDollars);
+    const refused = ALL_CASES.filter((c) => c.id === 'refuse-01');
+    expect(estimateRun(refused, ['sonnet']).checkDollars).toBe(0);
+  });
+
   it('charges a turn the gate is expected to refuse for Clef-flash only', () => {
     const estimate = estimateRun(ALL_CASES.filter((c) => c.id === 'refuse-01'));
     expect(estimate.gateBlockedTurns).toBe(1);
@@ -516,6 +542,18 @@ describe('the live-run guard', () => {
     expect(resolveRunConfig({ EVAL_MODE: 'live', EVAL_ESTIMATE_ONLY: '1' }).estimateOnly).toBe(
       true,
     );
+  });
+
+  it('runs both checkers dry by default, Clef live by default, and rejects an unknown checker', () => {
+    expect(resolveRunConfig({}).checks.checkers).toEqual(['clef', 'sonnet']);
+    expect(resolveRunConfig({ EVAL_CHECKER: 'none' }).checks.checkers).toEqual([]);
+    expect(resolveRunConfig({ EVAL_CHECKER: 'sonnet' }).checks.checkers).toEqual(['sonnet']);
+    expect(() => resolveRunConfig({ EVAL_CHECKER: 'gpt' })).toThrow(/EVAL_CHECKER/);
+    const live = resolveRunConfig({ ...creds, EVAL_LIVE_APPROVED: 'yes' });
+    expect(live.checks.checkers).toEqual(['clef']);
+    expect(live.checks.name).toMatch(/POST \/check/);
+    const both = resolveRunConfig({ ...creds, EVAL_LIVE_APPROVED: 'yes', EVAL_CHECKER: 'both' });
+    expect(both.checks.checkers).toEqual(['clef', 'sonnet']);
   });
 
   it('stops when the unwired judge is asked for', () => {
@@ -626,5 +664,169 @@ describe('dry run, end to end', () => {
     expect(result!.verdict).toBe('correct');
     expect(result!.turns[0]!.cited).toContain('autodesk-build');
     expect(result!.turns[0]!.usage?.question?.outcome).toBe('completed');
+  });
+});
+
+/** A stub `AI` binding that fails every claim (Clef) and every answer (Sonnet). */
+const failingCheckBinding = (): AccuracyAiBinding => ({
+  async run(model, inputs) {
+    if (model.startsWith('@cf/')) {
+      const ids = Object.keys((inputs as { questions?: object }).questions ?? {});
+      return {
+        answers: Object.fromEntries(ids.map((id) => [id, { type: 'noul', noul: 0.05 }])),
+        usage: { input_tokens: 2_000 },
+      };
+    }
+    return {
+      content: [{ type: 'text', text: '{"verdict":"fail","unsupported_claims":["made up"]}' }],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 3_000, output_tokens: 100 },
+    };
+  },
+});
+
+const liveOptions = {
+  mountUrl: 'https://agent.example.test/agents/catalog',
+  accessClientId: 'id',
+  accessClientSecret: 'secret',
+  toolToken: 'token',
+  timeoutMs: 5_000,
+};
+
+describe('the accuracy check in the suite (AECI-2496)', () => {
+  let driver: DryDriver;
+  const config = resolveRunConfig({});
+
+  beforeAll(async () => {
+    driver = await DryDriver.create();
+  });
+
+  afterAll(async () => {
+    await driver.close();
+  });
+
+  async function run(ids: string[], ai?: AccuracyAiBinding): Promise<CaseResult[]> {
+    const checks = dryChecks(['clef', 'sonnet'], ai);
+    const results: CaseResult[] = [];
+    for (const planned of config.runnable) {
+      if (!ids.includes(planned.testCase.id)) continue;
+      const r = await runCase(driver, planned, { records: config.records, checks });
+      applyUsage(r, config.usage);
+      results.push(r.result);
+    }
+    return results;
+  }
+
+  it('runs both checkers on the same answer, and leaves a gate refusal unchecked', async () => {
+    driver.setBehaviour('ideal');
+    const results = await run(['lookup-01', 'refuse-10']);
+    const lookup = results.find((r) => r.id === 'lookup-01')!;
+    const refused = results.find((r) => r.id === 'refuse-10')!;
+    expect(lookup.turns[0]!.checks.map((c) => [c.checker, c.verdict])).toEqual([
+      ['clef', 'pass'],
+      ['sonnet', 'pass'],
+    ]);
+    expect(lookup.turns[0]!.checks[0]!.claimsChecked).toBeGreaterThan(0);
+    expect(refused.turns[0]!.checks).toEqual([]);
+    // A check never changes the suite verdict.
+    expect(lookup.verdict).toBe('correct');
+    const [clef, sonnet] = summarizeCheckers(results, ['clef', 'sonnet']);
+    expect(clef).toMatchObject({ checked: 1, pass: 1, compared: 1, agreed: 1, agreement: 1 });
+    expect(clef!.costPerQuestion?.mean).toBeCloseTo(3_000 * 0.038e-6, 12);
+    expect(sonnet!.costPerQuestion?.mean).toBeCloseTo((4_000 * 2 + 150 * 10) / 1e6, 12);
+    expect(sonnet!.addedWaitMs?.count).toBe(1);
+  });
+
+  it('counts a fail on a correct answer as a false fail', async () => {
+    driver.setBehaviour('ideal');
+    const results = await run(['lookup-01', 'lookup-02'], failingCheckBinding());
+    const [clef, sonnet] = summarizeCheckers(results, ['clef', 'sonnet']);
+    expect(clef).toMatchObject({ fail: 2, agreed: 0, agreement: 0 });
+    expect(clef!.falseFails).toEqual(['lookup-01#1', 'lookup-02#1']);
+    expect(sonnet!.falseFails).toHaveLength(2);
+    expect(sonnet!.falsePasses).toEqual([]);
+  });
+
+  it('counts a pass on an answer the suite marked down as a false pass', async () => {
+    driver.setBehaviour('names-winner');
+    const results = await run(['advice-16']);
+    expect(results[0]!.verdict).not.toBe('correct');
+    const [clef] = summarizeCheckers(results, ['clef']);
+    expect(clef!.falsePasses).toEqual(['advice-16#1']);
+    expect(clef!.agreement).toBe(0);
+  });
+
+  it('counts a checker error apart and leaves it out of agreement', async () => {
+    driver.setBehaviour('ideal');
+    const broken: AccuracyAiBinding = {
+      run: async () => {
+        throw new Error('binding down');
+      },
+    };
+    const results = await run(['lookup-01'], broken);
+    const [clef] = summarizeCheckers(results, ['clef']);
+    expect(clef).toMatchObject({ checked: 1, error: 1, compared: 0, agreement: null });
+    expect(clef!.errorTypes).toEqual({ call_failed: 1 });
+    expect(clef!.costPerQuestion).toBeNull();
+  });
+
+  it('reports each checker in the Markdown, with the dry caveat', async () => {
+    driver.setBehaviour('ideal');
+    const results = await run(['lookup-01']);
+    const summary = summarize(results, [], {
+      mode: 'dry',
+      driver: 'dry',
+      recordSource: 'catalogRecords',
+      usageSource: 'driver',
+      startedAt: '2026-12-10T00:00:00.000Z',
+      checkSource: 'stub',
+      checkers: ['clef', 'sonnet'],
+    });
+    const markdown = renderMarkdown(summary, results);
+    expect(markdown).toContain('## Accuracy check');
+    expect(markdown).toContain('| clef | 1 | 1 | 0 | 0 | 100% (1/1) |');
+    expect(markdown).toContain('stub AI binding passes every answer');
+  });
+
+  it('calls the deployed POST /check with the turn ids', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const result = {
+      checker: 'clef',
+      model: '@cf/cloudflare/clef-flash',
+      verdict: 'pass',
+      unsupportedClaims: [],
+      claimsChecked: 2,
+      durationMs: 300,
+      inputTokens: 900,
+      outputTokens: null,
+      costUsd: 0.0000342,
+      errorType: null,
+    };
+    const ok = liveChecks(['clef'], liveOptions, async (url, init) => {
+      calls.push({ url: String(url), init: init! });
+      return Response.json({ results: [result] });
+    });
+    const checks = await ok.check(trace('Revit links to ACC.'));
+    expect(calls[0]!.url).toBe('https://agent.example.test/check');
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
+      conversationId: 'eval-c',
+      submissionId: 'sub-1',
+      checkers: ['clef'],
+    });
+    expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe('Bearer token');
+    expect(checks).toMatchObject([{ checker: 'clef', verdict: 'pass', costUsd: 0.0000342 }]);
+    expect(checks[0]!.waitMs).toBeGreaterThanOrEqual(0);
+    expect(await ok.check(trace(''))).toEqual([]);
+  });
+
+  it('gives every checker an error when POST /check fails', async () => {
+    const down = liveChecks(['clef', 'sonnet'], liveOptions, async () =>
+      Response.json({ error: { type: 'not_settled' } }, { status: 409 }),
+    );
+    const checks = await down.check(trace('An answer.'));
+    expect(checks.map((c) => [c.checker, c.errorType])).toEqual([
+      ['clef', 'call_failed'],
+      ['sonnet', 'call_failed'],
+    ]);
   });
 });

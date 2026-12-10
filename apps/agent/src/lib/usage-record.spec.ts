@@ -5,11 +5,13 @@ import { GATE_CONFIG } from './chat-config';
 import type { GateResult } from './gate';
 import {
   buildUsageRecord,
+  checkEventProperties,
   createUsageCollector,
   gateEventProperties,
   questionCostUsd,
   questionEventProperties,
   rollUpConversation,
+  type CheckRecord,
   type GateRecord,
 } from './usage-record';
 
@@ -312,6 +314,52 @@ describe('cost per question and per conversation', () => {
     expect(rollUp.modelCostUsd).toBeCloseTo(0.1262, 12);
     expect(rollUp.gateCostUsd).toBeCloseTo(3 * gateCost, 12);
     expect(rollUp.totalCostUsd).toBeCloseTo(0.1262 + 3 * gateCost, 12);
+    expect(rollUp.checkCostUsd).toBe(0);
+  });
+
+  const check = (costUsd: number | null): CheckRecord => ({
+    conversationId: CONVERSATION,
+    submissionId: SUB,
+    evidenceCount: 2,
+    answerChars: 300,
+    result: {
+      checker: 'sonnet',
+      model: 'anthropic/claude-sonnet-5.5',
+      verdict: 'fail',
+      unsupportedClaims: ['Procore syncs invoices to Sage in real time.'],
+      claimsChecked: null,
+      durationMs: 2100,
+      inputTokens: 6000,
+      outputTokens: 300,
+      costUsd,
+      errorType: null,
+    },
+  });
+
+  it('adds the accuracy checks to the question and conversation cost (AECI-2496)', () => {
+    expect(questionCostUsd(q1, admitted(SUB), [check(0.015), check(null)])).toBeCloseTo(
+      0.0631 + gateCost + 0.015,
+      12,
+    );
+    const rollUp = rollUpConversation([q1], [admitted(SUB)], [check(0.015)]);
+    expect(rollUp.checkCostUsd).toBeCloseTo(0.015, 12);
+    expect(rollUp.totalCostUsd).toBeCloseTo(0.0631 + gateCost + 0.015, 12);
+  });
+
+  it('check event properties carry the verdict and counts, never the claims or the answer', () => {
+    const props = checkEventProperties(check(0.015));
+    expect(props).toMatchObject({
+      conversation_id: CONVERSATION,
+      submission_id: SUB,
+      checker: 'sonnet',
+      verdict: 'fail',
+      unsupported_count: 1,
+      evidence_count: 2,
+      answer_chars: 300,
+      cost_usd: 0.015,
+    });
+    expect(JSON.stringify(props)).not.toContain('Procore');
+    expect(Object.keys(props).some((k) => /text|body|claims$|answer$/.test(k))).toBe(false);
   });
 
   it('gate event properties carry scores and codes, never message text', () => {

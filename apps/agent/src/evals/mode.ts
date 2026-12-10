@@ -15,6 +15,7 @@
  * | `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID` | Live with `posthog` usage: a personal key with query read, and the project the agent sends to. |
  * | `POSTHOG_API_HOST` | Live: the PostHog app host. Default `https://us.posthog.com`. |
  * | `EVAL_JUDGE` | Unset. `sonnet` is designed but not wired and stops the run. |
+ * | `EVAL_CHECKER` | The accuracy checker to measure (AECI-2496): `clef`, `sonnet`, `both` or `none`. Default `both` dry, `clef` live. `both` runs the two on the same answers. |
  * | `EVAL_REPORT_DIR` | Where the JSON and Markdown reports go. Default: a folder under the OS temp dir. |
  * | `EVAL_TURN_TIMEOUT_MS` | Live: per-turn timeout. Default 120000. |
  */
@@ -24,6 +25,15 @@ import { join } from 'node:path';
 import { currentAvailability, missingNeeds, type Availability } from './capabilities';
 import { ALL_CASES } from './cases/index';
 import { describeEstimate, estimateRun } from './cost';
+import {
+  CHECKER_MODES,
+  checkersFor,
+  dryChecks,
+  liveChecks,
+  noChecks,
+  type CheckerMode,
+  type CheckSource,
+} from './checks';
 import type { Driver } from './drivers/driver';
 import { HttpDriver } from './drivers/http';
 import {
@@ -49,6 +59,10 @@ export type RunConfig = {
   pending: PlannedCase[];
   records: RecordSource;
   usage: UsageSource;
+  /** The accuracy checkers measured on each answer (AECI-2496). */
+  checks: CheckSource;
+  /** The checker mode, for the cost estimate. */
+  checkerMode: CheckerMode;
   reportDir: string;
   live?: {
     mountUrl: string;
@@ -93,6 +107,15 @@ function usageSource(env: Env, mode: 'dry' | 'live'): UsageSource {
   throw new Error(`EVAL_USAGE must be "driver", "posthog" or "none". Found "${spec}".`);
 }
 
+/** `EVAL_CHECKER`. Default `both` dry, where it is free, and `clef` live, where it is cheapest. */
+export function checkerModeOf(env: Env, mode: 'dry' | 'live'): CheckerMode {
+  const spec = env.EVAL_CHECKER ?? (mode === 'dry' ? 'both' : 'clef');
+  if (!(CHECKER_MODES as readonly string[]).includes(spec)) {
+    throw new Error(`EVAL_CHECKER must be one of ${CHECKER_MODES.join(', ')}. Found "${spec}".`);
+  }
+  return spec as CheckerMode;
+}
+
 /** Splits the case set into what runs and what waits for a tool or field. */
 export function planCases(
   cases: readonly EvalCase[],
@@ -134,6 +157,8 @@ export function resolveRunConfig(env: Env, cases: readonly EvalCase[] = ALL_CASE
       .filter(Boolean),
     includePending: env.EVAL_INCLUDE_PENDING === '1',
   });
+  const checkerMode = checkerModeOf(env, mode);
+  const checkers = checkersFor(checkerMode);
   const config: RunConfig = {
     mode,
     estimateOnly,
@@ -141,6 +166,8 @@ export function resolveRunConfig(env: Env, cases: readonly EvalCase[] = ALL_CASE
     pending,
     records: catalogRecordList,
     usage: usageSource(env, mode),
+    checks: checkers.length === 0 ? noChecks : dryChecks(checkers),
+    checkerMode,
     reportDir: env.EVAL_REPORT_DIR ?? join(tmpdir(), 'aeci-agent-evals'),
   };
   if (mode === 'dry' || estimateOnly) return config;
@@ -172,12 +199,24 @@ export function resolveRunConfig(env: Env, cases: readonly EvalCase[] = ALL_CASE
       'Live eval run refused: EVAL_TURN_TIMEOUT_MS must be a positive number.',
     );
   }
-  return { ...config, live };
+  return {
+    ...config,
+    live,
+    checks:
+      checkers.length === 0
+        ? noChecks
+        : liveChecks(checkers, { ...live, timeoutMs: live.turnTimeoutMs }),
+  };
 }
 
 /** The text printed before a live run, and for `EVAL_ESTIMATE_ONLY`. */
 export function costBanner(config: RunConfig): string {
-  const estimate = describeEstimate(estimateRun(config.runnable.map((p) => p.testCase)));
+  const estimate = describeEstimate(
+    estimateRun(
+      config.runnable.map((p) => p.testCase),
+      checkersFor(config.checkerMode),
+    ),
+  );
   const pending =
     config.pending.length > 0
       ? `\n${config.pending.length} cases are pending and not counted.`
