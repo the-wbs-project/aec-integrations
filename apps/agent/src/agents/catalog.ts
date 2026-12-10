@@ -1,8 +1,15 @@
 'use agent';
 import { env } from 'cloudflare:workers';
-import { useModel, useTool } from '@flue/runtime';
+import { useInitialData, useInstruction, useModel, useTool } from '@flue/runtime';
 
 import type { Env } from '../env';
+import { useCatalogRecords } from '../lib/catalog-records';
+import {
+  CatalogInitialDataSchema,
+  stackInstruction,
+  stackOf,
+  type CatalogInitialData,
+} from '../lib/stack';
 import { MODEL_SPECIFIER, modelEffort } from '../model';
 import { createCatalogTools } from '../tools/index';
 
@@ -62,6 +69,13 @@ const INSTRUCTION = [
 export function CatalogClaude() {
   const deps = env as unknown as Env;
   useModel(MODEL_SPECIFIER, { thinkingLevel: modelEffort(deps.MODEL_EFFORT) });
-  for (const tool of createCatalogTools(deps)) useTool(tool);
+  // AECI-2491: every lookup is observed, so the record list and the
+  // catalog-use label come from what the tools returned (`lib/catalog-records.ts`).
+  for (const tool of useCatalogRecords(createCatalogTools(deps))) useTool(tool);
+  // AECI-2494: the typed product list, fixed when the conversation was created.
+  const stackText = stackInstruction(stackOf(useInitialData<CatalogInitialData>()));
+  if (stackText) useInstruction(stackText);
   return INSTRUCTION;
 }
+// Validated once, on the send that creates the conversation (`lib/stack.ts`).
+CatalogClaude.initialData = CatalogInitialDataSchema;
