@@ -34,6 +34,13 @@
  * generic `integration_move` notice. A request accept adds the request's close to
  * `moved` and the requester's notice to the same batch.
  *
+ * ── 3a. RENAME IN THE MOVE (AECI-2481, §4.9.15) ─────────────────────────────
+ * Both writes take an optional `name`, written on the row in the same batch on the
+ * owner edit's rules (`moveRenameOf`): an empty name is `422`, the current name is a
+ * no-op, and a change to a name AECi locked is `409 FIELD_LOCKED_BY_AECI` (lift the
+ * lock first). The rename sets no lock. The owner's notice and the requester's notice
+ * quote the new name.
+ *
  * ── 4. AFTER COMMIT ─────────────────────────────────────────────────────────
  * As the owner move: the by-id Algolia sync, the purge of both pairs, every product
  * named, the connector, a module's family, `vendor:{owner}`, `index:products`,
@@ -87,12 +94,15 @@ import { json } from '../http';
 import { aeciOverrideNotificationAudit } from '../lib/aeci-override-notifications';
 import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { auditActorType } from '../lib/authz';
+import { lockedFieldsByEntity, lockRaceRefusal } from '../lib/field-overrides';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { pairPathFor } from '../lib/integration-contests';
 import {
   checkIntegrationMove,
+  moveRenameOf,
   toMoveCheckResponse,
   type IntegrationMoveCheck,
+  type MoveRename,
 } from '../lib/integration-move';
 import {
   isMoveRequestRaceError,
@@ -218,6 +228,8 @@ export interface AdminMovePlan {
   readonly ownerNotice: AuditLogEntry | null;
   readonly owner: { id: string; slug: string } | null;
   readonly now: string;
+  /** AECI-2481: the rename the batch writes, or `null`. */
+  readonly rename: MoveRename | null;
 }
 
 /**
@@ -228,7 +240,13 @@ export async function planAdminMove(
   c: VendorContext,
   db: Db,
   check: IntegrationMoveCheck,
-  args: { reason: string; internalNote?: string | undefined; metadata?: Record<string, unknown> },
+  args: {
+    reason: string;
+    internalNote?: string | undefined;
+    metadata?: Record<string, unknown>;
+    /** AECI-2481: the rename from `moveRenameOf`, or `null`. */
+    rename?: MoveRename | null;
+  },
 ): Promise<AdminMovePlan> {
   const session = c.get('auth');
   const row = check.row;
@@ -269,6 +287,7 @@ export async function planAdminMove(
     },
     stampEntry,
     aeci: true,
+    rename: args.rename ?? null,
   });
   const fromProduct = move.changedSlot === 'a' ? check.productA : check.productB;
   const ownerNotice = ownerId
@@ -278,7 +297,7 @@ export async function planAdminMove(
         reason: args.reason,
         entityType: row.anchor === 'evidenced_pair' ? 'connector_evidenced_pair' : 'integration',
         entityId: row.id,
-        integrationName: row.name,
+        integrationName: batch.integrationName,
         pairSlugs: batch.toPairSlugs,
         fromProduct,
         toProduct: move.toProduct,
@@ -290,7 +309,22 @@ export async function planAdminMove(
     ownerNotice,
     owner: ownerRow ? { id: ownerRow.id, slug: ownerRow.slug } : null,
     now,
+    rename: args.rename ?? null,
   };
+}
+
+/** The table a moved row's lock is keyed under. */
+function lockEntityOf(check: IntegrationMoveCheck) {
+  return check.row.anchor === 'evidenced_pair' ? 'connector_evidenced_pair' : 'integration';
+}
+
+/** After a lost race on a rename: AECi locked the name since the read. */
+async function renameLockRefusal(
+  db: Db,
+  check: IntegrationMoveCheck,
+  rename: MoveRename | null,
+): Promise<ApiError | null> {
+  return rename ? lockRaceRefusal(db, lockEntityOf(check), check.row.id, ['name']) : null;
 }
 
 /** The statements of a planned move, the owner's notice last. */
@@ -446,15 +480,19 @@ export function createAdminMoveIntegrationHandler(
     const check = await checkIntegrationMove(db, { kind: 'admin' }, id, proposal);
     const refusal = await adminMoveRefusal(db, check);
     if (refusal) throw refusal;
+    const rename = moveRenameOf(check, body.name);
 
     const plan = await planAdminMove(c, db, check, {
       reason: body.reason,
       internalNote: body.internalNote,
+      rename,
     });
     try {
       await db.batch(planStmts(db, plan) as BatchTuple);
     } catch (error) {
       if (!isRaceError(error)) throw error;
+      const locked = await renameLockRefusal(db, check, rename);
+      if (locked) throw locked;
       const again = await checkIntegrationMove(db, { kind: 'admin' }, id, proposal);
       throw (
         (await adminMoveRefusal(db, again)) ??
@@ -480,6 +518,7 @@ export function createAdminMoveIntegrationHandler(
 // ─── The queue ───────────────────────────────────────────────────────────────
 
 interface RowFacts {
+  anchor: 'integration' | 'evidenced_pair';
   productAId: string;
   productBId: string;
   builtByVendorId: string | null;
@@ -502,6 +541,7 @@ async function loadRowFacts(db: Db, ids: readonly string[]): Promise<Map<string,
     .where(inArray(integrations.id, [...ids]));
   for (const r of direct) {
     out.set(r.id, {
+      anchor: 'integration',
       productAId: r.a,
       productBId: r.b,
       builtByVendorId: r.owner,
@@ -522,6 +562,7 @@ async function loadRowFacts(db: Db, ids: readonly string[]): Promise<Map<string,
       .where(inArray(connectorEvidencedPairs.id, rest));
     for (const r of pairs) {
       out.set(r.id, {
+        anchor: 'evidenced_pair',
         productAId: r.a,
         productBId: r.b,
         builtByVendorId: r.owner,
@@ -587,6 +628,15 @@ async function toAdminMoveRequests(
     loadRowFacts(db, [...new Set(requests.map((r) => r.integrationId))]),
     movedSince(db, requests),
   ]);
+  // AECI-2481: which rows carry an AECi lock on the name, per table.
+  const idsIn = (anchor: RowFacts['anchor']) =>
+    [...rows.entries()].filter(([, row]) => row.anchor === anchor).map(([id]) => id);
+  const [directLocks, pairLocks] = await Promise.all([
+    lockedFieldsByEntity(db, 'integration', idsIn('integration'), null),
+    lockedFieldsByEntity(db, 'connector_evidenced_pair', idsIn('evidenced_pair'), null),
+  ]);
+  const nameLocked = (id: string) =>
+    [...(directLocks.get(id) ?? []), ...(pairLocks.get(id) ?? [])].some((l) => l.field === 'name');
   const vendorIds = new Set<string>();
   const connectorIds = new Set<string>();
   for (const r of requests) vendorIds.add(r.vendorId);
@@ -616,6 +666,7 @@ async function toAdminMoveRequests(
       owner: (row?.builtByVendorId && vendor.get(row.builtByVendorId)) || null,
       connector: (row?.connectorProductId && connector.get(row.connectorProductId)) || null,
       stale_reason: staleReasonOf(r, row, moved.has(r.id)),
+      name_locked: row ? nameLocked(r.integrationId) : false,
     };
   });
 }
@@ -750,6 +801,7 @@ export function createDecideMoveRequestHandler(
         reason: body.reason,
         internalNote: body.internalNote,
         metadata: { moveRequestId: request.id },
+        rename: moveRenameOf(check, body.name),
       });
       stmts.push(...planStmts(db, plan));
     }
@@ -787,7 +839,8 @@ export function createDecideMoveRequestHandler(
         requestId: request.id,
         integrationId: request.integrationId,
         anchor: view!.anchor ?? 'integration',
-        integrationName: view!.integration_name,
+        // AECI-2481: the name the row has after a move that renamed it.
+        integrationName: plan ? plan.batch.integrationName : view!.integration_name,
         fromProduct,
         toProduct,
         reason: status === 'declined' ? body.reason : null,
@@ -805,6 +858,8 @@ export function createDecideMoveRequestHandler(
       const current = await loadRequest(db, id);
       if (current.status !== 'open') throw notOpen(current.status);
       if (plan) {
+        const locked = await renameLockRefusal(db, plan.check, plan.rename);
+        if (locked) throw locked;
         const stale = await currentStaleReason(db, current);
         if (stale) throw staleError(stale);
         const again = await checkIntegrationMove(db, { kind: 'admin' }, current.integrationId, {
