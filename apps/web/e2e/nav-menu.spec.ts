@@ -1442,19 +1442,17 @@ test.describe('focus after a navigation (AECI-1855)', () => {
       await expectPageHeadingFocused(page);
     });
 
-    // Back restores `/products` far down the page, with its h1 above the viewport. The
-    // h1 takes focus and the restored position holds. This guards the restore. It does
-    // not pin `preventScroll`: the router re-applies the saved position after the
-    // render, so it would pass without it. No navigation in the app today leaves the
-    // focus as the last scroll write, so `route-focus.component.spec.ts` pins the
-    // focus options instead.
-    test('Back focuses the h1 above the viewport and keeps the restored position', async ({
-      page,
-    }) => {
+    // Back restores `/products` far down the page, with its h1 above the viewport. Focus
+    // goes back to the card that was pressed, not to the h1 (AECI-2009), and the restored
+    // position holds. This guards the restore. It does not pin `preventScroll`: the
+    // router re-applies the saved position after the render, so it would pass without
+    // it. `route-focus.component.spec.ts` pins the focus options instead.
+    test('Back focuses the pressed card and keeps the restored position', async ({ page }) => {
       await page.goto('/products');
       const cards = page.locator('main a[href^="/products/"]');
       await untilHydrated(cards.first());
-      const card = cards.nth(Math.min(11, (await cards.count()) - 1));
+      const nth = Math.min(11, (await cards.count()) - 1);
+      const card = cards.nth(nth);
       await card.scrollIntoViewIfNeeded();
       const left = await page.evaluate(() => window.scrollY);
       expect(left, 'the listing is tall enough to leave far down').toBeGreaterThan(600);
@@ -1462,7 +1460,17 @@ test.describe('focus after a navigation (AECI-1855)', () => {
       await page.waitForURL(/\/products\/[^/]+$/);
       await page.goBack();
       await page.waitForURL(/\/products$/);
-      await expect.poll(() => focused(page)).toBe('h1');
+      // The same link again: the restored page renders new elements, so compare by
+      // position in the same list rather than by element.
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            [...document.querySelectorAll('main a[href^="/products/"]')].indexOf(
+              document.activeElement!,
+            ),
+          ),
+        )
+        .toBe(nth);
       const headingBottom = await page
         .locator('main#main h1')
         .first()
