@@ -12,9 +12,11 @@
 
 export type Env = {
   // ── D1: the application database (ADR 0016), read-only for this Worker ─────
-  //    Default wrangler env → `aeci-app-preview`; `env.production` →
-  //    `aeci-app-production`. This Worker never migrates the schema; apps/api
-  //    owns it, which is why there is no `migrations_dir` in wrangler.jsonc.
+  //    `aeci-app-production` on BOTH wrangler blocks (AECI-2486), with
+  //    `remote: true` so `vite dev` reads it too. Read-only is enforced by our
+  //    code, not the binding: `src/read-only.spec.ts` scans for write SQL. This
+  //    Worker never migrates the schema; apps/api owns it, which is why there
+  //    is no `migrations_dir` in wrangler.jsonc.
   DB: D1Database;
 
   // ── Workers AI binding ─────────────────────────────────────────────────────
@@ -37,7 +39,7 @@ export type Env = {
   CORPUS: R2Bucket;
 
   // ── Service binding to the private API Worker ──────────────────────────────
-  //    Default → `aeci-api-preview`; `env.production` → `aeci-api-production`.
+  //    `aeci-api-production` on both blocks (AECI-2486), `remote: true` in dev.
   //    Same seam apps/web uses (`env.API`).
   API: Fetcher;
 

@@ -94,7 +94,24 @@ Both deploy scripts inject `COMMIT_SHA` and `DEPLOYED_AT` via `--var`, per the A
 
 There are only two wrangler environments: the default block (preview) and `env.production`. Bindings are not inherited into a named environment, so every binding is written twice in `wrangler.jsonc`. That duplication is deliberate.
 
-> **Open decision (AECI-1268, 2026-10-10):** the app's preview tier is retired, but the default block here still binds `aeci-app-preview` and `aeci-api-preview`. Those resources are due for deletion. Whether this Worker moves to staging bindings or keeps its own default tier is not decided. "Preview" in this README means this Worker's default block, not the retired app tier.
+### Both tiers read production data
+
+Since AECI-2486, both blocks bind the **production** app database and API Worker. Phase A reads real catalog data, because real data is the point (`docs/design/catalog-chat-plan.md` §9 question 9). This resolves the open decision AECI-1268 left here: the retired `aeci-app-preview` and `aeci-api-preview` are gone from `wrangler.jsonc`, and the Worker does not move to staging.
+
+| Binding | Default block (`aeci-agent`) | `env.production` (`aeci-agent-production`) |
+| --- | --- | --- |
+| `DB` | `aeci-app-production` | `aeci-app-production` |
+| `API` | `aeci-api-production` | `aeci-api-production` |
+| `CORPUS` | `aeci-agent-corpus-preview` | `aeci-agent-corpus-production` |
+| AI Search instance | `aeci-catalog-preview` | `aeci-catalog-production` |
+
+"Preview" in this README now means this Worker's default block and its own corpus and search index. It no longer means any app tier. The two tiers differ only in Worker name, corpus bucket and search index.
+
+**Read-only is enforced by our code, not by the binding.** D1 has no read-only binding, so `DB` could write. Nothing does:
+
+- No file in `src/tools/`, `src/lib/` or `src/routes/` contains write SQL or calls `.batch()` or `.exec()`. `src/read-only.spec.ts` scans for both.
+- `wrangler.jsonc` declares no `migrations_dir`. `src/wrangler-config.spec.ts` asserts that and the production binding names.
+- The `API` binding is only ever sent `GET` requests to public read endpoints (`src/lib/api-client.ts`).
 
 ---
 
@@ -227,7 +244,7 @@ pnpm --filter @aeci/agent exec wrangler secret put TOOL_TOKEN -c dist/aeci_agent
 pnpm --filter @aeci/agent deploy
 ```
 
-**Do not run `deploy:production` before migration `0049` is applied to production D1.** Since AECI-1091 the agent's queries filter `connector_evidenced_pairs.retired_at` without probing for the column, so on a database without `0049` every catalog query fails.
+**Do not deploy either tier before migration `0049` is applied to production D1.** Both tiers read it. Since AECI-1091 the agent's queries filter `connector_evidenced_pairs.retired_at` without probing for the column, so on a database without `0049` every catalog query fails.
 
 For production, build the production config first so the secret and the deploy both target `aeci-agent-production`:
 
@@ -298,7 +315,21 @@ pnpm --filter @aeci/agent dev
 
 Set `TOOL_TOKEN` in `.dev.vars` first, or every request is 403 and the chat page will not load. Paste the same value into the page's token box.
 
-### The registry mismatch
+### Local development reads production
+
+**`vite dev` reads the production database and calls the production API Worker.** Both bindings carry `remote: true`, so Miniflare proxies them to the real resources instead of empty local ones. That is deliberate: Phase A is measured on real data.
+
+What that means for whoever runs it:
+
+- **You need Cloudflare credentials** for the account, through `wrangler login` or `CLOUDFLARE_API_TOKEN`. The `AI` binding already needed them.
+- **The binding could write, and the code does not.** The same source scan that guards a deploy guards local dev. Do not add a tool or a script under this package that writes to `DB`, even "just locally". There is no local copy to protect you.
+- **Every question costs real money and reads real rows.** Model calls go through the named gateway with Unified Billing credits.
+
+To work against a local API Worker instead, set `API_BASE_URL` in `.dev.vars` (below). To work against local D1, set `remote` to `false` on `DB` in the default block for your session. The local database starts empty, with no schema, so the tools return errors until you load one. Do not commit that edit; `src/wrangler-config.spec.ts` fails on it.
+
+### Using a local API Worker: the registry mismatch
+
+With `remote: true` the `API` binding skips the local dev registry. The rest of this section applies only if you set `remote` to `false` to reach a local API Worker.
 
 The `API` service binding does work under `vite dev`. `@cloudflare/vite-plugin` passes `unsafeDevRegistryPath` to Miniflare, so a `wrangler dev` API Worker registered under the same path resolves.
 
