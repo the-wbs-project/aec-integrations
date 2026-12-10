@@ -186,6 +186,9 @@ export class AecSelect {
   /** Sets `aria-invalid` on the trigger, which paints the error border
    *  (`.aec-field-control` in `styles.css`). */
   readonly invalid = input(false);
+  /** `large` is a 48px trigger, to sit beside the My stack add box (AECI-2507,
+   *  mock-up 3b). `default` keeps the 44px field height. */
+  readonly size = input<'default' | 'large'>('default');
   /**
    * `on-brand` draws the trigger for a Forest ground (AECI-2508, the product hero's
    * "Add to a group"): the on-brand secondary button's wash, Bone edge and Bone ring.
@@ -267,7 +270,8 @@ export class AecSelect {
       'aec-field-control flex items-center justify-between gap-2 rounded-control border' +
       ' bg-(--surface-base) text-t-16 text-(--text-primary)' +
       ' focus-visible:outline-3 focus-visible:outline-offset-3' +
-      ' focus-visible:outline-(--accent-primary) aria-disabled:cursor-not-allowed';
+      ' focus-visible:outline-(--accent-primary) aria-disabled:cursor-not-allowed' +
+      (this.size() === 'large' ? ' min-h-12' : '');
     return this.layout() === 'stacked'
       ? `${base} w-full py-2 ps-4 pe-3`
       : `${base} min-w-[8rem] py-2 ps-4 pe-3`;

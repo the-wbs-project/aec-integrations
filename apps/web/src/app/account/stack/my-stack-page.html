@@ -1,5 +1,6 @@
-<!-- AECI-2218: My stack. The switch off (404) shows the site's "not found" page, so the
-     feature looks absent. -->
+<!-- AECI-2218, rebuilt by AECI-2507 to mock-ups 3a to 3i and 4
+     (docs/design/mockups/my-stack-2026-12/). The switch off (404) shows the site's
+     "not found" page, so the feature looks absent. -->
 @if (store.availability() === 'off') {
 <aec-not-found />
 } @else {
@@ -14,9 +15,7 @@
     class="mt-3 max-w-prose text-t-16 leading-relaxed text-(--text-secondary)"
     i18n="@@myStack.lead"
   >
-    The software your firm uses. Only you see this list. Your
-    <a [class]="linkClass" routerLink="/account" fragment="my-stack">account page</a> has the
-    setting that leaves it out of vendor totals.
+    The software your firm uses. Only you see this list.
   </p>
 
   <!-- The page's one polite live region: the load, then each change. Always rendered,
@@ -39,309 +38,382 @@
     </button>
   </div>
   } @else {
+  <!-- ── Add a product ───────────────────────────────────────────────────── -->
+  <div aecCard phoneFlush class="mt-8 p-6 md:p-8" data-testid="stack-add">
+    <h2 i18n="@@myStack.add.heading">Add a product</h2>
+    <div class="mt-4 grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-start">
+      <div>
+        <label
+          for="stack-add-product"
+          [class]="labelClass"
+          class="mb-2.5"
+          i18n="@@myStack.add.label"
+          >Product</label
+        >
+        <aec-product-combobox
+          inputId="stack-add-product"
+          size="large"
+          [search]="search"
+          [saved]="savedIds()"
+          [highlight]="true"
+          i18n-listLabel="@@myStack.add.results"
+          listLabel="Products"
+          [describedBy]="addError() ? 'stack-add-hint stack-add-error' : 'stack-add-hint'"
+          [invalid]="addError() !== ''"
+          [disabled]="full()"
+          (picked)="onPicked($event)"
+          (announce)="announcement.set($event)"
+          (noMatch)="noMatchQuery.set($event)"
+          (queryChange)="onQueryChange($event)"
+        />
+      </div>
+      @if (groupCount() > 0) {
+      <aec-select
+        i18n-label="@@myStack.add.group"
+        label="Group"
+        layout="stacked"
+        size="large"
+        idPrefix="stack-add-group"
+        [options]="groupOptions()"
+        [value]="addGroupId()"
+        (changed)="addGroupChoice.set($event)"
+      />
+      }
+    </div>
+    <p id="stack-add-hint" class="mt-2 text-t-13 text-(--text-secondary)">
+      @if (groupCount() > 0) {
+      <ng-container i18n="@@myStack.add.hintGroups"
+        >Choosing a product adds it to the group shown. Keep typing to add the next one. Your stack
+        holds up to {{ maxItems }} products.</ng-container
+      >
+      } @else {
+      <ng-container i18n="@@myStack.add.hint"
+        >Choosing a product adds it. Keep typing to add the next one. Your stack holds up to {{
+        maxItems }} products.</ng-container
+      >
+      }
+    </p>
+    @if (noMatchQuery()) {
+    <p class="mt-2 text-t-14 text-(--text-primary)" data-testid="stack-add-nomatch">
+      <ng-container i18n="@@myStack.add.noMatch">No products match.</ng-container>
+      {{ ' ' }}<a
+        [class]="linkClass"
+        routerLink="/contact"
+        [queryParams]="{ topic: addProductTopic }"
+        i18n="@@myStack.add.askToList"
+        >Ask us to list it.</a
+      >
+    </p>
+    } @if (addError()) {
+    <p id="stack-add-error" [class]="errorClass" class="mt-2" data-testid="stack-add-error">
+      {{ addError() }}
+    </p>
+    } @else if (addStatus()) {
+    <p
+      class="mt-2 flex items-center gap-2 text-t-14 text-(--text-primary)"
+      data-testid="stack-add-status"
+    >
+      @if (!adding()) {
+      <aec-icon class="text-(--accent-primary)" name="check" decorative [size]="4" />
+      } {{ addStatus() }}
+    </p>
+    }
+  </div>
+
   <div class="mt-10 space-y-10 lg:grid lg:grid-cols-12 lg:gap-x-12 lg:space-y-0">
     <div class="min-w-0 space-y-10 lg:col-span-8">
-      <!-- ── Add a product ─────────────────────────────────────────────────── -->
-      <div aecCard phoneFlush class="p-6 md:p-8" data-testid="stack-add">
-        <h2 i18n="@@myStack.add.heading">Add a product</h2>
-        <div class="mt-5 grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-start">
-          <div class="space-y-1.5">
-            <label for="stack-add-product" [class]="labelClass" i18n="@@myStack.add.label"
-              >Product</label
-            >
-            <aec-product-combobox
-              inputId="stack-add-product"
-              [search]="search"
-              [exclude]="savedIds()"
-              describedBy="stack-add-hint"
-              [invalid]="addError() !== ''"
-              [disabled]="adding() || full()"
-              (picked)="onPicked($event)"
-              (announce)="announcement.set($event)"
-            />
-          </div>
-          @if (store.groups().length > 0) {
-          <aec-select
-            i18n-label="@@myStack.add.group"
-            label="Group"
-            layout="stacked"
-            idPrefix="stack-add-group"
-            [options]="groupOptions()"
-            [value]="addGroupId()"
-            (changed)="addGroupId.set($event)"
-          />
-          }
-        </div>
-        <p id="stack-add-hint" [class]="hintClass" class="mt-2" i18n="@@myStack.add.hint">
-          Search the products listed on AEC Integrations by name. Choosing one adds it. Your stack
-          holds up to {{ maxItems }} products.
+      @if (empty() && !undo()) {
+      <!-- ── Empty (mock-up 3a) ──────────────────────────────────────────── -->
+      <aec-empty-state data-testid="stack-empty">
+        <h2 class="text-(--text-primary)">
+          <span class="text-t-20" i18n="@@myStack.empty.heading">
+            Add the software your firm uses.
+          </span>
+        </h2>
+        <p class="mt-2 max-w-prose leading-relaxed" i18n="@@myStack.empty.body">
+          Then turn on Works with my stack on any products page to see what connects to it.
         </p>
-        @if (addError()) {
-        <p [class]="errorClass" class="mt-2" role="alert" data-testid="stack-add-error">
-          {{ addError() }}
-        </p>
-        }
-        <aec-stack-notice class="mt-5 empty:hidden" surface="stack_page" />
-      </div>
-
-      <!-- ── Your list ─────────────────────────────────────────────────────── -->
+      </aec-empty-state>
+      } @else {
+      <!-- ── Your list ───────────────────────────────────────────────────── -->
       <div aecCard phoneFlush class="p-6 md:p-8" data-testid="stack-list">
-        <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <h2
-            id="stack-list-heading"
-            tabindex="-1"
-            class="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-            i18n="@@myStack.list.heading"
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2
+              id="stack-list-heading"
+              tabindex="-1"
+              class="rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+              i18n="@@myStack.list.heading"
+            >
+              Your list
+            </h2>
+            <p
+              class="text-sm text-(--text-secondary)"
+              data-testid="stack-count"
+              i18n="@@myStack.list.count"
+            >
+              {{ itemCount() }} of {{ maxItems }} products
+            </p>
+          </div>
+          <button
+            aecButton
+            variant="secondary"
+            compact
+            type="button"
+            id="stack-new-group-button"
+            [attr.aria-expanded]="newGroupOpen()"
+            [disabled]="groupsFull()"
+            (click)="toggleNewGroup()"
+            data-testid="stack-new-group"
           >
-            Your list
-          </h2>
+            <aec-icon name="plus" decorative [size]="4" />
+            <span i18n="@@myStack.group.new">New group</span>
+          </button>
+        </div>
+
+        @if (matches.total(); as total) {
+        <p
+          class="mt-3 text-t-14 leading-relaxed text-(--text-secondary)"
+          data-testid="stack-payoff-total"
+        >
+          @if (total === 1) {
+          <ng-container i18n="@@myStack.payoff.totalOne"
+            >Your stack has
+            <strong class="font-semibold text-(--text-primary)">1 integration</strong> between its
+            products.</ng-container
+          >
+          } @else {
+          <ng-container i18n="@@myStack.payoff.totalMany"
+            >Your stack has
+            <strong class="font-semibold text-(--text-primary)">{{ total }} integrations</strong>
+            between its products.</ng-container
+          >
+          }
+        </p>
+        } @if (showFilter()) {
+        <div class="relative mt-4">
+          <span
+            class="pointer-events-none absolute start-3.5 top-1/2 flex -translate-y-1/2 text-(--text-secondary)"
+          >
+            <aec-icon name="search" decorative [size]="4" />
+          </span>
+          <input
+            type="search"
+            i18n-aria-label="@@myStack.filter.label"
+            aria-label="Filter your list"
+            i18n-placeholder="@@myStack.filter.label"
+            placeholder="Filter your list"
+            autocomplete="off"
+            [value]="filter()"
+            (input)="filter.set(inputValue($event))"
+            class="aec-field-control w-full rounded-control border bg-(--surface-base) py-2 ps-10 pe-4 text-t-16 text-(--text-primary) placeholder:text-(--text-secondary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+            data-testid="stack-filter"
+          />
+        </div>
+        }
+
+        <!-- The visible status of every save (§6). The polite region above speaks it. -->
+        @if (editError()) {
+        <p [class]="errorClass" class="mt-3" data-testid="stack-edit-error">{{ editError() }}</p>
+        } @else if (listStatus()) {
+        <p
+          class="mt-3 flex items-center gap-2 text-t-14 text-(--text-primary)"
+          data-testid="stack-status"
+        >
+          @if (!busy()) {
+          <aec-icon class="text-(--accent-primary)" name="check" decorative [size]="4" />
+          } {{ listStatus() }}
+        </p>
+        } @if (newGroupOpen()) {
+        <aec-stack-group-form
+          #newGroupForm
+          class="mt-5"
+          mode="create"
+          inputId="stack-new-group"
+          testId="stack-new-group-form"
+          [groups]="store.groups()"
+          [serverError]="newGroupError()"
+          [busy]="busy()"
+          (save)="createGroup($event)"
+          (cancelled)="closeNewGroup()"
+        />
+        } @if (filterMissed()) {
+        <p class="mt-5 text-t-14 text-(--text-secondary)" data-testid="stack-filter-none">
+          <ng-container i18n="@@myStack.filter.none"
+            >Nothing on your list matches that.</ng-container
+          >
+        </p>
+        } @for (section of sections(); track section.key) { @switch (section.kind) { @case
+        ('group-undo') {
+        <div class="mt-5 border-t border-(--border-default) pt-3" data-testid="stack-group-undo">
           <p
-            class="text-sm text-(--text-secondary)"
-            data-testid="stack-count"
-            i18n="@@myStack.list.count"
+            class="-mx-3 flex min-h-14 items-center gap-2 rounded-mark bg-(--surface-sunken) px-3 text-t-14 text-(--text-primary)"
           >
-            {{ itemCount() }} of {{ maxItems }} products
+            <span i18n="@@myStack.group.deletedEmpty"
+              >Deleted the group {{ section.group?.label }}.</span
+            >
+            <ng-container *ngTemplateOutlet="undoButton" />
           </p>
         </div>
-
-        @if (editError()) {
-        <p [class]="errorClass" class="mt-3" role="alert">{{ editError() }}</p>
-        } @if (itemCount() === 0 && store.groups().length === 0) {
-        <p
-          class="mt-4 max-w-prose text-sm text-(--text-secondary)"
-          data-testid="stack-empty"
-          i18n="@@myStack.list.empty"
-        >
-          Your stack is empty. Add the software your firm uses above, or choose "Add to my stack" on
-          any product page.
-        </p>
-        } @for (section of sections(); track section.group?.id ?? 'none') {
+        } @default {
         <section
-          class="mt-6 border-t border-(--border-default) pt-5"
-          [attr.aria-labelledby]="'stack-group-heading-' + (section.group?.id ?? 'none')"
+          class="mt-5 pt-3"
+          [class.border-t]="section.kind !== 'loose'"
+          [class.border-(--border-default)]="section.kind !== 'loose'"
+          [attr.aria-labelledby]="section.kind === 'loose' ? 'stack-list-heading' : 'stack-group-heading-' + (section.group?.id ?? 'ungrouped')"
           data-testid="stack-group"
         >
-          @if (section.group; as g) { @if (renaming()?.id === g.id) {
-          <form method="dialog" class="space-y-1.5" novalidate (aecSubmit)="saveRename(g)">
-            <label
-              [for]="'stack-rename-' + g.id"
-              [class]="labelClass"
-              i18n="@@myStack.group.renameLabel"
-              >Group name</label
-            >
-            <div class="flex flex-col gap-2 sm:flex-row sm:items-start">
-              <input
-                [id]="'stack-rename-' + g.id"
-                type="text"
-                autocomplete="off"
-                [attr.maxlength]="labelMax"
-                [value]="renaming()?.label ?? ''"
-                (input)="setRenameDraft(inputValue($event))"
-                (keydown.escape)="cancelRename(g)"
-                [attr.aria-invalid]="renameError() ? 'true' : null"
-                [attr.aria-describedby]="renameError() ? 'stack-rename-error' : null"
-                [class]="inputClass"
-              />
-              <div class="flex shrink-0 gap-2">
-                <button
-                  aecButton
-                  type="submit"
-                  [disabled]="busy()"
-                  i18n="@@myStack.group.renameSave"
-                >
-                  Save
-                </button>
-                <button
-                  aecButton
-                  variant="secondary"
-                  type="button"
-                  (click)="cancelRename(g)"
-                  i18n="@@myStack.group.renameCancel"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-            @if (renameError()) {
-            <p id="stack-rename-error" [class]="errorClass" role="alert">{{ renameError() }}</p>
-            }
-          </form>
+          @if (section.group; as g) { @if (renamingId() === g.id) {
+          <aec-stack-group-form
+            #renameForm
+            mode="rename"
+            [inputId]="'stack-rename-' + g.id"
+            testId="stack-rename-form"
+            [initial]="g.label"
+            [groupId]="g.id"
+            [groups]="store.groups()"
+            [serverError]="renameError()"
+            [busy]="busy()"
+            (save)="saveRename(g, $event)"
+            (cancelled)="cancelRename(g)"
+          />
           } @else {
-          <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <h3 [id]="'stack-group-heading-' + g.id" class="min-w-0 break-words">{{ g.label }}</h3>
-            <div class="flex flex-wrap gap-1">
-              <button
-                aecButton
-                variant="ghost"
-                type="button"
-                [id]="'stack-group-rename-btn-' + g.id"
-                (click)="startRename(g)"
+          <div class="flex min-h-11 items-center justify-between gap-3">
+            <div class="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h3 [id]="'stack-group-heading-' + g.id" class="min-w-0 break-words">
+                {{ g.label }}
+              </h3>
+              <span
+                class="text-t-13 whitespace-nowrap text-(--text-secondary)"
+                data-testid="stack-group-count"
               >
-                <span i18n="@@myStack.group.rename">Rename</span>
-                <span class="sr-only">{{ g.label }}</span>
-              </button>
-              <button
-                aecButton
-                variant="ghost"
-                type="button"
-                [id]="'stack-group-up-' + g.id"
-                [disabled]="busy() || isFirst(g)"
-                (click)="moveGroup(g, -1)"
-              >
-                <span i18n="@@myStack.group.up">Move up</span>
-                <span class="sr-only">{{ g.label }}</span>
-              </button>
-              <button
-                aecButton
-                variant="ghost"
-                type="button"
-                [id]="'stack-group-down-' + g.id"
-                [disabled]="busy() || isLast(g)"
-                (click)="moveGroup(g, 1)"
-              >
-                <span i18n="@@myStack.group.down">Move down</span>
-                <span class="sr-only">{{ g.label }}</span>
-              </button>
-              <button
-                aecButton
-                variant="ghost"
-                type="button"
-                [disabled]="busy()"
-                (click)="deleteGroup(g)"
-              >
-                <span i18n="@@myStack.group.delete">Delete group</span>
-                <span class="sr-only">{{ g.label }}</span>
-              </button>
+                @if (section.count === 1) {
+                <ng-container i18n="@@myStack.group.countOne">1 product</ng-container>
+                } @else {
+                <ng-container i18n="@@myStack.group.countMany"
+                  >{{ section.count }} products</ng-container
+                >
+                }
+              </span>
             </div>
+            <aec-row-actions-menu
+              [label]="groupActionsLabel(g)"
+              [actions]="groupActions().get(g.id) ?? []"
+              [triggerId]="groupActionsId(g.id)"
+              testId="stack-group-actions"
+              (picked)="onGroupAction(g, $event)"
+            />
           </div>
-          } } @else {
-          <h3 id="stack-group-heading-none" i18n="@@myStack.group.noneHeading">No group</h3>
-          } @if (section.items.length === 0) {
-          <p class="mt-3 text-sm text-(--text-secondary)" i18n="@@myStack.group.empty">
+          } } @else if (section.kind === 'ungrouped') {
+          <div class="flex min-h-11 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 pt-2">
+            <h3 id="stack-group-heading-ungrouped" i18n="@@myStack.group.ungroupedHeading">
+              Ungrouped
+            </h3>
+            <span
+              class="text-t-13 whitespace-nowrap text-(--text-secondary)"
+              data-testid="stack-group-count"
+            >
+              @if (section.count === 1) {
+              <ng-container i18n="@@myStack.group.countOne">1 product</ng-container>
+              } @else {
+              <ng-container i18n="@@myStack.group.countMany"
+                >{{ section.count }} products</ng-container
+              >
+              }
+            </span>
+          </div>
+          } @if (section.rows.length === 0) {
+          <p class="pb-2 text-sm text-(--text-secondary)" i18n="@@myStack.group.empty">
             No products in this group yet.
           </p>
           } @else {
-          <ul class="mt-3 divide-y divide-(--border-default)">
-            @for (item of section.items; track item.id) {
+          <ul class="divide-y divide-(--border-default)">
+            @for (row of section.rows; track row.kind + row.item.id) { @if (row.kind === 'item') {
             <li
-              class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3"
-              data-testid="stack-item"
-            >
-              <div class="min-w-0">
-                @if (item.product.listed && item.product.slug) {
-                <a
-                  [routerLink]="['/products', item.product.slug]"
-                  class="text-sm font-semibold text-(--text-primary) underline-offset-2 hover:text-(--accent-primary) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
-                  >{{ item.product.name }}</a
-                >
-                } @else {
-                <span class="text-sm font-semibold text-(--text-primary)"
-                  >{{ item.product.name }}</span
-                >
-                <span
-                  class="ms-2 text-xs text-(--text-secondary)"
-                  data-testid="stack-item-unlisted"
-                  i18n="@@myStack.item.unlisted"
-                  >No longer listed</span
-                >
-                }
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                @if (store.groups().length > 0) {
-                <aec-select
-                  i18n-label="@@myStack.item.group"
-                  label="Group"
-                  [idPrefix]="'stack-item-' + item.id"
-                  [options]="groupOptions()"
-                  [value]="item.group_id"
-                  [disabled]="busy()"
-                  (changed)="moveItem(item, $event)"
-                />
-                }
-                <button
-                  aecButton
-                  variant="ghost"
-                  type="button"
-                  [disabled]="busy()"
-                  (click)="removeItem(item)"
-                  data-testid="stack-item-remove"
-                >
-                  <span i18n="@@myStack.item.remove">Remove</span>
-                  <span class="sr-only">{{ item.product.name }}</span>
-                </button>
-              </div>
+              aec-stack-item-row
+              [item]="row.item"
+              [groups]="store.groups()"
+              [movedTo]="movedLabel(row.item.id)"
+              [worksWith]="worksWith(row.item.product.id)"
+              (move)="moveItem(row.item, $event)"
+              (remove)="removeItem(row.item)"
+            ></li>
+            } @else {
+            <li>
+              <p
+                class="-mx-3 flex min-h-14 items-center gap-2 rounded-mark bg-(--surface-sunken) px-3 text-t-14 text-(--text-primary)"
+                data-testid="stack-undo-line"
+              >
+                <span i18n="@@myStack.item.removed">Removed {{ row.item.product.name }}.</span>
+                <ng-container *ngTemplateOutlet="undoButton" />
+              </p>
             </li>
-            }
+            } }
           </ul>
           }
         </section>
-        }
-
-        <!-- ── Add a group ─────────────────────────────────────────────────── -->
-        <form
-          method="dialog"
-          class="mt-8 space-y-1.5 border-t border-(--border-default) pt-6"
-          novalidate
-          (aecSubmit)="createGroup()"
-          data-testid="stack-new-group-form"
-        >
-          <label for="stack-new-group" [class]="labelClass" i18n="@@myStack.group.newLabel"
-            >New group</label
-          >
-          <div class="flex flex-col gap-2 sm:flex-row sm:items-start">
-            <input
-              id="stack-new-group"
-              type="text"
-              autocomplete="off"
-              [attr.maxlength]="labelMax"
-              [value]="newGroupLabel()"
-              (input)="newGroupLabel.set(inputValue($event))"
-              [disabled]="groupsFull()"
-              [attr.aria-invalid]="newGroupError() ? 'true' : null"
-              aria-describedby="stack-new-group-hint"
-              [class]="inputClass"
-            />
-            <button
-              aecButton
-              variant="secondary"
-              type="submit"
-              class="shrink-0"
-              [disabled]="creatingGroup() || groupsFull()"
-              i18n="@@myStack.group.add"
-            >
-              Add group
-            </button>
-          </div>
-          <p id="stack-new-group-hint" [class]="hintClass" i18n="@@myStack.group.hint">
-            Sort your products however your team works, for example Preconstruction or Field tools.
-            Up to {{ maxGroups }} groups. Group names stay in your account.
-          </p>
-          @if (newGroupError()) {
-          <p [class]="errorClass" role="alert" data-testid="stack-new-group-error">
-            {{ newGroupError() }}
-          </p>
-          }
-        </form>
+        } } }
       </div>
+      }
+
+      <!-- The first-save notice renders under the list, so the product just added stays
+           in view (§6). -->
+      <aec-stack-notice class="empty:hidden" surface="stack_page" />
     </div>
 
     <div class="min-w-0 space-y-10 lg:col-span-4">
+      <!-- ── Privacy (§6, ruling R1) ───────────────────────────────────────── -->
+      <div aecCard phoneFlush class="p-6" data-testid="stack-privacy">
+        <h2 i18n="@@myStack.privacy.heading">Privacy</h2>
+        <p
+          class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
+          i18n="@@myStack.privacy.body"
+        >
+          Only you see your stack.
+        </p>
+        <div class="mt-4 border-t border-(--border-default) pt-4">
+          <aec-stack-totals-control />
+        </div>
+        <p class="mt-2">
+          <a
+            [class]="linkClass"
+            class="inline-flex min-h-11 items-center text-sm"
+            routerLink="/legal/privacy"
+            [fragment]="privacyFragment"
+            data-testid="stack-privacy-link"
+            i18n="@@myStack.privacy.details"
+            >Privacy details</a
+          >
+        </p>
+      </div>
+
       <!-- ── Download my stack (§4.7) ──────────────────────────────────────── -->
       <div aecCard phoneFlush class="p-6" data-testid="stack-download">
         <h2 i18n="@@myStack.download.heading">Download my stack</h2>
+        @if (itemCount() > 0) {
         <p
           class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
           i18n="@@myStack.download.body"
         >
           A file of every product on your list, with its group and the date you added it.
         </p>
+        } @else {
+        <p
+          class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
+          i18n="@@myStack.download.emptyBody"
+        >
+          Once your list has a product, you can download it here.
+        </p>
+        }
         <div class="mt-4 flex flex-wrap gap-3">
           <a
             aecButton
             variant="secondary"
             compact
-            [href]="csvUrl"
-            download
+            [attr.role]="itemCount() > 0 ? null : 'link'"
+            [attr.href]="itemCount() > 0 ? csvUrl : null"
+            [attr.download]="itemCount() > 0 ? '' : null"
+            [attr.aria-disabled]="itemCount() > 0 ? null : 'true'"
             (click)="onDownload('csv')"
             data-testid="stack-download-csv"
             i18n="@@myStack.download.csv"
@@ -351,8 +423,10 @@
             aecButton
             variant="secondary"
             compact
-            [href]="jsonUrl"
-            download
+            [attr.role]="itemCount() > 0 ? null : 'link'"
+            [attr.href]="itemCount() > 0 ? jsonUrl : null"
+            [attr.download]="itemCount() > 0 ? '' : null"
+            [attr.aria-disabled]="itemCount() > 0 ? null : 'true'"
             (click)="onDownload('json')"
             data-testid="stack-download-json"
             i18n="@@myStack.download.json"
@@ -360,84 +434,170 @@
           >
         </div>
       </div>
-
-      <!-- ── Delete my stack (§11.1) ───────────────────────────────────────── -->
-      <div aecCard phoneFlush class="p-6" data-testid="stack-delete">
-        <h2 i18n="@@myStack.delete.heading">Delete my stack</h2>
-        <p
-          class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
-          i18n="@@myStack.delete.body"
-        >
-          Deletes every product and group on your list. Your account stays. This can't be undone.
-        </p>
-        <button
-          aecButton
-          variant="secondary"
-          compact
-          brnDialogTrigger
-          [brnDialogTriggerFor]="deleteDialog"
-          type="button"
-          class="mt-4"
-          [disabled]="itemCount() === 0 && store.groups().length === 0"
-          data-testid="stack-delete-trigger"
-          i18n="@@myStack.delete.trigger"
-        >
-          Delete my stack
-        </button>
-
-        <brn-dialog #deleteDialog="brnDialog">
-          <ng-template brnDialogContent>
-            <div class="aec-dialog w-[min(90vw,30rem)] p-6">
-              <h2 brnDialogTitle i18n="@@myStack.delete.dialog.title">Delete your whole stack?</h2>
-              <p
-                brnDialogDescription
-                class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
-                i18n="@@myStack.delete.dialog.description"
-              >
-                This deletes all {{ itemCount() }} products and {{ store.groups().length }} groups
-                on your list. Your account stays. This can't be undone.
-              </p>
-              @if (deleteFailed()) {
-              <p
-                class="mt-4 text-sm font-semibold text-(--text-primary)"
-                role="alert"
-                i18n="@@myStack.delete.failed"
-              >
-                Something went wrong. Please try again.
-              </p>
-              }
-              <div class="mt-6 flex flex-wrap justify-end gap-3">
-                <button
-                  aecButton
-                  variant="secondary"
-                  brnDialogClose
-                  type="button"
-                  [disabled]="deleting()"
-                  i18n="@@myStack.delete.cancel"
-                >
-                  Cancel
-                </button>
-                <button
-                  aecButton
-                  variant="danger"
-                  type="button"
-                  (click)="onConfirmDelete(deleteDialog)"
-                  [disabled]="deleting()"
-                  data-testid="stack-delete-confirm"
-                >
-                  @if (deleting()) {
-                  <span i18n="@@myStack.delete.deleting">Deleting…</span>
-                  } @else {
-                  <span i18n="@@myStack.delete.confirm">Delete my stack</span>
-                  }
-                </button>
-              </div>
-            </div>
-          </ng-template>
-        </brn-dialog>
-      </div>
     </div>
   </div>
+
+  <!-- ── Delete my stack (§11.1): a quiet link at the foot ──────────────────── -->
+  @if (!empty()) {
+  <div
+    class="mt-10 flex flex-wrap items-center gap-x-3 border-t border-(--border-default) pt-4 text-t-13 text-(--text-secondary)"
+    data-testid="stack-delete"
+  >
+    <button
+      type="button"
+      brnDialogTrigger
+      [brnDialogTriggerFor]="deleteDialog"
+      (click)="onOpenDeleteStack()"
+      class="inline-flex min-h-11 cursor-pointer items-center rounded-mark text-t-14 text-(--text-secondary) underline decoration-(--border-underline) underline-offset-3 hover:text-(--status-error) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
+      data-testid="stack-delete-trigger"
+      i18n="@@myStack.delete.trigger"
+    >
+      Delete my stack
+    </button>
+    <span i18n="@@myStack.delete.body"
+      >Deletes every product and group on your list. Your account stays.</span
+    >
+  </div>
+  }
+
+  <brn-dialog #deleteDialog="brnDialog" [role]="'alertdialog'" [autoFocus]="'first-heading'">
+    <ng-template brnDialogContent>
+      <div class="aec-dialog w-[min(90vw,30rem)] p-6">
+        <h2
+          brnDialogTitle
+          tabindex="-1"
+          class="rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3"
+          i18n="@@myStack.delete.dialog.title"
+        >
+          Delete your whole stack?
+        </h2>
+        <p
+          brnDialogDescription
+          class="mt-2 text-sm leading-relaxed text-(--text-secondary)"
+          i18n="@@myStack.delete.dialog.description"
+        >
+          This deletes all {{ itemCount() }} products and {{ groupCount() }} groups on your list.
+          Your account stays. This can't be undone.
+        </p>
+        @if (deleteFailed()) {
+        <p
+          class="mt-4 text-sm font-semibold text-(--text-primary)"
+          role="alert"
+          i18n="@@myStack.delete.failed"
+        >
+          Something went wrong. Please try again.
+        </p>
+        }
+        <div class="mt-6 flex flex-wrap justify-end gap-3">
+          <button
+            aecButton
+            variant="secondary"
+            brnDialogClose
+            type="button"
+            [disabled]="deleting()"
+            i18n="@@myStack.delete.cancel"
+          >
+            Cancel
+          </button>
+          <button
+            aecButton
+            variant="danger"
+            type="button"
+            (click)="onConfirmDelete(deleteDialog)"
+            [disabled]="deleting()"
+            data-testid="stack-delete-confirm"
+          >
+            @if (deleting()) {
+            <span i18n="@@myStack.delete.deleting">Deleting…</span>
+            } @else {
+            <span i18n="@@myStack.delete.confirm">Delete my stack</span>
+            }
+          </button>
+        </div>
+      </div>
+    </ng-template>
+  </brn-dialog>
+
+  <!-- ── Delete a group that holds products (mock-up 3g) ─────────────────── -->
+  <brn-dialog
+    #groupDeleteDialog="brnDialog"
+    [role]="'alertdialog'"
+    [autoFocus]="'first-heading'"
+    (closed)="pendingGroupDelete.set(null)"
+  >
+    <ng-template brnDialogContent>
+      @if (pendingGroupDelete(); as g) {
+      <div class="aec-dialog w-[min(90vw,30rem)] p-6" data-testid="stack-group-delete-dialog">
+        <h2
+          brnDialogTitle
+          tabindex="-1"
+          class="rounded-mark focus-visible:outline-3 focus-visible:outline-offset-3"
+          i18n="@@myStack.groupDelete.title"
+        >
+          Delete {{ g.label }}?
+        </h2>
+        <p brnDialogDescription class="mt-2 text-sm leading-relaxed text-(--text-secondary)">
+          @if (groupItemCount(g.id) === 1) {
+          <ng-container i18n="@@myStack.groupDelete.descOne"
+            >Its 1 product moves to Ungrouped. It stays in your stack.</ng-container
+          >
+          } @else {
+          <ng-container i18n="@@myStack.groupDelete.descMany"
+            >Its {{ groupItemCount(g.id) }} products move to Ungrouped. They stay in your
+            stack.</ng-container
+          >
+          }
+        </p>
+        @if (groupDeleteFailed()) {
+        <p
+          class="mt-4 text-sm font-semibold text-(--text-primary)"
+          role="alert"
+          i18n="@@myStack.groupDelete.failed"
+        >
+          Something went wrong. Please try again.
+        </p>
+        }
+        <div class="mt-6 flex flex-wrap justify-end gap-3">
+          <button
+            aecButton
+            variant="secondary"
+            brnDialogClose
+            type="button"
+            [disabled]="groupDeleting()"
+            i18n="@@myStack.groupDelete.keep"
+          >
+            Keep it
+          </button>
+          <button
+            aecButton
+            variant="danger"
+            type="button"
+            (click)="onConfirmGroupDelete(groupDeleteDialog)"
+            [disabled]="groupDeleting()"
+            data-testid="stack-group-delete-confirm"
+            i18n="@@myStack.groupDelete.confirm"
+          >
+            Yes, delete it
+          </button>
+        </div>
+      </div>
+      }
+    </ng-template>
+  </brn-dialog>
+
+  <ng-template #undoButton>
+    <button
+      type="button"
+      id="stack-undo"
+      class="inline-flex min-h-11 cursor-pointer items-center rounded-mark px-2 font-semibold text-(--accent-primary) underline underline-offset-3 focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-(--accent-primary)"
+      [attr.aria-disabled]="busy() ? 'true' : null"
+      (click)="undoLast()"
+      data-testid="stack-undo"
+      i18n="@@myStack.undo"
+    >
+      Undo
+    </button>
+  </ng-template>
   }
 </section>
 }

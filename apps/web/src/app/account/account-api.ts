@@ -26,6 +26,7 @@ import type {
   MyStackResponse,
   ProductsListResponse,
   StackExportFormat,
+  StackMatchesResponse,
   SubmitReviewUpdateInput,
   SubmitReviewUpdateResponse,
   UpdateAccountInput,
@@ -185,6 +186,16 @@ export class AccountApi {
       this.http.patch<MyStackResponse>('/api/account/stack/settings', {
         excluded_from_totals: excludedFromTotals,
       }),
+    );
+  }
+
+  /** For each product id, the stack products it integrates with (§13, AECI-2217). The
+   *  stack page asks about its own products for "Works with N others" (AECI-2507). At
+   *  most `STACK_MATCHES_MAX_IDS` ids per call. */
+  getStackMatches(productIds: readonly string[]): Promise<StackMatchesResponse> {
+    const params = new HttpParams().set('product_ids', productIds.join(','));
+    return firstValueFrom(
+      this.http.get<StackMatchesResponse>('/api/account/stack/matches', { params }),
     );
   }
 
