@@ -25,12 +25,13 @@ import {
   CONNECTOR_KINDS,
   ProductFacetsQuerySchema,
   ProductFacetsResponseSchema,
+  type ProductFacetsQuery,
   type ProductFacetsResponse,
 } from '@aeci/shared';
-import { and, asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, type SQL } from 'drizzle-orm';
 import type { Context } from 'hono';
 
-import { getDb } from '../db/client';
+import { getDb, type Db } from '../db/client';
 import {
   productAudiences,
   productCategories,
@@ -66,6 +67,124 @@ function withCounts(terms: TermRow[], counts: Array<{ termId: string; value: num
   return terms.map((t) => toTaxonomyTermWithCount({ ...t, productCount: byTerm.get(t.id) ?? 0 }));
 }
 
+/**
+ * The facet counts for one filter state. The one builder behind
+ * `GET /api/products/facets` and its "Works with my stack" twin,
+ * `GET /api/account/stack/products/facets` (AECI-2219), so the two cannot drift.
+ *
+ * `narrow` is an extra WHERE clause ANDed onto every count, the same clause
+ * `readProductsPage` takes. It can only lower a count. The term lists and their order
+ * never read it.
+ */
+export async function readProductFacets(
+  db: Db,
+  query: ProductFacetsQuery,
+  narrow?: SQL,
+): Promise<ProductFacetsResponse> {
+  // `and()` drops an undefined operand, so with no `narrow` each clause is the
+  // public endpoint's own, unchanged.
+  const where = (dim: Parameters<typeof buildProductsWhere>[2]) =>
+    and(buildProductsWhere(db, query, dim), narrow);
+
+  const [
+    catTerms,
+    catCounts,
+    audTerms,
+    audCounts,
+    phaseTerms,
+    phaseCounts,
+    tradeTerms,
+    tradeCounts,
+    kindCounts,
+  ] = await Promise.all([
+    db
+      .select({
+        id: taxonomyCategories.id,
+        slug: taxonomyCategories.slug,
+        name: taxonomyCategories.name,
+        description: taxonomyCategories.description,
+        displayOrder: taxonomyCategories.displayOrder,
+      })
+      .from(taxonomyCategories)
+      .orderBy(
+        ...displayOrderAsc(taxonomyCategories.displayOrder),
+        textAsc(taxonomyCategories.name),
+      ),
+    db
+      .select({ termId: productCategories.categoryId, value: count() })
+      .from(productCategories)
+      .innerJoin(products, eq(products.id, productCategories.productId))
+      .where(where('category'))
+      .groupBy(productCategories.categoryId),
+    db
+      .select({
+        id: taxonomyAudiences.id,
+        slug: taxonomyAudiences.slug,
+        name: taxonomyAudiences.name,
+        description: taxonomyAudiences.description,
+        displayOrder: taxonomyAudiences.displayOrder,
+      })
+      .from(taxonomyAudiences)
+      // Audiences read A to Z, not in curated `display_order` (AECI-1242): that
+      // order is disciplines then job titles, which reads as unsorted here.
+      .orderBy(textAsc(taxonomyAudiences.name), asc(taxonomyAudiences.slug)),
+    db
+      .select({ termId: productAudiences.audienceId, value: count() })
+      .from(productAudiences)
+      .innerJoin(products, eq(products.id, productAudiences.productId))
+      .where(where('audience'))
+      .groupBy(productAudiences.audienceId),
+    db
+      .select({
+        id: taxonomyPhases.id,
+        slug: taxonomyPhases.slug,
+        name: taxonomyPhases.name,
+        description: taxonomyPhases.description,
+        displayOrder: taxonomyPhases.displayOrder,
+      })
+      .from(taxonomyPhases)
+      .orderBy(...displayOrderAsc(taxonomyPhases.displayOrder), textAsc(taxonomyPhases.name)),
+    db
+      .select({ termId: productPhases.phaseId, value: count() })
+      .from(productPhases)
+      .innerJoin(products, eq(products.id, productPhases.productId))
+      .where(where('phase'))
+      .groupBy(productPhases.phaseId),
+    db
+      .select({
+        id: taxonomyTrades.id,
+        slug: taxonomyTrades.slug,
+        name: taxonomyTrades.name,
+        description: taxonomyTrades.description,
+        displayOrder: taxonomyTrades.displayOrder,
+      })
+      .from(taxonomyTrades)
+      .orderBy(...displayOrderAsc(taxonomyTrades.displayOrder), textAsc(taxonomyTrades.name)),
+    db
+      .select({ termId: productTrades.tradeId, value: count() })
+      .from(productTrades)
+      .innerJoin(products, eq(products.id, productTrades.productId))
+      .where(where('trade'))
+      .groupBy(productTrades.tradeId),
+    db
+      .select({ kind: products.connectorKind, value: count() })
+      .from(products)
+      .where(and(where('connector_kind'), connectorKindWhere(CONNECTOR_KINDS)))
+      .groupBy(products.connectorKind),
+  ]);
+
+  return {
+    categories: withCounts(catTerms, catCounts),
+    audiences: withCounts(audTerms, audCounts),
+    phases: withCounts(phaseTerms, phaseCounts),
+    trades: withCounts(tradeTerms, tradeCounts),
+    connector_kinds: CONNECTOR_KINDS.map((kind) => ({
+      kind,
+      product_count: kindCounts.find((row) => row.kind === kind)?.value ?? 0,
+    })),
+  };
+}
+
 export function createProductFacetsHandler(
   dbFor: DbFactory = getDb,
 ): (c: Context<{ Bindings: Env }>) => Promise<Response> {
@@ -73,108 +192,8 @@ export function createProductFacetsHandler(
     const query = ProductFacetsQuerySchema.parse(
       Object.fromEntries(new URL(c.req.url).searchParams),
     );
-
     const { db } = dbFor(c.env);
-
-    const [
-      catTerms,
-      catCounts,
-      audTerms,
-      audCounts,
-      phaseTerms,
-      phaseCounts,
-      tradeTerms,
-      tradeCounts,
-      kindCounts,
-    ] = await Promise.all([
-      db
-        .select({
-          id: taxonomyCategories.id,
-          slug: taxonomyCategories.slug,
-          name: taxonomyCategories.name,
-          description: taxonomyCategories.description,
-          displayOrder: taxonomyCategories.displayOrder,
-        })
-        .from(taxonomyCategories)
-        .orderBy(
-          ...displayOrderAsc(taxonomyCategories.displayOrder),
-          textAsc(taxonomyCategories.name),
-        ),
-      db
-        .select({ termId: productCategories.categoryId, value: count() })
-        .from(productCategories)
-        .innerJoin(products, eq(products.id, productCategories.productId))
-        .where(buildProductsWhere(db, query, 'category'))
-        .groupBy(productCategories.categoryId),
-      db
-        .select({
-          id: taxonomyAudiences.id,
-          slug: taxonomyAudiences.slug,
-          name: taxonomyAudiences.name,
-          description: taxonomyAudiences.description,
-          displayOrder: taxonomyAudiences.displayOrder,
-        })
-        .from(taxonomyAudiences)
-        // Audiences read A to Z, not in curated `display_order` (AECI-1242): that
-        // order is disciplines then job titles, which reads as unsorted here.
-        .orderBy(textAsc(taxonomyAudiences.name), asc(taxonomyAudiences.slug)),
-      db
-        .select({ termId: productAudiences.audienceId, value: count() })
-        .from(productAudiences)
-        .innerJoin(products, eq(products.id, productAudiences.productId))
-        .where(buildProductsWhere(db, query, 'audience'))
-        .groupBy(productAudiences.audienceId),
-      db
-        .select({
-          id: taxonomyPhases.id,
-          slug: taxonomyPhases.slug,
-          name: taxonomyPhases.name,
-          description: taxonomyPhases.description,
-          displayOrder: taxonomyPhases.displayOrder,
-        })
-        .from(taxonomyPhases)
-        .orderBy(...displayOrderAsc(taxonomyPhases.displayOrder), textAsc(taxonomyPhases.name)),
-      db
-        .select({ termId: productPhases.phaseId, value: count() })
-        .from(productPhases)
-        .innerJoin(products, eq(products.id, productPhases.productId))
-        .where(buildProductsWhere(db, query, 'phase'))
-        .groupBy(productPhases.phaseId),
-      db
-        .select({
-          id: taxonomyTrades.id,
-          slug: taxonomyTrades.slug,
-          name: taxonomyTrades.name,
-          description: taxonomyTrades.description,
-          displayOrder: taxonomyTrades.displayOrder,
-        })
-        .from(taxonomyTrades)
-        .orderBy(...displayOrderAsc(taxonomyTrades.displayOrder), textAsc(taxonomyTrades.name)),
-      db
-        .select({ termId: productTrades.tradeId, value: count() })
-        .from(productTrades)
-        .innerJoin(products, eq(products.id, productTrades.productId))
-        .where(buildProductsWhere(db, query, 'trade'))
-        .groupBy(productTrades.tradeId),
-      db
-        .select({ kind: products.connectorKind, value: count() })
-        .from(products)
-        .where(
-          and(buildProductsWhere(db, query, 'connector_kind'), connectorKindWhere(CONNECTOR_KINDS)),
-        )
-        .groupBy(products.connectorKind),
-    ]);
-
-    const body: ProductFacetsResponse = {
-      categories: withCounts(catTerms, catCounts),
-      audiences: withCounts(audTerms, audCounts),
-      phases: withCounts(phaseTerms, phaseCounts),
-      trades: withCounts(tradeTerms, tradeCounts),
-      connector_kinds: CONNECTOR_KINDS.map((kind) => ({
-        kind,
-        product_count: kindCounts.find((row) => row.kind === kind)?.value ?? 0,
-      })),
-    };
+    const body = await readProductFacets(db, query);
 
     validateResponseInDev(c.env, () => {
       ProductFacetsResponseSchema.parse(body);

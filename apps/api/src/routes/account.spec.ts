@@ -34,6 +34,8 @@ import {
   reviewResponses,
   reviewUpdates,
   reviews,
+  stackGroups,
+  stackItems,
   taxonomyAudiences,
   termsAcceptances,
   userActivityDaily,
@@ -392,6 +394,41 @@ describe('DELETE /api/account', () => {
     expect(res.status).toBe(200);
     const left = await t.db.select().from(userActivityDaily);
     expect(left.map((r) => r.userId)).toEqual([ADMIN_USER]);
+  });
+
+  it('deletes every stack row explicitly, not only by the cascade (AECI-2216, My stack §11.1)', async () => {
+    await t.db.insert(profiles).values([{ id: USER }, { id: ADMIN_USER }]);
+    await t.db
+      .insert(products)
+      .values({ id: u(1), slug: 'p', name: 'P', promotionStatus: 'promoted' });
+    await t.db.insert(stackGroups).values([
+      { id: u(70), profileId: USER, label: 'Field tools', position: 0 },
+      { id: u(71), profileId: ADMIN_USER, label: 'Mine', position: 0 },
+    ]);
+    await t.db.insert(stackItems).values([
+      { id: u(72), profileId: USER, productId: u(1), groupId: u(70) },
+      { id: u(73), profileId: USER, productId: u(1), groupId: null },
+      { id: u(74), profileId: ADMIN_USER, productId: u(1), groupId: u(71) },
+    ]);
+    // With foreign keys off, no cascade fires: only the batch's own statements can
+    // remove the rows.
+    t.raw.pragma('foreign_keys = OFF');
+
+    const res = await run(
+      createDeleteAccountHandler(
+        t.factory,
+        vi.fn(async () => ({ ok: true })),
+      ),
+      'delete',
+    );
+
+    expect(res.status).toBe(200);
+    expect((await t.db.select().from(stackItems)).map((r) => r.id)).toEqual([u(74)]);
+    expect((await t.db.select().from(stackGroups)).map((r) => r.id)).toEqual([u(71)]);
+    // The account.deleted row holds no list contents.
+    const audit = JSON.stringify(await t.db.select().from(auditLog));
+    expect(audit).not.toContain('Field tools');
+    expect(audit).not.toContain(u(1));
   });
 
   it('keeps the Terms acceptances and dates their six years with the account.deleted row (AECI-1718)', async () => {
@@ -1037,7 +1074,7 @@ describe('DELETE /api/account', () => {
     ]);
   });
 
-  it('pins the inbound FKs to profiles(id) at thirty-four — AUTH_AND_RLS.md §8 is the register', () => {
+  it('pins the inbound FKs to profiles(id) at thirty-six — AUTH_AND_RLS.md §8 is the register', () => {
     // A new FK to `profiles` must be nulled in the erasure batch (or be SET NULL and
     // nulled explicitly) and added to the §8 table. This count fails first, so the
     // person adding the column is sent to both places.
@@ -1077,6 +1114,9 @@ describe('DELETE /api/account', () => {
       'review_updates.moderated_by',
       'reviews.moderated_by',
       'reviews.reviewer_id',
+      // AECI-2216 (0152). CASCADE, and deleted explicitly by the erasure (My stack §11.1).
+      'stack_groups.profile_id',
+      'stack_items.profile_id',
       // AECI-2042 (0132). SET NULL, and nulled explicitly by the erasure.
       'sync_service_pair_contests.decided_by',
       'sync_service_pair_contests.protest_decided_by',

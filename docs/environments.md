@@ -197,6 +197,25 @@ check all of these. The first three are built:
 Turning it on for a tier is a one-line change to that block's `vars` in `apps/api/wrangler.jsonc`,
 then a normal deploy.
 
+### My stack per tier (AECI-2216)
+
+The committed API var `MY_STACK_ENABLED` is the release switch for My stack, the reader's
+private software list (`docs/MY_STACK_SPEC.md` §1, §12). Only `"true"` turns it on. Absent or
+any other value is off: every `/api/account/stack` route answers `404 NOT_FOUND` after the
+session guard. It is a plain var, so no secret, no preflight and no web var.
+`apps/api/src/lib/my-stack.spec.ts` pins the four blocks.
+
+| Tier | `MY_STACK_ENABLED` |
+| --- | --- |
+| **Local** | `"true"` |
+| **Staging** | `"true"` |
+| **Demo** | `"false"` |
+| **Production** | `"false"` |
+
+**Switch-on gate.** Demo and production stay off until the step A legal text (AECI-2215, the
+Privacy Policy and Terms sentences in `MY_STACK_SPEC.md` §12) is live on that tier. Turning it on
+is a one-line var change in `apps/api/wrangler.jsonc` and that spec's assertion.
+
 ### Legal publish per tier (AECI-1688)
 
 The committed API var `LEGAL_PUBLISH_ENABLED` is the switch for `POST /api/admin/legal-versions`,
@@ -397,7 +416,7 @@ What replaced it:
 
 The [`refresh-staging.yml`](../.github/workflows/refresh-staging.yml) workflow (AECI-77) **applies pending staging D1 migrations, redeploys the staging Workers and smoke-tests them**. It must be dispatched from `main`; any other ref fails the first step, because the migrate step would land a branch's unmerged migrations on the shared staging D1 (AECI-2069). It was **gutted with the Postgres-app-DB decommission (AECI-278)**: it no longer does any `pg_dump` / `pg_restore` / `supabase db push` / GRANT-RLS re-assert / Postgres drift check — there is no Postgres app DB to refresh. Per [ADR 0017](./adr/0017-single-supabase-auth-project-across-environments.md) it **never touches the auth schema** either — auth is one shared project across all environments, and the test accounts are seeded into the shared auth project out of band (see "Test accounts" / `scripts/seed-staging-users.sql`).
 
-**Refreshing staging _app data_ is now a separate, D1-native operation.** The Access-gated [`apps/datatool`](../apps/datatool) Worker clones one environment's D1 into another (replace-mirror of every table; by default the traffic and audit log tables are emptied, not reloaded, AECI-2408) and reindexes Algolia; the staging D1 (`aeci-app-staging`) is seeded/cloned that way, not from a Postgres dump.
+**Refreshing staging _app data_ is now a separate, D1-native operation.** The Access-gated [`apps/datatool`](../apps/datatool) Worker clones one environment's D1 into another (replace-mirror of every table; by default the traffic and audit log tables are emptied, not reloaded, AECI-2408; the saved software list tables `stack_items` and `stack_groups` are always emptied and never reloaded, AECI-2468) and reindexes Algolia; the staging D1 (`aeci-app-staging`) is seeded/cloned that way, not from a Postgres dump.
 
 Trigger the redeploy from the GitHub Actions UI:
 
@@ -518,6 +537,8 @@ cd apps/api
 pnpm exec wrangler d1 time-travel info aeci-app-production --env production
 pnpm exec wrangler d1 time-travel restore aeci-app-production --env production --timestamp=<ISO8601-before-promote>
 ```
+
+**Before you restore, list the deletions to replay.** A restore brings back rows deleted after the restore point, including saved software lists that their owners or an employer deleted. Follow `docs/runbooks/legal.md` "After a D1 Time Travel restore: re-run recorded deletions" (AECI-2220, `MY_STACK_SPEC.md` §11.2). Its first step reads the audit log, so it must run before the restore.
 
 > **As-built note (2026-10-04, AECI-1161).** The databases on The WBS Project account are new, imported from a dump. Their time-travel history starts at the import, so a restore point earlier than the cutover does not exist. The pre-move history stays on the old account until it is deleted (30 days after the cutover). Time-travel is the last-resort rollback for the first 30 days.
 

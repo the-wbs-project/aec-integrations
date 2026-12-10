@@ -34,6 +34,7 @@ import {
 } from './profile-details/profile-details-model';
 import { ReviewStatusBadge } from './review-status-badge';
 import { ReviewUpdatePanel } from './review-update-panel';
+import { MyStackStore } from './stack/my-stack-store';
 import { AecButton } from '../shared/button/button';
 import { AecCard } from '../shared/card/card';
 import {
@@ -160,6 +161,16 @@ export class AccountPage {
 
   protected readonly showOnboardingCard = computed(() => this.profile()?.onboarding === 'pending');
 
+  // ─── My stack (AECI-2218, MY_STACK_SPEC.md §6) ───────────────────────────
+  private readonly stackStore = inject(MyStackStore);
+  /** The My stack card shows only while the API serves the list (not `404`, the switch off). */
+  protected readonly stackOn = computed(() => this.stackStore.availability() === 'ready');
+  /** "Leave my stack out of vendor totals". Optimistic, with a visible rollback. */
+  protected readonly stackExcluded = signal(false);
+  protected readonly stackSwitchSaving = signal(false);
+  protected readonly stackSwitchFailed = signal(false);
+  protected readonly stackSwitchStatus = signal('');
+
   /** Delete-account flow state. */
   protected readonly deleting = signal(false);
   protected readonly deleteFailed = signal(false);
@@ -203,7 +214,39 @@ export class AccountPage {
     afterNextRender(() => {
       void this.load();
       void this.loadReviews();
+      void this.loadStack();
     });
+  }
+
+  /** Read the reader's stack for the switch. A `404` leaves the card hidden. */
+  private async loadStack(): Promise<void> {
+    await this.stackStore.load(true);
+    this.stackExcluded.set(this.stackStore.settings()?.excluded_from_totals ?? false);
+  }
+
+  /** Flip "Leave my stack out of vendor totals" now, save, and put it back on failure. */
+  protected async toggleStackTotals(): Promise<void> {
+    if (this.stackSwitchSaving()) return;
+    const previous = this.stackExcluded();
+    const next = !previous;
+    this.stackExcluded.set(next);
+    this.stackSwitchFailed.set(false);
+    this.stackSwitchSaving.set(true);
+    try {
+      const res = await this.stackStore.write(() => this.api.updateStackSettings(next));
+      this.stackExcluded.set(res.settings.excluded_from_totals);
+      this.analytics.stackTotalsSwitchChanged({ excluded: res.settings.excluded_from_totals });
+      this.stackSwitchStatus.set(
+        res.settings.excluded_from_totals
+          ? $localize`:@@account.stack.totals.announceOn:Your stack will be left out of vendor totals from the next monthly total.`
+          : $localize`:@@account.stack.totals.announceOff:Your stack will count toward vendor totals from the next monthly total.`,
+      );
+    } catch {
+      this.stackExcluded.set(previous);
+      this.stackSwitchFailed.set(true);
+    } finally {
+      this.stackSwitchSaving.set(false);
+    }
   }
 
   private async load(): Promise<void> {

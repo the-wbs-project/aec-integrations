@@ -1,9 +1,13 @@
 # My stack: the saved software list build spec
 
-**Issue:** AECI-2034. **Status:** build contract, written 2026-11-26. Nothing is built yet.
+**Issue:** AECI-2034. **Status:** build contract, written 2026-11-26. Step A's tables and API are built
+(AECI-2216, `API_CONTRACTS.md` §6.8a), and so are the match and filter endpoints (AECI-2217, §13), and
+`/account/stack`, "Add to my stack", the first-save notice and the totals switch (AECI-2218,
+`apps/web/src/app/account/stack/`), and the browse filter and match count (AECI-2219, §13), all
+behind the off switch in §1.
 **Replaces:** `docs/MY_STACK_PLAN.md` as the contract. The plan keeps the reasoning behind each decision.
 **Legal source of truth:** `docs/LEGAL_COUNSEL_RECORD.md`, Q55 to Q59 and Q72, and rulings 16, 28, 32, 37
-to 40, 56 and 57. Where this spec and the record differ, the record wins. Raise the difference.
+to 40, 56, 57, 94 and 96. Where this spec and the record differ, the record wins. Raise the difference.
 
 "My stack" is the reader-facing name. It is the private list of catalog products a signed-in reader says
 their firm uses. Counsel's questions call it the "saved software list". Both names mean this feature.
@@ -19,6 +23,12 @@ live (§12).
 | C | Monthly vendor totals, shown as bands in the vendor portal | §10 | Insights |
 | D | Emails about changes to listed software: the opt-in box, the consent record, the confirmation email, unsubscribe | §7 to §9 | Insights |
 
+**The off switch (AECI-2216).** Step A is switched by the API var `MY_STACK_ENABLED`. Only `"true"`
+is on. Off, every `/api/account/stack` route answers `404 NOT_FOUND` after the session guard, so the
+feature looks absent. It is `"true"` on local dev and staging and `"false"` on demo and production
+until the step A text is live on that tier (`docs/environments.md` "My stack per tier"). Steps C and D
+add their own gates when they are built.
+
 Step B, the public "used by N accounts" count, is gone (ruling 39). No public page shows anything drawn
 from a stack. A sort by match count is not a step. It returns only as its own `decision`, and the ranking
 page changes first (plan finding 5.1).
@@ -28,13 +38,13 @@ page changes first (plan finding 5.1).
 | Topic | Rule | Source |
 |---|---|---|
 | Owner | One personal account. No firm record and no shared lists in v1 | Plan §3, 2026-11-13 |
-| Who sees a list | Only its owner, except where the law compels us | Plan §3, finding 5.9 |
-| Operators | See counts only. No operator reads one person's list | Plan §3, 2026-11-13 |
+| Who sees a list | Only its owner. Our team looks at one only in the three cases the Privacy Policy names (§4 rule 8). We disclose one to others only where the law compels us | Plan §3, finding 5.9. Ruling 96 |
+| Operators | No operator page, endpoint, export or script displays a list. Admin reports show counts only. Direct database access is forbidden outside the three named cases (§4 rule 9) | Plan §3, 2026-11-13. Ruling 96 |
 | Access requests | Self-serve "Download my stack" | Plan §3, 2026-11-13 |
 | Catalog only | A reader can add only catalog products in v1 | Plan §3 |
 | Matches | Every integration counts toward a match | Plan §3 |
 | Co-usage | None. No "accounts that use X also use Y" | Plan §3 |
-| Legal basis | A notice, not consent. Contract for the reader's own filtering. Legitimate interests for the vendor total | Ruling 37 (Q55) |
+| Legal basis | A notice, not consent. Contract for the reader's own filtering. Legitimate interests for the vendor total, with the balancing test in §17 | Ruling 37 (Q55) |
 | Leaving the totals | A switch on the account page | Ruling 37 |
 | First notice | Names the vendor total from day one. The switch ships in the same step | Ruling 57 |
 | Groups | General groups with a free-text label. Not an office list. Labels never leave the account | Ruling 38 (Q59) |
@@ -52,14 +62,23 @@ migration that recreates a table here.
 | Table | Step | Columns |
 |---|---|---|
 | `stack_groups` | A | `id`, `profile_id`, `label` (text, 1 to 40 characters, trimmed), `position`, `created_at`, `updated_at` |
-| `stack_items` | A | `id`, `profile_id`, `product_id`, `group_id` (null means "no group"), `added_at`. Unique on (`profile_id`, `product_id`, `group_id`) |
+| `stack_items` | A | `id`, `profile_id`, `product_id`, `group_id` (null means "no group"), `added_at`. Unique on (`profile_id`, `product_id`, `group_id`). A plain index on (`profile_id`, `group_id`) serves every read by account (AECI-2468) |
 | `profiles.stack_excluded_from_totals` | A | Integer boolean, default `0`. `1` leaves the list out of every vendor total (§10) |
 | `profiles.stack_notice_seen_at` | A | When the first-save notice was shown (§6). Null until then |
 | `stack_email_consents` | D | §8 |
 | `stack_usage_snapshots` | C | `product_id`, `period` (`YYYY-MM`), `band` (text from §10.3, or null below the floor), `computed_at`. Primary key (`product_id`, `period`). Holds no account id and no exact count |
 
-A product the reader saved can later leave the catalog. The item row stays, the list shows it as "No
-longer listed", and it counts toward nothing. A product deleted outright cascades its item rows away.
+A product the reader saved can later leave the catalog, in one of two ways (corrected by AECI-2468).
+
+- **Hidden.** AECi hides the product and the product row stays. The item row stays too. The list shows it
+  as "No longer listed", and it counts toward no match and no total (`stackListedOn`). It reads as listed
+  again if the product is unhidden.
+- **Retracted.** A retraction deletes the product row (`apps/api/src/lib/retract-product.ts`). The item
+  rows cascade away with it, through `stack_items.product_id`. The reader's list simply no longer holds
+  the product. Nothing shows as "No longer listed", and nothing records that the item was there.
+
+Only a hidden product ever shows as "No longer listed". The retraction plan never names or counts the
+item rows it removes, because no ops path may read list rows (§4 rule 2).
 
 Caps: 200 items and 20 groups per account. They stop abuse and bound the match query. A write over a cap
 returns `422 STACK_LIMIT`.
@@ -72,8 +91,16 @@ These rules are the "real access controls".
 1. **The owner comes from the session.** Every stack route reads the profile id from the authenticated
    session. No route takes a profile id in its path, query or body. There is no route that reads another
    account's list. `docs/AUTH_AND_RLS.md` §4 is the guard model.
-2. **No operator surface.** No admin page, admin endpoint, export, data-quality check or ops script reads
+2. **No operator surface. Rule 9 governs direct database access.** No admin page, admin endpoint, export, data-quality check or ops script reads
    list rows or labels. Admin reports may show counts of lists and items, never their contents.
+   **A copy between tiers never carries a list (AECI-2468).** The data tool (`apps/datatool`) copies the
+   database from one tier to another. It never loads `stack_items` or `stack_groups`. It clears the
+   destination's rows and leaves both tables empty, and no option turns that off (`NEVER_COPY_TABLES` in
+   `apps/datatool/src/copy.ts`). A copy on staging or demo would outlive the owner's account deletion and
+   an employer's notice (§11). Every later `stack_*` table that holds per-reader data joins that list.
+   `stack_email_consents` (step D) will. `stack_usage_snapshots` (step C) holds no account id, so it is
+   copied with the catalog. A test in `apps/datatool/src/copy.spec.ts` fails until a new `stack_*` table
+   is put on one list or the other.
 3. **Audit rows record the change, not the contents.** Each write is domain state, so it emits an
    `audit_log` row in the same `db.batch` (`apps/api/src/lib/audit.ts`). The row's action says what kind of
    change it was, for example `stack.item_added`. It holds no product id, no group id and no label. This
@@ -86,9 +113,26 @@ These rules are the "real access controls".
 6. **Logs hold no contents.** No `console.*` line, trace attribute or error report includes list contents
    or labels.
 7. **Access requests are self-serve.** "Download my stack" on `/account/stack` returns the owner's own
-   list as a JSON or CSV file. Support answers an access request by pointing at it and never reads the list.
-8. **Legal process is the only exception.** The Privacy Policy says only the reader sees their list, except
-   where the law compels us to disclose it (§12).
+   list as a JSON or CSV file. Support answers an access request by pointing at it. Support looks at a
+   list only when its owner asks for help with it, under rule 9.
+8. **Our team looks at a list in three named cases only (ruling 96, AECI-2473).** The Privacy Policy says:
+   "Only you see your list. Our team does not look at it unless you ask us to help with it, we need to fix
+   a fault or protect the service, or the law requires it. We disclose it to others only where the law
+   compels us to." (§12). So the cases are the owner's request for help, a fault or a threat to the
+   service, and a legal requirement. Disclosure to anyone outside our team has one case: the law compels
+   it. The earlier wording, "Our team does not read it", was absolute and nothing technical backed it.
+9. **Nobody queries the stack tables on a deployed tier outside rule 8.** This binds every person and
+   every agent that holds a database token, on staging, demo and production. Do not query `stack_items`,
+   `stack_groups` or any later `stack_*` table that holds account data. Not to debug something else, not
+   to check a migration, and not even to count rows. The one standing path is
+   `ops:stack-employer-delete` (§11.2), which prints account ids and counts only. The rule covers every
+   route to the data: `wrangler d1 execute`, the Cloudflare dashboard and MCP, D1 Time Travel and exports.
+   When a rule 8 case applies, open or use a Linear issue first, and record on it who looked, when, which
+   case applied and which accounts. Read the fewest rows that settle the matter, and prefer ids and counts
+   to contents. Never paste a product, a group label or a list into the issue, a log or a chat. The
+   exceptions cover direct database access only. They add no operator page, endpoint, export or script
+   (rule 2). Local dev databases hold seed data and are not covered. `docs/AUTH_AND_RLS.md` §4.5a repeats
+   this rule for anyone working from that document.
 
 Rate limits follow `docs/waf-rate-limits.md` §6: writes only, after the guard. Reads are never limited.
 
@@ -99,8 +143,9 @@ Rate limits follow `docs/waf-rate-limits.md` §6: writes only, after the guard. 
   location or a deal. Use neutral examples such as "Preconstruction" or "Field tools".
 - A label never leaves the account. It appears in no total, report, email, notification, analytics event,
   audit row or log line. "Download my stack" is the one place it leaves the page, to its own owner.
-- The filter and the match count can apply to the whole stack or to one group. The group is chosen on the
-  client and never sent in a URL.
+- The filter and the match count can apply to the whole stack or to one group. The group is chosen by its
+  id, never by its label. The filter's API call may carry the group id (`group_id`, §13). A label never
+  goes in a URL, an API call or a response other than the owner's own read and download.
 
 ## 6. Step A: the first-save notice and the switch (Q55, rulings 37 and 57)
 
@@ -212,6 +257,12 @@ Qualifying changes in v1:
 - a published integration of a listed product retired;
 - a listed product leaving the catalog.
 
+**The third change needs its trigger before the retraction cascade (AECI-2468).** A retraction deletes
+the product row, and the reader's item rows cascade away in the same statement (§3). After it, nothing
+says which readers had saved the product. So step D must capture who to tell before the delete runs. A
+hidden product keeps its item rows, so that case can be read afterwards. Step D's build issue owns the
+design. Anything it stores per reader is per-reader data, so the copy rule in §4 rule 2 applies to it.
+
 The email names products and integrations. It never names a group label. It never says how many other
 readers list a product. We write and send it. No vendor pays for it, picks its content or receives the
 reader's address (Q56).
@@ -283,7 +334,7 @@ self-reported and counts accounts, not firms.
   that totals are shown only as ranges. Counsel said the promise counts toward the "deidentified"
   definition of Cal. Civ. Code 1798.140(m) together with a public commitment and technical measures (Q57
   follow-up). The bands, the floor and the monthly refresh are the technical measures.
-- The written legitimate-interests balancing test, on file (ruling 37). The Privacy Policy states the basis.
+- The written legitimate-interests balancing test, on file (ruling 37, §17). The Privacy Policy states the basis.
 
 ## 11. Retention and deletion (ruling 56, Q59)
 
@@ -305,22 +356,29 @@ complete: the lists, the totals they fed, caches and backups.
 
 1. Verify the employer's identity, as `docs/runbooks/listing-submissions.md` verifies a company.
 2. Within 10 business days of verification (Chris, 2026-11-26), delete every list whose owner's sign-in email is at the
-   employer's verified domain, or whose owner the employer names. The operator runs a scripted deletion that
-   takes account ids. It never displays list contents.
+   employer's verified domain, or whose owner the employer names. The operator runs
+   `pnpm --filter @aeci/api ops:stack-employer-delete` (`apps/api/scripts/stack-employer-delete.ts`,
+   AECI-2220). It takes account ids or a domain, and prints account ids and counts only. It never
+   displays list contents. Since AECI-2468 a domain run on a remote tier reads the sign-in project
+   from the shell environment only and prints its host. It fails when the domain matches no sign-in
+   account, and it refuses a free mailbox domain such as `gmail.com`.
 3. Recompute the current period's snapshot for every product those lists held, at once, outside the monthly
    cycle. This is the one exception to the monthly rule, and it only ever lowers a band.
 4. Purge any cache that holds a vendor performance response for those products.
-5. Write one `audit_log` row per account, with no contents.
+5. Write one `audit_log` row per account, with no contents: `stack.employer_deleted`, in the same batch
+   as that account's deletes. Steps 3 and 4 arrive with epic C (AECI-2210). Until then no total exists.
 6. Reply to the employer that the lists are deleted and that backups age out within 30 days.
 
 A Time Travel restore inside those 30 days would bring deleted lists back. After any restore, re-run every
 whole-list, account and employer deletion recorded in `audit_log` after the restore point. Those rows carry
 the account id, which is all a replay needs. Single-item edits carry no product id (§4.3), so they are lost
-like any other write after the restore point. No D1 restore runbook exists today. The build adds this step
-to `docs/runbooks/legal.md` and points at it from wherever the restore procedure is first written.
+like any other write after the restore point. The restore also removes those audit rows, so the replay
+list is read before the restore (`--replay-since`). A replay writes `stack.restore_replayed` per account.
+The step is `docs/runbooks/legal.md` "After a D1 Time Travel restore: re-run recorded deletions". The
+restore procedures in `docs/environments.md` and `docs/CICD_PLAN.md` §6.2 point at it.
 
-The build adds an "Employer asks us to delete its staff's software lists" entry to
-`docs/runbooks/legal.md`.
+The operator steps are `docs/runbooks/legal.md` "Employer asks us to delete its staff's software
+lists".
 
 ## 12. Legal text gates (Q60)
 
@@ -329,9 +387,19 @@ No step switches on until its text is live. Each step's PR states its verdict
 
 | Step | Text that must be live first | Expected verdict |
 |---|---|---|
-| A | Privacy Policy: the stack and its groups under "What we collect"; filtering on contract; the vendor total on legitimate interests; the switch; only the reader sees it, except where the law compels us; kept while the account exists, deleted with it, out of backups within 30 days. Terms: the reader confirms they may share the information. `/docs/account/your-data`: "Download my stack". `LEGAL_IMPACT_REVIEW.md` §3 gains a trigger row for personal lists and per-user filtering | `text` |
+| A | Privacy Policy: the stack and its groups under "What we collect"; filtering on contract; the vendor total on legitimate interests; the switch; only the reader sees it; our team looks at it only in three named cases, and we disclose it to others only where the law compels us (ruling 96, AECI-2473); kept while the account exists, deleted with it, out of backups within 30 days. Terms: the reader confirms they may share the information. `LEGAL_IMPACT_REVIEW.md` §3 gains a trigger row for personal lists and per-user filtering. The balancing test (§17) is on file. Written by AECI-2215 | `text` |
 | C | Vendor Terms: the promise not to identify accounts. Privacy Policy: the public re-identification commitment and the bands. Balancing test on file | `text` |
 | D | Privacy Policy: list emails, the consent record and its retention, the confirmation email, how to withdraw | `text` |
+
+**Every sentence is conditional (ruling 94, 2026-12-09).** The text reads "If you save a list of the
+software your firm uses…", so it is true on any day, built or not, switched on or off. A step's text can
+then land in the first version without holding up the first effective date, which ruling 74 shares across
+all six documents. The vendor total is worded as something we "may" do, because it does not exist until
+step C.
+
+The "Download my stack" line on `/docs/account/your-data` is a help page, not legal text. It ships with
+AECI-2464 (A7), the issue that switches My stack on in demo and production. The download button itself
+shipped in AECI-2218 (A4) behind the off switch, with no help text (corrected by AECI-2468).
 
 Text added before the first effective date is part of the first version and owes no 30-day notice (Q60).
 Text added after it is a material change and needs the notice and the `legal-account-change` email.
@@ -346,8 +414,46 @@ Text added after it is a material change and needs the notice and the `legal-acc
   a reader with an empty stack, sees no filter and no match count (Chris, 2026-11-26). This is a ruled
   exception to `DESIGN.md` "The Same-Behavior Rule", which says a page that differs goes to Chris. It
   keeps the help page sentence "Browsing the directory needs no account" true.
-- The filter and the count are computed on the client from the reader's stack and the page's data, or by an
-  uncached authenticated API call. The cached HTML never changes.
+- **What counts as a match.** A live edge with the product at one end and a listed stack product at the
+  other: an `integrations` row or a connector-evidenced pair, either way round (§2, "Every integration
+  counts toward a match"). A retired or vetoed edge, or one with a hidden endpoint, never counts
+  (`apps/api/src/lib/live-integration.ts`). A product that only powers an edge as its connector is not an
+  endpoint of it. A saved product that is no longer listed matches nothing (§3).
+- **Two endpoints compute it (AECI-2217).** Both are reads behind `requireAuth()` and the switch, never
+  rate-limited, and `Cache-Control: private, no-store`. The cached HTML never changes. The browse pages load
+  one page at a time from `GET /api/products`, and Algolia records hold no partner ids, so the filter cannot
+  run in the browser alone (§4.5 keeps the stack out of Algolia).
+  - `GET /api/account/stack/matches?product_ids=` takes up to 100 product ids from the loaded page. For
+    each, it names the stack products it integrates with, each with its agreement state from
+    `computeAgreement`. It takes no group. The page scopes the count to a group from its own read.
+  - `GET /api/account/stack/products` takes the same params and returns the same shape as
+    `GET /api/products`, with the same paging, sort and facet filters, through the same query builder. It
+    keeps only the products that match the stack, or one group's products when `group_id` names one of the
+    reader's groups.
+  - A third read, `GET /api/account/stack/products/facets` (AECI-2219), gives the sidebar's counts
+    while the filter is on. It runs the public facets builder with the same stack clause, so each
+    count is what the filtered list shows under that term.
+  - None of the responses carries a group label. `API_CONTRACTS.md` §6.8a has the shapes.
+- **Rulings (Chris, 2026-11-26).** The filter's on/off state is not in the page URL. `/search` is out of
+  v1: the filter runs on the browse pages only.
+- **How the pages show it (AECI-2219).** `/products` and the four taxonomy term pages.
+  - "Works with my stack" is the first group of the filter panel, a checkbox drawn like the other
+    filter rows. When the reader has groups, a radio list under it picks "My whole stack" or one
+    group, by the reader's own label. The choice also scopes the match count.
+  - With the filter on, the list reads `GET /api/account/stack/products` through the same paged
+    list as `GET /api/products`, with the same paging, sort and filters. The sidebar counts read
+    the facets twin. "Clear filters" turns the filter off with the rest.
+  - The on/off state and the group live in the browser tab's memory (`StackBrowseFilter`). They
+    follow the reader between the browse pages and survive Back. A reload starts with the filter
+    off. They are never in the URL, storage, a cookie or a server render.
+  - Each row shows "Works with N products in your stack", or "in this group", with the filter on or
+    off, and names each matched product with `aec-agreement-badge`. A match with no flow to agree
+    on (`agreement: null`) shows "Listed by AEC Integrations". A row with no match shows nothing.
+  - Everything appears after hydration. The server HTML and the edge cache are the same for every
+    reader (`CACHE_STRATEGY.md` §6.1).
+  - This is a second ruled difference from `DESIGN.md` "The Same-Behavior Rule": the other filters
+    live in the URL and this one does not. Ruling 7 in §15 sets it. One result is that a shared or
+    bookmarked link never carries anything from a reader's stack.
 
 ## 14. Issue map
 
@@ -372,6 +478,8 @@ Chris ruled on 2026-11-26:
 | 4 | How a signed-out reader sees the filter | Hidden (§13) |
 | 5 | Project and structure | Each step is its own epic, in Insights (§14) |
 | 6 | Deadline to delete lists after an employer's verified notice | 10 business days (§11.2) |
+| 7 | Is the filter's on/off state in the page URL | No (§13) |
+| 8 | Does the filter run on `/search` in v1 | No. The browse pages only (§13) |
 
 Step A has no open question.
 
@@ -386,3 +494,44 @@ Step A has no open question.
   Privacy Policy link render beside it (AECI-2032); a test that the stored text matches the rendered text
   and the hash; a test that nothing sends before `confirmed_at`; a test that an unsubscribe link still works
   60 days after its send.
+
+## 17. Legitimate-interests balancing test: the vendor total (ruling 37, Q55)
+
+Written 2026-12-09 (AECI-2215), as counsel advised at Q55. It covers use 3 of §6, the monthly total a
+vendor sees for its own products (§10). The reader's own filtering rests on contract and needs no test.
+Review it when step C is built and whenever §10 changes.
+
+**1. Purpose.** Show a vendor on a paid plan how many readers say their firm uses each of its products. It
+tells the vendor whether its product is in use among the directory's readers. It is part of what the
+Insights plan sells (`docs/STAGE_2_PAID_TIERS_SPEC.md` §3). Readers benefit indirectly: the directory is
+funded without selling placement or advertising.
+
+**2. Necessity.** The total is the least data that serves the purpose.
+
+- It is a range, never an exact number (§10.3).
+- It is never shown below 5 accounts.
+- It is computed once a month, so a vendor cannot watch it move after one save (ruling 32).
+- It counts accounts per product only. It names no account, firm, group label or co-used product.
+- Only the band is stored. The exact count exists only in the job's memory (§10.2).
+
+There is no less intrusive way to give a usage figure.
+
+**3. Balance.**
+
+| Factor | Assessment |
+|---|---|
+| What the data is | Which catalog products a reader says their firm uses. Commercial, not sensitive under any state law or GDPR Art. 9 (Q55). |
+| Reasonable expectation | The reader is told at first save, before any total exists, that the total is made (§6, ruling 57). The Privacy Policy says so too. |
+| Effect on the reader | Small. The total names nobody. The one effect is the inference in the next row: a vendor that already suspects one firm uses its product may read a band change as a sign that the firm listed it. |
+| Re-identification risk | Low, not zero. The total never names an account. It can still leak membership at a band boundary. If a band moves from "5 to 9" to "10 to 24", a vendor that knows one firm joined that month can infer the firm's staff listed the product. The same holds for a drop below 5. The employer recompute (§11.2) adds one more signal: a band that falls between monthly totals tells the vendor that some lists were deleted on notice. What limits it: only bands are shown, never the exact count; the floor of 5 hides small counts; the monthly refresh pools every save, deletion and switch of the month into one change, so a single reader's action rarely stands alone; the recompute can only lower a band. Before any vendor sees a band, the Vendor Terms forbid trying to identify the accounts behind it, and the Privacy Policy commits us publicly not to (§10.4, Q57). The inference needs outside knowledge of one firm, and it reveals only that someone there listed the product, which counsel called commercial, not sensitive (Q55). |
+| Who is left out | Accounts with a vendor role or seat, banned accounts, and readers who use the switch (§10.2). |
+| Control | The account-page switch leaves a list out from the next monthly total, without leaving the feature (ruling 37). Deleting the list or the account has the same effect. |
+| Security | Only the reader sees the list. No operator surface displays it. Our team looks at it in the database only when the reader asks for help with it, to fix a fault or protect the service, or where the law requires it, and each use is recorded (§4 rules 8 and 9). Labels never leave the account (§5). |
+| Children | The service is for people 18 and over (Terms of Service). |
+
+**4. Outcome.** Our interest in the total does not override the reader's interests or rights, given the
+safeguards above. The band-boundary inference is the residual risk. It is accepted, because it needs outside
+knowledge, reveals only a commercial fact, and the reader can leave the totals with the switch. Legitimate interests (GDPR Art. 6(1)(f)) is the basis for the vendor total. The test
+holds only while every safeguard in step 3 is built. A change to the floor, the bands, the refresh or the
+switch reopens it.
+

@@ -246,12 +246,13 @@ export function isReviewPath(localePath: string): boolean {
 }
 
 /**
- * Matches the authenticated account route `/account` (AECI-202, locale prefix
- * already stripped). Auth-gated + non-cacheable, same as the review form. A
- * trailing slash is tolerated; there are no `/account/*` subroutes today.
+ * Matches the authenticated account routes (locale prefix already stripped):
+ * `/account` (AECI-202) and `/account/stack`, the reader's My stack (AECI-2218).
+ * Auth-gated + non-cacheable, same as the review form. A trailing slash is
+ * tolerated. Any other `/account/*` path is not a route and is not gated.
  */
 export function isAccountPath(localePath: string): boolean {
-  return /^\/account\/?$/.test(localePath);
+  return /^\/account(?:\/stack)?\/?$/.test(localePath);
 }
 
 /**

@@ -1,7 +1,10 @@
 import { Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
-import type { ProductListItem } from '@aeci/shared';
+import type { ProductListItem, StackMatch } from '@aeci/shared';
+
+import { StackMatchList } from '../account/stack/stack-match-list';
+import type { StackFilterScope } from '../analytics/analytics';
 
 import { RatingSummary } from '../reviews/rating-summary';
 import { LogoOrInitial } from '../shared/logo-or-initial/logo-or-initial';
@@ -61,7 +64,7 @@ export type ProductRow = Pick<
   // CDK uses for `tr[cdk-row]` / `tr[mat-row]`.
   // eslint-disable-next-line @angular-eslint/component-selector
   selector: 'tr[aec-product-card]',
-  imports: [RouterLink, LogoOrInitial, IntegrationStat, RatingSummary],
+  imports: [RouterLink, LogoOrInitial, IntegrationStat, RatingSummary, StackMatchList],
   host: {
     // `border-b`: the hairline under each row (AECI-1793). The colour is the
     // `@layer base` default, `--border-default`.
@@ -102,6 +105,14 @@ export type ProductRow = Pick<
           }
         </span>
       </span>
+      <!-- AECI-2219: the reader's My stack matches, under the name. Post-hydration only. -->
+      @if (stackMatches(); as matches) {
+        <aec-stack-match-list
+          class="mt-2 ps-11 font-normal"
+          [matches]="matches"
+          [scope]="stackScope()"
+        />
+      }
     </td>
     <td class="hidden px-4 py-3 align-middle text-(--text-secondary) md:table-cell">
       @if (vendor(); as v) {
@@ -133,6 +144,10 @@ export type ProductRow = Pick<
 })
 export class ProductCard {
   readonly product = input.required<ProductRow>();
+  /** AECI-2219 — this row's My stack matches, or `null` (nothing renders). */
+  readonly stackMatches = input<readonly StackMatch[] | null>(null);
+  /** Whole stack or one group, for the match count's wording. */
+  readonly stackScope = input<StackFilterScope>('stack');
 
   protected readonly vendor = computed(() => this.product().vendor);
 }

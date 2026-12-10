@@ -94,6 +94,17 @@
             >Your reviews</a
           >
         </li>
+        @if (stackOn()) {
+        <li>
+          <a
+            href="/account#my-stack"
+            data-smooth-scroll
+            [class]="navLinkClass"
+            i18n="@@account.nav.stack"
+            >My stack</a
+          >
+        </li>
+        }
         <li>
           <a
             href="/account#delete-account"
@@ -425,6 +436,86 @@
         </div>
         } }
       </div>
+
+      <!-- ── My stack (AECI-2218, MY_STACK_SPEC.md §6) ──────────────────────────
+           Only while the API serves the list: a 404 (MY_STACK_ENABLED off) hides it. -->
+      @if (stackOn()) {
+      <div
+        id="my-stack"
+        aecCard
+        phoneFlush
+        class="scroll-mt-8 p-6 md:p-8"
+        data-testid="account-stack"
+      >
+        <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+          <h2 i18n="@@account.stack.heading">My stack</h2>
+          <a
+            routerLink="/account/stack"
+            class="text-sm font-semibold text-(--accent-primary) underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
+            data-testid="account-stack-link"
+            i18n="@@account.stack.link"
+            >Open my stack</a
+          >
+        </div>
+        <p
+          class="mt-2 max-w-prose text-sm leading-relaxed text-(--text-secondary)"
+          i18n="@@account.stack.body"
+        >
+          The software your firm uses. Only you see this list.
+        </p>
+
+        <div
+          class="mt-6 flex items-start justify-between gap-6 border-t border-(--border-default) pt-6"
+        >
+          <div class="min-w-0">
+            <p
+              id="account-stack-totals-label"
+              class="text-t-16 font-semibold text-(--text-primary)"
+              i18n="@@account.stack.totals.label"
+            >
+              Leave my stack out of vendor totals
+            </p>
+            <p
+              id="account-stack-totals-help"
+              class="mt-1 max-w-prose text-sm leading-relaxed text-(--text-secondary)"
+              i18n="@@account.stack.totals.help"
+            >
+              Vendors on a paid plan may see a monthly total of how many accounts list each of their
+              own products, shown as a range and never with who. Turn this on to leave your stack
+              out. It applies from the next monthly total.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            [attr.aria-checked]="stackExcluded() ? 'true' : 'false'"
+            aria-labelledby="account-stack-totals-label"
+            aria-describedby="account-stack-totals-help"
+            [attr.aria-busy]="stackSwitchSaving() ? 'true' : null"
+            (click)="toggleStackTotals()"
+            class="aec-switch relative mt-1 inline-flex h-6 w-11 shrink-0 items-center rounded-pill bg-(--text-tertiary) transition-colors focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary) aria-checked:bg-(--accent-primary) motion-reduce:transition-none"
+            data-testid="account-stack-totals-switch"
+          >
+            <span
+              aria-hidden="true"
+              class="inline-block size-4 rounded-pill bg-(--surface-base) transition-transform motion-reduce:transition-none"
+              [class]="stackExcluded() ? 'translate-x-6' : 'translate-x-1'"
+            ></span>
+          </button>
+        </div>
+        <p class="sr-only" role="status" aria-live="polite">{{ stackSwitchStatus() }}</p>
+        @if (stackSwitchFailed()) {
+        <p
+          class="mt-4 text-sm font-semibold text-(--status-error)"
+          role="alert"
+          data-testid="account-stack-totals-error"
+          i18n="@@account.stack.totals.failed"
+        >
+          Could not save. Your setting has not changed. Try again.
+        </p>
+        }
+      </div>
+      }
 
       <!-- ── Delete account ──────────────────────────────────────────────────── -->
       <div id="delete-account" aecCard phoneFlush class="scroll-mt-8 p-6 md:p-8">

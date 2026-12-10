@@ -41,6 +41,7 @@
     "ops:purge-algolia-orphans": "tsx scripts/purge-algolia-orphans.ts",
     "ops:retract-product": "tsx scripts/retract-product.ts",
     "ops:retract-vendor": "tsx scripts/retract-vendor.ts",
+    "ops:stack-employer-delete": "tsx scripts/stack-employer-delete.ts",
     "ops:rename-slug": "tsx scripts/rename-slug.ts",
     "ops:backfill-metrics-daily": "tsx scripts/backfill-metrics-daily.ts",
     "ops:backfill-ownership-sync": "tsx scripts/backfill-ownership-sync.ts",

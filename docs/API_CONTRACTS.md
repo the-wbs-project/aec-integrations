@@ -396,6 +396,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `CLAIM_OFFER_EXISTS` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the address already has a live offer at that vendor. Cancel it first. Nothing was written |
 | `CLAIM_OFFER_OPTED_OUT` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428, 2026-12-07) when the address is in an opt-out store. `details.sources` is a subset of `opt_out_list`, `mailing_list`, `marketing_muted`, `complaint`. Overridable only with basis `contacted` and an `opt_out_override_note`. Nothing was written |
 | `CLAIM_OFFER_PARENT_UNACKNOWLEDGED` | 422 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the vendor records a parent company or is a subsidiary and the body has no `parent_ack: true`. `details.field` is `parent_ack`. Nothing was written |
+| `STACK_LIMIT` | 422 | A My stack write that would take the account past 200 items or 20 groups (AECI-2216, `MY_STACK_SPEC.md` §3): `POST /api/account/stack/items` and `POST /api/account/stack/groups` (§6.8a). `details` is `{ limit: 'items' \| 'groups', max }`. A batch sentinel holds the cap against two racing writes. Nothing was written |
 | `BAN_REJECT_TOO_MANY` | 422 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` when the person has more than `BAN_REJECT_MAX_ITEMS` (100) pending reviews, review updates and replies in total (AECI-1949). `details` is `{ reviews, review_updates, review_responses, max }`. Nothing was written, the ban included. Reject some from the queues filtered to the person, then ban again. Also `POST /api/admin/vendors/:id/suspension/terminate` when the vendor has more than 100 pending review replies (AECI-2231). `details` is `{ review_responses, max }`. Nothing was written. Reject some from Review replies, then terminate again |
 | `AUTHOR_BANNED` | 409 | An approve on `PATCH /api/admin/reviews/:id`, `PATCH /api/admin/review-updates/:id` or `PATCH /api/admin/review-responses/:id` whose author is banned (`profiles.banned_at` set). The author is the review's reviewer, the update's review's reviewer, or the reply's `author_profile_id`. Also when the ban committed between the handler's read and its batch, which a sentinel then rolled back. Nothing is written. Reject and remove are not refused. Reject the item, or unban the author first (AECI-2232, `ADMIN_PANEL_SPEC.md` §5.21) |
 | `BAN_PENDING_CHANGED` | 409 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` whose batch lost a race: one of the person's pending items was decided, edited or added between the read and the batch (AECI-1949). Nothing was written, the ban included. Reload the counts and confirm again. Also `POST /api/admin/vendors/:id/suspension/terminate` when one of the vendor's pending review replies was decided or added between the read and the batch (AECI-2231). Nothing was written. Reload and terminate again |
@@ -879,6 +880,8 @@ export type ReviewerRef = {
 
 List products with filters. Default sort `created` (DESC) per §3.2 / Phase 2 Spec §7.4.
 
+The signed-in "Works with my stack" filter, `GET /api/account/stack/products` (§6.8a), takes the same params and runs the same builder (`readProductsPage`), narrowed to the products that integrate with the caller's stack.
+
 The **four** taxonomy dimensions (`category_id` / `audience_id` / `phase_id` / `trade_id`) accept a **comma-separated UUID list** for multi-select faceting (AECI-223) — **OR within a dimension, AND across dimensions** — decoded to `string[]` by `uuidList`. The param names are unchanged, so a single id (a detail-page taxonomy chip link, or the browse-page facet sidebar's locked `{kind}_id`) is just a one-element list. `vendor_id` stays a single UUID (a non-faceted scope).
 
 **Connector type (AECI-1662).** `connector_kind` takes a **comma-separated list** of stored kinds (`integration_platform`, `sync_service`), parsed by `connectorKindList` in `packages/shared/src/api/connector-kind-schema.ts`. **OR within the list**, AND with every other filter. A product matches when its role is `connector` or `hybrid` and its stored kind is in the list, which is exactly what `connectorKindFor` reads, so an `application` holding a stale kind never matches. Values are trimmed, deduped and read in vocabulary order. An empty list or an unknown value is `400 VALIDATION_FAILED` with `error.field = 'connector_kind'`, as a bad UUID is on the taxonomy lists. It filters and never sorts: the sort, `textAsc` collation and the `id ASC` tiebreak are unchanged. It is a read, so it is never rate-limited (ADR 0026). `product_role` stays, unused by the web.
@@ -912,6 +915,8 @@ export type ProductsListResponse = z.infer<typeof ProductsListResponseSchema>;
 #### `GET /api/products/facets`
 
 Scoped facet counts for the API-backed filter sidebar (AECI-143) on `/products` and the taxonomy browse pages — driven by the existing `/api` filter params, not Algolia, so these pages stay edge-cacheable. Takes the **same filter params** as `GET /api/products` minus the pagination/sort triple (`page`, `perPage`, `sort`); deriving the query with `.omit(...)` keeps the two shapes from drifting. That includes the `{kind}_slug` filters, which are disjunctive exactly like their `{kind}_id` siblings (a dimension's own slug is excluded from its own counts). For each taxonomy dimension (category / audience / phase / trade) it returns the product count per term under the *other* active filters (disjunctive faceting — a dimension's own filter is excluded from its own counts). **`connector_kinds` (AECI-1662)** is the "Connector type" group: always both kinds, in vocabulary order, each with the count of products the `connector_kind` filter would match under the other active filters (its own `?connector_kind=` is excluded). Unclassified connectors and applications are in neither count. Server-side Drizzle/D1 aggregation. `Cache-Control: private, no-store` like the list/detail siblings.
+
+The signed-in twin, `GET /api/account/stack/products/facets` (§6.8a, AECI-2219), takes the same params plus `group_id` and runs the same builder (`readProductFacets`), narrowed by the "Works with my stack" clause. The sidebar reads it while that filter is on.
 
 ```typescript
 export const ProductFacetsQuerySchema = ProductsListQuerySchema.omit({
@@ -2245,6 +2250,138 @@ applies until the reader ticks, and it is `null` when the account holds no accep
 links both versions from it.
 
 Errors: `UNAUTHENTICATED` (401) and a banned account (403).
+
+### 6.8a My stack (AECI-2216)
+
+A signed-in reader's private list of the catalog products their firm uses, in optional groups
+with a free-text label. The build contract is `docs/MY_STACK_SPEC.md` §3 to §6 and §13. Shapes
+are in `packages/shared/src/api/my-stack.ts`. Handlers are in `apps/api/src/routes/my-stack.ts`,
+with the shared reads, deletes and audit builder in `apps/api/src/lib/my-stack.ts`. The match set
+and the filter (AECI-2217) are in `apps/api/src/lib/my-stack-matches.ts`.
+
+**Rules for every route.**
+
+- **The release switch.** The API var `MY_STACK_ENABLED` must be exactly `"true"`, or every
+  route answers `404 NOT_FOUND` after the session guard and before the limiter. It is `"true"`
+  on local dev and staging and `"false"` on demo and production until the step A legal text is
+  live (`MY_STACK_SPEC.md` §1, §12; `docs/environments.md`).
+- **The owner is the session.** `requireAuth()` runs first, and the owner is
+  `c.get('auth').userId`. No path, query or body names a profile. Every body schema is
+  strict, so a stray `profile_id` key is `400 VALIDATION_FAILED` (§4.1 of the spec). A query
+  param no route reads, `profile_id` included, is ignored. A path or query id that is not the
+  caller's item or group is `404 NOT_FOUND`.
+- **Reads are never rate-limited.** Writes carry `rateLimit('write')` after the switch.
+- **Every response is `Cache-Control: private, no-store`,** errors and the download included.
+- **Audit.** Every write that changes something emits one `audit_log` row in the same
+  `db.batch`. Its entity is `profile` / the owner's id. It holds no product id, no group id and
+  no label (`MY_STACK_SPEC.md` §4.3). A write that changes nothing writes nothing and audits
+  nothing. Actions: `stack.item_added`, `stack.item_removed`, `stack.item_moved`,
+  `stack.group_created`, `stack.group_renamed`, `stack.group_deleted`,
+  `stack.groups_reordered`, `stack.deleted` (with `metadata.counts`), `stack.notice_seen`,
+  `stack.totals_switch_changed` (with the switch's before and after value).
+- **Every write answers with the whole list after the write** (`MyStackResponse`), so the page
+  never re-reads.
+
+```typescript
+export const StackProductSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string().nullable(),     // null when not listed: no link
+  logo_url: z.string().nullable(), // null when not listed
+  listed: z.boolean(),             // false: "No longer listed" (hidden or not promoted)
+});
+export const StackItemSchema = z.object({
+  id: z.string(),
+  group_id: z.string().nullable(), // null is "no group"
+  added_at: z.string(),
+  product: StackProductSchema,
+});
+export const StackGroupSchema = z.object({ id: z.string(), label: z.string(), position: z.number().int() });
+export const MyStackResponseSchema = z.object({
+  items: z.array(StackItemSchema),   // compareText on the product name, then id
+  groups: z.array(StackGroupSchema), // position, then id
+  settings: z.object({ excluded_from_totals: z.boolean(), notice_seen_at: z.string().nullable() }),
+  limits: z.object({ max_items: z.number().int(), max_groups: z.number().int(), max_label_length: z.number().int() }),
+});
+```
+
+A group label is trimmed, then 1 to 40 characters counted in code points, with no control
+characters (`StackGroupLabelSchema`). Labels may repeat.
+
+| Route | Body | Success | Notes |
+| --- | --- | --- | --- |
+| `GET /api/account/stack` | none | 200 `MyStackResponse` | A read. |
+| `GET /api/account/stack/export?format=json\|csv` | none | 200, `Content-Disposition: attachment; filename="my-stack-YYYY-MM-DD.{json,csv}"` | "Download my stack" (`MY_STACK_SPEC.md` §4.7). A read. JSON is `StackExport` (`exported_at`, `items`, `groups`, `settings`). CSV columns: `product_name,product_slug,listed,group,added_at`, through `@aeci/shared/csv` (formula guard). The group label is included, because it goes to its owner. `format` absent is JSON. Any other value is `400 VALIDATION_FAILED`. |
+| `GET /api/account/stack/matches?product_ids=` | none | 200 `StackMatchesResponse` | The match count (`MY_STACK_SPEC.md` §13). A read. See "Matches and the filter" below. |
+| `GET /api/account/stack/products?<GET /api/products params>[&group_id=]` | none | 200 `ProductsListResponse` | The "Works with my stack" filter (§13). A read. See "Matches and the filter" below. |
+| `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_id=]` | none | 200 `ProductFacetsResponse` | The sidebar's counts while the filter is on (AECI-2219). A read. See "Matches and the filter" below. |
+| `DELETE /api/account/stack` | none | 200 | Deletes every item and group of the account (§11.1). Audited `stack.deleted` with `metadata.counts`, which carries the account id a Time Travel replay needs (§11.2). An empty list writes nothing. |
+| `POST /api/account/stack/items` | `{ product_id, group_id? }` | 201, or 200 when already saved there | The product must be listed, else `400 VALIDATION_FAILED` (`field: 'product_id'`). A `group_id` that is not the caller's is `400 VALIDATION_FAILED` (`field: 'group_id'`). A product may sit in several groups and once in "no group". Past 200 items: `422 STACK_LIMIT`. |
+| `PATCH /api/account/stack/items/:itemId` | `{ group_id }` (`null` is "no group") | 200 | Moves the item. When the target already holds the product, the moved row is dropped. A move to the item's own group writes nothing. |
+| `DELETE /api/account/stack/items/:itemId` | none | 200 | Deletes the row at once. |
+| `POST /api/account/stack/groups` | `{ label }` | 201 | Adds a group at the end. Past 20 groups: `422 STACK_LIMIT`. |
+| `PUT /api/account/stack/groups/order` | `{ group_ids }` | 200 | Every group id the account holds, once each, in the new order. Anything else is `400 VALIDATION_FAILED` (`field: 'group_ids'`). Positions become 0, 1, 2 and so on. |
+| `PATCH /api/account/stack/groups/:groupId` | `{ label }` | 200 | Renames. The same label writes nothing. |
+| `DELETE /api/account/stack/groups/:groupId` | none | 200 | Deletes the group. Its products are kept and move to "no group". A product already in "no group" is not doubled. |
+| `POST /api/account/stack/notice-seen` | none | 200 | Stamps `profiles.stack_notice_seen_at` the first time (§6). A later call writes nothing. |
+| `PATCH /api/account/stack/settings` | `{ excluded_from_totals }` | 200 | The "Leave my stack out of vendor totals" switch (§6). It takes effect at the next monthly snapshot. |
+
+Errors on every route: `UNAUTHENTICATED` (401), `FORBIDDEN` (403, a banned account),
+`NOT_FOUND` (404, the switch is off, the path id is not the caller's, or a group the write named was deleted while it ran). An unexpected failure is a 500 whose logged message keeps no query params, so no log line holds a product id or a label (`MY_STACK_SPEC.md` §4.6). On the export, the
+matches and the filter also `VALIDATION_FAILED` (400) for a bad query. On writes also
+`MALFORMED_REQUEST` (400), `VALIDATION_FAILED` (400), `STACK_LIMIT` (422) where noted, and
+`RATE_LIMITED` (429, the `write` burst bucket).
+
+**Matches and the filter (AECI-2217).** Both read the caller's stack on an uncached,
+authenticated request, so the cached browse HTML never changes (§13). A product MATCHES a stack
+product when a live edge joins them: an `integrations` row or a `connector_evidenced_pairs` row
+with one endpoint on each side, in either orientation ("Every integration counts toward a match",
+§2). Live is `liveIntegrationWhere` / `liveEvidencedPairWhere`: not retired, not vetoed, and no
+hidden endpoint or connector. A self-edge never matches. A connector that only powers an edge is
+not an endpoint of it. Only listed stack products count (promoted and not hidden, §3). Id lists
+are bound as one JSON parameter through `json_each(?)`, under D1's 100-parameter cap.
+
+- `GET /api/account/stack/matches?product_ids=a,b,c` takes the ids on the loaded page,
+  comma-separated, 1 to 100 after trimming and de-duplication (`StackMatchesQuerySchema`).
+  Anything else is `400 VALIDATION_FAILED`. It answers one entry per id, in request order, an
+  unknown id with no matches. It takes no group: the client scopes the count to a group from
+  `MyStackResponse.items[].group_id`. `agreement` is the product page row's own roll-up
+  (`computeAgreement` per public, unrefuted claim, then `integrationAgreement`), across every
+  live edge to that stack product. `null` when no edge lists a flow.
+
+```typescript
+export const StackMatchSchema = z.object({
+  product: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
+  agreement: z.enum(AGREEMENT_STATES).nullable(),
+});
+export const StackMatchesResponseSchema = z.object({
+  data: z.array(z.object({
+    product_id: z.string(),
+    matches: z.array(StackMatchSchema), // compareText on the name, then id
+  })),
+});
+```
+
+- `GET /api/account/stack/products` takes every `GET /api/products` param (§6.1) plus an
+  optional `group_id` (`StackProductsQuerySchema`). It answers `ProductsListResponse`. It runs
+  the products list's own builder (`readProductsPage` in `routes/products.ts`), so paging,
+  `sort`, the facet filters and `total` behave exactly as on `GET /api/products`. The stack
+  enters only as an extra WHERE clause: it removes products and never changes their order.
+  `group_id` scopes the filter to one of the caller's groups, chosen by id. A group that is not
+  the caller's, or is unknown, is `404 NOT_FOUND`. An empty stack answers an empty page. It
+  does not report missing vendors to PostHog, because those product ids would be the match set
+  (`MY_STACK_SPEC.md` §4.4).
+- `GET /api/account/stack/products/facets` (AECI-2219) takes every `GET /api/products/facets`
+  param (§6.1) plus the same optional `group_id` (`StackProductFacetsQuerySchema`). It answers
+  `ProductFacetsResponse`. It runs the facets endpoint's own builder (`readProductFacets` in
+  `routes/product-facets.ts`) with the same stack WHERE clause as the filter, so each count is
+  the number of products the filtered list shows under that term. The terms and their order
+  are the public endpoint's. `group_id` behaves as on the filter.
+
+Neither response carries a group label, and the matches carry no group id (§5).
+
+Deleting the account deletes every stack row in the erasure batch (`DELETE /api/account` and
+the operator erasure, through `stackErasureStatements`, `AUTH_AND_RLS.md` §8).
 
 ### 6.9 Tracking
 

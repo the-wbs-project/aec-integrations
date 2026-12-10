@@ -139,6 +139,7 @@ import { bannedAccountMessage } from '../lib/ban-message';
 import { ONE_ROW } from '../lib/integration-claims';
 import { auditInsert, type BatchStmt, type BatchTuple } from '../lib/audit';
 import { VENDOR_ADMIN_ROLE } from '../lib/claimed-vendors';
+import { stackErasureStatements } from '../lib/my-stack';
 import { purgeTags } from './vendor-shared';
 import { sendAccountDeletionEmail } from '../lib/email';
 import { writeDb, type DbFactory } from '../lib/handler-utils';
@@ -1008,6 +1009,10 @@ function erasureStatements(
     // (`DATABASE_SCHEMA.md` §8.14). No FK, so it is nulled explicitly. `updated_at`
     // moves, so an edit form opened before the erasure gets a 409 and reloads.
     db.update(dmcaNotices).set({ accountId: null }).where(eq(dmcaNotices.accountId, userId)),
+    // AECI-2216 (`MY_STACK_SPEC.md` §11.1): the person's saved software list and its
+    // groups, deleted explicitly before the audit row, not only by the `profiles`
+    // cascade. Labels and products leave with the account.
+    ...stackErasureStatements(db, userId),
     auditInsert(db, auditEntry),
     db.delete(profiles).where(eq(profiles.id, userId)),
   ];

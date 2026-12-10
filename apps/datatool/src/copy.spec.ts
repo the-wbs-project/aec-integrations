@@ -1,7 +1,18 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 
-import { copyDryRun, copyExecute, isD1Overloaded, LOG_TABLES, type Pacer } from './copy';
+import {
+  copyDryRun,
+  copyExecute,
+  isD1Overloaded,
+  LOG_TABLES,
+  NEVER_COPY_TABLES,
+  STACK_TABLES_WITHOUT_ACCOUNT_DATA,
+  type Pacer,
+} from './copy';
 import { introspect } from './introspect';
 import { makeShimDb, type ShimHandle } from './test/d1';
 import { seedCatalog, seedProfileAndReview, seedSelfRefRequests } from './test/seed-fixture';
@@ -254,8 +265,10 @@ describe('copy — full clone, replace/mirror', () => {
       const full = await copyDryRun(src.db, dst.db, { skipLogTables: false });
       if (!skipping.ok || !full.ok) throw new Error('unexpected schema mismatch');
 
-      expect([...skipping.skippedTables].sort()).toEqual([...LOG_TABLES].sort());
-      expect(full.skippedTables).toEqual([]);
+      expect([...skipping.skippedTables].sort()).toEqual(
+        [...LOG_TABLES, ...NEVER_COPY_TABLES].sort(),
+      );
+      expect([...full.skippedTables].sort()).toEqual([...NEVER_COPY_TABLES].sort());
       for (const name of LOG_TABLES) {
         const t = skipping.tables.find((x) => x.table === name)!;
         expect(t.skipped, name).toBe(true);
@@ -316,6 +329,162 @@ describe('copy — full clone, replace/mirror', () => {
       for (const name of LOG_TABLES) expect(count(dst.raw, name), name).toBe(1);
       const job = dst.raw.prepare('SELECT job FROM job_runs').get() as { job: string };
       expect(job.job).toBe('src'); // the source's row, not the destination's
+    });
+  });
+
+  describe('saved software lists are never copied (AECI-2468, MY_STACK_SPEC §4 rule 2)', () => {
+    const LABEL = 'Estimating secret group';
+
+    /** One group and two items (one grouped, one not) for a profile, on `raw`. */
+    function seedStack(raw: Database.Database, tag: string, productId: string): void {
+      const now = '2026-12-01T00:00:00.000Z';
+      raw
+        .prepare(
+          'INSERT INTO stack_groups (id, profile_id, label, position, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)',
+        )
+        .run(`${tag}-group`, 'prof-1', LABEL, now, now);
+      const item = raw.prepare(
+        'INSERT INTO stack_items (id, profile_id, product_id, group_id, added_at) VALUES (?, ?, ?, ?, ?)',
+      );
+      item.run(`${tag}-item-1`, 'prof-1', productId, `${tag}-group`, now);
+      item.run(`${tag}-item-2`, 'prof-1', productId, null, now);
+    }
+
+    function seedBoth(): void {
+      const srcIds = seedCatalog(src.raw);
+      seedProfileAndReview(src.raw, srcIds.productA);
+      seedStack(src.raw, 'src', srcIds.productA);
+      const dstIds = seedCatalog(dst.raw);
+      seedProfileAndReview(dst.raw, dstIds.productA);
+      seedStack(dst.raw, 'dst', dstIds.productA);
+    }
+
+    it.each([{}, { skipLogTables: true }, { skipLogTables: false }])(
+      'clears the destination lists and loads none from the source (options %j)',
+      async (options) => {
+        seedBoth();
+        const sent: string[] = [];
+        const read: string[] = [];
+        const watch = (db: D1Database, seen: string[]): D1Database =>
+          ({
+            prepare: (sql: string) => {
+              seen.push(sql);
+              return db.prepare(sql);
+            },
+            batch: (stmts: D1PreparedStatement[]) => db.batch(stmts),
+          }) as unknown as D1Database;
+
+        const plan = await copyDryRun(watch(src.db, read), watch(dst.db, sent), options);
+        if (!plan.ok) throw new Error('unexpected schema mismatch');
+        for (const name of NEVER_COPY_TABLES) {
+          const t = plan.tables.find((x) => x.table === name)!;
+          expect(t.skipped, name).toBe(true);
+          expect(t.queries, name).toBe(0);
+          expect(plan.skippedTables, name).toContain(name);
+        }
+        const result = await copyExecute(
+          watch(src.db, read),
+          watch(dst.db, sent),
+          plan,
+          fakePacer(),
+        );
+
+        for (const name of NEVER_COPY_TABLES) {
+          expect(count(dst.raw, name), name).toBe(0); // the destination's own rows are gone
+          expect(result.perTable[name], name).toBe(0);
+          expect(
+            sent.some((sql) => sql.startsWith(`INSERT INTO "${name}"`)),
+            name,
+          ).toBe(false);
+          // The source is asked for a row count and nothing else.
+          const reads = read.filter((sql) => sql.includes(`"${name}"`));
+          expect(reads.length, name).toBeGreaterThan(0);
+          for (const sql of reads) {
+            expect(sql, name).toBe(`SELECT count(*) AS n, 0 AS bytes FROM "${name}"`);
+          }
+        }
+        // The rest of the clone still lands, and the source keeps its lists.
+        expect(count(dst.raw, 'profiles')).toBe(1);
+        expect(count(dst.raw, 'products')).toBe(count(src.raw, 'products'));
+        expect(count(src.raw, 'stack_items')).toBe(2);
+        expect(dst.raw.pragma('foreign_key_check')).toEqual([]);
+      },
+    );
+
+    it('a plan edited to un-skip a list still loads nothing', async () => {
+      seedBoth();
+      const plan = await copyDryRun(src.db, dst.db, { skipLogTables: false });
+      if (!plan.ok) throw new Error('unexpected schema mismatch');
+      const forged = {
+        ...plan,
+        skippedTables: [],
+        tables: plan.tables.map((t) => ({ ...t, skipped: false })),
+      };
+      const result = await copyExecute(src.db, dst.db, forged, fakePacer());
+      for (const name of NEVER_COPY_TABLES) {
+        expect(count(dst.raw, name), name).toBe(0);
+        expect(result.perTable[name], name).toBe(0);
+      }
+    });
+
+    it('no table outside the list references a never-copied table', async () => {
+      // An emptied table is only FK-safe while nothing that IS reloaded points at it.
+      const { tablesByName } = await introspect(src.db);
+      for (const table of tablesByName.keys()) {
+        if (NEVER_COPY_TABLES.includes(table)) continue;
+        const parents = (
+          src.raw.prepare(`PRAGMA foreign_key_list("${table}")`).all() as { table: string }[]
+        ).map((fk) => fk.table);
+        for (const parent of parents) {
+          expect(NEVER_COPY_TABLES, `${table} → ${parent}`).not.toContain(parent);
+        }
+      }
+    });
+
+    /** The `stack_*` names on neither list, or on both. */
+    const unclassified = (names: readonly string[]): string[] =>
+      names.filter(
+        (n) => NEVER_COPY_TABLES.includes(n) === STACK_TABLES_WITHOUT_ACCOUNT_DATA.includes(n),
+      );
+
+    /**
+     * The guard for the next table. Every `stack_*` table is either never copied or
+     * named in `STACK_TABLES_WITHOUT_ACCOUNT_DATA`, so a new one fails here until
+     * someone decides. The names come from `apps/api/src/db/schema.ts` and from the
+     * migrated database, so the test trips on the schema edit and on the migration.
+     */
+    it('every stack_* table is classified: never copied, or holds no account data', async () => {
+      const schemaTs = readFileSync(
+        join(process.cwd(), '..', 'api', 'src', 'db', 'schema.ts'),
+        'utf8',
+      );
+      const declared = [...schemaTs.matchAll(/sqliteTable\(\s*'(stack_[a-z0-9_]+)'/g)].map(
+        (m) => m[1]!,
+      );
+      const { tablesByName } = await introspect(src.db);
+      const migrated = [...tablesByName.keys()].filter((n) => n.startsWith('stack_'));
+      const all = [...new Set([...declared, ...migrated])];
+
+      // The regex still finds today's tables. An empty list would pass everything.
+      expect(declared).toEqual(expect.arrayContaining(['stack_items', 'stack_groups']));
+      expect(migrated).toEqual(expect.arrayContaining(['stack_items', 'stack_groups']));
+
+      expect(
+        unclassified(all),
+        'add each to NEVER_COPY_TABLES in copy.ts if it holds per-reader data, or to STACK_TABLES_WITHOUT_ACCOUNT_DATA if it holds none',
+      ).toEqual([]);
+      // A table that keys to an account can never be on the safe list.
+      for (const name of STACK_TABLES_WITHOUT_ACCOUNT_DATA) {
+        expect(tablesByName.get(name)?.columns ?? [], name).not.toContain('profile_id');
+      }
+    });
+
+    it('the classification rule flags a new stack_* table, and one on both lists', () => {
+      expect(unclassified(['stack_items', 'stack_groups', 'stack_usage_snapshots'])).toEqual([]);
+      // Step D's table does not exist yet. It must fail until someone lists it.
+      expect(unclassified(['stack_items', 'stack_email_consents'])).toEqual([
+        'stack_email_consents',
+      ]);
     });
   });
 

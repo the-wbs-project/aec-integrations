@@ -22,6 +22,15 @@
  * The AECI-1614 plan-end mirrors and edit stamps join too. They exist to print a caption
  * and read the plan's end, so nothing that ranks may read them (§13.4).
  *
+ * The AECI-2216 My stack tables join too: a reader's private software list is read by
+ * its owner only (`MY_STACK_SPEC.md` §4.5), and nothing that ranks may read it. The
+ * AECI-2217 filter (`GET /api/account/stack/products`) reads them from
+ * `lib/my-stack-matches.ts`, outside the firewalled paths, and reaches the products list
+ * only as an extra WHERE clause passed to `readProductsPage`. It narrows the set on an
+ * authenticated, uncached endpoint and never touches the ORDER BY (§13), so this scan
+ * needs no exception for it. `my-stack-matches.spec.ts` pins the order against
+ * `GET /api/products`.
+ *
  * The AECI-1621 plan-change evidence ledger joins too. A snapshot records a product's
  * plan beside its positions, so a ranking that read it would read the plan. Its modules
  * (`plan-change-ledger.ts`, `plan-change-evidence.ts`, `plan-snapshot-sweep.ts`) sit
@@ -94,6 +103,13 @@ const FORBIDDEN = [
   // ranking module may read it back (ADR 0056).
   'plan_change_snapshots',
   'planChangeSnapshots',
+  // AECI-2216: a reader's private software list (`MY_STACK_SPEC.md` §4.5). Nothing public
+  // reads it, and the "Works with my stack" filter changes which products appear, never
+  // their order (§13). `stack_excluded_from_totals` belongs to the vendor totals only.
+  'stack_items',
+  'stackItems',
+  'stack_groups',
+  'stackGroups',
 ];
 
 function sourceFiles(root: string, dir = root, acc: string[] = []): string[] {

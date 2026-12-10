@@ -16,6 +16,8 @@ import { filter } from 'rxjs';
 
 import type { ProductFacetsResponse } from '@aeci/shared';
 
+import { StackBrowseFilter } from '../../account/stack/stack-browse-filter';
+import { StackBrowseFilterControl } from '../../account/stack/stack-browse-filter-control';
 import { connectorKindLabel } from '../../products/connector-kind-labels';
 import { SearchRefinementList } from '../../search/widgets/search-refinement-list';
 import {
@@ -76,9 +78,12 @@ import type { RefinementItem } from './refinement-item';
  */
 @Component({
   selector: 'aec-facet-sidebar',
-  imports: [FacetPanel, SearchRefinementList],
+  imports: [FacetPanel, SearchRefinementList, StackBrowseFilterControl],
   template: `
     <aec-facet-panel [activeCount]="activeFilterCount()" [orderNote]="orderNote()">
+      <!-- AECI-2219: "Works with my stack". Empty until a signed-in reader's stack
+           loads after hydration, so the cached HTML never holds it. -->
+      <aec-stack-browse-filter />
       @for (group of groups(); track group.param) {
         <aec-search-refinement-list
           [label]="group.label"
@@ -124,6 +129,13 @@ export class FacetSidebar {
   private readonly queryParamMap = toSignal(this.route.queryParamMap, { requireSync: true });
 
   /**
+   * AECI-2219: "Works with my stack". While it is on, the counts come from
+   * `GET /api/account/stack/products/facets`, narrowed like the list. Browser only:
+   * during SSR it is always off, so the server renders the public counts.
+   */
+  private readonly stackFilter = inject(StackBrowseFilter);
+
+  /**
    * The request params for the facets fetch: the active taxonomy filters + the
    * locked `{kind}_id`. `null` until the locked id is available (so a browse page
    * never fires an unlocked whole-catalog count query). Custom shallow equality
@@ -145,15 +157,22 @@ export class FacetSidebar {
       }
       // The lock is authoritative for its own dimension (rides here, not the URL).
       if (locked && lockedId) params[`${locked}_id`] = lockedId;
+      // The stack filter's group, by id, last (AECI-2219).
+      Object.assign(params, this.stackFilter.request()?.params);
       return params;
     },
     { equal: shallowEqualParams },
   );
 
+  /** The counts endpoint: the public one, or the stack one while the filter is on. */
+  private readonly facetsPath = computed(
+    () => this.stackFilter.request()?.facetsPath ?? PUBLIC_FACETS_PATH,
+  );
+
   /** The counts request line, `null` while there is no request. Part of the store key. */
   private readonly facetLine = computed<string | null>(() => {
     const params = this.facetParams();
-    return params === null ? null : facetRequestLine(params);
+    return params === null ? null : facetRequestLine(this.facetsPath(), params);
   });
 
   // AECI-1900: on Back or Forward, the counts this panel showed when the reader
@@ -199,7 +218,7 @@ export class FacetSidebar {
   private readonly facets = httpResource<ProductFacetsResponse>(() => {
     const params = this.facetParams();
     if (params === null || this.restored() !== null) return undefined;
-    return { url: '/api/products/facets', params };
+    return { url: this.facetsPath(), params };
   });
 
   /**
@@ -340,13 +359,17 @@ export class FacetSidebar {
       : $localize`:@@listing.filters.order.directoryNoPhases:Terms A to Z.`;
   });
 
-  /** True when any non-locked dimension filter, or the kind filter, is active in the URL. */
+  /**
+   * True when any non-locked dimension filter, or the kind filter, is active in the
+   * URL, or "Works with my stack" is on (AECI-2219).
+   */
   protected readonly hasActiveFilters = computed(() => {
     const locked = this.lockedKind();
     const qp = this.queryParamMap();
     return (
       DIMENSIONS.some((d) => d.kind !== locked && !!qp.get(d.param)) ||
-      !!qp.get(CONNECTOR_KIND_PARAM)
+      !!qp.get(CONNECTOR_KIND_PARAM) ||
+      this.stackFilter.active()
     );
   });
 
@@ -363,7 +386,8 @@ export class FacetSidebar {
       if (d.kind === locked) continue;
       count += parseIds(qp.get(d.param)).size;
     }
-    return count + parseIds(qp.get(CONNECTOR_KIND_PARAM)).size;
+    const stack = this.stackFilter.active() ? 1 : 0;
+    return count + parseIds(qp.get(CONNECTOR_KIND_PARAM)).size + stack;
   });
 
   /**
@@ -387,8 +411,12 @@ export class FacetSidebar {
     });
   }
 
-  /** Clear every non-locked dimension filter (keeps the locked scope + sort). */
+  /**
+   * Clear every non-locked dimension filter (keeps the locked scope + sort), and turn
+   * "Works with my stack" off: it is one of the filters (AECI-2219).
+   */
   protected clearFilters(): void {
+    this.stackFilter.setEnabled(false);
     const locked = this.lockedKind();
     const queryParams: Record<string, string | number | null> = {
       page: this.resetsPage() ? 1 : null,
@@ -444,10 +472,13 @@ function parseIds(raw: string | null): Set<string> {
  * The counts request line, as `HttpRequest.urlWithParams` builds it for the
  * resource: every filter and the locked term, in `facetParams` order.
  */
-function facetRequestLine(params: Record<string, string>): string {
+function facetRequestLine(path: string, params: Record<string, string>): string {
   const query = new HttpParams({ fromObject: params }).toString();
-  return query.length === 0 ? '/api/products/facets' : `/api/products/facets?${query}`;
+  return query.length === 0 ? path : `${path}?${query}`;
 }
+
+/** The public counts endpoint. */
+const PUBLIC_FACETS_PATH = '/api/products/facets';
 
 /** Shallow record equality — lets `facetParams` ignore `page`/`sort`-only navs. */
 function shallowEqualParams(

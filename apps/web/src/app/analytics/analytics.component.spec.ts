@@ -944,3 +944,64 @@ describe('Analytics — onboarding events copy allowed keys only', () => {
     expect(props).not.toHaveProperty('firm_name');
   });
 });
+
+// AECI-2218 (MY_STACK_SPEC.md §4.4, §16 A): a My stack event carries counts and
+// outcomes only. A caller handing over a wider object, even the whole list, leaks
+// no product id, group id or group label.
+describe('Analytics — My stack events carry counts only (AECI-2218)', () => {
+  const PRODUCT_ID = '00000000-0000-4000-8000-0000000000p1';
+  const GROUP_ID = '00000000-0000-4000-8000-0000000000g1';
+  const LABEL = 'Preconstruction';
+  const wider = {
+    item_count: 3,
+    group_count: 1,
+    product_id: PRODUCT_ID,
+    group_id: GROUP_ID,
+    label: LABEL,
+    items: [{ id: 'i1', group_id: GROUP_ID, product: { id: PRODUCT_ID, name: 'Procore' } }],
+    groups: [{ id: GROUP_ID, label: LABEL, position: 0 }],
+  };
+
+  it('copies the allowed keys of every stack event and nothing else', async () => {
+    const { analytics, client } = setup();
+    type AnyInput = never;
+    analytics.stackItemAdded({ ...wider, surface: 'product_page', first_save: true } as AnyInput);
+    analytics.stackEdited({ ...wider, change: 'group_renamed' } as AnyInput);
+    analytics.stackDeleted(wider as AnyInput);
+    analytics.stackDownloaded({ ...wider, format: 'csv' } as AnyInput);
+    analytics.stackTotalsSwitchChanged({ ...wider, excluded: true } as AnyInput);
+    await flush();
+
+    const byName = new Map(
+      client.capture.mock.calls.map((c) => [c[0] as string, c[1] as Record<string, unknown>]),
+    );
+    const strip = (props: Record<string, unknown> | undefined) => {
+      const { locale: _l, theme: _t, ...rest } = props ?? {};
+      return rest;
+    };
+    expect(strip(byName.get('stack_item_added'))).toEqual({
+      surface: 'product_page',
+      first_save: true,
+      item_count: 3,
+      group_count: 1,
+    });
+    expect(strip(byName.get('stack_edited'))).toEqual({
+      change: 'group_renamed',
+      item_count: 3,
+      group_count: 1,
+    });
+    expect(strip(byName.get('stack_deleted'))).toEqual({ item_count: 3, group_count: 1 });
+    expect(strip(byName.get('stack_downloaded'))).toEqual({
+      format: 'csv',
+      item_count: 3,
+      group_count: 1,
+    });
+    expect(strip(byName.get('stack_totals_switch_changed'))).toEqual({ excluded: true });
+
+    const everything = JSON.stringify(client.capture.mock.calls);
+    expect(everything).not.toContain(PRODUCT_ID);
+    expect(everything).not.toContain(GROUP_ID);
+    expect(everything).not.toContain(LABEL);
+    expect(everything).not.toContain('Procore');
+  });
+});

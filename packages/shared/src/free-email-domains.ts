@@ -4,6 +4,10 @@
  * accepted. The form asks for a work address because a personal one cannot be
  * checked against the company's website, so the claim takes longer to confirm.
  *
+ * The employer-deletion script also refuses every domain here as a `--domain`
+ * (`apps/api/src/lib/stack-employer-deletion.ts`, AECI-2468): no employer owns one,
+ * and it would name every reader who signs in with a personal address.
+ *
  * Exact domain match only, lower-cased. Kept deliberately short: a domain that is
  * also a listed vendor's own (zoho.com, for one) stays off the list, because a
  * Zoho employee claiming Zoho is using a work address.

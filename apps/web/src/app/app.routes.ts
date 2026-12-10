@@ -270,6 +270,14 @@ export const routes: Routes = [
     path: 'account',
     loadComponent: () => import('./account/account').then((m) => m.AccountPage),
   },
+  // AECI-2218 — My stack, the reader's private software list (`docs/MY_STACK_SPEC.md`).
+  // Gated like `/account` (`isAccountPath` in `server-runtime.ts`) and never cacheable
+  // (`/account/*` in `isNeverCacheablePath`). No resolver: the list loads in the browser
+  // after hydration, and a `404` from the API (the release switch off) renders "not found".
+  {
+    path: 'account/stack',
+    loadComponent: () => import('./account/stack/my-stack-page').then((m) => m.MyStackPage),
+  },
   // AECI-1296 — the first-sign-in "About you" form. `/auth/callback` sends a
   // just-created profile here with `?next=<return>`. Gated like `/account`
   // (`isWelcomePath` in `server-runtime.ts`), non-cacheable by the fail-closed
