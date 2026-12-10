@@ -89,7 +89,13 @@ export interface AdminDangerConfirmStep {
  * - Content marked `dangerFacts` is projected between the warning and the reason.
  *   Read-only text only ("3 open product proposals will be discarded"): a control
  *   inside it would submit the form on Enter.
- * - `open`: two-way. Outputs: `confirmed` (the trimmed reason), `cancelled`.
+ * - Content marked `dangerFields` (AECI-2481) is projected after the facts and before
+ *   the reason: the caller's own fields, such as the move's "Integration name". The
+ *   caller owns their values and reads them in `(confirmed)`. Enter in a text input
+ *   there never submits the form. `(lockedChange)` says when step two locks the
+ *   reason, and the caller sets its fields read-only to match.
+ * - `open`: two-way. Outputs: `confirmed` (the trimmed reason), `cancelled`,
+ *   `lockedChange`.
  * - `embedded` (AECI-2482): the form is inside a dialog the host opened from a row's
  *   button. No opener renders and the host sets `open`. Cancel and Escape fire
  *   `(cancelled)`, and the host closes its dialog on it. The dialog, not the piece,
@@ -175,11 +181,13 @@ export interface AdminDangerConfirmStep {
       [class]="embedded() ? '' : 'mt-4 border-t border-(--border-default) pt-4'"
       (submit)="submit($event)"
       (keydown.escape)="onEscape($event)"
+      (keydown.enter)="onEnter($event)"
     >
       @if (warning(); as text) {
         <p [id]="ids.warning" [class]="boneClass">{{ text }}</p>
       }
       <ng-content select="[dangerFacts]" />
+      <ng-content select="[dangerFields]" />
       <div class="grid gap-2">
         <label [for]="ids.reason" [class]="labelClass">{{ reasonLabel() }}</label>
         @if (reasonHelp(); as text) {
@@ -336,6 +344,8 @@ export class AdminDangerAction {
   /** The confirm pressed with a valid reason: the trimmed reason. */
   readonly confirmed = output<string>();
   readonly cancelled = output<void>();
+  /** Step two locked the reason (`true`), or step one unlocked it (`false`). */
+  readonly lockedChange = output<boolean>();
 
   protected readonly draft = signal('');
   /** The reason's own refusal on the last confirm, until the operator fixes it. */
@@ -435,6 +445,22 @@ export class AdminDangerAction {
         wasBusy = busy;
       });
     });
+  }
+
+  /**
+   * Enter in a text input (a caller's `dangerFields`) never submits. Implicit
+   * submission presses the form's first submit button, which on step two is the
+   * danger confirm.
+   */
+  protected onEnter(event: Event): void {
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.type !== 'checkbox' &&
+      target.type !== 'radio'
+    ) {
+      event.preventDefault();
+    }
   }
 
   /** Escape inside the open form is Cancel, on either step. */
@@ -567,6 +593,7 @@ export class AdminDangerAction {
     // An old failure must not sit beside a new confirmation.
     if (this.error() || this.errorTemplate()) this.staleError.set(true);
     this.locked.set(true);
+    this.lockedChange.emit(true);
     this.armed = false;
     afterNextRender(
       () => {
@@ -579,6 +606,7 @@ export class AdminDangerAction {
   }
 
   private leaveStepTwo(): void {
+    if (this.locked()) this.lockedChange.emit(false);
     this.locked.set(false);
     this.armed = false;
   }

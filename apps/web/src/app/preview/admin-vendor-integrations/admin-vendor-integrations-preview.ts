@@ -29,7 +29,8 @@ import {
  *
  * AECI-2452: Move runs over the same fake. The product search offers Procore Pay
  * and Sage 300. A move to Sage 300 checks as one promote still writes, so the stop
- * shows too. Any other move checks as lane 2 and moves.
+ * shows too. Any other move checks as lane 2 and moves. The check returns the row's
+ * name, so the name field (AECI-2481) starts renamed for the new product.
  *
  * Dev-only, like every `/preview` route: blocked on the public tiers by the SSR Worker
  * (`isPreviewPath`). Writes resolve locally and change nothing.
@@ -119,15 +120,19 @@ class PreviewAdminVendorsApi extends AdminVendorsApi {
   }
 
   override async checkIntegrationMove(
-    _integrationId: string,
+    integrationId: string,
     _fromProductId: string,
     toProductId: string,
   ): Promise<IntegrationMoveCheckResponse> {
+    // AECI-2481: the row's name, so the dialog's name field and its hint show.
+    const row = this.rows.find((r) => r.id === integrationId);
     return {
       lane: 2,
       reason: 'items_cleared',
       status: {
         promote_writable: toProductId === SAGE_300.id,
+        name: row?.name ?? null,
+        name_locked: false,
       } as IntegrationMoveCheckResponse['status'],
       outcome: {
         kept: [

@@ -857,3 +857,77 @@ describe('AdminDangerAction embedded in a dialog (AECI-2482)', () => {
     expect(reachedDocument).toBe(false);
   });
 });
+
+@Component({
+  imports: [AdminDangerAction],
+  template: `
+    <aec-admin-danger-action
+      id="f"
+      openerLabel="Move"
+      confirmLabel="Move now"
+      reasonLabel="Reason"
+      reasonRequired="Enter a reason."
+      [confirmStep]="step"
+      [(open)]="open"
+      (confirmed)="reasons.push($event)"
+      (lockedChange)="locks.push($event)"
+    >
+      <div dangerFields>
+        <label for="f-name">Integration name</label>
+        <input id="f-name" type="text" />
+      </div>
+    </aec-admin-danger-action>
+  `,
+})
+class FieldsHost {
+  readonly step = STEP;
+  readonly open = signal(true);
+  readonly reasons: string[] = [];
+  readonly locks: boolean[] = [];
+}
+
+describe('AdminDangerAction caller fields (AECI-2481)', () => {
+  afterEach(() => document.body.replaceChildren());
+
+  it('projects the fields before the reason, never submits on Enter in them, and reports the lock', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+    const fixture = TestBed.createComponent(FieldsHost);
+    document.body.appendChild(fixture.nativeElement);
+    await fixture.whenStable();
+    const settle = async () => {
+      TestBed.tick();
+      await fixture.whenStable();
+      await new Promise((r) => setTimeout(r));
+      TestBed.tick();
+    };
+    const root = fixture.nativeElement as HTMLElement;
+    const host = fixture.componentInstance;
+    const form = root.querySelector('form')!;
+    const input = root.querySelector<HTMLInputElement>('#f-name')!;
+    const area = root.querySelector('textarea')!;
+    expect(form.contains(input)).toBe(true);
+    expect(input.compareDocumentPosition(area)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    area.value = 'Renamed.';
+    area.dispatchEvent(new Event('input'));
+    const press = () => {
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      input.dispatchEvent(enter);
+      return enter;
+    };
+    expect(press().defaultPrevented).toBe(true);
+
+    const button = (label: string) =>
+      [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)!;
+    button('Continue to removal').click();
+    await settle();
+    expect(host.locks).toEqual([true]);
+    // On step two the default button is the danger confirm. Enter in the field must not reach it.
+    expect(press().defaultPrevented).toBe(true);
+    expect(host.reasons).toEqual([]);
+    button('Edit the reason').click();
+    await settle();
+    expect(host.locks).toEqual([true, false]);
+  });
+});
