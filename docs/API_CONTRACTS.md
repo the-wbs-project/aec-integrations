@@ -2262,10 +2262,11 @@ and the filter (AECI-2217) are in `apps/api/src/lib/my-stack-matches.ts`.
 **Rules for every route.**
 
 - **The release switch.** The API var `MY_STACK_ENABLED` must be exactly `"true"`, or every
-  route answers `404 NOT_FOUND` after the session guard and before the limiter. It is `"true"`
-  on local dev and staging and `"false"` on demo and production until the step A legal text is
-  live (`MY_STACK_SPEC.md` §1, §12; `docs/environments.md`).
-- **The owner is the session.** `requireAuth()` runs first, and the owner is
+  route answers `404 NOT_FOUND` before the session guard and the limiter. Since AECI-2474 the
+  check runs first, so a signed-out caller gets the same 404 as for a route that does not exist,
+  not a `401`. It is `"true"` on local dev and staging and `"false"` on demo and production
+  until the step A legal text is live (`MY_STACK_SPEC.md` §1, §12; `docs/environments.md`).
+- **The owner is the session.** With the switch on, `requireAuth()` runs first, and the owner is
   `c.get('auth').userId`. No path, query or body names a profile. Every body schema is
   strict, so a stray `profile_id` key is `400 VALIDATION_FAILED` (§4.1 of the spec). A query
   param no route reads, `profile_id` included, is ignored. A path or query id that is not the

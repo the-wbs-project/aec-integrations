@@ -14,6 +14,7 @@
 import type {
   AlgoliaPublicConfig,
   BrowserEvidencePublicConfig,
+  MyStackPublicConfig,
   PostHogPublicConfig,
   SupabasePublicConfig,
   TurnstilePublicConfig,
@@ -50,6 +51,13 @@ declare global {
      * AECI-1715); the tracker then sends no report.
      */
     __AECI_BROWSER_EVIDENCE__?: BrowserEvidencePublicConfig;
+    /**
+     * My stack's per-tier switch (`my-stack-bootstrap-inject.ts`, AECI-2474). Read by
+     * `app/account/stack/my-stack-flag.ts`. Absent on a tier whose `MY_STACK_ENABLED`
+     * is not `"true"` (demo and production until AECI-2464); the feature then stays
+     * hidden and the browser never reads the list.
+     */
+    __AECI_MY_STACK__?: MyStackPublicConfig;
   }
 }
 

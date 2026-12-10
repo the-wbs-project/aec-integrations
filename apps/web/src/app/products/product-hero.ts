@@ -14,6 +14,7 @@ import { RouterLink } from '@angular/router';
 import type { ProductDetail } from '@aeci/shared';
 import { connectorKindFor } from '@aeci/shared/api/connector-kind';
 
+import { MY_STACK_ON } from '../account/stack/my-stack-flag';
 import { StackNotice } from '../account/stack/stack-notice';
 import { StackSaveButton } from '../account/stack/stack-save-button';
 import type { ExternalLinkContext } from '../analytics/analytics';
@@ -319,10 +320,10 @@ import { RoleBadge } from './role-badge';
            hydration only, so the cached server HTML is the same for every reader and
            holds no trace of either. Each renders nothing until it knows a signed-in
            reader's list. -->
-      @if (hydrated()) {
+      @if (stackMounted()) {
         <aec-stack-save-button heroActions [productId]="p.id" />
       }
-      @if (hydrated()) {
+      @if (stackMounted()) {
         <aec-stack-notice heroNote surface="product_page" tone="on-brand" />
       }
 
@@ -352,17 +353,21 @@ export class ProductHero {
   readonly product = input.required<ProductDetail>();
 
   /**
-   * True after hydration, in the browser only (AECI-2218). It mounts the My stack
-   * button and notice, which read the reader's session and list. During SSR it stays
-   * false, so the cached HTML never holds them.
+   * True after hydration, in the browser only (AECI-2218), and only while the tier's
+   * switch is on (AECI-2474). It mounts the My stack button and notice, which read the
+   * reader's session and list. During SSR it stays false, so the cached HTML never
+   * holds them.
    */
-  protected readonly hydrated = signal(false);
+  protected readonly stackMounted = signal(false);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
+
+  /** The tier's My stack switch (AECI-2474). Off, neither host is ever mounted. */
+  private readonly stackOn = inject(MY_STACK_ON);
 
   constructor() {
     // `afterNextRender` never runs during SSR. The platform check is a second guard.
     afterNextRender(() => {
-      if (this.isBrowser) this.hydrated.set(true);
+      if (this.isBrowser && this.stackOn) this.stackMounted.set(true);
     });
   }
 

@@ -26,6 +26,7 @@ import { AuthService } from '../../auth/auth.service';
 import { settle } from '../../core/testing/index-page.harness';
 import { ProductsIndex } from '../../products/products-index';
 import { StackBrowseFilter } from './stack-browse-filter';
+import { MY_STACK_ON } from './my-stack-flag';
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -126,6 +127,8 @@ async function mount(
     providers: [
       provideHttpClient(withXhr()),
       provideHttpClientTesting(),
+      // AECI-2474: the tier switch on, as on local dev and staging.
+      { provide: MY_STACK_ON, useValue: true },
       provideRouter([{ path: 'products', component: ProductsIndex }]),
       {
         provide: AuthService,

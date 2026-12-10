@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProductDetail, ProductIntegrationItem, ProductLink } from '@aeci/shared';
 
+import { MY_STACK_ON } from '../account/stack/my-stack-flag';
 import { Analytics } from '../analytics/analytics';
 
 import { ProductHero } from './product-hero';
@@ -194,6 +195,7 @@ describe('ProductHero My stack (AECI-2218)', () => {
   });
 
   it('mounts the button in the browser, empty until it knows a signed-in reader', async () => {
+    TestBed.overrideProvider(MY_STACK_ON, { useValue: true });
     const { fixture, el } = setup(buildProduct());
     await fixture.whenStable();
     fixture.detectChanges();
@@ -202,5 +204,16 @@ describe('ProductHero My stack (AECI-2218)', () => {
     expect(el.querySelector('aec-stack-save-button')).not.toBeNull();
     expect(el.querySelector('[data-testid="stack-save-button"]')).toBeNull();
     expect(el.textContent).not.toContain('Add to my stack');
+  });
+
+  // AECI-2474: with the tier's switch off, neither host is mounted, even in the browser.
+  it('mounts neither host in the browser while the switch is off', async () => {
+    TestBed.overrideProvider(MY_STACK_ON, { useValue: false });
+    const { fixture, el } = setup(buildProduct());
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('aec-stack-save-button')).toBeNull();
+    expect(el.querySelector('aec-stack-notice')).toBeNull();
   });
 });

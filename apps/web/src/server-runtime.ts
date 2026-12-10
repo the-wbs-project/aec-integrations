@@ -138,6 +138,7 @@ import {
   type CacheTagInputs,
 } from './server/cache-tags';
 import { createRequestContext, type AeciRequestContext } from './server/request-context';
+import { webMyStackEnabled } from './my-stack-bootstrap-inject';
 import { buildRobotsTxt } from './server/robots';
 import { NOINDEX_DIRECTIVE, indexingAllowed, pathForcesNoindex } from './server/robots-policy';
 import { applySecurityHeaders, applySeoHeaders } from './server/seo-headers';
@@ -250,9 +251,15 @@ export function isReviewPath(localePath: string): boolean {
  * `/account` (AECI-202) and `/account/stack`, the reader's My stack (AECI-2218).
  * Auth-gated + non-cacheable, same as the review form. A trailing slash is
  * tolerated. Any other `/account/*` path is not a route and is not gated.
+ *
+ * `/account/stack` is a route only while the tier's My stack switch is on (AECI-2474).
+ * Off, it is gated like `/account/nope`: not at all, so a signed-out visitor gets the
+ * same 404 as for any unknown path, not a sign-in redirect, and a signed-in one gets no
+ * session refresh that an unknown path would not get.
  */
-export function isAccountPath(localePath: string): boolean {
-  return /^\/account(?:\/stack)?\/?$/.test(localePath);
+export function isAccountPath(localePath: string, myStackEnabled: boolean): boolean {
+  if (/^\/account\/?$/.test(localePath)) return true;
+  return myStackEnabled && /^\/account\/stack\/?$/.test(localePath);
 }
 
 /**
@@ -1685,7 +1692,7 @@ async function handleSsr(
     // render here, since nothing on this branch but a 404 is stored (AECI-1848).
     const reqCtx = createRequestContext(
       createServerApiClient(env, { forwardCookieFrom: request }),
-      { edgeCacheable: false },
+      { edgeCacheable: false, myStackEnabled: webMyStackEnabled(env) },
     );
     const rendered = await renderer(request, reqCtx);
     const transformed = transformResponse
@@ -1746,7 +1753,11 @@ async function handleSsr(
   // the shared edge cache, so it must never forward a visitor's session cookie
   // (cache-neutrality). The cookie-stripped `sanitized` request goes to SSR; the
   // client below carries no inbound auth.
-  const reqCtx = createRequestContext(createServerApiClient(env));
+  // The My stack switch is tier state, not visitor state, so it may shape a cached
+  // render (AECI-2474). Flipping it is a deploy, which starts a fresh cache namespace.
+  const reqCtx = createRequestContext(createServerApiClient(env), {
+    myStackEnabled: webMyStackEnabled(env),
+  });
   const rendered = await renderer(sanitized, reqCtx);
   // Transform BEFORE the response is returned so the cached payload carries any
   // deployment-scoped inserts (e.g. the PostHog `phc_` token).
@@ -2161,7 +2172,7 @@ export function createApp(options: {
       const { path } = stripLocalePrefix(url.pathname);
       if (
         (isReviewPath(path) ||
-          isAccountPath(path) ||
+          isAccountPath(path, webMyStackEnabled(c.env)) ||
           isWelcomePath(path) ||
           isTermsAcceptPath(path)) &&
         !hasSessionCookie(c.req.raw)
@@ -2228,7 +2239,7 @@ export function createApp(options: {
       if (
         (isAdminPath(path) ||
           isVendorPath(path) ||
-          isAccountPath(path) ||
+          isAccountPath(path, webMyStackEnabled(c.env)) ||
           isWelcomePath(path) ||
           isTermsAcceptPath(path)) &&
         hasSessionCookie(c.req.raw)

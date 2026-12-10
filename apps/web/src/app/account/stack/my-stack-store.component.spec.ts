@@ -15,6 +15,7 @@ import type { MyStackResponse } from '@aeci/shared';
 import { Analytics } from '../../analytics/analytics';
 import { AccountApi } from '../account-api';
 import { MyStackStore } from './my-stack-store';
+import { MY_STACK_ON } from './my-stack-flag';
 
 const PRODUCT_ID = '00000000-0000-4000-8000-0000000000p1';
 const GROUP_ID = '00000000-0000-4000-8000-0000000000g1';
@@ -44,7 +45,11 @@ function notFound(): HttpErrorResponse {
   });
 }
 
-function setup(api: Partial<Record<keyof AccountApi, unknown>>, platform = 'browser') {
+function setup(
+  api: Partial<Record<keyof AccountApi, unknown>>,
+  platform = 'browser',
+  switchOn = true,
+) {
   const analytics = {
     stackItemAdded: vi.fn(),
     stackEdited: vi.fn(),
@@ -55,6 +60,8 @@ function setup(api: Partial<Record<keyof AccountApi, unknown>>, platform = 'brow
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
+      // AECI-2474: the tier switch, on by default as on local dev and staging.
+      { provide: MY_STACK_ON, useValue: switchOn },
       { provide: PLATFORM_ID, useValue: platform },
       { provide: AccountApi, useValue: api },
       { provide: Analytics, useValue: analytics },
@@ -92,6 +99,19 @@ describe('MyStackStore (AECI-2218)', () => {
     const { store } = setup({ getStack });
     await store.load();
 
+    expect(store.availability()).toBe('off');
+    expect(store.hasStack()).toBe(false);
+  });
+
+  // AECI-2474: the page says the switch is off, so no request leaves the browser, not
+  // even a forced read (the `/account` page and `/account/stack` force one).
+  it('sends no request while the tier switch is off', async () => {
+    const getStack = vi.fn(async () => stackFixture());
+    const { store } = setup({ getStack }, 'browser', false);
+    await store.load();
+    await store.load(true);
+
+    expect(getStack).not.toHaveBeenCalled();
     expect(store.availability()).toBe('off');
     expect(store.hasStack()).toBe(false);
   });

@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StackSurface } from '../../analytics/analytics';
 import { MyStackStore } from './my-stack-store';
 import { STACK_PRIVACY_FRAGMENT, StackNotice } from './stack-notice';
+import { MY_STACK_ON } from './my-stack-flag';
 
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve));
@@ -27,6 +28,8 @@ function setup(shown: StackSurface | null, surface: StackSurface = 'product_page
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
+      // AECI-2474: the tier switch on, as on local dev and staging.
+      { provide: MY_STACK_ON, useValue: true },
       provideRouter([]),
       { provide: MyStackStore, useValue: store },
     ],

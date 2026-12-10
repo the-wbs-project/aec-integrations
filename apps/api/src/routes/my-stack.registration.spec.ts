@@ -8,7 +8,9 @@
  * guard. The four reads must never consult it.
  *
  * With `MY_STACK_ENABLED` anything but `"true"`, every route answers `404 NOT_FOUND`
- * after the guard and before the limiter, and the answer is `private, no-store`.
+ * before the guard and the limiter (AECI-2474), signed in or not, and the answer is
+ * `private, no-store`. A signed-out caller gets the same answer as for a route that
+ * does not exist.
  */
 
 import type { MiddlewareHandler } from 'hono';
@@ -163,6 +165,26 @@ describe('MY_STACK_ENABLED release switch (AECI-2216)', () => {
       expect(res.headers.get('Cache-Control')).toBe('private, no-store');
       const body = (await res.json()) as { error: { code: string } };
       expect(body.error.code).toBe('NOT_FOUND');
+      expect(limiter.keys).toEqual([]);
+    },
+  );
+});
+
+// AECI-2474: the switch runs before the session guard, so with it off a signed-out
+// probe cannot tell a stack route from a route that does not exist.
+describe('MY_STACK_ENABLED off, signed out (AECI-2474)', () => {
+  it.each(OFF_CASES)(
+    '$method $path answers the unknown-route 404 when the switch is $label',
+    async ({ method, path, stack }) => {
+      const limiter = refusingLimiter();
+      const res = await hit(method, path, limiter, false, stack);
+      const unknown = await hit(method, '/api/account/nope', limiter, false, stack);
+      expect(res.status).toBe(404);
+      expect(res.status).toBe(unknown.status);
+      expect(res.headers.get('Cache-Control')).toBe(unknown.headers.get('Cache-Control'));
+      const body = (await res.json()) as { error: { code: string; message: string } };
+      const unknownBody = (await unknown.json()) as typeof body;
+      expect(body.error).toEqual(unknownBody.error);
       expect(limiter.keys).toEqual([]);
     },
   );

@@ -108,6 +108,15 @@ export type BrowserEvidencePublicConfig = {
   enabled: true;
 };
 
+/**
+ * The My stack switch rendered into the SSR HTML (`window.__AECI_MY_STACK__`, AECI-2474)
+ * by `my-stack-bootstrap-inject.ts`. Present only on a tier whose `MY_STACK_ENABLED` is
+ * `"true"`. Read by `app/account/stack/my-stack-flag.ts`.
+ */
+export type MyStackPublicConfig = {
+  enabled: true;
+};
+
 export type WebEnv = {
   ASSETS: Fetcher;
   API: Fetcher;
@@ -236,4 +245,12 @@ export type WebEnv = {
    * (AECI-1715). `src/browser-evidence-enabled.spec.ts` pins the values.
    */
   BROWSER_EVIDENCE_ENABLED?: string;
+  /**
+   * My stack's per-tier switch (AECI-2474, `docs/MY_STACK_SPEC.md` §1), the SSR Worker's
+   * copy of the API var of the same name. Only `"true"` is on. Off, `/account/stack` is
+   * the not-found page, no `aec-stack-*` host renders, and the browser never reads the
+   * list. On, the page carries `window.__AECI_MY_STACK__ = { enabled: true }`. Every
+   * `apps/web/wrangler.jsonc` block equals the API's: `src/my-stack-enabled.spec.ts`.
+   */
+  MY_STACK_ENABLED?: string;
 };

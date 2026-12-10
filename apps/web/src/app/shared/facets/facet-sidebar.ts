@@ -16,6 +16,7 @@ import { filter } from 'rxjs';
 
 import type { ProductFacetsResponse } from '@aeci/shared';
 
+import { MY_STACK_ON } from '../../account/stack/my-stack-flag';
 import { StackBrowseFilter } from '../../account/stack/stack-browse-filter';
 import { StackBrowseFilterControl } from '../../account/stack/stack-browse-filter-control';
 import { connectorKindLabel } from '../../products/connector-kind-labels';
@@ -82,8 +83,11 @@ import type { RefinementItem } from './refinement-item';
   template: `
     <aec-facet-panel [activeCount]="activeFilterCount()" [orderNote]="orderNote()">
       <!-- AECI-2219: "Works with my stack". Empty until a signed-in reader's stack
-           loads after hydration, so the cached HTML never holds it. -->
-      <aec-stack-browse-filter />
+           loads after hydration, so the cached HTML never holds it. AECI-2474: not
+           even the empty host while the tier's switch is off. -->
+      @if (stackOn) {
+        <aec-stack-browse-filter />
+      }
       @for (group of groups(); track group.param) {
         <aec-search-refinement-list
           [label]="group.label"
@@ -134,6 +138,8 @@ export class FacetSidebar {
    * during SSR it is always off, so the server renders the public counts.
    */
   private readonly stackFilter = inject(StackBrowseFilter);
+  /** The tier's My stack switch (AECI-2474). Tier state, so a cached render may use it. */
+  protected readonly stackOn = inject(MY_STACK_ON);
 
   /**
    * The request params for the facets fetch: the active taxonomy filters + the

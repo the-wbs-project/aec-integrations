@@ -273,10 +273,13 @@ export const routes: Routes = [
   // AECI-2218 — My stack, the reader's private software list (`docs/MY_STACK_SPEC.md`).
   // Gated like `/account` (`isAccountPath` in `server-runtime.ts`) and never cacheable
   // (`/account/*` in `isNeverCacheablePath`). No resolver: the list loads in the browser
-  // after hydration, and a `404` from the API (the release switch off) renders "not found".
+  // after hydration. AECI-2474: the child route matches only while the tier's switch is
+  // on (`my-stack.routes.ts`). Off, a second child renders the `**` route's not-found
+  // page and 404, like `/account/nope`. The check lives in the lazy chunk to keep the
+  // initial bundle flat.
   {
     path: 'account/stack',
-    loadComponent: () => import('./account/stack/my-stack-page').then((m) => m.MyStackPage),
+    loadChildren: () => import('./account/stack/my-stack.routes'),
   },
   // AECI-1296 — the first-sign-in "About you" form. `/auth/callback` sends a
   // just-created profile here with `?next=<return>`. Gated like `/account`

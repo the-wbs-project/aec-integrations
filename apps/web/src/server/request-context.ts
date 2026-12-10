@@ -43,6 +43,12 @@
  *      the same value it returns for an unmatched URL. The flag tells the two apart, so
  *      `rendererNullResponse` answers an outage with a no-store 503, never a cached 404.
  *
+ *   6. `myStackEnabled` — the tier's My stack switch, `MY_STACK_ENABLED` on the SSR Worker
+ *      (AECI-2474). Env state, never visitor state, so it is safe on a cached render. The
+ *      app reads it through `MY_STACK_ON` (`app/account/stack/my-stack-flag.ts`): off,
+ *      `/account/stack` renders the not-found page and no `aec-stack-*` host renders.
+ *      Defaults to false, which fails closed.
+ *
  * There is no page-view field. A resolver runs only on a cache MISS, so since
  * AECI-1297 the gateway writes the arrival from the path, on a HIT and a MISS
  * alike, and the API resolves the entity id from that path.
@@ -61,11 +67,12 @@ export interface AeciRequestContext {
   legalStateUncertain: boolean;
   readonly edgeCacheable: boolean;
   navigationFailed: boolean;
+  readonly myStackEnabled: boolean;
 }
 
 export function createRequestContext(
   api: ServerApiClient,
-  options: { edgeCacheable?: boolean } = {},
+  options: { edgeCacheable?: boolean; myStackEnabled?: boolean } = {},
 ): AeciRequestContext {
   return {
     api,
@@ -73,5 +80,6 @@ export function createRequestContext(
     legalStateUncertain: false,
     edgeCacheable: options.edgeCacheable ?? true,
     navigationFailed: false,
+    myStackEnabled: options.myStackEnabled ?? false,
   };
 }

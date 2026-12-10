@@ -15,6 +15,7 @@ import { Analytics } from '../../analytics/analytics';
 import { AuthService } from '../../auth/auth.service';
 import { AccountApi } from '../account-api';
 import { StackSaveButton } from './stack-save-button';
+import { MY_STACK_ON } from './my-stack-flag';
 
 const PRODUCT_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -48,6 +49,8 @@ function setup(opts: {
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
+      // AECI-2474: the tier switch on, as on local dev and staging.
+      { provide: MY_STACK_ON, useValue: true },
       provideRouter([]),
       {
         provide: AuthService,

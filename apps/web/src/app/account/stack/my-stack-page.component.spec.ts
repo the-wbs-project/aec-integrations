@@ -18,6 +18,7 @@ import type { MyStackResponse } from '@aeci/shared';
 import { Analytics } from '../../analytics/analytics';
 import { AccountApi } from '../account-api';
 import { MyStackPage } from './my-stack-page';
+import { MY_STACK_ON } from './my-stack-flag';
 
 const GROUP_ID = 'group-1';
 
@@ -58,6 +59,8 @@ function setup(api: Partial<Record<keyof AccountApi, unknown>>) {
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
+      // AECI-2474: the tier switch on, as on local dev and staging.
+      { provide: MY_STACK_ON, useValue: true },
       provideRouter([]),
       provideHttpClient(),
       provideHttpClientTesting(),
