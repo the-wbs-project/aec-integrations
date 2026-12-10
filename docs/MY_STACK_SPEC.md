@@ -578,17 +578,31 @@ Text added after it is a material change and needs the notice and the `legal-acc
     bookmarked link never carries anything from a reader's stack.
 - **The rebuild (mock-ups 5a to 5e, signed off 2026-12-10, AECI-2476).** Copy and markup on the same
   data. No new request, and nothing moves into the server render.
-  - A count line above the list while the filter is on: "42 products work with your stack".
+  - A count line above the list while the filter is on: "42 products work with your stack", or
+    "1 product works with your stack". With a group chosen it names the group: "12 products work
+    with Field tools". The number is the total the filtered list already returns. It is a polite live
+    region, so a change is announced once the list answers. It stays empty until the filtered list
+    first answers, so the public total never shows under it. It hides at zero (AECI-2509).
   - Two zero-results messages. With only the stack filter on: "No listed product has a recorded
-    integration with your stack yet." and "Show all products", which turns the filter off. With other
-    filters on too: "Nothing that works with your stack matches these filters." and "Clear the other
-    filters", which keeps the stack filter.
-  - Compact match names. A row names two matched products, then "and 3 more", which expands the full
-    list with each match's verification label. A row with one or two matches has a "Details" link that
-    expands the same way. The verification labels show only once expanded.
-  - An "In your stack" mark, with a check, on a card or table row of a product the reader saved.
+    integration with your stack yet." and "Show all products", which turns the filter off. On a
+    taxonomy term page the term narrows the list too, so that sentence names it: "No listed product
+    in BIM Authoring has a recorded integration with your stack yet." With other filters on too:
+    "Nothing that works with your stack matches these filters." and "Clear the other filters", which
+    clears every filter in the URL but the page's own term and keeps the stack filter. Sort and view
+    are kept. Each button moves focus to the filter's checkbox, or on a phone to the "Filters" button.
+  - Compact match names. A row names one product, two joined by "and", or two then "and 3 more",
+    which expands the full list in place with each match's verification label, then "Show fewer". A
+    row with one or two matches has a "Details" button that expands the same way. The verification
+    labels show only once expanded. Opening moves focus to the list. Closing moves it back to the
+    button. The open state is the row's own, in memory, and sends nothing to analytics.
+  - An "In your stack" mark, with a check, on a card or table row of a listed product the reader
+    saved, with the filter on or off. On a card it sits under the vendor line. In a table row it
+    sits under the name.
+  - The empty-stack prompt (ruling 9) sits under a "My stack" heading at the top of the filter
+    panel from the `md` breakpoint up, and above the list below it. It never shows while the tier's
+    switch is off.
   - On a phone, a "Works with my stack" chip above the list while the filter is on. Its close button
-    turns the filter off (mock-up 5e).
+    turns the filter off and moves focus to the "Filters" button (mock-up 5e).
   - The ordering rule does not change: the filter, the marks and the counts never move a product.
 
 ## 14. Issue map

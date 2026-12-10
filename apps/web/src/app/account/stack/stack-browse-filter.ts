@@ -72,6 +72,29 @@ export class StackBrowseFilter {
   readonly available = computed(() => this.store.hasStack());
 
   /**
+   * True for a signed-in reader whose list loaded with no listed product: the browse
+   * pages show the one-line prompt in place of the filter (§13, ruling 9). False
+   * signed out, while the tier's switch is off (`off`), during SSR and on a failed read.
+   */
+  readonly emptyPrompt = computed(
+    () => this.store.availability() === 'ready' && this.store.listedProductIds().size === 0,
+  );
+
+  /**
+   * The listed products the reader saved, for the "In your stack" mark on a browse
+   * row, or `null` while the list is not loaded. Shown with the filter on or off.
+   */
+  readonly savedProductIds = computed<ReadonlySet<string> | null>(() =>
+    this.store.availability() === 'ready' ? this.store.listedProductIds() : null,
+  );
+
+  /** The chosen group's own label, for the count line, or `null` for the whole stack. */
+  readonly groupLabel = computed<string | null>(() => {
+    const id = this.groupId();
+    return id === null ? null : (this.scopeOptions().find((o) => o.id === id)?.label ?? null);
+  });
+
+  /**
    * The groups the reader can scope to, in their own order: each with at least one
    * listed product, because a group of only unlisted products matches nothing.
    */
