@@ -11,7 +11,7 @@ import {
   untracked,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, NavigationStart, Router } from '@angular/router';
+import { ActivatedRoute, NavigationStart, type ParamMap, Router } from '@angular/router';
 import { filter } from 'rxjs';
 
 import type { ProductFacetsResponse } from '@aeci/shared';
@@ -369,15 +369,9 @@ export class FacetSidebar {
    * True when any non-locked dimension filter, or the kind filter, is active in the
    * URL, or "Works with my stack" is on (AECI-2219).
    */
-  protected readonly hasActiveFilters = computed(() => {
-    const locked = this.lockedKind();
-    const qp = this.queryParamMap();
-    return (
-      DIMENSIONS.some((d) => d.kind !== locked && !!qp.get(d.param)) ||
-      !!qp.get(CONNECTOR_KIND_PARAM) ||
-      this.stackFilter.active()
-    );
-  });
+  protected readonly hasActiveFilters = computed(
+    () => hasListingFilters(this.queryParamMap(), this.lockedKind()) || this.stackFilter.active(),
+  );
 
   /**
    * Count of selected terms across the non-locked dimensions — shown as a badge
@@ -423,14 +417,7 @@ export class FacetSidebar {
    */
   protected clearFilters(): void {
     this.stackFilter.setEnabled(false);
-    const locked = this.lockedKind();
-    const queryParams: Record<string, string | number | null> = {
-      page: this.resetsPage() ? 1 : null,
-    };
-    for (const d of DIMENSIONS) {
-      if (d.kind !== locked) queryParams[d.param] = null;
-    }
-    queryParams[CONNECTOR_KIND_PARAM] = null;
+    const queryParams = clearedListingFilters(this.lockedKind(), this.resetsPage());
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams,
@@ -460,6 +447,35 @@ export class FacetSidebar {
  * configs' `passthroughParams`.
  */
 export const CONNECTOR_KIND_PARAM = 'connector_kind';
+
+/**
+ * True when the URL holds a filter the panel can clear: a term of a dimension the page
+ * does not lock, or a connector kind. The page's own locked term is not one. Shared
+ * with the My stack zero-results message, which tells "only the stack filter" from
+ * "other filters too" (AECI-2509, `MY_STACK_SPEC.md` §13).
+ */
+export function hasListingFilters(qp: ParamMap, lockedKind: TaxonomyKind | undefined): boolean {
+  return (
+    DIMENSIONS.some((d) => d.kind !== lockedKind && !!qp.get(d.param)) ||
+    !!qp.get(CONNECTOR_KIND_PARAM)
+  );
+}
+
+/**
+ * The query params that clear every filter in the URL but the page's locked term,
+ * for a merging navigation. Sort and view are kept. `resetsPage` as on the panel.
+ */
+export function clearedListingFilters(
+  lockedKind: TaxonomyKind | undefined,
+  resetsPage: boolean,
+): Record<string, string | number | null> {
+  const queryParams: Record<string, string | number | null> = { page: resetsPage ? 1 : null };
+  for (const d of DIMENSIONS) {
+    if (d.kind !== lockedKind) queryParams[d.param] = null;
+  }
+  queryParams[CONNECTOR_KIND_PARAM] = null;
+  return queryParams;
+}
 
 /** One checkbox group: a taxonomy dimension (`kind`) or the kind filter (`kind: null`). */
 interface FacetGroup {
