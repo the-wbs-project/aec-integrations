@@ -100,6 +100,26 @@ describe('the app gate', () => {
     }
   });
 
+  it('runs the chat guard on a signed-in POST, ahead of the Flue router (AECI-2490)', async () => {
+    // Guards: the guard is registered between `requireAccess()` and the mount.
+    // A message over the character cap is refused with no Clef call, so a 422
+    // `message_refused` here can only come from the guard. Were it registered
+    // after the mount, Flue would have admitted the message instead.
+    const res = await app.request(
+      AGENT_PATHS[0]!,
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secret', 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'user', body: 'a'.repeat(501) }),
+      },
+      ENV,
+    );
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: { type: string; meta: { reason: string } } };
+    expect(body.error.type).toBe('message_refused');
+    expect(body.error.meta.reason).toBe('message_too_long');
+  });
+
   it('no longer mounts the retired second agent path', async () => {
     // Guards: AECI-2485 mount map. With a valid credential the request clears
     // the gate, so a 404 here means no router is mounted at that path.

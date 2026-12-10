@@ -1,8 +1,15 @@
 'use agent';
 import { env } from 'cloudflare:workers';
-import { useModel, useTool } from '@flue/runtime';
+import { useInitialData, useInstruction, useModel, useTool } from '@flue/runtime';
 
 import type { Env } from '../env';
+import { useCatalogRecords } from '../lib/catalog-records';
+import {
+  CatalogInitialDataSchema,
+  stackInstruction,
+  stackOf,
+  type CatalogInitialData,
+} from '../lib/stack';
 import { MODEL_SPECIFIER, modelEffort } from '../model';
 import { createCatalogTools } from '../tools/index';
 
@@ -47,6 +54,9 @@ const INSTRUCTION = [
   'Use get_product or get_vendor for detail on one record. Use count_integrations',
   'for how many integrations a product has and how they are delivered. Use',
   'get_pair for whether two specific products integrate and what data flows.',
+  "Use list_integrations to list one product's partners, keeping its order.",
+  'Use resolve_terms to turn a plain word into a category, trade or data-object slug.',
+  'Use similar_products for alternatives to a product; it is not a ranking.',
   '',
   'Be brief and concrete. Name products by their catalog name. Say who attested to',
   'an integration claim when the answer depends on it, because a vendor-confirmed',
@@ -59,6 +69,13 @@ const INSTRUCTION = [
 export function CatalogClaude() {
   const deps = env as unknown as Env;
   useModel(MODEL_SPECIFIER, { thinkingLevel: modelEffort(deps.MODEL_EFFORT) });
-  for (const tool of createCatalogTools(deps)) useTool(tool);
+  // AECI-2491: every lookup is observed, so the record list and the
+  // catalog-use label come from what the tools returned (`lib/catalog-records.ts`).
+  for (const tool of useCatalogRecords(createCatalogTools(deps))) useTool(tool);
+  // AECI-2494: the typed product list, fixed when the conversation was created.
+  const stackText = stackInstruction(stackOf(useInitialData<CatalogInitialData>()));
+  if (stackText) useInstruction(stackText);
   return INSTRUCTION;
 }
+// Validated once, on the send that creates the conversation (`lib/stack.ts`).
+CatalogClaude.initialData = CatalogInitialDataSchema;

@@ -12,8 +12,11 @@ import chatPage from '../public/index.html?raw';
 import { requireAccess, type AccessVariables } from './access';
 import { CatalogClaude } from './agents/catalog';
 import type { Env } from './env';
+import { chatGuard, countTurnsFromRouter } from './lib/chat-guard';
+import { registerUsageObserver } from './lib/usage-observer';
 import { catalogModelProvider } from './model';
 import { reindexRoutes } from './routes/reindex';
+import { stackRoutes } from './routes/stack';
 
 /**
  * The AI Gateway every model call from this Worker routes through.
@@ -52,6 +55,10 @@ setProvider(
     gateway: { id: AI_GATEWAY_ID },
   }),
 );
+
+// One usage record per question, sent to PostHog (AECI-2492, `src/lib/usage-observer.ts`).
+// Registered here because Flue runs `app.ts` in every agent Durable Object isolate.
+registerUsageObserver();
 
 /**
  * The route map. Flue mounts nothing on its own: an agent is registered by the
@@ -107,11 +114,25 @@ app.get('/', (c) =>
 // re-mounting needs no migration; the exported function NAME is, and does.
 // `CatalogClaude` keeps its name (class `FlueCatalogClaudeAgent`) and moves to
 // `/agents/catalog`, the path the retired Workers AI agent used.
-app.route('/agents/catalog', createAgentRouter(CatalogClaude));
+//
+// The guard in front of it (AECI-2490, `src/lib/chat-guard.ts`) runs the input
+// caps and the Clef-flash gate on `POST /:id`, so a refused message is never
+// admitted and never reaches Sonnet. It is registered after `requireAccess()` and
+// before the mount, for the same registration-order reason.
+const catalogRouter = createAgentRouter(CatalogClaude);
+app.use(
+  '/agents/catalog/:id',
+  chatGuard({ gatewayId: AI_GATEWAY_ID, countTurns: countTurnsFromRouter(catalogRouter) }),
+);
+app.route('/agents/catalog', catalogRouter);
 
 // The operator surface: `POST /admin/reindex` rebuilds the R2 corpus AI Search
 // indexes. Mounted AFTER the `use('*', …)` above for the same registration-order
 // reason the agent mounts are, and `src/routes/reindex.spec.ts` asserts the 403.
 app.route('/admin', reindexRoutes);
+
+// The test page's product-list resolver (AECI-2494). Behind the gate for the
+// same registration-order reason; `src/routes/stack.spec.ts` asserts the 403.
+app.route('/stack', stackRoutes);
 
 export default app;

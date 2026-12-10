@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { findProducts, MAX_ROWS } from './find-products';
+import { findProducts, MAX_ROWS, runFindProducts } from './find-products';
 import { seedCatalog } from '../test/catalog-fixture';
 
 describe('find_products', () => {
@@ -120,5 +120,84 @@ describe('find_products', () => {
     const { readSourceWithoutComments } = await import('../test/source-scan');
     const src = readSourceWithoutComments(new URL('./find-products.ts', import.meta.url));
     expect(src).not.toMatch(/SELECT\s+\*/i);
+  });
+});
+
+/** A stubbed Algolia. No spec reaches the network. */
+function algolia(respond: () => Response) {
+  const calls: string[] = [];
+  return {
+    calls,
+    env: {
+      ALGOLIA_APP_ID: 'APPID123',
+      ALGOLIA_SEARCH_KEY: 'search-only-key',
+      ALGOLIA_PRODUCTS_INDEX: 'production_products',
+      algoliaFetch: (async (url: string) => {
+        calls.push(url);
+        return respond();
+      }) as unknown as typeof fetch,
+    },
+  };
+}
+
+describe('find_products name matching through Algolia (AECI-2489)', () => {
+  it('finds a misspelt name Algolia matched, in A to Z order', async () => {
+    // Guards: a typo the substring match misses. Algolia's hit order is
+    // reversed here, and the rows still come out A to Z by name.
+    const t = await seedCatalog();
+    const a = algolia(() => Response.json({ hits: [{ slug: 'zoho' }, { slug: 'esub' }] }));
+    const out = await runFindProducts({ DB: t.db, ...a.env }, { name: 'zohoo' });
+    expect(a.calls).toHaveLength(1);
+    expect(out.name_match).toBe('typo-tolerant');
+    expect(out.products.map((p) => p.slug)).toEqual(['esub', 'zoho']);
+    t.dispose();
+  });
+
+  it('keeps the substring match alongside Algolia hits', async () => {
+    const t = await seedCatalog();
+    const a = algolia(() => Response.json({ hits: [{ slug: 'zoho' }] }));
+    const out = await runFindProducts({ DB: t.db, ...a.env }, { name: 'coins' });
+    expect(out.products.map((p) => p.slug)).toEqual(['access-coins-evo', 'zoho']);
+    t.dispose();
+  });
+
+  it('never returns a slug Algolia names that is not promoted', async () => {
+    // Guards: D1 stays the membership rule. The index can lag a retraction.
+    const t = await seedCatalog();
+    const a = algolia(() => Response.json({ hits: [{ slug: 'hidden-product' }] }));
+    const out = await runFindProducts({ DB: t.db, ...a.env }, { name: 'hiden' });
+    expect(out.products).toEqual([]);
+    t.dispose();
+  });
+
+  it('applies the other filters to Algolia hits too', async () => {
+    const t = await seedCatalog();
+    const a = algolia(() => Response.json({ hits: [{ slug: 'zoho' }, { slug: 'esub' }] }));
+    const out = await runFindProducts({ DB: t.db, ...a.env }, { name: 'x', trade: 'roofing' });
+    expect(out.products.map((p) => p.slug)).toEqual(['esub']);
+    t.dispose();
+  });
+
+  it('falls back to the substring match when Algolia fails', async () => {
+    const t = await seedCatalog();
+    const a = algolia(() => new Response('{}', { status: 503 }));
+    const out = await runFindProducts({ DB: t.db, ...a.env }, { name: 'coins' });
+    expect(out.name_match).toBe('exact-substring');
+    expect(out.products.map((p) => p.slug)).toEqual(['access-coins-evo']);
+    t.dispose();
+  });
+
+  it('does not call Algolia without credentials or without a name', async () => {
+    const t = await seedCatalog();
+    const a = algolia(() => Response.json({ hits: [] }));
+    const none = await runFindProducts(
+      { DB: t.db, algoliaFetch: a.env.algoliaFetch },
+      { name: 'coins' },
+    );
+    expect(none.name_match).toBe('exact-substring');
+    const noName = await runFindProducts({ DB: t.db, ...a.env }, { trade: 'roofing' });
+    expect(noName.name_match).toBeUndefined();
+    expect(a.calls).toEqual([]);
+    t.dispose();
   });
 });

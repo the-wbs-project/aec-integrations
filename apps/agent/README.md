@@ -14,25 +14,33 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 
 | Piece | File | Note |
 | --- | --- | --- |
-| Route map | `src/app.ts` | The access gate, the chat page, one agent mount, `POST /admin/reindex`. |
+| Route map | `src/app.ts` | The access gate, the chat page, one agent mount, `POST /admin/reindex`, `POST /stack/resolve`. |
 | The agent | `src/agents/catalog.ts` | One instruction, one tool set, one `useModel(...)` call. |
 | The model | `src/model.ts` | The specifier, the id the binding receives, prompt caching, effort level. |
 | Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. |
-| Five tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
+| Eight tools | `src/tools/` | Registered in one place so the privacy test can enumerate them. |
 | Privacy denylist | `src/lib/columns.ts` | Denied tables and denied column names. |
 | Vendor-text rule | `src/lib/vendor-text.ts` | Every free-text field the lookups return, kept or dropped, and why. |
 | Retrieval corpus | `src/lib/corpus.ts` | One markdown document per published product, written to R2. No registered tool reads it in Phase A. |
+| Record list and catalog-use label | `src/lib/catalog-records.ts` | Built from what the lookups returned, never from the model's text. |
+| Software list (stand-in for My stack) | `src/lib/stack.ts`, `src/routes/stack.ts` | Typed names resolved to slugs, fixed when a conversation is created. |
 | Test chat page | `public/index.html` | Internal tool. Served by the Worker at `GET /`. |
+| Chat guard | `src/lib/chat-guard.ts`, `src/lib/gate.ts` | Input caps and the Clef-flash topic gate, in front of the agent mount (AECI-2490). |
+| Chat limits | `src/lib/chat-config.ts` | Every cap, gate threshold and price the guard uses. Nothing else holds one. |
+| Usage records | `src/lib/usage-record.ts`, `src/lib/usage-observer.ts` | One record per question from Flue's runtime events, sent to PostHog (AECI-2492). |
 
-The five tools the agent has:
+The eight tools the agent has:
 
 | Tool | Reads |
 | --- | --- |
-| `find_products` | D1 directly, parameterised SQL, explicit column list. |
+| `find_products` | D1 directly, parameterised SQL, explicit column list. A typed name also matches through the site's Algolia index, which tolerates typos (AECI-2489, `src/lib/algolia.ts`). Algolia only says which slugs match; D1 still applies every filter and the A to Z order. Any Algolia failure leaves the D1 substring match. |
 | `count_integrations` | D1 directly. Reads both delivered-tier tables. |
 | `get_product` | The API Worker's `GET /api/products/:slug`, minus vendor-written text. |
 | `get_vendor` | The API Worker's `GET /api/vendors/:slug`, minus vendor-written text. |
 | `get_pair` | The API Worker's `GET /api/products/:slug/integrations/:otherSlug`, minus vendor-written text. |
+| `list_integrations` | The integration rows of `GET /api/products/:slug`, in the product page's order (`src/lib/integration-lanes.ts`, checked against the page's own function in its spec). Filters by partner category, partner trade (read from D1), data object and delivery. Named fields only (AECI-2488). |
+| `resolve_terms` | The `taxonomy_categories`, `taxonomy_trades` and `taxonomy_data_objects` tables. Turns a plain word into slugs; never invents one (AECI-2489). |
+| `similar_products` | The `related_products` list of `GET /api/products/:slug`: the page's "Similar products", in its order. Named fields only (AECI-2489). |
 
 `search_catalog` (AI Search over the R2 corpus) is **not registered** since AECI-2487. The corpus copies vendor-written text verbatim, and Phase A answers from structured lookups only (plan question 7). Its code and spec stay in `src/tools/search-catalog.ts` for a later measurement. `src/tools/index.spec.ts` asserts it stays unregistered.
 
@@ -124,7 +132,88 @@ Since AECI-2486, both blocks bind the **production** app database and API Worker
 
 It holds D1 read-only. It runs no migrations, and `wrangler.jsonc` deliberately declares no `migrations_dir`. The only thing it writes anywhere is the R2 corpus, which is a derived projection of rows promote already wrote and already audited. That is the same class as the Algolia index and `stats_cache`, both of which ADR 0022 exempts by name.
 
+It also sends usage and gate records to PostHog ("Usage records" below). Those are observability, the log class ADR 0022 exempts, not domain state.
+
 Do not "fix" this by adding an audit write. There is no batch to put it in, so an audit row here would have to be a separate non-atomic INSERT, which is the exact anti-pattern §26.1 exists to prevent. Operator identity is already captured: `requireAccess()` sets `c.get('operator')` and the reindex response echoes it.
+
+---
+
+## The guard in front of the agent
+
+`src/lib/chat-guard.ts` is Hono middleware on `POST /agents/catalog/:id`, registered after `requireAccess()` and before the mount (AECI-2490). It runs before Flue admits the message, so a refused message is never stored and never reaches Sonnet. Plan: `docs/design/catalog-chat-plan.md` §5.
+
+It checks, cheapest first:
+
+| Step | Refuses when | Calls Clef |
+| --- | --- | --- |
+| 1 | The message is a `signal` or carries attachments. A signal would otherwise skip the gate and still reach the model. | No |
+| 2 | The message is over the character cap. | No |
+| 3 | The conversation already holds the turn cap. Turns are the user messages in Flue's snapshot (`GET /:id`). | No |
+| 4 | Clef-flash scores it clearly off topic or clearly an instruction attack. | Yes |
+
+**Why middleware and not an agent hook.** In Flue 2.3.1 no hook can skip the model call. `useAgentStart` can only append or throw, and a throw lands after the message is already in the conversation's history, so Sonnet would read it next turn.
+
+**The gate** (`src/lib/gate.ts`) calls `@cf/cloudflare/clef-flash` through `env.AI.run()` with `{ gateway: { id: 'aeci-agent-spike' } }`, the same gateway as Sonnet. It asks three typed questions: `on_topic` and `instruction_attack` (yes/no probabilities) and `question_type` (one of seven kinds, recorded only). It blocks clear misses only. The uncertain middle goes on to Sonnet. If Clef errors, times out or answers in an unknown shape, the message goes on to Sonnet and the record says why.
+
+**Every number is config.** Caps, thresholds, the timeout and Clef's price are in `src/lib/chat-config.ts`. The thresholds are first guesses for the eval suite (AECI-2493) to tune.
+
+| Setting | Value |
+| --- | --- |
+| `maxMessageChars` | 500 |
+| `maxTurns` | 10 |
+| Block when on-topic is at or below | 0.05 |
+| Block when instruction attack is at or above | 0.95 |
+| Clef timeout | 4,000 ms |
+| Clef-flash price | $0.038 per million input tokens, output free (model page, 2026-12-10) |
+
+**What a refusal looks like.** Flue cannot add an assistant reply to a conversation without a model call. So a refusal is HTTP 422 in Flue's own error envelope: `{ error: { type: 'message_refused', message: '<polite text>', details, meta: { reason } } }`. The test page already prints a non-202 send as `422 message_refused: <polite text>`. Off-topic and attack refusals share one text, so a sender is not told which check fired.
+
+**Not verified live.** The Clef request and response shapes come from the model page and its JSON schemas. No call has been made from this code.
+
+## Usage records
+
+One record per question, with no chat text (AECI-2492). Plan: `docs/design/catalog-chat-plan.md` §6.
+
+Two PostHog events make one question's record. They are split because the guard and the agent run in different isolates.
+
+| Event | Sent from | Holds |
+| --- | --- | --- |
+| `chat_message_gated` | The guard, in the router Worker, via `ctx.waitUntil` | Gate scores and decision, cap results, message length, Clef tokens and cost, the `submission_id` Flue admitted it under. |
+| `chat_question_settled` | A Flue `observe()` subscriber, in the agent's Durable Object | Tokens in and out, cache reads and writes, cost, model calls, each lookup with its time, total latency, time to first token. |
+
+Join them on `submission_id`. A refused message has only the first. `conversation_id` on both is the id in the chat URL. Property lists: `docs/ANALYTICS.md` §4.
+
+**Where the numbers come from.** Each `turn` event's `response.usage` gives tokens and cost. Flue computes cost from its model catalog rates (`src/model.spec.ts` pins Sonnet 5.5's), so it is list price, not the gateway bill. Tool timings come from each `tool` event. Latency runs from the submission's first event to `submission_settled`. Time to first token runs to its first `text_delta`.
+
+**No text, by construction.** The record copies named numbers and codes only. It never copies a message, a text delta, a tool's arguments or result, or an error message. `src/lib/usage-record.spec.ts` asserts it.
+
+**A failed send never breaks an answer.** The send runs after the submission settles. Flue holds the subscriber's returned promise and hands it to the Durable Object's `waitUntil`. A failure is one `console.warn`. No `POSTHOG_PROJECT_KEY` means no send. The response body is always released.
+
+**PostHog projects.** Both blocks report to the dev project, `aec-integrations-dev`, the production block included. Phase A is an internal tool, so its records stay out of the production project (ruling on PR #1785). This differs from apps/api and apps/web on purpose.
+
+### Reading cost in the eval suite
+
+`src/lib/usage-record.ts` is pure, so the eval suite (AECI-2493) can use it two ways.
+
+**In-process.** Register a collector with Flue's `observe()` in the eval file. Each settled question returns its record.
+
+```ts
+import { observe } from '@flue/runtime';
+import { createUsageCollector, rollUpConversation } from '../lib/usage-record';
+
+const collector = createUsageCollector();
+const records = [];
+observe((event) => {
+  const record = collector.push(event);
+  if (record) records.push(record);
+});
+// …run the conversation…
+const perConversation = rollUpConversation(records);
+```
+
+`record.costUsd.total` is the model cost of one question. `rollUpConversation(records, gateRecords)` adds up a conversation, with gate cost when gate records are passed. `runGate()` and `decideGate()` from `src/lib/gate.ts` score a message directly when the suite runs in-process and skips the guard.
+
+**Over HTTP.** The guard runs, but the records go to PostHog only. Query both events by `conversation_id` and join on `submission_id`. `buildUsageRecord(submissionId, events)` builds one record from a recorded event list.
 
 ---
 
@@ -165,11 +254,52 @@ What is dropped:
 | `get_vendor` | `description`, `headquarters`, and the `headquarters` and `parent_company` company facts |
 | `get_pair` | each mechanism's `mechanism_name`, `description`, `pricing_model` and `maturity`, the `version_diff`, and the attestation version labels |
 
+`list_integrations` and `similar_products` read the same product payload but do not filter it. They build each row from named fields, one at a time, and no vendor-written field is among them (AECI-2488, AECI-2489). Their specs feed vendor text in and assert it never comes out. `resolve_terms` reads only AECi's vocabulary terms.
+
 What is kept, and why, is listed field by field in `TEXT_FIELDS`. Product and company names are kept: the agent cannot answer without them. `src/lib/vendor-text.spec.ts` fails if a payload fixture carries a string field the list does not classify.
 
 Reviews and ratings are left out too, for a different reason: the plan leaves them to a later phase (`docs/design/catalog-chat-plan.md` §9 question 6). All three lookups drop the keys in `REVIEW_KEYS` wherever they occur. That is the `reviews` array with its vendor replies, `review_count`, and both rating averages, on the record and on every nested product card. Other counts, such as `integration_count`, stay.
 
 The **Jev relevance filter** that used to screen `search_catalog` passages is removed. It was never called, it screened only that one tool, and save-time screening replaces it. Its `TYPESAFE_API_KEY` secret and the test page switch are gone too.
+
+---
+
+## What each answer carries besides its text
+
+**Our code decides whether an answer used the catalog, not the model** (AECI-2491, plan §0 item 6 and §5b). The Worker knows which lookups ran and what they returned. The model's text is never read for this. The logic is in `src/lib/catalog-records.ts`.
+
+Each answer carries two things the model never sees:
+
+| What | Channel | On the wire | On `handle.read()` |
+| --- | --- | --- | --- |
+| The record list: type, name, slug and page link of every record the lookups returned | A `useDataWriter` part named `catalogRecords` | A `data-part` chunk | `reply.data.catalogRecords` |
+| The catalog-use label: lookups run, lookups failed, `fromCatalog` | `useResponseFinish` metadata under `catalogUse` | A `message-metadata` chunk | `reply.metadata.catalogUse` |
+
+How it works:
+
+- **Every catalog tool is wrapped.** The wrapper sees the tool's own return value and takes the records from it. A tool that throws adds nothing.
+- **One extractor per lookup** reads that lookup's documented output. It takes the records the lookup was asked for, not nested references such as the partners inside a `get_product` result. A `get_pair` with no mechanisms gives the two products, because no integration is on record. `count_integrations` returns no name, so its record has `name: null` until another lookup names it.
+- **`list_integrations` gives the product, then one integration per returned row.** `similar_products` gives the product, then its "Similar products" list. Both keep the page's order.
+- **`resolve_terms` gives taxonomy terms,** typed `category`, `trade` or `data_object`. A category or trade links to its page. A data object has no page on the site, so its `href` is `null` and the test page shows it as plain text.
+- **Flue keeps one part per name per answer, and a later write replaces it.** So every write carries the whole list so far. The list so far lives in persistent state, reset when a message is delivered.
+- **A lookup that found nothing still writes the list, empty.** "The lookups found nothing" and "no lookup ran" are different answers.
+- **The label comes from Flue's own aggregate of the answer's tool calls.** An answer where no catalog lookup completed has `fromCatalog: false`, and the page labels it "Not from the catalog".
+- **Links point at the production site,** because the agent reads production data on every tier.
+
+A new lookup needs an entry in `RECORD_EXTRACTORS`. Without one it still counts toward the label, but its records never reach the list. `src/lib/catalog-records.spec.ts` fails for a mounted tool with no entry.
+
+## The software list, a stand-in for My stack
+
+**Phase A has no site sign-in, so the agent cannot read a saved "My stack" list** (AECI-2494, plan §7a row 13). The test page takes a typed list of product names instead. The logic is in `src/lib/stack.ts`.
+
+- **Names resolve to catalog slugs before the conversation starts.** The page calls `POST /stack/resolve` with `{ "names": [...] }`. The resolver uses `find_products`' query: an exact name match wins, else a single substring match, else the name is unknown and up to five candidates come back. `resolveStack` takes the resolver as an argument, so a better name matcher can replace it. It does not use the Algolia name matching `find_products` has since AECI-2489. That needs the Algolia settings passed to the resolver, which is more than a one-line change.
+- **Unknown names stop the send.** The page lists them, with candidates, and the user edits the list.
+- **The list is set when the conversation is created, never by the model.** It is the agent's `initialData`, which Flue records once on the creating send and ignores after. There is no tool argument for it. Changing the list on the page starts a new conversation.
+- **The agent gets the list as one extra instruction,** a line saying the list exists and one line per product with its slug. A conversation with no list gets no extra text.
+- **The schema keeps names to one plain line.** No control characters, no angle brackets, at most 120 characters, at most 25 products. Slugs must look like slugs.
+- **No `stack_*` table is read** (`docs/MY_STACK_SPEC.md` §4.9). `src/lib/stack.spec.ts` scans the source for one.
+
+The eval suite passes the same list as `initialData: { stack: [...] }`. It can import `CatalogInitialDataSchema` and `resolveStack` from `src/lib/stack.ts`.
 
 ---
 
@@ -251,6 +381,15 @@ pnpm --filter @aeci/agent deploy
 
 **Do not deploy either tier before migration `0049` is applied to production D1.** Both tiers read it. Since AECI-1091 the agent's queries filter `connector_evidenced_pairs.retired_at` without probing for the column, so on a database without `0049` every catalog query fails.
 
+**Optional: typo-tolerant name matching (AECI-2489).** `find_products` asks Algolia only when both `ALGOLIA_APP_ID` and `ALGOLIA_SEARCH_KEY` are set. Use the production search-only key, never the management key. Both are secrets only to keep the values out of git, as on `apps/web`; the site already ships both in every page. The index name is the plain var `ALGOLIA_PRODUCTS_INDEX`, `production_products` on both blocks. Without the two secrets the tool uses its D1 substring match. Set them after the build, the same way as `TOOL_TOKEN`:
+
+```bash
+pnpm --filter @aeci/agent exec wrangler secret put ALGOLIA_APP_ID -c dist/aeci_agent/wrangler.json
+pnpm --filter @aeci/agent exec wrangler secret put ALGOLIA_SEARCH_KEY -c dist/aeci_agent/wrangler.json
+```
+
+The search key carries a cap of 500 queries per hour per IP address. Calls from this Worker share Cloudflare's addresses, so heavy use may hit the cap. The tool then falls back to D1.
+
 For production, build the production config first so the secret and the deploy both target `aeci-agent-production`:
 
 ```bash
@@ -308,7 +447,9 @@ Sends are fire-and-forget. There is no wait-for-the-reply mode, and `?wait` is r
 
 SSE is read with `fetch` and a hand-written frame parser rather than `EventSource`, because `EventSource` cannot send an `Authorization` header and the bearer token is the only credential available outside Cloudflare Access.
 
-The page has no settings beyond the token. There is one mount and one model, and "New conversation" starts a fresh conversation id.
+It reads two more things from the same stream: the `catalogRecords` data part and the `catalogUse` metadata. It shows the records under the answer, with links to the production pages. It shows "Not from the catalog" when no lookup completed. See "What each answer carries besides its text".
+
+The page has two settings: the token and the software list. The list is matched with `POST /stack/resolve` before the first message and sent once, as `initialData`, on the send that creates the conversation. Changing it starts a new conversation, and the page says so. There is one mount and one model, and "New conversation" starts a fresh conversation id.
 
 ---
 
