@@ -547,7 +547,8 @@ export class Analytics {
     });
   }
 
-  /** The "Leave my stack out of vendor totals" switch changed. `excluded` is the new value. */
+  /** The vendor-totals control saved ("Leave me out" / "Count me in", AECI-2501). The
+   *  event keeps its switch-era name. `excluded` is the new value. */
   stackTotalsSwitchChanged(input: { excluded: boolean }): void {
     this.capture('stack_totals_switch_changed', { excluded: input.excluded });
   }

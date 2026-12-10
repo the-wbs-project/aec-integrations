@@ -33,7 +33,8 @@ export type ProductComboboxItem = Pick<ProductListItem, 'id' | 'name' | 'slug'> 
   Partial<Pick<ProductListItem, 'logo_url' | 'vendor'>>;
 
 /** The caller's search. It should ask the server for `sort=name`, so the rows
- *  arrive A to Z; the picker keeps the order it is given. */
+ *  arrive A to Z, or `sort=name_prefix` for names that start with the text first
+ *  (the My stack add box, AECI-2501). The picker keeps the order it is given. */
 export type ProductComboboxSearch = (
   query: string,
 ) => Promise<{ readonly data: readonly ProductComboboxItem[] }>;

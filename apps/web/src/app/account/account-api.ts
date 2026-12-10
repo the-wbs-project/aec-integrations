@@ -194,13 +194,14 @@ export class AccountApi {
     return `/api/account/stack/export?format=${format}`;
   }
 
-  /** Catalog products by name, for the My stack "Add a product" picker. The public
-   *  `GET /api/products`, A to Z, as the portal's product pickers ask for it. */
+  /** Catalog products by name, for the My stack add box. The public `GET /api/products`
+   *  with `sort=name_prefix` (AECI-2501): names that start with the text first, then names
+   *  that contain it, each A to Z. The portal's pickers keep `sort=name`. */
   searchProducts(query: string, perPage = 8): Promise<ProductsListResponse> {
     const params = new HttpParams()
       .set('search', query)
       .set('perPage', String(perPage))
-      .set('sort', 'name');
+      .set('sort', 'name_prefix');
     return firstValueFrom(this.http.get<ProductsListResponse>('/api/products', { params }));
   }
 

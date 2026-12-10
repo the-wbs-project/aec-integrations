@@ -516,6 +516,10 @@ export const ApiErrorCode = {
   // write would take the account past 200 items or 20 groups. `details.limit` is
   // `items` or `groups`, `details.max` the cap. Nothing is written.
   STACK_LIMIT: 'STACK_LIMIT',
+  // AECI-2501 My stack (`docs/MY_STACK_SPEC.md` §6, `API_CONTRACTS.md` §4). 409: a
+  // group create or rename names a label the account already uses on another group,
+  // ignoring case. The response carries no label. Nothing is written.
+  STACK_GROUP_DUPLICATE: 'STACK_GROUP_DUPLICATE',
   RATE_LIMITED: 'RATE_LIMITED',
   // AECI-770: a verified session has no `profiles` row and the self-heal could not
   // create one (503). Retryable. Distinct from UNAUTHENTICATED, which says "sign in

@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My stack redesign: mock-ups for sign-off</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<style>@font-face {
+        font-family: 'Atkinson Hyperlegible Next';
+        font-style: normal;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(assets/fonts/atkinson-hyperlegible-next-v7-latin-ext.woff2) format('woff2');
+        unicode-range:
+          U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+          U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113,
+          U+2C60-2C7F, U+A720-A7FF;
+      }
+@font-face {
+        font-family: 'Atkinson Hyperlegible Next';
+        font-style: normal;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(assets/fonts/atkinson-hyperlegible-next-v7-latin.woff2) format('woff2');
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Atkinson Hyperlegible Next';
+        font-style: italic;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(assets/fonts/atkinson-hyperlegible-next-italic-v7-latin-ext.woff2) format('woff2');
+        unicode-range:
+          U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+          U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113,
+          U+2C60-2C7F, U+A720-A7FF;
+      }
+@font-face {
+        font-family: 'Atkinson Hyperlegible Next';
+        font-style: italic;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(assets/fonts/atkinson-hyperlegible-next-italic-v7-latin.woff2) format('woff2');
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-cyrillic-ext.woff2) format('woff2');
+        unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-cyrillic.woff2) format('woff2');
+        unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-greek.woff2) format('woff2');
+        unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-vietnamese.woff2) format('woff2');
+        unicode-range:
+          U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301,
+          U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-latin-ext.woff2) format('woff2');
+        unicode-range:
+          U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+          U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113,
+          U+2C60-2C7F, U+A720-A7FF;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-latin.woff2) format('woff2');
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-cyrillic-ext.woff2) format('woff2');
+        unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-cyrillic.woff2) format('woff2');
+        unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-greek.woff2) format('woff2');
+        unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-vietnamese.woff2) format('woff2');
+        unicode-range:
+          U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301,
+          U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-latin-ext.woff2) format('woff2');
+        unicode-range:
+          U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+          U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113,
+          U+2C60-2C7F, U+A720-A7FF;
+      }
+@font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-latin.woff2) format('woff2');
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Fallback 24';
+        src: local('Georgia');
+        font-weight: 100 500;
+        size-adjust: 99.48%;
+        ascent-override: 104.14%;
+        descent-override: 33.68%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Fallback 24';
+        src: local('Georgia Bold'), local('Georgia-Bold');
+        font-weight: 600 900;
+        size-adjust: 86.76%;
+        ascent-override: 119.41%;
+        descent-override: 38.61%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Fallback 32';
+        src: local('Georgia');
+        font-weight: 100 500;
+        size-adjust: 97.66%;
+        ascent-override: 106.08%;
+        descent-override: 34.3%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Fallback 32';
+        src: local('Georgia Bold'), local('Georgia-Bold');
+        font-weight: 600 900;
+        size-adjust: 85.23%;
+        ascent-override: 121.56%;
+        descent-override: 39.31%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Fallback 40';
+        src: local('Georgia');
+        font-weight: 100 500;
+        size-adjust: 95.84%;
+        ascent-override: 108.1%;
+        descent-override: 34.95%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Fallback 40';
+        src: local('Georgia Bold'), local('Georgia-Bold');
+        font-weight: 600 900;
+        size-adjust: 83.69%;
+        ascent-override: 123.79%;
+        descent-override: 40.03%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Fallback 60';
+        src: local('Georgia');
+        font-weight: 100 500;
+        size-adjust: 91.29%;
+        ascent-override: 113.48%;
+        descent-override: 36.7%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Fallback 60';
+        src: local('Georgia Bold'), local('Georgia-Bold');
+        font-weight: 600 900;
+        size-adjust: 79.85%;
+        ascent-override: 129.74%;
+        descent-override: 41.95%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Noto Fallback 24';
+        src: local('Noto Serif'), local('NotoSerif-Regular'), local('NotoSerif');
+        font-weight: 100 500;
+        size-adjust: 94.9%;
+        ascent-override: 109.17%;
+        descent-override: 35.3%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Noto Fallback 24';
+        src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+        font-weight: 600 900;
+        size-adjust: 89.97%;
+        ascent-override: 115.15%;
+        descent-override: 37.23%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Noto Fallback 32';
+        src: local('Noto Serif'), local('NotoSerif-Regular'), local('NotoSerif');
+        font-weight: 100 500;
+        size-adjust: 92.2%;
+        ascent-override: 112.36%;
+        descent-override: 36.33%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Noto Fallback 32';
+        src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+        font-weight: 600 900;
+        size-adjust: 87.89%;
+        ascent-override: 117.87%;
+        descent-override: 38.12%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Noto Fallback 40';
+        src: local('Noto Serif'), local('NotoSerif-Regular'), local('NotoSerif');
+        font-weight: 100 500;
+        size-adjust: 90.51%;
+        ascent-override: 114.46%;
+        descent-override: 37.01%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Noto Fallback 40';
+        src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+        font-weight: 600 900;
+        size-adjust: 85.38%;
+        ascent-override: 121.34%;
+        descent-override: 39.24%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Noto Fallback 60';
+        src: local('Noto Serif'), local('NotoSerif-Regular'), local('NotoSerif');
+        font-weight: 100 500;
+        size-adjust: 84.55%;
+        ascent-override: 122.53%;
+        descent-override: 39.62%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Noto Fallback 60';
+        src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+        font-weight: 600 900;
+        size-adjust: 81.91%;
+        ascent-override: 126.48%;
+        descent-override: 40.9%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 24';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 112.16%;
+        ascent-override: 92.37%;
+        descent-override: 29.87%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 24';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 106.12%;
+        ascent-override: 97.63%;
+        descent-override: 31.57%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 32';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 108.97%;
+        ascent-override: 95.07%;
+        descent-override: 30.74%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 32';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 103.66%;
+        ascent-override: 99.94%;
+        descent-override: 32.32%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 40';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 106.97%;
+        ascent-override: 96.85%;
+        descent-override: 31.32%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 40';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 100.7%;
+        ascent-override: 102.88%;
+        descent-override: 33.27%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 60';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 99.93%;
+        ascent-override: 103.67%;
+        descent-override: 33.52%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 60';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 96.61%;
+        ascent-override: 107.24%;
+        descent-override: 34.68%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Atkinson Hyperlegible Next Fallback';
+        src:
+          local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans'),
+          local('Arimo'), local('Arimo-Regular');
+        font-weight: 100 500;
+        size-adjust: 99%;
+        ascent-override: 99.39%;
+        descent-override: 31.92%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Atkinson Hyperlegible Next Fallback';
+        src:
+          local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'),
+          local('LiberationSans-Bold'), local('Arimo Bold'), local('Arimo-Bold');
+        font-weight: 600 900;
+        size-adjust: 102%;
+        ascent-override: 96.47%;
+        descent-override: 30.98%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Atkinson Hyperlegible Next Caps Fallback';
+        src:
+          local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'),
+          local('LiberationSans-Bold'), local('Arimo Bold'), local('Arimo-Bold');
+        font-weight: 100 900;
+        size-adjust: 93.6%;
+        ascent-override: 105.13%;
+        descent-override: 33.76%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Atkinson Hyperlegible Next Roboto Fallback';
+        src: local('Roboto'), local('Roboto-Regular');
+        font-weight: 100 500;
+        size-adjust: 98.96%;
+        ascent-override: 99.43%;
+        descent-override: 31.93%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Atkinson Hyperlegible Next Roboto Fallback';
+        src: local('Roboto Bold'), local('Roboto-Bold');
+        font-weight: 600 900;
+        size-adjust: 103.56%;
+        ascent-override: 95.02%;
+        descent-override: 30.51%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+@font-face {
+        font-family: 'Atkinson Hyperlegible Next Caps Roboto Fallback';
+        src: local('Roboto Bold'), local('Roboto-Bold');
+        font-weight: 100 900;
+        size-adjust: 103.53%;
+        ascent-override: 95.04%;
+        descent-override: 30.52%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }</style>
+<link rel="stylesheet" href="assets/app.css"><link rel="stylesheet" href="assets/mock.css"></head>
+<body class="bg-(--surface-base)"><main class="ix">
+<h1>My stack redesign: mock-ups for sign-off</h1>
+<p class="ix-approved">Approved 2026-12-10, with the totals control as a sentence and a button</p>
+<p class="lead">Static screens that illustrate <code>.context/my-stack-ui-plan.md</code>. Each one is the real rendered page, captured from the local app, with the My stack parts redrawn by hand. Nothing here is built. Each caption says what changed from today.</p>
+<ul class="ix-list">
+  <li>Open a title to see the live HTML. Open a picture to see the screenshot at full size.</li>
+  <li>Every screen opens from disk. No server is needed.</li>
+  <li>A striped yellow strip at the top of a screen is a mock-up note. It is not part of the design.</li>
+</ul>
+<h2>1. Product page</h2><p class="lead">The save button on the product hero, from signed out to the first save.</p><div class="ix-grid"><article class="ix-card">
+      <h3><a href="1a-product-signed-out.html">1a. Product page, signed out</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/1a-product-signed-out-1440.png"><img src="shots/1a-product-signed-out-1440.png" alt="1a at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/1a-product-signed-out-390.png"><img src="shots/1a-product-signed-out-390.png" alt="1a at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today a signed-out reader sees no stack button. Now "Add to my stack" sits beside Submit a review.</p>
+    </article><article class="ix-card">
+      <h3><a href="1b-product-sign-in-dialog.html">1b. Sign-in pop-up from "Add to my stack"</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/1b-product-sign-in-dialog-1440.png"><img src="shots/1b-product-sign-in-dialog-1440.png" alt="1b at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/1b-product-sign-in-dialog-390.png"><img src="shots/1b-product-sign-in-dialog-390.png" alt="1b at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today the button would send the reader to the sign-in page. Here the same four methods and the same Terms line open in a dialog over the product. The full page stays.</p>
+    </article><article class="ix-card">
+      <h3><a href="1c-product-signed-in.html">1c. Product page, signed in, not saved</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/1c-product-signed-in-1440.png"><img src="shots/1c-product-signed-in-1440.png" alt="1c at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/1c-product-signed-in-390.png"><img src="shots/1c-product-signed-in-390.png" alt="1c at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Same button as today. The row under it is reserved, so saving moves nothing.</p>
+    </article><article class="ix-card">
+      <h3><a href="1d-product-saved.html">1d. Product page, just saved, reader has groups</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/1d-product-saved-1440.png"><img src="shots/1d-product-saved-1440.png" alt="1d at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/1d-product-saved-390.png"><img src="shots/1d-product-saved-390.png" alt="1d at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today the button turns into plain text and cannot be undone. Now it is one toggle, "In my stack" with a check. One status line sits under the row, with "Add to a group".</p>
+    </article><article class="ix-card">
+      <h3><a href="1e-product-first-save.html">1e. Product page, first ever save</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/1e-product-first-save-1440.png"><img src="shots/1e-product-first-save-1440.png" alt="1e at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/1e-product-first-save-390.png"><img src="shots/1e-product-first-save-390.png" alt="1e at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today the notice is three paragraphs with no close button. Now option B: two sentences, a "Leave me out" button, and Got it.</p>
+    </article></div>
+<h2>2. First-save notice</h2><p class="lead">Today's notice beside the two options, on both grounds it renders on.</p><div class="ix-grid"><article class="ix-card">
+      <h3><a href="2-first-save-notice-options.html">2. First-save notice: today, option A, option B</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/2-first-save-notice-options-1440.png"><img src="shots/2-first-save-notice-options-1440.png" alt="2 at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/2-first-save-notice-options-390.png"><img src="shots/2-first-save-notice-options-390.png" alt="2 at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today has no way to close it. Option A adds Got it. Option B, chosen, shortens the words to two sentences and lets the reader leave vendor totals from inside it.</p>
+    </article></div>
+<h2>3. Stack page</h2><p class="lead">The page at /account/stack: empty, full, and each state of its controls.</p><div class="ix-grid"><article class="ix-card">
+      <h3><a href="3a-stack-empty.html">3a. Stack page, empty</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/3a-stack-empty-1440.png"><img src="shots/3a-stack-empty-1440.png" alt="3a at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/3a-stack-empty-390.png"><img src="shots/3a-stack-empty-390.png" alt="3a at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today an empty stack shows an empty list card and a Delete card. Now it shows what to do and why, with focus already in the add box.</p>
+    </article><article class="ix-card">
+      <h3><a href="3b-stack-populated.html">3b. Stack page, 27 products in three groups</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/3b-stack-populated-1440.png"><img src="shots/3b-stack-populated-1440.png" alt="3b at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/3b-stack-populated-390.png"><img src="shots/3b-stack-populated-390.png" alt="3b at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today every row has a group dropdown and a Remove button, 54 controls in all. Now each row is a tile, a name, a vendor and one actions button. The add box keeps its group picker, set to Ungrouped.</p>
+    </article><article class="ix-card">
+      <h3><a href="3c-stack-row-menu.html#focus">3c. Stack page, row actions menu open</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/3c-stack-row-menu-1440.png"><img src="shots/3c-stack-row-menu-1440.png" alt="3c at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/3c-stack-row-menu-390.png"><img src="shots/3c-stack-row-menu-390.png" alt="3c at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today moving a product means opening a dropdown on its row. Now one menu holds "Move to" each other group, then Remove.</p>
+    </article><article class="ix-card">
+      <h3><a href="3d-stack-group-menu.html#focus">3d. Stack page, group actions menu open</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/3d-stack-group-menu-1440.png"><img src="shots/3d-stack-group-menu-1440.png" alt="3d at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/3d-stack-group-menu-390.png"><img src="shots/3d-stack-group-menu-390.png" alt="3d at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today each group has four text buttons that wrap on a phone. Now there is one actions button: Rename, Move up, Move down, Delete group.</p>
+    </article><article class="ix-card">
+      <h3><a href="3e-stack-undo.html#focus">3e. Stack page, a product just removed</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/3e-stack-undo-1440.png"><img src="shots/3e-stack-undo-1440.png" alt="3e at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/3e-stack-undo-390.png"><img src="shots/3e-stack-undo-390.png" alt="3e at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today a removed row vanishes with no way back. Now the row becomes "Removed Revit. Undo" in place.</p>
+    </article><article class="ix-card">
+      <h3><a href="3f-stack-new-group-error.html#focus">3f. Stack page, new group with a duplicate name</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/3f-stack-new-group-error-1440.png"><img src="shots/3f-stack-new-group-error-1440.png" alt="3f at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/3f-stack-new-group-error-390.png"><img src="shots/3f-stack-new-group-error-390.png" alt="3f at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today "New group" is at the bottom of the list and two groups can share a name. Now the button is in the list header and a duplicate is refused.</p>
+    </article><article class="ix-card">
+      <h3><a href="3g-stack-delete-group-dialog.html">3g. Stack page, confirm deleting a group that holds products</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/3g-stack-delete-group-dialog-1440.png"><img src="shots/3g-stack-delete-group-dialog-1440.png" alt="3g at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/3g-stack-delete-group-dialog-390.png"><img src="shots/3g-stack-delete-group-dialog-390.png" alt="3g at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today a group deletes at once with no warning. Now a group that holds products asks first and says where they go.</p>
+    </article><article class="ix-card">
+      <h3><a href="3h-stack-add-results.html#focus">3h. Stack page, add box open on "rev"</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/3h-stack-add-results-1440.png"><img src="shots/3h-stack-add-results-1440.png" alt="3h at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/3h-stack-add-results-390.png"><img src="shots/3h-stack-add-results-390.png" alt="3h at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today "rev" lists pyRevit above Revit and hides saved products. Now Revit is first, each result has a tile and vendor, and saved ones say "In your stack".</p>
+    </article><article class="ix-card">
+      <h3><a href="3i-stack-moved.html#focus">3i. Stack page, a product just moved</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/3i-stack-moved-1440.png"><img src="shots/3i-stack-moved-1440.png" alt="3i at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/3i-stack-moved-390.png"><img src="shots/3i-stack-moved-390.png" alt="3i at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today a move is announced to screen readers only. Now the moved row says "Moved to Field tools." and focus follows it.</p>
+    </article></div>
+<h2>4. Stack page, phase 2</h2><p class="lead">The same list with the payoff line on each row. Compare it with 3b.</p><div class="ix-grid"><article class="ix-card">
+      <h3><a href="4-stack-phase-2.html">4. Stack page, phase 2</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/4-stack-phase-2-1440.png"><img src="shots/4-stack-phase-2-1440.png" alt="4 at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/4-stack-phase-2-390.png"><img src="shots/4-stack-phase-2-390.png" alt="4 at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Adds "Works with 6 others in your stack" to each row, a line totalling the stack's integrations, and a "Filter your list" box.</p>
+    </article></div>
+<h2>5. Browse filter</h2><p class="lead">The products page with Works with my stack.</p><div class="ix-grid"><article class="ix-card">
+      <h3><a href="5a-browse-filter-on.html">5a. Products, Works with my stack on</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/5a-browse-filter-on-1440.png"><img src="shots/5a-browse-filter-on-1440.png" alt="5a at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/5a-browse-filter-on-390.png"><img src="shots/5a-browse-filter-on-390.png" alt="5a at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today there is no count and every match repeats a verification pill. Now a count line leads, matches fold to two names and "and 3 more", and saved products carry an "In your stack" mark.</p>
+    </article><article class="ix-card">
+      <h3><a href="5b-browse-zero-stack-only.html">5b. Products, no results, only the stack filter on</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/5b-browse-zero-stack-only-1440.png"><img src="shots/5b-browse-zero-stack-only-1440.png" alt="5b at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/5b-browse-zero-stack-only-390.png"><img src="shots/5b-browse-zero-stack-only-390.png" alt="5b at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today this blames "these filters" when the stack filter is the only one. Now it says no integration is recorded yet and offers all products.</p>
+    </article><article class="ix-card">
+      <h3><a href="5c-browse-zero-other-filters.html">5c. Products, no results, other filters also on</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/5c-browse-zero-other-filters-1440.png"><img src="shots/5c-browse-zero-other-filters-1440.png" alt="5c at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/5c-browse-zero-other-filters-390.png"><img src="shots/5c-browse-zero-other-filters-390.png" alt="5c at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Same message as today in spirit, with one action: clear the other filters and keep the stack filter.</p>
+    </article><article class="ix-card">
+      <h3><a href="5d-browse-empty-stack-prompt.html">5d. Products, signed in with an empty stack</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/5d-browse-empty-stack-prompt-1440.png"><img src="shots/5d-browse-empty-stack-prompt-1440.png" alt="5d at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/5d-browse-empty-stack-prompt-390.png"><img src="shots/5d-browse-empty-stack-prompt-390.png" alt="5d at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today a reader with an empty stack sees nothing about the feature. Now one line links to the stack page: in the filter panel on desktop, above the list on a phone.</p>
+    </article><article class="ix-card">
+      <h3><a href="5e-browse-mobile-chip.html">5e. Products on a phone, filter chip above the list</a></h3>
+      
+      <div class="ix-shots one"><div><a href="shots/5e-browse-mobile-chip-390.png"><img src="shots/5e-browse-mobile-chip-390.png" alt="5e at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today the filter state hides inside the closed drawer on a phone. Now a "Works with my stack" chip with a close button sits above the list.</p>
+    </article></div>
+<h2>6. Account and menus</h2><p class="lead">The vendor totals control on /account and the new My stack link.</p><div class="ix-grid"><article class="ix-card">
+      <h3><a href="6a-account-totals-switch.html#focus">6a. Account, vendor totals control</a></h3>
+      
+      <div class="ix-shots"><div><a href="shots/6a-account-totals-switch-1440.png"><img src="shots/6a-account-totals-switch-1440.png" alt="6a at 1440 wide"></a><p class="cap">1440 wide</p></div><div><a href="shots/6a-account-totals-switch-390.png"><img src="shots/6a-account-totals-switch-390.png" alt="6a at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>Today a switch that is off means "counted", which reads as opt-in. Now a sentence states the fact and a button changes it: "Leave me out" or "Count me in".</p>
+    </article><article class="ix-card">
+      <h3><a href="6b-account-menu.html">6b. Account menu with a My stack link</a></h3>
+      
+      <div class="ix-shots one"><div><a href="shots/6b-account-menu-1440.png"><img src="shots/6b-account-menu-1440.png" alt="6b at 1440 wide"></a><p class="cap">1440 wide</p></div></div>
+      <p>Today the stack page has no link in any menu. Now "My stack" sits between Account and Admin portal.</p>
+    </article><article class="ix-card">
+      <h3><a href="6c-mobile-nav.html">6c. Mobile menu with a My stack link</a></h3>
+      
+      <div class="ix-shots one"><div><a href="shots/6c-mobile-nav-390.png"><img src="shots/6c-mobile-nav-390.png" alt="6c at 390 wide"></a><p class="cap">390 wide</p></div></div>
+      <p>The same link in the phone menu, between Account and Admin portal.</p>
+    </article></div>
+</main></body></html>

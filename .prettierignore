@@ -52,3 +52,9 @@ scripts/ops/**/preflight-*.json
 # inline CSS and JS, assembled by the scripts in src/. Reformatting them would break
 # the byte-for-byte rebuild of mock-ups 7 and 8 from those sources.
 docs/design/mockups/redesign-2026-11/mockups/
+
+# My stack mock-ups (AECI-2501, 2026-12): server-rendered app pages with the mock-up
+# markup spliced in, signed off as they are. Reformatting them would change the
+# reference Chris approved.
+docs/design/mockups/my-stack-2026-12/*.html
+docs/design/mockups/my-stack-2026-12/assets/

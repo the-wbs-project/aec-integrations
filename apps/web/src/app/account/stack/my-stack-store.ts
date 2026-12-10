@@ -29,8 +29,9 @@ export type StackSaveOutcome = 'added' | 'limit' | 'off' | 'error';
  * (AECI-2218, `docs/MY_STACK_SPEC.md` §4 to §6).
  *
  * The one place the web app reads and writes the list. The product hero's "Add to my
- * stack", `/account/stack` and the `/account` switch all go through it, and the browse
- * filter (A5) reads {@link hasStack} and {@link listedProductIds} from it.
+ * stack", `/account/stack` and the vendor-totals control (`aec-stack-totals-control`)
+ * all go through it, and the browse filter (A5) reads {@link hasStack} and
+ * {@link listedProductIds} from it.
  *
  * ── PRIVACY ─────────────────────────────────────────────────────────────────
  * Browser only. {@link load} does nothing during SSR, so no list ever reaches a

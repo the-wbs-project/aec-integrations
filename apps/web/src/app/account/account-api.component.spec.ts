@@ -73,3 +73,29 @@ describe('AccountApi.findMyReviewForProduct', () => {
     expect(await second).toEqual({ id: 'rev-9' });
   });
 });
+
+describe('AccountApi.searchProducts (AECI-2501)', () => {
+  let api: AccountApi;
+  let httpMock: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    api = TestBed.inject(AccountApi);
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => httpMock.verify());
+
+  it('asks the public list for name-prefix order, for the My stack add box', async () => {
+    const promise = api.searchProducts('rev');
+    const req = httpMock.expectOne((r) => r.url === '/api/products');
+    expect(req.request.params.get('search')).toBe('rev');
+    expect(req.request.params.get('sort')).toBe('name_prefix');
+    expect(req.request.params.get('perPage')).toBe('8');
+    req.flush({ data: [], page: 1, perPage: 8, total: 0 });
+    await expect(promise).resolves.toEqual({ data: [], page: 1, perPage: 8, total: 0 });
+  });
+});

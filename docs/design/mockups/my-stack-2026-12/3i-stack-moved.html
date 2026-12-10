@@ -1,0 +1,975 @@
+<!doctype html>
+<html lang="en-US" dir="ltr"><head>
+    <meta charset="utf-8">
+    <title>3i Stack page, a product just moved (mock-up)</title>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!--
+      Site-wide brand name for Google's site-name system and link unfurls. Static
+      because it never varies by page or locale (a proper noun, like SITE_NAME in
+      meta.helpers.ts). Keep it identical to the home WebSite JSON-LD name.
+    -->
+    <meta property="og:site_name" content="AEC Integrations">
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+    <link rel="icon" type="image/x-icon" href="assets/favicon.ico">
+    
+    <!--
+      crossorigin="use-credentials" is required because non-prod hostnames
+      (staging + aeci-*.thewbsproject.workers.dev) sit behind Cloudflare Access.
+      Manifest fetches omit credentials by default even same-origin, so without
+      this the Access cookie isn't sent, Access 302s the fetch to its login
+      origin, and the cross-origin redirect fails CORS. Harmless in prod (no
+      Access gate) — it just sends same-origin cookies. See docs/access.md.
+    -->
+    
+    <!--
+      Early input (AECI-1720). A visitor can type in a server-rendered form field before the
+      app's scripts load. Hydration then writes each field's starting value over the control,
+      so the answer was lost. This keeps the last value of each text field, select and radio
+      group, from input and change events the browser dispatched, whether the visitor, an
+      extension or a script's click() caused them (an input or change event a script
+      dispatches itself is not trusted and is not kept). So
+      it holds nothing the same action after hydration would not have put in the form. A
+      value the browser restored on Back fires no event and is not kept. No checkbox is ever
+      kept: consent boxes are disabled until the app is live and are never carried.
+      AecEarlyInput (app/shared/form-field/early-input.ts) reads each value once. Once the
+      app is stable, App calls stop(): the listeners go, the values go, and the global is
+      deleted. The global is a non-writable property, so plain assignment cannot replace it.
+      It stays configurable because stop() must be able to delete it, so a script could still
+      redefine it with Object.defineProperty. Element keys are held
+      weakly. Static, so the cached HTML stays the same for every visitor.
+    -->
+    
+    <!--
+      Font faces (AECI-1892). e2e/font-loading.spec.ts guards this block.
+      The two web fonts are self-hosted: public/fonts/, licences beside them, served with
+      a one-year immutable Cache-Control (public/_headers). A file never changes under its
+      name: a new font version is a new file name. A subset loads only when a page has a
+      character in its unicode-range. No font is preloaded: the browser finds these faces
+      at first layout, and a preload delayed first paint by about 100ms on a throttled
+      phone profile without making the fonts arrive sooner.
+      The @font-face rules sit here, not in styles.css: the SSR critical-CSS pass
+      (Beasties) drops every @font-face from the inlined styles, because the families are
+      named through var(--font-*), so a face in styles.css would only exist once the
+      deferred stylesheet loads. The faces and unicode ranges are Google Fonts' own
+      (css2, 2026-11-16), so the fonts render as they did from Google.
+    -->
+    <style>
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next';
+        font-style: normal;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(assets/fonts/atkinson-hyperlegible-next-v7-latin-ext.woff2) format('woff2');
+        unicode-range:
+          U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+          U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113,
+          U+2C60-2C7F, U+A720-A7FF;
+      }
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next';
+        font-style: normal;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(assets/fonts/atkinson-hyperlegible-next-v7-latin.woff2) format('woff2');
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next';
+        font-style: italic;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(assets/fonts/atkinson-hyperlegible-next-italic-v7-latin-ext.woff2) format('woff2');
+        unicode-range:
+          U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+          U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113,
+          U+2C60-2C7F, U+A720-A7FF;
+      }
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next';
+        font-style: italic;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url(assets/fonts/atkinson-hyperlegible-next-italic-v7-latin.woff2) format('woff2');
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      /* Source Serif 4 is one variable file per subset. Google declares it once per
+         weight the site asked for (400 and 600), and so does this. */
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-cyrillic-ext.woff2) format('woff2');
+        unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-cyrillic.woff2) format('woff2');
+        unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-greek.woff2) format('woff2');
+        unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-vietnamese.woff2) format('woff2');
+        unicode-range:
+          U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301,
+          U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-latin-ext.woff2) format('woff2');
+        unicode-range:
+          U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+          U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113,
+          U+2C60-2C7F, U+A720-A7FF;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-latin.woff2) format('woff2');
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-cyrillic-ext.woff2) format('woff2');
+        unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-cyrillic.woff2) format('woff2');
+        unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-greek.woff2) format('woff2');
+        unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-vietnamese.woff2) format('woff2');
+        unicode-range:
+          U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301,
+          U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-latin-ext.woff2) format('woff2');
+        unicode-range:
+          U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+          U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113,
+          U+2C60-2C7F, U+A720-A7FF;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url(assets/fonts/source-serif-4-v15-latin.woff2) format('woff2');
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      /* Size-matched fallback faces (AECI-1892). Until the web fonts arrive, text paints in
+         a local font scaled to the web font's advance width (size-adjust), with the web
+         font's ascent and descent, so lines break in the same places and the swap moves
+         nothing. Measured in Chromium against a corpus of real headings and body lines.
+         Georgia and Georgia Bold stand in for Source Serif 4 (the closest per-string fit of
+         the fonts Windows, macOS and iOS ship), Arial for Atkinson Hyperlegible Next. The
+         Arial faces also name Liberation Sans (Linux) and Arimo (ChromeOS), which have
+         Arial's advance widths, so the same size-adjust fits them (AECI-1901, AECI-2074).
+         Source Serif 4 has an optical-size axis: it narrows as it grows (about 9% from 20
+         to 60px, flat above 60). One size-adjust cannot fit every size, so the serif has
+         one fallback family per size band, named by the size it is tuned for. styles.css
+         picks the band for each type role and viewport ("Fallback faces by role"). The
+         display-scale roles draw the opsz 60 cut at every size (AECI-1927), so they all use
+         the 60 face, and the 48 and 56 bands they used to need were removed. Uppercase
+         overlines get their own sans face: capitals run narrower against Arial than mixed
+         case. Each face covers only the latin subset's range, so a character the web font
+         lacks (an arrow, a star) falls through to the same font as before. A device without
+         the local font skips the face and uses the next family. The Arial Bold face was
+         96% until AECI-2436: that set every 600 label about 6% narrower than the web font,
+         so the header nav, buttons and a label that wrapped moved at the swap. A face's
+         ascent and descent overrides scale with its size-adjust, so a new size-adjust
+         keeps the line box only if the overrides are rescaled by the inverse ratio. */
+      @font-face {
+        font-family: 'Source Serif 4 Fallback 24';
+        src: local('Georgia');
+        font-weight: 100 500;
+        size-adjust: 99.48%;
+        ascent-override: 104.14%;
+        descent-override: 33.68%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Fallback 24';
+        src: local('Georgia Bold'), local('Georgia-Bold');
+        font-weight: 600 900;
+        size-adjust: 86.76%;
+        ascent-override: 119.41%;
+        descent-override: 38.61%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Fallback 32';
+        src: local('Georgia');
+        font-weight: 100 500;
+        size-adjust: 97.66%;
+        ascent-override: 106.08%;
+        descent-override: 34.3%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Fallback 32';
+        src: local('Georgia Bold'), local('Georgia-Bold');
+        font-weight: 600 900;
+        size-adjust: 85.23%;
+        ascent-override: 121.56%;
+        descent-override: 39.31%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Fallback 40';
+        src: local('Georgia');
+        font-weight: 100 500;
+        size-adjust: 95.84%;
+        ascent-override: 108.1%;
+        descent-override: 34.95%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Fallback 40';
+        src: local('Georgia Bold'), local('Georgia-Bold');
+        font-weight: 600 900;
+        size-adjust: 83.69%;
+        ascent-override: 123.79%;
+        descent-override: 40.03%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Fallback 60';
+        src: local('Georgia');
+        font-weight: 100 500;
+        size-adjust: 91.29%;
+        ascent-override: 113.48%;
+        descent-override: 36.7%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Fallback 60';
+        src: local('Georgia Bold'), local('Georgia-Bold');
+        font-weight: 600 900;
+        size-adjust: 79.85%;
+        ascent-override: 129.74%;
+        descent-override: 41.95%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      /* The Android stand-ins for the serif (AECI-2054). Android ships no Georgia, so
+         the faces above are skipped there and a heading painted in an unmatched serif,
+         then moved when Source Serif 4 arrived: about 17px on a 360px phone. Noto Serif
+         is Android's serif. Each band's size-adjust is the width ratio of Source Serif 4
+         (opsz by size, opsz 60 for the 60 band) to Noto Serif over 93 real headings and
+         names, measured in Chromium on 2026-12-06. Most lines fit within 1.5%. Bold
+         stands in for the 600 cut. Ascent and descent are Source Serif 4's, 103.6% and
+         33.5% of the em, divided by the size-adjust, as for the Georgia faces. */
+      @font-face {
+        font-family: 'Source Serif 4 Noto Fallback 24';
+        src: local('Noto Serif'), local('NotoSerif-Regular'), local('NotoSerif');
+        font-weight: 100 500;
+        size-adjust: 94.9%;
+        ascent-override: 109.17%;
+        descent-override: 35.3%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Noto Fallback 24';
+        src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+        font-weight: 600 900;
+        size-adjust: 89.97%;
+        ascent-override: 115.15%;
+        descent-override: 37.23%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Noto Fallback 32';
+        src: local('Noto Serif'), local('NotoSerif-Regular'), local('NotoSerif');
+        font-weight: 100 500;
+        size-adjust: 92.2%;
+        ascent-override: 112.36%;
+        descent-override: 36.33%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Noto Fallback 32';
+        src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+        font-weight: 600 900;
+        size-adjust: 87.89%;
+        ascent-override: 117.87%;
+        descent-override: 38.12%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Noto Fallback 40';
+        src: local('Noto Serif'), local('NotoSerif-Regular'), local('NotoSerif');
+        font-weight: 100 500;
+        size-adjust: 90.51%;
+        ascent-override: 114.46%;
+        descent-override: 37.01%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Noto Fallback 40';
+        src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+        font-weight: 600 900;
+        size-adjust: 85.38%;
+        ascent-override: 121.34%;
+        descent-override: 39.24%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Noto Fallback 60';
+        src: local('Noto Serif'), local('NotoSerif-Regular'), local('NotoSerif');
+        font-weight: 100 500;
+        size-adjust: 84.55%;
+        ascent-override: 122.53%;
+        descent-override: 39.62%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Noto Fallback 60';
+        src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+        font-weight: 600 900;
+        size-adjust: 81.91%;
+        ascent-override: 126.48%;
+        descent-override: 40.9%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      /* The Linux and ChromeOS stand-ins for the serif (AECI-2074, AECI-1901). Linux and
+         ChromeOS ship no Georgia, and many have no Noto Serif either, so a heading there
+         painted in an unmatched serif and moved when Source Serif 4 arrived. Liberation
+         Serif (many Linux desktops, and the Playwright image CI runs in) and Tinos
+         (ChromeOS) have the same advance widths, so one face per band and weight serves
+         both. Each size-adjust is the Noto face's measured value above times the width
+         ratio of Noto Serif to Liberation Serif, 1.1819 regular and 1.1795 bold, over 351
+         real headings and names, shaped with HarfBuzz on 2026-12-07. Chaining through
+         the Noto face keeps its Chromium measurement of Source Serif 4 at each band. About
+         three lines in four fit within 2%, against nine in ten within 1.5% for Noto
+         Serif: Liberation's capitals run wide and its lowercase narrow, so Noto Serif
+         comes first where both exist. Ascent and descent are Source Serif 4's, divided
+         by the size-adjust. */
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 24';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 112.16%;
+        ascent-override: 92.37%;
+        descent-override: 29.87%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 24';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 106.12%;
+        ascent-override: 97.63%;
+        descent-override: 31.57%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 32';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 108.97%;
+        ascent-override: 95.07%;
+        descent-override: 30.74%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 32';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 103.66%;
+        ascent-override: 99.94%;
+        descent-override: 32.32%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 40';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 106.97%;
+        ascent-override: 96.85%;
+        descent-override: 31.32%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 40';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 100.7%;
+        ascent-override: 102.88%;
+        descent-override: 33.27%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 60';
+        src:
+          local('Liberation Serif'), local('LiberationSerif'), local('Tinos'),
+          local('Tinos-Regular');
+        font-weight: 100 500;
+        size-adjust: 99.93%;
+        ascent-override: 103.67%;
+        descent-override: 33.52%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Source Serif 4 Liberation Fallback 60';
+        src:
+          local('Liberation Serif Bold'), local('LiberationSerif-Bold'), local('Tinos Bold'),
+          local('Tinos-Bold');
+        font-weight: 600 900;
+        size-adjust: 96.61%;
+        ascent-override: 107.24%;
+        descent-override: 34.68%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next Fallback';
+        src:
+          local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans'),
+          local('Arimo'), local('Arimo-Regular');
+        font-weight: 100 500;
+        size-adjust: 99%;
+        ascent-override: 99.39%;
+        descent-override: 31.92%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next Fallback';
+        src:
+          local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'),
+          local('LiberationSans-Bold'), local('Arimo Bold'), local('Arimo-Bold');
+        font-weight: 600 900;
+        size-adjust: 102%;
+        ascent-override: 96.47%;
+        descent-override: 30.98%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next Caps Fallback';
+        src:
+          local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'),
+          local('LiberationSans-Bold'), local('Arimo Bold'), local('Arimo-Bold');
+        font-weight: 100 900;
+        size-adjust: 93.6%;
+        ascent-override: 105.13%;
+        descent-override: 33.76%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      /* The Android stand-ins for the sans (AECI-2397). Android ships no Arial and no
+         Liberation Sans, so the three Arial faces above are skipped there and body text
+         painted in unscaled Roboto, Android's sans. Each face's size-adjust is the width
+         ratio of Atkinson Hyperlegible Next to Roboto v3.016 (its Android files), measured
+         in Chromium on 2026-12-07 over real lines from the site: 549 regular lines
+         (98.96%), 177 lines at 600 against Roboto Bold (103.56%), and 39 uppercase
+         overlines against Roboto Bold (103.53%). Bold fits the 600 lines more evenly than
+         Roboto Medium. Roboto 2, on older Android, is 0.2% to 0.3% narrower. Ascent and
+         descent are Atkinson's, 98.4% and 31.6% of the em, divided by the size-adjust, as
+         for the Arial faces. */
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next Roboto Fallback';
+        src: local('Roboto'), local('Roboto-Regular');
+        font-weight: 100 500;
+        size-adjust: 98.96%;
+        ascent-override: 99.43%;
+        descent-override: 31.93%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next Roboto Fallback';
+        src: local('Roboto Bold'), local('Roboto-Bold');
+        font-weight: 600 900;
+        size-adjust: 103.56%;
+        ascent-override: 95.02%;
+        descent-override: 30.51%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: 'Atkinson Hyperlegible Next Caps Roboto Fallback';
+        src: local('Roboto Bold'), local('Roboto-Bold');
+        font-weight: 100 900;
+        size-adjust: 103.53%;
+        ascent-override: 95.04%;
+        descent-override: 30.52%;
+        line-gap-override: 0%;
+        unicode-range:
+          U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+          U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+    </style>
+  <style>@layer properties;@layer theme,base,components,utilities;@layer theme{:root,:host{--font-sans:var(--font-sans);--font-mono:var(--font-mono);--spacing:.25rem;--container-xs:20rem;--container-sm:24rem;--container-md:28rem;--container-xl:36rem;--container-2xl:42rem;--container-3xl:48rem;--container-4xl:56rem;--container-5xl:64rem;--container-6xl:72rem;--container-7xl:80rem;--text-xs--line-height:calc(1 / .75);--text-sm--line-height:calc(1.25 / .875);--text-base--line-height:1.5 ;--text-lg--line-height:calc(1.75 / 1.125);--text-xl--line-height:calc(1.75 / 1.25);--text-2xl--line-height:calc(2 / 1.5);--text-3xl--line-height:1.2 ;--text-4xl--line-height:calc(2.5 / 2.25);--text-5xl--line-height:1;--font-weight-normal:400;--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;--tracking-tight:-.025em;--tracking-normal:0em;--tracking-wide:.025em;--tracking-widest:.1em;--leading-tight:1.25;--leading-snug:1.375;--leading-normal:1.5;--leading-relaxed:1.625;--radius-xs:.125rem;--radius-sm:calc(var(--radius) * .6);--radius-md:calc(var(--radius) * .8);--radius-lg:var(--radius);--radius-xl:calc(var(--radius) * 1.4);--animate-spin:spin 1s linear infinite;--animate-pulse:pulse 2s cubic-bezier(.4, 0, .6, 1) infinite;--default-transition-duration:.15s;--default-transition-timing-function:cubic-bezier(.4, 0, .2, 1);--default-font-family:var(--font-sans);--default-mono-font-family:var(--font-mono);--color-status-error:var(--status-error);--radius-mark:var(--radius-mark);--radius-control:var(--radius-control);--radius-panel:var(--radius-panel);--radius-card:var(--radius-card);--radius-pill:var(--radius-pill);--shadow-card:var(--shadow-card);--shadow-menu:var(--shadow-menu);--shadow-modal:var(--shadow-modal);--font-display:var(--font-display);--font-body:var(--font-body);--ease-standard:var(--ease-standard);--text-t-12--line-height:1.25rem}}@layer base{*,:after,:before,::backdrop,::file-selector-button{box-sizing:border-box;margin:0;padding:0;border:0 solid}html,:host{line-height:1.5;-webkit-text-size-adjust:100%;tab-size:4;font-family:var(--default-font-family, ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji");font-feature-settings:var(--default-font-feature-settings, normal);font-variation-settings:var(--default-font-variation-settings, normal);-webkit-tap-highlight-color:transparent}h1{font-size:inherit;font-weight:inherit}a{color:inherit;-webkit-text-decoration:inherit;text-decoration:inherit}kbd{font-family:var(--default-mono-font-family, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace);font-feature-settings:var(--default-mono-font-feature-settings, normal);font-variation-settings:var(--default-mono-font-variation-settings, normal);font-size:1em}:-moz-focusring{outline:auto}ol,ul{list-style:none}img,svg{display:block;vertical-align:middle}img{max-width:100%;height:auto}button,input,::file-selector-button{font:inherit;font-feature-settings:inherit;font-variation-settings:inherit;letter-spacing:inherit;color:inherit;border-radius:0;background-color:transparent;opacity:1}::file-selector-button{margin-inline-end:4px}::placeholder{opacity:1}@supports (not (-webkit-appearance: -apple-pay-button)) or (contain-intrinsic-size: 1px){::placeholder{color:currentcolor}@supports (color: color-mix(in lab,red,red)){::placeholder{color:color-mix(in oklab,currentcolor 50%,transparent)}}}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-date-and-time-value{min-height:1lh;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-datetime-edit,::-webkit-datetime-edit-year-field,::-webkit-datetime-edit-month-field,::-webkit-datetime-edit-day-field,::-webkit-datetime-edit-hour-field,::-webkit-datetime-edit-minute-field,::-webkit-datetime-edit-second-field,::-webkit-datetime-edit-millisecond-field,::-webkit-datetime-edit-meridiem-field{padding-block:0}::-webkit-calendar-picker-indicator{line-height:1}:-moz-ui-invalid{box-shadow:none}button,input:where([type=button],[type=reset],[type=submit]),::file-selector-button{appearance:button}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[hidden]:where(:not([hidden=until-found])){display:none!important}}@layer utilities{.pointer-events-none{pointer-events:none}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border-width:0}.absolute{position:absolute}.relative{position:relative}.inset-x-0{inset-inline:calc(var(--spacing) * 0)}.inset-x-3\.5{inset-inline:calc(var(--spacing) * 3.5)}.start-4{inset-inline-start:calc(var(--spacing) * 4)}.end-3{inset-inline-end:calc(var(--spacing) * 3)}.top-1\/2{top:50%}.top-full{top:100%}.-bottom-4{bottom:calc(var(--spacing) * -4)}.z-10{z-index:10}.z-40{z-index:40}.m-0{margin:calc(var(--spacing) * 0)}.mx-auto{margin-inline:auto}.ms-auto{margin-inline-start:auto}.mt-2{margin-top:calc(var(--spacing) * 2)}.mt-3{margin-top:calc(var(--spacing) * 3)}.mt-4{margin-top:calc(var(--spacing) * 4)}.mt-6{margin-top:calc(var(--spacing) * 6)}.mt-8{margin-top:calc(var(--spacing) * 8)}.mb-3{margin-bottom:calc(var(--spacing) * 3)}.mb-4{margin-bottom:calc(var(--spacing) * 4)}.block{display:block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.inline-block{display:inline-block}.inline-flex{display:inline-flex}.h-4{height:calc(var(--spacing) * 4)}.h-5{height:calc(var(--spacing) * 5)}.h-7{height:calc(var(--spacing) * 7)}.h-11{height:calc(var(--spacing) * 11)}.h-\[3px\]{height:3px}.h-full{height:100%}.max-h-\[calc\(100dvh-64px\)\]{max-height:calc(100dvh - 64px)}.min-h-11{min-height:calc(var(--spacing) * 11)}.min-h-12{min-height:calc(var(--spacing) * 12)}.min-h-\[58px\]{min-height:58px}.min-h-screen{min-height:100vh}.w-4{width:calc(var(--spacing) * 4)}.w-5{width:calc(var(--spacing) * 5)}.w-11{width:calc(var(--spacing) * 11)}.w-\[3\.25rem\]{width:3.25rem}.w-\[5rem\]{width:5rem}.w-\[7\.5rem\]{width:7.5rem}.w-\[7\.125rem\]{width:7.125rem}.w-auto{width:auto}.w-full{width:100%}.max-w-7xl{max-width:var(--container-7xl)}.max-w-\[460px\]{max-width:460px}.max-w-\[1328px\]{max-width:1328px}.max-w-prose{max-width:65ch}.max-w-xs{max-width:var(--container-xs)}.min-w-0{min-width:calc(var(--spacing) * 0)}.min-w-60{min-width:calc(var(--spacing) * 60)}.flex-1{flex:1}.shrink-0{flex-shrink:0}.-translate-y-1\/2{--tw-translate-y:-50% ;translate:var(--tw-translate-x) var(--tw-translate-y)}.\[scale\:0_1\]{scale:0 1}.cursor-pointer{cursor:pointer}.list-none{list-style-type:none}.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid-cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-baseline{align-items:baseline}.items-center{align-items:center}.justify-between{justify-content:space-between}.justify-center{justify-content:center}.gap-1{gap:calc(var(--spacing) * 1)}.gap-2{gap:calc(var(--spacing) * 2)}.gap-3{gap:calc(var(--spacing) * 3)}.gap-12{gap:calc(var(--spacing) * 12)}:where(.space-y-3>:not(:last-child)){--tw-space-y-reverse:0;margin-block-start:calc(calc(var(--spacing) * 3) * var(--tw-space-y-reverse));margin-block-end:calc(calc(var(--spacing) * 3) * calc(1 - var(--tw-space-y-reverse)))}.gap-x-3{column-gap:calc(var(--spacing) * 3)}.gap-x-6{column-gap:calc(var(--spacing) * 6)}.gap-x-10{column-gap:calc(var(--spacing) * 10)}.gap-y-8{row-gap:calc(var(--spacing) * 8)}.overflow-y-auto{overflow-y:auto}.overscroll-contain{overscroll-behavior:contain}.rounded-control{border-radius:var(--radius-control)}.rounded-mark{border-radius:var(--radius-mark)}.rounded-md{border-radius:calc(var(--radius) * .8)}.rounded-pill{border-radius:var(--radius-pill)}.rounded-t-\[3px\]{border-top-left-radius:3px;border-top-right-radius:3px}.rounded-b-card{border-bottom-right-radius:var(--radius-card);border-bottom-left-radius:var(--radius-card)}.border{border-style:var(--tw-border-style);border-width:1px}.border-x{border-inline-style:var(--tw-border-style);border-inline-width:1px}.border-t{border-top-style:var(--tw-border-style);border-top-width:1px}.border-b{border-bottom-style:var(--tw-border-style);border-bottom-width:1px}.bg-\(--accent-primary\){background-color:var(--accent-primary)}.bg-\(--accent-secondary\){background-color:var(--accent-secondary)}.bg-\(--accent-warm\){background-color:var(--accent-warm)}.bg-\(--surface-base\){background-color:var(--surface-base)}.bg-\(--surface-footer\){background-color:var(--surface-footer)}.bg-\(--surface-on-brand-wash\){background-color:var(--surface-on-brand-wash)}.p-0{padding:calc(var(--spacing) * 0)}.px-2{padding-inline:calc(var(--spacing) * 2)}.px-2\.5{padding-inline:calc(var(--spacing) * 2.5)}.px-4{padding-inline:calc(var(--spacing) * 4)}.px-6{padding-inline:calc(var(--spacing) * 6)}.py-0\.5{padding-block:calc(var(--spacing) * .5)}.py-2{padding-block:calc(var(--spacing) * 2)}.py-2\.5{padding-block:calc(var(--spacing) * 2.5)}.py-8{padding-block:calc(var(--spacing) * 8)}.ps-12{padding-inline-start:calc(var(--spacing) * 12)}.pe-20{padding-inline-end:calc(var(--spacing) * 20)}.pt-1{padding-top:calc(var(--spacing) * 1)}.pt-2{padding-top:calc(var(--spacing) * 2)}.pt-3{padding-top:calc(var(--spacing) * 3)}.pt-4{padding-top:calc(var(--spacing) * 4)}.pt-6{padding-top:calc(var(--spacing) * 6)}.pt-12{padding-top:calc(var(--spacing) * 12)}.pt-16{padding-top:calc(var(--spacing) * 16)}.pb-4{padding-bottom:calc(var(--spacing) * 4)}.pb-6{padding-bottom:calc(var(--spacing) * 6)}.pb-8{padding-bottom:calc(var(--spacing) * 8)}.pb-12{padding-bottom:calc(var(--spacing) * 12)}.text-center{text-align:center}.text-start{text-align:start}.font-sans{font-family:var(--font-sans)}.font-serif{font-family:var(--font-display)}.text-base{font-size:var(--t-16);line-height:var(--tw-leading, var(--text-base--line-height))}.text-sm{font-size:var(--t-14);line-height:var(--tw-leading, var(--text-sm--line-height))}.text-t-13{font-size:var(--t-13);line-height:var(--tw-leading, 1.4)}.text-t-14{font-size:var(--t-14);line-height:var(--tw-leading, 1.5)}.text-t-16{font-size:var(--t-16);line-height:var(--tw-leading, 1.6)}.text-t-20{font-size:var(--t-20);line-height:var(--tw-leading, 1.5)}.text-t-24{font-size:var(--t-24);line-height:var(--tw-leading, 1.25)}.leading-6{--tw-leading:calc(var(--spacing) * 6);line-height:calc(var(--spacing) * 6)}.leading-\[1\.1\]{--tw-leading:1.1;line-height:1.1}.leading-relaxed{--tw-leading:var(--leading-relaxed);line-height:var(--leading-relaxed)}.leading-tight{--tw-leading:var(--leading-tight);line-height:var(--leading-tight)}.font-normal{--tw-font-weight:var(--font-weight-normal);font-weight:var(--font-weight-normal)}.font-semibold{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.tracking-\[-0\.01em\]{--tw-tracking:-.01em;letter-spacing:-.01em}.break-words{overflow-wrap:break-word}.wrap-anywhere{overflow-wrap:anywhere}.whitespace-nowrap{white-space:nowrap}.text-\(--accent-primary\){color:var(--accent-primary)}.text-\(--surface-base\){color:var(--surface-base)}.text-\(--text-on-brand\){color:var(--text-on-brand)}.text-\(--text-on-brand-secondary\){color:var(--text-on-brand-secondary)}.text-\(--text-on-footer-secondary\){color:var(--text-on-footer-secondary)}.text-\(--text-primary\){color:var(--text-primary)}.text-\(--text-secondary\){color:var(--text-secondary)}.text-\(--text-tertiary\){color:var(--text-tertiary)}.no-underline{text-decoration-line:none}.underline{text-decoration-line:underline}.decoration-transparent{text-decoration-color:transparent}.decoration-\[length\:1\.5px\]{text-decoration-thickness:1.5px}.underline-offset-2{text-underline-offset:2px}.underline-offset-3{text-underline-offset:3px}.underline-offset-4{text-underline-offset:4px}.underline-offset-\[3px\]{text-underline-offset:3px}.shadow-menu{--tw-shadow:var(--shadow-menu);box-shadow:var(--tw-inset-shadow),var(--tw-inset-ring-shadow),var(--tw-ring-offset-shadow),var(--tw-ring-shadow),var(--tw-shadow)}.transition-\[color\,background-color\,border-color\,outline-color\,translate\,scale\,transform\]{transition-property:color,background-color,border-color,outline-color,translate,scale,transform;transition-timing-function:var(--tw-ease, var(--default-transition-timing-function));transition-duration:var(--tw-duration, var(--default-transition-duration))}.transition-colors{transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to;transition-timing-function:var(--tw-ease, var(--default-transition-timing-function));transition-duration:var(--tw-duration, var(--default-transition-duration))}.transition-transform{transition-property:transform,translate,scale,rotate;transition-timing-function:var(--tw-ease, var(--default-transition-timing-function));transition-duration:var(--tw-duration, var(--default-transition-duration))}.duration-base{--tw-duration:var(--duration-base);transition-duration:var(--duration-base)}.duration-fast{--tw-duration:var(--duration-fast);transition-duration:var(--duration-fast)}.duration-slow{--tw-duration:var(--duration-slow);transition-duration:var(--duration-slow)}.ease-standard{--tw-ease:var(--ease-standard);transition-timing-function:var(--ease-standard)}.outline-none{--tw-outline-style:none;outline-style:none}@media(hover:hover){.group-hover\:decoration-\(--accent-secondary\):is(:where(.group):hover *){text-decoration-color:var(--accent-secondary)}.peer-hover\:text-\(--text-on-brand\):is(:where(.peer):hover~*){color:var(--text-on-brand)}}.after\:invisible:after{content:var(--tw-content);visibility:hidden}.after\:block:after{content:var(--tw-content);display:block}.after\:h-0:after{content:var(--tw-content);height:calc(var(--spacing) * 0)}.after\:overflow-hidden:after{content:var(--tw-content);overflow:hidden}.after\:font-semibold:after{content:var(--tw-content);--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.after\:content-\[attr\(data-label\)\]:after{--tw-content:attr(data-label);content:var(--tw-content)}@media(hover:hover){.hover\:bg-\(--accent-primary-hover\):hover{background-color:var(--accent-primary-hover)}.hover\:bg-\(--surface-on-brand-hover\):hover{background-color:var(--surface-on-brand-hover)}.hover\:bg-\(--surface-on-brand-wash\):hover{background-color:var(--surface-on-brand-wash)}.hover\:bg-\(--surface-on-brand-wash-hover\):hover{background-color:var(--surface-on-brand-wash-hover)}.hover\:text-\(--accent-primary-hover\):hover{color:var(--accent-primary-hover)}.hover\:text-\(--text-primary\):hover{color:var(--text-primary)}.hover\:underline:hover{text-decoration-line:underline}}.focus\:not-sr-only:focus{position:static;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip-path:none;white-space:normal}.focus\:fixed:focus{position:fixed}.focus\:start-3:focus{inset-inline-start:calc(var(--spacing) * 3)}.focus\:top-3:focus{top:calc(var(--spacing) * 3)}.focus\:z-50:focus{z-index:50}.focus\:inline-flex:focus{display:inline-flex}.focus\:min-h-11:focus{min-height:calc(var(--spacing) * 11)}.focus\:items-center:focus{align-items:center}.focus\:rounded-control:focus{border-radius:var(--radius-control)}.focus\:bg-\(--accent-warm\):focus{background-color:var(--accent-warm)}.focus\:px-4:focus{padding-inline:calc(var(--spacing) * 4)}.focus\:text-t-16:focus{font-size:var(--t-16);line-height:var(--tw-leading, 1.6)}.focus\:font-semibold:focus{--tw-font-weight:var(--font-weight-semibold);font-weight:var(--font-weight-semibold)}.focus\:text-\(--accent-primary\):focus{color:var(--accent-primary)}.focus\:outline-3:focus{outline-style:var(--tw-outline-style);outline-width:3px}.focus\:outline-offset-3:focus{outline-offset:3px}.focus\:outline-\(--focus-ring-on-brand\):focus{outline-color:var(--focus-ring-on-brand)}.focus-visible\:outline-2:focus-visible{outline-style:var(--tw-outline-style);outline-width:2px}.focus-visible\:outline-3:focus-visible{outline-style:var(--tw-outline-style);outline-width:3px}.focus-visible\:outline-offset-2:focus-visible{outline-offset:2px}.focus-visible\:outline-offset-3:focus-visible{outline-offset:3px}.focus-visible\:outline-\(--accent-primary\):focus-visible{outline-color:var(--accent-primary)}.focus-visible\:outline-\(--focus-ring-on-brand\):focus-visible{outline-color:var(--focus-ring-on-brand)}.disabled\:pointer-events-none:disabled{pointer-events:none}.disabled\:opacity-60:disabled{opacity:60%}@media(prefers-reduced-motion:no-preference){.motion-safe\:active\:translate-y-px:active{--tw-translate-y:1px;translate:var(--tw-translate-x) var(--tw-translate-y)}.motion-safe\:active\:scale-98:active{--tw-scale-x:98%;--tw-scale-y:98%;--tw-scale-z:98%;scale:var(--tw-scale-x) var(--tw-scale-y)}}@media(prefers-reduced-motion:reduce){.motion-reduce\:transition-none{transition-property:none}}@media(width<20rem){.max-\[20rem\]\:px-4{padding-inline:calc(var(--spacing) * 4)}}@media(width>=48rem){.md\:ms-0{margin-inline-start:calc(var(--spacing) * 0)}.md\:flex{display:flex}.md\:h-8{height:calc(var(--spacing) * 8)}.md\:max-h-\[calc\(100dvh-76px\)\]{max-height:calc(100dvh - 76px)}.md\:grid-cols-\[repeat\(4\,auto\)\]{grid-template-columns:repeat(4,auto)}.md\:gap-8{gap:calc(var(--spacing) * 8)}.md\:px-8{padding-inline:calc(var(--spacing) * 8)}.md\:py-4{padding-block:calc(var(--spacing) * 4)}.md\:py-12{padding-block:calc(var(--spacing) * 12)}}@media(width>=64rem){.lg\:ms-0{margin-inline-start:calc(var(--spacing) * 0)}.lg\:ms-auto{margin-inline-start:auto}.lg\:block{display:block}.lg\:flex{display:flex}.lg\:hidden{display:none}.lg\:max-w-xs{max-width:var(--container-xs)}.lg\:flex-row{flex-direction:row}.lg\:justify-between{justify-content:space-between}.lg\:gap-4{gap:calc(var(--spacing) * 4)}.lg\:gap-16{gap:calc(var(--spacing) * 16)}.lg\:px-12{padding-inline:calc(var(--spacing) * 12)}}@media(width>=80rem){.xl\:gap-8{gap:calc(var(--spacing) * 8)}.xl\:gap-x-8{column-gap:calc(var(--spacing) * 8)}}.\[\&\:\:-webkit-search-cancel-button\]\:appearance-none::-webkit-search-cancel-button{appearance:none}}@property --tw-animation-delay{syntax:"*";inherits:false;initial-value:0s;}@property --tw-animation-direction{syntax:"*";inherits:false;initial-value:normal;}@property --tw-animation-duration{syntax:"*";inherits:false;}@property --tw-animation-fill-mode{syntax:"*";inherits:false;initial-value:none;}@property --tw-animation-iteration-count{syntax:"*";inherits:false;initial-value:1;}@property --tw-enter-blur{syntax:"*";inherits:false;initial-value:0;}@property --tw-enter-opacity{syntax:"*";inherits:false;initial-value:1;}@property --tw-enter-rotate{syntax:"*";inherits:false;initial-value:0;}@property --tw-enter-scale{syntax:"*";inherits:false;initial-value:1;}@property --tw-enter-translate-x{syntax:"*";inherits:false;initial-value:0;}@property --tw-enter-translate-y{syntax:"*";inherits:false;initial-value:0;}@property --tw-exit-blur{syntax:"*";inherits:false;initial-value:0;}@property --tw-exit-opacity{syntax:"*";inherits:false;initial-value:1;}@property --tw-exit-rotate{syntax:"*";inherits:false;initial-value:0;}@property --tw-exit-scale{syntax:"*";inherits:false;initial-value:1;}@property --tw-exit-translate-x{syntax:"*";inherits:false;initial-value:0;}@property --tw-exit-translate-y{syntax:"*";inherits:false;initial-value:0;}:root{color-scheme:light;--surface-base:oklch(100% 0 0);--surface-raised:oklch(98.43% 0 0);--surface-sunken:oklch(96.74% .0013 286.38);--surface-muted:oklch(96.74% .0013 286.38);--border-default:oklch(91.97% .0036 286.32);--border-strong:oklch(87.2% .0055 286.32);--border-input:oklch(63.63% .0133 286.02);--text-primary:oklch(14.48% 0 0);--text-secondary:oklch(44.19% .0146 285.79);--text-tertiary:oklch(55.17% .0138 285.94);--accent-primary:oklch(32.24% .0397 166.73);--accent-primary-hover:oklch(43.47% .0641 160.3);--accent-primary-soft:oklch(95.35% .0066 160.07);--accent-secondary:oklch(74.64% .1164 49.55);--accent-secondary-deep:oklch(51.86% .1245 45.13);--accent-rating:oklch(75.16% .1469 83.99);--accent-warm:oklch(96.13% .0111 89.72);--status-error:oklch(50.13% .1783 28.7);--status-error-hover:oklch(42% .1473 28.14);--surface-hero-panel:oklch(36.82% .0453 166.67);--surface-footer:oklch(26.02% .0324 161.25);--text-on-brand:var(--accent-warm);--text-on-brand-secondary:oklch(85.36% .0195 157.8);--text-on-footer-secondary:oklch(81.66% .0189 161.01);--focus-ring-on-brand:var(--accent-warm);--border-field:oklch(61.63% .0134 286);--surface-on-brand-hover:oklch(91.04% .0211 88.73);--surface-hero-ribbon:oklch(49.48% .0689 161.11);--surface-sunken-hover:oklch(88.89% .0027 286.34);--border-underline:oklch(77.31% 0 0);--border-empty:oklch(82.77% .0055 286.28);--surface-on-brand-wash:oklch(96.13% .0111 89.72 / 10%);--surface-on-brand-wash-hover:oklch(96.13% .0111 89.72 / 16%);--border-on-brand-subtle:oklch(96.13% .0111 89.72 / 14%);--border-on-brand:oklch(96.13% .0111 89.72 / 32%);--border-on-brand-strong:oklch(96.13% .0111 89.72 / 50%);--surface-hero-glow:oklch(43.47% .0641 160.3 / 75%);--surface-hero-glow-soft:oklch(43.47% .0641 160.3 / 45%);--surface-sticky:oklch(100% 0 0 / 94%);--font-display-text:"Source Serif 4", "Source Serif 4 Fallback 24", "Source Serif 4 Noto Fallback 24", "Source Serif 4 Liberation Fallback 24", Georgia, "Times New Roman", serif;--font-display:var(--font-display-text);--font-body:"Atkinson Hyperlegible Next", "Atkinson Hyperlegible Next Fallback", "Atkinson Hyperlegible Next Roboto Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;--font-display-fig:"Source Serif 4", "Source Serif 4 Fallback 32", "Source Serif 4 Noto Fallback 32", "Source Serif 4 Liberation Fallback 32", Georgia, "Times New Roman", serif;--font-display-36:"Source Serif 4", "Source Serif 4 Fallback 60", "Source Serif 4 Noto Fallback 60", "Source Serif 4 Liberation Fallback 60", Georgia, "Times New Roman", serif;--font-display-48:"Source Serif 4", "Source Serif 4 Fallback 60", "Source Serif 4 Noto Fallback 60", "Source Serif 4 Liberation Fallback 60", Georgia, "Times New Roman", serif;--font-display-statement:"Source Serif 4", "Source Serif 4 Fallback 60", "Source Serif 4 Noto Fallback 60", "Source Serif 4 Liberation Fallback 60", Georgia, "Times New Roman", serif;--font-display-statement-wide:"Source Serif 4", "Source Serif 4 Fallback 60", "Source Serif 4 Noto Fallback 60", "Source Serif 4 Liberation Fallback 60", Georgia, "Times New Roman", serif;--font-display-display:"Source Serif 4", "Source Serif 4 Fallback 60", "Source Serif 4 Noto Fallback 60", "Source Serif 4 Liberation Fallback 60", Georgia, "Times New Roman", serif;--font-body-caps:"Atkinson Hyperlegible Next", "Atkinson Hyperlegible Next Caps Fallback", "Atkinson Hyperlegible Next Caps Roboto Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;--t-12:.75rem;--t-13:.8125rem;--t-14:.875rem;--t-16:1rem;--t-20:1.25rem;--t-24:1.5rem;--t-36:clamp(1.75rem, 1vw + 1.35rem, 2.25rem);--t-fig:clamp(1.75rem, 2.5vw + .75rem, 2.5rem);--t-48:3rem;--t-statement:clamp(2.125rem, 1.8vw + 1.875rem, 3.5rem);--t-statement-wide:clamp(2.125rem, 3vw + .75rem, 3.1875rem);--t-display:clamp(2.5rem, 2.4vw + 2.375rem, 4.5rem);--measure:33rem;--radius:.5rem;--radius-mark:.5rem;--radius-control:.75rem;--radius-panel:1rem;--radius-card:1.5rem;--radius-pill:9999px;--shadow-card:0 1px 3px rgb(0 0 0 / .06), 0 16px 36px -16px rgb(0 0 0 / .24);--shadow-menu:0 8px 24px -4px rgb(0 0 0 / .12), 0 2px 8px -1px rgb(0 0 0 / .06);--shadow-modal:0 16px 48px -8px rgb(0 0 0 / .18), 0 4px 16px -2px rgb(0 0 0 / .1);--scrim:rgb(0 0 0 / .4);--scrim-modal:rgb(0 0 0 / .5);--duration-fast:.12s;--duration-base:.18s;--duration-slow:.28s;--ease-standard:cubic-bezier(.2, .7, .2, 1)}html{background-color:var(--surface-base);color:var(--text-primary);font-family:var(--font-body);scrollbar-gutter:stable}body{background-color:var(--surface-base);color:var(--text-primary);font-family:var(--font-body);font-weight:400;line-height:1.6;margin:0;min-height:100vh;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}h1{font-family:var(--font-display);font-weight:600;line-height:1.15;letter-spacing:-.005em}h1{font-size:var(--t-fig)}.aec-overline{font-family:var(--font-body-caps);font-size:var(--t-12);font-weight:600;letter-spacing:.08em;line-height:1.4;text-transform:uppercase}.text-t-20,.text-t-24{--font-display:var(--font-display-text)}h1,h1[class]{--font-display:var(--font-display-fig)}@media(min-width:1024px){:root{--font-display-fig:"Source Serif 4", "Source Serif 4 Fallback 40", "Source Serif 4 Noto Fallback 40", "Source Serif 4 Liberation Fallback 40", Georgia, "Times New Roman", serif}}.text-t-20,.text-t-24,h1,h1[class]{font-variation-settings:normal}@layer base{*,:after,:before,::backdrop,::file-selector-button{border-color:var(--border-default)}}.aec-on-brand-rule{border-color:var(--border-on-brand-subtle)}.aec-on-brand-edge{border-color:var(--border-on-brand-strong)}.aec-on-brand-keycap{border-color:var(--border-on-brand)}.aec-btn{border-color:transparent}@layer base{a{color:var(--accent-primary)}a:hover{color:var(--accent-primary-hover)}}::selection{background-color:var(--accent-primary);color:var(--surface-base)}::placeholder{color:var(--text-tertiary)}.aec-on-brand-placeholder::placeholder{color:var(--text-on-brand-secondary)}@layer base{:focus-visible{outline-color:var(--accent-primary)}}input{caret-color:var(--accent-primary)}input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus{-webkit-text-fill-color:var(--text-primary);-webkit-box-shadow:0 0 0 1000px var(--surface-base) inset;caret-color:var(--accent-primary)}@layer components{}@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}@property --tw-translate-x{syntax:"*";inherits:false;initial-value:0;}@property --tw-translate-y{syntax:"*";inherits:false;initial-value:0;}@property --tw-translate-z{syntax:"*";inherits:false;initial-value:0;}@property --tw-scale-x{syntax:"*";inherits:false;initial-value:1;}@property --tw-scale-y{syntax:"*";inherits:false;initial-value:1;}@property --tw-scale-z{syntax:"*";inherits:false;initial-value:1;}@property --tw-rotate-x{syntax:"*";inherits:false;}@property --tw-rotate-y{syntax:"*";inherits:false;}@property --tw-rotate-z{syntax:"*";inherits:false;}@property --tw-skew-x{syntax:"*";inherits:false;}@property --tw-skew-y{syntax:"*";inherits:false;}@property --tw-space-y-reverse{syntax:"*";inherits:false;initial-value:0;}@property --tw-space-x-reverse{syntax:"*";inherits:false;initial-value:0;}@property --tw-divide-y-reverse{syntax:"*";inherits:false;initial-value:0;}@property --tw-border-style{syntax:"*";inherits:false;initial-value:solid;}@property --tw-leading{syntax:"*";inherits:false;}@property --tw-font-weight{syntax:"*";inherits:false;}@property --tw-tracking{syntax:"*";inherits:false;}@property --tw-ordinal{syntax:"*";inherits:false;}@property --tw-slashed-zero{syntax:"*";inherits:false;}@property --tw-numeric-figure{syntax:"*";inherits:false;}@property --tw-numeric-spacing{syntax:"*";inherits:false;}@property --tw-numeric-fraction{syntax:"*";inherits:false;}@property --tw-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000;}@property --tw-shadow-color{syntax:"*";inherits:false;}@property --tw-shadow-alpha{syntax:"<percentage>";inherits:false;initial-value:100%;}@property --tw-inset-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000;}@property --tw-inset-shadow-color{syntax:"*";inherits:false;}@property --tw-inset-shadow-alpha{syntax:"<percentage>";inherits:false;initial-value:100%;}@property --tw-ring-color{syntax:"*";inherits:false;}@property --tw-ring-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000;}@property --tw-inset-ring-color{syntax:"*";inherits:false;}@property --tw-inset-ring-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000;}@property --tw-ring-inset{syntax:"*";inherits:false;}@property --tw-ring-offset-width{syntax:"<length>";inherits:false;initial-value:0px;}@property --tw-ring-offset-color{syntax:"*";inherits:false;initial-value:#fff;}@property --tw-ring-offset-shadow{syntax:"*";inherits:false;initial-value:0 0 #0000;}@property --tw-outline-style{syntax:"*";inherits:false;initial-value:solid;}@property --tw-blur{syntax:"*";inherits:false;}@property --tw-brightness{syntax:"*";inherits:false;}@property --tw-contrast{syntax:"*";inherits:false;}@property --tw-grayscale{syntax:"*";inherits:false;}@property --tw-hue-rotate{syntax:"*";inherits:false;}@property --tw-invert{syntax:"*";inherits:false;}@property --tw-opacity{syntax:"*";inherits:false;}@property --tw-saturate{syntax:"*";inherits:false;}@property --tw-sepia{syntax:"*";inherits:false;}@property --tw-drop-shadow{syntax:"*";inherits:false;}@property --tw-drop-shadow-color{syntax:"*";inherits:false;}@property --tw-drop-shadow-alpha{syntax:"<percentage>";inherits:false;initial-value:100%;}@property --tw-drop-shadow-size{syntax:"*";inherits:false;}@property --tw-duration{syntax:"*";inherits:false;}@property --tw-ease{syntax:"*";inherits:false;}@property --tw-content{syntax:"*";initial-value:"";inherits:false;}@property --tw-divide-x-reverse{syntax:"*";inherits:false;initial-value:0;}@layer properties{@supports ((-webkit-hyphens: none) and (not (margin-trim: inline))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))){*,:before,:after,::backdrop{--tw-translate-x:0;--tw-translate-y:0;--tw-translate-z:0;--tw-scale-x:1;--tw-scale-y:1;--tw-scale-z:1;--tw-rotate-x:initial;--tw-rotate-y:initial;--tw-rotate-z:initial;--tw-skew-x:initial;--tw-skew-y:initial;--tw-space-y-reverse:0;--tw-space-x-reverse:0;--tw-divide-y-reverse:0;--tw-border-style:solid;--tw-leading:initial;--tw-font-weight:initial;--tw-tracking:initial;--tw-ordinal:initial;--tw-slashed-zero:initial;--tw-numeric-figure:initial;--tw-numeric-spacing:initial;--tw-numeric-fraction:initial;--tw-shadow:0 0 #0000;--tw-shadow-color:initial;--tw-shadow-alpha:100%;--tw-inset-shadow:0 0 #0000;--tw-inset-shadow-color:initial;--tw-inset-shadow-alpha:100%;--tw-ring-color:initial;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-color:initial;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-inset:initial;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-offset-shadow:0 0 #0000;--tw-outline-style:solid;--tw-blur:initial;--tw-brightness:initial;--tw-contrast:initial;--tw-grayscale:initial;--tw-hue-rotate:initial;--tw-invert:initial;--tw-opacity:initial;--tw-saturate:initial;--tw-sepia:initial;--tw-drop-shadow:initial;--tw-drop-shadow-color:initial;--tw-drop-shadow-alpha:100%;--tw-drop-shadow-size:initial;--tw-duration:initial;--tw-ease:initial;--tw-content:"";--tw-divide-x-reverse:0;--tw-animation-delay:0s;--tw-animation-direction:normal;--tw-animation-duration:initial;--tw-animation-fill-mode:none;--tw-animation-iteration-count:1;--tw-enter-blur:0;--tw-enter-opacity:1;--tw-enter-rotate:0;--tw-enter-scale:1;--tw-enter-translate-x:0;--tw-enter-translate-y:0;--tw-exit-blur:0;--tw-exit-opacity:1;--tw-exit-rotate:0;--tw-exit-scale:1;--tw-exit-translate-x:0;--tw-exit-translate-y:0}}}</style><link rel="stylesheet" href="assets/app.css"><style>[_nghost-ng-c563705773]{display:block;min-height:100vh}</style><style>[_nghost-ng-c3358566211]{display:block}</style><style>[_nghost-ng-c1128473215]{display:contents}</style><meta name="robots" content="noindex"><meta name="aeci-build" content="6577c6e07e99506f242b2a24c36c2ebf92c2a521"><style>[_nghost-ng-c3795687747]{display:inline-flex;max-width:100%}</style><link rel="stylesheet" href="assets/mock.css"></head>
+  <body><aside class="mk-note" aria-label="Mock-up note"><span><strong>Mock-up 3i.</strong> Stack page, a product just moved</span><span>Extra screen. Focus follows Revit to Field tools. The row itself says "Moved to Field tools."</span><a href="index.html">All screens</a></aside><!--nghm-->
+    <app-root ng-version="22.2.6" _nghost-ng-c563705773="" ng-server-context="ssr"><div _ngcontent-ng-c563705773="" class="flex min-h-screen flex-col bg-(--surface-base) text-(--text-primary)"><aec-skip-link _ngcontent-ng-c563705773=""><a class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:px-4 focus:rounded-control focus:text-t-16 focus:bg-(--accent-warm) focus:text-(--accent-primary) focus:outline-3 focus:outline-offset-3 focus:outline-(--focus-ring-on-brand) focus:font-semibold" href="#"> Skip to main content </a></aec-skip-link><aec-site-header _ngcontent-ng-c563705773=""><header class="relative bg-(--accent-primary) text-(--text-on-brand) z-40"><div class="flex gap-3 items-center lg:gap-4 lg:px-12 max-w-[1328px] md:gap-8 md:px-8 md:py-4 mx-auto px-6 py-2.5 w-full xl:gap-8"><aec-brand-logo tone="on-dark" class="inline-flex items-center min-h-11"><a routerlink="/" aria-label="AEC Integrations home" class="inline-flex items-center rounded-md focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 h-7 md:h-8" href="#"><img width="196" height="30" alt="AEC Integrations" class="block h-full w-auto" loading="eager" fetchpriority="high" decoding="sync" ng-img="true" src="assets/media/wordmark-on-dark.svg"></a></aec-brand-logo><aec-search-autocomplete inputclass="w-full" inputheightclass="h-11" class="hidden max-w-[460px] min-w-60 flex-1 lg:block"><form role="search" action="/search" method="get" class="relative block" aria-label="Site search"><!----><label class="sr-only" for="header-search">Search</label><!----><input role="combobox" ngcombobox="" name="q" type="search" autocomplete="off" class="[&amp;::-webkit-search-cancel-button]:appearance-none aec-on-brand-edge aec-on-brand-placeholder bg-(--surface-on-brand-wash) border focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 h-11 hover:bg-(--surface-on-brand-wash-hover) pe-20 peer ps-12 px-4 rounded-pill text-(--text-on-brand) text-t-16 transition-colors w-full" id="header-search" placeholder="Search directory" aria-keyshortcuts="Control+/ Meta+/" aria-autocomplete="none" aria-disabled="false" aria-expanded="false" tabindex="0" value=""><span class="pointer-events-none absolute start-4 top-1/2 flex -translate-y-1/2 text-(--text-on-brand-secondary)"><aec-icon name="search" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-5 shrink-0 w-5" aria-hidden="true"><!----><circle _ngcontent-ng-c1128473215="" cx="11" cy="11" r="7"></circle><!----><!----><path _ngcontent-ng-c1128473215="" d="m20 20-4-4"></path><!----><!----><!----><!----></svg></aec-icon></span><kbd aria-hidden="true" class="aec-on-brand-keycap pointer-events-none absolute end-3 top-1/2 w-[3.25rem] -translate-y-1/2 rounded-mark border px-2 py-0.5 text-center font-sans text-t-13 text-(--text-on-brand-secondary) transition-colors peer-hover:text-(--text-on-brand)">Ctrl /</kbd><!----><!----><!----><!----></form><!----><!----><!----></aec-search-autocomplete><nav aria-label="Primary" class="hidden items-center gap-1 lg:ms-auto lg:flex"><aec-browse-menu class="inline-flex items-center"><a routerlink="/products" class="after:block after:content-[attr(data-label)] after:font-semibold after:h-0 after:invisible after:overflow-hidden flex-col focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal hover:bg-(--surface-on-brand-wash) inline-flex items-center px-2.5 py-2.5 relative rounded-control text-(--text-on-brand) text-base transition-colors w-[5rem] whitespace-nowrap" aria-expanded="false" aria-controls="browse-menu-panel" data-label="Browse" href="#">Browse<span aria-hidden="true" data-browse-cue="" class="pointer-events-none absolute inset-x-3.5 -bottom-4 h-[3px] rounded-t-[3px] bg-(--accent-secondary) transition-transform duration-slow ease-standard [scale:0_1]"></span></a><div class="absolute inset-x-0 top-full z-10 rounded-b-card border-x border-b bg-(--surface-base) text-start text-(--text-primary) shadow-menu" id="browse-menu-panel" hidden=""><!----><aec-browse-panel class="mx-auto w-full max-w-[1328px] px-6 md:px-8 lg:px-12 block pt-12 pb-8"><div class="grid grid-cols-5 gap-x-6 xl:gap-x-8"><div class="min-w-0"><p id="browse-col-explore" class="aec-overline mb-4 text-(--text-secondary)"> Explore </p><a href="#" class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline rounded-mark"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal font-serif group-hover:decoration-(--accent-secondary) leading-[1.1] pt-1 text-(--text-primary) text-t-24 tracking-[-0.01em] transition-colors underline underline-offset-4">All products</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 87 products</span><!----></a><p id="browse-col-key" class="aec-overline mt-3 mb-3 border-t pt-4 text-(--text-secondary)"> Key categories </p><ul aria-labelledby="browse-col-key"><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal font-serif group-hover:decoration-(--accent-secondary) leading-[1.1] pt-1 text-(--text-primary) text-t-24 tracking-[-0.01em] transition-colors underline underline-offset-4">Project Management</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal font-serif group-hover:decoration-(--accent-secondary) leading-[1.1] pt-1 text-(--text-primary) text-t-24 tracking-[-0.01em] transition-colors underline underline-offset-4">BIM Authoring</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><!----></ul></div><div class="min-w-0"><p class="aec-overline mb-4 text-(--text-secondary)" id="browse-col-category"> Categories </p><ul aria-labelledby="browse-col-category"><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Zz Fixture Category Alpha</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 8 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Zz Fixture Category Beta</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 4 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Estimating &amp; Takeoff</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 3 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Design &amp; Visualization</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Zz Fixture Category Gamma</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Bid Management</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">BIM Coordination</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><!----></ul><a class="mt-2 inline-flex items-center gap-2 rounded-mark py-2 text-t-16 font-normal text-(--text-secondary) underline underline-offset-4 hover:text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)" href="#">See all categories<aec-icon name="arrow-right" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M5 12h14"></path><!----><!----><!----><path _ngcontent-ng-c1128473215="" d="m13 6 6 6-6 6"></path><!----><!----><!----><!----></svg></aec-icon></a></div><div class="min-w-0"><p class="aec-overline mb-4 text-(--text-secondary)" id="browse-col-phase"> Phases </p><ul aria-labelledby="browse-col-phase"><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Concept &amp; Planning</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 0 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Design</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Pre-Construction</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 5 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Construction</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 3 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Closeout &amp; Operations</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><!----></ul><a class="mt-2 inline-flex items-center gap-2 rounded-mark py-2 text-t-16 font-normal text-(--text-secondary) underline underline-offset-4 hover:text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)" href="#">See all phases<aec-icon name="arrow-right" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M5 12h14"></path><!----><!----><!----><path _ngcontent-ng-c1128473215="" d="m13 6 6 6-6 6"></path><!----><!----><!----><!----></svg></aec-icon></a></div><div class="min-w-0"><p class="aec-overline mb-4 text-(--text-secondary)" id="browse-col-audience"> Audiences </p><ul aria-labelledby="browse-col-audience"><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Estimator</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 4 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">General Contracting</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 4 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Specialty Contracting</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 3 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Architecture</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">BIM Coordinator</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">BIM Manager</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Construction Management</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><!----></ul><a class="mt-2 inline-flex items-center gap-2 rounded-mark py-2 text-t-16 font-normal text-(--text-secondary) underline underline-offset-4 hover:text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)" href="#">See all audiences<aec-icon name="arrow-right" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M5 12h14"></path><!----><!----><!----><path _ngcontent-ng-c1128473215="" d="m13 6 6 6-6 6"></path><!----><!----><!----><!----></svg></aec-icon></a></div><div class="min-w-0"><p class="aec-overline mb-4 text-(--text-secondary)" id="browse-col-trade"> Trades </p><ul aria-labelledby="browse-col-trade"><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Electrical</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 3 products</span></a></li><li><a class="block focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 group no-underline py-2 rounded-mark" href="#"><span class="block decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-normal group-hover:decoration-(--accent-secondary) leading-tight text-(--text-primary) text-t-16 transition-colors underline underline-offset-4">Plumbing</span><span class="block leading-4 mb-3 mt-0.5 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><!----></ul><a class="mt-2 inline-flex items-center gap-2 rounded-mark py-2 text-t-16 font-normal text-(--text-secondary) underline underline-offset-4 hover:text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)" href="#">See all trades<aec-icon name="arrow-right" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M5 12h14"></path><!----><!----><!----><path _ngcontent-ng-c1128473215="" d="m13 6 6 6-6 6"></path><!----><!----><!----><!----></svg></aec-icon></a></div><!----></div><p class="mt-6 border-t pt-4 text-t-13 text-(--text-tertiary)"> Key categories are chosen by AEC Integrations. Other lists show most products first. Phases in project order. </p></aec-browse-panel><!--ngh=d0--></div></aec-browse-menu><a routerlink="/docs/trust/how-ranking-works" ariacurrentwhenactive="page" class="after:block after:content-[attr(data-label)] after:font-semibold after:h-0 after:invisible after:overflow-hidden flex-col focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal hover:bg-(--surface-on-brand-wash) inline-flex items-center px-2.5 py-2.5 rounded-control text-(--text-on-brand) text-base transition-colors w-[7.5rem] whitespace-nowrap" data-label="How we rank" href="#">How we rank</a><a routerlink="/vendor-program" ariacurrentwhenactive="page" class="after:block after:content-[attr(data-label)] after:font-semibold after:h-0 after:invisible after:overflow-hidden flex-col focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal hover:bg-(--surface-on-brand-wash) inline-flex items-center px-2.5 py-2.5 rounded-control text-(--text-on-brand) text-base transition-colors w-[7.125rem] whitespace-nowrap" data-label="For vendors" href="#">For vendors</a></nav><div class="ms-auto hidden items-center gap-3 md:flex lg:ms-0"><!----><!----><aec-user-menu><button aria-haspopup="dialog" brnpopovertrigger="" type="button" aria-label="Account menu" class="aec-on-brand-edge bg-(--surface-on-brand-wash) border cursor-pointer focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 h-11 hover:bg-(--surface-on-brand-wash-hover) inline-flex items-center justify-center relative rounded-full text-(--text-on-brand) transition-colors w-11" aria-describedby="aec-user-menu-pending" id="brn-dialog-trigger-1" aria-expanded="false" data-state="closed" aria-controls="brn-dialog-2"><!----><aec-icon name="user" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-5 shrink-0 w-5" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><!----><!----><!----><!----><circle _ngcontent-ng-c1128473215="" cx="12" cy="7" r="4"></circle><!----><!----><!----></svg></aec-icon><!----><span aria-hidden="true" class="absolute -end-2 -top-2 inline-flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full px-1 text-t-12 font-bold leading-none text-(--surface-base) ring-2 ring-(--text-on-brand) bg-(--color-status-error)">6</span><span id="aec-user-menu-pending" class="sr-only">6 items awaiting action</span><!----></button><brn-popover align="end" class="contents"><!----></brn-popover><!----></aec-user-menu><!----><!----><!----></div><aec-nav-menu class="lg:hidden ms-auto md:ms-0"><button type="button" data-nav-menu-toggle="" class="relative inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-control border aec-on-brand-edge bg-(--surface-on-brand-wash) text-(--text-on-brand) transition-colors hover:bg-(--surface-on-brand-wash-hover) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--focus-ring-on-brand)" aria-label="Menu" aria-expanded="false" aria-controls="nav-menu-panel" aria-describedby="aec-nav-menu-pending"><aec-icon decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-5 shrink-0 w-5" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M4 7h16M4 12h16M4 17h16"></path><!----><!----><!----><!----></svg></aec-icon><span aria-hidden="true" class="absolute -end-1 -top-1 inline-flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full px-1 text-[0.625rem] font-bold leading-none text-(--surface-base) ring-2 ring-(--text-on-brand) bg-(--color-status-error)">6</span><span id="aec-nav-menu-pending" class="sr-only">6 items awaiting action</span><!----></button><div cdkscrollable="" class="absolute inset-x-0 top-full z-10 max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain rounded-b-card border-x border-b bg-(--surface-base) text-start text-(--text-primary) shadow-menu md:max-h-[calc(100dvh-76px)]" id="nav-menu-panel" hidden=""><div class="lg:px-12 max-[20rem]:px-4 max-w-[1328px] md:px-8 mx-auto pb-6 pt-2 px-6 w-full"><nav aria-label="Primary"><!----><aec-nav-menu-panel class="block"><ul><li class="border-b pt-3 pb-4"><a href="#" class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 gap-x-3 group items-baseline justify-between min-h-12 no-underline py-2 rounded-mark text-(--text-primary)"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-serif group-hover:decoration-(--accent-secondary) leading-[1.1] min-w-0 text-t-24 tracking-[-0.01em] transition-colors underline underline-offset-4 wrap-anywhere">All products</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 87 products</span><!----></a><p id="nav-menu-key" class="aec-overline mt-2 mb-1 border-t pt-4 text-(--text-secondary)"> Key categories </p><ul aria-labelledby="nav-menu-key"><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 gap-x-3 group items-baseline justify-between min-h-12 no-underline py-2 rounded-mark text-(--text-primary)" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-serif group-hover:decoration-(--accent-secondary) leading-[1.1] min-w-0 text-t-24 tracking-[-0.01em] transition-colors underline underline-offset-4 wrap-anywhere">Project Management</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 gap-x-3 group items-baseline justify-between min-h-12 no-underline py-2 rounded-mark text-(--text-primary)" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard font-serif group-hover:decoration-(--accent-secondary) leading-[1.1] min-w-0 text-t-24 tracking-[-0.01em] transition-colors underline underline-offset-4 wrap-anywhere">BIM Authoring</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><!----></ul><!----></li><li class="border-b"><button type="button" class="flex focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold font-serif gap-3 group items-center justify-between leading-tight min-h-[58px] no-underline rounded-mark text-(--text-primary) text-start text-t-20 tracking-[-0.01em] w-full" id="nav-menu-btn-category" aria-expanded="false" aria-controls="nav-menu-sec-category"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Categories</span><span data-chevron="" class="inline-flex shrink-0 text-(--text-secondary) transition-transform duration-base ease-standard motion-reduce:transition-none"><aec-icon name="chevron-down" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-5 shrink-0 w-5" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="m6 9 6 6 6-6"></path><!----><!----><!----><!----></svg></aec-icon></span></button><div class="pb-4" id="nav-menu-sec-category" hidden=""><ul aria-labelledby="nav-menu-btn-category"><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Zz Fixture Category Alpha</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 8 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Zz Fixture Category Beta</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 4 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Estimating &amp; Takeoff</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 3 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Design &amp; Visualization</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Zz Fixture Category Gamma</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Bid Management</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">BIM Coordination</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><!----></ul><a class="focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-2 hover:text-(--text-primary) inline-flex items-center min-h-11 mt-2 rounded-mark text-(--text-secondary) text-t-16 underline underline-offset-4" href="#">See all categories<aec-icon name="arrow-right" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M5 12h14"></path><!----><!----><!----><path _ngcontent-ng-c1128473215="" d="m13 6 6 6-6 6"></path><!----><!----><!----><!----></svg></aec-icon></a></div></li><li class="border-b"><button type="button" class="flex focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold font-serif gap-3 group items-center justify-between leading-tight min-h-[58px] no-underline rounded-mark text-(--text-primary) text-start text-t-20 tracking-[-0.01em] w-full" id="nav-menu-btn-phase" aria-expanded="false" aria-controls="nav-menu-sec-phase"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Phases</span><span data-chevron="" class="inline-flex shrink-0 text-(--text-secondary) transition-transform duration-base ease-standard motion-reduce:transition-none"><aec-icon name="chevron-down" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-5 shrink-0 w-5" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="m6 9 6 6 6-6"></path><!----><!----><!----><!----></svg></aec-icon></span></button><div class="pb-4" id="nav-menu-sec-phase" hidden=""><ul aria-labelledby="nav-menu-btn-phase"><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Concept &amp; Planning</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 0 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Design</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 2 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Pre-Construction</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 5 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Construction</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 3 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Closeout &amp; Operations</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><!----></ul><a class="focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-2 hover:text-(--text-primary) inline-flex items-center min-h-11 mt-2 rounded-mark text-(--text-secondary) text-t-16 underline underline-offset-4" href="#">See all phases<aec-icon name="arrow-right" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M5 12h14"></path><!----><!----><!----><path _ngcontent-ng-c1128473215="" d="m13 6 6 6-6 6"></path><!----><!----><!----><!----></svg></aec-icon></a></div></li><li class="border-b"><button type="button" class="flex focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold font-serif gap-3 group items-center justify-between leading-tight min-h-[58px] no-underline rounded-mark text-(--text-primary) text-start text-t-20 tracking-[-0.01em] w-full" id="nav-menu-btn-audience" aria-expanded="false" aria-controls="nav-menu-sec-audience"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Audiences</span><span data-chevron="" class="inline-flex shrink-0 text-(--text-secondary) transition-transform duration-base ease-standard motion-reduce:transition-none"><aec-icon name="chevron-down" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-5 shrink-0 w-5" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="m6 9 6 6 6-6"></path><!----><!----><!----><!----></svg></aec-icon></span></button><div class="pb-4" id="nav-menu-sec-audience" hidden=""><ul aria-labelledby="nav-menu-btn-audience"><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Estimator</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 4 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">General Contracting</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 4 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Specialty Contracting</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 3 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Architecture</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">BIM Coordinator</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">BIM Manager</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Construction Management</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><!----></ul><a class="focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-2 hover:text-(--text-primary) inline-flex items-center min-h-11 mt-2 rounded-mark text-(--text-secondary) text-t-16 underline underline-offset-4" href="#">See all audiences<aec-icon name="arrow-right" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M5 12h14"></path><!----><!----><!----><path _ngcontent-ng-c1128473215="" d="m13 6 6 6-6 6"></path><!----><!----><!----><!----></svg></aec-icon></a></div></li><li class="border-b"><button type="button" class="flex focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold font-serif gap-3 group items-center justify-between leading-tight min-h-[58px] no-underline rounded-mark text-(--text-primary) text-start text-t-20 tracking-[-0.01em] w-full" id="nav-menu-btn-trade" aria-expanded="false" aria-controls="nav-menu-sec-trade"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Trades</span><span data-chevron="" class="inline-flex shrink-0 text-(--text-secondary) transition-transform duration-base ease-standard motion-reduce:transition-none"><aec-icon name="chevron-down" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-5 shrink-0 w-5" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="m6 9 6 6 6-6"></path><!----><!----><!----><!----></svg></aec-icon></span></button><div class="pb-4" id="nav-menu-sec-trade" hidden=""><ul aria-labelledby="nav-menu-btn-trade"><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Electrical</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 3 products</span></a></li><li><a class="flex flex-wrap focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-x-3 group items-baseline justify-between leading-tight min-h-11 no-underline py-3 rounded-mark text-(--text-primary) text-t-16" href="#"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">Plumbing</span><span class="font-normal shrink-0 tabular-nums text-(--text-tertiary) text-t-12"> 1 product</span></a></li><!----></ul><a class="focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal gap-2 hover:text-(--text-primary) inline-flex items-center min-h-11 mt-2 rounded-mark text-(--text-secondary) text-t-16 underline underline-offset-4" href="#">See all trades<aec-icon name="arrow-right" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M5 12h14"></path><!----><!----><!----><path _ngcontent-ng-c1128473215="" d="m13 6 6 6-6 6"></path><!----><!----><!----><!----></svg></aec-icon></a></div></li><!----><li class="border-b"><a href="#" class="flex focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold font-serif gap-3 group items-center justify-between leading-tight min-h-[58px] no-underline rounded-mark text-(--text-primary) text-start text-t-20 tracking-[-0.01em] w-full"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">How we rank</span></a></li><li class="border-b"><a href="#" class="flex focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold font-serif gap-3 group items-center justify-between leading-tight min-h-[58px] no-underline rounded-mark text-(--text-primary) text-start text-t-20 tracking-[-0.01em] w-full"><span class="decoration-[length:1.5px] decoration-transparent duration-base ease-standard group-hover:decoration-(--accent-secondary) min-w-0 transition-colors underline underline-offset-4 wrap-anywhere">For vendors</span></a></li></ul><p class="mt-4 text-t-13 text-(--text-tertiary)"> Key categories are chosen by AEC Integrations. Other lists show most products first. Phases in project order. </p></aec-nav-menu-panel><!--ngh=d1--></nav><!----><div class="mt-6"><!----><aec-nav-menu-account class="flex flex-col gap-3"><aec-account-identity class="block"><div class="flex min-h-10 items-center gap-3 px-3 py-2"><aec-logo-or-initial size="sm" shape="circle" alt="" referrerpolicy="no-referrer" class="inline-flex shrink-0"><!----><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-full text-(--text-primary) text-sm w-8">E</span><!----></aec-logo-or-initial><div class="min-w-0 flex-1"><p class="truncate text-sm font-semibold text-(--text-primary)" title="E2E Test Admin (test@thewbsproject.com)"> E2E Test Admin (test@thewbsproject.com) </p><p class="truncate text-xs text-(--text-secondary)" title="test@thewbsproject.com"> test@thewbsproject.com </p><!----></div></div><p class="px-3 pb-2"><aec-chip density="dense" _nghost-ng-c3795687747=""><!----><!----><!----><span _ngcontent-ng-c3795687747="" class="aec-chip" data-density="dense" data-tone="wash"><!----><!---->Site admin<!----><!----><!----><!----><!----></span><!----></aec-chip></p><!----></aec-account-identity><a aecbutton="" variant="secondary" routerlink="/account" class="w-full aec-btn aec-btn-secondary aria-disabled:opacity-60 aria-disabled:pointer-events-none bg-(--surface-raised) border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 hover:bg-(--surface-sunken) hover:text-(--accent-primary) inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline px-6 py-2 rounded-control text-(--text-primary) text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform]" href="#" data-variant="secondary"><aec-icon name="user" decorative="" _nghost-ng-c1128473215=""><svg _ngcontent-ng-c1128473215="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path _ngcontent-ng-c1128473215="" d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><!----><!----><!----><!----><circle _ngcontent-ng-c1128473215="" cx="12" cy="7" r="4"></circle><!----><!----><!----></svg></aec-icon> Account </a><a routerlink="/admin" class="cursor-pointer flex focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal hover:text-(--accent-primary) items-center min-h-11 rounded-mark text-(--text-primary) text-start text-t-16 w-full" href="#">Admin portal</a><!----><!----><button type="button" class="cursor-pointer flex focus-visible:outline-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 font-normal hover:text-(--accent-primary) items-center min-h-11 rounded-mark text-(--text-primary) text-start text-t-16 w-full"> Sign out </button><!----></aec-nav-menu-account><!----><!----><!----></div></div></div></aec-nav-menu></div></header><!----></aec-site-header><aec-legal-notice-band _ngcontent-ng-c563705773="" _nghost-ng-c3358566211=""><!----></aec-legal-notice-band><aec-waitlist-welcome _ngcontent-ng-c563705773=""><!----></aec-waitlist-welcome><main _ngcontent-ng-c563705773="" id="main" tabindex="-1" class="flex-1 outline-none"><router-outlet _ngcontent-ng-c563705773=""></router-outlet><aec-my-stack-page ng-version="22.2.6"><!----><section aria-labelledby="my-stack-title" data-testid="page-canvas" class="mx-auto w-full max-w-7xl px-6 py-8 text-(--text-primary) md:px-8 md:py-12"><aec-breadcrumb class="block min-w-0"><nav aria-label="Breadcrumb" class="min-w-0"><ol class="m-0 flex min-w-0 list-none items-center gap-2 p-0 text-t-14 flex-wrap"><li class="flex min-w-0 items-center gap-2"><!----><a class="rounded-mark underline-offset-3 hover:underline focus-visible:outline-3 focus-visible:outline-offset-3 break-words hover:text-(--text-primary) min-w-0 text-(--text-secondary)" href="#">Your account</a><!----><!----><!----></li><li class="flex min-w-0 items-center gap-2"><span aria-hidden="true" class="text-(--text-tertiary)">›</span><!----><!----><span aria-current="page" class="break-words min-w-0 text-(--text-primary)">My stack</span><!----><!----></li><!----></ol></nav></aec-breadcrumb><h1 id="my-stack-title" class="mt-4">My stack</h1>
+      <p class="mt-3 max-w-prose text-t-16 leading-relaxed text-(--text-secondary)">The software your firm uses. Only you see this list.</p>
+      <p class="-mt-1"><a class="mk-link mk-linkline text-t-14" href="#">How My stack works</a></p>
+      
+      <div class="aec-card bg-(--surface-base) border max-sm:-mx-6 max-sm:border-0 max-sm:rounded-none max-sm:shadow-none rounded-card shadow-card mt-8 p-6 md:p-8" data-testid="stack-add">
+        <h2>Add a product</h2>
+        <div class="mk-addgrid mt-4"><div><label for="stack-add-product" class="block font-semibold text-(--text-secondary) text-t-13 tracking-[0.01em] mb-1.5">Product</label>
+        <div class="mk-add">
+          <span class="mk-add-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-5 shrink-0 w-5" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg></span>
+          <input id="stack-add-product" type="text" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="stack-add-results" aria-describedby="stack-add-hint" autocomplete="off" spellcheck="false" class="aec-field-control rounded-control border bg-(--surface-base) text-t-16 text-(--text-primary) placeholder:text-(--text-secondary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary) mk-add-input" placeholder="Type a product name" value="">
+          <span id="stack-add-results" hidden=""></span>
+        </div></div>
+        <div><span id="stack-add-group-label" class="block font-semibold text-(--text-secondary) text-t-13 tracking-[0.01em] mb-1.5">Group</span>
+          <button type="button" role="combobox" aria-expanded="false" aria-haspopup="listbox" id="stack-add-group" aria-labelledby="stack-add-group-label stack-add-group" class="aec-field-control mk-groupsel rounded-control border bg-(--surface-base) text-t-16 text-(--text-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"><span>Ungrouped</span><span class="text-(--text-secondary)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></span></button></div>
+        </div>
+        <p id="stack-add-hint" class="mt-2 text-t-13 text-(--text-secondary)">Choosing a product adds it to the group shown. Keep typing to add the next one. Your stack holds up to 200 products.</p>
+      </div>
+      <div class="mt-10 space-y-10 lg:grid lg:grid-cols-12 lg:gap-x-12 lg:space-y-0">
+        <div class="min-w-0 space-y-10 lg:col-span-8">
+      <div class="aec-card bg-(--surface-base) border max-sm:-mx-6 max-sm:border-0 max-sm:rounded-none max-sm:shadow-none rounded-card shadow-card p-6 md:p-8" data-testid="stack-list">
+        <div class="mk-listhead">
+          <div class="mk-listhead-title"><h2 id="stack-list-heading">Your list</h2><p data-testid="stack-count" class="text-sm text-(--text-secondary)">27 of 200 products</p></div>
+          <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] aec-btn-secondary bg-(--surface-raised) hover:bg-(--surface-sunken) hover:text-(--accent-primary) px-4 text-(--text-primary)" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg><span>New group</span></button>
+        </div>
+        
+        <section data-testid="stack-group" class="mt-5 border-t border-(--border-default) pt-3" aria-labelledby="stack-group-0">
+            <div class="mk-grouphead"><div class="mk-grouphead-title"><h3 id="stack-group-0" class="min-w-0 break-words">Preconstruction</h3><span class="mk-count">8 products</span></div>
+            
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for the Preconstruction group" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span></div>
+            <ul class="divide-y divide-(--border-default)"><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">A</span><span class="mk-rowtext"><span class="mk-name">AutoCAD</span><span class="mk-vendor">Autodesk</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for AutoCAD" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">B</span><span class="mk-rowtext"><span class="mk-name">Bluebeam Revu</span><span class="mk-vendor">Bluebeam</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Bluebeam Revu" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">C</span><span class="mk-rowtext"><span class="mk-name">ConEst IntelliBid</span><span class="mk-vendor">ConEst Software Systems</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for ConEst IntelliBid" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">D</span><span class="mk-rowtext"><span class="mk-name">Dynamo for Revit</span><span class="mk-vendor">Autodesk</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Dynamo for Revit" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">M</span><span class="mk-rowtext"><span class="mk-name">McCormick Estimating</span><span class="mk-vendor">McCormick Systems</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for McCormick Estimating" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">N</span><span class="mk-rowtext"><span class="mk-name">Navisworks</span><span class="mk-vendor">Autodesk</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Navisworks" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">P</span><span class="mk-rowtext"><span class="mk-name">pyRevit</span><span class="mk-vendor">Independent</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for pyRevit" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">T</span><span class="mk-rowtext"><span class="mk-name">Trimble Accubid Classic</span><span class="mk-vendor">Trimble</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Trimble Accubid Classic" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li></ul>
+          </section><section data-testid="stack-group" class="mt-5 border-t border-(--border-default) pt-3" aria-labelledby="stack-group-1">
+            <div class="mk-grouphead"><div class="mk-grouphead-title"><h3 id="stack-group-1" class="min-w-0 break-words">Field tools</h3><span class="mk-count">9 products</span></div>
+            
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for the Field tools group" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span></div>
+            <ul class="divide-y divide-(--border-default)"><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">A</span><span class="mk-rowtext"><span class="mk-name">Autodesk Build</span><span class="mk-vendor">Autodesk</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Autodesk Build" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">B</span><span class="mk-rowtext"><span class="mk-name">BIM 360</span><span class="mk-vendor">Autodesk</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for BIM 360" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">F</span><span class="mk-rowtext"><span class="mk-name">Fieldwire</span><span class="mk-vendor">Hilti</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Fieldwire" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">O</span><span class="mk-rowtext"><span class="mk-name">OpenSpace</span><span class="mk-vendor">OpenSpace</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for OpenSpace" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">P</span><span class="mk-rowtext"><span class="mk-name">PlanGrid</span><span class="mk-vendor">Autodesk</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for PlanGrid" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">P</span><span class="mk-rowtext"><span class="mk-name">Procore</span><span class="mk-vendor">Procore Technologies</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Procore" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">R</span><span class="mk-rowtext"><span class="mk-name">Raken</span><span class="mk-vendor">Raken</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Raken" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row mk-row-p2" data-testid="stack-item" id="focus">
+      <a class="mk-rowlink" href="#" autofocus=""><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">R</span><span class="mk-rowtext"><span class="mk-name">Revit</span><span class="mk-vendor">Autodesk</span><span class="mk-payoff mk-payoff-inline mk-moved" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"></path></svg><span>Moved to Field tools.</span></span></span></a>
+      <span class="mk-payoff mk-payoff-side mk-moved" role="status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"></path></svg><span>Moved to Field tools.</span></span>
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Revit" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">T</span><span class="mk-rowtext"><span class="mk-name">Trimble Connect</span><span class="mk-vendor">Trimble</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Trimble Connect" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li></ul>
+          </section><section data-testid="stack-group" class="mt-5 border-t border-(--border-default) pt-3" aria-labelledby="stack-group-2">
+            <div class="mk-grouphead"><div class="mk-grouphead-title"><h3 id="stack-group-2" class="min-w-0 break-words">Ungrouped</h3><span class="mk-count">10 products</span></div>
+            </div>
+            <ul class="divide-y divide-(--border-default)"><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">A</span><span class="mk-rowtext"><span class="mk-name">Agave</span><span class="mk-vendor">Agave</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Agave" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">M</span><span class="mk-rowtext"><span class="mk-name">Microsoft Project</span><span class="mk-vendor">Microsoft</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Microsoft Project" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">M</span><span class="mk-rowtext"><span class="mk-name">MindCloud</span><span class="mk-vendor">MindCloud</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for MindCloud" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">N</span><span class="mk-rowtext"><span class="mk-name">Newforma Konekt</span><span class="mk-vendor">Newforma</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Newforma Konekt" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">Q</span><span class="mk-rowtext"><span class="mk-name">QuickBooks Online</span><span class="mk-vendor">Intuit</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for QuickBooks Online" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">S</span><span class="mk-rowtext"><span class="mk-name">Sage 300 CRE</span><span class="mk-vendor">Sage</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Sage 300 CRE" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">S</span><span class="mk-rowtext"><span class="mk-name">Sage Intacct</span><span class="mk-vendor">Sage</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Sage Intacct" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">S</span><span class="mk-rowtext"><span class="mk-name">Solibri</span><span class="mk-vendor">Nemetschek</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Solibri" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">T</span><span class="mk-rowtext"><span class="mk-name">Tekla Structures</span><span class="mk-vendor">Trimble</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Tekla Structures" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li><li class="mk-row" data-testid="stack-item">
+      <a class="mk-rowlink" href="#"><span aria-hidden="true" class="bg-(--surface-raised) border flex font-body font-semibold h-8 items-center justify-center rounded-mark text-(--text-primary) text-sm w-8 shrink-0">V</span><span class="mk-rowtext"><span class="mk-name">Viewpoint Vista</span><span class="mk-vendor">Trimble</span></span></a>
+      
+      
+      
+    <span class="mk-menuwrap">
+      <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] bg-transparent hover:text-(--accent-primary) text-(--text-primary) mk-iconbtn gap-1 aria-expanded:bg-(--surface-sunken)" aria-label="Actions for Viewpoint Vista" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" class="h-4 shrink-0 w-4" aria-hidden="true"><circle cx="12" cy="5" r="0.875"></circle><circle cx="12" cy="12" r="0.875"></circle><circle cx="12" cy="19" r="0.875"></circle></svg></button>
+      
+    </span>
+    </li></ul>
+          </section>
+      </div></div>
+        <div class="min-w-0 space-y-10 lg:col-span-4">
+      <div class="aec-card bg-(--surface-base) border max-sm:-mx-6 max-sm:border-0 max-sm:rounded-none max-sm:shadow-none rounded-card shadow-card p-6" data-testid="stack-privacy">
+        <h2>Privacy</h2>
+        <p class="mt-2 text-sm leading-relaxed text-(--text-secondary)">Only you see your stack.</p>
+        <div class="mt-4 border-t border-(--border-default) pt-4">
+    <div data-testid="stack-totals">
+      
+      <div class="mk-totalsrow">
+        <p class="mk-totals-state" role="status">Your stack counts toward vendor totals.</p>
+        <button type="button" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] aec-btn-secondary bg-(--surface-raised) hover:bg-(--surface-sunken) hover:text-(--accent-primary) px-4 text-(--text-primary)" aria-describedby="stack-totals-help">Leave me out</button>
+      </div>
+      <p id="stack-totals-help" class="mt-2 text-sm leading-relaxed text-(--text-secondary)">Vendors on a paid plan may see roughly how many accounts list each of their products. They never see who. This applies from the next monthly total.</p>
+    </div></div>
+        <p class="mt-2"><a class="mk-link text-sm inline-flex min-h-11 items-center" href="#">Privacy details</a></p>
+      </div>
+      <div class="aec-card bg-(--surface-base) border max-sm:-mx-6 max-sm:border-0 max-sm:rounded-none max-sm:shadow-none rounded-card shadow-card p-6" data-testid="stack-download">
+        <h2>Download my stack</h2>
+        <p class="mt-2 text-sm leading-relaxed text-(--text-secondary)">A file of every product on your list, with its group and the date you added it.</p>
+        <div class="mt-4 flex flex-wrap gap-3"><a href="#" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] aec-btn-secondary bg-(--surface-raised) hover:bg-(--surface-sunken) hover:text-(--accent-primary) px-4 text-(--text-primary)">Download CSV</a><a href="#" class="aec-btn aria-disabled:opacity-60 aria-disabled:pointer-events-none border disabled:opacity-60 disabled:pointer-events-none duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 font-semibold gap-2 inline-flex items-center justify-center min-h-11 motion-safe:active:scale-98 motion-safe:active:translate-y-px no-underline py-2 rounded-control text-center text-t-14 transition-[color,background-color,border-color,outline-color,translate,scale,transform] aec-btn-secondary bg-(--surface-raised) hover:bg-(--surface-sunken) hover:text-(--accent-primary) px-4 text-(--text-primary)">Download JSON</a></div>
+      </div></div>
+      </div>
+      <div class="mk-pagefoot"><button type="button" class="mk-quiet" aria-haspopup="dialog">Delete my stack</button><span>Deletes every product and group on your list. Your account stays.</span></div></section><!----></aec-my-stack-page><!----></main><aec-site-footer _ngcontent-ng-c563705773=""><footer class="bg-(--surface-footer) text-(--text-on-brand)"><div class="flex flex-col gap-12 lg:flex-row lg:gap-16 lg:justify-between lg:px-12 max-w-[1328px] md:px-8 mx-auto pb-12 pt-16 px-6 w-full"><div class="lg:max-w-xs"><aec-brand-logo tone="on-dark" class="inline-flex items-center"><a routerlink="/" aria-label="AEC Integrations home" class="inline-flex items-center rounded-md focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3" style="height: 28px;" href="#"><img width="196" height="30" alt="AEC Integrations" class="block h-full w-auto" loading="lazy" fetchpriority="auto" decoding="auto" ng-img="true" src="assets/media/wordmark-on-dark.svg"></a></aec-brand-logo><p class="mt-3 max-w-xs text-sm text-(--text-on-footer-secondary)"> The independent directory of AEC software integrations. </p></div><div class="grid shrink-0 grid-cols-2 gap-x-10 gap-y-8 md:grid-cols-[repeat(4,auto)]"><nav aria-label="Directory"><p class="aec-overline mb-4 text-(--text-on-footer-secondary)"> Directory </p><ul class="space-y-3"><li><a routerlink="/" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#"> Home </a></li><li><a routerlink="/products" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#"> Products </a></li><li><a routerlink="/categories" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Categories<!----></a></li><li><a routerlink="/audiences" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Audiences<!----></a></li><li><a routerlink="/trades" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Trades<!----></a></li><li><a routerlink="/phases" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Phases<!----></a></li></ul></nav><nav aria-label="Help"><p class="aec-overline mb-4 text-(--text-on-footer-secondary)">Help<!----></p><ul class="space-y-3"><li><a routerlink="/docs" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Help center<!----></a></li><li><a routerlink="/docs/getting-started" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Getting started<!----></a></li><li><a routerlink="/docs/trust/how-ranking-works" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">How ranking works<!----></a></li><li><a routerlink="/docs/vendors/overview" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Vendor guide<!----></a></li></ul></nav><nav aria-label="Legal"><p class="aec-overline mb-4 text-(--text-on-footer-secondary)">Legal<!----></p><ul class="space-y-3"><li><a routerlink="/legal/terms" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Terms<!----></a></li><li><a routerlink="/legal/privacy" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Privacy<!----></a></li><li><a routerlink="/legal/review-guidelines" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Review guidelines<!----></a></li><li><a routerlink="/legal/listing-accuracy" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Listing accuracy<!----></a></li><li><a routerlink="/legal/vendor-terms" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Vendor terms<!----></a></li><li><a routerlink="/legal/managed-plan-agreement" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Managed plan agreement<!----></a></li><!----><li><a routerlink="/legal" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">All legal documents<!----></a></li><li><a href="#" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]">Third-party notices</a></li></ul></nav><nav aria-label="Company"><p class="aec-overline mb-4 text-(--text-on-footer-secondary)"> Company </p><ul class="space-y-3"><li><a routerlink="/about" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">About<!----></a></li><li><a routerlink="/methodology" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Methodology<!----></a></li><li><a routerlink="/vendor-program" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">For vendors<!----></a></li><li><a routerlink="/contact" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Contact<!----></a></li><li><a routerlink="/updates" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Updates<!----></a></li><li><a routerlink="/roadmap" class="focus-visible:outline-(--focus-ring-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 hover:underline inline-block leading-6 rounded-mark text-(--text-on-brand) text-base underline-offset-[3px]" href="#">Roadmap<!----></a></li></ul></nav></div></div><div class="aec-on-brand-rule border-t"><p class="lg:px-12 max-w-[1328px] md:px-8 mx-auto pb-8 pt-6 px-6 text-(--text-on-brand) text-sm w-full">© 2026 AEC Integrations.</p></div></footer></aec-site-footer><aec-consent-banner _ngcontent-ng-c563705773=""><!----></aec-consent-banner><aec-update-banner _ngcontent-ng-c563705773=""><div class="sr-only"><div role="status" aria-live="polite" data-testid="app-update-status"><!----></div></div></aec-update-banner></div></app-root>
+  
+
+
+
+
+
+
+
+
+
+
+
+
+</body></html>

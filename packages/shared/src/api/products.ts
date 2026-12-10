@@ -48,13 +48,19 @@ export type ProductRole = z.infer<typeof ProductRoleSchema>;
  * warn buyers about. A bookmarked `?sort=integrations` must never become a 400,
  * so the retired value is mapped to the default before the enum sees it. Any
  * OTHER unknown value still fails validation, as before.
+ *
+ * `name_prefix` (AECI-2501) is for a type-ahead picker, never a browse page: with a
+ * `search`, names that START with the text come first, then names that only contain
+ * it, each A to Z by `name` (case-insensitive) then `id`. Without a `search` it is
+ * `name`. The browse pages do not offer it (`PRODUCT_SORT_KEYS`), and no other picker
+ * asks for it, so their order is unchanged.
  */
 export const RETIRED_PRODUCT_SORTS: readonly string[] = ['integrations'];
 
 export const ProductSortSchema = z.preprocess(
   (value) =>
     typeof value === 'string' && RETIRED_PRODUCT_SORTS.includes(value) ? undefined : value,
-  z.enum(['created', 'name', 'updated', 'rating', 'reviews']).default('created'),
+  z.enum(['created', 'name', 'updated', 'rating', 'reviews', 'name_prefix']).default('created'),
 );
 
 export type ProductSort = z.infer<typeof ProductSortSchema>;

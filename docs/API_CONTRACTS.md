@@ -397,6 +397,7 @@ Machine-readable codes are stable identifiers. Messages are localized.
 | `CLAIM_OFFER_OPTED_OUT` | 409 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428, 2026-12-07) when the address is in an opt-out store. `details.sources` is a subset of `opt_out_list`, `mailing_list`, `marketing_muted`, `complaint`. Overridable only with basis `contacted` and an `opt_out_override_note`. Nothing was written |
 | `CLAIM_OFFER_PARENT_UNACKNOWLEDGED` | 422 | `POST /api/admin/vendors/:id/claim-offers` (AECI-2428) when the vendor records a parent company or is a subsidiary and the body has no `parent_ack: true`. `details.field` is `parent_ack`. Nothing was written |
 | `STACK_LIMIT` | 422 | A My stack write that would take the account past 200 items or 20 groups (AECI-2216, `MY_STACK_SPEC.md` §3): `POST /api/account/stack/items` and `POST /api/account/stack/groups` (§6.8a). `details` is `{ limit: 'items' \| 'groups', max }`. A batch sentinel holds the cap against two racing writes. Nothing was written |
+| `STACK_GROUP_DUPLICATE` | 409 | `POST /api/account/stack/groups` or `PATCH /api/account/stack/groups/:groupId` names a label another of the caller's groups already has, compared trimmed and ignoring case (AECI-2501, `MY_STACK_SPEC.md` §6). `error.field` is `label`. The response carries no label. Checked before the cap. A batch sentinel holds it against two racing writes. Nothing was written |
 | `BAN_REJECT_TOO_MANY` | 422 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` when the person has more than `BAN_REJECT_MAX_ITEMS` (100) pending reviews, review updates and replies in total (AECI-1949). `details` is `{ reviews, review_updates, review_responses, max }`. Nothing was written, the ban included. Reject some from the queues filtered to the person, then ban again. Also `POST /api/admin/vendors/:id/suspension/terminate` when the vendor has more than 100 pending review replies (AECI-2231). `details` is `{ review_responses, max }`. Nothing was written. Reject some from Review replies, then terminate again |
 | `AUTHOR_BANNED` | 409 | An approve on `PATCH /api/admin/reviews/:id`, `PATCH /api/admin/review-updates/:id` or `PATCH /api/admin/review-responses/:id` whose author is banned (`profiles.banned_at` set). The author is the review's reviewer, the update's review's reviewer, or the reply's `author_profile_id`. Also when the ban committed between the handler's read and its batch, which a sentinel then rolled back. Nothing is written. Reject and remove are not refused. Reject the item, or unban the author first (AECI-2232, `ADMIN_PANEL_SPEC.md` §5.21) |
 | `BAN_PENDING_CHANGED` | 409 | `PATCH /api/admin/reviewers/:id` `ban` with `reject_pending: true` whose batch lost a race: one of the person's pending items was decided, edited or added between the read and the batch (AECI-1949). Nothing was written, the ban included. Reload the counts and confirm again. Also `POST /api/admin/vendors/:id/suspension/terminate` when one of the vendor's pending review replies was decided or added between the read and the batch (AECI-2231). Nothing was written. Reload and terminate again |
@@ -885,6 +886,8 @@ The signed-in "Works with my stack" filter, `GET /api/account/stack/products` (�
 The **four** taxonomy dimensions (`category_id` / `audience_id` / `phase_id` / `trade_id`) accept a **comma-separated UUID list** for multi-select faceting (AECI-223) — **OR within a dimension, AND across dimensions** — decoded to `string[]` by `uuidList`. The param names are unchanged, so a single id (a detail-page taxonomy chip link, or the browse-page facet sidebar's locked `{kind}_id`) is just a one-element list. `vendor_id` stays a single UUID (a non-faceted scope).
 
 **Connector type (AECI-1662).** `connector_kind` takes a **comma-separated list** of stored kinds (`integration_platform`, `sync_service`), parsed by `connectorKindList` in `packages/shared/src/api/connector-kind-schema.ts`. **OR within the list**, AND with every other filter. A product matches when its role is `connector` or `hybrid` and its stored kind is in the list, which is exactly what `connectorKindFor` reads, so an `application` holding a stale kind never matches. Values are trimmed, deduped and read in vocabulary order. An empty list or an unknown value is `400 VALIDATION_FAILED` with `error.field = 'connector_kind'`, as a bad UUID is on the taxonomy lists. It filters and never sorts: the sort, `textAsc` collation and the `id ASC` tiebreak are unchanged. It is a read, so it is never rate-limited (ADR 0026). `product_role` stays, unused by the web.
+
+**Name-prefix order for a picker (AECI-2501).** `sort=name_prefix` is for a type-ahead picker, not a browse page. With `search`, names that **start** with the text come first, then names that only contain it. Each part is A to Z by `textAsc(name)`, then `id ASC`. The prefix test is `name LIKE '<text>%' ESCAPE '\'`, which folds ASCII case as `NOCASE` does, with the text escaped so a typed `%` or `_` is literal. It matches the same `search` string the filter matched. Without `search` it is exactly `name`. Only the My stack add box asks for it (`AccountApi.searchProducts`). The portal and admin pickers keep `sort=name`, and the browse pages do not offer it (`PRODUCT_SORT_KEYS`), so a page URL carrying it renders the default order. The default sort is unchanged.
 
 **Slug filters (AECI-1508).** `category_slug` / `audience_slug` / `phase_slug` / `trade_slug` filter one dimension by a single term **slug** (`z.string().min(1).max(200)`, no list). They exist for the taxonomy browse grid's lock: the slug is in the page URL, so the SSR resolver fetches the grid in parallel with `GET /api/{kind}s/:slug` instead of waiting for the term's id. A slug is its own clause, so it ANDs with a `{kind}_id` list on the same dimension. An unknown slug returns an empty page (`total: 0`), never a 404. Sort, `textAsc` collation and the `id ASC` tiebreak are the same as for the id filters. The facet sidebar still locks by `{kind}_id`.
 
@@ -2289,6 +2292,7 @@ export const StackProductSchema = z.object({
   name: z.string(),
   slug: z.string().nullable(),     // null when not listed: no link
   logo_url: z.string().nullable(), // null when not listed
+  vendor_name: z.string().nullable().optional(), // AECI-2501: the primary vendor's company name
   listed: z.boolean(),             // false: "No longer listed" (hidden or not promoted)
 });
 export const StackItemSchema = z.object({
@@ -2307,7 +2311,20 @@ export const MyStackResponseSchema = z.object({
 ```
 
 A group label is trimmed, then 1 to 40 characters counted in code points, with no control
-characters (`StackGroupLabelSchema`). Labels may repeat.
+characters (`StackGroupLabelSchema`). Two groups of one account may not share a label,
+compared trimmed and ignoring case (`sameStackGroupLabel`, which is `compareText`): a create or
+rename that would do so is `409 STACK_GROUP_DUPLICATE` (AECI-2501). The route checks its own read
+first, with that full rule. A sentinel in the write's batch then counts the account's groups with
+the label under `COLLATE NOCASE` and aborts above one, so two racing creates cannot both land.
+The sentinel and the cap sentinel raise the same error, so a create that aborts re-reads to answer
+the right code. A rename to the group's own label in another case is allowed. Labels created
+before AECI-2501 may already repeat. Nothing merges them.
+
+`vendor_name` (AECI-2501) is the company name of the product's primary vendor, picked as the
+product list card picks it: an `is_primary` link first, then the lowest vendor id. A correlated
+subquery in the read's own batch statement, so it adds no round trip. `null` for a product that
+is not listed, has no vendor on record, or whose company is hidden. Optional, so a page reading an
+older API shows no vendor line. The download does not carry it.
 
 | Route | Body | Success | Notes |
 | --- | --- | --- | --- |
@@ -2320,17 +2337,18 @@ characters (`StackGroupLabelSchema`). Labels may repeat.
 | `POST /api/account/stack/items` | `{ product_id, group_id? }` | 201, or 200 when already saved there | The product must be listed, else `400 VALIDATION_FAILED` (`field: 'product_id'`). A `group_id` that is not the caller's is `400 VALIDATION_FAILED` (`field: 'group_id'`). A product may sit in several groups and once in "no group". Past 200 items: `422 STACK_LIMIT`. |
 | `PATCH /api/account/stack/items/:itemId` | `{ group_id }` (`null` is "no group") | 200 | Moves the item. When the target already holds the product, the moved row is dropped. A move to the item's own group writes nothing. |
 | `DELETE /api/account/stack/items/:itemId` | none | 200 | Deletes the row at once. |
-| `POST /api/account/stack/groups` | `{ label }` | 201 | Adds a group at the end. Past 20 groups: `422 STACK_LIMIT`. |
+| `POST /api/account/stack/groups` | `{ label }` | 201 | Adds a group at the end. A label the account already uses, ignoring case: `409 STACK_GROUP_DUPLICATE`. Past 20 groups: `422 STACK_LIMIT`. |
 | `PUT /api/account/stack/groups/order` | `{ group_ids }` | 200 | Every group id the account holds, once each, in the new order. Anything else is `400 VALIDATION_FAILED` (`field: 'group_ids'`). Positions become 0, 1, 2 and so on. |
-| `PATCH /api/account/stack/groups/:groupId` | `{ label }` | 200 | Renames. The same label writes nothing. |
+| `PATCH /api/account/stack/groups/:groupId` | `{ label }` | 200 | Renames. The same label writes nothing. Another group's label, ignoring case: `409 STACK_GROUP_DUPLICATE`. The group's own label in another case is a rename. |
 | `DELETE /api/account/stack/groups/:groupId` | none | 200 | Deletes the group. Its products are kept and move to "no group". A product already in "no group" is not doubled. |
 | `POST /api/account/stack/notice-seen` | none | 200 | Stamps `profiles.stack_notice_seen_at` the first time (§6). A later call writes nothing. |
-| `PATCH /api/account/stack/settings` | `{ excluded_from_totals }` | 200 | The "Leave my stack out of vendor totals" switch (§6). It takes effect at the next monthly snapshot. |
+| `PATCH /api/account/stack/settings` | `{ excluded_from_totals }` | 200 | The vendor-totals control, "Leave me out" and "Count me in" (§6, AECI-2501). It takes effect at the next monthly snapshot. |
 
 Errors on every route: `UNAUTHENTICATED` (401), `FORBIDDEN` (403, a banned account),
 `NOT_FOUND` (404, the switch is off, the path id is not the caller's, or a group the write named was deleted while it ran). An unexpected failure is a 500 whose logged message keeps no query params, so no log line holds a product id or a label (`MY_STACK_SPEC.md` §4.6). On the export, the
 matches and the filter also `VALIDATION_FAILED` (400) for a bad query. On writes also
-`MALFORMED_REQUEST` (400), `VALIDATION_FAILED` (400), `STACK_LIMIT` (422) where noted, and
+`MALFORMED_REQUEST` (400), `VALIDATION_FAILED` (400), `STACK_GROUP_DUPLICATE` (409) and
+`STACK_LIMIT` (422) where noted, and
 `RATE_LIMITED` (429, the `write` burst bucket).
 
 **Matches and the filter (AECI-2217).** Both read the caller's stack on an uncached,

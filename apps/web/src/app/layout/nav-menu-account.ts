@@ -1,6 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
+import { MY_STACK_ON } from '../account/stack/my-stack-flag';
 import { AdminStatus } from '../admin/admin-status';
 import { Analytics } from '../analytics/analytics';
 import { AuthService } from '../auth/auth.service';
@@ -50,6 +51,16 @@ const DOOR =
       Account
     </a>
 
+    <!-- AECI-2501: My stack, only while the tier's switch is on (MY_STACK_ON). -->
+    @if (myStackOn) {
+      <a
+        routerLink="/account/stack"
+        [class]="doorClass"
+        data-testid="nav-menu-my-stack"
+        i18n="@@app.header.myStack"
+        >My stack</a
+      >
+    }
     @if (adminStatus.isAdmin()) {
       <a routerLink="/admin" [class]="doorClass" i18n="@@app.header.adminPortal">Admin portal</a>
     }
@@ -68,6 +79,8 @@ const DOOR =
   `,
 })
 export class NavMenuAccount {
+  /** The tier's My stack switch (AECI-2474), read from the page, never the API. */
+  protected readonly myStackOn = inject(MY_STACK_ON);
   protected readonly adminStatus = inject(AdminStatus);
   protected readonly vendorStatus = inject(VendorStatus);
   private readonly auth = inject(AuthService);

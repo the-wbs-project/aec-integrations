@@ -55,6 +55,7 @@ import { Component, computed, inject, linkedSignal, signal } from '@angular/core
 import { RouterLink } from '@angular/router';
 import { BrnPopover, BrnPopoverContent, BrnPopoverTrigger } from '@spartan-ng/brain/popover';
 
+import { MY_STACK_ON } from '../account/stack/my-stack-flag';
 import { AdminStatus } from '../admin/admin-status';
 import { AdminSummaryStore } from '../admin/admin-summary.store';
 import { Analytics } from '../analytics/analytics';
@@ -160,6 +161,19 @@ import { AecIcon } from '../shared/icon/icon';
             >
               Account
             </a>
+            <!-- AECI-2501: My stack, only while the tier's switch is on (MY_STACK_ON).
+                 This menu is a lazy chunk, so the flag stays out of the initial bundle. -->
+            @if (myStackOn) {
+              <a
+                routerLink="/account/stack"
+                (click)="menu.close()"
+                class="block rounded-mark px-3 py-2 text-sm font-normal text-(--text-primary) hover:bg-(--surface-sunken) hover:text-(--accent-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)"
+                data-testid="user-menu-my-stack"
+                i18n="@@app.header.myStack"
+              >
+                My stack
+              </a>
+            }
             @if (adminStatus.isAdmin()) {
               <a
                 routerLink="/admin"
@@ -206,6 +220,8 @@ import { AecIcon } from '../shared/icon/icon';
   `,
 })
 export class UserMenu {
+  /** The tier's My stack switch (AECI-2474), read from the page, never the API. */
+  protected readonly myStackOn = inject(MY_STACK_ON);
   protected readonly adminStatus = inject(AdminStatus);
   protected readonly vendorStatus = inject(VendorStatus);
   private readonly session = inject(SessionStatus);

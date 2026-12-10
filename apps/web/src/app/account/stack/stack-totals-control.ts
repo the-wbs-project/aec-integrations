@@ -1,0 +1,169 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  linkedSignal,
+  signal,
+} from '@angular/core';
+
+import { Analytics } from '../../analytics/analytics';
+import { AecButton } from '../../shared/button/button';
+import { AccountApi } from '../account-api';
+import { MyStackStore } from './my-stack-store';
+
+/** Gives each copy of the control its own element ids: it renders in several places. */
+let nextId = 0;
+
+/**
+ * `aec-stack-totals-control`: whether the reader's stack counts toward vendor totals
+ * (AECI-2501, `docs/MY_STACK_SPEC.md` §6, ruling 37, mock-up 6a).
+ *
+ * A sentence that says the state and one button that changes it. Chris ruled on
+ * 2026-12-10 that it is not a switch: a switch that was off but meant "counted" read as
+ * opt-in. Counted is the default: "Your stack counts toward vendor totals." with "Leave
+ * me out". Left out: "Your stack is left out of vendor totals." with "Count me in".
+ *
+ * One component for every place the setting shows: the "My stack" card on `/account`,
+ * the first-save notice and the stack page's privacy card. Every copy reads the setting
+ * from `MyStackStore` and writes it through the store, so they never disagree.
+ *
+ * ── SAVING ─────────────────────────────────────────────────────────────────
+ * The sentence and the button change the moment the button is pressed. The save runs
+ * through `PATCH /api/account/stack/settings`. On a failure the state goes back and an
+ * error says nothing changed. A second press while a save runs does nothing.
+ *
+ * ── ACCESSIBILITY ──────────────────────────────────────────────────────────
+ * The state sentence and the help text describe the button (`aria-describedby`), so a
+ * screen reader on "Leave me out" also hears what is true now. The button keeps focus
+ * and stays enabled while saving (`aria-disabled`), so focus never drops to the page.
+ * One visible status line, a polite live region, says "Saving…" and then what was
+ * saved. A failure is a separate `role="alert"`.
+ *
+ * Renders nothing until the store has the list, so it adds nothing to a server render.
+ */
+@Component({
+  selector: 'aec-stack-totals-control',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [AecButton],
+  host: { class: 'block' },
+  template: `
+    @if (ready()) {
+      <div data-testid="stack-totals">
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <p
+            [id]="stateId"
+            class="min-w-0 flex-[1_1_12rem] text-t-16 leading-snug font-semibold text-(--text-primary) max-sm:basis-full"
+            data-testid="stack-totals-state"
+          >
+            @if (excluded()) {
+              <ng-container i18n="@@myStack.totals.stateOut"
+                >Your stack is left out of vendor totals.</ng-container
+              >
+            } @else {
+              <ng-container i18n="@@myStack.totals.stateIn"
+                >Your stack counts toward vendor totals.</ng-container
+              >
+            }
+          </p>
+          <button
+            aecButton
+            variant="secondary"
+            type="button"
+            class="shrink-0"
+            [attr.aria-describedby]="stateId + ' ' + helpId"
+            [attr.aria-disabled]="saving() ? 'true' : null"
+            (click)="toggle()"
+            data-testid="stack-totals-button"
+          >
+            @if (excluded()) {
+              <ng-container i18n="@@myStack.totals.countMeIn">Count me in</ng-container>
+            } @else {
+              <ng-container i18n="@@myStack.totals.leaveMeOut">Leave me out</ng-container>
+            }
+          </button>
+        </div>
+        <p
+          [id]="helpId"
+          class="mt-2 max-w-prose text-sm leading-relaxed text-(--text-secondary)"
+          i18n="@@myStack.totals.help"
+        >
+          Vendors on a paid plan may see roughly how many accounts list each of their products. They
+          never see who. This applies from the next monthly total.
+        </p>
+        <!-- Always in the DOM, so a screen reader is watching it before the first
+             press. Empty, it has no height. -->
+        <p
+          class="text-sm font-semibold text-(--text-primary)"
+          [class.mt-2]="status() !== ''"
+          role="status"
+          aria-live="polite"
+          data-testid="stack-totals-status"
+        >
+          {{ status() }}
+        </p>
+        @if (failed()) {
+          <p
+            class="mt-2 text-sm font-semibold text-(--status-error)"
+            role="alert"
+            data-testid="stack-totals-error"
+            i18n="@@myStack.totals.failed"
+          >
+            Could not save. Your setting has not changed. Try again.
+          </p>
+        }
+      </div>
+    }
+  `,
+})
+export class StackTotalsControl {
+  private readonly store = inject(MyStackStore);
+  private readonly api = inject(AccountApi);
+  private readonly analytics = inject(Analytics);
+
+  private readonly uid = nextId++;
+  protected readonly stateId = `aec-stack-totals-state-${this.uid}`;
+  protected readonly helpId = `aec-stack-totals-help-${this.uid}`;
+
+  /** Shown once the store has read the list. Off or failed, nothing renders. */
+  protected readonly ready = computed(() => this.store.settings() !== null);
+
+  /**
+   * True when the stack is left out. Follows the stored setting, and is set ahead of it
+   * while a save runs, so the page answers the press at once.
+   */
+  protected readonly excluded = linkedSignal(
+    () => this.store.settings()?.excluded_from_totals ?? false,
+  );
+  protected readonly saving = signal(false);
+  protected readonly failed = signal(false);
+  /** The visible status line, also the polite live region. */
+  protected readonly status = signal('');
+
+  protected async toggle(): Promise<void> {
+    if (this.saving()) return;
+    const previous = this.excluded();
+    const next = !previous;
+    this.excluded.set(next);
+    this.failed.set(false);
+    this.saving.set(true);
+    this.status.set($localize`:@@myStack.totals.saving:Saving…`);
+    try {
+      const res = await this.store.write(() => this.api.updateStackSettings(next));
+      const saved = res.settings.excluded_from_totals;
+      this.excluded.set(saved);
+      this.analytics.stackTotalsSwitchChanged({ excluded: saved });
+      this.status.set(
+        saved
+          ? $localize`:@@myStack.totals.savedOut:Saved. Your stack is left out from the next monthly total.`
+          : $localize`:@@myStack.totals.savedIn:Saved. Your stack counts from the next monthly total.`,
+      );
+    } catch {
+      this.excluded.set(previous);
+      this.status.set('');
+      this.failed.set(true);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+}

@@ -36,3 +36,11 @@ export function escapeLike(value: string): string {
 export function likeContains(column: SQLWrapper, value: string): SQL {
   return sql`${column} like ${`%${escapeLike(value)}%`} escape '\\'`;
 }
+
+/**
+ * `column LIKE '<escaped value>%' ESCAPE '\'`: the column starts with the text,
+ * literally. Like {@link likeContains}, SQLite folds ASCII case for `LIKE`.
+ */
+export function likeStartsWith(column: SQLWrapper, value: string): SQL {
+  return sql`${column} like ${`${escapeLike(value)}%`} escape '\\'`;
+}

@@ -11,7 +11,10 @@
  * `products-index.config.ts` for what that cost the last time it happened.
  *
  * The set is `ProductSortSchema`'s enum (`packages/shared/src/api/products.ts`)
- * — the API is the ceiling, and every key it accepts is exposed. `STAGE_1_SPEC.md`
+ * — the API is the ceiling, and every key it accepts is exposed, except
+ * `name_prefix` (AECI-2501). That one ranks a type-ahead search for the My stack add
+ * box and means nothing without search text, so a page URL carrying it falls back to
+ * the default like any key not in this set. `STAGE_1_SPEC.md`
  * §4.5 asks the taxonomy browse pages for "alphabetical, most integrations, most
  * reviewed". AECI-636 PR-B retired "most integrations" (`integrations`, added by
  * AECI-657): a count of integrations rewards shallow connectors. A URL still
