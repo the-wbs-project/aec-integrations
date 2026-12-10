@@ -33,6 +33,7 @@ function row(over: Partial<AdminThreadRow> = {}): AdminThreadRow {
     help_requested_at: null,
     closed_at: null,
     closed_reason: null,
+    closed_cause: null,
     created_at: '2026-10-01T10:00:00.000Z',
     ...over,
   };
@@ -92,6 +93,23 @@ describe('ThreadList', () => {
     expect(el.textContent).toContain('Help requested');
     expect(el.textContent).toContain('Oct 3, 2026');
     expect(el.textContent).toContain('Closed: row removed');
+  });
+
+  it('says a thread a move closed was closed because the integration moved (AECI-2466)', async () => {
+    const { el } = await setupList(
+      page({
+        data: [
+          row({
+            closed_at: '2026-12-09T00:00:00.000Z',
+            closed_reason: 'claim_removed',
+            closed_cause: 'integration_moved',
+            claim_id: null,
+          }),
+        ],
+      }),
+    );
+    expect(el.textContent).toContain('Closed: integration moved');
+    expect(el.textContent).not.toContain('Closed: row removed');
   });
 
   it('asks for every thread on first load, leaving `help` to the server default', async () => {

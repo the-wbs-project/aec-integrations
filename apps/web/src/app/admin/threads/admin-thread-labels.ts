@@ -1,7 +1,17 @@
-import type { AdminThreadRow, ThreadClosedReason } from '@aeci/shared';
+import type { AdminThreadRow, ThreadCloseCause, ThreadClosedReason } from '@aeci/shared';
 
-/** Why a thread closed, as the operator reads it (§15.10). */
-export function closedReasonLabel(reason: ThreadClosedReason): string {
+/**
+ * Why a thread closed, as the operator reads it (§15.10). A move closes through the
+ * `claim_removed` path, so its cause decides the label: the data was not removed, the
+ * integration moved (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.9, AECI-2466).
+ */
+export function closedReasonLabel(
+  reason: ThreadClosedReason,
+  cause: ThreadCloseCause | null = null,
+): string {
+  if (cause === 'integration_moved') {
+    return $localize`:@@admin.threads.closed.moved:Closed: integration moved`;
+  }
   switch (reason) {
     case 'retired':
       return $localize`:@@admin.threads.closed.retired:Closed: integration retired`;
@@ -15,9 +25,11 @@ export function closedReasonLabel(reason: ThreadClosedReason): string {
 }
 
 /** The row's state in one word or phrase: open, or closed and why. */
-export function threadStateLabel(thread: Pick<AdminThreadRow, 'closed_reason'>): string {
+export function threadStateLabel(
+  thread: Pick<AdminThreadRow, 'closed_reason' | 'closed_cause'>,
+): string {
   return thread.closed_reason
-    ? closedReasonLabel(thread.closed_reason)
+    ? closedReasonLabel(thread.closed_reason, thread.closed_cause)
     : $localize`:@@admin.threads.state.open:Open`;
 }
 

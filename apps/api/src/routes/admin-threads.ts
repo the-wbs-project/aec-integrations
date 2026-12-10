@@ -31,6 +31,7 @@ import {
   type AdminThreadRow,
   type AdminThreadsResponse,
   type ThreadClosedReason,
+  threadCloseCauseOf,
 } from '@aeci/shared';
 import { asc, count, desc, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
@@ -85,6 +86,7 @@ function selectThreadRows(db: Db) {
       helpRequestedAt: claimThreads.helpRequestedAt,
       closedAt: claimThreads.closedAt,
       closedReason: claimThreads.closedReason,
+      anchorSnapshot: claimThreads.anchorSnapshot,
       createdAt: claimThreads.createdAt,
     })
     .from(claimThreads)
@@ -111,6 +113,7 @@ function toAdminThreadRow(row: ThreadRowRaw): AdminThreadRow {
     help_requested_at: row.helpRequestedAt,
     closed_at: row.closedAt,
     closed_reason: (row.closedReason as ThreadClosedReason | null) ?? null,
+    closed_cause: threadCloseCauseOf(row.anchorSnapshot),
     created_at: row.createdAt,
   };
 }

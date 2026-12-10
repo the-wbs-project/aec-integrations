@@ -5782,6 +5782,7 @@ export const AdminThreadRowSchema = z.object({
   help_requested_at: z.string().nullable(),
   closed_at: z.string().nullable(),
   closed_reason: ThreadClosedReasonSchema.nullable(),
+  closed_cause: ThreadCloseCauseSchema.nullable().default(null), // anchor_snapshot.cause; 'integration_moved' (AECI-2466)
   created_at: z.string(),
 });
 export const AdminThreadsResponseSchema = paginatedResponseSchema(AdminThreadRowSchema);
