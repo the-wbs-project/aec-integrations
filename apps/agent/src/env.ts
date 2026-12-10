@@ -62,7 +62,7 @@ export type Env = {
   ACCESS_TEAM_DOMAIN?: string;
 
   // ── Secrets ────────────────────────────────────────────────────────────────
-  //    Two, and BOTH are optional. There is NO model-provider secret: the model
+  //    One, and it is optional. There is NO model-provider secret: the model
   //    runs over the `AI` binding (`cloudflare/anthropic/...`), which AI Gateway
   //    authenticates against Cloudflare's own Unified Billing credits. The
   //    Worker holds no Anthropic key and there is no Anthropic account behind it.
@@ -73,29 +73,11 @@ export type Env = {
    *  carrying neither is 403. */
   TOOL_TOKEN?: string;
 
-  /**
-   * OPTIONAL. TypeSafe AI key for the Jev relevance filter (`src/lib/jev.ts`),
-   * which screens retrieved passages for relevance and for prompt injection
-   * before the answering model sees them.
-   *
-   * **Absent is the default and the supported state.** With no key the filter
-   * returns its input unchanged and opens no connection — it is not degraded,
-   * it simply does not run. A per-conversation toggle must ALSO be set before
-   * anything is sent, so this key alone turns nothing on.
-   *
-   * It is the only secret on this Worker that causes outbound traffic to a
-   * third party. What crosses that boundary is the passage text (public catalog
-   * data) and the user's question, and nothing else — the egress note at the
-   * top of `src/lib/jev.ts` is the full statement.
-   */
-  TYPESAFE_API_KEY?: string;
-
   // ── Local development only ─────────────────────────────────────────────────
-  /** Absolute origin of the API Worker, used ONLY when the `API` service
-   *  binding does not resolve locally. It does resolve under `vite dev` in
-   *  principle, but Miniflare reads `MINIFLARE_REGISTRY_PATH` while this repo's
-   *  `dev:bound` isolates the registry with `WRANGLER_REGISTRY_PATH`, so the two
-   *  processes look at different directories. See `src/lib/api-client.ts`.
-   *  Never set in a deployed environment — `wrangler.jsonc` declares none. */
+  /** Absolute origin of a LOCAL API Worker. Set it to work against a local
+   *  API instead of the production one the `API` binding reaches under
+   *  `vite dev` (`remote: true`, AECI-2486). See `src/lib/api-client.ts` and
+   *  the README's "Local development reads production". Never set in a
+   *  deployed environment — `wrangler.jsonc` declares none. */
   API_BASE_URL?: string;
 };

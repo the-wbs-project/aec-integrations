@@ -118,7 +118,7 @@ The model can do only what its tools allow. This is the main guardrail.
 
 | Tool | Reads | Keep? |
 |---|---|---|
-| `find_products` | D1 | Keep. Its description mentions an "API documentation" filter, but the input schema has no such field since AECI-534. Fix the description. |
+| `find_products` | D1 | Keep. Its description mentioned an "API documentation" filter that the input schema has not had since AECI-534. Fixed in AECI-2487. |
 | `count_integrations` | D1 | Keep. |
 | `get_product` | API Worker | Keep. |
 | `get_vendor` | API Worker | Keep. |

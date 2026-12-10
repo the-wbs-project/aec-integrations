@@ -23,67 +23,27 @@ import { findProductsTool } from './find-products';
 import { getPairTool } from './get-pair';
 import { getProductTool } from './get-product';
 import { getVendorTool } from './get-vendor';
-import { searchCatalogTool } from './search-catalog';
 
-/**
- * The bindings the catalog tools need. Narrower than `Env` so specs can stub it.
- *
- * `AI_SEARCH` is `unknown` for the same reason it is `unknown` in `src/env.ts`:
- * `@cloudflare/workers-types` ships no type for it. `search-catalog.ts` narrows
- * it at its single call site rather than making every consumer of this type
- * trust a hand-written guess.
- */
+/** The bindings the catalog tools need. Narrower than `Env` so specs can stub it. */
 export type CatalogToolDeps = {
   DB: D1Database;
-  AI_SEARCH: unknown;
-  ENV?: string;
-  /** Optional. Absent → the Jev relevance filter cannot run at all. */
-  TYPESAFE_API_KEY?: string;
 } & ApiCaller;
 
 /**
- * Per-conversation options the AGENT chooses, not the model.
+ * The five catalog tools: two straight over D1 and three over the API Worker's
+ * public endpoints.
  *
- * ── WHERE THE JEV TOGGLE LIVES, AND WHY NOT A TOOL ARGUMENT ─────────────────
- * The toggle enters here, from the agent function's `useInitialData()` — the
- * value a route records when it creates the conversation — because a tool
- * argument would put the MODEL in charge of whether its own retrieved context
- * gets screened for prompt injection, which is precisely the control an
- * injected passage would try to take.
- *
- * `useInitialData()` is Flue's route-passable seam: `POST /agents/catalog/:id`
- * carries `initialData`, it is validated once against the agent's schema and
- * recorded for the conversation's life, and nothing the model emits can reach
- * it. The step-6 chat page sets it when it opens a conversation.
- *
- * It is therefore per-CONVERSATION rather than per-HTTP-request. That is a
- * consequence of where Flue puts route data (a tool's `ToolContext` carries no
- * request), and it is the right grain anyway: the comparison this spike exists
- * to make is "this conversation was filtered, that one was not", and a toggle
- * that could flip mid-conversation would make a transcript uninterpretable.
+ * `search_catalog` (AI Search over the R2 corpus) is deliberately NOT here
+ * (AECI-2487). Its corpus copies vendor-written text, and Phase A leaves vendor
+ * text out of every lookup. Its code stays in `./search-catalog.ts` for a later
+ * measurement. `index.spec.ts` asserts it stays unregistered.
  */
-export type CatalogToolOptions = {
-  /** True → screen retrieved passages with Jev, IF the secret is also present. */
-  jevFilter?: boolean;
-};
-
-/**
- * The six catalog tools: two straight over D1, three over the API Worker's
- * public endpoints, and one over AI Search.
- */
-export function createCatalogTools(
-  env: CatalogToolDeps,
-  options: CatalogToolOptions = {},
-): ToolDefinition[] {
+export function createCatalogTools(env: CatalogToolDeps): ToolDefinition[] {
   return [
     findProductsTool(env.DB),
     countIntegrationsTool(env.DB),
     getProductTool(env),
     getVendorTool(env),
     getPairTool(env),
-    searchCatalogTool(env.AI_SEARCH, env.ENV, {
-      apiKey: env.TYPESAFE_API_KEY,
-      enabled: options.jevFilter === true,
-    }),
   ] as ToolDefinition[];
 }

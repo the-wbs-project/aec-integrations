@@ -11,7 +11,7 @@ Build the catalog question-answering spike as a hand-deployed Cloudflare Worker 
 1. **Flue** as the agent framework, not a hand-rolled loop and not the Cloudflare Agents SDK.
 2. **Cloudflare AI Search** for retrieval over an R2 corpus, not Algolia and not Vectorize directly.
 3. **AI Gateway Unified Billing** for Claude, not a bring-your-own Anthropic key.
-4. **Jev** as an optional, off-by-default relevance filter, not a dependency.
+4. **Jev** as an optional, off-by-default relevance filter, not a dependency. *Removed 2026-12-10 (AECI-2487); see the amendment.*
 
 The complete build record is `apps/agent/README.md`.
 
@@ -56,6 +56,8 @@ The gateway id is a constant in `src/app.ts` rather than a var. An unset var wou
 Re-open if the spike needs a model Cloudflare does not offer, or if Unified Billing pricing stops being competitive with direct billing at the volume involved.
 
 ## Why Jev is optional and not a dependency
+
+> **Superseded 2026-12-10 (AECI-2487).** Jev was never called and is removed. The lookups now leave vendor-written text out instead. This section is kept as the record of the original reasoning.
 
 Jev is TypeSafe AI's hosted classifier. It is not an answer engine and not a retrieval system: it takes one piece of content plus typed yes/no questions and returns one probability per question. Here it screens retrieved passages for relevance and for whether the passage is trying to instruct the system, before the answering model sees them.
 
@@ -111,4 +113,11 @@ Phase A of the catalog chat (`docs/design/catalog-chat-plan.md` §10 item 2) kee
 - **Effort is the `MODEL_EFFORT` var,** starting at `low`.
 
 The "Why Unified Billing" section still holds for one model: no Anthropic key, no Anthropic account, and a 5% fee on credit purchases.
+
+## Amendment (2026-12-10): production data, vendor text left out, Jev removed (AECI-2486, AECI-2487)
+
+- **Both tiers read production data** (AECI-2486). The default block and `env.production` bind `aeci-app-production` and `aeci-api-production`, with `remote: true` so local dev reads them too. D1 has no read-only binding. Read-only is enforced by a source scan for write SQL. The retired preview names are gone.
+- **The lookups leave vendor-written text out** (AECI-2487). A field a vendor can write is dropped unless a stored marker says, for that field, that AECi wrote it. Only `usefulness_source` qualifies. The rule and the full field list are `apps/agent/src/lib/vendor-text.ts`.
+- **Jev is removed.** It was never called, it screened only `search_catalog`, and save-time screening (plan §5a, AECI-2444) replaces it. `TYPESAFE_API_KEY` is gone.
+- **`search_catalog` is not registered.** Its corpus copies vendor text verbatim. The code stays for a later measurement. The AI Search choice above still describes that code, not the Phase A agent.
 

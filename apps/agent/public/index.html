@@ -132,14 +132,6 @@
         outline: 3px solid #0b6bb5;
         outline-offset: 2px;
       }
-      .checkline {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-      .checkline label {
-        color: var(--ink);
-      }
       .meta {
         font-size: 12px;
         color: var(--muted);
@@ -241,20 +233,11 @@
             />
           </div>
 
-          <div class="field checkline">
-            <input id="jev" type="checkbox" />
-            <label for="jev">Jev relevance filter</label>
-          </div>
-
           <div class="field">
             <button id="new-conversation" type="button" class="secondary">New conversation</button>
           </div>
         </div>
 
-        <p class="meta">
-          The Jev filter is fixed when a conversation is created. Changing it starts a new
-          conversation, and the transcript says so.
-        </p>
         <p class="meta">Conversation: <span id="conversation-id">—</span></p>
       </fieldset>
 
@@ -282,7 +265,6 @@
         // The one agent mount (`src/app.ts`).
         var MOUNT = '/agents/catalog';
 
-        var jevEl = document.getElementById('jev');
         var tokenEl = document.getElementById('token');
         var newEl = document.getElementById('new-conversation');
         var idEl = document.getElementById('conversation-id');
@@ -292,14 +274,8 @@
         var sendEl = document.getElementById('send');
 
         // ── Conversation state ────────────────────────────────────────────
-        // `jevFilter` is recorded when the conversation is CREATED. Flue
-        // consults `initialData` only on the creating send, so a later flip
-        // cannot reach an existing conversation. `startConversation` is
-        // therefore the only way to change it.
         var state = {
-          jevFilter: false,
           id: '',
-          created: false,
           busy: false,
         };
 
@@ -309,15 +285,9 @@
         }
 
         function startConversation(noticeText) {
-          state.jevFilter = jevEl.checked;
           state.id = newConversationId();
-          state.created = false;
           idEl.textContent = MOUNT + '/' + state.id;
           if (noticeText) addNotice(noticeText);
-        }
-
-        function settingsLabel() {
-          return 'Jev filter ' + (jevEl.checked ? 'ON' : 'off');
         }
 
         // ── Rendering ─────────────────────────────────────────────────────
@@ -524,10 +494,6 @@
           var conversationId = state.id;
 
           var payload = { kind: 'user', body: message };
-          // `initialData` is consulted ONLY by the send that creates the
-          // conversation. Sending it later would be silently ignored, so it is
-          // sent once and the toggle is enforced by starting a new conversation.
-          if (!state.created) payload.initialData = { jevFilter: state.jevFilter };
 
           var res = await fetch(mount + '/' + encodeURIComponent(conversationId), {
             method: 'POST',
@@ -547,7 +513,6 @@
             return;
           }
 
-          state.created = true;
           var turn = addTurn('assistant', 'agent');
           await followSubmission(mount, conversationId, body.offset, body.submissionId, turn);
         }
@@ -587,20 +552,8 @@
           }
         });
 
-        // A settings change cannot reach a live conversation, so it starts a
-        // fresh one and says so rather than appearing to take effect.
-        function onSettingChange() {
-          if (state.created) {
-            startConversation('New conversation started: ' + settingsLabel() + '.');
-          } else {
-            startConversation();
-          }
-        }
-
-        jevEl.addEventListener('change', onSettingChange);
-
         newEl.addEventListener('click', function () {
-          startConversation('New conversation started: ' + settingsLabel() + '.');
+          startConversation('New conversation started.');
           promptEl.focus();
         });
 

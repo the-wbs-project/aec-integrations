@@ -8,6 +8,26 @@ function caller(stub: ReturnType<typeof makeApiStub>) {
 }
 
 describe('get_product', () => {
+  it('leaves vendor-written text out of the payload (AECI-2487)', async () => {
+    // Guards: the wiring. `src/lib/vendor-text.spec.ts` owns the field list.
+    const stub = makeApiStub(() => ({
+      status: 200,
+      body: {
+        slug: 'zoho',
+        name: 'Zoho',
+        description: 'vendor text',
+        summary: 'vendor text',
+        usefulness: { audiences: [], phases: [] },
+        usefulness_source: 'vendor',
+      },
+    }));
+    const out = await getProduct(caller(stub), { slug: 'zoho' });
+    expect(out).toEqual({
+      found: true,
+      product: { slug: 'zoho', name: 'Zoho', usefulness_source: 'vendor' },
+    });
+  });
+
   it('calls the public product endpoint and returns its payload', async () => {
     // Guards: it must go through the API Worker, which owns the allowlist and
     // the mappers — not through D1.

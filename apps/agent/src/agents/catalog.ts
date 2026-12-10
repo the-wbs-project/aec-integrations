@@ -1,11 +1,10 @@
 'use agent';
 import { env } from 'cloudflare:workers';
-import { useInitialData, useModel, useTool } from '@flue/runtime';
-import * as v from 'valibot';
+import { useModel, useTool } from '@flue/runtime';
 
 import type { Env } from '../env';
 import { MODEL_SPECIFIER, modelEffort } from '../model';
-import { createCatalogTools, type CatalogToolOptions } from '../tools/index';
+import { createCatalogTools } from '../tools/index';
 
 /**
  * The catalog agent: one model, one instruction, one tool set.
@@ -56,37 +55,10 @@ const INSTRUCTION = [
   'AECi does not sell placement.',
 ].join('\n');
 
-/**
- * Conversation-creation data — the ONE knob a route may set, and the seam the
- * Jev relevance filter's per-request toggle arrives through.
- *
- * `v.optional` at the top level is load-bearing: Flue validates `initialData`
- * at the instance's first contact and REJECTS the creating send on a mismatch,
- * absence included, unless the schema accepts `undefined`. Every existing
- * conversation and every `curl` sends nothing, so a required schema would
- * turn this from a new option into a breaking change.
- *
- * It is also why the filter cannot be turned on by accident: the default of an
- * absent field is `false`, which is the same default the missing secret gives.
- */
-const InitialData = v.optional(
-  v.object({
-    /** True → screen retrieved passages with Jev. Needs `TYPESAFE_API_KEY` too. */
-    jevFilter: v.optional(v.boolean()),
-  }),
-);
-
-/** Read the recorded creation data, with the model-proof default. */
-function toolOptions(): CatalogToolOptions {
-  const data = useInitialData<v.InferOutput<typeof InitialData>>();
-  return { jevFilter: data?.jevFilter === true };
-}
-
 /** The catalog agent. Mounted at `/agents/catalog` in `src/app.ts`. */
 export function CatalogClaude() {
   const deps = env as unknown as Env;
   useModel(MODEL_SPECIFIER, { thinkingLevel: modelEffort(deps.MODEL_EFFORT) });
-  for (const tool of createCatalogTools(deps, toolOptions())) useTool(tool);
+  for (const tool of createCatalogTools(deps)) useTool(tool);
   return INSTRUCTION;
 }
-CatalogClaude.initialData = InitialData;
