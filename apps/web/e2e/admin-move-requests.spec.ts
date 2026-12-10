@@ -31,6 +31,9 @@ test.describe('admin move requests (AECI-2452)', () => {
       'moves from Procore Project Financials to Procore',
     );
 
+    // AECI-2481: the name starts with the old product swapped for the new one.
+    await expect(page.locator(`#move-request-${REQUEST}-name`)).toHaveValue('Procore for Sage 300');
+
     // An empty reason sends nothing and keeps focus on the field.
     const confirm = page.locator(
       `[data-move-request="${REQUEST}"] [data-testid="request-decision-confirm"]`,

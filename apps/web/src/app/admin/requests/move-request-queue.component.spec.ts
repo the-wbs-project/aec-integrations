@@ -40,6 +40,7 @@ function row(over: Partial<AdminIntegrationMoveRequest> = {}): AdminIntegrationM
     owner: { id: uuid(1), slug: 'summit-co', name: 'Summit Co' },
     connector: null,
     stale_reason: null,
+    name_locked: false,
     ...over,
   };
 }
@@ -95,7 +96,7 @@ const live = (el: HTMLElement) => text(el.querySelector('[role="status"]'));
 
 async function type(
   fixture: ComponentFixture<unknown>,
-  area: HTMLTextAreaElement,
+  area: HTMLTextAreaElement | HTMLInputElement,
   value: string,
 ): Promise<void> {
   area.value = value;
@@ -150,12 +151,92 @@ describe('MoveRequestQueue', () => {
       action: 'move',
       reason: 'Beta is gone.',
       internalNote: 'Ticket 4411',
+      // AECI-2481: the name mentioned Beta, so it is sent renamed for Gamma.
+      name: 'Summit for Gamma',
     });
     expect(decrement).toHaveBeenCalledWith('requests');
     expect(text(el.querySelector('[data-testid="move-request-outcome"]'))).toBe(
       'Moved. Reason: Beta is gone.',
     );
     expect(live(el)).toBe('Summit for Beta moved. The vendors have been told.');
+  });
+
+  it('"Move it" prefills the name renamed for the new product and says why', async () => {
+    const { fixture, el } = await setup([row()]);
+    action(el, 'move').click();
+    await render(fixture);
+    const input = el.querySelector<HTMLInputElement>('[data-testid="move-request-name"]')!;
+    expect(input.value).toBe('Summit for Gamma');
+    expect(text(el.querySelector(`label[for="${input.id}"]`))).toBe('Integration name');
+    expect(text(el.querySelector('[data-testid="move-request-name-hint"]'))).toBe(
+      'The name mentioned Beta, so it now names Gamma. Edit it if you need to.',
+    );
+  });
+
+  it('"Move it" sends no name when it is left as the current one, and a typed one trimmed', async () => {
+    const { fixture, el, api } = await setup([row({ integration_name: 'Summit bridge' })]);
+    action(el, 'move').click();
+    await render(fixture);
+    const input = el.querySelector<HTMLInputElement>('[data-testid="move-request-name"]')!;
+    expect(input.value).toBe('Summit bridge');
+    await type(
+      fixture,
+      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      'Beta is gone.',
+    );
+    await submit(fixture, el);
+    expect(api.decideMoveRequest).toHaveBeenCalledWith(REQUEST, {
+      action: 'move',
+      reason: 'Beta is gone.',
+    });
+  });
+
+  it('"Move it" refuses to clear the name', async () => {
+    const { fixture, el, api } = await setup([row()]);
+    action(el, 'move').click();
+    await render(fixture);
+    await type(
+      fixture,
+      el.querySelector<HTMLInputElement>('[data-testid="move-request-name"]')!,
+      '  ',
+    );
+    await type(
+      fixture,
+      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      'Beta is gone.',
+    );
+    await submit(fixture, el);
+    expect(api.decideMoveRequest).not.toHaveBeenCalled();
+    expect(text(el.querySelector('[role="alert"]'))).toBe(
+      "Enter a name. An integration's name cannot be left empty.",
+    );
+  });
+
+  it('"Move it" shows a locked name read-only and never sends it', async () => {
+    const { fixture, el, api } = await setup([row({ name_locked: true })]);
+    action(el, 'move').click();
+    await render(fixture);
+    expect(el.querySelector('[data-testid="move-request-name"]')).toBeNull();
+    const locked = text(el.querySelector('[data-testid="move-request-name-locked"]'));
+    expect(locked).toContain('Summit for Beta');
+    expect(locked).toContain('locked this name with a field correction');
+    await type(
+      fixture,
+      el.querySelector<HTMLTextAreaElement>('[data-testid="request-decision-note"]')!,
+      'Beta is gone.',
+    );
+    await submit(fixture, el);
+    expect(api.decideMoveRequest).toHaveBeenCalledWith(REQUEST, {
+      action: 'move',
+      reason: 'Beta is gone.',
+    });
+  });
+
+  it('"Decline" offers no name field', async () => {
+    const { fixture, el } = await setup([row()]);
+    action(el, 'decline').click();
+    await render(fixture);
+    expect(el.querySelector('[data-testid="move-request-name"]')).toBeNull();
   });
 
   it('"Decline" needs a reason and leaves out a blank note', async () => {

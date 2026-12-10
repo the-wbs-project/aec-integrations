@@ -1,10 +1,11 @@
-import type {
-  IntegrationMoveCheckResponse,
-  IntegrationMoveOutcomeItem,
-  IntegrationMoveProduct,
-  OwnedIntegration,
-  VendorIntegration,
-  VendorIntegrationMoveRequest,
+import {
+  suggestMovedIntegrationName,
+  type IntegrationMoveCheckResponse,
+  type IntegrationMoveOutcomeItem,
+  type IntegrationMoveProduct,
+  type OwnedIntegration,
+  type VendorIntegration,
+  type VendorIntegrationMoveRequest,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
 
@@ -462,6 +463,67 @@ export function moveBeforeAfter(check: IntegrationMoveCheckResponse): {
   const before = pairLine(a, b);
   if (!to) return { before, after: before };
   return { before, after: fromIsA ? pairLine(to, b) : pairLine(a, to) };
+}
+
+// ─── The name in the move (AECI-2481, §4.9.15) ───────────────────────────────
+
+/** Where the confirm step's "Integration name" field starts. */
+export interface MoveNameStart {
+  /** The row's name now, `null` when it has none. */
+  readonly current: string | null;
+  /** The field's first value: the suggestion, else the current name, else empty. */
+  readonly value: string;
+  /** The current name mentioned the old product, and `value` names the new one. */
+  readonly suggested: boolean;
+  /** AECi locked the name, so the field is read-only and the move never sends it. */
+  readonly locked: boolean;
+}
+
+/**
+ * The field's start for this move: `suggestMovedIntegrationName(name, from, to)`, else
+ * the current name. A locked name starts, and stays, as it is. `null` when the read
+ * names no move.
+ */
+export function moveNameStart(check: IntegrationMoveCheckResponse): MoveNameStart | null {
+  const to = check.status.to_product;
+  if (!to) return null;
+  const current = check.status.name ?? null;
+  const locked = check.status.name_locked ?? false;
+  if (locked) return { current, value: current ?? '', suggested: false, locked };
+  const suggestion = suggestMovedIntegrationName(current, moveSides(check).from.name, to.name);
+  return { current, value: suggestion ?? current ?? '', suggested: suggestion !== null, locked };
+}
+
+/** The hint under the name field. Names both products when the suggestion applied. */
+export function moveNameHint(check: IntegrationMoveCheckResponse, start: MoveNameStart): string {
+  if (start.suggested) {
+    const from = moveSides(check).from.name;
+    const to = check.status.to_product?.name ?? '';
+    return $localize`:@@vendor.move.name.hintSuggested:The name mentioned ${from}:from:, so we changed it to ${to}:to:. Edit it if you need to.`;
+  }
+  return $localize`:@@vendor.move.name.hint:Readers see this name on the integration's page. Edit it if it names the old product.`;
+}
+
+/** Why the typed name cannot be saved, or `null`. A name on record cannot be cleared. */
+export function moveNameProblem(draft: string, start: MoveNameStart): string | null {
+  if (start.locked || start.current === null || draft.trim() !== '') return null;
+  return $localize`:@@vendor.move.name.required:Enter a name. An integration's name cannot be left empty.`;
+}
+
+/**
+ * The `name` the move body carries: the trimmed draft when it differs from the
+ * current name, else nothing. A locked name is never sent.
+ */
+export function moveNameToSend(draft: string, start: MoveNameStart): string | undefined {
+  if (start.locked) return undefined;
+  const name = draft.trim();
+  if (name === (start.current ?? '')) return undefined;
+  return name === '' ? undefined : name;
+}
+
+/** A refused save because AECi locked the name since the read (`409 FIELD_LOCKED_BY_AECI`). */
+export function moveNameLockedText(): string {
+  return $localize`:@@vendor.move.name.lockedNow:AEC Integrations set this integration's name while you were moving it, so nothing moved. The name stays as they set it. Confirm again to move it.`;
 }
 
 /** The read's body, when a refused save carried one in `error.details` (AECI-2448). */

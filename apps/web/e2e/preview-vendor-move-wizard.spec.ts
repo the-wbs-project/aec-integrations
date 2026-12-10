@@ -107,6 +107,9 @@ test('a Sync Service moves one end of its pair, then sees "Move another"', async
   await dialog.getByTestId('move-continue').click();
 
   await step(dialog, 4);
+  // AECI-2481: the name is offered in the same step, labelled, and axe stays clean.
+  await expect(dialog.getByRole('textbox', { name: 'Integration name' })).toBeVisible();
+  expect(await axeSerious(page)).toEqual([]);
   const confirm = dialog.getByTestId('move-confirm');
   await expect(confirm).toHaveText('Move it');
   await expect(confirm).toHaveAttribute('data-variant', 'primary');
