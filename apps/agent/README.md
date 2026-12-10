@@ -368,6 +368,19 @@ pnpm --filter @aeci/agent deploy:dry-run:production
 
 Tests run under node against an in-memory `better-sqlite3` shim that applies the **real** `apps/api` migrations, so schema, foreign keys and CHECK constraints are real.
 
+### The eval suite (AECI-2493)
+
+The question set from `docs/design/catalog-chat-plan.md` §7 lives in `src/evals/`. It has its own Vitest config, `vitest.evals.config.ts`, which collects `*.eval.ts` only. `test:unit` and CI never run it.
+
+```bash
+pnpm --filter @aeci/agent evals
+```
+
+- **Dry mode is the default.** The real agent and tools run against a fake model and spend nothing. `src/evals/harness.spec.ts` runs the same dry path in the unit lane.
+- **Live mode spends money.** It drives a deployed agent over HTTP and refuses to start without `EVAL_LIVE_APPROVED=yes`. `EVAL_ESTIMATE_ONLY=1` prints the expected cost and runs nothing. Every switch is listed in `src/evals/mode.ts`.
+- **Cases switch on by themselves.** A case that needs a tool the registry does not have yet is reported as pending, not failed.
+- **Reports** are a JSON and a Markdown file in a folder under the OS temp dir, or `EVAL_REPORT_DIR`.
+
 ---
 
 ## Not deployed by CI
