@@ -69,6 +69,7 @@ const TH_CLASS = TABLE_HEADER_CELL_CLASS;
             [product]="row"
             [stackMatches]="stackMatches()?.get(row.slug) ?? null"
             [stackScope]="stackScope()"
+            [stackSaved]="stackSaved()?.has(row.slug) ?? false"
           ></tr>
         }
       </tbody>
@@ -87,6 +88,8 @@ export class ProductTable {
   readonly stackMatches = input<ReadonlyMap<string, readonly StackMatch[]> | null>(null);
   /** Whole stack or one group, for the match count's wording. */
   readonly stackScope = input<StackFilterScope>('stack');
+  /** AECI-2509 — the slugs of the rows the reader saved, for the "In your stack" mark. */
+  readonly stackSaved = input<ReadonlySet<string> | null>(null);
 
   protected readonly thStart = `${TH_CLASS} text-start`;
   protected readonly thEnd = `${TH_CLASS} text-end`;

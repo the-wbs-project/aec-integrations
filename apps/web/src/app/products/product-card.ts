@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import type { ProductListItem, StackMatch } from '@aeci/shared';
 
 import { StackMatchList } from '../account/stack/stack-match-list';
+import { StackSavedMark } from '../account/stack/stack-saved-mark';
 import type { StackFilterScope } from '../analytics/analytics';
 
 import { RatingSummary } from '../reviews/rating-summary';
@@ -64,7 +65,14 @@ export type ProductRow = Pick<
   // CDK uses for `tr[cdk-row]` / `tr[mat-row]`.
   // eslint-disable-next-line @angular-eslint/component-selector
   selector: 'tr[aec-product-card]',
-  imports: [RouterLink, LogoOrInitial, IntegrationStat, RatingSummary, StackMatchList],
+  imports: [
+    RouterLink,
+    LogoOrInitial,
+    IntegrationStat,
+    RatingSummary,
+    StackMatchList,
+    StackSavedMark,
+  ],
   host: {
     // `border-b`: the hairline under each row (AECI-1793). The colour is the
     // `@layer base` default, `--border-default`.
@@ -102,6 +110,11 @@ export type ProductRow = Pick<
               class="min-h-6 w-fit truncate rounded-mark text-t-13 leading-6 font-normal text-(--text-secondary) transition-colors hover:text-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary) md:hidden"
               >{{ v.name }}</a
             >
+          }
+          <!-- AECI-2509: the reader saved it, under the name and vendor, as on a card
+               (mock-up 5a). Post-hydration only. -->
+          @if (stackSaved()) {
+            <aec-stack-saved-mark class="mt-1 w-fit font-semibold" />
           }
         </span>
       </span>
@@ -148,6 +161,8 @@ export class ProductCard {
   readonly stackMatches = input<readonly StackMatch[] | null>(null);
   /** Whole stack or one group, for the match count's wording. */
   readonly stackScope = input<StackFilterScope>('stack');
+  /** AECI-2509 — true when the reader saved this product: the "In your stack" mark. */
+  readonly stackSaved = input<boolean>(false);
 
   protected readonly vendor = computed(() => this.product().vendor);
 }
