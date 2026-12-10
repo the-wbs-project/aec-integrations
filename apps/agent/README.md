@@ -14,7 +14,7 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 
 | Piece | File | Note |
 | --- | --- | --- |
-| Route map | `src/app.ts` | The access gate, the chat page, one agent mount, `POST /admin/reindex`. |
+| Route map | `src/app.ts` | The access gate, the chat page, one agent mount, `POST /admin/reindex`, `POST /stack/resolve`. |
 | The agent | `src/agents/catalog.ts` | One instruction, one tool set, one `useModel(...)` call. |
 | The model | `src/model.ts` | The specifier, the id the binding receives, prompt caching, effort level. |
 | Access gate | `src/access.ts` | Byte-for-byte copy of `apps/datatool/src/access.ts`. Fails closed. |
@@ -22,6 +22,8 @@ Built on [Flue](https://flueframework.com/), the Astro team's agent framework. F
 | Privacy denylist | `src/lib/columns.ts` | Denied tables and denied column names. |
 | Vendor-text rule | `src/lib/vendor-text.ts` | Every free-text field the lookups return, kept or dropped, and why. |
 | Retrieval corpus | `src/lib/corpus.ts` | One markdown document per published product, written to R2. No registered tool reads it in Phase A. |
+| Record list and catalog-use label | `src/lib/catalog-records.ts` | Built from what the lookups returned, never from the model's text. |
+| Software list (stand-in for My stack) | `src/lib/stack.ts`, `src/routes/stack.ts` | Typed names resolved to slugs, fixed when a conversation is created. |
 | Test chat page | `public/index.html` | Internal tool. Served by the Worker at `GET /`. |
 
 The five tools the agent has:
@@ -173,6 +175,43 @@ The **Jev relevance filter** that used to screen `search_catalog` passages is re
 
 ---
 
+## What each answer carries besides its text
+
+**Our code decides whether an answer used the catalog, not the model** (AECI-2491, plan §0 item 6 and §5b). The Worker knows which lookups ran and what they returned. The model's text is never read for this. The logic is in `src/lib/catalog-records.ts`.
+
+Each answer carries two things the model never sees:
+
+| What | Channel | On the wire | On `handle.read()` |
+| --- | --- | --- | --- |
+| The record list: type, name, slug and page link of every record the lookups returned | A `useDataWriter` part named `catalogRecords` | A `data-part` chunk | `reply.data.catalogRecords` |
+| The catalog-use label: lookups run, lookups failed, `fromCatalog` | `useResponseFinish` metadata under `catalogUse` | A `message-metadata` chunk | `reply.metadata.catalogUse` |
+
+How it works:
+
+- **Every catalog tool is wrapped.** The wrapper sees the tool's own return value and takes the records from it. A tool that throws adds nothing.
+- **One extractor per lookup** reads that lookup's documented output. It takes the record the lookup was asked for, not nested references such as a product's integration partners. A `get_pair` with no mechanisms gives the two products, because no integration is on record. `count_integrations` returns no name, so its record has `name: null` until another lookup names it.
+- **Flue keeps one part per name per answer, and a later write replaces it.** So every write carries the whole list so far. The list so far lives in persistent state, reset when a message is delivered.
+- **A lookup that found nothing still writes the list, empty.** "The lookups found nothing" and "no lookup ran" are different answers.
+- **The label comes from Flue's own aggregate of the answer's tool calls.** An answer where no catalog lookup completed has `fromCatalog: false`, and the page labels it "Not from the catalog".
+- **Links point at the production site,** because the agent reads production data on every tier.
+
+A new lookup needs an entry in `RECORD_EXTRACTORS`. Without one it still counts toward the label, but its records never reach the list. `src/lib/catalog-records.spec.ts` fails for a mounted tool with no entry.
+
+## The software list, a stand-in for My stack
+
+**Phase A has no site sign-in, so the agent cannot read a saved "My stack" list** (AECI-2494, plan §7a row 13). The test page takes a typed list of product names instead. The logic is in `src/lib/stack.ts`.
+
+- **Names resolve to catalog slugs before the conversation starts.** The page calls `POST /stack/resolve` with `{ "names": [...] }`. The resolver uses `find_products`' query: an exact name match wins, else a single substring match, else the name is unknown and up to five candidates come back. `resolveStack` takes the resolver as an argument, so a better name matcher can replace it.
+- **Unknown names stop the send.** The page lists them, with candidates, and the user edits the list.
+- **The list is set when the conversation is created, never by the model.** It is the agent's `initialData`, which Flue records once on the creating send and ignores after. There is no tool argument for it. Changing the list on the page starts a new conversation.
+- **The agent gets the list as one extra instruction,** a line saying the list exists and one line per product with its slug. A conversation with no list gets no extra text.
+- **The schema keeps names to one plain line.** No control characters, no angle brackets, at most 120 characters, at most 25 products. Slugs must look like slugs.
+- **No `stack_*` table is read** (`docs/MY_STACK_SPEC.md` §4.9). `src/lib/stack.spec.ts` scans the source for one.
+
+The eval suite passes the same list as `initialData: { stack: [...] }`. It can import `CatalogInitialDataSchema` and `resolveStack` from `src/lib/stack.ts`.
+
+---
+
 ## Operator steps
 
 Everything below is manual. Nothing in CI does any of it.
@@ -308,7 +347,9 @@ Sends are fire-and-forget. There is no wait-for-the-reply mode, and `?wait` is r
 
 SSE is read with `fetch` and a hand-written frame parser rather than `EventSource`, because `EventSource` cannot send an `Authorization` header and the bearer token is the only credential available outside Cloudflare Access.
 
-The page has no settings beyond the token. There is one mount and one model, and "New conversation" starts a fresh conversation id.
+It reads two more things from the same stream: the `catalogRecords` data part and the `catalogUse` metadata. It shows the records under the answer, with links to the production pages. It shows "Not from the catalog" when no lookup completed. See "What each answer carries besides its text".
+
+The page has two settings: the token and the software list. The list is matched with `POST /stack/resolve` before the first message and sent once, as `initialData`, on the send that creates the conversation. Changing it starts a new conversation, and the page says so. There is one mount and one model, and "New conversation" starts a fresh conversation id.
 
 ---
 

@@ -1,0 +1,296 @@
+import { defineTool } from '@flue/runtime';
+import * as v from 'valibot';
+import { describe, expect, it } from 'vitest';
+
+import {
+  catalogUseOf,
+  CatalogRecordsPartSchema,
+  mergeRecords,
+  RECORD_EXTRACTORS,
+  recordsFromToolResult,
+  SITE_ORIGIN,
+  withOutputObserver,
+  type CatalogRecord,
+} from './catalog-records';
+import { createCatalogTools } from '../tools/index';
+import { makeApiStub } from '../test/api-stub';
+import { seedCatalog } from '../test/catalog-fixture';
+
+/**
+ * AECI-2491: the record list and the catalog-use label come from what the
+ * lookups returned, never from the model's text.
+ *
+ * The three cases the issue names: lookups with records, lookups with none,
+ * and no lookups at all.
+ */
+
+const CATALOG_TOOLS = new Set([
+  'find_products',
+  'count_integrations',
+  'get_product',
+  'get_vendor',
+  'get_pair',
+]);
+
+const product = (slug: string, name: string | null): CatalogRecord => ({
+  type: 'product',
+  name,
+  slug,
+  href: `${SITE_ORIGIN}/products/${slug}`,
+});
+
+const subject = (slug: string, name: string) => ({ id: `${slug}-id`, slug, name });
+
+describe('recordsFromToolResult: lookups with records', () => {
+  it('find_products lists every product row, in the order returned', () => {
+    const output = {
+      count: 2,
+      products: [
+        { slug: 'zoho', name: 'Zoho', vendor_name: 'Acme', product_role: 'application' },
+        { slug: 'esub', name: 'eSUB', vendor_name: null, product_role: 'application' },
+      ],
+    };
+    expect(recordsFromToolResult('find_products', output)).toEqual([
+      product('zoho', 'Zoho'),
+      product('esub', 'eSUB'),
+    ]);
+  });
+
+  it('get_product gives the product, not its integration partners', () => {
+    const output = {
+      found: true,
+      product: {
+        slug: 'zoho',
+        name: 'Zoho',
+        integrations_as_source: [
+          { source: subject('zoho', 'Zoho'), target: subject('esub', 'eSUB') },
+        ],
+        related_products: [subject('other', 'Other')],
+      },
+    };
+    expect(recordsFromToolResult('get_product', output)).toEqual([product('zoho', 'Zoho')]);
+  });
+
+  it('get_vendor gives the vendor under its company name, linked to its page', () => {
+    const output = { found: true, vendor: { slug: 'acme', company_name: 'Acme Software' } };
+    expect(recordsFromToolResult('get_vendor', output)).toEqual([
+      {
+        type: 'vendor',
+        name: 'Acme Software',
+        slug: 'acme',
+        href: `${SITE_ORIGIN}/vendors/acme`,
+      },
+    ]);
+  });
+
+  it('get_pair with mechanisms gives the integration and its pair page', () => {
+    const output = {
+      found: true,
+      pair: {
+        context_product: subject('zoho', 'Zoho'),
+        other_product: subject('esub', 'eSUB'),
+        mechanisms: [{ id: 'm1', mechanism: 'api' }],
+      },
+    };
+    expect(recordsFromToolResult('get_pair', output)).toEqual([
+      {
+        type: 'integration',
+        name: 'Zoho and eSUB',
+        slug: 'zoho/esub',
+        href: `${SITE_ORIGIN}/products/zoho/integrations/esub`,
+      },
+    ]);
+  });
+
+  it('get_pair with no mechanisms gives the two products, since no integration is on record', () => {
+    const output = {
+      found: true,
+      pair: {
+        context_product: subject('zoho', 'Zoho'),
+        other_product: subject('esub', 'eSUB'),
+        mechanisms: [],
+      },
+    };
+    expect(recordsFromToolResult('get_pair', output)).toEqual([
+      product('zoho', 'Zoho'),
+      product('esub', 'eSUB'),
+    ]);
+  });
+
+  it('count_integrations gives the product by slug, with no name to give', () => {
+    const output = { product_slug: 'zoho', found: true, total: 3, by_mechanism: [] };
+    expect(recordsFromToolResult('count_integrations', output)).toEqual([product('zoho', null)]);
+  });
+
+  it('encodes a slug into the link', () => {
+    const output = { found: true, product: { slug: 'a b', name: 'A B' } };
+    expect(recordsFromToolResult('get_product', output)[0]?.href).toBe(
+      `${SITE_ORIGIN}/products/a%20b`,
+    );
+  });
+
+  it('every record passes the data part schema', () => {
+    const records = recordsFromToolResult('find_products', {
+      count: 1,
+      products: [{ slug: 'zoho', name: 'Zoho' }],
+    });
+    expect(v.is(CatalogRecordsPartSchema, { records })).toBe(true);
+  });
+});
+
+describe('recordsFromToolResult: lookups with none', () => {
+  it.each([
+    ['find_products', { count: 0, products: [] }],
+    ['count_integrations', { product_slug: 'nope', found: false, total: 0, by_mechanism: [] }],
+    ['get_product', { found: false, slug: 'nope', message: 'Not found' }],
+    ['get_vendor', { found: false, slug: 'nope', message: 'Not found' }],
+    ['get_pair', { found: false, slug: 'a', other_slug: 'b', message: 'Not found' }],
+  ])('%s with a not-found result gives no records', (tool, output) => {
+    expect(recordsFromToolResult(tool, output)).toEqual([]);
+  });
+
+  it.each([null, undefined, 'text', 42, [], { found: true }])(
+    'a malformed output (%j) gives no records rather than throwing',
+    (output) => {
+      for (const tool of Object.keys(RECORD_EXTRACTORS)) {
+        expect(recordsFromToolResult(tool, output)).toEqual([]);
+      }
+    },
+  );
+
+  it('a tool with no extractor gives no records', () => {
+    expect(recordsFromToolResult('list_integrations', { found: true })).toEqual([]);
+  });
+
+  it('has an extractor for every tool the agent mounts today', () => {
+    // Guards: a mounted lookup with no extractor still counts toward the label,
+    // but its records never reach the list. A new tool needs an entry here.
+    const api = makeApiStub(() => ({ status: 404, body: {} }));
+    const names = createCatalogTools({
+      DB: {} as D1Database,
+      API: api.fetcher as unknown as Fetcher,
+    }).map((tool) => tool.name);
+    for (const name of names) expect(Object.keys(RECORD_EXTRACTORS)).toContain(name);
+  });
+});
+
+describe('mergeRecords', () => {
+  it('keeps first-seen order and drops a repeat of the same type and slug', () => {
+    const merged = mergeRecords(
+      [product('zoho', 'Zoho'), product('esub', 'eSUB')],
+      [product('esub', 'eSUB'), product('isqft', 'iSqFt')],
+    );
+    expect(merged.map((r) => r.slug)).toEqual(['zoho', 'esub', 'isqft']);
+  });
+
+  it('fills in a missing name from a later sighting', () => {
+    const merged = mergeRecords([product('zoho', null)], [product('zoho', 'Zoho')]);
+    expect(merged).toEqual([product('zoho', 'Zoho')]);
+  });
+
+  it('keeps a product and a vendor with one slug apart', () => {
+    const vendor: CatalogRecord = { type: 'vendor', name: 'Zoho Corp', slug: 'zoho', href: 'x' };
+    expect(mergeRecords([product('zoho', 'Zoho')], [vendor])).toHaveLength(2);
+  });
+
+  it('does not change its inputs', () => {
+    const previous = [product('zoho', null)];
+    mergeRecords(previous, [product('zoho', 'Zoho')]);
+    expect(previous[0]?.name).toBeNull();
+  });
+});
+
+describe('catalogUseOf: the "not from the catalog" label', () => {
+  it('no lookups at all: not from the catalog', () => {
+    expect(catalogUseOf([], CATALOG_TOOLS)).toEqual({
+      lookups: 0,
+      failedLookups: 0,
+      fromCatalog: false,
+    });
+  });
+
+  it('lookups that found nothing still count as using the catalog', () => {
+    // A lookup that ran and found no record is a catalog answer: "the catalog
+    // has no record of it". The record list is empty, and there is no label.
+    expect(
+      catalogUseOf([{ tool: 'find_products', isError: false }], CATALOG_TOOLS).fromCatalog,
+    ).toBe(true);
+  });
+
+  it('only failed lookups: not from the catalog', () => {
+    expect(catalogUseOf([{ tool: 'get_pair', isError: true }], CATALOG_TOOLS)).toEqual({
+      lookups: 1,
+      failedLookups: 1,
+      fromCatalog: false,
+    });
+  });
+
+  it('a tool that is not a catalog lookup does not count', () => {
+    expect(catalogUseOf([{ tool: 'task', isError: false }], CATALOG_TOOLS)).toEqual({
+      lookups: 0,
+      failedLookups: 0,
+      fromCatalog: false,
+    });
+  });
+
+  it('counts every lookup, failed ones included', () => {
+    const use = catalogUseOf(
+      [
+        { tool: 'find_products', isError: false },
+        { tool: 'get_product', isError: true },
+        { tool: 'get_pair', isError: false },
+      ],
+      CATALOG_TOOLS,
+    );
+    expect(use).toEqual({ lookups: 3, failedLookups: 1, fromCatalog: true });
+  });
+});
+
+describe('withOutputObserver', () => {
+  it('hands the observer the output the tool returned, and returns it unchanged', async () => {
+    const tool = defineTool({
+      name: 'probe',
+      description: 'probe',
+      async run() {
+        return { output: { count: 1, products: [{ slug: 'zoho', name: 'Zoho' }] } };
+      },
+    });
+    const seen: unknown[] = [];
+    const wrapped = withOutputObserver(tool, (name, output) => seen.push([name, output]));
+    const returned = await wrapped.run({ toolCallId: 't1' } as never);
+    expect(returned).toEqual({ output: { count: 1, products: [{ slug: 'zoho', name: 'Zoho' }] } });
+    expect(seen).toEqual([['probe', { count: 1, products: [{ slug: 'zoho', name: 'Zoho' }] }]]);
+    expect(wrapped.name).toBe('probe');
+    expect(wrapped.description).toBe('probe');
+  });
+
+  it('a tool that throws reaches the model as before, and adds nothing', async () => {
+    const tool = defineTool({
+      name: 'broken',
+      description: 'broken',
+      async run(): Promise<{ output: string }> {
+        throw new Error('down');
+      },
+    });
+    const seen: unknown[] = [];
+    const wrapped = withOutputObserver(tool, (name) => seen.push(name));
+    await expect(wrapped.run({ toolCallId: 't1' } as never)).rejects.toThrow('down');
+    expect(seen).toEqual([]);
+  });
+
+  it('end to end over the real find_products: records come from the D1 result', async () => {
+    // Guards: the list is built from the rows the query returned, so a product
+    // the model names without looking it up can never appear on it.
+    const t = await seedCatalog();
+    const api = makeApiStub(() => ({ status: 404, body: {} }));
+    const tools = createCatalogTools({ DB: t.db, API: api.fetcher as unknown as Fetcher });
+    const find = tools.find((tool) => tool.name === 'find_products')!;
+    let records: CatalogRecord[] = [];
+    const wrapped = withOutputObserver(find, (name, output) => {
+      records = mergeRecords(records, recordsFromToolResult(name, output));
+    });
+    await wrapped.run({ toolCallId: 't1', data: { name: 'zoho' } } as never);
+    expect(records).toEqual([product('zoho', 'Zoho')]);
+    t.dispose();
+  });
+});
