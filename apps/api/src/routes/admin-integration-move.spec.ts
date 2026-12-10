@@ -524,10 +524,9 @@ describe('the rows AECi can move that an owner cannot', () => {
   });
 });
 
-// OPEN RULING (AECI-2452): an in-family move that changes the company clears only the
-// leaving company's confirmations. The Listing Accuracy Policy says confirmations stay
-// in family. Chris rules on which is right. Until then this pins what the code does.
-describe('OPEN RULING: an in-family change of company', () => {
+// Ruling 9 (§4.9.1, ruled 2026-12-09): in family, confirmations stay on a change of
+// company too, the leaving company's included.
+describe('an in-family change of company (ruling 9)', () => {
   const C_LEAVE = uuid(42);
   const C_HOST = uuid(43);
   const A_FAM_LEAVE = uuid(63);
@@ -544,11 +543,21 @@ describe('OPEN RULING: an in-family change of company', () => {
     ]);
   });
 
-  it("retracts only the leaving company's confirmation, and keeps the staying one", async () => {
+  it("keeps every confirmation, the leaving company's included", async () => {
+    const checked = await call(
+      'GET',
+      `/api/admin/integrations/${I_FAM}/move-check?from_product_id=${P_MOD}&to_product_id=${P_HOST}`,
+    );
+    expect(checked.status).toBe(200);
+    expect(checked.body.outcome.kept).toContainEqual({ item: 'other_confirmations', count: 2 });
+    expect(checked.body.outcome.cleared).not.toContainEqual(
+      expect.objectContaining({ item: 'other_confirmations' }),
+    );
     const res = await move(I_FAM, P_MOD, P_HOST);
     expect(res.status).toBe(200);
-    expect((await attestation(A_FAM_LEAVE)).retractedAt).not.toBeNull();
+    expect((await attestation(A_FAM_LEAVE)).retractedAt).toBeNull();
     expect((await attestation(A_FAM_HOST)).retractedAt).toBeNull();
+    expect(await auditsFor('attestation.retracted')).toEqual([]);
     const [audit] = await auditsFor('integration.endpoint_moved');
     expect(audit!.metadata).toMatchObject({ inFamily: true, sameCompany: false });
   });

@@ -369,7 +369,7 @@ export class MoveRequestQueue {
         kind: 'accept',
         label: $localize`:@@admin.moveRequests.action.move:Move it`,
         formLabel: $localize`:@@admin.moveRequests.form.move:Move ${name}:NAME:`,
-        summary: $localize`:@@admin.moveRequests.move.summary:${name}:NAME: moves from ${from}:FROM: to ${to}:TO:. Its owner, data flows and owner answers stay. Other companies' confirmations are cleared unless both products are in one platform family. On a change of company, the old product's links are deleted, and the company that leaves loses its confirmations, requests and private conversations on it. Every vendor of the products is told.`,
+        summary: $localize`:@@admin.moveRequests.move.summary:${name}:NAME: moves from ${from}:FROM: to ${to}:TO:. Its owner, data flows and owner answers stay. Other companies' confirmations are cleared unless both products are in one platform family. On a change of company, the old product's links are deleted, and the company that leaves loses its requests and private conversations on it. Every vendor of the products is told.`,
         confirmLabel: $localize`:@@admin.moveRequests.confirm.move:Move the integration`,
         busyLabel: $localize`:@@admin.moveRequests.moving:Moving…`,
         disabled: row.stale_reason !== null,

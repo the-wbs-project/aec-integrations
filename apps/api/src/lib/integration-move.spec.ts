@@ -34,6 +34,7 @@ import {
   type IntegrationMoveCaller,
   type MoveLaneInput,
 } from './integration-move';
+import { buildMoveBatch } from './integration-move-write';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -688,6 +689,38 @@ describe('checkIntegrationMove — company change, items cleared, clear', () => 
     expect([check.lane, check.reason]).toEqual([1, null]);
     expect(check.outcome?.kept).toContainEqual({ item: 'other_confirmations', count: 1 });
     expect(check.outcome?.cleared).toEqual([]);
+  });
+
+  // Ruling 9 (§4.9.1, ruled 2026-12-09): in family, confirmations stay on a change of
+  // company too. Sage also holds the module, so moving off it to the platform changes
+  // the company. Only the AECi move reaches it: lane 3 stops the owner first.
+  it('an in-family change of company keeps every confirmation, the leaving company’s too', async () => {
+    await t.db.insert(productVendors).values({ productId: P_PPF, vendorId: V_SAGE });
+    await confirmBy(CLAIM_PROCORE, V_SAGE, 'vendor_a');
+    await confirmBy(CLAIM_PROCORE, V_AUTODESK);
+    const check = await checkIntegrationMove(t.db, admin, I_PROCORE, move(P_PPF, P_PROCORE));
+    expect(check.move).toMatchObject({ sameCompany: false, inFamily: true });
+    expect(check.move?.leavingVendorIds).toEqual([V_SAGE]);
+    // Nothing is cleared, so the AECi caller lands in lane 1.
+    expect(check.lane).toBe(1);
+    expect(check.outcome?.kept).toContainEqual({ item: 'other_confirmations', count: 2 });
+    expect(check.outcome?.cleared).not.toContainEqual(
+      expect.objectContaining({ item: 'other_confirmations' }),
+    );
+
+    const batch = buildMoveBatch(t.db, {
+      check,
+      actor: { actorId: null, actorType: 'system' },
+      source: 'admin',
+      now: NOW,
+      connectorHolderVendorId: null,
+      ownerStamps: false,
+      metadata: {},
+      stampEntry: (entry) => entry,
+      aeci: true,
+    });
+    expect(batch.retractedConfirmationIds).toEqual([]);
+    expect(batch.audits.map((a) => a.action)).not.toContain('attestation.retracted');
   });
 
   it('items_cleared on a Sync Service row: a change of company with a report the leaving company filed', async () => {

@@ -328,16 +328,9 @@ export function moveOutcome(
 
   if (check.delivery === 'direct') {
     kept.push(...item('owner_confirmations', check.ownerConfirmationCount));
-    // Ruling 1: other vendors' confirmations stay in family and are cleared otherwise.
-    // On a change of company the leaving company's are cleared even in family
-    // (§4.9.9). A vendor reaches that case only through AECi: lane 3 stops it.
-    const otherCleared = move.inFamily
-      ? move.sameCompany
-        ? 0
-        : check.otherConfirmations.filter(
-            (a) => a.attestedByVendorId !== null && leaving.has(a.attestedByVendorId),
-          ).length
-      : check.otherConfirmations.length;
+    // Rulings 1 and 9 (§4.9.1): other vendors' confirmations stay in family, the
+    // leaving company's too on a change of company, and are cleared otherwise.
+    const otherCleared = move.inFamily ? 0 : check.otherConfirmations.length;
     kept.push(...item('other_confirmations', check.otherConfirmations.length - otherCleared));
     cleared.push(...item('other_confirmations', otherCleared));
 

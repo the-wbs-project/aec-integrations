@@ -911,6 +911,7 @@ Chris ruled these on 2026-12-08, on AECI-2445.
 6. **A change of company closes the private threads with the leaving company.** Chris asked for the most logical rule. The thread closes in the move's batch, as a retire and a claim delete already close theirs (`STAGE_2_ATTESTATIONS_SPEC.md` §15.10). Refusing the move while a thread is open was rejected: a thread has no deadline, so one unanswered message would block AECi for good. §4.9.9 has the mechanics, and they need no schema change.
 7. **No counsel read.** The legal verdict stays `text`.
 8. **A removal is never dodged by a move.** A row with an endpoint vendor's removal in force (§11e.2) cannot move, and no row can move onto a pair key with a removal in force.
+9. **In family, confirmations stay on a change of company too** (ruled 2026-12-09, point 3 on AECI-2447).
 
 #### 4.9.2 What a move is, and who may start one
 
@@ -982,7 +983,7 @@ The status check returns exactly one lane. Tests run in table order, and the fir
 | Id, owner, `claimed_at`, `origin`, every content field | Kept | Kept | Kept |
 | Claims (the data flows) | Kept | Kept | Kept |
 | The owner's own attestations | Kept | Kept | Kept |
-| Other vendors' attestations | Kept (ruling 1) | Retracted | Retracted |
+| Other vendors' attestations | Kept (ruling 1) | Retracted | Kept in family, retracted otherwise (ruling 9) |
 | Open contests | Kept | Kept | Those the leaving company filed close as `withdrawn`, event `closed_by_move` |
 | Open private threads | Kept | Kept | Those with the leaving company close (ruling 6, §4.9.9) |
 | Links on the unchanged side | Kept | Kept | Kept |
@@ -1097,7 +1098,7 @@ _As built (AECI-2449, 2026-12-09):_ migration `0151_integration_move_requests`, 
 | Which rows | Any row, in either table, that promote refuses: claimed, vendor-created, or a direct row with an endpoint whose company is owned. A row promote still writes is `409 INTEGRATION_MOVE_PROMOTE_WRITABLE`. Its fix belongs in the review app, or the next promote would undo the move. An unclaimed Sync Service pair AECi seeded is such a row (`REVIEW_APP_PROMOTE_API.md` §4a) |
 | Lanes | The status check runs with the admin as caller. The four stops still stop the move. `connector_delivered` still stops it in this build (§4.9.13). `not_owner` and `company_change` do not |
 | Confirmations | §4.9.5's rule, unchanged. The owner's stay. Other vendors' stay only in family |
-| Change of company | The batch retracts the leaving company's live attestations, closes the open contests and reports it filed as `withdrawn` with a `closed_by_move` notice, deletes its links on the changed side, and closes its private threads |
+| Change of company | When the move is not in family, the batch retracts the leaving company's live attestations. In family they stay (ruling 9). Either way the batch closes the open contests and reports it filed as `withdrawn` with a `closed_by_move` notice, deletes its links on the changed side, and closes its private threads |
 | Batch | The builder of §4.9.7. The audit row's actor is the admin and `metadata.source` is `admin` |
 | Who is told | The owner gets an `aeci_override` notice, event `integration_moved`, with the reason. Every other endpoint vendor of the old and new pair gets the generic `integration_move` notice |
 | Mirror | The ownership record is re-sent with reason `admin_edit` |
@@ -1108,7 +1109,7 @@ _As built (AECI-2449, 2026-12-09):_ migration `0151_integration_move_requests`, 
 
 The admin contract is written into `ADMIN_PANEL_SPEC.md` by the build issue. The operator steps go in `docs/runbooks/catalog.md`.
 
-> _As built 2026-12-09 (AECI-2452)._ Routes: `GET /api/admin/integrations/:id/move-check` (the status check, AECi as caller), `POST /api/admin/integrations/:id/move`, `GET /api/admin/move-requests` and `PATCH /api/admin/move-requests/:id` (`routes/admin-integration-move.ts`, `API_CONTRACTS.md` §6.14). The batch is `buildMoveBatch` with `aeci: true`. On a change of company that also closes the leaving company's open contests on a direct row, which an owner never reaches, and closes its threads through `planMovedThreadCloses` (`claim-thread-lifecycle.ts`). The cause rides the thread's `anchor_snapshot` as `cause: 'integration_moved'`, and the by-id thread read and the Conversations list return it as `closed_cause`. The `thread_closed` notice carries it as `cause`. A request is stale when its row is gone, the product to change is no longer on it, the new one already is, or the row moved after the request was filed (an `integration_endpoint_moves` row newer than the request). The console reads that as `stale_reason` and disables "Move it". "Move it" takes the required reason through the decision panel's `note` with `required: true`, and the internal note is projected into the panel (`ADMIN_PANEL_SPEC.md` §5.17c). The requester's `moved` notice carries no reason, and the owner's override notice does. **Open ruling.** On a change of company inside one platform family, the move clears only the leaving company's confirmations and keeps the staying companies'. That follows this section's "Change of company" row. It reads against the Listing Accuracy Policy line that confirmations stay when both products belong to one platform. Chris rules which one holds. A test pins the built behaviour (`admin-integration-move.spec.ts`, "OPEN RULING").
+> _As built 2026-12-09 (AECI-2452)._ Routes: `GET /api/admin/integrations/:id/move-check` (the status check, AECi as caller), `POST /api/admin/integrations/:id/move`, `GET /api/admin/move-requests` and `PATCH /api/admin/move-requests/:id` (`routes/admin-integration-move.ts`, `API_CONTRACTS.md` §6.14). The batch is `buildMoveBatch` with `aeci: true`. On a change of company that also closes the leaving company's open contests on a direct row, which an owner never reaches, and closes its threads through `planMovedThreadCloses` (`claim-thread-lifecycle.ts`). The cause rides the thread's `anchor_snapshot` as `cause: 'integration_moved'`, and the by-id thread read and the Conversations list return it as `closed_cause`. The `thread_closed` notice carries it as `cause`. A request is stale when its row is gone, the product to change is no longer on it, the new one already is, or the row moved after the request was filed (an `integration_endpoint_moves` row newer than the request). The console reads that as `stale_reason` and disables "Move it". "Move it" takes the required reason through the decision panel's `note` with `required: true`, and the internal note is projected into the panel (`ADMIN_PANEL_SPEC.md` §5.17c). The requester's `moved` notice carries no reason, and the owner's override notice does. An in-family change of company retracts no confirmation (ruling 9). `admin-integration-move.spec.ts` and `integration-move.spec.ts` pin it.
 
 #### 4.9.10 The wizard
 
