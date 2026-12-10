@@ -27,13 +27,20 @@
     Loading move requests…
   </p>
   } @else if (loadFailed()) {
-  <p class="mt-6 text-t-16 font-semibold text-(--text-primary)" role="alert">
-    <span i18n="@@admin.moveRequests.loadFailed">We couldn't load move requests.</span>
-    {{ ' ' }}
-    <button aecButton variant="ghost" (click)="load()" i18n="@@admin.requests.retry">
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p class="text-t-16 font-semibold text-(--text-primary)">
+      <span i18n="@@admin.moveRequests.loadFailed">We couldn't load move requests.</span>
+    </p>
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="load()"
+      i18n="@@admin.requests.retry"
+    >
       Try again
     </button>
-  </p>
+  </div>
   } @else if (rows().length === 0) {
   <p [class]="t.empty" class="mt-6" i18n="@@admin.moveRequests.empty">
     No move requests match this filter.

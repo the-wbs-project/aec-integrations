@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AdminProductRequest } from '@aeci/shared';
 
 import { PRODUCT_COMBOBOX_DEBOUNCE_MS } from '../../shared/product-combobox/product-combobox';
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { AdminRequestsApi } from './admin-requests-api';
 import { ProductRequestQueue } from './product-request-queue';
@@ -57,7 +58,11 @@ function apiError(status: number, code: string): HttpErrorResponse {
   return new HttpErrorResponse({ status, error: { error: { code, message: code } } });
 }
 
-async function setup(rows: AdminProductRequest[], decide = vi.fn(async () => row())) {
+async function setup(
+  rows: AdminProductRequest[],
+  decide = vi.fn(async () => row()),
+  failLoad = false,
+) {
   TestBed.resetTestingModule();
   const api = {
     listProductRequests: vi.fn(async (_query?: { status?: string }) => ({
@@ -69,6 +74,7 @@ async function setup(rows: AdminProductRequest[], decide = vi.fn(async () => row
     decideProductRequest: decide,
     searchProducts: vi.fn(async () => ({ data: [PROCORE], total: 1, page: 1, perPage: 8 })),
   };
+  if (failLoad) api.listProductRequests.mockRejectedValueOnce(new Error('offline'));
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
@@ -135,6 +141,14 @@ afterEach(() => {
 });
 
 describe('ProductRequestQueue', () => {
+  it('shows a retryable panel when the load fails, then recovers', async () => {
+    const { fixture, el, api } = await setup([], undefined, true);
+    expectLoadFailurePanel(el, "We couldn't load product requests.").click();
+    await render(fixture);
+    expect(api.listProductRequests).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('names the product on every decision button (AECI-2111)', async () => {
     const { fixture, el } = await setup([row()]);
     for (const key of ['added', 'already_listed', 'declined']) {

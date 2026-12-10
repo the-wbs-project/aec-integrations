@@ -31,6 +31,7 @@ import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
+  CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
 } from '../console/console-table';
 import { AdminDisclosureButton } from '../console/disclosure-button';
@@ -100,6 +101,7 @@ export class MoveRequestQueue {
   private readonly injector = inject(Injector);
 
   protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;
   protected readonly noticeClass = CONSOLE_NOTICE_CLASS;

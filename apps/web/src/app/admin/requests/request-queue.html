@@ -35,15 +35,17 @@
     Loading the requests queue…
   </p>
   } @else if (loadFailed()) {
-  <div class="mt-6 space-y-4">
-    <p
-      class="text-t-16 font-semibold text-(--text-primary)"
-      role="alert"
-      i18n="@@admin.requests.loadFailed"
-    >
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.requests.loadFailed">
       We couldn't load the requests queue. Your session may have expired.
     </p>
-    <button aecButton variant="secondary" (click)="retry()" i18n="@@admin.requests.retry">
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="retry()"
+      i18n="@@admin.requests.retry"
+    >
       Try again
     </button>
   </div>
