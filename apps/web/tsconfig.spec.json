@@ -16,6 +16,7 @@
     "e2e-a11y/**/*.ts",
     "playwright.a11y-nightly.config.ts",
     "worker-configuration.d.ts",
-    "src/markdown.d.ts"
+    "src/markdown.d.ts",
+    "src/posthog-web-vitals.d.ts"
   ]
 }

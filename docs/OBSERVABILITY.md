@@ -1341,6 +1341,37 @@ D5 — replay is off at the project level as well as in the client config.~~
 section. Replay is enabled at the project level on both projects; D5 is held by the
 client alone, everywhere.
 
+### Reading field CLS from `$web_vitals` (AECI-2469, AECI-2502)
+
+Field layout shift (CLS) is easy to misread. Four rules:
+
+1. **CLS covers the whole browser document, not one route.** web-vitals reports
+   it once, when the tab is hidden. PostHog stamps the event with the URL open at
+   that moment. In this single-page app, a shift on one page is charged to the
+   last page the visitor saw. Do not read a per-path CLS table as "this page
+   shifts". To tell landing-page readings from navigated ones, compare the
+   session's first `$web_vitals` URL with the CLS event's URL.
+2. **Read the element, not the path.** Since AECI-2502, a CLS event with an
+   attributable shift carries `$web_vitals_CLS_event.attribution.largestShiftTarget`
+   (a CSS selector), `largestShiftTime` and `largestShiftValue`. Group by
+   `largestShiftTarget` first. Before AECI-2502 the `entries` arrived as empty objects.
+   `$web_vitals` runs before consent, so `before_send` keeps only an allowlist:
+   timings, `loadState`, `interactionType` and cleaned selectors
+   (`posthog-web-vitals-sanitizer.ts`). An element id with anything but letters
+   and hyphens shows as `[id]`, because some ids embed a user id. URLs and raw
+   performance entries, `entries` included, are dropped.
+3. **Judge at p75, not p90.** Google's bands are defined at p75. The PostHog web
+   vitals tab defaults to p90, and on about 100 readings a week a few visits move
+   it.
+4. **Exclude internal users.** Our own signed-in sessions were about 45% of all
+   CLS readings in November and December 2026. Most of them were admin screens.
+   Filter on `$user_id` or the project's test-account filter before drawing a
+   conclusion.
+
+The attribution build loads through `apps/web/src/app/analytics/posthog-sdk.ts`.
+The `web_vitals_attribution` flag alone does nothing with the self-contained
+bundle. The header of `posthog-client.ts` explains why.
+
 ## Known coverage limitation (`aeci.page.render.duration_ms`)
 
 The `aeci.page.render.duration_ms` **distribution** is emitted only for **cacheable** routes
@@ -1982,6 +2013,9 @@ anyway, so `$web_vitals` would simply never fire. The alternative was opening
 `script-src` to a third-party origin, overturning AECI-239's documented decision to
 keep it closed. Measured cost on a real production build: 61,450 B → 131,483 B
 brotli on a **post-hydration lazy chunk**; the initial bundle total is unchanged.
+Since AECI-2502 that chunk is `app/analytics/posthog-sdk.ts`. It also imports
+`posthog-js/dist/web-vitals-with-attribution` (12 kB raw) so `$web_vitals`
+carries attribution.
 Reversible in one import line.
 
 **How it loads (cache-neutral).** The SSR Worker inlines the public config as
