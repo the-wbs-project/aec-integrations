@@ -7,7 +7,7 @@
 behind the off switch in §1.
 **Replaces:** `docs/MY_STACK_PLAN.md` as the contract. The plan keeps the reasoning behind each decision.
 **Legal source of truth:** `docs/LEGAL_COUNSEL_RECORD.md`, Q55 to Q59 and Q72, and rulings 16, 28, 32, 37
-to 40, 56 and 57. Where this spec and the record differ, the record wins. Raise the difference.
+to 40, 56, 57, 94 and 96. Where this spec and the record differ, the record wins. Raise the difference.
 
 "My stack" is the reader-facing name. It is the private list of catalog products a signed-in reader says
 their firm uses. Counsel's questions call it the "saved software list". Both names mean this feature.
@@ -38,8 +38,8 @@ page changes first (plan finding 5.1).
 | Topic | Rule | Source |
 |---|---|---|
 | Owner | One personal account. No firm record and no shared lists in v1 | Plan §3, 2026-11-13 |
-| Who sees a list | Only its owner, except where the law compels us | Plan §3, finding 5.9 |
-| Operators | See counts only. No operator reads one person's list | Plan §3, 2026-11-13 |
+| Who sees a list | Only its owner. Our team looks at one only in the three cases the Privacy Policy names (§4 rule 8). We disclose one to others only where the law compels us | Plan §3, finding 5.9. Ruling 96 |
+| Operators | No operator page, endpoint, export or script displays a list. Admin reports show counts only. Direct database access is forbidden outside the three named cases (§4 rule 9) | Plan §3, 2026-11-13. Ruling 96 |
 | Access requests | Self-serve "Download my stack" | Plan §3, 2026-11-13 |
 | Catalog only | A reader can add only catalog products in v1 | Plan §3 |
 | Matches | Every integration counts toward a match | Plan §3 |
@@ -82,7 +82,7 @@ These rules are the "real access controls".
 1. **The owner comes from the session.** Every stack route reads the profile id from the authenticated
    session. No route takes a profile id in its path, query or body. There is no route that reads another
    account's list. `docs/AUTH_AND_RLS.md` §4 is the guard model.
-2. **No operator surface.** No admin page, admin endpoint, export, data-quality check or ops script reads
+2. **No operator surface. Rule 9 governs direct database access.** No admin page, admin endpoint, export, data-quality check or ops script reads
    list rows or labels. Admin reports may show counts of lists and items, never their contents.
 3. **Audit rows record the change, not the contents.** Each write is domain state, so it emits an
    `audit_log` row in the same `db.batch` (`apps/api/src/lib/audit.ts`). The row's action says what kind of
@@ -96,9 +96,26 @@ These rules are the "real access controls".
 6. **Logs hold no contents.** No `console.*` line, trace attribute or error report includes list contents
    or labels.
 7. **Access requests are self-serve.** "Download my stack" on `/account/stack` returns the owner's own
-   list as a JSON or CSV file. Support answers an access request by pointing at it and never reads the list.
-8. **Legal process is the only exception.** The Privacy Policy says only the reader sees their list, except
-   where the law compels us to disclose it (§12).
+   list as a JSON or CSV file. Support answers an access request by pointing at it. Support looks at a
+   list only when its owner asks for help with it, under rule 9.
+8. **Our team looks at a list in three named cases only (ruling 96, AECI-2473).** The Privacy Policy says:
+   "Only you see your list. Our team does not look at it unless you ask us to help with it, we need to fix
+   a fault or protect the service, or the law requires it. We disclose it to others only where the law
+   compels us to." (§12). So the cases are the owner's request for help, a fault or a threat to the
+   service, and a legal requirement. Disclosure to anyone outside our team has one case: the law compels
+   it. The earlier wording, "Our team does not read it", was absolute and nothing technical backed it.
+9. **Nobody queries the stack tables on a deployed tier outside rule 8.** This binds every person and
+   every agent that holds a database token, on staging, demo and production. Do not query `stack_items`,
+   `stack_groups` or any later `stack_*` table that holds account data. Not to debug something else, not
+   to check a migration, and not even to count rows. The one standing path is
+   `ops:stack-employer-delete` (§11.2), which prints account ids and counts only. The rule covers every
+   route to the data: `wrangler d1 execute`, the Cloudflare dashboard and MCP, D1 Time Travel and exports.
+   When a rule 8 case applies, open or use a Linear issue first, and record on it who looked, when, which
+   case applied and which accounts. Read the fewest rows that settle the matter, and prefer ids and counts
+   to contents. Never paste a product, a group label or a list into the issue, a log or a chat. The
+   exceptions cover direct database access only. They add no operator page, endpoint, export or script
+   (rule 2). Local dev databases hold seed data and are not covered. `docs/AUTH_AND_RLS.md` §4.5a repeats
+   this rule for anyone working from that document.
 
 Rate limits follow `docs/waf-rate-limits.md` §6: writes only, after the guard. Reads are never limited.
 
@@ -345,7 +362,7 @@ No step switches on until its text is live. Each step's PR states its verdict
 
 | Step | Text that must be live first | Expected verdict |
 |---|---|---|
-| A | Privacy Policy: the stack and its groups under "What we collect"; filtering on contract; the vendor total on legitimate interests; the switch; only the reader sees it, except where the law compels us; kept while the account exists, deleted with it, out of backups within 30 days. Terms: the reader confirms they may share the information. `LEGAL_IMPACT_REVIEW.md` §3 gains a trigger row for personal lists and per-user filtering. The balancing test (§17) is on file. Written by AECI-2215 | `text` |
+| A | Privacy Policy: the stack and its groups under "What we collect"; filtering on contract; the vendor total on legitimate interests; the switch; only the reader sees it; our team looks at it only in three named cases, and we disclose it to others only where the law compels us (ruling 96, AECI-2473); kept while the account exists, deleted with it, out of backups within 30 days. Terms: the reader confirms they may share the information. `LEGAL_IMPACT_REVIEW.md` §3 gains a trigger row for personal lists and per-user filtering. The balancing test (§17) is on file. Written by AECI-2215 | `text` |
 | C | Vendor Terms: the promise not to identify accounts. Privacy Policy: the public re-identification commitment and the bands. Balancing test on file | `text` |
 | D | Privacy Policy: list emails, the consent record and its retention, the confirmation email, how to withdraw | `text` |
 
@@ -483,7 +500,7 @@ There is no less intrusive way to give a usage figure.
 | Re-identification risk | Low, not zero. The total never names an account. It can still leak membership at a band boundary. If a band moves from "5 to 9" to "10 to 24", a vendor that knows one firm joined that month can infer the firm's staff listed the product. The same holds for a drop below 5. The employer recompute (§11.2) adds one more signal: a band that falls between monthly totals tells the vendor that some lists were deleted on notice. What limits it: only bands are shown, never the exact count; the floor of 5 hides small counts; the monthly refresh pools every save, deletion and switch of the month into one change, so a single reader's action rarely stands alone; the recompute can only lower a band. Before any vendor sees a band, the Vendor Terms forbid trying to identify the accounts behind it, and the Privacy Policy commits us publicly not to (§10.4, Q57). The inference needs outside knowledge of one firm, and it reveals only that someone there listed the product, which counsel called commercial, not sensitive (Q55). |
 | Who is left out | Accounts with a vendor role or seat, banned accounts, and readers who use the switch (§10.2). |
 | Control | The account-page switch leaves a list out from the next monthly total, without leaving the feature (ruling 37). Deleting the list or the account has the same effect. |
-| Security | Only the reader sees the list. No operator surface reads it, and labels never leave the account (§4, §5). |
+| Security | Only the reader sees the list. No operator surface displays it. Our team looks at it in the database only when the reader asks for help with it, to fix a fault or protect the service, or where the law requires it, and each use is recorded (§4 rules 8 and 9). Labels never leave the account (§5). |
 | Children | The service is for people 18 and over (Terms of Service). |
 
 **4. Outcome.** Our interest in the total does not override the reader's interests or rights, given the

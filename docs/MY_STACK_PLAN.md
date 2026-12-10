@@ -45,7 +45,7 @@ This plan would settle the open Stage 3 §5(3) question. That is a roadmap decis
 | Who owns a stack | One personal account. No firm record, no colleagues, in v1 | 2026-11-13 |
 | Who sees one person's stack | Only that person, except where the law compels us. See finding 5.9 | 2026-11-13 |
 | What vendors see | A total per product for their own products, above a floor of 5, refreshed monthly. Never who | Ruling 32 |
-| What AECi admins see | Counts only. No operator reads one person's stack | 2026-11-13 |
+| What AECi admins see | Counts only. No operator page shows one person's stack. Since ruling 96 (2026-12-10) our team may look at one in the database in three named cases only: the spec's §4 rules 8 and 9 | 2026-11-13 |
 | Access requests | A self-serve "Download my stack" on the account page | 2026-11-13 |
 | Roadmap | Approved to plan, split in two. The reader half and the vendor half are separate projects | 2026-11-13 |
 | Other uses of the data | Vendor totals and AECi emails. No public count | Ruling 39 |

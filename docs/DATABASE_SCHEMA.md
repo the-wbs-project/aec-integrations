@@ -1778,6 +1778,10 @@ optional groups with a free-text label. Contract: `docs/MY_STACK_SPEC.md` §3 to
 Routes: `API_CONTRACTS.md` §6.8a. The migration is purely additive: two `CREATE TABLE`s, their
 indexes, and two plain `ADD COLUMN`s on `profiles` (§7.1). No table is rebuilt.
 
+**Do not query these two tables on staging, demo or production (AECI-2473).** Not to debug, and not
+even to count rows. A person or an agent may look only in the three cases the Privacy Policy names, and
+records each use on a Linear issue. `docs/MY_STACK_SPEC.md` §4 rule 9, `docs/AUTH_AND_RLS.md` §4.5a.
+
 ```sql
 create table stack_groups (
   id text primary key,

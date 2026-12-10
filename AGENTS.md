@@ -67,7 +67,7 @@ For a topic below, that document is the truth, not your prior knowledge.
 | Public field captions ("Maintained by", "Corrected by", edit stamps, plan-end mirrors) | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §4.5.8, ADR 0051 |
 | Vendor replies to reviews (pre-moderated, `review.reply`) | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` §11c |
 | Account onboarding ("About you", `/welcome`, review pre-fill) | `docs/ACCOUNT_ONBOARDING_SPEC.md` |
-| Saved software list ("My stack") | `docs/MY_STACK_SPEC.md` |
+| Saved software list ("My stack"). Never query `stack_*` on a deployed tier (§4.9) | `docs/MY_STACK_SPEC.md` |
 | Stage 2 scope outline (kickoff draft, not a contract) | `docs/STAGE_2_SPEC.md` |
 | Site redesign record: rulings, mock-ups, issue map (built; result in `DESIGN.md`) | `docs/design/mockups/redesign-2026-11/PLAN.md`; `BUILD_PLAN.md` |
 | Stage 2 Vendor Portal build spec (claims, vendor authz seam, portal, account status) | `docs/STAGE_2_VENDOR_PORTAL_SPEC.md` |
@@ -353,11 +353,11 @@ assert the queued directive. `docs/CACHE_STRATEGY.md`.
   asking**: file issues for discovered work, assign to `chrisw@thewbsproject.com`, move status to
   match reality, comment findings on the issue you're on. Confirm first only when a write lands on
   someone else's work or destroys context.
-- **`aeci-review`**: the curation app upstream of promote. Use the read tools (`list_*`, `get_*`,
-  `find_product`, `compute_*`) for real catalog shape, not invented fixtures. **Write tools
-  are production actions** (`create_*`, `update_*`, `add_attestation`, `promote_product`): never call
-  them to try something; confirm with the user first.
-- **`mobbin`**: visual references for any UI-touching issue. `authenticate` then
+- **`aeci-review`**: use the read tools (`list_*`, `get_*`, `find_product`, `compute_*`) for real
+  catalog shape, not invented fixtures. **Write tools are production actions** (`create_*`,
+  `update_*`, `add_attestation`, `promote_product`): never call them to try something; confirm with
+  the user first.
+- **`mobbin`**: visual references for any UI issue. `authenticate` then
   `complete_authentication`. Honour the anchor-site rule.
 
 ## Writing for Chris
