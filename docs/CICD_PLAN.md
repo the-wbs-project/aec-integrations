@@ -388,7 +388,7 @@ to skip themselves in the lite lane.
 > change measured it per shard (see AECI-2372). The accessibility nightly and `legal-pdf.yml`
 > use the same image (§11a-ter, §11a-quater).
 >
-> **AECI-2409 (2026-12): the boot no longer runs the migrations.** Every job that boots
+> **AECI-2409 (2026-12): CI prepares the migrated database before boot.** Every job that boots
 > `dev:bound` (the E2E shards, the accessibility nightly, the Lighthouse shards) waited for
 > `/api/health` while the boot migrated and seeded a fresh local D1. That took 57 to 87 s of a
 > 90 s wait. Wrangler starts a Miniflare per migration and a wrangler process per seed file, so
@@ -396,7 +396,8 @@ to skip themselves in the lite lane.
 >
 > - `.github/actions/local-d1` restores the migrated database from the Actions cache, keyed on
 >   the migrations, `apps/api/wrangler.jsonc` and the lockfile. On a miss it migrates in its own
->   step and saves the result. Only the migrated state is cached. The seeds run on every boot.
+>   step and saves the result. Only the migrated state is cached. Boot still checks migrations,
+>   which is a no-op, and runs the seeds every time.
 > - `db:seed:local` applies the seed files in one wrangler call (`docs/migrations.md`).
 >
 > `scripts/ci/boot-dev-bound.sh` boots and waits. Its 90 s wait is wall-clock seconds. The old

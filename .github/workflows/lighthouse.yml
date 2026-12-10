@@ -336,12 +336,29 @@ jobs:
           } > apps/web/.dev.vars
       # AECI-2409: migrate outside the health wait, from the cache when the
       # migrations are unchanged. See .github/actions/local-d1/action.yml.
+      #
+      # The workspace is the MEASURED commit, and the demo promote gate measures
+      # commits older than these two helpers. So they come from this workflow's
+      # own revision (`github.workflow_sha`; under workflow_call, the caller's),
+      # checked out beside the measured tree. The action still migrates and
+      # hashes the measured commit's migrations, from the workspace root.
+      - name: Check out the boot helpers from the workflow revision
+        if: steps.shard.outputs.run == 'true'
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helpers
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/local-d1
+            scripts/ci/boot-dev-bound.sh
+          sparse-checkout-cone-mode: false
       - name: Migrated local D1
         if: steps.shard.outputs.run == 'true'
-        uses: ./.github/actions/local-d1
+        uses: ./.ci-helpers/.github/actions/local-d1
       - name: Boot dev:bound (API + SSR) and wait for /api/health
         if: steps.shard.outputs.run == 'true'
-        run: bash scripts/ci/boot-dev-bound.sh 90
+        run: bash .ci-helpers/scripts/ci/boot-dev-bound.sh 90
       # Guard: /search must serve the real Algolia config, or every /search
       # number is measured against the degraded shell (see the .dev.vars step
       # above — this catches a regression in the SSR injection itself). Every
