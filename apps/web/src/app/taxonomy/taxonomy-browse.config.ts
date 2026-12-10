@@ -14,7 +14,7 @@
  *     changes and its first request line equals the prefetched one.
  *
  * Pure data — no `inject()`, no `$localize`. See `products-index.config.ts` for
- * why that matters (the eager route graph reaches this file).
+ * why that matters (the browse resolver reaches this file).
  */
 import type { TaxonomyKind } from '../shared/taxonomy-badge/taxonomy-badge';
 
