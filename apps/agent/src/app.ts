@@ -15,6 +15,7 @@ import type { Env } from './env';
 import { chatGuard, countTurnsFromRouter } from './lib/chat-guard';
 import { registerUsageObserver } from './lib/usage-observer';
 import { catalogModelProvider } from './model';
+import { createCheckRoutes } from './routes/check';
 import { reindexRoutes } from './routes/reindex';
 import { stackRoutes } from './routes/stack';
 
@@ -134,5 +135,12 @@ app.route('/admin', reindexRoutes);
 // The test page's product-list resolver (AECI-2494). Behind the gate for the
 // same registration-order reason; `src/routes/stack.spec.ts` asserts the 403.
 app.route('/stack', stackRoutes);
+
+// The accuracy check of a settled answer (AECI-2496, `src/routes/check.ts`). The
+// page calls it after the answer ends, so it never holds up the stream. It reads
+// the answer and its lookup results from the conversation's own snapshot through
+// the agent router. Behind the gate for the same registration-order reason;
+// `src/routes/check.spec.ts` asserts the 403.
+app.route('/check', createCheckRoutes({ router: catalogRouter, gatewayId: AI_GATEWAY_ID }));
 
 export default app;

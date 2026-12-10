@@ -196,6 +196,7 @@ Two checks, both after the model has answered.
 - Every failed check is logged for review, with the thumbs-down data.
 - Phase A tests two checkers on the question set: Clef and Sonnet. Clef costs almost nothing. Sonnet could add half again or more to the cost per question. Both numbers are unmeasured.
 - A live gate that holds the answer and retries is deferred. It removes word-by-word display and can double the wait.
+- **Built in AECI-2496.** `POST /check` on the agent Worker, called by the test page after the answer settles. The Worker reads the answer and the lookup results from the conversation itself. Clef is the default checker, Sonnet the other. Estimated cost per question: Clef $0.0004, Sonnet $0.024. Both unmeasured live. Design and the citations finding: `apps/agent/README.md`, "The accuracy check after the answer".
 
 ## 6. What we record
 
@@ -331,7 +332,7 @@ Each question has a suggested default. Answer the ones marked **blocking** befor
 11. Unified Billing or our own Anthropic key? *Default: own key, to avoid the fee and the 200 per minute cap.*
 12. Sonnet 5.5 effort level. *Default: start at `low`, measure `medium`.*
 13. **Decided.** Stream answers as they are written. The record cards and the accuracy result attach after the answer ends (§5b).
-13a. Which model runs the accuracy check: Clef or Sonnet? *Default: measure both in Phase A.*
+13a. Which model runs the accuracy check: Clef or Sonnet? *Default: measure both in Phase A.* Both are built (AECI-2496), and `EVAL_CHECKER=both` compares them in one live run. Clef is the default until that run.
 
 ### Guardrails and limits
 
@@ -366,7 +367,7 @@ Small steps, each testable on its own.
 6. Add the catalog-use check in code and build the record list from it (§5b).
 7. Add the usage record (§6), as a subscriber to Flue's runtime events (§11).
 8. Write the question set as a Vitest eval suite (§11). It scores answers and reports cost per question and per conversation. Include multi-turn conversations.
-8a. Run the accuracy check on the question set with Clef and with Sonnet. Compare cost and how often each is right.
+8a. Run the accuracy check on the question set with Clef and with Sonnet. Compare cost and how often each is right. The checkers and the suite's comparison are built (AECI-2496). The live run waits for approval.
 9. Set the AI Gateway spend limit and the gateway's logging setting.
 10. Add `list_integrations`, then `resolve_terms` and `similar_products`. The starter questions already show the gap (§7a). Match typed product names through Algolia (§11).
 11. Rewrite the system prompt: the data-point rules for "best", feature questions from data flows, and "no record" when the catalog is silent (§7a).
@@ -392,6 +393,8 @@ Checked before Phase A starts: is there a tool that would make this better or ea
 
 **Citations on lookup results.** Anthropic's API can return each claim with a pointer to the exact record text it came from. That would make the accuracy check cheaper and the "checked against the catalog" mark stronger. Two unknowns: whether it passes through Flue and the Cloudflare gateway, and it cannot be combined with structured output.
 
+**Checked in AECI-2496: works only with a named change.** Flue's binding client passes the request body through unchanged. But pi-ai sends tool results as plain text and drops `citations_delta` from the stream. The change: a provider wrapper that rewrites tool results into `search_result` blocks through `onPayload`, and a binding wrapper that reads the citations from the raw stream. A one-call probe (about $0.004) would settle whether the gateway accepts the block. Evidence and the probe: `apps/agent/README.md`, "Citations on lookup results".
+
 ### 11a. Checked against the installed code (2026-12-10)
 
 An earlier session stated some of §3 and §11 from memory. These were checked against `@flue/runtime` 2.1.0 as installed and the Cloudflare model catalog.
@@ -400,6 +403,7 @@ An earlier session stated some of §3 and §11 from memory. These were checked a
 |---|---|
 | Flue turns on Anthropic prompt caching by default | Wrong on our path. `cloudflareBindingProvider` defaults `cacheRetention` to `"none"`. It must be set explicitly. **AECI-2485 sets `"short"`.** |
 | Flue exposes an `onPayload` hook | Not in 2.1.0. No public hook adds request fields Flue does not model. |
+| `onPayload` in 2.3.1 (AECI-2496) | Still no public hook. pi-ai 1.9.0 has `options.onPayload`, and Flue sets it only for document attachments. A wrapper around our own provider object in `apps/agent/src/model.ts` can pass one. Not built. |
 | The model id uses dashes | Cloudflare's catalog lists `anthropic/claude-sonnet-5.5`, with dots, for the binding. Flue's catalog uses dashes. **Resolved in AECI-2485:** the binding is sent the dotted id with the catalog metadata (`apps/agent/src/model.ts`). Not verified by a live call. |
 | Flue knows Sonnet 5.5 | Not in 2.1.0. Its bundled model list (`@earendil-works/pi-ai` 0.83) stops at Sonnet 5. An unknown model resolves with zero cost, no thinking level and no context window. `@flue/runtime` 2.3.1 depends on pi-ai 1.x, whose list has Sonnet 5.5. **AECI-2485 moved the agent to 2.3.1.** |
 | Sonnet 5.5 price through the gateway | $2.00 input, $10.00 output, $0.10 cache read, $2.50 cache write, per million tokens. |

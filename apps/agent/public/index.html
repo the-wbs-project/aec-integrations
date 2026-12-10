@@ -24,6 +24,12 @@
       lookups returned (a `data-part` chunk named `catalogRecords`) and the
       catalog-use label (`catalogUse` in a `message-metadata` chunk).
 
+      After an answer settles, the page calls `POST /check` with the
+      conversation and submission ids (`src/routes/check.ts`, AECI-2496). The
+      Worker reads the answer and its lookup results from the conversation
+      itself and returns the accuracy check's verdict. Never awaited by the
+      send, so it never holds up the answer.
+
       The software list is resolved by `POST /stack/resolve` before the first
       send, then sent once as `initialData.stack` (`src/lib/stack.ts`).
       SSE is read with `fetch` plus a manual parser rather than `EventSource`,
@@ -236,6 +242,25 @@
         background: #fdf6e8;
         color: var(--warn);
         font-size: 12.5px;
+      }
+      /* The accuracy check after the answer (AECI-2496, src/routes/check.ts).
+         A pass and a check that could not run are quiet. Only a fail warns. */
+      .check {
+        margin-top: 8px;
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      .check.fail {
+        padding: 6px 10px;
+        border: 1px solid #e6d5ab;
+        border-left: 4px solid var(--warn);
+        border-radius: 4px;
+        background: #fdf6e8;
+        color: var(--warn);
+      }
+      .check.fail ul {
+        margin: 4px 0 0;
+        padding-left: 18px;
       }
       .stack-field {
         flex: 1 1 320px;
@@ -563,6 +588,7 @@
           var text = '';
           var toolLines = Object.create(null);
           var done = false;
+          var answered = false;
 
           try {
             while (!done) {
@@ -634,6 +660,7 @@
                     } else if (!text) {
                       turn.body.textContent = '(the agent completed with no text)';
                     }
+                    answered = chunk.outcome === 'completed' && !!text;
                     done = true;
                     break;
                   }
@@ -644,6 +671,66 @@
           } finally {
             controller.abort();
           }
+          return answered;
+        }
+
+        // ── Accuracy check, after the answer ──────────────────────────────
+        // `POST /check` (src/routes/check.ts) reads the answer and its lookup
+        // results from the conversation itself; the page sends ids only. It
+        // runs after the answer has settled and is never awaited by the send,
+        // so it cannot hold up the answer or the next question. A pass is a
+        // quiet mark. A fail warns on this answer. A check that could not run
+        // says so quietly: it is not a finding about the answer.
+
+        function checkLine(turn, className, text) {
+          var line = turn.querySelector('.check');
+          if (!line) {
+            line = document.createElement('div');
+            line.setAttribute('role', 'status');
+            turn.appendChild(line);
+          }
+          line.className = 'check ' + className;
+          line.textContent = text;
+          return line;
+        }
+
+        async function checkAnswer(conversationId, submissionId, turn) {
+          checkLine(turn, 'pending', 'Checking against the catalog…');
+          var res;
+          var body = null;
+          try {
+            res = await fetch('/check', {
+              method: 'POST',
+              headers: headers({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ conversationId: conversationId, submissionId: submissionId }),
+            });
+            body = await res.json();
+          } catch (e) {
+            checkLine(turn, 'error', 'Not checked against the catalog: the check did not run.');
+            return;
+          }
+          var result = res.ok && body && body.results && body.results[0];
+          if (!result || result.verdict === 'error') {
+            var why = result && result.errorType ? ' (' + result.errorType + ')' : '';
+            checkLine(turn, 'error', 'Not checked against the catalog' + why + '.');
+            return;
+          }
+          if (result.verdict === 'pass') {
+            checkLine(turn, 'pass', '✓ Checked against the catalog.');
+            return;
+          }
+          var box = checkLine(
+            turn,
+            'fail',
+            'Warning: this answer says things the catalog records do not support. Check them on the linked pages.',
+          );
+          var list = document.createElement('ul');
+          result.unsupportedClaims.forEach(function (claim) {
+            var item = document.createElement('li');
+            item.textContent = claim;
+            list.appendChild(item);
+          });
+          box.appendChild(list);
         }
 
         // ── Send ──────────────────────────────────────────────────────────
@@ -683,7 +770,15 @@
 
           state.created = true;
           var turn = addTurn('assistant', 'agent');
-          await followSubmission(mount, conversationId, body.offset, body.submissionId, turn);
+          var answered = await followSubmission(
+            mount,
+            conversationId,
+            body.offset,
+            body.submissionId,
+            turn,
+          );
+          // Not awaited: the check never holds up the next question.
+          if (answered) void checkAnswer(conversationId, body.submissionId, turn.turn);
         }
 
         // ── Software list ─────────────────────────────────────────────────

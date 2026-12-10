@@ -31,12 +31,15 @@
 
 import type { FlueEvent } from '@flue/runtime';
 
+import type { AccuracyCheckResult } from './accuracy-check';
 import type { RefusalReason } from './chat-config';
 import type { GateResult } from './gate';
 
 /** PostHog event names. `object_verb`, `snake_case` (`docs/ANALYTICS.md` §1). Never rename. */
 export const CHAT_QUESTION_EVENT = 'chat_question_settled';
 export const CHAT_GATE_EVENT = 'chat_message_gated';
+/** One accuracy check of one answer (AECI-2496). Sent from `POST /check`. */
+export const CHAT_CHECK_EVENT = 'chat_answer_checked';
 
 export type TokenCounts = {
   input: number;
@@ -100,6 +103,22 @@ export type GateRecord = {
   readonly gate: GateResult | null;
 };
 
+/**
+ * One accuracy check of one answer (AECI-2496). Built in the router Worker by `POST /check`. Pairs
+ * with the `QuestionUsageRecord` of the same `submissionId`. One answer checked by both checkers
+ * has two records.
+ */
+export type CheckRecord = {
+  readonly conversationId: string;
+  readonly submissionId: string;
+  /** The checker's result. Its `unsupportedClaims` are answer text and are never sent. */
+  readonly result: AccuracyCheckResult;
+  /** Lookup results the check read. */
+  readonly evidenceCount: number;
+  /** Length of the answer in characters. The text itself is never recorded. */
+  readonly answerChars: number;
+};
+
 /** One conversation's records, added up. */
 export type ConversationUsage = {
   readonly conversationId: string | null;
@@ -110,6 +129,8 @@ export type ConversationUsage = {
   readonly tokens: TokenCounts;
   readonly modelCostUsd: number;
   readonly gateCostUsd: number;
+  /** The accuracy checks' cost. Zero when no check record was passed. */
+  readonly checkCostUsd: number;
   readonly totalCostUsd: number;
   readonly totalLatencyMs: number;
   readonly maxLatencyMs: number;
@@ -314,18 +335,31 @@ export function createUsageCollector(options: { maxOpen?: number } = {}): {
 
 // ── Cost per question and per conversation ─────────────────────────────────────────────────
 
-/** Model cost plus, when known, the gate's cost for the same message. */
-export function questionCostUsd(question: QuestionUsageRecord, gate?: GateRecord | null): number {
-  return question.costUsd.total + (gate?.gate?.costUsd ?? 0);
+/** The checks' cost. A check with no reported usage adds nothing. */
+export function checkCostUsd(checks: readonly Pick<CheckRecord, 'result'>[]): number {
+  return checks.reduce((sum, c) => sum + (c.result.costUsd ?? 0), 0);
+}
+
+/**
+ * Model cost plus, when known, the gate's cost for the same message and the cost of the accuracy
+ * checks run on the answer.
+ */
+export function questionCostUsd(
+  question: QuestionUsageRecord,
+  gate?: GateRecord | null,
+  checks: readonly Pick<CheckRecord, 'result'>[] = [],
+): number {
+  return question.costUsd.total + (gate?.gate?.costUsd ?? 0) + checkCostUsd(checks);
 }
 
 /**
  * Pure: add up one conversation. `gates` may include refused messages, which add gate cost and
- * a `refused` count but no model cost.
+ * a `refused` count but no model cost. `checks` adds the accuracy checks' cost.
  */
 export function rollUpConversation(
   questions: readonly QuestionUsageRecord[],
   gates: readonly GateRecord[] = [],
+  checks: readonly Pick<CheckRecord, 'result'>[] = [],
 ): ConversationUsage {
   const tokens = zero();
   let modelCostUsd = 0;
@@ -346,6 +380,7 @@ export function rollUpConversation(
     maxLatencyMs = Math.max(maxLatencyMs, q.latencyMs);
   }
   const gateCostUsd = gates.reduce((sum, g) => sum + (g.gate?.costUsd ?? 0), 0);
+  const checksUsd = checkCostUsd(checks);
   return {
     conversationId: questions[0]?.conversationId ?? gates[0]?.conversationId ?? null,
     questions: questions.length,
@@ -355,7 +390,8 @@ export function rollUpConversation(
     tokens,
     modelCostUsd,
     gateCostUsd,
-    totalCostUsd: modelCostUsd + gateCostUsd,
+    checkCostUsd: checksUsd,
+    totalCostUsd: modelCostUsd + gateCostUsd + checksUsd,
     totalLatencyMs,
     maxLatencyMs,
   };
@@ -418,5 +454,29 @@ export function gateEventProperties(record: GateRecord) {
     question_type_confidence: gate?.scores?.questionTypeConfidence ?? null,
     gate_input_tokens: gate?.inputTokens ?? null,
     gate_cost_usd: gate?.costUsd ?? null,
+  };
+}
+
+/**
+ * `chat_answer_checked` properties. Verdict, counts and cost only. Never the answer, the records
+ * or the unsupported claims, which are answer text: only how many there were.
+ */
+export function checkEventProperties(record: CheckRecord) {
+  const r = record.result;
+  return {
+    conversation_id: record.conversationId,
+    submission_id: record.submissionId,
+    checker: r.checker,
+    model: r.model,
+    verdict: r.verdict,
+    error_type: r.errorType,
+    unsupported_count: r.unsupportedClaims.length,
+    claims_checked: r.claimsChecked,
+    evidence_count: record.evidenceCount,
+    answer_chars: record.answerChars,
+    duration_ms: r.durationMs,
+    input_tokens: r.inputTokens,
+    output_tokens: r.outputTokens,
+    cost_usd: r.costUsd,
   };
 }

@@ -49,6 +49,9 @@ export type Env = {
   /** Sonnet 5.5 effort level: `low`, `medium` or `high`. Absent or anything
    *  else → `low`. Read by `modelEffort()` in `src/model.ts`. */
   MODEL_EFFORT?: string;
+  /** Which checker `POST /check` runs after an answer: `clef` or `sonnet` (AECI-2496). Absent or
+   *  anything else → `clef`. Read by `accuracyCheckerOf()` in `src/lib/chat-config.ts`. */
+  ACCURACY_CHECKER?: string;
   /** PostHog ingest origin (`https://us.i.posthog.com`), never the management host. Read by
    *  `src/lib/posthog-capture.ts` for the usage and gate records (AECI-2492). */
   POSTHOG_HOST?: string;

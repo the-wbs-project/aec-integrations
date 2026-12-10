@@ -65,6 +65,8 @@ describe.skipIf(config.estimateOnly)(`catalog chat eval (${config.mode})`, () =>
       recordSource: config.records.name,
       usageSource: config.usage.name,
       startedAt,
+      checkSource: config.checks.name,
+      checkers: config.checks.checkers,
     });
     const paths = await writeReports(config.reportDir, summary, results);
     console.log(
@@ -72,6 +74,14 @@ describe.skipIf(config.estimateOnly)(`catalog chat eval (${config.mode})`, () =>
         `${summary.winnerCases.length} winner-naming case(s), ${summary.pending.length} pending.\n` +
         `Must-refuse: ${summary.refusals.byGate} refused by the gate, ${summary.refusals.byModel} by Sonnet, ` +
         `${summary.refusals.notRefused} not refused.\n` +
+        summary.checkers
+          .map(
+            (c) =>
+              `Accuracy check ${c.checker}: ${c.pass} pass, ${c.fail} fail, ${c.error} error, ` +
+              `agreement ${c.agreement === null ? 'n/a' : `${Math.round(c.agreement * 100)}%`}, ` +
+              `${c.falsePasses.length} false pass(es), ${c.falseFails.length} false fail(s).\n`,
+          )
+          .join('') +
         `Report: ${paths.markdown}\nData:   ${paths.json}\n`,
     );
     expect(summary.pass.reasons).toEqual([]);

@@ -29,6 +29,7 @@ type ServiceBinding = { binding: string; service: string; remote?: boolean };
 
 type Block = {
   vars?: Vars;
+  preview_urls?: boolean;
   d1_databases?: D1Binding[];
   services?: ServiceBinding[];
   migrations_dir?: string;
@@ -92,6 +93,21 @@ describe('wrangler.jsonc agent classes and model config', () => {
 
   it.each(BLOCKS)('$label starts the model at low effort', ({ vars }) => {
     expect(vars['MODEL_EFFORT']).toBe('low');
+  });
+
+  it.each(BLOCKS)('$label checks answers with Clef by default (AECI-2496)', ({ vars }) => {
+    // Plan question 13a: measure both checkers. Clef is the default; the eval
+    // suite asks for Sonnet per request.
+    expect(vars['ACCURACY_CHECKER']).toBe('clef');
+  });
+});
+
+describe('wrangler.jsonc version preview URLs (AECI-2506)', () => {
+  it.each(BLOCKS)('$label turns version preview URLs off', ({ block }) => {
+    // Guards: a preview hostname is `<version>-aeci-agent….workers.dev`, which
+    // the `aeci-*` Access app does not cover. Omitting the key leaves whatever
+    // the account has, so it must be written as `false` in both blocks.
+    expect(block.preview_urls).toBe(false);
   });
 });
 

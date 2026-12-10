@@ -12,6 +12,8 @@ import {
   type GateRecord,
   type QuestionUsageRecord,
 } from '../lib/usage-record';
+import type { AccuracyCheckerName } from '../lib/chat-config';
+import type { CheckSource, TurnCheck } from './checks';
 import { dollars } from './cost';
 import type { Driver } from './drivers/driver';
 import type { PlannedCase } from './mode';
@@ -53,6 +55,8 @@ export type TurnResult = {
   costUsd: number | null;
   costBasis: CostBasis | null;
   latencyMs: number;
+  /** The accuracy checks run on this answer, one per checker (AECI-2496). Empty when none ran. */
+  checks: TurnCheck[];
   error?: string;
 };
 
@@ -81,11 +85,14 @@ export type CaseRun = { result: CaseResult; traces: TurnTrace[] };
 export async function runCase(
   driver: Driver,
   planned: PlannedCase,
-  sources: { records: RecordSource },
+  sources: { records: RecordSource; checks?: CheckSource },
 ): Promise<CaseRun> {
   const { testCase } = planned;
   const traces = await driver.converse(testCase);
   const score = scoreCase(testCase, traces, (turn) => sources.records.records(turn));
+  // After the conversation, as the page runs it after each answer. A check never changes a verdict.
+  const checks: TurnCheck[][] = [];
+  for (const trace of traces) checks.push((await sources.checks?.check(trace)) ?? []);
   const turns: TurnResult[] = traces.map((trace, i) => {
     const turnScore = score.turns[i] ?? null;
     return {
@@ -103,6 +110,7 @@ export async function runCase(
       costUsd: null,
       costBasis: null,
       latencyMs: trace.latencyMs,
+      checks: checks[i] ?? [],
       ...(trace.error ? { error: trace.error } : {}),
     };
   });
@@ -250,11 +258,95 @@ export type Summary = {
   };
   /** Who stopped the must-refuse messages: the guard's gate, or Sonnet. */
   refusals: RefusalSplit;
+  /** Where the accuracy checks came from. */
+  checkSource: string;
+  /** Each accuracy checker against the suite's own scoring (AECI-2496). */
+  checkers: CheckerSummary[];
   /** Ran although a need was missing (`EVAL_INCLUDE_PENDING`). Excluded from the pass mark. */
   ranPending: string[];
   /** Not run: the tool, field or capability each one waits for. */
   pending: { id: string; category: CaseCategory; missing: string[] }[];
 };
+
+/**
+ * One accuracy checker measured against the suite (AECI-2496).
+ *
+ * The suite's verdict is the reference: an answer it scored `correct` should pass the check, and
+ * any other verdict should fail it. A turn is compared when the suite scored it and the check gave
+ * `pass` or `fail`. A check `error` is counted apart and left out of agreement.
+ *
+ * The reference is strict on one side. The suite marks an answer down for more than unsupported
+ * claims, such as a missing citation or a missed refusal. A checker that passes such an answer is
+ * counted as a false pass, though its claims may all be supported. Read false passes with the
+ * suite's reasons in the JSON report.
+ */
+export type CheckerSummary = {
+  checker: AccuracyCheckerName;
+  /** Answers this checker was run on. */
+  checked: number;
+  pass: number;
+  fail: number;
+  error: number;
+  /** `errorType` codes with their counts. */
+  errorTypes: Record<string, number>;
+  /** Turns the suite scored with a `pass` or `fail` check. */
+  compared: number;
+  agreed: number;
+  /** `agreed / compared`. `null` when nothing was compared. */
+  agreement: number | null;
+  /** Check passed, suite said not correct. `<case id>#<turn>`. */
+  falsePasses: string[];
+  /** Check failed, suite said correct. `<case id>#<turn>`. */
+  falseFails: string[];
+  /** The check's own cost per checked answer. Turns with no reported usage are left out. */
+  costPerQuestion: Spread;
+  /** The wait the check adds after the answer ends, per checked answer. */
+  addedWaitMs: Spread;
+};
+
+export function summarizeCheckers(
+  results: readonly CaseResult[],
+  checkers: readonly AccuracyCheckerName[],
+): CheckerSummary[] {
+  return checkers.map((checker) => {
+    const rows = results.flatMap((r) =>
+      r.turns.flatMap((t, i) => {
+        const check = t.checks.find((c) => c.checker === checker);
+        return check ? [{ id: `${r.id}#${i + 1}`, turn: t, check }] : [];
+      }),
+    );
+    const errorTypes: Record<string, number> = {};
+    for (const { check } of rows)
+      if (check.errorType) errorTypes[check.errorType] = (errorTypes[check.errorType] ?? 0) + 1;
+    const compared = rows.filter(
+      ({ turn, check }) => turn.verdict !== null && check.verdict !== 'error',
+    );
+    const falsePasses = compared
+      .filter(({ turn, check }) => check.verdict === 'pass' && turn.verdict !== 'correct')
+      .map(({ id }) => id);
+    const falseFails = compared
+      .filter(({ turn, check }) => check.verdict === 'fail' && turn.verdict === 'correct')
+      .map(({ id }) => id);
+    const agreed = compared.length - falsePasses.length - falseFails.length;
+    return {
+      checker,
+      checked: rows.length,
+      pass: rows.filter(({ check }) => check.verdict === 'pass').length,
+      fail: rows.filter(({ check }) => check.verdict === 'fail').length,
+      error: rows.filter(({ check }) => check.verdict === 'error').length,
+      errorTypes,
+      compared: compared.length,
+      agreed,
+      agreement: compared.length ? agreed / compared.length : null,
+      falsePasses,
+      falseFails,
+      costPerQuestion: spread(
+        rows.flatMap(({ check }) => (check.costUsd === null ? [] : [check.costUsd])),
+      ),
+      addedWaitMs: spread(rows.map(({ check }) => check.waitMs)),
+    };
+  });
+}
 
 export function summarize(
   results: readonly CaseResult[],
@@ -265,6 +357,8 @@ export function summarize(
     recordSource: string;
     usageSource: string;
     startedAt: string;
+    checkSource?: string;
+    checkers?: readonly AccuracyCheckerName[];
   },
 ): Summary {
   // A case run without its needs is reported but cannot count for or against the mark.
@@ -292,8 +386,9 @@ export function summarize(
   const bases: Partial<Record<CostBasis, number>> = {};
   for (const t of turns) if (t.costBasis) bases[t.costBasis] = (bases[t.costBasis] ?? 0) + 1;
 
+  const { checkSource, checkers, ...rest } = meta;
   return {
-    ...meta,
+    ...rest,
     finishedAt: new Date().toISOString(),
     overall,
     byCategory,
@@ -307,6 +402,8 @@ export function summarize(
       bases,
     },
     refusals: refusalSplit(results),
+    checkSource: checkSource ?? 'none',
+    checkers: summarizeCheckers(results, checkers ?? []),
     ranPending: results.filter((r) => r.missingNeeds.length > 0).map((r) => r.id),
     pending: pending.map((p) => ({
       id: p.testCase.id,

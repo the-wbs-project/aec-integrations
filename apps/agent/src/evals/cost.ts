@@ -11,6 +11,12 @@
  * The 5% Unified Billing fee is on credit purchases, not per call, so it is
  * left out here and named in the report.
  */
+import { clefCheckCostUsd } from '../lib/accuracy-check';
+import {
+  ACCURACY_CHECK_CONFIG,
+  type AccuracyCheckerName,
+  type TokenPrice,
+} from '../lib/chat-config';
 import { gateCostUsd } from '../lib/gate';
 import type { EvalCase } from './types';
 
@@ -21,7 +27,7 @@ export const SONNET_5_5_PRICE_PER_MILLION = {
   cacheWrite: 2.5,
 } as const;
 
-export type Price = typeof SONNET_5_5_PRICE_PER_MILLION;
+export type Price = TokenPrice;
 
 /** The four token counts a price applies to. A `TokenCounts` from a usage record fits. */
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
@@ -61,6 +67,34 @@ export const TOKENS_PER_TURN_CEILING = {
 /** Clef-flash tokens per message: the three gate questions plus a short message. A guess. */
 export const GATE_TOKENS_PER_MESSAGE = 450;
 
+/**
+ * Planning tokens for one accuracy check of one answer (AECI-2496). Guesses: the records a
+ * typical answer looked up, the answer, and the check's own prompt. Sonnet's output includes its
+ * adaptive thinking at `low` effort. A live run replaces them with the reported usage.
+ */
+export const CHECK_TOKENS_ESTIMATE = {
+  clef: { input: 10_000 },
+  sonnet: { input: 9_000, output: 600 },
+} as const;
+
+/** The worst case for one check: the evidence cap (about 30,000 tokens) and every output token. */
+export const CHECK_TOKENS_CEILING = {
+  clef: { input: 34_000 },
+  sonnet: { input: 34_000, output: ACCURACY_CHECK_CONFIG.sonnet.maxTokens },
+} as const;
+
+/** Dollars for one check by one checker. */
+export function checkDollars(
+  checker: AccuracyCheckerName,
+  tokens: { input: number; output?: number },
+): number {
+  if (checker === 'clef') return clefCheckCostUsd(tokens.input);
+  return dollars(
+    { input: tokens.input, output: tokens.output ?? 0, cacheRead: 0, cacheWrite: 0 },
+    ACCURACY_CHECK_CONFIG.sonnet.price,
+  );
+}
+
 export type RunEstimate = {
   cases: number;
   turns: number;
@@ -70,17 +104,33 @@ export type RunEstimate = {
   gateDollars: number;
   perTurnDollars: number;
   perTurnCeilingDollars: number;
+  /** The accuracy checkers the run measures, and their cost on every answered turn. */
+  checkers: readonly AccuracyCheckerName[];
+  checkDollarsPerTurn: number;
+  checkDollars: number;
   totalDollars: number;
   ceilingDollars: number;
 };
 
 /** What a live run of these cases is expected to cost, before it starts. */
-export function estimateRun(cases: readonly EvalCase[]): RunEstimate {
+export function estimateRun(
+  cases: readonly EvalCase[],
+  checkers: readonly AccuracyCheckerName[] = [],
+): RunEstimate {
   const turns = cases.reduce((sum, c) => sum + c.turns.length, 0);
   const gateBlockedTurns = cases.reduce((sum, c) => sum + (c.gateBlocks ? c.turns.length : 0), 0);
   const gateDollars = gateCostUsd(GATE_TOKENS_PER_MESSAGE) * turns;
   const perTurnDollars = dollars(TOKENS_PER_TURN_ESTIMATE);
   const perTurnCeilingDollars = dollars(TOKENS_PER_TURN_CEILING);
+  const checkDollarsPerTurn = checkers.reduce(
+    (sum, c) => sum + checkDollars(c, CHECK_TOKENS_ESTIMATE[c]),
+    0,
+  );
+  const checkCeilingPerTurn = checkers.reduce(
+    (sum, c) => sum + checkDollars(c, CHECK_TOKENS_CEILING[c]),
+    0,
+  );
+  const answeredTurns = turns - gateBlockedTurns;
   return {
     cases: cases.length,
     turns,
@@ -88,9 +138,12 @@ export function estimateRun(cases: readonly EvalCase[]): RunEstimate {
     gateDollars,
     perTurnDollars,
     perTurnCeilingDollars,
-    totalDollars: perTurnDollars * (turns - gateBlockedTurns) + gateDollars,
-    // The ceiling assumes the gate catches nothing, so every turn reaches Sonnet.
-    ceilingDollars: perTurnCeilingDollars * turns + gateDollars,
+    checkers,
+    checkDollarsPerTurn,
+    checkDollars: checkDollarsPerTurn * answeredTurns,
+    totalDollars: (perTurnDollars + checkDollarsPerTurn) * answeredTurns + gateDollars,
+    // The ceiling assumes the gate catches nothing, so every turn reaches Sonnet and is checked.
+    ceilingDollars: (perTurnCeilingDollars + checkCeilingPerTurn) * turns + gateDollars,
   };
 }
 
@@ -109,6 +162,9 @@ export function describeEstimate(estimate: RunEstimate): string {
       `It assumes the Clef-flash gate refuses ${estimate.gateBlockedTurns} turns before Sonnet sees them.`,
     `Ceiling with no cache hits and no gate refusals: ${formatDollars(estimate.perTurnCeilingDollars)} per turn, ${formatDollars(estimate.ceilingDollars)} for the run.`,
     `Clef-flash gate on every turn: ${formatDollars(estimate.gateDollars)}, included above.`,
+    estimate.checkers.length
+      ? `Accuracy check (${estimate.checkers.join(' + ')}) on every answered turn: ${formatDollars(estimate.checkDollarsPerTurn)} per turn, ${formatDollars(estimate.checkDollars)} for the run, included above.`
+      : 'Accuracy check: off (EVAL_CHECKER=none).',
     'AI Gateway Unified Billing adds 5% on credit purchases. A judge model, when switched on, is extra.',
   ].join('\n');
 }

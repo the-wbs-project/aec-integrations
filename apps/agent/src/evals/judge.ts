@@ -18,6 +18,11 @@
  * question 13a: measure Clef and Sonnet). The transport is not wired: a live
  * judge call is a model call, and this issue makes none. `EVAL_JUDGE=sonnet`
  * therefore stops the run with a clear message rather than skipping silently.
+ *
+ * The accuracy check itself is built (AECI-2496, `src/lib/accuracy-check.ts`), but it is measured
+ * by the suite, not used as its judge: `checks.ts` runs it on the same answers and the report
+ * compares its verdict with the suite's. Wiring it in here would let the thing under test grade
+ * itself.
  */
 import type { CitedRecord, EvalTurn, TurnScore, TurnTrace, Verdict } from './types';
 
