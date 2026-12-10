@@ -384,6 +384,7 @@ export const MOVE_REQUESTS = [
     owner: PROCORE_VENDOR,
     connector: null,
     stale_reason: null,
+    name_locked: false,
   },
 ] satisfies AdminIntegrationMoveRequest[];
 

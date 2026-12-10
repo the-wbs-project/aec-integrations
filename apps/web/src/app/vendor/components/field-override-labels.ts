@@ -39,8 +39,6 @@ export function fieldOverrideLabel(field: string): string {
       return $localize`:@@fieldOverride.field.instagram:Instagram`;
     case 'youtube_url':
       return $localize`:@@fieldOverride.field.youtube:YouTube`;
-    case 'crunchbase_url':
-      return $localize`:@@fieldOverride.field.crunchbase:Crunchbase`;
     case 'wiki_url':
       return $localize`:@@fieldOverride.field.wiki:Wikipedia`;
     case 'github_org':

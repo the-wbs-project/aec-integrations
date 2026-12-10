@@ -1,0 +1,37 @@
+# AECI-2409: a migrated local D1 before `pnpm dev:bound` boots.
+#
+# `wrangler d1 migrations apply --local` starts a fresh Miniflare for every
+# migration. With 150-odd migrations that is most of a minute, and it used to
+# run inside the /api/health wait, which it nearly filled. This action restores
+# the migrated database from the Actions cache. On a miss it migrates in its own
+# step, outside the wait, and saves the result.
+#
+# The key covers every input to the migrated file: the migrations, the
+# `database_id` in wrangler.jsonc that names the SQLite file, and the lockfile
+# that pins wrangler and Miniflare. Only the migrated state is cached. The seeds
+# run on every boot, as before, so a cached run serves the same data as a fresh
+# one. `dev:bound` still runs `migrations apply`, which finds nothing to do.
+#
+# Run it after `pnpm install` and before the boot. Shards that miss together
+# all try to save the same key: one wins and the others log a warning.
+name: Migrated local D1
+description: Restore the migrated local D1 from the cache, or migrate it and save it.
+runs:
+  using: composite
+  steps:
+    - name: Restore the migrated local D1
+      id: restore
+      uses: actions/cache/restore@v5
+      with:
+        path: apps/api/.wrangler/state/v3/d1
+        key: local-d1-migrated-${{ hashFiles('apps/api/migrations/**', 'apps/api/wrangler.jsonc', 'pnpm-lock.yaml') }}
+    - name: Migrate the local D1 (cache miss)
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: pnpm db:migrate:local
+    - name: Save the migrated local D1
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: apps/api/.wrangler/state/v3/d1
+        key: ${{ steps.restore.outputs.cache-primary-key }}

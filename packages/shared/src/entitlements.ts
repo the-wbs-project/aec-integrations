@@ -163,7 +163,6 @@ export const VENDOR_FIELD_CAPABILITIES = {
   facebook_url: 'profile.edit',
   instagram_url: 'profile.edit',
   youtube_url: 'profile.edit',
-  crunchbase_url: 'profile.edit',
   wiki_url: 'profile.edit',
   github_org: 'profile.edit',
 } as const satisfies Record<string, Capability>;

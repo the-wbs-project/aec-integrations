@@ -1041,7 +1041,7 @@
       "dashboard": "AECi — What the alerts are watching",
       "dashboardKey": "alert-sources",
       "description": "Fires when any page in the last day could not carry its cache tags and so was not cached at all (Tier B). It still loaded, but every visit rendered it. Pages cached for a minute instead (Tier A) show in the second column as a watch and do not fire. The email names the page types.",
-      "notes": "NEW with AECI-2025, no Datadog predecessor. Watches aeci.cache.tags.truncated. The alert column counts reason:uncacheable_product_tags_dropped only (Tier B, not stored), threshold > 0. reason:degraded_ttl (Tier A, cached on TAG_OVERFLOW_TTL, 60 s) is the degraded_renders column, a watch that never fires. Production has never emitted the metric: the largest live product had 57 partners on 2026-11-23. Not verified against PostHog, because AECI-2025 made no production calls. Run the query read-only before apply.sh.",
+      "notes": "NEW with AECI-2025, no Datadog predecessor. Watches aeci.cache.tags.truncated. The alert column counts reason:uncacheable_product_tags_dropped only (Tier B, not stored), threshold > 0. reason:degraded_ttl (Tier A, cached on TAG_OVERFLOW_TTL, 60 s) is the degraded_renders column, a watch that never fires. Production has never emitted the metric: the largest live product had 57 partners on 2026-11-23. Applied 2026-12-04. Query verified read-only on 2026-12-10 (AECI-2094).",
       "tags": [
         "aeci",
         "alert-source",

@@ -3,7 +3,7 @@ title: Owning an integration
 description: How the company that offers an integration claims it, edits it, adds its links, moves it to another product, retires it, and adds new ones.
 section: vendors
 order: 8
-last_updated: December 8, 2026
+last_updated: December 10, 2026
 ---
 
 An integration belongs to the company that offers it: whoever a customer buys it from or gets it from. The public integration page names that company on its "Offered by" line. AEC Integrations recorded most integrations from public sources to start the catalog. This page is for the company that owns one.
@@ -97,7 +97,9 @@ The dialog has four steps:
 1. Pick. Choose which of the two products to change, then find the new product by name. You can change your own product only to another product your company makes. You can change the other product to any product listed on the site.
 2. Status check. A list of what we found: who holds the integration, how many data flows it has, what the company that makes the other product has confirmed, open change requests and conversations, links, any removal, and any integration already on record for the new pair of products.
 3. Outcome. What the move does, in three lists: "Stays", "Is cleared" and "Moves to the new product".
-4. Confirm. The integration before and after. Choose **Move it**, or **Claim and move**, to send.
+4. Confirm. The integration before and after, and its name. Choose **Move it**, or **Claim and move**, to send.
+
+The last step also shows the integration's name, so you can fix it in the same move. If the name mentions the product you are replacing, the field already has that product's name swapped for the new one, and a note under it says so. Edit the name as you like before you send. The name changes only if it differs from the one on record, and it cannot be left empty. If AEC Integrations has locked the name, it shows as set by AEC Integrations, and the move keeps it.
 
 If something changes while you are on the last step, for example the other company answers a data flow, nothing is moved. The dialog shows the new outcome instead.
 

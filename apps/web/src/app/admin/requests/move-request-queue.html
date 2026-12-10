@@ -27,13 +27,20 @@
     Loading move requests…
   </p>
   } @else if (loadFailed()) {
-  <p class="mt-6 text-t-16 font-semibold text-(--text-primary)" role="alert">
-    <span i18n="@@admin.moveRequests.loadFailed">We couldn't load move requests.</span>
-    {{ ' ' }}
-    <button aecButton variant="ghost" (click)="load()" i18n="@@admin.requests.retry">
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p class="text-t-16 font-semibold text-(--text-primary)">
+      <span i18n="@@admin.moveRequests.loadFailed">We couldn't load move requests.</span>
+    </p>
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="load()"
+      i18n="@@admin.requests.retry"
+    >
       Try again
     </button>
-  </p>
+  </div>
   } @else if (rows().length === 0) {
   <p [class]="t.empty" class="mt-6" i18n="@@admin.moveRequests.empty">
     No move requests match this filter.
@@ -199,10 +206,50 @@
                     [busy]="pendingId() === r.id"
                     [error]="errorFor(r.id)"
                     [held]="openId() === null || openId() === r.id"
-                    (opened)="onOpened(r.id)"
+                    (opened)="onOpened(r.id, $event)"
                     (cancelled)="onClosed()"
                     (confirmed)="decide(r, $event)"
                   >
+                    <!-- AECI-2481: the name, on "Move it" only. A locked name is read-only. -->
+                    @if (openId() === r.id && openKey() === 'move') { @if (r.name_locked) {
+                    <div data-testid="move-request-name-locked">
+                      <p [class]="labelClass" i18n="@@admin.moveRequests.name.label">
+                        Integration name
+                      </p>
+                      <p class="mt-1 text-t-14 font-semibold text-(--text-primary)">
+                        {{ r.integration_name }}
+                      </p>
+                      <p [class]="hintClass" class="mt-1" i18n="@@admin.moveRequests.name.locked">
+                        AEC Integrations locked this name with a field correction, so the move keeps
+                        it. Lift the lock on the integration to rename it.
+                      </p>
+                    </div>
+                    } @else {
+                    <label
+                      [for]="'move-request-' + r.id + '-name'"
+                      [class]="labelClass"
+                      i18n="@@admin.moveRequests.name.label"
+                      >Integration name</label
+                    >
+                    <input
+                      [id]="'move-request-' + r.id + '-name'"
+                      type="text"
+                      autocomplete="off"
+                      [attr.maxlength]="nameMax"
+                      [value]="nameDraft()"
+                      (input)="onName($event)"
+                      [attr.aria-describedby]="'move-request-' + r.id + '-name-hint'"
+                      [class]="inputClass"
+                      data-testid="move-request-name"
+                    />
+                    <p
+                      [id]="'move-request-' + r.id + '-name-hint'"
+                      [class]="hintClass"
+                      data-testid="move-request-name-hint"
+                    >
+                      {{ nameHint(r) }}
+                    </p>
+                    } }
                     <!-- The internal note, projected into both panels. No vendor sees it. -->
                     @if (openId() === r.id) {
                     <label

@@ -18,7 +18,11 @@ import type {
   IntegrationMoveRequestStatus,
   MoveRequestStaleReason,
 } from '@aeci/shared';
-import { ADMIN_REASON_MAX } from '@aeci/shared';
+import {
+  ADMIN_REASON_MAX,
+  INTEGRATION_EDIT_MAX_LENGTH,
+  suggestMovedIntegrationName,
+} from '@aeci/shared';
 
 import { Chip } from '../../shared/chip/chip';
 import { FIELD_HINT_CLASS, FIELD_INPUT_CLASS } from '../../shared/form-field/form-field-classes';
@@ -27,6 +31,7 @@ import { CONSOLE_NOTICE_CLASS } from '../console/console-detail';
 import {
   CONSOLE_CAPTION_CLASS,
   CONSOLE_LABEL_CLASS,
+  CONSOLE_PANEL_CLASS,
   CONSOLE_TABLE,
 } from '../console/console-table';
 import { AdminDisclosureButton } from '../console/disclosure-button';
@@ -69,6 +74,11 @@ const TAB_STATUS: Record<SectionTab, IntegrationMoveRequestStatus> = {
  * and says why. The API answers the same with `409 INTEGRATION_MOVE_REQUEST_STALE`,
  * and the row then shows the notice. A request another admin decided first reloads
  * the list without touching the badge, as the other sections do.
+ *
+ * AECI-2481 (`STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.15): the **Move it** panel also
+ * offers the integration name, prefilled with the old product renamed to the new one
+ * (`suggestMovedIntegrationName`), else the current name. It is sent only when it
+ * differs. A name AECi locked shows read-only, and the move keeps it.
  */
 @Component({
   selector: 'aec-move-request-queue',
@@ -91,6 +101,7 @@ export class MoveRequestQueue {
   private readonly injector = inject(Injector);
 
   protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly captionClass = CONSOLE_CAPTION_CLASS;
   protected readonly noticeClass = CONSOLE_NOTICE_CLASS;
@@ -98,6 +109,7 @@ export class MoveRequestQueue {
   protected readonly bodyClass = QUEUE_BODY_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;
   protected readonly hintClass = FIELD_HINT_CLASS;
+  protected readonly nameMax = INTEGRATION_EDIT_MAX_LENGTH.name;
   /** Disclosure, integration, asked by, change, submitted, status. */
   protected readonly columnCount = 6;
   protected readonly reasonMaxLength = ADMIN_REASON_MAX;
@@ -120,6 +132,10 @@ export class MoveRequestQueue {
   protected readonly formError = signal<string | null>(null);
   /** The internal note of the open panel. Projected, so the section owns it. */
   protected readonly internalNote = signal('');
+  /** Which decision the open panel is: the name field shows on "Move it" only. */
+  protected readonly openKey = signal<string | null>(null);
+  /** The integration name typed into the open "Move it" panel (AECI-2481). */
+  protected readonly nameDraft = signal('');
 
   protected readonly decisionOptions = computed(
     () => new Map(this.rows().map((r) => [r.id, this.buildOptions(r)])),
@@ -157,16 +173,54 @@ export class MoveRequestQueue {
     void this.load();
   }
 
-  protected onOpened(id: string): void {
+  protected onOpened(id: string, key: string): void {
     this.openId.set(id);
+    this.openKey.set(key);
     this.internalNote.set('');
+    const row = this.rows().find((r) => r.id === id);
+    this.nameDraft.set(row ? this.nameStart(row).value : '');
     this.clearError();
   }
 
   protected onClosed(): void {
     this.openId.set(null);
+    this.openKey.set(null);
     this.internalNote.set('');
+    this.nameDraft.set('');
     this.clearError();
+  }
+
+  protected onName(event: Event): void {
+    this.nameDraft.set((event.target as HTMLInputElement).value);
+  }
+
+  /**
+   * Where the "Move it" name starts (AECI-2481): the old product renamed to the new
+   * one, else the current name. A locked name starts, and stays, as it is.
+   */
+  protected nameStart(row: AdminIntegrationMoveRequest): {
+    value: string;
+    suggested: boolean;
+  } {
+    const current = row.integration_name;
+    if (row.name_locked || !row.from_product || !row.to_product) {
+      return { value: current ?? '', suggested: false };
+    }
+    const suggestion = suggestMovedIntegrationName(
+      current,
+      row.from_product.name,
+      row.to_product.name,
+    );
+    return { value: suggestion ?? current ?? '', suggested: suggestion !== null };
+  }
+
+  protected nameHint(row: AdminIntegrationMoveRequest): string {
+    if (this.nameStart(row).suggested) {
+      const from = this.productName(row.from_product);
+      const to = this.productName(row.to_product);
+      return $localize`:@@admin.moveRequests.name.hintSuggested:The name mentioned ${from}:FROM:, so it now names ${to}:TO:. Edit it if you need to.`;
+    }
+    return $localize`:@@admin.moveRequests.name.hint:Shown on the integration's public page. Edit it if it names the old product.`;
   }
 
   protected onNote(event: Event): void {
@@ -185,11 +239,25 @@ export class MoveRequestQueue {
     if (this.pendingId()) return;
     const kind = choice.key as Decision;
     const note = this.internalNote().trim();
-    const body: DecideMoveRequest = {
-      action: kind,
-      reason: choice.reason,
-      ...(note ? { internalNote: note } : {}),
-    };
+    // AECI-2481: the name, sent on "Move it" only when it differs from the current one.
+    const name = kind === 'move' && !row.name_locked ? this.nameDraft().trim() : null;
+    if (name === '' && row.integration_name !== null) {
+      this.fail(
+        row.id,
+        $localize`:@@admin.moveRequests.name.required:Enter a name. An integration's name cannot be left empty.`,
+      );
+      return;
+    }
+    const rename = name && name !== row.integration_name ? name : null;
+    const body: DecideMoveRequest =
+      kind === 'move'
+        ? {
+            action: 'move',
+            reason: choice.reason,
+            ...(note ? { internalNote: note } : {}),
+            ...(rename ? { name: rename } : {}),
+          }
+        : { action: 'decline', reason: choice.reason, ...(note ? { internalNote: note } : {}) };
 
     this.clearError();
     this.pendingId.set(row.id);
@@ -216,6 +284,13 @@ export class MoveRequestQueue {
         );
         this.fail(row.id, this.staleLine(stale));
       } else {
+        if (refusal.code === 'FIELD_LOCKED_BY_AECI') {
+          // A lock landed since the list loaded: show the name read-only from now on.
+          this.rows.update((list) =>
+            list.map((r) => (r.id === row.id ? { ...r, name_locked: true } : r)),
+          );
+          this.nameDraft.set(row.integration_name ?? '');
+        }
         this.fail(row.id, this.refusalMessage(refusal.code));
       }
     } finally {
@@ -296,6 +371,10 @@ export class MoveRequestQueue {
         return $localize`:@@admin.moveRequests.error.connector:A connector that is not a Sync Service delivers this integration, so nobody can move it yet. Decline the request.`;
       case 'INTEGRATION_MOVE_FRAME_CONFLICT':
         return $localize`:@@admin.moveRequests.error.frame:A data flow on this integration is listed both ways and as two-way at once. Tidy its data flows first.`;
+      case 'FIELD_LOCKED_BY_AECI':
+        return $localize`:@@admin.moveRequests.error.nameLocked:AEC Integrations locked this integration's name with a field correction. The name now stays as it is. Confirm again to move it, or lift the lock first to rename it.`;
+      case 'INTEGRATION_INVALID_VALUE':
+        return $localize`:@@admin.moveRequests.error.nameInvalid:This name cannot be saved. Enter a name that is not empty and not too long.`;
       case 'INTEGRATION_CHANGED_WHILE_SAVING':
         return $localize`:@@admin.moveRequests.error.changed:The request or its integration changed while you were deciding. Reload and try again.`;
       default:

@@ -58,15 +58,17 @@
     Loading review replies…
   </p>
   } @else if (loadFailed()) {
-  <div class="mt-6 space-y-4">
-    <p
-      class="text-t-16 font-semibold text-(--text-primary)"
-      role="alert"
-      i18n="@@admin.replies.loadFailed"
-    >
+  <div role="alert" [class]="panelClass" class="mt-6">
+    <p class="text-t-16 font-semibold text-(--text-primary)" i18n="@@admin.replies.loadFailed">
       We couldn't load review replies. Your session may have expired.
     </p>
-    <button aecButton variant="secondary" (click)="retry()" i18n="@@admin.replies.retry">
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="retry()"
+      i18n="@@admin.replies.retry"
+    >
       Try again
     </button>
   </div>

@@ -135,6 +135,17 @@ describe('normalizeOutboundUrl', () => {
     expect(normalizeOutboundUrl('https://www.aecintegrations.com/products/x')).toBeNull();
     expect(normalizeOutboundUrl('https://aecintegrations.com')).toBeNull();
   });
+
+  it('drops login-walled hosts, which can never be verified (AECI-2513)', () => {
+    expect(normalizeOutboundUrl('https://www.instagram.com/acme/')).toBeNull();
+    expect(normalizeOutboundUrl('https://instagram.com/acme')).toBeNull();
+    expect(normalizeOutboundUrl('https://www.linkedin.com/company/acme')).toBeNull();
+    expect(normalizeOutboundUrl('https://ca.linkedin.com/company/acme')).toBeNull();
+    // A look-alike host is still checked.
+    expect(normalizeOutboundUrl('https://notinstagram.com/acme')).toBe(
+      'https://notinstagram.com/acme',
+    );
+  });
 });
 
 describe('queue routing and the switch', () => {

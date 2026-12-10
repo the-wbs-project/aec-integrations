@@ -11,6 +11,7 @@ import {
 import { UnderReviewMarker } from '../shared/field-caption/under-review';
 import { AecIcon } from '../shared/icon/icon';
 import { NewTabIcon } from '../shared/new-tab-icon/new-tab-icon';
+import { INFO_POP_STYLES } from '../shared/info-pop/info-pop-styles';
 
 interface FactRow {
   readonly key: string;
@@ -58,39 +59,9 @@ export type CompanyFactField = (typeof COMPANY_FACT_FIELDS)[number];
   selector: 'aec-company-facts',
   imports: [AecIcon, NewTabIcon, UnderReviewMarker],
   host: { '[class]': "rows().length > 0 ? 'block' : 'hidden'" },
-  // The Sources panel is a native [popover]: the browser draws it in the top layer, so no
-  // card edge clips it. With CSS anchor positioning it opens under the "i", above it when
-  // the room below runs out, and stays inside the screen edges. Without it (Firefox today) it
-  // stays centred, as a small dialog. Either way it scrolls inside itself on a short screen.
-  styles: `
-    .aec-facts-sources {
-      width: min(90vw, 22rem);
-      max-height: min(80dvh, 32rem);
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
-    @supports (position-anchor: --a) {
-      .aec-facts-sources-trigger {
-        anchor-name: --vendor-facts-sources;
-      }
-      .aec-facts-sources {
-        position-anchor: --vendor-facts-sources;
-        inset: auto;
-        /* The area under the "i", the full screen wide. Its height is the room left below,
-           so max-height caps the panel there and it scrolls inside itself. The UA's
-           popover height (fit-content) would not shrink to that room. */
-        position-area: block-end span-all;
-        height: auto;
-        max-height: min(calc(100% - 1.125rem), 32rem);
-        /* Under 96px of room, the panel no longer fits, so flip-block moves it above. */
-        min-height: 6rem;
-        margin: 6px 0 0;
-        /* Starts under the "i", and slides back in rather than run off a narrow screen. */
-        left: clamp(0.75rem, anchor(left), calc(100% - min(90vw, 22rem) - 0.75rem));
-        position-try-fallbacks: flip-block;
-      }
-    }
-  `,
+  // The Sources panel is the shared info pop-out (`INFO_POP_STYLES`, DESIGN.md
+  // "Info pop-out"). `--aec-pop-anchor` ties the panel to its "i".
+  styles: [INFO_POP_STYLES],
   template: `
     @if (rows().length > 0) {
       <section aria-labelledby="vendor-facts-title" class="space-y-3">
@@ -110,7 +81,8 @@ export type CompanyFactField = (typeof COMPANY_FACT_FIELDS)[number];
               type="button"
               popovertarget="vendor-facts-sources"
               data-testid="company-facts-sources-trigger"
-              class="aec-facts-sources-trigger -my-3 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full
+              style="--aec-pop-anchor: --vendor-facts-sources"
+              class="aec-info-pop-trigger -my-3 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full
                 text-(--text-secondary) transition-colors duration-fast ease-standard
                 hover:bg-(--surface-sunken) hover:text-(--text-primary) focus-visible:outline-3
                 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary)"
@@ -126,7 +98,8 @@ export type CompanyFactField = (typeof COMPANY_FACT_FIELDS)[number];
               role="dialog"
               aria-labelledby="vendor-facts-sources-title"
               data-testid="company-facts-sources"
-              class="aec-popover aec-facts-sources space-y-3 p-4"
+              style="--aec-pop-anchor: --vendor-facts-sources"
+              class="aec-popover aec-info-pop space-y-3 p-4"
             >
               <h3
                 id="vendor-facts-sources-title"

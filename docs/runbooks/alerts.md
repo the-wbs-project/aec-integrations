@@ -219,7 +219,7 @@ caching regression and escalate to whoever owns the SSR Worker.
 The alert `AECi — A page went uncached: its cache tags did not fit (any, 24 h)` reads
 `aeci.cache.tags.truncated` (AECI-2025). A page named more entities than one `Cache-Tag` header
 can carry: 16 KB, or 1,000 tags. The page still loaded with a 200. The rule and both tiers are in
-`docs/CACHE_STRATEGY.md` §3, "A page never fails on its tag list". Not live yet: a read of production on 2026-12-02 found no such alert (AECI-1958). It goes live on the next `apply.sh` run, Chris's step.
+`docs/CACHE_STRATEGY.md` §3, "A page never fails on its tag list". Live since 2026-12-04 (AECI-2094).
 
 **The alert fires on Tier B only** (`reason:uncacheable_product_tags_dropped`). Its label lists
 the route classes. Tier A (`reason:degraded_ttl`) does not fire. It is the `degraded_renders`

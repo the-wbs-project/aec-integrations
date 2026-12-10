@@ -46,7 +46,7 @@ import { compareText } from '@aeci/shared/text-sort';
 import { AdminPaginator } from '../admin-paginator';
 import { AdminSummaryStore } from '../admin-summary.store';
 import { CONSOLE_FILTER } from '../console/console-filter';
-import { CONSOLE_LABEL_CLASS, CONSOLE_TABLE } from '../console/console-table';
+import { CONSOLE_LABEL_CLASS, CONSOLE_PANEL_CLASS, CONSOLE_TABLE } from '../console/console-table';
 import { AdminDangerAction, type AdminDangerConfirmStep } from '../console/danger-action';
 import { AdminDisclosureButton } from '../console/disclosure-button';
 import { adminStatusTone, type AdminStatusKey } from '../console/status-tones';
@@ -171,6 +171,7 @@ export class ReviewQueue {
   /** A field's inline error: the shared recipe (AECI-1984). */
   protected readonly errorClass = FIELD_ERROR_CLASS;
   protected readonly t = CONSOLE_TABLE;
+  protected readonly panelClass = CONSOLE_PANEL_CLASS;
   protected readonly f = CONSOLE_FILTER;
   protected readonly labelClass = CONSOLE_LABEL_CLASS;
   protected readonly inputClass = FIELD_INPUT_CLASS;

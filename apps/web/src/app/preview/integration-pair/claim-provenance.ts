@@ -1,7 +1,9 @@
 import { Component, input } from '@angular/core';
-import { BrnPopover, BrnPopoverContent, BrnPopoverTrigger } from '@spartan-ng/brain/popover';
 
 import { COPY, type ClaimView } from './integration-pair.fixtures';
+import { INFO_POP_STYLES } from '../../shared/info-pop/info-pop-styles';
+
+let nextId = 0;
 
 /**
  * The **AECi-annotated provenance affordance** (spec §8): a small info trigger
@@ -10,23 +12,22 @@ import { COPY, type ClaimView } from './integration-pair.fixtures';
  * AECI-1139), so this sandbox does not model one either. Sole
  * owner of the provenance copy so it can't drift.
  *
- * Structure copied from the working `preview/vendor-detail/vendor-detail.html`
- * `BrnPopover` (trigger button + `brn-popover class="contents"` + a
- * `brnPopoverContent` template). The popover surface is the ONE place a shadow
- * is allowed under DESIGN.md's borders-not-shadows rule. Keyboard-reachable and
- * Escape-dismissable via Spartan's overlay behaviour.
+ * The browser's own popover (`popovertarget`), the same info pop-out as the live
+ * pair page's `products/claim-provenance.ts` (AECI-2022, DESIGN.md "Info pop-out"):
+ * the copy is in the server HTML and the trigger opens it with no script. Each
+ * instance takes its own panel id and anchor name from a counter.
  *
  * Prototype-only (AECI-289).
  */
 @Component({
   selector: 'app-ip-claim-provenance',
-  imports: [BrnPopover, BrnPopoverContent, BrnPopoverTrigger],
+  styles: [INFO_POP_STYLES],
   template: `
     <button
-      brnPopoverTrigger
-      [brnPopoverTriggerFor]="provPop"
       type="button"
-      class="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full
+      [attr.popovertarget]="panelId"
+      [style.--aec-pop-anchor]="anchorName"
+      class="aec-info-pop-trigger inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full
         text-(--text-tertiary) transition-colors hover:bg-(--surface-sunken)
         hover:text-(--text-secondary) focus-visible:outline-2 focus-visible:outline-offset-2
         focus-visible:outline-(--accent-primary)"
@@ -35,21 +36,28 @@ import { COPY, type ClaimView } from './integration-pair.fixtures';
       <span aria-hidden="true" class="text-xs font-semibold">i</span>
     </button>
 
-    <brn-popover #provPop="brnPopover" class="contents" align="end" [sideOffset]="6">
-      <ng-template brnPopoverContent>
-        <div
-          class="w-[min(90vw,20rem)] space-y-2 rounded-(--radius-md) border border-(--border-default)
-            bg-(--surface-raised) p-4 text-(--text-primary) shadow-lg"
-        >
-          <h3 class="aec-overline text-(--text-tertiary)">{{ copy.provenanceTitle }}</h3>
-          <p class="text-sm font-medium text-(--text-primary)">{{ copy.provenancePrimary }}</p>
-          <p class="text-xs leading-relaxed text-(--text-tertiary)">{{ copy.provenanceClosing }}</p>
-        </div>
-      </ng-template>
-    </brn-popover>
+    <div
+      [id]="panelId"
+      popover
+      role="dialog"
+      [attr.aria-labelledby]="titleId"
+      [style.--aec-pop-anchor]="anchorName"
+      class="aec-popover aec-info-pop space-y-2 p-4"
+    >
+      <p [id]="titleId" class="aec-overline text-(--text-tertiary)">
+        {{ copy.provenanceTitle }}
+      </p>
+      <p class="text-sm font-medium text-(--text-primary)">{{ copy.provenancePrimary }}</p>
+      <p class="text-xs leading-relaxed text-(--text-tertiary)">{{ copy.provenanceClosing }}</p>
+    </div>
   `,
 })
 export class ClaimProvenance {
   readonly claim = input.required<ClaimView>();
   protected readonly copy = COPY;
+
+  private readonly uid = ++nextId;
+  protected readonly panelId = `ip-claim-sources-${this.uid}`;
+  protected readonly titleId = `ip-claim-sources-title-${this.uid}`;
+  protected readonly anchorName = `--ip-claim-sources-${this.uid}`;
 }

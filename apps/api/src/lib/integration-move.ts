@@ -22,6 +22,7 @@
 import {
   ApiErrorCode,
   effectiveRetiredBy,
+  integrationEditValueProblem,
   isSyncService,
   type IntegrationMoveAnchor,
   type IntegrationMoveCallerRole,
@@ -55,6 +56,7 @@ import {
 import { ApiError, notFoundError } from '../errors';
 import { loadOwnedProductIds } from './claimed-vendors';
 import { isConnectorPoweredEdge } from './connector-powered';
+import { fieldLockedError, lockedFieldsAmong } from './field-overrides';
 import { findPossibleDuplicates, visibleProduct } from './integration-create';
 import { findOpenVetoOnPairKey, findSyncServicePairBlock } from './integration-twins';
 
@@ -224,6 +226,9 @@ export interface IntegrationMoveCheck {
   readonly productB: IntegrationMoveProduct;
   readonly connector: IntegrationMoveProduct | null;
   readonly owner: { readonly id: string; readonly name: string } | null;
+  /** AECI-2481: an active AECi lock on the row's `name` (§11d.5). A move cannot
+   *  rename a locked row. */
+  readonly nameLocked: boolean;
   readonly dataFlowCount: number;
   readonly claimIds: readonly string[];
   /** The row's claims with their identity, for the move write's frame reversal. */
@@ -722,6 +727,15 @@ export async function checkIntegrationMove(
   const claimed = row.claimedAt !== null;
   const vetoed = row.vetoedAt !== null;
   const promoteWritable = await isPromoteWritable(db, row, connector?.syncService ?? false);
+  const nameLocked =
+    (
+      await lockedFieldsAmong(
+        db,
+        row.anchor === 'evidenced_pair' ? 'connector_evidenced_pair' : 'integration',
+        row.id,
+        ['name'],
+      )
+    ).length > 0;
 
   const base = {
     row,
@@ -736,6 +750,7 @@ export async function checkIntegrationMove(
     productB: stripFacts(product(row.productBId)),
     connector: connector ? stripFacts(connector) : null,
     owner,
+    nameLocked,
     dataFlowCount: claimIds.length,
     claimIds,
     claims: claimRows,
@@ -1012,7 +1027,48 @@ export function toMoveCheckResponse(check: IntegrationMoveCheck): IntegrationMov
       destination_vetoed: move?.destinationVetoed ?? null,
       frame_reversed: move?.frameReversed ?? null,
       module_through: move?.moduleThrough ?? null,
+      name: check.row.name,
+      name_locked: check.nameLocked,
     },
     outcome: check.outcome,
   };
+}
+
+/** A rename the move writes in its own batch (AECI-2481): the row's name before and
+ *  after. */
+export interface MoveRename {
+  readonly from: string | null;
+  readonly to: string;
+}
+
+/**
+ * The rename a move body asks for, or `null` when it asks for none (AECI-2481,
+ * `STAGE_2_VENDOR_PORTAL_SPEC.md` §4.9.15). The owner edit's rules, in its order:
+ *
+ *   1. `undefined`: no rename.
+ *   2. `integrationEditValueProblem`: a `null` (an empty name) is `422
+ *      INTEGRATION_INVALID_VALUE`, because a name cannot be cleared.
+ *   3. The current name: a no-op, so no lock is asked.
+ *   4. A name AECi locked: `409 FIELD_LOCKED_BY_AECI`, the owner edit's code. Every
+ *      move path refuses it, the AECi move included, which leaves a lock to the lift.
+ *
+ * Shared by the owner's move and both AECi moves.
+ */
+export function moveRenameOf(
+  check: IntegrationMoveCheck,
+  name: string | null | undefined,
+): MoveRename | null {
+  if (name === undefined) return null;
+  const problem = integrationEditValueProblem('name', name);
+  if (problem || name === null) {
+    throw new ApiError(
+      422,
+      ApiErrorCode.INTEGRATION_INVALID_VALUE,
+      problem ?? 'This field cannot be cleared',
+      { field: 'name' },
+    );
+  }
+  if (name === check.row.name) return null;
+  if (check.nameLocked) throw fieldLockedError(['name']);
+  return { from: check.row.name, to: name };
 }

@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminOverviewResponse, AdminTimeseriesResponse, VersionResponse } from '@aeci/shared';
 
+import { expectLoadFailurePanel } from '../console/load-failure.harness';
 import { AdminPanelApi } from '../admin-panel-api';
 import { AdminOverview } from './overview';
 
@@ -593,7 +594,7 @@ describe('AdminOverview', () => {
       api.getOverview.mockRejectedValueOnce(new Error('boom'));
       const { el, fixture } = await setup(api);
 
-      expect(el.querySelector('[role="alert"]')?.textContent).toContain("couldn't load");
+      expectLoadFailurePanel(el, "We couldn't load the overview. Your session may have expired.");
       buttonByText(el, 'Try again').click();
       await settle();
       await settle();

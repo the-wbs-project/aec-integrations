@@ -11030,7 +11030,7 @@ export const UpdateVendorProfileSchema = z
     phone_number: shortText.nullable().optional(),
     logo_url: LogoUrlSchema.nullable().optional(),
     // profile URLs: linkedin_url, x_url, facebook_url, instagram_url,
-    // youtube_url, crunchbase_url, wiki_url  ·  plus github_org (shortText)
+    // youtube_url, wiki_url  ·  plus github_org (shortText)
   })
   .superRefine(/* at least one field must be present */);
 
@@ -11039,7 +11039,7 @@ export const UpdateVendorProfileResponseSchema = z.object({ vendor: VendorAccoun
 
 `vendors.source_url` is not a field here. It recorded where AECi's own research came from, and since AECI-533 it is no longer a declared column (the review app keeps it; AECI-1660 drops it from D1).
 
-The portal company form (`vendor-profile-form.ts`) offers only the five links the public vendor hero renders: LinkedIn, X, Facebook, Instagram and YouTube. `crunchbase_url`, `wiki_url` and `github_org` stay in the schema and the allow-list, but no portal control writes them until the site shows them.
+The portal company form (`vendor-profile-form.ts`) offers only the five links the public vendor hero renders: LinkedIn, X, Facebook, Instagram and YouTube. `wiki_url` and `github_org` stay in the schema and the allow-list, but no portal control writes them until the site shows them.
 
 Errors: `VALIDATION_FAILED` (empty body, or a body whose only keys are non-allow-listed — Zod strips them, so the vendor gets a clear 400 rather than a silent no-op 200), `MALFORMED_REQUEST`, `NOT_FOUND`, `ENTITLEMENT_REQUIRED` (403 — the tier lacks `profile.edit`, or lacks the capability a **specific** provided field requires, in which case `details.fields` names them; since AECI-1214 every real tier holds `profile.edit`, so a seat with no plan edits company details), `RATE_LIMITED` (429 — AECI-773 burst cap, `Retry-After: 60`).
 
@@ -12319,7 +12319,7 @@ export const IntegrationMoveCheckResponseSchema = z.object({
 
 **`reason`.** `retired`, `vetoed`, `destination_vetoed`, `duplicate` (lane 5), `connector_delivered`, `not_owner` (lane 4), `company_change` (lane 3), `items_cleared` (lane 2). Lane 1 has none. The table runs in §4.9.4's order and the first match decides.
 
-**`status`.** The row's facts are always present: `anchor` (`integration` or `evidenced_pair`), `delivery` (`direct`, `sync_service` or `other_connector`), `caller_role` (`owner` or `endpoint`), `products.a` and `products.b`, `connector`, `owner`, `claimed`, `claim_and_move`, `retired`, `vetoed`, `data_flows`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads` and `promote_writable`. The move's facts are `null` when no move is named: `from_product_id`, `to_product_id`, `to_product`, `same_company`, `in_family`, `changed_side_links`, `duplicates`, `destination_vetoed`, `frame_reversed` and `module_through`. Each duplicate is `{ id, anchor, claimed, retired, retired_by }`. `module_through` (AECI-2453, §4.9.5) is `{ module, platform }` on a move from a module to its own platform when the row has a data flow of a type the module holds and the platform does not, and the unchanged product is not itself on that platform. The module's page can then still list the row in its "Through {platform}" group. It is `null` on every other move, and defaults to `null` for deploy skew.
+**`status`.** The row's facts are always present: `anchor` (`integration` or `evidenced_pair`), `delivery` (`direct`, `sync_service` or `other_connector`), `caller_role` (`owner` or `endpoint`), `products.a` and `products.b`, `connector`, `owner`, `claimed`, `claim_and_move`, `retired`, `vetoed`, `data_flows`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads` and `promote_writable`. The move's facts are `null` when no move is named: `from_product_id`, `to_product_id`, `to_product`, `same_company`, `in_family`, `changed_side_links`, `duplicates`, `destination_vetoed`, `frame_reversed` and `module_through`. Each duplicate is `{ id, anchor, claimed, retired, retired_by }`. `module_through` (AECI-2453, §4.9.5) is `{ module, platform }` on a move from a module to its own platform when the row has a data flow of a type the module holds and the platform does not, and the unchanged product is not itself on that platform. The module's page can then still list the row in its "Through {platform}" group. It is `null` on every other move, and defaults to `null` for deploy skew. AECI-2481 (§4.9.15) adds two row facts, each defaulted for deploy skew: `name`, the row's current name or `null`, and `name_locked`, `true` when AECi locked the row's `name` (an active `field_overrides` lock, §11d.5). The wizard reads them for the name field.
 
 **`outcome`.** Three lists of `{ item, count }`. `item` is one of `record`, `data_flows`, `owner_confirmations`, `other_confirmations`, `open_contests`, `open_reports`, `open_threads`, `unchanged_side_links`, `changed_side_links`, `hides_and_locks` and `pair_address`. `count` is `null` for an item that is not counted. An item with nothing in it is left out. `pair_address` is always in `rekeyed`: the old pair page sends readers to the new one.
 
@@ -12351,6 +12351,7 @@ export const MoveIntegrationSchema = z
     from_product_id: z.string().uuid(),              // the endpoint to change
     to_product_id: z.string().uuid(),                // the new product
     expected_lane: z.union([z.literal(1), z.literal(2)]),   // the lane the wizard showed
+    name: MoveIntegrationNameSchema,                 // AECI-2481: optional new name, below
   })
   .strict();                                         // an unknown key is a 400
 
@@ -12384,6 +12385,10 @@ export const MoveIntegrationResponseSchema = z.object({
 | `INTEGRATION_CONNECTOR_UNRESOLVED` | 409 | "Claim and move" on a row the claim refuses for an unrecorded connector |
 | `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | The move swaps a pair's A and B, and one data object holds both one-way flows and a two-way one. No direction is free to rotate through (below) |
 | `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A sentinel aborted the batch and the re-run check still allows the move. `details` carries it |
+| `INTEGRATION_INVALID_VALUE` | 422 | AECI-2481: `name` is empty after trimming. A name cannot be cleared. `field: 'name'`. Asked after the lane refusals |
+| `FIELD_LOCKED_BY_AECI` | 409 | AECI-2481: `name` differs from the current name and AECi locked the name, at the read or between the read and the batch. `details.fields` is `['name']` |
+
+**Rename in the move (AECI-2481, §4.9.15).** `name` is `MoveIntegrationNameSchema`, the owner edit's field (`integrationEditFieldSchema('name')`): trimmed, at most the edit's cap, and `''` read as `null`. The route applies the owner edit's rule (`integrationEditValueProblem`), so `null` is `422`. A name equal to the current one is a no-op, and no lock is asked. A changed name is written on the moved row in the guarded UPDATE, which is then also keyed on the name as read, after `fieldsUnlockedSentinel` for `name`. The `integration.endpoint_moved` row adds `metadata.name = { from, to }`. Every notice in the batch quotes the new name, the claim notices of "Claim and move" included. The owner's rename ends an AECi hide on the name, with the edit's `field_hide_cleared` row (`clearKind: 'vendor_edit'`). No field lock is written. The post-commit search sync and purge already cover the row.
 
 **One batch.** On an unclaimed row whose owner on file is the caller, the claim's own statements come first (`planOwnerClaim`, the claim route's batch). Then, in order: snapshot sentinels (the open contests, open reports, other vendors' live confirmations when they would be cleared, and on a reversed frame every claim and vendor slot are still the ones read); the destination sentinel; the guarded UPDATE and `ownerWriteSentinel`; the frame reversal; the `integration_endpoint_moves` row; the `integration.endpoint_moved` audit row; the retractions; the link re-key or delete; on a Sync Service row with a change of company the leaving company's contest and report closes; one `notification.sent` row per vendor of the three products, less the owner, `metadata.kind: 'integration_move'`; then `integration_count` for the product left and the product joined, and the taxonomy counts. The destination sentinel runs before the UPDATE, because after it the moved row sits on the new key and would match itself. A direct row's is "no strong match on the new pair". A Sync Service row's are the create's three (`syncServicePairCreateSentinels`).
 
@@ -12462,11 +12467,12 @@ export const AdminMoveIntegrationSchema = z
     to_product_id: z.string().uuid(),
     reason: AdminReasonSchema,             // 1 to 1,000, trimmed; the owner reads it
     internalNote: AdminInternalNoteSchema, // optional; never shown to a vendor
+    name: MoveIntegrationNameSchema,       // AECI-2481: optional new name, as on the owner move
   })
   .strict();
 
 export const DecideMoveRequestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('move'), reason: AdminReasonSchema, internalNote: AdminInternalNoteSchema }).strict(),
+  z.object({ action: z.literal('move'), reason: AdminReasonSchema, internalNote: AdminInternalNoteSchema, name: MoveIntegrationNameSchema }).strict(),
   z.object({ action: z.literal('decline'), reason: AdminReasonSchema, internalNote: AdminInternalNoteSchema }).strict(),
 ]);
 ```
@@ -12484,12 +12490,16 @@ There is no `expected_lane`: the console confirms through its danger form, and t
 | `INTEGRATION_RETIRED`, `INTEGRATION_VETOED`, `INTEGRATION_MOVE_DUPLICATE` | 409 | The owner move's lane 5 stops |
 | `INTEGRATION_MOVE_FRAME_CONFLICT` | 409 | As on the owner move |
 | `INTEGRATION_CHANGED_WHILE_SAVING` | 409 | A sentinel aborted the batch and the re-run check finds no refusal |
+| `INTEGRATION_INVALID_VALUE` | 422 | AECI-2481: an empty `name` |
+| `FIELD_LOCKED_BY_AECI` | 409 | AECI-2481: a changed `name` on a row whose name AECi locked. Lift the lock first. The same on a request's "Move it" |
+
+**Rename (AECI-2481).** `name` on either write follows the owner move's rule above: written in the same batch, `metadata.name = { from, to }` on the `integration.endpoint_moved` row, and the new name in the owner's override notice, the generic notices and the requester's decision notice. An AECi rename sets no field lock.
 
 `not_owner` and `company_change` never stop the AECi move. On a change of company the batch also withdraws the leaving company's open contests on a direct row, and closes each open thread with it (`claim_removed`, `claim_id` null, `anchor_snapshot.cause = 'integration_moved'`, a `thread.closed` audit row and a notice to both companies with `metadata.cause`).
 
 **Audit and notices.** The `integration.endpoint_moved` row has the admin as actor and `metadata.source = 'admin'`, `reason`, `reasonVisibility = 'vendor'`, `internalNote` when given, and `ownerVendorId`. The owner gets `portal-integration-moved-by-aeci` (`kind: 'aeci_override'`, `event: 'integration_moved'`) with the reason. Every other vendor of the three products gets the generic `integration_move` notice, without it. After commit: the Algolia sync, the purge of both pairs, every product, the connector, the family and `vendor:{owner}`, the re-crawl, and the ownership record re-sent with reason `admin_edit`.
 
-**The queue.** Each row is `VendorIntegrationMoveRequestSchema` plus `vendor` (the asking company), `owner`, `connector` and `stale_reason` (`row_gone`, `endpoint_changed` or `null`). A request is stale when its row is gone, the product to change is no longer on the row, the new one already is, or an `integration_endpoint_moves` row for the row is newer than the request.
+**The queue.** Each row is `VendorIntegrationMoveRequestSchema` plus `vendor` (the asking company), `owner`, `connector`, `stale_reason` (`row_gone`, `endpoint_changed` or `null`) and `name_locked` (AECI-2481: AECi locked the row's name; `false` when the row is gone; defaulted for deploy skew). `integration_name` is the row's current name. A request is stale when its row is gone, the product to change is no longer on the row, the new one already is, or an `integration_endpoint_moves` row for the row is newer than the request.
 
 **Deciding.** In order: an unknown id is `404`. A request that is not `open` is `409 INTEGRATION_MOVE_REQUEST_NOT_OPEN`. A `move` on a stale request is `409 INTEGRATION_MOVE_REQUEST_STALE` with `details.stale_reason`. A `move` then runs the refusals above. One batch: the move's statements, the guarded request UPDATE to `moved` or `declined` with `decision_reason`, `decided_by` and `decided_at`, its sentinel, the workflow transition, the `integration.move_request.moved` or `.declined` audit row, and the requester's `portal-move-request-moved` or `portal-move-request-declined` notice. The decline's notice carries the reason. The internal note is on the move's `integration.endpoint_moved` row, or on the decline's audit row, never on the transition or a notice. A decline changes nothing public, so it purges nothing.
 

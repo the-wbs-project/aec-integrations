@@ -59,15 +59,20 @@
     Loading review updates…
   </p>
   } @else if (loadFailed()) {
-  <div class="mt-6 space-y-4">
+  <div role="alert" [class]="panelClass" class="mt-6">
     <p
       class="text-t-16 font-semibold text-(--text-primary)"
-      role="alert"
       i18n="@@admin.reviewUpdates.loadFailed"
     >
       We couldn't load review updates. Your session may have expired.
     </p>
-    <button aecButton variant="secondary" (click)="retry()" i18n="@@admin.reviewUpdates.retry">
+    <button
+      aecButton
+      variant="secondary"
+      class="mt-4"
+      (click)="retry()"
+      i18n="@@admin.reviewUpdates.retry"
+    >
       Try again
     </button>
   </div>

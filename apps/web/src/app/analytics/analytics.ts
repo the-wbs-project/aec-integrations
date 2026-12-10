@@ -5,9 +5,10 @@
  *
  * Shape (the injectable-SDK-seam idiom used across the app):
  *   - The SDK is reached only through the injectable `POSTHOG_CLIENT_FACTORY`
- *     (default = the real dynamic
- *     `import('posthog-js/dist/module.full.no-external')` — the self-contained
- *     bundle; see the decision block in `posthog-client.ts`); tests swap a fake so
+ *     (default = the real dynamic `import('./posthog-sdk')`, which loads the
+ *     self-contained `posthog-js/dist/module.full.no-external` bundle plus the
+ *     web-vitals attribution build; see the decision block in
+ *     `posthog-client.ts`); tests swap a fake so
  *     event payloads are asserted without loading the SDK.
  *   - Every custom event is gated on `'granted'` and merges the `locale`+`theme`
  *     dimensions (§14.1). Pageviews get the same dimensions via the

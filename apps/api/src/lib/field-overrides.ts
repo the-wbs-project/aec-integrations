@@ -73,7 +73,6 @@ export const VENDOR_OVERRIDE_COLUMNS = {
   facebook_url: 'facebookUrl',
   instagram_url: 'instagramUrl',
   youtube_url: 'youtubeUrl',
-  crunchbase_url: 'crunchbaseUrl',
   wiki_url: 'wikiUrl',
   github_org: 'githubOrg',
 } as const satisfies Record<VendorOverrideField, keyof typeof vendors.$inferSelect>;

@@ -486,7 +486,7 @@ export class VendorProfileForm {
   ];
 
   /** Only the links the public vendor page renders (`vendors/vendor-detail.ts`
-   *  socials). Crunchbase, Wikipedia and GitHub stay in the schema and the PATCH
+   *  socials). Wikipedia and GitHub stay in the schema and the PATCH
    *  allow-list but are not offered here until the site shows them. */
   protected readonly linkFields: readonly FieldConfig[] = [
     {
