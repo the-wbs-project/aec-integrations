@@ -18,6 +18,9 @@
  * record-level captions ("Maintained by", "Updated by") do not count: they do
  * not say which field a vendor touched.
  *
+ * Reviews and ratings are removed as well, for a different reason: the plan
+ * leaves them to a later phase (§9 question 6). See {@link REVIEW_KEYS}.
+ *
  * A field is removed WHOLE: its key is deleted. Nothing is cut, summarised or
  * reworded, and nothing is put in its place.
  *
@@ -56,8 +59,8 @@ export type TextField = {
   lookup: EntityLookup;
   /**
    * Path inside the API payload. `.` steps into an object, `[]` steps into
-   * every element of an array. `reviews[].vendor_responses` means the
-   * `vendor_responses` key of every review.
+   * every element of an array. `integrations_as_source[].name` means the
+   * `name` key of every row in that array.
    */
   path: string;
   decision: TextFieldDecision;
@@ -131,33 +134,12 @@ export const TEXT_FIELDS: readonly TextField[] = [
   ]),
   {
     lookup: 'get_product',
-    path: 'reviews[].title',
-    decision: 'keep',
-    why: 'Written by a reviewer, not a vendor. Pre-moderated.',
-  },
-  {
-    lookup: 'get_product',
-    path: 'reviews[].body',
-    decision: 'keep',
-    why: 'Written by a reviewer, not a vendor. Pre-moderated.',
-  },
-  {
-    lookup: 'get_product',
-    path: 'reviews[].role_at_company',
-    decision: 'keep',
-    why: 'Written by the reviewer about themself.',
-  },
-  {
-    lookup: 'get_product',
-    path: 'reviews[].updates[].body',
-    decision: 'keep',
-    why: 'Written by the reviewer.',
-  },
-  {
-    lookup: 'get_product',
-    path: 'reviews[].vendor_responses',
+    path: 'reviews',
     decision: 'drop',
-    why: 'Vendor replies to reviews. Always vendor-written (STAGE_2_VENDOR_PORTAL_SPEC §11c). Dropped whole: a reply with no body is meaningless.',
+    why:
+      'Reviews are a later phase (docs/design/catalog-chat-plan.md §9 question 6). ' +
+      'The whole array goes, with every title, body, update and vendor reply in it. ' +
+      'See REVIEW_KEYS for the counts and averages.',
   },
   {
     lookup: 'get_product',
@@ -342,7 +324,6 @@ export const STRUCTURED_STRING_KEYS: ReadonlySet<string> = new Set([
   'company_size',
   'ownership_type',
   'funding_stage',
-  'would_recommend',
   'source',
   'attestor',
   'direction',
@@ -356,6 +337,35 @@ export const STRUCTURED_STRING_KEYS: ReadonlySet<string> = new Set([
   'data_object_slugs',
   'name',
 ]);
+
+/**
+ * Keys removed wherever they occur, at any depth, in all three lookups.
+ * `docs/design/catalog-chat-plan.md` §9 question 6 ("Should it mention reviews
+ * and ratings?") defaults to a later phase. So Phase A carries no review text
+ * and no rating numbers either. The averages and counts are not vendor text,
+ * but a number the agent can quote is still a mention of ratings. They also sit
+ * on every nested product card (related products, modules, a vendor's product
+ * list) and on the vendor record, which is why this matches by key, not path.
+ */
+export const REVIEW_KEYS: ReadonlySet<string> = new Set([
+  'reviews',
+  'review_count',
+  'rating_overall_avg',
+  'rating_onboarding_avg',
+]);
+
+/** Delete every {@link REVIEW_KEYS} key, at any depth. */
+function deleteReviewKeys(node: unknown): void {
+  if (Array.isArray(node)) {
+    for (const item of node) deleteReviewKeys(item);
+    return;
+  }
+  if (!isRecord(node)) return;
+  for (const key of Object.keys(node)) {
+    if (REVIEW_KEYS.has(key)) delete node[key];
+    else deleteReviewKeys(node[key]);
+  }
+}
 
 /** Split a path into steps: `a[].b` → `['a', '[]', 'b']`. */
 function steps(path: string): string[] {
@@ -398,7 +408,8 @@ function writtenByAeci(payload: Record<string, unknown>, path: string): boolean 
 
 /**
  * A copy of `payload` with every vendor-written text field removed, for one
- * lookup. A non-object payload is returned unchanged.
+ * lookup, and every review and rating key removed. A non-object payload is
+ * returned unchanged.
  */
 export function withoutVendorText<T>(lookup: EntityLookup, payload: T): T {
   if (!isRecord(payload)) return payload;
@@ -408,5 +419,6 @@ export function withoutVendorText<T>(lookup: EntityLookup, payload: T): T {
     if (field.decision === 'drop-unless-aeci' && writtenByAeci(copy, field.path)) continue;
     deletePath(copy, steps(field.path));
   }
+  deleteReviewKeys(copy);
   return copy as T;
 }

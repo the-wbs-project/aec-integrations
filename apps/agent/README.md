@@ -4,7 +4,7 @@ A Cloudflare Worker that answers natural-language questions about the AECi catal
 
 It began as a comparison of two models over one harness. Phase A of the catalog chat (`docs/design/catalog-chat-plan.md`) keeps one: Claude Sonnet 5.5. The Workers AI comparison leg was retired by AECI-2485.
 
-**It has never been deployed.** On 2026-12-10 the account had no Worker named `aeci-agent` or `aeci-agent-production`, and no AI Gateway named `aeci-agent-test`. The hostnames below are what a first deploy would create. The gateway is created by hand first (operator step 3).
+**It has never been deployed.** On 2026-12-10 the account had no Worker named `aeci-agent` or `aeci-agent-production`, and no AI Gateway for it. The hostnames below are what a first deploy would create. The gateway has since been created by hand, as `aeci-agent-spike` (operator step 3).
 
 Built on [Flue](https://flueframework.com/), the Astro team's agent framework. Flue generates one SQLite-backed Durable Object per agent, so each conversation is durable on its own.
 
@@ -44,7 +44,9 @@ The five tools the agent has:
 | --- | --- | --- |
 | `/agents/catalog` | `CatalogClaude` | `cloudflare/anthropic/claude-sonnet-5.5` |
 
-The call goes through the `AI` binding. It reaches Anthropic through **Cloudflare AI Gateway Unified Billing**, on the named gateway `aeci-agent-test` pinned in `src/app.ts`.
+The call goes through the `AI` binding. It reaches Anthropic through **Cloudflare AI Gateway Unified Billing**, on the named gateway `aeci-agent-spike` pinned in `src/app.ts`.
+
+The gateway has authentication on. The Worker still needs no gateway token. It reaches the gateway over the `AI` binding, and Cloudflare treats binding calls as already authenticated within the account. Only a call over plain HTTP would need the `cf-aig-authorization` header.
 
 Three consequences worth stating plainly.
 
@@ -159,11 +161,13 @@ What is dropped:
 
 | Lookup | Dropped |
 | --- | --- |
-| `get_product` | `description`, `summary`, vendor-saved `usefulness`, every integration row's `name` and `mechanism_name`, and `vendor_responses` on every review |
+| `get_product` | `description`, `summary`, vendor-saved `usefulness`, and every integration row's `name` and `mechanism_name` |
 | `get_vendor` | `description`, `headquarters`, and the `headquarters` and `parent_company` company facts |
 | `get_pair` | each mechanism's `mechanism_name`, `description`, `pricing_model` and `maturity`, the `version_diff`, and the attestation version labels |
 
-What is kept, and why, is listed field by field in `TEXT_FIELDS`. Product and company names are kept: the agent cannot answer without them. Review titles and bodies are kept: a reviewer wrote them, not a vendor. `src/lib/vendor-text.spec.ts` fails if a payload fixture carries a string field the list does not classify.
+What is kept, and why, is listed field by field in `TEXT_FIELDS`. Product and company names are kept: the agent cannot answer without them. `src/lib/vendor-text.spec.ts` fails if a payload fixture carries a string field the list does not classify.
+
+Reviews and ratings are left out too, for a different reason: the plan leaves them to a later phase (`docs/design/catalog-chat-plan.md` §9 question 6). All three lookups drop the keys in `REVIEW_KEYS` wherever they occur. That is the `reviews` array with its vendor replies, `review_count`, and both rating averages, on the record and on every nested product card. Other counts, such as `integration_count`, stay.
 
 The **Jev relevance filter** that used to screen `search_catalog` passages is removed. It was never called, it screened only that one tool, and save-time screening replaces it. Its `TYPESAFE_API_KEY` secret and the test page switch are gone too.
 
@@ -223,7 +227,7 @@ Both instances live in the `default` namespace, which is what the `ai_search_nam
 
 **This is dashboard-only. There is no wrangler command for AI Gateway.**
 
-Cloudflare dashboard → **AI** → **AI Gateway** → **Create Gateway**. Name it exactly `aeci-agent-test`. That string is the constant `AI_GATEWAY_ID` in `src/app.ts`.
+Cloudflare dashboard → **AI** → **AI Gateway** → **Create Gateway**. Name it exactly `aeci-agent-spike`. That string is the constant `AI_GATEWAY_ID` in `src/app.ts`. **Done:** the gateway exists, with authentication on and Unified Billing. Authentication needs no token on this Worker, because it calls the gateway over the `AI` binding.
 
 The name is pinned rather than read from a var on purpose. An unset var would silently fall back to the account-default gateway, which is the outcome the pin exists to prevent, and it would do so with nothing logged.
 

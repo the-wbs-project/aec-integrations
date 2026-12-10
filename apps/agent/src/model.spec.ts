@@ -43,7 +43,7 @@ function recordingBinding() {
 function registry() {
   const { binding, calls } = recordingBinding();
   const models = createModels();
-  models.setProvider(catalogModelProvider({ binding, gateway: { id: 'aeci-agent-test' } }));
+  models.setProvider(catalogModelProvider({ binding, gateway: { id: 'aeci-agent-spike' } }));
   return { models, calls };
 }
 
@@ -106,7 +106,7 @@ describe('the model specifier', () => {
     // Flue keeps a module-scoped pi-ai registry and resolves `useModel()`
     // specifiers against it. `@flue/runtime/internal` exposes both halves.
     const { binding } = recordingBinding();
-    fluePrivate.setProvider(catalogModelProvider({ binding, gateway: { id: 'aeci-agent-test' } }));
+    fluePrivate.setProvider(catalogModelProvider({ binding, gateway: { id: 'aeci-agent-spike' } }));
     const model = fluePrivate.resolveModel(MODEL_SPECIFIER);
     expect(model.id).toBe(BINDING_MODEL_ID);
     expect(model.cost.input).toBeGreaterThan(0);
@@ -129,7 +129,7 @@ describe('the request the binding receives', () => {
 
   it('routes through the named gateway', async () => {
     const call = await oneTurn();
-    expect(call.options['gateway']).toEqual({ id: 'aeci-agent-test' });
+    expect(call.options['gateway']).toEqual({ id: 'aeci-agent-spike' });
   });
 
   it('turns prompt caching on for the tools and the conversation prefix', async () => {

@@ -9,7 +9,8 @@
  *
  * Vendor-written text is then removed from that payload (AECI-2487,
  * `src/lib/vendor-text.ts`): the description, the summary, vendor-edited
- * "How teams use it", integration names and vendor replies to reviews.
+ * "How teams use it" and integration names. Reviews and ratings are removed
+ * too: the plan leaves them to a later phase (§9 question 6).
  */
 import { defineTool, type JsonValue } from '@flue/runtime';
 import * as v from 'valibot';
@@ -36,10 +37,10 @@ export const getProductTool = (env: ApiCaller) =>
     name: 'get_product',
     description:
       'Fetch the public record for one AECi product by slug: website, vendor, taxonomy ' +
-      '(categories, audiences, phases, trades), reviews and ratings, integration partners and ' +
-      'counts, and the "how teams use it" points when AECi wrote them. Text the vendor wrote, ' +
-      'such as the description, is left out. Use find_products first if you do not already ' +
-      'have a slug.',
+      '(categories, audiences, phases, trades), integration partners and counts, and the ' +
+      '"how teams use it" points when AECi wrote them. Text the vendor wrote, such as the ' +
+      'description, is left out, and so are reviews and ratings. Use find_products first if ' +
+      'you do not already have a slug.',
     input: GetProductInput,
     async run({ data }) {
       return { output: await getProduct(env, data) };

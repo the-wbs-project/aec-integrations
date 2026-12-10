@@ -314,7 +314,7 @@ Each question has a suggested default. Answer the ones marked **blocking** befor
 3. Are vendor support questions in scope? Example: "How do I set up the Procore API key?" *Default: no. Link to the vendor's docs.*
 4. Should it recommend products ("what should a 50-person GC use for estimating?") or only report facts? Recommending is more useful and carries more placement risk. *Default: facts plus "products in this category that integrate with what you use", with no ranking beyond the site's own sort.* **Updated 2026-12-10:** Chris wants advice questions answered (§7a rows 11 to 14). **Decided:** advice is given as data points, never as AECi's pick (§0 item 9). Still open: the new text for the ranking page.
 5. Should it answer about products not in the catalog? *Default: no. Say the catalog has no record and offer the listing request form.*
-6. Should it mention reviews and ratings? *Default: later phase.*
+6. Should it mention reviews and ratings? *Default: later phase.* Phase A applies the default: the lookups drop reviews, review counts and rating averages (AECI-2487).
 
 ### Tools and data
 

@@ -45,7 +45,7 @@ Managed chunking, embedding and indexing over an R2 bucket is the whole appeal: 
 
 ## Why Unified Billing over a bring-your-own Anthropic key
 
-The model runs over the `AI` binding as `cloudflare/anthropic/…`, pinned to the named gateway `aeci-agent-test`. Until 2026-12-10 a second, Workers AI leg (`cloudflare/@cf/…`) ran over the same binding for comparison. See the 2026-12-10 amendment.
+The model runs over the `AI` binding as `cloudflare/anthropic/…`, pinned to the named gateway `aeci-agent-spike` (renamed from `aeci-agent-test` on 2026-12-10, before it was ever created). Until 2026-12-10 a second, Workers AI leg (`cloudflare/@cf/…`) ran over the same binding for comparison. See the 2026-12-10 amendment.
 
 The consequence is the reason. **This Worker holds no model-provider secret, and there is no Anthropic account behind it.** For a spike that is the right trade: no key to provision, no key to rotate, no key to leak, no second vendor relationship, and one place — the named gateway — where this spike's traffic is visible in analytics and logs separately from everything else on the account.
 
@@ -106,7 +106,7 @@ The re-open trigger is unchanged: faceted browse itself starts failing. A second
 
 Phase A of the catalog chat (`docs/design/catalog-chat-plan.md` §10 item 2) keeps one model. The Workers AI comparison leg is retired. Its agent `Catalog` and its mount are gone. The remaining agent keeps its name, `CatalogClaude`, so its storage identity is unchanged, and moves to `/agents/catalog`.
 
-- **The Worker was never deployed.** On 2026-12-10 the account had no `aeci-agent` Worker and no `aeci-agent-test` gateway. So the retired class's migration entry is deleted outright, not followed by a `deleted_classes` tag, which would fail the deploy for a class Cloudflare never saw.
+- **The Worker was never deployed.** On 2026-12-10 the account had no `aeci-agent` Worker and no gateway for it. The gateway was then created by hand as `aeci-agent-spike`, with authentication on. The Worker reaches it over the `AI` binding, so it needs no gateway token. So the retired class's migration entry is deleted outright, not followed by a `deleted_classes` tag, which would fail the deploy for a class Cloudflare never saw.
 - **Flue moves from 2.1.0 to 2.3.1.** 2.1.0 did not know Sonnet 5.5 and resolved it with zero cost, no context window and no effort level.
 - **The model id reaching the binding is dotted.** Cloudflare's catalog names the model `anthropic/claude-sonnet-5.5` for the binding. Flue's catalog names it `claude-sonnet-5-5`. `apps/agent/src/model.ts` registers the catalog metadata under the dotted id. This is not verified by a live call.
 - **Prompt caching is on.** Flue's binding provider defaults to none. The agent sets the 5-minute cache.
@@ -118,6 +118,7 @@ The "Why Unified Billing" section still holds for one model: no Anthropic key, n
 
 - **Both tiers read production data** (AECI-2486). The default block and `env.production` bind `aeci-app-production` and `aeci-api-production`, with `remote: true` so local dev reads them too. D1 has no read-only binding. Read-only is enforced by a source scan for write SQL. The retired preview names are gone.
 - **The lookups leave vendor-written text out** (AECI-2487). A field a vendor can write is dropped unless a stored marker says, for that field, that AECi wrote it. Only `usefulness_source` qualifies. The rule and the full field list are `apps/agent/src/lib/vendor-text.ts`.
+- **The lookups leave reviews and ratings out** (AECI-2487). The plan leaves them to a later phase (`docs/design/catalog-chat-plan.md` §9 question 6). The review array, `review_count` and both rating averages are dropped at any depth.
 - **Jev is removed.** It was never called, it screened only `search_catalog`, and save-time screening (plan §5a, AECI-2444) replaces it. `TYPESAFE_API_KEY` is gone.
 - **`search_catalog` is not registered.** Its corpus copies vendor text verbatim. The code stays for a later measurement. The AI Search choice above still describes that code, not the Phase A agent.
 

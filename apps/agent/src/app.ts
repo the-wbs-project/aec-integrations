@@ -44,7 +44,7 @@ import { reindexRoutes } from './routes/reindex';
  * fall back to the default gateway, which is exactly the outcome this exists to
  * prevent, and it would do so with nothing logged.
  */
-const AI_GATEWAY_ID = 'aeci-agent-test';
+const AI_GATEWAY_ID = 'aeci-agent-spike';
 
 setProvider(
   catalogModelProvider({
