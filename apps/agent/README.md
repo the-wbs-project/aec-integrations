@@ -184,7 +184,7 @@ Join them on `submission_id`. A refused message has only the first. `conversatio
 
 **A failed send never breaks an answer.** The send runs after the submission settles. Flue holds the subscriber's returned promise and hands it to the Durable Object's `waitUntil`. A failure is one `console.warn`. No `POSTHOG_PROJECT_KEY` means no send. The response body is always released.
 
-**PostHog projects.** The default (preview) block reports to the dev project. The production block reports to the production project, the split apps/api and apps/web use.
+**PostHog projects.** Both blocks report to the dev project, `aec-integrations-dev`, the production block included. Phase A is an internal tool, so its records stay out of the production project (ruling on PR #1785). This differs from apps/api and apps/web on purpose.
 
 ### Reading cost in the eval suite
 

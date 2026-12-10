@@ -135,11 +135,12 @@ describe('wrangler.jsonc PostHog vars (AECI-2492)', () => {
     expect(vars['POSTHOG_PROJECT_KEY']).toMatch(/^phc_[A-Za-z0-9]+$/);
   });
 
-  it('reports the two tiers to different PostHog projects', () => {
-    // Same split as apps/api and apps/web: only a production block reports to
-    // the production project.
-    expect(config.vars?.['POSTHOG_PROJECT_KEY']).not.toBe(
-      config.env['production']?.vars?.['POSTHOG_PROJECT_KEY'],
-    );
-  });
+  it.each(BLOCKS)(
+    '$label reports to the dev PostHog project while Phase A is internal',
+    ({ vars }) => {
+      // Ruling on PR #1785: Phase A is an internal tool, so even the production
+      // block reports to `aec-integrations-dev` (525793), not the production project.
+      expect(vars['POSTHOG_PROJECT_KEY']).toBe('phc_pY8FDQ9FNAmFUJFFd85jNKAAUCMvndUsyGMMV8TR97MD');
+    },
+  );
 });
