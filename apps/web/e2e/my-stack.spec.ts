@@ -45,6 +45,19 @@ function heroActionsRegion(html: string): string {
   return html.slice(start, end);
 }
 
+/** `fixture-procore`'s id in `apps/api/seed/phase2-fixtures.sql`. */
+const PRODUCT_ID = '00000000-0000-4000-8000-000000000062';
+
+/** Empty the signed-in reader's stack, then save `fixture-procore` into Ungrouped. */
+async function resetStack(page: import('@playwright/test').Page): Promise<void> {
+  const del = await page.request.delete('/api/account/stack');
+  expect(del.ok()).toBe(true);
+  const add = await page.request.post('/api/account/stack/items', {
+    data: { product_id: PRODUCT_ID, group_id: null },
+  });
+  expect(add.ok()).toBe(true);
+}
+
 function cookieHeader(cookies: { name: string; value: string }[]): string {
   return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
 }
@@ -110,6 +123,25 @@ test.describe('My stack — signed in, axe (AECI-2218)', () => {
     expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 
+  test('/account/stack with an open dialog has no serious or critical axe violation', async ({
+    page,
+  }) => {
+    test.skip(!productSeeded, 'fixture-procore not seeded');
+    await resetStack(page);
+    await page.goto('/account/stack');
+    await expect(page.getByTestId('stack-live')).toContainText('Your stack has loaded.');
+    await page.getByTestId('stack-delete-trigger').click();
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    const results = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .exclude('aec-site-header')
+      .analyze();
+    const blocking = results.violations.filter(
+      (v) => v.impact === 'serious' || v.impact === 'critical',
+    );
+    expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
+
   test('the product hero with "Add to my stack" has no serious or critical axe violation', async ({
     page,
   }) => {
@@ -124,5 +156,65 @@ test.describe('My stack — signed in, axe (AECI-2218)', () => {
       (v) => v.impact === 'serious' || v.impact === 'critical',
     );
     expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
+});
+
+test.describe('My stack — the stack page flows (AECI-2507, mock-ups 3b to 3i)', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  test.beforeEach(async ({ context }) => {
+    test.skip(!sessionCookies, 'No minted Supabase session — see docs/environments.md.');
+    test.skip(!productSeeded, 'fixture-procore not seeded');
+    await context.addCookies(sessionCookies!);
+  });
+
+  test.afterEach(async ({ page }) => {
+    if (sessionCookies) await page.request.delete('/api/account/stack');
+  });
+
+  test('new group, move with the row menu, remove, then undo', async ({ page }) => {
+    await resetStack(page);
+    await page.goto('/account/stack');
+    await expect(page.getByTestId('stack-live')).toContainText('Your stack has loaded.');
+
+    // No group yet: no "Ungrouped" heading, and the row menu holds Remove only.
+    await expect(page.getByRole('heading', { name: 'Ungrouped' })).toHaveCount(0);
+
+    // "New group" opens the inline input with the neutral placeholder.
+    await page.getByTestId('stack-new-group').click();
+    const name = page.locator('#stack-new-group');
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAttribute('placeholder', 'Preconstruction');
+    await name.fill('Field tools');
+    await name.press('Enter');
+    await expect(page.getByTestId('stack-status')).toContainText('Added the group Field tools.');
+    await expect(page.getByRole('heading', { name: 'Ungrouped' })).toBeVisible();
+
+    // A duplicate name, ignoring case, is refused on the page.
+    await page.getByTestId('stack-new-group').click();
+    await page.locator('#stack-new-group').fill('field TOOLS');
+    await page.locator('#stack-new-group').press('Enter');
+    await expect(page.getByTestId('stack-group-error')).toHaveText(
+      'You already have a group called Field tools.',
+    );
+    await page.locator('#stack-new-group').press('Escape');
+
+    // Move with the row menu: the row confirms, and focus follows it.
+    await page.getByRole('button', { name: 'Actions for Fixture Procore' }).click();
+    await page.getByRole('button', { name: 'Move to Field tools' }).click();
+    await expect(page.getByTestId('stack-item-moved')).toContainText('Moved to Field tools.');
+    await expect(page.getByTestId('stack-item-link')).toBeFocused();
+
+    // Remove turns the row into an undo line in place. Undo puts it back in the group.
+    await page.getByRole('button', { name: 'Actions for Fixture Procore' }).click();
+    await page.getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByTestId('stack-undo-line')).toContainText('Removed Fixture Procore.');
+    await expect(page.getByTestId('stack-undo')).toBeFocused();
+    await page.getByTestId('stack-undo').click();
+    await expect(page.getByTestId('stack-status')).toContainText(
+      'Fixture Procore is back in your stack.',
+    );
+    const group = page.getByTestId('stack-group').filter({ hasText: 'Field tools' });
+    await expect(group.getByTestId('stack-item')).toHaveCount(1);
   });
 });
