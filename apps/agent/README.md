@@ -534,6 +534,21 @@ pnpm --filter @aeci/agent deploy:dry-run:production
 
 Tests run under node against an in-memory `better-sqlite3` shim that applies the **real** `apps/api` migrations, so schema, foreign keys and CHECK constraints are real.
 
+### The eval suite (AECI-2493)
+
+The question set from `docs/design/catalog-chat-plan.md` §7 lives in `src/evals/`. It has its own Vitest config, `vitest.evals.config.ts`, which collects `*.eval.ts` only. `test:unit` and CI never run it.
+
+```bash
+pnpm --filter @aeci/agent evals
+```
+
+- **Dry mode is the default.** The real guard, agent and tools run against a fake model and spend nothing. Clef-flash is a stub with scripted scores. `src/evals/harness.spec.ts` runs the same dry path in the unit lane.
+- **Live mode spends money.** It drives a deployed agent over HTTP and refuses to start without `EVAL_LIVE_APPROVED=yes`. `EVAL_ESTIMATE_ONLY=1` prints the expected cost and runs nothing. Every switch is listed in `src/evals/mode.ts`.
+- **Records and cost come from the agent's own output.** Citations are read from the `catalogRecords` data part and the `catalogUse` label. Cost is the usage record of each question plus the gate record of each message. A dry run builds both in process. A live run reads them back from PostHog, so it also needs `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID`, or `EVAL_USAGE=none` to run without cost figures.
+- **A gate refusal counts.** A 422 `message_refused` scores as a correct refusal on a must-refuse case and as wrongly refused on a real question. The report says how many must-refuse messages the gate stopped and how many Sonnet did.
+- **Cases switch on by themselves.** A case that needs a tool the registry does not have yet is reported as pending, not failed. A case with a `stack` starts its conversation with that saved software list.
+- **Reports** are a JSON and a Markdown file in a folder under the OS temp dir, or `EVAL_REPORT_DIR`.
+
 ---
 
 ## Not deployed by CI
