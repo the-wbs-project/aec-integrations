@@ -155,7 +155,6 @@ export const vendors = sqliteTable(
     facebookUrl: text('facebook_url'),
     instagramUrl: text('instagram_url'),
     youtubeUrl: text('youtube_url'),
-    crunchbaseUrl: text('crunchbase_url'),
     wikiUrl: text('wiki_url'),
     githubOrg: text('github_org'),
     phoneNumber: text('phone_number'),

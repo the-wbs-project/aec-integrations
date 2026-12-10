@@ -274,11 +274,12 @@ Every vendor in this array becomes a vendor **of the product** (a
 | `supabaseId` | uuid \| null | — | Present *and still resolvable* → update that vendor; absent, **or pointing at a row that no longer exists** → create (see responsibility 4). |
 | `companyName` | string | ✅ | |
 | `isPrimary` | boolean | — | Defaults to `true` for the first vendor, `false` otherwise. |
-| `description`, `website`, `headquarters`, `parentCompany`, `linkedinUrl`, `xUrl`, `facebookUrl`, `instagramUrl`, `youtubeUrl`, `crunchbaseUrl`, `wikiUrl`, `githubOrg`, `phoneNumber`, `contactEmail`, `logoUrl` | string \| null | — | Free-form. `xUrl` / `facebookUrl` / `instagramUrl` / `youtubeUrl` are full canonical URLs persisted verbatim to `vendors.{x,facebook,instagram,youtube}_url` and rendered as icons in the public vendor hero; `githubOrg` is persisted as a bare handle but is not surfaced in the public vendor contract. |
+| `description`, `website`, `headquarters`, `parentCompany`, `linkedinUrl`, `xUrl`, `facebookUrl`, `instagramUrl`, `youtubeUrl`, `wikiUrl`, `githubOrg`, `phoneNumber`, `contactEmail`, `logoUrl` | string \| null | — | Free-form. `xUrl` / `facebookUrl` / `instagramUrl` / `youtubeUrl` are full canonical URLs persisted verbatim to `vendors.{x,facebook,instagram,youtube}_url` and rendered as icons in the public vendor hero; `githubOrg` is persisted as a bare handle but is not surfaced in the public vendor contract. |
 | `foundedYear` | int \| null | — | |
 | `publicPrivate` | `"public"` \| `"private"` \| null | — | |
 | `companySize` | `"1-10"` \| `"11-50"` \| `"51-200"` \| `"201-1000"` \| `"1001+"` \| null | — | AECI-1310. Absent leaves the column alone, null clears it, as every field here. |
 | `fundingStage` | `"Bootstrapped"` \| `"Pre-seed"` \| `"Seed"` \| `"Series A"` \| `"Series B"` \| `"Series C"` \| `"Series D+"` \| `"Public"` \| null | — | AECI-1310. Any other value fails validation for the whole promote, including `Acquired` and `Unknown`. Send those as null. |
+| `crunchbaseUrl` | string \| null | — | **Accepted and ignored** since AECI-2513. The column is retired. Stop sending it at your convenience. |
 | `ownershipType` | `"public"` \| `"private"` \| `"subsidiary"` \| `"nonprofit"` \| null | — | AECI-1310. Keep sending `publicPrivate`. |
 | `headquartersSourceUrl`, `foundedYearSourceUrl`, `companySizeSourceUrl`, `publicPrivateSourceUrl`, `parentCompanySourceUrl`, `fundingSourceUrl` | `http` or `https` URL \| null | — | AECI-1310. The page the fact was read from. It becomes a public link, so anything else fails validation for the whole promote. A null fact with a URL is a negative check. `publicPrivateSourceUrl` covers `ownershipType` too. |
 | `headquartersCheckedAt`, `foundedYearCheckedAt`, `companySizeCheckedAt`, `publicPrivateCheckedAt`, `parentCompanyCheckedAt`, `fundingCheckedAt` | string \| null | — | AECI-1310. When the fact was checked, as you stored it. See `STAGE_2_VENDOR_PORTAL_SPEC.md` §6.23. |
@@ -1813,6 +1814,10 @@ mapping. The fields promote never carries are marked *live-only* below.
 `publicPrivate`, `parentCompany`, `companySize`, `fundingStage`, `linkedinUrl`, `xUrl`,
 `facebookUrl`, `instagramUrl`, `youtubeUrl`, `crunchbaseUrl`, `wikiUrl`, `githubOrg`,
 `phoneNumber`, `contactEmail`, `logoUrl`, `lastReviewedAt`, and live-only `maintainedBy`.
+`crunchbaseUrl` is retired (AECI-2513): the column is no longer declared, and the key is always `null`. It stays
+in the record so a receiver that requires every key still accepts it. Nulling it moved the
+`recordHash` of the three owned vendors that had a value, so the AECI-2513 deploy needs a full
+`ops:backfill-ownership-sync` on production before the next 04:00 UTC run.
 `companySize` and `fundingStage` joined in AECI-1633, after your receiver accepted them
 (AECI-1624). Adding them moved every owned vendor's `recordHash`. So every tier that sends
 v2 (production only today) needs a full `ops:backfill-ownership-sync` after the deploy and

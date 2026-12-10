@@ -14,6 +14,8 @@
  * connection refused, a TLS failure, a Cloudflare 530) is `dead`. The digest reports a
  * link only after two consecutive weekly runs found it dead. A timeout, 403, 429, 5xx or
  * any other status is `unverifiable`, because some vendor sites block automated requests.
+ * Login-walled hosts (Instagram, LinkedIn) are never checked: they can only be
+ * `unverifiable` (AECI-2513).
  *
  * **Connection budget (AECI-666).** `HEAD` first, then one `GET` when `HEAD` did not
  * return 2xx/3xx. Every response body is released with `discardResponseBody`, including
@@ -81,6 +83,18 @@ export function isLinkCheckQueue(queueName: string): boolean {
 /** Hosts that are ours: a link to them is internal, which the e2e link crawler covers. */
 const OWN_HOST_SUFFIXES = ['aecintegrations.com'];
 
+/**
+ * Hosts that answer every logged-out request with a login wall or a 429, so a check can
+ * never verify a link to them (AECI-2513). Production, 2026-12-08: 132 Instagram and 125
+ * LinkedIn links came back 429. The check skips them: they are never fetched and never
+ * reported. A subdomain counts (`www.`, `ca.`, `m.`).
+ */
+export const LOGIN_WALLED_HOST_SUFFIXES = ['instagram.com', 'linkedin.com'] as const;
+
+function hostMatches(host: string, suffixes: readonly string[]): boolean {
+  return suffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
 /** Whether this tier runs the check. Only `"true"` counts. */
 export function linkCheckEnabled(env: Pick<Env, 'LINK_CHECK_ENABLED'>): boolean {
   return env.LINK_CHECK_ENABLED === 'true';
@@ -128,7 +142,8 @@ export type LinkCheckRow = typeof outboundLinkChecks.$inferSelect;
 
 // ─── Collecting the public URLs ─────────────────────────────────────────────
 
-/** A URL the check may fetch: absolute `http(s)`, not one of our own hosts. */
+/** A URL the check may fetch: absolute `http(s)`, not one of our own hosts, and not a
+ *  login-walled host ({@link LOGIN_WALLED_HOST_SUFFIXES}). */
 export function normalizeOutboundUrl(raw: string | null | undefined): string | null {
   const value = raw?.trim();
   if (!value) return null;
@@ -140,7 +155,8 @@ export function normalizeOutboundUrl(raw: string | null | undefined): string | n
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
   const host = parsed.hostname.toLowerCase();
-  if (OWN_HOST_SUFFIXES.some((own) => host === own || host.endsWith(`.${own}`))) return null;
+  if (hostMatches(host, OWN_HOST_SUFFIXES)) return null;
+  if (hostMatches(host, LOGIN_WALLED_HOST_SUFFIXES)) return null;
   return value;
 }
 
@@ -158,7 +174,6 @@ const VENDOR_FIELDS = [
   ['facebook_url', 'facebookUrl'],
   ['instagram_url', 'instagramUrl'],
   ['youtube_url', 'youtubeUrl'],
-  ['crunchbase_url', 'crunchbaseUrl'],
   ['wiki_url', 'wikiUrl'],
 ] as const;
 const PRODUCT_FIELDS = [
@@ -202,7 +217,6 @@ export async function collectPublicOutboundUrls(db: Db): Promise<OutboundLink[]>
           facebookUrl: vendors.facebookUrl,
           instagramUrl: vendors.instagramUrl,
           youtubeUrl: vendors.youtubeUrl,
-          crunchbaseUrl: vendors.crunchbaseUrl,
           wikiUrl: vendors.wikiUrl,
         })
         .from(vendors)

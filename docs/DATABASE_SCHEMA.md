@@ -226,7 +226,7 @@ create table vendors (
   facebook_url text,
   instagram_url text,
   youtube_url text,
-  crunchbase_url text,
+  crunchbase_url text,  -- retired (AECI-2513): undeclared in schema.ts since 0155; the DROP is phase two
   wiki_url text,
   github_org text,
   phone_number text,
@@ -7189,11 +7189,13 @@ is missed when the enqueue fails, a chunk goes to the dead-letter queue, or the 
 for a while. The same `last_run_id` (a queue retry of the same run) does not count twice. `ok` and
 `unverifiable` reset the streak to 0.
 
-**Fields read.** Vendors: website and the linkedin, x, facebook, instagram, youtube, crunchbase and wiki
+**Fields read.** Vendors: website and the linkedin, x, facebook, instagram, youtube and wiki
 URLs. Products: website, `tool_integrations_url`, `api_docs_url`. Integrations: `listing_url`,
 `docs_url`, `website`, `mechanism_url`, `pricing_url`. Connector evidenced pairs: `listing_url`,
 `docs_url`, `mechanism_url`, `pricing_url`. Only visible vendors and products, live integrations and
-pairs, and fields no active field hide masks. Our own host and non-http(s) URLs are skipped.
+pairs, and fields no active field hide masks. Our own host and non-http(s) URLs are skipped. So are login-walled hosts
+(`instagram.com`, `linkedin.com`, `LOGIN_WALLED_HOST_SUFFIXES`): they answer a logged-out request with
+a 429 or a login wall, so they could only ever be `unverifiable` (AECI-2513).
 
 **Who reads it.** The data-quality checks `outbound_links_dead` (`warn`, streak of 2 or more and the URL
 still on a public page) and `outbound_links_unverifiable` (`info`). Neither is a seed obligation: no

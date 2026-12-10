@@ -73,7 +73,6 @@ export const VENDOR_OVERRIDE_FIELDS = [
   'facebook_url',
   'instagram_url',
   'youtube_url',
-  'crunchbase_url',
   'wiki_url',
   'github_org',
 ] as const;

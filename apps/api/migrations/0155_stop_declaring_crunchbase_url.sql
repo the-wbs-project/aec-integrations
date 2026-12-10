@@ -1,0 +1,21 @@
+-- AECI-2513, phase one of two: stop declaring `vendors.crunchbase_url` in `schema.ts`.
+-- Nothing reads or writes the column after this PR, and promote ignores `crunchbaseUrl`.
+-- THIS MIGRATION CHANGES NOTHING IN THE DATABASE.
+--
+-- ONE HAND EDIT. drizzle-kit generated the drop:
+--   ALTER TABLE `vendors` DROP COLUMN `crunchbase_url`;
+-- It is replaced by the no-op below. The snapshot and journal stay as generated, so the
+-- snapshot records the column as gone and drift-check passes.
+--
+-- Why the drop waits. Drizzle names every column a table declares in each SELECT and
+-- INSERT it builds. The Worker deployed before this migration still declares
+-- `crunchbase_url`, and CI applies migrations before the Worker deploys
+-- (`docs/migrations.md` §3.2). Dropping now would fail every vendor read and every
+-- promote until the new Worker is live, and for good after a rollback. So the physical
+-- drop ships in phase two, merged once this Worker is on every tier and Chris has
+-- approved the DROP COLUMN in the issue (§3.3). The column has no index, FK or CHECK,
+-- and drizzle-kit generated a plain DROP COLUMN with no `__new_vendors` recreate.
+--
+-- `SELECT 1` rather than a comment-only file: a file with no statement is not a valid
+-- migration body for the test harness. `src/test/migration-0155.spec.ts` is the tripwire.
+SELECT 1;
