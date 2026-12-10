@@ -111,7 +111,7 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
              pages never dims; the accumulated cards stay bright and only the
              footer shows a spinner. aria-busy announces the in-flight reset. -->
         <div
-          class="transition-opacity duration-200"
+          [class]="'transition-opacity duration-200'"
           [class.opacity-60]="idx.reloading()"
           [class.pointer-events-none]="idx.reloading()"
           [attr.aria-busy]="idx.reloading() ? 'true' : null"

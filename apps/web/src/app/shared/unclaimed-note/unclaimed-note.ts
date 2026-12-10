@@ -18,8 +18,7 @@ import { Component, computed, input } from '@angular/core';
 @Component({
   selector: 'aec-unclaimed-note',
   host: {
-    class: 'block min-w-0 text-t-13 leading-snug',
-    '[class]': 'toneClass()',
+    '[class]': 'hostClass()',
     'data-testid': 'unclaimed-note',
   },
   template: `{{ text }}`,
@@ -28,8 +27,14 @@ export class UnclaimedNote {
   /** `default` on a light ground, `on-brand` on Forest. */
   readonly tone = input<'default' | 'on-brand'>('default');
 
-  protected readonly toneClass = computed(() =>
-    this.tone() === 'on-brand' ? 'text-(--text-on-brand-secondary)' : 'text-(--text-secondary)',
+  /**
+   * The whole host list in one binding, with no static `class` beside it, so hydration keeps
+   * the server's tone class (ANGULAR_STYLE_GUIDE.md §10, AECI-1938).
+   */
+  protected readonly hostClass = computed(
+    () =>
+      'block min-w-0 text-t-13 leading-snug ' +
+      (this.tone() === 'on-brand' ? 'text-(--text-on-brand-secondary)' : 'text-(--text-secondary)'),
   );
 
   protected readonly text = $localize`:@@shared.unclaimedNote:Unclaimed · not affiliated with or endorsed by this vendor`;

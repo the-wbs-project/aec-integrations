@@ -63,7 +63,7 @@ import { AecIcon } from '../shared/icon/icon';
              greyscale and a colour-vision deficiency. -->
         <aec-icon name="x" decorative [size]="3.5" />
       } @else {
-        <span aria-hidden="true" class="h-1.5 w-1.5 rounded-full" [class]="dotClass()"></span>
+        <span aria-hidden="true" [class]="'h-1.5 w-1.5 rounded-full ' + dotClass()"></span>
       }
       <span aria-hidden="true">{{ label() }}</span>
       <span class="sr-only" data-testid="agreement-badge-meaning">{{ ariaLabel() }}</span>

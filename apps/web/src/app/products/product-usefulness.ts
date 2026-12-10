@@ -82,7 +82,7 @@ import { AecIcon } from '../shared/icon/icon';
         <ng-template #groupList let-groups>
           <div [class]="cardGridClass(groups.length)" data-testid="usefulness-cards">
             @for (group of groups; track group.slug) {
-              <dl aecCard class="m-0 space-y-3 p-6" data-testid="usefulness-group">
+              <dl aecCard [class]="'m-0 space-y-3 p-6'" data-testid="usefulness-group">
                 <dt class="font-display text-t-20 font-semibold text-(--text-primary)">
                   {{ group.name }}
                 </dt>

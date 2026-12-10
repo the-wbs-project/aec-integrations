@@ -246,7 +246,7 @@ const FADE_PX = 40;
         <!-- The scroller. -ms-3 lines the first label up with the page column at rest. -->
         <div
           #row
-          class="aec-section-nav-row -ms-3 flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
+          [class]="'aec-section-nav-row -ms-3 flex min-w-0 flex-1 overflow-x-auto overflow-y-hidden'"
           [class.aec-fade-start]="fadeStart()"
           [class.aec-fade-end]="fadeEnd()"
           [class.aec-fade-off]="fadesOff()"

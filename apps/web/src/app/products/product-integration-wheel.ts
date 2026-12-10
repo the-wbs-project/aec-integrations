@@ -131,7 +131,7 @@ const LONG_PRESS = 450;
       [attr.data-n6]="namesOf('6')"
       [attr.data-n7]="namesOf('7')"
     >
-      <div class="aec-wheel-head" [class.aec-wheel-head-single]="single()">
+      <div [class]="'aec-wheel-head'" [class.aec-wheel-head-single]="single()">
         @if (!single()) {
           <button
             type="button"
@@ -225,7 +225,7 @@ const LONG_PRESS = 450;
                 <circle class="aec-wheel-orbit" [attr.r]="k.layout.outer" />
                 @if (k.layout.inner !== null) {
                   <circle
-                    class="aec-wheel-orbit aec-wheel-orbit-inner"
+                    [class]="'aec-wheel-orbit aec-wheel-orbit-inner'"
                     [class.is-off]="k.layout.mode !== 'two'"
                     [attr.r]="k.layout.inner"
                   />
@@ -269,7 +269,7 @@ const LONG_PRESS = 450;
             @for (t of tiled() ? s.products : []; track t.id; let i = $index) {
               <li [attr.style]="tileStyle(i)">
                 <a
-                  class="aec-wheel-tile"
+                  [class]="'aec-wheel-tile'"
                   data-testid="product-hero-wheel-tile"
                   [attr.aria-label]="t.name"
                   [routerLink]="tileLink(t)"

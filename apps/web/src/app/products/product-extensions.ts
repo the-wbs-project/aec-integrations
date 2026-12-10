@@ -76,8 +76,7 @@ const CARD_CLASS =
         <li>
           <a
             [routerLink]="['/products', host.slug]"
-            [class]="cardClass"
-            class="bg-(--surface-base) lg:bg-(--surface-raised) lg:p-4"
+            [class]="'bg-(--surface-base) lg:bg-(--surface-raised) lg:p-4 ' + cardClass"
           >
             <aec-logo-or-initial
               [claimStatus]="'server-filtered'"
@@ -170,7 +169,7 @@ export class ProductBuiltWithin {
             aecCard
             interactive
             [routerLink]="['/products', extension.slug]"
-            class="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 p-6 no-underline"
+            [class]="'grid h-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 p-6 no-underline'"
           >
             <aec-logo-or-initial
               [claimStatus]="'server-filtered'"
@@ -291,8 +290,7 @@ function sharedDataNames(terms: readonly IntegrationTerm[]): string {
     </h2>
     <a
       [routerLink]="['/products', platform().slug]"
-      [class]="cardClass"
-      class="bg-(--surface-base) lg:bg-(--surface-raised) lg:p-4"
+      [class]="'bg-(--surface-base) lg:bg-(--surface-raised) lg:p-4 ' + cardClass"
       data-testid="part-of-platform"
     >
       <aec-logo-or-initial
@@ -424,7 +422,7 @@ export class ProductPartOf {
             aecCard
             interactive
             [routerLink]="['/products', module.slug]"
-            class="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 p-6 no-underline"
+            [class]="'grid h-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 p-6 no-underline'"
           >
             <aec-logo-or-initial
               [claimStatus]="'server-filtered'"

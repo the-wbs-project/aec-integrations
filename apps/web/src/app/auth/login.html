@@ -13,7 +13,7 @@
   class="mx-auto w-full max-w-md px-6 py-16 text-(--text-primary) md:py-24"
   aria-labelledby="login-title"
 >
-  <div aecCard phoneFlush class="p-6 sm:p-8">
+  <div aecCard phoneFlush [class]="'p-6 sm:p-8'">
     <!--
     The resume's live region (AECI-1858). Mounted from first paint, empty, so the
     text that arrives with the resume is a change a screen reader announces. A
@@ -174,7 +174,7 @@
           (click)="onOAuth('azure')"
           [disabled]="unavailable() || oauthPending() !== null"
           [attr.aria-describedby]="lastMethod() === 'microsoft' ? 'login-last-used' : null"
-          class="w-full max-sm:gap-1.5 max-sm:px-3"
+          [class]="'w-full max-sm:gap-1.5 max-sm:px-3'"
         >
           <!--
           The Microsoft logo, per Microsoft's sign-in branding guidance
@@ -216,7 +216,7 @@
           (click)="onOAuth('linkedin_oidc')"
           [disabled]="unavailable() || oauthPending() !== null"
           [attr.aria-describedby]="lastMethod() === 'linkedin' ? 'login-last-used' : null"
-          class="w-full max-sm:gap-1.5 max-sm:px-3"
+          [class]="'w-full max-sm:gap-1.5 max-sm:px-3'"
         >
           <!--
           LinkedIn's "in" mark (brand.linkedin.com/downloads): LinkedIn Blue with a
@@ -256,7 +256,7 @@
           (click)="onOAuth('google')"
           [disabled]="unavailable() || oauthPending() !== null"
           [attr.aria-describedby]="lastMethod() === 'google' ? 'login-last-used' : null"
-          class="w-full max-sm:gap-1.5 max-sm:px-3"
+          [class]="'w-full max-sm:gap-1.5 max-sm:px-3'"
         >
           <!--
           Google's "G" mark, per the Sign in with Google branding guidelines: the
@@ -350,7 +350,7 @@
           type="submit"
           [disabled]="unavailable() || !hydrated() || form().submitting()"
           [attr.aria-describedby]="lastMethod() === 'email' ? 'login-last-used' : null"
-          class="w-full"
+          [class]="'w-full'"
         >
           @if (form().submitting()) {
           <span i18n="@@auth.login.submitting">Sending…</span>

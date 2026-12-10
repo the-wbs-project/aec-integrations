@@ -145,8 +145,7 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
           </p>
           <a
             routerLink="/products"
-            [class]="emptyLinkClass"
-            class="mt-2"
+            [class]="'mt-2 ' + emptyLinkClass"
             i18n="@@taxonomy.browse.emptyTerm.cta"
             >Browse all products</a
           >
@@ -185,7 +184,7 @@ import { AecBreadcrumb, homeCrumb, type BreadcrumbItem } from '../shared/breadcr
                keeping the current rows on screen (no blank flash). Loading MORE
                pages never dims; the footer shows its own spinner. -->
           <div
-            class="space-y-8 transition-opacity duration-200"
+            [class]="'space-y-8 transition-opacity duration-200'"
             [class.opacity-60]="idx.reloading()"
             [class.pointer-events-none]="idx.reloading()"
             [attr.aria-busy]="idx.reloading() ? 'true' : null"

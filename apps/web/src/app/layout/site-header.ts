@@ -94,7 +94,7 @@ import { UserMenu } from './user-menu';
          dimmer, above every fixed layer (the consent banner is z-50, the update
          banner z-60). -->
     <header
-      class="relative bg-(--accent-primary) text-(--text-on-brand)"
+      [class]="'relative bg-(--accent-primary) text-(--text-on-brand)'"
       [class.z-40]="!navMenuOpen()"
       [class.z-70]="navMenuOpen()"
     >
@@ -169,7 +169,7 @@ import { UserMenu } from './user-menu';
              hidden with "invisible" so its space is kept and nothing shifts
              (AECI-1775, decision C); it returns on close. -->
         <div
-          class="ms-auto hidden items-center gap-3 md:flex lg:ms-0"
+          [class]="'ms-auto hidden items-center gap-3 md:flex lg:ms-0'"
           [class.invisible]="navMenuOpen()"
         >
           <!-- Auth affordance. Neutral "Sign in" is the SSR/pre-hydration
@@ -207,7 +207,7 @@ import { UserMenu } from './user-menu';
         aria-hidden="true"
         data-browse-dimmer
         data-nav-scrim
-        class="fixed inset-0 bg-(--scrim)"
+        [class]="'fixed inset-0 bg-(--scrim)'"
         [class.z-30]="!navMenuOpen()"
         [class.z-65]="navMenuOpen()"
         (click)="dismissMenus()"

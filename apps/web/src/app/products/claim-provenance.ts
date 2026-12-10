@@ -94,8 +94,10 @@ interface ProvenanceEntry {
               {{ e.who }}
               @if (e.stance) {
                 <span
-                  class="font-normal"
-                  [class]="e.affirms ? 'text-(--text-secondary)' : 'text-(--status-error)'"
+                  [class]="
+                    'font-normal ' +
+                    (e.affirms ? 'text-(--text-secondary)' : 'text-(--status-error)')
+                  "
                   >{{ e.stance }}</span
                 >
               }

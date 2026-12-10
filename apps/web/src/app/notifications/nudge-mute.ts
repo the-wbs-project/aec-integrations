@@ -70,7 +70,7 @@ const HEADLINE = 'text-(--text-primary) outline-none';
         </p>
       }
 
-      <div aecCard class="mt-4 p-6 sm:p-8 md:p-10">
+      <div aecCard [class]="'mt-4 p-6 sm:p-8 md:p-10'">
         @switch (status()) {
           @case ('done') {
             @if (marketing) {
@@ -106,7 +106,7 @@ const HEADLINE = 'text-(--text-primary) outline-none';
                 and plan notices still arrive. To turn it back on, sign in to your vendor portal and
                 open Messages.
               </p>
-              <a aecButton routerLink="/vendor" class="mt-6" i18n="@@app.nudgeMute.done.portal">
+              <a aecButton routerLink="/vendor" [class]="'mt-6'" i18n="@@app.nudgeMute.done.portal">
                 Open your vendor portal
               </a>
             }
@@ -135,7 +135,12 @@ const HEADLINE = 'text-(--text-primary) outline-none';
                 Use the mute link in your most recent daily reminder email, or sign in to your
                 vendor portal and turn it off under Messages.
               </p>
-              <a aecButton routerLink="/vendor" class="mt-6" i18n="@@app.nudgeMute.invalid.portal">
+              <a
+                aecButton
+                routerLink="/vendor"
+                [class]="'mt-6'"
+                i18n="@@app.nudgeMute.invalid.portal"
+              >
                 Open your vendor portal
               </a>
             }
@@ -193,7 +198,7 @@ const HEADLINE = 'text-(--text-primary) outline-none';
             <button
               aecButton
               type="button"
-              class="mt-6"
+              [class]="'mt-6'"
               [disabled]="status() === 'muting'"
               (click)="onConfirm()"
             >

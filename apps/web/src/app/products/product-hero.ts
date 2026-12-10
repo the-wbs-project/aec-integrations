@@ -224,7 +224,7 @@ import { RoleBadge } from './role-badge';
         >
           @if (p.rating_overall_avg !== null) {
             <div
-              class="flex min-w-0 flex-col justify-center gap-1 px-4 py-4 sm:px-6"
+              [class]="'flex min-w-0 flex-col justify-center gap-1 px-4 py-4 sm:px-6'"
               [class.col-span-2]="p.rating_onboarding_avg === null"
               data-testid="product-hero-rating-cell"
             >

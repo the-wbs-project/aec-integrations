@@ -72,7 +72,7 @@ import { AecCard } from '../shared/card/card';
               routerLink="/products"
               aecCard
               interactive
-              class="flex h-full flex-col gap-1 p-6 no-underline"
+              [class]="'flex h-full flex-col gap-1 p-6 no-underline'"
             >
               <span
                 class="text-t-16 font-semibold text-(--text-primary) group-hover/card:text-(--accent-primary)"
@@ -93,7 +93,7 @@ import { AecCard } from '../shared/card/card';
               routerLink="/categories"
               aecCard
               interactive
-              class="flex h-full flex-col gap-1 p-6 no-underline"
+              [class]="'flex h-full flex-col gap-1 p-6 no-underline'"
             >
               <span
                 class="text-t-16 font-semibold text-(--text-primary) group-hover/card:text-(--accent-primary)"
@@ -114,7 +114,7 @@ import { AecCard } from '../shared/card/card';
               routerLink="/audiences"
               aecCard
               interactive
-              class="flex h-full flex-col gap-1 p-6 no-underline"
+              [class]="'flex h-full flex-col gap-1 p-6 no-underline'"
             >
               <span
                 class="text-t-16 font-semibold text-(--text-primary) group-hover/card:text-(--accent-primary)"
@@ -135,7 +135,7 @@ import { AecCard } from '../shared/card/card';
               routerLink="/trades"
               aecCard
               interactive
-              class="flex h-full flex-col gap-1 p-6 no-underline"
+              [class]="'flex h-full flex-col gap-1 p-6 no-underline'"
             >
               <span
                 class="text-t-16 font-semibold text-(--text-primary) group-hover/card:text-(--accent-primary)"
@@ -153,7 +153,7 @@ import { AecCard } from '../shared/card/card';
               routerLink="/phases"
               aecCard
               interactive
-              class="flex h-full flex-col gap-1 p-6 no-underline"
+              [class]="'flex h-full flex-col gap-1 p-6 no-underline'"
             >
               <span
                 class="text-t-16 font-semibold text-(--text-primary) group-hover/card:text-(--accent-primary)"
@@ -169,7 +169,7 @@ import { AecCard } from '../shared/card/card';
         </ul>
       </nav>
 
-      <a aecButton routerLink="/" class="mt-12" i18n="@@notFound.home"> Go home </a>
+      <a aecButton routerLink="/" [class]="'mt-12'" i18n="@@notFound.home"> Go home </a>
     </section>
   `,
 })

@@ -305,7 +305,7 @@ import {
               aecButton
               variant="on-brand"
               aecRequestTrigger
-              class="max-md:w-full"
+              [class]="'max-md:w-full'"
               [entity]="'product'"
               [kind]="'correction'"
               [slug]="p.slug"
@@ -324,7 +324,7 @@ import {
         <!-- The vendor's own links, the same fields and labels as the facts card's
              Resources group, with the two notes that keep an API from reading as an
              integration. -->
-        <div aecCard class="min-w-0 space-y-4 p-6" data-testid="integrations-zero-vendor">
+        <div aecCard [class]="'min-w-0 space-y-4 p-6'" data-testid="integrations-zero-vendor">
           @if (p.tool_integrations_url || p.api_docs_url) {
             <!-- AECI-1720 (mock-up 8): "From {vendor}" and one neutral line, only while
                  both say something true: the product has a vendor and no link shown here

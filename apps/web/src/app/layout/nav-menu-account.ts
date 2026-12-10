@@ -43,7 +43,7 @@ const DOOR =
       aecButton
       variant="secondary"
       routerLink="/account"
-      class="w-full"
+      [class]="'w-full'"
       i18n="@@app.header.account"
     >
       <aec-icon name="user" decorative [size]="4" />

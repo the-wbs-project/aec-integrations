@@ -49,12 +49,14 @@ export type IntegrationStatVariant = 'inline' | 'badge';
         </span>
       }
     } @else if (connectorZero(); as words) {
-      <span class="text-t-13 text-(--text-secondary)" [class.leading-8]="variant() === 'badge'">{{
-        words
-      }}</span>
+      <span
+        [class]="'text-t-13 text-(--text-secondary)'"
+        [class.leading-8]="variant() === 'badge'"
+        >{{ words }}</span
+      >
     } @else {
       <span
-        class="text-t-13 text-(--text-secondary)"
+        [class]="'text-t-13 text-(--text-secondary)'"
         [class.leading-8]="variant() === 'badge'"
         i18n="@@products.stat.none"
         >Not yet connected</span

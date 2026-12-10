@@ -202,7 +202,7 @@ const FOCUSABLE =
               aecButton
               routerLink="/auth/login"
               [queryParams]="signInParams()"
-              class="w-full"
+              [class]="'w-full'"
               i18n="@@app.header.signIn"
             >
               Sign in

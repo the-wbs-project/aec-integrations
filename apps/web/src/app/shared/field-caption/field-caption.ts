@@ -57,12 +57,12 @@ export interface FieldCaptionPage {
   host: { class: 'block', '[hidden]': '!maintained() && !corrected()' },
   template: `
     @if (maintained(); as text) {
-      <span class="block text-xs leading-5" [class]="toneClass()" data-testid="field-caption">{{
+      <span [class]="'block text-xs leading-5 ' + toneClass()" data-testid="field-caption">{{
         text
       }}</span>
     }
     @if (corrected(); as text) {
-      <span class="block text-xs leading-5" [class]="toneClass()" data-testid="field-correction"
+      <span [class]="'block text-xs leading-5 ' + toneClass()" data-testid="field-correction"
         >{{ text }}
         @if (sourceHref(); as href) {
           <span aria-hidden="true">·</span>&ngsp;
@@ -75,9 +75,10 @@ export interface FieldCaptionPage {
             [aecTrackExternalLink]="page().surface"
             [aecLinkContext]="sourceLinkContext()"
             data-testid="field-correction-source"
-            class="inline-flex items-center gap-1 rounded-mark font-semibold underline
-              underline-offset-4 transition-colors"
-            [class]="sourceLinkClass()"
+            [class]="
+              'inline-flex items-center gap-1 rounded-mark font-semibold underline underline-offset-4 transition-colors ' +
+              sourceLinkClass()
+            "
             ><span
               ><ng-container i18n="@@fieldCaption.source.link">Source</ng-container
               ><span class="sr-only" i18n="@@fieldCaption.source.link.sr">

@@ -76,7 +76,7 @@ import { AecCard } from '../shared/card/card';
       <div class="py-16 md:py-24">
         <div [class]="wrap">
           @if (addProduct) {
-            <section aecCard class="mb-6 p-6 md:p-8" data-testid="contact-add-product">
+            <section aecCard [class]="'mb-6 p-6 md:p-8'" data-testid="contact-add-product">
               <h2 class="text-(--text-primary)">
                 <span [class]="sectionTitle" i18n="@@app.contact.addProduct.heading"
                   >Ask us to add your product</span
@@ -113,7 +113,7 @@ import { AecCard } from '../shared/card/card';
             </section>
           }
           <div class="grid gap-6 md:grid-cols-2">
-            <section aecCard class="flex h-full flex-col p-6 md:p-8">
+            <section aecCard [class]="'flex h-full flex-col p-6 md:p-8'">
               <h2 class="text-(--text-primary)">
                 <span [class]="sectionTitle" i18n="@@app.contact.email.heading">Email us</span>
               </h2>
@@ -129,14 +129,14 @@ import { AecCard } from '../shared/card/card';
               <a
                 aecButton
                 [href]="mailtoHref"
-                class="mt-auto self-start"
+                [class]="'mt-auto self-start'"
                 i18n="@@app.contact.email.cta"
               >
                 Email us
               </a>
             </section>
 
-            <section aecCard class="flex h-full flex-col p-6 md:p-8">
+            <section aecCard [class]="'flex h-full flex-col p-6 md:p-8'">
               <h2 class="text-(--text-primary)">
                 <span [class]="sectionTitle" i18n="@@app.contact.corrections.heading"
                   >Corrections to a listing</span
@@ -150,7 +150,7 @@ import { AecCard } from '../shared/card/card';
               <a
                 aecButton
                 routerLink="/products"
-                class="mt-auto self-start"
+                [class]="'mt-auto self-start'"
                 i18n="@@app.contact.corrections.cta"
               >
                 Browse listings

@@ -114,9 +114,11 @@ export const CARD_GRID_CLASS = 'aec-card-grid';
 /**
  * `aecCard` (AECI-1765): the one card surface on public and shared pages.
  *
- * `<section aecCard class="p-6">` is a card on the page ground.
- * `<li class="group/card"><div aecCard interactive class="flex flex-col gap-4 p-6">`
- * is a card that is one link, with the link on its title (see ONE LINK above). `<div aecCard nested class="p-4">` sits inside a card.
+ * `<section aecCard [class]="'p-6'">` is a card on the page ground.
+ * `<li class="group/card"><div aecCard interactive [class]="'flex flex-col gap-4 p-6'">`
+ * is a card that is one link, with the link on its title (see ONE LINK above). `<div aecCard nested [class]="'p-4'">` sits inside a card.
+ * Layout classes go in a `[class]` binding, never a static `class`, so hydration keeps the
+ * recipe (ANGULAR_STYLE_GUIDE.md §10).
  *
  * A card that is one link names the product or vendor and nothing more, because
  * only the title is the link (PLAN.md section 10.2).

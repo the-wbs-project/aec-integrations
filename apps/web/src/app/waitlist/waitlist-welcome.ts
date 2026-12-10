@@ -46,7 +46,7 @@ import { AecButton } from '../shared/button/button';
             id="waitlist-dismiss"
             type="button"
             (click)="dismiss()"
-            class="-my-1.5"
+            [class]="'-my-1.5'"
             i18n-aria-label="@@waitlist.welcome.dismiss"
             aria-label="Dismiss"
           >

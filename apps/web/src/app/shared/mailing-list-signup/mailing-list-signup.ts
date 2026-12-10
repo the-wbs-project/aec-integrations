@@ -73,7 +73,7 @@ type SubscribeStatus = 'idle' | 'subscribed' | 'error';
       <div [class]="wrap">
         <div
           aecCard
-          class="p-8 lg:grid lg:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:items-center lg:gap-x-12 lg:p-12"
+          [class]="'p-8 lg:grid lg:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:items-center lg:gap-x-12 lg:p-12'"
           data-testid="mailing-list-card"
         >
           <div class="min-w-0">

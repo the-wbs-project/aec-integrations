@@ -15,7 +15,7 @@
       @if (submitted()) {
       <!-- ── Confirmation ──────────────────────────────────────────────────────
            AECI-1807: one shared card, as the request and claim receipt pages. -->
-      <div aecCard phoneFlush class="p-6 sm:p-8">
+      <div aecCard phoneFlush [class]="'p-6 sm:p-8'">
         <p class="aec-overline text-(--text-secondary)" i18n="@@reviews.success.eyebrow">
           Thank you
         </p>
@@ -127,7 +127,7 @@
       <!-- Not signed in: a notice + sign-in link instead of the form. The pop-up
        below auto-opens over this; if it's dismissed this notice remains, so an
        unauthenticated visitor is never shown a fillable form. -->
-      <div aecCard phoneFlush class="mt-6 p-6 sm:mt-10 sm:p-8">
+      <div aecCard phoneFlush [class]="'mt-6 p-6 sm:mt-10 sm:p-8'">
         <p
           class="text-t-16 font-semibold text-(--text-primary)"
           i18n="@@reviews.signIn.notice.title"
@@ -164,7 +164,7 @@
       <!-- Already reviewed: a notice + links instead of the form (AECI-260). The
        copy is status-agnostic: a rejected review still blocks re-submission;
        its reason lives on /account. -->
-      <div aecCard phoneFlush class="mt-6 p-6 sm:mt-10 sm:p-8">
+      <div aecCard phoneFlush [class]="'mt-6 p-6 sm:mt-10 sm:p-8'">
         <p
           class="text-t-16 font-semibold text-(--text-primary)"
           i18n="@@reviews.alreadyReviewed.title"
@@ -199,7 +199,7 @@
         method="dialog"
         aecCard
         phoneFlush
-        class="mt-6 max-w-2xl sm:mt-10"
+        [class]="'mt-6 max-w-2xl sm:mt-10'"
         novalidate
         (aecSubmit)="onSubmit()"
       >
@@ -376,7 +376,7 @@
                   name="chevron-down"
                   decorative
                   [size]="4"
-                  class="ms-2 shrink-0 text-(--text-secondary) transition-transform duration-base ease-standard"
+                  [class]="'ms-2 shrink-0 text-(--text-secondary) transition-transform duration-base ease-standard'"
                   [class.rotate-180]="roleExpanded()"
                 />
               </button>
@@ -563,7 +563,7 @@
           }
         </div>
 
-        <div class="px-6 py-4 sm:px-8" [class]="footerClass">
+        <div [class]="'px-6 py-4 sm:px-8 ' + footerClass">
           <!-- AECI-2330 (ruling 77): the Review Guidelines say that submitting a review is
                agreement to them and to the Terms of Service, so the form names and links
                both beside the button. A plain line, no tick box. The links open a new tab,

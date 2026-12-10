@@ -122,4 +122,18 @@ describe('AecBreadcrumb', () => {
     expect(ol?.className).toContain('flex-nowrap');
     expect(ol?.className).not.toContain('flex-wrap');
   });
+
+  // AECI-1938: the list and its links bind their whole class list, with no static `class`,
+  // so hydration keeps the server's list. The base classes must still render with the bound ones.
+  it('renders the base list and link classes together with the bound ones', () => {
+    const host = render([homeCrumb(), { label: 'A' }]);
+    const ol = host.querySelector('ol')!;
+    for (const c of ['m-0', 'flex', 'min-w-0', 'list-none', 'gap-2', 'text-t-14', 'flex-wrap']) {
+      expect(ol.classList.contains(c)).toBe(true);
+    }
+    const link = host.querySelector('a')!;
+    for (const c of ['rounded-mark', 'underline-offset-3', 'hover:underline']) {
+      expect(link.classList.contains(c)).toBe(true);
+    }
+  });
 });
