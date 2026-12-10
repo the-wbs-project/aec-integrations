@@ -166,35 +166,39 @@ export function ownedRowsInScope(
           @for (row of rows(); track row.id) {
             <li [attr.data-owned-row]="row.id">
               <!-- Collapsed by default: the header names the row and says its state; the
-                   actions, flows and retire open under it. The panel stays in the DOM. -->
-              <h3 class="m-0">
+                   actions, flows and retire open under it. The panel stays in the DOM. The
+                   chevron is the disclosure button; its after: overlay stretches the click
+                   target over the whole header. -->
+              <div class="relative flex items-start gap-4 px-6 pt-4 pb-1">
+                <div class="min-w-0 flex-1">
+                  <h3 class="m-0" [id]="formPrefix(row) + '-title'">
+                    <span class="block text-t-20 leading-tight break-words">{{ title(row) }}</span>
+                  </h3>
+                  <p class="mt-1 text-sm text-(--text-secondary)" data-testid="owned-route">
+                    {{ route(row) }}
+                  </p>
+                </div>
                 <button
+                  aecButton
+                  variant="ghost"
+                  iconOnly
                   type="button"
                   [attr.aria-expanded]="isOpen(row)"
                   [attr.aria-controls]="formPrefix(row) + '-panel'"
+                  [attr.aria-labelledby]="formPrefix(row) + '-title'"
                   (click)="toggleRow(row)"
                   [attr.data-toggle-for]="row.id"
                   data-testid="owned-row-toggle"
-                  class="flex w-full cursor-pointer items-start gap-4 px-6 pt-4 pb-1 text-start text-(--text-primary) transition-colors hover:text-(--accent-primary) focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-(--accent-primary)"
+                  class="text-(--text-secondary) after:absolute after:inset-0"
                 >
-                  <span class="min-w-0 flex-1">
-                    <span class="block text-t-20 leading-tight break-words">{{ title(row) }}</span>
-                    <span
-                      class="mt-1 block font-body text-sm font-normal text-(--text-secondary)"
-                      data-testid="owned-route"
-                      >{{ route(row) }}</span
-                    >
-                  </span>
-                  <span class="mt-1 flex shrink-0 text-(--text-secondary)">
-                    <aec-icon
-                      name="chevron-down"
-                      decorative
-                      class="transition-transform"
-                      [class.rotate-180]="isOpen(row)"
-                    />
-                  </span>
+                  <aec-icon
+                    name="chevron-down"
+                    decorative
+                    class="transition-transform"
+                    [class.rotate-180]="isOpen(row)"
+                  />
                 </button>
-              </h3>
+              </div>
               <div class="px-6 pb-4">
                 <p
                   #status

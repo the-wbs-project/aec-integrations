@@ -297,25 +297,22 @@ import { SEGMENTED_CLASS, segmentClass } from '../shared/portal-segmented';
               } @else {
                 <li [attr.aria-labelledby]="'group-' + group.key">
                   <!-- Collapsed by default: a counterpart with several integrations reads
-                       as one line until the vendor opens it. The rows stay in the DOM. -->
-                  <h2 [id]="'group-' + group.key" class="m-0 min-w-0">
-                    <button
-                      type="button"
-                      [attr.aria-expanded]="isGroupOpen(group.key)"
-                      [attr.aria-controls]="'group-panel-' + group.key"
-                      (click)="toggleGroup(group.key)"
-                      [attr.data-testid]="'group-toggle-' + group.key"
-                      class="flex w-full cursor-pointer items-center gap-4 px-6 py-4 text-start text-(--text-primary) transition-colors hover:bg-(--surface-sunken) focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-(--accent-primary)"
-                    >
-                      <aec-logo-or-initial
-                        [claimStatus]="'stored'"
-                        [src]="group.otherProduct.logo_url"
-                        [name]="group.otherProduct.name"
-                        size="sm"
-                      />
-                      <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                       as one line until the vendor opens it. The rows stay in the DOM. The
+                       chevron is the disclosure button; its after: overlay stretches the
+                       click target over the whole header row. -->
+                  <div
+                    class="relative flex items-center gap-4 px-6 py-4 transition-colors hover:bg-(--surface-sunken)"
+                  >
+                    <aec-logo-or-initial
+                      [claimStatus]="'stored'"
+                      [src]="group.otherProduct.logo_url"
+                      [name]="group.otherProduct.name"
+                      size="sm"
+                    />
+                    <h2 [id]="'group-' + group.key" class="m-0 min-w-0 flex-1">
+                      <span class="flex flex-wrap items-baseline gap-x-2">
                         <span
-                          class="font-body text-base font-semibold break-words"
+                          class="font-body text-base font-semibold break-words text-(--text-primary)"
                           data-group-name
                           >{{ group.otherProduct.name }}</span
                         >
@@ -323,16 +320,27 @@ import { SEGMENTED_CLASS, segmentClass } from '../shared/portal-segmented';
                           countLine(group.integrations.length)
                         }}</span>
                       </span>
-                      <span class="flex shrink-0 text-(--text-secondary)">
-                        <aec-icon
-                          name="chevron-down"
-                          decorative
-                          class="transition-transform"
-                          [class.rotate-180]="isGroupOpen(group.key)"
-                        />
-                      </span>
+                    </h2>
+                    <button
+                      aecButton
+                      variant="ghost"
+                      iconOnly
+                      type="button"
+                      [attr.aria-expanded]="isGroupOpen(group.key)"
+                      [attr.aria-controls]="'group-panel-' + group.key"
+                      [attr.aria-labelledby]="'group-' + group.key"
+                      (click)="toggleGroup(group.key)"
+                      [attr.data-testid]="'group-toggle-' + group.key"
+                      class="text-(--text-secondary) after:absolute after:inset-0"
+                    >
+                      <aec-icon
+                        name="chevron-down"
+                        decorative
+                        class="transition-transform"
+                        [class.rotate-180]="isGroupOpen(group.key)"
+                      />
                     </button>
-                  </h2>
+                  </div>
                   <ul
                     [id]="'group-panel-' + group.key"
                     [hidden]="!isGroupOpen(group.key)"
