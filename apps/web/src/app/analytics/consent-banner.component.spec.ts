@@ -80,15 +80,21 @@ describe('ConsentBanner', () => {
     expect(el.querySelector('#consent-accept')).toBeNull();
   });
 
-  it('lets clicks beside the card reach the page and reserves space below the footer', async () => {
+  it('lets clicks beside the card reach the page', async () => {
     const { fixture, el } = create('unknown');
     await hydrate(fixture);
     const region = el.querySelector('[role="region"]') as HTMLElement;
     expect(region.classList).toContain('pointer-events-none');
     expect((region.firstElementChild as HTMLElement).classList).toContain('pointer-events-auto');
-    const spacer = region.previousElementSibling as HTMLElement;
-    expect(spacer.getAttribute('aria-hidden')).toBe('true');
-    expect(spacer.style.height).toBe(`${region.offsetHeight}px`);
+  });
+
+  // AECI-2503: the in-flow reserve moved to the app shell, keyed with the footer, and
+  // reads `--aec-consent-reserve` (asserted below). The banner renders no spacer.
+  it('renders no in-flow spacer of its own', async () => {
+    const { fixture, el } = create('unknown');
+    await hydrate(fixture);
+    const region = el.querySelector('[role="region"]') as HTMLElement;
+    expect(region.previousElementSibling).toBeNull();
   });
 
   // AECI-1818 (WCAG 2.4.11): the banner publishes its height on <html> so the unlayered

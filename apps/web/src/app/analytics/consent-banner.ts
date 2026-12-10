@@ -32,9 +32,10 @@ import { AecButton } from '../shared/button/button';
  * Layout (AECI-1359): the fixed full-width wrapper is `pointer-events-none` and
  * only the visible card takes clicks, so the gutters beside the card never
  * swallow a click on the page underneath. While the banner shows, an in-flow
- * spacer (the last child of the app shell's column, after the footer) is sized
- * to the banner's measured height, so the footer's bottom row can scroll clear
- * of it. No global scroll offset is involved. The same height also becomes a
+ * spacer right after the footer is sized to the banner's measured height, so the
+ * footer's bottom row can scroll clear of it. The spacer lives in `app.ts`, keyed
+ * with the footer so both are re-created on each navigation (AECI-2503), and
+ * reads the height from `--aec-consent-reserve` on <html>. No global scroll offset is involved. The same height also becomes a
  * `scroll-margin-bottom` on every focusable element (AECI-1818, WCAG 2.4.11), so
  * a Tab never leaves the focused control hidden under the banner.
  *
@@ -54,7 +55,6 @@ export function bannerHeldOn(url: string): boolean {
   imports: [AecButton, RouterLink],
   template: `
     @if (visible()) {
-      <div aria-hidden="true" [style.height.px]="reserve()"></div>
       <div
         #region
         class="pointer-events-none fixed inset-x-0 bottom-0 z-50 p-4"
@@ -120,7 +120,11 @@ export class ConsentBanner {
   /** Shown when undecided, except on a route that holds it off. */
   protected readonly visible = computed(() => this.show() && !bannerHeldOn(this.url()));
 
-  /** Height (px) the in-flow spacer reserves below the footer while visible. */
+  /**
+   * Height (px) of the fixed region while visible. Published on <html> as
+   * `--aec-consent-reserve`; the in-flow spacer below the footer reads it there.
+   * The spacer lives in `app.ts`, keyed with the footer (AECI-2503).
+   */
   protected readonly reserve = signal(0);
 
   private readonly region = viewChild<ElementRef<HTMLElement>>('region');
