@@ -92,7 +92,7 @@ describe('ConsentBanner', () => {
   });
 
   // AECI-1818 (WCAG 2.4.11): the banner publishes its height on <html> so the unlayered
-  // `html[data-consent-reserve]` rule in styles.css keeps a focused control clear of it.
+  // `html[data-consent-reserve]` rule in `src/index.html` keeps a focused control clear of it.
   // jsdom has no layout and no ResizeObserver, so both are stubbed with a 120px banner.
   describe('focus is not hidden under the banner', () => {
     const root = document.documentElement;

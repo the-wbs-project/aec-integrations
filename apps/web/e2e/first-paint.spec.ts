@@ -16,13 +16,15 @@
  * spec guards both. The first test parses the inlined CSS the way the browser
  * does. The next renders the server HTML with scripts off, once with the full
  * stylesheet blocked and once with it loaded. Every element must paint the same
- * in both. Content that only appears after hydration is out of scope here: its
- * rules are never in the critical CSS. Rule for authors: `ANGULAR_STYLE_GUIDE.md`
- * "First paint and critical CSS".
+ * in both. Content that only appears after hydration is out of scope there: its
+ * rules reach the critical CSS only through a hidden server-rendered placeholder.
+ * The consent banner has one (AECI-2005), and its own test below checks it with
+ * scripts on. Rule for authors: `ANGULAR_STYLE_GUIDE.md` "First paint and critical CSS".
  *
  * Paths are `baseURL`-relative: never hardcode a port.
  */
 import { type Browser, type Page } from '@playwright/test';
+import { waitForHydrationSettle } from './console-capture';
 import { expect, test } from './fixtures';
 
 const STYLESHEET = /\/styles-[^/]+\.css(?:\?|$)/;
@@ -109,7 +111,7 @@ test.describe('the inlined critical CSS (AECI-1854)', () => {
  * transform, background, colour and corner radius, and a screenshot of the first
  * screen must match, up to raster noise (see RASTER_NOISE_PIXELS), whether or not
  * the full stylesheet has loaded. Content that renders only after hydration (the
- * consent banner) is not in this DOM: its rules come from the full stylesheet alone.
+ * consent banner) is not in this DOM. The banner's own test follows this one.
  *
  * Each run first proves its stylesheet state. Without that check a renamed
  * stylesheet would slip past the block, and the test would compare a loaded page
@@ -343,6 +345,114 @@ test.describe('the whole server-rendered page paints the same before the stylesh
       });
     }
   }
+});
+
+/**
+ * AECI-2005. The consent banner renders only after hydration, so the critical CSS keeps
+ * its rules only because a hidden placeholder with the same classes is in the server
+ * HTML. Scripts on, no consent decision, once with `styles-*.css` blocked and once
+ * loaded: the banner must paint the same. Without the placeholder the blocked run draws
+ * it as plain text in the page flow, not as a card fixed to the bottom.
+ */
+async function bannerPaint(
+  browser: Browser,
+  width: number,
+  stylesheet: 'blocked' | 'loaded',
+): Promise<string[]> {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  const page = await context.newPage();
+  if (stylesheet === 'blocked') await page.route(STYLESHEET, (route) => route.abort());
+  await page.goto('/', { waitUntil: 'load' });
+  const region = page.getByRole('region', { name: 'Analytics consent' });
+  await expect(region).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const paint = await region.evaluate((root) =>
+    [root, ...Array.from(root.querySelectorAll('*'))].map((el) => {
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return [
+        el.tagName.toLowerCase(),
+        [r.x, r.y, r.width, r.height].map((n) => Math.round(n)).join(','),
+        s.position,
+        s.display,
+        s.backgroundColor,
+        s.color,
+        s.borderTopLeftRadius,
+        s.borderTopColor,
+        s.boxShadow,
+      ].join(' | ');
+    }),
+  );
+  await context.close();
+  return paint;
+}
+
+test.describe('the consent banner paints the same before the stylesheet (AECI-2005)', () => {
+  for (const width of [1440, 390]) {
+    test(`at ${width}px`, async ({ browser }) => {
+      const blocked = await bannerPaint(browser, width, 'blocked');
+      const loaded = await bannerPaint(browser, width, 'loaded');
+      expect(blocked[0], 'the banner region is fixed to the viewport').toContain('| fixed |');
+      expect(blocked).toEqual(loaded);
+    });
+  }
+});
+
+/**
+ * AECI-2005 review. While the banner shows it sets `data-consent-reserve` on `<html>`,
+ * and two unlayered rules keyed on it keep a focused control clear of the banner
+ * (AECI-1818, WCAG 2.4.11). No server HTML carries that attribute, so the critical-CSS
+ * inliner would drop them: they live in a `<style>` at the end of `src/index.html`'s body.
+ * This repeats the 320px Tab walk from `accessibility.spec.ts` with `styles-*.css` blocked.
+ */
+test.describe('the consent banner never hides focus before the stylesheet (AECI-2005)', () => {
+  test('the server HTML carries the focus-spacing rules', async ({ request }) => {
+    const html = await (await request.get('/')).text();
+    const body = html.slice(html.indexOf('<body'));
+    expect(body, 'the scroll-margin reserve rule').toMatch(
+      /html\[data-consent-reserve\]\s*:is\([^{]*\{[^}]*scroll-margin-bottom/,
+    );
+    expect(body, 'the page-toc release rule').toMatch(
+      /html\[data-consent-reserve\]\s+aec-page-toc\s*\{[^}]*position:\s*static/,
+    );
+  });
+
+  test('a Tab never leaves the focused control under the banner at 320px', async ({ page }) => {
+    await page.route(STYLESHEET, (route) => route.abort());
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto('/products/fixture-procore');
+    const banner = page.getByRole('region', { name: 'Analytics consent' });
+    await expect(banner).toBeVisible();
+    await waitForHydrationSettle(page);
+    // An aborted sheet stays in `document.styleSheets`, but its rules throw.
+    const applied = await page.evaluate(() =>
+      Array.from(document.styleSheets).some((s) => {
+        if (!/styles-[^/]+\.css/.test(s.href ?? '') || s.media.mediaText === 'print') return false;
+        try {
+          return s.cssRules.length > 0;
+        } catch {
+          return false;
+        }
+      }),
+    );
+    expect(applied, 'the full stylesheet never applied').toBe(false);
+
+    const hidden: string[] = [];
+    for (let i = 0; i < 45; i++) {
+      await page.keyboard.press('Tab');
+      const covered = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        const card = document.querySelector('[aria-label="Analytics consent"] .aec-popover');
+        if (!el || !card || card.contains(el) || el === document.body) return null;
+        const r = el.getBoundingClientRect();
+        const b = card.getBoundingClientRect();
+        const under = r.top >= b.top && r.bottom <= b.bottom + 1;
+        return under ? (el.innerText || el.getAttribute('aria-label') || el.tagName).trim() : null;
+      });
+      if (covered) hidden.push(covered);
+    }
+    expect(hidden, 'focused controls fully hidden under the consent banner').toEqual([]);
+  });
 });
 
 /**

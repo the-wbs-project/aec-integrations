@@ -43,6 +43,14 @@ import { AecButton } from '../shared/button/button';
  * Only the banner is held: an undecided visitor stays undecided there, so product
  * analytics stays off (no choice means no Tier 3), Do-Not-Track and GPC work as anywhere
  * else, and the banner comes back on the next page.
+ *
+ * Critical CSS (AECI-2005): the server inlines only the rules that match an element in
+ * the server HTML (Beasties, `ANGULAR_STYLE_GUIDE.md` §20b). This banner is never in that
+ * HTML, so `src/index.html` carries a hidden copy of its element tree with the same
+ * classes. That keeps the banner's rules in the inlined subset, so it paints styled even
+ * if hydration beats the full stylesheet. Change a class here and change it there too:
+ * `src/consent-banner-critical-css.guard.spec.ts` fails until they match. The copy lives
+ * in `index.html`, not in this template, because it then adds nothing to the JS bundle.
  */
 /** Routes that hold the banner off. Path only, query and fragment ignored. */
 export function bannerHeldOn(url: string): boolean {
