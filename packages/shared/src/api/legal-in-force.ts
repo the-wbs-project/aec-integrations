@@ -399,3 +399,60 @@ function buildCurrentEffectiveOn(
   }
   return null;
 }
+
+/**
+ * The committed effective day of every version of `document` (`LEGAL_AGREEMENT_EFFECTIVE_ON`
+ * or `LEGAL_READER_EFFECTIVE_ON`), `null` per draft. `null` for a policy: the policies have
+ * no effective-day map, so only their `legal_versions` rows say whether one was in force.
+ */
+function committedEffectiveDays(
+  document: LegalPublishableDocument,
+  maps: LegalInForceMaps,
+): Readonly<Record<string, string | null>> | null {
+  if ((LEGAL_AGREEMENT_DOCUMENTS as readonly string[]).includes(document)) {
+    return (maps.agreementEffectiveOn ?? LEGAL_AGREEMENT_EFFECTIVE_ON)[
+      document as LegalAgreementDocument
+    ];
+  }
+  if ((LEGAL_READER_DOCUMENTS as readonly string[]).includes(document)) {
+    return legalReaderEffectiveOnOf(maps)[document as LegalReaderDocument];
+  }
+  return null;
+}
+
+/**
+ * Whether a publish of `version` of `document` is the document's FIRST version (AECI-2478,
+ * ruling 97, counsel Q60 and Q42). A first version owes no 30-day notice, so the publish
+ * (`POST /api/admin/legal-versions`) needs only a future effective moment. Decided from
+ * data alone, never from an operator's flag. True only when both hold:
+ *
+ *   - no `legal_versions` row of the document names another version, WHATEVER its moment,
+ *     in force, still pending, or moved (`legalPublishedRowMismatched`). A row is a publish
+ *     for good: nothing withdraws or deletes one. So the first version is the first one
+ *     PUBLISHED. Once it is published, every later publish of the document is a later
+ *     version and keeps the 30-day window, even before the first takes effect, and even
+ *     if the first never does. The first version's notice already gave companies and
+ *     account holders a date, so a second version inside 30 days would change that text
+ *     with less notice than the change clause promises. This is the safe side: it can
+ *     only ask for more notice, never less.
+ *   - no committed version of the document has an effective day: every entry of its
+ *     `*_EFFECTIVE_ON` map is `null` (a draft). Bump day dates the version that took
+ *     effect, so after it this arm alone says "not first". The policies have no such map,
+ *     and a policy only switches in with a row (AECI-1969), so the first arm covers them.
+ *
+ * Not {@link legalNoticeIsFirstInForce}, which asks a narrower question at send time: is
+ * any other version in force NOW, so may the email skip "Until then the current version
+ * applies". Whenever this returns true, that one does too.
+ *
+ * Pure. `published` may hold rows of other documents; they are ignored.
+ */
+export function legalPublishIsFirstVersion(
+  document: LegalPublishableDocument,
+  version: string,
+  published: readonly LegalPublishedLite[],
+  maps: LegalInForceMaps = LEGAL_IN_FORCE_MAPS,
+): boolean {
+  if (published.some((r) => r.document === document && r.version !== version)) return false;
+  const days = committedEffectiveDays(document, maps);
+  return days === null || Object.values(days).every((day) => day === null);
+}

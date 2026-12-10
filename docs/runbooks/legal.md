@@ -847,6 +847,12 @@ delivered. For a Terms of Service or Privacy Policy version (AECI-1637) the audi
 reached for that company gets nothing. It refuses once the version has taken effect, because the
 email says it has not.
 
+**A version published close to its date leaves little time.** A document's first version may be
+published a day before its moment (AECI-2478, ruling 97). Then the notice and any re-send must
+finish before 12:00 UTC of the effective day. After the moment a queued notice is marked expired,
+and the re-send is refused. For a policy, a company whose notice was not delivered in time stays on
+the version it accepted.
+
 **What went to one address.** Hash the address and read the ledger:
 
 ```bash
@@ -925,5 +931,5 @@ A Vendor Terms, Managed Plan Agreement, Terms of Service or Privacy Policy versi
 
 ## The digest reports `legal_agreement_unpublished` (AECI-1689)
 
-An upcoming Vendor Terms, Managed Plan Agreement, Terms of Service or Privacy Policy version (the last two since AECI-1637) is 30 days or less from its effective moment, or past it, and has no `legal_versions` row on this tier. Without the row it never becomes the version in force: the page keeps "takes effect on <date>" and new acceptances keep the old version. Publish it on `/admin/legal` (legal `README.md` "Publishing an upcoming agreement version"). The publish needs 30 days of notice, so inside 30 days move the effective date instead, unless a Vendor Terms change is expedited. In demo and production the publish is off until `LEGAL_PUBLISH_ENABLED` is turned on, so there the line is expected until that release.
+An upcoming Vendor Terms, Managed Plan Agreement, Terms of Service or Privacy Policy version (the last two since AECI-1637) is 30 days or less from its effective moment, or past it, and has no `legal_versions` row on this tier. Without the row it never becomes the version in force: the page keeps "takes effect on <date>" and new acceptances keep the old version. Publish it on `/admin/legal` (legal `README.md` "Publishing an upcoming agreement version"). A later version needs 30 days of notice, so inside 30 days move the effective date instead, unless a Vendor Terms or policy change is expedited. A document's first version needs only a future date, so publish it up to its moment (AECI-2478, ruling 97). The card on `/admin/legal` says which kind it is. In demo and production the publish is off until `LEGAL_PUBLISH_ENABLED` is turned on, so there the line is expected until that release.
 - **A hidden value is still in search.** The by-id sync failed. Check Workers Logs for the field-hide Algolia sync failure, then see "Algolia sync failed".

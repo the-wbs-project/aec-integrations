@@ -5129,6 +5129,32 @@ describe('sendLegalTermsChangeEmail (AECI-1620)', () => {
     },
   );
 
+  // AECI-2478 (ruling 97): a first version may be published the day before it takes effect.
+  // The publish never records an expedited reason on it, so no line claims or explains a
+  // notice period: the email reads the same for a near date as for a far one.
+  it.each([
+    ['vendor_terms', 'vendor-terms'],
+    ['vendor_terms', 'vendor-terms-accept'],
+    ['listing_accuracy', 'vendor-policy'],
+    ['managed_plan', 'managed-monthly-accept'],
+    ['terms', 'reader-terms-accept'],
+    ['privacy', 'reader-privacy'],
+  ] as const)(
+    'a first version dated tomorrow (%s, %s) states no notice period',
+    async (document, closing) => {
+      const { text, html, body } = await render({
+        document,
+        closing,
+        effectiveDay: '2026-12-11',
+        firstInForce: true,
+        expeditedReason: null,
+      });
+      const all = `${String(body.subject)}${text}${html}`;
+      expect(all).toContain('December 11, 2026');
+      expect(all).not.toMatch(/30 days|thirty|expedit|less than|days before|in advance/i);
+    },
+  );
+
   it('a first version keeps the rest of each accept closing', async () => {
     const vendor = await render({ closing: 'vendor-terms-accept', firstInForce: true });
     expect(vendor.text).toContain(

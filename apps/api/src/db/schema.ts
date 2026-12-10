@@ -3084,8 +3084,9 @@ export const agreementAcceptances = sqliteTable(
  * (`legalEffectiveAtMs`). `summary_json` is a JSON array of 1 to 10 plain-text bullets,
  * each up to 300 characters (`LegalSummarySchema`). `material` and `requires_acceptance`
  * are the operator's two answers, 0/1, and `requires_acceptance` implies `material`.
- * `expedited_reason` is `law` | `error` on a Vendor Terms version published inside the
- * 30-day window, NULL otherwise. `pdf_key` names the CI-built copy in `UPLOADS`
+ * `expedited_reason` is `law` | `error` on a later Vendor Terms or policy version published
+ * inside the 30-day window, NULL otherwise. `short_window_reason` is `first_version` on a
+ * document's first version published inside it (AECI-2478), NULL otherwise. Never both. `pdf_key` names the CI-built copy in `UPLOADS`
  * (`legal/<slug>/v<version>.pdf`), and `pdf_sha256` / `pdf_bytes` describe the exact
  * bytes read at publish. `notice_enqueued_at` and `notice_vendor_count` are NULL until
  * AECI-1620 records its fan-out.
@@ -3116,6 +3117,10 @@ export const legalVersions = sqliteTable(
     requiresAcceptance: integer('requires_acceptance', { mode: 'boolean' }).notNull(),
     /** `LEGAL_EXPEDITED_REASONS`: `law` | `error`. Vendor Terms or (AECI-1969) a policy only. No CHECK. */
     expeditedReason: text('expedited_reason'),
+    /** `LEGAL_SHORT_WINDOW_REASONS`: `first_version` (AECI-2478). Set only when a document's
+     *  first version was published less than 30 days before its moment. Never set with
+     *  `expedited_reason`. NULL on every earlier row. No CHECK. */
+    shortWindowReason: text('short_window_reason'),
     pdfKey: text('pdf_key').notNull(),
     /** 64 lowercase hex characters. */
     pdfSha256: text('pdf_sha256').notNull(),

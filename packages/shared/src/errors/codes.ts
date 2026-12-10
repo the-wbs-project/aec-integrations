@@ -454,8 +454,9 @@ export const ApiErrorCode = {
   // "true" on this tier. `LEGAL_VERSION_NOT_UPCOMING` (422): the version is not the
   // document's entry in `LEGAL_AGREEMENT_UPCOMING_VERSIONS`. `LEGAL_VERSION_EXISTS` (409):
   // it is already published, including the loser of a race on the unique index.
-  // `LEGAL_NOTICE_WINDOW` (422): it takes effect less than 30 days out, and it is not a
-  // Vendor Terms change with an expedited reason that is still in the future.
+  // `LEGAL_NOTICE_WINDOW` (422): the moment has passed, or it takes effect less than 30
+  // days out and is neither the document's first version (AECI-2478) nor a Vendor Terms or
+  // policy change with an expedited reason.
   // `LEGAL_PDF_MISSING` (409): the CI-built PDF is absent from `UPLOADS`, is not a PDF, or
   // is over 5 MB. Nothing is written on any of them.
   LEGAL_PUBLISH_DISABLED: 'LEGAL_PUBLISH_DISABLED',

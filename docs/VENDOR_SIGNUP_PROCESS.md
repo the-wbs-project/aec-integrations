@@ -316,7 +316,9 @@ Parked for a later discussion, each with a Linear issue (AECI-1342 to AECI-1344,
     cancels the Stripe subscription, which ends the subscriptions for good rather than until settled.
 12. **A new agreement version.** *As built 2026-11-12 (AECI-1620, counsel Q3).* An operator
     publishes the version on `/admin/legal` (`ADMIN_PANEL_SPEC.md` §5.22) at least 30 days before it
-    takes effect. When it is a material change, the publish queues the change notice
+    takes effect. *As built 2026-12-10 (AECI-2478, ruling 97):* a document's first in-force
+    version needs only a future effective date, because counsel's Q60 answer says it is not a
+    change. It still sends the change notice. When it is a material change, the publish queues the change notice
     `legal-terms-change`, one message per affected company on `aeci-legal-notice-{env}`
     (`apps/api/src/lib/legal-notice.ts`). Since AECI-1977 (ruling 62, 2026-11-20) every version of
     either agreement is material: both "Changes" sections promise the email for every new version,

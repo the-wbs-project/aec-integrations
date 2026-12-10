@@ -2848,32 +2848,51 @@ badge. Lazy, one flat child of the shell, no resolver.
 document and version, the version it replaces, a link to the version's own page, and the
 effective moment ("January 15, 2027 at 12:00 UTC", read-only, from the manifest). No version
 upcoming is its own empty state. When the tier's `LEGAL_PUBLISH_ENABLED` is off, a notice says
-so and Publish stays off. A published card shows the two answers, any expedited reason, who
-published and when (labelled UTC), the PDF key, its size in KB or MB and the first 12 characters
+so and Publish stays off. A published card shows the two answers, any expedited reason, any
+short-window reason, who published and when (labelled UTC), the PDF key, its size in KB or MB and the first 12 characters
 of its SHA-256, and the summary as recorded.
+
+**The notice window (AECI-2478, ruling 97, 2026-12-10).** A document's first in-force version
+needs only an effective moment in the future. Every later version needs at least 30 days, or an
+expedited reason where the document may take one. The API decides which from data
+(`legalPublishIsFirstVersion`): no `legal_versions` row of the document names another version,
+whatever its moment, and no committed version of it has an effective day. Each entry of
+`GET /api/admin/legal-versions` carries that answer as `first_version`. Every unpublished card
+opens with a caption. A first version reads "This is the first version of the {title} to be
+published. It only needs an effective date in the future, so it may take effect sooner than 30
+days after you publish it. Every later version needs at least 30 days."
+(`@@admin.legal.window.first`). A later one reads "An earlier version of the {title} was already
+published, so this version must take effect at least 30 days after you publish it."
+(`@@admin.legal.window.later`). A first version's card hides the expedited reason and sends
+none, because a first version is not a change. Its confirmation says "This is the first version
+of the {title} to be published, so it does not need 30 days' notice. It is never recorded as
+expedited." (`@@admin.legal.dialog.first`). A published row with
+`short_window_reason` `first_version` shows "Less than 30 days because: It is the first version
+of this document" (`@@admin.legal.field.shortWindow`, `@@admin.legal.field.shortWindowFirst`).
 
 **Reader cards (AECI-1637).** The Terms of Service and Privacy Policy cards work like the agreement
 cards with four differences. The audience is accounts, so every count, heading and message says
 "accounts" ("Accounts queued", "Accounts not reached") where an agreement card says "companies",
 and an account in a list shows as its id with no company name. The Privacy Policy card has no
 "Does it need acceptance?" question, because the API refuses `requires_acceptance` for it
-(ruling 4 of 2026-11-13) and the notice and the 30-day window are all a Privacy change gets. The
+(ruling 4 of 2026-11-13) and the notice and the 30-day window are all a later Privacy version gets. The
 Terms card keeps the question and its hint: answer Yes when the change reduces a reader's rights,
 because the version then applies to each account holder only after they tick a box at their
 next sign-in (`/auth/terms`, counsel Q63, ruling 53, built 2026-11-19), never on continued use.
 Nothing else is blocked (`AUTH_AND_RLS.md` §3.1b).
-Neither reader card has an expedited reason: only a Vendor Terms change may be expedited. The
+Neither reader card has an expedited reason: only the Vendor Terms and the two policies may be expedited. The
 re-send works as on an agreement.
 
 **Policy cards (AECI-1969, counsel Q68, ruling 54).** The Listing Accuracy Policy and Review
 Guidelines cards work like the Vendor Terms card with three differences. They ask neither
 question: a line says "The Vendor Terms include this policy, so every version is a material
-change. Publishing emails every claimed company at least 30 days before it takes effect. A
-company the email does not reach stays on the version it accepted." (`@@admin.legal.policy.notice`),
-and the publish sends `material: true`, `requires_acceptance: false`. The API refuses either
+change. Publishing emails every claimed company before it takes effect. A company the email does
+not reach stays on the version it accepted." (`@@admin.legal.policy.notice`). Since AECI-2478 the
+line no longer says "at least 30 days", because a first version needs only a future date. The card
+sends `material: true`, `requires_acceptance: false`. The API refuses either
 other answer. The publish hint reads "Write the summary to publish." Each card has the expedited
-reason, as the Vendor Terms card does, because the Vendor Terms clause governs the policies it
-incorporates. Its ids are per card (`admin-legal-<document>-expedited`). The confirmation's
+reason on a later version, as the Vendor Terms card does, because the Vendor Terms clause
+governs the policies it incorporates. Its ids are per card (`admin-legal-<document>-expedited`). The confirmation's
 material sentence is its own (`@@admin.legal.dialog.materialPolicy`). The notice, its counts and
 the re-send say "companies" and work exactly as on the Vendor Terms card. Which version each
 company is on afterwards shows on that company's Billing tab (§5.7, "Policy versions this company
@@ -2919,7 +2938,7 @@ taking material back to No clears it. **Since AECI-1977 (ruling 62, 2026-11-20) 
 of Service and Privacy Policy cards ask the material question.** Both vendor agreements promise
 the change email for every new version, so the Vendor Terms and Managed plan cards show "This
 agreement promises an email for every new version, so every version is a material change.
-Publishing emails every affected company at least 30 days before it takes effect."
+Publishing emails every affected company before it takes effect."
 (`@@admin.legal.agreement.notice`) and send `material: true`. The Vendor Terms card keeps the
 acceptance question, open at once, and its publish hint reads "Answer the question and write the
 summary to publish." **Since AECI-2431 (ruling 91, 2026-12-07) the Managed plan card does not ask
@@ -2938,7 +2957,9 @@ disputes and the content license, and the Managed plan card shows no hint becaus
 question. The summary is a textarea, one
 line per bullet, validated with `LegalSummarySchema` (the API's own schema), with the error tied
 to the field by `aria-describedby` and `aria-invalid`. The Vendor Terms card and the two policy cards (AECI-1969) have the
-expedited reason (`AecSelect`: None, the law requires the change, it corrects an error).
+expedited reason (`AecSelect`: None, the law requires the change, it corrects an error), except
+on a first version (AECI-2478). The material hints say a material change is emailed or announced
+"before it takes effect", with no day count, since AECI-2478.
 Publish stays disabled, with a hint saying why, until every question the card asks is answered
 and the summary is valid.
 
@@ -2953,7 +2974,8 @@ request is in flight the dialog cannot be closed: `disableClose` refuses Escape 
 and Cancel is disabled. A failure shows in the dialog and on the card as an alert, with one
 sentence per refusal code. `LEGAL_NOTICE_WINDOW` has two, chosen by `details.reason`: a date
 already passed says to move it and that an expedited reason does not help; a date inside 30 days
-says to move it or, for the Vendor Terms or a policy they include, give an expedited reason. A summary line holding a
+says it is not the document's first version, and to move it or, for the Vendor Terms or a policy
+they include, give an expedited reason. A first version never gets that second sentence. A summary line holding a
 tab, a zero-width or bidi character or a line separator is refused, naming the line. A 409 reloads the list. After a success the dialog closes, focus moves
 to the card heading, and the live region announces the publish.
 
@@ -3831,8 +3853,8 @@ All endpoints are admin-gated and register on the existing `authAdmin` sub-route
 | `GET /api/admin/email/switches` | §5.14 sending switches — **AECI-1224** | Every `email` and `email+portal` registry entry plus the reserved `support-copy` key, each with `pausable`, `enabled` and who changed it last. `support_copy_configured` says whether `EMAIL_BCC` is set on this tier, never its value. One `SELECT` over `notification_settings`. A missing row reads as enabled. No audit row, no `rateLimit()` (a read). Contract in `packages/shared/src/api/admin-email.ts` |
 | `PUT /api/admin/email/switches/:key` | §5.14 pause or resume — **AECI-1224** | **A write.** Body `{ enabled, reason? }`, strict. An unknown key is a 404. `enabled: false` on a non-pausable entry is **`400 NOTIFICATION_NOT_PAUSABLE`**. Naming the current state is a 200 with `changed: false` and no write. Otherwise ONE `db.batch`: a race sentinel on the state just read (**`409 NOTIFICATION_SWITCH_CHANGED`** when another tab moved it), the upsert, and the `notification_settings.updated` audit row (actor, key, `before_state`/`after_state` `{ enabled }`, tier, reason). Post-commit PostHog forward. Carries `rateLimit('write')` after `requireAdmin()`. No purge: no public page reads the table |
 | `GET /api/admin/legal-acceptances` | §5.22a who has accepted — **AECI-1677** | Per final agreement version: accepted and not-yet counts and the companies not yet counted. One `db.batch` of four reads. No audit row, no `rateLimit()` (a read). Contract in `packages/shared/src/api/legal-acceptance.ts` |
-| `GET /api/admin/legal-versions` | §5.22 legal versions — **AECI-1688** | One entry per document in `LEGAL_AGREEMENT_UPCOMING_VERSIONS` (since AECI-1637 also `LEGAL_READER_UPCOMING_VERSIONS`, since AECI-1969 `LEGAL_POLICY_UPCOMING_VERSIONS`), with its effective moment (12:00 UTC) and its `legal_versions` row or null, plus `publish_enabled` for the tier. Since AECI-1620 each published entry also carries `notice_sends`, its `legal-terms-change` ledger rows counted by outcome (one grouped `SELECT` on `notification_sends`). No audit row, no `rateLimit()` (a read). Contract in `packages/shared/src/api/legal-versions.ts` |
-| `POST /api/admin/legal-versions` | §5.22 publish — **AECI-1688** | **A write.** Strict body `{ document, version, material, requires_acceptance, summary[], expedited_reason? }`. Checks in order: the tier switch (**`409 LEGAL_PUBLISH_DISABLED`**), the body (400), upcoming (**`422 LEGAL_VERSION_NOT_UPCOMING`**), not yet published (**`409 LEGAL_VERSION_EXISTS`**), 30-day window unless an expedited Vendor Terms change still in the future (**`422 LEGAL_NOTICE_WINDOW`**), the PDF in `UPLOADS` (**`409 LEGAL_PDF_MISSING`**). Then ONE `db.batch`: the insert and the `legal_version.published` audit row; a unique-index race is the same 409. Post-commit: the audit forward, then, for a material version only (AECI-1620), in `waitUntil`: one `aeci-legal-notice-{env}` message per affected company (`sendBatch`, chunks of 100) and ONE `db.batch` with the outcome columns and a `legal_version.notice_queued` audit row. No purge. Carries `rateLimit('write')` after `requireAdmin()` |
+| `GET /api/admin/legal-versions` | §5.22 legal versions — **AECI-1688** | One entry per document in `LEGAL_AGREEMENT_UPCOMING_VERSIONS` (since AECI-1637 also `LEGAL_READER_UPCOMING_VERSIONS`, since AECI-1969 `LEGAL_POLICY_UPCOMING_VERSIONS`), with its effective moment (12:00 UTC) and its `legal_versions` row or null, plus `publish_enabled` for the tier. Since AECI-1620 each published entry also carries `notice_sends`, its `legal-terms-change` ledger rows counted by outcome (one grouped `SELECT` on `notification_sends`). Since AECI-2478 every entry carries `first_version`, whether publishing it would publish the document's first version. No audit row, no `rateLimit()` (a read). Contract in `packages/shared/src/api/legal-versions.ts` |
+| `POST /api/admin/legal-versions` | §5.22 publish — **AECI-1688** | **A write.** Strict body `{ document, version, material, requires_acceptance, summary[], expedited_reason? }`. Checks in order: the tier switch (**`409 LEGAL_PUBLISH_DISABLED`**), the body (400), upcoming (**`422 LEGAL_VERSION_NOT_UPCOMING`**), not yet published (**`409 LEGAL_VERSION_EXISTS`**), 30-day window unless a first version (AECI-2478) or an expedited Vendor Terms or policy change still in the future (**`422 LEGAL_NOTICE_WINDOW`**), the PDF in `UPLOADS` (**`409 LEGAL_PDF_MISSING`**). Then ONE `db.batch`: the insert and the `legal_version.published` audit row; a unique-index race is the same 409. A first version inside 30 days records `short_window_reason = 'first_version'` and never an expedited reason. Post-commit: the audit forward, then, for a material version only (AECI-1620), in `waitUntil`: one `aeci-legal-notice-{env}` message per affected company (`sendBatch`, chunks of 100) and ONE `db.batch` with the outcome columns and a `legal_version.notice_queued` audit row. No purge. Carries `rateLimit('write')` after `requireAdmin()` |
 | `POST /api/admin/legal-versions/:id/notice` | §5.22 notice re-send — **AECI-1620** | **A write.** No body. Checks in order: the tier switch (**`409 LEGAL_PUBLISH_DISABLED`**), the row (404 `NOT_FOUND`), material (**`409 LEGAL_NOTICE_NOT_MATERIAL`**), not yet in effect (**`422 LEGAL_NOTICE_TOO_LATE`**). Re-reads the audience and re-enqueues every company not yet `delivered` in `legal_notice_deliveries`, then ONE `db.batch`: the outcome columns and the `legal_version.notice_resent` audit row. Safe to repeat: each address is keyed with its company id in `notification_sends`. An incomplete fan-out is recorded, then answered **`503 LEGAL_NOTICE_ENQUEUE_FAILED`**. Carries `rateLimit('write')` after `requireAdmin()`. Contract in `packages/shared/src/api/legal-versions.ts` |
 | `GET /api/admin/dmca-notices` | §5.23 copyright notices, **AECI-1665** | `?account_id=&kind=&open=true`. Every row with the account's display name and the vendor's name, and on a counter-notice its `restore_clock` (`{ earliest, latest, opens_on, due_on, state }`). Ordered by the clock's urgency, then `received_at DESC`, then `id`. Unpaginated, because the log gets a handful of rows a year. `account_counts` (`{ dmca_takedowns, dmca_counter_notices }`) when filtered by account, else null. No audit row, no `rateLimit()` (a read). Contract in `packages/shared/src/api/dmca-notices.ts` |
 | `POST /api/admin/dmca-notices` | §5.23 log a notice, **AECI-1665** | **A legal-record write** (the thirty-seventh §2 exception). `requireAdmin()` then `rateLimit('write')`. Strict body. A counter-notice needs `notice_id`, and a notice may not have one (400). A `notice_id` that names no notice, and an unknown `account_id` or `vendor_id`, are `400 VALIDATION_FAILED` with `field`. ONE `db.batch`: the insert and its `dmca_notice.created` audit row, then the forward. 201 `{ notice }`. No purge: the log is never public |
