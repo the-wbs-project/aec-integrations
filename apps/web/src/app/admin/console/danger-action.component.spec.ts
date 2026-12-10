@@ -765,3 +765,95 @@ describe('AdminDangerAction extensions (AECI-2104)', () => {
     expect(root.querySelectorAll('[role="group"]')).toHaveLength(2);
   });
 });
+
+@Component({
+  imports: [AdminDangerAction],
+  template: `
+    <button id="outside" type="button">Outside</button>
+    <aec-admin-danger-action
+      id="e"
+      embedded
+      openerLabel="Move integration"
+      confirmLabel="Move integration now"
+      reasonLabel="Reason"
+      reasonRequired="Enter a reason."
+      [busy]="busy()"
+      [(open)]="open"
+      (cancelled)="cancels = cancels + 1"
+    />
+  `,
+})
+class EmbeddedHost {
+  readonly busy = signal(false);
+  readonly open = signal(true);
+  cancels = 0;
+}
+
+describe('AdminDangerAction embedded in a dialog (AECI-2482)', () => {
+  afterEach(() => document.body.replaceChildren());
+
+  async function embedded() {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
+    const fixture = TestBed.createComponent(EmbeddedHost);
+    document.body.appendChild(fixture.nativeElement);
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    const settle = async () => {
+      TestBed.tick();
+      await fixture.whenStable();
+      await new Promise((r) => setTimeout(r));
+      TestBed.tick();
+    };
+    const e = root.querySelector<HTMLElement>('#e')!;
+    const button = (label: string) =>
+      [...e.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.replace(/\s+/g, ' ').trim() === label,
+      );
+    return { root, e, host: fixture.componentInstance, settle, button };
+  }
+
+  it('renders no opener and shows the form the host opened', async () => {
+    const { e, button } = await embedded();
+    expect(button('Move integration')).toBeUndefined();
+    expect(e.querySelector('form')!.hidden).toBe(false);
+    expect(button('Move integration now')).toBeTruthy();
+  });
+
+  it('Cancel and Escape fire (cancelled) and move no focus, so the dialog can return it', async () => {
+    const { root, e, host, settle, button } = await embedded();
+    const outside = root.querySelector<HTMLButtonElement>('#outside')!;
+    outside.focus();
+    button('Cancel')!.click();
+    await settle();
+    expect(host.cancels).toBe(1);
+    expect(host.open()).toBe(false);
+    expect(document.activeElement).toBe(outside);
+
+    host.open.set(true);
+    await settle();
+    e.querySelector('textarea')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    await settle();
+    expect(host.cancels).toBe(2);
+  });
+
+  it('while busy, Cancel and Escape do nothing and Escape stops at the form', async () => {
+    const { e, host, settle, button } = await embedded();
+    host.busy.set(true);
+    await settle();
+    let reachedDocument = false;
+    const listener = () => (reachedDocument = true);
+    document.addEventListener('keydown', listener);
+    e.querySelector('textarea')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    document.removeEventListener('keydown', listener);
+    button('Cancel')!.click();
+    await settle();
+    expect(host.cancels).toBe(0);
+    expect(host.open()).toBe(true);
+    expect(reachedDocument).toBe(false);
+  });
+});
