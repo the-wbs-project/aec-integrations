@@ -106,6 +106,26 @@ describe('evaluateD1Insights', () => {
     ).toBeUndefined();
   });
 
+  it('exempts the three operator reads AECI-2475 found, with their production text', () => {
+    // Shapes copied from the 2026-12-10 production run, trimmed.
+    const tableCounts =
+      'SELECT \'acceptance_chain_exports\' AS t, COUNT(*) AS n, 0 AS e FROM "acceptance_chain_exports" UNION ALL SELECT \'acceptance_chain_rows\' AS t, COUNT(*) AS n, 0 AS e FROM "acceptance_chain_rows"';
+    const recrawlTotal = 'select count(*) from "recrawl_submissions"';
+    const datatoolBytes =
+      'SELECT count(*) AS n, coalesce(sum(coalesce(length("id"),0)+coalesce(length("slug"),0)),0) AS bytes FROM "connector_catalog_surfaces"';
+    const datatoolRows = 'SELECT count(*) AS n, 0 AS bytes FROM "connector_catalogs"';
+    expect(allowlistEntryFor(tableCounts)?.reason).toMatch(/tableCounts/);
+    expect(allowlistEntryFor(recrawlTotal)?.reason).toMatch(/admin-reindex/);
+    expect(allowlistEntryFor(datatoolBytes)?.reason).toMatch(/datatool/);
+    expect(allowlistEntryFor(datatoolRows)?.reason).toMatch(/datatool/);
+    // A public count over a catalog table is still on the budget.
+    expect(allowlistEntryFor('select count(*) from "products" where 1')).toBeUndefined();
+    const evaluation = evaluateD1Insights(
+      data([tableCounts, recrawlTotal, datatoolBytes].map((q) => group(q, 20, 13_000))),
+    );
+    expect(evaluation.overBudget).toEqual([]);
+  });
+
   it('reports growth, and flags it only above 1.5', () => {
     expect(evaluateD1Insights(data([], 150, 100))).toMatchObject({
       growth: 1.5,
