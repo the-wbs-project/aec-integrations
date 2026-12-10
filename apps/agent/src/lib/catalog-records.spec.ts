@@ -300,6 +300,47 @@ describe('mergeRecords', () => {
     expect(mergeRecords([product('zoho', 'Zoho')], [vendor])).toHaveLength(2);
   });
 
+  it('treats both orders of a pair as one integration, keeping the first link (AECI-2495)', () => {
+    // Guards: list_integrations from Zoho, then get_pair asked from eSUB's side,
+    // listed the one integration twice.
+    const listed = recordsFromToolResult('list_integrations', {
+      found: true,
+      product_slug: 'zoho',
+      product_name: 'Zoho',
+      integrations: [{ partner: { slug: 'esub', name: 'eSUB' } }],
+    });
+    const pair = recordsFromToolResult('get_pair', {
+      found: true,
+      pair: {
+        context_product: { slug: 'esub', name: 'eSUB' },
+        other_product: { slug: 'zoho', name: 'Zoho' },
+        mechanisms: [{ mechanism_kind: 'api' }],
+      },
+    });
+    const integrations = mergeRecords(listed, pair).filter((r) => r.type === 'integration');
+    expect(integrations).toEqual([
+      {
+        type: 'integration',
+        name: 'Zoho and eSUB',
+        slug: 'zoho/esub',
+        href: `${SITE_ORIGIN}/products/zoho/integrations/esub`,
+      },
+    ]);
+  });
+
+  it('keeps two different pairs that share a product apart', () => {
+    const pair = (slug: string): CatalogRecord => ({
+      type: 'integration',
+      name: null,
+      slug,
+      href: null,
+    });
+    expect(mergeRecords([pair('zoho/esub')], [pair('zoho/isqft'), pair('esub/zoho')])).toEqual([
+      pair('zoho/esub'),
+      pair('zoho/isqft'),
+    ]);
+  });
+
   it('does not change its inputs', () => {
     const previous = [product('zoho', null)];
     mergeRecords(previous, [product('zoho', 'Zoho')]);

@@ -4,6 +4,7 @@ import { useInitialData, useInstruction, useModel, useTool } from '@flue/runtime
 
 import type { Env } from '../env';
 import { useCatalogRecords } from '../lib/catalog-records';
+import { CATALOG_INSTRUCTION } from '../lib/instruction';
 import {
   CatalogInitialDataSchema,
   stackInstruction,
@@ -37,33 +38,12 @@ import { createCatalogTools } from '../tools/index';
  * There is no Anthropic API key and no Anthropic account. The specifier, the
  * id the binding receives, prompt caching and the effort level all live in
  * `src/model.ts`. The named gateway is pinned once in `src/app.ts`.
+ *
+ * ── INSTRUCTION ─────────────────────────────────────────────────────────────
+ * Built in `src/lib/instruction.ts` from one list of profile fields and one
+ * line per lookup (AECI-2495). It holds nothing per request, so the prompt
+ * cache holds. The software list is the one per-conversation addition.
  */
-
-/** The system instruction. */
-const INSTRUCTION = [
-  'You answer questions about the AECi catalog: software products used in',
-  'architecture, engineering and construction, the companies that make them, and',
-  'the integrations between them.',
-  '',
-  'Answer only from the tools. The catalog is the source of truth and your own',
-  'training data is not: it is stale, it does not know this catalog, and a',
-  'plausible-sounding product or integration you did not look up is a fabrication.',
-  'If the tools return nothing, say the catalog has no record of it.',
-  '',
-  'Work in this order. Use find_products to turn a product name into a slug.',
-  'Use get_product or get_vendor for detail on one record. Use count_integrations',
-  'for how many integrations a product has and how they are delivered. Use',
-  'get_pair for whether two specific products integrate and what data flows.',
-  "Use list_integrations to list one product's partners, keeping its order.",
-  'Use resolve_terms to turn a plain word into a category, trade or data-object slug.',
-  'Use similar_products for alternatives to a product; it is not a ranking.',
-  '',
-  'Be brief and concrete. Name products by their catalog name. Say who attested to',
-  'an integration claim when the answer depends on it, because a vendor-confirmed',
-  'claim and an unconfirmed one are not the same answer. Never rank or recommend a',
-  'product on the basis of any commercial relationship; you cannot see one, and',
-  'AECi does not sell placement.',
-].join('\n');
 
 /** The catalog agent. Mounted at `/agents/catalog` in `src/app.ts`. */
 export function CatalogClaude() {
@@ -75,7 +55,8 @@ export function CatalogClaude() {
   // AECI-2494: the typed product list, fixed when the conversation was created.
   const stackText = stackInstruction(stackOf(useInitialData<CatalogInitialData>()));
   if (stackText) useInstruction(stackText);
-  return INSTRUCTION;
+  // AECI-2495: built once from the profile field list, the same bytes every call.
+  return CATALOG_INSTRUCTION;
 }
 // Validated once, on the send that creates the conversation (`lib/stack.ts`).
 CatalogClaude.initialData = CatalogInitialDataSchema;
