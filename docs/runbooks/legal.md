@@ -655,7 +655,8 @@ you restore, not after.
 1. **Before the restore**, on the tier you will restore, list every account with a whole-list
    deletion (`stack.deleted`), an account deletion (`account.deleted`), an employer deletion or an
    earlier replay after the restore point. Set `SINCE` to the restore point as an ISO 8601 time.
-   For a bookmark, `wrangler d1 time-travel info` prints its time. Run it right before the restore,
+   A bookmark does not carry its time. Record the UTC time when you take a bookmark, and take the
+   bookmark for that time with `--timestamp`. Run the listing right before the restore,
    so no later deletion is missed. The ids go to the file. The summary line goes to the terminal.
 
 ```bash
@@ -953,14 +954,12 @@ gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.
 ```
 
 2. **Check each run's summary and PDF** (legal `README.md` "Publishing an upcoming agreement version" step 4). Each PDF says "effective December 15, 2026".
-3. **Record the restore point, just before the first publish.** This is its own step: nothing is published until the bookmark is saved. The file holds the bookmark. Copy its contents into a comment on AECI-2480 as well.
+3. **Record the restore point, just before the first publish.** This is its own step: nothing is published until the time and the bookmark are saved. The first command records the UTC time. The second takes the bookmark for that exact time, because a bookmark does not carry its time and step 8 needs it. Copy both into a comment on AECI-2480 as well.
 
 ```bash
-pnpm --silent --filter @aeci/api exec wrangler d1 time-travel info aeci-app-staging --env staging --json > /tmp/aeci-rehearsal-bookmark.json
-```
-
-```bash
-cat /tmp/aeci-rehearsal-bookmark.json
+date -u +%Y-%m-%dT%H:%M:%SZ > /tmp/aeci-rehearsal-time.txt
+pnpm --silent --filter @aeci/api exec wrangler d1 time-travel info aeci-app-staging --env staging --timestamp "$(cat /tmp/aeci-rehearsal-time.txt)" --json > /tmp/aeci-rehearsal-bookmark.json
+cat /tmp/aeci-rehearsal-time.txt /tmp/aeci-rehearsal-bookmark.json
 ```
 
 4. **Publish all six on staging** on `/admin/legal`, with the answers and summaries above. Run AECI-2480's at-publish checks. Finish before 12:00 UTC Tuesday.
@@ -977,18 +976,25 @@ pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/lega
 pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/review-guidelines/v1.2.pdf --remote
 ```
 
-8. **List the deletions to replay, then restore.** A restore brings back rows deleted after the bookmark, so first follow "After a D1 Time Travel restore: re-run recorded deletions" step 1 below, with `--env staging` and `SINCE` set to the bookmark's time. Then restore. Wrangler asks to confirm. It prints the bookmark to undo the restore: keep it.
+8. **List the deletions to replay, then restore.** A restore brings back rows deleted after the bookmark. So first list them, as "After a D1 Time Travel restore: re-run recorded deletions" step 1 below says, with the time from step 3 as `SINCE`:
+
+```bash
+pnpm --silent --filter @aeci/api ops:stack-employer-delete -- --env staging --replay-since "$(cat /tmp/aeci-rehearsal-time.txt)" > /tmp/stack-replay-ids.txt
+```
+
+Then restore. Wrangler asks to confirm. It prints the bookmark to undo the restore: keep it.
 
 ```bash
 pnpm --filter @aeci/api exec wrangler d1 time-travel restore aeci-app-staging --env staging --bookmark="$(jq -r .bookmark /tmp/aeci-rehearsal-bookmark.json)"
 ```
 
-9. **Finish the replay** ("After a D1 Time Travel restore: re-run recorded deletions" step 3, with `--env staging`).
-10. **Re-apply anything the restore rewound.** The restore also rewinds any migration that reached staging after the bookmark. The staging redeploy button applies pending migrations and reseeds:
+9. **Re-apply anything the restore rewound, straight away.** The restore also rewinds any migration that reached staging after the bookmark, so the deployed build runs against an old schema until this finishes. The staging redeploy button applies pending migrations and reseeds:
 
 ```bash
 gh workflow run refresh-staging.yml --ref main
 ```
+
+10. **Finish the replay** once that run is green ("After a D1 Time Travel restore: re-run recorded deletions" step 3, with `--env staging`).
 
 11. **Check staging is clean.** `/admin/legal` on staging shows six upcoming versions, none published, each dated December 16, 2026.
 12. **Print the staging PDFs again,** now dated December 16, and check one says "effective December 16, 2026":

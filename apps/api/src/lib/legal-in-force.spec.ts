@@ -5,8 +5,9 @@
  *
  * INVARIANTS. None should be deleted without reopening the decision behind it:
  *
- *   1. **Today's data reads nothing and changes nothing.** With the real, empty upcoming
- *      maps no query runs, and every answer is the build's current version.
+ *   1. **No upcoming version reads nothing and changes nothing.** With empty upcoming maps
+ *      (this file mocks them empty, AECI-2479) no query runs, and every answer is the
+ *      build's current version.
  *   2. **An unpublished upcoming agreement version never switches**, before, at or long
  *      after its moment: not the stamp, not the gate, not the public read. Since AECI-1969
  *      (ruling 54) the same holds for a Listing Accuracy Policy or Review Guidelines
@@ -123,7 +124,7 @@ async function webVendorTerms(now: Date) {
   );
 }
 
-describe("today's data (invariant 1)", () => {
+describe('no upcoming version (invariant 1)', () => {
   it('reads nothing and answers the build versions, at any moment', async () => {
     for (const now of [new Date('2026-11-12T00:00:00Z'), new Date('2099-01-01T00:00:00Z')]) {
       expect(await loadLegalPublishedLite(NO_DB, now.getTime())).toEqual([]);

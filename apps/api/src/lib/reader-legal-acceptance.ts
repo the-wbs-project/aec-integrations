@@ -454,7 +454,7 @@ async function ticked(db: Db, profileId: string, version: string): Promise<strin
  * waiting for this account's tick, its effective moment, the published summary of its
  * changes and the version that applies to the account until then (its latest acceptance by
  * effective moment). `null` when no box waits, so the page goes on. A read: no write, no
- * audit row. While no Terms version can be in force (today) it reads nothing.
+ * audit row. While no Terms version can be in force it reads nothing.
  */
 export async function readTermsBoxPending(
   db: Db,

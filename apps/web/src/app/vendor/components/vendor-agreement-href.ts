@@ -25,7 +25,7 @@ const DOCUMENT_SLUG: Readonly<Record<string, LegalSlug>> = {
  * AECI-1689: while the document has an upcoming version, `/legal/<slug>` can switch to it
  * on its effective date with no deploy. So then every version with a page links its own
  * address, which serves that version's text for life: the current one, the upcoming one
- * and each archive. With no upcoming version (today) the links are as before.
+ * and each archive. With no upcoming version the links are as before.
  *
  * The Billing tab's acceptances table links each accepted version through this, and
  * the pending-grant card (AECI-1615) links the version a grant pins.

@@ -63,7 +63,7 @@ const row = (over: Partial<ReaderPublishedLite> = {}): ReaderPublishedLite => ({
 });
 
 describe('the invariant: nothing in force, nothing written', () => {
-  it("today's maps: no Terms version can be in force at any moment, whatever D1 holds", () => {
+  it('with no upcoming Terms version, none can be in force at any moment, whatever D1 holds', () => {
     for (const now of [0, Date.now(), Date.parse('2099-01-01T00:00:00Z')]) {
       expect(readerTermsMayBeInForce(now)).toBe(false);
       expect(readerTermsInForce([row({ effectiveAt: 0 })], now)).toBeNull();
