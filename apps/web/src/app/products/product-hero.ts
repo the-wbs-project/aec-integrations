@@ -17,6 +17,8 @@ import { connectorKindFor } from '@aeci/shared/api/connector-kind';
 import { MY_STACK_ON } from '../account/stack/my-stack-flag';
 import { StackNotice } from '../account/stack/stack-notice';
 import { StackSaveButton } from '../account/stack/stack-save-button';
+import { StackSaveState } from '../account/stack/stack-save-state';
+import { StackSaveStatus } from '../account/stack/stack-save-status';
 import type { ExternalLinkContext } from '../analytics/analytics';
 import { ExternalLinkTracker } from '../analytics/external-link-tracker';
 import { ReviewCta } from '../reviews/review-cta';
@@ -61,8 +63,11 @@ import { RoleBadge } from './role-badge';
  *   - "Visit website" (the one filled button, `on-brand`) and "Write a review"
  *     (`on-brand-secondary`), with the website's under-review line. Every correction and
  *     caption is in "About this listing" (AECI-1666);
- *   - after hydration only, "Add to my stack" for a signed-in reader and its first-save
- *     notice (AECI-2218). Neither is in the server HTML.
+ *   - while the tier's My stack switch is on, "Add to my stack" (AECI-2508). The server
+ *     renders the one neutral control every visitor gets, a link to sign in, as
+ *     `ReviewCta` does. After hydration it becomes the toggle for a signed-in reader,
+ *     with its status row and the first-save notice under the actions. Those two are
+ *     mounted after hydration only, so they are never in the server HTML.
  *
  * The `heroPanel` slot holds the integrations wheel (`aec-product-integration-wheel`,
  * AECI-2018), which replaced ruling R3 decision 1's category hub and pair finder. It
@@ -94,10 +99,13 @@ import { RoleBadge } from './role-badge';
     RouterLink,
     StackNotice,
     StackSaveButton,
+    StackSaveStatus,
     UnclaimedNote,
     UnderReviewMarker,
   ],
   host: { class: 'block' },
+  // One My stack state per hero: the toggle and the status row read it (AECI-2508).
+  providers: [StackSaveState],
   template: `
     @let p = product();
     <aec-hero-band align="start">
@@ -316,15 +324,26 @@ import { RoleBadge } from './role-badge';
         </a>
       }
       <aec-review-cta heroActions [slug]="p.slug" [productId]="p.id" variant="on-brand-secondary" />
-      <!-- AECI-2218: "Add to my stack" and its first-save notice. Mounted after
-           hydration only, so the cached server HTML is the same for every reader and
-           holds no trace of either. Each renders nothing until it knows a signed-in
+      <!-- AECI-2508: "Add to my stack". While the tier's switch is on the server
+           renders its neutral form, a sign-in link, the same for every visitor
+           (ReviewCta's pattern). Off, nothing. -->
+      @if (stackOn) {
+        <aec-stack-save-button heroActions [productId]="p.id" [slug]="p.slug" />
+      }
+      <!-- The status row and the first-save notice: after hydration only, so the cached
+           server HTML holds neither. Each renders nothing until it knows a signed-in
            reader's list. -->
+      <!-- Two @if blocks: one projected node per block, or content projection skips it. -->
       @if (stackMounted()) {
-        <aec-stack-save-button heroActions [productId]="p.id" />
+        <aec-stack-save-status heroNote />
       }
       @if (stackMounted()) {
-        <aec-stack-notice heroNote surface="product_page" tone="on-brand" />
+        <aec-stack-notice
+          heroNote
+          surface="product_page"
+          tone="on-brand"
+          (dismissed)="stackState.focusToggle()"
+        />
       }
 
       <!-- AECI-2018: the integrations wheel. Its first slide is in the server HTML. A
@@ -354,15 +373,16 @@ export class ProductHero {
 
   /**
    * True after hydration, in the browser only (AECI-2218), and only while the tier's
-   * switch is on (AECI-2474). It mounts the My stack button and notice, which read the
-   * reader's session and list. During SSR it stays false, so the cached HTML never
+   * switch is on (AECI-2474). It mounts the My stack status row and notice, which read
+   * the reader's session and list. During SSR it stays false, so the cached HTML never
    * holds them.
    */
   protected readonly stackMounted = signal(false);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
 
-  /** The tier's My stack switch (AECI-2474). Off, neither host is ever mounted. */
-  private readonly stackOn = inject(MY_STACK_ON);
+  /** The tier's My stack switch (AECI-2474). Off, no My stack host is ever mounted. */
+  protected readonly stackOn = inject(MY_STACK_ON);
+  protected readonly stackState = inject(StackSaveState);
 
   constructor() {
     // `afterNextRender` never runs during SSR. The platform check is a second guard.

@@ -263,7 +263,17 @@
                 // 826.23 kB with this change. The growth is the eager `footerKey`
                 // in `app.ts`, which re-creates the footer on each navigation so
                 // Back stops scoring a 0.82 layout shift. The app shell is eager by
-                // definition. The zod check above passed: the chunk with
+                // definition.
+                //
+                // AECI-2465 (2026-12-10) needs no raise; it made room. `ng build`
+                // measured 825.95 kB at `26f438b3`, 50 bytes under 826kB. The page
+                // resolvers in `app.routes.ts` now load with their route through
+                // `core/lazy-resolver.ts`. That took them and their helpers out of
+                // the initial set: 797.88 kB after, so about 28 kB of headroom. It
+                // raised nothing. The line is 827kB from AECI-2503, which landed on
+                // `main` without this change. Before you
+                // raise this line, check that no resolver is imported statically in
+                // `app.routes.ts` again. The zod check above passed: the chunk with
                 // `ZodBase64URL` is not named in `index.csr.html`.
                 {
                   "type": "initial",

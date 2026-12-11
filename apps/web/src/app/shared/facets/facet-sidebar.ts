@@ -11,7 +11,7 @@ import {
   untracked,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, NavigationStart, Router } from '@angular/router';
+import { ActivatedRoute, NavigationStart, type ParamMap, Router } from '@angular/router';
 import { filter } from 'rxjs';
 
 import type { ProductFacetsResponse } from '@aeci/shared';
@@ -175,10 +175,20 @@ export class FacetSidebar {
     () => this.stackFilter.request()?.facetsPath ?? PUBLIC_FACETS_PATH,
   );
 
+  /**
+   * The stack filter's revision while it is on (AECI-2476): a change of the reader's
+   * stack changes the counts with the same params. Never sent. It makes the counts read
+   * again and keys the Back restore, so counts read for an older stack never show.
+   */
+  private readonly stackRevision = computed(() => this.stackFilter.request()?.revision ?? null);
+
   /** The counts request line, `null` while there is no request. Part of the store key. */
   private readonly facetLine = computed<string | null>(() => {
     const params = this.facetParams();
-    return params === null ? null : facetRequestLine(this.facetsPath(), params);
+    if (params === null) return null;
+    const line = facetRequestLine(this.facetsPath(), params);
+    const revision = this.stackRevision();
+    return revision === null ? line : `${line}#r${revision}`;
   });
 
   // AECI-1900: on Back or Forward, the counts this panel showed when the reader
@@ -218,11 +228,14 @@ export class FacetSidebar {
 
   /**
    * Scoped facet counts from `GET /api/products/facets`. Runs during SSR
-   * (transfer-cache captured) and re-fetches only when `facetParams` changes.
+   * (transfer-cache captured) and re-fetches only when `facetParams` changes, or the
+   * stack changes while "Works with my stack" is on (`stackRevision`).
    * Asks for nothing while restored counts stand in for the request.
    */
   private readonly facets = httpResource<ProductFacetsResponse>(() => {
     const params = this.facetParams();
+    // Read so a new stack revision builds a new request, which the resource fetches.
+    this.stackRevision();
     if (params === null || this.restored() !== null) return undefined;
     return { url: this.facetsPath(), params };
   });
@@ -369,15 +382,9 @@ export class FacetSidebar {
    * True when any non-locked dimension filter, or the kind filter, is active in the
    * URL, or "Works with my stack" is on (AECI-2219).
    */
-  protected readonly hasActiveFilters = computed(() => {
-    const locked = this.lockedKind();
-    const qp = this.queryParamMap();
-    return (
-      DIMENSIONS.some((d) => d.kind !== locked && !!qp.get(d.param)) ||
-      !!qp.get(CONNECTOR_KIND_PARAM) ||
-      this.stackFilter.active()
-    );
-  });
+  protected readonly hasActiveFilters = computed(
+    () => hasListingFilters(this.queryParamMap(), this.lockedKind()) || this.stackFilter.active(),
+  );
 
   /**
    * Count of selected terms across the non-locked dimensions — shown as a badge
@@ -423,14 +430,7 @@ export class FacetSidebar {
    */
   protected clearFilters(): void {
     this.stackFilter.setEnabled(false);
-    const locked = this.lockedKind();
-    const queryParams: Record<string, string | number | null> = {
-      page: this.resetsPage() ? 1 : null,
-    };
-    for (const d of DIMENSIONS) {
-      if (d.kind !== locked) queryParams[d.param] = null;
-    }
-    queryParams[CONNECTOR_KIND_PARAM] = null;
+    const queryParams = clearedListingFilters(this.lockedKind(), this.resetsPage());
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams,
@@ -460,6 +460,35 @@ export class FacetSidebar {
  * configs' `passthroughParams`.
  */
 export const CONNECTOR_KIND_PARAM = 'connector_kind';
+
+/**
+ * True when the URL holds a filter the panel can clear: a term of a dimension the page
+ * does not lock, or a connector kind. The page's own locked term is not one. Shared
+ * with the My stack zero-results message, which tells "only the stack filter" from
+ * "other filters too" (AECI-2509, `MY_STACK_SPEC.md` §13).
+ */
+export function hasListingFilters(qp: ParamMap, lockedKind: TaxonomyKind | undefined): boolean {
+  return (
+    DIMENSIONS.some((d) => d.kind !== lockedKind && !!qp.get(d.param)) ||
+    !!qp.get(CONNECTOR_KIND_PARAM)
+  );
+}
+
+/**
+ * The query params that clear every filter in the URL but the page's locked term,
+ * for a merging navigation. Sort and view are kept. `resetsPage` as on the panel.
+ */
+export function clearedListingFilters(
+  lockedKind: TaxonomyKind | undefined,
+  resetsPage: boolean,
+): Record<string, string | number | null> {
+  const queryParams: Record<string, string | number | null> = { page: resetsPage ? 1 : null };
+  for (const d of DIMENSIONS) {
+    if (d.kind !== lockedKind) queryParams[d.param] = null;
+  }
+  queryParams[CONNECTOR_KIND_PARAM] = null;
+  return queryParams;
+}
 
 /** One checkbox group: a taxonomy dimension (`kind`) or the kind filter (`kind: null`). */
 interface FacetGroup {

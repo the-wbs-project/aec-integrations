@@ -212,6 +212,42 @@ describe('GET /api/products', () => {
     expect(parsed.total).toBe(3);
   });
 
+  // AECI-2501: the My stack add box asks for `sort=name_prefix`. "rev" lists names that
+  // start with it first, case-insensitive, then names that only contain it, each A to Z
+  // then `id`. `sort=name` keeps its plain A to Z for every other caller.
+  it('ranks name-prefix matches first with sort=name_prefix, and leaves sort=name alone', async () => {
+    await seedProduct(u(1), 'pyrevit', 'pyRevit');
+    await seedProduct(u(2), 'revit', 'Revit');
+    await seedProduct(u(3), 'revizto', 'revizto');
+    await seedProduct(u(4), 'aecrev', 'AEC Rev tools');
+    await seedProduct(u(6), 'revit-b', 'REVIT');
+    await seedProduct(u(5), 'other', 'Navisworks');
+    const names = async (q: string) =>
+      ProductsListResponseSchema.parse(
+        await (await get(listApp(), `/api/products?${q}`)).json(),
+      ).data.map((p) => p.name);
+
+    expect(await names('search=rev&sort=name_prefix')).toEqual([
+      'Revit',
+      'REVIT',
+      'revizto',
+      'AEC Rev tools',
+      'pyRevit',
+    ]);
+    // Unchanged for the other pickers and the browse pages.
+    expect(await names('search=rev&sort=name')).toEqual([
+      'AEC Rev tools',
+      'pyRevit',
+      'Revit',
+      'REVIT',
+      'revizto',
+    ]);
+    // With no text it is plain A to Z.
+    expect(await names('sort=name_prefix')).toEqual(await names('sort=name'));
+    // A typed `%` is literal in the prefix test: nothing starts with "%".
+    expect(await names('search=%25&sort=name_prefix')).toEqual(await names('search=%25&sort=name'));
+  });
+
   it('sorts by review count desc (Most reviewed)', async () => {
     await seedProduct(u(1), 'few', 'Few', { reviewCount: 3 });
     await seedProduct(u(2), 'many', 'Many', { reviewCount: 12 });

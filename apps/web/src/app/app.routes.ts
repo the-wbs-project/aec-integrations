@@ -4,29 +4,70 @@ import { type ResolveFn, type Route, Router, Routes, type UrlSegment } from '@an
 import { CONTEXT_VERSION_PARAM, OTHER_VERSION_PARAM } from '@aeci/shared/version-diff';
 
 import { ACCESSIBILITY_STATEMENT_PUBLISHED } from './accessibility/accessibility-published';
-import { adminSummaryResolver } from './admin/admin-summary.resolver';
-import { homeBrowseResolver } from './home/home-browse.resolver';
-import { homeStatsResolver } from './home/home-stats.resolver';
+import { lazyResolver } from './core/lazy-resolver';
 import { legalVersionMatcher } from './legal/legal-version-matcher';
 import { notFoundResolver } from './not-found/not-found.resolver';
-import { productDetailResolver } from './products/product-detail.resolver';
-import { productsIndexResolver } from './products/products-index.resolver';
-import { productsPairResolver } from './products/products-pair.resolver';
-import { claimProductResolver, claimVendorResolver } from './requests/claim-target.resolver';
-import { reviewProductResolver } from './reviews/review-product.resolver';
-import {
-  categoryBrowseResolver,
-  audienceBrowseResolver,
-  phaseBrowseResolver,
-  tradeBrowseResolver,
-} from './taxonomy/taxonomy-browse.resolver';
-import {
-  categoriesIndexResolver,
-  audiencesIndexResolver,
-  phasesIndexResolver,
-  tradesIndexResolver,
-} from './taxonomy/taxonomy-index.resolver';
-import { vendorDetailResolver } from './vendors/vendor-detail.resolver';
+
+/*
+ * AECI-2465 — the page resolvers load with their route, not with the app. Each one
+ * imported here statically would put its module and helpers in the initial bundle.
+ * `lazyResolver` runs the same resolver in the same injector (`core/lazy-resolver.ts`).
+ * `notFoundResolver` stays eager: it is a few hundred bytes, smaller than its wrapper.
+ */
+const homeBrowseResolver = lazyResolver(() =>
+  import('./home/home-browse.resolver').then((m) => m.homeBrowseResolver),
+);
+const homeStatsResolver = lazyResolver(() =>
+  import('./home/home-stats.resolver').then((m) => m.homeStatsResolver),
+);
+const productsIndexResolver = lazyResolver(() =>
+  import('./products/products-index.resolver').then((m) => m.productsIndexResolver),
+);
+const claimProductResolver = lazyResolver(() =>
+  import('./requests/claim-target.resolver').then((m) => m.claimProductResolver),
+);
+const claimVendorResolver = lazyResolver(() =>
+  import('./requests/claim-target.resolver').then((m) => m.claimVendorResolver),
+);
+const reviewProductResolver = lazyResolver(() =>
+  import('./reviews/review-product.resolver').then((m) => m.reviewProductResolver),
+);
+const productsPairResolver = lazyResolver(() =>
+  import('./products/products-pair.resolver').then((m) => m.productsPairResolver),
+);
+const productDetailResolver = lazyResolver(() =>
+  import('./products/product-detail.resolver').then((m) => m.productDetailResolver),
+);
+const vendorDetailResolver = lazyResolver(() =>
+  import('./vendors/vendor-detail.resolver').then((m) => m.vendorDetailResolver),
+);
+const categoriesIndexResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-index.resolver').then((m) => m.categoriesIndexResolver),
+);
+const audiencesIndexResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-index.resolver').then((m) => m.audiencesIndexResolver),
+);
+const phasesIndexResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-index.resolver').then((m) => m.phasesIndexResolver),
+);
+const tradesIndexResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-index.resolver').then((m) => m.tradesIndexResolver),
+);
+const categoryBrowseResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-browse.resolver').then((m) => m.categoryBrowseResolver),
+);
+const audienceBrowseResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-browse.resolver').then((m) => m.audienceBrowseResolver),
+);
+const phaseBrowseResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-browse.resolver').then((m) => m.phaseBrowseResolver),
+);
+const tradeBrowseResolver = lazyResolver(() =>
+  import('./taxonomy/taxonomy-browse.resolver').then((m) => m.tradeBrowseResolver),
+);
+const adminSummaryResolver = lazyResolver(() =>
+  import('./admin/admin-summary.resolver').then((m) => m.adminSummaryResolver),
+);
 
 /** Build-time dev flag (see the `_dev/error-bench` entry below). No runtime
  *  binding is emitted, which is what lets the build's `define` substitution

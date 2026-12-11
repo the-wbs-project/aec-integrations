@@ -26,6 +26,7 @@ import type {
   MyStackResponse,
   ProductsListResponse,
   StackExportFormat,
+  StackMatchesResponse,
   SubmitReviewUpdateInput,
   SubmitReviewUpdateResponse,
   UpdateAccountInput,
@@ -188,19 +189,30 @@ export class AccountApi {
     );
   }
 
+  /** For each product id, the stack products it integrates with (§13, AECI-2217). The
+   *  stack page asks about its own products for "Works with N others" (AECI-2507). At
+   *  most `STACK_MATCHES_MAX_IDS` ids per call. */
+  getStackMatches(productIds: readonly string[]): Promise<StackMatchesResponse> {
+    const params = new HttpParams().set('product_ids', productIds.join(','));
+    return firstValueFrom(
+      this.http.get<StackMatchesResponse>('/api/account/stack/matches', { params }),
+    );
+  }
+
   /** The same-origin URL behind "Download my stack". A plain link: the API answers
    *  with `Content-Disposition: attachment`, so the browser saves the file. */
   stackExportUrl(format: StackExportFormat): string {
     return `/api/account/stack/export?format=${format}`;
   }
 
-  /** Catalog products by name, for the My stack "Add a product" picker. The public
-   *  `GET /api/products`, A to Z, as the portal's product pickers ask for it. */
+  /** Catalog products by name, for the My stack add box. The public `GET /api/products`
+   *  with `sort=name_prefix` (AECI-2501): names that start with the text first, then names
+   *  that contain it, each A to Z. The portal's pickers keep `sort=name`. */
   searchProducts(query: string, perPage = 8): Promise<ProductsListResponse> {
     const params = new HttpParams()
       .set('search', query)
       .set('perPage', String(perPage))
-      .set('sort', 'name');
+      .set('sort', 'name_prefix');
     return firstValueFrom(this.http.get<ProductsListResponse>('/api/products', { params }));
   }
 

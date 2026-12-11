@@ -1279,6 +1279,14 @@ button.aec-chip:focus-visible {
   border-color: transparent;
 }
 
+/* An interactive card draws its ring for its stretched title link (`has-focus-visible`).
+   The My stack match list inside a browse card is a control of its own: its "Details"
+   button and its expanded list each draw their own ring. While focus is in there the
+   card draws none, so the reader sees one ring, not two (AECI-2476). */
+.aec-card:has(aec-stack-match-list :focus-visible) {
+  outline-style: none;
+}
+
 .aec-card-stripe {
   position: relative;
   overflow: hidden;

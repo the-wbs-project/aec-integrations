@@ -68,10 +68,14 @@ import type { AuthzVariables } from '../lib/authz';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { forwardAuditBatch } from '../lib/moderation-forward';
 import {
+  hasDuplicateStackGroupLabel,
   isStackLimitAbort,
   readMyStack,
+  readStackGroupLabels,
   stackAuditEntry,
   stackErasureStatements,
+  stackGroupDuplicateError,
+  stackGroupDuplicateSentinel,
   stackLimitError,
   stackLimitSentinel,
   stackListedOn,
@@ -425,14 +429,14 @@ export function createCreateStackGroupHandler(dbFor: DbFactory = getDb): Handler
     const { userId } = session;
     const { label } = await parseJsonBody(c, StackGroupInputSchema);
     const { db } = writeDb(c, dbFor);
-    if ((await countOf(db, 'groups', userId)) >= STACK_MAX_GROUPS) {
-      throw stackLimitError('groups');
-    }
+    const groups = await readStackGroupLabels(db, userId);
+    // A duplicate is refused before the cap: it is the more useful answer (AECI-2501).
+    if (hasDuplicateStackGroupLabel(groups, label)) throw stackGroupDuplicateError();
+    if (groups.length >= STACK_MAX_GROUPS) throw stackLimitError('groups');
 
     const entry = stackAuditEntry(session, STACK_AUDIT_ACTIONS.groupCreated);
-    await commit(
-      db,
-      [
+    try {
+      await db.batch([
         db.insert(stackGroups).values({
           profileId: userId,
           label,
@@ -440,9 +444,17 @@ export function createCreateStackGroupHandler(dbFor: DbFactory = getDb): Handler
         }),
         auditInsert(db, entry),
         stackLimitSentinel(db, userId, 'groups'),
-      ],
-      'groups',
-    );
+        stackGroupDuplicateSentinel(db, userId, label),
+      ]);
+    } catch (error) {
+      if (!isStackLimitAbort(error)) throw error;
+      // Both sentinels raise the same error. A racing write landed, so re-read: a
+      // matching label now means the duplicate fired, otherwise the cap did.
+      const now = await readStackGroupLabels(db, userId);
+      throw hasDuplicateStackGroupLabel(now, label)
+        ? stackGroupDuplicateError()
+        : stackLimitError('groups');
+    }
     return respond(c, db, [entry], 201);
   });
 }
@@ -456,16 +468,27 @@ export function createRenameStackGroupHandler(dbFor: DbFactory = getDb): Handler
     const { label } = await parseJsonBody(c, StackGroupInputSchema);
     const { db } = writeDb(c, dbFor);
 
-    const group = await ownGroup(db, userId, groupId);
+    const groups = await readStackGroupLabels(db, userId);
+    const group = groups.find((g) => g.id === groupId);
     if (!group) throw notFound('group');
     if (group.label === label) return respond(c, db, []);
+    // Another group with this name, ignoring case (AECI-2501). The group's own name in
+    // another case is a rename, not a duplicate.
+    if (hasDuplicateStackGroupLabel(groups, label, groupId)) throw stackGroupDuplicateError();
 
     const owned = and(eq(stackGroups.id, groupId), eq(stackGroups.profileId, userId));
     const entry = stackAuditEntry(session, STACK_AUDIT_ACTIONS.groupRenamed);
-    await commit(db, [
-      auditInsertWhere(db, entry, { from: stackGroups, where: owned }),
-      db.update(stackGroups).set({ label }).where(owned),
-    ]);
+    try {
+      await db.batch([
+        auditInsertWhere(db, entry, { from: stackGroups, where: owned }),
+        db.update(stackGroups).set({ label }).where(owned),
+        stackGroupDuplicateSentinel(db, userId, label),
+      ]);
+    } catch (error) {
+      // The batch's one sentinel: a racing create or rename took the name.
+      if (isStackLimitAbort(error)) throw stackGroupDuplicateError();
+      throw error;
+    }
     return respond(c, db, await landedAuditEntries(db, [entry]));
   });
 }

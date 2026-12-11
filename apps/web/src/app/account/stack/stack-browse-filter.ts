@@ -24,6 +24,12 @@ export interface StackBrowseRequest {
   readonly facetsPath: string;
   /** `{ group_id }` when one group is chosen, else empty. Never a label (§5). */
   readonly params: Readonly<Record<string, string>>;
+  /**
+   * How many times the products in scope have changed in this tab. Never sent: it only
+   * tells the list and the counts to read again, and keys the Back restore, so a list
+   * read before a change is never shown after it (AECI-2476).
+   */
+  readonly revision: number;
 }
 
 const STACK_LIST_PATH = '/api/account/stack/products';
@@ -72,6 +78,29 @@ export class StackBrowseFilter {
   readonly available = computed(() => this.store.hasStack());
 
   /**
+   * True for a signed-in reader whose list loaded with no listed product: the browse
+   * pages show the one-line prompt in place of the filter (§13, ruling 9). False
+   * signed out, while the tier's switch is off (`off`), during SSR and on a failed read.
+   */
+  readonly emptyPrompt = computed(
+    () => this.store.availability() === 'ready' && this.store.listedProductIds().size === 0,
+  );
+
+  /**
+   * The listed products the reader saved, for the "In your stack" mark on a browse
+   * row, or `null` while the list is not loaded. Shown with the filter on or off.
+   */
+  readonly savedProductIds = computed<ReadonlySet<string> | null>(() =>
+    this.store.availability() === 'ready' ? this.store.listedProductIds() : null,
+  );
+
+  /** The chosen group's own label, for the count line, or `null` for the whole stack. */
+  readonly groupLabel = computed<string | null>(() => {
+    const id = this.groupId();
+    return id === null ? null : (this.scopeOptions().find((o) => o.id === id)?.label ?? null);
+  });
+
+  /**
    * The groups the reader can scope to, in their own order: each with at least one
    * listed product, because a group of only unlisted products matches nothing.
    */
@@ -111,6 +140,27 @@ export class StackBrowseFilter {
     );
   });
 
+  /**
+   * The products in scope, as one string, so a change of contents is a change of value.
+   * A move between groups changes the whole stack's set not at all, so it reads nothing
+   * again. In memory only, and never sent.
+   */
+  private readonly scopeKey = computed(() =>
+    // Ids, not names: a binary order is the right one (`API_CONTRACTS.md` §3.2).
+    [...this.scopeProductIds()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(','),
+  );
+
+  /**
+   * Counts each change of the products in scope in this tab (AECI-2476). The product
+   * page, the stack page and the hero's Undo all change the list through
+   * `MyStackStore`. The filtered list, its total and the sidebar counts were read for the
+   * old list, so a change must read them again, on this page or on a Back to it.
+   */
+  private readonly revision = linkedSignal<string, number>({
+    source: this.scopeKey,
+    computation: (_key, previous) => (previous === undefined ? 0 : previous.value + 1),
+  });
+
   /** The stack endpoints while the filter is on, else `null` (the public API). */
   readonly request = computed<StackBrowseRequest | null>(() => {
     if (!this.active()) return null;
@@ -120,6 +170,7 @@ export class StackBrowseFilter {
       listPath: STACK_LIST_PATH,
       facetsPath: STACK_FACETS_PATH,
       params,
+      revision: this.revision(),
     };
   });
 

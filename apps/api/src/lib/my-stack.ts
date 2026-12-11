@@ -25,6 +25,7 @@ import {
   type MyStackResponse,
   type StackAuditAction,
   type StackLimitKind,
+  sameStackGroupLabel,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
 import { and, asc, eq, isNull, sql, type Column, type SQL } from 'drizzle-orm';
@@ -32,7 +33,7 @@ import type { MiddlewareHandler } from 'hono';
 import { ZodError } from 'zod';
 
 import type { Db } from '../db/client';
-import { products, profiles, stackGroups, stackItems } from '../db/schema';
+import { productVendors, products, profiles, stackGroups, stackItems, vendors } from '../db/schema';
 import type { Env } from '../env';
 import { ApiError } from '../errors';
 import type { BatchStmt } from './audit';
@@ -91,10 +92,24 @@ export const STACK_LIMITS: MyStackResponse['limits'] = {
 };
 
 /**
+ * The company name of a saved product's primary vendor (AECI-2501), as a correlated
+ * scalar subquery on the outer `products` row. The pick is the product list card's
+ * (`pickPrimaryVendorRow`): an `is_primary` link first, then the lowest vendor id so a
+ * product with two non-primary links always names the same one. A hidden company is
+ * never named. Raw aliases inside, so Drizzle cannot re-alias the outer column.
+ */
+function stackVendorNameSql() {
+  return sql<string | null>`(SELECT v."company_name" FROM ${productVendors} pv
+    JOIN ${vendors} v ON v."id" = pv."vendor_id"
+    WHERE pv."product_id" = ${products.id} AND v."hidden_at" IS NULL
+    ORDER BY pv."is_primary" DESC, v."id" ASC LIMIT 1)`;
+}
+
+/**
  * The owner's whole list, in one batch of three reads. Items are in product-name order
  * (`compareText`, never a bare sort), then item id. Groups are in `position` order, then
- * id. An unlisted product keeps its name but loses its slug and logo, so the page gives
- * it no link.
+ * id. An unlisted product keeps its name but loses its slug, logo and vendor name, so
+ * the page gives it no link.
  */
 export async function readMyStack(db: Db, profileId: string): Promise<MyStackResponse> {
   const [itemRows, groupRows, profileRows] = await db.batch([
@@ -109,6 +124,7 @@ export async function readMyStack(db: Db, profileId: string): Promise<MyStackRes
         slug: products.slug,
         logoUrl: products.logoUrl,
         listed: sql<number>`CASE WHEN ${stackListedOn(products)} THEN 1 ELSE 0 END`,
+        vendorName: stackVendorNameSql().as('vendor_name'),
       })
       .from(stackItems)
       .innerJoin(products, eq(products.id, stackItems.productId))
@@ -139,6 +155,7 @@ export async function readMyStack(db: Db, profileId: string): Promise<MyStackRes
           name: row.name,
           slug: listed ? row.slug : null,
           logo_url: listed ? row.logoUrl : null,
+          vendor_name: listed ? (row.vendorName ?? null) : null,
           listed,
         },
       };
@@ -210,6 +227,7 @@ export function stackAuditEntry(
 // ─── The caps ──────────────────────────────────────────────────────────────────
 
 const STACK_LIMIT_TOKEN = 'stack-limit';
+const STACK_GROUP_DUPLICATE_TOKEN = 'stack-group-duplicate';
 
 /**
  * A batch statement that aborts the batch when the account holds more than its cap.
@@ -229,18 +247,75 @@ export function stackLimitSentinel(db: Db, profileId: string, kind: StackLimitKi
     .from(ONE_ROW);
 }
 
-/** True for the error {@link stackLimitSentinel} raises, in D1 or SQLite. No other
- *  statement in a stack batch calls `json()`, so the match is unambiguous. */
+/** True for the error {@link stackLimitSentinel} or
+ *  {@link stackGroupDuplicateSentinel} raises, in D1 or SQLite. Both raise "malformed
+ *  JSON". A batch that holds both re-reads to know which fired. */
 export function isStackLimitAbort(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (current && !seen.has(current)) {
     seen.add(current);
     const text = String((current as { message?: unknown }).message ?? current);
-    if (/malformed JSON/i.test(text) || text.includes(STACK_LIMIT_TOKEN)) return true;
+    if (
+      /malformed JSON/i.test(text) ||
+      text.includes(STACK_LIMIT_TOKEN) ||
+      text.includes(STACK_GROUP_DUPLICATE_TOKEN)
+    ) {
+      return true;
+    }
     current = (current as { cause?: unknown }).cause;
   }
   return false;
+}
+
+// ─── Duplicate group labels (AECI-2501) ───────────────────────────────────────
+
+/**
+ * A batch statement that aborts a group create or rename when the account then holds
+ * two groups whose labels match ignoring case. Placed after the write, like
+ * {@link stackLimitSentinel}, so two racing creates of "Field tools" cannot both land:
+ * the second batch sees both rows and rolls back. `COLLATE NOCASE` folds ASCII case,
+ * the repo's SQL rule. The route's read before the batch applies the full rule
+ * (`sameStackGroupLabel`). It raises the same "malformed JSON" as the cap sentinel, so
+ * `isStackLimitAbort` matches both, and a create re-reads after an abort to tell the
+ * two apart.
+ */
+export function stackGroupDuplicateSentinel(db: Db, profileId: string, label: string): BatchStmt {
+  return db
+    .select({
+      guard: sql`CASE WHEN (SELECT count(*) FROM ${stackGroups} WHERE ${stackGroups.profileId} = ${profileId} AND ${stackGroups.label} = ${label} COLLATE NOCASE) > 1 THEN json(${STACK_GROUP_DUPLICATE_TOKEN}) END`,
+    })
+    .from(ONE_ROW);
+}
+
+/** True when one of `groups`, other than `exceptId`, already has this label. */
+export function hasDuplicateStackGroupLabel(
+  groups: readonly { id: string; label: string }[],
+  label: string,
+  exceptId?: string,
+): boolean {
+  return groups.some((g) => g.id !== exceptId && sameStackGroupLabel(g.label, label));
+}
+
+/** The caller's groups, id and label only, for the duplicate check. */
+export async function readStackGroupLabels(
+  db: Db,
+  profileId: string,
+): Promise<{ id: string; label: string }[]> {
+  return db
+    .select({ id: stackGroups.id, label: stackGroups.label })
+    .from(stackGroups)
+    .where(eq(stackGroups.profileId, profileId));
+}
+
+/** The `409 STACK_GROUP_DUPLICATE`. It carries no label (§5). */
+export function stackGroupDuplicateError(): ApiError {
+  return new ApiError(
+    409,
+    ApiErrorCode.STACK_GROUP_DUPLICATE,
+    'You already have a group with that name',
+    { field: 'label' },
+  );
 }
 
 /** The `422 STACK_LIMIT` for one cap. */

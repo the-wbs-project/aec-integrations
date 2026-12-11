@@ -1,10 +1,12 @@
 /**
  * AECI-2218 — My stack on the web (`docs/MY_STACK_SPEC.md` §4.5, §6, §16 A).
  *
- * 1. **The cached product page does not change.** "Add to my stack" and its notice
- *    mount after hydration only. These read the raw SSR HTML (`request.get`, no JS),
- *    which is what the edge caches, and compare the hero for a signed-out reader, a
- *    session-shaped cookie and, when one can be minted, a real session.
+ * 1. **The cached product page does not change.** The server renders one neutral "Add
+ *    to my stack" sign-in link for every visitor (AECI-2508); the toggle, its status row
+ *    and the notice mount after hydration only. These read the raw SSR HTML
+ *    (`request.get`, no JS), which is what the edge caches, and compare the hero
+ *    for a signed-out reader, a session-shaped cookie and, when one can be minted, a real
+ *    session.
  * 2. **`/account/stack` is private.** A signed-out visitor is sent to sign in and the
  *    answer is `private, no-store`.
  * 3. **axe** on `/account/stack` and on the product hero with the button, for a real
@@ -19,9 +21,14 @@ import { request as playwrightRequest } from '@playwright/test';
 import { mintSessionCookies } from './auth-session';
 import { E2E_BASE_URL as BASE_URL } from './base-url';
 import { expect, test } from './fixtures';
+import { untilHydrated } from './hydration';
 
 const PRODUCT_SLUG = 'fixture-procore';
 const PRODUCT_PATH = `/products/${PRODUCT_SLUG}`;
+
+// Several tests write to the one signed-in reader's stack. Run the file in order, so a
+// local `fullyParallel` run never races two of them.
+test.describe.configure({ mode: 'default' });
 
 let productSeeded = false;
 let sessionCookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
@@ -45,12 +52,29 @@ function heroActionsRegion(html: string): string {
   return html.slice(start, end);
 }
 
+/** `fixture-procore`'s id in `apps/api/seed/phase2-fixtures.sql`. */
+const PRODUCT_ID = '00000000-0000-4000-8000-000000000062';
+
+/** A write needs a same-origin `Origin` header, as the browser sends one. */
+const WRITE_HEADERS = { origin: BASE_URL };
+
+/** Empty the signed-in reader's stack, then save `fixture-procore` into Ungrouped. */
+async function resetStack(page: import('@playwright/test').Page): Promise<void> {
+  const del = await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+  expect(del.ok()).toBe(true);
+  const add = await page.request.post('/api/account/stack/items', {
+    headers: WRITE_HEADERS,
+    data: { product_id: PRODUCT_ID, group_id: null },
+  });
+  expect(add.ok()).toBe(true);
+}
+
 function cookieHeader(cookies: { name: string; value: string }[]): string {
   return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
 }
 
-test.describe('My stack — the cached product page is the same for every reader (AECI-2218)', () => {
-  test('SSR HTML holds no My stack element or text, signed in or out', async ({ request }) => {
+test.describe('My stack — the cached product page is the same for every reader (AECI-2508)', () => {
+  test('SSR HTML is the neutral sign-in link only, signed in or out', async ({ request }) => {
     test.skip(!productSeeded, 'fixture-procore not seeded');
 
     const anonymous = await (await request.get(PRODUCT_PATH, { maxRedirects: 0 })).text();
@@ -70,13 +94,33 @@ test.describe('My stack — the cached product page is the same for every reader
     }
 
     for (const html of renders) {
-      expect(html).not.toContain('aec-stack-save-button');
+      // MY_STACK_ENABLED is "true" on local dev and staging, where this runs.
+      expect(html).toContain('data-testid="stack-save-sign-in"');
+      expect(html).toContain('/auth/login?return=%2Fproducts%2Ffixture-procore');
+      expect(html).not.toContain('data-testid="stack-save-button"');
+      expect(html).not.toContain('aec-stack-save-status');
       expect(html).not.toContain('aec-stack-notice');
-      expect(html).not.toContain('Add to my stack');
-      expect(html).not.toContain('In your stack');
+      expect(html).not.toContain('In my stack');
     }
     const region = heroActionsRegion(anonymous);
     for (const html of renders.slice(1)) expect(heroActionsRegion(html)).toBe(region);
+  });
+});
+
+test.describe('My stack — signed out, the button goes to sign-in (AECI-2508)', () => {
+  test('a press records the intent for this product and opens sign-in', async ({ page }) => {
+    test.skip(!productSeeded, 'fixture-procore not seeded');
+    await page.goto(PRODUCT_PATH);
+    const link = page.getByTestId('stack-save-sign-in');
+    await expect(link).toHaveText('Add to my stack');
+    // Before hydration the server's link is a plain link: it goes to sign-in and records
+    // nothing, as with no script (§6). The intent is the hydrated link's job, so press
+    // that one. Pressed earlier, as CI's fast runner did, the read below found null.
+    await untilHydrated(link);
+    await link.click();
+    await expect(page).toHaveURL(/\/auth\/login\?return=%2Fproducts%2Ffixture-procore$/);
+    const intent = await page.evaluate(() => localStorage.getItem('aeci.myStack.saveIntent'));
+    expect(JSON.parse(intent ?? 'null')).toEqual({ productId: PRODUCT_ID, at: expect.any(Number) });
   });
 });
 
@@ -110,12 +154,32 @@ test.describe('My stack — signed in, axe (AECI-2218)', () => {
     expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 
+  test('/account/stack with an open dialog has no serious or critical axe violation', async ({
+    page,
+  }) => {
+    test.skip(!productSeeded, 'fixture-procore not seeded');
+    await resetStack(page);
+    await page.goto('/account/stack');
+    await expect(page.getByTestId('stack-live')).toContainText('Your stack has loaded.');
+    await page.getByTestId('stack-delete-trigger').click();
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    const results = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .exclude('aec-site-header')
+      .analyze();
+    const blocking = results.violations.filter(
+      (v) => v.impact === 'serious' || v.impact === 'critical',
+    );
+    expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
+
   test('the product hero with "Add to my stack" has no serious or critical axe violation', async ({
     page,
   }) => {
     test.skip(!productSeeded, 'fixture-procore not seeded');
     await page.goto(PRODUCT_PATH);
-    await expect(page.getByTestId('stack-save')).toBeVisible();
+    await expect(page.getByTestId('stack-save-button')).toBeVisible();
+    await expect(page.getByTestId('stack-save-status-row')).toBeVisible();
     const results = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .include('aec-product-hero')
@@ -124,5 +188,67 @@ test.describe('My stack — signed in, axe (AECI-2218)', () => {
       (v) => v.impact === 'serious' || v.impact === 'critical',
     );
     expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
+});
+
+test.describe('My stack — the stack page flows (AECI-2507, mock-ups 3b to 3i)', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  test.beforeEach(async ({ context }) => {
+    test.skip(!sessionCookies, 'No minted Supabase session — see docs/environments.md.');
+    test.skip(!productSeeded, 'fixture-procore not seeded');
+    await context.addCookies(sessionCookies!);
+  });
+
+  test.afterEach(async ({ page }) => {
+    if (sessionCookies) {
+      await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+    }
+  });
+
+  test('new group, move with the row menu, remove, then undo', async ({ page }) => {
+    await resetStack(page);
+    await page.goto('/account/stack');
+    await expect(page.getByTestId('stack-live')).toContainText('Your stack has loaded.');
+
+    // No group yet: no "Ungrouped" heading, and the row menu holds Remove only.
+    await expect(page.getByRole('heading', { name: 'Ungrouped' })).toHaveCount(0);
+
+    // "New group" opens the inline input with the neutral placeholder.
+    await page.getByTestId('stack-new-group').click();
+    const name = page.locator('#stack-new-group');
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAttribute('placeholder', 'Preconstruction');
+    await name.fill('Field tools');
+    await name.press('Enter');
+    await expect(page.getByTestId('stack-status')).toContainText('Added the group Field tools.');
+    await expect(page.getByRole('heading', { name: 'Ungrouped' })).toBeVisible();
+
+    // A duplicate name, ignoring case, is refused on the page.
+    await page.getByTestId('stack-new-group').click();
+    await page.locator('#stack-new-group').fill('field TOOLS');
+    await page.locator('#stack-new-group').press('Enter');
+    await expect(page.getByTestId('stack-group-error')).toHaveText(
+      'You already have a group called Field tools.',
+    );
+    await page.locator('#stack-new-group').press('Escape');
+
+    // Move with the row menu: the row confirms, and focus follows it.
+    await page.getByRole('button', { name: 'Actions for Fixture Procore' }).click();
+    await page.getByRole('button', { name: 'Move to Field tools' }).click();
+    await expect(page.getByTestId('stack-item-moved')).toContainText('Moved to Field tools.');
+    await expect(page.getByTestId('stack-item-link')).toBeFocused();
+
+    // Remove turns the row into an undo line in place. Undo puts it back in the group.
+    await page.getByRole('button', { name: 'Actions for Fixture Procore' }).click();
+    await page.getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByTestId('stack-undo-line')).toContainText('Removed Fixture Procore.');
+    await expect(page.getByTestId('stack-undo')).toBeFocused();
+    await page.getByTestId('stack-undo').click();
+    await expect(page.getByTestId('stack-status')).toContainText(
+      'Fixture Procore is back in your stack.',
+    );
+    const group = page.getByTestId('stack-group').filter({ hasText: 'Field tools' });
+    await expect(group.getByTestId('stack-item')).toHaveCount(1);
   });
 });

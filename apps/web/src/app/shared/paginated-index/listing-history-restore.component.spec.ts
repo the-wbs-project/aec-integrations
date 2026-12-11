@@ -1,7 +1,7 @@
 import { Location } from '@angular/common';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, PLATFORM_ID } from '@angular/core';
+import { Component, PLATFORM_ID, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideLocationMocks } from '@angular/common/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -46,6 +46,33 @@ class ListHost {
   });
 }
 
+/**
+ * The version the override's endpoint answers from, as "Works with my stack" passes the
+ * reader's stack revision (AECI-2476). Module state, so a page that is not mounted can
+ * change it, as the product page changes the stack.
+ */
+const overrideRevision = signal(0);
+
+/** A listing on an override endpoint whose answer can change with the same params. */
+@Component({
+  template: `@for (row of idx.items(); track row.id) {
+    <span class="row">{{ row.id }}</span>
+  }`,
+})
+class OverrideHost {
+  readonly idx: PaginatedIndex<Resp> = createPaginatedIndex<Resp>({
+    apiPath: '/api/test',
+    validSorts: new Set(['created', 'name']),
+    defaultSort: 'created',
+    mode: 'append',
+    requestOverride: () => ({
+      apiPath: '/api/test-mine',
+      params: {},
+      revision: overrideRevision(),
+    }),
+  });
+}
+
 @Component({ template: `<p>detail</p>` })
 class DetailHost {}
 
@@ -58,6 +85,7 @@ async function setup() {
       provideRouter([
         { path: 'list', component: ListHost },
         { path: 'other-list', component: ListHost },
+        { path: 'mine', component: OverrideHost },
         { path: 'detail', component: DetailHost },
       ]),
     ],
@@ -71,7 +99,8 @@ async function setup() {
     [...(harness.routeNativeElement?.querySelectorAll('.row') ?? [])].map(
       (n) => n.textContent ?? '',
     );
-  const host = (): ListHost => harness.routeDebugElement!.componentInstance as ListHost;
+  const host = (): ListHost | OverrideHost =>
+    harness.routeDebugElement!.componentInstance as ListHost | OverrideHost;
   return { harness, httpMock, location, rows, host };
 }
 
@@ -653,6 +682,77 @@ describe('createPaginatedIndex first page follows ?page= on every navigation (AE
     await settle();
     env.harness.detectChanges();
     expect(env.rows()).toEqual(['s1']);
+    env.httpMock.verify();
+  });
+});
+
+// AECI-2476: "Works with my stack" lists what matches the reader's stack, so the same
+// params answer differently once the stack changes. The override's revision says so.
+describe('createPaginatedIndex override revision (AECI-2476)', () => {
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    overrideRevision.set(0);
+  });
+
+  /** Open `/mine` fresh, load two pages, then leave for the detail page. */
+  async function browseMineThenLeave(env: Env) {
+    await env.harness.navigateByUrl('/mine');
+    env.httpMock.expectOne((r) => r.url === '/api/test-mine').flush(page(1));
+    await settle();
+    env.harness.detectChanges();
+    env.host().idx.loadMore();
+    env.harness.detectChanges();
+    env.httpMock.expectOne((r) => r.url === '/api/test-mine').flush(page(2));
+    await settle();
+    env.harness.detectChanges();
+    await env.harness.navigateByUrl('/detail');
+  }
+
+  it('a new revision on the page reads page 1 again, as a filter change does', async () => {
+    const env = await setup();
+    await browseMineThenLeave(env);
+    await back(env);
+    expect(env.rows()).toEqual(['p1', 'p2']);
+
+    overrideRevision.set(1);
+    await settle();
+    env.harness.detectChanges();
+    const req = env.httpMock.expectOne((r) => r.url === '/api/test-mine');
+    expect(req.request.params.get('page')).toBe('1');
+    // The revision is never sent.
+    expect(req.request.params.keys()).not.toContain('revision');
+    expect(req.request.urlWithParams).not.toContain('#');
+    req.flush(page(1, 'new'));
+    await settle();
+    env.harness.detectChanges();
+    expect(env.rows()).toEqual(['new1']);
+    env.httpMock.verify();
+  });
+
+  it('a Back after the revision changed elsewhere fetches, never the stale rows', async () => {
+    const env = await setup();
+    await browseMineThenLeave(env);
+    // On the detail page the reader changes what the endpoint answers from.
+    overrideRevision.set(1);
+
+    await back(env);
+    expect(env.location.path()).toBe('/mine');
+    expect(env.rows()).not.toContain('p2');
+    env.httpMock
+      .expectOne((r) => r.url === '/api/test-mine' && r.params.get('page') === '1')
+      .flush(page(1, 'new'));
+    await settle();
+    env.harness.detectChanges();
+    expect(env.rows()).toEqual(['new1']);
+    env.httpMock.verify();
+  });
+
+  it('a Back with the revision unchanged still restores with no request', async () => {
+    const env = await setup();
+    await browseMineThenLeave(env);
+    await back(env);
+    expect(env.rows()).toEqual(['p1', 'p2']);
+    env.httpMock.expectNone((r) => r.url === '/api/test-mine');
     env.httpMock.verify();
   });
 });

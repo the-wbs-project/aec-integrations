@@ -27,6 +27,7 @@ import { settle } from '../../core/testing/index-page.harness';
 import { ProductsIndex } from '../../products/products-index';
 import { StackBrowseFilter } from './stack-browse-filter';
 import { MY_STACK_ON } from './my-stack-flag';
+import { MyStackStore } from './my-stack-store';
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -120,7 +121,7 @@ interface Setup {
 }
 
 async function mount(
-  opts: { signedIn?: boolean; stack?: MyStackResponse | 'off' } = {},
+  opts: { signedIn?: boolean; stack?: MyStackResponse | 'off'; url?: string } = {},
 ): Promise<Setup> {
   const analytics = { stackFilterChanged: vi.fn(), stackItemAdded: vi.fn() };
   TestBed.configureTestingModule({
@@ -144,8 +145,9 @@ async function mount(
     ],
   });
   const http = TestBed.inject(HttpTestingController);
-  await TestBed.inject(Router).navigateByUrl('/products');
+  await TestBed.inject(Router).navigateByUrl(opts.url ?? '/products');
   const fixture = TestBed.createComponent(ProductsIndex);
+  document.body.appendChild(fixture.nativeElement as HTMLElement);
   fixture.detectChanges();
 
   // The server-rendered list: the public endpoint, whoever is reading.
@@ -207,8 +209,19 @@ const matchLists = (root: HTMLElement) =>
     (el.textContent ?? '').replace(/\s+/g, ' ').trim(),
   );
 
+const prompts = (root: HTMLElement) => ({
+  panel: root.querySelector('[data-testid="stack-browse-prompt"]'),
+  lead: root.querySelector('[data-testid="stack-empty-prompt"]'),
+});
+
+const byTestId = (root: HTMLElement, id: string) =>
+  root.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+const textOf = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
 beforeEach(() => {
   TestBed.resetTestingModule();
+  document.body.innerHTML = '';
 });
 
 describe('Works with my stack: hidden', () => {
@@ -216,6 +229,10 @@ describe('Works with my stack: hidden', () => {
     const s = await mount({ signedIn: false });
     expect(control(s.root)).toBeNull();
     expect(matchLists(s.root)).toEqual([]);
+    // AECI-2509: no empty-stack prompt, no mark and no count either.
+    expect(prompts(s.root)).toEqual({ panel: null, lead: null });
+    expect(byTestId(s.root, 'stack-saved-mark')).toBeNull();
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('');
     s.http.expectNone('/api/account/stack/matches');
     verify(s);
   });
@@ -224,6 +241,7 @@ describe('Works with my stack: hidden', () => {
     const s = await mount({ stack: 'off' });
     expect(control(s.root)).toBeNull();
     expect(matchLists(s.root)).toEqual([]);
+    expect(prompts(s.root)).toEqual({ panel: null, lead: null });
     s.http.expectNone((r) => r.url.startsWith('/api/account/stack/'));
     verify(s);
   });
@@ -245,6 +263,23 @@ describe('Works with my stack: empty stack', () => {
     }));
     const s = await mount({ stack: stack(unlisted) });
     expect(control(s.root)).toBeNull();
+    expect(prompts(s.root).panel).not.toBeNull();
+    verify(s);
+  });
+
+  it('shows the one-line prompt in the panel and above the list, linking to the stack page', async () => {
+    const s = await mount({ stack: stack([]) });
+    const { panel, lead } = prompts(s.root);
+    const line = 'Save the software you use to see what works with it.';
+    // AECI-2509, ruling 9: the panel's copy is for a wide screen (its host hides
+    // below md), the lead's for a phone (it hides from md up), outside the drawer.
+    expect(textOf(panel?.querySelector('a') ?? null)).toBe(line);
+    expect(panel?.querySelector('a')?.getAttribute('href')).toBe('/account/stack');
+    expect(panel?.closest('aec-stack-browse-filter')?.className).toContain('hidden md:block');
+    expect(textOf(lead)).toBe(line);
+    expect(lead?.getAttribute('href')).toBe('/account/stack');
+    expect(lead?.closest('aec-stack-browse-lead')?.className).toContain('md:hidden');
+    expect(lead?.closest('#aec-facet-panel')).toBeNull();
     verify(s);
   });
 });
@@ -257,13 +292,20 @@ describe('Works with my stack: the whole stack', () => {
     flushMatches(s);
     await refresh(s);
 
+    // AECI-2509: closed, the names only. The labels show once expanded.
     const lists = matchLists(s.root);
-    expect(lists[0]).toContain('Works with 2 products in your stack');
-    expect(lists[0]).toContain('Stack One');
-    expect(lists[0]).toContain('Confirmed by both companies');
+    expect(lists[0]).toBe('Works with 2 products in your stack Stack One and Stack Two Details');
+    expect(lists[1]).toBe('Works with 1 product in your stack Stack Two Details');
+
+    s.root.querySelector<HTMLButtonElement>('[data-testid="stack-match-toggle"]')!.click();
+    await refresh(s);
+    const open = matchLists(s.root)[0];
+    expect(open).toContain('Confirmed by both companies');
     // No flow to agree on reads as AECi's own listing.
-    expect(lists[0]).toContain('Listed by AEC Integrations');
-    expect(lists[1]).toContain('Works with 1 product in your stack');
+    expect(open).toContain('Listed by AEC Integrations');
+    expect(open).toContain('Show fewer');
+    // Expanding sends nothing anywhere.
+    expect(s.analytics.stackFilterChanged).not.toHaveBeenCalled();
     verify(s);
   });
 
@@ -286,6 +328,11 @@ describe('Works with my stack: the whole stack', () => {
 
     expect(toggle(s.root)?.checked).toBe(true);
     expect(matchLists(s.root)).toHaveLength(1);
+    // AECI-2509: the count line, from the filtered endpoint's total, and the chip.
+    const count = byTestId(s.root, 'stack-result-count');
+    expect(textOf(count)).toBe('1 product works with your stack');
+    expect(count?.getAttribute('role')).toBe('status');
+    expect(textOf(byTestId(s.root, 'stack-filter-chip'))).toBe('Works with my stack');
     // The filter state never reaches the URL (§15 ruling 7).
     expect(TestBed.inject(Router).url).toBe('/products');
     expect(s.analytics.stackFilterChanged).toHaveBeenCalledWith({
@@ -358,6 +405,8 @@ describe('Works with my stack: one group', () => {
     expect(lists[0]).toContain('Works with 1 product in this group');
     expect(lists[0]).toContain('Stack One');
     expect(lists[0]).not.toContain('Stack Two');
+    // AECI-2509: the count line names the group, on its owner's own screen.
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe(`1 product works with ${LABEL_1}`);
     // The URL holds neither the group nor the filter.
     expect(TestBed.inject(Router).url).toBe('/products');
 
@@ -391,6 +440,205 @@ describe('Works with my stack: one group', () => {
     expect(lists[0]).toContain('Works with 1 product in this group');
     expect(lists[0]).toContain('Stack Two');
     expect(lists[1]).toContain('Stack Two');
+    verify(s);
+  });
+});
+
+describe('AECI-2509: the rebuilt browse parts', () => {
+  /** Turn the filter on and answer the stack list with `list`. */
+  async function turnOn(s: Setup, list: ProductsListResponse): Promise<void> {
+    toggle(s.root)!.click();
+    await refresh(s);
+    s.http.expectOne((r) => r.url === '/api/account/stack/products').flush(list);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    await refresh(s);
+  }
+
+  const EMPTY: ProductsListResponse = { data: [], page: 1, perPage: 24, total: 0 };
+
+  it('marks a saved product "In your stack", with the filter off', async () => {
+    const saved = stack([
+      ...STACK_ITEMS,
+      {
+        id: 'i3',
+        group_id: null,
+        added_at: '2026-12-01T00:00:00.000Z',
+        product: { id: P_B, name: 'Bravo', slug: 'bravo', logo_url: null, listed: true },
+      },
+    ]);
+    const s = await mount({ stack: saved });
+    flushMatches(s);
+    await refresh(s);
+    const marks = [...s.root.querySelectorAll('[data-testid="stack-saved-mark"]')];
+    expect(marks).toHaveLength(1);
+    expect(textOf(marks[0]!)).toBe('In your stack');
+    expect(textOf(marks[0]!.closest('li'))).toContain('Bravo');
+    verify(s);
+  });
+
+  it('with only the stack filter on, says so and "Show all products" turns it off', async () => {
+    const s = await mount();
+    flushMatches(s);
+    await turnOn(s, EMPTY);
+
+    expect(textOf(byTestId(s.root, 'stack-zero'))).toBe(
+      'No listed product has a recorded integration with your stack yet. Show all products',
+    );
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('');
+
+    byTestId(s.root, 'stack-zero-show-all')!.click();
+    await refresh(s);
+    s.http.expectOne((r) => r.url === '/api/products').flush(LIST);
+    drain(s.http, '/api/products/facets', FACETS);
+    await refresh(s);
+    expect(toggle(s.root)?.checked).toBe(false);
+    expect(byTestId(s.root, 'stack-zero')).toBeNull();
+    verify(s);
+  });
+
+  // AECI-2476 D1: with a group chosen, the zero message names it, as the count line does.
+  it('with a group chosen and nothing matching, names the group', async () => {
+    const s = await mount();
+    flushMatches(s);
+    await turnOn(s, LIST);
+    s.root
+      .querySelectorAll<HTMLInputElement>(
+        '[data-testid="stack-filter-scope"] input[type="radio"]',
+      )[1]!
+      .click();
+    await refresh(s);
+    s.http.expectOne((r) => r.url === '/api/account/stack/products').flush(EMPTY);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    await refresh(s);
+
+    expect(textOf(byTestId(s.root, 'stack-zero'))).toBe(
+      `No listed product has a recorded integration with ${LABEL_1} yet. Show all products`,
+    );
+    verify(s);
+  });
+
+  it('with a group chosen and other filters on, names the group', async () => {
+    const s = await mount({ url: '/products?category_id=cat-1' });
+    flushMatches(s);
+    await turnOn(s, LIST);
+    s.root
+      .querySelectorAll<HTMLInputElement>(
+        '[data-testid="stack-filter-scope"] input[type="radio"]',
+      )[2]!
+      .click();
+    await refresh(s);
+    s.http.expectOne((r) => r.url === '/api/account/stack/products').flush(EMPTY);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    await refresh(s);
+
+    expect(textOf(byTestId(s.root, 'stack-zero'))).toBe(
+      `Nothing that works with ${LABEL_2} matches these filters. Clear the other filters`,
+    );
+    verify(s);
+  });
+
+  it('with other filters on too, "Clear the other filters" clears them and keeps the stack filter', async () => {
+    const s = await mount({ url: '/products?category_id=cat-1&sort=name' });
+    flushMatches(s);
+    await turnOn(s, EMPTY);
+
+    expect(textOf(byTestId(s.root, 'stack-zero'))).toBe(
+      'Nothing that works with your stack matches these filters. Clear the other filters',
+    );
+    byTestId(s.root, 'stack-zero-clear-others')!.click();
+    await refresh(s);
+
+    // The category is gone from the URL, the sort is kept, the filter is still on.
+    expect(TestBed.inject(Router).url).toBe('/products?sort=name');
+    const list = s.http.expectOne((r) => r.url === '/api/account/stack/products');
+    expect(list.request.params.has('category_id')).toBe(false);
+    list.flush(LIST);
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    await refresh(s);
+    expect(toggle(s.root)?.checked).toBe(true);
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('2 products work with your stack');
+    verify(s);
+  });
+
+  it('the chip close button turns the filter off', async () => {
+    const s = await mount();
+    flushMatches(s);
+    await turnOn(s, LIST);
+
+    byTestId(s.root, 'stack-filter-chip-close')!.click();
+    await refresh(s);
+    s.http.expectOne((r) => r.url === '/api/products').flush(LIST);
+    drain(s.http, '/api/products/facets', FACETS);
+    await refresh(s);
+    expect(toggle(s.root)?.checked).toBe(false);
+    expect(byTestId(s.root, 'stack-filter-chip')).toBeNull();
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('');
+    expect(s.analytics.stackFilterChanged).toHaveBeenLastCalledWith({
+      enabled: false,
+      scope: 'stack',
+      item_count: 2,
+      group_count: 2,
+    });
+    verify(s);
+  });
+
+  // AECI-2476 blocker: the stack changed on another surface (the product page's
+  // toggle) while the filter was on. The marks and match lines followed the store,
+  // but the list, its total and the sidebar counts were the old stack's.
+  it('reads the list, the total and the counts again when the stack changes', async () => {
+    const s = await mount();
+    flushMatches(s);
+    await turnOn(s, LIST);
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('2 products work with your stack');
+
+    // The reader removes Stack One elsewhere. The store holds the API's answer.
+    TestBed.inject(MyStackStore).stack.set(stack([STACK_ITEMS[1]!]));
+    await refresh(s);
+    const list = s.http.expectOne((r) => r.url === '/api/account/stack/products');
+    expect(list.request.params.get('page')).toBe('1');
+    list.flush({ ...LIST, data: [LIST.data[1]!], total: 1 });
+    s.http.expectOne((r) => r.url === '/api/account/stack/products/facets').flush(FACETS);
+    s.http.expectOne((r) => r.url === '/api/account/stack/matches').flush(MATCHES);
+    await refresh(s);
+
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('1 product works with your stack');
+    const names = [...s.root.querySelectorAll('aec-product-card h3, aec-product-card a')].map(
+      (el) => textOf(el),
+    );
+    expect(names.join(' ')).not.toContain('Alpha');
+    expect(matchLists(s.root)).toEqual(['Works with 1 product in your stack Stack Two Details']);
+    verify(s);
+  });
+
+  it('reads nothing again when a move leaves the products in scope the same', async () => {
+    const s = await mount();
+    flushMatches(s);
+    await turnOn(s, LIST);
+    // Stack One moves to Ungrouped: the whole stack holds the same products.
+    TestBed.inject(MyStackStore).stack.set(
+      stack([{ ...STACK_ITEMS[0]!, group_id: null }, STACK_ITEMS[1]!]),
+    );
+    await refresh(s);
+    s.http.expectNone((r) => r.url === '/api/account/stack/products');
+    s.http.expectNone((r) => r.url === '/api/account/stack/products/facets');
+    // The match cache starts over with a new list, as before.
+    drain(s.http, '/api/account/stack/matches', MATCHES);
+    verify(s);
+  });
+
+  it('keeps the count line empty until the filtered list answers', async () => {
+    const s = await mount();
+    flushMatches(s);
+    toggle(s.root)!.click();
+    await refresh(s);
+    // The public total (2) is still on hand. It must not read as the stack's.
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('');
+    s.http
+      .expectOne((r) => r.url === '/api/account/stack/products')
+      .flush({ ...LIST, data: [LIST.data[0]!], total: 1 });
+    drain(s.http, '/api/account/stack/products/facets', FACETS);
+    await refresh(s);
+    expect(textOf(byTestId(s.root, 'stack-result-count'))).toBe('1 product works with your stack');
     verify(s);
   });
 });

@@ -1,157 +1,108 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   afterNextRender,
   computed,
+  effect,
   inject,
   input,
-  signal,
+  viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
-import { AuthService } from '../../auth/auth.service';
 import { AecButton } from '../../shared/button/button';
-import { MyStackStore, type StackSaveOutcome } from './my-stack-store';
+import { AecIcon } from '../../shared/icon/icon';
+import { StackSaveState } from './stack-save-state';
 
 /**
  * `aec-stack-save-button`: "Add to my stack" in the product hero's actions (AECI-2218,
- * `docs/MY_STACK_SPEC.md` §4.5, §6).
+ * rebuilt by AECI-2508 to mock-ups 1a, 1c and 1d, `docs/MY_STACK_SPEC.md` §6).
  *
  * ── CACHE NEUTRAL ──────────────────────────────────────────────────────────
- * The product page is edge-cached and keyed by URL only, so its server HTML must be
- * the same for every reader. This follows the `ReviewCta` pattern, one step further:
- * it renders **nothing** until `afterNextRender` (browser only) has found a signed-in
- * reader and a list the API will serve. A signed-out reader, a tier with
- * `MY_STACK_ENABLED` off (`404`) and a failed read all leave it empty. The hero also
- * mounts it only after hydration, so the server HTML does not hold its tag.
+ * The product page is edge-cached and keyed by URL only, so its server HTML must be the
+ * same for every visitor. This follows `ReviewCta`: the server and the first browser
+ * render draw one neutral control, "Add to my stack" as a link to the sign-in page with
+ * a return path to this product. It works with no script, and it reads nothing about the
+ * visitor. After hydration (`afterNextRender`, browser only) `StackSaveState` finds out
+ * who is reading:
  *
- * The host is `display: contents`: empty, it takes no column in the hero's action grid.
+ *  - signed out: the same link. A press records the save intent (`stack-save-intent.ts`)
+ *    before it goes, so the product is saved on the way back;
+ *  - signed in with a list: the toggle. "Add to my stack", or "In my stack" with a check
+ *    (`aria-pressed`). Pressing "In my stack" removes the product from every group;
+ *  - signed in, list off or failed: nothing.
  *
- * ── STATES ─────────────────────────────────────────────────────────────────
- * "Add to my stack" saves into "no group". Once the product is on the list the button
- * gives way to "In your stack" and a "View my stack" link. The first save shows the
- * notice (`aec-stack-notice`, placed by the hero under the actions). The save's
- * outcome is announced through the polite status line, which is in the DOM from the
- * moment the button is.
+ * The hero renders this only while the tier's switch is on (`MY_STACK_ON`), so a tier
+ * with My stack off has no trace of it.
+ *
+ * The status line, Undo and "Add to a group" are `aec-stack-save-status`, under the
+ * actions row. Both read the hero's one `StackSaveState`.
+ *
+ * The host is one item of the hero's actions row, and its control grows to fill it, as
+ * `aec-review-cta` does. With nothing to show (`hidden`) the host is empty and hides
+ * itself, so it takes no slot in the row.
  */
 @Component({
   selector: 'aec-stack-save-button',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AecButton, RouterLink],
-  host: { class: 'contents' },
+  imports: [AecButton, AecIcon, RouterLink],
+  host: { class: 'inline-flex empty:hidden' },
   template: `
-    @if (visible()) {
-      <div class="flex min-w-0 flex-col gap-1" data-testid="stack-save">
-        @if (inStack()) {
-          <span
-            class="inline-flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 text-sm"
-            [class]="onBrand() ? 'text-(--text-on-brand-secondary)' : 'text-(--text-secondary)'"
-          >
-            <span i18n="@@myStack.save.inStack">In your stack</span>
-            <a
-              routerLink="/account/stack"
-              class="font-semibold underline-offset-2"
-              [class]="linkClass()"
-              i18n="@@myStack.save.view"
-              >View my stack</a
-            >
-          </span>
+    @if (state.view() === 'reader') {
+      <button
+        #toggle
+        aecButton
+        type="button"
+        class="grow aria-pressed:bg-(--surface-on-brand-wash-hover)"
+        [variant]="variant()"
+        [attr.aria-pressed]="state.inStack() ? 'true' : 'false'"
+        [attr.aria-busy]="state.busy() ? 'true' : null"
+        (click)="state.toggle()"
+        data-testid="stack-save-button"
+      >
+        @if (state.inStack()) {
+          <aec-icon name="check" decorative [size]="4" />
+          <span i18n="@@myStack.save.inMyStack">In my stack</span>
         } @else {
-          <button
-            aecButton
-            type="button"
-            class="grow"
-            [variant]="variant()"
-            [disabled]="saving()"
-            (click)="save()"
-            data-testid="stack-save-button"
-          >
-            @if (saving()) {
-              <span i18n="@@myStack.save.saving">Saving…</span>
-            } @else {
-              <span i18n="@@myStack.save.add">Add to my stack</span>
-            }
-          </button>
+          <span i18n="@@myStack.save.add">Add to my stack</span>
         }
-        <!-- In the DOM before the first save, so the outcome is announced. Out of the
-             flow while empty, so it adds no gap under the button. -->
-        <p
-          class="text-xs font-semibold"
-          [class]="onBrand() ? 'text-(--text-on-brand)' : 'text-(--text-primary)'"
-          [class.sr-only]="!statusText()"
-          role="status"
-          aria-live="polite"
-          data-testid="stack-save-status"
-        >
-          {{ statusText() }}
-        </p>
-      </div>
+      </button>
+    } @else if (state.view() !== 'hidden') {
+      <!-- Neutral and signed out: a link to sign in, so it works before hydration
+             and with no script. nofollow: crawlers have no reason to follow it. -->
+      <a
+        aecButton
+        class="grow"
+        [variant]="variant()"
+        routerLink="/auth/login"
+        [queryParams]="signInParams()"
+        rel="nofollow"
+        (click)="state.recordIntent(productId())"
+        data-testid="stack-save-sign-in"
+      >
+        <span i18n="@@myStack.save.add">Add to my stack</span>
+      </a>
     }
   `,
 })
 export class StackSaveButton {
-  private readonly auth = inject(AuthService);
-  private readonly store = inject(MyStackStore);
+  protected readonly state = inject(StackSaveState);
 
   /** The product to save. Read only in the browser, after hydration. */
   readonly productId = input.required<string>();
+  /** The product's slug, for the sign-in return path. */
+  readonly slug = input.required<string>();
   /** `on-brand-secondary` in the Forest hero, `secondary` on a white surface. */
   readonly variant = input<'secondary' | 'on-brand-secondary'>('on-brand-secondary');
 
-  protected readonly onBrand = computed(() => this.variant() === 'on-brand-secondary');
+  /** Back to this product after sign-in. The plain path: nothing else rides in it. */
+  protected readonly signInParams = computed(() => ({ return: `/products/${this.slug()}` }));
 
-  protected readonly linkClass = computed(() =>
-    this.onBrand()
-      ? 'text-(--text-on-brand) underline hover:text-(--text-on-brand) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--focus-ring-on-brand)'
-      : 'text-(--accent-primary) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-primary)',
-  );
-
-  /** True once a signed-in reader's list has loaded. */
-  private readonly signedIn = signal(false);
-  protected readonly visible = computed(
-    () => this.signedIn() && this.store.availability() === 'ready',
-  );
-  protected readonly inStack = computed(() => this.store.savedProductIds().has(this.productId()));
-
-  protected readonly saving = signal(false);
-  private readonly outcome = signal<StackSaveOutcome | null>(null);
-
-  protected readonly statusText = computed(() => {
-    switch (this.outcome()) {
-      case 'added':
-        return $localize`:@@myStack.save.added:Saved to your stack.`;
-      case 'limit':
-        return $localize`:@@myStack.save.limit:Your stack is full. Remove a product from it first.`;
-      case 'error':
-        return $localize`:@@myStack.save.failed:Could not save. Try again.`;
-      default:
-        return '';
-    }
-  });
+  private readonly toggleRef = viewChild<ElementRef<HTMLElement>>('toggle');
 
   constructor() {
-    afterNextRender(() => void this.reconcile());
-  }
-
-  private async reconcile(): Promise<void> {
-    if (!this.auth.isConfigured()) return;
-    try {
-      if (!(await this.auth.isSignedIn())) return;
-      this.signedIn.set(true);
-      await this.store.load();
-    } catch {
-      // Any failure leaves the button hidden. Nothing on the page depends on it.
-    }
-  }
-
-  protected async save(): Promise<void> {
-    if (this.saving()) return;
-    this.saving.set(true);
-    this.outcome.set(null);
-    try {
-      this.outcome.set(await this.store.save(this.productId(), 'product_page'));
-    } finally {
-      this.saving.set(false);
-    }
+    effect(() => this.state.registerToggle(this.toggleRef()?.nativeElement ?? null));
+    afterNextRender(() => void this.state.reconcile(this.productId()));
   }
 }
