@@ -30,7 +30,7 @@ import {
   type LegalInForceMaps,
 } from '@aeci/shared';
 import { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../db/client';
 import { legalVersions, profiles } from '../db/schema';
@@ -46,6 +46,15 @@ import {
 } from './legal-acceptance';
 import { loadLegalInForce, loadLegalPublishedLite } from './legal-in-force';
 import { readerTermsInForce } from './reader-legal-acceptance';
+
+// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
+// their own fixture versions, so the shared upcoming maps are emptied here.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
+  LEGAL_POLICY_UPCOMING_VERSIONS: {},
+  LEGAL_READER_UPCOMING_VERSIONS: {},
+}));
 
 const DAY = '2027-03-31';
 const MOMENT = legalEffectiveAtMs(DAY);

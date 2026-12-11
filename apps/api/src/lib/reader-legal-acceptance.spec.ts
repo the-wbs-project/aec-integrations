@@ -30,6 +30,15 @@ import {
   type ReaderPublishedLite,
 } from './reader-legal-acceptance';
 
+// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
+// their own fixture versions, so the shared upcoming maps are emptied here.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
+  LEGAL_POLICY_UPCOMING_VERSIONS: {},
+  LEGAL_READER_UPCOMING_VERSIONS: {},
+}));
+
 const READER = '00000000-0000-4000-8000-000000000001';
 const DAY = '2027-01-15';
 const MOMENT = legalEffectiveAtMs(DAY);

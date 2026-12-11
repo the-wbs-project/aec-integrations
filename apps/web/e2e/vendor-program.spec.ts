@@ -17,17 +17,18 @@ import { expect, test } from './fixtures';
 
 import { waitForHydrationSettle } from './console-capture';
 import { expectNoSidewaysScroll } from './no-sideways-scroll';
+import { expectLegalCappedTtl } from './legal-ttl';
 
 test.describe('/vendor-program — AECI-1283 to 1287', () => {
   test('GET /vendor-program returns 200 with the static-page cache headers + route:index tag', async ({
     request,
   }) => {
+    const sentAt = Date.now();
     const res = await request.get('/vendor-program', { maxRedirects: 0 });
     expect(res.status()).toBe(200);
 
     const cacheControl = res.headers()['cache-control'] ?? '';
-    expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-    expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+    expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
 
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
   });
