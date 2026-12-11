@@ -63,6 +63,26 @@
  * why those functions build the query with Angular's own `HttpParams` — so the
  * encoding cannot drift from what `HttpRequest.urlWithParams` produces.
  *
+ * ─── In the browser too (AECI-2504) ─────────────────────────────────────────
+ *
+ * A client navigation used to skip the prefetch and let the component fetch. The
+ * route then activated with no rows: `/products` rendered a 1,028px `<main>` and
+ * grew to 2,763px about 0.4s later, pushing the mailing-list band out of view.
+ * Chrome scored 0.22, and on a slow connection that growth lands more than 500ms
+ * after the click, so it counts toward field CLS (AECI-2469).
+ *
+ * In the browser the resolver now fetches page 1 with `HttpClient` and stores it
+ * under the same key. The component's first render reads it as its seed
+ * (`readSeed` in `paginated-index-controller.ts`), so the route swaps in at full
+ * height, as the detail pages do. `serverApiInterceptor` then answers the
+ * component's request from `TransferState` and removes the entry, so there is
+ * still one request. A navigation superseded while it waits stores nothing, since
+ * no render would spend the entry. Two cases skip the fetch:
+ *
+ *   - The entry is already there: hydration of a server-rendered page.
+ *   - Back and Forward (`popstate`): the listing history store restores the rows
+ *     the reader left (AECI-1900). A page stored then would never be spent.
+ *
  * ─── Deliberately page 1 only ───────────────────────────────────────────────
  *
  * `mode: 'append'` listings load pages 2..N client-side as the reader scrolls,
@@ -73,8 +93,10 @@
  */
 
 import { isPlatformServer } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
 import { PLATFORM_ID, REQUEST_CONTEXT, TransferState, inject, makeStateKey } from '@angular/core';
-import type { ParamMap, ResolveFn } from '@angular/router';
+import { type ParamMap, type ResolveFn, Router } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 
 import type { AeciRequestContext } from '../../../server/request-context';
 
@@ -99,9 +121,23 @@ export function createPaginatedIndexResolver(
   config: PaginatedIndexRequestConfig,
 ): ResolveFn<boolean> {
   return async (route) => {
-    // Client navigations already have a working relative URL; there is nothing to
-    // prefetch and the component's own `httpResource` is the right fetcher.
-    if (!isPlatformServer(inject(PLATFORM_ID))) return true;
+    if (!isPlatformServer(inject(PLATFORM_ID))) {
+      // AECI-2504: see "In the browser too" above.
+      const router = inject(Router);
+      const navigation = router.currentNavigation();
+      if (navigation?.trigger === 'popstate') return true;
+      const transferState = inject(TransferState);
+      const hit = await fetchIndexPageInBrowser(
+        inject(HttpClient),
+        transferState,
+        config,
+        route.queryParamMap,
+      );
+      // A superseded navigation never renders this listing, so nothing would spend
+      // the entry, and a later visit would be seeded with this older page.
+      if (router.currentNavigation() === navigation) storeIndexPage(transferState, hit);
+      return true;
+    }
 
     const ctx = inject(REQUEST_CONTEXT) as AeciRequestContext | null;
     if (!ctx) return true;
@@ -126,6 +162,33 @@ export async function prefetchIndexPage(
   qp: ParamMap,
 ): Promise<void> {
   storeIndexPage(transferState, await fetchIndexPage(ctx, config, qp));
+}
+
+/**
+ * The browser prefetch (AECI-2504), without the store. `null` when the request
+ * line is already stored, which is hydration of a server-rendered page. Fails open
+ * like the server path: `null` on any error, so nothing is stored and the
+ * component fetches and shows its own error state, as it did before.
+ *
+ * The caller stores the hit only while its navigation is still current. The
+ * taxonomy browse grid also waits for the term to exist, as its server path does.
+ */
+export async function fetchIndexPageInBrowser(
+  http: HttpClient,
+  transferState: TransferState,
+  config: PaginatedIndexRequestConfig,
+  qp: ParamMap,
+): Promise<IndexPageHit | null> {
+  try {
+    const params = buildIndexParams(config, qp, { page: parseIndexPage(qp.get('page')) });
+    const requestLine = indexRequestLine(config, params);
+    if (transferState.hasKey(makeStateKey<unknown>(apiStateKey(requestLine)))) return null;
+    const body = await firstValueFrom(http.get<unknown>(requestLine));
+    return { requestLine, body };
+  } catch {
+    // Fails open: see above.
+    return null;
+  }
 }
 
 /** One fetched listing page, keyed by the request line the client will ask for. */

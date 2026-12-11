@@ -23,6 +23,11 @@
  *      byte-identical between server and client so the client doesn't re-fetch on
  *      hydration") and never had.
  *
+ * A third case since AECI-2504: **on a client navigation** to a listing, the
+ * resolver fetches page 1 with `HttpClient` and stores it here before the route
+ * activates. This interceptor then answers the component's request from it, so
+ * the navigation still makes one request and the page renders at full height.
+ *
  * ─── Why not just call the binding from here ────────────────────────────────
  *
  * That was the first attempt and it was abandoned. `httpResource` fires from an

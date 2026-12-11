@@ -55,6 +55,7 @@ import { isPublishedTrade } from '@aeci/shared/api/trade-publish';
 
 import {
   fetchIndexPage,
+  fetchIndexPageInBrowser,
   storeIndexPage,
   type IndexPageHit,
 } from '../shared/paginated-index/paginated-index.resolver';
@@ -195,12 +196,29 @@ function createTaxonomyBrowseResolver(kind: TaxonomyKind): ResolveFn<TaxonomyTer
       const http = inject(HttpClient);
       const router = inject(Router, { optional: true });
       const hydrated = transferState.hasKey(stateKey);
-      const term = hydrated
-        ? transferState.get(stateKey, null)
-        : await httpGetOrNull<TaxonomyTermDetail>(
-            http,
-            `/api/${segment}/${encodeURIComponent(slug)}`,
-          );
+      // AECI-2504: on a client navigation the grid's first page is fetched with the
+      // term, so the page swaps in at full height instead of growing when the grid
+      // arrives. Skipped on hydration (the server stored it) and on Back or Forward,
+      // where the listing history store restores the rows (AECI-1900). Stored below
+      // only once the term exists, as on the server.
+      const navigation = router?.currentNavigation() ?? null;
+      const traversal = navigation?.trigger === 'popstate';
+      const [term, gridPage] = await Promise.all([
+        hydrated
+          ? Promise.resolve(transferState.get(stateKey, null))
+          : httpGetOrNull<TaxonomyTermDetail>(http, `/api/${segment}/${encodeURIComponent(slug)}`),
+        hydrated || traversal
+          ? Promise.resolve(null)
+          : fetchIndexPageInBrowser(
+              http,
+              transferState,
+              taxonomyBrowseIndexRequest(
+                () => kind,
+                () => slug,
+              ),
+              route.queryParamMap,
+            ),
+      ]);
 
       // AECI-979: the client half of the retired-slug redirect, the same shape as
       // `createDetailResolver`'s. A SPA navigation has no HTTP status, so the 301's
@@ -219,8 +237,13 @@ function createTaxonomyBrowseResolver(kind: TaxonomyKind): ResolveFn<TaxonomyTer
         }
       }
 
-      if (term) applyBrowseMeta(meta, kind, term, canonical);
-      else meta.setNotFoundMeta({ kind, slug, canonical });
+      if (term) {
+        applyBrowseMeta(meta, kind, term, canonical);
+        // Not once superseded: no render would spend it (see `fetchIndexPageInBrowser`).
+        if ((router?.currentNavigation() ?? null) === navigation) {
+          storeIndexPage(transferState, gridPage);
+        }
+      } else meta.setNotFoundMeta({ kind, slug, canonical });
       return term;
     }
 
