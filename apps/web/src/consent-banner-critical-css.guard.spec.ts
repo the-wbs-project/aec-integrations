@@ -18,9 +18,10 @@ const button = readFileSync(resolve(here, 'app/shared/button/button.ts'), 'utf8'
 /** `buttonClass(variant)` with default size, rebuilt from the recipe's source strings. */
 function buttonClass(variant: 'primary' | 'secondary'): string {
   const base = button.match(/const BUTTON_BASE =\s*'([^']+)'/)![1];
+  const press = button.match(/const BUTTON_PRESS =\s*'([^']+)'/)![1];
   const fill = button.match(new RegExp(`\\n\\s*${variant}:\\s*'([^']+)'`))![1];
   const size = button.match(/default: '([^']+)'/)![1];
-  return `${base} ${fill} ${size}`;
+  return `${base} ${press} ${fill} ${size}`;
 }
 
 const sorted = (cls: string) => cls.split(/\s+/).filter(Boolean).sort().join(' ');

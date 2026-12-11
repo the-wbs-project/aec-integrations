@@ -41,6 +41,14 @@ export interface AecButtonOptions {
   readonly compact?: boolean;
   /** A 44 by 44px square for a lone icon. The caller gives it an accessible name. */
   readonly iconOnly?: boolean;
+  /**
+   * The button's `::after` covers its nearest positioned ancestor, so a click
+   * anywhere on a row header presses it. Drops the press motion: a transform on
+   * `:active` makes the button the overlay's containing block, so the overlay
+   * shrinks to the button on mousedown and the mouseup lands outside it. No click
+   * fires. The ancestor carries `relative`.
+   */
+  readonly stretched?: boolean;
 }
 
 /**
@@ -65,9 +73,13 @@ export interface AecButtonOptions {
  * cannot be `disabled`, so `aria-disabled="true"` gives it the same look.
  */
 const BUTTON_BASE =
-  'aec-btn inline-flex min-h-11 items-center justify-center gap-2 rounded-control border text-center text-t-14 font-semibold no-underline transition-[color,background-color,border-color,outline-color,translate,scale,transform] duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 motion-safe:active:translate-y-px motion-safe:active:scale-98 disabled:pointer-events-none disabled:opacity-60 aria-disabled:pointer-events-none aria-disabled:opacity-60';
+  'aec-btn inline-flex min-h-11 items-center justify-center gap-2 rounded-control border text-center text-t-14 font-semibold no-underline transition-[color,background-color,border-color,outline-color,translate,scale,transform] duration-fast ease-standard focus-visible:outline-3 focus-visible:outline-offset-3 disabled:pointer-events-none disabled:opacity-60 aria-disabled:pointer-events-none aria-disabled:opacity-60';
 
 // Whole class names, so Tailwind's scanner sees every one.
+/** The press motion. Left off a stretched button (see `AecButtonOptions.stretched`). */
+const BUTTON_PRESS = 'motion-safe:active:translate-y-px motion-safe:active:scale-98';
+const BUTTON_STRETCHED = 'after:absolute after:inset-0';
+
 const BUTTON_VARIANT: Record<AecButtonVariant, string> = {
   primary: 'bg-(--accent-primary) text-(--surface-base) hover:bg-(--accent-primary-hover)',
   'on-brand':
@@ -101,7 +113,8 @@ export function buttonClass(
     : options.compact || variant === 'ghost'
       ? BUTTON_SIZE.compact
       : BUTTON_SIZE.default;
-  return `${BUTTON_BASE} ${BUTTON_VARIANT[variant]} ${size}`;
+  const press = options.stretched ? BUTTON_STRETCHED : BUTTON_PRESS;
+  return `${BUTTON_BASE} ${press} ${BUTTON_VARIANT[variant]} ${size}`;
 }
 
 /**
@@ -146,10 +159,15 @@ export class AecButton {
   readonly variant = input<AecButtonVariant>('primary');
   readonly compact = input(false, { transform: booleanAttribute });
   readonly iconOnly = input(false, { transform: booleanAttribute });
+  readonly stretched = input(false, { transform: booleanAttribute });
   readonly disabled = input(false, { transform: booleanAttribute });
 
   protected readonly classes = computed(() =>
-    buttonClass(this.variant(), { compact: this.compact(), iconOnly: this.iconOnly() }),
+    buttonClass(this.variant(), {
+      compact: this.compact(),
+      iconOnly: this.iconOnly(),
+      stretched: this.stretched(),
+    }),
   );
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;

@@ -172,6 +172,22 @@ describe('VendorOwnedIntegrations — what it shows', () => {
     expect(panel.querySelector('[data-testid="owned-detail-link"]')).not.toBeNull();
   });
 
+  it('puts the status line inside the clickable header, and holds the header fill while open', async () => {
+    const fixture = await create();
+    const row = rowEl(fixture, CLAIMED.id)!;
+    const header = row.querySelector<HTMLElement>('[data-testid="owned-row-header"]')!;
+    expect(header.querySelector('[data-testid="owned-status"]')).not.toBeNull();
+    expect(header.querySelector('[data-testid="owned-row-toggle"]')).not.toBeNull();
+    expect(header.className).toContain('hover:bg-(--surface-sunken)');
+    expect(header.className).not.toContain(' bg-(--surface-sunken-hover)');
+    row.querySelector<HTMLButtonElement>('[data-testid="owned-row-toggle"]')!.click();
+    fixture.detectChanges();
+    // Open is a step darker than the hover fill, so it reads as the panel's header.
+    expect(header.className).toContain(' bg-(--surface-sunken-hover)');
+    expect(header.className).toContain('border-b');
+    expect(row.querySelector('[data-testid="owned-row-toggle"] .rotate-180')).not.toBeNull();
+  });
+
   it("opens the row the preview's ?retire= names, so its confirmation is visible", async () => {
     api.getIntegrations.mockResolvedValue({
       integrations: [],
