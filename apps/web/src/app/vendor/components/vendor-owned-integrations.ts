@@ -168,8 +168,10 @@ export function ownedRowsInScope(
               <!-- Collapsed by default: the header names the row and says its state; the
                    actions, flows and retire open under it. The panel stays in the DOM. The
                    chevron is the disclosure button; its after: overlay stretches the click
-                   target over the whole header. -->
-              <div class="relative flex items-start gap-4 px-6 pt-4 pb-1">
+                   target over the whole header, status line included. The header shades on
+                   hover so the row reads as clickable, and stays shaded with a hairline
+                   under it while open so it reads as the header of the panel below. -->
+              <div [class]="headerClass(row)" data-testid="owned-row-header">
                 <div class="min-w-0 flex-1">
                   <h3 class="m-0" [id]="formPrefix(row) + '-title'">
                     <span class="block text-t-20 leading-tight break-words">{{ title(row) }}</span>
@@ -177,11 +179,21 @@ export function ownedRowsInScope(
                   <p class="mt-1 text-sm text-(--text-secondary)" data-testid="owned-route">
                     {{ route(row) }}
                   </p>
+                  <p
+                    #status
+                    tabindex="-1"
+                    [attr.data-status-for]="row.id"
+                    class="mt-2 mb-0 max-w-prose text-sm text-(--text-primary) focus:outline-none"
+                    data-testid="owned-status"
+                  >
+                    {{ statusLine(row) }}
+                  </p>
                 </div>
                 <button
                   aecButton
                   variant="ghost"
                   iconOnly
+                  stretched
                   type="button"
                   [attr.aria-expanded]="isOpen(row)"
                   [attr.aria-controls]="formPrefix(row) + '-panel'"
@@ -189,33 +201,22 @@ export function ownedRowsInScope(
                   (click)="toggleRow(row)"
                   [attr.data-toggle-for]="row.id"
                   data-testid="owned-row-toggle"
-                  class="text-(--text-secondary) after:absolute after:inset-0"
+                  class="text-(--text-secondary)"
                 >
-                  <aec-icon
-                    name="chevron-down"
-                    decorative
-                    class="transition-transform"
+                  <!-- aec-icon's host is display: contents, so the turn goes on a wrapper. -->
+                  <span
+                    [class]="'inline-flex transition-transform duration-base ease-standard motion-reduce:transition-none'"
                     [class.rotate-180]="isOpen(row)"
-                  />
+                    ><aec-icon name="chevron-down" decorative
+                  /></span>
                 </button>
-              </div>
-              <div class="px-6 pb-4">
-                <p
-                  #status
-                  tabindex="-1"
-                  [attr.data-status-for]="row.id"
-                  class="max-w-prose text-sm text-(--text-primary) focus:outline-none"
-                  data-testid="owned-status"
-                >
-                  {{ statusLine(row) }}
-                </p>
               </div>
               <div
                 [id]="formPrefix(row) + '-panel'"
                 role="region"
                 [attr.aria-label]="title(row)"
                 [hidden]="!isOpen(row)"
-                class="px-6 pb-6"
+                class="px-6 pt-4 pb-6"
               >
                 <!-- AECI-2045: each owned row has its own page. -->
                 <p class="m-0">
@@ -381,6 +382,17 @@ export class VendorOwnedIntegrations {
 
   protected isOpen(row: OwnedIntegration): boolean {
     return this.openIds().has(row.id);
+  }
+
+  /** The row header: a hover fill on every row, so the whole header reads as the
+   *  click target; while open, a held fill and a hairline, so it reads as the header
+   *  of the panel under it. The first row rounds its top to the card's corner. */
+  protected headerClass(row: OwnedIntegration): string {
+    const base =
+      'relative flex cursor-pointer items-start gap-4 px-6 py-4 transition-colors [li:first-child>&]:rounded-t-card';
+    return this.isOpen(row)
+      ? `${base} border-b border-(--border-default) bg-(--surface-sunken-hover)`
+      : `${base} hover:bg-(--surface-sunken) [li:last-child>&]:rounded-b-card`;
   }
 
   protected toggleRow(row: OwnedIntegration): void {

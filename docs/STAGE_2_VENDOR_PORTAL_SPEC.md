@@ -2600,7 +2600,7 @@ AECI-1005 shipped the claim with no UI. The card now says who offers each integr
 > **Since AECI-2045 (2026-11-24) each card also links to the row's own page (§6.17.12).** The
 > card list stays.
 >
-> **Since 2026-12-10 each card starts collapsed** (Chris): its title, route and status line show, and the title is the disclosure button. "Open details", the claim, edit, flows and retire sit in the panel under it.
+> **Since 2026-12-10 each card starts collapsed** (Chris): its title, route and status line show, and the title is the disclosure button. "Open details", the claim, edit, flows and retire sit in the panel under it. Since AECI-2519 the whole header is the click target: the chevron is a `stretched` `aecButton` whose overlay covers title, route and status. The header shades `--surface-sunken` on hover. An open header holds the darker `--surface-sunken-hover` with a hairline under it, so it reads as the panel's header.
 
 A third-party owner makes neither product of its integrations, so the product-scoped list above never showed them. An endpoint vendor that owns an evidenced pair did not see that pair either, because the list read no `connector_evidenced_pairs` row. This section shows both, with the claim.
 
@@ -2755,7 +2755,7 @@ The anchor supplies structure only. Tokens, type and colour stay AECi's: light o
 
 **The list.** The product's Integrations tab keeps the §6.3 (`STAGE_2_ATTESTATIONS_SPEC.md`) list with its search, "Integrates with" filter, URL state and counterpart grouping, and the "Add an integration" form of §4.7.5. What changes:
 
-- **Each integration row is a link to its page.** The row shows the other product's mark and name, "by {company}", one line saying what is shared (for example "Models and drawings are sent to Navisworks"), and the status pill of §6.17.2. The level-2 card body and the level-3 data-flow lanes are gone. A counterpart with one integration shows that integration's row directly. A counterpart with several is a group that starts collapsed: one header button (`aria-expanded`) with the product's mark, name and count, over its rows, which stay in the DOM under `hidden`. While any filter is on, every group starts open; a filter change resets the vendor's toggles (Chris, 2026-12-10).
+- **Each integration row is a link to its page.** The row shows the other product's mark and name, "by {company}", one line saying what is shared (for example "Models and drawings are sent to Navisworks"), and the status pill of §6.17.2. The level-2 card body and the level-3 data-flow lanes are gone. A counterpart with one integration shows that integration's row directly. A counterpart with several is a group that starts collapsed: one header button (`aria-expanded`) with the product's mark, name and count, over its rows, which stay in the DOM under `hidden`. While any filter is on, every group starts open; a filter change resets the vendor's toggles (Chris, 2026-12-10). The group header takes the same hover and open fills as an owned card (AECI-2519).
 - **The status chips filter on the §6.17.2 status set**, not the §6.3 health set, so the list and the page never name one state two ways. `?status=` keeps working. Its values become the §6.17.2 keys, and an old value (`conflict`, `needs_you`) maps to its nearest key rather than to an empty list.
 - **The overview's "What needs you" links** (§6.10) that pointed at the tab filtered to conflicts now point at the integration page when the count names one integration, and at the filtered tab otherwise.
 

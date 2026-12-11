@@ -299,10 +299,9 @@ import { SEGMENTED_CLASS, segmentClass } from '../shared/portal-segmented';
                   <!-- Collapsed by default: a counterpart with several integrations reads
                        as one line until the vendor opens it. The rows stay in the DOM. The
                        chevron is the disclosure button; its after: overlay stretches the
-                       click target over the whole header row. -->
-                  <div
-                    class="relative flex items-center gap-4 px-6 py-4 transition-colors hover:bg-(--surface-sunken)"
-                  >
+                       click target over the whole header row. An open group's header keeps
+                       its fill so it reads as the header of the rows under it. -->
+                  <div [class]="groupHeaderClass(group.key)">
                     <aec-logo-or-initial
                       [claimStatus]="'stored'"
                       [src]="group.otherProduct.logo_url"
@@ -325,20 +324,21 @@ import { SEGMENTED_CLASS, segmentClass } from '../shared/portal-segmented';
                       aecButton
                       variant="ghost"
                       iconOnly
+                      stretched
                       type="button"
                       [attr.aria-expanded]="isGroupOpen(group.key)"
                       [attr.aria-controls]="'group-panel-' + group.key"
                       [attr.aria-labelledby]="'group-' + group.key"
                       (click)="toggleGroup(group.key)"
                       [attr.data-testid]="'group-toggle-' + group.key"
-                      class="text-(--text-secondary) after:absolute after:inset-0"
+                      class="text-(--text-secondary)"
                     >
-                      <aec-icon
-                        name="chevron-down"
-                        decorative
-                        class="transition-transform"
+                      <!-- aec-icon's host is display: contents, so the turn goes on a wrapper. -->
+                      <span
+                        [class]="'inline-flex transition-transform duration-base ease-standard motion-reduce:transition-none'"
                         [class.rotate-180]="isGroupOpen(group.key)"
-                      />
+                        ><aec-icon name="chevron-down" decorative
+                      /></span>
                     </button>
                   </div>
                   <ul
@@ -494,6 +494,15 @@ export class VendorIntegrationsSection implements OnInit {
 
   protected isGroupOpen(key: string): boolean {
     return this.filterActive() !== this.flippedGroups().has(key);
+  }
+
+  /** Hover fill when closed; a held fill while open, so the header reads as the
+   *  header of the rows under it. Matches the owned-integration rows. */
+  protected groupHeaderClass(key: string): string {
+    const base = 'relative flex cursor-pointer items-center gap-4 px-6 py-4 transition-colors';
+    return this.isGroupOpen(key)
+      ? `${base} bg-(--surface-sunken-hover)`
+      : `${base} hover:bg-(--surface-sunken)`;
   }
 
   protected toggleGroup(key: string): void {

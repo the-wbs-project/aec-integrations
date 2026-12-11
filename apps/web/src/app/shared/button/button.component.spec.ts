@@ -126,6 +126,14 @@ describe('aecButton (AECI-1758)', () => {
     });
   }
 
+  it('a stretched button covers its row and drops the press motion, so a row click lands', () => {
+    const cls = buttonClass('ghost', { iconOnly: true, stretched: true }).split(' ');
+    expect(cls).toContain('after:absolute');
+    expect(cls).toContain('after:inset-0');
+    expect(cls).not.toContain('motion-safe:active:scale-98');
+    expect(cls).not.toContain('motion-safe:active:translate-y-px');
+  });
+
   it('never draws a pill, a shadow, a fixed height or a Clay fill on any variant', () => {
     for (const variant of VARIANTS) {
       for (const cls of [buttonClass(variant), buttonClass(variant, { iconOnly: true })]) {
