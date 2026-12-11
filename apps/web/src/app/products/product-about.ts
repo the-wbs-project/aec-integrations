@@ -32,8 +32,9 @@ export function descriptionParagraphs(
  * `.about-copy`). The small "About" label, the heading "About {product}", then the
  * description with its paragraph breaks kept: the first paragraph as the serif lead at
  * `--t-24`, the rest at `--t-16` in secondary ink. With no description the column shows
- * AECi's under-review line when AECi hid it. The description's caption is in "About this
- * listing" (AECI-1666).
+ * AECi's under-review line when AECi hid it. When there is no audience column, the heading
+ * and description share the full band from `lg`. The description's caption is in "About
+ * this listing" (AECI-1666).
  *
  * The label repeats the heading's first word, so it is hidden from assistive technology:
  * a screen reader hears the heading once. The heading keeps its id, `description-title`,
@@ -49,46 +50,55 @@ export function descriptionParagraphs(
   host: { class: 'block min-w-0' },
   template: `
     @let p = product();
-    <p
-      aria-hidden="true"
-      class="aec-overline mb-3 text-(--text-secondary)"
-      i18n="@@products.detail.about.kicker"
-    >
-      About
-    </p>
-    <h2 id="description-title">
-      <span
-        class="font-display text-t-36 leading-[1.1] font-semibold tracking-[-0.02em] text-(--text-primary)"
-        i18n="@@products.detail.about.heading"
-        >About {{ p.name }}</span
-      >
-    </h2>
-    @if (paragraphs().length > 0) {
-      <div class="mt-6 max-w-prose space-y-4" data-testid="product-description">
-        @for (paragraph of paragraphs(); track $index) {
-          <p
-            [class]="$first ? leadClass : restClass"
-            [attr.data-testid]="$first ? 'product-description-lead' : null"
+    <div [class]="split() ? 'grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16' : ''">
+      <div>
+        <p
+          aria-hidden="true"
+          class="aec-overline mb-3 text-(--text-secondary)"
+          i18n="@@products.detail.about.kicker"
+        >
+          About
+        </p>
+        <h2 id="description-title">
+          <span
+            class="font-display text-t-36 leading-[1.1] font-semibold tracking-[-0.02em] text-(--text-primary)"
+            i18n="@@products.detail.about.heading"
+            >About {{ p.name }}</span
           >
-            @for (line of paragraph; track $index) {
-              @if (!$first) {
-                <br />
+        </h2>
+      </div>
+      @if (paragraphs().length > 0) {
+        <div
+          [class]="split() ? 'max-w-prose space-y-4' : 'mt-6 max-w-prose space-y-4'"
+          data-testid="product-description"
+        >
+          @for (paragraph of paragraphs(); track $index) {
+            <p
+              [class]="$first ? leadClass : restClass"
+              [attr.data-testid]="$first ? 'product-description-lead' : null"
+            >
+              @for (line of paragraph; track $index) {
+                @if (!$first) {
+                  <br />
+                }
+                {{ line }}
               }
-              {{ line }}
-            }
-          </p>
-        }
-      </div>
-    } @else if (underReview()) {
-      <!-- AECI-1238 (§11d.7): AECi hid the description while it checks it. -->
-      <div class="mt-6">
-        <aec-under-review data-testid="description-under-review" />
-      </div>
-    }
+            </p>
+          }
+        </div>
+      } @else if (underReview()) {
+        <!-- AECI-1238 (§11d.7): AECi hid the description while it checks it. -->
+        <div [class]="split() ? '' : 'mt-6'">
+          <aec-under-review data-testid="description-under-review" />
+        </div>
+      }
+    </div>
   `,
 })
 export class ProductAbout {
   readonly product = input.required<ProductDetail>();
+  /** Use the full band when there is no audience column beside this component. */
+  readonly split = input(false);
 
   /** The first paragraph: the serif lead (mock-up 6 `.about-copy .first`). */
   protected readonly leadClass =

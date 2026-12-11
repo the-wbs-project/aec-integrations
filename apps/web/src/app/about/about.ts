@@ -21,7 +21,7 @@
  *
  *   1. The hero on `aec-bone-band`, the page's one Bone band (clash 2). The h1 is
  *      the Headline role (the global h1 size), not Display: clash 7 allows Display
- *      on detail pages, and this is a content page.
+ *      on detail pages, and this is a content page. Its lede sits beside it from `lg`.
  *   2. White: "Why we exist" and "How we're different".
  *   3. White, after a hairline: the three commitments (`<aec-home-trust-pillars>`).
  *      They left their full-bleed Forest band, because Forest may fill only the
@@ -53,13 +53,15 @@ import { BoneBand } from '../shared/bone-band/bone-band';
     <div class="bg-(--surface-base) text-(--text-primary)">
       <!-- 1. Hero: the page's one Bone band. -->
       <aec-bone-band>
-        <div class="max-w-measure">
-          <p class="aec-overline text-(--text-secondary)" i18n="@@app.about.eyebrow">About</p>
-          <h1 class="mt-4 text-(--text-primary)" i18n="@@app.about.headline">
-            The directory AEC teams couldn't find anywhere else
-          </h1>
+        <div [class]="row">
+          <div class="max-w-measure">
+            <p class="aec-overline text-(--text-secondary)" i18n="@@app.about.eyebrow">About</p>
+            <h1 class="mt-4 text-(--text-primary)" i18n="@@app.about.headline">
+              The directory AEC teams couldn't find anywhere else
+            </h1>
+          </div>
           <p
-            class="mt-6 max-w-[36em] text-t-20 leading-normal text-(--text-secondary)"
+            class="max-w-measure self-end text-t-20 leading-normal text-(--text-secondary)"
             i18n="@@app.about.lede"
           >
             AEC Integrations is an independent directory and review platform for the software

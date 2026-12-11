@@ -186,7 +186,11 @@ const UNDER_REVIEW_MARKED_FIELDS = [
               [class]="'grid scroll-mt-20 items-start ' + aboutColumns()"
             >
               <!-- The label, "About {product}" and the description (AECI-1720 restore). -->
-              <aec-product-about [product]="p" />
+              <aec-product-about
+                [product]="p"
+                [split]="splitAbout()"
+                [class.lg:col-span-2]="splitAbout()"
+              />
               @if (hasWhoItIsFor()) {
                 <aec-product-who-it-is-for class="min-w-0" [product]="p" />
               }
@@ -501,6 +505,16 @@ export class ProductDetailPage {
     const p = this.product();
     if (!p) return false;
     return !!p.description || isUnderReview(p.under_review, 'description') || this.hasWhoItIsFor();
+  });
+
+  /** A description on its own uses the full band, with its heading beside it. */
+  protected readonly splitAbout = computed(() => {
+    const p = this.product();
+    return (
+      !!p &&
+      !this.hasWhoItIsFor() &&
+      (!!p.description || isUnderReview(p.under_review, 'description'))
+    );
   });
 
   /**

@@ -646,3 +646,27 @@ test.describe('product page Unclaimed marking: in the hero, never in the stuck b
     }
   }
 });
+
+test('a product description without audience details fills the About band', async ({
+  page,
+  request,
+}) => {
+  const res = await request.get('/api/products/pyrevit');
+  test.skip(!res.ok(), 'seed missing: pyrevit');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/products/pyrevit');
+    const about = page.locator('#about');
+    await expect(about.getByTestId('product-who-it-is-for')).toHaveCount(0);
+    const heading = await about.locator('#description-title').boundingBox();
+    const description = await about.getByTestId('product-description').boundingBox();
+    expect(heading).not.toBeNull();
+    expect(description).not.toBeNull();
+    if (width === 1440) {
+      expect(description!.x).toBeGreaterThan(heading!.x + heading!.width);
+    } else {
+      expect(description!.y).toBeGreaterThanOrEqual(heading!.y + heading!.height);
+    }
+    await expectNoSidewaysScroll(page);
+  }
+});
