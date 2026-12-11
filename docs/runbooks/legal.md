@@ -859,7 +859,191 @@ the version it accepted.
 pnpm --filter @aeci/api exec wrangler d1 execute aeci-app-production --env production --remote --command "SELECT created_at, outcome, dedupe_key FROM notification_sends WHERE notification_id = 'legal-terms-change' AND recipient_hash = 'HASH' ORDER BY created_at DESC LIMIT 20"
 ```
 
+## The first effective date: launch-day order (AECI-2479)
+
+Use this for the release that takes all six legal documents to their first in-force versions (ruling 74, ruling 99 in `docs/LEGAL_COUNSEL_RECORD.md`). The effective moment is 12:00 UTC on Wednesday December 16, 2026 (7:00 AM Eastern). Nobody chooses an answer on the day: the answers and summaries below are ruled.
+
+**The versions.** Vendor Terms 1.5, Managed Plan Agreement 1.2, and 1.2 for the Terms of Service, the Privacy Policy, the Listing Accuracy Policy and the Review Guidelines. Each is the upcoming file under `apps/web/src/content/legal/versions/`.
+
+### Publish answers
+
+| Document | Material | Needs acceptance |
+|---|---|---|
+| Vendor Terms 1.5 | Yes | Yes |
+| Managed Plan Agreement 1.2 | Yes (not asked) | Yes (not asked) |
+| Listing Accuracy Policy 1.2 | Yes (not asked) | Not asked |
+| Review Guidelines 1.2 | Yes (not asked) | Not asked |
+| Privacy Policy 1.2 | No | Not asked |
+| Terms of Service 1.2 | No | No |
+
+Material No on the Terms and the Privacy Policy sends no change email at publish. Readers get the "now in force" email at the moment instead. It does not stop that email, the switch or the sign-in acceptance record (checked in the build, AECI-2479).
+
+### Publish summaries
+
+Paste each list into the summary field, one line per bullet, word for word. The email already says it is the first version, so no line says it.
+
+**Vendor Terms 1.5**
+
+- It replaces every earlier draft of the Vendor Terms.
+- It covers your company's listing and the content you have already submitted.
+- An owner seat is asked to accept it in the vendor portal. Until then the portal shows only the acceptance screen. Your listing stays claimed, and there is no deadline.
+- It limits our liability, caps the indemnity you give us, and sets Florida law, Florida courts and a jury trial waiver.
+- The Listing Accuracy Policy and the Review Guidelines are part of these terms.
+
+**Managed Plan Agreement 1.2**
+
+- It covers Managed subscriptions: the price, renewal, refunds within 14 days of a charge, and what happens when Managed ends.
+- You accept it when you buy a subscription, or in the vendor portal for a subscription we grant.
+- It limits our liability to the fees you paid for that product in the last twelve months, or $100 if that is more.
+- It sets Florida law, Florida courts and a jury trial waiver.
+
+**Terms of Service 1.2**
+
+- They cover how listings are sourced, reviews, acceptable use, the license you give us for content you submit, copyright complaints and account suspension.
+- They limit our liability to $100 and set Florida law and Florida courts.
+- The Listing Accuracy Policy and the Review Guidelines are part of these terms.
+
+**Privacy Policy 1.2**
+
+- It says what we collect, why, who we share it with, how long we keep it and how to ask us to delete it.
+- We do not sell your personal data or use it for third-party advertising.
+- We honor Do Not Track and Global Privacy Control for product analytics.
+
+The second Privacy line says "third-party advertising", as the policy does. The ruled wording said "advertising". The legal agent confirms this line before the publish. With material No the Privacy summary goes into no email.
+
+**Listing Accuracy Policy 1.2**
+
+- It says where listing data comes from, who maintains an integration, how to ask for a correction and how a vendor contests a detail.
+- We hide or flag a value within two business days of a public source that shows it is wrong. We correct a confirmed error within five.
+- We do not remove an accurate listing because a vendor asks.
+
+**Review Guidelines 1.2**
+
+- They say what a valid review is, what is not allowed and how we moderate.
+- A vendor may post one moderated response to each review of its product.
+- A reviewer can add an update to a review, or withdraw it.
+
+### When each tier's PDFs are built
+
+The PDF workflow runs only from `main`, prints the text at `main`'s head, and refuses to replace an object that already exists in the tier's bucket. So each tier's PDFs are printed once per date, after the change that carries that date is on `main`:
+
+| When | Tier | Date printed | Change on `main` |
+|---|---|---|---|
+| Monday December 14, after the release merges | staging | December 15, 2026 | the release (rehearsal date) |
+| Tuesday December 15, after the date move merges | staging, again | December 16, 2026 | the date move, after step 7 below deletes the December 15 PDFs |
+| Tuesday December 15, after the date move merges | demo and production | December 16, 2026 | the date move |
+
+Demo and production are never printed while the December 15 text is on `main`. A December 15 PDF in those buckets could only be removed by hand, and after a publish never. A second run for the same version works once the object is deleted: the workflow's only guard is "the object already exists".
+
+### The rehearsal on staging (AECI-2480)
+
+The release first merges with the rehearsal date, December 15, 2026. Staging deploys it. Nobody presses the demo or production promote.
+
+Staging's rehearsal rows are cleared with a D1 Time Travel restore, not a delete script. Time Travel is always on for `aeci-app-staging`, which runs on D1's production backend, and restores to any minute in the last 30 days (Cloudflare docs, "Time Travel and backups"). Run these from the repo root, in this order.
+
+1. **Monday, once staging has deployed the release, print the staging PDFs.** One run per document:
+
+```bash
+gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=managed-plan-agreement -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=terms -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=privacy -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=listing-accuracy -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.2 -f env=staging
+```
+
+2. **Check each run's summary and PDF** (legal `README.md` "Publishing an upcoming agreement version" step 4). Each PDF says "effective December 15, 2026".
+3. **Record the restore point, just before the first publish.** This is its own step: nothing is published until the bookmark is saved. The file holds the bookmark. Copy its contents into a comment on AECI-2480 as well.
+
+```bash
+pnpm --silent --filter @aeci/api exec wrangler d1 time-travel info aeci-app-staging --env staging --json > /tmp/aeci-rehearsal-bookmark.json
+```
+
+```bash
+cat /tmp/aeci-rehearsal-bookmark.json
+```
+
+4. **Publish all six on staging** on `/admin/legal`, with the answers and summaries above. Run AECI-2480's at-publish checks. Finish before 12:00 UTC Tuesday.
+5. **Tuesday December 15, 12:00 UTC.** Staging switches. Run the rest of AECI-2480's checks.
+6. **Tuesday afternoon, merge the date move** (its own PR). It moves all six to December 16, 2026 and turns `LEGAL_PUBLISH_ENABLED` on for demo and production. Staging deploys it.
+7. **Delete staging's December 15 PDFs,** so the workflow can print them again with the new date:
+
+```bash
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/vendor-terms/v1.5.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/managed-plan-agreement/v1.2.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/terms/v1.2.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/privacy/v1.2.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/listing-accuracy/v1.2.pdf --remote
+pnpm --filter @aeci/api exec wrangler r2 object delete aeci-uploads-staging/legal/review-guidelines/v1.2.pdf --remote
+```
+
+8. **List the deletions to replay, then restore.** A restore brings back rows deleted after the bookmark, so first follow "After a D1 Time Travel restore: re-run recorded deletions" step 1 below, with `--env staging` and `SINCE` set to the bookmark's time. Then restore. Wrangler asks to confirm. It prints the bookmark to undo the restore: keep it.
+
+```bash
+pnpm --filter @aeci/api exec wrangler d1 time-travel restore aeci-app-staging --env staging --bookmark="$(jq -r .bookmark /tmp/aeci-rehearsal-bookmark.json)"
+```
+
+9. **Finish the replay** ("After a D1 Time Travel restore: re-run recorded deletions" step 3, with `--env staging`).
+10. **Re-apply anything the restore rewound.** The restore also rewinds any migration that reached staging after the bookmark. The staging redeploy button applies pending migrations and reseeds:
+
+```bash
+gh workflow run refresh-staging.yml --ref main
+```
+
+11. **Check staging is clean.** `/admin/legal` on staging shows six upcoming versions, none published, each dated December 16, 2026.
+12. **Print the staging PDFs again,** now dated December 16, and check one says "effective December 16, 2026":
+
+```bash
+gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=managed-plan-agreement -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=terms -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=privacy -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=listing-accuracy -f version=1.2 -f env=staging
+gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.2 -f env=staging
+```
+
+13. **Publish all six on staging again,** so staging switches with production on Wednesday.
+
+**What the restore does not undo.** Only the staging D1 database goes back. These stay as the rehearsal left them:
+
+- **The PDFs in `aeci-uploads-staging`.** Step 7 deletes them by hand.
+- **Queued messages.** A message still on `aeci-legal-notice-staging` or another staging queue at the restore is delivered after it, against the restored rows. Restore only after the "now in force" sends have finished: `/admin/system` shows the `legal-first-effective-notice` run finished and the card shows nothing left to deliver.
+- **Emails already sent.** They reached the support inbox (the staging redirect). They stay there.
+- **Search index state.** Any change written to the staging Algolia indexes after the bookmark stays. If a check changed a listing, reindex staging with the datatool, as `docs/environments.md` describes.
+- **Sign-in accounts.** Supabase Auth is one shared project (ADR 0017) and is never restored. A test account made during the rehearsal stays.
+- **Logs and analytics** already sent to PostHog.
+
+If a rehearsal check fails and the fix is not quick, move the date before anything is published on production.
+
+### Launch day
+
+1. **Tuesday December 15, after the date move is on `main`.** Promote to demo, then production. Then print the demo and production PDFs. A production run waits for the `production` reviewer. Check each PDF says "effective December 16, 2026".
+
+```bash
+gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=managed-plan-agreement -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=terms -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=privacy -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=listing-accuracy -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.2 -f env=demo
+gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=managed-plan-agreement -f version=1.2 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=terms -f version=1.2 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=privacy -f version=1.2 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=listing-accuracy -f version=1.2 -f env=production
+gh workflow run legal-pdf.yml --ref main -f slug=review-guidelines -f version=1.2 -f env=production
+```
+2. **Tuesday evening.** Publish all six on production with the answers and summaries above. Check each change notice on its card ("A legal change notice did not go out" if one is short). Finish every re-send before 12:00 UTC Wednesday: no notice can go after the moment.
+3. **Wednesday December 16, 12:00 UTC.** In force. Check each `/legal/<slug>` shows the new version with its effective date and no draft notice.
+4. **Check the "now in force" email**, as the next section says.
+5. **Check one owner seat sees the acceptance screen,** and that a new claim records the in-force versions.
+6. **Turn card checkout on** (`STRIPE_CHECKOUT_ENABLED`). It stays off until the moment has passed, so every checkout stamps an in-force agreement.
+7. **Rebase and merge PR #1452 last** (AECI-1715, the capture switch). That PR and its issue say "Privacy Policy 1.1". The version in force is 1.2. The PR is not edited for this.
+8. **The same day, land the bump-day cleanup change** (legal `README.md` "Announcing a new version before it takes effect" step 5), with the in-force band entry in `notices.json` (step 7). The band cannot go in earlier: `notices.json` accepts an in-force entry only for a version that is current.
+
 ## The day the first versions take effect (AECI-1870)
+
+The order of the whole day, with the publish answers, is "The first effective date: launch-day order" above.
 
 Not a paging alert. Use this on the effective day of the first in-force versions, after 12:00 UTC,
 to confirm the day-of notice went out (counsel Q60, rulings 28 and 69).
