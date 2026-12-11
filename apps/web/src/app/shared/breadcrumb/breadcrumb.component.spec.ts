@@ -123,6 +123,24 @@ describe('AecBreadcrumb', () => {
     expect(ol?.className).not.toContain('flex-wrap');
   });
 
+  // AECI-2521: on one line the page's own crumb takes the overflow before an ancestor.
+  it('gives the last crumb the large shrink factor only when truncating', () => {
+    const items = [homeCrumb(), { label: 'Products', link: '/products' }, { label: 'A' }];
+    const wrapping = [...render(items).querySelectorAll('li')];
+    expect(wrapping.some((li) => li.classList.contains('shrink-[1000]'))).toBe(false);
+    const f2 = TestBed.createComponent(AecBreadcrumb);
+    f2.componentRef.setInput('items', items);
+    f2.componentRef.setInput('truncate', true);
+    f2.detectChanges();
+    const lis = [...(f2.nativeElement as HTMLElement).querySelectorAll('li')];
+    expect(lis.map((li) => li.classList.contains('shrink-[1000]'))).toEqual([false, false, true]);
+    for (const li of lis) {
+      for (const c of ['flex', 'min-w-0', 'items-center', 'gap-2']) {
+        expect(li.classList.contains(c)).toBe(true);
+      }
+    }
+  });
+
   // AECI-1938: the list and its links bind their whole class list, with no static `class`,
   // so hydration keeps the server's list. The base classes must still render with the bound ones.
   it('renders the base list and link classes together with the bound ones', () => {
