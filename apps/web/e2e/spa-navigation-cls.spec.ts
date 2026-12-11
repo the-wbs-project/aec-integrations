@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 
+import { mintSessionCookies } from './auth-session';
 import { findCatalogPair } from './catalog-pairs';
 import { expect, test } from './fixtures';
 import { untilAppStable } from './hydration';
@@ -115,4 +116,42 @@ test.describe('Back and Forward do not shift the page (AECI-2503)', () => {
     const shifts = await backAndMeasure(page, productPath);
     expect(total(shifts), describe(shifts)).toBeLessThan(0.1);
   });
+});
+
+/**
+ * AECI-2505: an admin screen loads without pushing the footer.
+ *
+ * Most admin screens fetch after render and show one "Loading…" line first. The
+ * footer used to sit on screen during that state and was pushed down when the
+ * table arrived. The shell's content pane is now at least one viewport tall, so
+ * the footer starts below the fold and the growth happens off screen.
+ */
+test.describe('an admin screen loads without shifting the page (AECI-2505)', () => {
+  test.use({ viewport: VIEWPORT });
+
+  const NO_SESSION = 'admin session could not be minted (SUPABASE_TEST_USER_* unset)';
+  let cookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
+
+  test.beforeAll(async () => {
+    const baseURL = test.info().project.use.baseURL;
+    if (baseURL) cookies = await mintSessionCookies(baseURL);
+  });
+
+  test.beforeEach(() => test.skip(!cookies, NO_SESSION));
+
+  for (const path of ['/admin/overview', '/admin/reindex']) {
+    test(`${path} as a direct load`, async ({ page, context }) => {
+      await context.addCookies(cookies!);
+      await observeShifts(page);
+      await page.goto(path, { waitUntil: 'networkidle' });
+      await untilAppStable(page);
+      // A fixed wait on purpose: the observer needs a window to watch.
+      await page.waitForTimeout(1500);
+
+      const shifts = (
+        await page.evaluate(() => (window as unknown as { __shifts: Shift[] }).__shifts)
+      ).filter((s) => !s.input);
+      expect(total(shifts), describe(shifts)).toBeLessThan(0.1);
+    });
+  }
 });
