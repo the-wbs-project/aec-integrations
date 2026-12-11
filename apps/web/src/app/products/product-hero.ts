@@ -109,7 +109,7 @@ import { RoleBadge } from './role-badge';
   template: `
     @let p = product();
     <aec-hero-band align="start">
-      <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" />
+      <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" [truncate]="true" />
 
       <!-- A connector or hybrid is flagged where the visitor first looks (Stage 1.5
            Addendum B). The role chip renders nothing for the default "application" role,

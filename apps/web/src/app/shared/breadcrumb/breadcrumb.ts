@@ -30,7 +30,15 @@ export function homeCrumb(): BreadcrumbItem {
  * `tone="on-brand"` is for a Forest ground (the hero band's `heroCrumbs` slot):
  * links and separator take `--text-on-brand-secondary` (7.96:1 on Forest),
  * hover underlines and goes to Bone, and the ring is Bone. `truncate` keeps the
- * trail on one line with an ellipsis, for the docs top bar. The default wraps.
+ * trail on one line with an ellipsis, for the docs top bar and the Forest heroes. The
+ * last crumb gives way first: it shrinks before any ancestor does. The default wraps.
+ *
+ * AECI-2521: the Forest heroes truncate because a wrapping trail moved the page. The
+ * size-matched fallback face is a few percent wider or narrower than the web font on a
+ * given string. A trail within that margin of its row took two lines in one face and one
+ * in the other, so the hero and everything under it jumped 29px when the web font
+ * arrived (layout shift 0.106 at 320px). One line is the same height in either face.
+ * The `h1` under the trail names the page in full.
  *
  * It reads no visitor state, so it is safe in cached SSR HTML. The vendor portal
  * shell (`vendor/vendor-dashboard-tabbed.ts`, AECI-1809) and the admin console
@@ -49,7 +57,7 @@ export function homeCrumb(): BreadcrumbItem {
         [class.flex-nowrap]="truncate()"
       >
         @for (item of items(); track $index; let first = $first; let last = $last) {
-          <li class="flex min-w-0 items-center gap-2">
+          <li [class]="last ? lastItemClass() : itemClass">
             @if (!first) {
               <span aria-hidden="true" [class]="separatorClass()">›</span>
             }
@@ -81,6 +89,15 @@ export class AecBreadcrumb {
 
   private readonly onBrand = computed(() => this.tone() === 'on-brand');
   private readonly fit = computed(() => (this.truncate() ? 'truncate' : 'min-w-0 break-words'));
+
+  /**
+   * One crumb's list item. On one line the last item carries a far larger shrink factor,
+   * so the trail takes its overflow from the page's own name before any ancestor's.
+   */
+  protected readonly itemClass = 'flex min-w-0 items-center gap-2';
+  protected readonly lastItemClass = computed(() =>
+    this.truncate() ? `${this.itemClass} shrink-[1000]` : this.itemClass,
+  );
 
   protected readonly separatorClass = computed(() =>
     this.onBrand() ? 'text-(--text-on-brand-secondary)' : 'text-(--text-tertiary)',
