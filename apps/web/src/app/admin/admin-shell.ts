@@ -156,7 +156,11 @@ const NAV_ENTRIES: readonly AdminNavEntry[] = ADMIN_NAV_GROUPS.map((group, index
           <aec-admin-breadcrumb />
         </header>
 
-        <div class="min-w-0">
+        <!-- AECI-2505: at least one viewport tall, so the footer starts below the
+             fold. Most screens fetch after render and show one "Loading…" line
+             first. Without the floor the footer sat on screen and was pushed down
+             when the table arrived, a layout shift on every admin load. -->
+        <div class="min-h-screen min-w-0">
           <router-outlet />
         </div>
       </section>
