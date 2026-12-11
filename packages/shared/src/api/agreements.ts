@@ -72,8 +72,8 @@ export const LEGAL_AGREEMENT_UPCOMING_VERSIONS: Readonly<
   Partial<Record<LegalAgreementDocument, LegalAgreementUpcomingVersion>>
 > = {
   // The first in-force versions (AECI-2479). Never `LEGAL_AGREEMENT_EFFECTIVE_ON`'s drafts.
-  vendor_terms: { version: '1.5', effectiveOn: '2026-12-15' },
-  managed_plan: { version: '1.2', effectiveOn: '2026-12-15' },
+  vendor_terms: { version: '1.5', effectiveOn: '2026-12-16' },
+  managed_plan: { version: '1.2', effectiveOn: '2026-12-16' },
 };
 
 /**
@@ -165,12 +165,12 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
     '1.2': '5a9592f8db571b06352dede158bb442c2ebd5a7cc4ad29e8211391577dcae043',
     '1.3': '1260bad4f5329dc082c2434fb2b227483fbdb9cbb8eba204b64fe80429631adb',
     '1.4': '3bb58d30e90b59edd628616fa6c6ca55dfd69a861f5eb7607ae51342a3fdbc74',
-    '1.5': '324614c2b5d8feb0f139093e91d8e90c7ef7e92dab1e261f1050929dc37bf992',
+    '1.5': 'e9bd87ee9c66ec4d238fd7f82058f951d5304ef3d81d1c3ce869d3f5e0a92560',
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
     '1.1': 'e62d643e8b0e90d90fc9815938fa4fb8ccc6b6f1989e18ee345e243fac0fa33b',
-    '1.2': '534002511c554983cdee715c0bd4775afe8e122360f8fc683f436e1966175fd0',
+    '1.2': 'ef0e9f147f13a68bece523989b3acf24537b56df14a3bf48cc2740f18a9cf668',
   },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string>>;
 
@@ -231,8 +231,8 @@ export const LEGAL_POLICY_UPCOMING_VERSIONS: Readonly<
   Partial<Record<LegalPolicyDocument, LegalAgreementUpcomingVersion>>
 > = {
   // The first in-force versions (AECI-2479).
-  listing_accuracy: { version: '1.2', effectiveOn: '2026-12-15' },
-  review_guidelines: { version: '1.2', effectiveOn: '2026-12-15' },
+  listing_accuracy: { version: '1.2', effectiveOn: '2026-12-16' },
+  review_guidelines: { version: '1.2', effectiveOn: '2026-12-16' },
 };
 
 /** Every version of each policy that was ever current, oldest first. A claim may record
@@ -340,8 +340,8 @@ export const LEGAL_READER_UPCOMING_VERSIONS: Readonly<
   Partial<Record<LegalReaderDocument, LegalAgreementUpcomingVersion>>
 > = {
   // The first in-force versions (AECI-2479).
-  terms: { version: '1.2', effectiveOn: '2026-12-15' },
-  privacy: { version: '1.2', effectiveOn: '2026-12-15' },
+  terms: { version: '1.2', effectiveOn: '2026-12-16' },
+  privacy: { version: '1.2', effectiveOn: '2026-12-16' },
 };
 
 /** Every version of each reader document that was ever current, oldest first. */
