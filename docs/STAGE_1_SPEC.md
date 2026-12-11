@@ -1819,7 +1819,7 @@ Cloudflare Worker runs daily at 04:00 UTC. Checks for:
 - A live taxonomy term in any of the five tables with a NULL or blank `description` (AECI-962, severity `error`)
 - Full-document arrivals missing their network metadata `cf_asn` (AECI-868, severity `error`)
 - Mailing-list signups missing their network metadata `asn` (AECI-876, severity `warn`)
-- Public outbound links the weekly `link-check` found dead on two consecutive runs (`outbound_links_dead`, AECI-1060, severity `warn`), and the links it could not verify (`outbound_links_unverifiable`, severity `info`). Report only. `DATABASE_SCHEMA.md` §9.19
+- Public outbound links the weekly `link-check` found dead on two consecutive runs (`outbound_links_dead`, AECI-1060, severity `warn`), and the links failing with a 5xx or a timeout on two consecutive runs (`outbound_links_unverifiable`, severity `info`, AECI-2515; a bot block is never listed). Report only. `DATABASE_SCHEMA.md` §9.19
 
 > **Amendment (AECI-592, 2026-09-13) — two checks retired, one invariant guard added.**
 > The two struck lines above were **unreachable**, and had returned zero rows on every run

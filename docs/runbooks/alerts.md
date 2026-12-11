@@ -1308,16 +1308,17 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > business days have already run out.
 
 > **`outbound_links_dead` is a vendor link that no longer opens, and `outbound_links_unverifiable` is
-> one the check could not judge** (AECI-1060). The weekly `link-check` cron (Tuesdays 02:45 UTC,
+> one whose site keeps failing** (AECI-1060, AECI-2515). The weekly `link-check` cron (Tuesdays 02:45 UTC,
 > production only) tests every public outbound link and stores the result in `outbound_link_checks`.
 > `outbound_links_dead` is `warn`: a link must be dead on two weekly runs in a row before it is listed,
 > so one bad week never shows. A missed week starts the count again. A 404, a 410, a 530 or a failed connect counts as dead. Each line names
 > the entity, the field, the URL, the status, the date it was first seen dead, and "vendor-held" when
 > promote refuses the row. That is a vendor whose records are owned (even after its claim ended), a
 > product an owned vendor holds, an integration that is claimed, vendor-created or has an owned
-> endpoint, and a connector pair that is claimed or vendor-created. `outbound_links_unverifiable` is `info`: a timeout, 403, 429
-> or 5xx. Many vendor sites block automated requests, so open the URL in a browser before you act on
-> it. A dead link is `warn`, so it reaches the digest on production and never an alert. An unverifiable link never sends the digest. The check is report only and hides
+> endpoint, and a connector pair that is claimed or vendor-created. `outbound_links_unverifiable` is `info`: a 5xx or a
+> timeout on two weekly runs in a row. Open the URL in a browser before you act on it: the site may be
+> back. A 401, 403, 405 or 429 is a login wall or bot protection, so the site is up and it is never
+> listed. A dead link is `warn`, so it reaches the digest on production and never an alert. A failing link never sends the digest. The check is report only and hides
 > nothing, so the dead link stays on the page until someone fixes it. The fix is by hand. If the row
 > is AECi-maintained, correct the URL in the review app and the next promote carries it. If the line
 > says "vendor-held", promote refuses that row. Contact the vendor while its claim is live. If the

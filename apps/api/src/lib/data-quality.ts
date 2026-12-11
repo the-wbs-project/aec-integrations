@@ -2340,9 +2340,10 @@ export const CHECKS: CheckSpec[] = [
   },
   {
     id: 'outbound_links_unverifiable',
-    label: 'Outbound links the weekly check could not verify (timeout, 403, 429, 5xx)',
-    // `info` (AECI-1060): listed apart from the dead links. Some vendor sites block
-    // automated requests, so this never sends the digest on its own. Empty on seed.
+    label: 'Outbound links failing on two consecutive weekly checks (5xx, timeout)',
+    // `info` (AECI-1060): listed apart from the dead links, and never sends the digest on
+    // its own. A bot block (401, 403, 405, 429) is not failing and is never listed
+    // (AECI-2515). The id keeps its AECI-1060 name. Empty on seed.
     severity: 'info',
     run: async ({ db }) => withFullListNote(await checkOutboundLinksUnverifiable(db)),
   },

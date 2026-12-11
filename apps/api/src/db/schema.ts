@@ -4871,15 +4871,17 @@ export const outboundLinkChecks = sqliteTable(
   {
     /** The URL as stored on the catalog row, trimmed. */
     url: text('url').primaryKey(),
-    /** `ok`, `dead` or `unverifiable` (`LinkOutcome`). No CHECK: a CHECK recreates. */
+    /** `ok`, `blocked`, `dead` or `unverifiable` (`LinkOutcome`). No CHECK: a CHECK
+     *  recreates. */
     lastOutcome: text('last_outcome').notNull(),
     /** The final HTTP status, or NULL when the request threw. */
     lastStatus: integer('last_status'),
     /** The thrown error's message, or `timeout`. NULL when a response came back. */
     lastError: text('last_error'),
-    /** Consecutive weekly runs that found the link dead. Dead in the digest at 2. */
+    /** Consecutive weekly runs that found the link in the same bad state, `dead` or
+     *  `unverifiable` (AECI-2515; the name predates the second). In the digest at 2. */
     deadStreak: integer('dead_streak').notNull().default(0),
-    /** When the current dead streak began. NULL when the streak is 0. */
+    /** When the current bad streak began. NULL when the streak is 0. */
     firstDeadAt: text('first_dead_at'),
     lastCheckedAt: text('last_checked_at').notNull(),
     /** The run that wrote the row. A queue retry of the same run does not add a streak. */
