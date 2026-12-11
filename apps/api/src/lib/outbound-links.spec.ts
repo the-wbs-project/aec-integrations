@@ -1,7 +1,7 @@
 /**
  * AECI-1060 — the weekly outbound dead-link check.
  *
- * Covers the dead-link rule (two consecutive weekly runs), the unverifiable statuses, the
+ * Covers the two-run rule for dead and failing links, the blocked and failing statuses, the
  * HEAD → GET fallback, body release on every response, the public-URL collector, the
  * enqueue chunking and the two digest checks.
  *
@@ -90,12 +90,16 @@ describe('classifyStatus', () => {
     [404, 'dead'],
     [410, 'dead'],
     [530, 'dead'],
-    [403, 'unverifiable'],
-    [429, 'unverifiable'],
+    // AECI-2515: a login wall or bot protection answered, so the site is up.
+    [401, 'blocked'],
+    [403, 'blocked'],
+    [405, 'blocked'],
+    [429, 'blocked'],
     [500, 'unverifiable'],
+    [502, 'unverifiable'],
     [503, 'unverifiable'],
+    [520, 'unverifiable'],
     [400, 'unverifiable'],
-    [401, 'unverifiable'],
   ])('%i → %s', (status, outcome) => {
     expect(classifyStatus(status)).toBe(outcome);
   });
@@ -195,8 +199,9 @@ describe('checkUrl: HEAD, then GET, and every body released', () => {
     [404, 200, 'ok'],
     [404, 404, 'dead'],
     [410, 410, 'dead'],
-    [405, 403, 'unverifiable'],
-    [429, 429, 'unverifiable'],
+    [405, 403, 'blocked'],
+    [429, 429, 'blocked'],
+    [403, 404, 'dead'],
     [503, 503, 'unverifiable'],
   ] as const)('HEAD %i then GET %i → %s, the GET decides', async (head, get, outcome) => {
     const s = scripted([head, get]);
@@ -253,13 +258,14 @@ describe('checkUrl: HEAD, then GET, and every body released', () => {
   });
 });
 
-// ─── The dead streak ─────────────────────────────────────────────────────────
+// ─── The bad streak ──────────────────────────────────────────────────────────
 
 describe('nextLinkState: dead on two consecutive weekly runs', () => {
   const url = 'https://vendor.example/gone';
   const dead: LinkCheckResult = { url, outcome: 'dead', status: 404, error: null };
   const ok: LinkCheckResult = { url, outcome: 'ok', status: 200, error: null };
-  const unverifiable: LinkCheckResult = { url, outcome: 'unverifiable', status: 429, error: null };
+  const blocked: LinkCheckResult = { url, outcome: 'blocked', status: 403, error: null };
+  const unverifiable: LinkCheckResult = { url, outcome: 'unverifiable', status: 503, error: null };
 
   it('one dead run starts a streak of 1, below the threshold', () => {
     const row = nextLinkState(undefined, dead, 'run-1', '2026-12-08T02:45:00.000Z');
@@ -280,13 +286,34 @@ describe('nextLinkState: dead on two consecutive weekly runs', () => {
 
   it.each([
     ['ok', ok],
-    ['unverifiable', unverifiable],
+    ['blocked', blocked],
   ])('a run that finds it %s in between resets the streak', (_label, between) => {
     const first = nextLinkState(undefined, dead, 'run-1', '2026-12-08T00:00:00.000Z');
     const reset = nextLinkState(first, between, 'run-2', '2026-12-15T00:00:00.000Z');
     expect(reset).toMatchObject({ deadStreak: 0, firstDeadAt: null });
     const third = nextLinkState(reset, dead, 'run-3', '2026-12-22T00:00:00.000Z');
     expect(third).toMatchObject({ deadStreak: 1, firstDeadAt: '2026-12-22T00:00:00.000Z' });
+  });
+
+  it('a failing link (5xx, timeout) builds its own streak, reportable at 2 (AECI-2515)', () => {
+    const first = nextLinkState(undefined, unverifiable, 'run-1', '2026-12-08T00:00:00.000Z');
+    expect(first).toMatchObject({ deadStreak: 1, firstDeadAt: '2026-12-08T00:00:00.000Z' });
+    const second = nextLinkState(first, unverifiable, 'run-2', '2026-12-15T00:00:00.000Z');
+    expect(second).toMatchObject({ deadStreak: 2, firstDeadAt: '2026-12-08T00:00:00.000Z' });
+  });
+
+  it('a switch between dead and failing starts a new streak at 1', () => {
+    const first = nextLinkState(undefined, dead, 'run-1', '2026-12-08T00:00:00.000Z');
+    const switched = nextLinkState(first, unverifiable, 'run-2', '2026-12-15T00:00:00.000Z');
+    expect(switched).toMatchObject({ deadStreak: 1, firstDeadAt: '2026-12-15T00:00:00.000Z' });
+    const back = nextLinkState(switched, dead, 'run-3', '2026-12-22T00:00:00.000Z');
+    expect(back).toMatchObject({ deadStreak: 1, firstDeadAt: '2026-12-22T00:00:00.000Z' });
+  });
+
+  it('a blocked link never starts a streak', () => {
+    const first = nextLinkState(undefined, blocked, 'run-1', '2026-12-08T00:00:00.000Z');
+    const second = nextLinkState(first, blocked, 'run-2', '2026-12-15T00:00:00.000Z');
+    expect(second).toMatchObject({ deadStreak: 0, firstDeadAt: null, lastStatus: 403 });
   });
 
   it('a queue retry of the same run does not count twice', () => {
@@ -538,7 +565,8 @@ describe('processLinkCheckMessage', () => {
     urls,
   });
 
-  /** A fetch answering by URL: `gone` 404s, `slow` times out, anything else 200. */
+  /** A fetch answering by URL: `gone` 404s, `slow` times out, `walled` 403s, anything else
+   *  200. */
   function byUrl() {
     const cancelled = { count: 0 };
     let responses = 0;
@@ -546,7 +574,7 @@ describe('processLinkCheckMessage', () => {
       const url = String(input);
       if (url.includes('slow')) throw timeoutError();
       responses += 1;
-      return tracked(url.includes('gone') ? 404 : 200, cancelled);
+      return tracked(url.includes('gone') ? 404 : url.includes('walled') ? 403 : 200, cancelled);
     }) as typeof fetch;
     return { fetchImpl, cancelled, responses: () => responses };
   }
@@ -559,17 +587,19 @@ describe('processLinkCheckMessage', () => {
         'https://ok.example',
         'https://gone.example',
         'https://slow.example',
+        'https://walled.example',
       ]),
       fetchImpl: f.fetchImpl,
       now: () => new Date('2026-12-08T02:46:00.000Z'),
     });
-    expect(counts).toEqual({ ok: 1, dead: 1, unverifiable: 1 });
+    expect(counts).toEqual({ ok: 1, blocked: 1, dead: 1, unverifiable: 1 });
     expect(f.cancelled.count).toBe(f.responses());
     const rows = await t.db.select().from(outboundLinkChecks);
     expect(rows.map((r) => [r.url, r.lastOutcome, r.deadStreak]).sort()).toEqual([
       ['https://gone.example', 'dead', 1],
       ['https://ok.example', 'ok', 0],
-      ['https://slow.example', 'unverifiable', 0],
+      ['https://slow.example', 'unverifiable', 1],
+      ['https://walled.example', 'blocked', 0],
     ]);
   });
 
@@ -624,7 +654,7 @@ describe('processLinkCheckMessage', () => {
         message: message('run-1', []),
         fetchImpl: f.fetchImpl,
       }),
-    ).toEqual({ ok: 0, dead: 0, unverifiable: 0 });
+    ).toEqual({ ok: 0, blocked: 0, dead: 0, unverifiable: 0 });
   });
 });
 
@@ -647,7 +677,7 @@ describe('the digest checks', () => {
     expect((await checkOutboundLinksUnverifiable(t.db)).lines).toEqual([]);
   });
 
-  it('list dead links (streak ≥ 2) and unverifiable links apart, only while still public', async () => {
+  it('list dead and failing links (streak ≥ 2) apart, only while still public', async () => {
     await seedCatalog();
     await t.db.insert(outboundLinkChecks).values([
       row('https://acme.example', {}),
@@ -655,18 +685,23 @@ describe('the digest checks', () => {
       row('https://docs.acme.example', { deadStreak: 1 }),
       // Dead, but no longer on any public page (a retired edge).
       row('https://market.example/retired', {}),
-      row('https://zapier.example/acme-beta', {
-        lastOutcome: 'unverifiable',
-        lastStatus: 429,
-        deadStreak: 0,
-        firstDeadAt: null,
-      }),
+      row('https://zapier.example/acme-beta', { lastOutcome: 'unverifiable', lastStatus: 503 }),
       row('https://shared.example', {
         lastOutcome: 'unverifiable',
         lastStatus: null,
         lastError: 'timeout',
+      }),
+      // Failing on one run only: not reported yet (AECI-2515).
+      row('https://beta.example/flaky', {
+        lastOutcome: 'unverifiable',
+        lastStatus: 500,
+        deadStreak: 1,
+      }),
+      // A bot block is never reported, whatever its streak column holds.
+      row('https://beta.example/walled', {
+        lastOutcome: 'blocked',
+        lastStatus: 403,
         deadStreak: 0,
-        firstDeadAt: null,
       }),
     ]);
 
@@ -679,10 +714,10 @@ describe('the digest checks', () => {
     const unverifiable = await checkOutboundLinksUnverifiable(t.db);
     expect(unverifiable.lines.sort()).toEqual(
       [
-        'connector_pair acme-build ↔ beta-plan · listing_url · https://zapier.example/acme-beta · 429',
+        'connector_pair acme-build ↔ beta-plan · listing_url · https://zapier.example/acme-beta · 503 · first seen 2026-12-08',
         // One URL on two public rows: one line per row.
-        'product acme-build · website · https://shared.example · timeout · vendor-held',
-        'vendor beta · website · https://shared.example · timeout',
+        'product acme-build · website · https://shared.example · timeout · first seen 2026-12-08 · vendor-held',
+        'vendor beta · website · https://shared.example · timeout · first seen 2026-12-08',
       ].sort(),
     );
   });

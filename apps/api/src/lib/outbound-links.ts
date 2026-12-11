@@ -8,14 +8,22 @@
  *   2. The consumer (`consumeLinkCheckBatch`) checks one chunk per message and upserts
  *      the result per URL into `outbound_link_checks` in one `db.batch`.
  *   3. Two data-quality checks (`checkOutboundLinksDead`, `checkOutboundLinksUnverifiable`)
- *      list the rows whose URL is still on a public page.
+ *      list the rows whose URL is still on a public page, after two bad runs in a row.
  *
- * **The dead-link rule.** A 404, a 410, or a request that fails to connect (DNS failure,
- * connection refused, a TLS failure, a Cloudflare 530) is `dead`. The digest reports a
- * link only after two consecutive weekly runs found it dead. A timeout, 403, 429, 5xx or
- * any other status is `unverifiable`, because some vendor sites block automated requests.
- * Login-walled hosts (Instagram, LinkedIn) are never checked: they can only be
- * `unverifiable` (AECI-2513).
+ * **The outcomes (AECI-2515, ruled 2026-12-11).**
+ *
+ *   - `dead`: a 404, a 410, or a request that fails to connect (DNS failure, connection
+ *     refused, a TLS failure, a Cloudflare 530). The page or the site is gone.
+ *   - `unverifiable`: a 5xx, a timeout, or any other status. The site is up but broken,
+ *     often for an hour. The stored value keeps its old name; reports call it failing.
+ *   - `blocked`: a 401, 403, 405 or 429. A login wall or bot protection refused us. The
+ *     server answered, so the site is up. Never reported. A dead deep page behind bot
+ *     protection is missed: catching it needs a real browser, which was ruled out.
+ *   - `ok`: 2xx or 3xx.
+ *
+ * **The two-run rule.** `dead` and `unverifiable` are reported only after two consecutive
+ * weekly runs found the link in that same state (`dead_streak`, see {@link nextLinkState}).
+ * Login-walled hosts (Instagram, LinkedIn) are never checked at all (AECI-2513).
  *
  * **Connection budget (AECI-666).** `HEAD` first, then one `GET` when `HEAD` did not
  * return 2xx/3xx. Every response body is released with `discardResponseBody`, including
@@ -64,7 +72,7 @@ export const LINK_CHECK_TIMEOUT_MS = 8_000;
  * week (14 days) does not fit.
  */
 export const MAX_STREAK_GAP_MS = 10 * 24 * 60 * 60 * 1000;
-/** Consecutive weekly runs a link must be dead before the digest reports it. */
+/** Consecutive weekly runs a link must be dead, or failing, before the digest reports it. */
 export const DEAD_STREAK_THRESHOLD = 2;
 /** `max_retries` on every `aeci-link-check-*` consumer, pinned by the wrangler spec. */
 export const LINK_CHECK_MAX_RETRIES = 3;
@@ -102,7 +110,17 @@ export function linkCheckEnabled(env: Pick<Env, 'LINK_CHECK_ENABLED'>): boolean 
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-export type LinkOutcome = 'ok' | 'dead' | 'unverifiable';
+export type LinkOutcome = 'ok' | 'blocked' | 'dead' | 'unverifiable';
+
+/** The outcomes the digest reports, each after {@link DEAD_STREAK_THRESHOLD} runs. */
+type BadOutcome = Extract<LinkOutcome, 'dead' | 'unverifiable'>;
+
+function isBad(outcome: LinkOutcome): outcome is BadOutcome {
+  return outcome === 'dead' || outcome === 'unverifiable';
+}
+
+/** Statuses that mean a login wall or bot protection refused us, not a broken link. */
+const BLOCKED_STATUSES: ReadonlySet<number> = new Set([401, 403, 405, 429]);
 
 export type OutboundEntityType = 'vendor' | 'product' | 'integration' | 'connector_pair';
 
@@ -359,6 +377,8 @@ export function classifyStatus(status: number): LinkOutcome {
   if (status >= 200 && status < 400) return 'ok';
   // 530 is Cloudflare's "origin DNS error" (1016) and similar origin-unreachable codes.
   if (status === 404 || status === 410 || status === 530) return 'dead';
+  // AECI-2515: the server answered and refused a robot, so the site is up.
+  if (BLOCKED_STATUSES.has(status)) return 'blocked';
   return 'unverifiable';
 }
 
@@ -398,7 +418,8 @@ async function request(
 /**
  * Check one URL: `HEAD`, then one `GET` when `HEAD` did not come back 2xx/3xx. The `GET`
  * decides: a server that refuses `HEAD` (405, 501, 403) or answers it with a false 404
- * gets a second chance.
+ * gets a second chance. A `blocked` `HEAD` still gets its `GET`, because a 403 on
+ * `HEAD` can hide a 404 on `GET`.
  */
 export async function checkUrl(
   url: string,
@@ -417,15 +438,18 @@ export async function checkUrl(
   return { url, outcome, status: null, error };
 }
 
-// ─── The dead streak ─────────────────────────────────────────────────────────
+// ─── The bad streak ──────────────────────────────────────────────────────────
 
 /**
- * The row to store after a check. A dead result adds one to the streak only when the
- * previous check was dead and came from the previous weekly run: at most
- * {@link MAX_STREAK_GAP_MS} earlier. A missed week (a failed enqueue, a chunk that went
- * to the dead-letter queue, a URL that left the catalog for a while) starts a new
- * streak at 1, so "two consecutive runs" means two runs a week apart. A queue retry of
- * the same run keeps the streak it already wrote. Any other result ends the streak.
+ * The row to store after a check. `dead_streak` counts consecutive weekly runs that found
+ * the link in the same bad state, `dead` or `unverifiable` (AECI-2515; the column keeps
+ * its AECI-1060 name). A bad result adds one only when the previous check had the same
+ * outcome and came from the previous weekly run: at most {@link MAX_STREAK_GAP_MS}
+ * earlier. A missed week (a failed enqueue, a chunk that went to the dead-letter queue,
+ * a URL that left the catalog for a while) starts a new streak at 1, so "two
+ * consecutive runs" means two runs a week apart. A switch between `dead` and
+ * `unverifiable` also starts at 1. A queue retry of the same run keeps the streak it
+ * already wrote. `ok` and `blocked` end the streak.
  */
 export function nextLinkState(
   prev: LinkCheckRow | undefined,
@@ -435,17 +459,17 @@ export function nextLinkState(
 ): LinkCheckRow {
   let deadStreak = 0;
   let firstDeadAt: string | null = null;
-  if (result.outcome === 'dead') {
-    const prevDead = prev?.lastOutcome === 'dead' && prev.deadStreak > 0 ? prev : undefined;
-    if (prevDead && prevDead.lastRunId === runId) {
-      deadStreak = prevDead.deadStreak;
-      firstDeadAt = prevDead.firstDeadAt ?? now;
+  if (isBad(result.outcome)) {
+    const prevSame = prev?.lastOutcome === result.outcome && prev.deadStreak > 0 ? prev : undefined;
+    if (prevSame && prevSame.lastRunId === runId) {
+      deadStreak = prevSame.deadStreak;
+      firstDeadAt = prevSame.firstDeadAt ?? now;
     } else if (
-      prevDead &&
-      Date.parse(now) - Date.parse(prevDead.lastCheckedAt) <= MAX_STREAK_GAP_MS
+      prevSame &&
+      Date.parse(now) - Date.parse(prevSame.lastCheckedAt) <= MAX_STREAK_GAP_MS
     ) {
-      deadStreak = prevDead.deadStreak + 1;
-      firstDeadAt = prevDead.firstDeadAt ?? now;
+      deadStreak = prevSame.deadStreak + 1;
+      firstDeadAt = prevSame.firstDeadAt ?? now;
     } else {
       deadStreak = 1;
       firstDeadAt = now;
@@ -516,7 +540,7 @@ export async function processLinkCheckMessage(opts: {
 }): Promise<LinkOutcomeCounts> {
   const { db, message } = opts;
   const urls = message.urls.slice(0, LINK_CHECK_CHUNK);
-  const counts: LinkOutcomeCounts = { ok: 0, dead: 0, unverifiable: 0 };
+  const counts: LinkOutcomeCounts = { ok: 0, blocked: 0, dead: 0, unverifiable: 0 };
   if (urls.length === 0) return counts;
 
   const settled = await mapWithConcurrency(urls, WORKER_CONNECTION_LIMIT, (url) =>
@@ -590,12 +614,10 @@ async function reportedRows(
     .select()
     .from(outboundLinkChecks)
     .where(
-      kind === 'dead'
-        ? and(
-            eq(outboundLinkChecks.lastOutcome, 'dead'),
-            sql`${outboundLinkChecks.deadStreak} >= ${DEAD_STREAK_THRESHOLD}`,
-          )
-        : eq(outboundLinkChecks.lastOutcome, 'unverifiable'),
+      and(
+        eq(outboundLinkChecks.lastOutcome, kind),
+        sql`${outboundLinkChecks.deadStreak} >= ${DEAD_STREAK_THRESHOLD}`,
+      ),
     )
     .orderBy(outboundLinkChecks.url);
   if (rows.length === 0) return [];
@@ -613,12 +635,13 @@ export async function checkOutboundLinksDead(db: Db): Promise<OutboundLinkFindin
   };
 }
 
-/** `outbound_links_unverifiable`: the last weekly run could not tell (timeout, 403, 429,
- *  5xx). Listed apart from the dead links, and never a reason to send the digest. */
+/** `outbound_links_unverifiable`: failing (5xx or timeout) on two consecutive weekly runs,
+ *  still on a public page (AECI-2515). A bot block (`blocked`) is never listed. Listed
+ *  apart from the dead links, and never a reason to send the digest. */
 export async function checkOutboundLinksUnverifiable(db: Db): Promise<OutboundLinkFinding> {
   const found = await reportedRows(db, 'unverifiable');
   return {
-    lines: found.map(({ link, row }) => findingLine(link, row, false)),
+    lines: found.map(({ link, row }) => findingLine(link, row, true)),
     links: found.map(({ link }) => adminLink(link)),
   };
 }

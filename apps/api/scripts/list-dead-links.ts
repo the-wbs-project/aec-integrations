@@ -18,7 +18,7 @@
  *
  * Flags:
  *   --env staging|demo|production   the tier to read (required)
- *   --dead-only                     skip the unverifiable list
+ *   --dead-only                     skip the failing (5xx, timeout) list
  */
 
 import { readFileSync } from 'node:fs';
@@ -124,9 +124,9 @@ async function main(): Promise<void> {
   console.log(`Dead on two consecutive weekly checks (${dead.lines.length}), ${tier}:`);
   for (const line of dead.lines) console.log(`  ${line}`);
   if (!values['dead-only']) {
-    const unverifiable = await checkOutboundLinksUnverifiable(db);
-    console.log(`\nUnverifiable at the last weekly check (${unverifiable.lines.length}), ${tier}:`);
-    for (const line of unverifiable.lines) console.log(`  ${line}`);
+    const failing = await checkOutboundLinksUnverifiable(db);
+    console.log(`\nFailing on two consecutive weekly checks (${failing.lines.length}), ${tier}:`);
+    for (const line of failing.lines) console.log(`  ${line}`);
   }
 }
 
