@@ -39,6 +39,9 @@ const MAPS: LegalInForceMaps = {
   agreementUpcoming: { vendor_terms: { version: '1.4', effectiveOn: DAY } },
   policyCurrent: { listing_accuracy: '1.0', review_guidelines: '1.0' },
   policyUpcoming: { listing_accuracy: { version: '1.1', effectiveOn: DAY } },
+  // Fixed here, so the real upcoming reader entries (AECI-2479) never leak into these cases.
+  readerCurrent: { terms: '1.1', privacy: '1.1' },
+  readerUpcoming: {},
 };
 
 const PUBLISHED = [{ document: 'vendor_terms', version: '1.4', effectiveAt: MOMENT }];
@@ -54,17 +57,33 @@ describe('legalMomentReached', () => {
   });
 });
 
-describe("today's data: every answer is the build's current version", () => {
-  it('has no upcoming entry, so no read is ever needed', () => {
-    expect(LEGAL_AGREEMENT_UPCOMING_VERSIONS).toEqual({});
-    expect(LEGAL_POLICY_UPCOMING_VERSIONS).toEqual({});
+describe("today's data: every answer is the build's current version until a publish", () => {
+  it('with no row, every answer is the build version, before and after the moment', () => {
     for (const now of [0, Date.parse('2026-11-12T00:00:00Z'), Date.parse('2099-01-01T00:00:00Z')]) {
-      expect(legalInForceNeedsPublished(now)).toBe(false);
       expect(legalVersionsInForce([], now)).toEqual({
         agreements: LEGAL_AGREEMENT_CURRENT_VERSIONS,
         policies: LEGAL_POLICY_CURRENT_VERSIONS,
       });
     }
+  });
+
+  // AECI-2479: all six first in-force versions share one moment (ruling 74).
+  it('the upcoming entries share one moment, and the read is needed only from it', () => {
+    const days = new Set(
+      [
+        ...Object.values(LEGAL_AGREEMENT_UPCOMING_VERSIONS),
+        ...Object.values(LEGAL_POLICY_UPCOMING_VERSIONS),
+        ...Object.values(LEGAL_READER_UPCOMING_VERSIONS),
+      ].map((u) => u.effectiveOn),
+    );
+    expect(days.size).toBeLessThanOrEqual(1);
+    for (const day of days) {
+      const moment = legalEffectiveAtMs(day);
+      expect(legalInForceNeedsPublished(moment - 1)).toBe(false);
+      expect(legalInForceNeedsPublished(moment)).toBe(true);
+    }
+    if (days.size === 0)
+      expect(legalInForceNeedsPublished(Date.parse('2099-01-01T00:00:00Z'))).toBe(false);
   });
 
   it('a stray row changes nothing while no upcoming entry names it', () => {
@@ -163,8 +182,7 @@ describe('a reader document switches only when published', () => {
   };
   const TERMS_ROW = [{ document: 'terms', version: '1.2', effectiveAt: MOMENT }];
 
-  it("today's data: no reader entry, every answer is the build version", () => {
-    expect(LEGAL_READER_UPCOMING_VERSIONS).toEqual({});
+  it("today's data: with no row, every answer is the build version", () => {
     expect(LEGAL_IN_FORCE_MAPS.readerCurrent).toBe(LEGAL_READER_CURRENT_VERSIONS);
     for (const now of [0, Date.parse('2099-01-01T00:00:00Z')]) {
       expect(legalReaderVersionInForce('terms', TERMS_ROW, now)).toBe('1.1');

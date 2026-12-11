@@ -60,8 +60,8 @@ export interface LegalAgreementUpcomingVersion {
  * The web manifest `LEGAL_UPCOMING` (`apps/web/src/app/legal/legal-manifest.ts`) is
  * the source: `legal-page.component.spec.ts` asserts this map equals its
  * `vendor-terms` and `managed-plan-agreement` entries. Add an entry here in the same
- * change that adds the upcoming file, and remove it in the bump-day change. Empty
- * today. The admin publish (`/api/admin/legal-versions`, AECI-1688) reads it: only the
+ * change that adds the upcoming file, and remove it in the bump-day change.
+ * The admin publish (`/api/admin/legal-versions`, AECI-1688) reads it: only the
  * version listed here can be published, on its `effectiveOn` day at 12:00 UTC
  * (`legalEffectiveAtMs`). Since AECI-1689 the version becomes the one in force at that
  * moment, with no deploy, but only once it has a `legal_versions` row
@@ -70,7 +70,11 @@ export interface LegalAgreementUpcomingVersion {
  */
 export const LEGAL_AGREEMENT_UPCOMING_VERSIONS: Readonly<
   Partial<Record<LegalAgreementDocument, LegalAgreementUpcomingVersion>>
-> = {};
+> = {
+  // The first in-force versions (AECI-2479). Never `LEGAL_AGREEMENT_EFFECTIVE_ON`'s drafts.
+  vendor_terms: { version: '1.5', effectiveOn: '2026-12-15' },
+  managed_plan: { version: '1.2', effectiveOn: '2026-12-15' },
+};
 
 /**
  * Every version of each agreement that was ever current, oldest first. The current
@@ -161,10 +165,12 @@ export const LEGAL_AGREEMENT_TEXT_SHA256 = {
     '1.2': '5a9592f8db571b06352dede158bb442c2ebd5a7cc4ad29e8211391577dcae043',
     '1.3': '1260bad4f5329dc082c2434fb2b227483fbdb9cbb8eba204b64fe80429631adb',
     '1.4': '3bb58d30e90b59edd628616fa6c6ca55dfd69a861f5eb7607ae51342a3fdbc74',
+    '1.5': '324614c2b5d8feb0f139093e91d8e90c7ef7e92dab1e261f1050929dc37bf992',
   },
   managed_plan: {
     '1.0': '3f8e28e5e4309330aa9b5f1dd6cc51a572317c6f4691564fbb6f65b23797032d',
     '1.1': 'e62d643e8b0e90d90fc9815938fa4fb8ccc6b6f1989e18ee345e243fac0fa33b',
+    '1.2': '534002511c554983cdee715c0bd4775afe8e122360f8fc683f436e1966175fd0',
   },
 } as const satisfies Record<LegalAgreementDocument, Record<string, string>>;
 
@@ -219,11 +225,15 @@ export const LEGAL_POLICY_CURRENT_VERSIONS = {
  * manifest `LEGAL_UPCOMING`, and `legal-page.component.spec.ts` pins the two equal. Since
  * AECI-1969 (ruling 54) only the version listed here can be published on `/admin/legal`,
  * and it switches in at 12:00 UTC of `effectiveOn` only once it has a `legal_versions` row
- * (`legalPolicyVersionInForce`). Publishing emails every claimed company. Empty today.
+ * (`legalPolicyVersionInForce`). Publishing emails every claimed company. Holds the first in-force versions (AECI-2479).
  */
 export const LEGAL_POLICY_UPCOMING_VERSIONS: Readonly<
   Partial<Record<LegalPolicyDocument, LegalAgreementUpcomingVersion>>
-> = {};
+> = {
+  // The first in-force versions (AECI-2479).
+  listing_accuracy: { version: '1.2', effectiveOn: '2026-12-15' },
+  review_guidelines: { version: '1.2', effectiveOn: '2026-12-15' },
+};
 
 /** Every version of each policy that was ever current, oldest first. A claim may record
  *  any of them: a submit made before a bump is confirmed with the versions it showed. */
@@ -324,11 +334,15 @@ export const LEGAL_READER_CURRENT_VERSIONS = {
  * Mirrors the `terms` and `privacy` entries of the web manifest `LEGAL_UPCOMING`, and
  * `legal-page.component.spec.ts` pins the two equal. Only the version listed here can be
  * published, and it switches in at 12:00 UTC of `effectiveOn` only once it has a
- * `legal_versions` row. Empty today.
+ * `legal_versions` row. Holds the first in-force versions (AECI-2479).
  */
 export const LEGAL_READER_UPCOMING_VERSIONS: Readonly<
   Partial<Record<LegalReaderDocument, LegalAgreementUpcomingVersion>>
-> = {};
+> = {
+  // The first in-force versions (AECI-2479).
+  terms: { version: '1.2', effectiveOn: '2026-12-15' },
+  privacy: { version: '1.2', effectiveOn: '2026-12-15' },
+};
 
 /** Every version of each reader document that was ever current, oldest first. */
 export const LEGAL_READER_KNOWN_VERSIONS = {

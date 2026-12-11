@@ -19,6 +19,17 @@ import { FoundViaField } from '../shared/found-via/found-via-field';
 import { RequestForm } from './request-form';
 import { RequestFormBody } from './request-form-body';
 import { RequestsApi } from './requests-api';
+import { LEGAL_IN_FORCE_CLIENT_MAPS } from '../legal/legal-in-force-client';
+import { LEGAL_IN_FORCE_MAPS } from '@aeci/shared/api/legal-in-force';
+
+// AECI-2479: the build carries the first in-force versions as upcoming, so the claim box's
+// in-force client would read `/api/legal/published`. These cases pin no upcoming entry.
+const NO_UPCOMING_LEGAL_MAPS = {
+  ...LEGAL_IN_FORCE_MAPS,
+  agreementUpcoming: {},
+  policyUpcoming: {},
+  readerUpcoming: {},
+};
 
 type Entity = 'product' | 'vendor';
 type Kind = 'claim' | 'correction';
@@ -91,6 +102,7 @@ function setup(
       provideZonelessChangeDetection(),
       provideHttpClient(),
       provideHttpClientTesting(),
+      { provide: LEGAL_IN_FORCE_CLIENT_MAPS, useValue: NO_UPCOMING_LEGAL_MAPS },
       provideRouter([]),
       { provide: ActivatedRoute, useValue: mockRoute(entity, kind, slug, target) },
       { provide: RequestsApi, useValue: api },
@@ -771,6 +783,7 @@ describe('RequestFormBody bodyPrefill (AECI-967)', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: LEGAL_IN_FORCE_CLIENT_MAPS, useValue: NO_UPCOMING_LEGAL_MAPS },
         provideRouter([]),
         { provide: RequestsApi, useValue: api },
         { provide: SessionStatus, useValue: session.stub },
@@ -859,6 +872,7 @@ describe('RequestFormBody drawer confirmation', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: LEGAL_IN_FORCE_CLIENT_MAPS, useValue: NO_UPCOMING_LEGAL_MAPS },
         provideRouter([]),
         { provide: RequestsApi, useValue: api },
         { provide: SessionStatus, useValue: session.stub },
@@ -1201,6 +1215,7 @@ describe('RequestFormBody claim pre-fill and the offer lock (AECI-2443)', () => 
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: LEGAL_IN_FORCE_CLIENT_MAPS, useValue: NO_UPCOMING_LEGAL_MAPS },
         provideRouter([]),
         { provide: RequestsApi, useValue: makeApiMock() },
         { provide: SessionStatus, useValue: session.stub },

@@ -34,8 +34,8 @@
  * ── NO READ UNLESS IT CAN MATTER ─────────────────────────────────────────────────
  * {@link loadTermsBinding} reads `legal_versions` only when an upcoming version's moment
  * has come, or when a walk would pass a version that is not a draft in code. It reads
- * acceptances only when a monthly walk passes a version that needs one. With today's data
- * (every version a draft, no upcoming entry) a renewal reads nothing and binds the build's
+ * acceptances only when a monthly walk passes a version that needs one. Before any
+ * upcoming moment, with every current version a draft, a renewal reads nothing and binds the build's
  * current version, exactly as before AECI-1690.
  *
  * Version order is numeric, through `compareLegalVersions` ('1.10' is after '1.9').

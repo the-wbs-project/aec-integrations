@@ -133,6 +133,20 @@ function viaGateway(
 
 // ─── Pure helper unit tests ────────────────────────────────────────────────
 
+/**
+ * Runs a test with only `Date` faked to a quiet instant: no legal effective moment and no
+ * notice boundary falls within a day of it. The cacheable branch caps every TTL at the next
+ * real legal moment (`LEGAL_UPCOMING`), so a test that asserts a route's full TTL on the real
+ * clock fails in the window before each moment (AECI-2479).
+ */
+async function onQuietClock<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 0, 14, 12) });
+  try {
+    return await run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
 describe('LOCALES', () => {
   it('matches angular.json i18n.locales for Phase 1 (en-US only)', () => {
     expect(LOCALES).toEqual([{ locale: 'en-US', prefix: '', dir: 'ltr' }]);
@@ -522,16 +536,17 @@ describe('legal effective-moment TTL (AECI-1689)', () => {
     expect(res.headers.get('Vary')).toBe('Accept-Language');
   });
 
-  it('the cacheable branch keeps the 24 h TTL on a legal page that read fine', async () => {
-    const { binding } = recordingApiBinding();
-    const app = createApp({ ssrRenderer: fixedRenderer(htmlResponse('<html></html>')) });
-    const res = await app.fetch(
-      new Request('https://www.aecintegrations.com/legal/vendor-terms'),
-      binding as unknown as Bindings,
-      fakeExecutionContext(),
-    );
-    expect(res.headers.get('Cache-Control')).toBe('public, max-age=3600, s-maxage=86400');
-  });
+  it('the cacheable branch keeps the 24 h TTL on a legal page that read fine', () =>
+    onQuietClock(async () => {
+      const { binding } = recordingApiBinding();
+      const app = createApp({ ssrRenderer: fixedRenderer(htmlResponse('<html></html>')) });
+      const res = await app.fetch(
+        new Request('https://www.aecintegrations.com/legal/vendor-terms'),
+        binding as unknown as Bindings,
+        fakeExecutionContext(),
+      );
+      expect(res.headers.get('Cache-Control')).toBe('public, max-age=3600, s-maxage=86400');
+    }));
 });
 
 describe('buildCacheControl', () => {
@@ -906,45 +921,46 @@ describe('createApp cookie-stripping on cacheable routes (AC: §9.1a)', () => {
     expect(seen).toContain('sb-access-token=abc');
   });
 
-  it('sets Cache-Control + the SEO/security header set on the cacheable branch (AECI-89)', async () => {
-    const { binding } = recordingApiBinding();
-    const app = createApp({
-      ssrRenderer: fixedRenderer(
-        new Response('<html>home</html>', {
-          status: 200,
-          headers: {
-            'content-type': 'text/html',
-            vary: 'Cookie', // upstream tries to set a forbidden Vary — middleware must strip it
-          },
-        }),
-      ),
-    });
+  it('sets Cache-Control + the SEO/security header set on the cacheable branch (AECI-89)', () =>
+    onQuietClock(async () => {
+      const { binding } = recordingApiBinding();
+      const app = createApp({
+        ssrRenderer: fixedRenderer(
+          new Response('<html>home</html>', {
+            status: 200,
+            headers: {
+              'content-type': 'text/html',
+              vary: 'Cookie', // upstream tries to set a forbidden Vary — middleware must strip it
+            },
+          }),
+        ),
+      });
 
-    const res = await app.fetch(
-      new Request('https://www.aecintegrations.com/'),
-      binding as unknown as Bindings,
-      fakeExecutionContext(),
-    );
+      const res = await app.fetch(
+        new Request('https://www.aecintegrations.com/'),
+        binding as unknown as Bindings,
+        fakeExecutionContext(),
+      );
 
-    expect(res.status).toBe(200);
-    // WC-3 (AECI-317) — home is an index-class route, so the TTL opts into the
-    // `stale-while-revalidate` / `stale-if-error` resilience directives.
-    expect(res.headers.get('cache-control')).toBe(
-      'public, max-age=300, s-maxage=900, stale-while-revalidate=60, stale-if-error=86400',
-    );
+      expect(res.status).toBe(200);
+      // WC-3 (AECI-317) — home is an index-class route, so the TTL opts into the
+      // `stale-while-revalidate` / `stale-if-error` resilience directives.
+      expect(res.headers.get('cache-control')).toBe(
+        'public, max-age=300, s-maxage=900, stale-while-revalidate=60, stale-if-error=86400',
+      );
 
-    // AC #1: the three headers are present on a representative cacheable route.
-    const vary = res.headers.get('vary') ?? '';
-    expect(vary).toBe('Accept-Language');
-    expect(res.headers.get('link')).toContain('</sitemap.xml>; rel=sitemap');
-    expect(res.headers.get('content-security-policy')).toContain(
-      "script-src 'self' 'unsafe-inline'",
-    );
+      // AC #1: the three headers are present on a representative cacheable route.
+      const vary = res.headers.get('vary') ?? '';
+      expect(vary).toBe('Accept-Language');
+      expect(res.headers.get('link')).toContain('</sitemap.xml>; rel=sitemap');
+      expect(res.headers.get('content-security-policy')).toContain(
+        "script-src 'self' 'unsafe-inline'",
+      );
 
-    // AC #2: the forbidden Vary values are never emitted (delete-then-set).
-    expect(vary).not.toMatch(/cookie/i);
-    expect(vary).not.toMatch(/user-agent/i);
-  });
+      // AC #2: the forbidden Vary values are never emitted (delete-then-set).
+      expect(vary).not.toMatch(/cookie/i);
+      expect(vary).not.toMatch(/user-agent/i);
+    }));
 });
 
 describe('createApp Cache-Tag header (AECI-56, CACHE_STRATEGY.md §2–3)', () => {
@@ -3946,15 +3962,16 @@ describe('createApp Cache-Tag overflow tiers (AECI-2025)', () => {
     expect(truncatedLogs()).toHaveLength(2);
   });
 
-  it('a normal page keeps the 15-minute TTL and its full tag list, and logs nothing', async () => {
-    const res = await get(partnerRenderer(20));
-    expect(res.headers.get('Cache-Control')).toBe(
-      'public, max-age=0, s-maxage=900, stale-while-revalidate=60, stale-if-error=86400',
-    );
-    expect(res.headers.get('Cache-Tag')!.split(',')).toHaveLength(2 + 1 + 20 * 4);
-    expect(otlpMetric(fetchSpy, 'aeci.cache.tags.truncated')).toBeUndefined();
-    expect(truncatedLogs()).toEqual([]);
-  });
+  it('a normal page keeps the 15-minute TTL and its full tag list, and logs nothing', () =>
+    onQuietClock(async () => {
+      const res = await get(partnerRenderer(20));
+      expect(res.headers.get('Cache-Control')).toBe(
+        'public, max-age=0, s-maxage=900, stale-while-revalidate=60, stale-if-error=86400',
+      );
+      expect(res.headers.get('Cache-Tag')!.split(',')).toHaveLength(2 + 1 + 20 * 4);
+      expect(otlpMetric(fetchSpy, 'aeci.cache.tags.truncated')).toBeUndefined();
+      expect(truncatedLogs()).toEqual([]);
+    }));
 });
 
 describe('tagOverflowTtl (AECI-2025)', () => {

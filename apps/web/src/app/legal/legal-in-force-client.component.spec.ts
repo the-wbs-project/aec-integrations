@@ -62,8 +62,13 @@ function setup(platform: 'browser' | 'server', maps: LegalInForceMaps = MAPS) {
 }
 
 describe('LegalInForceClient', () => {
-  it("reads nothing with today's empty maps, or on the server", async () => {
-    const today = setup('browser', LEGAL_IN_FORCE_MAPS);
+  it('reads nothing with no upcoming entry, or on the server', async () => {
+    const today = setup('browser', {
+      ...LEGAL_IN_FORCE_MAPS,
+      agreementUpcoming: {},
+      policyUpcoming: {},
+      readerUpcoming: {},
+    });
     await today.client.refresh();
     today.http.expectNone(PATH);
     const server = setup('server');

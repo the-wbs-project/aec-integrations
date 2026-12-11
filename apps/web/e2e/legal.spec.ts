@@ -20,6 +20,7 @@ import {
 } from './console-capture';
 import { untilHydrated } from './hydration';
 import { LEGAL_CURRENT_VERSIONS } from '../src/app/legal/legal-manifest';
+import { expectLegalCappedTtl } from './legal-ttl';
 
 const PAGES = [
   {
@@ -94,12 +95,12 @@ for (const pageDef of PAGES) {
     test('returns 200 with the 24h-edge static-page cache headers + route:index tag', async ({
       request,
     }) => {
+      const sentAt = Date.now();
       const res = await request.get(pageDef.path, { maxRedirects: 0 });
       expect(res.status()).toBe(200);
 
       const cacheControl = res.headers()['cache-control'] ?? '';
-      expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-      expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+      expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
 
       expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
     });
@@ -176,11 +177,11 @@ for (const pageDef of PAGES) {
 
 test.describe('/legal — the index of every document (AECI-2237)', () => {
   test('returns 200 on the /legal/* cache rules, SSR-rendered, indexable', async ({ request }) => {
+    const sentAt = Date.now();
     const res = await request.get('/legal', { maxRedirects: 0 });
     expect(res.status()).toBe(200);
     const cacheControl = res.headers()['cache-control'] ?? '';
-    expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-    expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+    expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
     const html = await res.text();
     for (const pageDef of PAGES) expect(html).toContain(`href="${pageDef.path}"`);
@@ -255,9 +256,10 @@ test.describe('/legal/terms/v1.0 — archived version (AECI-1361)', () => {
   const ARCHIVE = '/legal/terms/v1.0';
 
   test('returns 200 on the /legal/* cache rules with X-Robots-Tag noindex', async ({ request }) => {
+    const sentAt = Date.now();
     const res = await request.get(ARCHIVE, { maxRedirects: 0 });
     expect(res.status()).toBe(200);
-    expect(res.headers()['cache-control'] ?? '').toContain('s-maxage=86400');
+    expectLegalCappedTtl(res.headers()['cache-control'] ?? '', { sMaxage: 86400 }, sentAt);
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
     // Stamped in every env, the indexed one included (`NOINDEX_PATH_PREFIXES`).
     expect(res.headers()['x-robots-tag']).toBe('noindex, nofollow');

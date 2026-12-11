@@ -128,12 +128,20 @@ export interface LegalUpcomingEntry {
 }
 
 /**
- * Every version not yet in force. Empty until a change is announced. The vendor
+ * Every version not yet in force. The vendor
  * terms and Managed Plan Agreement entries are mirrored in
  * `LEGAL_AGREEMENT_UPCOMING_VERSIONS` (`@aeci/shared/api/agreements`), and
  * `legal-page.component.spec.ts` pins the two equal.
  */
-export const LEGAL_UPCOMING: readonly LegalUpcomingEntry[] = [];
+export const LEGAL_UPCOMING: readonly LegalUpcomingEntry[] = [
+  // The first in-force versions of all six documents (AECI-2479, ruling 74).
+  { slug: 'terms', version: '1.2', effectiveOn: '2026-12-15' },
+  { slug: 'privacy', version: '1.2', effectiveOn: '2026-12-15' },
+  { slug: 'review-guidelines', version: '1.2', effectiveOn: '2026-12-15' },
+  { slug: 'listing-accuracy', version: '1.2', effectiveOn: '2026-12-15' },
+  { slug: 'vendor-terms', version: '1.5', effectiveOn: '2026-12-15' },
+  { slug: 'managed-plan-agreement', version: '1.2', effectiveOn: '2026-12-15' },
+];
 
 /** The URL of each upcoming entry: `/legal/<slug>/v<version>`. */
 export function legalUpcomingPaths(entries: readonly LegalUpcomingEntry[]): string[] {

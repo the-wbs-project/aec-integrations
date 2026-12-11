@@ -19,8 +19,8 @@
  * (`lib/reader-legal-acceptance.ts`). The IP and browser are the eyeball request's: the
  * callback forwards `CF-Connecting-IP` and `User-Agent` on this call. Only this caller
  * writes it, not the `GET /api/account` self-heal. It never fails the ensure: a failure
- * is logged and the answer is unchanged. While no Terms version is in force (today) it
- * reads and writes nothing.
+ * is logged and the answer is unchanged. While no Terms version is in force it reads
+ * and writes nothing.
  *
  * The tick box (counsel Q63, ruling 53). When a Terms version that reduces rights is in
  * force and this account has not ticked a box covering it, the ensure writes no row and
