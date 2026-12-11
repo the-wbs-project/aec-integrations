@@ -2,7 +2,7 @@
 title: Vendor Terms
 version: 1.4
 effective_date:
-last_updated: December 9, 2026
+last_updated: December 11, 2026
 counsel_approved_by: not approved; final attorney read waived by Chris Walton and Bill (ruling 95)
 counsel_approved_on: not approved; waived December 9, 2026
 linear_issue: AECI-1359
@@ -102,7 +102,7 @@ The sections on your content and our license, truthfulness, indemnity, disputes,
 
 The claim form asks for your name, your title, the company's legal name, your work email address, an optional LinkedIn profile and an optional note. We use them to check your claim, to run your seat, and to contact you about your claim, your seats and your subscriptions. We record your IP address and browser with your acceptance of these terms. If the portal lets you send messages in a private thread, they are kept with the integration for 2 years after the thread's last message, for the other company's record, for dispute resolution and for abuse review. If you delete your account, your name is removed from them and the text stays. The text may still identify you, so we keep it under a retention exception, not as deleted or anonymous data. The deletion screen says so before you confirm. Our [Privacy Policy](/legal/privacy) says how we handle personal data and what rights you have.
 
-Information we show you in the portal about how your listings perform is for your company's internal use. Do not publish it or pass it to anyone outside your company without our written permission.
+Information we show you in the portal about how your listings perform is for your company's internal use. Do not publish it or pass it to anyone outside your company without our written permission. If we show you a total of how many accounts list one of your products, you agree not to try to identify the accounts or firms behind it, alone or by combining it with other information.
 
 ## Disclaimers and liability
 
