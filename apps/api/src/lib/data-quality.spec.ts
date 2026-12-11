@@ -1040,7 +1040,7 @@ describe('checkLegalAgreementUnpublished', () => {
     agreementUpcoming: { vendor_terms: { version: '1.4', effectiveOn } },
   });
 
-  it("is clean with today's empty upcoming map, and reads nothing", async () => {
+  it('is clean with an empty upcoming map, and reads nothing', async () => {
     const noDb = new Proxy({} as typeof t.db, {
       get() {
         throw new Error('read D1');
@@ -1115,7 +1115,7 @@ describe('checkLegalAgreementDateMoved (AECI-1689)', () => {
     });
   };
 
-  it("is clean with today's empty upcoming map, and reads nothing", async () => {
+  it('is clean with an empty upcoming map, and reads nothing', async () => {
     const noDb = new Proxy({} as typeof t.db, {
       get() {
         throw new Error('read D1');
