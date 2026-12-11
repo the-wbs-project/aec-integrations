@@ -253,11 +253,11 @@ no preflight, no web var. `apps/api/src/wrangler-legal-publish.spec.ts` pins the
 | --- | --- |
 | **Local** | `"true"` |
 | **Staging** | `"true"` |
-| **Demo** | `"false"` |
-| **Production** | `"false"` |
+| **Demo** | `"true"` |
+| **Production** | `"true"` |
 
-Demo and production stay `"false"` until every issue on the legal README's gate list has
-shipped. The release that sets the first effective date turns both on. The reason is the
+Demo and production were `"false"` until the release that sets the first effective date
+(AECI-2479), which turned both on after the AECI-2480 staging rehearsal. The reason is the
 acceptance screen (AECI-1677): once a published version's effective moment passes, every claimed
 vendor's writes are blocked until an owner seat accepts. The change-notice email (AECI-1620) has
 shipped, so a publish now tells vendors before that moment. Production mirrors demo, so both flip
