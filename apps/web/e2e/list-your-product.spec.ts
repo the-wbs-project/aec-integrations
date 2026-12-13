@@ -14,6 +14,7 @@ import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 
 import { waitForHydrationSettle } from './console-capture';
+import { expectLegalCappedTtl } from './legal-ttl';
 
 const PATH = '/vendor-program/list-your-product';
 
@@ -43,12 +44,12 @@ const panel = (page: Page) => page.getByRole('region', { name: 'Request a listin
 
 test.describe('/vendor-program/list-your-product (AECI-1474)', () => {
   test('returns 200 with the static-page cache headers and route:index', async ({ request }) => {
+    const sentAt = Date.now();
     const res = await request.get(PATH, { maxRedirects: 0 });
     expect(res.status()).toBe(200);
 
     const cacheControl = res.headers()['cache-control'] ?? '';
-    expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-    expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+    expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
   });
 

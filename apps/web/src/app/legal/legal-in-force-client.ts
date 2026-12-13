@@ -8,7 +8,7 @@
  * `versions` starts at the build's versions, the pre-moment answer. `refresh()` asks
  * `GET /api/legal/published` and decides with the API's `now`, never the browser's
  * clock, through the shared rule (`legalVersionsInForce`). It reads nothing while no
- * upcoming entry exists (today), and nothing on the server: SSR renders the build's
+ * upcoming entry exists, and nothing on the server: SSR renders the build's
  * versions and the browser corrects them after hydration. A failed read keeps them.
  *
  * One answer serves the page until a known upcoming moment has passed since it was given.

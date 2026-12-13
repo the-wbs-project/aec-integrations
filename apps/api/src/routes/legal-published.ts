@@ -16,7 +16,7 @@
  *
  * `Cache-Control: no-store` (the `json()` default): `now` must be fresh. No query runs
  * unless an upcoming publishable document's moment has come (`loadLegalPublishedLite`),
- * so with today's empty maps the read never touches D1.
+ * so before that moment, or with empty maps, the read never touches D1.
  */
 
 import {

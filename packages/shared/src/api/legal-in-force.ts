@@ -294,7 +294,7 @@ export function legalVersionsInForce(
  * Whether the answer at `nowMs` can depend on a `legal_versions` row: some upcoming
  * publishable document's moment has come (an agreement, since AECI-1637 the Terms of
  * Service or the Privacy Policy, and since AECI-1969 a policy). False means every one is on its build version whatever
- * D1 holds, so a caller may skip the read. True today never: the maps are empty.
+ * D1 holds, so a caller may skip the read. Never true with empty maps.
  */
 export function legalInForceNeedsPublished(
   nowMs: number,

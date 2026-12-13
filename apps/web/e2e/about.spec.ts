@@ -15,17 +15,18 @@ import {
   expectConsoleClean,
   waitForHydrationSettle,
 } from './console-capture';
+import { expectLegalCappedTtl } from './legal-ttl';
 
 test.describe('/about — Phase 7.3 (AECI-238)', () => {
   test('GET /about returns 200 with the 24h-edge static-page cache headers + route:index tag', async ({
     request,
   }) => {
+    const sentAt = Date.now();
     const res = await request.get('/about', { maxRedirects: 0 });
     expect(res.status()).toBe(200);
 
     const cacheControl = res.headers()['cache-control'] ?? '';
-    expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-    expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+    expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
 
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
   });

@@ -25,6 +25,7 @@ import {
 } from './console-capture';
 import { routeFakeAlgolia } from './fake-algolia';
 import { untilHydrated } from './hydration';
+import { expectLegalCappedTtl } from './legal-ttl';
 
 /**
  * Presets a consent decision before any page script runs, so the analytics
@@ -164,12 +165,12 @@ test.describe.skip('/accessibility — AECI-1673', () => {
   test('GET /accessibility returns 200 with the static-page cache headers + route:index tag', async ({
     request,
   }) => {
+    const sentAt = Date.now();
     const res = await request.get('/accessibility', { maxRedirects: 0 });
     expect(res.status()).toBe(200);
 
     const cacheControl = res.headers()['cache-control'] ?? '';
-    expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-    expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+    expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
   });
 

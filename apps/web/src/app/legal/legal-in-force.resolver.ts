@@ -4,8 +4,8 @@
  * through `resolveLegalView` (`legal-in-force-state.ts`).
  *
  * ── SERVER: DECIDE PER REQUEST ───────────────────────────────────────────────────
- *   - No upcoming entry for the slug: `false`, nothing read, nothing transferred. With
- *     today's empty manifest every legal page takes this branch, so it renders as before.
+ *   - No upcoming entry for the slug: `false`, nothing read, nothing transferred. With an
+ *     empty manifest every legal page takes this branch, so it renders as before.
  *   - The entry's moment has not come (the SSR clock): `false`. Nothing is read: a
  *     publish before the moment changes nothing before it.
  *   - It has come, and it is publishable (an agreement, since AECI-1637 the Terms of

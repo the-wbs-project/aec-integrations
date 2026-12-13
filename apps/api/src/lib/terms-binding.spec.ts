@@ -214,7 +214,7 @@ describe('the rules table (AECI-1690)', () => {
   });
 });
 
-describe("today's data (AECI-1690)", () => {
+describe('before any upcoming moment (AECI-1690)', () => {
   /** A db that fails the test on any read. */
   const noReads = new Proxy(
     {},

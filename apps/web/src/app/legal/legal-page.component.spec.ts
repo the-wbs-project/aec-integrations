@@ -757,7 +757,9 @@ describe('LegalPage', () => {
 
     it('lists nothing after the body without an upcoming entry, or on an archive', () => {
       expect(
-        render('vendor-terms').host.querySelector('[data-testid="legal-upcoming-history"]'),
+        render('vendor-terms', undefined, lookup, []).host.querySelector(
+          '[data-testid="legal-upcoming-history"]',
+        ),
       ).toBeNull();
       expect(
         render('vendor-terms', '1.2', lookup, [ENTRY]).host.querySelector(
@@ -801,8 +803,16 @@ describe('LegalPage', () => {
       expect(announcement(render('terms', undefined, lookup, [ENTRY]).host)).toBeNull();
     });
 
-    it('no page announces anything with the real, empty manifest', () => {
-      expect(announcement(render('vendor-terms').host)).toBeNull();
+    it('no page announces anything with an empty manifest', () => {
+      expect(announcement(render('vendor-terms', undefined, lookup, []).host)).toBeNull();
+    });
+
+    // AECI-2479: the real manifest announces each document's first in-force version.
+    it('the real manifest announces the first in-force version on each current page', () => {
+      for (const entry of LEGAL_UPCOMING) {
+        const text = announcement(render(entry.slug).host)?.textContent?.replace(/\s+/g, ' ');
+        expect(text, entry.slug).toContain(`Version ${entry.version} takes effect on`);
+      }
     });
 
     // AECI-1689: from its moment (and, for an agreement, its publish) the upcoming

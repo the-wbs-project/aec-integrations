@@ -20,6 +20,7 @@ import {
 } from './console-capture';
 import { untilHydrated } from './hydration';
 import { expectNoSidewaysScroll } from './no-sideways-scroll';
+import { expectLegalCappedTtl } from './legal-ttl';
 
 const PATH = '/updates';
 const TITLE = 'Get updates · AEC Integrations';
@@ -29,12 +30,12 @@ test.describe(`${PATH} — AECI-536`, () => {
   test('returns 200 with the 24h-edge static-page cache headers + route:index tag', async ({
     request,
   }) => {
+    const sentAt = Date.now();
     const res = await request.get(PATH, { maxRedirects: 0 });
     expect(res.status()).toBe(200);
 
     const cacheControl = res.headers()['cache-control'] ?? '';
-    expect(cacheControl, `got: ${cacheControl}`).toContain('s-maxage=86400');
-    expect(cacheControl, `got: ${cacheControl}`).toContain('max-age=3600');
+    expectLegalCappedTtl(cacheControl, { sMaxage: 86400, maxAge: 3600 }, sentAt);
 
     expect(res.headers()['cache-tag'] ?? '').toContain('route:index');
   });

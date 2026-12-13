@@ -213,7 +213,7 @@ describe('POST /api/auth/profile/ensure: the sign-in Terms acceptance (AECI-1637
     expect(await t.db.select().from(termsAcceptances)).toHaveLength(1);
   });
 
-  it('with no Terms version in force (today) it writes nothing', async () => {
+  it('with no Terms version in force it writes nothing', async () => {
     await post({ headers: HEADERS });
     expect(await t.db.select().from(termsAcceptances)).toHaveLength(0);
   });

@@ -30,6 +30,15 @@ import {
   type ReaderPublishedLite,
 } from './reader-legal-acceptance';
 
+// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
+// their own fixture versions, so the shared upcoming maps are emptied here.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
+  LEGAL_POLICY_UPCOMING_VERSIONS: {},
+  LEGAL_READER_UPCOMING_VERSIONS: {},
+}));
+
 const READER = '00000000-0000-4000-8000-000000000001';
 const DAY = '2027-01-15';
 const MOMENT = legalEffectiveAtMs(DAY);
@@ -54,7 +63,7 @@ const row = (over: Partial<ReaderPublishedLite> = {}): ReaderPublishedLite => ({
 });
 
 describe('the invariant: nothing in force, nothing written', () => {
-  it("today's maps: no Terms version can be in force at any moment, whatever D1 holds", () => {
+  it('with no upcoming Terms version, none can be in force at any moment, whatever D1 holds', () => {
     for (const now of [0, Date.now(), Date.parse('2099-01-01T00:00:00Z')]) {
       expect(readerTermsMayBeInForce(now)).toBe(false);
       expect(readerTermsInForce([row({ effectiveAt: 0 })], now)).toBeNull();

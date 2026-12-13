@@ -87,6 +87,15 @@ import {
 } from './data-quality';
 import { HOME_STATS_WATERMARK_KEYS } from './home-stats';
 
+// AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
+// their own fixture versions, so the shared upcoming maps are emptied here.
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
+  LEGAL_POLICY_UPCOMING_VERSIONS: {},
+  LEGAL_READER_UPCOMING_VERSIONS: {},
+}));
+
 const NOW = new Date('2026-06-24T04:00:00.000Z');
 const OLD = '2026-01-01T00:00:00.000Z'; // >30d and >48h before NOW
 const RECENT = '2026-06-23T20:00:00.000Z'; // <48h before NOW
@@ -1031,7 +1040,7 @@ describe('checkLegalAgreementUnpublished', () => {
     agreementUpcoming: { vendor_terms: { version: '1.4', effectiveOn } },
   });
 
-  it("is clean with today's empty upcoming map, and reads nothing", async () => {
+  it('is clean with an empty upcoming map, and reads nothing', async () => {
     const noDb = new Proxy({} as typeof t.db, {
       get() {
         throw new Error('read D1');
@@ -1106,7 +1115,7 @@ describe('checkLegalAgreementDateMoved (AECI-1689)', () => {
     });
   };
 
-  it("is clean with today's empty upcoming map, and reads nothing", async () => {
+  it('is clean with an empty upcoming map, and reads nothing', async () => {
     const noDb = new Proxy({} as typeof t.db, {
       get() {
         throw new Error('read D1');
