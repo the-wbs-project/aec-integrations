@@ -16,6 +16,31 @@ import { filter } from 'rxjs';
 import { ConsentService } from './consent';
 import { AecButton } from '../shared/button/button';
 
+/** The longest the banner waits for the web fonts before it opens anyway (AECI-2521). */
+export const BANNER_FONT_WAIT_MS = 3000;
+
+/**
+ * Resolves once the document's pending web fonts have loaded or failed, or after
+ * `capMs`, whichever is first. Resolves at once where the Font Loading API is missing.
+ */
+export function fontsSettled(doc: Document, capMs: number): Promise<void> {
+  const ready = doc.fonts?.ready;
+  if (!ready) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, capMs);
+    void ready.then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+    );
+  });
+}
+
 /**
  * Analytics consent banner (AECI-239 / Phase 7.4).
  *
@@ -183,8 +208,18 @@ export class ConsentBanner {
 
     // Browser-only (afterNextRender never runs during SSR), so reading consent
     // state here can't bake a visitor-specific banner into the cached HTML.
+    //
+    // AECI-2521: the banner waits for the web fonts. Shown in the fallback face, its text
+    // re-wrapped when Atkinson Hyperlegible Next arrived: at 320px "Read our Privacy
+    // Policy" jumped 36px sideways to the start of its line. Opened once the fonts are in,
+    // it draws its final lines from the first frame. The wait is capped, so a font that
+    // never arrives cannot hold the banner back for long. Analytics is opt-in, so a later
+    // banner only means analytics stays off a little longer.
     afterNextRender(() => {
-      this.show.set(this.consent.state() === 'unknown');
+      if (this.consent.state() !== 'unknown') return;
+      void fontsSettled(this.document, BANNER_FONT_WAIT_MS).then(() =>
+        this.show.set(this.consent.state() === 'unknown'),
+      );
     });
   }
 

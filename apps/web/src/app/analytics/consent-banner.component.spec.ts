@@ -10,7 +10,7 @@ import { Router, provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConsentService, type ConsentState } from './consent';
-import { ConsentBanner, bannerHeldOn } from './consent-banner';
+import { ConsentBanner, bannerHeldOn, fontsSettled } from './consent-banner';
 
 @Component({ template: '' })
 class Blank {}
@@ -191,5 +191,45 @@ describe('ConsentBanner', () => {
     expect(bannerHeldOn('/auth/terms-of-x')).toBe(false);
     expect(bannerHeldOn('/auth/login')).toBe(false);
     expect(bannerHeldOn('/legal/terms')).toBe(false);
+  });
+
+  // AECI-2521: the banner opens once the web fonts are in, so its text never re-wraps
+  // under the reader. The wait is capped.
+  describe('fontsSettled', () => {
+    const docWith = (ready: Promise<unknown> | undefined) =>
+      ({ fonts: ready ? { ready } : undefined }) as unknown as Document;
+
+    it('waits for pending fonts', async () => {
+      let done!: () => void;
+      const ready = new Promise<void>((r) => (done = r));
+      let settledYet = false;
+      const p = fontsSettled(docWith(ready), 10_000).then(() => (settledYet = true));
+      await settle();
+      expect(settledYet).toBe(false);
+      done();
+      await p;
+      expect(settledYet).toBe(true);
+    });
+
+    it('opens anyway after the cap when a font never arrives', async () => {
+      vi.useFakeTimers();
+      try {
+        let settledYet = false;
+        const p = fontsSettled(docWith(new Promise(() => {})), 3000).then(
+          () => (settledYet = true),
+        );
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(settledYet).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await p;
+        expect(settledYet).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('resolves at once without the Font Loading API', async () => {
+      await expect(fontsSettled(docWith(undefined), 10_000)).resolves.toBeUndefined();
+    });
   });
 });
