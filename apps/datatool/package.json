@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@aeci/shared": "workspace:*",
-    "hono": "^4.13.16",
+    "hono": "^5.0.2",
     "jose": "^6.2.3"
   },
   "devDependencies": {

@@ -6,7 +6,7 @@
  * Registered top-level in `index.ts` so it wraps the legacy routes, the
  * Phase 2.8 sub-router, and the `*` fall-through alike.
  *
- *   - `endpoint` is the matched route *pattern* (`c.req.routePath`, e.g.
+ *   - `endpoint` is the *pattern* of the route that answered (`trackDeepestRoute`, e.g.
  *     `/api/products/:slug`), NOT the concrete path — keeping tag cardinality
  *     bounded. Unmatched requests fall to `*`.
  *   - `status_class` (`2xx`/`4xx`/`5xx`) powers the error-rate widget and the
@@ -38,6 +38,7 @@
  */
 
 import type { Context, MiddlewareHandler } from 'hono';
+import { routePath } from 'hono/route';
 
 import { snapshotOpenD1Calls } from './db/d1-query-log';
 import type { Env } from './env';
@@ -51,15 +52,40 @@ export const SLOW_REQUEST_METRIC = 'aeci.api.request.slow';
  * a secret, such as the token in `/api/seat-invites/:token`, and anyone who reads
  * the logs could use it. A request no route matched reports `*`.
  */
-function routePattern(c: Context<{ Bindings: Env }>): string {
-  return c.req.routePath || '*';
+function routePattern(c: Context<{ Bindings: Env }>, routeIndex: number): string {
+  return routePath(c, routeIndex) || '*';
 }
 
-function reportSlowRequest(c: Context<{ Bindings: Env }>, start: number): void {
+/**
+ * Records the deepest route Hono dispatches for this request, and returns a reader.
+ *
+ * Hono 5 resets `c.req.routeIndex` as each `next()` returns. After `await next()`
+ * this outermost middleware would read its own `/*`. Hono 4 left the index on the
+ * deepest route reached, which is the route that answered. Dispatch indexes only
+ * rise, so the highest index set is that route. The last matched route is not a
+ * substitute: the `app.all('*')` fall-through in `index.ts` matches every request.
+ */
+function trackDeepestRoute(c: Context<{ Bindings: Env }>): () => number {
+  const req = c.req;
+  let current = req.routeIndex;
+  let deepest = current;
+  Object.defineProperty(req, 'routeIndex', {
+    configurable: true,
+    enumerable: true,
+    get: () => current,
+    set: (value: number) => {
+      current = value;
+      if (value > deepest) deepest = value;
+    },
+  });
+  return () => deepest;
+}
+
+function reportSlowRequest(c: Context<{ Bindings: Env }>, start: number, routeIndex: number): void {
   try {
     const open = snapshotOpenD1Calls();
     const fields = {
-      route: routePattern(c),
+      route: routePattern(c, routeIndex),
       method: c.req.method,
       elapsed_ms: Date.now() - start,
       d1_in_flight: open.count,
@@ -83,13 +109,17 @@ function reportSlowRequest(c: Context<{ Bindings: Env }>, start: number): void {
 export function metricsMiddleware(): MiddlewareHandler<{ Bindings: Env }> {
   return async (c, next) => {
     const start = Date.now();
-    const slowTimer = setTimeout(() => reportSlowRequest(c, start), SLOW_REQUEST_MS);
+    const deepestRoute = trackDeepestRoute(c);
+    const slowTimer = setTimeout(
+      () => reportSlowRequest(c, start, deepestRoute()),
+      SLOW_REQUEST_MS,
+    );
     try {
       await next();
     } finally {
       clearTimeout(slowTimer);
       try {
-        const endpoint = routePattern(c);
+        const endpoint = routePattern(c, deepestRoute());
         const status = c.res.status;
         submitDistribution(
           c.executionCtx,

@@ -14,12 +14,17 @@ onlyBuiltDependencies:
 # validator('form'), css, csrf). Flue 2.2+ declares ^4.12.32; drop this
 # override when apps/agent moves to it.
 #
+# apps/agent stays on hono 4 while api, web and datatool run hono 5. Every
+# Flue release, 3.0.0-beta.4 included, declares hono ^4, and app.ts mounts
+# Flue's own Hono router inside ours, so the two must share a major. Move
+# apps/agent to hono 5 when Flue accepts it.
+#
 # posthog-js@1.393.0 (apps/web) declares dompurify ^3.3.2,
 # and the lockfile held 3.4.11, which misses the fixes for GHSA-cg2g-xh64-v4q7
 # and GHSA-mrv2-3pqr-j5jr (AECI-1932). Drop this override once posthog-js
 # declares dompurify ^3.4.17 or higher.
 overrides:
-  '@flue/runtime>hono': 4.13.16
+  '@flue/runtime>hono': 4.13.26
   # AECI-1854: @angular/build and @angular/ssr 22.2.x pin beasties to exactly
   # 0.5.4. Its compiler appends ";" after every @property rule in the inlined
   # critical CSS. The browser then drops the rule after each ";": 78 of 80
