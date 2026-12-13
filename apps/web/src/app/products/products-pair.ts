@@ -688,7 +688,7 @@ function writePairViewCookie(mode: PairViewMode): void {
         [panelFrom]="v.mechanisms.length > 0 ? 'lg' : 'wide'"
         [bottom]="v.mechanisms.length > 0 ? 'overlap' : 'band'"
       >
-        <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" />
+        <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" [truncate]="true" />
 
         <div heroKicker class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
           <!-- AECI-1827, ruling 98: the empty pair drops the word, so "Integration" never

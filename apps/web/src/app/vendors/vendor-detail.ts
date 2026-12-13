@@ -136,7 +136,7 @@ const UNDER_REVIEW_MARKED_FIELDS: readonly string[] = [
         <!-- The Forest hero (AECI-1797, mock-up 11). The band renders the page's only h1,
              the vendor name. No picture on the right (ruling 2, 2026-11-16). -->
         <aec-hero-band slot="hero">
-          <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" />
+          <aec-breadcrumb heroCrumbs tone="on-brand" [items]="crumbs()" [truncate]="true" />
 
           <div heroKicker class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
             <p
