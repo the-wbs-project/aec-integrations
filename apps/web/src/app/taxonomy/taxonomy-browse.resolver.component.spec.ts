@@ -14,6 +14,7 @@ import {
   makeStateKey,
 } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import type { HttpRequest } from '@angular/common/http';
 import {
   ActivatedRouteSnapshot,
   Router,
@@ -27,6 +28,7 @@ import { TRADE_PUBLISH_MIN_PRODUCTS, type ProductListItem } from '@aeci/shared';
 import { ServerApiError, type ServerApiClient } from '../../server-api-client';
 import { createRequestContext, type AeciRequestContext } from '../../server/request-context';
 import type { TaxonomyTermDetail } from '../core/api/taxonomy';
+import { apiStateKey } from '../core/server-api-interceptor';
 import { MetaService } from '../core/meta.service';
 
 import {
@@ -119,11 +121,16 @@ function setup(opts: {
   /** Stub `Router` for the AECI-979 client redirect. Omitted by default: `Router` is
    *  `providedIn: 'root'`, so the resolver still finds a real one. */
   router?: Pick<Router, 'navigateByUrl'>;
+  /** What started the navigation, read through `Router.currentNavigation()`. Only
+   *  `'popstate'` matters: Back or Forward skips the AECI-2504 grid prefetch. */
+  trigger?: 'imperative' | 'popstate';
 }): {
   run: () => Promise<TaxonomyTermDetail | null>;
   transferState: TransferState;
   httpMock: HttpTestingController;
 } {
+  // One object for the whole run, as the router's own signal returns.
+  const navigation = opts.trigger ? { trigger: opts.trigger } : null;
   TestBed.configureTestingModule({
     providers: [
       { provide: PLATFORM_ID, useValue: opts.platform === 'server' ? 'server' : 'browser' },
@@ -131,7 +138,18 @@ function setup(opts: {
       { provide: RESPONSE_INIT, useValue: opts.responseInit ?? null },
       { provide: REQUEST, useValue: opts.request ?? null },
       { provide: MetaService, useValue: opts.meta ?? {} },
-      ...(opts.router ? [{ provide: Router, useValue: opts.router }] : []),
+      ...(opts.router || opts.trigger
+        ? [
+            {
+              provide: Router,
+              useValue: {
+                navigateByUrl: vi.fn(),
+                ...opts.router,
+                currentNavigation: () => navigation,
+              },
+            },
+          ]
+        : []),
       provideHttpClient(),
       provideHttpClientTesting(),
     ],
@@ -730,6 +748,7 @@ describe('browse resolvers — trade publication gate → noindex', () => {
 
     const promise = run();
     httpMock.expectOne('/api/trades/roofing').flush(term);
+    httpMock.expectOne(isGridRequest).flush(gridPage([]));
     await promise;
 
     expect(setEntityMeta).toHaveBeenCalledWith(expect.objectContaining({ noindex: true }));
@@ -787,6 +806,7 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
     const req = httpMock.expectOne('/api/categories/project-management');
     expect(req.request.method).toBe('GET');
     req.flush(term);
+    httpMock.expectOne(isGridRequest).flush(gridPage([]));
     const result = await promise;
 
     expect(result).toEqual(term);
@@ -794,11 +814,52 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
     expect(setEntityMeta).toHaveBeenCalledWith(expectedMeta);
   });
 
+  // AECI-2504: the grid's first page arrives with the term, so the page swaps in
+  // at full height. It goes into TransferState under the line the grid asks for.
+  it('fetches the grid with the term and stores it under its request line', async () => {
+    const grid = gridPage([buildProduct('procore', '00000000-0000-4000-8000-000000020001')]);
+    const { run, httpMock, transferState } = setup({
+      platform: 'browser',
+      ctx: createRequestContext({ request: vi.fn() } as unknown as ServerApiClient),
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+      trigger: 'imperative',
+    });
+
+    const promise = run();
+    httpMock.expectOne('/api/categories/project-management').flush(buildTerm());
+    const gridReq = httpMock.expectOne(isGridRequest);
+    expect(gridReq.request.urlWithParams).toContain('category_slug=project-management');
+    gridReq.flush(grid);
+    await promise;
+
+    const stored = transferState.get(
+      makeStateKey<unknown>(apiStateKey(gridReq.request.urlWithParams)),
+      null,
+    );
+    expect(stored).toEqual(grid);
+  });
+
+  it('skips the grid on Back or Forward, where the listing history restores it', async () => {
+    const { run, httpMock } = setup({
+      platform: 'browser',
+      ctx: createRequestContext({ request: vi.fn() } as unknown as ServerApiClient),
+      request: new Request('https://aecintegrations.com/categories/project-management'),
+      meta: { setEntityMeta: vi.fn() } as Partial<MetaService>,
+      trigger: 'popstate',
+    });
+
+    const promise = run();
+    httpMock.expectOne('/api/categories/project-management').flush(buildTerm());
+    await promise;
+    httpMock.expectNone(isGridRequest);
+  });
+
   it('renders not-found (setNotFoundMeta, null) on a NOT_FOUND client fetch', async () => {
     const setEntityMeta = vi.fn();
     const setNotFoundMeta = vi.fn();
 
-    const { run, httpMock } = setup({
+    const { run, httpMock, transferState } = setup({
       platform: 'browser',
       ctx: createRequestContext({ request: vi.fn() } as unknown as ServerApiClient),
       request: new Request('https://aecintegrations.com/categories/missing'),
@@ -813,6 +874,8 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
         { error: { code: 'NOT_FOUND', message: 'missing' } },
         { status: 404, statusText: 'Not Found' },
       );
+    const gridReq = httpMock.expectOne(isGridRequest);
+    gridReq.flush(gridPage([]));
     // AECI-979: the resolver asks the retired-slug map before the not-found panel.
     // Answer "no mapping", the ordinary case.
     await settle();
@@ -825,6 +888,10 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
     const result = await promise;
 
     expect(result).toBeNull();
+    // AECI-2504: a missing term stores no grid, as on the server.
+    expect(
+      transferState.hasKey(makeStateKey<unknown>(apiStateKey(gridReq.request.urlWithParams))),
+    ).toBe(false);
     expect(setNotFoundMeta).toHaveBeenCalledWith({
       kind: 'category',
       slug: 'missing',
@@ -833,6 +900,9 @@ describe('categoryBrowseResolver — client (in-app navigation) path', () => {
     expect(setEntityMeta).not.toHaveBeenCalled();
   });
 });
+
+/** The browse grid's first-page request (AECI-2504 fetches it on a client navigation). */
+const isGridRequest = (req: HttpRequest<unknown>) => req.url.startsWith('/api/products');
 
 /** Let the resolver's pending awaits run, so its next HTTP request is issued. */
 async function settle(): Promise<void> {
@@ -1021,6 +1091,7 @@ describe('browse resolvers — retired-slug 301 (AECI-979)', () => {
         { error: { code: 'NOT_FOUND', message: 'missing' } },
         { status: 404, statusText: 'Not Found' },
       );
+    httpMock.expectOne(isGridRequest).flush(gridPage([]));
     await settle();
     httpMock
       .expectOne('/api/slug-redirects/category/old')
