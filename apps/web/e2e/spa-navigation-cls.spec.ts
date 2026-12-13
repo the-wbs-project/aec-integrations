@@ -116,3 +116,64 @@ test.describe('Back and Forward do not shift the page (AECI-2503)', () => {
     expect(total(shifts), describe(shifts)).toBeLessThan(0.1);
   });
 });
+
+/**
+ * AECI-2504: a link to a listing swaps in at full height.
+ *
+ * The listing resolver used to prefetch page 1 on the server only. After a client
+ * navigation `/products` activated with no rows and grew about 0.4s later, which
+ * pushed the mailing-list band out of view (0.22 on production). The resolver now
+ * fetches page 1 in the browser before the route activates.
+ *
+ * The click is synthetic (`element.click()`), so the browser does not excuse the
+ * shifts that follow it as recent input. A real click excuses the first 500ms, and
+ * a local API answers inside that window, so a real click would hide the regression
+ * here even though slower field connections pay for it.
+ */
+test.describe('a link to a listing does not shift the page (AECI-2504)', () => {
+  test.use({ viewport: VIEWPORT });
+
+  /** Load `from`, click the first `selector` link, and return the non-input shifts. */
+  async function clickAndMeasure(
+    page: Page,
+    from: string,
+    selector: string,
+    to: RegExp,
+  ): Promise<Shift[]> {
+    await observeShifts(page);
+    await page.goto(from, { waitUntil: 'networkidle' });
+    await untilAppStable(page);
+
+    const start = await page.evaluate(() => performance.now());
+    await page.evaluate((sel) => document.querySelector<HTMLAnchorElement>(sel)?.click(), selector);
+    await expect(page).toHaveURL((url) => to.test(url.pathname));
+    await page.waitForLoadState('networkidle');
+    // A fixed wait on purpose: the observer needs a window to watch.
+    await page.waitForTimeout(1500);
+
+    return (
+      await page.evaluate(() => (window as unknown as { __shifts: Shift[] }).__shifts)
+    ).filter((s) => s.t >= start && !s.input);
+  }
+
+  test('/legal/terms → footer link to /products', async ({ page }) => {
+    const shifts = await clickAndMeasure(
+      page,
+      '/legal/terms',
+      'aec-site-footer a[href="/products"]',
+      /^\/products$/,
+    );
+    expect(total(shifts), describe(shifts)).toBeLessThan(0.1);
+  });
+
+  // The taxonomy browse grid fetches its first page with the term.
+  test('/categories → a category page', async ({ page }) => {
+    const shifts = await clickAndMeasure(
+      page,
+      '/categories',
+      'main a[href^="/categories/"]',
+      /^\/categories\/[a-z0-9-]+$/,
+    );
+    expect(total(shifts), describe(shifts)).toBeLessThan(0.1);
+  });
+});
