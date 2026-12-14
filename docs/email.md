@@ -629,6 +629,7 @@ tagged, and today they hold none (§Link tagging).
 |---|---|---|---|
 | `digest-data-quality` | `lib/data-quality-email.ts` (`scheduled.ts` `runDataQualityJob`) | `aeci.data_quality.email` | **`/admin/system` → "Run data-quality checks"** (AECI-580) |
 | `digest-analytics` (AECI-526) | `lib/analytics-digest.ts` (`scheduled.ts` `runAnalyticsDigestJob`). Its 05:00 UTC cron is noon in Jakarta. | `aeci.analytics_digest.email` | **`/admin/overview`** (AECI-576) over `GET /api/admin/overview` (AECI-574). `?day=YYYY-MM-DD` reads any UTC day, defaulting to the digest's prior complete day; `?recompute=1` refreshes the two network-dependent status items and **sends no email** |
+| `digest-weekly` (AECI-2532) | `lib/analytics-digest.ts` `buildWeeklyDigest` (`scheduled.ts` `sendWeeklyDigest`, inside `runAnalyticsDigestJob` on Mondays) | none of its own: `aeci.email.send` with `template:digest-weekly`, and the `weekly` field of the analytics-digest `job_runs` row | none |
 
 **Neither email is retired by its screen** (`ADMIN_PANEL_SPEC.md` §13 **D2**): push and pull are
 complementary, and no cron is being removed. What the screen adds is *on demand* — the §23.1
@@ -690,6 +691,18 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
 - **`job_runs.detail.metrics`** keeps every earlier field and adds `summary24h`, the 24h figures
   (null where that part failed to read). `mailingListSignUps` and `vendorsEditing` were added
   2026-12-04, and `freePlans` and `managedPlans` 2026-12-14, so older rows lack them.
+- **The weekly digest (AECI-2532).** On Mondays the same job builds `buildWeeklyDigest` after the
+  daily and sends it to `WEEKLY_DIGEST_TO` (Chris and Bill), production only. The week is Monday to
+  Sunday: the job sends it when the reported day is a Sunday (`isWeeklyDigestDay`). It reads
+  `collectDigestSummary` with `WEEKLY_WINDOWS`, so the columns are 7d, 30d and All time. The rows are
+  the daily's without Unclear visitors, plus New vendors (`vendors.created_at`; only promote inserts
+  a vendor) and Reviews published (`reviews.moderated_at` where `status = 'approved'`). It has no
+  "Needs you" section. All time reads every row the table still holds (`ALL_TIME_START`). For the plan
+  rows it is the count now. Likely people and Google crawls reach back only as far as `page_views` is
+  kept, 400 days, and Likely people's all time starts at the first classified day. A note under the
+  table says so. Its outcome is the `weekly` field of the analytics-digest `job_runs` row: `not_due`
+  on other days, `crashed` when its read or build threw. A weekly failure never changes the daily's
+  outcome.
 - **Not emailed any more.** The class breakdown, the three Unresolved lists, the top products and
   traffic sources tables, the sign-ins and moderation sections and the crawler table. The Unresolved
   lists are recorded as counts in `job_runs` and shown nowhere else yet.
@@ -1082,6 +1095,7 @@ a seat's own choice about the attestation digest.
 | `DATA_QUALITY_EMAIL_FROM` | plain `var` | API Worker, staging / demo / production | `from` for the daily data-quality digest (AECI-241). **Same address as `EMAIL_FROM`** — see the note below. |
 | `PUBLIC_SITE_URL` | plain `var` | API Worker, per env | Builds absolute links in emails; absent → link omitted. |
 | `SUPPORT_EMAIL` | plain `var` | API Worker, staging + demo + production | **`support@aecintegrations.com` on all three tiers (AECI-1220).** The one recipient of every operator email: moderation, lead capture, feedback, new claim, contest and protest alerts, the stuck-request alert, the `entitlement-expiring-admin` term warnings, the stale-claim alert, the `attestation-ops-digest`, and the two cron digests. **One address only.** The digests parse it as a list, but the transactional alerts pass it to Resend verbatim, and on demo and locally the tier policy refuses a value with a comma in it. Staging delivers it to the support inbox whatever it holds. Absent → every operator send is a `skipped` no-op and the triggering action still succeeds. The metric and log line each sender emits are the backstop. It replaced `ADMIN_ALERT_EMAIL`, `CLAIM_ALERT_EMAIL`, `FOUNDER_ALERT_EMAIL`, `DATA_QUALITY_EMAIL_TO` and `ANALYTICS_DIGEST_EMAIL_TO`. `digest-analytics` and `stale-claim-ticket-alert` send from production only, and `digest-data-quality` from production and demo, whatever this var says (§Tier delivery policy). |
+| `WEEKLY_DIGEST_TO` | secret | API Worker, production | **The one exception to `SUPPORT_EMAIL` as the only operator recipient (AECI-2532).** Chris and Bill, comma-separated, for the Monday weekly digest. A secret so the personal addresses stay out of the repo: `wrangler secret put WEEKLY_DIGEST_TO --env production`. Absent → the weekly send is `skipped` and the daily is unaffected. |
 
 > **Every `_FROM` in the repo is `notifications@aecintegrations.com`, deliberately (2026-08-26).**
 > `aecintegrations.com` is the Resend-verified sending domain (§Deliverability below), and it is

@@ -108,6 +108,7 @@ import {
 import {
   type DigestSummary,
   SUMMARY_WINDOWS,
+  WEEKLY_WINDOWS,
   type SummaryWindow,
   type WindowCounts,
 } from './digest-summary';
@@ -924,13 +925,91 @@ export function buildAnalyticsDigest(
   };
 }
 
+/** What the Monday weekly digest needs (AECI-2532). */
+export interface WeeklyDigestOptions {
+  /** Deployment env label for the footer (e.g. `production`). */
+  env: string;
+  /** The last full UTC day, a Sunday when the job runs on a Monday. */
+  dayLabel: string;
+  /** Read with `WEEKLY_WINDOWS`. Its queue counts are not printed. */
+  summary: DigestSummary;
+  /** The site origin for the admin link, `PUBLIC_SITE_URL`. */
+  siteUrl?: string;
+}
+
+/**
+ * The Monday weekly digest for Chris and Bill (AECI-2532). The daily's table over
+ * 7 days, 30 days and all time, without Unclear visitors and without "Needs you",
+ * plus New vendors and Reviews published.
+ */
+export function buildWeeklyDigest(opts: WeeklyDigestOptions): EmailDigest {
+  const view = weeklyView(opts);
+  return {
+    subject: buildWeeklySubject(opts),
+    text: buildText(view, opts),
+    html: buildHtml(view, opts),
+  };
+}
+
+function weeklyView(opts: WeeklyDigestOptions): DigestView {
+  const { counts, classes } = opts.summary;
+  const windows = WEEKLY_WINDOWS;
+  const row = (label: string, pick: (c: NonNullable<typeof counts>) => WindowCounts) => ({
+    label,
+    cells: counts ? cells(windows, pick(counts)) : null,
+  });
+  const rows: SummaryRow[] = [
+    row('New products', (c) => c.newProducts),
+    row('New vendors', (c) => c.newVendors),
+    row('Listing requests', (c) => c.listingRequests),
+    {
+      label: 'Likely people',
+      cells: classes
+        ? cells(windows, classes.likelyPeople.counts, classes.likelyPeople.unclassifiedDays)
+        : null,
+    },
+    row('Google crawls', (c) => c.googleCrawls),
+    row('New sign-ups', (c) => c.newSignUps),
+    row('Mailing list sign-ups', (c) => c.mailingListSignUps),
+    row('Reviews published', (c) => c.reviewsPublished),
+    ...planAndEditRows(windows, counts),
+  ];
+  return {
+    windows,
+    title: 'AECi weekly',
+    subtitle: `Week ending ${opts.dayLabel} (UTC).`,
+    tableTitle: 'Last 7 days, 30 days and all time',
+    rows,
+    notes: [WEEKLY_LIKELY_PEOPLE_NOTE, WEEKLY_PLANS_NOTE, ALL_TIME_NOTE, ...rowNotes(rows)],
+    needsYou: null,
+    blind: false,
+  };
+}
+
+/** Leads with the week's figures, as the daily subject leads with the day's. */
+function buildWeeklySubject(opts: WeeklyDigestOptions): string {
+  const { counts, classes } = opts.summary;
+  const parts: string[] = [];
+  if (counts) parts.push(plural(counts.newProducts[7] ?? 0, 'new product'));
+  if (classes && (classes.likelyPeople.unclassifiedDays[7] ?? 0) === 0) {
+    parts.push(plural(classes.likelyPeople.counts[7] ?? 0, 'likely person', 'likely people'));
+  }
+  if (counts) parts.push(plural(counts.reviewsPublished[7] ?? 0, 'review'));
+  return `AECi weekly, week ending ${opts.dayLabel}: ${parts.length > 0 ? parts.join(', ') : 'summary unavailable'}`;
+}
+
 // ── the summary view (AECI-2364) ──
 //
 // The email is one table and one list. Everything else the digest used to print
 // lives on `/admin/overview`. Both renderings read this one view, so the text and
 // the HTML cannot drift.
 
-const WINDOW_HEADS: Record<SummaryWindow, string> = { 1: '24h', 7: '7d', 30: '30d' };
+const WINDOW_HEADS: Record<SummaryWindow, string> = {
+  1: '24h',
+  7: '7d',
+  30: '30d',
+  all: 'All time',
+};
 
 /** One cell: the figure, with `*` when the window holds unclassified days. */
 interface SummaryCell {
@@ -942,7 +1021,7 @@ interface SummaryCell {
 interface SummaryRow {
   label: string;
   /** Null when the row's read failed. */
-  cells: Record<SummaryWindow, SummaryCell> | null;
+  cells: Partial<Record<SummaryWindow, SummaryCell>> | null;
 }
 
 /** One "Needs you" line, with the admin path that works it when there is one. */
@@ -954,10 +1033,19 @@ interface NeedsYouLine {
 }
 
 interface DigestView {
+  /** The columns, in order. */
+  windows: readonly SummaryWindow[];
+  /** "AECi daily" or "AECi weekly". */
+  title: string;
+  /** The line under the title. */
+  subtitle: string;
+  /** The heading over the table. */
+  tableTitle: string;
   rows: SummaryRow[];
   /** Sentences printed under the table. */
   notes: string[];
-  needsYou: NeedsYouLine[];
+  /** Null leaves the section out: the weekly digest has none (AECI-2532). */
+  needsYou: NeedsYouLine[] | null;
   blind: boolean;
 }
 
@@ -970,10 +1058,10 @@ function compact(n: number): string {
  * The three cells of a net-change row: `+1`, `-3` or `0`. The plan rows use it, because
  * a plan can end as well as start.
  */
-function signedCells(counts: WindowCounts) {
-  const out = {} as Record<SummaryWindow, SummaryCell>;
-  for (const w of SUMMARY_WINDOWS) {
-    const n = counts[w];
+function signedCells(windows: readonly SummaryWindow[], counts: WindowCounts) {
+  const out: Partial<Record<SummaryWindow, SummaryCell>> = {};
+  for (const w of windows) {
+    const n = counts[w] ?? 0;
     out[w] =
       n > 0
         ? { value: `+${compact(n)}`, tone: 'up' }
@@ -985,18 +1073,59 @@ function signedCells(counts: WindowCounts) {
 }
 
 /** Two rows' figures added, window by window. */
-function addWindows(a: WindowCounts, b: WindowCounts): WindowCounts {
-  return { 1: a[1] + b[1], 7: a[7] + b[7], 30: a[30] + b[30] };
+function addWindows(
+  windows: readonly SummaryWindow[],
+  a: WindowCounts,
+  b: WindowCounts,
+): WindowCounts {
+  const out: WindowCounts = {};
+  for (const w of windows) out[w] = (a[w] ?? 0) + (b[w] ?? 0);
+  return out;
 }
 
-/** The three cells of one row. */
-function cells(counts: WindowCounts, unclassified?: Record<SummaryWindow, number>) {
-  const out = {} as Record<SummaryWindow, SummaryCell>;
-  for (const w of SUMMARY_WINDOWS) {
+/** The cells of one row. */
+function cells(
+  windows: readonly SummaryWindow[],
+  counts: WindowCounts,
+  unclassified?: WindowCounts,
+) {
+  const out: Partial<Record<SummaryWindow, SummaryCell>> = {};
+  for (const w of windows) {
     const short = (unclassified?.[w] ?? 0) > 0;
-    out[w] = { value: `${compact(counts[w])}${short ? '*' : ''}` };
+    out[w] = { value: `${compact(counts[w] ?? 0)}${short ? '*' : ''}` };
   }
   return out;
+}
+
+/** The rows both digests share, from the row after "Mailing list sign-ups" down. */
+function planAndEditRows(
+  windows: readonly SummaryWindow[],
+  counts: DigestSummary['counts'],
+): SummaryRow[] {
+  return [
+    { label: 'Free plans', cells: counts ? signedCells(windows, counts.freePlans) : null },
+    { label: 'Managed plans', cells: counts ? signedCells(windows, counts.managedPlans) : null },
+    {
+      label: 'Total plans',
+      cells: counts
+        ? signedCells(windows, addWindows(windows, counts.freePlans, counts.managedPlans))
+        : null,
+    },
+    {
+      label: 'Vendors that edited',
+      cells: counts ? cells(windows, counts.vendorsEditing) : null,
+    },
+  ];
+}
+
+/** The notes about the rows themselves: a short window, and a row that failed. */
+function rowNotes(rows: SummaryRow[]): string[] {
+  const notes: string[] = [];
+  if (rows.some((r) => Object.values(r.cells ?? {}).some((c) => c?.value.endsWith('*')))) {
+    notes.push(SUMMARY_SHORT_NOTE);
+  }
+  if (rows.some((r) => r.cells === null)) notes.push(SUMMARY_UNREAD_NOTE);
+  return notes;
 }
 
 export const PLANS_NOTE =
@@ -1006,41 +1135,43 @@ export const SUMMARY_SHORT_NOTE =
   '* Some days in this window are not classified yet, so the figure is low.';
 export const LIKELY_PEOPLE_NOTE =
   'Likely people: our app ran in the browser and nothing said it was a bot. Unclear visitors: we could not tell.';
+/** The weekly digest has no Unclear visitors row, so its note stops at people. */
+export const WEEKLY_LIKELY_PEOPLE_NOTE =
+  'Likely people: our app ran in the browser and nothing said it was a bot.';
+export const WEEKLY_PLANS_NOTE =
+  'Plans: the change over the window, plans started minus plans ended. All time is the count now. Free counts vendors. Managed counts product licenses.';
+export const ALL_TIME_NOTE =
+  'All time: every record we still hold. Likely people and Google crawls go back only as far as we keep traffic records, about 13 months.';
 
 function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): DigestView {
   const { counts, classes, queues } = opts.summary;
+  const windows = SUMMARY_WINDOWS;
   const rows: SummaryRow[] = [
-    { label: 'New products', cells: counts ? cells(counts.newProducts) : null },
-    { label: 'Listing requests', cells: counts ? cells(counts.listingRequests) : null },
+    { label: 'New products', cells: counts ? cells(windows, counts.newProducts) : null },
+    { label: 'Listing requests', cells: counts ? cells(windows, counts.listingRequests) : null },
     {
       label: 'Likely people',
       cells: classes
-        ? cells(classes.likelyPeople.counts, classes.likelyPeople.unclassifiedDays)
+        ? cells(windows, classes.likelyPeople.counts, classes.likelyPeople.unclassifiedDays)
         : null,
     },
     {
       label: 'Unclear visitors',
-      cells: classes ? cells(classes.unclear.counts, classes.unclear.unclassifiedDays) : null,
+      cells: classes
+        ? cells(windows, classes.unclear.counts, classes.unclear.unclassifiedDays)
+        : null,
     },
-    { label: 'Google crawls', cells: counts ? cells(counts.googleCrawls) : null },
-    { label: 'New sign-ups', cells: counts ? cells(counts.newSignUps) : null },
+    { label: 'Google crawls', cells: counts ? cells(windows, counts.googleCrawls) : null },
+    { label: 'New sign-ups', cells: counts ? cells(windows, counts.newSignUps) : null },
     {
       label: 'Mailing list sign-ups',
-      cells: counts ? cells(counts.mailingListSignUps) : null,
+      cells: counts ? cells(windows, counts.mailingListSignUps) : null,
     },
-    { label: 'Free plans', cells: counts ? signedCells(counts.freePlans) : null },
-    { label: 'Managed plans', cells: counts ? signedCells(counts.managedPlans) : null },
-    {
-      label: 'Total plans',
-      cells: counts ? signedCells(addWindows(counts.freePlans, counts.managedPlans)) : null,
-    },
-    { label: 'Vendors that edited', cells: counts ? cells(counts.vendorsEditing) : null },
+    ...planAndEditRows(windows, counts),
   ];
 
   const blind = arrivalTelemetryDegraded(metrics.arrivalCoverage);
-  const notes: string[] = [LIKELY_PEOPLE_NOTE, PLANS_NOTE];
-  if (rows.some((r) => r.cells?.[30].value.endsWith('*'))) notes.push(SUMMARY_SHORT_NOTE);
-  if (rows.some((r) => r.cells === null)) notes.push(SUMMARY_UNREAD_NOTE);
+  const notes: string[] = [LIKELY_PEOPLE_NOTE, PLANS_NOTE, ...rowNotes(rows)];
 
   const needsYou: NeedsYouLine[] = [];
   const line = (text: string, path: string | null = null, alert = false) =>
@@ -1090,26 +1221,35 @@ function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): Di
     }
   }
 
-  return { rows, notes, needsYou, blind };
+  return {
+    windows,
+    title: 'AECi daily',
+    subtitle: `${opts.dayLabel} (UTC). Windows end with that day.`,
+    tableTitle: 'Last 24 hours, 7 days and 30 days',
+    rows,
+    notes,
+    needsYou,
+    blind,
+  };
 }
 
 function buildSubject(view: DigestView, opts: AnalyticsDigestOptions): string {
   const { counts, classes } = opts.summary;
   const parts: string[] = [];
-  if (counts) parts.push(plural(counts.newProducts[1], 'new product'));
+  if (counts) parts.push(plural(counts.newProducts[1] ?? 0, 'new product'));
   // A day the classifier has not run reads zero in the summary. The subject must
   // not print that zero as a count, so it names the gap instead, as the
   // pre-AECI-2364 subject did.
   if (!classes) {
     parts.push('likely people UNAVAILABLE');
-  } else if (classes.likelyPeople.unclassifiedDays[1] > 0) {
+  } else if ((classes.likelyPeople.unclassifiedDays[1] ?? 0) > 0) {
     parts.push('likely people NOT CLASSIFIED');
   } else {
-    parts.push(plural(classes.likelyPeople.counts[1], 'likely person', 'likely people'));
+    parts.push(plural(classes.likelyPeople.counts[1] ?? 0, 'likely person', 'likely people'));
   }
-  if (counts) parts.push(plural(counts.listingRequests[1], 'listing request'));
+  if (counts) parts.push(plural(counts.listingRequests[1] ?? 0, 'listing request'));
   // Every line is something to look at, the telemetry outage included.
-  const work = view.needsYou.length;
+  const work = view.needsYou?.length ?? 0;
   // AECI-869: a telemetry outage goes in the subject, not only the body.
   const blind = view.blind ? ' · NO NETWORK TELEMETRY' : '';
   return (
@@ -1119,23 +1259,29 @@ function buildSubject(view: DigestView, opts: AnalyticsDigestOptions): string {
   );
 }
 
-function adminUrl(opts: AnalyticsDigestOptions, path: string): string {
+/** What the renderers need from either digest's options. */
+interface LinkOptions {
+  env: string;
+  siteUrl?: string;
+}
+
+function adminUrl(opts: LinkOptions, path: string): string {
   return `${(opts.siteUrl ?? '').replace(/\/$/, '')}${path}`;
 }
 
 // ── plain text ──
 
-function buildText(view: DigestView, opts: AnalyticsDigestOptions): string {
+function buildText(view: DigestView, opts: LinkOptions): string {
   const labelWidth = Math.max(...view.rows.map((r) => r.label.length)) + 2;
   const colWidth = 10;
   const pad = (s: string) => s.padStart(colWidth);
   const t: string[] = [
-    `AECi daily, ${opts.dayLabel} (UTC). Windows end with that day.`,
+    `${view.title}, ${view.subtitle}`,
     '',
-    ''.padEnd(labelWidth) + SUMMARY_WINDOWS.map((w) => pad(WINDOW_HEADS[w])).join(''),
+    ''.padEnd(labelWidth) + view.windows.map((w) => pad(WINDOW_HEADS[w])).join(''),
   ];
   for (const r of view.rows) {
-    const cols = SUMMARY_WINDOWS.map((w) => {
+    const cols = view.windows.map((w) => {
       const c = r.cells?.[w];
       if (!c) return pad('-');
       return pad(c.value);
@@ -1144,12 +1290,14 @@ function buildText(view: DigestView, opts: AnalyticsDigestOptions): string {
   }
   t.push('', ...view.notes);
 
-  t.push('', 'Needs you');
-  if (view.needsYou.length === 0) {
-    t.push('Nothing is waiting.');
-  } else {
-    for (const l of view.needsYou) {
-      t.push(`- ${l.alert ? '** ' : ''}${l.text}${l.path ? ` ${adminUrl(opts, l.path)}` : ''}`);
+  if (view.needsYou) {
+    t.push('', 'Needs you');
+    if (view.needsYou.length === 0) {
+      t.push('Nothing is waiting.');
+    } else {
+      for (const l of view.needsYou) {
+        t.push(`- ${l.alert ? '** ' : ''}${l.text}${l.path ? ` ${adminUrl(opts, l.path)}` : ''}`);
+      }
     }
   }
   t.push('', `Full detail: ${adminUrl(opts, '/admin/overview')}`, `Environment: ${opts.env}`);
@@ -1187,16 +1335,18 @@ function summaryTableHtml(view: DigestView): string {
   const td = `padding:9px 0;border-bottom:1px solid ${HTML.border}`;
   const head =
     `<tr><td style="${th}"></td>` +
-    SUMMARY_WINDOWS.map((w) => `<th scope="col" style="${th}">${WINDOW_HEADS[w]}</th>`).join('') +
+    view.windows.map((w) => `<th scope="col" style="${th}">${WINDOW_HEADS[w]}</th>`).join('') +
     `</tr>`;
   const body = view.rows
     .map((r) => {
-      const cols = SUMMARY_WINDOWS.map((w) => {
-        const c = r.cells?.[w];
-        const inner = !c ? `<span style="color:${HTML.muted}">-</span>` : escapeHtml(c.value);
-        const color = c?.tone === 'up' ? HTML.up : c?.tone === 'down' ? HTML.danger : HTML.ink;
-        return `<td style="${td};text-align:right;font-weight:600;color:${color}">${inner}</td>`;
-      }).join('');
+      const cols = view.windows
+        .map((w) => {
+          const c = r.cells?.[w];
+          const inner = !c ? `<span style="color:${HTML.muted}">-</span>` : escapeHtml(c.value);
+          const color = c?.tone === 'up' ? HTML.up : c?.tone === 'down' ? HTML.danger : HTML.ink;
+          return `<td style="${td};text-align:right;font-weight:600;color:${color}">${inner}</td>`;
+        })
+        .join('');
       return `<tr><th scope="row" style="${td};text-align:left;font-weight:400;color:${HTML.ink}">${escapeHtml(r.label)}</th>${cols}</tr>`;
     })
     .join('');
@@ -1206,11 +1356,11 @@ function summaryTableHtml(view: DigestView): string {
   );
 }
 
-function needsYouHtml(view: DigestView, opts: AnalyticsDigestOptions): string {
-  if (view.needsYou.length === 0) {
+function needsYouHtml(needsYou: NeedsYouLine[], opts: LinkOptions): string {
+  if (needsYou.length === 0) {
     return `<p style="margin:0;font-size:14px;color:${HTML.muted}">Nothing is waiting.</p>`;
   }
-  const items = view.needsYou
+  const items = needsYou
     .map((l) => {
       const text = escapeHtml(l.text);
       const body = l.path
@@ -1225,11 +1375,11 @@ function needsYouHtml(view: DigestView, opts: AnalyticsDigestOptions): string {
   return `<ul style="margin:0;padding:0 0 0 18px;font-size:14px;line-height:1.5">${items}</ul>`;
 }
 
-function buildHtml(view: DigestView, opts: AnalyticsDigestOptions): string {
+function buildHtml(view: DigestView, opts: LinkOptions & { dayLabel: string }): string {
   const header =
     `<div style="border-top:4px solid ${HTML.accent};background:${HTML.accentSoft};padding:20px 24px">` +
-    `<div style="font-size:18px;font-weight:700;color:${HTML.ink}">AECi daily</div>` +
-    `<div style="margin-top:6px;font-size:13px;color:${HTML.muted}">${escapeHtml(opts.dayLabel)} (UTC). Windows end with that day.</div></div>`;
+    `<div style="font-size:18px;font-weight:700;color:${HTML.ink}">${escapeHtml(view.title)}</div>` +
+    `<div style="margin-top:6px;font-size:13px;color:${HTML.muted}">${escapeHtml(view.subtitle)}</div></div>`;
   const notes = view.notes
     .map((n) => `<p style="margin:8px 0 0;font-size:12px;color:${HTML.muted}">${escapeHtml(n)}</p>`)
     .join('');
@@ -1241,18 +1391,17 @@ function buildHtml(view: DigestView, opts: AnalyticsDigestOptions): string {
     `<meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="color-scheme" content="light">` +
-    `<title>AECi daily, ${escapeHtml(opts.dayLabel)}</title>` +
+    `<title>${escapeHtml(view.title)}, ${escapeHtml(opts.dayLabel)}</title>` +
     `</head>` +
     `<body style="margin:0;padding:0;background:${HTML.pageBg}">` +
     `<div style="max-width:640px;margin:0 auto;padding:24px 12px">` +
     `<div style="background:#fff;border:1px solid ${HTML.border};border-radius:10px;overflow:hidden;font-family:${FONT};color:${HTML.ink}">` +
     header +
     `<div style="padding:4px 24px 24px">` +
-    sectionTitle('Last 24 hours, 7 days and 30 days') +
+    sectionTitle(view.tableTitle) +
     summaryTableHtml(view) +
     notes +
-    sectionTitle('Needs you') +
-    needsYouHtml(view, opts) +
+    (view.needsYou ? sectionTitle('Needs you') + needsYouHtml(view.needsYou, opts) : '') +
     `</div></div>` +
     `<div style="max-width:640px;margin:12px auto 0;padding:0 4px;font-size:12px;line-height:1.5;color:${HTML.muted};font-family:${FONT}">${footer}</div>` +
     `</div></body></html>`

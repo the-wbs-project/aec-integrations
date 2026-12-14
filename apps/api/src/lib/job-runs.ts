@@ -523,6 +523,11 @@ export type JobRunDetail =
       email: EmailOutcome;
       recipients: number;
       metrics: AnalyticsDigestSummary;
+      /**
+       * The Monday weekly digest's send (AECI-2532). `not_due` on the other six days,
+       * `crashed` when its read or build threw. Absent on rows before it existed.
+       */
+      weekly?: EmailOutcome | 'not_due' | 'crashed';
     }
   | {
       job: 'd1-insights';

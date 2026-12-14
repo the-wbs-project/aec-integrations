@@ -845,6 +845,12 @@ export type Env = {
    */
   SUPPORT_EMAIL?: string;
   /**
+   * Who gets the Monday weekly digest (AECI-2532): Chris and Bill. A comma-separated
+   * list, read by `parseRecipients`. Production only, like the daily digest. Absent →
+   * the weekly send is a `skipped` no-op, and the daily digest is unaffected.
+   */
+  WEEKLY_DIGEST_TO?: string;
+  /**
    * Resend API key — the single transactional-email secret for the API Worker.
    * Powers BOTH the §11.1 transactional templates (AECI-240 / Phase 7.5 — review
    * submit/moderate, account delete, the reconcile-sweep admin alert) AND the daily

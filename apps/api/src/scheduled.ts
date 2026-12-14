@@ -80,6 +80,7 @@ import {
 } from './lib/attestation-notify-metrics';
 import {
   buildAnalyticsDigest,
+  buildWeeklyDigest,
   collectAnalyticsMetrics,
   dailyWindows,
   digestMethodSeams,
@@ -93,7 +94,12 @@ import {
   UNRESOLVED_TOP_SHARE_METRIC,
   type AnalyticsMetrics,
 } from './lib/analytics-digest';
-import { collectDigestSummary, type DigestSummary } from './lib/digest-summary';
+import {
+  collectDigestSummary,
+  isWeeklyDigestDay,
+  WEEKLY_WINDOWS,
+  type DigestSummary,
+} from './lib/digest-summary';
 import { refreshAsnRegistry } from './lib/asn-registry';
 import {
   ADMIN_CRON_JOB,
@@ -194,6 +200,7 @@ import {
   parseRecipients,
   recordEmailSend,
   sendEmail,
+  type EmailOutcome,
   sendEntitlementExpiringAdminEmail,
   sendEntitlementExpiringEmail,
   sendLicensesGrantedEmail,
@@ -2406,6 +2413,11 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
       message: `aeci.analytics_digest.email outcome=${outcome} recipients=${recipients.length}: ${digest.subject}`,
       source: 'analytics-digest-cron',
     });
+    // AECI-2532: on Mondays, the weekly digest after the daily. Its outcome rides this
+    // row and never changes the daily's: a weekly that fails leaves the daily `ok`.
+    const weekly = isWeeklyDigestDay(window.dayLabel)
+      ? await sendWeeklyDigest(env, ctx, req, db, window.dayLabel, telemetry)
+      : 'not_due';
     // 1:1 with `ANALYTICS_EMAIL_METRIC` above — no second opinion. On production
     // all three secrets are set, so a `skipped` row there is a real
     // misconfiguration the operator should see as not-ok; on local it is
@@ -2425,6 +2437,7 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
         dayLabel: window.dayLabel,
         email: outcome,
         recipients: recipients.length,
+        weekly,
         // A projection, not the whole `AnalyticsMetrics`: `botActivity` is every
         // crawler active in the day (unbounded) and the rendered digest is large
         // and re-derivable.
@@ -2470,6 +2483,59 @@ async function runAnalyticsDigestJob(env: Env, ctx: ExecutionContext): Promise<J
         reason: error instanceof Error ? error.message : String(error),
       },
     };
+  }
+}
+
+/**
+ * Build and send the Monday weekly digest (AECI-2532) to `WEEKLY_DIGEST_TO`. Runs
+ * inside the 05:00 analytics job, after the daily, so it needs no cron of its own.
+ * Never throws: a read or build failure is logged and returned as `crashed`.
+ */
+async function sendWeeklyDigest(
+  env: Env,
+  ctx: ExecutionContext,
+  req: Request,
+  db: ReturnType<typeof cronDb>['db'],
+  dayLabel: string,
+  telemetry: Parameters<typeof recordEmailSend>[0],
+): Promise<EmailOutcome | 'crashed'> {
+  try {
+    const digest = buildWeeklyDigest({
+      env: env.ENV ?? 'development',
+      dayLabel,
+      summary: await collectDigestSummary(db, dayLabel, WEEKLY_WINDOWS),
+      siteUrl: env.PUBLIC_SITE_URL,
+    });
+    const recipients = parseRecipients(env.WEEKLY_DIGEST_TO);
+    const outcome = await sendEmail(
+      env,
+      {
+        notification: 'digest-weekly',
+        from: env.EMAIL_FROM ?? '',
+        to: recipients,
+        subject: digest.subject,
+        text: digest.text,
+        html: digest.html,
+      },
+      fetch,
+      console,
+      telemetry,
+    );
+    recordEmailSend(telemetry, outcome, 'digest-weekly');
+    logToPosthog(ctx, env, req, {
+      level: outcome === 'failed' || outcome === 'unknown' ? 'error' : 'info',
+      message: `aeci.weekly_digest.email outcome=${outcome} recipients=${recipients.length}: ${digest.subject}`,
+      source: 'analytics-digest-cron',
+    });
+    return outcome;
+  } catch (error) {
+    logToPosthog(ctx, env, req, {
+      level: 'error',
+      message: 'aeci.weekly_digest.crashed',
+      source: 'analytics-digest-cron',
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return 'crashed';
   }
 }
 
