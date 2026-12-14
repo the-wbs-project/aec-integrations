@@ -123,6 +123,37 @@ describe('metricsMiddleware (AECI-66)', () => {
     });
   });
 
+  describe('with the production fall-through routes registered last', () => {
+    // index.ts ends with `app.all('/api/*')` and `app.all('*')`. Both match every
+    // request, so "the last matched route" would tag everything `*`. The tag must
+    // be the route that answered, as `c.req.routePath` gave under Hono 4.
+    function makeAppWithFallThrough() {
+      const app = makeApp();
+      app.all('/api/*', (c) => c.json({ error: 'not found' }, 404));
+      app.all('*', (c) => c.json({ error: 'not found' }, 404));
+      return app;
+    }
+
+    async function endpointFor(path: string): Promise<unknown> {
+      const { ctx, promises } = makeCtx();
+      await makeAppWithFallThrough().fetch(
+        new Request(`http://api${path}`),
+        makeEnv(),
+        ctx as never,
+      );
+      await Promise.all(promises);
+      return posthogPointTags(fetchSpy).endpoint;
+    }
+
+    it('tags a matched request with its own route pattern', async () => {
+      expect(await endpointFor('/api/products/procore')).toBe('/api/products/:slug');
+    });
+
+    it('tags an unmatched API path with the fall-through pattern', async () => {
+      expect(await endpointFor('/api/nope')).toBe('/api/*');
+    });
+  });
+
   it('reaches no Datadog intake — the leg is gone, not merely unconfigured (AECI-651)', async () => {
     const { ctx, promises } = makeCtx();
     await makeApp().fetch(new Request('http://api/api/products/procore'), makeEnv(), ctx as never);
