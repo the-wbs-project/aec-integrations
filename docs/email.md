@@ -659,7 +659,7 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   |---|---|
   | New products | `products.promoted_at`, the first promote |
   | Listing requests | `listing_requests.created_at` |
-  | Likely people | class `browser_with_human_evidence`, non-internal, from `readClassificationSeries` |
+  | Visitors (likely people) | class `browser_with_human_evidence`, non-internal, from `readClassificationSeries` |
   | Unclear visitors | class `unresolved` |
   | Google crawls | `page_views` with `is_bot = 1` and `bot_name = 'Googlebot'`, `NOT_INTERNAL_BEFORE_RETRO_JOIN`. Google-InspectionTool is excluded |
   | New sign-ups | `profiles.created_at` |
@@ -698,8 +698,8 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   the daily's without Unclear visitors, plus New vendors (`vendors.created_at`; only promote inserts
   a vendor) and Reviews published (`reviews.moderated_at` where `status = 'approved'`). It has no
   "Needs you" section. All time reads every row the table still holds (`ALL_TIME_START`). For the plan
-  rows it is the count now. Likely people and Google crawls reach back only as far as `page_views` is
-  kept, 400 days, and Likely people's all time starts at the first classified day. A note under the
+  rows it is the count now. Visitors (likely people) and Google crawls reach back only as far as `page_views` is
+  kept, 400 days, and the Visitors row's all time starts at the first classified day. A note under the
   table says so. Its outcome is the `weekly` field of the analytics-digest `job_runs` row: `not_due`
   on other days, `crashed` when its read or build threw. A weekly failure never changes the daily's
   outcome.

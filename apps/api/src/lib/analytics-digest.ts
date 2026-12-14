@@ -963,7 +963,7 @@ function weeklyView(opts: WeeklyDigestOptions): DigestView {
     row('New vendors', (c) => c.newVendors),
     row('Listing requests', (c) => c.listingRequests),
     {
-      label: 'Likely people',
+      label: 'Visitors (likely people)',
       cells: classes
         ? cells(windows, classes.likelyPeople.counts, classes.likelyPeople.unclassifiedDays)
         : null,
@@ -1134,14 +1134,14 @@ export const SUMMARY_UNREAD_NOTE = 'A row with dashes could not be read this mor
 export const SUMMARY_SHORT_NOTE =
   '* Some days in this window are not classified yet, so the figure is low.';
 export const LIKELY_PEOPLE_NOTE =
-  'Likely people: our app ran in the browser and nothing said it was a bot. Unclear visitors: we could not tell.';
+  'Visitors (likely people): our app ran in the browser and nothing said it was a bot. Unclear visitors: we could not tell.';
 /** The weekly digest has no Unclear visitors row, so its note stops at people. */
 export const WEEKLY_LIKELY_PEOPLE_NOTE =
-  'Likely people: our app ran in the browser and nothing said it was a bot.';
+  'Visitors (likely people): our app ran in the browser and nothing said it was a bot.';
 export const WEEKLY_PLANS_NOTE =
   'Plans: the change over the window, plans started minus plans ended. All time is the count now. Free counts vendors. Managed counts product licenses.';
 export const ALL_TIME_NOTE =
-  'All time: every record we still hold. Likely people and Google crawls go back only as far as we keep traffic records, about 13 months.';
+  'All time: every record we still hold. Visitors and Google crawls go back only as far as we keep traffic records, about 13 months.';
 
 function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): DigestView {
   const { counts, classes, queues } = opts.summary;
@@ -1150,7 +1150,7 @@ function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): Di
     { label: 'New products', cells: counts ? cells(windows, counts.newProducts) : null },
     { label: 'Listing requests', cells: counts ? cells(windows, counts.listingRequests) : null },
     {
-      label: 'Likely people',
+      label: 'Visitors (likely people)',
       cells: classes
         ? cells(windows, classes.likelyPeople.counts, classes.likelyPeople.unclassifiedDays)
         : null,

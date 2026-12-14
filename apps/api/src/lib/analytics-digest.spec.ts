@@ -813,7 +813,7 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     const labels = [
       'New products',
       'Listing requests',
-      'Likely people',
+      'Visitors (likely people)',
       'Unclear visitors',
       'Google crawls',
       'New sign-ups',
@@ -834,7 +834,7 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     expect(text).toMatch(/Managed plans\s+0\s+\+1\s+-3/);
     expect(text).toMatch(/Total plans\s+\+1\s+-1\s+\+2/);
     expect(text).toMatch(/Vendors that edited\s+1\s+3\s+6/);
-    expect(text).toMatch(/Likely people\s+41\s+260\s+980\n/);
+    expect(text).toMatch(/Visitors \(likely people\)\s+41\s+260\s+980\n/);
     expect(text).not.toMatch(/[▲▼%]/);
   });
 
@@ -900,7 +900,7 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
       summary: { ...summary, counts: null, queues: null },
     });
     expect(text).toMatch(/New products\s+-\s+-\s+-/);
-    expect(text).toMatch(/Likely people\s+41/);
+    expect(text).toMatch(/Visitors \(likely people\)\s+41/);
     expect(text).toContain('A row with dashes could not be read this morning.');
     expect(text).toContain('The queues could not be read this morning.');
     expect(subject).toBe('AECi daily, 2026-12-02: 41 likely people · 1 need you');
@@ -944,14 +944,14 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
         },
       },
     });
-    expect(text).toMatch(/Likely people\s+41\s+260\*\s+980\*\n/);
+    expect(text).toMatch(/Visitors \(likely people\)\s+41\s+260\*\s+980\*\n/);
     expect(text).toContain('Some days in this window are not classified yet');
   });
 
   it('explains the two traffic labels in plain words', () => {
     const { text, html } = buildAnalyticsDigest(day, opts);
-    expect(text).toContain('Likely people: our app ran in the browser');
-    expect(html).toContain('Likely people: our app ran in the browser');
+    expect(text).toContain('Visitors (likely people): our app ran in the browser');
+    expect(html).toContain('Visitors (likely people): our app ran in the browser');
   });
 
   it('no longer prints the old sections', () => {
@@ -1026,7 +1026,7 @@ describe('buildWeeklyDigest (AECI-2532)', () => {
       'New products',
       'New vendors',
       'Listing requests',
-      'Likely people',
+      'Visitors (likely people)',
       'Google crawls',
       'New sign-ups',
       'Mailing list sign-ups',

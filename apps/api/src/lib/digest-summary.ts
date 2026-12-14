@@ -121,7 +121,7 @@ export interface DigestSummary {
     managedPlans: WindowCounts;
     vendorsEditing: WindowCounts;
   } | null;
-  /** "Likely people" and "Unclear visitors". Null when the read failed. */
+  /** "Visitors (likely people)" and "Unclear visitors". Null when the read failed. */
   classes: {
     likelyPeople: ClassWindowCounts;
     unclear: ClassWindowCounts;
