@@ -106,6 +106,49 @@ export const D1_BUDGET_ALLOWLIST: ReadonlyArray<{ match: string; reason: string 
       'measure (apps/datatool/src/copy.ts): count(*) and summed column bytes per table, ' +
       'run by the Access-gated datatool before an env-to-env copy. Operator-only (AECI-2475).',
   },
+  {
+    match:
+      '"claims_dataobject") as "dataobject", (select json_array("id", "mechanism_name", ' +
+      '"source_product_id", "target_product_id", "mechanism_kind", "powered_by_product_id",',
+    reason:
+      'The attestation detector sweep (lib/attestation-detectors.ts): every vendor-attested ' +
+      'claim on a live integration, with its endpoints. The daily cron only (AECI-2534).',
+  },
+  {
+    match:
+      '"source_product_id" in (select "id" from "products" where "products"."promotion_status" = ?) ' +
+      'and "integrations"."target_product_id" in (select "id" from "products" where ' +
+      '"products"."promotion_status" = ?)',
+    reason:
+      'Algolia index membership, both endpoints promoted: the 09:00 drift check and orphan ' +
+      'sweep (lib/algolia-drift-deps.ts) and the sync job (lib/algolia-sync.ts). Background ' +
+      'only. Must keep the sync rule byte for byte, so it is listed, not rewritten (AECI-2534).',
+  },
+  {
+    match: 'select i."id" as id from "integrations" i where',
+    reason:
+      'scripts/reconcile-algolia-drift.ts: the post-deploy Algolia check deploy.yml runs ' +
+      'from CI, once per deploy (AECI-2534).',
+  },
+  {
+    match: 'from "page_view_product_daily"',
+    reason:
+      'Analytics rollup of page_views. Read by the home-stats view rankings on the 07:00 ' +
+      'cron (countProductViewsSince, lib/page-view-product-daily.ts), never by a request ' +
+      '(AECI-2534).',
+  },
+  {
+    match: 'select rowid as __rid, * from "',
+    reason:
+      'readPages (apps/datatool/src/copy.ts): the chunked row read of an env-to-env copy in ' +
+      'the Access-gated datatool. Operator-only (AECI-2534).',
+  },
+  {
+    match: 'count(*) as n from attestations a join claims c on c.id = a.claim_id',
+    reason:
+      'scripts/ops/2026-09-stranded-row-audit/audit.mjs: the daily promote strand audit, ' +
+      'run from GitHub Actions (AECI-2534).',
+  },
 ];
 
 export type D1InsightsCredentials = {
