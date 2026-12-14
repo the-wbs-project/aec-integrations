@@ -935,6 +935,8 @@ const WINDOW_HEADS: Record<SummaryWindow, string> = { 1: '24h', 7: '7d', 30: '30
 /** One cell: the figure, with `*` when the window holds unclassified days. */
 interface SummaryCell {
   value: string;
+  /** A signed net change: `up` prints green and `down` red in the HTML. */
+  tone?: 'up' | 'down';
 }
 
 interface SummaryRow {
@@ -964,6 +966,29 @@ function compact(n: number): string {
   return `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)}k`;
 }
 
+/**
+ * The three cells of a net-change row: `+1`, `-3` or `0`. The plan rows use it, because
+ * a plan can end as well as start.
+ */
+function signedCells(counts: WindowCounts) {
+  const out = {} as Record<SummaryWindow, SummaryCell>;
+  for (const w of SUMMARY_WINDOWS) {
+    const n = counts[w];
+    out[w] =
+      n > 0
+        ? { value: `+${compact(n)}`, tone: 'up' }
+        : n < 0
+          ? { value: `-${compact(-n)}`, tone: 'down' }
+          : { value: '0' };
+  }
+  return out;
+}
+
+/** Two rows' figures added, window by window. */
+function addWindows(a: WindowCounts, b: WindowCounts): WindowCounts {
+  return { 1: a[1] + b[1], 7: a[7] + b[7], 30: a[30] + b[30] };
+}
+
 /** The three cells of one row. */
 function cells(counts: WindowCounts, unclassified?: Record<SummaryWindow, number>) {
   const out = {} as Record<SummaryWindow, SummaryCell>;
@@ -974,6 +999,8 @@ function cells(counts: WindowCounts, unclassified?: Record<SummaryWindow, number
   return out;
 }
 
+export const PLANS_NOTE =
+  'Plans: the change over the window, plans started minus plans ended. Free counts vendors. Managed counts product licenses.';
 export const SUMMARY_UNREAD_NOTE = 'A row with dashes could not be read this morning.';
 export const SUMMARY_SHORT_NOTE =
   '* Some days in this window are not classified yet, so the figure is low.';
@@ -1001,11 +1028,17 @@ function digestView(metrics: AnalyticsMetrics, opts: AnalyticsDigestOptions): Di
       label: 'Mailing list sign-ups',
       cells: counts ? cells(counts.mailingListSignUps) : null,
     },
+    { label: 'Free plans', cells: counts ? signedCells(counts.freePlans) : null },
+    { label: 'Managed plans', cells: counts ? signedCells(counts.managedPlans) : null },
+    {
+      label: 'Total plans',
+      cells: counts ? signedCells(addWindows(counts.freePlans, counts.managedPlans)) : null,
+    },
     { label: 'Vendors that edited', cells: counts ? cells(counts.vendorsEditing) : null },
   ];
 
   const blind = arrivalTelemetryDegraded(metrics.arrivalCoverage);
-  const notes: string[] = [LIKELY_PEOPLE_NOTE];
+  const notes: string[] = [LIKELY_PEOPLE_NOTE, PLANS_NOTE];
   if (rows.some((r) => r.cells?.[30].value.endsWith('*'))) notes.push(SUMMARY_SHORT_NOTE);
   if (rows.some((r) => r.cells === null)) notes.push(SUMMARY_UNREAD_NOTE);
 
@@ -1140,6 +1173,7 @@ const HTML = {
   accent: '#2e4a3d',
   accentSoft: '#eef2f0',
   danger: '#b91c1c',
+  up: '#15803d',
   pageBg: '#f4f4f5',
 };
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -1160,7 +1194,8 @@ function summaryTableHtml(view: DigestView): string {
       const cols = SUMMARY_WINDOWS.map((w) => {
         const c = r.cells?.[w];
         const inner = !c ? `<span style="color:${HTML.muted}">-</span>` : escapeHtml(c.value);
-        return `<td style="${td};text-align:right;font-weight:600;color:${HTML.ink}">${inner}</td>`;
+        const color = c?.tone === 'up' ? HTML.up : c?.tone === 'down' ? HTML.danger : HTML.ink;
+        return `<td style="${td};text-align:right;font-weight:600;color:${color}">${inner}</td>`;
       }).join('');
       return `<tr><th scope="row" style="${td};text-align:left;font-weight:400;color:${HTML.ink}">${escapeHtml(r.label)}</th>${cols}</tr>`;
     })

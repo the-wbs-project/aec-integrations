@@ -2329,6 +2329,8 @@ function summary24hDetail(s: DigestSummary): AnalyticsDigestSummary['summary24h'
     googleCrawls: s.counts?.googleCrawls[1] ?? null,
     newSignUps: s.counts?.newSignUps[1] ?? null,
     mailingListSignUps: s.counts?.mailingListSignUps[1] ?? null,
+    freePlans: s.counts?.freePlans[1] ?? null,
+    managedPlans: s.counts?.managedPlans[1] ?? null,
     vendorsEditing: s.counts?.vendorsEditing[1] ?? null,
   };
 }

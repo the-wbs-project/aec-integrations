@@ -279,6 +279,8 @@ export interface AnalyticsDigestSummary {
     googleCrawls: number | null;
     newSignUps: number | null;
     mailingListSignUps?: number | null;
+    freePlans?: number | null;
+    managedPlans?: number | null;
     vendorsEditing?: number | null;
   };
 }

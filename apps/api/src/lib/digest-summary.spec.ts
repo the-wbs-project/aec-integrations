@@ -11,11 +11,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client';
 import {
   auditLog,
+  billingAccounts,
+  licenses,
   listingRequests,
   mailingList,
   pageViews,
   products,
   profiles,
+  vendors,
 } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
 import {
@@ -136,6 +139,72 @@ describe('collectDigestSummary', () => {
     const s = await collectDigestSummary(t.db, DAY);
     expect(s.counts?.vendorsEditing[1]).toBe(3);
     expect(s.counts?.vendorsEditing[7]).toBe(3);
+  });
+
+  it('nets Free plans: claims add, ended claims and moves to Managed take away', async () => {
+    const v = (id: string, ownedAt: string | null, claimEndedAt: string | null = null) => ({
+      id,
+      slug: id,
+      companyName: id,
+      ownedAt,
+      claimEndedAt,
+    });
+    await t.db.insert(vendors).values([
+      // Claimed in the day: +1 in every window.
+      v('a', '2026-12-02T09:00:00.000Z'),
+      // Claimed 4 days ago: +1 in 7d and 30d.
+      v('b', '2026-11-28T10:00:00.000Z'),
+      // Claimed long ago, claim ended in the day: -1 in every window.
+      v('c', '2026-10-01T10:00:00.000Z', '2026-12-02T12:00:00.000Z'),
+      // Claimed long ago, moved to Managed 10 days ago: -1 in 30d.
+      v('d', '2026-10-01T10:00:00.000Z'),
+      // Claimed long ago and still Free: no change.
+      v('e', '2026-10-01T10:00:00.000Z'),
+      // Claimed after the day, and never claimed.
+      v('f', '2026-12-03T00:00:00.000Z'),
+      v('g', null),
+    ]);
+    await t.db.insert(billingAccounts).values({ id: 'ba-d', vendorId: 'd', name: 'd' });
+    await t.db.insert(licenses).values({
+      id: 'l-d',
+      billingAccountId: 'ba-d',
+      source: 'invoice',
+      startsAt: '2026-01-01T00:00:00.000Z',
+      createdAt: '2026-11-22T10:00:00.000Z',
+    });
+    const s = await collectDigestSummary(t.db, DAY);
+    expect(s.counts?.freePlans).toEqual({ 1: 0, 7: 1, 30: 0 });
+  });
+
+  it('nets Managed plans: one per license started, minus one per license ended', async () => {
+    await t.db.insert(vendors).values({ id: 'v1', slug: 'v1', companyName: 'v1' });
+    await t.db.insert(billingAccounts).values({ id: 'ba1', vendorId: 'v1', name: 'v1' });
+    const l = (id: string, createdAt: string, endedAt: string | null = null) => ({
+      id,
+      billingAccountId: 'ba1',
+      source: 'invoice',
+      // The term date does not decide the window.
+      startsAt: '2026-01-01T00:00:00.000Z',
+      endedAt,
+      endReason: endedAt ? 'revoked' : null,
+      createdAt,
+    });
+    await t.db.insert(licenses).values([
+      // Two products put on Managed in the day: +2 in every window.
+      l('l1', '2026-12-02T09:00:00.000Z'),
+      l('l2', '2026-12-02T10:00:00.000Z'),
+      // Started and ended inside the 7d window: no change in 7d or 30d.
+      l('l3', '2026-11-29T10:00:00.000Z', '2026-12-01T10:00:00.000Z'),
+      // Started long ago, ended in the day: -1 in every window.
+      l('l4', '2026-09-01T10:00:00.000Z', '2026-12-02T12:00:00.000Z'),
+      // Started long ago, ended 20 days ago: -1 in 30d.
+      l('l5', '2026-09-01T10:00:00.000Z', '2026-11-12T10:00:00.000Z'),
+      // Live and old: no change. Started after the day: not counted.
+      l('l6', '2026-09-01T10:00:00.000Z'),
+      l('l7', '2026-12-03T00:00:00.000Z'),
+    ]);
+    const s = await collectDigestSummary(t.db, DAY);
+    expect(s.counts?.managedPlans).toEqual({ 1: 1, 7: 1, 30: 0 });
   });
 
   it("counts Googlebot only: not Search Console's inspection tool, not people", async () => {

@@ -650,7 +650,7 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   ` · N need you` when work is waiting. Then the unchanged ` · NO NETWORK TELEMETRY` suffix. The
   ` · UNRESOLVED CLIENT ABOVE 5%` suffix was removed in AECI-2390, when the PostHog alert
   `unresolved-client-share` took over the Unresolved-client alert.
-- **The table.** Eight rows over rolling 24h, 7d and 30d windows. Every window ends with the last
+- **The table.** Eleven rows over rolling 24h, 7d and 30d windows. Every window ends with the last
   full UTC day (`lib/digest-summary.ts`, `collectDigestSummary`). The table prints the figures only.
   It shows no up or down arrows and no percentages (removed 2026-12-04).
 
@@ -663,7 +663,15 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   | Google crawls | `page_views` with `is_bot = 1` and `bot_name = 'Googlebot'`, `NOT_INTERNAL_BEFORE_RETRO_JOIN`. Google-InspectionTool is excluded |
   | New sign-ups | `profiles.created_at` |
   | Mailing list sign-ups | `mailing_list.created_at`, every new row, unsubscribed since or not. A resubscribe reuses its row, so it is not counted again |
+  | Free plans | net change in Free vendors: the count at the window's end minus the count at its start. Free is claimed (`owned_at` set, `claim_ended_at` unset or later, `lib/claimed-vendors.ts`) with no live license. A move to Managed is -1 here |
+  | Managed plans | net change in live licenses, one per product slot: licenses started (`created_at`) minus licenses ended (`ended_at`). A renewal re-terms its row and changes nothing. `created_at`, not `starts_at`, because an admin grant may date its term away from the day it lands |
+  | Total plans | Free plus Managed. It adds vendors to licenses, so a vendor with three Managed products counts three times |
   | Vendors that edited | distinct `audit_log.vendor_id` over `actor_type = 'user'` rows whose action is in `VENDOR_DATA_EDIT_ACTIONS`: products a vendor creates, company and product edits, versions, integrations, connector mappings, claims, attestations and accepted change requests. "Looks right" reviews, filed contests, review replies, seats, billing and licenses do not count. An AECi admin acting for a vendor does not count |
+
+  The three plan rows (`readPlanNetChanges`) print a signed change: `+1` in green, `-3` in red, `0`
+  in ink. A note under the table says what they count. Past counts are rebuilt from stored dates,
+  so "Return records to AECi" (clears `owned_at`) and a returning seat (clears `claim_ended_at`)
+  lose a little history.
 
   A `*` marks a window that holds unclassified days. A part that failed to read prints dashes, and a
   note says so. Zero is never printed in place of a failed read.
@@ -681,7 +689,7 @@ reads them, because `/admin/overview` shares it and `job_runs.detail` records th
   (removed 2026-12-04). The support inbox agent works them from the listing request alert email.
 - **`job_runs.detail.metrics`** keeps every earlier field and adds `summary24h`, the 24h figures
   (null where that part failed to read). `mailingListSignUps` and `vendorsEditing` were added
-  2026-12-04, so older rows lack them.
+  2026-12-04, and `freePlans` and `managedPlans` 2026-12-14, so older rows lack them.
 - **Not emailed any more.** The class breakdown, the three Unresolved lists, the top products and
   traffic sources tables, the sign-ins and moderation sections and the crawler table. The Unresolved
   lists are recorded as counts in `job_runs` and shown nowhere else yet.
