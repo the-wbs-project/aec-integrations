@@ -72,10 +72,8 @@ import { readArrivalCfCoverage } from './arrival-coverage';
 import { errorReason } from './error-reason';
 import {
   claims,
-  connectorEvidencedPairs,
   feedback,
   gscRecrawlQueue,
-  integrations,
   mailingList,
   metricsDaily,
   pageViews,
@@ -97,7 +95,7 @@ import {
   type SnapshotPoint,
   type UtcWindow,
 } from './admin-analytics';
-import { liveEvidencedPairWhere, liveIntegrationWhere } from './live-integration';
+import { countLiveEvidencedPairs, countLiveIntegrations } from './live-integration';
 import { OPERATOR_PAIR_LOOKBACK_DAYS } from './page-view-predicates';
 import { COUNTED_REVIEW_STATUS } from './recompute-counts';
 import { computeSeoLanes, readReindexLane, type ReindexLane, type SeoLaneSet } from './seo-queue';
@@ -280,10 +278,14 @@ const PRODUCERS: Record<SnapshotWrittenMetricKey, Producer> = {
   // annotate the series deliberately".
   //
   // Live rows only, in both tables (AECI-1010, AECI-1091). A retire is a real step
-  // down in the catalogue, so recording it is correct.
-  'catalog.integrations_total': async (db) =>
-    (await countAll(db, integrations, liveIntegrationWhere)) +
-    (await countAll(db, connectorEvidencedPairs, liveEvidencedPairWhere)),
+  // down in the catalogue, so recording it is correct. The two counters return the
+  // same number as `count(*) WHERE live…Where` at about one row read per row: the
+  // plain form probed `products` per endpoint and read 7,400 rows a run (AECI-2534).
+  'catalog.integrations_total': async (db) => {
+    const direct = await countLiveIntegrations(db);
+    const evidenced = await countLiveEvidencedPairs(db);
+    return direct + evidenced;
+  },
   'catalog.claims_total': (db) => countAll(db, claims),
   'catalog.reviews_approved': (db) => countAll(db, reviews, APPROVED_REVIEWS),
   'accounts.profiles_total': (db) => countAll(db, profiles),
