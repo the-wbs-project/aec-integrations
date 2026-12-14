@@ -20,6 +20,7 @@ import { automationClassFilterForDay } from './admin-classification';
 import {
   arrivalTelemetryDegraded,
   buildAnalyticsDigest,
+  buildWeeklyDigest,
   collectAnalyticsMetrics,
   computeDelta,
   dailyWindows,
@@ -764,12 +765,15 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
   };
   const summary: DigestSummary = {
     dayLabel: '2026-12-02',
+    windows: [1, 7, 30],
     counts: {
       newProducts: w(3, 11, 38),
+      newVendors: w(0, 1, 4),
       listingRequests: w(1, 4, 9),
       googleCrawls: w(212, 1400, 5900),
       newSignUps: w(0, 2, 7),
       mailingListSignUps: w(2, 9, 31),
+      reviewsPublished: w(1, 2, 8),
       freePlans: w(1, -2, 5),
       managedPlans: w(0, 1, -3),
       vendorsEditing: w(1, 3, 6),
@@ -809,7 +813,7 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     const labels = [
       'New products',
       'Listing requests',
-      'Likely people',
+      'Visitors (likely people)',
       'Unclear visitors',
       'Google crawls',
       'New sign-ups',
@@ -830,7 +834,7 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     expect(text).toMatch(/Managed plans\s+0\s+\+1\s+-3/);
     expect(text).toMatch(/Total plans\s+\+1\s+-1\s+\+2/);
     expect(text).toMatch(/Vendors that edited\s+1\s+3\s+6/);
-    expect(text).toMatch(/Likely people\s+41\s+260\s+980\n/);
+    expect(text).toMatch(/Visitors \(likely people\)\s+41\s+260\s+980\n/);
     expect(text).not.toMatch(/[▲▼%]/);
   });
 
@@ -896,7 +900,7 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
       summary: { ...summary, counts: null, queues: null },
     });
     expect(text).toMatch(/New products\s+-\s+-\s+-/);
-    expect(text).toMatch(/Likely people\s+41/);
+    expect(text).toMatch(/Visitors \(likely people\)\s+41/);
     expect(text).toContain('A row with dashes could not be read this morning.');
     expect(text).toContain('The queues could not be read this morning.');
     expect(subject).toBe('AECi daily, 2026-12-02: 41 likely people · 1 need you');
@@ -940,14 +944,14 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
         },
       },
     });
-    expect(text).toMatch(/Likely people\s+41\s+260\*\s+980\*\n/);
+    expect(text).toMatch(/Visitors \(likely people\)\s+41\s+260\*\s+980\*\n/);
     expect(text).toContain('Some days in this window are not classified yet');
   });
 
   it('explains the two traffic labels in plain words', () => {
     const { text, html } = buildAnalyticsDigest(day, opts);
-    expect(text).toContain('Likely people: our app ran in the browser');
-    expect(html).toContain('Likely people: our app ran in the browser');
+    expect(text).toContain('Visitors (likely people): our app ran in the browser');
+    expect(html).toContain('Visitors (likely people): our app ran in the browser');
   });
 
   it('no longer prints the old sections', () => {
@@ -979,6 +983,84 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
   });
 });
 
+describe('buildWeeklyDigest (AECI-2532)', () => {
+  const w = (c7: number, c30: number, all: number) => ({ 7: c7, 30: c30, all });
+  const summary: DigestSummary = {
+    dayLabel: '2026-12-13',
+    windows: [7, 30, 'all'],
+    counts: {
+      newProducts: w(11, 38, 1240),
+      newVendors: w(2, 9, 610),
+      listingRequests: w(4, 9, 57),
+      googleCrawls: w(1400, 5900, 61000),
+      newSignUps: w(2, 7, 88),
+      mailingListSignUps: w(9, 31, 402),
+      reviewsPublished: w(3, 10, 145),
+      freePlans: w(2, -1, 40),
+      managedPlans: w(-1, 0, 6),
+      vendorsEditing: w(3, 6, 52),
+    },
+    classes: {
+      likelyPeople: { counts: w(260, 980, 9100), unclassifiedDays: w(0, 0, 0) },
+      unclear: { counts: w(130, 510, 4000), unclassifiedDays: w(0, 0, 0) },
+    },
+    queues: null,
+  };
+  const opts = {
+    env: 'production',
+    dayLabel: '2026-12-13',
+    summary,
+    siteUrl: 'https://www.aecintegrations.com',
+  };
+
+  it('leads the subject with the week', () => {
+    expect(buildWeeklyDigest(opts).subject).toBe(
+      'AECi weekly, week ending 2026-12-13: 11 new products, 260 likely people, 3 reviews',
+    );
+  });
+
+  it('prints 7d, 30d and all time, the weekly rows in order, and no Unclear visitors', () => {
+    const { text } = buildWeeklyDigest(opts);
+    expect(text).toMatch(/\s+7d\s+30d\s+All time/);
+    const labels = [
+      'New products',
+      'New vendors',
+      'Listing requests',
+      'Visitors (likely people)',
+      'Google crawls',
+      'New sign-ups',
+      'Mailing list sign-ups',
+      'Reviews published',
+      'Free plans',
+      'Managed plans',
+      'Total plans',
+      'Vendors that edited',
+    ];
+    const at = labels.map((l) => text.indexOf(`\n${l} `));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    expect(text).not.toContain('Unclear visitors');
+    expect(text).toMatch(/New products\s+11\s+38\s+1,240/);
+    expect(text).toMatch(/Reviews published\s+3\s+10\s+145/);
+    expect(text).toMatch(/Total plans\s+\+1\s+-1\s+\+46/);
+  });
+
+  it('has no "Needs you" section, and explains all time', () => {
+    const { text, html } = buildWeeklyDigest(opts);
+    expect(text).not.toContain('Needs you');
+    expect(html).not.toContain('Needs you');
+    expect(html).toContain('AECi weekly');
+    expect(html).toContain('Last 7 days, 30 days and all time');
+    expect(text).toContain('All time: every record we still hold.');
+  });
+
+  it('prints dashes and the unread note when the counts could not be read', () => {
+    const { text } = buildWeeklyDigest({ ...opts, summary: { ...summary, counts: null } });
+    expect(text).toMatch(/New vendors\s+-\s+-\s+-/);
+    expect(text).toContain('A row with dashes could not be read this morning.');
+  });
+});
+
 describe('buildAnalyticsDigest — a telemetry outage (AECI-869)', () => {
   const SEP10: AnalyticsMetrics = {
     pageViews: { day: 878, prior: 900 },
@@ -1004,6 +1086,7 @@ describe('buildAnalyticsDigest — a telemetry outage (AECI-869)', () => {
     unresolvedNetworkGroups: [],
     summary: {
       dayLabel: '2026-09-10',
+      windows: [1, 7, 30] as const,
       counts: null,
       classes: null,
       queues: null,

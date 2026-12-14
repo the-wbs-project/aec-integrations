@@ -320,6 +320,10 @@ EMAIL_BCC=
 # quality), so locally they are suppressed whatever this says. Absent → every operator send is a 'skipped' no-op.
 SUPPORT_EMAIL=
 
+# The Monday weekly digest's recipients (AECI-2532), comma-separated. Production only,
+# so locally it is suppressed whatever this says. Absent → the weekly send is 'skipped'.
+WEEKLY_DIGEST_TO=
+
 # ─── IndexNow notification after promote (AECI-236 / §20.2) ─────────────────
 # Promote and vendor writes BUFFER the affected public URLs in indexnow_queue. Since
 # AECI-1476 a GitHub Actions runner sends them to IndexNow (Bing / Yandex / …) once a

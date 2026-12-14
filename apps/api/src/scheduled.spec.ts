@@ -1187,6 +1187,43 @@ describe('analytics digest job_runs detail (AECI-1346)', () => {
       );
   }
 
+  it('sends the weekly digest after the daily on a Monday, and records it (AECI-2532)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T05:00:00.000Z'));
+
+    await scheduled(cronController(ANALYTICS_CRON), makeEnv({ ENV: 'production' }), ctx);
+
+    const [run] = await jobRunRows();
+    // No RESEND_API_KEY or WEEKLY_DIGEST_TO in the harness, so the send is skipped.
+    expect(run?.detail).toMatchObject({ job: 'analytics-digest', weekly: 'skipped' });
+    expect(submitCount).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.email.send',
+      1,
+      ['outcome:skipped', 'template:digest-weekly'],
+    );
+  });
+
+  it('does not send the weekly digest on the other six days (AECI-2532)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-15T05:00:00.000Z'));
+
+    await scheduled(cronController(ANALYTICS_CRON), makeEnv({ ENV: 'production' }), ctx);
+
+    const [run] = await jobRunRows();
+    expect(run?.detail).toMatchObject({ job: 'analytics-digest', weekly: 'not_due' });
+    expect(submitCount).not.toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      'aeci.email.send',
+      1,
+      expect.arrayContaining(['template:digest-weekly']),
+    );
+  });
+
   it('records the classifier version, the class views and the seams the email led with', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-22T05:00:00.000Z'));

@@ -1268,8 +1268,26 @@ export const NOTIFICATIONS = {
     pausable: true,
     doc: 'docs/email.md §Cron digests',
     summary:
-      'Sends SUPPORT_EMAIL a short daily summary: an eight-row table over 24h, 7d and 30d, then what needs attention.',
+      'Sends SUPPORT_EMAIL a short daily summary: an eleven-row table over 24h, 7d and 30d, then what needs attention.',
     note: 'Production only: only production traffic is real. Pausable: operator digest. Since AECI-2364 the email prints a short table and a "Needs you" list, not the traffic breakdown. Since 2026-12-04 the table has eight rows with no arrows, and "Needs you" leaves out open listing requests. /admin/overview still shows the traffic classes. The Unresolved-client alert (AECI-1579, AECI-1644, AECI-1647) is delivered only by this email until AECI-2365 moves it to PostHog.',
+  },
+
+  'digest-weekly': {
+    channel: 'email',
+    audience: 'operator',
+    trigger: {
+      kind: 'cron',
+      ref: '0 5 analytics digest, Mondays only (scheduled.ts sendWeeklyDigest)',
+    },
+    envRule: 'production-only',
+    dedupe: 'None. One per Monday run.',
+    ledger: ['notification_sends', 'job_runs'],
+    optOut: 'none',
+    pausable: true,
+    doc: 'docs/email.md §Cron digests',
+    summary:
+      'Sends WEEKLY_DIGEST_TO (Chris and Bill) a Monday summary: the daily table over 7d, 30d and all time, with no "Needs you".',
+    note: 'AECI-2532. Rides the 05:00 analytics job on Mondays, after the daily, so it has no cron or job_runs row of its own: its outcome is the `weekly` field of the analytics-digest row. Production only: only production traffic is real. Absent WEEKLY_DIGEST_TO → skipped. Pausable: operator digest.',
   },
 
   // ─── Supabase Auth email ──────────────────────────────────────────────────

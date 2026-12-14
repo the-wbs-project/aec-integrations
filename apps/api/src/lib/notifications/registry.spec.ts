@@ -68,8 +68,9 @@ const ENTRIES = Object.entries(NOTIFICATIONS) as Array<[string, NotificationEntr
  * AECI-2449 added `portal-move-request-submitted`, `portal-move-request-moved` and
  * `portal-move-request-declined`: 117.
  * AECI-2452 added `portal-integration-moved-by-aeci`: 118.
+ * AECI-2532 added `digest-weekly`: 119.
  */
-const EXPECTED_COUNT = 118;
+const EXPECTED_COUNT = 119;
 
 const sendsEmail = (e: NotificationEntry) => e.channel === 'email' || e.channel === 'email+portal';
 
@@ -135,8 +136,8 @@ describe('notification registry shape', () => {
       // `portal-review-withdrawn`. AECI-1948 added `correction-decided`. AECI-2405 added
       // `seat-login-refused-alert`. AECI-2448 added `portal-integration-move`.
       // AECI-2449 added the three `portal-move-request-*` notices. AECI-2452 added
-      // `portal-integration-moved-by-aeci`.
-      email: 67,
+      // `portal-integration-moved-by-aeci`. AECI-2532 added `digest-weekly`.
+      email: 68,
       'email+portal': 1,
       'supabase-email': 1,
       portal: 44,
@@ -320,9 +321,10 @@ describe('pausable (AECI-1224)', () => {
   // AECI-1305 added `vendor-claim-nudge`: 23. AECI-1535 added `thread-help-requested`: 24.
   // AECI-1613 added `review-update-submitted` and `review-update-submitted-alert`: 26.
   // AECI-1705 made `listing-request-alert` always on, because it is the only record: 25.
-  it('pauses only what is listed: 25 pausable email entries', () => {
+  // AECI-2532 added `digest-weekly`: 26.
+  it('pauses only what is listed: 26 pausable email entries', () => {
     const pausable = ENTRIES.filter(([, e]) => e.pausable).map(([id]) => id);
-    expect(pausable).toHaveLength(25);
+    expect(pausable).toHaveLength(26);
     for (const id of pausable) expect(ALWAYS_ON).not.toContain(id);
   });
 
