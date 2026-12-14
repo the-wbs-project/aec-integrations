@@ -903,7 +903,7 @@ failing with a Cloudflare challenge page in Stripe's **Event deliveries** tab is
 ## 2c. Proxy-swarm signature — Security → WAF → Custom rules (AECI-2403)
 
 **State: Log, not enforced.** Added 2026-12-07 through the Rulesets API as rule
-`b78345e95fdb4659a0d9811d0c65df9f`, the last rule in the custom ruleset
+`b78345e95fdb4659a0d9811d0c65df9f`, then the last rule in the custom ruleset
 `0052017b9bf44ceaad5888bf9d6c3d97`. The Log action (Enterprise) records a match and changes
 nothing for the visitor. Chris approved a week of Log first. After that week, the matches are
 reviewed on AECI-2403 and the action moves to Managed Challenge only with his approval.
@@ -976,6 +976,70 @@ matches with real-visitor evidence: the same user agent loading the site's JavaS
 
 **Turn it off.** Set `enabled: false` on the rule in the dashboard, or delete it. Log changes
 nothing for visitors, so there is no rollback risk while it stays in Log.
+
+## 2d. Chrome 158 residential-proxy crawler — Security → WAF → Custom rules (AECI-2533)
+
+**State: Managed Challenge, enforced.** Added 2026-12-14 through the Rulesets API as rule
+`959161311a71453fa282dcb198ea5d68`, the last rule in the custom ruleset
+`0052017b9bf44ceaad5888bf9d6c3d97` (version 24). Chris approved Managed Challenge straight away,
+with no Log week.
+
+**What it is for.** Since 2026-11-30 one browser user agent has crawled the integration pair pages
+from hundreds of home networks a day, 600 to 1,400 page views a day. It made 20% of the
+classified traffic on 2026-12-13 and fired the PostHog alert `unresolved-client-share` every day
+(`docs/runbooks/alerts.md`). Our classifier keeps it Unresolved under the 2026-11-07 ruling
+(`BOT_TRAFFIC_CLASSIFICATION.md` §2.13), so the edge is where it can be stopped. Bot Management is
+not licensed, so there is no bot score or TLS fingerprint to use.
+
+**The signature.** The crawler sends this exact user agent over HTTP/2, asks for pages with no
+referrer, and loads almost none of the site's JavaScript. Real people on the same user agent,
+the operator included, speak HTTP/3 and load it. Measured in Cloudflare's
+`httpRequestsAdaptiveGroups` for `www`, 2026-12-07 to 12-13, this user agent only:
+
+| Protocol | HTML | JS | JS per HTML |
+| --- | --- | --- | --- |
+| HTTP/2 | 7,858 | 449 | 0.06 |
+| HTTP/3 | 26 | 1,982 | 76 |
+
+In D1 over the same week, the hash's 5,125 Unresolved rows were all HTTP/2 arrivals with no
+referrer. Its 16 `browser_with_human_evidence` rows were all HTTP/2 or HTTP/3 in-app (`spa`)
+views, which the rule does not reach. No human-evidence row matched the rule's shape.
+
+**The expression:**
+
+```
+(http.host eq "www.aecintegrations.com")
+and not cf.client.bot
+and (http.user_agent eq "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
+and (http.request.version eq "HTTP/2")
+and (http.referer eq "")
+and not starts_with(http.request.uri.path, "/api/")
+and (http.request.uri.path.extension eq "")
+```
+
+**Checked on 2026-12-14** with real requests to a pair page. The matching request got `403` with
+`cf-mitigated: challenge`. The same request with a referrer, over HTTP/1.1, with Chrome 157, and
+for `/robots.txt` each got `200`.
+
+**How it is shaped, and why:**
+
+- **The exact user agent, `eq`, no regex.** Any other browser version is untouched.
+- **HTTP/2 and a blank referrer are both required.** A real visitor who arrives from a search
+  result or a link carries a referrer, and a returning Chrome visitor normally speaks HTTP/3.
+- **Pages only.** No `/api/` path and no file extension, as in §2c.
+- **Who can still match.** A real person on this exact browser who opens a pair link from an
+  email or a bookmark, on a first visit over HTTP/2. They see one challenge and then pass.
+
+**What it does not catch.** The crawler can change its user agent in one line. If the alert
+returns with a new hash of the same shape, swap the user agent in this rule. Do not widen it to
+every HTTP/2 blank-referrer arrival: real first visits look the same.
+
+**How to watch it.** Count matches in `firewallEventsAdaptiveGroups` filtered on the rule id. The
+alert `unresolved-client-share` should drop below 5% for the `identities` list from the first full
+UTC day after the rule, 2026-12-15. A rising solve rate for this rule in **Security → Events**
+would mean real people are matching it.
+
+**Turn it off.** Set `enabled: false` on the rule in the dashboard, or delete it.
 
 ## 3. What these rules intentionally do NOT cover
 
