@@ -3227,11 +3227,13 @@ async function runAsnRegistryJob(env: Env, ctx: ExecutionContext): Promise<JobRu
     matched: result.matched,
     written: result.written,
     failed_chunks: result.failedChunks,
+    ...(result.reason ? { reason: result.reason } : {}),
   });
 
   // A partial write collapses to `failed`, in step with every other job here:
   // the panel must not show a green tick for a run that dropped rows. The detail
-  // carries `written` so "partial" is still recoverable from the row.
+  // carries `written` so "partial" is still recoverable from the row, and the
+  // first chunk error as `reason`, which the failure email shows (AECI-2536).
   return {
     outcome: result.failedChunks > 0 ? 'failed' : 'ok',
     detail: {
@@ -3242,6 +3244,7 @@ async function runAsnRegistryJob(env: Env, ctx: ExecutionContext): Promise<JobRu
       matched: result.matched,
       written: result.written,
       failedChunks: result.failedChunks,
+      ...(result.failedChunks > 0 && result.reason ? { reason: result.reason } : {}),
     },
   };
 }

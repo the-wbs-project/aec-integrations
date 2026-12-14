@@ -615,6 +615,9 @@ export type JobRunDetail =
       matched: number;
       written: number;
       failedChunks: number;
+      /** The first failed chunk's error, present only when `failedChunks > 0`.
+       *  The failure email reads it, so a partial run names its cause (AECI-2536). */
+      reason?: string;
     }
   /** The §7.4 refusal: a day inside the cut window had no `metrics_daily` row
    *  (rule 2), or had not been confirmed by the archive (rule 5, AECI-1228), so
