@@ -856,6 +856,32 @@ describe('scheduled (cron producer)', () => {
     expect(row?.detail).toMatchObject({ job: 'asn-registry', reason: 'peeringdb responded 503' });
   });
 
+  it('carries the chunk error into the detail when a partial ASN write fails (AECI-2536)', async () => {
+    // A partial write is `failed`, and the failure email reads `detail.reason`.
+    // Without it the email said the job "reported failed without a reason".
+    vi.mocked(refreshAsnRegistry).mockResolvedValueOnce({
+      status: 'ok',
+      fetched: 36112,
+      seen: 6496,
+      matched: 4939,
+      written: 4919,
+      failedChunks: 1,
+      reason: 'D1_ERROR: example',
+    });
+
+    await scheduled(cronController(ASN_REGISTRY_CRON), makeEnv(), ctx);
+
+    const rows = await t.db.select().from(jobRuns);
+    const row = rows.find((r) => r.job === 'asn-registry');
+    expect(row?.outcome).toBe('failed');
+    expect(row?.detail).toMatchObject({
+      job: 'asn-registry',
+      written: 4919,
+      failedChunks: 1,
+      reason: 'D1_ERROR: example',
+    });
+  });
+
   it('runs the WAF poll inline (queue-less) and skips when no analytics token is set', async () => {
     // Even with every queue bound, waf has no producer → always inline; and with
     // no CF_ANALYTICS_API_TOKEN it no-ops with the skip heartbeat (AECI-262).
