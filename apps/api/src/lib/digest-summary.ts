@@ -1,7 +1,7 @@
 /**
  * The short summary the 05:00 analytics digest leads with (AECI-2364).
  *
- * Eight rows over three rolling windows that end at the last full UTC day, then
+ * Eleven rows over three rolling windows that end at the last full UTC day, then
  * the "Needs you" counts. Report-only reads: no audit row, no mutation. The
  * email prints the figures only. It compared each with the window before it
  * until 2026-12-04, and that comparison was removed as not useful.
@@ -84,8 +84,9 @@ export interface DigestSummary {
   dayLabel: string;
   /**
    * New products (first promote), listing requests, Google crawls, account
-   * sign-ups, mailing list sign-ups and vendors that edited their data. Null when
-   * the read failed.
+   * sign-ups, mailing list sign-ups, the net change in Free and Managed plans, and
+   * vendors that edited their data. Null when the read failed. The email adds Free
+   * and Managed into its Total plans row.
    */
   counts: {
     newProducts: WindowCounts;
@@ -93,6 +94,10 @@ export interface DigestSummary {
     googleCrawls: WindowCounts;
     newSignUps: WindowCounts;
     mailingListSignUps: WindowCounts;
+    /** Net change in vendors on Free over each window. Can be negative. */
+    freePlans: WindowCounts;
+    /** Net change in live Managed licenses over each window. Can be negative. */
+    managedPlans: WindowCounts;
     vendorsEditing: WindowCounts;
   } | null;
   /** "Likely people" and "Unclear visitors". Null when the read failed. */
@@ -178,51 +183,105 @@ async function windowDistinctCounts(
   return { 1: Number(row?.c1 ?? 0), 7: Number(row?.c7 ?? 0), 30: Number(row?.c30 ?? 0) };
 }
 
+/**
+ * The net change in each plan over each window: the count at the window's end minus
+ * the count at its start. All three windows share one end, so four instants are read.
+ *
+ * - **Free** is a vendor that is claimed (`owned_at` set, claim not ended, the test in
+ *   `lib/claimed-vendors.ts`) and holds no live Managed license.
+ * - **Managed** is one live license, so one product slot. A renewal re-terms its row
+ *   in place and changes nothing here. `created_at`, not `starts_at`: an admin grant
+ *   may date its term away from the day it lands.
+ *
+ * A vendor that moves from Free to Managed is -1 Free and +1 Managed. The counts at a
+ * past instant are rebuilt from stored dates, so two events that clear a date undercount
+ * history: "Return records to AECi" clears `owned_at`, and a seat that returns clears
+ * `claim_ended_at`. Both are rare.
+ */
+async function readPlanNetChanges(
+  db: Db,
+  dayLabel: string,
+): Promise<{ free: WindowCounts; managed: WindowCounts }> {
+  const b = summaryBounds(dayLabel);
+  const at = [b[1].end, b[1].start, b[7].start, b[30].start] as const;
+  const live = (t: string) =>
+    sql`l.created_at < ${t} and (l.ended_at is null or l.ended_at >= ${t})`;
+  const free = (t: string) => sql`coalesce(sum(case when v.owned_at < ${t}
+    and (v.claim_ended_at is null or v.claim_ended_at >= ${t})
+    and not exists (
+      select 1 from licenses l join billing_accounts ba on ba.id = l.billing_account_id
+      where ba.vendor_id = v.id and ${live(t)}
+    ) then 1 else 0 end), 0)`;
+  const managed = (t: string) => sql`coalesce(sum(case when ${live(t)} then 1 else 0 end), 0)`;
+  type Row = { e: number; s1: number; s7: number; s30: number };
+  const [[f], [m]] = await Promise.all([
+    db.all<Row>(sql`select ${free(at[0])} as e, ${free(at[1])} as s1, ${free(at[2])} as s7,
+      ${free(at[3])} as s30 from vendors v where v.owned_at is not null`),
+    db.all<Row>(sql`select ${managed(at[0])} as e, ${managed(at[1])} as s1,
+      ${managed(at[2])} as s7, ${managed(at[3])} as s30 from licenses l`),
+  ]);
+  const net = (r: Row | undefined): WindowCounts => {
+    const e = Number(r?.e ?? 0);
+    return { 1: e - Number(r?.s1 ?? 0), 7: e - Number(r?.s7 ?? 0), 30: e - Number(r?.s30 ?? 0) };
+  };
+  return { free: net(f), managed: net(m) };
+}
+
 async function readCounts(db: Db, dayLabel: string): Promise<DigestSummary['counts']> {
-  const [newProducts, listings, googleCrawls, newSignUps, mailingListSignUps, vendorsEditing] =
-    await Promise.all([
-      // `promoted_at` is set once, on the first promote (`schema.ts`). `created_at`
-      // would also count a product that was inserted but never shown.
-      windowCounts(db, products, products.promotedAt, dayLabel, isNotNull(products.promotedAt)),
-      windowCounts(db, listingRequests, listingRequests.createdAt, dayLabel),
-      // `Google-InspectionTool` is its own `bot_name` since AECI-2061, so the
-      // operator's own Search Console tests are not counted here. The path and flag
-      // halves of the internal filter apply. The operator-pair retro-join does not:
-      // a Googlebot row cannot carry an operator's browser, and the join is a
-      // correlated subquery per row over 30 days.
-      windowCounts(
-        db,
-        pageViews,
-        pageViews.createdAt,
-        dayLabel,
-        and(BOT, eq(pageViews.botName, 'Googlebot'), NOT_INTERNAL_BEFORE_RETRO_JOIN),
+  const [
+    newProducts,
+    listings,
+    googleCrawls,
+    newSignUps,
+    mailingListSignUps,
+    plans,
+    vendorsEditing,
+  ] = await Promise.all([
+    // `promoted_at` is set once, on the first promote (`schema.ts`). `created_at`
+    // would also count a product that was inserted but never shown.
+    windowCounts(db, products, products.promotedAt, dayLabel, isNotNull(products.promotedAt)),
+    windowCounts(db, listingRequests, listingRequests.createdAt, dayLabel),
+    // `Google-InspectionTool` is its own `bot_name` since AECI-2061, so the
+    // operator's own Search Console tests are not counted here. The path and flag
+    // halves of the internal filter apply. The operator-pair retro-join does not:
+    // a Googlebot row cannot carry an operator's browser, and the join is a
+    // correlated subquery per row over 30 days.
+    windowCounts(
+      db,
+      pageViews,
+      pageViews.createdAt,
+      dayLabel,
+      and(BOT, eq(pageViews.botName, 'Googlebot'), NOT_INTERNAL_BEFORE_RETRO_JOIN),
+    ),
+    windowCounts(db, profiles, profiles.createdAt, dayLabel),
+    // Every new row, whether or not it unsubscribed since. A resubscribe reuses
+    // its row and keeps the first `created_at`, so it is not a new sign-up.
+    windowCounts(db, mailingList, mailingList.createdAt, dayLabel),
+    readPlanNetChanges(db, dayLabel),
+    // A vendor seat's write records `actor_type = 'user'` and `vendor_id` = the
+    // acting vendor (`vendorAuditEntry`). An AECi admin acting for the vendor
+    // records `admin` and is not counted. `audit_log_action_idx` seeks the range.
+    windowDistinctCounts(
+      db,
+      auditLog,
+      auditLog.createdAt,
+      auditLog.vendorId,
+      dayLabel,
+      and(
+        inArray(auditLog.action, [...VENDOR_DATA_EDIT_ACTIONS]),
+        eq(auditLog.actorType, 'user'),
+        isNotNull(auditLog.vendorId),
       ),
-      windowCounts(db, profiles, profiles.createdAt, dayLabel),
-      // Every new row, whether or not it unsubscribed since. A resubscribe reuses
-      // its row and keeps the first `created_at`, so it is not a new sign-up.
-      windowCounts(db, mailingList, mailingList.createdAt, dayLabel),
-      // A vendor seat's write records `actor_type = 'user'` and `vendor_id` = the
-      // acting vendor (`vendorAuditEntry`). An AECi admin acting for the vendor
-      // records `admin` and is not counted. `audit_log_action_idx` seeks the range.
-      windowDistinctCounts(
-        db,
-        auditLog,
-        auditLog.createdAt,
-        auditLog.vendorId,
-        dayLabel,
-        and(
-          inArray(auditLog.action, [...VENDOR_DATA_EDIT_ACTIONS]),
-          eq(auditLog.actorType, 'user'),
-          isNotNull(auditLog.vendorId),
-        ),
-      ),
-    ]);
+    ),
+  ]);
   return {
     newProducts,
     listingRequests: listings,
     googleCrawls,
     newSignUps,
     mailingListSignUps,
+    freePlans: plans.free,
+    managedPlans: plans.managed,
     vendorsEditing,
   };
 }

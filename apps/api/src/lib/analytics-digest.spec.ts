@@ -770,6 +770,8 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
       googleCrawls: w(212, 1400, 5900),
       newSignUps: w(0, 2, 7),
       mailingListSignUps: w(2, 9, 31),
+      freePlans: w(1, -2, 5),
+      managedPlans: w(0, 1, -3),
       vendorsEditing: w(1, 3, 6),
     },
     classes: {
@@ -802,7 +804,7 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     );
   });
 
-  it('prints the eight rows over 24h, 7d and 30d, in order, with no arrows', () => {
+  it('prints the eleven rows over 24h, 7d and 30d, in order, with no arrows', () => {
     const { text } = buildAnalyticsDigest(day, opts);
     const labels = [
       'New products',
@@ -812,6 +814,9 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
       'Google crawls',
       'New sign-ups',
       'Mailing list sign-ups',
+      'Free plans',
+      'Managed plans',
+      'Total plans',
       'Vendors that edited',
     ];
     const at = labels.map((l) => text.indexOf(`\n${l} `));
@@ -821,9 +826,20 @@ describe('buildAnalyticsDigest: the summary table and "Needs you" (AECI-2364)', 
     expect(text).toMatch(/New products\s+3\s+11\s+38/);
     expect(text).toMatch(/Google crawls\s+212\s+1,400\s+5,900/);
     expect(text).toMatch(/Mailing list sign-ups\s+2\s+9\s+31/);
+    expect(text).toMatch(/Free plans\s+\+1\s+-2\s+\+5/);
+    expect(text).toMatch(/Managed plans\s+0\s+\+1\s+-3/);
+    expect(text).toMatch(/Total plans\s+\+1\s+-1\s+\+2/);
     expect(text).toMatch(/Vendors that edited\s+1\s+3\s+6/);
     expect(text).toMatch(/Likely people\s+41\s+260\s+980\n/);
     expect(text).not.toMatch(/[▲▼%]/);
+  });
+
+  it('prints plan gains in green and losses in red, and zero in ink', () => {
+    const { html } = buildAnalyticsDigest(day, opts);
+    expect(html).toMatch(/color:#15803d">\+1</);
+    expect(html).toMatch(/color:#b91c1c">-2</);
+    expect(html).toMatch(/color:#b91c1c">-3</);
+    expect(html).toMatch(/color:#27272a">0</);
   });
 
   it('lists the waiting work with admin links, and nothing for an empty queue', () => {
