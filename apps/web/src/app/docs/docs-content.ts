@@ -49,6 +49,7 @@
  */
 import signingInMd from '../../content/docs/account/signing-in.md';
 import yourDataMd from '../../content/docs/account/your-data.md';
+import myStackMd from '../../content/docs/account/my-stack.md';
 import aboutMd from '../../content/docs/getting-started/about-aec-integrations.md';
 import checkingMd from '../../content/docs/getting-started/checking-before-you-buy.md';
 import extensionsModulesMd from '../../content/docs/getting-started/extensions-and-modules.md';
@@ -231,7 +232,7 @@ const SECTION_META: Readonly<Record<DocsSectionId, DocsSectionMeta>> = {
       return $localize`:@@app.docs.section.account:Your account`;
     },
     get summary() {
-      return $localize`:@@app.docs.section.account.summary:Signing in, and what happens to your data.`;
+      return $localize`:@@app.docs.section.account.summary:Signing in, My stack, and what happens to your data.`;
     },
     audience: 'reviewer',
     order: 4,
@@ -281,6 +282,7 @@ const SECTION_PAGES: Readonly<Partial<Record<DocsSectionId, readonly RawDocsPage
   account: [
     { slug: 'signing-in', source: signingInMd },
     { slug: 'your-data', source: yourDataMd },
+    { slug: 'my-stack', source: myStackMd },
   ],
   vendors: [
     { slug: 'overview', source: vendorOverviewMd },

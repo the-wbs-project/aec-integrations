@@ -266,8 +266,9 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAFqjjpvZ5o__r2fa",
         // AECI-1714: the browser report is on. See the top-level vars note.
         "BROWSER_EVIDENCE_ENABLED": "true",
-        // AECI-2474: My stack off, as the API's demo block. See the top-level vars note.
-        "MY_STACK_ENABLED": "false",
+        // AECI-2474: My stack on, as the API's demo block (AECI-2464). See the top-level
+        // vars note.
+        "MY_STACK_ENABLED": "true",
       },
       "observability": {
         "enabled": true,
@@ -343,9 +344,9 @@
         // AECI-1714: OFF. The Privacy Policy 1.1 sentence that covers the browser
         // report is not in force yet. AECI-1715 flips this to "true" when it is.
         "BROWSER_EVIDENCE_ENABLED": "false",
-        // AECI-2474: My stack OFF, as the API's production block, until the step A
-        // legal text is live (AECI-2464 flips both files). See the top-level vars note.
-        "MY_STACK_ENABLED": "false",
+        // AECI-2474: My stack ON, as the API's production block, since AECI-2464 put
+        // it on with the step A legal text in force. See the top-level vars note.
+        "MY_STACK_ENABLED": "true",
         "COMMIT_SHA": "unknown",
         "DEPLOYED_AT": "1970-01-01T00:00:00.000Z",
         "SUPABASE_URL": "https://ktuhnlypztujpsseujzx.supabase.co",

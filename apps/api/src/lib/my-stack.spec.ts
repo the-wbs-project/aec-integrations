@@ -3,9 +3,9 @@
  *
  * `MY_STACK_ENABLED` is a plain wrangler var. Vars are not inherited into a named env, so
  * a block that drops it reads as "off" with no error. This pins the value in all four
- * blocks (on for local and staging, off for demo and production, `MY_STACK_SPEC.md` §12)
- * and the rule that only `"true"` is on. It also pins the cap sentinel, which is what
- * holds the caps against two racing writes.
+ * blocks, on in each since AECI-2464 switched demo and production on (`MY_STACK_SPEC.md`
+ * §1 and §12), and the rule that only `"true"` is on. It also pins the cap sentinel,
+ * which is what holds the caps against two racing writes.
  */
 
 import { readFileSync } from 'node:fs';
@@ -42,8 +42,8 @@ const config = JSON.parse(
 const VAR_BLOCKS = [
   { label: 'base (local dev)', vars: config.vars, value: 'true' },
   { label: 'staging', vars: config.env.staging?.vars, value: 'true' },
-  { label: 'demo', vars: config.env.demo?.vars, value: 'false' },
-  { label: 'production', vars: config.env.production?.vars, value: 'false' },
+  { label: 'demo', vars: config.env.demo?.vars, value: 'true' },
+  { label: 'production', vars: config.env.production?.vars, value: 'true' },
 ];
 
 describe('MY_STACK_ENABLED in every wrangler block (AECI-2216)', () => {

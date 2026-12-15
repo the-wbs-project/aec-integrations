@@ -44,8 +44,8 @@ import { ONE_ROW } from './integration-claims';
 
 /**
  * My stack is on only when `MY_STACK_ENABLED` is exactly `"true"`. Absent, empty or any
- * other value is off, the `THREADS_ENABLED` rule. Demo and production ship `"false"`
- * until the step A legal text is live (§12).
+ * other value is off, the `THREADS_ENABLED` rule. Every tier ships `"true"` since AECI-2464,
+ * with the step A legal text in force (§12).
  */
 export function myStackEnabled(env: Pick<Env, 'MY_STACK_ENABLED'>): boolean {
   return env.MY_STACK_ENABLED === 'true';

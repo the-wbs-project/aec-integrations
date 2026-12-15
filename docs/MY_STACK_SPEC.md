@@ -3,8 +3,8 @@
 **Issue:** AECI-2034. **Status:** build contract, written 2026-11-26. Step A's tables and API are built
 (AECI-2216, `API_CONTRACTS.md` §6.8a), and so are the match and filter endpoints (AECI-2217, §13), and
 `/account/stack`, "Add to my stack", the first-save notice and the totals control (AECI-2218,
-`apps/web/src/app/account/stack/`), and the browse filter and match count (AECI-2219, §13), all
-behind the off switch in §1.
+`apps/web/src/app/account/stack/`), and the browse filter and match count (AECI-2219, §13). AECI-2464
+switches step A on in demo and production (§1) and ships its help page, `/docs/account/my-stack`.
 **Replaces:** `docs/MY_STACK_PLAN.md` as the contract. The plan keeps the reasoning behind each decision.
 **Legal source of truth:** `docs/LEGAL_COUNSEL_RECORD.md`, Q55 to Q59 and Q72, and rulings 16, 28, 32, 37
 to 40, 56, 57, 94 and 96. Where this spec and the record differ, the record wins. Raise the difference.
@@ -35,9 +35,12 @@ in or out:
   Worker writes `window.__AECI_MY_STACK__` into the page only when the switch is on. The browser
   still treats an API `404` as off, for the moment a deploy leaves the two Workers apart.
 
-It is `"true"` on local dev and staging and `"false"` on demo and production until the step A text is
-live on that tier (`docs/environments.md` "My stack per tier"). Turning it on changes both
-`wrangler.jsonc` files in one PR. `apps/web/src/my-stack-enabled.spec.ts` fails when they differ.
+It is `"true"` on every tier since AECI-2464. Local dev and staging had it first. Demo and production
+went on once the step A text was in force there, Privacy Policy 1.2 and Terms of Service 1.2 from
+December 16, 2026 at 12:00 UTC (§12, `docs/environments.md` "My stack per tier"). The PR changed both
+`wrangler.jsonc` files together. `apps/web/src/my-stack-enabled.spec.ts` fails when they differ, and
+`apps/api/src/lib/my-stack.spec.ts` pins the API's four blocks. A tier goes on when a deploy of this
+commit or a later one reaches it, so production goes on with the first promote that carries it.
 Steps C and D add their own gates when they are built.
 
 Step B, the public "used by N accounts" count, is gone (ruling 39). No public page shows anything drawn
@@ -269,7 +272,8 @@ sits under it: "Saved to your stack. View my stack". When the reader has groups,
 
 **The stack page (mock-ups 3a to 3i, 4).**
 
-- Layout: the title, a one-line lead and a help link. The add box, full width. The list. A sidebar with a
+- Layout: the title, a one-line lead and a help link, "How My stack works", to `/docs/account/my-stack`
+  (AECI-2464). The add box, full width. The list. A sidebar with a
   privacy card holding the totals control, then the downloads. "Delete my stack" is a quiet link at the
   bottom of the page.
 - Empty: `aec-empty-state` with "Add the software your firm uses." The add box takes focus. The downloads
@@ -526,9 +530,12 @@ then land in the first version without holding up the first effective date, whic
 all six documents. The vendor total is worded as something we "may" do, because it does not exist until
 step C.
 
-The "Download my stack" line on `/docs/account/your-data` is a help page, not legal text. It ships with
-AECI-2464 (A7), the issue that switches My stack on in demo and production. The download button itself
-shipped in AECI-2218 (A4) behind the off switch, with no help text (corrected by AECI-2468).
+The help page is `/docs/account/my-stack` (`apps/web/src/content/docs/account/my-stack.md`), not legal
+text. It shipped with AECI-2464 (A7), the issue that switches My stack on in demo and production. It
+covers the list, groups, undo, the browse filter, the vendor-totals control, "Download my stack" and
+"Delete my stack". `/docs/account/your-data` has a short "My stack" section that links to it, and its
+deletion list names the list. The stack page's "How My stack works" link opens it. The download button
+itself shipped in AECI-2218 (A4) behind the off switch, with no help text (corrected by AECI-2468).
 
 Text added before the first effective date is part of the first version and owes no 30-day notice (Q60).
 Text added after it is a material change and needs the notice and the `legal-account-change` email.

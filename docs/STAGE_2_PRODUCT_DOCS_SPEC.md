@@ -270,7 +270,8 @@ sidebar toggle, with disjoint URL spaces.
 │  └─ requests-and-corrections       — requesting an integration, correcting a listing
 ├─ account/                          — SHIPPED (AECI-1250), indexable
 │  ├─ signing-in                     — magic link + Microsoft, LinkedIn and Google, common failure modes, an expired session
-│  └─ your-data                      — links /legal/privacy; deletion/erasure path
+│  ├─ your-data                      — links /legal/privacy; deletion/erasure path; the My stack card on /account
+│  └─ my-stack                       — My stack, the saved software list (AECI-2464, `MY_STACK_SPEC.md`): adding, groups, undo, the "Works with my stack" filter, who sees a list, the vendor-totals control, download and delete. Its privacy sentences follow the Privacy Policy's wording. The stack page's "How My stack works" link opens it
 └─ faq                               — AECI-1254 (Stage 2.5 since 2026-10-13): seeded from real pilot-vendor questions, not invented
 ```
 

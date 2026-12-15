@@ -346,6 +346,11 @@ describe('source segments', () => {
     expect(segments.filter((segment) => segment.includes('x)'))).toEqual([]);
   });
 
+  it('reads a tag whose attribute value holds a > (AECI-2464)', () => {
+    const html = '<a [attr.href]="n > 0 ? url : null" i18n="@@a">Download JSON</a>';
+    expect(sourceSegments('x.html', html)).toContain('Download JSON');
+  });
+
   it('treats an .html file as one template', () => {
     expect(sourceSegments('x.html', '<h2 i18n="@@a" class="b">Pending approval</h2>')).toEqual([
       'Pending approval',

@@ -944,8 +944,9 @@
         "STRIPE_DASHBOARD_ACCOUNT_ID": "acct_1USTqWH3zp7gNZbr",
         // AECI-1553: threads off for now (see the base-config note).
         "THREADS_ENABLED": "false",
-        // AECI-2216: My stack off while demo mirrors production.
-        "MY_STACK_ENABLED": "false",
+        // AECI-2216: My stack on since AECI-2464, with the step A legal text in force
+        // (Privacy Policy 1.2, December 16, 2026). Same value in apps/web/wrangler.jsonc.
+        "MY_STACK_ENABLED": "true",
         // AECI-1688: legal publish on since the first effective date's release (AECI-2479).
         "LEGAL_PUBLISH_ENABLED": "true",
         // AECI-1715: browser report capture on. Demo may run it before production
@@ -1305,8 +1306,9 @@
         "STRIPE_DASHBOARD_ACCOUNT_ID": "",
         // AECI-1553: threads OFF until the legal drafts are in force (§15.15).
         "THREADS_ENABLED": "false",
-        // AECI-2216: My stack OFF until the step A legal text is live.
-        "MY_STACK_ENABLED": "false",
+        // AECI-2216: My stack ON since AECI-2464, with the step A legal text in force
+        // (Privacy Policy 1.2, December 16, 2026). Same value in apps/web/wrangler.jsonc.
+        "MY_STACK_ENABLED": "true",
         // AECI-1688: legal publish ON since the release that sets the first effective date
         // (AECI-2479, after the AECI-2480 staging rehearsal). See the base-config note.
         "LEGAL_PUBLISH_ENABLED": "true",

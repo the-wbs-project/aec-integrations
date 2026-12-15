@@ -3,7 +3,7 @@ title: How listings are classified
 description: The four ways every product is classified, the kinds of integration, and the types of data an integration can carry.
 section: getting-started
 order: 4
-last_updated: December 7, 2026
+last_updated: December 15, 2026
 ---
 
 Every product on AEC Integrations is classified four ways. Each way uses a fixed list of terms that we maintain, not free-form tags. That keeps similar products comparable, whoever wrote their listing.
@@ -18,6 +18,8 @@ Every product on AEC Integrations is classified four ways. Each way uses a fixed
 | Trades | What work does the buyer's company do? | [/trades](/trades) |
 
 A product's page lists its terms under "Categories", "Audiences", "Trades" and "Project phases". Each term links to a page of every product that carries it. The four facets are also in the site menu and the footer, and you can filter by any of them on the [products list](/products) and in [search](/search).
+
+Signed in, with software saved to My stack, you can also choose **Works with my stack** among the filters on the products list and the term pages. See [My stack](/docs/account/my-stack).
 
 A product can carry several terms in each facet, or none.
 
