@@ -224,7 +224,12 @@ export class StackSaveState {
   private fail(line: StackSaveLine, kind: StackSaveOutcome): void {
     const failure: StackFailure = kind === 'added' || kind === 'off' ? 'error' : kind;
     const id = this.productId();
-    if (failure === 'session' && id !== null && line !== 'remove-failed') {
+    // A save or an Undo is an "Add to my stack" press. A removal or a move is not.
+    if (
+      failure === 'session' &&
+      id !== null &&
+      (line === 'save-failed' || line === 'undo-failed')
+    ) {
       recordStackSaveIntent(id);
     }
     this.failure.set(failure);

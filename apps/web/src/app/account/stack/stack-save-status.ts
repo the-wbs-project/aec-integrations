@@ -103,7 +103,7 @@ const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'move
               Undo
             </button>
           }
-          @if (confirmed() || state.failure() === 'limit') {
+          @if (confirmed() || (state.status() === 'save-failed' && state.failure() === 'limit')) {
             <a
               routerLink="/account/stack"
               [class]="linkClass"

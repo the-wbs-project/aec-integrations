@@ -864,9 +864,17 @@ export class MyStackPage {
     }
   }
 
-  /** The shared sentence for a failed write (`stack-failure.ts`). */
+  /**
+   * The shared sentence for a failed write (`stack-failure.ts`). `null` only for a
+   * session that ended, whose step shows instead. A duplicate outside the group form
+   * (an Undo of a group another tab made again) reads as the plain failure.
+   */
   private failureText(kind: StackFailure, err: unknown): string | null {
-    return stackFailureText(kind, kind === 'limit' ? stackLimitKind(err) : 'items');
+    if (kind === 'session') return null;
+    return (
+      stackFailureText(kind, kind === 'limit' ? stackLimitKind(err) : 'items') ??
+      stackFailureText('error')
+    );
   }
 
   /** The sentence for a save that did not add. Empty when nothing should show. */
