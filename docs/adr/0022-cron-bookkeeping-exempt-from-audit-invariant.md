@@ -414,7 +414,7 @@ never exempt.
 Exempt (derived, log-class, ledger and service-log writes):
 
 `acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
-`notification_sends` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
+`notification_sends` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classification_days` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
 `recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
 count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
@@ -788,3 +788,29 @@ live test reads `expires_at`, `cancelled_at` and `claimed_at` only.
 
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1 and `CODE_REVIEW_EXEMPTIONS.md` EX-002 name the
 writer. `claim_offers` is not on the consolidated list above, because the table audits.
+
+## Amendment 2026-12-15: the classification-day ledger (AECI-940)
+
+Nothing above is reversed, and no new class is added. `page_view_classification_days`
+(`DATABASE_SCHEMA.md` §9.7a) is derived bookkeeping and passes the three-part test the way
+`page_view_product_daily_builds` does.
+
+**The table.** One row per UTC day and classifier version that has `page_view_classifications`
+rows, holding the latest `evaluated_at` among them. The traffic classification writer
+(`apps/api/src/lib/traffic-classification-writer.ts`) upserts it in the same `db.batch` as each
+chunk of classification rows. A one-time ops backfill fills older days.
+
+**Why it is exempt.** (a) Every row is computed from `page_view_classifications`, already in D1, and
+the writer re-derives it from the stored rows, never from its own clock. (b) No public surface reads
+it. `latestVersionPerDay` reads it for the admin overview and the digests, and the operator
+Performance tab will read it through the same function. (c) It is reproducible: deleting every row puts each day back on the reader's scan fallback, and
+the backfill rebuilds it.
+
+**The scheduled `DELETE` is not exempt.** The 03:00 prune deletes a ledger row in the same batch as
+the last classification row of its day and version. It rides that run's one `retention.pruned` row,
+as its own entry in `metadata.tables`.
+
+**What would end the exemption.** A public surface reading it, or an operator action editing a row.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the table, `CODE_REVIEW_EXEMPTIONS.md` EX-002
+names the writer, and the consolidated list in the 2026-10-29 amendment carries it.

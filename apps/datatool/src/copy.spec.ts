@@ -249,6 +249,12 @@ describe('copy — full clone, replace/mirror', () => {
         .run(tag);
       raw
         .prepare(
+          `INSERT INTO page_view_classification_days (view_day, classifier_version, last_evaluated_at)
+           VALUES ('2026-10-01', ?, '2026-10-02T00:00:00.000Z')`,
+        )
+        .run(tag);
+      raw
+        .prepare(
           `INSERT INTO audit_log (id, actor_type, action, created_at)
            VALUES (?, 'system', 'test.' || ?, '2026-10-01T00:00:00.000Z')`,
         )

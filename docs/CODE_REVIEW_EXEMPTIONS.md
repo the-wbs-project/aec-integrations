@@ -156,7 +156,9 @@ scope:
     # Added 2026-10-21 (AECI-1345): the nightly traffic classification writer.
     # `page_view_classifications` is derived from `page_views` and reproducible, so
     # it passes the three-part test. Insert only; the scheduled delete rides the
-    # retention prune's one summary row.
+    # retention prune's one summary row. Since AECI-940 (2026-12-15) it also upserts
+    # the classification-day ledger `page_view_classification_days`, derived from the
+    # rows it describes, in the same batch as each chunk (ADR 0022, 2026-12-15).
     - apps/api/src/lib/traffic-classification-writer.ts
     # Added 2026-10-04 (AECI-1183): the search-engine submission log
     # `recrawl_submissions`, exempt as an append-only evidence log under the ADR
