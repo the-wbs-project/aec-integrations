@@ -63,6 +63,7 @@ const PARAMS_BY_CODE: Partial<Record<AdminNoteCode, AdminNote['params']>> = {
   search_console_stale: { engine: 'google', last_pulled_at: '2026-11-28T06:00:00.000Z' },
   pair_attribution_starts_at: { since: '2026-10-09' },
   partial_failure: { section: 'crawls' },
+  window_partly_measured: { measured_from: '2026-11-20', measured_days: 25, days: 30 },
 };
 
 const ALL_CODES: ReadonlyArray<{ code: AdminNoteCode; params?: AdminNote['params'] }> =

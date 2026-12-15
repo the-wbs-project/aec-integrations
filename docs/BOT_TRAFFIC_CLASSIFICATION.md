@@ -135,7 +135,7 @@ We ran each of these through the real classifier code.
 | **Daily email only** | The ten largest Unresolved clients, by browser identity and network, with a warning above 5%. Then the five largest browser identities added up across every network they used, with the same warning. Then the three largest groups of browser identities that share a main network, with the same warning. |
 | **Admin activity page** | The group for each individual view, with a filter |
 | **Top products and top sources** | Views with known or suspected bots removed, and views from the listed data center networks |
-| **Vendor performance report, not built yet (AECI-940)** | The spec calls for the same removal, plus the vendor's own visits. Vendors will never see the groups. |
+| **Vendor performance report, admin Insights read (AECI-940)** | Views with known or suspected bots removed on each day's latest classifier version, plus the operator's and the vendor's own visits. Built for the operator first; vendors will never see the groups. |
 | **Public "trending" card on the home page** | The older, simpler filter. It does not use the four groups yet. See question 2. |
 | **Public "Most viewed" row on the home page** | Views in Browser with human evidence or Unresolved. Known and suspected bots are out. |
 

@@ -4158,11 +4158,13 @@ Errors: `404 NOT_FOUND` on an unknown vendor id. An empty 200 would read as "thi
 accepted nothing". Plus the shared 401/403. Handler:
 `apps/api/src/routes/admin-vendor-acceptances.ts`.
 
-#### `GET /api/admin/vendors/:id/performance` and its four siblings (AECI-940, contract only)
+#### `GET /api/admin/vendors/:id/performance` and its four siblings (AECI-940)
 
-**Not built yet.** The shared contract is in `packages/shared/src/api/vendor-performance.ts`,
-and its zod-free constants are in `vendor-performance-rules.ts`. The reader and the routes are
-later AECI-940 sub-issues. Semantics: `VENDOR_PERFORMANCE_SPEC.md` §2 and §4, with the §1.1
+**Built: the summary, `/products` and `/pairs`.** `/export` and `/composition` are contract only,
+later AECI-940 sub-issues. The shared contract is in `packages/shared/src/api/vendor-performance.ts`,
+and its zod-free constants are in `vendor-performance-rules.ts`. The one reader is
+`apps/api/src/lib/vendor-performance.ts`; the handlers are
+`apps/api/src/routes/admin-vendor-performance.ts`. Semantics: `VENDOR_PERFORMANCE_SPEC.md` §2 and §4, with the §1.1
 rulings of 2026-12-10 and 2026-12-15. The vendor twins under `/api/vendor/performance` wait for
 the handoff (AECI-2499). They take the same queries and return the same payloads with
 `floor_mode: 'vendor'`.
@@ -4189,18 +4191,30 @@ before the `page_views` retention, with `400 VALIDATION_FAILED`, because both ne
 
 | | `vendor` | `operator` |
 |---|---|---|
-| A source or country cell below 5 | `count: null`, `below_floor: true` | exact `count`, `below_floor: true` |
-| A cell hidden to protect another | `count: null`, `complementary: true` | exact `count`, `complementary: true` |
+| A source or country cell below 5 | `{ key, count: null }`, last, by key | exact `count`, `below_floor: true` |
+| A cell hidden to protect the floored ones | `{ key, count: null }`, last, by key | exact `count`, `complementary: true` |
 | `sources.total`, `countries.total` | absent | present |
 | `other_crawlers` | absent | present |
+| Operator-only notes | absent | present |
 
-A floored cell is `{ key, count, below_floor, complementary }`. `below_floor` means the count is
-under `SMALL_GROUP_FLOOR` (5). `complementary` is secondary suppression: when a table has exactly
-one cell below the floor, the reader hides its smallest other cell too. Without that, a headline
-figure equal to the table's sum would give the hidden cell back by subtraction. A vendor sees a
-complementary cell as hidden, never as "fewer than 5", which would be false. The two flags never
-both hold. The schema's checks refuse a response that half-applies a mode, or that hides exactly
-one cell. Secondary suppression is a default pending Chris's ruling (`SECONDARY_SUPPRESSION`).
+A counted cell is `{ key, count, below_floor, complementary }`. `below_floor` means the count is
+under `SMALL_GROUP_FLOOR` (5). `complementary` is secondary suppression: a cell of 5 or more that a
+vendor does not see, only to protect the floored ones. The operator gets every cell in that shape,
+largest first. A vendor gets that shape only for the cells it sees, with both flags false. Every
+hidden cell follows them as `{ key, count: null }`, ordered by key with `compareText`. A hidden cell
+carries no flag and no position by size, so a vendor cannot tell a floored cell from a
+complementary one.
+
+The rule is `planSuppression` in `vendor-performance-rules.ts`, a default pending Chris's ruling
+(`SECONDARY_SUPPRESSION`, `MIN_HIDDEN_CELLS`, `MIN_HIDDEN_SUM`). The floored cells are hidden. Then
+the smallest shown cells join them, one at a time, until at least 2 cells are hidden and they sum
+to at least 10. If that would hide every cell, the table is withheld as `small_sample`. A vendor
+can know the hidden sum, because a headline can equal the table's sum. With at least two hidden
+cells summing to 10 or more, under a smallest shown cell of 5 or more, no hidden cell has only one
+possible value. The rules spec checks that over every small table. The schema refuses a vendor
+response with a flag or a count on a hidden cell, a hidden cell before a shown one, hidden cells
+out of key order, or one hidden cell. It refuses an operator response whose marked cells fail the
+rule unless `small_sample` is set.
 
 **Unknown is not zero.** A day with no figures is `{ day, unavailable: true, reason }`, where
 `reason` is `before_measurement` or `degraded`. Outbound clicks have no D1 source yet. Until one
@@ -4211,6 +4225,38 @@ picked, `totals.profile_views` is `{ not_applicable: true }` and each day's `pro
 note. A breakdown with fewer than `SMALL_SAMPLE_VIEWS` (20) rows is
 `{ unavailable: 'small_sample', rows }`. Each search engine is its figures or
 `{ unavailable: 'not_connected' | 'failed' }`. Stale figures carry `stale: true`.
+
+As built: `measurement.started_at` is the oldest day `page_views` still holds, the same for
+every vendor. `measurement.earliest_available_day` is the later of it and the retention's oldest
+day. A day before `earliest_available_day` is `before_measurement`. A later day with no rows for
+the vendor is a valid zero, not a gap. `previous` on a count, and on a table row, is null unless
+every day of the previous window is on or after `earliest_available_day`: a count over part of a
+period would read as a fall. When the window itself starts before that day, its totals cover fewer
+days than it spans, and a `window_partly_measured` note says how many. A
+`degraded` day is a gap in the series but its rows stay in the totals, and the
+`series_spans_degraded_days` note says so. When the crawl read fails, `crawls`,
+`other_crawlers`, `totals.crawls` and `totals.assistant_fetches` are `{ unavailable: 'failed' }`
+and a pair row's `crawls` and `assistant_fetches` are null. The views walk is the report: if it
+fails, the request fails. Search is `not_connected` for both engines until a per-URL pull writes
+rows (`readSearchBlock`). `suggestions` is empty until its sub-issue lands.
+
+**Breakdowns, as built.** `countries` counts every counted view in the window, so in a summary
+without a product its total equals `totals.profile_views + product_views + pair_views`. That is
+the §2.4 subtraction case, and the complementary cell closes it. `sources` counts counted
+arrivals only (`navigation` is not `spa`), because an SPA hop's same-origin referrer reads as
+Direct. A row with no stored source or country is the cell `unknown`. A table is withheld from a
+vendor as `{ unavailable: 'small_sample', rows }` when the window has fewer than
+`SMALL_SAMPLE_VIEWS` counted views, or when it has exactly one floored cell and no other cell to
+hide beside it. `rows` is then the window's counted views, a figure the vendor already sees. The
+operator gets the same table with exact counts and `small_sample: true` (a default pending Chris's
+ruling).
+
+**In-app navigation, as built.** Ingest names no product or vendor on an in-app (SPA) navigation:
+the browser beacon sends only the route, and `resolveEntity` in `page-view-ingest.ts` resolves the
+entity from the path for arrivals only. It does derive the pair ids from the path for every row.
+So `product_views` and `profile_views` count arrivals only, while `pair_views` counts arrivals and
+SPA hops. The operator payload says so with the operator-only `views_exclude_in_app_navigation`
+note. The fix is an ingest change and waits for Chris (`VENDOR_PERFORMANCE_SPEC.md` §4.4).
 
 **The two tables.** The summary returns the first `TABLE_FIRST_ROWS` (10) rows of each table by
 views. Each "Show 25 more" asks the table endpoint for `offset` = rows held and `limit` = 25.
@@ -4227,9 +4273,22 @@ views. Each "Show 25 more" asks the table endpoint for `offset` = rows held and 
 A page is `{ rows, total, zero_activity, offset, limit }`. `total` counts rows with activity that
 match `q`, for the heading's "10 of 100". `zero_activity` counts rows without activity that match
 `q`, for the folded line. A row has no activity when its view and click counts are all zero.
-Crawls do not count as activity. A name sort uses `textAsc` / `textDesc`. Every sort ends on
-`name`, then on the row's key in `BINARY` order (the product id, or the `pair_key`), so a step
-never repeats or skips a row.
+Crawls do not count as activity. Sorting runs in memory over the whole list, because the counts
+are computed per request. A name sort uses `compareText` from `@aeci/shared/text-sort`, the
+in-memory twin of `textAsc` / `textDesc`. A pair's name is its two product names A to Z
+(`pairDisplayNames`), compared first name then second, not the `pair_key` order, which is by id.
+A `change` sort puts a row with a null `previous` last in either direction, never in as zero.
+Every sort ends on `name` (ascending), then on the row's key in
+`BINARY` order (the product id, or the `pair_key`), so a step never repeats or skips a row. While
+clicks are not collected, an `outbound_clicks` sort ties every row and the name order decides.
+
+A Products row is one per product the vendor owns: every `product_vendors` row, a default pending
+Chris's ruling (`ownedProductsOf`). An Integrations row is one per pair with both products known:
+every live catalog edge of an owned product (`integrations` and `connector_evidenced_pairs`), plus
+every pair with views or crawls in either window. `relation.tier` is `delivered` when a live edge
+exists, with `via` the connector, and null otherwise. The reader does not compute `reachable` or
+`buildable` yet. A pair-page view with only one product resolved counts in the totals and the
+product's `pair_views`, and has no Integrations row.
 
 **Why offset and limit, not `PageQuerySchema`.** This is the second ruled exception to §3.1. The
 page shows rows 1 to 10, then 11 to 35, then 36 to 60. Those boundaries are not pages of one fixed
@@ -4245,20 +4304,25 @@ names its crawlers. The operator payload adds `other_crawlers`, each crawler ins
 its count.
 
 **Notes.** `notes` is `VendorNote[]`: the `AdminNote` shape with the code narrowed to
-`VendorNoteCodeSchema`, the vendor-safe subset of `AdminNoteCodeSchema`. A spec pins the subset.
+`PerformanceNoteCodeSchema`. That is `VendorNoteCodeSchema`, the vendor-safe subset of
+`AdminNoteCodeSchema`, plus `OperatorOnlyNoteCodeSchema`. The schema refuses an operator-only code
+in a vendor response. A spec pins the subset. In vendor mode a `message` never addresses the
+operator.
 
 | Code | Severity | When |
 |---|---|---|
 | `classification_is_heuristic` | `info` | Unconditional |
-| `days_unclassified` | `info` | Gated. `params.days` days with counted views have no stored classes |
-| `classification_version_seam` | `info` | Gated. Params as on the admin code |
+| `days_unclassified` | `info` | Gated. `params.days` days of the window or its previous period have counted views and no stored classes |
+| `classification_version_seam` | `info` | Gated. Params as on the admin code. The seam is read over the window and its previous period together, because the page compares them |
 | `series_spans_degraded_days` | `warn` | Gated. `params.degraded_days` |
-| `search_console_not_connected` | `info` | Gated. `params.engine` |
+| `search_console_not_connected` | `info` | Gated. One per engine, `params.engine`. Always emitted today |
 | `search_console_stale` | `warn` | Gated. `params.engine`, `params.last_pulled_at` |
 | `pair_attribution_starts_at` | `info` | Gated. `params.since`, the AECI-929 boundary |
-| `small_group_suppressed` | `info` | Gated. Some source or country cell is below the floor |
+| `small_group_suppressed` | `info` | Gated. A source or country table hides a cell from a vendor |
 | `partial_failure` | `warn` | Gated. `params.section` |
 | `referrer_source_is_unverified` | `info` | Unconditional with a source breakdown. In the vendor subset by default, pending Chris's ruling |
+| `window_partly_measured` | `warn` | Gated. The window starts before `earliest_available_day`. `params.measured_from`, `params.measured_days`, `params.days` |
+| `views_exclude_in_app_navigation` | `info` | Operator only, unconditional. Product and profile views count arrivals only |
 
 **Composition (operator only).** The counted views of each day, split by class on that day's
 latest classifier version: `browser_with_human_evidence`, `unresolved`, and `unclassified` for

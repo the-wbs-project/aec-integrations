@@ -1346,6 +1346,9 @@ const SEVERITY: Record<AdminNoteCode, 'info' | 'warn'> = {
   pair_attribution_starts_at: 'info',
   small_group_suppressed: 'info',
   partial_failure: 'warn',
+  // A total that covers fewer days than the window reads as a fall: `warn`.
+  window_partly_measured: 'warn',
+  views_exclude_in_app_navigation: 'info',
 };
 
 /** Build a note. `message` is the untranslated operator fallback; the UI renders
