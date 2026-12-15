@@ -217,13 +217,25 @@ the same API block.
 | --- | --- |
 | **Local** | `"true"` |
 | **Staging** | `"true"` |
-| **Demo** | `"false"` |
-| **Production** | `"false"` |
+| **Demo** | `"true"` (AECI-2464) |
+| **Production** | `"true"` (AECI-2464) |
 
-**Switch-on gate.** Demo and production stay off until the step A legal text (AECI-2215, the
-Privacy Policy and Terms sentences in `MY_STACK_SPEC.md` §12) is live on that tier. Turning it on
-is one PR that changes the tier's block in both `wrangler.jsonc` files and the API spec's
-assertion, then a normal deploy of both Workers.
+**Switch-on gate.** A tier may go on only once the step A legal text (AECI-2215, the Privacy
+Policy and Terms sentences in `MY_STACK_SPEC.md` §12) is in force there: Privacy Policy 1.2 and
+Terms of Service 1.2, from December 16, 2026 at 12:00 UTC, once `/admin/legal` has published them on
+that tier. AECI-2464 changed the demo and production blocks in both `wrangler.jsonc` files and the
+API spec's assertion in one PR. The value travels with the commit. Demo goes on with the first
+`promote-to-demo` of that commit or a later one, and production with the first `promote-to-prod`.
+
+**Deploy order.** Every pipeline deploys the API Worker first and the SSR Worker after it, in the
+same job: `deploy.yml` for staging, `promote-to-demo.yml` and `promote-to-prod.yml` for the other
+two. So a switch-on never shows the web half without the API. If the SSR deploy fails after the API
+deploy, the API serves the list but no page links to it or asks for it, which is safe.
+
+**Switching it off again.** Set the tier's block back to `"false"` in both files, change the API
+spec's assertion, merge, and promote. Either deploy order is safe for an off switch: the browser
+treats the API's `404` as off. A saved list stays in the database while the switch is off and shows
+again when it is back on.
 
 **Flipping it and the edge cache.** The switch shapes cached HTML: with it on, `/products` and
 the taxonomy pages carry the empty `aec-stack-browse-filter` host and the

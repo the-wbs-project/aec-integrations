@@ -10,6 +10,9 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { STACK_GROUP_LABEL_MAX, STACK_MAX_GROUPS, STACK_MAX_ITEMS } from '@aeci/shared';
+
+import { STACK_SAVE_INTENT_TTL_MS } from '../account/stack/stack-save-intent';
 import { routes } from '../app.routes';
 import {
   LEGAL_ARCHIVE_PATHS,
@@ -78,7 +81,7 @@ const VENDOR_SLUGS = [
 
 const REVIEWER_SLUGS = ['writing-a-review', 'requests-and-corrections'];
 
-const ACCOUNT_SLUGS = ['signing-in', 'your-data'];
+const ACCOUNT_SLUGS = ['signing-in', 'your-data', 'my-stack'];
 
 const GETTING_STARTED_SLUGS = [
   'about-aec-integrations',
@@ -809,6 +812,27 @@ describe('docs manifest', () => {
     for (const page of DOCS_PAGES) {
       expect(page.html, page.slug).not.toContain('reviews@');
     }
+  });
+
+  // AECI-2464: the My stack page states the limits the code enforces, and its privacy
+  // sentences keep the Privacy Policy's words.
+  it('describes My stack with the limits and privacy wording the code and policy use', () => {
+    const text =
+      new DOMParser().parseFromString(getDocsPage('account', 'my-stack')!.html, 'text/html').body
+        .textContent ?? '';
+    expect(text).toContain(`Your list holds up to ${STACK_MAX_ITEMS} products.`);
+    expect(text).toContain(`You can have up to ${STACK_MAX_GROUPS} groups.`);
+    expect(text).toContain(`a name of 1 to ${STACK_GROUP_LABEL_MAX} characters`);
+    expect(text).toContain(`within ${STACK_SAVE_INTENT_TTL_MS / 60_000} minutes`);
+    expect(text).toContain(
+      'Our team does not look at it unless you ask us to help with it, we need to fix a fault or protect the service, or the law requires it. We disclose it to others only where the law compels us to.',
+    );
+    expect(text).toContain('never for fewer than 5 accounts and never who');
+    expect(text).toContain('backups for up to 30 days');
+    const data =
+      new DOMParser().parseFromString(getDocsPage('account', 'your-data')!.html, 'text/html').body
+        .textContent ?? '';
+    expect(data).toContain('We delete your My stack list and its groups.');
   });
 
   it('describes reviews and accounts as the code ships them (AECI-1250)', () => {

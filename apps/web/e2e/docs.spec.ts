@@ -144,6 +144,8 @@ test.describe('/docs shell — AECI-1248', () => {
     ['/docs/reviewers/writing-a-review', 'Writing a review'],
     ['/docs/account/signing-in', 'Signing in'],
     ['/docs/account/your-data', 'Your account and your data'],
+    // AECI-2464: the My stack help page, shipped with the switch.
+    ['/docs/account/my-stack', 'My stack'],
   ];
 
   test('SSR-renders the reviewer and account pages with their titles (AECI-1250)', async ({
@@ -158,7 +160,7 @@ test.describe('/docs shell — AECI-1248', () => {
     }
   });
 
-  test('/docs/account is a section page listing both account pages (AECI-1250)', async ({
+  test('/docs/account is a section page listing every account page (AECI-1250)', async ({
     request,
   }) => {
     const res = await request.get('/docs/account', { maxRedirects: 0 });
@@ -168,6 +170,20 @@ test.describe('/docs shell — AECI-1248', () => {
     expect(html).toMatch(/<h1[^>]*>\s*Your account\s*<\/h1>/);
     expect(html).toContain('/docs/account/signing-in');
     expect(html).toContain('/docs/account/your-data');
+    expect(html).toContain('/docs/account/my-stack');
+  });
+
+  // AECI-2464: the My stack page is in the sitemap, and the pager joins it to the
+  // page before it.
+  test('lists the My stack page in the sitemap and pages to it from your-data', async ({
+    request,
+    page,
+  }) => {
+    const sitemap = await (await request.get('/sitemap.xml')).text();
+    expect(sitemap).toContain('/docs/account/my-stack</loc>');
+    await page.goto('/docs/account/your-data');
+    const pager = page.getByRole('navigation', { name: 'Previous and next articles' });
+    await expect(pager.locator('a[rel="next"]')).toHaveAttribute('href', '/docs/account/my-stack');
   });
 
   test('walks home → section → article, then the pager and breadcrumb', async ({ page }) => {

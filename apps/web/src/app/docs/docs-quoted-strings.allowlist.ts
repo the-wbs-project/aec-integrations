@@ -118,6 +118,18 @@ export const KNOWN_STALE: readonly AllowedQuote[] = [];
  * the source now vouches for.
  */
 export const PROSE_LEAD_INS: Readonly<Record<string, readonly string[]>> = {
+  'account/my-stack.md': [
+    "On a product's page",
+    'On your list',
+    'Add a group',
+    'Change a group',
+    'Move a product',
+    'Match against one group',
+    'The matches on each product',
+    'Products you saved',
+    'When nothing matches',
+    'On a phone',
+  ],
   'account/signing-in.md': [
     'The email has not arrived',
     '"Sign-in didn\'t go through" after Microsoft, LinkedIn or Google',
