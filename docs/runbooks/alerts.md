@@ -1211,10 +1211,10 @@ read-only integrity checks (orphan products/vendors, the AECI-592 `promotion_sta
 the AECI-962 `taxonomy_missing_description` guard, anonymized reviews missing `anonymized_at`, stale
 `stats_cache`, duplicate vendor/product candidates, the AECI-1056 SEO metadata pair
 (`duplicate_page_titles` and `default_meta_description`), a Brandfetch logo-404 sample, the reused AECI-140
-Algolia drift, the AECI-1867 `algolia_unclaimed_logo` check on stale search logos, the AECI-1908 `maintained_by_without_owner` check on the maintenance marker, the AECI-1914 `acceptance_without_retention_date` check on undatable acceptance records, the AECI-1354 `license_mirror_drift` guard on the `verified` mirror, and the three
+Algolia drift, the AECI-1867 `algolia_unclaimed_logo` check on stale search logos, the AECI-1908 `maintained_by_without_owner` check on the maintenance marker, the AECI-1914 `acceptance_without_retention_date` check on undatable acceptance records, the AECI-1354 `license_mirror_drift` guard on the `verified` mirror, and the four
 telemetry tripwires —
-AECI-868's `arrival_cf_coverage`, AECI-876's `landing_cf_coverage` and AECI-1715's
-`browser_evidence_coverage`). *(The count is deliberately not
+AECI-868's `arrival_cf_coverage`, AECI-876's `landing_cf_coverage`, AECI-1715's
+`browser_evidence_coverage` and AECI-762's `ai_crawler_rows_absent`). *(The count is deliberately not
 stated here; `ADMIN_PANEL_SPEC.md` §14.1 is the only place that states it. This line read "eleven" for
 two roster additions before AECI-876 corrected it.)* The job **does not auto-repair** — humans
 triage. The email digest to the support inbox (`support@aecintegrations.com`) carries the offending rows.
@@ -1335,6 +1335,9 @@ triage. The email digest to the support inbox (`support@aecintegrations.com`) ca
 > **`browser_evidence_coverage` means the browser report path is broken.** It has its own entry
 > below: [Browser evidence coverage](#browser-evidence-coverage).
 
+> **`ai_crawler_rows_absent` means AI crawlers stopped reaching the site.** It has its own entry
+> below: [AI crawler rows absent](#ai-crawler-rows-absent).
+
 **First checks**
 
 1. **Which check?** The ERROR alert is split `by {check}`. WARN findings are on the dashboard tile
@@ -1434,6 +1437,34 @@ Something on the report path is broken. Look at these first, in this order:
 
 **Repair.** Nothing repairs the lost rows: a report that never arrived cannot be rebuilt. Fix the
 path, then say in the health report that the day's human floor is low by the gap.
+
+### AI crawler rows absent
+
+**Check:** `ai_crawler_rows_absent`, severity `warn` (AECI-762). It never pages. Read it on
+`/admin/system` or in the digest.
+
+**What it measures.** Whether any `page_views` row with `is_bot = 1` and a label in
+`AI_CRAWLER_LABELS` (`apps/api/src/lib/bot-classification.ts`) was written in the last three closed
+UTC days. It fires only on a tier that has such a row from before. A tier that never had one, such
+as staging behind Cloudflare Access, passes with "nothing to measure".
+
+**What a firing means.** AI crawlers stopped reaching the site, and the vendor Performance crawl
+counts went quiet with no error (`VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 4). Look at these first:
+
+1. **The zone's bot settings.** Read `docs/waf-rate-limits.md` §3b and compare the dashboard with
+   it. A preset that flipped to block AI crawlers is the likeliest cause. Cloudflare Security
+   Analytics shows the blocked requests by verified-bot category.
+2. **`robots.txt`.** A `Disallow` for these agents (`apps/web/src/server/robots.ts`) makes the
+   well-behaved ones stop fetching. It also changes what the Terms of Service permit
+   (`docs/LEGAL_IMPACT_REVIEW.md`, Terms "Acceptable use").
+3. **A label change.** A release that renamed an AI crawler's `bot_name` without adding the new
+   label to `AI_CRAWLER_LABELS` makes the rows invisible to this check. The spec in
+   `bot-classification.spec.ts` only checks that each listed label exists.
+4. **A datatool copy into this tier.** As for the browser evidence check above, a copy empties
+   `page_views`. It cannot fire this check alone, because the history read finds no row either.
+
+**Repair.** Nothing restores the missing crawls. Fix the cause, then note the gap in the health
+report.
 
 ## Cron runs missing or stuck in flight on `/admin/system`
 

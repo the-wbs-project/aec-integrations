@@ -4401,6 +4401,14 @@ export const pageViews = sqliteTable(
     // ASN backfill (`scripts/ops/backfill-page-view-bots.sql`) classifies them.
     isBot: integer('is_bot', { mode: 'boolean' }),
     botName: text('bot_name'),
+    // AECI-762. What the crawler fetched the page for: `index`, `training`,
+    // `assistant_fetch`, `preview` or `other` (`BOT_PURPOSES` in
+    // `lib/bot-classification.ts`). Set at ingest from `bot_name` by `botPurposeOf`.
+    // NULL on a row that is not a bot, and on every row written before migration 0156
+    // that the one-time backfill could not reach (a label that mixed purposes, see
+    // `LEGACY_MERGED_LABELS`). Not a classifier input. No CHECK constraint and no index,
+    // for the reasons `client_verdict` records: a CHECK edit is a D1 table recreate.
+    botPurpose: text('bot_purpose'),
 
     // Traffic source (AECI-526 follow-up). Derived at ingest from the eyeball's
     // `Referer` (`lib/referrer-classification.ts`) so the digest can break arrivals

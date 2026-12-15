@@ -667,7 +667,39 @@ describe('pair-page attribution (AECI-929 / §13 D25)', () => {
     const row = await onlyRow();
     expect(row.isBot).toBe(true);
     expect(row.botName).toBe('GPTBot (OpenAI)');
+    expect(row.botPurpose).toBe('training');
     expect([row.pairProductAId, row.pairProductBId]).toEqual([u(1), u(2)]);
+  });
+
+  it('stores an assistant fetch under its own label and purpose (AECI-762)', async () => {
+    const { res, settle } = post(
+      { route: '/products/procore', navigation: 'arrival' },
+      {
+        'user-agent':
+          'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot',
+      },
+    );
+    expect((await res).status).toBe(204);
+    await settle();
+    const row = await onlyRow();
+    expect(row.isBot).toBe(true);
+    expect(row.botName).toBe('ChatGPT-User (OpenAI)');
+    expect(row.botPurpose).toBe('assistant_fetch');
+  });
+
+  it('stores no purpose for a row that is not a bot (AECI-762)', async () => {
+    const { res, settle } = post(
+      { route: '/products/procore', navigation: 'arrival' },
+      {
+        'user-agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+    );
+    expect((await res).status).toBe(204);
+    await settle();
+    const row = await onlyRow();
+    expect(row.isBot).toBe(false);
+    expect(row.botPurpose).toBeNull();
   });
 
   it('leaves both NULL on a non-pair path and reads no slug for it', async () => {

@@ -61,6 +61,41 @@ nil-to-negligible. The value is a known zero to accrue against.
 
 ## Entries
 
+## 2026-12-10 — AECI-762: classifier `tc-2026.12.1`, one label per crawler purpose
+
+**Version change, not a snapshot.** `NAMED_BOTS` splits the labels that mixed purposes. `OpenAI`
+becomes `OAI-SearchBot (OpenAI)` and `ChatGPT-User (OpenAI)`. `Meta` becomes
+`Meta-ExternalAgent (Meta)` and `Facebook (link preview)`. `Perplexity-User` leaves `PerplexityBot`,
+and `DuckAssistBot` leaves `DuckDuckBot`. `Claude-SearchBot (Anthropic)`, `MistralAI-User` and
+`CCBot (Common Crawl)` are new. Each new label maps to its purpose in `BOT_PURPOSE_BY_LABEL`.
+`RETIRED_NAMED_BOT_LABELS` keeps `OpenAI` and `Meta` self-declared on stored rows. Ingest also stores
+`page_views.bot_purpose` (migration `0156`), which the classifier does not read. No class or family
+rule changes.
+
+**The shadow run moves nothing on stored rows, by construction.** The classifier reads the stored
+`bot_name`. No stored row has a new label, and the two retired labels still read
+`ua_self_declared` at `purpose_unknown`, as before. A production shadow run was not made for this
+entry.
+
+**The three §3c metrics.**
+
+| Metric | Result |
+|---|---|
+| False exclusions | None possible on stored rows. From the deploy forward, a `MistralAI-User` fetch is `is_bot = 1`. It read as a person before, because its user agent has no "bot" token. |
+| Missed automation | Fewer. The `MistralAI-User` rows above. Claude-SearchBot and CCBot were already bots, under `Other bot`. |
+| Unresolved share | Unchanged on stored rows. New rows with a split label stay Identified. |
+
+**Side effects from the deploy forward.**
+
+- The 05:00 digest's crawler groups and the `/admin/traffic` crawler breakdown show the new labels.
+  `OpenAI` and `Meta` stop growing. The bot total is unchanged, apart from `MistralAI-User`.
+- Backfill surviving page-view days at the new classifier version after each tier deploy, following
+  `runbooks/alerts.md`, "Backfill traffic classifications". Until the trailing 30 days are backfilled,
+  the home page's "Most viewed" row falls back to categories and refills one day at a time.
+- The new data-quality check `ai_crawler_rows_absent` runs from the next 04:00 job.
+- `bot_purpose` is NULL on stored rows until
+  `scripts/ops/2026-12-page-view-bot-purpose-backfill/` runs on the tier. It has not run anywhere.
+
 ## 2026-11-26 — AECI-2061: classifier `tc-2026.11.3`, a `Google-InspectionTool` label
 
 **Version change, not a snapshot.** `NAMED_BOTS` gains `Google-InspectionTool`, above the `Googlebot`

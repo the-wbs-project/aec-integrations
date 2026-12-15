@@ -17,9 +17,10 @@
  * `review_mirror_drift` (AECI-1455) compares each owned vendor's ownership record
  * with the review app's mirror of it, over the review app's versions read.
  *
- * All but **three** check the *catalog*. `arrival_cf_coverage` (AECI-868),
- * `landing_cf_coverage` (AECI-876) and `browser_evidence_coverage` (AECI-1715, the
- * browser report path) check the *telemetry pipeline* instead, which is a
+ * All but **four** check the *catalog*. `arrival_cf_coverage` (AECI-868),
+ * `landing_cf_coverage` (AECI-876), `browser_evidence_coverage` (AECI-1715, the
+ * browser report path) and `ai_crawler_rows_absent` (AECI-762, AI crawlers reaching
+ * the site) check the *telemetry pipeline* instead, which is a
  * deliberate widening of what this suite is for: the four-day arrival-metadata outage
  * the first one guards produced no error, no alert and no visibly wrong number, so
  * nothing but a nightly ratio could have caught it. See `arrival-coverage.ts` for the
@@ -61,6 +62,7 @@ import { mapWithConcurrency, WORKER_CONNECTION_LIMIT } from '@aeci/shared/concur
 import { discardResponseBody } from '@aeci/shared/response-drain';
 
 import type { AlgoliaIndexDrift } from './algolia-drift';
+import { AI_CRAWLER_LABELS } from './bot-classification';
 import type { AlgoliaLogoReader, LogoEntity } from './algolia-unclaimed-logo';
 import { ARRIVAL_CF_COVERAGE_MIN, readArrivalCfCoverage } from './arrival-coverage';
 import { businessWindowEnd } from './business-days';
@@ -1653,6 +1655,103 @@ export async function checkBrowserEvidenceCoverage(
   };
 }
 
+/** Closed UTC days with no AI crawler row before `ai_crawler_rows_absent` fails (AECI-762). */
+export const AI_CRAWLER_QUIET_DAYS = 3;
+
+/**
+ * `ai_crawler_rows_absent` (AECI-762, `VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 4): no
+ * `page_views` row from an AI crawler in the last {@link AI_CRAWLER_QUIET_DAYS} closed
+ * UTC days, on a tier that has recorded one before.
+ *
+ * The fourth check here that watches the telemetry pipeline rather than the catalog.
+ *
+ * ─── Why it exists ─────────────────────────────────────────────────────────
+ *
+ * AI crawlers reach us only while the zone's bot settings allow them
+ * (`waf-rate-limits.md` §3b). Until AECI-800 (2026-09-09) they were blocked, and every
+ * one of them wrote no row. If the settings flip again, the crawl counts on the vendor
+ * Performance page and the admin crawler table go to zero with no error. Production
+ * sees AI crawler rows every day, so three silent days is not a quiet spell.
+ *
+ * ─── Scope decisions ───────────────────────────────────────────────────────
+ *
+ * - **Labels, not `bot_purpose`.** It counts `is_bot = 1` rows whose `bot_name` is in
+ *   `AI_CRAWLER_LABELS`, retired labels included. That reads the same before and
+ *   after the AECI-762 split, and needs no backfill.
+ * - **Only a tier that has seen one.** With no AI crawler row before the window, the
+ *   check reports "nothing to measure" and passes. Staging and demo sit behind
+ *   Cloudflare Access, so crawlers never reach them, and a fresh database is clean.
+ *   A tier that once had rows and lost them keeps failing until they come back.
+ * - **Two existence reads, each stopping at its first row.** The window read binds
+ *   `is_bot`, so it runs on `page_views_bot_idx` `(is_bot, created_at)` and reads at
+ *   most three days of bot rows. The history read spells `is_bot = 1` and
+ *   `concrete_path IS NOT NULL` as literals, like `readLastFetchByPath` in
+ *   `seo-queue.ts`, so it can use the partial `page_views_crawl_path_idx`. Every AI
+ *   crawler row is newer than AECI-585, so the `concrete_path` condition drops none.
+ *   Neither read counts rows: a count over the crawl index would walk every AI
+ *   crawler row in the 400-day table each night.
+ * - **Read-only, and unaudited.** `page_views` is log-class under ADR 0022.
+ *
+ * Severity is `warn`: the crawl panel goes quiet, but no catalog row is wrong and no
+ * visitor sees anything. Its `count` is 1 when tripped, for the reason
+ * {@link checkArrivalCfCoverage} gives.
+ */
+export async function checkAiCrawlerRowsAbsent(db: Db, now: Date): Promise<CheckFinding> {
+  const windowEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const windowStart = new Date(windowEnd.getTime() - AI_CRAWLER_QUIET_DAYS * DAY_MS);
+  const first = windowStart.toISOString().slice(0, 10);
+  const last = new Date(windowEnd.getTime() - DAY_MS).toISOString().slice(0, 10);
+  const isAiCrawler = inArray(pageViews.botName, AI_CRAWLER_LABELS);
+
+  // `(is_bot, created_at)`: reads the window's bot rows in time order, stops at the first.
+  const [inWindow] = await db
+    .select({ seen: sql<number>`1` })
+    .from(pageViews)
+    .where(
+      and(
+        eq(pageViews.isBot, true),
+        isAiCrawler,
+        gte(pageViews.createdAt, windowStart.toISOString()),
+        lt(pageViews.createdAt, windowEnd.toISOString()),
+      ),
+    )
+    .limit(1);
+  if (inWindow) {
+    return { lines: [], note: `AI crawler rows present from ${first} to ${last}` };
+  }
+
+  // The crawl-path index, which holds only bot rows with a path. Within a label and
+  // path it is in time order, so the first entry it reaches is the oldest.
+  const [before] = await db
+    .select({ seen: sql<number>`1` })
+    .from(pageViews)
+    .where(
+      and(
+        sql`${pageViews.isBot} = 1`,
+        sql`${pageViews.concretePath} IS NOT NULL`,
+        isAiCrawler,
+        lt(pageViews.createdAt, windowStart.toISOString()),
+      ),
+    )
+    .limit(1);
+  if (!before) {
+    return {
+      lines: [],
+      note: 'no AI crawler row has ever been recorded on this tier — nothing to measure',
+    };
+  }
+
+  return {
+    lines: [
+      `No AI crawler wrote a page_views row from ${first} to ${last} ` +
+        `(${AI_CRAWLER_QUIET_DAYS} days), though this tier has recorded them before. ` +
+        `The edge has most likely started blocking AI crawlers. ` +
+        `See "AI crawler rows absent" in docs/runbooks/alerts.md.`,
+    ],
+    note: `0 AI crawler rows from ${first} to ${last}`,
+  };
+}
+
 /**
  * Vendors the review app does not know (AECI-1418, ruled 2026-10-20). Counts vendors
  * whose LATEST ownership delivery (`ownership_sync_deliveries`, highest id) ended
@@ -2328,6 +2427,14 @@ export const CHECKS: CheckSpec[] = [
     severity: 'warn',
     run: ({ db, now, browserEvidenceEnabled }) =>
       checkBrowserEvidenceCoverage(db, now, browserEvidenceEnabled === true),
+  },
+  {
+    id: 'ai_crawler_rows_absent',
+    label: `No AI crawler rows for ${AI_CRAWLER_QUIET_DAYS} closed UTC days`,
+    // `warn` (AECI-762): the crawl counts go quiet, but no catalog row is wrong. Not a
+    // seed obligation: a seeded database has no AI crawler row, so it is clean.
+    severity: 'warn',
+    run: ({ db, now }) => checkAiCrawlerRowsAbsent(db, now),
   },
   {
     id: 'outbound_links_dead',

@@ -4363,7 +4363,7 @@ All three live together in one predicate in code (`NOT_INTERNAL`, `apps/api/src/
 
 **A vendor looking at its own listing is a fourth, separate exclusion (AECI-934, `ADMIN_PANEL_SPEC.md` §13 **D26**).** `is_owner_visit` is true when a verified `vendor_admin` session viewed a page whose vendor, product or pair endpoint belongs to that vendor. It is **not** part of `NOT_INTERNAL`: platform figures keep counting these rows. Only the vendor performance reader ANDs `NOT_OWNER_VISIT` (`page-view-predicates.ts`) with `NOT_INTERNAL`. A hand-written query for a vendor's numbers adds `and (is_owner_visit is null or is_owner_visit = 0)`. Never write `is_owner_visit = 0` alone, which drops every row from before migration `0068`. The column is `NULL` on those rows, is never backfilled, and signed-out self-visits stay unknowable.
 
-**A DNT/GPC visit is an anonymous counter row (AECI-1386, migration `0089`).** `privacy_signal` is true when the request carried `Sec-GPC: 1` or `DNT: 1` (`hasPrivacySignal` in `@aeci/shared`). The privacy policy promises this. Such a row keeps `path`, `concrete_path`, the entity, pair and taxonomy ids, `navigation`, `writer_provenance`, `locale`, `cf_country`, `referrer_source`, `ref_source`, `is_bot`, `bot_name`, `cf_verified_bot`, `cf_verified_bot_category`, `cf_bot_score`, `client_verdict`, `is_operator` and `is_owner_visit`. It always stores NULL in these columns:
+**A DNT/GPC visit is an anonymous counter row (AECI-1386, migration `0089`).** `privacy_signal` is true when the request carried `Sec-GPC: 1` or `DNT: 1` (`hasPrivacySignal` in `@aeci/shared`). The privacy policy promises this. Such a row keeps `path`, `concrete_path`, the entity, pair and taxonomy ids, `navigation`, `writer_provenance`, `locale`, `cf_country`, `referrer_source`, `ref_source`, `is_bot`, `bot_name`, `bot_purpose`, `cf_verified_bot`, `cf_verified_bot_category`, `cf_bot_score`, `client_verdict`, `is_operator` and `is_owner_visit`. It always stores NULL in these columns:
 
 | Column | Why it goes |
 |---|---|
@@ -4511,6 +4511,12 @@ create table page_views (
   -- weekly (POST_LAUNCH_MONITORING.md §3b).
   is_bot integer,  -- 1 = bot/crawler, 0 = human, null = unclassified (treated as human)
   bot_name text,   -- crawler name ("Googlebot") or datacenter org ("Datacenter (AWS)"); null for humans
+  -- AECI-762, migration 0156. What the crawler fetched the page for: index | training |
+  -- assistant_fetch | preview | other. botPurposeOf(bot_name) at ingest; null when
+  -- is_bot = 0. Rows before 0156 are null until the one-time backfill
+  -- (scripts/ops/2026-12-page-view-bot-purpose-backfill/), which leaves the six labels
+  -- that mixed purposes (LEGACY_MERGED_LABELS) null for good. No CHECK, no index.
+  bot_purpose text,
 
   -- Traffic source (AECI-526 follow-up). Coarse label derived at ingest from the
   -- forwarded eyeball Referer (apps/api/src/lib/referrer-classification.ts) so the
@@ -4765,6 +4771,8 @@ create index page_views_crawl_path_idx
 ```
 
 **Migration `0014` is the repo's first table recreate** — every `ALTER` before it is an `ADD`. SQLite refuses `DROP COLUMN` on a column carrying an index **or** a `FOREIGN KEY` clause, and `user_id` had both (`page_views_user_idx` + the FK to `profiles`), so the drop is a `__new_page_views` copy-and-rename; `session_id` and `profile_role` ride along in it for free. Two things about that file are load-bearing: the copy lists `id` explicitly, so the autoincrement PK survives (the Activity feed paginates on `(created_at DESC, id DESC)` and would repeat or skip rows otherwise), and drizzle-kit's emitted `PRAGMA foreign_keys=OFF` was **hand-replaced with `PRAGMA defer_foreign_keys = true`**, which is the lever D1 supports. Regenerating that migration reintroduces the wrong pragma. See `docs/migrations.md`.
+
+**Migration `0156` (AECI-762) is one plain `ADD`**: `bot_purpose`. No CHECK and no index, so drizzle-kit emits no table recreate. The column flows to the R2 archive unchanged, because the archive writer reads `SELECT *`. `page_view_product_daily` (§9.18) does not carry it. `VENDOR_PERFORMANCE_SPEC.md` §3.5 records why. `AhrefsBot` and `SemrushBot` store `other`, not `index` (Chris, 2026-12-15). The traffic classifier still maps them to `purpose_indexing`, so the two may disagree for those labels (`BOT_TRAFFIC_CLASSIFICATION.md` §2.2).
 
 **Migration `0072` (AECI-1301) is three plain `ADD` statements**: `cf_ray`, `cf_verified_bot` and `cf_verified_bot_category`. It has no CHECK and no index, so drizzle-kit emits no table recreate. AECI-1348 retired `cf_verified_bot` without a migration. The column was NULL on every row, because Cloudflare sends `botManagement` only to a Bot Management zone. Dropping it would be a recreate (`docs/migrations.md` §0), so it stays and nothing writes it.
 

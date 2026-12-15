@@ -54,6 +54,7 @@ import {
   GENERIC_BOT_LABEL,
   genericBotRule,
   namedBotEntries,
+  RETIRED_NAMED_BOT_LABELS,
 } from './bot-classification';
 import { OPERATOR_PAIR_LOOKBACK_DAYS } from './page-view-predicates';
 import {
@@ -74,7 +75,7 @@ import {
  * `swarm-detection.ts`, a `DATACENTER_ASNS` entry or a `NAMED_BOTS` pattern. The
  * spec's pin tells you when. Update `docs/BOT_TRAFFIC_CLASSIFICATION.md` in the same PR.
  */
-export const TRAFFIC_CLASSIFIER_VERSION = 'tc-2026.11.3';
+export const TRAFFIC_CLASSIFIER_VERSION = 'tc-2026.12.1';
 
 /** The four D19(b) reporting classes, in precedence order. Stable: stored later. */
 export const TRAFFIC_CLASSES = [
@@ -150,8 +151,19 @@ export type CrawlerPurpose =
  * Stored `bot_name` label → purpose. A label that merges purposes gets
  * `purpose_unknown`, never the likelier guess: `OpenAI` covers OAI-SearchBot and
  * ChatGPT-User, `PerplexityBot` covers Perplexity-User, `Meta` covers a training
- * agent and a link previewer. Splitting them needs the UA at ingest (AECI-762).
- * Any label missing here is `purpose_unknown`.
+ * agent and a link previewer. Any label missing here is `purpose_unknown`.
+ *
+ * AECI-762 (tc-2026.12.1) split those agents into their own labels at ingest, and
+ * the new labels map below. The old labels keep `purpose_unknown`, because this map
+ * reads every stored row and their history stays mixed (`LEGACY_MERGED_LABELS` in
+ * `bot-classification.ts`). A new `PerplexityBot` or `ClaudeBot (Anthropic)` row is
+ * no longer mixed, but this map cannot tell it from an old one. The precise purpose
+ * of a new row is its stored `bot_purpose`, which this classifier does not read.
+ *
+ * AhrefsBot and SemrushBot stay `purpose_indexing` here, while their stored
+ * `bot_purpose` is `other` (Chris, 2026-12-15, `botPurposeOf` in `bot-classification.ts`).
+ * The difference is deliberate. This map is a rule input: moving them would change
+ * reason codes and need a version bump. The vendor panel reads `bot_purpose`, not this.
  */
 export const BOT_PURPOSE_BY_LABEL: Readonly<Record<string, CrawlerPurpose>> = {
   Googlebot: 'purpose_indexing',
@@ -171,6 +183,16 @@ export const BOT_PURPOSE_BY_LABEL: Readonly<Record<string, CrawlerPurpose>> = {
   'GPTBot (OpenAI)': 'purpose_ai_training',
   'Bytespider (ByteDance)': 'purpose_ai_training',
   'Claude-User (Anthropic)': 'purpose_assistant_retrieval',
+  // AECI-762, tc-2026.12.1. Labels first written by this version, so no history mixes them.
+  'OAI-SearchBot (OpenAI)': 'purpose_indexing',
+  'ChatGPT-User (OpenAI)': 'purpose_assistant_retrieval',
+  'Claude-SearchBot (Anthropic)': 'purpose_indexing',
+  'Perplexity-User': 'purpose_assistant_retrieval',
+  'MistralAI-User': 'purpose_assistant_retrieval',
+  DuckAssistBot: 'purpose_assistant_retrieval',
+  'CCBot (Common Crawl)': 'purpose_ai_training',
+  'Meta-ExternalAgent (Meta)': 'purpose_ai_training',
+  'Facebook (link preview)': 'purpose_preview',
   OpenAI: 'purpose_unknown',
   'ClaudeBot (Anthropic)': 'purpose_unknown',
   PerplexityBot: 'purpose_unknown',
@@ -356,7 +378,11 @@ export interface PageViewClassification {
   version: string;
 }
 
-const NAMED_BOT_LABELS: ReadonlySet<string> = new Set(namedBotEntries().map(([, , l]) => l));
+// AECI-762: retired labels stay named, so stored `OpenAI` and `Meta` rows stay self-declared.
+const NAMED_BOT_LABELS: ReadonlySet<string> = new Set([
+  ...namedBotEntries().map(([, , l]) => l),
+  ...RETIRED_NAMED_BOT_LABELS,
+]);
 const DATACENTER_ASN_SET: ReadonlySet<number> = new Set(datacenterAsnEntries().map(([a]) => a));
 const DATACENTER_LABEL_BY_ASN: ReadonlyMap<number, string> = new Map(datacenterAsnEntries());
 const DATACENTER_LABELS: ReadonlySet<string> = new Set(DATACENTER_LABEL_BY_ASN.values());
@@ -736,6 +762,7 @@ export function classifierRuleInputs() {
     signalFamilies: SIGNAL_FAMILIES,
     suspectedMinSignalFamilies: SUSPECTED_MIN_SIGNAL_FAMILIES,
     namedBots: namedBotEntries(),
+    retiredNamedBots: RETIRED_NAMED_BOT_LABELS,
     genericBot: genericBotRule(),
     datacenterAsns: [...datacenterAsnEntries()].sort((a, b) => a[0] - b[0]),
     networkClassByInfoType: networkClassEntries(),
