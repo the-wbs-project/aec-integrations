@@ -30,6 +30,7 @@ export const LOCAL_SEED_FILES = [
   'long-list-fixtures.sql',
   'product-relations-fixtures.sql',
   'connector-lists-fixtures.sql',
+  'search-console-fixtures.sql',
   'taxonomy-counts.sql',
 ];
 

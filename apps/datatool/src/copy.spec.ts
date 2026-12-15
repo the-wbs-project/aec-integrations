@@ -262,6 +262,33 @@ describe('copy — full clone, replace/mirror', () => {
       raw
         .prepare('INSERT INTO job_runs (job, started_at) VALUES (?, ?)')
         .run(tag, '2026-10-01T00:00:00.000Z');
+      // AECI-936: the search-console tables, with no entity, so no parent is needed.
+      const url = `https://www.aecintegrations.com/${tag}`;
+      raw
+        .prepare(
+          `INSERT INTO search_console_daily (day, engine, host, url, impressions, clicks, fetched_at)
+           VALUES ('2026-10-01', 'google', 'www.aecintegrations.com', ?, 1, 0, '2026-10-02T00:00:00.000Z')`,
+        )
+        .run(url);
+      raw
+        .prepare(
+          `INSERT INTO search_console_pulls (engine, host, day, rows, fetched_at, source)
+           VALUES ('google', ?, '2026-10-01', 1, '2026-10-02T00:00:00.000Z', 'weekly')`,
+        )
+        .run(tag);
+      raw
+        .prepare(
+          `INSERT INTO search_console_query_windows
+             (engine, host, url, window_end, window_start, distinct_queries, named_clicks, named_impressions, top_queries, fetched_at)
+           VALUES ('google', 'www.aecintegrations.com', ?, '2026-10-01', '2026-09-04', 0, 0, 0, '[]', '2026-10-02T00:00:00.000Z')`,
+        )
+        .run(url);
+      raw
+        .prepare(
+          `INSERT INTO search_console_url_status (engine, url, host, checked_at)
+           VALUES ('google', ?, 'www.aecintegrations.com', '2026-10-02T00:00:00.000Z')`,
+        )
+        .run(url);
     }
 
     it('skips the log tables by default: listed and marked, excluded from the estimate', async () => {

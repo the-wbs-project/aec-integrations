@@ -415,7 +415,7 @@ Exempt (derived, log-class, ledger and service-log writes):
 
 `acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
 `notification_sends` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classification_days` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
-`recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `stats_cache` ·
+`recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `search_console_daily` · `search_console_pulls` · `search_console_query_windows` · `search_console_url_status` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
 count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
 `taxonomy_*` facet tables, AECI-2257) · the Algolia sync watermark · the `sitemap:*` KV keys.
@@ -814,3 +814,31 @@ as its own entry in `metadata.tables`.
 
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the table, `CODE_REVIEW_EXEMPTIONS.md` EX-002
 names the writer, and the consolidated list in the 2026-10-29 amendment carries it.
+
+## Amendment 2026-12-15: the search-console per-URL tables (AECI-936)
+
+Nothing above is reversed, and no new class is added. Four tables join the consolidated list:
+`search_console_daily`, `search_console_url_status`, `search_console_query_windows` and
+`search_console_pulls` (`DATABASE_SCHEMA.md` §9.20 to §9.23, migration `0158`).
+
+**The tables.** What Google Search Console and Bing Webmaster Tools report per URL: daily
+impressions, clicks, CTR and position; the latest index state; the per-window query aggregate; and a
+ledger of which days were pulled. No production code writes them yet. The Google per-page pull
+(AECI-936b) and the Bing lane (AECI-938) are the planned writers.
+
+**Why they are exempt.** The three data tables pass the four legs of the 2026-11-24 route, an
+operator-only reading of an external system. (1) They are not domain state. (2) Only the operator
+reads them while no vendor surface does (see below). (3) The engine is the record. The entity
+columns are our only addition, and they are derived from the URL and the slug tables, so the
+resolver can rebuild them. (4) Nothing deletes from them. A URL or day the engine did not return
+writes no row. The pull ledger is run bookkeeping like `job_runs`. Its `rows = 0` records that a
+pull returned nothing, which is a fact about our run, not a value written for the engine.
+
+**What would end the exemption.** Leg (2) reads "only an admin screen or an operator email". The
+vendor Performance page (AECI-2499, the handoff) would read these tables. That is not public, but it
+is not operator-only either, so the handoff re-runs this test before it ships. An operator edit
+through the app, or a delete path, also fails a leg and audits in the same `db.batch`.
+
+**Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables. `CODE_REVIEW_EXEMPTIONS.md`
+EX-002 names the writer when AECI-936b builds one. The consolidated list in the 2026-10-29
+amendment carries them.

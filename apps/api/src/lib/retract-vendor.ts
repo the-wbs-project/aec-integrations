@@ -23,7 +23,7 @@
  * not a delete.
  *
  * WHAT POINTS AT `vendors` (the latest drizzle-kit snapshot under `apps/api/migrations/meta/`).
- * Every one of the seventeen has an explicit outcome in `VENDOR_FK_HANDLING`, and
+ * Every one of them has an explicit outcome in `VENDOR_FK_HANDLING`, and
  * `retract-vendor-fk-coverage.spec.ts` fails when the latest snapshot carries one that
  * does not, so the next table cannot become a silent cascade (AECI-1226):
  *
@@ -47,6 +47,8 @@
  *   attestations                  attested_by_vendor_id    set null    allowed; reported + NULLed
  *   page_views                    vendor_id                —           allowed; NULLed, never deleted
  *   integration_vendor_links      vendor_id                set null    allowed; NULLed by the FK action
+ *   search_console_daily, _url_status, _query_windows
+ *                                 vendor_id                set null    allowed; NULLed by the FK action
  *
  * Vendor replies (`review_responses`, AECI-1175, migration 0058) and the contests the
  * vendor filed are deleted EXPLICITLY, before the vendor row, and counted on the
@@ -185,6 +187,11 @@ export const VENDOR_FK_HANDLING: Readonly<Record<string, VendorFkOutcome>> = {
   // AECI-2192 (0135): an objection the vendor filed to a removal is NULLed by SET NULL
   // and survives, with its `vendor_name` snapshot.
   'sync_service_veto_objections.vendor_id': 'fk-action',
+  // AECI-936 (0158): search-console per-URL rows for a vendor page. ON DELETE SET NULL
+  // detaches the vendor and keeps the row and its URL, the only copy of the data.
+  'search_console_daily.vendor_id': 'fk-action',
+  'search_console_url_status.vendor_id': 'fk-action',
+  'search_console_query_windows.vendor_id': 'fk-action',
 };
 
 /**

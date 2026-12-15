@@ -1400,6 +1400,13 @@ to the R2 bucket `aeci-page-views-archive-<env>` and keeps the copy indefinitely
 D1 row as it stood, so it holds no user id, email or session either. Erasure therefore has no step
 for the archive. The privacy policy discloses the indefinite archive.
 
+**The search-console tables have nothing to erase (AECI-936).** `search_console_daily`,
+`search_console_url_status`, `search_console_query_windows` and `search_console_pulls`
+(`DATABASE_SCHEMA.md` §9.20 to §9.23) hold the aggregates Google and Bing report per URL. A row names
+a URL and, at most, a product or vendor. It holds no account id, email, IP address or session, and
+the query strings are the engines' own aggregates, never joined to a visitor. Erasure has no step for
+them.
+
 **`user_activity_daily` rows are deleted, not nulled (AECI-1208).** The per-user daily
 activity log (`DATABASE_SCHEMA.md` §9.11) has no FK to `profiles`, so the table above does not
 list it. The erasure batch runs `DELETE FROM user_activity_daily WHERE user_id = ?` before the

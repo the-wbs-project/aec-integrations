@@ -69,8 +69,19 @@ export async function resolveSlugRedirect(
     columns: { fromSlug: true, toSlug: true },
     where: eq(slugRedirects.entity, entity),
   });
-  const next = new Map(rows.map((r) => [r.fromSlug, r.toSlug]));
+  return followSlugRedirectChain(new Map(rows.map((r) => [r.fromSlug, r.toSlug])), fromSlug);
+}
 
+/**
+ * The chain walk over one entity kind's `from_slug → to_slug` map, read once by the
+ * caller: the terminal slug, or `null` when `fromSlug` has no mapping or the chain
+ * cycles. Shared by {@link resolveSlugRedirect} and the search-console URL resolver
+ * (`./search-console-url-entity`), which walks many slugs over one read.
+ */
+export function followSlugRedirectChain(
+  next: ReadonlyMap<string, string>,
+  fromSlug: string,
+): string | null {
   const seen = new Set<string>([fromSlug]);
   let current = fromSlug;
   let resolved: string | null = null;
