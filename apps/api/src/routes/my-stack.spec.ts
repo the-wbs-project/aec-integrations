@@ -204,6 +204,78 @@ describe('GET /api/account/stack', () => {
     ]);
   });
 
+  it('shows a logo only where the public card would (AECI-2510)', async () => {
+    const CLAIMED = u(80);
+    const ENDED = u(81);
+    const P_REMOVED = u(4);
+    const P_CLAIMED_GONE = u(5);
+    await t.db.insert(products).values([
+      { id: P_REMOVED, slug: 'removed', name: 'Removed Logo', promotionStatus: 'promoted' },
+      {
+        id: P_CLAIMED_GONE,
+        slug: 'claimed-gone',
+        name: 'Zed Gone',
+        promotionStatus: 'promoted',
+        hiddenAt: '2026-12-01T00:00:00.000Z',
+        logoUrl: 'https://logo.example/gone.png',
+      },
+    ]);
+    // P1 is claimed. P2's claim ended, and the vendor's upload is still in the column
+    // because the removal job has not run yet.
+    await t.db
+      .update(products)
+      .set({ logoUrl: 'https://logo.example/claimed.png' })
+      .where(eq(products.id, P1));
+    await t.db
+      .update(products)
+      .set({ logoUrl: 'https://logo.example/upload.png', logoSource: 'vendor' })
+      .where(eq(products.id, P2));
+    await t.db.insert(vendors).values([
+      { id: CLAIMED, slug: 'claimed', companyName: 'Claimed', ownedAt: '2026-11-01T00:00:00.000Z' },
+      {
+        id: ENDED,
+        slug: 'ended',
+        companyName: 'Ended',
+        ownedAt: '2026-11-01T00:00:00.000Z',
+        claimEndedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ]);
+    await t.db.insert(productVendors).values([
+      { productId: P1, vendorId: CLAIMED, isPrimary: true },
+      { productId: P2, vendorId: ENDED, isPrimary: true },
+      // A claimed product whose logo was removed: the column is empty.
+      { productId: P_REMOVED, vendorId: CLAIMED, isPrimary: true },
+      // A claimed product that left the catalog: no link, so no logo either.
+      { productId: P_CLAIMED_GONE, vendorId: CLAIMED, isPrimary: true },
+    ]);
+    await addItem(P1);
+    await addItem(P2);
+    await addItem(P_REMOVED);
+    await t.db.insert(stackItems).values({ id: u(52), profileId: ME, productId: P_CLAIMED_GONE });
+
+    const stack = await stackOf(await call('GET', '/api/account/stack'));
+    expect(stack.items.map((i) => [i.product.name, i.product.logo_url])).toEqual([
+      ['AutoCAD', null],
+      ['bluebeam Revu', 'https://logo.example/claimed.png'],
+      ['Removed Logo', null],
+      ['Zed Gone', null],
+    ]);
+  });
+
+  it('hides the stored logo of a product no vendor ever claimed (AECI-2510)', async () => {
+    await t.db
+      .update(products)
+      .set({ logoUrl: 'https://logo.example/sourced.png' })
+      .where(eq(products.id, P1));
+    await t.db.insert(vendors).values({ id: u(83), slug: 'seeded', companyName: 'Seeded' });
+    await t.db.insert(productVendors).values({ productId: P1, vendorId: u(83), isPrimary: true });
+    await addItem(P1);
+    const res = await call('GET', '/api/account/stack');
+    const text = await res.text();
+    expect(text).not.toContain('sourced.png');
+    expect((JSON.parse(text) as MyStackResponse).items[0]!.product.logo_url).toBeNull();
+  });
+
   it("never shows another account's list", async () => {
     const theirs = await addGroup('Theirs', OTHER);
     await addItem(P1, theirs, OTHER);

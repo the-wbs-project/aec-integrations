@@ -26,6 +26,7 @@ import {
   connectorEvidencedPairs,
   integrations,
   productCategories,
+  productVendors,
   products,
   profiles,
   stackGroups,
@@ -526,6 +527,51 @@ describe('GET /api/account/stack/matches', () => {
     const body = await matches(hundred);
     expect(body.data).toHaveLength(100);
     expect(body.data[0]!.matches.map((m) => m.product.id)).toEqual([S1]);
+  });
+});
+
+describe('logos follow the public card rule (AECI-2510)', () => {
+  const CLAIMED_LOGO = 'https://logo.example/claimed.png';
+  const UNCLAIMED_LOGO = 'https://logo.example/unclaimed.png';
+  const STACK_LOGO = 'https://logo.example/stack-one.png';
+
+  beforeEach(async () => {
+    // V1 holds a live claim. V2 never claimed.
+    await t.db
+      .update(vendors)
+      .set({ ownedAt: '2026-11-01T00:00:00.000Z' })
+      .where(eq(vendors.id, V1));
+    await t.db.insert(productVendors).values([
+      { productId: A, vendorId: V1, isPrimary: true },
+      { productId: G, vendorId: V2, isPrimary: true },
+      { productId: S1, vendorId: V1, isPrimary: true },
+    ]);
+    await t.db.update(products).set({ logoUrl: CLAIMED_LOGO }).where(eq(products.id, A));
+    await t.db.update(products).set({ logoUrl: UNCLAIMED_LOGO }).where(eq(products.id, G));
+    await t.db.update(products).set({ logoUrl: STACK_LOGO }).where(eq(products.id, S1));
+  });
+
+  const logos = (body: ProductsListResponse) =>
+    Object.fromEntries(body.data.map((row) => [row.id, row.logo_url]));
+
+  it('the filtered browse shows a claimed logo and hides an unclaimed one', async () => {
+    const byId = logos(await page('/api/account/stack/products?sort=name&perPage=100'));
+    expect(byId[A]).toBe(CLAIMED_LOGO);
+    expect(byId[G]).toBeNull();
+  });
+
+  it('the add box results (sort=name_prefix) do the same', async () => {
+    const byId = logos(await page('/api/products?search=a&sort=name_prefix&perPage=100'));
+    expect(byId[A]).toBe(CLAIMED_LOGO);
+    const golf = logos(await page('/api/products?search=golf&sort=name_prefix'));
+    expect(golf[G]).toBeNull();
+  });
+
+  it('the matches carry no logo at all, claimed or not', async () => {
+    const res = await get(`/api/account/stack/matches?product_ids=${[A, G].join(',')}`);
+    const text = await res.text();
+    for (const logo of [CLAIMED_LOGO, UNCLAIMED_LOGO, STACK_LOGO]) expect(text).not.toContain(logo);
+    expect(text).not.toContain('logo_url');
   });
 });
 

@@ -281,6 +281,8 @@ sits under it: "Saved to your stack. View my stack". When the reader has groups,
   the box. Once the reader has groups, the box keeps a group picker.
 - A row: the logo or initial tile, the name, the vendor name, and one actions menu (`RowActionsMenu`)
   with "Move to" each group, then "Remove". An unclaimed product shows its initial tile, never a logo.
+  The stack read applies the public card's claimed test before it sends `logo_url`, so the row shows
+  what the read sends (AECI-2510, `API_CONTRACTS.md`).
 - A group header: the label, a product count and one actions menu: "Rename", "Move up", "Move down",
   "Delete group" (mock-up 3d). "New group" sits in the list header and opens the input in place, with the placeholder
   "Preconstruction" (§5).

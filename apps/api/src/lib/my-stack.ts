@@ -38,6 +38,8 @@ import type { Env } from '../env';
 import { ApiError } from '../errors';
 import type { BatchStmt } from './audit';
 import { auditActorType, type AuthzVariables } from './authz';
+import { claimedProductExtra } from './claimed-vendors';
+import { toProductLink } from './drizzle-helpers';
 import { ONE_ROW } from './integration-claims';
 
 // ─── The release switch ────────────────────────────────────────────────────────
@@ -110,6 +112,12 @@ function stackVendorNameSql() {
  * (`compareText`, never a bare sort), then item id. Groups are in `position` order, then
  * id. An unlisted product keeps its name but loses its slug, logo and vendor name, so
  * the page gives it no link.
+ *
+ * The logo follows the public list card's rule (AECI-2510): it shows only while the
+ * product is claimed, through the same claimed test (`claimedProductExtra`) and the same
+ * mapper (`toProductLink`) every public product link uses. An unclaimed product, a claim
+ * that ended and a removed logo all read `logo_url: null`, so the stack row can never
+ * show a logo the public card would hide (ADR 0051 decision 4).
  */
 export async function readMyStack(db: Db, profileId: string): Promise<MyStackResponse> {
   const [itemRows, groupRows, profileRows] = await db.batch([
@@ -123,6 +131,7 @@ export async function readMyStack(db: Db, profileId: string): Promise<MyStackRes
         name: products.name,
         slug: products.slug,
         logoUrl: products.logoUrl,
+        claimed: claimedProductExtra.claimed,
         listed: sql<number>`CASE WHEN ${stackListedOn(products)} THEN 1 ELSE 0 END`,
         vendorName: stackVendorNameSql().as('vendor_name'),
       })
@@ -154,7 +163,15 @@ export async function readMyStack(db: Db, profileId: string): Promise<MyStackRes
           id: row.productId,
           name: row.name,
           slug: listed ? row.slug : null,
-          logo_url: listed ? row.logoUrl : null,
+          logo_url: listed
+            ? toProductLink({
+                id: row.productId,
+                name: row.name,
+                slug: row.slug,
+                logoUrl: row.logoUrl,
+                claimed: Number(row.claimed) === 1,
+              }).logo_url
+            : null,
           vendor_name: listed ? (row.vendorName ?? null) : null,
           listed,
         },
