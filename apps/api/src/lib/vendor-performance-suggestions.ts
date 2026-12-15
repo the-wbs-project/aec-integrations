@@ -70,14 +70,14 @@ import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 export interface SuggestionInputs {
   vendorId: string;
   vendorSlug: string;
-  /** Every product the vendor owns. */
+  /** Every owned product the report lists: the ones the public site shows. */
   owned: readonly PerformanceProductRef[];
   /** The products the request counts: the picked one, or every owned one. */
   scopeIds: readonly string[];
   picked: PerformanceProductRef | null;
   /** Names of every product a pair row may show. */
   refs: ReadonlyMap<string, PerformanceProductRef>;
-  /** Counted views in the window per canonical pair key; pairs with views only. */
+  /** Counted views in the window per canonical pair key; listed pairs with views only. */
   pairViews: ReadonlyMap<string, { a: string; b: string; views: number }>;
   /** Counted views of each owned product's own page in the window; viewed only. */
   productViews: ReadonlyMap<string, number>;
