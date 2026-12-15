@@ -255,8 +255,13 @@ export type BotPurpose = (typeof BOT_PURPOSES)[number];
  * here reads `other`: the datacenter labels other than the two link previewers. A spec
  * asserts every `NAMED_BOTS` label is listed.
  *
- * SEO crawlers (AhrefsBot, SemrushBot and the like) read `index`. That is the purpose
- * the traffic classifier gives them (`BOT_PURPOSE_BY_LABEL` in `traffic-classifier.ts`).
+ * AhrefsBot and SemrushBot read `other` (Chris, 2026-12-15). They crawl for SEO-tool
+ * customers, not for a search engine a buyer types into. A vendor must not see them
+ * counted beside Googlebot as search indexing. This deliberately differs from the
+ * traffic classifier, which still gives them `purpose_indexing` (`BOT_PURPOSE_BY_LABEL`
+ * in `traffic-classifier.ts`). That map is a classifier rule input, and moving it
+ * changes reason codes and needs a version bump. MJ12bot, DotBot and DataForSeoBot
+ * still read `index` until Chris rules on them.
  */
 const PURPOSE_BY_LABEL: Readonly<Record<string, BotPurpose>> = {
   'Google-InspectionTool': 'other',
@@ -281,8 +286,8 @@ const PURPOSE_BY_LABEL: Readonly<Record<string, BotPurpose>> = {
   'Bytespider (ByteDance)': 'training',
   'Meta-ExternalAgent (Meta)': 'training',
   'Facebook (link preview)': 'preview',
-  AhrefsBot: 'index',
-  SemrushBot: 'index',
+  AhrefsBot: 'other',
+  SemrushBot: 'other',
   MJ12bot: 'index',
   DotBot: 'index',
   PetalBot: 'index',

@@ -159,6 +159,11 @@ export type CrawlerPurpose =
  * `bot-classification.ts`). A new `PerplexityBot` or `ClaudeBot (Anthropic)` row is
  * no longer mixed, but this map cannot tell it from an old one. The precise purpose
  * of a new row is its stored `bot_purpose`, which this classifier does not read.
+ *
+ * AhrefsBot and SemrushBot stay `purpose_indexing` here, while their stored
+ * `bot_purpose` is `other` (Chris, 2026-12-15, `botPurposeOf` in `bot-classification.ts`).
+ * The difference is deliberate. This map is a rule input: moving them would change
+ * reason codes and need a version bump. The vendor panel reads `bot_purpose`, not this.
  */
 export const BOT_PURPOSE_BY_LABEL: Readonly<Record<string, CrawlerPurpose>> = {
   Googlebot: 'purpose_indexing',

@@ -245,6 +245,13 @@ describe('purpose split (AECI-762)', () => {
       'other',
     ],
     ['python-requests/2.31.0', GENERIC_BOT_LABEL, 'other'],
+    // Chris, 2026-12-15: SEO-tool crawlers are not search indexing.
+    ['Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)', 'AhrefsBot', 'other'],
+    [
+      'Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)',
+      'SemrushBot',
+      'other',
+    ],
   ] as const)('labels %s', (ua, botName, purpose) => {
     expect(classifyTraffic(ua, null)).toEqual({ isBot: true, botName });
     expect(botPurposeOf(botName)).toBe(purpose);
