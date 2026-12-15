@@ -942,7 +942,7 @@ The release first merges with the rehearsal date, December 15, 2026. Staging dep
 
 Staging's rehearsal rows are cleared with a D1 Time Travel restore, not a delete script. Time Travel is always on for `aeci-app-staging`, which runs on D1's production backend, and restores to any minute in the last 30 days (Cloudflare docs, "Time Travel and backups"). Run these from the repo root, in this order.
 
-1. **Monday, once staging has deployed the release, print the staging PDFs.** One run per document:
+1. **Monday, once staging has deployed the release, print the staging PDFs.** One run per document, **one at a time**. Start each only after the one before has finished. The workflow keeps one run per tier and one waiting, and GitHub cancels an earlier waiting run when a newer one queues. On 2026-12-15 six runs started together printed two PDFs and cancelled four.
 
 ```bash
 gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=staging
@@ -988,16 +988,22 @@ Then restore. Wrangler asks to confirm. It prints the bookmark to undo the resto
 pnpm --filter @aeci/api exec wrangler d1 time-travel restore aeci-app-staging --env staging --bookmark="$(jq -r .bookmark /tmp/aeci-rehearsal-bookmark.json)"
 ```
 
-9. **Re-apply anything the restore rewound, straight away.** The restore also rewinds any migration that reached staging after the bookmark, so the deployed build runs against an old schema until this finishes. The staging redeploy button applies pending migrations and reseeds:
+9. **Re-apply anything the restore rewound, straight away.** The restore also rewinds any migration that reached staging after the bookmark, so the deployed build runs against an old schema until this finishes. `refresh-staging.yml` is disabled on GitHub, so list the pending migrations instead:
 
 ```bash
-gh workflow run refresh-staging.yml --ref main
+pnpm --filter @aeci/api exec wrangler d1 migrations list aeci-app-staging --env staging --remote
 ```
 
-10. **Finish the replay** once that run is green ("After a D1 Time Travel restore: re-run recorded deletions" step 3, with `--env staging`).
+If it lists any, apply them the way the staging deploy does. Run this from `apps/api`:
+
+```bash
+bash ../scripts/d1-apply-migrations.sh aeci-app-staging staging
+```
+
+10. **Finish the replay** once no migration is pending ("After a D1 Time Travel restore: re-run recorded deletions" step 3, with `--env staging`).
 
 11. **Check staging is clean.** `/admin/legal` on staging shows six upcoming versions, none published, each dated December 16, 2026.
-12. **Print the staging PDFs again,** now dated December 16, and check one says "effective December 16, 2026":
+12. **Print the staging PDFs again,** now dated December 16, one at a time as in step 1. Check one says "effective December 16, 2026":
 
 ```bash
 gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=staging
@@ -1023,7 +1029,7 @@ If a rehearsal check fails and the fix is not quick, move the date before anythi
 
 ### Launch day
 
-1. **Tuesday December 15, after the date move is on `main`.** Promote to demo, then production. Then print the demo and production PDFs. A production run waits for the `production` reviewer. Check each PDF says "effective December 16, 2026".
+1. **Tuesday December 15, after the date move is on `main`.** Promote to demo, then production. Then print the demo and production PDFs, one at a time as in rehearsal step 1. Each production run waits for the `production` reviewer: open the run, choose Review deployments, tick production and approve it. Only one run can wait, so approve each before starting the next. Check each PDF says "effective December 16, 2026".
 
 ```bash
 gh workflow run legal-pdf.yml --ref main -f slug=vendor-terms -f version=1.5 -f env=demo
