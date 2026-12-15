@@ -4290,6 +4290,14 @@ exists, with `via` the connector, and null otherwise. The reader does not comput
 `buildable` yet. A pair-page view with only one product resolved counts in the totals and the
 product's `pair_views`, and has no Integrations row.
 
+**Only what the public site shows (PENDING RULING 2026-12-15).** A pair is not listed when it has
+a catalog edge that fails the public pair page's live test (`liveIntegrationOn`,
+`liveEvidencedPairOn`) and no edge that passes it: retired, vetoed by an endpoint vendor, or
+touching a hidden product as an endpoint or connector. A pair with a hidden product is never
+listed. A hidden owned product has no Products row, is not in `scope.products`, and as the
+`product` filter it is a 404. The views of all of these still count in the totals, so the rows can
+sum to less. `total`, `zero_activity`, the CSV and the suggestions all leave them out.
+
 **Why offset and limit, not `PageQuerySchema`.** This is the second ruled exception to §3.1. The
 page shows rows 1 to 10, then 11 to 35, then 36 to 60. Those boundaries are not pages of one fixed
 size. `page` and `perPage` would either fetch rows the page already holds or make the page trim

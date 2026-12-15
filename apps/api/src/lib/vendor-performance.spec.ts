@@ -14,11 +14,13 @@ import { ARRIVAL_COVERAGE_METRIC } from '@aeci/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  connectorEvidencedPairs,
   integrations,
   metricsDaily,
   pageViews,
   products,
   productVendors,
+  syncServicePairVetoes,
   vendors,
 } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -33,6 +35,7 @@ import {
   viewsWalkQuery,
   type PerformanceTableQuery,
 } from './vendor-performance';
+import { exportVendorPerformanceCsv } from './vendor-performance-export';
 
 const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const NOW = new Date('2026-12-15T12:00:00.000Z');
@@ -920,6 +923,248 @@ describe('review follow-ups', () => {
       spy.mockRestore();
       warn.mockRestore();
     }
+  });
+});
+
+/**
+ * The tables list only what the public site shows (PENDING RULING 2026-12-15, spec §4.4
+ * "As built, the reader"). The pair page and the product page's Integrations list read
+ * `liveIntegrationWhere` / `liveEvidencedPairWhere` (`routes/integrations.ts`): a row is
+ * live when it is not retired, not vetoed by an endpoint vendor (AECI-2042) and touches
+ * no hidden product as source, target or connector. A product page reads
+ * `visibleProductWhere`. Each hidden state is seeded the way its write path leaves it,
+ * with views in the window, and none of them may be listed or named. Their views stay
+ * in the headline totals.
+ */
+describe('what the public site does not show', () => {
+  const S = u(20); // Syncer: a visible Sync Service connector, W's
+  const C = u(21); // Hidden Hub: a connector AECi hid
+  const H = u(15); // Hushed: W's product, hidden
+  const E = u(16); // Epsilon: W's product
+  const Z = u(17); // Zeta: W's product
+  const Y = u(18); // Eta: W's product
+  const Q = u(19); // Quiet: V's own product, hidden
+  const HIDDEN_AT = '2026-11-25T10:00:00.000Z';
+  const VETOED_AT = '2026-11-26T10:00:00.000Z';
+
+  async function seedHiddenStates() {
+    await t.db.insert(products).values([
+      { id: H, slug: 'hushed', name: 'Hushed', promotionStatus: 'promoted', hiddenAt: HIDDEN_AT },
+      { id: E, slug: 'epsilon', name: 'Epsilon', promotionStatus: 'promoted' },
+      { id: Z, slug: 'zeta', name: 'Zeta', promotionStatus: 'promoted' },
+      { id: Y, slug: 'eta', name: 'Eta', promotionStatus: 'promoted' },
+      { id: Q, slug: 'quiet', name: 'Quiet', promotionStatus: 'promoted', hiddenAt: HIDDEN_AT },
+      {
+        id: S,
+        slug: 'syncer',
+        name: 'Syncer',
+        productRole: 'connector',
+        connectorKind: 'sync_service',
+        promotionStatus: 'promoted',
+      },
+      {
+        id: C,
+        slug: 'hidden-hub',
+        name: 'Hidden Hub',
+        productRole: 'connector',
+        connectorKind: 'integration_platform',
+        promotionStatus: 'promoted',
+        hiddenAt: HIDDEN_AT,
+      },
+    ]);
+    await t.db.insert(productVendors).values([
+      { productId: H, vendorId: W },
+      { productId: E, vendorId: W },
+      { productId: Z, vendorId: W },
+      { productId: Y, vendorId: W },
+      { productId: S, vendorId: W },
+      { productId: C, vendorId: W },
+      { productId: Q, vendorId: V },
+    ]);
+    await t.db.insert(integrations).values([
+      // 1. Retired by its owner.
+      {
+        id: 'i-retired',
+        sourceProductId: P1,
+        targetProductId: P3,
+        retiredAt: '2026-11-20T00:00:00.000Z',
+        retiredBy: 'owner',
+      },
+      // 2. A Sync Service row an endpoint vendor vetoed (AECI-2042).
+      {
+        id: 'i-vetoed',
+        sourceProductId: P2,
+        targetProductId: P3,
+        poweredByProductId: S,
+        mechanismKind: 'iPaaS',
+        vetoedAt: VETOED_AT,
+      },
+      // 4. Live in itself, but the other endpoint is hidden.
+      { id: 'i-hidden-end', sourceProductId: P2, targetProductId: H },
+      // 7. Live in itself, but the vendor's own endpoint is hidden.
+      { id: 'i-hidden-own', sourceProductId: P1, targetProductId: Q },
+      // 8. Vetoed with no views: it must not count as a no-activity row either.
+      {
+        id: 'i-vetoed-quiet',
+        sourceProductId: P4,
+        targetProductId: E,
+        poweredByProductId: S,
+        mechanismKind: 'iPaaS',
+        vetoedAt: VETOED_AT,
+      },
+      // Controls. A live edge with no docs link.
+      { id: 'i-live', sourceProductId: P1, targetProductId: P4 },
+      // A retired edge beside a live evidenced pair: the pair stays listed.
+      {
+        id: 'i-retired-beside-live',
+        sourceProductId: P2,
+        targetProductId: Z,
+        retiredAt: '2026-11-20T00:00:00.000Z',
+        retiredBy: 'aeci',
+      },
+    ]);
+    await t.db.insert(connectorEvidencedPairs).values([
+      // 3. A vetoed evidenced pair.
+      {
+        id: 'e-vetoed',
+        productAId: P1,
+        productBId: E,
+        connectorProductId: S,
+        direction: 'both',
+        vetoedAt: VETOED_AT,
+      },
+      // 5. Live in itself, but its connector is hidden.
+      {
+        id: 'e-hidden-hub',
+        productAId: P2,
+        productBId: E,
+        connectorProductId: C,
+        direction: 'both',
+      },
+      // 6. Retired.
+      {
+        id: 'e-retired',
+        productAId: P1,
+        productBId: Z,
+        connectorProductId: S,
+        direction: 'both',
+        retiredAt: '2026-11-20T00:00:00.000Z',
+        retiredBy: 'aeci',
+      },
+      // Control: live, beside the retired `integrations` row.
+      { id: 'e-live', productAId: P2, productBId: Z, connectorProductId: S, direction: 'both' },
+    ]);
+    await t.db.insert(syncServicePairVetoes).values([
+      {
+        integrationId: 'i-vetoed',
+        connectorProductId: S,
+        productAId: P2,
+        productBId: P3,
+        vendorId: V,
+        vendorName: 'Vendor V',
+        reason: 'We do not support this',
+        reasonCode: 'not_supported',
+        filedAt: VETOED_AT,
+      },
+      {
+        evidencedPairId: 'e-vetoed',
+        connectorProductId: S,
+        productAId: P1,
+        productBId: E,
+        vendorId: V,
+        vendorName: 'Vendor V',
+        reason: 'We do not support this',
+        reasonCode: 'not_supported',
+        filedAt: VETOED_AT,
+      },
+      {
+        integrationId: 'i-vetoed-quiet',
+        connectorProductId: S,
+        productAId: P4,
+        productBId: E,
+        vendorId: W,
+        vendorName: 'Vendor W',
+        reason: 'We do not support this',
+        reasonCode: 'not_supported',
+        filedAt: VETOED_AT,
+      },
+    ]);
+    // Six views each, over every suggestion threshold, viewed before the state changed.
+    for (const [a, b] of [
+      [P1, P3],
+      [P2, P3],
+      [P1, E],
+      [P2, H],
+      [P2, E],
+      [P1, Z],
+      [P1, Q],
+      [P1, P4],
+    ] as const) {
+      await views(6, IN, { ...pairPage, pairProductAId: a, pairProductBId: b });
+    }
+    await views(6, IN, { productId: Q }); // "How teams use it" is empty
+    await views(1, IN, { ...pairPage, pairProductAId: P2, pairProductBId: Y }); // no edge at all
+    await views(1, IN, { ...pairPage, pairProductAId: P2, pairProductBId: Z });
+  }
+
+  // By views, then the displayed name: Beta and Eta before Beta and Zeta.
+  const LISTED = [`${P1}:${P4}`, `${P2}:${Y}`, `${P2}:${Z}`];
+  const UNLISTED_NAMES = ['Gamma', 'Epsilon', 'Hushed', 'Hidden Hub', 'Quiet'];
+
+  it('lists no pair that is retired, vetoed or touches a hidden product, and keeps the views', async () => {
+    await seedHiddenStates();
+    const r = await report();
+    expect(r.pairs.rows.map((p) => p.pair_key)).toEqual(LISTED);
+    expect(r.pairs).toMatchObject({ total: 3, zero_activity: 0 });
+    expect(r.pairs.rows.find((p) => p.pair_key === `${P2}:${Z}`)?.relation).toEqual({
+      tier: 'delivered',
+      via: { id: S, name: 'Syncer', slug: 'syncer' },
+    });
+    expect(r.pairs.rows.find((p) => p.pair_key === `${P2}:${Y}`)?.relation.tier).toBeNull();
+    // The headline still counts every view: 8 pairs x 6, plus 1 and 1.
+    expect(r.totals.pair_views.current).toBe(50);
+    expect(r.totals.product_views.current).toBe(6);
+
+    const all = await pairsPage({ limit: 100 });
+    expect(all.rows.map((p) => p.pair_key)).toEqual(LISTED);
+    const zeros = await pairsPage({ zero: 'only', limit: 100 });
+    expect(zeros).toMatchObject({ rows: [], total: 3, zero_activity: 0 });
+    for (const name of UNLISTED_NAMES) {
+      expect((await pairsPage({ q: name })).total).toBe(0);
+    }
+  });
+
+  it('lists no hidden product of its own, refuses it as the filter, and keeps its views', async () => {
+    await seedHiddenStates();
+    const r = await report();
+    expect(r.scope.products.map((p) => p.name)).toEqual(['Alpha', 'Beta', 'Delta']);
+    const products = await productsPage({ limit: 100 });
+    expect(products.rows.map((p) => p.product.name)).toEqual(['Alpha', 'Beta', 'Delta']);
+    expect((await productsPage({ zero: 'only' })).rows).toEqual([]);
+    // Alpha's pair views still count the hidden pairs it was viewed on.
+    expect(products.rows.find((p) => p.product.id === P1)?.pair_views).toBe(30);
+    await expect(report({ product: Q })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('suggests nothing about a hidden pair or product', async () => {
+    await seedHiddenStates();
+    const r = await report();
+    const named = JSON.stringify(r.suggestions);
+    for (const name of UNLISTED_NAMES) expect(named).not.toContain(name);
+    // The live edge with no docs link still fires.
+    expect(r.suggestions.map((s) => s.kind)).toEqual(['missing_docs_link']);
+  });
+
+  it('writes no hidden pair or product to the CSV, and says why the tables sum short', async () => {
+    await seedHiddenStates();
+    const { csv } = await exportVendorPerformanceCsv(t.db, {
+      vendorId: V,
+      mode: 'vendor',
+      query: {},
+      now: NOW,
+    });
+    for (const name of UNLISTED_NAMES) expect(csv).not.toContain(name);
+    expect(csv).toMatch(/definition,,,unlisted,/);
   });
 });
 

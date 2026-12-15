@@ -112,6 +112,10 @@ function definitions(mode: FloorMode): [string, string][] {
       'A blank value with a marker is a figure that could not be measured. It is not zero.',
     ],
     [
+      'unlisted',
+      'The product and integration rows list only what the public site shows. A product taken off the site, or an integration that was retired, removed by a company that makes one of its products, or touches a product taken off the site, has no row. Its views still count in the totals, so the rows can add up to less.',
+    ],
+    [
       'claimed_at',
       'Days before claimed_at are the record of the listing before the company claimed it.',
     ],

@@ -127,7 +127,7 @@ import {
   type ProductTableSort,
 } from '@aeci/shared';
 import { compareText } from '@aeci/shared/text-sort';
-import { and, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import {
@@ -142,6 +142,8 @@ import { ApiError, notFoundError } from '../errors';
 import { note, readDegradedArrivalDays, shiftDay, type UtcWindow } from './admin-analytics';
 import { automationClassFilterForWindow, daysInWindow } from './admin-classification';
 import { crawlDisplayGroupOf } from './crawl-display-groups';
+import { visibleProductWhere } from './listing-visibility';
+import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
 import { readSuggestions } from './vendor-performance-suggestions';
 import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
 
@@ -274,14 +276,32 @@ export function toWire(w: PerformanceWindowRange): PerformanceWindow {
  * rule outbound-click ownership uses (§3.2). The self-visit flag already reads every
  * row (§3.3, Chris 2026-10-12), so that is the default. A ruling changes this one
  * function.
+ *
+ * `listed` is the subset the public site shows (`visibleProductWhere`, ADR 0052). A
+ * product AECi hid still counts in the totals through `all`, but it gets no table row,
+ * no picker entry and no suggestion (PENDING RULING 2026-12-15, spec §4.4).
  */
-export async function ownedProductsOf(db: Db, vendorId: string): Promise<PerformanceProductRef[]> {
+export async function ownedProductsOf(
+  db: Db,
+  vendorId: string,
+): Promise<{ all: PerformanceProductRef[]; listed: PerformanceProductRef[] }> {
   const rows = await db
-    .select({ id: products.id, name: products.name, slug: products.slug })
+    .select({
+      id: products.id,
+      name: products.name,
+      slug: products.slug,
+      visible: sql<number>`case when ${visibleProductWhere} then 1 else 0 end`,
+    })
     .from(productVendors)
     .innerJoin(products, eq(products.id, productVendors.productId))
     .where(eq(productVendors.vendorId, vendorId));
-  return rows.sort(byName);
+  const all = rows.sort(byName);
+  const ref = (r: (typeof rows)[number]): PerformanceProductRef => ({
+    id: r.id,
+    name: r.name,
+    slug: r.slug,
+  });
+  return { all: all.map(ref), listed: all.filter((r) => Number(r.visible) === 1).map(ref) };
 }
 
 function byName(a: { id: string; name: string }, b: { id: string; name: string }): number {
@@ -294,8 +314,11 @@ export interface PerformanceScopeRead {
   /** `vendors.slug`: the vendor portal's URL segment and the CSV file name. */
   vendorSlug: string;
   claimedAt: string | null;
+  /** Every owned product, hidden ones included: what the totals count. */
   owned: PerformanceProductRef[];
   ownedIds: Set<string>;
+  /** The owned products the public site shows: the picker and the Products table. */
+  listed: PerformanceProductRef[];
   picked: PerformanceProductRef | null;
   /** The products this request counts: the picked one, or every owned one. */
   scopeIds: string[];
@@ -317,12 +340,13 @@ export async function readScope(
     .where(eq(vendors.id, vendorId))
     .get();
   if (!vendor) throw notFoundError('vendor', { id: vendorId });
-  const owned = await ownedProductsOf(db, vendorId);
+  const { all: owned, listed } = await ownedProductsOf(db, vendorId);
   const ownedIds = new Set(owned.map((p) => p.id));
   let picked: PerformanceProductRef | null = null;
   if (productId !== undefined) {
-    picked = owned.find((p) => p.id === productId) ?? null;
-    // The AECI-520 rule: an unowned product reads exactly like an unknown one.
+    // The AECI-520 rule: an unowned product reads exactly like an unknown one. So does
+    // a hidden one, which the picker does not offer.
+    picked = listed.find((p) => p.id === productId) ?? null;
     if (!picked) throw notFoundError('product', { id: productId });
   }
   return {
@@ -332,6 +356,7 @@ export async function readScope(
     claimedAt: vendor.ownedAt && !vendor.claimEndedAt ? vendor.ownedAt.slice(0, 10) : null,
     owned,
     ownedIds,
+    listed,
     picked,
     scopeIds: picked ? [picked.id] : owned.map((p) => p.id),
   };
@@ -722,32 +747,49 @@ export function readSearchBlock(): PerformanceSearch {
 
 // ─── Tables ───────────────────────────────────────────────────────────────────
 
-/** The live catalog edges of the owned products: the pair universe and its relation. */
+/** A live catalog edge of an owned product: the pair universe and its relation. */
 interface CatalogPair {
   a: string;
   b: string;
   via: string | null;
 }
 
-async function readCatalogPairs(db: Db, scopeIds: readonly string[]): Promise<CatalogPair[]> {
-  if (scopeIds.length === 0) return [];
+/** The catalog edges of the owned products, split by the public site's live test. */
+interface Catalog {
+  /** Live edges, both tables: each one's pair is listed. */
+  live: CatalogPair[];
+  /**
+   * Pair keys with an edge that is not live: retired, vetoed by an endpoint vendor
+   * (AECI-2042), or touching a hidden product as an endpoint or connector. Such a pair
+   * is listed only when a live edge of it also exists. Its views still count.
+   */
+  delisted: Set<string>;
+}
+
+/**
+ * Every catalog edge of the scope, both tables, each tested with the predicate the
+ * public pair page uses (`liveIntegrationOn`, `liveEvidencedPairOn`). The test is a
+ * selected column rather than a `WHERE`, so one read per table returns both halves.
+ */
+async function readCatalogPairs(db: Db, scopeIds: readonly string[]): Promise<Catalog> {
+  const out: Catalog = { live: [], delisted: new Set() };
+  if (scopeIds.length === 0) return out;
   const ids = JSON.stringify(scopeIds);
   const inIds = (col: SQL) => sql`${col} in (select value from json_each(${ids}))`;
+  const liveFlag = (live: SQL) => sql<number>`case when ${live} then 1 else 0 end`;
   const [edges, evidenced] = await Promise.all([
     db
       .select({
         source: integrations.sourceProductId,
         target: integrations.targetProductId,
         poweredBy: integrations.poweredByProductId,
+        live: liveFlag(liveIntegrationOn(integrations)),
       })
       .from(integrations)
       .where(
-        and(
-          isNull(integrations.retiredAt),
-          or(
-            inIds(sql`"integrations"."source_product_id"`),
-            inIds(sql`"integrations"."target_product_id"`),
-          ),
+        or(
+          inIds(sql`"integrations"."source_product_id"`),
+          inIds(sql`"integrations"."target_product_id"`),
         ),
       ),
     db
@@ -755,34 +797,39 @@ async function readCatalogPairs(db: Db, scopeIds: readonly string[]): Promise<Ca
         a: connectorEvidencedPairs.productAId,
         b: connectorEvidencedPairs.productBId,
         via: connectorEvidencedPairs.connectorProductId,
+        live: liveFlag(liveEvidencedPairOn(connectorEvidencedPairs)),
       })
       .from(connectorEvidencedPairs)
       .where(
-        and(
-          isNull(connectorEvidencedPairs.retiredAt),
-          or(
-            inIds(sql`"connector_evidenced_pairs"."product_a_id"`),
-            inIds(sql`"connector_evidenced_pairs"."product_b_id"`),
-          ),
+        or(
+          inIds(sql`"connector_evidenced_pairs"."product_a_id"`),
+          inIds(sql`"connector_evidenced_pairs"."product_b_id"`),
         ),
       ),
   ]);
-  const out: CatalogPair[] = [];
+  const add = (a: string, b: string, via: string | null, live: number) => {
+    if (Number(live) === 1) out.live.push({ a, b, via });
+    else out.delisted.add(`${a}:${b}`);
+  };
   for (const e of edges) {
     const [a, b] = canonicalPairIds(e.source, e.target);
     if (a === null || b === null || a === b) continue;
     // A connector endpoint row (Convention A) is powered by one of its own endpoints.
     const via = e.poweredBy && e.poweredBy !== a && e.poweredBy !== b ? e.poweredBy : null;
-    out.push({ a, b, via });
+    add(a, b, via, e.live);
   }
   for (const e of evidenced) {
     const [a, b] = canonicalPairIds(e.a, e.b);
     if (a === null || b === null || a === b) continue;
-    out.push({ a, b, via: e.via });
+    add(a, b, e.via, e.live);
   }
   return out;
 }
 
+/**
+ * Names for the products a row may show: only those the public site shows
+ * (`visibleProductWhere`). A pair with a hidden side finds no name and gets no row.
+ */
 async function productRefs(
   db: Db,
   ids: readonly string[],
@@ -791,7 +838,12 @@ async function productRefs(
   const rows = await db
     .select({ id: products.id, name: products.name, slug: products.slug })
     .from(products)
-    .where(inArray(products.id, sql`(select value from json_each(${JSON.stringify(ids)}))`));
+    .where(
+      and(
+        inArray(products.id, sql`(select value from json_each(${JSON.stringify(ids)}))`),
+        visibleProductWhere,
+      ),
+    );
   return new Map(rows.map((r) => [r.id, r]));
 }
 
@@ -823,7 +875,7 @@ function buildProductRows(
   views: ViewsFold,
   previousMeasured: boolean,
 ): PerformanceProductRow[] {
-  const list = scope.picked ? [scope.picked] : scope.owned;
+  const list = scope.picked ? [scope.picked] : scope.listed;
   return list.map((product) => {
     const v = views.productViews.get(product.id) ?? { cur: 0, prev: 0 };
     const p = views.productPairViews.get(product.id) ?? { cur: 0, prev: 0 };
@@ -900,14 +952,14 @@ function idOrder(a: string, b: string): number {
 interface PairInputs {
   views: ViewsFold;
   crawls: CrawlsFold | null;
-  catalog: readonly CatalogPair[];
+  catalog: Catalog;
   refs: ReadonlyMap<string, PerformanceProductRef>;
   previousMeasured: boolean;
 }
 
 function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): PerformancePairRow[] {
   const keys = new Map<string, { a: string; b: string; via: string | null; edge: boolean }>();
-  for (const e of inp.catalog) {
+  for (const e of inp.catalog.live) {
     const key = `${e.a}:${e.b}`;
     const seen = keys.get(key);
     // Two edges for one pair: keep the direct one (no connector) when there is one.
@@ -926,9 +978,13 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
   for (const [key, k] of keys) {
     // A picked product narrows the table to its own pairs.
     if (!inScope.has(k.a) && !inScope.has(k.b)) continue;
+    // Off the public site: every edge of the pair is retired, vetoed or touches a
+    // hidden product. Its views count in the totals, but it is not listed or named.
+    if (!k.edge && inp.catalog.delisted.has(key)) continue;
     const ra = inp.refs.get(k.a);
     const rb = inp.refs.get(k.b);
-    if (!ra || !rb) continue; // a product deleted since the row was written
+    // A product deleted since the row was written, or one hidden from the public site.
+    if (!ra || !rb) continue;
     const v = inp.views.pairViews.get(key) ?? { cur: 0, prev: 0 };
     const c = inp.crawls?.pairs.get(key);
     const crawls = inp.crawls ? (c?.crawls ?? { cur: 0, prev: 0 }) : null;
@@ -1186,7 +1242,7 @@ export async function readPerformanceReport(
 
   // Tables: the first rows of each, by views, rows with activity only.
   const pairIds = new Set<string>();
-  for (const e of catalog) [e.a, e.b, e.via].forEach((id) => id && pairIds.add(id));
+  for (const e of catalog.live) [e.a, e.b, e.via].forEach((id) => id && pairIds.add(id));
   for (const v of views.pairViews.values()) [v.a, v.b].forEach((id) => pairIds.add(id));
   for (const v of crawls?.pairs.values() ?? []) [v.a, v.b].forEach((id) => pairIds.add(id));
   const refs = await productRefs(db, [...pairIds]);
@@ -1205,9 +1261,12 @@ export async function readPerformanceReport(
   const pairsPage = pageOf(pairRows, pairIsZero, first);
 
   // "Worth a look" (§5.2 item 6). Its own reads, so a failure costs only this section.
+  // Only pairs and products the tables list: a suggestion never names one they hide.
+  const listedPairs = new Set(pairRows.map((r) => r.pair_key));
   const currentPairViews = new Map<string, { a: string; b: string; views: number }>();
   for (const [key, v] of views.pairViews) {
-    if (v.cur > 0) currentPairViews.set(key, { a: v.a, b: v.b, views: v.cur });
+    if (v.cur > 0 && listedPairs.has(key))
+      currentPairViews.set(key, { a: v.a, b: v.b, views: v.cur });
   }
   const currentProductViews = new Map<string, number>();
   for (const [id, v] of views.productViews) if (v.cur > 0) currentProductViews.set(id, v.cur);
@@ -1215,7 +1274,7 @@ export async function readPerformanceReport(
     readSuggestions(db, {
       vendorId: scope.vendorId,
       vendorSlug: scope.vendorSlug,
-      owned: scope.owned,
+      owned: scope.listed,
       scopeIds: scope.scopeIds,
       picked: scope.picked,
       refs,
@@ -1273,7 +1332,7 @@ export async function readPerformanceReport(
       last_refreshed_at: measurement.lastRefreshedAt,
       outbound_clicks: 'not_collected',
     },
-    scope: { product: scope.picked, products: scope.owned },
+    scope: { product: scope.picked, products: scope.listed },
     totals: {
       profile_views: picked ? { not_applicable: true } : count(totalsOf(0), previousMeasured),
       product_views: count(totalsOf(1), previousMeasured),
@@ -1468,7 +1527,7 @@ export async function readVendorPerformancePairs(
   ]);
   const views = foldViews(viewsRead.rows, scope, w);
   const ids = new Set<string>();
-  for (const e of catalog) [e.a, e.b, e.via].forEach((id) => id && ids.add(id));
+  for (const e of catalog.live) [e.a, e.b, e.via].forEach((id) => id && ids.add(id));
   for (const v of views.pairViews.values()) [v.a, v.b].forEach((id) => ids.add(id));
   for (const v of crawls?.pairs.values() ?? []) [v.a, v.b].forEach((id) => ids.add(id));
   const refs = await productRefs(db, [...ids]);
