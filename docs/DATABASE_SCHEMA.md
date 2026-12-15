@@ -5752,7 +5752,8 @@ the ledger is live on the tier. It has been run against the local database only,
 
 **Retention.** No window of its own. The §7.4 prune deletes a ledger row in the same batch as the
 last classification row of its day and version. A truncated run re-derives the surviving rows of a
-part-pruned day. The rows ride the run's one `retention.pruned` row (`ADMIN_PANEL_SPEC.md` §7.4).
+part-pruned day, and only of the days its chunks touched. A day the chunks never reached keeps its
+row as it was. The rows ride the run's one `retention.pruned` row (`ADMIN_PANEL_SPEC.md` §7.4).
 
 **`audit_log`.** None for the writes: derived, under ADR 0022's 2026-12-15 amendment. The scheduled
 delete is not exempt and rides the prune's summary row.

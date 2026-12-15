@@ -47,6 +47,7 @@
  */
 
 import {
+  ADMIN_METRICS_MAX_DAYS,
   ADMIN_PAGE_VIEW_NULL_FILTER,
   type AdminClassificationSummary,
   type AdminPageViewClassification,
@@ -135,10 +136,40 @@ type VersionOrder = { version: string; at: string }[];
 /** One `(day, version)` with that version's last evaluation on the day. */
 type DayVersionRow = { day: string; version: string; at: string | null };
 
-/** Every UTC day in `[fromDay, toDay]`, ascending. Empty when `fromDay > toDay`. */
+/**
+ * The longest window {@link daysInWindow} enumerates (AECI-940). The longest real
+ * caller is the Performance report: a window of at most {@link ADMIN_METRICS_MAX_DAYS}
+ * (400) days and its previous period of the same length, so 800 days. A longer
+ * window is a caller bug, so it throws rather than reading thousands of days.
+ */
+export const CLASSIFICATION_WINDOW_MAX_DAYS = 2 * ADMIN_METRICS_MAX_DAYS;
+
+/**
+ * Every UTC day in `[fromDay, toDay]`, ascending. Empty when `fromDay > toDay`.
+ *
+ * **Counted, not compared.** The loop runs a day count taken from the parsed
+ * milliseconds. It used to step a label with `dayAfter` until it passed `toDay`, and
+ * that never ended for `9999-12-31`: the next label is `+010000-01`, which sorts
+ * before it. Throws on a label `Date.parse` cannot read, and on a window longer than
+ * {@link CLASSIFICATION_WINDOW_MAX_DAYS}.
+ */
 export function daysInWindow(fromDay: string, toDay: string): string[] {
+  const from = Date.parse(`${fromDay}T00:00:00.000Z`);
+  const to = Date.parse(`${toDay}T00:00:00.000Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) {
+    throw new Error(`daysInWindow: not a UTC day: ${fromDay} to ${toDay}`);
+  }
+  if (to < from) return [];
+  const days = Math.round((to - from) / DAY_MS) + 1;
+  if (days > CLASSIFICATION_WINDOW_MAX_DAYS) {
+    throw new Error(
+      `daysInWindow: ${days} days from ${fromDay} to ${toDay}; the maximum is ${CLASSIFICATION_WINDOW_MAX_DAYS}`,
+    );
+  }
   const out: string[] = [];
-  for (let day = fromDay; day <= toDay; day = dayAfter(day)) out.push(day);
+  for (let i = 0; i < days; i += 1) {
+    out.push(new Date(from + i * DAY_MS).toISOString().slice(0, 10));
+  }
   return out;
 }
 
@@ -166,6 +197,8 @@ export async function latestVersionPerDay(
   fromDay: string,
   toDay: string,
 ): Promise<{ perDay: Map<string, string>; ordered: VersionOrder }> {
+  // First, so a window past the bound throws before it reads anything.
+  const days = daysInWindow(fromDay, toDay);
   const rows: DayVersionRow[] = await db
     .select({
       day: pageViewClassificationDays.viewDay,
@@ -176,7 +209,7 @@ export async function latestVersionPerDay(
     .where(between(pageViewClassificationDays.viewDay, fromDay, toDay));
 
   const held = new Set(rows.map((r) => r.day));
-  const missing = daysInWindow(fromDay, toDay).filter((day) => !held.has(day));
+  const missing = days.filter((day) => !held.has(day));
   if (missing.length > 0) rows.push(...(await scanUnledgeredDays(db, missing)));
 
   return foldDayVersions(rows);

@@ -16,7 +16,10 @@ import {
   automationClassFilterForWindow,
   classDeltaBlocker,
   CLASSIFICATION_UNRESOLVED_SHARE_MAX,
+  CLASSIFICATION_WINDOW_MAX_DAYS,
+  daysInWindow,
   groupByMainNetwork,
+  latestVersionPerDay,
   NETWORK_GROUP_MIN_IDENTITIES,
   readClassificationSeries,
   readClassificationSummary,
@@ -930,5 +933,58 @@ describe('automationClassFilterForWindow (AECI-940)', () => {
 
     const empty = await automationClassFilterForDay(t.db, D2);
     expect(empty).toEqual({ predicate: undefined, version: null, unclassified: true });
+  });
+});
+
+describe('daysInWindow (AECI-940)', () => {
+  it('lists every day of a window, across a month and a leap day', () => {
+    expect(daysInWindow('2028-02-27', '2028-03-01')).toEqual([
+      '2028-02-27',
+      '2028-02-28',
+      '2028-02-29',
+      '2028-03-01',
+    ]);
+    expect(daysInWindow('2026-10-01', '2026-10-01')).toEqual(['2026-10-01']);
+  });
+
+  it('terminates at the calendar edges, where stepping a label used to loop forever', () => {
+    // `9999-12-31` plus one day is `+010000-01`, which sorts before it.
+    expect(daysInWindow('9999-12-31', '9999-12-31')).toEqual(['9999-12-31']);
+    expect(daysInWindow('9999-12-30', '9999-12-31')).toEqual(['9999-12-30', '9999-12-31']);
+    expect(daysInWindow('0000-01-01', '0000-01-02')).toEqual(['0000-01-01', '0000-01-02']);
+  });
+
+  it('returns nothing for an inverted window', () => {
+    expect(daysInWindow('2026-10-02', '2026-10-01')).toEqual([]);
+    expect(daysInWindow('9999-12-31', '0000-01-01')).toEqual([]);
+  });
+
+  it('enumerates the longest real window, and throws one day past it', () => {
+    const from = '2025-01-01';
+    const last = new Date(
+      Date.parse(`${from}T00:00:00.000Z`) + (CLASSIFICATION_WINDOW_MAX_DAYS - 1) * 86_400_000,
+    )
+      .toISOString()
+      .slice(0, 10);
+    const over = new Date(Date.parse(`${last}T00:00:00.000Z`) + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    expect(CLASSIFICATION_WINDOW_MAX_DAYS).toBe(800);
+    expect(daysInWindow(from, last)).toHaveLength(CLASSIFICATION_WINDOW_MAX_DAYS);
+    expect(() => daysInWindow(from, over)).toThrow(/the maximum is 800/);
+    expect(() => daysInWindow('0000-01-01', '9999-12-31')).toThrow(/the maximum is 800/);
+  });
+
+  it('throws on a label it cannot parse, rather than returning an empty window', () => {
+    expect(() => daysInWindow('2026-13-45', '2026-10-01')).toThrow(/not a UTC day/);
+    expect(() => daysInWindow('2026-10-01', 'yesterday')).toThrow(/not a UTC day/);
+  });
+
+  it('latestVersionPerDay answers for 9999-12-31, and throws before reading on a window past the bound', async () => {
+    const read = await latestVersionPerDay(t.db, '9999-12-31', '9999-12-31');
+    expect(read.perDay.size).toBe(0);
+    await expect(latestVersionPerDay(t.db, '0000-01-01', '9999-12-31')).rejects.toThrow(
+      /the maximum is 800/,
+    );
   });
 });

@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { count } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { pageViews } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -72,7 +72,10 @@ let t: TestDb;
 beforeEach(async () => {
   t = await makeTestDb();
 });
-afterEach(() => t.dispose());
+afterEach(() => {
+  vi.restoreAllMocks();
+  t.dispose();
+});
 
 /** Classification rows written straight into the table, as a run before 0157 left them. */
 function preLedgerRows(day: string, version: string, evaluatedAt: string, cls = 'unresolved') {
@@ -131,6 +134,44 @@ describe('the ledger the writer keeps', () => {
     const result = await classifyDay(t.db, DAY, NOW);
     expect(result.rowsWritten).toBe(n);
     expect(ledger()).toHaveLength(1);
+    await expectParity(DAY, DAY);
+  });
+
+  it('a run that fails partway leaves its committed chunks with the ledger rows that describe them', async () => {
+    const n = CLASSIFICATION_ROWS_PER_STATEMENT * 2 + 7;
+    await loadPulledRows(t.db, viewsOn([DAY], n), []);
+    // An older version on the same day, from before the ledger, so the first batch's
+    // refresh has something to re-derive too.
+    preLedgerRows(DAY, 'tc-old', '2026-10-01T23:00:00.000Z');
+    const batch = t.db.batch.bind(t.db);
+    let calls = 0;
+    vi.spyOn(t.db, 'batch').mockImplementation((async (stmts: Parameters<typeof batch>[0]) => {
+      calls += 1;
+      if (calls === 3) throw new Error('D1_ERROR: simulated failure on the third chunk');
+      return batch(stmts);
+    }) as unknown as typeof batch);
+
+    await expect(classifyDay(t.db, DAY, NOW)).rejects.toThrow(/third chunk/);
+    vi.restoreAllMocks();
+
+    const stored = t.raw
+      .prepare(`SELECT count(*) AS n FROM page_view_classifications WHERE classifier_version = ?`)
+      .get(V) as { n: number };
+    expect(stored.n).toBe(CLASSIFICATION_ROWS_PER_STATEMENT * 2);
+    const scan = t.raw
+      .prepare(
+        `SELECT view_day, classifier_version, max(evaluated_at) AS last_evaluated_at
+           FROM page_view_classifications
+          GROUP BY view_day, classifier_version ORDER BY view_day, classifier_version`,
+      )
+      .all();
+    expect(ledger()).toEqual(scan);
+    expect(ledger()).toHaveLength(2);
+    await expectParity(DAY, DAY);
+
+    // The queue's retry finishes the day, and the ledger still equals the scan.
+    await classifyDay(t.db, DAY, NOW);
+    expect(ledger()).toHaveLength(2);
     await expectParity(DAY, DAY);
   });
 

@@ -573,6 +573,9 @@ interface ChunkPlan {
   childRowsDeleted: number;
   /** The last key the chunks cover (`id`, or `rowid` for a day table). 0 when none. */
   cursor: number;
+  /** `page_views` only: the UTC days of the rows the chunks delete, in no order. Read from
+   *  the chunk reads' own rows, so it costs no extra row (AECI-940). Empty otherwise. */
+  touchedDays: string[];
 }
 
 /**
@@ -595,6 +598,7 @@ async function planChunks(db: Db, table: WindowedTable, cutoffIso: string): Prom
   let rowsDeleted = 0;
   let childRowsDeleted = 0;
   let cursor = 0;
+  const touched = new Set<string>();
 
   const src = SOURCES[table];
   if (src.kind === 'day') return planDayChunks(db, src, cutoffIso);
@@ -627,20 +631,23 @@ async function planChunks(db: Db, table: WindowedTable, cutoffIso: string): Prom
         sentinels.push(abortWhen(db, sql`(${children}) <> ${childRowsDeleted}`));
       }
     }
-    return { sentinels, statements, rowsDeleted, truncated, childRowsDeleted, cursor };
+    const touchedDays = [...touched];
+    return { sentinels, statements, rowsDeleted, truncated, childRowsDeleted, cursor, touchedDays };
   };
 
   for (let chunk = 0; chunk < MAX_CHUNKS_PER_TABLE; chunk += 1) {
-    const ids = (
-      await db
-        .select({ id: src.id })
-        .from(src.table)
-        .where(and(lt(src.age, cutoffIso), gt(src.id, cursor)))
-        .orderBy(asc(src.id))
-        .limit(PRUNE_CHUNK_ROWS)
-    ).map((r) => r.id as number);
+    const rows = await db
+      .select({ id: src.id, age: src.age })
+      .from(src.table)
+      .where(and(lt(src.age, cutoffIso), gt(src.id, cursor)))
+      .orderBy(asc(src.id))
+      .limit(PRUNE_CHUNK_ROWS);
+    const ids = rows.map((r) => r.id as number);
 
     if (ids.length === 0) return finish(false);
+    // `view_day` is `substr(created_at, 1, 10)` (§9.7), so these are the ledger days
+    // whose classification rows this chunk deletes.
+    if (table === 'page_views') for (const r of rows) touched.add(String(r.age).slice(0, 10));
 
     const lastId = ids[ids.length - 1] as number;
     // The date predicate is repeated on purpose: the id range is pagination, the
@@ -711,6 +718,7 @@ async function planDayChunks(
     truncated,
     childRowsDeleted: 0,
     cursor,
+    touchedDays: [],
   });
 
   for (let chunk = 0; chunk < MAX_CHUNKS_PER_TABLE; chunk += 1) {
@@ -756,14 +764,25 @@ const LEDGER_DAY_VERSION = sql.raw(
  * row before it does. Truncated, a row goes when no classification row of its
  * `(day, version)` lies past the chunks' `page_views` cursor.
  *
+ * **The truncated count is exact, not an upper bound.** The chunks delete every
+ * `page_views` row with `0 < id <= cursor` and `created_at` before the cutoff. A
+ * ledger row before `cutoffDay` describes only views whose `view_day`, the first ten
+ * characters of `created_at`, is before `cutoffDay`. Such a `created_at` sorts before
+ * the cutoff's midnight, so every one of its views at or below the cursor is deleted.
+ * A view at or below the cursor with `created_at` on or after the cutoff belongs to a
+ * ledger row on or after `cutoffDay`, which this count never reads.
+ *
  * A truncated run can leave part of a day. Its surviving ledger rows are then
- * re-derived from the rows left, so `last_evaluated_at` stays the scan's value. An
- * untruncated run leaves no such day and emits no update.
+ * re-derived from the rows left, so `last_evaluated_at` stays the scan's value. Only
+ * the days the chunks touched are re-derived: a day the chunks never reached lost no
+ * row, so its ledger row is already right. A touched day that lost every row has had
+ * its ledger row deleted by then, so the update never writes a NULL. An untruncated
+ * run leaves no such day and emits no update.
  */
 async function planLedgerPrune(
   db: Db,
   cutoffDay: string,
-  pageViewsPlan: { truncated: boolean; cursor: number },
+  pageViewsPlan: { truncated: boolean; cursor: number; touchedDays: readonly string[] },
 ): Promise<{ statements: BatchStmt[]; rowsDeleted: number }> {
   const before = lt(pageViewClassificationDays.viewDay, cutoffDay);
   const [counted] = await db
@@ -792,14 +811,22 @@ async function planLedgerPrune(
         ),
     );
   }
-  if (pageViewsPlan.truncated) {
+  // After the delete: it removes every row this update would set to NULL.
+  if (pageViewsPlan.truncated && pageViewsPlan.touchedDays.length > 0) {
     statements.push(
       db
         .update(pageViewClassificationDays)
         .set({
           lastEvaluatedAt: sql`(select max(pvc.evaluated_at) from ${pageViewClassifications} as pvc where ${LEDGER_DAY_VERSION})`,
         })
-        .where(before),
+        .where(
+          and(
+            before,
+            sql`${pageViewClassificationDays.viewDay} in (select value from json_each(${JSON.stringify(
+              pageViewsPlan.touchedDays,
+            )}))`,
+          ),
+        ),
     );
   }
   return { statements, rowsDeleted };
