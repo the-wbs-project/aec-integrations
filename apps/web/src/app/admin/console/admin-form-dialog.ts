@@ -185,13 +185,11 @@ export class AdminFormDialog {
 
   private readonly dialog = viewChild.required(BrnDialog);
   private result: AdminFormDialogResult = { message: null, reload: false };
-  private isOpen = false;
 
   /** Open from the click handler, never from an effect (NG0602). */
   open(): void {
     this.result = { message: null, reload: false };
     this.message.set('');
-    this.isOpen = true;
     this.dialog().open();
   }
 
@@ -213,11 +211,6 @@ export class AdminFormDialog {
     this.message.set(message);
   }
 
-  /** The dialog is open, or closing. */
-  opened(): boolean {
-    return this.isOpen;
-  }
-
   /** The CDK closes on Escape from a listener on the document. Stopping the event at
    *  the panel while a write is in flight keeps the dialog, and its answer, alive. */
   protected onEscape(event: Event): void {
@@ -230,7 +223,6 @@ export class AdminFormDialog {
     const result = this.result;
     this.result = { message: null, reload: false };
     this.message.set('');
-    this.isOpen = false;
     this.closed.emit(result);
   }
 }
