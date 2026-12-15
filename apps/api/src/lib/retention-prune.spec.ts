@@ -920,6 +920,183 @@ describe('runRetentionPrune', () => {
     );
   });
 
+  // ── AECI-940: the classification-day ledger goes with its last row ───────
+
+  /** The ledger rows the writer would hold for the classifications now stored. */
+  function seedLedgerFromTable(): void {
+    t.raw.exec(`
+      INSERT INTO page_view_classification_days (view_day, classifier_version, last_evaluated_at)
+      SELECT view_day, classifier_version, max(evaluated_at)
+        FROM page_view_classifications GROUP BY view_day, classifier_version
+    `);
+  }
+  const ledgerRows = () =>
+    t.raw
+      .prepare(
+        `SELECT view_day, classifier_version, last_evaluated_at
+           FROM page_view_classification_days ORDER BY view_day, classifier_version`,
+      )
+      .all();
+  const ledgerAsScan = () =>
+    t.raw
+      .prepare(
+        `SELECT view_day, classifier_version, max(evaluated_at) AS last_evaluated_at
+           FROM page_view_classifications
+          GROUP BY view_day, classifier_version ORDER BY view_day, classifier_version`,
+      )
+      .all();
+
+  it('deletes the ledger rows of pruned days in the same batch, after the page views', async () => {
+    const older = shiftDay(PV_LAST_PRUNED_DAY, -1);
+    await seedSnapshots([older, PV_LAST_PRUNED_DAY]);
+    await seedPageViews([older, PV_LAST_PRUNED_DAY, PV_CUTOFF_DAY]);
+    seedClassifications(pageViewIds());
+    seedClassifications([pageViewIds()[0] as number], 'tc-test-2');
+    seedLedgerFromTable();
+    expect(ledgerRows()).toHaveLength(4);
+
+    const result = await runRetentionPrune(t.db, NOW, WINDOWS);
+
+    const names = result.tables.map((x) => x.table);
+    expect(names.indexOf('page_view_classification_days')).toBe(names.indexOf('page_views') + 1);
+    expect(result.tables.find((x) => x.table === 'page_view_classification_days')).toEqual({
+      table: 'page_view_classification_days',
+      cutoff: `${PV_CUTOFF_DAY}T00:00:00.000Z`,
+      rowsDeleted: 3,
+      truncated: false,
+    });
+    // The kept day's row survives, and the ledger still equals the table.
+    expect(ledgerRows()).toEqual([
+      expect.objectContaining({ view_day: PV_CUTOFF_DAY, classifier_version: 'tc-test' }),
+    ]);
+    expect(ledgerRows()).toEqual(ledgerAsScan());
+    const [row] = await t.db.select().from(auditLog).where(eq(auditLog.action, 'retention.pruned'));
+    expect((row?.metadata as { tables: unknown[] }).tables).toContainEqual({
+      table: 'page_view_classification_days',
+      cutoff: `${PV_CUTOFF_DAY}T00:00:00.000Z`,
+      rowsDeleted: 3,
+    });
+  });
+
+  it('reports the ledger at zero when page_views has nothing to prune', async () => {
+    await seedPageViews([PV_CUTOFF_DAY]);
+    seedClassifications(pageViewIds());
+    seedLedgerFromTable();
+    const result = await runRetentionPrune(t.db, NOW, WINDOWS);
+    expect(result.tables.find((x) => x.table === 'page_view_classification_days')).toEqual({
+      table: 'page_view_classification_days',
+      cutoff: `${PV_CUTOFF_DAY}T00:00:00.000Z`,
+      rowsDeleted: 0,
+      truncated: false,
+    });
+    expect(ledgerRows()).toHaveLength(1);
+  });
+
+  it('a truncated run keeps the ledger row of a part-pruned day, re-derived from the rows left', async () => {
+    const day = PV_LAST_PRUNED_DAY;
+    const older = shiftDay(day, -1);
+    await seedSnapshots([older, day]);
+    await seedPageViews([older]);
+    const rows = PRUNE_CHUNK_ROWS * MAX_CHUNKS_PER_TABLE + 1;
+    for (let i = 0; i < rows; i += 500) {
+      await t.db.insert(pageViews).values(
+        Array.from({ length: Math.min(500, rows - i) }, () => ({
+          path: '/x',
+          createdAt: at(day),
+        })),
+      );
+    }
+    const ids = pageViewIds();
+    const lastId = ids[ids.length - 1] as number;
+    // The older day is wholly inside the budget. On `day`, the first row carries the
+    // later evaluation, and the row the budget leaves behind an earlier one.
+    seedClassifications([ids[0] as number, ids[1] as number, lastId]);
+    t.raw
+      .prepare(`UPDATE page_view_classifications SET evaluated_at = ? WHERE page_view_id = ?`)
+      .run(`${day}T23:00:00.000Z`, ids[1]);
+    seedLedgerFromTable();
+    expect(ledgerRows()).toHaveLength(2);
+
+    const result = await runRetentionPrune(t.db, NOW, WINDOWS);
+
+    expect(result.tables.find((x) => x.table === 'page_view_classification_days')).toMatchObject({
+      rowsDeleted: 1,
+      truncated: true,
+    });
+    expect(ledgerRows()).toEqual([
+      { view_day: day, classifier_version: 'tc-test', last_evaluated_at: at(day) },
+    ]);
+    expect(ledgerRows()).toEqual(ledgerAsScan());
+
+    // The next run finishes the day, and its ledger row goes with the last row.
+    const second = await runRetentionPrune(t.db, NOW, WINDOWS);
+    expect(second.tables.find((x) => x.table === 'page_view_classification_days')).toMatchObject({
+      rowsDeleted: 1,
+      truncated: false,
+    });
+    expect(ledgerRows()).toEqual([]);
+  });
+
+  it('a truncated run re-derives only the part-pruned day, every version of it, and leaves untouched days alone', async () => {
+    const day = PV_LAST_PRUNED_DAY;
+    const older = shiftDay(day, -1);
+    await seedSnapshots([older, day]);
+    // `older` overflows the budget by one row; `day` lies wholly past the cursor.
+    const rows = PRUNE_CHUNK_ROWS * MAX_CHUNKS_PER_TABLE + 1;
+    for (let i = 0; i < rows; i += 500) {
+      await t.db.insert(pageViews).values(
+        Array.from({ length: Math.min(500, rows - i) }, () => ({
+          path: '/x',
+          createdAt: at(older),
+        })),
+      );
+    }
+    await seedPageViews([day]);
+    const ids = pageViewIds();
+    const left = ids[rows - 1] as number; // the `older` row the budget leaves behind
+    const onDay = ids[rows] as number;
+    // Two versions survive on `older`, each with its later evaluation on a pruned row.
+    // A third lives only on a pruned row, so its ledger row must go before the update.
+    seedClassifications([ids[0] as number, ids[1] as number, left]);
+    seedClassifications([ids[0] as number, left], 'tc-test-2');
+    seedClassifications([ids[0] as number], 'tc-test-3');
+    seedClassifications([onDay]);
+    const setEvaluated = t.raw.prepare(
+      `UPDATE page_view_classifications SET evaluated_at = ?
+        WHERE page_view_id = ? AND classifier_version = ?`,
+    );
+    setEvaluated.run(`${older}T23:00:00.000Z`, ids[1], 'tc-test');
+    setEvaluated.run(`${older}T22:00:00.000Z`, ids[0], 'tc-test-2');
+    seedLedgerFromTable();
+    // A marker on the untouched day: re-deriving it would overwrite this.
+    const MARKER = 'untouched-by-the-prune';
+    t.raw
+      .prepare(`UPDATE page_view_classification_days SET last_evaluated_at = ? WHERE view_day = ?`)
+      .run(MARKER, day);
+    expect(ledgerRows()).toHaveLength(4);
+
+    const result = await runRetentionPrune(t.db, NOW, WINDOWS);
+
+    expect(result.tables.find((x) => x.table === 'page_views')).toMatchObject({
+      rowsDeleted: rows - 1,
+      truncated: true,
+    });
+    expect(result.tables.find((x) => x.table === 'page_view_classification_days')).toMatchObject({
+      rowsDeleted: 1,
+      truncated: true,
+    });
+    expect(ledgerRows()).toEqual([
+      { view_day: older, classifier_version: 'tc-test', last_evaluated_at: at(older) },
+      { view_day: older, classifier_version: 'tc-test-2', last_evaluated_at: at(older) },
+      { view_day: day, classifier_version: 'tc-test', last_evaluated_at: MARKER },
+    ]);
+    // With the marker put back, the ledger equals the scan.
+    t.raw
+      .prepare(`UPDATE page_view_classification_days SET last_evaluated_at = ? WHERE view_day = ?`)
+      .run(at(day), day);
+    expect(ledgerRows()).toEqual(ledgerAsScan());
+  });
+
   // ── §7.4 rule 1: chunking + the run budget ───────────────────────────────
 
   it('chunks the deletes and finishes a window that spans several chunks', async () => {

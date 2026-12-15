@@ -4299,6 +4299,7 @@ The one code change riding along: `apps/api/src/routes/account.ts`'s `db.update(
 | `user_activity_daily` | 400 days | `USER_ACTIVITY_RETENTION_DAYS` | AECI-1208 |
 | `ownership_sync_deliveries` | 400 days | `OWNERSHIP_SYNC_DELIVERIES_RETENTION_DAYS` | AECI-1418 |
 | `page_view_classifications` | `page_views`' window, none of its own | none | AECI-1345 |
+| `page_view_classification_days` | until its day and version have no classification row | none | AECI-940 |
 | `page_view_product_daily` | `page_views`' cutoff day, none of its own | none | AECI-2262 |
 | `page_view_product_daily_builds` | indefinite | none | AECI-2262 |
 | `metrics_daily` | indefinite | none | AECI-581 |
@@ -4331,6 +4332,16 @@ views, in one batch and in that order. The cascade never does the work. The repo
 own `tables[]` entry before `page_views`, with `page_views`' cutoff and truncation. It adds no audit
 row of its own, so the run still writes ONE `retention.pruned` row. The metric
 `aeci.retention.rows_deleted` carries a `table:page_view_classifications` series.
+
+`page_view_classification_days` (`DATABASE_SCHEMA.md` §9.7a, AECI-940) is the classification-day
+ledger. It has no window of its own, and the `WindowedTable` type excludes it. After the `page_views`
+chunks, the same batch deletes each ledger row whose day and version have no classification row left.
+A truncated run can leave part of a day, so it also re-derives the surviving rows' `last_evaluated_at`
+from the rows left. The report lists it as its own `tables[]` entry after `page_views`, with
+`page_views`' cutoff and truncation, and the metric carries a `table:page_view_classification_days`
+series. Its two statements touch one row per day and version before the cutoff day, not up to
+`PRUNE_CHUNK_ROWS` rows. That is the one exception to rule 1, and each row deleted lost its last
+classification row to the same run's chunks.
 
 `page_view_product_daily` (`DATABASE_SCHEMA.md` §9.18, AECI-2262) is the per-product daily rollup
 of `page_views`. It has no window of its own either: the `WindowedTable` type excludes it, and it is

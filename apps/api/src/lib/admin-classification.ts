@@ -12,9 +12,14 @@
  *    views per class per day, each day on its own latest version.
  *  - {@link readRowClassifications} for `GET /api/admin/page-views`: the latest
  *    stored classification of each row on the page.
+ *  - {@link automationClassFilterForWindow} (AECI-940) for the vendor Performance
+ *    reader (`VENDOR_PERFORMANCE_SPEC.md` §2.2): a predicate that drops views
+ *    classed as automation on each view's own day's latest version, with the
+ *    per-day versions, the unclassified days, the seam and the latest version the
+ *    report's notes need.
  *  - {@link automationClassFilterForDay} (AECI-1460) for the top products and
- *    top sources tables in the digest and on `/admin/overview`: a predicate that
- *    drops views classed as automation on the day's latest version.
+ *    top sources tables in the digest and on `/admin/overview`: the window filter
+ *    over one day.
  *  - {@link readTopUnresolvedClients} (AECI-1579) for the digest's list of the
  *    day's largest Unresolved clients. It reports only.
  *  - {@link readTopUnresolvedIdentities} (AECI-1644) for the digest's list of the
@@ -32,13 +37,17 @@
  *
  * **Versions are flagged, never blended (D19(c)).** Each day is counted on its own
  * latest version. "Latest" is the version whose rows were evaluated last, never a
- * string comparison: the version is opaque to SQL (§9.7).
+ * string comparison: the version is opaque to SQL (§9.7). Since AECI-940 each
+ * day's versions come from the classification-day ledger
+ * (`page_view_classification_days`, §9.7a), not from a scan of every classification
+ * row, with a scan fallback for a classified day the ledger does not hold yet.
  *
  * This module builds no `AdminNote`. The route turns the facts it returns into
  * notes, so this file and `admin-analytics.ts` do not import each other.
  */
 
 import {
+  ADMIN_METRICS_MAX_DAYS,
   ADMIN_PAGE_VIEW_NULL_FILTER,
   type AdminClassificationSummary,
   type AdminPageViewClassification,
@@ -64,7 +73,7 @@ import {
 } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
-import { pageViewClassifications, pageViews } from '../db/schema';
+import { pageViewClassificationDays, pageViewClassifications, pageViews } from '../db/schema';
 import { mainNetworkByIdentity } from './coordinated-identities';
 import {
   NOT_INTERNAL,
@@ -124,8 +133,122 @@ export interface ClassificationSummaryRead {
 /** The version order across a window: each version and when it was last evaluated. */
 type VersionOrder = { version: string; at: string }[];
 
-/** The latest version per day, and the version order across the window. */
-async function latestVersionPerDay(
+/** One `(day, version)` with that version's last evaluation on the day. */
+type DayVersionRow = { day: string; version: string; at: string | null };
+
+/**
+ * The longest window {@link daysInWindow} enumerates (AECI-940). The longest real
+ * caller is the Performance report: a window of at most {@link ADMIN_METRICS_MAX_DAYS}
+ * (400) days and its previous period of the same length, so 800 days. A longer
+ * window is a caller bug, so it throws rather than reading thousands of days.
+ */
+export const CLASSIFICATION_WINDOW_MAX_DAYS = 2 * ADMIN_METRICS_MAX_DAYS;
+
+/**
+ * Every UTC day in `[fromDay, toDay]`, ascending. Empty when `fromDay > toDay`.
+ *
+ * **Counted, not compared.** The loop runs a day count taken from the parsed
+ * milliseconds. It used to step a label with `dayAfter` until it passed `toDay`, and
+ * that never ended for `9999-12-31`: the next label is `+010000-01`, which sorts
+ * before it. Throws on a label `Date.parse` cannot read, and on a window longer than
+ * {@link CLASSIFICATION_WINDOW_MAX_DAYS}.
+ */
+export function daysInWindow(fromDay: string, toDay: string): string[] {
+  const from = Date.parse(`${fromDay}T00:00:00.000Z`);
+  const to = Date.parse(`${toDay}T00:00:00.000Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) {
+    throw new Error(`daysInWindow: not a UTC day: ${fromDay} to ${toDay}`);
+  }
+  if (to < from) return [];
+  const days = Math.round((to - from) / DAY_MS) + 1;
+  if (days > CLASSIFICATION_WINDOW_MAX_DAYS) {
+    throw new Error(
+      `daysInWindow: ${days} days from ${fromDay} to ${toDay}; the maximum is ${CLASSIFICATION_WINDOW_MAX_DAYS}`,
+    );
+  }
+  const out: string[] = [];
+  for (let i = 0; i < days; i += 1) {
+    out.push(new Date(from + i * DAY_MS).toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+/**
+ * The latest version per day, and the version order across the window.
+ *
+ * **Read from the ledger (AECI-940).** `page_view_classification_days` holds one row
+ * per `(view_day, classifier_version)` with the greatest `evaluated_at`, which is
+ * exactly what the grouped scan of `page_view_classifications` returned. The scan read
+ * every classification row of the window, about 8M rows for 400 days and its
+ * previous period. The ledger read is one row per day and version.
+ *
+ * **The fallback keeps a classified day classified.** A day classified before the
+ * ledger existed has no ledger row until the one-time backfill runs on the tier
+ * (`scripts/ops/2026-12-classification-day-ledger-backfill/`). Treating it as
+ * unclassified would drop its class filter and count automation as views. So each
+ * window day the ledger does not hold is probed with one seek of
+ * `page_view_classifications_day_idx`, and the days that have rows are read by the old
+ * scan, for those days only. After the backfill, the only days probed are days with no
+ * classification at all: today, yesterday before the 00:45 run, and days before the
+ * first page view. Each probe reads at most one index entry.
+ */
+export async function latestVersionPerDay(
+  db: Db,
+  fromDay: string,
+  toDay: string,
+): Promise<{ perDay: Map<string, string>; ordered: VersionOrder }> {
+  // First, so a window past the bound throws before it reads anything.
+  const days = daysInWindow(fromDay, toDay);
+  const rows: DayVersionRow[] = await db
+    .select({
+      day: pageViewClassificationDays.viewDay,
+      version: pageViewClassificationDays.classifierVersion,
+      at: pageViewClassificationDays.lastEvaluatedAt,
+    })
+    .from(pageViewClassificationDays)
+    .where(between(pageViewClassificationDays.viewDay, fromDay, toDay));
+
+  const held = new Set(rows.map((r) => r.day));
+  const missing = days.filter((day) => !held.has(day));
+  if (missing.length > 0) rows.push(...(await scanUnledgeredDays(db, missing)));
+
+  return foldDayVersions(rows);
+}
+
+/**
+ * The pre-ledger scan, for the days in `days` that have classification rows but no
+ * ledger row. Two statements, each binding one JSON array, so the window length never
+ * reaches D1's bound-parameter cap.
+ */
+async function scanUnledgeredDays(db: Db, days: readonly string[]): Promise<DayVersionRow[]> {
+  const classified = await db
+    .select({ day: sql<string>`d.value` })
+    .from(sql`json_each(${JSON.stringify(days)}) as d`)
+    .where(
+      sql`exists (select 1 from ${pageViewClassifications} as pvc where pvc.view_day = d.value)`,
+    );
+  if (classified.length === 0) return [];
+  return db
+    .select({
+      day: pageViewClassifications.viewDay,
+      version: pageViewClassifications.classifierVersion,
+      at: max(pageViewClassifications.evaluatedAt),
+    })
+    .from(pageViewClassifications)
+    .where(
+      sql`${pageViewClassifications.viewDay} in (select value from json_each(${JSON.stringify(
+        classified.map((r) => r.day),
+      )}))`,
+    )
+    .groupBy(pageViewClassifications.viewDay, pageViewClassifications.classifierVersion);
+}
+
+/**
+ * The scan's own grouped read over a window, kept as the reference the ledger is
+ * checked against. The parity spec and the backfill README's check compare
+ * {@link latestVersionPerDay} with it. No production reader calls it.
+ */
+export async function scanLatestVersionPerDay(
   db: Db,
   fromDay: string,
   toDay: string,
@@ -144,7 +267,14 @@ async function latestVersionPerDay(
       ),
     )
     .groupBy(pageViewClassifications.viewDay, pageViewClassifications.classifierVersion);
+  return foldDayVersions(rows);
+}
 
+/** Each day's latest version and the version order, from `(day, version, at)` rows. */
+function foldDayVersions(rows: readonly DayVersionRow[]): {
+  perDay: Map<string, string>;
+  ordered: VersionOrder;
+} {
   const perDay = new Map<string, { version: string; at: string }>();
   const lastEvaluated = new Map<string, string>();
   for (const r of rows) {
@@ -411,6 +541,83 @@ export interface AutomationClassFilter {
   unclassified: boolean;
 }
 
+/** The class filter over a window of UTC days, and the facts its notes need. */
+export interface AutomationClassWindowFilter {
+  /** ANDed into the reader's `WHERE`. Undefined when no day of the window is classified. */
+  predicate: SQL | undefined;
+  /** Each classified day's latest version. A day absent from the map is unclassified. */
+  versions: ReadonlyMap<string, string>;
+  /**
+   * The window's days with no classification rows, ascending. A day with no views at
+   * all is listed too: this module cannot tell an empty day from an unclassified one
+   * without reading `page_views`. The reader keeps the days it actually counted views
+   * on, for `days_unclassified` (`VENDOR_PERFORMANCE_SPEC.md` §4.4).
+   */
+  unclassifiedDays: string[];
+  /** The D19(c) seam across the window, from {@link versionSeamFor}. */
+  versionSeam: AdminClassificationSummary['version_seam'];
+  /** The last-evaluated version among the window's days, or null when none is classified.
+   *  `measurement.classifier_version` (§4.1). */
+  latestVersion: string | null;
+}
+
+/**
+ * The class filter over `[fromDay, toDay]` (AECI-940, `VENDOR_PERFORMANCE_SPEC.md`
+ * §2.2 and §2.3 rule 1). The window form of {@link automationClassFilterForDay}, and
+ * the one population rule the Performance reader adds no predicate to.
+ *
+ * It drops a view classed `identified_automation` or `suspected_automation` on its
+ * own day's latest classifier version, one version per day through
+ * {@link latestVersionPerDay}. Every other view stays: `unresolved` ones, views the
+ * classifier has not reached, and every view of a day with no classification yet. A
+ * day absent from the version map yields a NULL version, so the subquery is empty and
+ * `NOT EXISTS` keeps the row ("a day with no classification yet counts unfiltered").
+ *
+ * **The shape, chosen by `EXPLAIN QUERY PLAN`.** The day's version is looked up from
+ * one bound JSON object, `{ "YYYY-MM-DD": version }`, with `json_extract` on the outer
+ * row's own day. The version is then a value the subquery can seek on, so SQLite
+ * probes `page_view_classifications_view_version_idx` on both columns, the same point
+ * read the one-day filter makes. Two shapes were rejected. A `json_each` join keyed on
+ * `pvc.view_day` seeks only on `page_view_id` and scans the whole map for every
+ * classification row. A `NOT IN` list driven from `page_view_classifications_day_idx`
+ * reads every automation row of the site in the window, however few views the reader
+ * counts. `admin-classification.spec.ts` pins the plan.
+ *
+ * Three bound parameters, whatever the window length. No compound `SELECT`.
+ *
+ * **`"page_views"."id"` and `"page_views"."created_at"` are spelled out.** Drizzle
+ * renders a column bare inside a single-table select list, and a bare `"id"` inside
+ * this subquery would bind to `pvc.id` (the bug `page-view-product-daily.ts` records).
+ * The subquery correlates on the unaliased `page_views`, so a caller that aliases it
+ * breaks it.
+ */
+export async function automationClassFilterForWindow(
+  db: Db,
+  fromDay: string,
+  toDay: string,
+): Promise<AutomationClassWindowFilter> {
+  const { perDay, ordered } = await latestVersionPerDay(db, fromDay, toDay);
+  const unclassifiedDays = daysInWindow(fromDay, toDay).filter((day) => !perDay.has(day));
+  const facts = {
+    versions: perDay,
+    unclassifiedDays,
+    versionSeam: versionSeamFor(perDay, ordered),
+    latestVersion: ordered.at(-1)?.version ?? null,
+  };
+  if (perDay.size === 0) return { predicate: undefined, ...facts };
+  const map = JSON.stringify(Object.fromEntries(perDay));
+  const [a, b] = AUTOMATION_CLASSES;
+  return {
+    predicate: sql`not exists (
+      select 1 from ${pageViewClassifications} as pvc
+       where pvc.page_view_id = "page_views"."id"
+         and pvc.classifier_version = json_extract(${map}, '$."' || substr("page_views"."created_at", 1, 10) || '"')
+         and pvc.class in (${a}, ${b})
+    )`,
+    ...facts,
+  };
+}
+
 /**
  * The predicate the digest's and the overview's top products and top sources
  * tables use since AECI-1460, which retired `AutomationExclusion`.
@@ -420,36 +627,30 @@ export interface AutomationClassFilter {
  * that day on. Every other view stays, including `unresolved` ones and views the
  * classifier has not reached yet.
  *
+ * **A thin wrapper over {@link automationClassFilterForWindow} since AECI-940.** Both
+ * callers bound their rows to `day` (`windowsForDay` in `analytics-digest.ts`), and
+ * on those rows the window predicate is the old one: the version map holds `day`
+ * alone, so every row reads `day`'s version. `admin-classification.spec.ts` pins the
+ * two against each other. One difference sits outside every caller: a row from
+ * another day now counts unfiltered, where the old predicate tested it at `day`'s
+ * version.
+ *
  * **`NOT EXISTS` is load-bearing.** A view with no classification row makes the
  * subquery empty, so `NOT EXISTS` is TRUE and the row is kept. A join or a
  * `class NOT IN (...)` test would be NULL for that row, and a NULL `WHERE` drops
  * it. Same three-valued-logic trap `OPERATOR_PAIR_MATCH` documents.
  *
- * The subquery correlates on the unaliased `page_views` table, so a caller that
- * aliases `pageViews` breaks it. `productAttributedViews` does not.
- *
  * A day with no classification rows gets no predicate and `unclassified: true`.
- * The tables then print unfiltered with a note. Three bound parameters, and no
- * compound `SELECT`, so D1's limits are not in play.
+ * The tables then print unfiltered with a note.
  */
 export async function automationClassFilterForDay(
   db: Db,
   day: string,
 ): Promise<AutomationClassFilter> {
-  const { perDay } = await latestVersionPerDay(db, day, day);
-  const version = perDay.get(day) ?? null;
+  const window = await automationClassFilterForWindow(db, day, day);
+  const version = window.versions.get(day) ?? null;
   if (version === null) return { predicate: undefined, version: null, unclassified: true };
-  const [a, b] = AUTOMATION_CLASSES;
-  return {
-    predicate: sql`not exists (
-      select 1 from ${pageViewClassifications} as pvc
-       where pvc.page_view_id = ${pageViews.id}
-         and pvc.classifier_version = ${version}
-         and pvc.class in (${a}, ${b})
-    )`,
-    version,
-    unclassified: false,
-  };
+  return { predicate: window.predicate, version, unclassified: false };
 }
 
 /** One Unresolved client of a day: a §9.8 `(user_agent_hash, cf_asn)` pair. */

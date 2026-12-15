@@ -5683,12 +5683,95 @@ One vendor-facing reader is planned: `GET /api/vendor/performance` (AECI-940), b
 only as a filter that drops automation-classed views, through a window form of
 `automationClassFilterForDay` in the same module, and shows the classifier version. It never
 exposes class counts, per-row classes or reason codes (`VENDOR_PERFORMANCE_SPEC.md` §2.2).
+Since 2026-12-10 it is built operator-first, as `GET /api/admin/vendors/:id/performance`.
+
+**The window filter is built (AECI-940, 2026-12-15).** `automationClassFilterForWindow(db, fromDay,
+toDay)` in `admin-classification.ts` is the predicate that reader will use, and
+`automationClassFilterForDay` is now a wrapper over it, so the overview and digest tables read the
+same rule. It is a correlated `NOT EXISTS` that looks up each view's own day in one bound
+`{ day: version }` JSON object with `json_extract`. SQLite then seeks
+`page_view_classifications_view_version_idx` on both columns, the same point read as the one-day
+filter. It binds three parameters whatever the window length. A day absent from the object keeps
+its views. It added no index. Every reader above that goes through `latestVersionPerDay` now reads
+each day's versions from the ledger in §9.7a, not from this table.
 
 The series read joins `page_views` and applies `NOT_INTERNAL` over up to 30 days on every overview
 load. `page_view_classifications_day_idx` serves the `(view_day, classifier_version)` pairs.
 
 **Migration `0087`** is one `CREATE TABLE` and two `CREATE INDEX`. It contains no `__new_page_views`
 and cannot cascade. `apps/api/src/test/migration-0087.spec.ts` pins that.
+
+### 9.7a `page_view_classification_days` (AECI-940, migration 0157)
+
+The classification-day ledger. One row per UTC day and classifier version that has
+`page_view_classifications` rows, with the latest `evaluated_at` among them. The Drizzle model is
+`pageViewClassificationDays` in `apps/api/src/db/schema.ts`.
+
+```sql
+-- As built in migration 0157_classification_day_ledger.sql.
+create table page_view_classification_days (
+  view_day text not null,            -- page_view_classifications.view_day
+  classifier_version text not null,  -- opaque to SQL, as in §9.7
+  last_evaluated_at text not null,   -- max(evaluated_at) over the day's rows at this version
+  primary key (view_day, classifier_version)
+);
+```
+
+**Why it exists.** `latestVersionPerDay` (`admin-classification.ts`) grouped every classification
+row of a window to find each day's latest version. A 400-day Performance window and its previous
+period is about 8M rows. The ledger answers the same question in one row per day and version.
+
+**Why per version, not per day.** The latest version of a day is the one evaluated last, so a
+per-day row would do for that. But the D19(c) seam orders versions by each one's last evaluation
+across the window, and that includes days where a version is not the latest
+(`versionSeamFor`). A per-day row would lose those times and could name the wrong `from_version`.
+The table holds a few rows a day.
+
+**Written by** `classifyDay` in `apps/api/src/lib/traffic-classification-writer.ts`, the one writer
+of §9.7. Each chunk of classification rows shares one `db.batch` with an upsert of its ledger row.
+The upsert reads `max(evaluated_at)` from the stored rows of exactly the chunk's views, so a
+same-version re-run that inserted nothing leaves the row as it was. The first batch of a run also
+re-derives every version already stored for the day, which covers a day first classified before
+the ledger existed and now re-classified. The upsert keeps the greater timestamp, so writers in
+any order agree. The nightly run and the AECI-1444 history backfill both go through `classifyDay`.
+
+**Read by** `latestVersionPerDay`, and so by every reader of §9.7 that goes through it: the
+overview summary and series, the digest, the window seam, the three Unresolved lists and the class
+filter for the overview and digest tables. The Performance reader will read it through
+`automationClassFilterForWindow`. No public surface reads it.
+
+**The fallback.** A window day with no ledger row is probed with one seek of
+`page_view_classifications_day_idx`. If the day has classification rows, it is read by the old
+scan, for that day only. So a day classified before migration `0157` is never treated as
+unclassified, which would drop its class filter and count automation as views. The fallback costs
+the old scan until the backfill runs, and one empty index seek per unclassified day after.
+
+**Backfill.** `scripts/ops/2026-12-classification-day-ledger-backfill/` fills days classified before
+`0157`, 7 days per statement, and ends with a parity check. Run it after the Worker that writes
+the ledger is live on the tier. It has been run against the local database only, on 2026-12-15.
+
+**Retention.** No window of its own. The §7.4 prune deletes a ledger row in the same batch as the
+last classification row of its day and version. A truncated run re-derives the surviving rows of a
+part-pruned day, and only of the days its chunks touched. A day the chunks never reached keeps its
+row as it was. The rows ride the run's one `retention.pruned` row (`ADMIN_PANEL_SPEC.md` §7.4).
+
+**`audit_log`.** None for the writes: derived, under ADR 0022's 2026-12-15 amendment. The scheduled
+delete is not exempt and rides the prune's summary row.
+
+**No foreign key.** There is no `(view_day, classifier_version)` parent key to reference. The writer
+and the prune keep the two tables in step. A `page_views` table recreate that fired the §9.7
+cascade would leave ledger rows behind. A stale row reads its day as classified with no rows. That
+changes no count, because the class filter then finds nothing to drop, and the row goes when the
+prune reaches its day. `docs/migrations.md` §0 already makes any `page_views` recreate a reviewed
+event.
+
+**D1 read budget.** The ledger read is a few hundred rows for the longest window, under the
+5,000-row budget, so `D1_BUDGET_ALLOWLIST` (`apps/api/src/lib/d1-insights.ts`) has no entry for it.
+The fallback scan and probe read `page_view_classifications`, which is listed already.
+
+**Parity.** `apps/api/src/lib/classification-day-ledger.spec.ts` compares the ledger read with the
+old scan (`scanLatestVersionPerDay`) after each write path and runs the backfill SQL files.
+`retention-prune.spec.ts` covers the prune.
 
 ---
 

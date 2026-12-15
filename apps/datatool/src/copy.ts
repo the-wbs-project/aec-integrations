@@ -66,8 +66,12 @@ const MAX_BATCH_STATEMENTS = 1000;
  * caller opts in (AECI-2408). `page_view_product_daily` is NOT here: the home page
  * reads it. Nor is `promote_jobs`: the promote ledger travels with the catalog rows
  * it recorded (AECI-571). Only `page_view_classifications` references another of
- * these (`page_views`), and nothing outside the list references one of them. */
+ * these (`page_views`), and nothing outside the list references one of them.
+ * `page_view_classification_days` (AECI-940) is the ledger of
+ * `page_view_classifications` and travels with it, so a copy never leaves ledger rows
+ * for days whose classifications it skipped. */
 export const LOG_TABLES: readonly string[] = [
+  'page_view_classification_days',
   'page_view_classifications',
   'page_views',
   'audit_log',

@@ -4771,6 +4771,42 @@ export const pageViewClassifications = sqliteTable(
 );
 
 /**
+ * The classification-day ledger (AECI-940, `DATABASE_SCHEMA.md` §9.7a). One row per
+ * `(view_day, classifier_version)` that has `page_view_classifications` rows, with the
+ * greatest `evaluated_at` among them. It is exactly what `latestVersionPerDay`
+ * (`lib/admin-classification.ts`) used to compute by grouping every classification
+ * row of a window, about 8M rows for a 400-day window and its previous period.
+ *
+ * Per version, not per day: the reader needs each version's last evaluation across
+ * the window to order versions for the D19(c) seam, and a day's non-latest version
+ * still counts there.
+ *
+ * Written only by `classifyDay` (`lib/traffic-classification-writer.ts`), in the same
+ * `db.batch` as each chunk of classification rows it describes, and re-derived from
+ * the stored rows, never from the run's clock, so a same-version re-run that inserts
+ * nothing changes nothing. The §7.4 prune deletes a row in the same batch as the last
+ * classification row of its `(day, version)`. A one-time backfill fills days written
+ * before the ledger existed (`scripts/ops/2026-12-classification-day-ledger-backfill/`).
+ * Until it runs, the reader falls back to the scan for a classified day the ledger
+ * does not hold.
+ *
+ * Derived and exempt from `audit_log` (ADR 0022, 2026-12-15 amendment). No FK: a
+ * composite parent key does not exist, and the prune keeps the two in step.
+ */
+export const pageViewClassificationDays = sqliteTable(
+  'page_view_classification_days',
+  {
+    /** `YYYY-MM-DD`, UTC. `page_view_classifications.view_day`. */
+    viewDay: text('view_day').notNull(),
+    /** `page_view_classifications.classifier_version`. Opaque to SQL. */
+    classifierVersion: text('classifier_version').notNull(),
+    /** The greatest `evaluated_at` among the day's rows at this version. */
+    lastEvaluatedAt: text('last_evaluated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.viewDay, t.classifierVersion] })],
+);
+
+/**
  * The `page_views` archive ledger (AECI-1228, ADR 0050, `DATABASE_SCHEMA.md` §9.15).
  * One row per UTC day whose `page_views` and `page_view_classifications` rows the
  * 03:00 retention job copied to the `PAGE_VIEWS_ARCHIVE` R2 bucket, written only
