@@ -6,10 +6,12 @@
  *      `GET /api/admin/vendors/:id/performance` with the URL's filters.
  *   2. A filter change is written back to the URL with `?tab=` kept (merge) and no
  *      history entry. A malformed URL value is dropped, not sent.
- *   3. The CSV export and the suggestions are not built yet: the page says so instead
- *      of rendering a broken link or an empty block.
+ *   3. "Download CSV" links to the export read with the same filters, and the
+ *      suggestions render as plain text (operator difference 3).
  *   4. A failed read shows the page's retry, and the retry reads again.
  *   5. The vendor page keeps its one live region: the report forwards to it.
+ *   6. The composition panel (PENDING RULING 2026-12-15) reads nothing until opened,
+ *      then reads `/performance/composition` with the page's filters, and retries.
  */
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -18,6 +20,8 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
+
+import { VendorPerformanceCompositionResponseSchema } from '@aeci/shared/api/vendor-performance';
 
 import { performanceFixtureResponse } from '../../performance/performance-fixtures';
 import { AdminVendorInsights, performanceQueryFromParams } from './admin-vendor-insights';
@@ -109,16 +113,23 @@ describe('AdminVendorInsights', () => {
     expect(extras?.queryParams?.['from']).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it('says the CSV and the suggestions are not available yet', async () => {
-    const { el, http, fixture } = await mount({ tab: 'insights' });
-    // The reader returns no suggestions today.
+  it('links the CSV to the export read and shows the suggestions as plain text', async () => {
+    const { el, http, fixture } = await mount({
+      tab: 'insights',
+      from: '2026-11-01',
+      to: '2026-11-07',
+    });
     http
       .expectOne((r) => r.url.startsWith(BASE))
-      .flush({ ...performanceFixtureResponse('default', 'operator'), suggestions: [] });
+      .flush(performanceFixtureResponse('default', 'operator'));
     await settle(fixture);
-    expect(el.querySelector('[data-perf-csv]')).toBeNull();
-    expect(el.querySelector('[data-perf-csv-unavailable]')).not.toBeNull();
-    expect(el.querySelector('[data-perf-block="suggestions-unavailable"]')).not.toBeNull();
+    expect(el.querySelector('[data-perf-csv]')?.getAttribute('href')).toBe(
+      `${BASE}/export?from=2026-11-01&to=2026-11-07`,
+    );
+    const list = el.querySelector('[data-perf-block="suggestions"]');
+    expect(list?.querySelectorAll('[data-suggestion]').length).toBeGreaterThan(0);
+    expect(list?.querySelector('a')).toBeNull();
+    expect(list?.querySelector('[data-suggestion-plain]')).not.toBeNull();
   });
 
   it('shows the retry when the read fails, and reads again on retry', async () => {
@@ -139,6 +150,95 @@ describe('AdminVendorInsights', () => {
     await answer(http, fixture);
     await flush(80);
     expect(announced.length).toBeGreaterThan(0);
+  });
+});
+
+const COMPOSITION = {
+  floor_mode: 'operator',
+  window: {
+    from: '2026-11-01',
+    to: '2026-11-02',
+    days: 2,
+    timezone: 'UTC',
+    previous: { from: '2026-10-30', to: '2026-10-31' },
+  },
+  candidates: 10,
+  reasons: [
+    { reason: 'counted', rows: 7, arrival: 6, spa: 1 },
+    { reason: 'internal', rows: 1, arrival: 1, spa: 0 },
+    { reason: 'owner_visit', rows: 1, arrival: 1, spa: 0 },
+    { reason: 'identified_automation', rows: 1, arrival: 1, spa: 0 },
+    { reason: 'suspected_automation', rows: 0, arrival: 0, spa: 0 },
+  ],
+  navigation: { arrival: 9, spa: 1 },
+  days: [
+    {
+      day: '2026-11-01',
+      version: 'tc-1',
+      browser_with_human_evidence: 4,
+      unresolved: 1,
+      unclassified: 0,
+      unclassified_day: 0,
+    },
+    {
+      day: '2026-11-02',
+      version: null,
+      browser_with_human_evidence: 0,
+      unresolved: 0,
+      unclassified: 0,
+      unclassified_day: 2,
+    },
+  ],
+  totals: { browser_with_human_evidence: 4, unresolved: 1, unclassified: 0, unclassified_day: 2 },
+  classified_days: 1,
+  unclassified_days: 1,
+  versions: [{ version: 'tc-1', first_day: '2026-11-01', last_day: '2026-11-01', days: 1 }],
+  notes: [
+    {
+      code: 'classification_is_heuristic',
+      severity: 'info',
+      message: 'Automation classes are a heuristic judgement about requests, not a verdict.',
+    },
+  ],
+};
+
+it('the composition fixture is a valid response', () => {
+  expect(VendorPerformanceCompositionResponseSchema.safeParse(COMPOSITION).success).toBe(true);
+});
+
+describe('AdminVendorInsights composition panel (PENDING RULING 2026-12-15)', () => {
+  it('reads nothing until opened, then reads with the page filters', async () => {
+    const { el, http, fixture } = await mount({ tab: 'insights', product: PRODUCT });
+    http.expectOne((r) => r.url.startsWith(BASE) && !r.url.includes('/performance/'));
+    http.expectNone((r) => r.url.includes('/composition'));
+    const panel = el.querySelector('[data-composition]');
+    expect(panel?.textContent).toContain('Operator only.');
+    panel!.querySelector<HTMLButtonElement>('[data-composition-open]')!.click();
+    await settle(fixture);
+    const req = http.expectOne((r) => r.url.includes('/composition'));
+    expect(req.request.url).toBe(`${BASE}/composition?product=${PRODUCT}`);
+    req.flush(COMPOSITION);
+    await settle(fixture);
+    expect(panel!.querySelector('[data-reason="counted"]')?.textContent).toContain('7');
+    expect(panel!.querySelector('[data-composition-candidates]')?.textContent).toContain('10');
+    expect(panel!.querySelector('[data-class="unclassified_day"]')?.textContent).toContain('2');
+    expect(panel!.querySelector('[data-composition-days]')?.textContent).toContain('tc-1');
+  });
+
+  it('shows a retry when the composition fails, and reads again', async () => {
+    const { el, http, fixture } = await mount({ tab: 'insights' });
+    http.expectOne((r) => r.url.startsWith(BASE) && !r.url.includes('/performance/'));
+    el.querySelector<HTMLButtonElement>('[data-composition-open]')!.click();
+    await settle(fixture);
+    http
+      .expectOne((r) => r.url.includes('/composition'))
+      .flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
+    await settle(fixture);
+    const error = el.querySelector('[data-composition-error]');
+    expect(error?.getAttribute('role')).toBe('alert');
+    error!.querySelector('button')!.click();
+    await settle(fixture);
+    http.expectOne((r) => r.url.includes('/composition'));
   });
 });
 

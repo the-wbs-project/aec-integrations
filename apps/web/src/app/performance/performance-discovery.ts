@@ -660,18 +660,6 @@ interface ShownCell {
               and we cannot promise they bring more visitors.
             </p>
           </div>
-        } @else if (!suggestionsAvailable()) {
-          <div [class]="card" class="mt-4" data-perf-block="suggestions-unavailable">
-            <aec-perf-heading [level]="level() + 1" look="group" [headingId]="idPrefix() + '-sg-h'"
-              ><span i18n="@@performance.suggest.heading">Worth a look</span></aec-perf-heading
-            >
-            <p
-              class="m-0 mt-2 text-t-14 text-(--text-secondary)"
-              i18n="@@performance.suggest.unavailable"
-            >
-              Suggestions are not available yet.
-            </p>
-          </div>
         }
       }
     </section>
@@ -690,8 +678,6 @@ export class PerformanceDiscovery {
    * that section failed (§5.3 "Partial failure": available sections stay, a stale one
    * shows its time and an inline retry).
    */
-  /** False while the source cannot produce suggestions yet. */
-  readonly suggestionsAvailable = input(true);
   readonly keptCrawls = input<{ groups: readonly CrawlGroup[]; at: string } | null>(null);
   readonly retry = output<void>();
 
@@ -1028,7 +1014,9 @@ export class PerformanceDiscovery {
         return {
           text: s.via
             ? $localize`:@@performance.suggest.docsVia:${pair}:PAIR: connects through ${s.via.name}:VIA:, and your side of it has no docs link.`
-            : $localize`:@@performance.suggest.docs:${pair}:PAIR: has outbound clicks, and your side of it has no docs link.`,
+            : s.outbound_clicks === null && s.views !== undefined
+              ? $localize`:@@performance.suggest.docsViews:${pair}:PAIR: had ${this.fmt(s.views)}:VIEWS: views, and your side of it has no docs link.`
+              : $localize`:@@performance.suggest.docs:${pair}:PAIR: has outbound clicks, and your side of it has no docs link.`,
           action: $localize`:@@performance.suggest.docsAction:Add a docs link`,
         };
       }

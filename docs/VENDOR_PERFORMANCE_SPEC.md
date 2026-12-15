@@ -409,7 +409,8 @@ At most three, picked by `SUGGESTION_KIND_ORDER`: one of each kind, then a secon
 
 - **Candidates** are every `HUMAN` row of the vendor's pages in the window. Each takes one **reason**, the first §2.3 rule 1 test it fails, in `COMPOSITION_REASONS` order: internal, owner visit, identified automation, suspected automation, else counted. The reasons sum to the candidates, and `counted` equals the summary's profile, product and pair views.
 - Each reason splits into arrivals and in-app hops. The counted rows split by class on their day's latest classifier version: human evidence, unresolved, no class on a classified day, and kept on an unclassified day. The days carry their versions, and the response counts classified and unclassified days.
-- The schema keeps it from a vendor: its `floor_mode` is the literal `operator`, and `VendorPerformanceResponseSchema` refuses a `composition` key in either mode. The route, the module, the schema and `COMPOSITION_REASONS` come out together if Chris declines it.
+- The schema keeps it from a vendor: its `floor_mode` is the literal `operator`, and `VendorPerformanceResponseSchema` refuses a `composition` key in either mode. The route, the module, the schema, `COMPOSITION_REASONS` and the admin panel come out together if Chris declines it.
+- The admin Insights tab shows it in `apps/web/src/app/admin/vendors/admin-vendor-composition.ts` (AECI-941): an operator-only panel below the report, fetched only when opened, following the page's filters. The shared Performance page does not know it exists.
 
 ---
 

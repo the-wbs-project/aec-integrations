@@ -213,6 +213,7 @@ function smallSuggestions(): PerformanceSuggestion[] {
       products: canonical(FIELD, PROCORE),
       via: ZAPIER,
       outbound_clicks: null,
+      views: 6,
       href: `/vendor/${COMPANY_SLUG}/integrations`,
     },
     {
@@ -383,7 +384,8 @@ function largeWorld(): FixtureWorld {
           pair_key: pairKey(third.own, third.other),
           products: canonical(third.own, third.other),
           via: null,
-          outbound_clicks: 12,
+          outbound_clicks: null,
+          views: 9,
           href: `/vendor/${COMPANY_SLUG}/integrations`,
         },
         {

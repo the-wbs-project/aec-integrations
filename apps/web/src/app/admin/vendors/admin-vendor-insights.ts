@@ -20,6 +20,7 @@ import {
   type PerformanceTableQuery,
 } from '../../performance/performance-source';
 import { HttpPerformanceSource } from './admin-performance-source';
+import { AdminVendorComposition } from './admin-vendor-composition';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -50,7 +51,7 @@ export function performanceQueryFromParams(get: (key: string) => string | null):
  */
 @Component({
   selector: 'aec-admin-vendor-insights',
-  imports: [PerformancePage],
+  imports: [PerformancePage, AdminVendorComposition],
   providers: [{ provide: PERFORMANCE_SOURCE, useExisting: forwardRef(() => AdminVendorInsights) }],
   host: { class: 'block' },
   template: `
@@ -65,6 +66,8 @@ export function performanceQueryFromParams(get: (key: string) => string | null):
         [liveRegion]="false"
         (announce)="announce.emit($event)"
       />
+      <!-- PENDING RULING 2026-12-15: remove this line with the panel if declined. -->
+      <aec-admin-vendor-composition class="mt-6" [vendorId]="id" [query]="query()" />
     }
   `,
 })
@@ -93,11 +96,6 @@ export class AdminVendorInsights implements PerformanceSource {
 
   private readonly source = computed(() => new HttpPerformanceSource(this.http, this.vendorId()));
 
-  /** The reader returns no suggestions yet (AECI-940 follow-up). */
-  get suggestionsAvailable(): boolean {
-    return this.source().suggestionsAvailable !== false;
-  }
-
   /** Writes the filters into the URL, keeping `?tab=` and dropping a cleared filter. */
   protected mirror(q: PerformanceQuery): void {
     void this.router.navigate([], {
@@ -116,7 +114,7 @@ export class AdminVendorInsights implements PerformanceSource {
     return this.source().table(kind, q);
   }
 
-  exportHref(q: PerformanceQuery): string | null {
+  exportHref(q: PerformanceQuery): string {
     return this.source().exportHref(q);
   }
 }

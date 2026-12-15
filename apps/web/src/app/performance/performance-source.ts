@@ -4,7 +4,6 @@ import type {
   PerformancePairsPage,
   PerformanceProductsPage,
   PerformanceZeroMode,
-  VendorPerformanceCompositionResponse,
   VendorPerformanceResponse,
 } from '@aeci/shared/api/vendor-performance';
 import type { PairTableSort, ProductTableSort } from '@aeci/shared/api/vendor-performance-rules';
@@ -62,18 +61,8 @@ export interface PerformanceSource {
     kind: K,
     query: PerformanceTableQuery<K>,
   ): Promise<PerformanceTablePages[K]>;
-  /**
-   * The CSV link for the query. The download button is a plain link to it. `null` while
-   * the source has no export yet: the page says the download is not available yet.
-   */
-  exportHref(query: PerformanceQuery): string | null;
-  /**
-   * False while the source cannot produce suggestions yet, so an empty list reads as "not
-   * available yet", not as "nothing to suggest". Absent means available.
-   */
-  readonly suggestionsAvailable?: boolean;
-  /** Operator only, contract only: the panel that reads it waits for Chris's ruling. */
-  composition?(query: PerformanceQuery): Promise<VendorPerformanceCompositionResponse>;
+  /** The CSV link for the query. The download button is a plain link to it. */
+  exportHref(query: PerformanceQuery): string;
 }
 
 export const PERFORMANCE_SOURCE = new InjectionToken<PerformanceSource>('PERFORMANCE_SOURCE');

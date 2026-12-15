@@ -416,7 +416,6 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
             [report]="report()"
             [loading]="loading()"
             [keptCrawls]="keptCrawls()"
-            [suggestionsAvailable]="suggestionsAvailable"
             (retry)="reload(true)"
           />
 
@@ -492,7 +491,6 @@ export class PerformancePage {
   protected readonly clicksCollected = computed(
     () => this.report()?.measurement.outbound_clicks === 'available',
   );
-  protected readonly suggestionsAvailable = this.source.suggestionsAvailable !== false;
   protected readonly exportHref = computed(() => this.source.exportHref(this.currentQuery()));
 
   protected readonly firstUseDay = computed(() => {
