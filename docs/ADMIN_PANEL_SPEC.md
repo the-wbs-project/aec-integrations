@@ -420,7 +420,7 @@ counter-notice has a counterparty and a statutory deadline (§5.1, §5.23).
 
 **The two-step rules.** Step one's button is secondary and reads `continueLabel`. It checks the reason and emits nothing. Step two locks the reason in place, read-only on the sunken fill, still described by the warning. Focus moves to the step's box, a `role="group"` named by its title and described by its body. It does not move to the danger button, so the operator hears the consequence first and a held or repeated Enter cannot fire it. A press that lands before step two has rendered emits nothing. "Edit the reason" returns to step one with the reason kept and focused. A parent `error` on step two keeps the operator there, with the reason locked and focus on the alert, so they can retry or edit.
 
-**What it does not cover.** A dialog (the review queue's ban, the email switches, legal publish, re-index Done). A form whose confirm is decided by several fields (suspend's three reasons and its radio, listing hide and field hide with their summary step, terminate's refund amounts). A form that also approves (claims, product and licence-release requests). Those keep their own forms. The three sections of `/admin/requests` share their own panel since AECI-1950 (§5.17a).
+**What it does not cover.** A dialog (the review queue's ban, the email switches, legal publish, re-index Done). A form whose confirm is decided by several fields (suspend's three reasons and its radio, listing hide and field hide with their summary step, terminate's refund amounts). A form that also approves (claims, product and licence-release requests). Those keep their own forms. The four sections of `/admin/requests` share one decision pattern since AECI-1950, in a dialog since AECI-2483 (§5.17a). Listing hide and field hide open in the shared form dialog since AECI-2483.
 
 **How the queues use it (AECI-2104 part 2).** Each opener sits in the decision row beside Approve or Accept, and its form opens under it. The queue keeps which row's form is open, passes its in-flight id as `busy`, and keeps the row-level failure alert that Approve shares, so a refused write focuses that alert as before. A form is `busy` only while its own decision runs, so an Approve pressed beside an open Reject never reads as "Rejecting…". A row's help line sits above its buttons, so its warning is read before any confirm (ruled 2026-11-24). Reject on `/admin/reviews` passes its one message to `reasonRequired` and `lengthMessage` with `maxLength` 500. The remove forms and the update and reply Reject pass `maxLength` alone, a native cap. Remove is two-step, and the reply's step body is a template because it names the vendor. Decline passes `reasonRequired` null and a 2000 cap. Every confirm is danger: none of these decisions has a reverse in its state machine. Three queue forms keep their own markup: Accept on a contest (several fields, and it approves), the appeal answers (one form serves both answers, and "Agree with the submitter" approves), and the review queue's ban (a dialog).
 
@@ -853,7 +853,7 @@ Three IA notes:
 >
 > **Evidenced pairs — AECI-1091.** The tab lists the vendor-held `connector_evidenced_pairs` rows this vendor owns beside its `integrations` rows, in one name order. A pair row adds "Delivered through {connector}" under the pair, and its retire form says the row also stops counting on that connector. The actions, the reason and the cross-refusal are the same, through the same two routes. A retired pair's audit row files under entity type `connector_evidenced_pair`. The connector admin screens (§5.9) count and list only live pairs, so a retired pair is reached here, on its owner's page.
 
-> **Field corrections — AECI-1237.** A "Field corrections" section on the Vendor tab, between the logo and the seats (between the logo and the entitlement until AECI-1375). It lists every active AECi lock on the vendor, the products it owns and the integrations and pairs it holds (`GET /api/admin/vendors/:id/field-overrides`), with the record, the field and value, the source link ("No source recorded" on a correction older than AECI-1614), the reason shown to the vendor, the internal note and the date. **Correct a field** opens an inline form: the record (the company, each product, each held integration), the field (the shared allow-list for that record type), the correct value, "Source link (required)", an https link readers see beside the correction on the public page (AECI-1614; checked against `HttpsUrlSchema` before any request, with an inline `role="alert"` error that takes focus), "Reason shown to the vendor (required)" and "Internal note (optional, never shown to the vendor)". **Lift** opens an inline form under the row with the same two reason fields. No browser dialog, pessimistic, announced through the page's one live region. Why on this page: the admin has no product or integration page, and this is where an operator already acts on a vendor's records. Contract: `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.5. Component: `apps/web/src/app/admin/vendors/admin-field-corrections.ts`.
+> **Field corrections — AECI-1237.** A "Field corrections" section on the Vendor tab, between the logo and the seats (between the logo and the entitlement until AECI-1375). It lists every active AECi lock on the vendor, the products it owns and the integrations and pairs it holds (`GET /api/admin/vendors/:id/field-overrides`), with the record, the field and value, the source link ("No source recorded" on a correction older than AECI-1614), the reason shown to the vendor, the internal note and the date. **Correct a field** opens a dialog, the console's shared form dialog (`admin/console/admin-form-dialog.ts`, AECI-2483), holding: the record (the company, each product, each held integration), the field (the shared allow-list for that record type), the correct value, "Source link (required)", an https link readers see beside the correction on the public page (AECI-1614; checked against `HttpsUrlSchema` before any request, with an inline `role="alert"` error that takes focus), "Reason shown to the vendor (required)" and "Internal note (optional, never shown to the vendor)". **Lift** opens the same dialog, never a form under the row, with the same two reason fields. The dialog opens on its title and cannot be dismissed while it sends. It closes on success and focus returns to the row's button, or to the next row's when the row has gone. A lift that lost the race closes the dialog, says so and reloads the list. Pessimistic, announced through the page's one live region. Why on this page: the admin has no product or integration page, and this is where an operator already acts on a vendor's records. Contract: `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.5. Component: `apps/web/src/app/admin/vendors/admin-field-corrections.ts`.
 >
 > **Facets — AECI-1382 (2026-10-23).** On a product the field list also offers Categories, Audiences, Phases and Trades. For a facet the value control is a term checklist from `GET /api/taxonomy`, pre-ticked from the product's current set, which `GET /api/admin/vendors/:id/products` now returns per row. At most 10 terms. Unticking every term is allowed and removes the facet's terms. The reason fields are the same. An active facet lock lists its value as term names.
 
@@ -906,7 +906,7 @@ Per §9.3 the GETs (detail, products, audit, acceptances, billing, integrations)
 > **Listing visibility (AECI-1238, 2026-11-09).** A "Listing visibility" section on the Vendor tab, beside Suspension (`vendor-listing-visibility.ts`). It takes the company and every joined product off the public site, or puts them back, over `POST /api/admin/vendors/:id/hide` and `/restore` (`API_CONTRACTS.md` §6.10, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.6). Nothing is deleted, and a restore is exact.
 >
 > - **The state.** A visible company shows "Hide from the public site". A hidden one shows the kind, the received date, the source, the reason, the internal note and "Restore the listing". It reads `listing_hide` on `GET /api/admin/vendors/:id`.
-> - **A two-step inline form** (`listing-hide-form.ts`), with no browser dialog. Step one takes the kind (`complaint_under_review`, `lawful_order` or `defunct`), the date the request was received, the source link (required for a complaint), a reason shown to the vendor and an optional internal note. Step two is the confirm. It lists the N products that will also be hidden, from `listing_hide_products`, or says no other product is hidden. Restore uses the same form shape, with a reason and an optional note.
+> - **A two-step form in a dialog** (`listing-hide-form.ts` inside the console's shared form dialog (`admin/console/admin-form-dialog.ts`, AECI-2483)). It opens on its title and cannot be dismissed while it sends. Step one takes the kind (`complaint_under_review`, `lawful_order` or `defunct`), the date the request was received, the source link (required for a complaint), a reason shown to the vendor and an optional internal note. Step two is the confirm. It lists the N products that will also be hidden, from `listing_hide_products`, or says no other product is hidden. Restore uses the same form shape, with a reason and an optional note.
 > - **The Actions menu (AECI-2202, ruled by Chris 2026-11-26).** Each row has one **Actions** button (accessible name "Actions for {product}") that opens a menu on the shared popover: **View public page** (new tab), **Change logo…**, **Set connector type…** and **Integrations through this connector…** on a `connector` or `hybrid` row, **Edit Sync Service facts…** on a Sync Service row, then **Hide from public site…** or **Restore to public site…** under a rule. The menu is the shared `RowActionsMenu` (`shared/row-actions-menu/row-actions-menu.ts`, since AECI-2214), the vendor portal's `BrnPopover` menu (ADR 0010's exception), with no `role="menu"`. Every item but View opens one alert dialog, on its title, which names the product ("Hide {product} from the public site", "Connector type for {product}", "Integrations through {product}", "Logo for {product}", "Sync Service facts for {product}"). A line under the title says what the action does. The dialog has its own live region while open. A logo, type, facts or listing save closes it, announces through the page's region and asks the page for a quiet refetch, so focus goes back to the row's Actions. An owner save leaves the integrations dialog open for the next pair. While any write in it is in flight, Escape and Close wait, so the write's result is never lost with the form. A backdrop click never closes it. The Role column shows the connector type as text under the role ("Type: Sync Service", "Type: not set"). The row badge on a hidden product reads "Hidden from public site". Nothing opens in a detail row any more. Preview without a session: `/preview/admin-vendor-products`.
 > - **Connector kind (AECI-2036).** A `connector` or `hybrid` row's **Set connector type…** dialog (AECI-2202) explains the three types, then offers a "Connector type" select with "Not set (shows as Connector)", "Integration platform" and "Sync Service", Cancel, and a "Save type" button that stays off until the pick changes. It saves over `PATCH /api/admin/products/:id/connector-kind`, announces "Connector type for {product} saved: {kind}." and refetches the tab. An `application` row has no such item, because the endpoint refuses it. Since AECI-2044 a change that would take a product holding a live subscription from Sync Service to Integration platform or blank is refused (`409 CONNECTOR_KIND_SUBSCRIBED`), and the dialog says "This product holds a live Managed subscription, and that type cannot hold one. Move or end the subscription first." Component: `apps/web/src/app/admin/vendors/connector-kind-control.ts`. A set kind reads the public label from `apps/web/src/app/products/connector-kind-labels.ts`, the one place the three labels live (AECI-2037). The Role column shows the data role, "Connector", with the type as a line under it. Since AECI-2037 the kind sets the public label, and since AECI-1662 the save re-indexes the product's search record, so the `/search` "Connector type" filter and card chip follow at once. Since AECI-2041 Sync Service also lets promote add and update this connector's pairs on an owned endpoint product (`REVIEW_APP_PROMOTE_API.md` §4a), so set it only on a vendor that sells finished pairs. Contract: `STAGE_1_5_SPEC.md` §13.13.
 > - **Sync Service facts (AECI-2046).** A row whose stored kind is Sync Service also offers **Edit Sync Service facts…**, a dialog (AECI-2202) that opens with a line on where the facts show and holds the form: "How often it syncs", "Who supports it" and "How setup works", three text inputs with the API's caps (120, 160 and 280 characters), a "Source link (https)" input that the API requires while any fact is set, Cancel, and a "Save facts" button that stays off until a value changes. It saves over `PATCH /api/admin/products/:id/sync-facts`, announces "Sync Service facts for {product} saved.", closes and refetches the tab. A blank input clears that fact. AECi curates these facts, from the vendor's own material or a call: the vendor cannot edit them (ruling 15 on AECI-2035; a vendor-editable version is a legal `decision`). They show on the product page's "What it syncs" block only while the product is a Sync Service. A later kind change keeps them stored and hides them. Component: `apps/web/src/app/admin/vendors/sync-facts-control.ts`. Contract: `STAGE_1_5_SPEC.md` §13.13.
@@ -919,9 +919,9 @@ Per §9.3 the GETs (detail, products, audit, acceptances, billing, integrations)
 > **Values under review (AECI-1238 PR 2, 2026-11-09; AECi-held records AECI-2315, 2026-12-01).** A "Values under review" section on the Vendor tab, beside Field corrections. It hides one value on the company, one of its products, or an integration that touches one of its products, while AECi checks it. Since AECI-2315 the record can be one AECi holds: an unclaimed company has its own vendor page, and the picker lists every live integration on the company's products (`GET /api/admin/vendors/:id/integrations?scope=hideable`), held or not. A product with no company is not reachable from any page. The hide goes over `POST /api/admin/field-hides` (`API_CONTRACTS.md` §6.10, `STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7). The public page shows the field blank with "Under review". Hiding is an interim step while we verify, not a finding that the value is false. The component is `apps/web/src/app/admin/vendors/admin-field-hides.ts` (template `admin-field-hides.html`), which reuses the entity and field picker of `admin-field-corrections.ts`.
 >
 > - **The list.** Every uncleared hide on the same records as the picker (`GET /api/admin/vendors/:id/field-hides`), with the record, the field, the source link, the reason shown to the vendor, the internal note, and three dates: received, hide by (`hide_due`, two business days) and decide by (`decide_due`, five business days). A date that has passed is marked overdue. The last status reply shows under the row. A hide whose value has since changed (on an AECi-held record, a promote brought the corrected value) shows "Ended: the value changed". It keeps its overdue marker, and Restore becomes **Record the decision**: one required note, "What we decided", which closes the hide as `corrected` and is the record of the decision. A new value alone records nothing.
-> - **Hide a value** opens an inline two-step form. It reuses Field corrections' record and field picker, with the hide allow-list: the lockable fields plus the description, without the taxonomy facets or an integration's name, type or direction. Step one takes the date the request was received, "Source link (required)", "Reason shown to the vendor (required)" and "Internal note (optional, never shown to the vendor)". Step two is the confirm.
-> - **Restore** opens an inline form under the row with a reason shown to the vendor (on an AECi-held record no vendor reads it, and no notice is sent). It decides the value stands. **Record status reply** opens an inline form with one note. It records that AECi told the requester where the check stands, and changes nothing public.
-> - **No browser dialog**, pessimistic, announced through the page's one live region.
+> - **Hide a value** opens a two-step form in a dialog, the console's shared form dialog (`admin/console/admin-form-dialog.ts`, AECI-2483). It reuses Field corrections' record and field picker, with the hide allow-list: the lockable fields plus the description, without the taxonomy facets or an integration's name, type or direction. Step one takes the date the request was received, "Source link (required)", "Reason shown to the vendor (required)" and "Internal note (optional, never shown to the vendor)". Step two is the confirm.
+> - **Restore** opens the same dialog, never a form under the row, with a reason shown to the vendor (on an AECi-held record no vendor reads it, and no notice is sent). It decides the value stands. **Record status reply** opens the same dialog with one note. It records that AECi told the requester where the check stands, and changes nothing public.
+> - **One dialog for every action** (`DESIGN.md` "The Detached-Form Rule"). It opens on its title, cannot be dismissed while it sends, and closes on success. Pessimistic. The page's one live region announces the result once the dialog has closed. A hide that another write already cleared (`409 FIELD_HIDE_CLEARED`) closes the dialog, announces and reloads the list.
 > - **Other ways out.** On a vendor-held record, correcting the field under Field corrections ends the hide, and so does the vendor's own save that changes the field. On an AECi-held record, correct the value in the review app and promote it: the new value ends the hide on every reader (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11d.7).
 > - **Digest check.** `field_hide_decision_overdue` (`warn`) lists any active hide past its decide-by date with no status reply, on every record site-wide, held or not. It keeps a hide its new value ended until its decision is recorded, and says so on the line. It is the overdue signal for a hide on a record whose list the operator is not looking at.
 > - **The steps and the clocks** are in `docs/runbooks/catalog.md` "Removal requests".
@@ -1779,10 +1779,10 @@ records.
 - **The list.** Every live correction on the rows the vendor owns
   (`GET /api/admin/vendors/:id/flow-corrections`): the integration, the data type and its A/B
   direction, "Removed" or "Moved to {direction}", the source link, the reason the owner reads,
-  the internal note and the date. **Lift** opens an inline form with a required reason the owner
+  the internal note and the date. **Lift** opens a dialog with a required reason the owner
   reads (`POST /api/admin/flow-corrections/:id/lift`). A lift of a direction correction leaves
   its replacement flow listed. Remove the replacement with its own correction if it is wrong too.
-- **Correct a data flow.** An inline form: the integration (claimed connector-powered rows the
+- **Correct a data flow.** A dialog, the console's shared form dialog (`admin/console/admin-form-dialog.ts`, AECI-2483): the integration (claimed connector-powered rows the
   vendor holds), its data flows (`GET /api/admin/flows`, public and uncorrected only), "Remove it
   from the public page" or "List it in the right direction" with the direction (never the
   flow's own), "Source link (required)" checked against `HttpsUrlSchema` before any request,
@@ -1799,8 +1799,10 @@ records.
   (`portal-flow-corrected-by-aeci` / `portal-flow-correction-lifted-by-aeci`). After commit it
   purges the pair, both endpoint pages and the connector's page. §6 has the route row and §2
   the forty-second write family.
-- **The pattern** is Field corrections': no browser dialog, pessimistic writes, one announcement
-  through the page's live region, focus to the next row's Lift or the panel's intro after a lift.
+- **The pattern** is Field corrections': both forms open in the shared form dialog (AECI-2483),
+  pessimistic writes, one announcement through the page's live region once the dialog has
+  closed, focus to the next row's Lift or the panel's intro after a lift. A lift that lost the
+  race closes the dialog, says so and reloads the list.
 
 ### 5.13 Vendor review replies — SHIPPED (specified AECI-1174, built AECI-1177, 2026-10-02)
 
@@ -2215,8 +2217,8 @@ decision forms and the badge.
   shows its exact outcome as a chip (Added, Already listed, Declined) and a line ("Added as
   …", "Already listed as …", "Declined. Reason: …"), and no actions.
 - **The three decisions.** Each open row has **Added**, **Already listed** and **Decline**.
-  Each opens the page's one confirm panel on that row, one row at a time (§5.17a). The panel
-  opens with a sentence on what the decision does.
+  Each opens the section's decision dialog (§5.17a). The dialog's description says what the
+  decision does.
   - **Added** and **Already listed** take "The product in the catalog", picked with the
     shared `aec-product-combobox` over the public `GET /api/products?sort=name`, which lists
     promoted products only. The chosen product shows with its logo, vendor and Change.
@@ -2271,7 +2273,7 @@ table. Recorded here for the screen, the decisions and the badge.
   and **Approve** is disabled. The operator declines it. The route refuses the approve anyway
   with `409 LICENSE_NOT_ASSIGNED`, and the form then says "The subscription is no longer on this
   product. Decline the request instead."
-- **Approve.** Opens the page's confirm panel (§5.17a), which says what it does: the subscription comes off the
+- **Approve.** Opens the section's decision dialog (§5.17a), which says what it does: the subscription comes off the
   product now, goes back to the vendor's pool, stays live, keeps its term dates, and the
   product is on Free until a subscription is assigned to it. "Approve and free the subscription" sends
   `{ action: 'approve' }`. The route unassigns through `unassignLicenseStatements` with the
@@ -2314,10 +2316,14 @@ the issue is `docs/waf-rate-limits.md` §6.2 (AECI-1947's PR).
 | Reason cap | 500 | 1,000 | 1,000 | 1,000 |
 | Who sees the reason | The sender, by email (AECI-1948) | The vendor | The vendor | The owner on Move it, the asking vendor on Decline |
 
-- **Every decision confirms.** Each opener is a secondary button. It swaps the openers for one
-  inline panel, `<aec-request-decision>` (`admin/requests/request-decision.ts`). The panel opens
-  with a sentence on what the decision does. Then comes any field the section projects into it
-  (the product picker), then the reason on a decline, then the confirm and Cancel. An accept's
+- **Every decision confirms.** Each opener is a secondary button in the row
+  (`<aec-request-decision>`, `admin/requests/request-decision.ts`). Since AECI-2483 it opens the
+  section's one dialog, the console's shared form dialog (`admin/console/admin-form-dialog.ts`),
+  never a panel under the row (`DESIGN.md` "The Detached-Form Rule"). The dialog's title names
+  the decision, and its description says what the decision does. The body is
+  `<aec-request-decision-panel>` (`request-decision-panel.ts`): any field the section passes in
+  (the product picker, the move's name and internal note), then the reason, then the confirm
+  and Cancel. An accept's
   confirm is primary and a decline's is danger. Nothing acts on one click.
 - **A decline always needs a reason.** An empty reason sends nothing, shows "Enter a reason. A
   decline always needs one." and keeps focus on the field. On corrections the API still accepts
@@ -2332,21 +2338,22 @@ the issue is `docs/waf-rate-limits.md` §6.2 (AECI-1947's PR).
   `<aec-request-status-tabs>`. *Since AECI-1948 corrections add In review after Open (§5.17b).* Each section maps the tab to its API statuses in the web layer. No
   API changed. The tab is the section's state, not the URL, like every console queue's status
   filter: three sections share the page.
-- **A decided row stays.** After a committed decision the row stays in the list. Its chip names
-  the exact outcome and its detail shows the outcome line. Focus moves to that line, because the
-  panel it was in is gone, and the section's polite region announces the outcome. The row leaves
+- **A decided row stays.** After a committed decision the dialog closes first. Then the row,
+  still in the list, shows a chip naming the exact outcome and its detail shows the outcome line.
+  Focus moves to that line, because the opener is gone, and the section's polite region
+  announces the outcome. The row leaves
   the Open tab on the next load.
-- **Focus.** An accept opens with focus on its sentence, so the consequence is heard before the
-  confirm. A decline opens with focus on the reason, which the sentence and the help line
-  describe. Cancel and Escape close the panel and return focus to its opener. Escape that closes
-  the product picker's open list is left to the list. A refusal from the API shows in the panel
-  and takes focus. One panel is open per section: opening another row's panel closes the first.
-- **A lost race.** In every section, a decision another admin made first reloads the section and
-  announces "Already decided. The list has been reloaded." The badge is not touched.
-- **Tests.** `request-decision.component.spec.ts` pins the panel and the tabs. Each section's
+- **Focus.** Every decision opens on the dialog's title, and its description, the consequence,
+  is read with it before the confirm. An empty reason moves focus to the field. Cancel and Escape
+  close the dialog and return focus to the opener. Nothing closes it while the decision runs.
+  Escape that closes the product picker's open list is left to the list. A refusal from the API
+  keeps the dialog open, shows in it and takes focus.
+- **A lost race.** In every section, a decision another admin made first closes the dialog,
+  reloads the section and announces "Already decided. The list has been reloaded." The badge is not touched.
+- **Tests.** `request-decision.component.spec.ts` pins the openers and the panel. Each section's
   component spec pins the confirm step, the required reason, the tabs and the outcome chip after
-  a decision. `e2e/admin-claims-requests-threads.spec.ts` opens a decline panel in all three
-  sections and runs axe over them.
+  a decision. `e2e/admin-claims-requests-threads.spec.ts` opens each section's decline dialog in
+  turn, checks it opens on its title and refuses an empty reason, and runs axe inside it.
 
 ### 5.17b Corrections: the admin record, the outcome email and In review (AECI-1948, ruled 2026-12-03)
 
@@ -3047,8 +3054,8 @@ Chris's ruling 3 of 2026-11-17 sets what a hold stops, narrowed by ruling 55 of 
 - **A global hold** keeps everything. The run deletes nothing and records `skipped`.
 
 The section lists every open hold with its scope, the vendor linked to `/admin/vendors/:id`, the
-placed time, the reason and the matter reference. Each has a **Release hold** button that opens an
-inline form with a required reason. **Place a hold** opens an inline form: the scope (one vendor,
+placed time, the reason and the matter reference. Each has a **Release hold** button that opens a
+dialog with a required reason. **Place a hold** opens a dialog: the scope (one vendor,
 or everything), the vendor for a vendor hold, a required reason and an optional matter
 reference. *Since AECI-1951 the vendor is chosen in a type-ahead (`aec-admin-record-picker`,
 `admin/console/record-picker.ts`) over `GET /api/admin/vendors?search=`, not pasted as an id.
