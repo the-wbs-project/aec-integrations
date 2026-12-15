@@ -69,11 +69,26 @@ describe('ProductTable (AECI-1793)', () => {
     const cells = first.querySelectorAll('td');
     expect(cells[2]!.querySelector('span[aria-hidden="true"]')?.textContent?.trim()).toBe('–');
     expect(cells[2]!.querySelector('.sr-only')?.textContent?.trim()).toBe('No ratings yet');
-    // One line: the number and its noun sit in one inline row, not a column.
+    // One line from md: the number and its noun sit in one inline row. Below md the
+    // noun stacks under the number so the column fits a phone (AECI-2517).
     const stat = cells[3]!.querySelector('aec-integration-stat > span')!;
-    expect(stat.className).toContain('whitespace-nowrap');
-    expect(stat.className).not.toContain('flex-col');
+    const classes = stat.className.split(/\s+/);
+    expect(classes).toContain('whitespace-nowrap');
+    expect(classes).not.toContain('flex-col');
+    expect(classes).toContain('max-md:flex-col');
     expect(stat.textContent?.replace(/\s+/g, ' ').trim()).toBe('12 integrations');
+  });
+
+  it('is a fixed layout below md, with a set count column, so it fits a phone (AECI-2517)', () => {
+    const { el } = setup();
+    const table = el.querySelector('table')!.className.split(/\s+/);
+    expect(table).toEqual(expect.arrayContaining(['table-fixed', 'md:table-auto']));
+    const heads = el.querySelectorAll('thead th');
+    expect(heads[3]!.className.split(/\s+/)).toContain('max-md:w-30');
+    // The name column has no width: it takes the rest, and the name wraps anywhere.
+    expect(heads[0]!.className).not.toMatch(/\bw-/);
+    const link = el.querySelector('tbody tr a[href^="/products/"]')!;
+    expect(link.className).toContain('[overflow-wrap:anywhere]');
   });
 
   it('names the table for assistive tech', () => {
