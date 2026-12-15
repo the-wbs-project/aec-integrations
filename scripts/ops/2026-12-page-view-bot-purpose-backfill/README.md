@@ -1,6 +1,6 @@
 # Bot purpose backfill (AECI-762)
 
-Sets `page_views.bot_purpose` on bot rows written before migration 0154. Since 0154,
+Sets `page_views.bot_purpose` on bot rows written before migration 0156. Since 0156,
 ingest stores each bot label's purpose beside it (`botPurposeOf` in
 `apps/api/src/lib/bot-classification.ts`, `VENDOR_PERFORMANCE_SPEC.md` §3.5). This script
 applies the same map to the rows that came before it.

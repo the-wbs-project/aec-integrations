@@ -69,7 +69,7 @@ becomes `OAI-SearchBot (OpenAI)` and `ChatGPT-User (OpenAI)`. `Meta` becomes
 and `DuckAssistBot` leaves `DuckDuckBot`. `Claude-SearchBot (Anthropic)`, `MistralAI-User` and
 `CCBot (Common Crawl)` are new. Each new label maps to its purpose in `BOT_PURPOSE_BY_LABEL`.
 `RETIRED_NAMED_BOT_LABELS` keeps `OpenAI` and `Meta` self-declared on stored rows. Ingest also stores
-`page_views.bot_purpose` (migration `0154`), which the classifier does not read. No class or family
+`page_views.bot_purpose` (migration `0156`), which the classifier does not read. No class or family
 rule changes.
 
 **The shadow run moves nothing on stored rows, by construction.** The classifier reads the stored

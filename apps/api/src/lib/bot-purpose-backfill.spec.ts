@@ -1,6 +1,6 @@
 /**
  * `scripts/ops/2026-12-page-view-bot-purpose-backfill/` (AECI-762) against the in-memory
- * D1 harness, migrated through 0154.
+ * D1 harness, migrated through 0156.
  *
  * The backfill gives old bot rows the purpose ingest gives new ones. It has to agree
  * with `botPurposeOf`, or an old row and a new row with the same label would read

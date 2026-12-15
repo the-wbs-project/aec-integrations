@@ -1093,6 +1093,13 @@
       "when": 1796895951171,
       "tag": "0155_stop_declaring_crunchbase_url",
       "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "6",
+      "when": 1797324581637,
+      "tag": "0156_page_views_bot_purpose",
+      "breakpoints": true
     }
   ]
 }
