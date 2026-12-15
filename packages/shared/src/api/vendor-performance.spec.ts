@@ -521,32 +521,125 @@ describe('table queries', () => {
   });
 });
 
-describe('VendorPerformanceCompositionResponseSchema', () => {
-  it('carries only the counted classes per day', () => {
-    const ok = VendorPerformanceCompositionResponseSchema.safeParse({
+describe('VendorPerformanceCompositionResponseSchema (PENDING RULING 2026-12-15)', () => {
+  function composition() {
+    return {
+      floor_mode: 'operator' as const,
       window: operatorResponse().window,
+      candidates: 25,
+      reasons: [
+        { reason: 'counted' as const, rows: 17, arrival: 15, spa: 2 },
+        { reason: 'internal' as const, rows: 3, arrival: 3, spa: 0 },
+        { reason: 'owner_visit' as const, rows: 1, arrival: 1, spa: 0 },
+        { reason: 'identified_automation' as const, rows: 2, arrival: 2, spa: 0 },
+        { reason: 'suspected_automation' as const, rows: 2, arrival: 1, spa: 1 },
+      ],
+      navigation: { arrival: 22, spa: 3 },
       days: [
         {
-          day: DAYS[0],
+          day: DAYS[0]!,
           version: 'tc-2026.12.1',
           browser_with_human_evidence: 4,
           unresolved: 6,
           unclassified: 0,
+          unclassified_day: 0,
         },
-        { day: DAYS[1], unavailable: true, reason: 'degraded' },
+        { day: DAYS[1]!, unavailable: true as const, reason: 'degraded' as const },
         {
-          day: DAYS[2],
+          day: DAYS[2]!,
           version: null,
           browser_with_human_evidence: 0,
           unresolved: 0,
-          unclassified: 7,
+          unclassified: 0,
+          unclassified_day: 7,
         },
       ],
-      totals: { browser_with_human_evidence: 4, unresolved: 6, unclassified: 7 },
-      versions: [{ version: 'tc-2026.12.1', first_day: DAYS[0], last_day: DAYS[0], days: 1 }],
+      totals: {
+        browser_with_human_evidence: 4,
+        unresolved: 6,
+        unclassified: 0,
+        unclassified_day: 7,
+      },
+      classified_days: 1,
+      unclassified_days: 2,
+      versions: [{ version: 'tc-2026.12.1', first_day: DAYS[0]!, last_day: DAYS[0]!, days: 1 }],
       notes: [],
+    };
+  }
+
+  it('parses when every split sums to its whole', () => {
+    const ok = VendorPerformanceCompositionResponseSchema.safeParse(composition());
+    expect(ok.success, JSON.stringify(ok.error?.issues)).toBe(true);
+  });
+
+  it('is never a vendor response', () => {
+    expect(
+      VendorPerformanceCompositionResponseSchema.safeParse({
+        ...composition(),
+        floor_mode: 'vendor',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('refuses reasons that do not sum to the candidates, or come out of order', () => {
+    const c = composition();
+    expect(
+      VendorPerformanceCompositionResponseSchema.safeParse({ ...c, candidates: 26 }).success,
+    ).toBe(false);
+    expect(
+      VendorPerformanceCompositionResponseSchema.safeParse({
+        ...c,
+        reasons: [...c.reasons].reverse(),
+      }).success,
+    ).toBe(false);
+    expect(
+      VendorPerformanceCompositionResponseSchema.safeParse({
+        ...c,
+        navigation: { arrival: 22, spa: 2 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it('refuses class counts that do not sum to the counted rows', () => {
+    const c = composition();
+    expect(
+      VendorPerformanceCompositionResponseSchema.safeParse({
+        ...c,
+        totals: { ...c.totals, unresolved: 7 },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('the report never carries the composition', () => {
+  it.each(['operator', 'vendor'] as const)('%s mode refuses a composition key', (mode) => {
+    const r = mode === 'operator' ? operatorResponse() : vendorResponse();
+    expect(VendorPerformanceResponseSchema.safeParse(r).success).toBe(true);
+    expect(
+      VendorPerformanceResponseSchema.safeParse({ ...r, composition: { candidates: 1 } }).success,
+    ).toBe(false);
+  });
+});
+
+describe('suggestions', () => {
+  it('a missing docs link cites the pair views while clicks are not collected', () => {
+    const r = operatorResponse();
+    const products = [P1, P2] as [typeof P1, typeof P2];
+    const ok = VendorPerformanceResponseSchema.safeParse({
+      ...r,
+      suggestions: [
+        {
+          kind: 'missing_docs_link',
+          pair_key: `${P1.id}:${P2.id}`,
+          products,
+          via: null,
+          outbound_clicks: null,
+          views: 12,
+          href: '/vendor/v/products/summit-model/integrations',
+        },
+      ],
     });
-    expect(ok.success).toBe(true);
+    expect(ok.success, JSON.stringify(ok.error?.issues)).toBe(true);
   });
 });
 

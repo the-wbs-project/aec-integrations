@@ -126,6 +126,8 @@ import {
 } from './routes/admin-vendors';
 import { createAdminVendorAcceptancesHandler } from './routes/admin-vendor-acceptances';
 import {
+  createAdminVendorPerformanceCompositionHandler,
+  createAdminVendorPerformanceExportHandler,
   createAdminVendorPerformanceHandler,
   createAdminVendorPerformancePairsHandler,
   createAdminVendorPerformanceProductsHandler,
@@ -1361,6 +1363,18 @@ authAdmin.get(
   '/api/admin/vendors/:id/performance/pairs',
   requireAdmin(),
   createAdminVendorPerformancePairsHandler(),
+);
+// The report as CSV, from the same reader (§4.2). A read: no audit row, no limiter.
+authAdmin.get(
+  '/api/admin/vendors/:id/performance/export',
+  requireAdmin(),
+  createAdminVendorPerformanceExportHandler(),
+);
+// Operator only, PENDING RULING 2026-12-15: what the counted views are made of.
+authAdmin.get(
+  '/api/admin/vendors/:id/performance/composition',
+  requireAdmin(),
+  createAdminVendorPerformanceCompositionHandler(),
 );
 // AECI-1046: the vendor-held integrations a vendor owns (the Integrations tab), and the
 // admin retire and restore of one. The ninth named write exception in

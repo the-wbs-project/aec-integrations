@@ -4,6 +4,7 @@ import { AdminNoteCodeSchema, AdminNoteSchema } from './admin-panel';
 import { compareText } from '../text-sort';
 import { LinkRefSchema } from './common';
 import {
+  COMPOSITION_REASONS,
   CRAWL_DISPLAY_GROUPS,
   DEFAULT_TABLE_SORT,
   isBelowFloor,
@@ -636,10 +637,15 @@ export type PerformanceSearch = z.infer<typeof PerformanceSearchSchema>;
  *
  * - `unconfirmed_flows`: a viewed pair whose data flows the vendor has not confirmed.
  * - `missing_docs_link`: a clicked mechanism with no docs link on the vendor's side.
+ *   While clicks are not collected, `outbound_clicks` is null and `views` carries the
+ *   pair's counted views, the stand-in the rule fires on (`SUGGEST_MIN_MECHANISM_VIEWS`).
+ *   `views` is optional only so a payload built before it existed still parses; the
+ *   reader always sends it.
  * - `empty_usefulness`: a viewed product whose "How teams use it" field is empty.
  *
- * `href` leads to the vendor's editor. Both mounts get it. The admin mount shows the
- * suggestion as plain text (§1.1 amendment point 8).
+ * Every figure is from the report window. The rules and their thresholds are in
+ * `vendor-performance-rules.ts`. `href` leads to the vendor's editor. Both mounts get
+ * it. The admin mount shows the suggestion as plain text (§1.1 amendment point 8).
  */
 export const PerformanceSuggestionSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -656,6 +662,7 @@ export const PerformanceSuggestionSchema = z.discriminatedUnion('kind', [
     products: z.tuple([PerformanceProductRefSchema, PerformanceProductRefSchema]),
     via: PerformanceProductRefSchema.nullable(),
     outbound_clicks: CountSchema.nullable(),
+    views: CountSchema.optional(),
     href: z.string().min(1),
   }),
   z.object({
@@ -750,6 +757,12 @@ export const VendorPerformanceResponseSchema = z
     search: PerformanceSearchSchema,
     suggestions: z.array(PerformanceSuggestionSchema).max(MAX_SUGGESTIONS),
     notes: z.array(VendorNoteSchema),
+    /**
+     * Never present. The composition (class counts, exclusion reasons) is operator-only
+     * and rides only on its own endpoint. Declared so a report carrying one fails to
+     * parse rather than having the key stripped, in either floor mode.
+     */
+    composition: z.never().optional(),
   })
   .superRefine((r, ctx) => {
     const issue = (path: (string | number)[], message: string) =>
@@ -822,44 +835,111 @@ export type VendorPerformanceResponse = z.infer<typeof VendorPerformanceResponse
 
 // ─── Operator-only composition ──────────────────────────────────────────────
 
-/** Counted views by class. The two automation classes are never counted, so they never appear. */
+//
+// PENDING RULING 2026-12-15: the composition panel is a proposal Chris has not ruled
+// on. Everything in this section, `COMPOSITION_REASONS` in the rules module, the
+// `/composition` route and `lib/vendor-performance-composition.ts` come out together.
+
+/**
+ * Counted views by class on each row's day's latest classifier version. The two
+ * automation classes are never counted, so they never appear here. The four sum to
+ * the counted views.
+ */
 const CompositionCountsSchema = z.object({
   browser_with_human_evidence: CountSchema,
   unresolved: CountSchema,
-  /** Counted views with no class on the day's latest version, or on an unclassified day. */
+  /** Counted views with no class on a classified day's latest version. */
   unclassified: CountSchema,
+  /** Counted views on a day the classifier has not run: kept unfiltered (§2.3 rule 1). */
+  unclassified_day: CountSchema,
 });
 
+const sumCounts = (c: z.infer<typeof CompositionCountsSchema>) =>
+  c.browser_with_human_evidence + c.unresolved + c.unclassified + c.unclassified_day;
+
+/** Arrivals and in-app (`spa`) navigations. A NULL `navigation` is an arrival. */
+const NavigationSplitSchema = z.object({ arrival: CountSchema, spa: CountSchema });
+
+/** One exclusion reason: how many candidate rows took it, and how they navigated. */
+const CompositionReasonRowSchema = z
+  .object({
+    reason: z.enum(COMPOSITION_REASONS),
+    rows: CountSchema,
+    arrival: CountSchema,
+    spa: CountSchema,
+  })
+  .refine((r) => r.arrival + r.spa === r.rows, {
+    message: 'arrival + spa is the reason row count',
+  });
+
 /**
- * `GET /api/admin/vendors/:id/performance/composition`. Operator only: it carries
- * class counts, which a vendor never sees (D19(g)). The summary query; `product`
- * narrows it the same way. Each day is split on its own latest classifier version,
- * so the three counts of a day sum to that day's counted views.
+ * `GET /api/admin/vendors/:id/performance/composition`. Operator only: it carries class
+ * counts and exclusion reasons, which a vendor never sees (D19(g)). `floor_mode` is the
+ * literal `operator`, so this shape can never pass as a vendor response, and the report
+ * schema refuses a `composition` key. The summary query; `product` narrows it the same
+ * way. Current window only.
+ *
+ * - `candidates`: every human row (`HUMAN`) of the vendor's pages in the window, the
+ *   rows the counted views are drawn from.
+ * - `reasons`: each candidate row under the first §2.3 rule 1 test it fails, in
+ *   `COMPOSITION_REASONS` order. `counted` equals the summary's profile, product and pair
+ *   views added up for the same query.
+ * - `days` and `totals`: the counted rows by class. A day before measurement is
+ *   unavailable. A degraded day keeps its figures here, as it does in the summary totals.
  */
-export const VendorPerformanceCompositionResponseSchema = z.object({
-  window: PerformanceWindowSchema,
-  days: z.array(
-    z.union([
-      CompositionCountsSchema.extend({
-        day: UtcDaySchema,
-        /** Null on a day with no classification. */
-        version: z.string().min(1).nullable(),
+export const VendorPerformanceCompositionResponseSchema = z
+  .object({
+    floor_mode: z.literal('operator'),
+    window: PerformanceWindowSchema,
+    candidates: CountSchema,
+    reasons: z.array(CompositionReasonRowSchema),
+    navigation: NavigationSplitSchema,
+    days: z.array(
+      z.union([
+        CompositionCountsSchema.extend({
+          day: UtcDaySchema,
+          /** Null on a day with no classification. */
+          version: z.string().min(1).nullable(),
+        }),
+        PerformanceUnavailableDaySchema,
+      ]),
+    ),
+    totals: CompositionCountsSchema,
+    /** Window days the classifier has run on, and days it has not. */
+    classified_days: CountSchema,
+    unclassified_days: CountSchema,
+    /** Every classifier version the window's days were counted on, oldest first. */
+    versions: z.array(
+      z.object({
+        version: z.string().min(1),
+        first_day: UtcDaySchema,
+        last_day: UtcDaySchema,
+        days: z.number().int().positive(),
       }),
-      PerformanceUnavailableDaySchema,
-    ]),
-  ),
-  totals: CompositionCountsSchema,
-  /** Every classifier version the window's days were counted on, oldest first. */
-  versions: z.array(
-    z.object({
-      version: z.string().min(1),
-      first_day: UtcDaySchema,
-      last_day: UtcDaySchema,
-      days: z.number().int().positive(),
-    }),
-  ),
-  notes: z.array(AdminNoteSchema),
-});
+    ),
+    notes: z.array(AdminNoteSchema),
+  })
+  .superRefine((r, ctx) => {
+    const issue = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: 'custom', path, message });
+    const order = r.reasons.map((x) => x.reason).join();
+    if (order !== COMPOSITION_REASONS.join()) {
+      issue(['reasons'], 'One row per reason, in COMPOSITION_REASONS order');
+    }
+    const rows = r.reasons.reduce((a, x) => a + x.rows, 0);
+    if (rows !== r.candidates) issue(['reasons'], 'The reasons sum to the candidates');
+    if (r.navigation.arrival + r.navigation.spa !== r.candidates) {
+      issue(['navigation'], 'arrival + spa is the candidate count');
+    }
+    const counted = r.reasons.find((x) => x.reason === 'counted')?.rows ?? 0;
+    if (sumCounts(r.totals) !== counted) issue(['totals'], 'The classes sum to the counted rows');
+    const dayRows = r.days.reduce((a, d) => a + ('unavailable' in d ? 0 : sumCounts(d)), 0);
+    if (dayRows !== counted) issue(['days'], 'The days sum to the counted rows');
+    if (r.days.length !== r.window.days) issue(['days'], 'One entry per window day');
+    if (r.classified_days + r.unclassified_days !== r.window.days) {
+      issue(['classified_days'], 'Every window day is classified or not');
+    }
+  });
 export type VendorPerformanceCompositionResponse = z.infer<
   typeof VendorPerformanceCompositionResponseSchema
 >;

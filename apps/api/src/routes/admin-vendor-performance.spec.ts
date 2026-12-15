@@ -1,5 +1,5 @@
 /**
- * The three admin Insights reads (AECI-940) mounted as handlers over the real-D1
+ * The five admin Insights reads (AECI-940) mounted as handlers over the real-D1
  * harness. The 401/403 matrix behind the real `requireAdmin()` is in
  * `admin-panel.authz-matrix.spec.ts`; this file covers the handlers and the
  * registration: shapes, 404s, 400s, no audit row, no rate limiter.
@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import {
   PerformancePairsPageSchema,
   PerformanceProductsPageSchema,
+  VendorPerformanceCompositionResponseSchema,
   VendorPerformanceResponseSchema,
 } from '@aeci/shared';
 import { Hono } from 'hono';
@@ -22,7 +23,10 @@ import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
+import { parseCsv } from '../test/performance-seed';
 import {
+  createAdminVendorPerformanceCompositionHandler,
+  createAdminVendorPerformanceExportHandler,
   createAdminVendorPerformanceHandler,
   createAdminVendorPerformancePairsHandler,
   createAdminVendorPerformanceProductsHandler,
@@ -84,6 +88,14 @@ function app() {
     '/api/admin/vendors/:id/performance/pairs',
     createAdminVendorPerformancePairsHandler(t.factory, deps),
   );
+  a.get(
+    '/api/admin/vendors/:id/performance/export',
+    createAdminVendorPerformanceExportHandler(t.factory, deps),
+  );
+  a.get(
+    '/api/admin/vendors/:id/performance/composition',
+    createAdminVendorPerformanceCompositionHandler(t.factory, deps),
+  );
   return a;
 }
 
@@ -132,6 +144,8 @@ describe('GET /api/admin/vendors/:id/performance', () => {
     await get(`/api/admin/vendors/${V}/performance`);
     await get(`/api/admin/vendors/${V}/performance/products`);
     await get(`/api/admin/vendors/${V}/performance/pairs`);
+    await get(`/api/admin/vendors/${V}/performance/export`);
+    await get(`/api/admin/vendors/${V}/performance/composition`);
     expect(await t.db.select().from(auditLog)).toEqual([]);
   });
 });
@@ -160,6 +174,60 @@ describe('the table pages', () => {
   });
 });
 
+describe('GET /api/admin/vendors/:id/performance/export', () => {
+  it('returns the operator CSV as a no-store attachment with a safe name', async () => {
+    const res = await get(
+      `/api/admin/vendors/${V}/performance/export?from=2026-12-01&to=2026-12-07`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toBe('text/csv; charset=utf-8');
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res.headers.get('Content-Disposition')).toBe(
+      'attachment; filename="aec-integrations-performance-vendor-v-2026-12-01-to-2026-12-07.csv"',
+    );
+    const rows = parseCsv(await res.text());
+    expect(rows[0]![0]).toBe('section');
+    const total = (m: string) =>
+      rows.find((r) => r[0] === 'total' && r[1] === 'current' && r[3] === m)?.[6];
+    const json = VendorPerformanceResponseSchema.parse(
+      await (await get(`/api/admin/vendors/${V}/performance?from=2026-12-01&to=2026-12-07`)).json(),
+    );
+    expect(Number(total('product_views'))).toBe(json.totals.product_views.current);
+    expect(Number(total('pair_views'))).toBe(json.totals.pair_views.current);
+    expect(rows.find((r) => r[0] === 'about' && r[3] === 'floor_mode')?.[5]).toBe('operator');
+  });
+
+  it('is 404 and 400 exactly like the summary', async () => {
+    expect((await get(`/api/admin/vendors/${u(99)}/performance/export`)).status).toBe(404);
+    expect((await get(`/api/admin/vendors/${V}/performance/export?product=${OTHER}`)).status).toBe(
+      404,
+    );
+    expect((await get(`/api/admin/vendors/${V}/performance/export?from=2026-12-01`)).status).toBe(
+      400,
+    );
+  });
+});
+
+describe('GET /api/admin/vendors/:id/performance/composition', () => {
+  it('returns the operator-only composition, parsed by the shared schema', async () => {
+    const res = await get(`/api/admin/vendors/${V}/performance/composition`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    const body = VendorPerformanceCompositionResponseSchema.parse(await res.json());
+    expect(body.floor_mode).toBe('operator');
+    expect(body.candidates).toBe(2);
+    expect(body.reasons[0]).toEqual({ reason: 'counted', rows: 2, arrival: 2, spa: 0 });
+  });
+
+  it('is 404 for an unknown vendor and an unowned product', async () => {
+    expect((await get(`/api/admin/vendors/${u(99)}/performance/composition`)).status).toBe(404);
+    expect(
+      (await get(`/api/admin/vendors/${V}/performance/composition?product=${OTHER}`)).status,
+    ).toBe(404);
+  });
+});
+
 describe('registration in index.ts', () => {
   const INDEX = readFileSync(join(process.cwd(), 'src', 'index.ts'), 'utf8');
 
@@ -167,6 +235,8 @@ describe('registration in index.ts', () => {
     '/api/admin/vendors/:id/performance',
     '/api/admin/vendors/:id/performance/products',
     '/api/admin/vendors/:id/performance/pairs',
+    '/api/admin/vendors/:id/performance/export',
+    '/api/admin/vendors/:id/performance/composition',
   ])('%s is a GET behind requireAdmin() with no rate limiter', (path) => {
     const at = INDEX.indexOf(`'${path}',`);
     expect(at, path).toBeGreaterThan(-1);
