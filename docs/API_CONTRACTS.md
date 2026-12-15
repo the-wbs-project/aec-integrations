@@ -4160,8 +4160,8 @@ accepted nothing". Plus the shared 401/403. Handler:
 
 #### `GET /api/admin/vendors/:id/performance` and its four siblings (AECI-940)
 
-**Built: the summary, `/products` and `/pairs`.** `/export` and `/composition` are contract only,
-later AECI-940 sub-issues. The shared contract is in `packages/shared/src/api/vendor-performance.ts`,
+**Built: all five.** `/composition` is a proposal, PENDING RULING 2026-12-15, with no panel
+reading it yet. The shared contract is in `packages/shared/src/api/vendor-performance.ts`,
 and its zod-free constants are in `vendor-performance-rules.ts`. The one reader is
 `apps/api/src/lib/vendor-performance.ts`; the handlers are
 `apps/api/src/routes/admin-vendor-performance.ts`. Semantics: `VENDOR_PERFORMANCE_SPEC.md` §2 and §4, with the §1.1
@@ -4238,7 +4238,7 @@ days than it spans, and a `window_partly_measured` note says how many. A
 `other_crawlers`, `totals.crawls` and `totals.assistant_fetches` are `{ unavailable: 'failed' }`
 and a pair row's `crawls` and `assistant_fetches` are null. The views walk is the report: if it
 fails, the request fails. Search is `not_connected` for both engines until a per-URL pull writes
-rows (`readSearchBlock`). `suggestions` is empty until its sub-issue lands.
+rows (`readSearchBlock`). `suggestions` holds at most three, built as below.
 
 **Breakdowns, as built.** `countries` counts every counted view in the window, so in a summary
 without a product its total equals `totals.profile_views + product_views + pair_views`. That is
@@ -4324,11 +4324,66 @@ operator.
 | `window_partly_measured` | `warn` | Gated. The window starts before `earliest_available_day`. `params.measured_from`, `params.measured_days`, `params.days` |
 | `views_exclude_in_app_navigation` | `info` | Operator only, unconditional. Product and profile views count arrivals only |
 
-**Composition (operator only).** The counted views of each day, split by class on that day's
-latest classifier version: `browser_with_human_evidence`, `unresolved`, and `unclassified` for
-counted views with no class. The response lists every version the window's days were counted on.
-It carries class counts, which a vendor never sees (`ADMIN_PANEL_SPEC.md` §13 D19(g)), so it has
-no vendor twin. Its notes are `AdminNote[]`.
+**Suggestions.** `PerformanceSuggestionSchema`, a union on `kind`. The three rules of
+`VENDOR_PERFORMANCE_SPEC.md` §5.2 item 6, from `apps/api/src/lib/vendor-performance-suggestions.ts`.
+Every threshold is a constant in `vendor-performance-rules.ts`, PENDING RULING 2026-12-15.
+
+| `kind` | Fields | Fires when |
+|---|---|---|
+| `unconfirmed_flows` | `pair_key`, `products`, `views`, `unconfirmed`, `href` | `views` ≥ `SUGGEST_MIN_PAIR_VIEWS` (5) and `unconfirmed` ≥ 1 claims without this vendor's live attestation, on live attestable rows |
+| `missing_docs_link` | `pair_key`, `products`, `via`, `outbound_clicks`, `views`, `href` | A live mechanism has no docs link on the vendor's side. `outbound_clicks` ≥ `SUGGEST_MIN_MECHANISM_CLICKS` (1), or while clicks are not collected (`outbound_clicks: null`) `views` ≥ `SUGGEST_MIN_MECHANISM_VIEWS` (5) |
+| `empty_usefulness` | `product`, `views`, `href` | `views` ≥ `SUGGEST_MIN_PRODUCT_VIEWS` (5) of the product's own page, and "How teams use it" is empty |
+
+`views` on `missing_docs_link` is optional in the schema, so a payload built before it existed
+still parses. The reader always sends it. Every figure is from the window. At most
+`MAX_SUGGESTIONS` (3), one of each kind first (`SUGGESTION_KIND_ORDER`), the largest figure
+first within a kind. Both floor modes get the same list with its `href`. The admin mount shows
+it as plain text. A failed read leaves `suggestions: []` beside a `partial_failure` note with
+`params.section` `suggestions`.
+
+**Export.** `GET .../performance/export` returns `text/csv; charset=utf-8` as an attachment named
+`aec-integrations-performance-{vendor slug}[-{product slug}]-{from}-to-{to}.csv`, with only
+lowercase letters, digits and dashes in the name. `Cache-Control: private, no-store`,
+`X-Content-Type-Options: nosniff`. Errors are the summary's: 400, 404. It is written from the
+summary's own read (`readPerformanceReport`), so its numbers equal the JSON for the same query.
+Never paged: every product and pair, rows with no activity included. One header row, then rows of
+eight columns:
+
+| Column | Holds |
+|---|---|
+| `section` | `about`, `note`, `definition`, `daily`, `total`, `product`, `pair`, `crawl`, `other_crawler` (operator only), `source`, `country`, `search` |
+| `period` | `current` or `previous`, where it applies |
+| `day` | The UTC day of a `daily` row |
+| `measure` | The figure: `product_views`, `views`, `crawls`, a note code, an `about` field |
+| `key` | The product id, `pair_key`, crawl group, source, country or engine |
+| `label` | A name, a message, a definition, or an `about` value |
+| `value` | The count. Empty when the report has no figure |
+| `marker` | Why `value` is empty, or the floor marker: `before_measurement`, `degraded`, `not_collected`, `not_applicable`, `not_measured`, `failed`, `hidden`, `withheld_small_sample`, `below_floor`, `complementary`, `stale` |
+
+The `about`, `note` and `definition` rows come first, so the file reads on its own. `daily` has
+one row per day per measure. A zero `value` is a measured zero. Cells go through `toCsv`
+(`packages/shared/src/csv.ts`): the formula-injection guard, then RFC 4180 quoting, CRLF rows.
+The vendor-mode file (`exportVendorPerformanceCsv` with `mode: 'vendor'`, for the handoff) writes
+the vendor payload: hidden cells empty and marked `hidden`, no source or country total, no
+`other_crawler` rows.
+
+**Composition (operator only, PENDING RULING 2026-12-15).**
+`VendorPerformanceCompositionResponseSchema`, current window only, the summary's query.
+
+| Field | Holds |
+|---|---|
+| `floor_mode` | Always `operator`. A vendor response can never take this shape |
+| `candidates` | Every `HUMAN` row of the vendor's pages in the window |
+| `reasons` | One row per `COMPOSITION_REASONS` entry, in order: `counted`, `internal`, `owner_visit`, `identified_automation`, `suspected_automation`. Each `{ reason, rows, arrival, spa }`. A row takes the first test it fails. The rows sum to `candidates` |
+| `navigation` | `{ arrival, spa }` over the candidates. A NULL `navigation` is an arrival |
+| `days`, `totals` | The counted rows by class on their day's latest version: `browser_with_human_evidence`, `unresolved`, `unclassified` (no class on a classified day), `unclassified_day` (kept on a day the classifier has not run). A day before measurement is unavailable. A degraded day keeps its figures, as in the summary totals |
+| `classified_days`, `unclassified_days`, `versions` | The window's days with and without classes, and each version with its first day, last day and day count |
+| `notes` | `AdminNote[]` |
+
+`counted` equals the summary's `profile_views + product_views + pair_views` for the same query.
+It carries class counts and reasons, which a vendor never sees (`ADMIN_PANEL_SPEC.md` §13
+D19(g)), so it has no vendor twin, and `VendorPerformanceResponseSchema` refuses a `composition`
+key in either floor mode.
 
 #### `GET /api/admin/vendors/:id/billing` (AECI-1372, E4.3)
 

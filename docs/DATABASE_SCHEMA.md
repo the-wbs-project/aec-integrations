@@ -5674,10 +5674,14 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
   per-view `EXISTS` on `(page_view_id, classifier_version)` it replaced probed every view in the
   window (419,388 rows read per run on production). Neither added an index.
 - The admin Insights Performance read, `GET /api/admin/vendors/:id/performance` and its
-  `/products` and `/pairs` pages (AECI-940, `apps/api/src/lib/vendor-performance.ts`). It filters
-  only, through `automationClassFilterForWindow` over the window and its previous period: one
-  seek of `page_view_classifications_view_version_idx` per counted candidate row, on that row's
-  day's latest version. It returns no class count. It added no index.
+  `/products`, `/pairs` and `/export` reads (AECI-940, `apps/api/src/lib/vendor-performance.ts`).
+  It filters only, through `automationClassFilterForWindow` over the window and its previous
+  period: one seek of `page_view_classifications_view_version_idx` per counted candidate row, on
+  that row's day's latest version. It returns no class count. It added no index.
+- The operator-only composition, `GET /api/admin/vendors/:id/performance/composition` (AECI-940,
+  PENDING RULING 2026-12-15, `apps/api/src/lib/vendor-performance-composition.ts`). It reads each
+  human candidate row's class on its day's latest version, one seek of the same index per row,
+  and returns class counts to the operator only. It added no index.
 
 `GET /api/admin/traffic/breakdown` does not read it. The home's "Most viewed" row is the one public
 surface the table shapes, under D19(g)'s 2026-11-03 amendment. It shows product names only, never a

@@ -132,6 +132,83 @@ export const WINDOW_PRESET_DAYS = [1, 7, 30, 90] as const;
 /** At most this many suggestions (§5.2 item 6). */
 export const MAX_SUGGESTIONS = 3;
 
+// ─── Suggestions ("Worth a look", §5.2 item 6) ───────────────────────────────
+//
+// The three rules §5.2 item 6 lists, and nothing else: an unconfirmed claim on a viewed
+// pair, a missing docs URL on a clicked mechanism, an empty rich field on a viewed
+// product. The spec names the rules but no number for any of them, so every threshold
+// below is a default. A suggestion fires when its figure is AT LEAST the threshold.
+
+/**
+ * `unconfirmed_flows`: a pair needs at least this many counted views in the window,
+ * and at least one claim the vendor has not answered.
+ *
+ * PENDING RULING 2026-12-15: §5.2 item 6 says "a viewed pair" and gives no number. 5
+ * matches the small-group floor, so a suggestion never rests on one or two visits.
+ */
+export const SUGGEST_MIN_PAIR_VIEWS = 5;
+
+/**
+ * `missing_docs_link`: a mechanism needs at least this many delivered outbound clicks
+ * in the window, once clicks are collected.
+ *
+ * PENDING RULING 2026-12-15: §5.2 item 6 says "a clicked mechanism" and gives no number.
+ */
+export const SUGGEST_MIN_MECHANISM_CLICKS = 1;
+
+/**
+ * `missing_docs_link` while outbound clicks are `not_collected`: the pair's counted
+ * views stand in for clicks, and need at least this many in the window.
+ *
+ * PENDING RULING 2026-12-15: the spec's trigger is a click, which no D1 source holds
+ * yet (§2.1, ADR 0024). Without a stand-in the rule could never fire. Set this to
+ * `Infinity` to keep the rule silent until clicks exist.
+ */
+export const SUGGEST_MIN_MECHANISM_VIEWS = 5;
+
+/**
+ * `empty_usefulness`: a product needs at least this many counted views of its own page
+ * in the window, and an empty "How teams use it" field.
+ *
+ * PENDING RULING 2026-12-15: §5.2 item 6 says "a viewed product" and gives no number.
+ */
+export const SUGGEST_MIN_PRODUCT_VIEWS = 5;
+
+/**
+ * The order suggestions are picked in: one of each kind in this order, then a second of
+ * each, until {@link MAX_SUGGESTIONS}. Within a kind, the largest figure first.
+ *
+ * PENDING RULING 2026-12-15: the spec caps the list at three and says nothing about
+ * which three. One of each kind first keeps one busy pair from filling the list.
+ */
+export const SUGGESTION_KIND_ORDER = [
+  'unconfirmed_flows',
+  'missing_docs_link',
+  'empty_usefulness',
+] as const;
+export type SuggestionKind = (typeof SUGGESTION_KIND_ORDER)[number];
+
+// ─── Composition (operator only) ─────────────────────────────────────────────
+
+/**
+ * The operator-only composition panel's exclusion reasons, in the order a row is tested
+ * (`GET .../performance/composition`). Every human row of the vendor's pages in the
+ * window takes exactly one: the first test it fails, or `counted` when it passes all
+ * four. The tests are the §2.3 rule 1 predicates, in the reader's order.
+ *
+ * PENDING RULING 2026-12-15: the whole composition panel is a proposal Chris has not
+ * ruled on. It is self-contained: the route, the schema, this list and
+ * `lib/vendor-performance-composition.ts` come out together.
+ */
+export const COMPOSITION_REASONS = [
+  'counted',
+  'internal',
+  'owner_visit',
+  'identified_automation',
+  'suspected_automation',
+] as const;
+export type CompositionReason = (typeof COMPOSITION_REASONS)[number];
+
 /**
  * The crawl display groups, in page order (§1.1 amendment point 5). A crawler counts
  * in a named group only if the read-time allow-list names its stored `bot_name`

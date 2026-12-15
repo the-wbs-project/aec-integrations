@@ -5,6 +5,9 @@
  *   GET /api/admin/vendors/:id/performance           the report, first rows of each table
  *   GET /api/admin/vendors/:id/performance/products  one page of the Products table
  *   GET /api/admin/vendors/:id/performance/pairs     one page of the Integrations table
+ *   GET /api/admin/vendors/:id/performance/export    the report as CSV (§4.2)
+ *   GET /api/admin/vendors/:id/performance/composition  operator only, what the counted
+ *                                                    views are made of (PENDING RULING)
  *
  * `requireAdmin()` only (registered in `index.ts`). No `analytics.view` check: the
  * operator checks the data whatever plan the vendor holds. Reads: no audit row, never
@@ -17,6 +20,8 @@
 import {
   ApiErrorCode,
   PerformancePairsPageSchema,
+  VendorPerformanceCompositionResponseSchema,
+  VendorPerformanceExportQuerySchema,
   PerformanceProductsPageSchema,
   VendorPerformancePairsQuerySchema,
   VendorPerformanceProductsQuerySchema,
@@ -36,6 +41,8 @@ import {
   readVendorPerformancePairs,
   readVendorPerformanceProducts,
 } from '../lib/vendor-performance';
+import { readVendorPerformanceComposition } from '../lib/vendor-performance-composition';
+import { exportVendorPerformanceCsv } from '../lib/vendor-performance-export';
 
 type AdminContext = Context<{ Bindings: Env; Variables: AuthzVariables }>;
 
@@ -112,6 +119,61 @@ export function createAdminVendorPerformancePairsHandler(
       now: clock(),
     });
     validateResponseInDev(c.env, () => PerformancePairsPageSchema.parse(body));
+    return json(body);
+  };
+}
+
+/**
+ * `GET /api/admin/vendors/:id/performance/export`: the report as CSV, from the same read
+ * as the summary (`lib/vendor-performance-export.ts`). Operator floor mode: exact counts
+ * with the floor markers, the totals and the "What is in Other" rows (§4.2, amended
+ * 2026-12-15). `no-store`, like every API read: the file holds one vendor's figures.
+ */
+export function createAdminVendorPerformanceExportHandler(
+  dbFor: DbFactory = getDb,
+  deps: AdminVendorPerformanceDeps = {},
+): (c: AdminContext) => Promise<Response> {
+  const clock = deps.now ?? (() => new Date());
+  return async (c) => {
+    const vendorId = vendorIdOf(c);
+    const query = VendorPerformanceExportQuerySchema.parse(searchParams(c));
+    const { db } = dbFor(c.env);
+    const { filename, csv, report } = await exportVendorPerformanceCsv(db, {
+      vendorId,
+      mode: 'operator',
+      query,
+      now: clock(),
+    });
+    validateResponseInDev(c.env, () => VendorPerformanceResponseSchema.parse(report.body));
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        // `performanceCsvFilename` emits only [a-z0-9.-], so no quoting is needed inside.
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  };
+}
+
+/**
+ * `GET /api/admin/vendors/:id/performance/composition`. Operator only, and PENDING
+ * RULING 2026-12-15: a proposal Chris has not ruled on, removable with its module
+ * (`lib/vendor-performance-composition.ts`). There is no vendor twin.
+ */
+export function createAdminVendorPerformanceCompositionHandler(
+  dbFor: DbFactory = getDb,
+  deps: AdminVendorPerformanceDeps = {},
+): (c: AdminContext) => Promise<Response> {
+  const clock = deps.now ?? (() => new Date());
+  return async (c) => {
+    const vendorId = vendorIdOf(c);
+    const query = VendorPerformanceQuerySchema.parse(searchParams(c));
+    const { db } = dbFor(c.env);
+    const body = await readVendorPerformanceComposition(db, { vendorId, query, now: clock() });
+    validateResponseInDev(c.env, () => VendorPerformanceCompositionResponseSchema.parse(body));
     return json(body);
   };
 }

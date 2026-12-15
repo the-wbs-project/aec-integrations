@@ -21,8 +21,9 @@
  * `GET /api/admin/vendors/:id/billing`, by AECI-1373 with
  * `GET /api/admin/license-release-requests`, by AECI-653 with
  * `GET /api/admin/audit`, by AECI-1638 with `GET /api/admin/litigation-holds`, and by
- * AECI-818 with the two `/api/admin/seo` reads, and by AECI-940 with the three
- * `/api/admin/vendors/:id/performance` reads.
+ * AECI-818 with the two `/api/admin/seo` reads, and by AECI-940 with the five
+ * `/api/admin/vendors/:id/performance` reads (the summary, two table pages, the CSV
+ * export and the operator-only composition).
  * Every read endpoint the epic adds belongs in {@link ROUTES} — that is the point
  * of the file.
  *
@@ -86,6 +87,8 @@ import {
 import { createAdminVendorAcceptancesHandler } from './admin-vendor-acceptances';
 import { createAdminVendorBillingHandler } from './admin-vendors-billing';
 import {
+  createAdminVendorPerformanceCompositionHandler,
+  createAdminVendorPerformanceExportHandler,
   createAdminVendorPerformanceHandler,
   createAdminVendorPerformancePairsHandler,
   createAdminVendorPerformanceProductsHandler,
@@ -183,6 +186,14 @@ const ROUTES = [
   {
     name: 'GET /api/admin/vendors/:id/performance/pairs',
     url: `/api/admin/vendors/${VENDOR}/performance/pairs`,
+  },
+  {
+    name: 'GET /api/admin/vendors/:id/performance/export',
+    url: `/api/admin/vendors/${VENDOR}/performance/export`,
+  },
+  {
+    name: 'GET /api/admin/vendors/:id/performance/composition',
+    url: `/api/admin/vendors/${VENDOR}/performance/composition`,
   },
   // AECI-1373 — the early-unassign queue on /admin/requests.
   {
@@ -385,6 +396,16 @@ function makeApp() {
     '/api/admin/vendors/:id/performance/pairs',
     requireAdmin(guard),
     createAdminVendorPerformancePairsHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/vendors/:id/performance/export',
+    requireAdmin(guard),
+    createAdminVendorPerformanceExportHandler(t.factory, clock),
+  );
+  app.get(
+    '/api/admin/vendors/:id/performance/composition',
+    requireAdmin(guard),
+    createAdminVendorPerformanceCompositionHandler(t.factory, clock),
   );
   app.get(
     '/api/admin/license-release-requests',

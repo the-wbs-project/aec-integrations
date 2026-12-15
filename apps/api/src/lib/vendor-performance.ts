@@ -48,7 +48,14 @@
  * Small reads beside them: the vendor row, its owned products, the classification
  * ledger (one row per day and version), the degraded-day set from `metrics_daily`, the
  * oldest and newest `page_views` instants (two index ends), and for the Integrations
- * table the live catalog edges of the owned products.
+ * table the live catalog edges of the owned products. The summary adds the
+ * suggestions' catalog reads (`vendor-performance-suggestions.ts`), which run only when
+ * a pair or a product passes a suggestion threshold.
+ *
+ * Siblings built on this module: the CSV export (`vendor-performance-export.ts`,
+ * through {@link readPerformanceReport}, so the file and the page read the same
+ * numbers) and the operator-only composition (`vendor-performance-composition.ts`,
+ * PENDING RULING 2026-12-15).
  *
  * **Row-read arithmetic.** Let V be the vendor's `page_views` rows over the window and
  * the previous window together (views and crawls), and H the human part of them. Each
@@ -135,6 +142,7 @@ import { ApiError, notFoundError } from '../errors';
 import { note, readDegradedArrivalDays, shiftDay, type UtcWindow } from './admin-analytics';
 import { automationClassFilterForWindow, daysInWindow } from './admin-classification';
 import { crawlDisplayGroupOf } from './crawl-display-groups';
+import { readSuggestions } from './vendor-performance-suggestions';
 import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -246,7 +254,7 @@ export function resolvePerformanceWindow(
   };
 }
 
-function toWire(w: PerformanceWindowRange): PerformanceWindow {
+export function toWire(w: PerformanceWindowRange): PerformanceWindow {
   return {
     from: w.from,
     to: w.to,
@@ -281,8 +289,10 @@ function byName(a: { id: string; name: string }, b: { id: string; name: string }
 }
 
 /** What a request reads: the vendor, its owned products, and the picked product. */
-interface PerformanceScopeRead {
+export interface PerformanceScopeRead {
   vendorId: string;
+  /** `vendors.slug`: the vendor portal's URL segment and the CSV file name. */
+  vendorSlug: string;
   claimedAt: string | null;
   owned: PerformanceProductRef[];
   ownedIds: Set<string>;
@@ -291,13 +301,18 @@ interface PerformanceScopeRead {
   scopeIds: string[];
 }
 
-async function readScope(
+export async function readScope(
   db: Db,
   vendorId: string,
   productId: string | undefined,
 ): Promise<PerformanceScopeRead> {
   const vendor = await db
-    .select({ id: vendors.id, ownedAt: vendors.ownedAt, claimEndedAt: vendors.claimEndedAt })
+    .select({
+      id: vendors.id,
+      slug: vendors.slug,
+      ownedAt: vendors.ownedAt,
+      claimEndedAt: vendors.claimEndedAt,
+    })
     .from(vendors)
     .where(eq(vendors.id, vendorId))
     .get();
@@ -312,6 +327,7 @@ async function readScope(
   }
   return {
     vendorId,
+    vendorSlug: vendor.slug,
     // Claimed means `owned_at` set and the claim not ended (`lib/claimed-vendors.ts`).
     claimedAt: vendor.ownedAt && !vendor.claimEndedAt ? vendor.ownedAt.slice(0, 10) : null,
     owned,
@@ -369,9 +385,9 @@ export function vendorEntityRows(scope: {
 }
 
 /** The join condition of a walk: the outer `page_views` row is the entity row. */
-const entityRowsJoin = sql`"page_views"."id" = "e"."id"`;
+export const entityRowsJoin = sql`"page_views"."id" = "e"."id"`;
 
-const VIEW_DAY = sql<string>`substr("page_views"."created_at", 1, 10)`;
+export const VIEW_DAY = sql<string>`substr("page_views"."created_at", 1, 10)`;
 
 // ─── Walk 1: views ────────────────────────────────────────────────────────────
 
@@ -999,13 +1015,13 @@ const pairIsZero = (r: PerformancePairRow) => r.views === 0;
 
 // ─── Shared reads ─────────────────────────────────────────────────────────────
 
-interface Measurement {
+export interface Measurement {
   startedAt: string;
   lastRefreshedAt: string;
 }
 
 /** The oldest and newest `page_views` instants: one row off each end of an index. */
-async function readMeasurement(db: Db, now: Date): Promise<Measurement> {
+export async function readMeasurement(db: Db, now: Date): Promise<Measurement> {
   const row = await db
     .select({
       first: sql<string | null>`(select min("created_at") from "page_views")`,
@@ -1026,7 +1042,7 @@ async function readMeasurement(db: Db, now: Date): Promise<Measurement> {
  * `before_measurement`. A previous period is compared only when every one of its days
  * is on or after it: a count over half a period read as a fall.
  */
-function measuredFromOf(m: Measurement, w: PerformanceWindowRange): string {
+export function measuredFromOf(m: Measurement, w: PerformanceWindowRange): string {
   return m.startedAt > w.retentionFloor ? m.startedAt : w.retentionFloor;
 }
 
@@ -1084,11 +1100,33 @@ function count(c: WindowCounts, previousMeasured: boolean): PerformanceCount {
 
 // ─── The summary ──────────────────────────────────────────────────────────────
 
+/**
+ * The whole report: the summary payload, and every row of both tables in the summary's
+ * order. The summary endpoint sends `body`. The CSV export writes `body` and the full
+ * tables, so the file and the page read the same numbers from the same read.
+ */
+export interface PerformanceReport {
+  body: VendorPerformanceResponse;
+  /** Every Products row, rows with no activity included, by views high to low. */
+  productRows: PerformanceProductRow[];
+  /** Every Integrations row, rows with no activity included, by views high to low. */
+  pairRows: PerformancePairRow[];
+  scope: PerformanceScopeRead;
+}
+
 /** `GET .../performance`: the whole report, with the first rows of each table. */
 export async function readVendorPerformance(
   db: Db,
   input: PerformanceReadInput<PerformanceWindowQuery>,
 ): Promise<VendorPerformanceResponse> {
+  return (await readPerformanceReport(db, input)).body;
+}
+
+/** The one read behind the summary and the CSV export ({@link PerformanceReport}). */
+export async function readPerformanceReport(
+  db: Db,
+  input: PerformanceReadInput<PerformanceWindowQuery>,
+): Promise<PerformanceReport> {
   const { mode, now } = input;
   const w = resolvePerformanceWindow(input.query, now);
   const scope = await readScope(db, input.vendorId, input.query.product);
@@ -1153,19 +1191,38 @@ export async function readVendorPerformance(
   for (const v of crawls?.pairs.values() ?? []) [v.a, v.b].forEach((id) => pairIds.add(id));
   const refs = await productRefs(db, [...pairIds]);
   const first = { offset: 0, limit: TABLE_FIRST_ROWS, zero: 'exclude' as const };
-  const productsPage = pageOf(
-    sortProducts(buildProductRows(scope, views, previousMeasured), DEFAULT_TABLE_SORT, 'desc'),
-    productIsZero,
-    first,
+  const productRows = sortProducts(
+    buildProductRows(scope, views, previousMeasured),
+    DEFAULT_TABLE_SORT,
+    'desc',
   );
-  const pairsPage = pageOf(
-    sortPairs(
-      buildPairRows(scope, { views, crawls, catalog, refs, previousMeasured }),
-      DEFAULT_TABLE_SORT,
-      'desc',
-    ),
-    pairIsZero,
-    first,
+  const pairRows = sortPairs(
+    buildPairRows(scope, { views, crawls, catalog, refs, previousMeasured }),
+    DEFAULT_TABLE_SORT,
+    'desc',
+  );
+  const productsPage = pageOf(productRows, productIsZero, first);
+  const pairsPage = pageOf(pairRows, pairIsZero, first);
+
+  // "Worth a look" (§5.2 item 6). Its own reads, so a failure costs only this section.
+  const currentPairViews = new Map<string, { a: string; b: string; views: number }>();
+  for (const [key, v] of views.pairViews) {
+    if (v.cur > 0) currentPairViews.set(key, { a: v.a, b: v.b, views: v.cur });
+  }
+  const currentProductViews = new Map<string, number>();
+  for (const [id, v] of views.productViews) if (v.cur > 0) currentProductViews.set(id, v.cur);
+  const suggestions = await section('suggestions', () =>
+    readSuggestions(db, {
+      vendorId: scope.vendorId,
+      vendorSlug: scope.vendorSlug,
+      owned: scope.owned,
+      scopeIds: scope.scopeIds,
+      picked: scope.picked,
+      refs,
+      pairViews: currentPairViews,
+      productViews: currentProductViews,
+      pairClicks: null,
+    }),
   );
 
   // Breakdowns.
@@ -1197,6 +1254,7 @@ export async function readVendorPerformance(
     degraded,
     crawlsFailed: crawls === null,
     breakdownsFailed: breakdownRows === null,
+    suggestionsFailed: suggestions === null,
     sources,
     countries,
   });
@@ -1234,15 +1292,14 @@ export async function readVendorPerformance(
     sources,
     countries,
     search: readSearchBlock(),
-    // A later PR builds them (AECI-940 sub-issue 7).
-    suggestions: [],
+    suggestions: suggestions ?? [],
     notes,
   };
   // Operator mode only: the vendor payload has no such key at all (§1.1 point 7).
   if (mode === 'operator') {
     body.other_crawlers = crawls ? otherCrawlers(crawls) : { unavailable: 'failed' };
   }
-  return body;
+  return { body, productRows, pairRows, scope };
 }
 
 // ─── Notes (§4.4) ─────────────────────────────────────────────────────────────
@@ -1256,6 +1313,7 @@ interface NoteFacts {
   degraded: ReadonlySet<string>;
   crawlsFailed: boolean;
   breakdownsFailed: boolean;
+  suggestionsFailed: boolean;
   sources: FlooredBreakdown;
   countries: FlooredBreakdown;
 }
@@ -1357,6 +1415,7 @@ function buildNotes(f: NoteFacts): VendorNote[] {
   for (const [failed, section] of [
     [f.crawlsFailed, 'crawls'],
     [f.breakdownsFailed, 'breakdowns'],
+    [f.suggestionsFailed, 'suggestions'],
   ] as const) {
     if (failed) {
       notes.push(
