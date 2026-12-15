@@ -4,7 +4,7 @@
  * `vendor-legal-acceptance.registration.spec.ts` pins the guard order and the write block.
  *
  * A version is put in force by a `legal_versions` row whose effective moment has passed:
- * every version in code is a draft today, so that is the only way one can be.
+ * this file pins the pre-launch maps, where every version is a draft, so that is the only way.
  */
 import {
   AcceptLegalVersionResponseSchema,
@@ -46,11 +46,10 @@ import {
 
 // AECI-2479: the build carries the six first in-force versions as upcoming. These cases use
 // their own fixture versions, so the shared upcoming maps are emptied here.
+// AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`).
 vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
-  LEGAL_AGREEMENT_UPCOMING_VERSIONS: {},
-  LEGAL_POLICY_UPCOMING_VERSIONS: {},
-  LEGAL_READER_UPCOMING_VERSIONS: {},
+  ...(await import('../test/pre-launch-legal-maps')).PRE_LAUNCH_LEGAL_MAPS,
 }));
 
 vi.mock('../posthog', () => ({

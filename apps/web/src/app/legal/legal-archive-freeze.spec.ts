@@ -35,6 +35,11 @@ const ARCHIVE_SHA256: Readonly<Record<string, string>> = {
   'privacy@1.0': 'aa23bb1ef721af726d1c35bf2cd4890cf25487550774c26f54d6412b3b5d8d93',
   'listing-accuracy@1.0': '3f74f4f13166d5b607c130d967b5131fa8ecca6fb7c770b8fbdbdad179f84c54',
   'review-guidelines@1.0': '67c3d2b7f6e5d0330ebcd10f0e8a2473374962bbe1b364c2c132b4677b701fa6',
+  // AECI-2479: the last drafts, archived on December 16, 2026.
+  'terms@1.1': 'f077caecbfe6d55551100044fd7c92b269be33b8731257151dcddeeb5549148f',
+  'privacy@1.1': 'd4313a373479aedecba6364f07d3906775825604a7501fc2e22f7f4f6f10a37e',
+  'listing-accuracy@1.1': 'a5558661b95709b0a8f1bf81a842a74e46e5a191c5861cbe0579c049e891d6c2',
+  'review-guidelines@1.1': '5d71a2c16c95e55288129e41ab98f748ec71cce46708bad3433a6bc800d8bf6f',
 };
 
 /** A git conflict: a line opening with seven `<` closed by a later one with seven `>`. */

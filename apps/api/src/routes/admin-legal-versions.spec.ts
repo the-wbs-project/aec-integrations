@@ -66,6 +66,12 @@ import {
   LEGAL_VERSION_PUBLISHED_ACTION,
 } from './admin-legal-versions';
 
+// AECI-2479: written for the pre-launch maps (`test/pre-launch-legal-maps.ts`).
+vi.mock('@aeci/shared/api/agreements', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aeci/shared/api/agreements')>()),
+  ...(await import('../test/pre-launch-legal-maps')).PRE_LAUNCH_LEGAL_MAPS,
+}));
+
 vi.mock('../posthog', () => ({
   logToPosthog: vi.fn(),
   logBatchToPosthog: vi.fn(),
