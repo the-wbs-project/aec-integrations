@@ -166,6 +166,12 @@ test.describe('/products — product index (AECI-58)', () => {
         box.scrollWidth,
         `the table must fit its box at ${width}px (scrollWidth ${box.scrollWidth}px, clientWidth ${box.clientWidth}px)`,
       ).toBeLessThanOrEqual(box.clientWidth);
+      // Nor does a name cell's content spill out of its cell: a long vendor name
+      // truncates inside it instead of running under the count column.
+      const spilled = await table
+        .locator('tr[aec-product-card] td:first-child')
+        .evaluateAll((cells) => cells.filter((td) => td.scrollWidth > td.clientWidth).length);
+      expect(spilled, `name cells wider than their column at ${width}px`).toBe(0);
     });
   }
 

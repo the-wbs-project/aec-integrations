@@ -106,10 +106,11 @@ export type ProductRow = Pick<
             <!-- Text secondary at 13px (mock-up 10), which holds AA on the white
                  row and on the muted hover fill alike. A 24px line box, like the
                  name link above it, so the two stacked targets each meet the
-                 24px minimum (WCAG 2.5.8). -->
+                 24px minimum (WCAG 2.5.8). \`max-w-full\` lets \`truncate\` cut a long
+                 vendor name at the cell edge (AECI-2517). -->
             <a
               [routerLink]="['/vendors', v.slug]"
-              class="min-h-6 w-fit truncate rounded-mark text-t-13 leading-6 font-normal text-(--text-secondary) transition-colors hover:text-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary) md:hidden"
+              class="min-h-6 w-fit max-w-full truncate rounded-mark text-t-13 leading-6 font-normal text-(--text-secondary) transition-colors hover:text-(--accent-primary) focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--accent-primary) md:hidden"
               >{{ v.name }}</a
             >
           }
@@ -120,10 +121,12 @@ export type ProductRow = Pick<
           }
         </span>
       </span>
-      <!-- AECI-2219: the reader's My stack matches, under the name. Post-hydration only. -->
+      <!-- AECI-2219: the reader's My stack matches, under the name. Post-hydration only.
+           AECI-2517: below md the list drops its indent, so an agreement chip fits the
+           name column at 320px. -->
       @if (stackMatches(); as matches) {
         <aec-stack-match-list
-          class="mt-2 ps-11 font-normal"
+          class="mt-2 ps-11 font-normal max-md:ps-0"
           [matches]="matches"
           [scope]="stackScope()"
         />
