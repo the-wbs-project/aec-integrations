@@ -153,7 +153,7 @@ export class PerformanceDefinitions {
       {
         key: 'floor',
         term: $localize`:@@performance.def.floor.term:Small groups`,
-        text: $localize`:@@performance.def.floor:A source or country with fewer than ${SMALL_GROUP_FLOOR}:FLOOR: arrivals shows as "fewer than ${SMALL_GROUP_FLOOR}:FLOOR:", here and in the CSV. These tables have no total row, because a total would reveal those cells.`,
+        text: $localize`:@@performance.def.floorHidden:A source or country with fewer than ${SMALL_GROUP_FLOOR}:FLOOR: visits shows as "Hidden for privacy", here and in the CSV. So do a few cells beside it, so that a small one cannot be worked out from the rest. These tables have no total row, because a total would reveal those cells.`,
       },
       {
         key: 'dates',

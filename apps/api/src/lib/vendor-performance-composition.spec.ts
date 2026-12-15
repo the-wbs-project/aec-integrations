@@ -181,6 +181,33 @@ describe('composition', () => {
     expect(c.reasons.find((r) => r.reason === 'counted')!.rows).toBe(views);
   });
 
+  it('says which days its unclassified-days note counts, apart from the calendar days', async () => {
+    const clean = { userAgentHash: 'visitor', cfAsn: 64500 };
+    const human = await w.view(IN, { productId: P1, ...clean });
+    classify(t, human, 'browser_with_human_evidence', VERSION);
+    await w.views(2, OPEN_DAY, { productId: P2, ...clean });
+    const c = await composition();
+    // The body counts calendar days: one classified, the rest not.
+    expect(c.classified_days).toBe(1);
+    expect(c.unclassified_days).toBe(c.window.days - 1);
+    // The note counts days with counted views: two had views, one of them unclassified.
+    const n = c.notes.find((x) => x.code === 'days_unclassified');
+    expect(n?.params).toEqual({ days: 1, days_with_views: 2 });
+    expect(n?.message).toMatch(/^1 of the 2 days with counted views /);
+  });
+
+  it('keeps the note and the body apart when no day is classified', async () => {
+    const clean = { userAgentHash: 'visitor', cfAsn: 64500 };
+    await w.view(IN, { productId: P1, ...clean });
+    await w.view(OPEN_DAY, { productId: P1, ...clean });
+    const c = await composition();
+    expect(c.classified_days).toBe(0);
+    expect(c.unclassified_days).toBe(c.window.days);
+    const n = c.notes.find((x) => x.code === 'days_unclassified');
+    expect(n?.params).toEqual({ days: 2, days_with_views: 2 });
+    expect(n?.message).toMatch(/^2 of the 2 days with counted views /);
+  });
+
   it('narrows to a picked product like the summary', async () => {
     const clean = { userAgentHash: 'visitor', cfAsn: 64500 };
     await w.views(3, IN, { productId: P1, ...clean });

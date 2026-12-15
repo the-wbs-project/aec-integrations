@@ -4320,7 +4320,7 @@ operator.
 | Code | Severity | When |
 |---|---|---|
 | `classification_is_heuristic` | `info` | Unconditional |
-| `days_unclassified` | `info` | Gated. `params.days` days of the window or its previous period have counted views and no stored classes |
+| `days_unclassified` | `info` | Gated. `params.days` days of the window or its previous period have counted views and no stored classes. `params.days_with_views` is the days with counted views they are a share of. The composition read sends the same pair for the current window only (AECI-941) |
 | `classification_version_seam` | `info` | Gated. Params as on the admin code. The seam is read over the window and its previous period together, because the page compares them |
 | `series_spans_degraded_days` | `warn` | Gated. `params.degraded_days` |
 | `search_console_not_connected` | `info` | Gated. One per engine, `params.engine`. Always emitted today |

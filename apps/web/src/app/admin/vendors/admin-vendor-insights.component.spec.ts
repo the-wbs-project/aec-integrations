@@ -140,10 +140,29 @@ describe('AdminVendorInsights', () => {
     await settle(fixture);
     const failed = el.querySelector('[data-perf-failed="report"]');
     expect(failed).not.toBeNull();
+    // A server failure is not a session problem, so the page does not say it is.
+    expect(failed!.querySelector('p')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'The report did not load.',
+    );
     failed!.querySelector<HTMLButtonElement>('button')!.click();
     await settle(fixture);
     http.expectOne((r) => r.url.startsWith(BASE));
   });
+
+  for (const status of [401, 403]) {
+    it(`names the session only when the read is refused with ${status}`, async () => {
+      const { el, http, fixture } = await mount({ tab: 'insights' });
+      http
+        .expectOne((r) => r.url.startsWith(BASE))
+        .flush({ error: 'no' }, { status, statusText: 'Refused' });
+      await settle(fixture);
+      const failed = el.querySelector('[data-perf-failed="report"]');
+      expect(failed!.querySelector('p')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        'The report did not load. Your session may have expired.',
+      );
+      expect(failed!.querySelector('button')?.textContent?.trim()).toBe('Try again');
+    });
+  }
 
   it('forwards the report announcements to the vendor page', async () => {
     const { announced, http, fixture } = await mount({ tab: 'insights' });
@@ -199,6 +218,12 @@ const COMPOSITION = {
       severity: 'info',
       message: 'Automation classes are a heuristic judgement about requests, not a verdict.',
     },
+    {
+      code: 'days_unclassified',
+      severity: 'info',
+      message: 'UNTRANSLATED OPERATOR MESSAGE',
+      params: { days: 1, days_with_views: 2 },
+    },
   ],
 };
 
@@ -223,6 +248,11 @@ describe('AdminVendorInsights composition panel (PENDING RULING 2026-12-15)', ()
     expect(panel!.querySelector('[data-composition-candidates]')?.textContent).toContain('10');
     expect(panel!.querySelector('[data-class="unclassified_day"]')?.textContent).toContain('2');
     expect(panel!.querySelector('[data-composition-days]')?.textContent).toContain('tc-1');
+    // The notes render through the console's one note renderer, localized from the code.
+    expect(panel!.querySelector('aec-admin-notes')?.textContent).toContain(
+      '1 of the 2 days with counted views',
+    );
+    expect(panel!.textContent).not.toContain('UNTRANSLATED OPERATOR MESSAGE');
   });
 
   it('shows a retry when the composition fails, and reads again', async () => {

@@ -44,6 +44,7 @@ import {
   SUGGEST_MIN_MECHANISM_VIEWS,
   SUGGEST_MIN_PAIR_VIEWS,
   SUGGEST_MIN_PRODUCT_VIEWS,
+  SUGGESTION_HREFS,
   SUGGESTION_KIND_ORDER,
   canonicalPairIds,
   pairDisplayNames,
@@ -282,9 +283,6 @@ function pairName(a: PerformanceProductRef, b: PerformanceProductRef): string {
   return pairDisplayNames(a.name, b.name, compareText).join(' ');
 }
 
-const integrationsHref = (vendorSlug: string, product: PerformanceProductRef) =>
-  `/vendor/${vendorSlug}/products/${product.slug}/integrations`;
-
 /**
  * Every candidate the three rules find. Exported for the spec, which checks each rule
  * firing and not firing at its threshold.
@@ -356,7 +354,7 @@ export async function suggestionCandidates(db: Db, inp: SuggestionInputs): Promi
           products: [p.ra, p.rb],
           views: p.views,
           unconfirmed: total,
-          href: `${integrationsHref(inp.vendorSlug, p.own)}/${top.id}`,
+          href: SUGGESTION_HREFS.integration(inp.vendorSlug, p.own.slug, top.id),
         },
       });
     }
@@ -385,8 +383,8 @@ export async function suggestionCandidates(db: Db, inp: SuggestionInputs): Promi
           views: p.views,
           href:
             missing.table === 'integration'
-              ? `${integrationsHref(inp.vendorSlug, p.own)}/${missing.id}`
-              : integrationsHref(inp.vendorSlug, p.own),
+              ? SUGGESTION_HREFS.integration(inp.vendorSlug, p.own.slug, missing.id)
+              : SUGGESTION_HREFS.integrations(inp.vendorSlug, p.own.slug),
         },
       });
     }
@@ -412,7 +410,7 @@ export async function suggestionCandidates(db: Db, inp: SuggestionInputs): Promi
         product,
         views,
         // The "How teams use it" points are edited on the facet tabs (AECI-994).
-        href: `/vendor/${inp.vendorSlug}/products/${product.slug}/audiences`,
+        href: SUGGESTION_HREFS.usefulness(inp.vendorSlug, product.slug),
       },
     });
   }

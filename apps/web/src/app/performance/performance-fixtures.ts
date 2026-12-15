@@ -31,6 +31,7 @@ import { compareText } from '@aeci/shared/text-sort';
 import { addDays, spanDays } from './performance-format';
 import {
   PerformanceNoEntitlementError,
+  PerformanceSessionError,
   type PerformanceQuery,
   type PerformanceSource,
   type PerformanceTableKind,
@@ -754,7 +755,7 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       code: 'series_spans_degraded_days',
       severity: 'warn',
       message: 'Some days were measured with part of the recording down.',
-      params: { degraded_days: degradedDays },
+      params: { degraded_days: degradedDays, requested: win.days * 2 },
     });
   }
   if (world.seam && world.seam.day > win.from && world.seam.day <= win.to) {
@@ -785,7 +786,7 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       severity: 'info',
       message:
         mode === 'operator'
-          ? 'A vendor does not see the marked source and country cells.'
+          ? 'A vendor sees the marked source and country cells as "Hidden for privacy".'
           : 'Some source and country cells are hidden for privacy.',
     });
   }
@@ -1038,6 +1039,8 @@ export const PERFORMANCE_FIXTURE_STATES = [
   'first',
   'small',
   'loading',
+  'failed',
+  'failed-session',
   'partial',
   'degraded',
   'search-on',
@@ -1062,9 +1065,10 @@ export interface PerformanceFixture {
   readonly initialQuery: PerformanceQuery;
   /** The preview opens the first integration row and shows the chart as a table. */
   readonly drill?: boolean;
-  /** `null` for the states with no data: loading and the two no-entitlement states. */
+  /** `null` for the states with no data: loading, the two failed reads and the two
+   *  no-entitlement states. */
   readonly world: FixtureWorld | null;
-  readonly behaviour?: 'loading' | 'noent' | 'noent-connector';
+  readonly behaviour?: 'loading' | 'failed' | 'failed-session' | 'noent' | 'noent-connector';
 }
 
 const DEFAULT_LIKE = (over: Partial<FixtureWorld>): FixtureWorld => ({ ...SMALL_WORLD, ...over });
@@ -1116,6 +1120,24 @@ export function performanceFixture(state: PerformanceFixtureState): PerformanceF
         initialQuery: {},
         world: null,
         behaviour: 'loading',
+      };
+    case 'failed':
+      return {
+        state,
+        label: 'Failed: the report did not load (a server error)',
+        today: '2026-12-10',
+        initialQuery: {},
+        world: null,
+        behaviour: 'failed',
+      };
+    case 'failed-session':
+      return {
+        state,
+        label: 'Failed: the read was refused, the session may have expired',
+        today: '2026-12-10',
+        initialQuery: {},
+        world: null,
+        behaviour: 'failed-session',
       };
     case 'partial':
       return {
@@ -1253,6 +1275,13 @@ export class FixturePerformanceSource implements PerformanceSource {
   summary(query: PerformanceQuery): Promise<VendorPerformanceResponse> {
     const { world, behaviour } = this.fixture;
     if (behaviour === 'loading') return new Promise<never>(() => undefined);
+    if (behaviour === 'failed' || behaviour === 'failed-session') {
+      return this.later(() => {
+        throw behaviour === 'failed-session'
+          ? new PerformanceSessionError()
+          : new Error('The summary read failed');
+      });
+    }
     if (behaviour === 'noent' || behaviour === 'noent-connector') {
       return this.later(() => {
         throw new PerformanceNoEntitlementError(behaviour === 'noent-connector');

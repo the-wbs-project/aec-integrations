@@ -122,8 +122,9 @@ function definitions(mode: FloorMode): [string, string][] {
     [
       'sources_and_countries',
       mode === 'vendor'
-        ? 'A source or country marked hidden counts fewer than 5, or is hidden so that one cannot be worked out from the rest. These tables carry no total.'
-        : 'Exact counts. below_floor marks a cell a vendor sees as hidden because it counts fewer than 5. complementary marks a cell a vendor sees as hidden to protect those.',
+        ? 'A source or country marked hidden shows as "Hidden for privacy" on the page. It counts fewer than 5, or is hidden so that a small one cannot be worked out from the rest. These tables carry no total.'
+        : // PENDING RULING 2026-12-15, with the page's operator marker (performance-floor-wording.ts).
+          'Exact counts. A marked cell is one a vendor sees as "Hidden for privacy", with no count. below_floor marks a cell that counts fewer than 5. complementary marks a cell of 5 or more hidden so that a below_floor cell cannot be worked out.',
     ],
   ];
 }

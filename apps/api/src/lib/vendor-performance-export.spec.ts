@@ -276,7 +276,7 @@ describe('floor modes', () => {
     );
     expect(
       rows.find((r) => r.section === 'definition' && r.measure === 'sources_and_countries')?.label,
-    ).toContain('hidden');
+    ).toContain('"Hidden for privacy"');
   });
 
   it('operator mode: exact counts with the markers, the totals and the Other rows', async () => {
@@ -290,6 +290,13 @@ describe('floor modes', () => {
       ['views', 'FR', '4', 'below_floor'],
       ['total', '', '30', ''],
     ]);
+    // The definition names what a vendor sees on a marked cell, as the page marker does.
+    const def = rows.find(
+      (r) => r.section === 'definition' && r.measure === 'sources_and_countries',
+    )?.label;
+    expect(def).toContain('a vendor sees as "Hidden for privacy"');
+    expect(def).toContain('below_floor');
+    expect(def).toContain('complementary');
     expect(rows.find((r) => r.section === 'other_crawler')).toMatchObject({
       label: 'AhrefsBot',
       value: '1',

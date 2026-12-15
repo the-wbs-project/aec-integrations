@@ -210,13 +210,15 @@ export async function readVendorPerformanceComposition(
       'Ingest names no product or vendor on an in-app navigation, so in-app rows here are integration pages only.',
     ),
   ];
+  // Counts days with counted views, unlike `unclassified_days`, which counts calendar
+  // days. The note says so, so the two are never read as one figure.
   if (totals.unclassified_day > 0) {
     const n = windowDays.filter((d) => !classes.versions.has(d) && perDay.has(d)).length;
     notes.push(
       note(
         'days_unclassified',
-        `${n} day(s) in this window have no stored traffic classes yet, so their views are counted unfiltered.`,
-        { days: n },
+        `${n} of the ${perDay.size} days with counted views in this period have no stored traffic classes yet, so their views are counted unfiltered.`,
+        { days: n, days_with_views: perDay.size },
       ),
     );
   }

@@ -14,7 +14,6 @@ import type {
 import {
   type CrawlDisplayGroup,
   MAX_SUGGESTIONS,
-  SMALL_GROUP_FLOOR,
   SMALL_SAMPLE_VIEWS,
 } from '@aeci/shared/api/vendor-performance-rules';
 
@@ -32,6 +31,7 @@ import {
   PERF_SKELETON,
   PERF_TABLE,
 } from './performance-classes';
+import { performanceFloorWording } from './performance-floor-wording';
 import { formatCount, formatDay, formatInstant } from './performance-format';
 import { PerformanceHeading } from './performance-heading';
 
@@ -45,8 +45,10 @@ interface ShownCell {
   readonly count: string | null;
   /** Vendor only: "Hidden for privacy", the same for a floored and a protecting cell. */
   readonly hiddenText: string | null;
-  /** Operator only: the text marker for what a vendor sees instead. */
+  /** Operator only: the text marker quoting what a vendor sees instead. */
   readonly marker: string | null;
+  /** Operator only: why the vendor does not see it, under the floor or protecting one. */
+  readonly markerReason: string | null;
   readonly bar: number | null;
 }
 
@@ -392,6 +394,20 @@ interface ShownCell {
                             <tr [attr.data-cell]="c.key">
                               <th scope="row" [class]="t.rowHead" class="font-normal">
                                 {{ c.label }}
+                                @if (c.marker) {
+                                  <!-- Operator only: under the name, so the count column
+                                       stays narrow. What the vendor sees, then why. -->
+                                  <span class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <span [class]="mark" class="ms-0" data-floor-marker>{{
+                                      c.marker
+                                    }}</span>
+                                    <span
+                                      class="text-t-12 text-(--text-secondary)"
+                                      data-floor-reason
+                                      >{{ c.markerReason }}</span
+                                    >
+                                  </span>
+                                }
                               </th>
                               <td [class]="t.cell">
                                 @if (c.bar !== null) {
@@ -407,9 +423,6 @@ interface ShownCell {
                                   <span class="text-(--text-secondary)" data-floor>{{
                                     c.hiddenText
                                   }}</span>
-                                }
-                                @if (c.marker) {
-                                  <span [class]="mark" data-floor-marker>{{ c.marker }}</span>
                                 }
                               </td>
                             </tr>
@@ -432,12 +445,9 @@ interface ShownCell {
                     </div>
                     @if (b.withheldFromVendor) {
                       <p [class]="foot" data-perf-operator-only="withheld">
-                        <span [class]="mark" class="ms-0 me-1">{{ markerWithheldText }}</span
+                        <span [class]="mark" class="ms-0 me-1">{{ floor.markerWithheld }}</span
                         >&ngsp;
-                        <span i18n="@@performance.floor.withheldFoot"
-                          >Too few cells could be hidden safely, so the vendor sees this table
-                          withheld.</span
-                        >
+                        <span>{{ floor.withheldFoot }}</span>
                       </p>
                     }
                   }
@@ -453,16 +463,7 @@ interface ShownCell {
             </p>
           }
           @if (mode() === 'operator') {
-            <p [class]="foot" data-perf-operator-only="floor">
-              <span [class]="mark" class="ms-0 me-1">{{ markerText }}</span
-              >&ngsp;
-              <span i18n="@@performance.floor.operatorFoot"
-                >marks a count under 5. "Vendor sees this hidden" marks a cell hidden beside them.
-                The vendor page and its CSV show both as "Hidden for privacy", last, with no count.
-                You see the exact count here, and a total row. The vendor gets no total, because it
-                would reveal those cells.</span
-              >
-            </p>
+            <p [class]="foot" data-perf-operator-only="floor">{{ floor.operatorFoot }}</p>
           }
         </div>
 
@@ -692,9 +693,8 @@ export class PerformanceDiscovery {
   protected readonly barTrack = PERF_BAR_TRACK;
   protected readonly barFill = PERF_BAR_FILL;
 
-  protected readonly markerText = $localize`:@@performance.floor.marker:Vendor sees fewer than ${SMALL_GROUP_FLOOR}:FLOOR:`;
-  private readonly markerHiddenText = $localize`:@@performance.floor.markerHidden:Vendor sees this hidden`;
-  protected readonly markerWithheldText = $localize`:@@performance.floor.markerWithheld:Vendor sees this withheld`;
+  /** The operator's words for hidden cells, one PENDING RULING block. */
+  protected readonly floor = performanceFloorWording();
   protected readonly unnamedBot = $localize`:@@performance.other.unnamed:No crawler name`;
   protected readonly notConnectedText = $localize`:@@performance.search.engineOff:Not connected yet.`;
   protected readonly crawlsLabel = $localize`:@@performance.crawls.label:Crawl counts`;
@@ -835,21 +835,17 @@ export class PerformanceDiscovery {
     const seen = (c: FlooredCell): number | null =>
       c.count === null || (!operator && flagged(c)) ? null : c.count;
     const visibleMax = Math.max(1, ...cells.filter((c) => !flagged(c)).map((c) => seen(c) ?? 0));
-    const hidden = $localize`:@@performance.floor.hiddenCell:Hidden for privacy`;
+    const words = this.floor;
     return cells.map((c) => {
       const count = seen(c);
-      const marker =
-        operator && c.count !== null && flagged(c)
-          ? c.complementary
-            ? this.markerHiddenText
-            : this.markerText
-          : null;
+      const marked = operator && c.count !== null && flagged(c);
       return {
         key: c.key,
         label: this.cellLabel(kind, c.key),
         count: count === null ? null : this.fmt(count),
-        hiddenText: count === null ? hidden : null,
-        marker,
+        hiddenText: count === null ? words.hiddenCell : null,
+        marker: marked ? words.marker : null,
+        markerReason: marked ? (c.complementary ? words.reasonProtects : words.reasonBelow) : null,
         bar: count !== null && !flagged(c) ? (100 * count) / visibleMax : null,
       };
     });
@@ -1024,7 +1020,7 @@ export class PerformanceDiscovery {
         const views = this.fmt(s.views);
         return {
           text: $localize`:@@performance.suggest.usefulness:${s.product.name}:PRODUCT: had ${views}:VIEWS: views. Its "How teams use it" field is empty.`,
-          action: $localize`:@@performance.suggest.usefulnessAction:Edit the product profile`,
+          action: $localize`:@@performance.suggest.usefulnessActionTab:Fill in "How teams use it"`,
         };
       }
     }

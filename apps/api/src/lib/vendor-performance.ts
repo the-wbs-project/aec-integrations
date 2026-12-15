@@ -1403,14 +1403,17 @@ function buildNotes(f: NoteFacts): VendorNote[] {
       ),
     );
   }
-  // Only the days the report counted views on: an empty day needs no class filter.
+  // Only the days the report counted views on: an empty day needs no class filter. The
+  // note names what it counts against, the days with counted views in both periods, so
+  // it is never read as a share of the calendar days (§4.4).
   const unclassified = f.classes.unclassifiedDays.filter((d) => f.views.perDay.has(d));
   if (unclassified.length > 0) {
+    const withViews = f.views.perDay.size;
     notes.push(
       vnote(
         'days_unclassified',
-        `${unclassified.length} day(s) in this window or the previous one have no stored traffic classes yet, so their views are not filtered by class.`,
-        { days: unclassified.length },
+        `${unclassified.length} of the ${withViews} days with counted views in this period and the previous one have no stored traffic classes yet, so their views are not filtered by class.`,
+        { days: unclassified.length, days_with_views: withViews },
       ),
     );
   }
@@ -1449,7 +1452,7 @@ function buildNotes(f: NoteFacts): VendorNote[] {
       vnote(
         'small_group_suppressed',
         f.mode === 'operator'
-          ? 'A vendor does not see the marked source and country cells: some count fewer than 5, and others are hidden beside them.'
+          ? 'A vendor sees the marked source and country cells as "Hidden for privacy": some count fewer than 5, and others are hidden beside them.'
           : 'Some sources and countries are hidden for privacy. A hidden cell may count fewer than 5, or be hidden so that one cannot be worked out from the rest.',
       ),
     );
