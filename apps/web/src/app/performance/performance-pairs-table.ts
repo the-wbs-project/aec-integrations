@@ -495,7 +495,7 @@ export class PerformancePairsTable extends PerformanceTableBase<'pairs'> {
 
   protected readonly coverText = computed(() => {
     const n = this.fmt(this.state.size());
-    return $localize`:@@performance.pairs.cover:Totals, the chart and the CSV always cover all ${n}:COUNT: integrations.`;
+    return $localize`:@@performance.pairs.cover:Search and "Show more" reach all ${n}:COUNT: listed integrations.`;
   });
 
   protected showingText(shown: number, total: number): string {

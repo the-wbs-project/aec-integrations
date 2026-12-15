@@ -274,7 +274,7 @@ import { PerformanceTableBase } from './performance-table-base';
         <p [class]="foot">
           <span i18n="@@performance.products.foot"
             >Select a product to narrow the whole page to it. An integration page counts once for
-            each of your products on it, so this column adds up to more than your total.</span
+            each of your products on it, so the rows do not add up to your total.</span
           >&ngsp;
           @if (large()) {
             {{ coverText() }}
@@ -365,7 +365,7 @@ export class PerformanceProductsTable extends PerformanceTableBase<'products'> {
 
   protected readonly coverText = computed(() => {
     const n = this.fmt(this.state.size());
-    return $localize`:@@performance.products.cover:Totals, the chart and the CSV always cover all ${n}:COUNT: products.`;
+    return $localize`:@@performance.products.cover:Search and "Show more" reach all ${n}:COUNT: listed products.`;
   });
 
   protected showingText(shown: number, total: number): string {

@@ -124,6 +124,11 @@ export class PerformanceDefinitions {
         text: $localize`:@@performance.def.source:The site a visitor's browser said it came from. We cannot check that claim, and a browser can report it wrongly or not at all, so a source is what the browser claimed.`,
       },
       {
+        key: 'unlisted',
+        term: $localize`:@@performance.def.unlisted.term:Rows and totals`,
+        text: $localize`:@@performance.def.unlisted:The tables list only what the public site shows. A product taken off the site has no row. Neither does an integration that was retired or removed, or that touches a product taken off the site. Their views still count in the totals and the chart, so the rows can add up to less.`,
+      },
+      {
         key: 'previous',
         term: $localize`:@@performance.def.previous.term:Previous period`,
         text: $localize`:@@performance.def.previous:The same number of days just before the period shown. Changes are counts, never a percentage.`,
