@@ -357,7 +357,8 @@ To re-send vendors after a rotation, use the production form in `docs/runbooks/c
 
 The weekly `search-ingest` job has a Bing lane. It reads Bing Webmaster Tools (BWT) with an
 API key and writes the `search.bing.www.*` keys to `metrics_daily` (`ADMIN_PANEL_SPEC.md`
-§5.24.10). It needs two things. Each is absent today, so the lane is `skipped` on every tier.
+§5.24.10). It needs two things. On 2026-12-10 Chris confirmed the `BWT_API_KEY` secret is on
+`aeci-api-production`. `BWT_SITE_URL` is still unset, so the lane is `skipped` on every tier.
 
 | Name | Kind | Staging | Demo | Production |
 |---|---|---|---|---|

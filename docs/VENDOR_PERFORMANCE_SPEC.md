@@ -35,7 +35,44 @@
 
 > **Amended 2026-10-13, decision 2.** Ruled 2026-10-13: performance reporting is the Insights plan, a rung above Managed. The public pages no longer promise it to Managed (#960). `analytics.view` leaves `verified` when the rung is built; see docs/ROADMAP.md. Decision 1 is also stale: Stage 2.5 was retired as a stage on 2026-10-14, and the three epics sit in the Insights project.
 
-Defaults taken without objection: report days are **UTC**, labelled on the page; nav label **Performance**; route `/vendor/:vendorSlug/performance`.
+> **Amended 2026-12-10, operator-first build.** Ruled by Chris on 2026-12-10. The page is built first for the operator, and a vendor sees it later, at a step this spec calls **the handoff**.
+>
+> 1. **Operator first.** The page is built first as an **Insights** tab on the admin vendor detail page, `/admin/vendors/:id` (`ADMIN_PANEL_SPEC.md` §5.7). Chris uses it to check the collected data before any vendor sees it.
+> 2. **One component, two mounts.** The admin tab must look exactly like the page a vendor will see. The page is built once as a shared component. The admin tab mounts it first. The vendor route `/vendor/:vendorSlug/performance` mounts the same component at the handoff (§5.1).
+> 3. **One reader, two endpoints.** A new admin read returns the §4.1 payload: `GET /api/admin/vendors/:id/performance` and `.../performance/export`, behind `requireAdmin()` (§4.3). The reader is one module, shared with the vendor endpoint. The vendor endpoint, its gate, the vendor nav entry and the overview Views tile (§5.6) wait until the handoff.
+> 4. **One deliberate difference** (three since 2026-12-15, below). In the referrer-source and country breakdowns, the admin tab shows exact numbers. Every cell a vendor would see as "fewer than 5" carries a marker (§2.4). The vendor view and the vendor CSV keep the floor. Everything else is identical.
+> 5. **My stack totals are out of this build.** The usage totals in `MY_STACK_SPEC.md` §10 (epic AECI-2210) get no slot beyond what §1.3 already says.
+> 6. **Search console does not block.** If per-URL search data (epic AECI-931) is not flowing, the page ships with the search-console block in its "not connected" state (§5.3).
+> 7. **Wait for the handoff.** These ship with the handoff, not with the admin tab: the AECI-942 disclosures (§7), the plan rung, its price and its agreement text, the plans comparison rows (§5.2 docs hook), the help page (§5.6), and the final wording of the "No entitlement" state (§5.3). Nothing reaches a vendor before then, so no disclosure ships with the admin tab. Every "same release as the page" rule in this spec now reads "the release that first shows the page to a vendor".
+> 8. **Wireframes still first.** AECI-939 still comes first and still blocks AECI-941 (§5.4).
+> 9. **Credentials.** Mostly in place. See the dated note in §6.4.
+
+> **Amended 2026-12-15, rulings on the open questions.** Ruled by Chris on 2026-12-15. Each point is a ruling unless it says PROPOSED or OPEN. Point 4 of the 2026-12-10 amendment named one difference between the admin tab and the vendor view. There are now three (point 9 below).
+>
+> 1. **The two tables page from the top 10.** The Products table and the Integrations table (§5.2 items 4 and 5) show the top 10 rows by the active sort, then a "Show 25 more" control. Sort applies to the whole list, on the server. Each table heading shows the full count, as in "10 of 100". A table gets a search box once it has more than 10 rows. Rows with no activity in the period fold into one line, such as "88 products had no views in this period", with a control that shows them. The headline totals, the chart and the CSV always cover every row. This departs from the Same-Behavior Rule's infinite scroll (`DESIGN.md`). The reason: each table sits mid-page with sections below it, and infinite scroll would push those sections out of reach. The departure is recorded in `DESIGN.md`, on the Performance entry under the vendor portal. The contract change is in §4.1.
+> 2. **The product filter is a searchable picker.** Picking a product narrows every section of the page except company profile views. Those show as not applicable while a product is picked (§4.1, §5.2 item 1).
+> 3. **Country breakdown is in.** It sits beside referrer sources (§4.1, §5.2 item 6), under the same §2.4 small-group floor.
+> 4. **No totals beside floored cells in the vendor view.** The referrer-source and country tables carry no total row or total figure in the vendor view or the vendor CSV. A "fewer than 5" cell therefore cannot be worked out by subtraction. The admin view shows exact numbers, marks each cell a vendor would see as "fewer than 5", and may show totals (§2.4).
+> 5. **Named crawlers are chosen on purpose.** Each crawl group names only crawlers picked deliberately. Every other crawler counts under "Other". A crawler leaves Other only by a deliberate ruling, never to fill space. **Search indexing names Google and Bing only (ruled).** The same rule applies to the AI groups. Their named lists are **proposed 2026-12-15, not ruled**, and wait for Chris:
+>    - AI training: GPTBot (OpenAI), ClaudeBot (Anthropic).
+>    - On-demand assistant fetch: ChatGPT-User, Claude-User, Perplexity-User.
+>    - AI search indexing: OAI-SearchBot, Claude-SearchBot, PerplexityBot. Either a fourth named group or Other. Not ruled.
+>    - Preview and social: folded into Other.
+>
+>    The display list is a read-time allow-list in one module. It is separate from the stored `page_views.bot_purpose` (AECI-762), which stays finer-grained. Changing the display list changes no stored row. The §2.3 rule 2 group names and the §3.5 purpose values are not edited here. They are reconciled when the AI lists are ruled.
+> 6. **AhrefsBot and SemrushBot are "Other" (ruled).** They are not search indexing. §2.3 rules 2 and 3 and §3.5 are not edited in this amendment, because another branch owns that text (AECI-762, AECI-2544). The ruling governs where they disagree.
+> 7. **Operator-only "What is in Other" table.** The admin Insights tab lists the crawlers inside Other, with a count for each, so Chris can decide what to name. Vendors never see it. It is not in the vendor payload or the vendor CSV (§4.1).
+> 8. **Suggestions are plain text in the admin tab.** The admin tab shows each suggestion without a link, because the links lead into the vendor's editor, where the operator has no seat. The vendor view keeps the links (§5.2 item 6).
+> 9. **Three ruled differences, and only three.** The admin tab differs from the vendor view in exact numbers in floored cells (point 4 and §2.4), the "What is in Other" table (point 7) and plain-text suggestions (point 8). Everything else is identical.
+> 10. **One chart is allowed in the vendor portal**, for this page only. It shows one metric at a time and has a table alternative (§5.2 item 3). `DESIGN.md` "Data visualization" records the exception.
+> 11. **Anchor site: Shopify admin Analytics.** Shopify admin already anchors the vendor portal (§5.4, `DESIGN.md`).
+> 12. **Names, provisional.** The admin tab is **Insights**. The page heading is **Performance**. In the vendor portal the tab sits after Products. Chris: "fine for now, may change later".
+> 13. **Defaults taken without objection.** The admin tab stays in the Insights project, not Platform. The admin tab shows data for every vendor, whatever plan it holds.
+> 14. **OPEN: the small-numbers threshold.** §5.3 "Small sample" has no number. The wireframe's "under 20 views" is a placeholder, not a ruling.
+> 15. **My stack totals stay out.** Unchanged from the 2026-12-10 amendment, point 5.
+> 16. **Issues.** AECI-2499 holds the handoff (§1.2). AECI-2544 holds the unbuilt half of AECI-762: AI-referred visits and the operator view of AI crawler trends.
+
+Defaults taken without objection: report days are **UTC**, labelled on the page; nav label **Performance**; route `/vendor/:vendorSlug/performance`. The labels are provisional since 2026-12-15 (amendment point 12).
 
 ### 1.2 Issue map & build order
 
@@ -49,6 +86,7 @@ Three epics. Each sub-issue opens with `**Spec section:** §X.Y (docs/VENDOR_PER
 | A | §3.3 | AECI-934 | Vendor self-visit exclusion flag at ingest |
 | A | §3.4 | AECI-935 | Consented pair-page view event + `ANALYTICS.md` catalogue fix |
 | A | §3.5 | AECI-762 (existing, under AECI-788) | Crawler purpose split; related, not re-parented |
+| A | §2.3, §3.5 | AECI-2544 (SEO project) | The unbuilt half of AECI-762: AI-referred visits, the operator view of AI crawler trends, and the doc on reading them. Added 2026-12-15 |
 | **B — Search-console channel** | §6 | **AECI-931** | Per-URL search data for the vendor's pages |
 | B | §6.4 | AECI-949 | Operator: Google service account (shared with AECI-820) + Bing API key; blocks 936 and 938 |
 | B | §6.1 | AECI-936 | Per-URL storage + Google Search Analytics per-page pull (extends AECI-820) |
@@ -56,24 +94,28 @@ Three epics. Each sub-issue opens with `**Spec section:** §X.Y (docs/VENDOR_PER
 | B | §6.3 | AECI-938 | Bing Webmaster Tools pull |
 | **C — The Performance page** | §4, §5, §7 | **AECI-932** | The vendor-facing surface. Blocked by A. |
 | C | §5.4 | AECI-939 | Wireframes via Mobbin (blocks the page build) |
-| C | §4 | AECI-940 | `GET /api/vendor/performance` + caveat codes + CSV export |
-| C | §5 | AECI-941 | The page: route, nav, sections, states, fixtures; rebuilding the overview Views tile, removed 2026-10-13 (§5.6) |
-| C | §7 | AECI-942 | Public disclosures: privacy policy sentence + `/methodology` update |
+| C | §4 | AECI-940 | The shared reader, caveat codes and CSV. Since 2026-12-10 it builds the admin read first: `GET /api/admin/vendors/:id/performance` + `/export` (§4.3). `GET /api/vendor/performance` waits for the handoff |
+| C | §5 | AECI-941 | The page as one shared component: sections, states, fixtures. Since 2026-12-10 it mounts first as the admin Insights tab (§5.1). The vendor route, nav entry and overview Views tile (§5.6) wait for the handoff |
+| C | §7 | AECI-942 | Public disclosures: privacy policy sentence + `/methodology` update. Ships with the handoff, not with the admin tab |
+| C | §1.2, §4.3, §5.1, §5.6 | AECI-2499 | The handoff: vendor endpoint, route, nav, overview tile and plan text. Added 2026-12-15 |
 
-**Build order.**
+**Build order.** Amended 2026-12-10 (§1.1): operator first, then the handoff.
 
 ```
 A: 929 → 933 ∥ 934 ∥ 935      (762 runs on its own epic; C reads its output when present)
 B: 820 (existing) ∥ 949 (operator credentials) → 936 → 937 ∥ 938
-C: 939 (wireframes) → 940 (endpoint) → 941 (page) → 942 (disclosures, same release as 941)
+C: 939 (wireframes) → 940 (shared reader + admin read) → 941 (shared component, admin Insights tab)
+   → handoff (AECI-2499): vendor endpoint + vendor route, nav and Views tile + 942 (disclosures) + plan text, one release
 C is blocked by A. C may ship before B; the search-console section then renders its "not yet connected" state (§5.3).
 ```
+
+**The handoff** is the release that first shows the page to a vendor. It ships together: the vendor endpoint and its `analytics.view` gate (§4.3), the vendor route and nav entry (§5.1), the overview Views tile (§5.6), the AECI-942 disclosures (§7), the plan rung with its price and agreement text, the plans comparison rows (§5.2 docs hook), the help page, and the final "No entitlement" wording (§5.3). **AECI-2499** holds the handoff (filed after 2026-12-10, named here 2026-12-15).
 
 ### 1.3 Explicitly not in this contract
 
 Comparative figures (decision 3), emailed reports (decision 6), enquiries or any outcome layer (§8), on-site listing impressions in browse and search results (§8), per-vendor history beyond the 400-day `page_views` retention (§3.7), and any capability that touches ranking. Since AECI-1228 that older history survives in the permanent R2 archive (ADR 0050), but the page never reads it. It is read ad hoc, by an operator, with DuckDB.
 
-Monthly usage totals drawn from readers' saved software lists will show on this page, behind the same `analytics.view`. Their contract is `docs/MY_STACK_SPEC.md` §10, not this spec.
+Monthly usage totals drawn from readers' saved software lists will show on this page, behind the same `analytics.view`. Their contract is `docs/MY_STACK_SPEC.md` §10, not this spec. They are not part of the operator-first build (2026-12-10, §1.1 amendment point 5).
 
 ---
 
@@ -111,7 +153,13 @@ Rows from 2026-09-07 to 2026-09-12 are degraded (AECI-868) and carry the corresp
 
 ### 2.4 Privacy
 
-Aggregate only. No individual browsing trail, no visitor-attributed search text, no inferred company identity, no contact details, no per-visitor row. The one text this report carries is the search-console **per-URL query aggregate** (§6.1) — Google's and Bing's own already-aggregated top queries for a page, never joined to a visitor, a session, or a `page_views` row. Country and referrer-source breakdowns apply a small-group floor (fewer than 5 rows in a cell renders as "fewer than 5"), and the floor also applies to the CSV export so a filter cannot reconstruct a suppressed cell. The privacy policy sentence in §7.1 ships in the same release as the page.
+Aggregate only. No individual browsing trail, no visitor-attributed search text, no inferred company identity, no contact details, no per-visitor row. The one text this report carries is the search-console **per-URL query aggregate** (§6.1) — Google's and Bing's own already-aggregated top queries for a page, never joined to a visitor, a session, or a `page_views` row. Country and referrer-source breakdowns apply a small-group floor (fewer than 5 rows in a cell renders as "fewer than 5"), and the floor also applies to the CSV export so a filter cannot reconstruct a suppressed cell. The privacy policy sentence in §7.1 ships in the same release that first shows the page to a vendor (the handoff, §1.2).
+
+**The operator view (amended 2026-12-10).** The admin Insights tab (§5.1) does not apply the floor. In the referrer-source and country breakdowns it shows the exact count, and it marks every cell a vendor would see as "fewer than 5". The marker tells the operator what the vendor will not see. The admin CSV carries the exact counts with the same marker. The vendor page and the vendor CSV keep the floor unchanged. The floor is a rule about what reaches a vendor. The operator already reads exact country and source counts through `GET /api/admin/traffic/breakdown` (`ADMIN_PANEL_SPEC.md` §6).
+
+**No totals beside floored cells (amended 2026-12-15, §1.1).** The country breakdown is in scope and takes the same floor as referrer sources. In the vendor view and the vendor CSV, neither table carries a total row or a total figure. With a total, a single "fewer than 5" cell could be recovered by subtracting the other cells from it. The admin view shows exact numbers, marks each cell a vendor would see as "fewer than 5", and may show totals.
+
+**OPEN for AECI-940 (raised 2026-12-15).** A total elsewhere on the vendor page can play the same role. If the rows a breakdown counts add up to a headline figure, such as product views, that figure is a total beside the table. One floored cell is then recoverable by subtraction. AECI-940 states which population each breakdown counts and whether any headline figure equals its sum. If one does, the fix goes to Chris before the handoff. This spec does not pick one.
 
 ---
 
@@ -238,9 +286,23 @@ Query: `from`, `to` (UTC `YYYY-MM-DD`, default the last 30 complete days, maximu
 
 Every number is a count of rows after the §2 rules. `distinct visitors` does not exist on this contract. `measurement.classifier_version` is the latest classifier version in the window, or null when no day in it is classified; when the window spans a version change, the `classification_version_seam` note carries both versions and the change date (§2.3 rule 10).
 
+**Amended 2026-12-15 (§1.1).** The payload above returns every product and every pair in one unpaged response. That no longer holds. The semantics change as follows. Exact shapes are AECI-940's, recorded in `API_CONTRACTS.md`.
+
+- **`products` and `pairs` are paged lists.** Each takes a sort key (one of the table's columns, or name), a direction, and a page position. The page shows 10 rows first, then 25 more per step. The house convention is `PageQuerySchema` (page and perPage, `API_CONTRACTS.md` §2). A first page of 10 followed by steps of 25 does not map onto fixed pages. AECI-940 picks offset and limit, or a fixed page size the page trims, and records why. A keyset cursor is the audit-log exception (ADR 0046) and needs its own reason.
+- **Sort is server-side, over the whole list.** A name sort uses `textAsc` / `textDesc` with the `id ASC` tiebreaker (`API_CONTRACTS.md` §3.2). Every sort ends on a stable tiebreaker, so "Show 25 more" never repeats or skips a row.
+- **Each list returns its total count** of rows with activity, and separately the **count of rows with no activity** in the period. The page heading reads "10 of 100" from the total. The folded line reads from the zero-activity count. Rows with no activity are left out of the paged list by default. A request parameter returns them.
+- **A name search parameter** narrows each list on the server. The page shows the box once a table has more than 10 rows.
+- **`product` narrows every section** except `totals.profile_views` and the profile-view series, which come back marked not applicable while a product is picked (§1.1 amendment point 2). `pairs` narrows to pairs that include the product.
+- **`countries`** is a new breakdown beside `sources`, with the §2.4 floor. Neither `sources` nor `countries` carries a total in the vendor payload (§2.4).
+- **`crawls` groups by the display allow-list** (§1.1 amendment point 5). The vendor payload names only allow-listed crawlers. Everything else is one Other count, with no `bot_name` per crawler.
+- **The admin payload adds `other_crawlers`**: each crawler inside Other with its count. It is absent from the vendor payload and the vendor CSV.
+- **Totals, the series and the CSV cover every row.** Paging, search and the zero-activity fold change only what the two tables list.
+
 ### 4.2 `GET /api/vendor/performance/export`
 
 Same query, `Content-Type: text/csv`, one row per day per metric, plus a header block carrying `window`, `measurement`, and the note codes, so the file is self-describing. The small-group floor applies. The print-friendly monthly report is the page's own print stylesheet over the same payload; there is no server-rendered PDF.
+
+**Amended 2026-12-15 (§1.1).** The CSV is never paged. It carries every product and every pair, including those with no activity. The vendor CSV carries the country breakdown with the floor and no total row for sources or countries. The admin CSV carries exact counts with the floor marker, may carry those totals, and adds the "What is in Other" rows.
 
 ### 4.3 Authorization and gating
 
@@ -248,6 +310,14 @@ Same query, `Content-Type: text/csv`, one row per day per metric, plus a header 
 - A connector-only vendor holds no `vendor_entitlements` row (`STAGE_2_SPEC.md` §8.9), and since AECI-1355 no subscription, and therefore never passes the gate; the no-entitlement state (§5.3) must not imply that vendor can buy its way in. A `hybrid` vendor counts as an endpoint and does.
 - **No `audit_log` row** (a read). **Never rate-limited** (AECI-773). **Not a `VendorPortalScope`**, not in `GET /api/vendor/updates`, not in `GET /api/vendor/me`; the page fetches on demand and re-fetches on its own filter changes only.
 - `requireCapability` is the first consumer of `analytics.view`; no registry edit.
+
+**The admin read (amended 2026-12-10, §1.1).** Built first, under AECI-940. The vendor bullets above wait for the handoff (§1.2).
+
+- `GET /api/admin/vendors/:id/performance` and `GET /api/admin/vendors/:id/performance/export`. Same query and same payload as §4.1 and §4.2. The vendor id comes from the path. An unknown id is 404, like the other `/api/admin/vendors/:id` reads.
+- Behind `requireAdmin()` only. No `analytics.view` check: the operator checks the data whatever the vendor's plan. The admin tab therefore never renders the "No entitlement" state.
+- A read: **no `audit_log` row**, **never rate-limited**. Rows go in the `ADMIN_PANEL_SPEC.md` §6 endpoint table.
+- **One reader.** Both endpoints call one module, which takes the vendor id and a floor mode. The vendor endpoint applies the §2.4 floor. The admin endpoint returns exact counts and marks each cell below the floor. That is the only branch. AECI-940 fixes the field name in `API_CONTRACTS.md`. *Amended 2026-12-15:* the floor mode now decides two things in the data. It decides the floored cells and their totals (§2.4), and whether `other_crawlers` is returned (§4.1). The third ruled difference, plain-text suggestions, is in the admin mount, not the reader. Both endpoints return the same suggestions with their `href`.
+- **Open for AECI-940: the D1 read budget.** The weekly D1 query-cost report flags a read that averages over 5,000 rows across at least 5 runs (`OBSERVABILITY.md`, `D1_BUDGET_ALLOWLIST` in `apps/api/src/lib/d1-insights.ts`). Raw `page_views` and `page_view_classifications` reads are allowlisted already. `page_view_product_daily` reads are not. An operator-only tab will rarely reach 5 runs a week. At the handoff the vendor endpoint will. The `page_views` entry's reason also says no public read handler reads it, which a vendor read strains. AECI-940 measures the reader and decides whether it needs its own entry.
 
 ### 4.4 Caveat envelope — `VendorNote`
 
@@ -263,8 +333,11 @@ A **vendor-safe subset** of `AdminNoteCodeSchema` (`packages/shared/src/api/admi
 | `pair_attribution_starts_at` | The AECI-929 backfill boundary | new |
 | `small_group_suppressed` | §2.4 floor applied | new |
 | `partial_failure` | A section's source failed | new |
+| `referrer_source_is_unverified` | **PROPOSED 2026-12-15, not ruled.** Unconditional with any referrer-source breakdown. Proposed vendor wording: "A visitor's browser reports where it came from. We cannot check that report, so a source shown here is the one the browser claimed." | exists (AECI-624) |
 
 AECI-940 adds every "new" code to `AdminNoteCodeSchema` too, so the vendor set stays a subset and both surfaces use the same words. Codes are additive; removing one is a contract change. The earlier list named `automation_filter_applied`, `arrival_telemetry_degraded` and `classifier_version_changed`. None exists in `AdminNoteCodeSchema`: AECI-1460 retired the first, and the other two were never the admin names. The table above replaces them.
+
+The wireframe pass (AECI-939) found that the vendor set had no code for "a browser's claimed referrer may be wrong". The admin set has one, `referrer_source_is_unverified`. The last row above proposes adding it to the vendor subset. It is not in the minimum set until Chris rules.
 
 ---
 
@@ -272,9 +345,12 @@ AECI-940 adds every "new" code to `AdminNoteCodeSchema` too, so the vendor set s
 
 ### 5.1 Route, nav, fixtures
 
-- Route `performance` under `VENDOR_SECTION_ROUTES`, one entry in `VENDOR_NAV_ITEMS` labelled **Performance** (the two-file rule). It is vendor-level, not product-level; the product filter lives on the page.
+> **Amended 2026-12-10 (§1.1).** The page is one shared component with two mounts. The admin mount ships first. The vendor mount waits for the handoff (§1.2). The component takes its data source from the mount, so it holds no vendor-portal or admin dependency of its own.
+
+- **Admin mount, first.** An **Insights** tab on `/admin/vendors/:id` (`ADMIN_PANEL_SPEC.md` §5.7), at `?tab=insights`. It reads `GET /api/admin/vendors/:id/performance` (§4.3). It renders the same sections and states as the vendor page, with one difference: the §2.4 marker cells. *Amended 2026-12-15:* three differences, all ruled. The §2.4 marker cells, the "What is in Other" table (§5.2 item 6) and plain-text suggestions (§5.2 item 6). The tab label **Insights** is provisional (§1.1 amendment point 12). It never renders "No entitlement", because the admin read has no capability gate.
+- **Vendor mount, at the handoff.** Route `performance` under `VENDOR_SECTION_ROUTES`, one entry in `VENDOR_NAV_ITEMS` labelled **Performance** (the two-file rule). It is vendor-level, not product-level; the product filter lives on the page. *Amended 2026-12-15, provisional:* the nav entry sits after Products, and the page heading is **Performance** on both mounts (§1.1 amendment point 12).
 - `/preview/vendor-dashboard/performance` renders the same component against fixtures, and the fixture set includes the zero-activity, no-entitlement, degraded, and search-not-connected states on day one.
-- Data loads on demand from §4.1, never through `VendorPortalStore`.
+- Data loads on demand from §4.1 (or its admin twin), never through `VendorPortalStore`.
 
 ### 5.2 Sections, in order
 
@@ -286,7 +362,17 @@ AECI-940 adds every "new" code to `AdminNoteCodeSchema` too, so the vendor set s
 6. **Crawlers and discovery.** Crawls by purpose with the §2.3(2) disclaimer; referrer sources with the small-group floor; the search-console block (§6) or its not-connected state; at most three suggestions, each an evidence-attached gap (an unconfirmed claim on a viewed pair, a missing docs URL on a clicked mechanism, an empty rich field on a viewed product), linking to the existing editor and promising nothing about traffic or ranking.
 7. **Download and definitions.** CSV export; print view; inline definitions naming every rule in §2 in plain words, including the crawl disclaimer and the pre-claim label.
 
-> **Docs hook (2026-10-13).** No public page promises this reporting. The "Coming soon" sections on `/vendor-program` and `/docs/vendors/plans` were removed on 2026-10-13 (Chris) because they said it was "coming to Managed" before its tier was ruled. The PR that ships the page adds the reporting to the comparison table (`apps/web/src/app/docs/docs-plans-comparison.ts`) as `analytics.view` rows and to the Plans page's feature lists, under whichever plan the ruling picks. Until then, no page names a plan for it.
+> **Amended 2026-12-15 (§1.1).** Rulings on the sections above.
+>
+> - **Item 1.** The product filter is a searchable picker over the vendor's own products. A picked product narrows every section except company profile views, which show as not applicable. Whether the shared `<aec-product-combobox>` fits is AECI-941's call: it searches every published product, not one vendor's.
+> - **Item 3.** The chart is allowed in the vendor portal. One chart, one metric at a time, with its table alternative (`DESIGN.md` "Data visualization", amended 2026-12-15).
+> - **Items 4 and 5.** Each table shows the top 10 rows by the active sort, then "Show 25 more". The heading shows the full count, as in "10 of 100". A search box appears once the table has more than 10 rows. Rows with no activity fold into one line, such as "88 products had no views in this period", with a control to show them. Sort runs on the server over the whole list (§4.1). The headline totals, the chart and the CSV cover every row. This is a ruled departure from the Same-Behavior Rule (`DESIGN.md`).
+> - **Item 6, crawls.** Crawl groups name only allow-listed crawlers. Everything else is "Other" (§1.1 amendment point 5). The admin tab adds a "What is in Other" table, each crawler with its count. Vendors never see it.
+> - **Item 6, breakdowns.** A country breakdown sits beside referrer sources, under the same floor. In the vendor view neither table shows a total (§2.4).
+> - **Item 6, suggestions.** The vendor view links each suggestion to its editor. The admin tab shows the same suggestion as plain text, with no link.
+> - **Item 7, outbound clicks.** The definitions name the consent limit on outbound clicks (§2.1). **PROPOSED 2026-12-15, not ruled:** "Outbound clicks are counted only for visitors who accepted analytics, so the real number is higher."
+
+> **Docs hook (2026-10-13).** No public page promises this reporting. The "Coming soon" sections on `/vendor-program` and `/docs/vendors/plans` were removed on 2026-10-13 (Chris) because they said it was "coming to Managed" before its tier was ruled. The PR that first shows the page to a vendor (the handoff, §1.2; amended 2026-12-10) adds the reporting to the comparison table (`apps/web/src/app/docs/docs-plans-comparison.ts`) as `analytics.view` rows and to the Plans page's feature lists, under whichever plan the ruling picks. Until then, no page names a plan for it.
 
 ### 5.3 States
 
@@ -294,17 +380,19 @@ AECI-940 adds every "new" code to `AdminNoteCodeSchema` too, so the vendor set s
 |---|---|
 | First use | Measurement start date and when the first complete report will exist. |
 | Valid zero | "No recorded activity" with one profile-management action. Never implies an upgrade brings visitors. This is the **normal** launch state (draft finding 2). |
-| Small sample | Counts stay; percentages and breakdowns withheld. |
+| Small sample | Counts stay; percentages and breakdowns withheld. **OPEN (2026-12-15):** the threshold is not ruled. The wireframe's "under 20 views" is a placeholder. |
 | Loading | Skeletons in the report layout. |
 | Partial failure | Available sections stay; stale sections show their timestamp and an inline retry. |
 | Degraded telemetry | The interval is marked and the chart does not join across it. |
-| No entitlement | Explains that Performance is part of Verified; portal and plan panel stay reachable. Connector-only wording per §4.3. |
-| Search not connected / stale | The block explains the console is not connected or the last pull is older than 7 days. |
+| No entitlement | Explains that Performance is part of Verified; portal and plan panel stay reachable. Connector-only wording per §4.3. Vendor mount only. The final wording waits for the handoff and its plan ruling (amended 2026-12-10). **OPEN (2026-12-15):** "part of Verified" is stale. Performance is the Insights rung since 2026-10-13 (§1.1, decision 2 amendment). No wireframe or build may ship the word "Verified" here. AECI-2499 writes the wording once the rung is ruled. |
+| Search not connected / stale | The block explains the console is not connected or the last pull is older than 7 days. The page ships in this state if epic AECI-931 is not yet flowing (amended 2026-12-10). |
 | Long history | States the earliest available date (400 days). |
 
 ### 5.4 Design — wireframes first (decision 9) — AECI-939
 
 Before any component is written: `/impeccable critique` of the existing portal for the baseline, then a Mobbin search for the anchor site of *this* surface (an analytics or performance dashboard inside a B2B product that reads restrained and evidence-first), recorded on AECI-939 under the Anchor-Site Rule. Wireframes for sections 1–7 and every §5.3 state, on desktop and a narrow viewport, reviewed by the operator before AECI-941 starts. Design work then runs the `AGENTS.md` design checklist: build via Impeccable, `npx impeccable detect` against the running route (never a file path), axe locally, light theme only.
+
+> **Anchor site, ruled 2026-12-15: Shopify admin Analytics.** Shopify admin already anchors the vendor portal (`DESIGN.md`, the vendor portal entries). Components for this page come from the same site (the Anchor-Site Rule). AECI-939 records the Mobbin screens on the issue. AECI-941 records them in `DESIGN.md`.
 
 ### 5.5 Accessibility and i18n
 
@@ -314,11 +402,13 @@ Every visible string through `i18n` / `$localize`. The chart has a table alterna
 
 The vendor overview carried a **Views** tile in its glance band (`STAGE_2_VENDOR_PORTAL_SPEC.md` §6.10). AECI-983 shipped it as a placeholder with no number and no server read. From 2026-10-08 it said only "Coming soon". **Removed 2026-10-13 (Chris).** The tile and its component (`vendor-views-tile.ts`) are deleted, and the band shows two tiles: In conflict and Suggestions about your listing. A "Coming soon" tile promised a feature whose plan was not yet ruled. AECI-941 builds the tile again when the figure ships, as a third tile in the band, to the rules below. It also updates `docs/vendors/your-dashboard` and adds the performance page `STAGE_2_PRODUCT_DOCS_SPEC.md` §6 defers, in the same PR.
 
+> **Amended 2026-12-10 (§1.1).** The tile, the `docs/vendors/your-dashboard` update and the help page wait for the handoff (§1.2). The admin Insights tab has no tile. The rules below are unchanged.
+
 - **Windows.** 1d = the last complete UTC day. 1w = the last 7 complete UTC days. 1m = the last 30 complete UTC days. The overview defaults to **1w**. The page keeps its own 30-day default (§5.2 item 1).
 - **Comparison.** Each window shows the previous same-length window as an absolute count. §2.3 rule 8 is unchanged: never a percentage, and never across a classifier version boundary.
 - **Source and gate.** The tile reads the same §4.1 endpoint the page reads, gated by `analytics.view` exactly as the page is. It is a read outside the AECI-516 cursor, like the page, so it is the one tile in the band that does not live-update.
 - **Binding.** The tile emits the chosen period, and the overview section fetches on it. The toggle is an `aria-pressed` button set (`DESIGN.md`, Views period toggle).
-- **Disclosure.** The tile going live is a vendor-facing count, so it ships in the same release as the AECI-942 privacy sentence, never before it.
+- **Disclosure.** The tile going live is a vendor-facing count, so it ships in the same release as the AECI-942 privacy sentence, never before it. That release is the handoff (§1.2).
 
 ---
 
@@ -340,6 +430,15 @@ Key-based API. Per-URL page stats and per-URL query stats into `search_console_d
 
 The operator provisions the GSC service account (shared with AECI-820) and the Bing API key, per the per-env secret convention in `environments.md` — tracked as **AECI-949**, which blocks AECI-936 and AECI-938. Absent credentials → the block renders "not connected" (§5.3); nothing errors.
 
+> **Status 2026-12-10 (Chris, verified against the deployed production API Worker).** AECI-949 is mostly satisfied.
+>
+> - `GSC_SA_KEY_JSON` is a secret on `aeci-api-production`. It is the AECI-1236 key, scope `webmasters.readonly`. The daily `gsc-inspect` run and the AECI-820 weekly `search-ingest` run already use it (`environments.md`, secrets table). AECI-936 is not blocked on Google credentials.
+> - `BWT_API_KEY` is a secret on `aeci-api-production`. It is the AECI-821 key.
+> - `BWT_SITE_URL` is still unset in `apps/api/wrangler.jsonc`. Until it is set, the Bing lane skips with `no_site_url` (`environments.md`, "Bing Webmaster Tools ingest per tier", step 6). AECI-938 needs it.
+> - Both keys are production only. Staging and demo stay "not connected".
+>
+> AECI-820 and AECI-821 pull **site-level** figures into `metrics_daily`. No per-URL store exists yet: `search_console_daily` and `search_console_url_status` (§3.6) arrive with AECI-936. The page does not wait for them (§1.1 amendment point 6).
+
 ---
 
 ## 7. Public disclosures — AECI-942
@@ -350,7 +449,7 @@ Add to `apps/web/src/content/legal/privacy-policy.md`, in the sharing section, i
 
 > We share aggregate statistics about a listing, such as how many times it was viewed, crawled by search engines, or clicked through, with the vendor that owns that listing. These statistics are counts only. They do not include your name, email address, IP address, browsing history, search terms, or any other information about you as an individual.
 
-Update the "last updated" date. Ships in the same release as AECI-941, never before it.
+Update the "last updated" date. Ships in the same release that first shows the page to a vendor (the handoff, §1.2), never before it. Amended 2026-12-10: it does not ship with the admin Insights tab, because that tab shares nothing with a vendor. The §7.2 sentence follows the same rule.
 
 ### 7.2 `/methodology`
 
@@ -385,9 +484,10 @@ Amend `STAGE_2_5_SPEC.md` §7.1 point 5 in the same PR so the prohibition it sta
 | AECI-933, AECI-935 | `ANALYTICS.md` §4 (rows), §6 (funnel) |
 | AECI-934 | `DATABASE_SCHEMA.md` §9.1, `ADMIN_PANEL_SPEC.md` §13 (a decision beside D13) |
 | AECI-936, AECI-937, AECI-938 | `DATABASE_SCHEMA.md` §9 (new subsections), `OBSERVABILITY.md` (the crons), `environments.md` (secrets), `ANALYTICS_BASELINE.md` (what is now automatic) |
-| AECI-940 | `API_CONTRACTS.md` §6.14, `AUTH_AND_RLS.md` §4 (the capability consumer), `DATABASE_SCHEMA.md` §9.7 "Read by" list and the `admin-classification.ts` docblock (the window class filter, §2.2), the `AdminNoteCodeSchema` table for the §4.4 codes it adds |
-| AECI-941 | `STAGE_2_VENDOR_PORTAL_SPEC.md` §6 (an as-built subsection), `DESIGN.md` (the surface entry and its anchor site), `docs/design/LESSONS.md` |
-| AECI-942 | `privacy-policy.md`, `/methodology` content, `STAGE_2_5_SPEC.md` §7.1 |
+| AECI-940 | `ADMIN_PANEL_SPEC.md` §6 (the two admin endpoint rows move from "not yet shipped" to shipped), `API_CONTRACTS.md` (the admin endpoint and the floor marker), `DATABASE_SCHEMA.md` §9.7 "Read by" list and the `admin-classification.ts` docblock (the window class filter, §2.2), the `AdminNoteCodeSchema` table for the §4.4 codes it adds, `OBSERVABILITY.md` if the reader needs a D1 budget entry (§4.3) |
+| AECI-941 | `ADMIN_PANEL_SPEC.md` §5.7 (the Insights tab, as built), `DESIGN.md` (the surface entry and its anchor site), `docs/design/LESSONS.md` |
+| AECI-2499, the handoff (§1.2) | `STAGE_2_VENDOR_PORTAL_SPEC.md` §6 (an as-built subsection), `API_CONTRACTS.md` §6.14 (the vendor endpoint), `AUTH_AND_RLS.md` §4 (the capability consumer), the help pages (§5.6), `ROADMAP.md` §1.4 and §4.4 |
+| AECI-942 | `privacy-policy.md`, `/methodology` content, `STAGE_2_5_SPEC.md` §7.1. Ships with the handoff |
 | all | this document's as-built subsections; `AGENTS.md` source-of-truth row if the description changes |
 
 ## 10. Cross-references
