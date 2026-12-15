@@ -1336,6 +1336,16 @@ const SEVERITY: Record<AdminNoteCode, 'info' | 'warn'> = {
   // A `warn`: the click totals read as 28 days and cover fewer, so a reader who
   // misses the note reads a figure that is too low.
   search_window_incomplete: 'warn',
+  // AECI-940, the vendor Performance report (`VENDOR_PERFORMANCE_SPEC.md` §4.4). On the
+  // standard test: a stale search pull and a failed section leave figures a reader would
+  // misread as current or complete, so they `warn`. The other four explain a reading
+  // that is still correct, so they are `info`.
+  days_unclassified: 'info',
+  search_console_not_connected: 'info',
+  search_console_stale: 'warn',
+  pair_attribution_starts_at: 'info',
+  small_group_suppressed: 'info',
+  partial_failure: 'warn',
 };
 
 /** Build a note. `message` is the untranslated operator fallback; the UI renders

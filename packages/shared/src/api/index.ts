@@ -98,6 +98,10 @@ export * from './vendor-checklist';
 export * from './vendor-connector-catalog';
 export * from './vendor-connectors';
 export * from './vendor-notifications';
+// AECI-940: the Performance report. The rules file is zod-free and exported here
+// directly, never through the schema module (packages/shared/README.md rule 2).
+export * from './vendor-performance';
+export * from './vendor-performance-rules';
 export * from './vendor-proposals';
 export * from './vendor-history';
 export * from './vendor-recrawl-submissions';

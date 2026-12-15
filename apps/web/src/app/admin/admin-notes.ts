@@ -316,6 +316,22 @@ const NOTE_PROSE: Record<AdminNoteCode, (params: NoteParams) => string> = {
   // ("Days recorded: N of 28"), so this note does not repeat them (AECI-823).
   search_window_incomplete: () =>
     $localize`:@@admin.notes.searchWindowIncomplete:Some Pacific dates in this search window lack daily clicks or impressions, so the totals cover only the dates that have both.`,
+
+  // ── AECI-940 — the vendor Performance report (VENDOR_PERFORMANCE_SPEC.md §4.4) ──
+  // The Performance page renders its own vendor-safe prose for these. These strings
+  // keep this map total, so an admin surface that receives one never falls back.
+  days_unclassified: (p) =>
+    $localize`:@@admin.notes.daysUnclassified:${num(p, 'days')}:DAYS: days in this period have no traffic classes yet, so their views are not filtered for automation.`,
+  search_console_not_connected: (p) =>
+    $localize`:@@admin.notes.searchConsoleNotConnected:Search engine data for ${str(p, 'engine')}:ENGINE: is not connected for these pages yet.`,
+  search_console_stale: (p) =>
+    $localize`:@@admin.notes.searchConsoleStale:${str(p, 'engine')}:ENGINE: data is out of date. The last pull was ${str(p, 'last_pulled_at')}:LAST_PULLED_AT:, more than 7 days ago.`,
+  pair_attribution_starts_at: (p) =>
+    $localize`:@@admin.notes.pairAttributionStartsAt:Integration page views are attributed to their two products from ${str(p, 'since')}:SINCE:. Days before that have no integration page figures. That is missing data, not zero.`,
+  small_group_suppressed: () =>
+    $localize`:@@admin.notes.smallGroupSuppressed:Some source or country cells count fewer than 5 visits. A vendor sees them as "fewer than 5".`,
+  partial_failure: (p) =>
+    $localize`:@@admin.notes.partialFailure:The ${str(p, 'section')}:SECTION: section did not load. The rest of the figures are current.`,
 };
 
 /**

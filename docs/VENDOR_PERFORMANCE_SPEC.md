@@ -361,6 +361,18 @@ AECI-940 adds every "new" code to `AdminNoteCodeSchema` too, so the vendor set s
 
 The wireframe pass (AECI-939) found that the vendor set had no code for "a browser's claimed referrer may be wrong". The admin set has one, `referrer_source_is_unverified`. The last row above proposes adding it to the vendor subset. It is not in the minimum set until Chris rules.
 
+**As built, the contract (AECI-940, 2026-12-15).** The shapes are in `packages/shared/src/api/vendor-performance.ts` and `API_CONTRACTS.md` §6.10. No reader or route exists yet.
+
+- **Constants.** `packages/shared/src/api/vendor-performance-rules.ts` holds the floor, the small-sample threshold, the table steps, the window limits and the crawl group keys. It is zod-free, so the lazy Performance route can import it.
+- **Floor.** A source or country cell is `{ key, count, below_floor, complementary }`. The response's `floor_mode` picks vendor or operator (§4.3). In vendor mode a hidden cell's `count` is null.
+- **Secondary suppression, a default.** `complementary` marks a cell of 5 or more that is hidden only to protect a lone below-floor cell. That closes the §2.4 OPEN subtraction case whichever headline figure equals a table's sum. Chris has not ruled on it (`SECONDARY_SUPPRESSION`).
+- **Unknown states.** A day without figures is `{ day, unavailable: true, reason }`. Outbound clicks are `not_collected` until a click source exists in D1, and every click figure is then null. Profile views are `{ not_applicable: true }` while a product is picked.
+- **Tables.** `offset` and `limit`, the reason recorded in `API_CONTRACTS.md` §3.1. A row has no activity when its view and click counts are all zero.
+- **Crawls.** Grouped by the read-time allow-list `apps/api/src/lib/crawl-display-groups.ts`, keyed on `bot_name`. The AI group lists, the fourth AI search indexing group, and Other for the retired `OpenAI` and `Meta` labels are defaults pending Chris's ruling.
+- **Notes.** The six "new" codes above are in `AdminNoteCodeSchema`. `referrer_source_is_unverified` is in `VendorNoteCodeSchema` by default, pending the ruling.
+- **Composition.** An operator-only response splits counted views by class per day. It is contract only. The panel that reads it waits for Chris's ruling.
+- **Still open for the reader.** The D1 read budget (§4.3) and which population each breakdown counts (§2.4).
+
 ---
 
 ## 5. The page — Epic C
