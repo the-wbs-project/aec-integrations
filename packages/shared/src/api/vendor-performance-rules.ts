@@ -32,15 +32,81 @@ export const SMALL_GROUP_FLOOR = 5;
 export const SMALL_SAMPLE_VIEWS = 20;
 
 /**
- * Secondary suppression (§2.4, the OPEN note of 2026-12-15). When a floored table
- * has exactly one cell below the floor, a second cell is hidden too, so a headline
- * figure that equals the table's sum cannot recover the first by subtraction. The
- * second cell carries `complementary: true` (see `FlooredCellSchema`).
+ * Secondary suppression (§2.4, the OPEN note of 2026-12-15). A headline figure can
+ * equal a floored table's sum (countries do, with no product picked), so a vendor
+ * knows the sum of the hidden cells. Hiding more cells beside the floored ones keeps
+ * that sum from pinning any one of them. The extra cells carry `complementary: true`
+ * in operator mode (see `FlooredCellSchema`). The rule itself is
+ * {@link planSuppression}.
  *
  * PENDING RULING 2026-12-15: recommended to Chris, not ruled. Setting this to
  * `false` turns the rule off in the reader and in the response check.
  */
 export const SECONDARY_SUPPRESSION = true;
+
+/**
+ * The fewest cells a vendor table may hide, and the smallest sum they may hide
+ * together. See {@link planSuppression}.
+ *
+ * PENDING RULING 2026-12-15: the AECI-940 review's conservative rule, not ruled.
+ */
+export const MIN_HIDDEN_CELLS = 2;
+export const MIN_HIDDEN_SUM = 2 * SMALL_GROUP_FLOOR;
+
+/** Which cells of one floored table a vendor does not see, by index. */
+export interface SuppressionPlan {
+  /** Cells below the floor. */
+  belowFloor: number[];
+  /** Cells at or above the floor, hidden only to protect the floored ones. */
+  complementary: number[];
+  /** True when no safe set of hidden cells leaves a visible cell: withhold the table. */
+  withhold: boolean;
+}
+
+/**
+ * The secondary-suppression rule, in one place (§2.4). PENDING RULING 2026-12-15.
+ *
+ * `counts` are one table's cells, largest first, every one positive.
+ *
+ * What a vendor knows, at worst: the sum of the hidden cells (a headline figure can
+ * equal the table's sum), how many cells are hidden, that each hidden cell counts at
+ * least 1 and at most the smallest visible cell, and that at least one counts fewer
+ * than {@link SMALL_GROUP_FLOOR}. Hidden cells go last, ordered by key, and carry no
+ * flag, so a vendor cannot tell a floored cell from a complementary one.
+ *
+ * The rule: the floored cells are hidden, then the smallest visible cells join them
+ * one by one until at least {@link MIN_HIDDEN_CELLS} cells are hidden and their sum
+ * is at least {@link MIN_HIDDEN_SUM}. If that hides every cell, the table is withheld.
+ *
+ * Why that is enough: a hidden cell is pinned only when the bounds above leave it one
+ * value. Its range is `[max(1, S - (k-1)m), min(m, S - (k-1))]` for `k` hidden cells
+ * with sum `S` under a smallest visible cell `m`. With `k >= 2` and `S >= 10` the top
+ * is above 1, and the bottom reaches the top only when every hidden cell equals `m`,
+ * which a floored cell (below 5, while `m` is at least 5) rules out.
+ */
+export function planSuppression(counts: readonly number[]): SuppressionPlan {
+  const belowFloor = counts.flatMap((n, i) => (isBelowFloor(n) ? [i] : []));
+  const plan: SuppressionPlan = { belowFloor, complementary: [], withhold: false };
+  if (belowFloor.length === 0 || !SECONDARY_SUPPRESSION) return plan;
+  let hiddenSum = belowFloor.reduce((a, i) => a + counts[i]!, 0);
+  let hiddenCount = belowFloor.length;
+  // The cells at or above the floor, smallest first.
+  const visible = counts
+    .map((n, i) => [n, i] as const)
+    .filter(([n]) => !isBelowFloor(n))
+    .reverse();
+  while (hiddenCount < MIN_HIDDEN_CELLS || hiddenSum < MIN_HIDDEN_SUM) {
+    const next = visible[plan.complementary.length];
+    if (!next) break;
+    plan.complementary.push(next[1]);
+    hiddenSum += next[0];
+    hiddenCount += 1;
+  }
+  // Nothing left to show, or not enough to hide behind: the table is withheld.
+  plan.withhold =
+    hiddenCount === counts.length || hiddenCount < MIN_HIDDEN_CELLS || hiddenSum < MIN_HIDDEN_SUM;
+  return plan;
+}
 
 /** Rows each Products and Integrations table shows first (§1.1 amendment point 1). */
 export const TABLE_FIRST_ROWS = 10;
@@ -122,6 +188,20 @@ export const DEFAULT_TABLE_SORT = 'views' satisfies ProductTableSort & PairTable
  */
 export function defaultTableDir(sort: ProductTableSort | PairTableSort): 'asc' | 'desc' {
   return sort === 'name' ? 'asc' : 'desc';
+}
+
+/**
+ * A pair's two product names in display order: A to Z, case-insensitive
+ * (`compareText`). The Integrations table's `name` sort orders on this, and the page
+ * shows the pair in the same order. Pass the shared `compareText`, so this file stays
+ * free of imports.
+ */
+export function pairDisplayNames(
+  a: string,
+  b: string,
+  compare: (x: string, y: string) => number,
+): [string, string] {
+  return compare(a, b) <= 0 ? [a, b] : [b, a];
 }
 
 /** True when a cell's count would show as "fewer than 5" to a vendor (§2.4). */

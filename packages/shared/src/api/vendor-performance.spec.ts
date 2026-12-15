@@ -26,6 +26,7 @@ import {
   defaultTableDir,
   isBelowFloor,
   MAX_WINDOW_DAYS,
+  planSuppression,
   SMALL_GROUP_FLOOR,
   TABLE_FIRST_ROWS,
   TABLE_STEP_ROWS,
@@ -127,10 +128,10 @@ function operatorResponse(): VendorPerformanceResponse {
     sources: {
       cells: [
         { key: 'google', count: 20, below_floor: false, complementary: false },
-        { key: 'linkedin.com', count: 6, below_floor: false, complementary: true },
+        { key: 'linkedin.com', count: 7, below_floor: false, complementary: true },
         { key: 'chatgpt.com', count: 3, below_floor: true, complementary: false },
       ],
-      total: 29,
+      total: 30,
     },
     countries: { unavailable: 'small_sample', rows: 12 },
     search: { google: { unavailable: 'not_connected' }, bing: { unavailable: 'failed' } },
@@ -157,10 +158,11 @@ function vendorResponse(): VendorPerformanceResponse {
     ...rest,
     floor_mode: 'vendor',
     sources: {
+      // Hidden cells last, by key, with no flag.
       cells: [
         { key: 'google', count: 20, below_floor: false, complementary: false },
-        { key: 'linkedin.com', count: null, below_floor: false, complementary: true },
-        { key: 'chatgpt.com', count: null, below_floor: true, complementary: false },
+        { key: 'chatgpt.com', count: null },
+        { key: 'linkedin.com', count: null },
       ],
     },
   };
@@ -190,6 +192,7 @@ describe('VendorNoteCodeSchema', () => {
         'search_console_stale',
         'series_spans_degraded_days',
         'small_group_suppressed',
+        'window_partly_measured',
       ].sort(),
     );
   });
@@ -220,11 +223,55 @@ describe('VendorPerformanceResponseSchema', () => {
     const r = vendorResponse();
     const cells = [
       { key: 'google', count: 20, below_floor: false, complementary: false },
-      { key: 'linkedin.com', count: null, below_floor: false, complementary: true },
       { key: 'chatgpt.com', count: 3, below_floor: true, complementary: false },
+      { key: 'linkedin.com', count: null },
     ];
     expect(issues({ ...r, sources: { cells } })).toContain(
-      'Vendor mode never sends a floored count',
+      'Vendor mode never sends a floored or complementary cell with its count',
+    );
+  });
+
+  it('never lets a vendor tell a floored cell from a complementary one', () => {
+    const r = vendorResponse();
+    // The old shape: a null count with its flag. The flag is the leak.
+    const flagged = [
+      { key: 'google', count: 20, below_floor: false, complementary: false },
+      { key: 'chatgpt.com', count: null, below_floor: true, complementary: false },
+      { key: 'linkedin.com', count: null, below_floor: false, complementary: true },
+    ];
+    expect(issues({ ...r, sources: { cells: flagged } }).length).toBeGreaterThan(0);
+    // Hidden cells in size order, not key order, would leak their ranks.
+    const bySize = [
+      { key: 'google', count: 20, below_floor: false, complementary: false },
+      { key: 'linkedin.com', count: null },
+      { key: 'chatgpt.com', count: null },
+    ];
+    expect(issues({ ...r, sources: { cells: bySize } })).toContain(
+      'Vendor mode orders the hidden cells by key',
+    );
+    // A hidden cell between shown ones.
+    const between = [
+      { key: 'chatgpt.com', count: null },
+      { key: 'google', count: 20, below_floor: false, complementary: false },
+      { key: 'linkedin.com', count: null },
+    ];
+    expect(issues({ ...r, sources: { cells: between } })).toContain(
+      'Vendor mode lists the hidden cells after every cell it shows',
+    );
+    // One hidden cell, or nothing shown.
+    const lone = [
+      { key: 'google', count: 20, below_floor: false, complementary: false },
+      { key: 'chatgpt.com', count: null },
+    ];
+    expect(issues({ ...r, sources: { cells: lone } })).toContain(
+      'A vendor table hides no cell or at least 2',
+    );
+    const all = [
+      { key: 'chatgpt.com', count: null },
+      { key: 'linkedin.com', count: null },
+    ];
+    expect(issues({ ...r, sources: { cells: all } })).toContain(
+      'A vendor table that would hide every cell is withheld',
     );
   });
 
@@ -243,15 +290,23 @@ describe('VendorPerformanceResponseSchema', () => {
     ).toContain('Operator mode always sends the exact count');
   });
 
-  it('never hides exactly one cell (secondary suppression)', () => {
+  it('holds the operator table to the suppression rule unless flagged small_sample', () => {
     const r = operatorResponse();
-    const cells = [
+    const rule =
+      'The cells a vendor would not see fail the suppression rule; the table is withheld from it';
+    const one = [
       { key: 'google', count: 20, below_floor: false, complementary: false },
       { key: 'chatgpt.com', count: 3, below_floor: true, complementary: false },
     ];
-    expect(issues({ ...r, sources: { cells, total: 23 } })).toContain(
-      'A floored table never hides exactly one cell',
-    );
+    expect(issues({ ...r, sources: { cells: one, total: 23 } })).toContain(rule);
+    // Two hidden cells summing to 9, under the 10 the rule asks for.
+    const light = [
+      { key: 'google', count: 20, below_floor: false, complementary: false },
+      { key: 'linkedin.com', count: 6, below_floor: false, complementary: true },
+      { key: 'chatgpt.com', count: 3, below_floor: true, complementary: false },
+    ];
+    expect(issues({ ...r, sources: { cells: light, total: 29 } })).toContain(rule);
+    expect(issues({ ...r, sources: { cells: light, total: 29, small_sample: true } })).toEqual([]);
   });
 
   it('refuses a complementary cell with nothing to protect', () => {
@@ -343,9 +398,22 @@ describe('AECI-940 reader states', () => {
     };
     // One hidden cell with nothing beside it: valid only with the flag.
     expect(issues({ ...r, sources: lone })).toContain(
-      'A floored table never hides exactly one cell',
+      'The cells a vendor would not see fail the suppression rule; the table is withheld from it',
     );
     expect(issues({ ...r, sources: { ...lone, small_sample: true } })).toEqual([]);
+  });
+
+  it('keeps operator-only notes out of the vendor payload', () => {
+    const note = {
+      code: 'views_exclude_in_app_navigation' as const,
+      severity: 'info' as const,
+      message: 'x',
+    };
+    expect(VendorNoteCodeSchema.safeParse(note.code).success).toBe(false);
+    const o = operatorResponse();
+    expect(issues({ ...o, notes: [...o.notes, note] })).toEqual([]);
+    const v = vendorResponse();
+    expect(issues({ ...v, notes: [...v.notes, note] })).toContain('An operator-only note');
   });
 
   it('never sends small_sample to a vendor: the table is withheld instead', () => {
@@ -383,20 +451,20 @@ describe('FlooredCellSchema', () => {
 
   it('refuses a cell both below the floor and complementary', () => {
     expect(
-      FlooredCellSchema.safeParse({ key: 'a', count: null, below_floor: true, complementary: true })
+      FlooredCellSchema.safeParse({ key: 'a', count: 3, below_floor: true, complementary: true })
         .success,
     ).toBe(false);
   });
 
-  it('refuses a null count on a cell that is not hidden', () => {
-    expect(
-      FlooredCellSchema.safeParse({
-        key: 'a',
-        count: null,
-        below_floor: false,
-        complementary: false,
-      }).success,
-    ).toBe(false);
+  it('takes a hidden cell as its key alone, with no flag', () => {
+    expect(FlooredCellSchema.safeParse({ key: 'a', count: null }).success).toBe(true);
+    for (const flags of [
+      { below_floor: true, complementary: false },
+      { below_floor: false, complementary: true },
+      { below_floor: false, complementary: false },
+    ]) {
+      expect(FlooredCellSchema.safeParse({ key: 'a', count: null, ...flags }).success).toBe(false);
+    }
   });
 });
 
@@ -482,6 +550,35 @@ describe('VendorPerformanceCompositionResponseSchema', () => {
   });
 });
 
+/**
+ * True when a vendor can work out a hidden cell. What it may know, at worst: the hidden
+ * cells' count `k` and sum `sum` (a headline can equal the table's sum), that each
+ * counts 1 to `max` (the smallest shown cell), and that at least one is below the
+ * floor. Hidden cells carry no flag and sit in key order, so they are interchangeable:
+ * one is pinned exactly when a single value fits any of them.
+ */
+function derivable(k: number, sum: number, max: number): boolean {
+  // fits(j, s, low): j cells in [1, max] sum to s, and `low` says one must be below 5.
+  const memo = new Map<string, boolean>();
+  const fits = (j: number, s: number, low: boolean): boolean => {
+    if (j === 0) return s === 0 && !low;
+    const key = `${j}:${s}:${low}`;
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+    let ok = false;
+    for (let v = 1; v <= Math.min(max, s) && !ok; v += 1) {
+      ok = fits(j - 1, s - v, low && !isBelowFloor(v));
+    }
+    memo.set(key, ok);
+    return ok;
+  };
+  const values: number[] = [];
+  for (let v = 1; v <= Math.min(max, sum); v += 1) {
+    if (fits(k - 1, sum - v, !isBelowFloor(v))) values.push(v);
+  }
+  return values.length <= 1;
+}
+
 describe('vendor-performance-rules', () => {
   it('holds the ruled and default values', () => {
     expect(SMALL_GROUP_FLOOR).toBe(5);
@@ -496,6 +593,57 @@ describe('vendor-performance-rules', () => {
     expect(isBelowFloor(5)).toBe(false);
     expect(defaultTableDir('name')).toBe('asc');
     expect(defaultTableDir('views')).toBe('desc');
+  });
+
+  it('hides at least two cells summing to at least 10, adding the smallest shown cells', () => {
+    expect(planSuppression([100, 20, 8])).toEqual({
+      belowFloor: [],
+      complementary: [],
+      withhold: false,
+    });
+    // One floored cell: the smallest shown cells join it until the sum reaches 10.
+    expect(planSuppression([100, 20, 6, 5, 3])).toEqual({
+      belowFloor: [4],
+      complementary: [3, 2],
+      withhold: false,
+    });
+    // Two floored cells summing to 9: one more joins them.
+    expect(planSuppression([100, 5, 4, 4, 1])).toEqual({
+      belowFloor: [2, 3, 4],
+      complementary: [1],
+      withhold: false,
+    });
+    // Hiding enough hides everything: withheld.
+    expect(planSuppression([4, 3]).withhold).toBe(true);
+    expect(planSuppression([100, 1, 1]).withhold).toBe(true);
+  });
+
+  it('never leaves a vendor a hidden cell it can work out, over every small table', () => {
+    // Every descending table of up to four cells of 1..12, plus a large first cell.
+    const tables: number[][] = [];
+    const grow = (t: number[]) => {
+      if (t.length > 0) tables.push([60, ...t]);
+      if (t.length === 4) return;
+      for (let n = 1; n <= (t.at(-1) ?? 12); n += 1) grow([...t, n]);
+    };
+    grow([]);
+    let checked = 0;
+    for (const counts of tables) {
+      const plan = planSuppression(counts);
+      if (plan.withhold) continue;
+      const hiddenIdx = [...plan.belowFloor, ...plan.complementary];
+      if (hiddenIdx.length === 0) continue;
+      const shown = counts.filter((_, i) => !hiddenIdx.includes(i));
+      const sum = hiddenIdx.reduce((a, i) => a + counts[i]!, 0);
+      expect(derivable(hiddenIdx.length, sum, Math.min(...shown))).toBe(false);
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(100);
+    // The check has teeth. {US 100, GB 1, DE 1} under the old rule hid two cells with a
+    // known sum of 2, so both are 1. {US 100, GB 2, DE 1} hid two cells summing to 3.
+    // The sum alone fits 1 and 2 either way round. The old position and flags leaked it.
+    expect(derivable(2, 2, 100)).toBe(true);
+    expect(derivable(2, 3, 100)).toBe(false);
   });
 
   it('stays zod-free, so the lazy Performance route never loads zod', () => {

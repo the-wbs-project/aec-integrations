@@ -329,9 +329,13 @@ const NOTE_PROSE: Record<AdminNoteCode, (params: NoteParams) => string> = {
   pair_attribution_starts_at: (p) =>
     $localize`:@@admin.notes.pairAttributionStartsAt:Integration page views are attributed to their two products from ${str(p, 'since')}:SINCE:. Days before that have no integration page figures. That is missing data, not zero.`,
   small_group_suppressed: () =>
-    $localize`:@@admin.notes.smallGroupSuppressed:Some source or country cells count fewer than 5 visits. A vendor sees them as "fewer than 5".`,
+    $localize`:@@admin.notes.smallGroupSuppressed:A vendor does not see the marked source and country cells. Some count fewer than 5 visits, and others are hidden beside them so the small ones cannot be worked out.`,
   partial_failure: (p) =>
     $localize`:@@admin.notes.partialFailure:The ${str(p, 'section')}:SECTION: section did not load. The rest of the figures are current.`,
+  window_partly_measured: (p) =>
+    $localize`:@@admin.notes.windowPartlyMeasured:Traffic records start on ${str(p, 'measured_from')}:MEASURED_FROM:, so these totals cover ${num(p, 'measured_days')}:MEASURED_DAYS: of the ${num(p, 'days')}:DAYS: days in this period.`,
+  views_exclude_in_app_navigation: () =>
+    $localize`:@@admin.notes.viewsExcludeInAppNavigation:Product and profile views count arrivals only. A click to one of those pages from inside the site is not counted. Integration page views count both.`,
 };
 
 /**

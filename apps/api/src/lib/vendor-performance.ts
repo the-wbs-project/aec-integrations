@@ -73,7 +73,7 @@
  *
  * ─── States, never zeros ────────────────────────────────────────────────────
  *
- * A day before `measurement.started_at` or a degraded day is `unavailable` in the
+ * A day before `measurement.earliest_available_day` or a degraded day is `unavailable` in the
  * series (§2.3 rule 7). Outbound clicks have no D1 source, so every click figure is
  * null and `measurement.outbound_clicks` is `not_collected`. The search block has no
  * per-URL data yet ({@link readSearchBlock}). A crawl or breakdown read that throws
@@ -104,17 +104,17 @@ import {
   type PerformanceWindow,
   type PerformanceZeroMode,
   type VendorNote,
-  type VendorNoteCode,
+  type PerformanceNoteCode,
   type VendorPerformanceResponse,
   ASSISTANT_FETCH_GROUP,
   CRAWL_DISPLAY_GROUPS,
   DEFAULT_TABLE_SORT,
   DEFAULT_WINDOW_DAYS,
-  SECONDARY_SUPPRESSION,
   SMALL_SAMPLE_VIEWS,
   TABLE_FIRST_ROWS,
   defaultTableDir,
-  isBelowFloor,
+  pairDisplayNames,
+  planSuppression,
   type CrawlDisplayGroup,
   type PairTableSort,
   type ProductTableSort,
@@ -635,14 +635,17 @@ export function breakdownWalkQuery(
 }
 
 /**
- * One floored table (§2.4), largest cell first.
+ * One floored table (§2.4). The hidden cells come from `planSuppression` in the shared
+ * rules, the one place the rule lives (PENDING RULING 2026-12-15).
  *
- * - Vendor mode: a cell below the floor has a null count. With exactly one such cell,
- *   the smallest other cell is hidden too (`complementary`, `SECONDARY_SUPPRESSION`).
- *   When there is no other cell to hide, or the window is a small sample, the table is
+ * - Vendor mode: the cells it sees, largest first, then the hidden cells as
+ *   `{ key, count: null }` ordered by key with `compareText`. A hidden cell carries no
+ *   flag, so a floored cell and a complementary one look the same. When the window is
+ *   a small sample, or the rule finds no safe set of hidden cells, the table is
  *   withheld as `small_sample`, with `rows` the window's counted views. No total.
- * - Operator mode: exact counts, the same flags, a total, and `small_sample: true`
- *   when a vendor would see the table withheld (a default pending Chris's ruling).
+ * - Operator mode: every cell with its exact count, largest first, `below_floor` and
+ *   `complementary` marking what a vendor does not see, a total, and
+ *   `small_sample: true` when a vendor would see the table withheld.
  */
 export function flooredBreakdown(
   counts: ReadonlyMap<string, number>,
@@ -650,31 +653,37 @@ export function flooredBreakdown(
   currentViews: number,
 ): FlooredBreakdown {
   const entries = [...counts.entries()].filter(([, n]) => n > 0).sort(countDesc);
-  const cells: FlooredCell[] = entries.map(([key, count]) => ({
-    key,
-    count,
-    below_floor: isBelowFloor(count),
-    complementary: false,
-  }));
-  const below = cells.filter((c) => c.below_floor);
-  let withheld = currentViews < SMALL_SAMPLE_VIEWS;
-  if (SECONDARY_SUPPRESSION && below.length === 1) {
-    // The smallest cell at or above the floor protects the lone hidden one.
-    const partner = [...cells].reverse().find((c) => !c.below_floor);
-    if (partner) partner.complementary = true;
-    else withheld = true;
-  }
+  const plan = planSuppression(entries.map(([, n]) => n));
+  const below = new Set(plan.belowFloor);
+  const complementary = new Set(plan.complementary);
+  const withheld = currentViews < SMALL_SAMPLE_VIEWS || plan.withhold;
   if (mode === 'vendor') {
     if (withheld) return { unavailable: 'small_sample', rows: currentViews };
-    return {
-      cells: cells.map((c) => (c.below_floor || c.complementary ? { ...c, count: null } : c)),
-    };
+    const shown: FlooredCell[] = [];
+    const hidden: FlooredCell[] = [];
+    entries.forEach(([key, count], i) => {
+      if (below.has(i) || complementary.has(i)) hidden.push({ key, count: null });
+      else shown.push({ key, count, below_floor: false, complementary: false });
+    });
+    hidden.sort((a, b) => compareText(a.key, b.key) || idOrder(a.key, b.key));
+    return { cells: [...shown, ...hidden] };
   }
   return {
-    cells,
+    cells: entries.map(([key, count], i) => ({
+      key,
+      count,
+      below_floor: below.has(i),
+      complementary: complementary.has(i),
+    })),
     total: entries.reduce((a, [, n]) => a + n, 0),
     ...(withheld ? { small_sample: true } : {}),
   };
+}
+
+/** True when a vendor would not see the table's numbers in full. */
+function hasHiddenCells(b: FlooredBreakdown): boolean {
+  if (!('cells' in b)) return false;
+  return b.cells.some((c) => c.count === null || c.below_floor || c.complementary);
 }
 
 // ─── The search block ─────────────────────────────────────────────────────────
@@ -828,8 +837,9 @@ function sortProducts(
       // Not collected: every row ties, so the name order decides.
       case 'outbound_clicks':
         return r.outbound_clicks ?? 0;
+      // Never reached: `change` goes through `byChange`, nulls last.
       case 'change':
-        return r.views - (r.previous?.views ?? 0);
+        return r.previous === null ? 0 : r.views - r.previous.views;
       case 'name':
         return 0;
     }
@@ -840,8 +850,31 @@ function sortProducts(
       return (
         sign * compareText(a.product.name, b.product.name) || idOrder(a.product.id, b.product.id)
       );
+    if (sort === 'change') {
+      return (
+        byChange(a.views, a.previous?.views, b.views, b.previous?.views, sign) ||
+        byName(a.product, b.product)
+      );
+    }
     return sign * (key(a) - key(b)) || byName(a.product, b.product);
   });
+}
+
+/**
+ * The `change` order: views minus previous views, in `sign`'s direction. A row with no
+ * previous figure has no change. It goes last in both directions, never in as zero.
+ */
+function byChange(
+  aViews: number,
+  aPrev: number | undefined,
+  bViews: number,
+  bPrev: number | undefined,
+  sign: 1 | -1,
+): number {
+  if (aPrev === undefined || bPrev === undefined) {
+    return (aPrev === undefined ? 1 : 0) - (bPrev === undefined ? 1 : 0);
+  }
+  return sign * (aViews - aPrev - (bViews - bPrev));
 }
 
 function idOrder(a: string, b: string): number {
@@ -909,12 +942,19 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
   return rows;
 }
 
+/**
+ * The order of the displayed pair names: each row's two names A to Z
+ * (`pairDisplayNames`), compared first name then second, with `compareText`. The
+ * stored `products` order is by id, which no reader sees.
+ */
+function byPairName(a: PerformancePairRow, b: PerformancePairRow): number {
+  const [a1, a2] = pairDisplayNames(a.products[0].name, a.products[1].name, compareText);
+  const [b1, b2] = pairDisplayNames(b.products[0].name, b.products[1].name, compareText);
+  return compareText(a1, b1) || compareText(a2, b2);
+}
+
 function pairNameOrder(a: PerformancePairRow, b: PerformancePairRow): number {
-  return (
-    compareText(a.products[0].name, b.products[0].name) ||
-    compareText(a.products[1].name, b.products[1].name) ||
-    idOrder(a.pair_key, b.pair_key)
-  );
+  return byPairName(a, b) || idOrder(a.pair_key, b.pair_key);
 }
 
 function sortPairs(
@@ -932,19 +972,21 @@ function sortPairs(
         return r.assistant_fetches ?? 0;
       case 'outbound_clicks':
         return 0; // not collected: the name order decides
+      // Never reached: `change` goes through `byChange`, nulls last.
       case 'change':
-        return r.views - (r.previous?.views ?? 0);
+        return r.previous === null ? 0 : r.views - r.previous.views;
       case 'name':
         return 0;
     }
   };
   const sign = dir === 'asc' ? 1 : -1;
   return [...rows].sort((a, b) => {
-    if (sort === 'name') {
-      const byNames =
-        compareText(a.products[0].name, b.products[0].name) ||
-        compareText(a.products[1].name, b.products[1].name);
-      return sign * byNames || idOrder(a.pair_key, b.pair_key);
+    if (sort === 'name') return sign * byPairName(a, b) || idOrder(a.pair_key, b.pair_key);
+    if (sort === 'change') {
+      return (
+        byChange(a.views, a.previous?.views, b.views, b.previous?.views, sign) ||
+        pairNameOrder(a, b)
+      );
     }
     return sign * (key(a) - key(b)) || pairNameOrder(a, b);
   });
@@ -976,6 +1018,16 @@ async function readMeasurement(db: Db, now: Date): Promise<Measurement> {
     startedAt: row?.first ? row.first.slice(0, 10) : dayOf(now),
     lastRefreshedAt: row?.last ? new Date(row.last).toISOString() : now.toISOString(),
   };
+}
+
+/**
+ * The first day with figures: the later of the oldest `page_views` day and the
+ * retention's oldest day (`measurement.earliest_available_day`). A day before it is
+ * `before_measurement`. A previous period is compared only when every one of its days
+ * is on or after it: a count over half a period read as a fall.
+ */
+function measuredFromOf(m: Measurement, w: PerformanceWindowRange): string {
+  return m.startedAt > w.retentionFloor ? m.startedAt : w.retentionFloor;
 }
 
 async function readViews(
@@ -1019,7 +1071,7 @@ async function section<T>(name: string, read: () => Promise<T>): Promise<T | nul
 
 /** A note in the admin panel's words and severity: one table for both surfaces (§4.4). */
 function vnote(
-  code: VendorNoteCode,
+  code: PerformanceNoteCode,
   message: string,
   params?: Record<string, string | number>,
 ): VendorNote {
@@ -1066,13 +1118,14 @@ export async function readVendorPerformance(
   ]);
 
   const startedAt = measurement.startedAt;
-  const previousMeasured = w.prevTo >= startedAt;
+  const measuredFrom = measuredFromOf(measurement, w);
+  const previousMeasured = w.prevFrom >= measuredFrom;
   const picked = scope.picked !== null;
 
   // Series: one entry per day; a gap is a state, never a zero (§2.3 rule 7).
   const seriesFor = (from: string, to: string): PerformanceSeriesEntry[] =>
     daysInWindow(from, to).map((day) => {
-      if (day < startedAt) return { day, unavailable: true, reason: 'before_measurement' };
+      if (day < measuredFrom) return { day, unavailable: true, reason: 'before_measurement' };
       if (degraded.has(day)) return { day, unavailable: true, reason: 'degraded' };
       const [profile, product, pair] = views.perDay.get(day) ?? [0, 0, 0];
       return {
@@ -1136,7 +1189,9 @@ export async function readVendorPerformance(
   }
 
   const notes = buildNotes({
+    mode,
     w,
+    measuredFrom,
     classes,
     views,
     degraded,
@@ -1151,7 +1206,7 @@ export async function readVendorPerformance(
     window: toWire(w),
     measurement: {
       started_at: startedAt,
-      earliest_available_day: startedAt > w.retentionFloor ? startedAt : w.retentionFloor,
+      earliest_available_day: measuredFrom,
       // The latest version among the span's days, when a current-window day is classified.
       classifier_version: daysInWindow(w.from, w.to).some((d) => classes.versions.has(d))
         ? classes.latestVersion
@@ -1193,7 +1248,9 @@ export async function readVendorPerformance(
 // ─── Notes (§4.4) ─────────────────────────────────────────────────────────────
 
 interface NoteFacts {
+  mode: FloorMode;
   w: PerformanceWindowRange;
+  measuredFrom: string;
   classes: ClassFacts;
   views: ViewsFold;
   degraded: ReadonlySet<string>;
@@ -1210,6 +1267,25 @@ function buildNotes(f: NoteFacts): VendorNote[] {
       'Views leave out requests classed as automation. The classes are a heuristic judgement about requests.',
     ),
   ];
+  // Operator-only until Chris rules on the ingest fix (VENDOR_PERFORMANCE_SPEC.md §4.4).
+  if (f.mode === 'operator') {
+    notes.push(
+      vnote(
+        'views_exclude_in_app_navigation',
+        'Product and profile views count arrivals only: ingest names no product or vendor on an in-app navigation. Integration page views count both.',
+      ),
+    );
+  }
+  if (f.w.from < f.measuredFrom) {
+    const unmeasured = daysInWindow(f.w.from, f.w.to).filter((d) => d < f.measuredFrom).length;
+    notes.push(
+      vnote(
+        'window_partly_measured',
+        `Traffic records start on ${f.measuredFrom}, so these totals cover ${f.w.days - unmeasured} of the ${f.w.days} days in this period.`,
+        { measured_from: f.measuredFrom, measured_days: f.w.days - unmeasured, days: f.w.days },
+      ),
+    );
+  }
   // Only the days the report counted views on: an empty day needs no class filter.
   const unclassified = f.classes.unclassifiedDays.filter((d) => f.views.perDay.has(d));
   if (unclassified.length > 0) {
@@ -1251,14 +1327,13 @@ function buildNotes(f: NoteFacts): VendorNote[] {
       ),
     );
   }
-  const floored = [f.sources, f.countries].some(
-    (b) => 'cells' in b && b.cells.some((c) => c.below_floor),
-  );
-  if (floored) {
+  if ([f.sources, f.countries].some(hasHiddenCells)) {
     notes.push(
       vnote(
         'small_group_suppressed',
-        'A source or country with fewer than 5 views shows as "fewer than 5" to the vendor.',
+        f.mode === 'operator'
+          ? 'A vendor does not see the marked source and country cells: some count fewer than 5, and others are hidden beside them.'
+          : 'Some sources and countries are hidden for privacy. A hidden cell may count fewer than 5, or be hidden so that one cannot be worked out from the rest.',
       ),
     );
   }
@@ -1307,7 +1382,8 @@ export async function readVendorPerformanceProducts(
     readViews(db, scope, w),
   ]);
   const views = foldViews(viewsRead.rows, scope, w);
-  const rows = buildProductRows(scope, views, w.prevTo >= measurement.startedAt).filter((r) =>
+  const previousMeasured = w.prevFrom >= measuredFromOf(measurement, w);
+  const rows = buildProductRows(scope, views, previousMeasured).filter((r) =>
     matches(query.q, r.product.name),
   );
   return pageOf(
@@ -1342,7 +1418,7 @@ export async function readVendorPerformancePairs(
     crawls,
     catalog,
     refs,
-    previousMeasured: w.prevTo >= measurement.startedAt,
+    previousMeasured: w.prevFrom >= measuredFromOf(measurement, w),
   }).filter((r) => matches(query.q, r.products[0].name, r.products[1].name));
   return pageOf(
     sortPairs(rows, query.sort, query.dir ?? defaultTableDir(query.sort)),

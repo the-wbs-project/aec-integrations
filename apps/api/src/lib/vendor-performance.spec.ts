@@ -4,6 +4,7 @@
  */
 
 import {
+  type FlooredBreakdown,
   PerformancePairsPageSchema,
   PerformanceProductsPageSchema,
   VendorPerformanceResponseSchema,
@@ -146,10 +147,11 @@ const tableQuery = (q: Partial<PerformanceTableQuery> = {}): PerformanceTableQue
 async function productsPage(
   q: Partial<PerformanceTableQuery> & { sort?: 'views' | 'pair_views' | 'change' | 'name' } = {},
   vendorId = V,
+  mode: 'operator' | 'vendor' = 'operator',
 ) {
   const body = await readVendorPerformanceProducts(t.db, {
     vendorId,
-    mode: 'operator',
+    mode,
     query: { sort: 'views', ...tableQuery(q), ...(q.sort ? { sort: q.sort } : {}) },
     now: NOW,
   });
@@ -157,11 +159,12 @@ async function productsPage(
 }
 
 async function pairsPage(
-  q: Partial<PerformanceTableQuery> & { sort?: 'views' | 'crawls' | 'name' } = {},
+  q: Partial<PerformanceTableQuery> & { sort?: 'views' | 'crawls' | 'change' | 'name' } = {},
+  mode: 'operator' | 'vendor' = 'operator',
 ) {
   const body = await readVendorPerformancePairs(t.db, {
     vendorId: V,
-    mode: 'operator',
+    mode,
     query: { sort: 'views', ...tableQuery(q), ...(q.sort ? { sort: q.sort } : {}) },
     now: NOW,
   });
@@ -169,6 +172,48 @@ async function pairsPage(
 }
 
 const pairPage = { path: '/products/:a/integrations/:b' };
+
+/**
+ * In-app navigations as ingest really stores them (`page-view-ingest.ts`
+ * `resolveEntity`): the browser beacon sends `{ route, navigation: 'spa' }`, so no
+ * product or vendor id is resolved, while the pair ids come from the path for every row.
+ */
+const spa = { navigation: 'spa' as const, writerProvenance: 'browser-spa' };
+const spaProductPage = { ...spa, path: '/products/alpha', concretePath: '/products/alpha' };
+const spaVendorPage = { ...spa, path: '/vendors/vendor-v', concretePath: '/vendors/vendor-v' };
+const spaPairPage = {
+  ...spa,
+  path: '/products/alpha/integrations/gamma',
+  concretePath: '/products/alpha/integrations/gamma',
+};
+
+/**
+ * True when a vendor can work out a hidden cell of `b`, knowing at worst the hidden
+ * cells' sum (`headline` minus the shown cells: a headline can equal the table's sum),
+ * that each hidden cell counts 1 to the smallest shown cell, and that at least one is
+ * below the floor of 5. Hidden cells carry no flag and sit in key order, so a cell is
+ * pinned exactly when a single value fits any of them. A withheld table shows nothing.
+ */
+function vendorCanDerive(b: FlooredBreakdown, headline: number): boolean {
+  if (!('cells' in b)) return false;
+  const shown = b.cells.flatMap((c) => (c.count === null ? [] : [c.count]));
+  const k = b.cells.length - shown.length;
+  if (k === 0) return false;
+  const sum = headline - shown.reduce((a, n) => a + n, 0);
+  const max = shown.length > 0 ? Math.min(...shown) : sum;
+  const fits = (j: number, s: number, needLow: boolean): boolean => {
+    if (j === 0) return s === 0 && !needLow;
+    for (let v = 1; v <= Math.min(max, s); v += 1) {
+      if (fits(j - 1, s - v, needLow && v >= 5)) return true;
+    }
+    return false;
+  };
+  const values: number[] = [];
+  for (let v = 1; v <= Math.min(max, sum); v += 1) {
+    if (fits(k - 1, sum - v, v >= 5)) values.push(v);
+  }
+  return values.length <= 1;
+}
 
 describe('counting rules', () => {
   it('counts a pair once in the vendor total and once per owned endpoint (owns both)', async () => {
@@ -354,10 +399,72 @@ describe('windows', () => {
     // No day of the previous window was measured: no comparison at all.
     expect(r.totals.product_views).toEqual({ current: 1, previous: null });
     expect(r.products.rows[0]!.previous).toBeNull();
+    // The window itself starts before the data: the totals cover 25 of its 30 days.
+    expect(r.notes.find((n) => n.code === 'window_partly_measured')).toMatchObject({
+      severity: 'warn',
+      params: { measured_from: '2026-11-20', measured_days: 25, days: 30 },
+    });
     expect(r.notes.find((n) => n.code === 'series_spans_degraded_days')?.params).toEqual({
       degraded_days: 1,
       requested: 60,
     });
+  });
+
+  it('compares no previous period that is only partly measured', async () => {
+    // The data starts inside the previous period (2026-10-16 to 2026-11-14).
+    t.raw.prepare('DELETE FROM page_views').run();
+    await views(2, '2026-10-25', { productId: P1 });
+    await views(3, IN, { productId: P1 });
+    await views(1, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P3 });
+    const r = await report();
+    expect(r.measurement.started_at).toBe('2026-10-25');
+    // Ten unmeasured days would read 2 as a real previous count: it is null instead.
+    expect(r.totals.product_views).toEqual({ current: 3, previous: null });
+    expect(r.totals.pair_views).toEqual({ current: 1, previous: null });
+    expect(r.totals.crawls).toEqual({ current: 0, previous: null });
+    expect(r.products.rows[0]!.previous).toBeNull();
+    expect(r.pairs.rows[0]!.previous).toBeNull();
+    expect((await productsPage()).rows[0]!.previous).toBeNull();
+    expect((await pairsPage()).rows[0]!.previous).toBeNull();
+    expect(r.previous_series.find((d) => d.day === '2026-10-24')).toMatchObject({
+      reason: 'before_measurement',
+    });
+    expect(r.previous_series.find((d) => d.day === '2026-10-25')).toMatchObject({
+      product_views: 2,
+    });
+    // The current window is whole, so no partial-window note.
+    expect(r.notes.map((n) => n.code)).not.toContain('window_partly_measured');
+  });
+
+  it('treats the retention floor as the start of measurement', async () => {
+    // A row older than the retention (the prune would delete it): measurement is still
+    // bounded by the retention's oldest day, 2025-11-10.
+    await view('2025-10-01', { productId: P1 });
+    await views(2, '2025-11-12', { productId: P1 });
+    // Window 2025-11-12..20; previous 2025-11-03..11 crosses the floor.
+    const r = await report({ from: '2025-11-12', to: '2025-11-20' });
+    expect(r.measurement.started_at).toBe('2025-10-01');
+    expect(r.measurement.earliest_available_day).toBe('2025-11-10');
+    expect(r.totals.product_views).toEqual({ current: 2, previous: null });
+    expect(r.previous_series.find((d) => d.day === '2025-11-09')).toMatchObject({
+      reason: 'before_measurement',
+    });
+    expect(r.notes.map((n) => n.code)).not.toContain('window_partly_measured');
+    // A window starting on the floor itself is whole, with no previous period.
+    const edge = await report({ from: '2025-11-10', to: '2025-11-20' });
+    expect(edge.totals.product_views.previous).toBeNull();
+    expect(edge.notes.map((n) => n.code)).not.toContain('window_partly_measured');
+  });
+
+  it('counts the last millisecond of `to` and nothing of the next day', async () => {
+    await view(IN, { productId: P1, createdAt: '2026-12-14T23:59:59.999Z' });
+    await view(IN, { productId: P1, createdAt: '2026-12-15T00:00:00.000Z' });
+    await view(IN, { productId: P1, createdAt: '2026-11-15T00:00:00.000Z' });
+    await view(IN, { productId: P1, createdAt: '2026-11-14T23:59:59.999Z' });
+    const r = await report();
+    expect(r.totals.product_views).toEqual({ current: 2, previous: 1 });
+    expect(r.series.at(-1)).toMatchObject({ day: '2026-12-14', product_views: 1 });
+    expect(r.series[0]).toMatchObject({ day: '2026-11-15', product_views: 1 });
   });
 
   it('notes the pair attribution boundary only when a window reaches past it', async () => {
@@ -524,12 +631,14 @@ describe('floor modes', () => {
     await views(6, IN, { productId: P1, cfCountry: 'DE', referrerSource: 'Bing' });
     await views(2, IN, { productId: P1, cfCountry: 'FR', referrerSource: 'Google' });
     await views(2, IN, { productId: P1, cfCountry: 'FR', referrerSource: 'Bing' });
-    // SPA hops count as views and countries, never as sources.
+    // SPA hops on a pair page, as ingest writes them: pair ids from the path, no
+    // product id. They count as views and countries, never as sources.
     await views(3, IN, {
-      productId: P1,
+      ...spaPairPage,
+      pairProductAId: P1,
+      pairProductBId: P3,
       cfCountry: 'US',
       referrerSource: 'Direct',
-      navigation: 'spa',
     });
     await views(1, IN, { productId: P1, cfCountry: 'US', isBot: true, botName: 'AhrefsBot' });
   }
@@ -543,14 +652,17 @@ describe('floor modes', () => {
     if (!('cells' in r.countries) || !('cells' in r.sources)) throw new Error('withheld');
     expect('total' in r.countries).toBe(false);
     expect('total' in r.sources).toBe(false);
+    // FR (4) is floored; DE (6) joins it so the hidden pair sums to 10. Both show as
+    // the key alone, last, in key order: nothing tells which is the floored one.
     expect(r.countries.cells).toEqual([
       { key: 'US', count: 23, below_floor: false, complementary: false },
-      // FR is the lone floored cell, so DE (the smallest other) is hidden beside it.
-      { key: 'DE', count: null, below_floor: false, complementary: true },
-      { key: 'FR', count: null, below_floor: true, complementary: false },
+      { key: 'DE', count: null },
+      { key: 'FR', count: null },
     ]);
-    const hidden = r.countries.cells.filter((c) => c.count === null);
-    expect(hidden.length).not.toBe(1);
+    // The headline equals the country sum, so a vendor knows DE + FR = 10.
+    const headline = r.totals.product_views.current + r.totals.pair_views.current;
+    expect(headline).toBe(33);
+    expect(vendorCanDerive(r.countries, headline)).toBe(false);
     expect(r.sources.cells.map((c) => [c.key, c.count])).toEqual([
       ['Google', 22],
       ['Bing', 8],
@@ -572,8 +684,11 @@ describe('floor modes', () => {
       total: 33,
     });
     // The country total equals the headline views: the §2.4 subtraction case, closed by
-    // the complementary cell in vendor mode.
-    expect(r.totals.product_views.current).toBe(33);
+    // the hidden pair in vendor mode.
+    expect(r.totals.product_views.current + r.totals.pair_views.current).toBe(33);
+    expect(r.notes.find((n) => n.code === 'small_group_suppressed')?.message).toContain(
+      'A vendor does not see',
+    );
   });
 
   it('withholds a small sample from a vendor and flags it for the operator', async () => {
@@ -589,14 +704,53 @@ describe('floor modes', () => {
     const lone = new Map([['Google', 3]]);
     expect(flooredBreakdown(lone, 'vendor', 40)).toEqual({ unavailable: 'small_sample', rows: 40 });
     expect(flooredBreakdown(lone, 'operator', 40)).toMatchObject({ small_sample: true, total: 3 });
-    // Two floored cells protect each other.
-    const two = new Map([
-      ['Google', 3],
-      ['Bing', 2],
-      ['Direct', 30],
-    ]);
-    const cells = flooredBreakdown(two, 'vendor', 40);
-    expect('cells' in cells && cells.cells.filter((c) => c.count === null)).toHaveLength(2);
+  });
+
+  /**
+   * The four tables the AECI-940 review showed leaking under the first rule. Each is
+   * read as a vendor would: the country sum is known (it equals the headline), and the
+   * test asks whether any hidden count follows from it.
+   */
+  it.each([
+    ['US 100, GB 1, DE 1', { US: 100, GB: 1, DE: 1 }],
+    ['US 100, GB 2, DE 1', { US: 100, GB: 2, DE: 1 }],
+    ['US 100, FR 5, GB 1', { US: 100, FR: 5, GB: 1 }],
+    ['US 100, CA 5, FR 5, GB 2', { US: 100, CA: 5, FR: 5, GB: 2 }],
+  ])('vendor mode: no hidden count can be worked out of %s', (_name, table) => {
+    const counts = new Map(Object.entries(table));
+    const headline = [...counts.values()].reduce((a, b) => a + b, 0);
+    const v = flooredBreakdown(counts, 'vendor', headline);
+    expect(vendorCanDerive(v, headline)).toBe(false);
+    if ('cells' in v) {
+      // No flags at all on a hidden cell, and hidden cells last in key order.
+      const hidden = v.cells.filter((c) => c.count === null);
+      expect(hidden.every((c) => Object.keys(c).sort().join() === 'count,key')).toBe(true);
+      expect(hidden.map((c) => c.key)).toEqual(hidden.map((c) => c.key).sort());
+      expect(v.cells.slice(-hidden.length)).toEqual(hidden);
+    }
+    // The operator keeps every exact count and the markers, flagged when withheld.
+    const o = flooredBreakdown(counts, 'operator', headline);
+    expect('cells' in o && o.cells.map((c) => c.count)).toEqual(
+      [...counts.values()].sort((a, b) => b - a),
+    );
+    expect('cells' in o && o.total).toBe(headline);
+    expect('cells' in o && o.small_sample === true).toBe(!('cells' in v));
+  });
+
+  it('vendor mode: the four leaking tables are withheld but the last, which hides three', () => {
+    const shape = (table: Record<string, number>) =>
+      flooredBreakdown(new Map(Object.entries(table)), 'vendor', 112);
+    expect(shape({ US: 100, GB: 1, DE: 1 })).toEqual({ unavailable: 'small_sample', rows: 112 });
+    expect(shape({ US: 100, GB: 2, DE: 1 })).toEqual({ unavailable: 'small_sample', rows: 112 });
+    expect(shape({ US: 100, FR: 5, GB: 1 })).toEqual({ unavailable: 'small_sample', rows: 112 });
+    expect(shape({ US: 100, CA: 5, FR: 5, GB: 2 })).toEqual({
+      cells: [
+        { key: 'US', count: 100, below_floor: false, complementary: false },
+        { key: 'CA', count: null },
+        { key: 'FR', count: null },
+        { key: 'GB', count: null },
+      ],
+    });
   });
 });
 
@@ -618,6 +772,150 @@ describe('partial failure', () => {
       expect(r.notes.find((n) => n.code === 'partial_failure')?.params).toEqual({
         section: 'crawls',
       });
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('in-app navigation (SPA) as ingest stores it', () => {
+  it('counts SPA hops on pair pages but not on product or profile pages, and says so', async () => {
+    await views(2, IN, { productId: P1 }); // arrivals
+    await views(1, IN, { path: '/vendors/:slug', vendorId: V });
+    await views(4, IN, spaProductPage); // no product id: counts for nobody
+    await views(3, IN, spaVendorPage); // no vendor id: counts for nobody
+    await views(5, IN, { ...spaPairPage, pairProductAId: P1, pairProductBId: P3 });
+    const r = await report();
+    // Today's behaviour, pinned: product and profile views are arrivals only.
+    expect(r.totals.product_views.current).toBe(2);
+    expect(r.totals.profile_views).toEqual({ current: 1, previous: 0 });
+    expect(r.totals.pair_views.current).toBe(5);
+    expect(r.notes.find((n) => n.code === 'views_exclude_in_app_navigation')).toMatchObject({
+      severity: 'info',
+    });
+    // Operator-only: the vendor payload never carries it.
+    const v = await report({}, 'vendor');
+    expect(v.notes.map((n) => n.code)).not.toContain('views_exclude_in_app_navigation');
+  });
+});
+
+describe('review follow-ups', () => {
+  it('sorts pairs by the displayed names, not by id order', async () => {
+    const P5 = u(15);
+    await t.db
+      .insert(products)
+      .values({ id: P5, slug: 'aardvark', name: 'aardvark', promotionStatus: 'promoted' });
+    await t.db.insert(productVendors).values({ productId: P5, vendorId: V });
+    await views(1, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P2 }); // Alpha + Beta
+    // Gamma has the lower id, so id order would put it first and sort this pair last.
+    await views(1, IN, { ...pairPage, pairProductAId: P3, pairProductBId: P5 });
+    const names = async (dir: 'asc' | 'desc') =>
+      (await pairsPage({ sort: 'name', dir })).rows.map((r) => r.pair_key);
+    expect(await names('asc')).toEqual([`${P3}:${P5}`, `${P1}:${P2}`]);
+    expect(await names('desc')).toEqual([`${P1}:${P2}`, `${P3}:${P5}`]);
+  });
+
+  it('puts rows with no previous figure last in a change sort, never as zero', async () => {
+    t.raw.prepare('DELETE FROM page_views').run();
+    // Measurement starts inside the window: no previous figure for any row.
+    await views(3, IN, { productId: P2 });
+    await views(1, IN, { productId: P1 });
+    await views(2, IN, { ...pairPage, pairProductAId: P2, pairProductBId: P3 });
+    await views(1, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P3 });
+    for (const dir of ['asc', 'desc'] as const) {
+      // Every change is unknown, so the name decides. As zeros, Beta would lead `desc`.
+      expect((await productsPage({ sort: 'change', dir })).rows.map((r) => r.product.name)).toEqual(
+        ['Alpha', 'Beta'],
+      );
+      expect((await pairsPage({ sort: 'change', dir })).rows.map((r) => r.pair_key)).toEqual([
+        `${P1}:${P3}`,
+        `${P2}:${P3}`,
+      ]);
+    }
+  });
+
+  it('words notes for the vendor in vendor mode', async () => {
+    await views(20, IN, { productId: P1, cfCountry: 'US' });
+    await views(6, IN, { productId: P1, cfCountry: 'DE' });
+    await views(4, IN, { productId: P1, cfCountry: 'FR' });
+    const v = await report({}, 'vendor');
+    for (const n of v.notes) expect(n.message).not.toMatch(/\b(a|the) vendor\b/i);
+    expect(v.notes.map((n) => n.code)).toContain('small_group_suppressed');
+  });
+
+  it('counts a pair row with one side unresolved for the vendor, but lists no pair', async () => {
+    await views(2, IN, { ...pairPage, pairProductAId: P1, pairProductBId: null });
+    await views(1, IN, { ...pairPage, pairProductAId: null, pairProductBId: P2 });
+    const r = await report();
+    expect(r.totals.pair_views.current).toBe(3);
+    const row = (id: string) => r.products.rows.find((p) => p.product.id === id);
+    expect(row(P1)?.pair_views).toBe(2);
+    expect(row(P2)?.pair_views).toBe(1);
+    expect(r.pairs.rows).toEqual([]);
+    expect((await pairsPage()).total).toBe(0);
+  });
+
+  it('reads a vendor with no products: its profile only', async () => {
+    const Z = u(4);
+    await t.db.insert(vendors).values({ id: Z, slug: 'vendor-z', companyName: 'Vendor Z' });
+    await views(2, IN, { path: '/vendors/:slug', vendorId: Z });
+    await views(3, IN, { productId: P1 });
+    const r = await report({}, 'operator', Z);
+    expect(r.scope.products).toEqual([]);
+    expect(r.totals.profile_views).toEqual({ current: 2, previous: 0 });
+    expect(r.totals.product_views).toEqual({ current: 0, previous: 0 });
+    expect(r.products).toMatchObject({ rows: [], total: 0, zero_activity: 0 });
+    expect(r.pairs).toMatchObject({ rows: [], total: 0, zero_activity: 0 });
+    expect(await productsPage({}, Z)).toMatchObject({ rows: [], total: 0 });
+  });
+
+  it('serves the table endpoints the same in vendor mode: no floor applies to them', async () => {
+    await views(3, IN, { productId: P1 });
+    await views(2, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P3 });
+    await views(1, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P3, isBot: true });
+    expect(await productsPage({}, V, 'vendor')).toEqual(await productsPage({}, V, 'operator'));
+    expect(await pairsPage({}, 'vendor')).toEqual(await pairsPage({}, 'operator'));
+  });
+
+  it('narrows crawls to the picked product, pair pages included', async () => {
+    const bot = { isBot: true, botName: 'Googlebot' };
+    await views(2, IN, { productId: P1, ...bot });
+    await views(3, IN, { productId: P2, ...bot });
+    await views(1, IN, { ...pairPage, pairProductAId: P1, pairProductBId: P3, ...bot });
+    await views(4, IN, { path: '/vendors/:slug', vendorId: V, ...bot });
+    const r = await report({ product: P1 });
+    expect(r.totals.crawls).toEqual({ current: 3, previous: 0 });
+    if (!('groups' in r.crawls)) throw new Error('crawls failed');
+    expect(r.crawls.groups[0]).toEqual({
+      group: 'search_indexing',
+      count: 3,
+      crawlers: [{ bot_name: 'Googlebot', count: 3 }],
+    });
+    // Crawls are not activity, so the pair sits in the folded rows.
+    const pairs = await pairsPage({ product: P1, zero: 'only' });
+    expect(pairs.rows).toMatchObject([{ pair_key: `${P1}:${P3}`, crawls: 1 }]);
+  });
+
+  it('returns the rest of a vendor report when the breakdown read throws', async () => {
+    await views(25, IN, { productId: P1 });
+    const prepare = t.raw.prepare.bind(t.raw);
+    const spy = vi.spyOn(t.raw, 'prepare').mockImplementation((source: string) => {
+      if (source.includes(`"navigation" = 'spa'`)) throw new Error('boom');
+      return prepare(source);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const r = await report({}, 'vendor');
+      expect(r.sources).toEqual({ unavailable: 'failed' });
+      expect(r.countries).toEqual({ unavailable: 'failed' });
+      expect(r.totals.product_views.current).toBe(25);
+      const codes = r.notes.map((n) => n.code);
+      expect(r.notes.find((n) => n.code === 'partial_failure')?.params).toEqual({
+        section: 'breakdowns',
+      });
+      expect(codes).not.toContain('small_group_suppressed');
+      expect(codes).not.toContain('referrer_source_is_unverified');
     } finally {
       spy.mockRestore();
       warn.mockRestore();
