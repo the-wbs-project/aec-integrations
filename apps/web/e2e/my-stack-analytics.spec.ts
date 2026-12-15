@@ -178,7 +178,8 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     const stackEvents = events.filter((e) => e.event.startsWith('stack_'));
     const names = stackEvents.map((e) => `${e.event}:${String(e.properties?.['change'] ?? '')}`);
     // The check ran against real events: the stack page and the browse page still send.
-    expect(names, 'stack events that reached PostHog').toEqual(
+    const seen = `requests: ${postHogRequests.map((r) => `${r.line} (${r.text.length})`).join(', ')}; events: ${events.map((e) => e.event).join(', ')}; first body: ${postHogRequests.find((r) => r.line.startsWith('POST'))?.text.slice(0, 300) ?? ''}`;
+    expect(names, `stack events that reached PostHog. ${seen}`).toEqual(
       expect.arrayContaining([
         'stack_edited:group_created',
         'stack_edited:group_renamed',
