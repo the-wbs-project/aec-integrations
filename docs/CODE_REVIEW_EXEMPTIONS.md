@@ -220,9 +220,11 @@ scope:
     # 2026-12-07. `stampClaimOffer` is the only writer. The offer's create, cancel,
     # claim and prune audit, so a reviewer must not read this path as covering them.
     - apps/api/src/lib/claim-offers.ts
-    # Added 2026-12-15 (AECI-936): the Google per-page Search Console pull. It upserts
-    # `search_console_daily`, `search_console_query_windows` and the `search_console_pulls`
-    # ledger, exempt under ADR 0022's 2026-12-15 amendment. It never deletes.
+    # Added 2026-12-15 (AECI-936): the Google per-page Search Console pull. It writes
+    # `search_console_daily`, `search_console_query_windows` and the two ledgers
+    # `search_console_pulls` and `search_console_window_pulls`, exempt under ADR 0022's
+    # 2026-12-15 amendment. Its only deletes replace a day or window it re-pulls in the
+    # same run (that amendment's "leg (4) is narrowed"). Any other delete must audit.
     - apps/api/src/lib/search-console-pages.ts
   categories:
     - Audit logging

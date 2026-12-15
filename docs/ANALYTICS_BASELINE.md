@@ -669,7 +669,8 @@ time with `curl -s https://www.aecintegrations.com/ | grep -oE '__AECI_(POSTHOG|
 > it names (`DATABASE_SCHEMA.md` §9.20). It also stores each page's query aggregate per 28-day
 > window: the distinct-query count, the named clicks and impressions, and Google's top ten strings
 > (§9.22). A ledger, `search_console_pulls`, records each day pulled, so a day with no rows reads as
-> zero only when it was pulled (§9.23).
+> zero only when it was pulled (§9.23). `search_console_window_pulls` does the same for windows
+> (§9.24).
 >
 > | Figure | Automatic | Comparable to the numbers above |
 > |---|---|---|

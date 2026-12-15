@@ -69,6 +69,9 @@ interface Violation {
 interface ScanResult {
   violations: Violation[];
   counts: { transactional: number; digest: number; ledgerWrites: number; linearWrites: number };
+  /** Each file with its comments stripped, in scan order. The dead-entry check reuses
+   *  it: stripping is the slow part of the scan, so it runs once per file. */
+  stripped: Source[];
 }
 
 // ─── A tokenizer just good enough to skip strings, templates, regexes, comments ─
@@ -243,11 +246,13 @@ function namesIds(value: string | null, allowed: ReadonlySet<string>): boolean {
 function scanSources(sources: readonly Source[]): ScanResult {
   const violations: Violation[] = [];
   const counts = { transactional: 0, digest: 0, ledgerWrites: 0, linearWrites: 0 };
+  const stripped: Source[] = [];
   const flag = (rel: string, src: string, idx: number, rule: string, detail: string) =>
     violations.push({ rel, line: lineOf(src, idx), rule, detail });
 
   for (const { rel, source } of sources) {
     const src = stripComments(source);
+    stripped.push({ rel, source: src });
 
     // An aliased transport import would hide its calls from every rule below.
     for (const m of src.matchAll(
@@ -396,7 +401,7 @@ function scanSources(sources: readonly Source[]): ScanResult {
       }
     }
   }
-  return { violations, counts };
+  return { violations, counts, stripped };
 }
 
 function sourceFiles(dir: string, acc: Source[] = []): Source[] {
@@ -422,7 +427,7 @@ const format = (v: Violation) => `${v.rel}:${v.line} [${v.rule}] ${v.detail}. ${
 
 describe('every sender names a notification registry entry', () => {
   const files = sourceFiles(SRC);
-  const { violations, counts } = scanSources(files);
+  const { violations, counts, stripped } = scanSources(files);
 
   it('scans a non-trivial tree and finds the known senders (the scan is not vacuous)', () => {
     expect(files.length).toBeGreaterThan(100);
@@ -444,9 +449,11 @@ describe('every sender names a notification registry entry', () => {
   });
 
   it('has no dead entries: every id the app sends appears as a literal at a sender', () => {
-    const corpus = files
+    // The comment-stripped sources from the scan above, not a second strip of the
+    // whole tree, which alone took about 2 s against the 5 s default timeout.
+    const corpus = stripped
       .filter((f) => f.rel !== REGISTRY_FILE)
-      .map((f) => stripComments(f.source))
+      .map((f) => f.source)
       .join('\n');
     const dead = ENTRIES.filter(([, e]) => e.trigger.kind !== 'supabase')
       .map(([id]) => id)

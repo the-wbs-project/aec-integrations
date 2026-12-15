@@ -2665,7 +2665,8 @@ the `cron-job-failed-alert` email. Each point is tagged `phase:weekly` or `phase
 
 **What the job does.** It reads Google's Search Analytics per page, one call per day, with the same
 service account as `search-ingest`. It writes `search_console_daily`, the ledger
-`search_console_pulls` and `search_console_query_windows` (`DATABASE_SCHEMA.md` §9.20 to §9.23).
+`search_console_pulls`, `search_console_query_windows` and its ledger `search_console_window_pulls`
+(`DATABASE_SCHEMA.md` §9.20 to §9.24). A pull replaces the day or window it writes.
 The weekly message re-pulls the newest 14 complete days. If any older day since 2026-07-05 has no
 ledger row, it chains backfill messages on the reconcile queue, 28 days each. Every message writes
 its own `job_runs` row. A run's rows share `detail.runId`, and `detail.chunk` counts the messages.
@@ -2691,8 +2692,15 @@ run pulls it again. Read `detail.results[].failures`:
   (`aeci.search_console_pages.chain_enqueue_failed`). Nothing is lost. The ledger holds the place,
   and the next Sunday's run resumes from it. If it repeats, check the reconcile queue in the
   Cloudflare dashboard.
-- A D1 error (`aeci.search_console_pages.crashed`). The queue retries the message. Every write is an
-  upsert, and a day's ledger row commits after all its rows, so a retry is safe.
+- A D1 error (`aeci.search_console_pages.crashed`). The queue retries the message. A pull replaces
+  its day or window whole, and the ledger row commits after all its rows, so a retry is safe. A day
+  or window the crash interrupted has no ledger row, so it reads as a gap until the retry or the
+  next Sunday pulls it again.
+
+**Deferred days and windows are normal.** A message stops starting new days at 200,000 Google rows
+(`SCP_ROW_BUDGET`) or after 5 minutes (`SCP_TIME_BUDGET_MS`). It passes the rest to the next chained
+message. `detail.results[].days.deferred` and `.windows.deferred` count them. Many deferred messages in
+a row mean Google is slow. The run still ends at the chain cap.
 
 **`aeci.search_console_pages.chain_capped`** (warn). A run sent 30 backfill messages and stopped.
 Sixteen months of history is 18 messages, so this means the chain is not converging. Read the

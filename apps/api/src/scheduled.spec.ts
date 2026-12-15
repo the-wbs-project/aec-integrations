@@ -212,6 +212,7 @@ import { runGoogleSearchIngest, type GoogleSearchIngestResult } from './lib/sear
 import { runBingSearchIngest, type BingSearchIngestResult } from './lib/search-ingest-bing';
 import {
   runSearchConsolePagesChunk,
+  SCP_MAX_CHAIN,
   type SearchConsolePagesChunkResult,
 } from './lib/search-console-pages';
 import { runReconciliationSweep } from './lib/reconciliation-sweep';
@@ -3889,8 +3890,8 @@ describe('search_console_pages: weekly message → chained backfill (AECI-936)',
     floor: '2026-07-05',
     calls: 15,
     days: { asked: 14, ledgered: 14, empty: 0, notFinal: 0, failed: 0, truncated: 0, deferred: 0 },
-    windows: { asked: 2, written: 2, empty: 0, failed: 0, truncated: 0 },
-    rows: { daily: 140, queryWindows: 20, pulls: 14 },
+    windows: { asked: 2, written: 2, empty: 0, failed: 0, truncated: 0, deferred: 0 },
+    rows: { daily: 140, queryWindows: 20, pulls: 14, windowPulls: 2 },
     failures: [],
     next: null,
     ...over,
@@ -3971,6 +3972,44 @@ describe('search_console_pages: weekly message → chained backfill (AECI-936)',
     expect(send).not.toHaveBeenCalled();
     const [row] = await jobRunRows();
     expect(row?.detail).toMatchObject({ runId: 'run-1', chunk: 3, next: null });
+  });
+
+  it('stops at SCP_MAX_CHAIN: logs chain_capped and sends no further message', async () => {
+    vi.mocked(runSearchConsolePagesChunk).mockResolvedValueOnce(
+      chunk({ phase: 'backfill', next: { daysAfter: '2026-09-01', windowsAfter: null } }),
+    );
+    const { batch, ack } = makeBatchFromBody(
+      {
+        job: 'search_console_pages',
+        trigger: 'cron',
+        enqueuedAt: 'x',
+        searchConsolePages: {
+          runId: 'run-cap',
+          chunk: SCP_MAX_CHAIN,
+          daysAfter: '2026-08-01',
+          windowsAfter: null,
+        },
+      },
+      'aeci-reconcile-staging',
+    );
+    const send = vi.fn();
+    await queue(batch, makeEnv({ RECONCILE_QUEUE: { send } as never }), ctx);
+
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        level: 'warn',
+        message: 'aeci.search_console_pages.chain_capped',
+        reason: `run run-cap stopped after ${SCP_MAX_CHAIN} chained messages`,
+      }),
+    );
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-console-pages', outcome: 'ok' });
+    expect(row?.detail).toMatchObject({ runId: 'run-cap', chunk: SCP_MAX_CHAIN, next: null });
   });
 
   it('records failed and logs chain_enqueue_failed when the next chunk cannot be enqueued', async () => {

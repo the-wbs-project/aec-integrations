@@ -8,7 +8,8 @@
  *
  * What must hold, because each failure is silent in production:
  *   - a day Google did not answer, or has not finalised, is never written as zero;
- *   - a day's ledger row commits after every one of its rows;
+ *   - a day's or window's ledger row commits after every one of its rows;
+ *   - a re-pull replaces the day or window whole, so a URL Google dropped is gone;
  *   - the backfill resumes from the ledger, oldest first, with no state in the message;
  *   - every call carries the anchored `www.` filter and `dataState: 'final'`;
  *   - every unread error body is released.
@@ -16,7 +17,7 @@
 
 import { generateKeyPairSync } from 'node:crypto';
 
-import { and, eq, gte, lte } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -24,6 +25,7 @@ import {
   searchConsoleDaily,
   searchConsolePulls,
   searchConsoleQueryWindows,
+  searchConsoleWindowPulls,
   vendors,
 } from '../db/schema';
 import { makeTestDb, type TestDb } from '../test/d1';
@@ -32,14 +34,17 @@ import { GOOGLE_TOKEN_ENDPOINT, SEARCH_CONSOLE_SITE } from './google-service-acc
 import { SEARCH_CONSOLE_API_BASE } from './search-console-api';
 import {
   aggregateQueryWindow,
+  DAILY_ROWS_PER_STATEMENT,
   readSearchConsoleFreshness,
   runSearchConsolePagesChunk,
   SCP_BACKFILL_CHUNK_DAYS,
   SCP_CONCURRENCY,
   SEARCH_CONSOLE_PAGES_FLOOR_DAY,
   searchConsolePagesRanges,
+  WINDOW_ROWS_PER_STATEMENT,
   windowEndsThrough,
   writeSearchConsoleDay,
+  writeSearchConsoleWindow,
   type SearchConsolePagesDeps,
 } from './search-console-pages';
 import { SEARCH_INGEST_WWW_PAGE_REGEX } from './search-ingest';
@@ -162,6 +167,14 @@ const bodies = (fetchImpl: ReturnType<typeof google>): Body[] =>
 
 const ledger = () => t.db.select().from(searchConsolePulls).orderBy(searchConsolePulls.day);
 const dailyRows = () => t.db.select().from(searchConsoleDaily);
+const windowLedger = () =>
+  t.db.select().from(searchConsoleWindowPulls).orderBy(searchConsoleWindowPulls.windowEnd);
+const windowRows = () => t.db.select().from(searchConsoleQueryWindows);
+const sqlOf = (stmt: unknown) => (stmt as { toSQL: () => { sql: string } }).toSQL().sql;
+const paramsOf = (stmt: unknown) =>
+  (stmt as { toSQL: () => { params: unknown[] } }).toSQL().params.length;
+const pageBodies = (fetchImpl: ReturnType<typeof google>) =>
+  bodies(fetchImpl).filter((b) => b.dimensions?.join() === 'page');
 
 /** Ledger rows for every backfill day except `except`, so a test can leave a few gaps. */
 async function fillLedger(except: readonly string[] = []) {
@@ -188,21 +201,19 @@ async function fillLedger(except: readonly string[] = []) {
   }
 }
 
-/** A stored row for every backfill window, so a test can leave windows out of it. */
-async function fillWindows() {
+/** A window-ledger row for every backfill window except `except`. */
+async function fillWindows(except: readonly string[] = []) {
   const ends = windowEndsThrough(SEARCH_CONSOLE_PAGES_FLOOR_DAY, shiftDay(WEEKLY_START, -1));
   for (const end of ends) {
-    await t.db.insert(searchConsoleQueryWindows).values({
+    if (except.includes(end)) continue;
+    await t.db.insert(searchConsoleWindowPulls).values({
       engine: 'google',
       host: 'www.aecintegrations.com',
-      url: `${WWW}/`,
       windowEnd: end,
       windowStart: shiftDay(end, -27),
-      distinctQueries: 1,
-      namedClicks: 0,
-      namedImpressions: 1,
-      topQueries: [],
-      fetchedAt: 'x',
+      rows: 1,
+      fetchedAt: '2026-12-01T00:00:00.000Z',
+      source: 'backfill',
     });
   }
 }
@@ -623,44 +634,122 @@ describe('query windows', () => {
     expect(calls).toHaveLength(8);
   });
 
-  it('backfills missing windows, skipping a stored one and one whose days had no rows', async () => {
+  it('backfills windows with no ledger row, and ledgers an empty answer as zero', async () => {
     await fillLedger();
     const ends = windowEndsThrough(SEARCH_CONSOLE_PAGES_FLOOR_DAY, '2026-12-03');
-    // The first window is stored, the second had zero rows on every day.
+    // The first window is ledgered. The second has stored rows but no ledger row:
+    // a write that stopped between batches, so it is not done.
+    await fillWindows(ends.slice(1));
     await t.db.insert(searchConsoleQueryWindows).values({
       engine: 'google',
       host: 'www.aecintegrations.com',
-      url: `${WWW}/`,
-      windowEnd: ends[0]!,
-      windowStart: ends[0]!,
+      url: `${WWW}/stale`,
+      windowEnd: ends[1]!,
+      windowStart: shiftDay(ends[1]!, -27),
       distinctQueries: 1,
       namedClicks: 0,
       namedImpressions: 1,
       topQueries: [],
       fetchedAt: 'x',
     });
-    // Every day of the second window had zero rows. The third window shares most of
-    // them but not its last seven days, so it is still asked.
-    await t.db
-      .update(searchConsolePulls)
-      .set({ rows: 0 })
-      .where(
-        and(
-          gte(searchConsolePulls.day, shiftDay(ends[1]!, -27)),
-          lte(searchConsolePulls.day, ends[1]!),
-        ),
-      );
     const fetchImpl = google({
-      window: () => ({ rows: [{ keys: [`${WWW}/`, 'aec'], clicks: 0, impressions: 1 }] }),
+      // The third window has no named query: a real, final zero.
+      window: (end) =>
+        end === ends[2]
+          ? { rows: [] }
+          : { rows: [{ keys: [`${WWW}/`, 'aec'], clicks: 0, impressions: 1 }] },
     });
     const r = await runSearchConsolePagesChunk(deps(fetchImpl), { phase: 'backfill' });
     const asked = bodies(fetchImpl)
       .filter((b) => b.dimensions?.join() === 'page,query')
       .map((b) => b.endDate);
     expect(asked).not.toContain(ends[0]);
-    expect(asked).not.toContain(ends[1]);
-    expect(asked.sort()).toEqual([ends[2], ends[3], ends[4], ends[5]].sort());
-    expect(r.next).toMatchObject({ windowsAfter: ends[5] });
+    expect(asked.sort()).toEqual([ends[1], ends[2], ends[3], ends[4]].sort());
+    expect(r.next).toMatchObject({ windowsAfter: ends[4] });
+    expect(r.windows).toMatchObject({ asked: 4, written: 4, empty: 1 });
+    expect(r.rows.windowPulls).toBe(4);
+    const byEnd = Object.fromEntries((await windowLedger()).map((x) => [x.windowEnd, x]));
+    expect(byEnd[ends[2]!]).toMatchObject({ rows: 0, source: 'backfill' });
+    expect(byEnd[ends[1]!]).toMatchObject({ rows: 1, windowStart: shiftDay(ends[1]!, -27) });
+    // The re-pull replaced the window: the stale URL is gone.
+    const second = (await windowRows()).filter((x) => x.windowEnd === ends[1]);
+    expect(second.map((x) => x.url)).toEqual([`${WWW}/`]);
+
+    // The empty window is ledgered, so the next message does not ask for it again.
+    const fetch2 = google();
+    await runSearchConsolePagesChunk(deps(fetch2), { phase: 'backfill' });
+    const asked2 = bodies(fetch2)
+      .filter((b) => b.dimensions?.join() === 'page,query')
+      .map((b) => b.endDate);
+    expect(asked2).not.toContain(ends[2]);
+  });
+
+  it('writes no window zero in the weekly phase when the final-days call failed', async () => {
+    await fillLedger();
+    await fillWindows();
+    const fetchImpl = google({ finalDays: 500, window: () => ({ rows: [] }) });
+    const r = await runSearchConsolePagesChunk(deps(fetchImpl), { phase: 'weekly' });
+    expect(r.windows).toMatchObject({ asked: 2, written: 0, empty: 2 });
+    expect((await windowLedger()).filter((x) => x.source === 'weekly')).toHaveLength(0);
+  });
+
+  it('re-pulls a window whose batch 2 threw, whole, with the ledger row only at the end', async () => {
+    await fillLedger();
+    const ends = windowEndsThrough(SEARCH_CONSOLE_PAGES_FLOOR_DAY, '2026-12-03');
+    await fillWindows([ends[0]!]);
+    // 400 URLs are 67 statements, plus two deletes and the ledger: two batches.
+    const aggregates = Array.from({ length: 400 }, (_, i) => ({
+      url: `${WWW}/products/p${i}`,
+      distinctQueries: 1,
+      namedClicks: 0,
+      namedImpressions: 1,
+      topQueries: [],
+    }));
+    const write = {
+      windowEnd: ends[0]!,
+      aggregates,
+      entities: new Map(),
+      truncated: false,
+      source: 'backfill' as const,
+      fetchedAt: '2026-12-20T22:00:00.000Z',
+    };
+    const batch = t.db.batch.bind(t.db);
+    let n = 0;
+    const spy = vi.spyOn(t.db, 'batch').mockImplementation(((stmts: never) => {
+      n++;
+      if (n === 2) throw new Error('D1_ERROR');
+      return batch(stmts);
+    }) as never);
+    await expect(writeSearchConsoleWindow(t.db, write)).rejects.toThrow('D1_ERROR');
+    // Batch 1 committed: some rows, no ledger row. The window reads as not done.
+    expect((await windowRows()).length).toBeGreaterThan(0);
+    expect((await windowLedger()).map((x) => x.windowEnd)).not.toContain(ends[0]);
+    spy.mockRestore();
+
+    // The retried message asks for the window again and writes it whole.
+    const recorded = vi.spyOn(t.db, 'batch');
+    const fetchImpl = google({
+      window: () => ({ rows: [{ keys: [`${WWW}/`, 'aec'], clicks: 0, impressions: 1 }] }),
+    });
+    await runSearchConsolePagesChunk(deps(fetchImpl), { phase: 'backfill' });
+    const asked = bodies(fetchImpl)
+      .filter((b) => b.dimensions?.join() === 'page,query')
+      .map((b) => b.endDate);
+    expect(asked).toContain(ends[0]);
+    // The partial rows of the failed write are gone, and the ledger row is last.
+    const rows = (await windowRows()).filter((x) => x.windowEnd === ends[0]);
+    expect(rows.map((x) => x.url)).toEqual([`${WWW}/`]);
+    expect(await windowLedger()).toContainEqual(
+      expect.objectContaining({ windowEnd: ends[0], rows: 1 }),
+    );
+    const windowBatches = recorded.mock.calls
+      .map(([stmts]) => stmts as unknown as unknown[])
+      .filter((stmts) => stmts.some((x) => sqlOf(x).includes('search_console_window_pulls')));
+    expect(windowBatches).toHaveLength(1);
+    const stmts = windowBatches[0]!;
+    expect(sqlOf(stmts[0])).toMatch(/^delete from "search_console_query_windows"/);
+    expect(sqlOf(stmts[1])).toMatch(/^delete from "search_console_window_pulls"/);
+    expect(sqlOf(stmts[stmts.length - 1])).toMatch(/^insert into "search_console_window_pulls"/);
   });
 });
 
@@ -683,10 +772,14 @@ describe('the ledger invariant', () => {
   });
 
   it('puts the ledger row last, so a large day spans batches and the ledger commits with the last', async () => {
-    // 7 rows a statement: 400 rows are 58 statements, plus the ledger, in 2 batches.
+    // 7 rows a statement: 400 rows are 58 statements, plus two deletes and the
+    // ledger, in 2 batches.
     const spy = vi.spyOn(t.db, 'batch');
     const out = await writeSearchConsoleDay(t.db, input(400));
-    expect(out).toEqual({ statements: 59, batches: 2 });
+    expect(out).toEqual({ statements: 61, batches: 2 });
+    const firstBatch = spy.mock.calls[0]![0] as unknown as unknown[];
+    expect(sqlOf(firstBatch[0])).toMatch(/^delete from "search_console_daily"/);
+    expect(sqlOf(firstBatch[1])).toMatch(/^delete from "search_console_pulls"/);
     const lastBatch = spy.mock.calls[spy.mock.calls.length - 1]![0] as unknown as unknown[];
     const lastSql = (lastBatch[lastBatch.length - 1] as { toSQL: () => { sql: string } }).toSQL()
       .sql;
@@ -712,6 +805,207 @@ describe('the ledger invariant', () => {
     await writeSearchConsoleDay(t.db, input(0));
     expect(await ledger()).toEqual([expect.objectContaining({ rows: 0, source: 'backfill' })]);
     expect(await dailyRows()).toHaveLength(0);
+  });
+});
+
+describe('replace, not merge', () => {
+  it('drops a URL Google no longer reports for a re-pulled day, so nothing counts twice', async () => {
+    await fillLedger();
+    await fillWindows();
+    // Week one: Google reports the page under two URL forms.
+    const first = google({
+      day: () => ({
+        rows: [pageRow('/products/procore', 1, 10), pageRow('/products/procore/', 1, 5)],
+      }),
+    });
+    await runSearchConsolePagesChunk(deps(first), { phase: 'weekly' });
+    // Week two: Google moved the impressions onto one form.
+    const later = new Date(NOW.getTime() + 60_000);
+    const second = google({ day: () => ({ rows: [pageRow('/products/procore', 2, 15)] }) });
+    await runSearchConsolePagesChunk(deps(second, { now: () => later }), { phase: 'weekly' });
+
+    const rows = (await dailyRows()).filter((r) => r.day === WEEKLY_END);
+    expect(rows.map((r) => [r.url, r.impressions])).toEqual([[`${WWW}/products/procore`, 15]]);
+    expect((await ledger()).find((x) => x.day === WEEKLY_END)).toMatchObject({
+      rows: 1,
+      fetchedAt: later.toISOString(),
+    });
+  });
+
+  it('leaves a re-pulled day a gap, not a mix, when its second batch fails', async () => {
+    const day = '2026-09-01';
+    const input = (n: number, prefix: string) => ({
+      day,
+      rows: Array.from({ length: n }, (_, i) => ({
+        url: `${WWW}/${prefix}${i}`,
+        impressions: 1,
+        clicks: 0,
+        ctr: 0,
+        position: 1,
+      })),
+      entities: new Map(),
+      truncated: false,
+      source: 'weekly' as const,
+      fetchedAt: '2026-12-20T22:00:00.000Z',
+    });
+    await writeSearchConsoleDay(t.db, input(3, 'old'));
+    const batch = t.db.batch.bind(t.db);
+    let n = 0;
+    vi.spyOn(t.db, 'batch').mockImplementation(((stmts: never) => {
+      n++;
+      if (n === 2) throw new Error('D1_ERROR');
+      return batch(stmts);
+    }) as never);
+    await expect(writeSearchConsoleDay(t.db, input(400, 'new'))).rejects.toThrow('D1_ERROR');
+    // The old rows went with batch 1 and the ledger row with them: a gap, which
+    // reads as unavailable and is pulled again. No old row survives beside new ones.
+    expect(await ledger()).toHaveLength(0);
+    const urls = (await dailyRows()).map((r) => r.url);
+    expect(urls.some((u) => u.includes('/old'))).toBe(false);
+  });
+});
+
+describe('limits and the chain', () => {
+  it("keeps every daily and window statement within D1's 100 bound parameters", async () => {
+    const spy = vi.spyOn(t.db, 'batch');
+    await writeSearchConsoleDay(t.db, {
+      day: '2026-09-01',
+      rows: Array.from({ length: DAILY_ROWS_PER_STATEMENT }, (_, i) => ({
+        url: `${WWW}/products/p${i}`,
+        impressions: 1,
+        clicks: 0,
+        ctr: 0.5,
+        position: 1,
+      })),
+      entities: new Map(),
+      truncated: false,
+      source: 'backfill',
+      fetchedAt: 'x',
+    });
+    await writeSearchConsoleWindow(t.db, {
+      windowEnd: '2026-08-01',
+      aggregates: Array.from({ length: WINDOW_ROWS_PER_STATEMENT }, (_, i) => ({
+        url: `${WWW}/products/p${i}`,
+        distinctQueries: 1,
+        namedClicks: 0,
+        namedImpressions: 1,
+        topQueries: [],
+      })),
+      entities: new Map(),
+      truncated: false,
+      source: 'backfill',
+      fetchedAt: 'x',
+    });
+    // The better-sqlite3 harness does not enforce D1's cap, so count the params.
+    const stmts = spy.mock.calls.flatMap(([b]) => b as unknown as unknown[]);
+    const daily = stmts.find((x) => sqlOf(x).startsWith('insert into "search_console_daily"'));
+    const window = stmts.find((x) =>
+      sqlOf(x).startsWith('insert into "search_console_query_windows"'),
+    );
+    expect(paramsOf(daily)).toBe(98);
+    expect(paramsOf(window)).toBe(90);
+    for (const x of stmts) expect(paramsOf(x)).toBeLessThanOrEqual(100);
+  });
+
+  it('asks a second page after an exactly full page, and an empty second page ends it', async () => {
+    await fillLedger();
+    await fillWindows();
+    const full = Array.from({ length: ROW_LIMIT }, (_, i) => pageRow(`/products/p${i}`));
+    const fetchImpl = google({
+      day: (day, page) =>
+        day === WEEKLY_END ? (page === 0 ? { rows: full } : { rows: [] }) : { rows: [] },
+    });
+    const r = await runSearchConsolePagesChunk(deps(fetchImpl), { phase: 'weekly' });
+    const asked = pageBodies(fetchImpl).filter((b) => b.startDate === WEEKLY_END);
+    expect(asked.map((b) => b.startRow)).toEqual([undefined, ROW_LIMIT]);
+    expect((await ledger()).find((x) => x.day === WEEKLY_END)).toMatchObject({
+      rows: ROW_LIMIT,
+      truncated: false,
+    });
+    expect(r.days.truncated).toBe(0);
+  });
+
+  it('treats Monday 07:30 UTC as the Pacific Sunday before it', () => {
+    expect(searchConsolePagesRanges(new Date('2026-12-21T07:30:00.000Z'))).toEqual(
+      searchConsolePagesRanges(NOW),
+    );
+    // An hour later it is Monday in California, and the range moves a day.
+    expect(searchConsolePagesRanges(new Date('2026-12-21T08:30:00.000Z')).weekly.end).toBe(
+      shiftDay(WEEKLY_END, 1),
+    );
+  });
+
+  it('defers the rest of a chunk past the row budget, and the next message resumes there', async () => {
+    await fillWindows();
+    const fetchImpl = google();
+    const r = await runSearchConsolePagesChunk(deps(fetchImpl, { rowBudget: 5 }), {
+      phase: 'backfill',
+    });
+    expect(r.days.deferred).toBeGreaterThan(0);
+    expect(r.days.asked + r.days.deferred).toBe(SCP_BACKFILL_CHUNK_DAYS);
+    const tried = pageBodies(fetchImpl)
+      .map((b) => b.startDate)
+      .sort();
+    // The days left behind are the newest of the chunk, and the cursor stops before them.
+    expect(tried[0]).toBe(SEARCH_CONSOLE_PAGES_FLOOR_DAY);
+    expect(r.next?.daysAfter).toBe(tried[tried.length - 1]);
+
+    const fetch2 = google();
+    await runSearchConsolePagesChunk(deps(fetch2), { phase: 'backfill', cursor: r.next! });
+    const resumed = pageBodies(fetch2)
+      .map((b) => b.startDate)
+      .sort();
+    expect(resumed[0]).toBe(shiftDay(r.next!.daysAfter!, 1));
+  });
+
+  it('stops starting days and windows once the time budget is spent, and chains the rest', async () => {
+    // Each read of the clock moves it a minute; the budget is five.
+    let tick = 0;
+    const clock = () => new Date(NOW.getTime() + tick++ * 60_000);
+    const fetchImpl = google();
+    const r = await runSearchConsolePagesChunk(
+      deps(fetchImpl, { now: clock, timeBudgetMs: 5 * 60_000 }),
+      { phase: 'backfill' },
+    );
+    expect(r.days.asked).toBeGreaterThan(0);
+    expect(r.days.deferred).toBeGreaterThan(0);
+    expect(r.days.asked + r.days.deferred).toBe(SCP_BACKFILL_CHUNK_DAYS);
+    expect(r.windows.asked).toBe(0);
+    expect(r.windows.deferred).toBeGreaterThan(0);
+    const tried = pageBodies(fetchImpl)
+      .map((b) => b.startDate)
+      .sort();
+    expect(r.next).toEqual({ daysAfter: tried[tried.length - 1], windowsAfter: null });
+    expect(r.outcome).toBe('ok');
+  });
+
+  it('re-pulls a day the backfill skipped after repeated failure on the next weekly run', async () => {
+    const bad = '2026-08-01';
+    await fillLedger([bad]);
+    await fillWindows();
+    // This week: the day fails every attempt, and the chain moves past it.
+    const failing = google({ day: (day) => (day === bad ? 500 : { rows: [] }) });
+    const r1 = await runSearchConsolePagesChunk(deps(failing), {
+      phase: 'backfill',
+      cursor: { daysAfter: null, windowsAfter: null },
+    });
+    expect(r1.days.failed).toBe(1);
+    expect(r1.next).toBeNull();
+    expect((await ledger()).map((x) => x.day)).not.toContain(bad);
+
+    // Next Sunday: the weekly message sees the gap and starts a chain with no cursor.
+    const nextWeek = new Date(NOW.getTime() + 7 * 86_400_000);
+    const weekly = await runSearchConsolePagesChunk(deps(google(), { now: () => nextWeek }), {
+      phase: 'weekly',
+    });
+    expect(weekly.next).toEqual({ daysAfter: null, windowsAfter: null });
+    const healed = google();
+    await runSearchConsolePagesChunk(deps(healed, { now: () => nextWeek }), {
+      phase: 'backfill',
+      cursor: weekly.next!,
+    });
+    expect(pageBodies(healed).map((b) => b.startDate)).toContain(bad);
+    expect((await ledger()).map((x) => x.day)).toContain(bad);
   });
 });
 

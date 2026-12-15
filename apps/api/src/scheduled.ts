@@ -4271,6 +4271,7 @@ async function runSearchConsolePagesJob(
       ['search_console_daily', r.rows.daily],
       ['search_console_pulls', r.rows.pulls],
       ['search_console_query_windows', r.rows.queryWindows],
+      ['search_console_window_pulls', r.rows.windowPulls],
     ] as const) {
       if (value > 0) sink.count(SEARCH_CONSOLE_PAGES_ROWS_METRIC, value, [`table:${table}`]);
     }

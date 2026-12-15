@@ -1,17 +1,18 @@
 /**
  * The Google per-page Search Analytics pull and its history backfill (AECI-936,
- * `VENDOR_PERFORMANCE_SPEC.md` §6.1 and §3.6, `DATABASE_SCHEMA.md` §9.20 to §9.23).
+ * `VENDOR_PERFORMANCE_SPEC.md` §6.1 and §3.6, `DATABASE_SCHEMA.md` §9.20 to §9.24).
  *
- * Writes three tables, and only rows for `engine = 'google'`:
+ * Writes four tables, and only rows for `engine = 'google'`:
  *
  *   - `search_console_daily`: one row per `www.` URL Google reports for a day, with
  *     the entity columns from `./search-console-url-entity`. A URL that names no
  *     catalogue page is kept with all four NULL.
- *   - `search_console_pulls`: the ledger. One row per day pulled, written in the
+ *   - `search_console_pulls`: the day ledger. One row per day pulled, written in the
  *     same commit sequence as the day's rows (see "The ledger invariant").
  *   - `search_console_query_windows`: one row per URL and 28-day window, from one
  *     `page` + `query` call: distinct queries, the clicks and impressions of the
  *     named queries, and Google's top ten strings.
+ *   - `search_console_window_pulls`: the window ledger, the same rule for windows.
  *
  * Bing writes nothing here. Its per-page shape is unverified (§6.3, AECI-938).
  * `searchAppearance` is not pulled: Google cannot group it with `page`, so it
@@ -21,15 +22,16 @@
  *
  * **Weekly** is the cron's message. It re-pulls the newest
  * {@link SCP_WEEKLY_DAYS} complete days, ending {@link SEARCH_INGEST_FINAL_LAG_DAYS}
- * Pacific days before the run, `source = 'weekly'`. Every write is an upsert, so a
- * figure Google finalised late replaces the earlier one. It also re-pulls the
- * query windows that end inside that range. Then, if any older day or window is
- * missing, it hands over to the backfill.
+ * Pacific days before the run, `source = 'weekly'`. Each day is replaced whole (see
+ * "Replace, not merge"), so a figure Google finalised late replaces the earlier one.
+ * It also re-pulls the query windows that end inside that range. Then, if any older
+ * day or window is missing, it hands over to the backfill.
  *
  * **Backfill** pulls each day from {@link SEARCH_CONSOLE_PAGES_FLOOR_DAY} up to the
  * weekly range that has no ledger row, oldest first, {@link SCP_BACKFILL_CHUNK_DAYS}
  * per Queue message, `source = 'backfill'`, and up to
- * {@link SCP_WINDOWS_PER_MESSAGE} missing query windows. The ledger is the state:
+ * {@link SCP_WINDOWS_PER_MESSAGE} query windows with no window-ledger row. The
+ * ledgers are the state:
  * a message with no cursor reads it and starts at the oldest missing day. The
  * cursor in a chained message only moves the next chunk past days this run already
  * tried, so a day Google keeps failing cannot fill every chunk. Next week's run
@@ -49,6 +51,9 @@
  *   - **Never past Google's history.** A day older than
  *     {@link SCP_GOOGLE_HISTORY_DAYS} is not asked for: Google would answer empty
  *     and the ledger would record a zero that was never measured.
+ *   - **A window works the same way.** An answer with no named query writes a
+ *     window-ledger row with `rows = 0`, so the window is not asked again. In the
+ *     weekly phase without the final-days answer, an empty window writes nothing.
  *   - **No `audit_log` row.** These tables are exempt under ADR 0022's 2026-12-15
  *     amendment, an operator-only reading of an external system. The run's record
  *     is its `job_runs` row (`CODE_REVIEW_EXEMPTIONS.md` EX-002).
@@ -62,8 +67,29 @@
  * {@link STATEMENTS_PER_BATCH}, committed in order, and **the ledger row is the
  * last statement of the last batch**. A crash or a D1 error between batches
  * leaves some rows and no ledger row. The day then reads as a gap, never as
- * complete, and the next run re-pulls it. Every write is an upsert, so the re-pull
- * is safe. A ledger row therefore always means every row of the day is in.
+ * complete, and the next run re-pulls it. A ledger row therefore always means
+ * every row of the day is in. A query window follows the same rule with
+ * `search_console_window_pulls` and {@link WINDOW_ROWS_PER_STATEMENT}: "done" is a
+ * window-ledger row, never "some rows exist".
+ *
+ * ─── Replace, not merge ──────────────────────────────────────────────────────
+ *
+ * A pull replaces the day. The FIRST batch deletes the day's `search_console_daily`
+ * rows for the engine and host, and its ledger row, then the inserts follow, and the
+ * ledger row is still last. Without the delete, a URL that dropped out of Google's
+ * answer would keep its old row, and a day re-pulled after Google moved impressions
+ * between two forms of a URL would count them twice. A window is replaced the same
+ * way: its `search_console_query_windows` rows and its window-ledger row go first.
+ *
+ * The cost is a gap on a crash. When a weekly re-pull of a day that was complete
+ * fails between batches, the day has lost its ledger row and holds some of the new
+ * rows. It reads as "unavailable" (§2.3 rule 7), never as a partial figure and never
+ * as zero, because a reader trusts a day only through its ledger row. The thrown D1
+ * error makes the queue retry the message, which pulls the day whole again. If the
+ * retries run out, the next weekly run pulls it: inside its weekly range directly,
+ * and older days through the backfill, which takes every day with no ledger row.
+ * `readSearchConsoleFreshness` reads the newest ledger `fetched_at`; the other days
+ * of the same run carry the same stamp, so one lost ledger row does not age it.
  *
  * ─── Limits, per Queue message ───────────────────────────────────────────────
  *
@@ -80,14 +106,24 @@
  * | D1 calls, at 1,500 URLs a day | about 90 | about 250 |
  *
  * D1 per day is one resolver batch plus one batch per 50 statements: 1,500 rows
- * are 215 statements, so 5 batches. A window of 5,000 URLs is 834 statements, 17
- * batches. So a message stays under 400 subrequests, far below the 10,000 limit.
- * CPU is JSON parsing and row building, about 1 µs a row. A message stops starting
- * new days at {@link SCP_ROW_BUDGET} Google rows, 200,000 rows or roughly 1 s of
- * CPU, so even 28 days at Google's 50,000-row daily cap cannot exceed 30 s. The
- * rest of the chunk goes to the next message. Wall time is about 10 waves of three
- * calls, well inside the 15-minute consumer cap even if every call times out
- * at 30 s.
+ * are 217 statements with the two deletes, so 5 batches. A window of 5,000 URLs is
+ * 837 statements, 17 batches. So a message stays under 400 subrequests, far below
+ * the 10,000 limit. CPU is JSON parsing and row building, about 1 µs a row. A
+ * message stops starting new days at {@link SCP_ROW_BUDGET} Google rows, 200,000
+ * rows or roughly 1 s of CPU, so even 28 days at Google's 50,000-row daily cap
+ * cannot exceed 30 s. The rest of the chunk goes to the next message.
+ *
+ * Wall time is the real limit. An attempt that times out at 30 s is not retried,
+ * but a slow 5xx is retried twice: three 30 s attempts plus 7 s of back-off, about
+ * 97 s a page. A two-page day can take about 194 s, and 10 waves of them about 32
+ * minutes, past the 15-minute consumer cap. A four-page window can take about 6.5
+ * minutes. So a message also stops starting new days and windows once
+ * {@link SCP_TIME_BUDGET_MS} has passed since it began, and defers them to the next
+ * chained message exactly as the row budget does. The worst case is then the
+ * budget plus one window already in flight: about 5 + 6.5 minutes, under 15. The
+ * reconcile queue runs one message at a time and other jobs share it, so a short
+ * message matters. In the weekly phase a deferred day is not chained: it falls in
+ * the next weekly range, or in the backfill once older.
  *
  * ─── Fail open ───────────────────────────────────────────────────────────────
  *
@@ -96,7 +132,7 @@
  * every call answers 401 or 403. Any other call failure is `partial`. A 429 or an
  * auth failure stops the message from starting more calls and ends the chain. A
  * D1 error throws, so the queue retries the message. The retry is safe because
- * every write is an upsert and the ledger row comes last.
+ * every pull replaces its day or window whole and the ledger row comes last.
  */
 
 import { mapWithConcurrency, WORKER_CONNECTION_LIMIT } from '@aeci/shared/concurrency';
@@ -108,6 +144,7 @@ import {
   searchConsoleDaily,
   searchConsolePulls,
   searchConsoleQueryWindows,
+  searchConsoleWindowPulls,
   type SearchConsoleEngine,
   type SearchConsolePullSource,
   type SearchConsoleTopQuery,
@@ -183,6 +220,10 @@ export const SCP_DAY_MAX_PAGES = 2;
 export const SCP_WINDOW_MAX_PAGES = 4;
 /** Google rows a message may process before it stops starting new days. */
 export const SCP_ROW_BUDGET = 200_000;
+/** Wall time a message may spend before it stops starting new days and windows:
+ *  5 minutes. A window already in flight can add about 6.5 minutes, so the message
+ *  ends well inside the Queue consumer's 15-minute cap. */
+export const SCP_TIME_BUDGET_MS = 5 * 60_000;
 /** Chained messages per run. 16 months of backfill is 18 chunks, so this only
  *  stops a chain that has gone wrong. */
 export const SCP_MAX_CHAIN = 30;
@@ -190,16 +231,18 @@ export const SCP_MAX_CHAIN = 30;
 export const SCP_INLINE_MAX_CHUNKS = 3;
 /** Top query strings kept per URL and window. */
 export const SCP_TOP_QUERIES = 10;
-/** A ledger whose newest `fetched_at` is older than this is stale (§4.4). */
+/** A ledger whose newest `fetched_at` is older than this is stale (§4.4). The job
+ *  runs weekly, so a ledger can read stale for a short time just before the next
+ *  Sunday's run. The number is the spec's (§4.4, §5.3), not tuned here. */
 export const SEARCH_CONSOLE_STALE_DAYS = 7;
 
 export const SEARCH_CONSOLE_PAGES_RUN_METRIC = 'aeci.search_console_pages.run';
 export const SEARCH_CONSOLE_PAGES_ROWS_METRIC = 'aeci.search_console_pages.rows';
 
 /** 14 bound columns: 7 rows use 98 of D1's 100 parameters. */
-const DAILY_ROWS_PER_STATEMENT = 7;
+export const DAILY_ROWS_PER_STATEMENT = 7;
 /** 15 bound columns: 6 rows use 90. */
-const WINDOW_ROWS_PER_STATEMENT = 6;
+export const WINDOW_ROWS_PER_STATEMENT = 6;
 /** Statements per `db.batch`. */
 const STATEMENTS_PER_BATCH = 50;
 /** Failures kept in the `job_runs` detail. */
@@ -264,9 +307,20 @@ export interface SearchConsolePagesChunkResult {
     /** Left for the next message by the row budget or a halt. */
     deferred: number;
   };
-  windows: { asked: number; written: number; empty: number; failed: number; truncated: number };
-  /** Rows upserted, per table. */
-  rows: { daily: number; queryWindows: number; pulls: number };
+  windows: {
+    asked: number;
+    /** Windows whose rows and window-ledger row committed, empty ones included. */
+    written: number;
+    /** Written with `rows = 0`, or empty and not final (weekly without the
+     *  final-days answer, nothing written). */
+    empty: number;
+    failed: number;
+    truncated: number;
+    /** Left for the next message by the time budget. */
+    deferred: number;
+  };
+  /** Rows written, per table. */
+  rows: { daily: number; queryWindows: number; pulls: number; windowPulls: number };
   failures: SearchConsolePagesFailure[];
   /** Where the next backfill message starts, or null when the chain ends here. */
   next: SearchConsolePagesCursor | null;
@@ -284,6 +338,9 @@ export interface SearchConsolePagesDeps {
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
   callTimeoutMs?: number;
+  /** Test seams for {@link SCP_ROW_BUDGET} and {@link SCP_TIME_BUDGET_MS}. */
+  rowBudget?: number;
+  timeBudgetMs?: number;
 }
 
 export interface SearchConsolePagesRequest {
@@ -303,8 +360,8 @@ function emptyResult(
     phase,
     calls: 0,
     days: { asked: 0, ledgered: 0, empty: 0, notFinal: 0, failed: 0, truncated: 0, deferred: 0 },
-    windows: { asked: 0, written: 0, empty: 0, failed: 0, truncated: 0 },
-    rows: { daily: 0, queryWindows: 0, pulls: 0 },
+    windows: { asked: 0, written: 0, empty: 0, failed: 0, truncated: 0, deferred: 0 },
+    rows: { daily: 0, queryWindows: 0, pulls: 0, windowPulls: 0 },
     failures: [],
     next: null,
   };
@@ -439,8 +496,9 @@ function dailyRowsOf(rows: readonly SearchAnalyticsRow[]): DailyRow[] {
 }
 
 /**
- * Write one day: its rows, then its ledger row, in that order (see "The ledger
- * invariant"). Returns the statement count, for tests. Throws on a D1 error.
+ * Write one day: delete what the day held, then its rows, then its ledger row, in
+ * that order (see "The ledger invariant" and "Replace, not merge"). Returns the
+ * statement count, for tests. Throws on a D1 error.
  */
 export async function writeSearchConsoleDay(
   db: Db,
@@ -454,7 +512,28 @@ export async function writeSearchConsoleDay(
   },
 ): Promise<{ statements: number; batches: number }> {
   const { day, rows, entities, truncated, source, fetchedAt } = input;
-  const stmts: BatchStmt[] = [];
+  // FIRST, in the first batch: the day's old rows and its ledger row. A URL Google
+  // no longer reports for the day must not survive the re-pull.
+  const stmts: BatchStmt[] = [
+    db
+      .delete(searchConsoleDaily)
+      .where(
+        and(
+          eq(searchConsoleDaily.day, day),
+          eq(searchConsoleDaily.engine, ENGINE),
+          eq(searchConsoleDaily.host, HOST),
+        ),
+      ),
+    db
+      .delete(searchConsolePulls)
+      .where(
+        and(
+          eq(searchConsolePulls.engine, ENGINE),
+          eq(searchConsolePulls.host, HOST),
+          eq(searchConsolePulls.day, day),
+        ),
+      ),
+  ];
   for (let i = 0; i < rows.length; i += DAILY_ROWS_PER_STATEMENT) {
     const values = rows.slice(i, i + DAILY_ROWS_PER_STATEMENT).map((r) => {
       const e = entities.get(r.url);
@@ -558,19 +637,44 @@ export function aggregateQueryWindow(rows: readonly SearchAnalyticsRow[]): Windo
   return out;
 }
 
-async function writeQueryWindow(
+/**
+ * Write one query window: delete what it held, then its rows, then its window-ledger
+ * row, last (see "The ledger invariant" and "Replace, not merge"). An empty
+ * `aggregates` still writes the ledger row, with `rows = 0`. Throws on a D1 error.
+ */
+export async function writeSearchConsoleWindow(
   db: Db,
   input: {
     windowEnd: string;
     aggregates: readonly WindowAggregate[];
     entities: ReadonlyMap<string, SearchConsoleUrlEntity>;
     truncated: boolean;
+    source: SearchConsolePullSource;
     fetchedAt: string;
   },
-): Promise<void> {
-  const { windowEnd, aggregates, entities, truncated, fetchedAt } = input;
+): Promise<{ statements: number; batches: number }> {
+  const { windowEnd, aggregates, entities, truncated, source, fetchedAt } = input;
   const windowStart = windowStartOf(windowEnd);
-  const stmts: BatchStmt[] = [];
+  const stmts: BatchStmt[] = [
+    db
+      .delete(searchConsoleQueryWindows)
+      .where(
+        and(
+          eq(searchConsoleQueryWindows.engine, ENGINE),
+          eq(searchConsoleQueryWindows.host, HOST),
+          eq(searchConsoleQueryWindows.windowEnd, windowEnd),
+        ),
+      ),
+    db
+      .delete(searchConsoleWindowPulls)
+      .where(
+        and(
+          eq(searchConsoleWindowPulls.engine, ENGINE),
+          eq(searchConsoleWindowPulls.host, HOST),
+          eq(searchConsoleWindowPulls.windowEnd, windowEnd),
+        ),
+      ),
+  ];
   for (let i = 0; i < aggregates.length; i += WINDOW_ROWS_PER_STATEMENT) {
     const values = aggregates.slice(i, i + WINDOW_ROWS_PER_STATEMENT).map((a) => {
       const e = entities.get(a.url);
@@ -619,13 +723,37 @@ async function writeQueryWindow(
         }),
     );
   }
-  if (stmts.length > 0) await commitInOrder(db, stmts);
+  // LAST, so it commits only after every row above it (the ledger invariant).
+  stmts.push(
+    db
+      .insert(searchConsoleWindowPulls)
+      .values({
+        engine: ENGINE,
+        host: HOST,
+        windowEnd,
+        windowStart,
+        rows: aggregates.length,
+        truncated,
+        fetchedAt,
+        source,
+      })
+      .onConflictDoUpdate({
+        target: [
+          searchConsoleWindowPulls.engine,
+          searchConsoleWindowPulls.host,
+          searchConsoleWindowPulls.windowEnd,
+        ],
+        set: { windowStart, rows: aggregates.length, truncated, fetchedAt, source },
+      }),
+  );
+  await commitInOrder(db, stmts);
+  return { statements: stmts.length, batches: Math.ceil(stmts.length / STATEMENTS_PER_BATCH) };
 }
 
-/** The ledger's days for the range, with each day's row count. */
-async function readLedger(db: Db, from: string, before: string): Promise<Map<string, number>> {
+/** The ledger's days for the range. */
+async function readLedger(db: Db, from: string, before: string): Promise<Set<string>> {
   const rows = await db
-    .select({ day: searchConsolePulls.day, rows: searchConsolePulls.rows })
+    .select({ day: searchConsolePulls.day })
     .from(searchConsolePulls)
     .where(
       and(
@@ -635,40 +763,28 @@ async function readLedger(db: Db, from: string, before: string): Promise<Map<str
         lt(searchConsolePulls.day, before),
       ),
     );
-  return new Map(rows.map((r) => [r.day, r.rows]));
+  return new Set(rows.map((r) => r.day));
 }
 
 /**
- * Window ends with no work left: a stored row, or every day of the window in the
- * ledger with no rows, where Google can have no query to report. A window whose
- * answer was empty for another reason (every query anonymised) has neither and is
- * asked again next week. That costs one call per such window.
+ * Window ends with a window-ledger row: the pull finished. Stored query rows alone
+ * never count, because a window whose write stopped between batches has some rows
+ * and no ledger row, and must be pulled again whole.
  */
-async function doneWindows(
-  db: Db,
-  ends: readonly string[],
-  ledger: ReadonlyMap<string, number>,
-): Promise<Set<string>> {
-  const done = new Set<string>();
-  if (ends.length === 0) return done;
-  const stored = await db
-    .selectDistinct({ windowEnd: searchConsoleQueryWindows.windowEnd })
-    .from(searchConsoleQueryWindows)
+async function doneWindows(db: Db, ends: readonly string[]): Promise<Set<string>> {
+  if (ends.length === 0) return new Set();
+  const rows = await db
+    .select({ windowEnd: searchConsoleWindowPulls.windowEnd })
+    .from(searchConsoleWindowPulls)
     .where(
       and(
-        eq(searchConsoleQueryWindows.engine, ENGINE),
-        eq(searchConsoleQueryWindows.host, HOST),
-        gte(searchConsoleQueryWindows.windowEnd, ends[0]!),
-        lt(searchConsoleQueryWindows.windowEnd, shiftDay(ends[ends.length - 1]!, 1)),
+        eq(searchConsoleWindowPulls.engine, ENGINE),
+        eq(searchConsoleWindowPulls.host, HOST),
+        gte(searchConsoleWindowPulls.windowEnd, ends[0]!),
+        lt(searchConsoleWindowPulls.windowEnd, shiftDay(ends[ends.length - 1]!, 1)),
       ),
     );
-  for (const r of stored) done.add(r.windowEnd);
-  for (const end of ends) {
-    if (done.has(end)) continue;
-    const days = daysBetween(windowStartOf(end), end);
-    if (days.every((d) => ledger.get(d) === 0)) done.add(end);
-  }
-  return done;
+  return new Set(rows.map((r) => r.windowEnd));
 }
 
 /** One token per message, with `search-ingest`'s in-process retry of a transient
@@ -696,7 +812,15 @@ export async function runSearchConsolePagesChunk(
   deps: SearchConsolePagesDeps,
   request: SearchConsolePagesRequest,
 ): Promise<SearchConsolePagesChunkResult> {
-  const { db, fetchImpl = fetch, now = () => new Date(), sleep, callTimeoutMs } = deps;
+  const {
+    db,
+    fetchImpl = fetch,
+    now = () => new Date(),
+    sleep,
+    callTimeoutMs,
+    rowBudget = SCP_ROW_BUDGET,
+    timeBudgetMs = SCP_TIME_BUDGET_MS,
+  } = deps;
   const { phase } = request;
   const account = parseServiceAccount(deps.serviceAccountJson);
   if (!account) return emptyResult(phase, 'skipped', 'no_creds');
@@ -704,6 +828,8 @@ export async function runSearchConsolePagesChunk(
 
   const startedAt = now();
   const fetchedAt = startedAt.toISOString();
+  const deadline = startedAt.getTime() + timeBudgetMs;
+  const outOfTime = () => now().getTime() >= deadline;
   const { weekly, floor } = searchConsolePagesRanges(startedAt);
   const result: SearchConsolePagesChunkResult = { ...emptyResult(phase, 'ok'), weekly, floor };
   const fail = (f: SearchConsolePagesFailure) => {
@@ -715,7 +841,7 @@ export async function runSearchConsolePagesChunk(
   const ledger = await readLedger(db, floor, weekly.start);
   const backfillDays = daysBetween(floor, shiftDay(weekly.start, -1)).filter((d) => !ledger.has(d));
   const backfillEnds = windowEndsThrough(floor, shiftDay(weekly.start, -1));
-  const doneEnds = await doneWindows(db, backfillEnds, ledger);
+  const doneEnds = await doneWindows(db, backfillEnds);
   const backfillWindows = backfillEnds.filter((e) => !doneEnds.has(e));
 
   let days: string[];
@@ -808,9 +934,9 @@ export async function runSearchConsolePagesChunk(
     days,
     Math.min(SCP_CONCURRENCY, WORKER_CONNECTION_LIMIT),
     async (day) => {
-      // Checked when the day starts: a wave starts together, so the days left
-      // behind are always the newest of the chunk.
-      if (halted !== null || rowsSeen >= SCP_ROW_BUDGET) {
+      // Checked when the day starts. Days start in order and both budgets only
+      // grow, so the days left behind are always the newest of the chunk.
+      if (halted !== null || rowsSeen >= rowBudget || outOfTime()) {
         result.days.deferred++;
         return;
       }
@@ -878,6 +1004,10 @@ export async function runSearchConsolePagesChunk(
     Math.min(SCP_CONCURRENCY, WORKER_CONNECTION_LIMIT),
     async (windowEnd) => {
       if (halted !== null) return;
+      if (outOfTime()) {
+        result.windows.deferred++;
+        return;
+      }
       windowsAttempted.push(windowEnd);
       result.windows.asked++;
       const res = await queryPaged(
@@ -904,22 +1034,29 @@ export async function runSearchConsolePagesChunk(
       const aggregates = aggregateQueryWindow(res.rows);
       if (aggregates.length === 0) {
         result.windows.empty++;
-        return;
+        // Weekly without the final-days answer: the window's last days may not be
+        // final, so an empty answer is "not yet", never a ledgered zero.
+        if (phase === 'weekly' && !finalKnown) return;
       }
-      const entities = await resolveSearchConsoleUrlEntities(
-        db,
-        aggregates.map((a) => a.url),
-      );
-      await writeQueryWindow(db, {
+      const entities =
+        aggregates.length === 0
+          ? new Map<string, SearchConsoleUrlEntity>()
+          : await resolveSearchConsoleUrlEntities(
+              db,
+              aggregates.map((a) => a.url),
+            );
+      await writeSearchConsoleWindow(db, {
         windowEnd,
         aggregates,
         entities,
         truncated: res.truncated,
+        source,
         fetchedAt,
       });
       result.windows.written++;
       if (res.truncated) result.windows.truncated++;
       result.rows.queryWindows += aggregates.length;
+      result.rows.windowPulls++;
     },
   );
   throwFirstRejection(windowSettled);

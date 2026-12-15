@@ -4936,11 +4936,11 @@ export const outboundLinkChecks = sqliteTable(
 
 // ===========================================================================
 // Search-console per-URL storage (AECI-936, VENDOR_PERFORMANCE_SPEC.md §3.6,
-// DATABASE_SCHEMA.md §9.20–§9.23)
+// DATABASE_SCHEMA.md §9.20–§9.24)
 //
-// What Google Search Console and Bing Webmaster Tools report per URL. Four tables:
-// the daily figures, the latest index state, the top queries per window, and the
-// pull ledger. Exempt from `audit_log` under ADR 0022 (2026-12-15 amendment, by the
+// What Google Search Console and Bing Webmaster Tools report per URL. Five tables:
+// the daily figures, the latest index state, the top queries per window, the day
+// pull ledger, and the window pull ledger (migration 0159). Exempt from `audit_log` under ADR 0022 (2026-12-15 amendment, by the
 // 2026-11-24 route for operator-only readings of an external system): every row is
 // a copy of an engine's own aggregate, and the ledger is run bookkeeping. No
 // visitor data: a row names a URL, never a person, session or `page_views` row.
@@ -4962,8 +4962,9 @@ export const outboundLinkChecks = sqliteTable(
 // NO CHECK constraints: SQLite cannot ALTER one, and adding a value later would
 // force a table recreate. The TypeScript unions are the guard.
 //
-// Nothing writes these tables yet. The Google pull (AECI-936b) and the Bing lane
-// (AECI-938) are the planned writers. Retained indefinitely (§3.7): no prune.
+// The Google pull (`lib/search-console-pages.ts`, AECI-936) writes the daily, window
+// and ledger tables. The Bing lane (AECI-938) and URL Inspection (AECI-937) are the
+// planned writers of the rest. Retained indefinitely (§3.7): no prune.
 // ===========================================================================
 
 /** `google` or `bing`. Never blended: every figure is labelled with its engine. */
@@ -5159,6 +5160,33 @@ export const searchConsolePulls = sqliteTable(
     source: text('source').notNull().$type<SearchConsolePullSource>(),
   },
   (t) => [primaryKey({ columns: [t.engine, t.host, t.day] })],
+);
+
+/**
+ * The query-window ledger (AECI-936): one row per engine, host and 28-day window whose
+ * pull completed. The window twin of {@link searchConsolePulls}. A window with no row
+ * was never pulled, or its pull did not finish; the backfill pulls it again. A row with
+ * `rows = 0` is a real answer: Google named no query for any `www.` URL in the window.
+ * Written after the window's {@link searchConsoleQueryWindows} rows, as the last
+ * statement of the window's last batch (`lib/search-console-pages.ts`).
+ */
+export const searchConsoleWindowPulls = sqliteTable(
+  'search_console_window_pulls',
+  {
+    engine: text('engine').notNull().$type<SearchConsoleEngine>(),
+    host: text('host').notNull(),
+    /** Last day of the window, `YYYY-MM-DD`, inclusive. */
+    windowEnd: text('window_end').notNull(),
+    /** First day of the window, `YYYY-MM-DD`, inclusive. */
+    windowStart: text('window_start').notNull(),
+    /** URL rows the pull wrote for the window. 0 is a real answer. */
+    rows: integer('rows').notNull(),
+    /** 1 when the engine's row limit cut the answer short. */
+    truncated: integer('truncated', { mode: 'boolean' }).notNull().default(false),
+    fetchedAt: text('fetched_at').notNull(),
+    source: text('source').notNull().$type<SearchConsolePullSource>(),
+  },
+  (t) => [primaryKey({ columns: [t.engine, t.host, t.windowEnd] })],
 );
 
 // ===========================================================================

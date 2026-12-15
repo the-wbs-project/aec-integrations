@@ -1114,6 +1114,13 @@
       "when": 1797345010006,
       "tag": "0158_search_console_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "6",
+      "when": 1797353335485,
+      "tag": "0159_search_console_window_pulls",
+      "breakpoints": true
     }
   ]
 }

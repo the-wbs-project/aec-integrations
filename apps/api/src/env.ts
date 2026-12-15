@@ -90,8 +90,9 @@ export type ScheduledJobMessage = {
   /** Present only on a CHAINED `search_console_pages` backfill message (AECI-936).
    *  The cron's weekly message has none. Each backfill message pulls one chunk and
    *  re-sends the next with this cursor. The cursor only skips days and windows
-   *  this run already tried: the `search_console_pulls` ledger decides what is
-   *  missing, so a message with no cursor starts at the oldest missing day. */
+   *  this run already tried: the `search_console_pulls` and
+   *  `search_console_window_pulls` ledgers decide what is missing, so a message
+   *  with no cursor starts at the oldest missing day. */
   searchConsolePages?: {
     runId: string;
     /** Chained messages so far in this run, 1 for the first backfill message. */

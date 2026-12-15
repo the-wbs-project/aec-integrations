@@ -5026,7 +5026,7 @@ for a stock: an uncaptured day would report zero subscribers rather than unknown
 
 ### 9.4 `job_runs`
 
-One row per execution of one of the thirty-three `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618, and the thirty-third is the WEEKLY Tuesday 02:45 `link-check`, AECI-1060, whose `detail` is `{ job, runId, links, urls, messages, inline }` and records the enqueue only (production only, other tiers record `skipped`), and the thirtieth is the WEEKLY Sunday 22:00 `search-ingest`, AECI-820, whose `detail` is `{ job, reason?, google, bing }`: each lane's windows, per-call and per-key outcomes and its sitemap's dates, with AECI-821's Bing lane beside Google's and `reason` naming a failed lane). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
+One row per execution of one of the thirty-four `scheduled.ts` cron jobs (AECI-583; `ADMIN_PANEL_SPEC.md` §7.2 — the twelfth is the 11:00 subscription term-expiry sweep (the `entitlement-expiry` job), AECI-613, the thirteenth is the WEEKLY 02:00 Monday `asn-registry` refresh, AECI-624, which met this table at the AECI-750 reconcile, the fourteenth is the IndexNow drain, AECI-826, daily at `5 0` since AECI-1136 (`*/20` before), the fifteenth is the `25 */6` claim-staleness check, AECI-862, the sixteenth is the 12:00 protest reply reminder, AECI-1205, the seventeenth is the 00:30 vendor snapshot, AECI-1210, and the eighteenth is the daily 13:00 `gsc-inspect` Google URL Inspection run, AECI-1236, the nineteenth is the daily 14:00 `claim-owner-fallback`, AECI-1368, and the twentieth is the daily 14:30 `request-confirmation-expiry`, AECI-1435, the twenty-first is the 00:45 `traffic-classify`, AECI-1345, and the twenty-second is `sitemap-rebuild` on `7-59/15 * * * *`, AECI-1505, the twenty-fourth is the daily 15:00 `vendor-claim-nudge`, AECI-1305, and the twenty-fifth is the daily 16:00 `brand-asset-removal`, AECI-1618, and the thirty-third is the WEEKLY Tuesday 02:45 `link-check`, AECI-1060, whose `detail` is `{ job, runId, links, urls, messages, inline }` and records the enqueue only (production only, other tiers record `skipped`), and the thirtieth is the WEEKLY Sunday 22:00 `search-ingest`, AECI-820, whose `detail` is `{ job, reason?, google, bing }`: each lane's windows, per-call and per-key outcomes and its sitemap's dates, with AECI-821's Bing lane beside Google's and `reason` naming a failed lane, and the thirty-fourth is `search-console-pages`, AECI-936, which the same Sunday 22:00 tick enqueues beside `search-ingest` and which writes one row per Queue message of its chain, whose `detail` is `{ job, runId, chunk, reason?, results, next, chainEnqueueFailed? }`: `runId` is shared by the weekly message and every chained backfill message, `chunk` counts the chained messages (0 for the weekly one), `results` holds one `SearchConsolePagesChunkResult` per chunk the invocation ran (days and windows asked, ledgered, empty, failed, truncated and deferred, rows per table and the first twenty failures), and `next` is the cursor passed on, null when the chain ended there). Before it existed a cron's outcome lived **only** as an emitted metric, so nothing in D1 could answer "did the 08:00 Algolia sync run today", and the data-quality findings lived **only** in the 04:00 email — computed, sent, discarded.
 
 ```sql
 create table job_runs (
@@ -7310,8 +7310,11 @@ What Google Search Console and Bing Webmaster Tools report for one URL on one da
 clicks, CTR and position. `VENDOR_PERFORMANCE_SPEC.md` §3.6 is the contract. It never joins
 `metrics_daily`, which stays platform-wide (§9.3). **Written by** the Google per-page pull,
 `apps/api/src/lib/search-console-pages.ts` (AECI-936, the `search-console-pages` job): one row per
-`www.` URL Google reports for a Pacific day, `engine = 'google'`, `period_days` NULL, upserted on the
-primary key. The Bing lane (AECI-938) is the planned second writer. Production only, because only
+`www.` URL Google reports for a Pacific day, `engine = 'google'`, `period_days` NULL. A pull
+**replaces the day**: the first batch deletes the day's rows for the engine and host and its §9.23
+ledger row, then the new rows follow. So a URL that dropped out of Google's answer is gone, and a day
+re-pulled after Google moved impressions between two forms of a URL does not count them twice. The
+Bing lane (AECI-938) is the planned second writer. Production only, because only
 production has the credentials (`VENDOR_PERFORMANCE_SPEC.md` §6.4).
 
 | Column | Type | Meaning |
@@ -7429,11 +7432,12 @@ lower than the page's totals in §9.20. They are named for that reason.
 **Written by** `apps/api/src/lib/search-console-pages.ts` (AECI-936): one `page` + `query` call per
 window, windows 28 days long ending every 7 days, anchored so the first starts on 2026-07-05. The
 weekly run re-pulls the windows that end in its 14-day range. The backfill pulls a missing window
-back to 2026-07-05. A window counts as done when it has a row, or when every one of its days has a
-§9.23 row with `rows = 0`. A window whose answer was empty for another reason, such as every query
-anonymised, has no row and is asked again each week. A re-pull upserts. It does not delete a URL
-that dropped out of Google's answer. Four partial indexes, one per
-entity column on `(column, window_end)`. Same audit, erasure, retention and copy rules as §9.20.
+back to 2026-07-05. A window counts as done only when it has a §9.24 ledger row, never because some
+of its rows exist. A pull **replaces the window**: the first batch deletes the window's rows for the
+engine and host and its §9.24 row, the new rows follow, and the §9.24 row is the last statement of
+the last batch. A window whose answer named no query gets a §9.24 row with `rows = 0` and is not asked
+again. Four partial indexes, one per entity column on `(column, window_end)`. Same audit, erasure,
+retention and copy rules as §9.20.
 
 ### 9.23 `search_console_pulls` (AECI-936, migration 0158)
 
@@ -7446,7 +7450,18 @@ pulls every day from 2026-07-05, the launch day, that has no ledger row, oldest 
 the day's §9.20 rows. The rows go in multi-row upserts under the 100-parameter cap, split into
 batches of 50 statements, and **the ledger row is the last statement of the last batch**. A crash
 between batches leaves rows and no ledger row, so the day reads as a gap and is pulled again, never
-as complete with rows missing. `rows = 0` is written only for a day Google has finalised: the weekly
+as complete with rows missing. A reader trusts a day only through its ledger row.
+
+**The re-pull crash case.** The first batch of a pull deletes the day's ledger row with its old
+§9.20 rows (§9.20, "replaces the day"). So when a weekly re-pull of a day that was complete fails
+between batches, that day becomes a gap until it is pulled again. It reads as unavailable, never as
+zero and never as a mix of old and new rows. The thrown D1 error makes the Queue retry the message.
+If the retries run out, the next weekly run pulls the day: inside its 14-day range directly, or
+through the backfill once older, because the backfill takes every day with no ledger row.
+`readSearchConsoleFreshness` reads the newest `fetched_at` over all days, so one lost row does not
+make the engine read stale.
+
+`rows = 0` is written only for a day Google has finalised: the weekly
 run asks Google which days carry final data first, and every backfill day is at least 17 days old.
 A failed call writes no ledger row. `source` is `weekly` for the newest 14 days and `backfill`
 otherwise. `readSearchConsoleFreshness` in the same file reads the newest `fetched_at` per engine
@@ -7468,6 +7483,38 @@ audit, retention and copy rules as §9.20. The ledger travels with §9.20 in the
 
 **Migration `0158`** is four plain `CREATE TABLE`s and their indexes. It recreates nothing. A local
 fixture, `apps/api/seed/search-console-fixtures.sql`, writes invented rows for each table.
+
+### 9.24 `search_console_window_pulls` (AECI-936, migration 0159)
+
+The window ledger, §9.23's twin for §9.22: one row per engine, host and 28-day window whose pull
+completed. A window with no row was never pulled, or its write stopped between batches. The backfill
+pulls it again, whole. Without it, "done" would be "some §9.22 rows exist", and a window whose middle
+batch failed would never be pulled again.
+
+**Written by** `apps/api/src/lib/search-console-pages.ts` (AECI-936), as the **last statement of the
+window's last batch**, after the delete of the window's old rows and every new row (§9.22). `rows = 0`
+means Google named no query for any `www.` URL in the window, for example because every query was
+anonymised. It is written only when the window is final: always in the backfill, and in the weekly
+run only once Google's final-days answer is in. A failed call writes no row.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `engine` | text, PK part | `google` or `bing` |
+| `host` | text, PK part | The host filter |
+| `window_end` | text, PK part | Last day of the window, `YYYY-MM-DD`, inclusive |
+| `window_start` | text | First day of the window, inclusive |
+| `rows` | integer | §9.22 rows the pull wrote. 0 is a real answer |
+| `truncated` | integer (boolean) | 1 when the engine's row limit cut the answer short |
+| `fetched_at` | text | When the pull ran |
+| `source` | text | `weekly` or `backfill`. No CHECK |
+
+No foreign keys and no secondary index: the PK serves the backfill's read. **No personal data**: a
+row names a window, never a URL, visitor or account, so account erasure has no step for it
+(`AUTH_AND_RLS.md` §8). Same audit, retention and copy rules as §9.20. It travels with §9.22 in the
+datatool copy (`LOG_TABLES`).
+
+**Migration `0159`** is one plain `CREATE TABLE`. It recreates nothing and touches no other table. The
+local fixture adds two rows: one window with rows, one with `rows = 0`.
 
 ---
 
