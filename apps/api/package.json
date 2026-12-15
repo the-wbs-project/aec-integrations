@@ -29,6 +29,7 @@
     "db:seed:long-list:local": "wrangler d1 execute aeci-app-preview --local --file=seed/long-list-fixtures.sql",
     "db:seed:connector-lists:local": "wrangler d1 execute aeci-app-preview --local --file=seed/connector-lists-fixtures.sql",
     "db:seed:product-relations:local": "wrangler d1 execute aeci-app-preview --local --file=seed/product-relations-fixtures.sql",
+    "db:seed:search-console:local": "wrangler d1 execute aeci-app-preview --local --file=seed/search-console-fixtures.sql",
     "db:seed:taxonomy-counts:local": "wrangler d1 execute aeci-app-preview --local --file=seed/taxonomy-counts.sql",
     "db:grant-admin:local": "node scripts/grant-local-admin.mjs",
     "db:grant-vendor:local": "node scripts/grant-local-vendor.mjs",

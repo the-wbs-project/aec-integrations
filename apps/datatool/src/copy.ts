@@ -69,13 +69,22 @@ const MAX_BATCH_STATEMENTS = 1000;
  * these (`page_views`), and nothing outside the list references one of them.
  * `page_view_classification_days` (AECI-940) is the ledger of
  * `page_view_classifications` and travels with it, so a copy never leaves ledger rows
- * for days whose classifications it skipped. */
+ * for days whose classifications it skipped.
+ * The four `search_console_*` tables (AECI-936) are search traffic logs: per-URL
+ * figures pulled from Google and Bing on production only, growing by one day per URL
+ * each week with no prune. They reference `products` and `vendors` with SET NULL,
+ * and nothing references them. The pull ledger travels with the daily rows, so a
+ * copy never claims a day was pulled when its rows were skipped. */
 export const LOG_TABLES: readonly string[] = [
   'page_view_classification_days',
   'page_view_classifications',
   'page_views',
   'audit_log',
   'job_runs',
+  'search_console_daily',
+  'search_console_pulls',
+  'search_console_query_windows',
+  'search_console_url_status',
 ];
 
 /**

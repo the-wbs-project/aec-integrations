@@ -593,6 +593,14 @@ come back through the traffic classification backfill, which rebuilds each day i
 generated order would delete every reader's saved list, and nothing rebuilds it. Carry both tables through
 either recreate. `stack_items.group_id` cascades from `stack_groups` too. `d1.spec.ts` pins the `profiles`
 and `products` child lists.
+
+**`products` and `vendors` gained SET NULL children on 2026-12-15.** AECI-936's
+`0158_search_console_tables.sql` added four plain `CREATE TABLE`s (`DATABASE_SCHEMA.md` §9.20 to §9.23).
+Three of them carry `product_id`, `pair_product_a_id`, `pair_product_b_id` and `vendor_id`, all
+`ON DELETE SET NULL`. A recreate of `products` or `vendors` in generated order keeps every row and NULLs
+those columns. The rows are the only copy of what Google and Bing reported, so that matters, but the URL
+stays and `lib/search-console-url-entity.ts` can fill the columns again. Re-resolve them after any recreate
+of either parent. `d1.spec.ts` pins the `products` list and the clause on each table.
 **The contest table itself was rebuilt on 2026-09-23, safely.** AECI-1092's `0050_rainy_puma.sql` rebuilt `integration_field_challenges` to give it a second, nullable anchor (`evidenced_pair_id`) and a sum-form exactly-one CHECK. That is `0032`'s safe case: nothing holds an FK into the contest table, so its DROP fires nothing. The generated file still needed four hand edits: the D1 pragma, an explicit-column copy (the generated `INSERT … SELECT` read the new column from the old table), and the two column-level protest CHECKs from `0047`, which drizzle-kit cannot see and dropped. The copy also carries AECI-989's `owner_seat_lapsed_at` (main's `0048`) on both sides, so a stamped contest keeps its stamp. `src/test/migration-0050.spec.ts` guards all of it, and `d1.spec.ts` now pins the contest table's empty child list. The rebuild also made the contest table a leaf cascade child of `connector_evidenced_pairs`, so the next recreate of that table must carry contests as well as `claims` → `attestations`. `d1.spec.ts` pins that list too.
 
 **`reviews` gained its first cascade child on 2026-10-02.** AECI-1175's `0058_last_typhoid_mary.sql` added `review_responses.review_id` with `ON DELETE CASCADE`, for vendor replies to reviews. The next recreate of `reviews` in drizzle-kit's generated order would delete every reply, so it needs a carry table. `d1.spec.ts` pins the list, and pins `review_responses` itself as childless.

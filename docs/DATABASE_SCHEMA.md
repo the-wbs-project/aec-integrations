@@ -7304,6 +7304,151 @@ ops:list-dead-links -- --env production` prints every line through the same chec
 
 **Migration `0149`** is one plain `CREATE TABLE` and one `CREATE INDEX`. It recreates nothing.
 
+### 9.20 `search_console_daily` (AECI-936, migration 0158)
+
+What Google Search Console and Bing Webmaster Tools report for one URL on one day: impressions,
+clicks, CTR and position. `VENDOR_PERFORMANCE_SPEC.md` §3.6 is the contract. It never joins
+`metrics_daily`, which stays platform-wide (§9.3). Nothing writes it yet. The planned writers are the
+Google per-page pull (AECI-936b) and the Bing lane (AECI-938). Production only, because only
+production has the credentials (`VENDOR_PERFORMANCE_SPEC.md` §6.4).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `day` | text, PK part | The engine's reporting day, `YYYY-MM-DD`. Google's day is Pacific time |
+| `engine` | text, PK part | `google` or `bing`. No CHECK |
+| `host` | text, PK part | The host filter the row was pulled under, e.g. `www.aecintegrations.com` |
+| `url` | text, PK part | The absolute URL as the engine reported it |
+| `period_days` | integer, nullable | Days the row covers from `day`. NULL means one day, which is every Google row. For a Bing figure that covers a week |
+| `product_id` | text, nullable, FK `products` SET NULL | A product page's product |
+| `vendor_id` | text, nullable, FK `vendors` SET NULL | A vendor page's vendor |
+| `pair_product_a_id` | text, nullable, FK `products` SET NULL | A pair page's lower endpoint id, BINARY |
+| `pair_product_b_id` | text, nullable, FK `products` SET NULL | A pair page's higher endpoint id |
+| `impressions` | integer | As reported |
+| `clicks` | integer | As reported |
+| `ctr` | real, nullable | As reported. NULL when the engine did not report it |
+| `position` | real, nullable | Average position as reported. NULL when the engine did not report it |
+| `fetched_at` | text | When the pull ran |
+
+**Bing's shape is not verified.** Bing's `GetPageStats` is documented as "top pages, updated weekly"
+with no stated window (`ADMIN_PANEL_SPEC.md` §5.24.10). Whether a Bing row is a day or a week is
+unknown until AECI-938 captures a real response. `period_days` exists so a Bing row can say which.
+
+**Entity columns.** Resolved from the URL at write time by
+`apps/api/src/lib/search-console-url-entity.ts`, not stored by the engine:
+
+- `/products/:slug` sets `product_id`. `/vendors/:slug` sets `vendor_id`.
+- A pair page sets the two pair columns in `canonicalPairIds` order and leaves `product_id` NULL, the
+  `page_views` rule (§9.1, `ADMIN_PANEL_SPEC.md` §13 D25). Both URL orientations give one key. A side
+  that does not resolve is NULL, and a lone resolved id sits in `_a`.
+- Any other `www.` URL is kept with all four NULL. Only `www.aecintegrations.com` resolves.
+- A slug with no live row is walked through `slug_redirects` to its terminal slug, because engines
+  keep reporting an old URL for weeks after a rename. A live slug beats a redirect. A slug that still
+  resolves to nothing stores NULL. `page_views` ingest does not follow redirects. Here it must.
+- The query string, the fragment and trailing slashes are ignored when resolving. The row keeps the
+  URL exactly as reported.
+- All slugs of one call are read in one `db.batch`, chunked under D1's 100-parameter cap.
+
+**Indexes.** Four partial indexes serve the per-vendor read, mirroring `page_views_product_idx` and
+`page_views_pair_a_idx`: `search_console_daily_product_idx (product_id, day)`,
+`search_console_daily_vendor_idx (vendor_id, day)`, `search_console_daily_pair_a_idx
+(pair_product_a_id, day)` and `search_console_daily_pair_b_idx (pair_product_b_id, day)`, each
+`WHERE <column> IS NOT NULL`.
+
+**Retraction.** Every entity FK is `ON DELETE SET NULL`. A product or vendor retraction detaches
+the entity and keeps the row and its URL. This table is the only copy of the data, and the engines
+keep a limited history (`ADMIN_PANEL_SPEC.md` §5.24.10). Both retraction lanes leave it to the FK action
+(`fk-action` in `PRODUCT_FK_HANDLING` and `VENDOR_FK_HANDLING`). A `products` or `vendors` table
+recreate fires the same SET NULL (`docs/migrations.md` §0). The URL survives, so the resolver can
+fill the columns again, but plan that re-resolve with any recreate of either parent. `d1.spec.ts`
+pins the clause on all three tables that carry entity columns.
+
+**No personal data.** A row is an engine's aggregate for a URL. It names no visitor, session, account
+or `page_views` row, so account erasure has no step for it (`AUTH_AND_RLS.md` §8).
+
+**Exempt from `audit_log`** (ADR 0022, 2026-12-15 amendment, the 2026-11-24 route for operator-only
+readings of an external system). **Retention:** none, kept indefinitely
+(`VENDOR_PERFORMANCE_SPEC.md` §3.7). The datatool copy treats it as a log table (`LOG_TABLES`):
+cleared on the destination, reloaded only on request.
+
+### 9.21 `search_console_url_status` (AECI-936, migration 0158)
+
+The latest index state of one URL in one engine. One row per `(engine, url)`, overwritten by each
+check. No history is kept, an unruled default (AECI-936). Google's fields will come from URL
+Inspection (AECI-937), Bing's from its URL info call (AECI-938). A field an engine does not report
+stays NULL.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `engine` | text, PK part | `google` or `bing` |
+| `url` | text, PK part | The absolute URL checked |
+| `host` | text | The URL's host |
+| `verdict` | text, nullable | The engine's verdict as it words it, e.g. Google's `PASS`, `NEUTRAL` or `FAIL` |
+| `coverage_state` | text, nullable | Google's `coverageState`, e.g. "Submitted and indexed" |
+| `last_crawled_at` | text, nullable | The engine's last crawl time |
+| `discovered_at` | text, nullable | When the engine first discovered the URL, where it says (Bing) |
+| `canonical_url` | text, nullable | The canonical the engine chose |
+| `http_status` | integer, nullable | The HTTP status the engine last saw |
+| entity columns | | As §9.20, with the same resolver and the same SET NULL FKs |
+| `checked_at` | text | When the check ran |
+
+Four partial indexes, one per entity column (`search_console_url_status_product_idx` and siblings),
+because the read is the latest state of each URL, with no day range. Same audit, erasure, retention
+and copy rules as §9.20.
+
+The URL Inspection budget is not this table's to set. `ADMIN_PANEL_SPEC.md` §5.24.10 rule 5 and
+`GSC_INSPECT_RUN_BUDGET` govern it, and AECI-937 decides which URLs spend it.
+
+### 9.22 `search_console_query_windows` (AECI-936, migration 0158)
+
+The query aggregate of one URL over one window: how many distinct queries it showed for, and the
+engine's own top ten query strings (`VENDOR_PERFORMANCE_SPEC.md` §6.1, §2.4). Never joined to a
+visitor, a session or a `page_views` row. Operator-only, an unruled default (AECI-936). It is not in
+the §3.6 text as first written. It holds what §6.1 says is pulled, which `search_console_daily` has
+no column for.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `engine` | text, PK part | `google` or `bing` |
+| `host` | text, PK part | The host filter |
+| `url` | text, PK part | The absolute URL |
+| `window_end` | text, PK part | Last day of the window, `YYYY-MM-DD`, inclusive |
+| `window_start` | text | First day of the window, inclusive. The plan is 28 days |
+| `distinct_queries` | integer | Query rows the engine returned for the URL |
+| `named_clicks` | integer | Clicks summed over those query rows |
+| `named_impressions` | integer | Impressions summed over those query rows |
+| `top_queries` | text (JSON) | At most 10 `{query, clicks, impressions, position}`, highest clicks first |
+| `truncated` | integer (boolean) | 1 when the engine's row limit cut the answer, so `distinct_queries` is a lower bound |
+| entity columns | | As §9.20 |
+| `fetched_at` | text | When the pull ran |
+
+Google leaves anonymized queries out of query rows, so `named_clicks` and `named_impressions` can be
+lower than the page's totals in §9.20. They are named for that reason. Four partial indexes, one per
+entity column on `(column, window_end)`. Same audit, erasure, retention and copy rules as §9.20.
+
+### 9.23 `search_console_pulls` (AECI-936, migration 0158)
+
+The pull ledger: one row per engine, host and day a pull completed. It is how a reader tells "zero
+impressions" from "never pulled", which `VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7 requires. A day with
+a ledger row and no §9.20 rows had no impressions. A day with no ledger row is a gap. The backfill
+walks back from the oldest day with a row. The planned writer puts it in the same `db.batch` as the
+day's §9.20 rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `engine` | text, PK part | `google` or `bing` |
+| `host` | text, PK part | The host filter |
+| `day` | text, PK part | The reporting day pulled |
+| `rows` | integer | §9.20 rows the pull returned for the day. 0 is a real answer |
+| `truncated` | integer (boolean) | 1 when the engine's row limit cut the answer short |
+| `fetched_at` | text | When the pull ran |
+| `source` | text | `weekly` or `backfill`. No CHECK |
+
+No foreign keys and no secondary index: the PK serves both the reader and the backfill cursor. Same
+audit, retention and copy rules as §9.20. The ledger travels with §9.20 in the datatool copy.
+
+**Migration `0158`** is four plain `CREATE TABLE`s and their indexes. It recreates nothing. A local
+fixture, `apps/api/seed/search-console-fixtures.sql`, writes invented rows for each table.
+
 ---
 
 ## 10. Future-ready tables
