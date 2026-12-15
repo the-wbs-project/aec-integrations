@@ -330,7 +330,7 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | Digest top Unresolved clients (`readTopUnresolvedClients`, AECI-1579) | `unresolved` rows at the day's latest version, `NOT_INTERNAL`, grouped by `(user_agent_hash, cf_asn)`. A NULL hash with a non-NULL ASN and no privacy signal is kept, as one no-user-agent client per network. Privacy rows and rows with neither are dropped. No `HUMAN` filter, because a row with `is_bot = 1` from the ASN rule alone is `unresolved`. | Yes. Report-only. |
 | Digest top Unresolved browser identities (`readTopUnresolvedIdentities`, AECI-1644) | The same population, grouped by `user_agent_hash` alone, with `countDistinct(cf_asn)` as the network count. A NULL hash never joins, so no-user-agent rows and privacy rows are dropped. A NULL ASN adds views but no network. | Yes. Report-only. |
 | Digest groups of Unresolved browser identities by main network (`readTopUnresolvedNetworkGroups`, AECI-1647) | The same population. Each identity's main network is its busiest non-NULL `cf_asn`, ties to the lower ASN. Identities that share one are grouped, and a group's views are its members' views on every network, NULL included. A group needs `NETWORK_GROUP_MIN_IDENTITIES` members. The main-network rule is `mainNetworkByIdentity` in `lib/coordinated-identities.ts`, shared with the AECI-1659 candidate so the two cannot disagree. An identity seen only with no network joins none. | Yes. Report-only. |
-| Vendor performance, not built (AECI-940, `docs/VENDOR_PERFORMANCE_SPEC.md` §2.2) | Specified as `HUMAN`, `NOT_INTERNAL`, `NOT_OWNER_VISIT`, minus automation classes on each view's own day's latest version. The class filter is built: `automationClassFilterForWindow`, of which `automationClassFilterForDay` is the one-day form. The reader is not. | Filter only, as specified. No class counts or codes are shown to vendors. |
+| Vendor performance, not built (AECI-940, `docs/VENDOR_PERFORMANCE_SPEC.md` §2.2) | Specified as `HUMAN`, `NOT_INTERNAL`, `NOT_OWNER_VISIT`, minus automation classes on each view's own day's latest version. The class filter is built: `automationClassFilterForWindow`, of which `automationClassFilterForDay` is the one-day form. The reader is not. Its crawl groups are a read-time allow-list on `bot_name`, described below the alarms. | Filter only, as specified. No class counts or codes are shown to vendors. |
 | Public home trending (`lib/home-stats.ts`) | `HUMAN`, `NOT_INTERNAL` | **No** |
 | Public home "Most viewed" row, `home.popular_products` (`lib/home-stats.ts`, AECI-1586) | `NOT_INTERNAL`, with a row at the current `TRAFFIC_CLASSIFIER_VERSION` in `browser_with_human_evidence` or `unresolved` | Filter only. A version bump empties it until the window is backfilled (`docs/runbooks/alerts.md`, "Backfill traffic classifications"). Closed days are read from `page_view_product_daily`, whose stored class is this filter at the build's version (AECI-2262, `DATABASE_SCHEMA.md` §9.18). |
 | `traffic.page_views_human` in `metrics_daily` | `HUMAN`, `NOT_INTERNAL` | No, raw by design |
@@ -344,6 +344,30 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | `tables_unclassified` | The day has no classification rows, or the filter read failed. Tables show unfiltered. |
 | `collection_method_seam` | A `POST_LAUNCH_MONITORING.md` §3d row falls inside the 30-day chart window |
 | `ai_crawler_rows_absent` (data-quality, `warn`, AECI-762) | No `is_bot = 1` row with a label in `AI_CRAWLER_LABELS` in the last 3 closed UTC days, on a tier that has recorded one before. The edge has most likely started blocking AI crawlers (`waf-rate-limits.md` §3b) |
+| `days_unclassified` (`info`, AECI-940, not yet emitted) | The vendor Performance window form of `tables_unclassified`. Some of the window's days with counted views have no classification rows, so their views are not filtered by class. `params.days` is the count |
+
+**The vendor Performance note codes (AECI-940).** The contract adds six `AdminNote` codes, with their severities in `SEVERITY` in `lib/admin-analytics.ts`. Only `days_unclassified` concerns classification. The other five are listed so the severity table and this doc agree. No reader emits any of them yet.
+
+| Code | Severity | Meaning (`VENDOR_PERFORMANCE_SPEC.md` §4.4) |
+|---|---|---|
+| `days_unclassified` | `info` | Some window days have no stored classes. Their views count unfiltered |
+| `search_console_not_connected` | `info` | Per-URL search data for an engine is not flowing |
+| `search_console_stale` | `warn` | An engine's last per-URL pull is older than 7 days |
+| `pair_attribution_starts_at` | `info` | The window starts before integration-page views were attributed to both products (AECI-929) |
+| `small_group_suppressed` | `info` | A referrer-source or country cell is below the floor of 5 |
+| `partial_failure` | `warn` | One section's source failed. The rest of the report stands |
+
+**Crawl display groups are a read-time allow-list (AECI-940).** What a vendor sees per crawl group is decided by `CRAWL_DISPLAY_ALLOW_LIST` in `lib/crawl-display-groups.ts`. It is keyed on the stored `page_views.bot_name` label. A label it does not name, and a NULL label, counts as `other`. It is a third purpose mapping, separate from the stored `bot_purpose` (§2.2) and from the classifier's own purpose map (§2.7 **Purpose**). It is read at report time, so editing it changes no stored row, no reason code and no classifier version. A crawler leaves Other only by a ruling. The groups, in page order:
+
+| Group | Named `bot_name` labels | Status |
+|---|---|---|
+| `search_indexing` | `Googlebot`, `Bingbot` | Ruled 2026-12-15 |
+| `ai_search_indexing` | `OAI-SearchBot (OpenAI)`, `Claude-SearchBot (Anthropic)`, `PerplexityBot` | Pending Chris's ruling of 2026-12-15, including whether this group exists or folds into Other |
+| `ai_training` | `GPTBot (OpenAI)`, `ClaudeBot (Anthropic)` | Pending Chris's ruling of 2026-12-15 |
+| `assistant_fetch` | `ChatGPT-User (OpenAI)`, `Claude-User (Anthropic)`, `Perplexity-User` | Pending Chris's ruling of 2026-12-15 |
+| `other` | Every other label, and NULL | Always last |
+
+The list names fewer crawlers than either purpose map, on purpose. A stored `index` row from `Applebot` counts as Other. `AhrefsBot` and `SemrushBot` count as Other too. The retired merged labels `OpenAI` and `Meta` are not named, so their rows count as Other, which is the recommended default pending the same ruling. There is no preview or social group. `crawl-display-groups.spec.ts` fails when a listed label is not one `bot-classification.ts` writes, so a label rename cannot silently drop a crawler into Other.
 
 **As-built 2026-12-03 (AECI-2364).** The 05:00 digest no longer prints the class lines, the top
 products and sources tables or the three Unresolved lists, so the "Digest" rows above describe the
