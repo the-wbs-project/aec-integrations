@@ -126,6 +126,11 @@ import {
 } from './routes/admin-vendors';
 import { createAdminVendorAcceptancesHandler } from './routes/admin-vendor-acceptances';
 import {
+  createAdminVendorPerformanceHandler,
+  createAdminVendorPerformancePairsHandler,
+  createAdminVendorPerformanceProductsHandler,
+} from './routes/admin-vendor-performance';
+import {
   createAdminUpdateBillingEmailHandler,
   createAdminUpdateVendorLegalNameHandler,
   createAdminVendorBillingHandler,
@@ -1339,6 +1344,24 @@ authAdmin.get(
 // license, acceptances and (from E4.4) early-unassign requests. A read: no audit, no
 // limiter; 404 on an unknown vendor, 200 with `billing_account: null` when it has none.
 authAdmin.get('/api/admin/vendors/:id/billing', requireAdmin(), createAdminVendorBillingHandler());
+// AECI-940: the Insights tab's Performance report (`VENDOR_PERFORMANCE_SPEC.md` §4.3).
+// Reads over `page_views`: no audit row, no limiter; 404 on an unknown vendor or an
+// unowned `product`. The vendor twins wait for the handoff (AECI-2499).
+authAdmin.get(
+  '/api/admin/vendors/:id/performance',
+  requireAdmin(),
+  createAdminVendorPerformanceHandler(),
+);
+authAdmin.get(
+  '/api/admin/vendors/:id/performance/products',
+  requireAdmin(),
+  createAdminVendorPerformanceProductsHandler(),
+);
+authAdmin.get(
+  '/api/admin/vendors/:id/performance/pairs',
+  requireAdmin(),
+  createAdminVendorPerformancePairsHandler(),
+);
 // AECI-1046: the vendor-held integrations a vendor owns (the Integrations tab), and the
 // admin retire and restore of one. The ninth named write exception in
 // `ADMIN_PANEL_SPEC.md`: a MODERATION write on a vendor's listing, on the owner

@@ -4315,7 +4315,7 @@ Two consequences of the queue to know when reading the table:
 - **A late row can miss the day-close jobs.** A retried batch can land up to about 80 minutes after its view, and a dead-letter replay days later. The 00:15 `metrics_daily` snapshot and the 00:45 traffic classification read the previous day once, so a row that lands after them is not in that day's snapshot and is never classified. After a replay, re-run both backfills for each affected day (`docs/runbooks/alerts.md`, "Page-view writes failing").
 - **A lost D1 response can duplicate a bot or privacy row.** The consumer acks as soon as its batch commits, so nothing after the commit can retry it. But if D1 commits and the response is lost, the queue retries the batch. Keyed rows dedupe on `dedupe_key`. Bot, privacy and no-user-agent rows have no key, so they can be inserted twice. This is accepted: a key for them would add back the index write AECI-2261 removed, and the case needs a commit whose answer never arrives.
 
-**Read surfaces:** the 05:00 analytics digest (`lib/analytics-digest.ts`) and the admin panel's four `GET /api/admin/*` reads (`API_CONTRACTS.md` §6.10). Of those, only `GET /api/admin/page-views` (AECI-577, the §5.2 Activity feed) returns individual rows, and it does **not** return `user_agent_hash` — it returns `substr(user_agent_hash, 1, 8)`, computed in SQL, so the full hash never leaves the API. The digest's top Unresolved clients list (AECI-1579) and its cross-network browser identity list (AECI-1644) are aggregated, not individual rows, and print the same 8-character prefix. The main-network group list (AECI-1647) is aggregated by network and prints no hash at all. `user_id`, `session_id` and `profile_role` are gone entirely: §13 **D7** dropped all three (AECI-585, migration `0014`) rather than filling them, and no session identifier is being introduced.
+**Read surfaces:** the 05:00 analytics digest (`lib/analytics-digest.ts`) and the admin panel's four `GET /api/admin/*` reads (`API_CONTRACTS.md` §6.10). Of those, only `GET /api/admin/page-views` (AECI-577, the §5.2 Activity feed) returns individual rows, and it does **not** return `user_agent_hash` — it returns `substr(user_agent_hash, 1, 8)`, computed in SQL, so the full hash never leaves the API. The digest's top Unresolved clients list (AECI-1579) and its cross-network browser identity list (AECI-1644) are aggregated, not individual rows, and print the same 8-character prefix. The main-network group list (AECI-1647) is aggregated by network and prints no hash at all. The admin Insights Performance read (AECI-940, `lib/vendor-performance.ts`) returns counts per day, entity, crawler label, referrer source and country for one vendor, never a row or a hash. `user_id`, `session_id` and `profile_role` are gone entirely: §13 **D7** dropped all three (AECI-585, migration `0014`) rather than filling them, and no session identifier is being introduced.
 
 **Index audit (AECI-2261, 2026-11-28).** Every SQL statement the API test suite runs against `page_views` (391 distinct, 216 of them reads or updates) was planned with `EXPLAIN QUERY PLAN` against a 400,000-row synthetic table after `ANALYZE`. Each index was then dropped in turn and its statements re-planned. An index stays when some statement falls back to a full scan without it, or names it with `INDEXED BY`.
 
@@ -5639,7 +5639,7 @@ backfilled row is told apart by an `evaluated_at` later than `view_day + 1`, by 
 tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in that day's
 `job_runs.detail`.
 
-**Read by** five readers. The first four go through `apps/api/src/lib/admin-classification.ts`. See
+**Read by** six readers. The first four and the sixth go through `apps/api/src/lib/admin-classification.ts`. See
 `API_CONTRACTS.md` §6.10 for the shapes.
 
 - `GET /api/admin/overview`: the `classification` block for the reported day (AECI-1345).
@@ -5673,6 +5673,11 @@ tag on `aeci.traffic_classify.run`, and by `backfill: true` and `through` in tha
   `page_view_classifications_day_idx` once per day and class, and `page_views` is read by id. The
   per-view `EXISTS` on `(page_view_id, classifier_version)` it replaced probed every view in the
   window (419,388 rows read per run on production). Neither added an index.
+- The admin Insights Performance read, `GET /api/admin/vendors/:id/performance` and its
+  `/products` and `/pairs` pages (AECI-940, `apps/api/src/lib/vendor-performance.ts`). It filters
+  only, through `automationClassFilterForWindow` over the window and its previous period: one
+  seek of `page_view_classifications_view_version_idx` per counted candidate row, on that row's
+  day's latest version. It returns no class count. It added no index.
 
 `GET /api/admin/traffic/breakdown` does not read it. The home's "Most viewed" row is the one public
 surface the table shapes, under D19(g)'s 2026-11-03 amendment. It shows product names only, never a
@@ -5737,8 +5742,9 @@ any order agree. The nightly run and the AECI-1444 history backfill both go thro
 
 **Read by** `latestVersionPerDay`, and so by every reader of §9.7 that goes through it: the
 overview summary and series, the digest, the window seam, the three Unresolved lists and the class
-filter for the overview and digest tables. The Performance reader will read it through
-`automationClassFilterForWindow`. No public surface reads it.
+filter for the overview and digest tables. The Performance reader (AECI-940,
+`lib/vendor-performance.ts`) reads it through `automationClassFilterForWindow`, over the window
+and its previous period. No public surface reads it.
 
 **The fallback.** A window day with no ledger row is probed with one seek of
 `page_view_classifications_day_idx`. If the day has classification rows, it is read by the old

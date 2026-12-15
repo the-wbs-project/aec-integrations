@@ -221,7 +221,12 @@ export type OutboundClicksState = z.infer<typeof OutboundClicksStateSchema>;
 
 /** §5.2 item 1's facts line. */
 export const PerformanceMeasurementSchema = z.object({
-  /** The first day this vendor's listings have counted rows. "Measured since". */
+  /**
+   * "Measured since": the first UTC day `page_views` still holds, for every vendor
+   * alike. A day before it has no figures (`before_measurement`). A day after it with
+   * no rows for this vendor is a valid zero, not a gap (§5.3 "Valid zero"). Retention
+   * moves it forward (§3.7).
+   */
   started_at: UtcDaySchema,
   /** The earliest day a window may start today: the later of `started_at` and the
    *  retention floor (§5.3 "Long history"). */
@@ -265,6 +270,9 @@ export const NotApplicableSchema = z.object({ not_applicable: z.literal(true) })
 /** Outbound clicks before a click source exists. */
 export const ClicksNotCollectedSchema = z.object({ unavailable: z.literal('not_collected') });
 
+/** A figure whose source read failed. A `partial_failure` note names the section. */
+export const SectionFailedSchema = z.object({ unavailable: z.literal('failed') });
+
 export const PerformanceTotalsSchema = z.object({
   profile_views: z.union([PerformanceCountSchema, NotApplicableSchema]),
   product_views: PerformanceCountSchema,
@@ -272,9 +280,10 @@ export const PerformanceTotalsSchema = z.object({
   pair_views: PerformanceCountSchema,
   /** Clicks delivered to this vendor's own sites (§3.2 "Delivered"). */
   outbound_clicks: z.union([PerformanceCountSchema, ClicksNotCollectedSchema]),
-  crawls: PerformanceCountSchema,
-  /** The `assistant_fetch` display group's count (§2.3 rule 3). */
-  assistant_fetches: PerformanceCountSchema,
+  /** Failed when the crawl read failed, beside `crawls: { unavailable: 'failed' }`. */
+  crawls: z.union([PerformanceCountSchema, SectionFailedSchema]),
+  /** The `assistant_fetch` display group's count (§2.3 rule 3). Failed with `crawls`. */
+  assistant_fetches: z.union([PerformanceCountSchema, SectionFailedSchema]),
 });
 export type PerformanceTotals = z.infer<typeof PerformanceTotalsSchema>;
 
@@ -361,15 +370,16 @@ export const PerformancePairRowSchema = z.object({
   owns_both: z.boolean(),
   relation: PairRelationSchema,
   views: CountSchema,
-  crawls: CountSchema,
-  assistant_fetches: CountSchema,
+  /** Null when the crawl read failed (a `partial_failure` note says so). */
+  crawls: CountSchema.nullable(),
+  assistant_fetches: CountSchema.nullable(),
   /** Null while clicks are not collected. */
   outbound_clicks: PairOutboundClicksSchema.nullable(),
   previous: z
     .object({
       views: CountSchema,
-      crawls: CountSchema,
-      assistant_fetches: CountSchema,
+      crawls: CountSchema.nullable(),
+      assistant_fetches: CountSchema.nullable(),
       outbound_clicks: PairOutboundClicksSchema.nullable(),
     })
     .nullable(),
@@ -457,7 +467,10 @@ export type FlooredCell = z.infer<typeof FlooredCellSchema>;
  *
  * - `failed`: its source failed. A `partial_failure` note names the section. The page
  *   keeps the figures it already held, with their time, and offers a retry (§5.3).
- * - `small_sample`: fewer than `SMALL_SAMPLE_VIEWS` counted rows. `rows` carries the count.
+ * - `small_sample`: the window has fewer than `SMALL_SAMPLE_VIEWS` counted views, or
+ *   the table would show exactly one hidden cell with no other cell to hide beside it
+ *   (`SECONDARY_SUPPRESSION`). `rows` is the window's counted views in scope, a figure
+ *   the vendor already sees, never the table's own sum.
  */
 export const BreakdownWithheldSchema = z.union([
   z.object({ unavailable: z.literal('failed') }),
@@ -468,11 +481,16 @@ export const BreakdownWithheldSchema = z.union([
  * A floored breakdown, largest cell first. `total` exists in operator mode only: in
  * the vendor view a total beside a "fewer than 5" cell would let a vendor recover it
  * by subtraction (§2.4, amended 2026-12-15).
+ *
+ * `small_sample` is operator mode only (AECI-940 default, pending Chris's ruling): the
+ * operator sees the cells a vendor would see withheld as `small_sample`, and this flag
+ * says so. It is never `true` in the vendor payload, where the table is withheld.
  */
 export const FlooredBreakdownSchema = z.union([
   z.object({
     cells: z.array(FlooredCellSchema),
     total: CountSchema.optional(),
+    small_sample: z.boolean().optional(),
   }),
   BreakdownWithheldSchema,
 ]);
@@ -620,7 +638,11 @@ export type PerformanceSuggestion = z.infer<typeof PerformanceSuggestionSchema>;
 
 // ─── The summary response ───────────────────────────────────────────────────
 
-function hiddenCellIssues(cells: readonly FlooredCell[], mode: FloorMode): string | null {
+function hiddenCellIssues(
+  cells: readonly FlooredCell[],
+  mode: FloorMode,
+  withheldFromVendor: boolean,
+): string | null {
   const hidden = cells.filter((c) => c.below_floor || c.complementary);
   if (mode === 'vendor' && hidden.some((c) => c.count !== null)) {
     return 'Vendor mode never sends a floored count';
@@ -631,7 +653,7 @@ function hiddenCellIssues(cells: readonly FlooredCell[], mode: FloorMode): strin
   if (cells.some((c) => c.complementary) && !cells.some((c) => c.below_floor)) {
     return 'A complementary cell protects a below-floor cell; there is none';
   }
-  if (SECONDARY_SUPPRESSION && hidden.length === 1) {
+  if (SECONDARY_SUPPRESSION && hidden.length === 1 && !withheldFromVendor) {
     return 'A floored table never hides exactly one cell';
   }
   return null;
@@ -693,7 +715,11 @@ export const VendorPerformanceResponseSchema = z
       if (r.floor_mode === 'operator' && b.total === undefined) {
         issue([key, 'total'], 'The operator payload carries the total');
       }
-      const why = hiddenCellIssues(b.cells, r.floor_mode);
+      if (r.floor_mode === 'vendor' && b.small_sample !== undefined) {
+        issue([key, 'small_sample'], 'A vendor never sees a small-sample table; it is withheld');
+      }
+      // A table a vendor sees withheld may hold one hidden cell: nothing reaches a vendor.
+      const why = hiddenCellIssues(b.cells, r.floor_mode, b.small_sample === true);
       if (why) issue([key, 'cells'], why);
     }
 
@@ -703,6 +729,12 @@ export const VendorPerformanceResponseSchema = z
         ['totals', 'profile_views'],
         'Profile views are not applicable exactly while a product is picked',
       );
+    }
+    const crawlsFailed = 'unavailable' in r.crawls;
+    for (const key of ['crawls', 'assistant_fetches'] as const) {
+      if (crawlsFailed !== 'unavailable' in r.totals[key]) {
+        issue(['totals', key], 'Crawl totals fail exactly when the crawl section fails');
+      }
     }
     const notCollected = r.measurement.outbound_clicks === 'not_collected';
     if (notCollected !== 'unavailable' in r.totals.outbound_clicks) {

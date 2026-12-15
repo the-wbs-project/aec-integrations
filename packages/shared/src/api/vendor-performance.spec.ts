@@ -313,6 +313,11 @@ describe('VendorPerformanceResponseSchema', () => {
     expect(
       issues({
         ...r,
+        totals: {
+          ...r.totals,
+          crawls: { unavailable: 'failed' },
+          assistant_fetches: { unavailable: 'failed' },
+        },
         crawls: { unavailable: 'failed' },
         other_crawlers: { unavailable: 'failed' },
         notes: [
@@ -326,6 +331,41 @@ describe('VendorPerformanceResponseSchema', () => {
         ],
       }),
     ).toEqual([]);
+  });
+});
+
+describe('AECI-940 reader states', () => {
+  it('lets the operator see a table a vendor would see withheld, flagged small_sample', () => {
+    const r = operatorResponse();
+    const lone = {
+      cells: [{ key: 'google', count: 3, below_floor: true, complementary: false }],
+      total: 3,
+    };
+    // One hidden cell with nothing beside it: valid only with the flag.
+    expect(issues({ ...r, sources: lone })).toContain(
+      'A floored table never hides exactly one cell',
+    );
+    expect(issues({ ...r, sources: { ...lone, small_sample: true } })).toEqual([]);
+  });
+
+  it('never sends small_sample to a vendor: the table is withheld instead', () => {
+    const r = vendorResponse();
+    expect(
+      issues({
+        ...r,
+        sources: {
+          cells: [{ key: 'google', count: 20, below_floor: false, complementary: false }],
+          small_sample: true,
+        },
+      }),
+    ).toContain('A vendor never sees a small-sample table; it is withheld');
+  });
+
+  it('fails the crawl totals exactly when the crawl section fails', () => {
+    const r = operatorResponse();
+    expect(issues({ ...r, totals: { ...r.totals, crawls: { unavailable: 'failed' } } })).toContain(
+      'Crawl totals fail exactly when the crawl section fails',
+    );
   });
 });
 
