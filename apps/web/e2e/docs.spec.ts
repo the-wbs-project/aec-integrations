@@ -341,6 +341,9 @@ test.describe('/docs shell — AECI-1248', () => {
     '/docs/getting-started/checking-before-you-buy',
     '/docs/getting-started/extensions-and-modules',
     '/docs/trust/how-ranking-works',
+    // AECI-2464: the My stack page and the account page that now links it.
+    '/docs/account/your-data',
+    '/docs/account/my-stack',
   ]) {
     test(`${path} has zero axe violations at WCAG AA and a clean console`, async ({ page }) => {
       const capture = attachConsoleCapture(page);
