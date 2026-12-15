@@ -44,6 +44,7 @@ import type { FirstEffectiveMomentReport } from './legal-first-effective-notice'
 import type { HomeStatKeyOutcome } from './home-stats';
 import type { MetricsRecheckSummary, MetricsSnapshotResult } from './metrics-snapshot';
 import type { ContestReconcileResult, ReconcileResult } from './reconciliation-sweep';
+import type { SearchConsolePagesChunkResult } from './search-console-pages';
 import type { GoogleSearchIngestResult } from './search-ingest';
 import type { BingSearchIngestResult } from './search-ingest-bing';
 import type { BrandAssetRemovalCounts } from './brand-asset-removal';
@@ -501,6 +502,22 @@ export type JobRunDetail =
       reason?: string;
       google: GoogleSearchIngestResult;
       bing: BingSearchIngestResult;
+    }
+  /** The AECI-936 per-page pull. One row per MESSAGE, all of a run sharing `runId`:
+   *  the weekly message, then each chained backfill message (`chunk` counts them).
+   *  `results` holds each chunk's own report, one per chunk this invocation ran:
+   *  one on a deployed tier, up to `SCP_INLINE_MAX_CHUNKS` inline on local dev. A
+   *  report gives days and windows asked, ledgered and failed, rows per table, and
+   *  the first failures. `next` is the cursor passed on, null when the chain ended
+   *  here. `chainEnqueueFailed` marks a chain the queue refused. */
+  | {
+      job: 'search-console-pages';
+      runId: string;
+      chunk: number;
+      reason?: string;
+      results: SearchConsolePagesChunkResult[];
+      next: SearchConsolePagesChunkResult['next'];
+      chainEnqueueFailed?: boolean;
     }
   | {
       job: 'claim-stale-check';

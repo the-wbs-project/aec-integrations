@@ -1648,6 +1648,11 @@ export type AdminTrafficBreakdownResponse = z.infer<typeof AdminTrafficBreakdown
  * document's first in-force version took effect in the last 7 days, and stamps
  * `legal_versions.first_effective_notice_enqueued_at`. It is queue-less and inline, and
  * the legal notice queue's consumer sends.
+ *
+ * `search-console-pages` is the thirty-fourth (AECI-936) and adds no trigger: the
+ * Sunday 22:00 `search-ingest` tick enqueues it beside that job. It pulls Google's
+ * per-page Search Analytics into the `search_console_*` tables and backfills their
+ * history in chained messages on the reconcile queue.
  */
 export const AdminCronJobSchema = z.enum([
   'metrics-snapshot', // 15 0 * * *
@@ -1683,6 +1688,7 @@ export const AdminCronJobSchema = z.enum([
   'legal-retention-prune', // 0 3 * * *  (enqueued by the retention-prune tick)
   'search-ingest', // 0 22 * * 1  (weekly; CF day-of-week is 1=Sunday, so Sundays)
   'legal-first-effective-notice', // 0 12 * * *  (run by the protest-reply-reminder tick)
+  'search-console-pages', // 0 22 * * 1  (enqueued by the search-ingest tick)
 ]);
 export type AdminCronJob = z.infer<typeof AdminCronJobSchema>;
 

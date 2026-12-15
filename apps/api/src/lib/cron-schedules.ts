@@ -1,7 +1,7 @@
 /**
- * The twenty-nine cron expressions the API Worker is triggered on, in one place. Since
- * AECI-1870 they drive thirty-one jobs: `RETENTION_CRON` starts two, and so does
- * `PROTEST_REMINDER_CRON`.
+ * The thirty-one cron expressions the API Worker is triggered on, in one place. Since
+ * AECI-936 they drive thirty-four jobs: `RETENTION_CRON`, `PROTEST_REMINDER_CRON` and
+ * `SEARCH_INGEST_CRON` each start two.
  *
  * They used to live as module-private constants in `scheduled.ts`, which was fine
  * while `scheduled.ts` was the only reader. `GET /api/admin/system` (AECI-580 /
@@ -13,7 +13,7 @@
  *
  * **Every value MUST stay byte-equal to the matching `triggers.crons` entry in
  * `apps/api/wrangler.jsonc`** (staging, demo and production each declare the same
- * twenty-nine, and `cron-schedules.spec.ts` asserts it). `scheduled.ts` `switch`es on
+ * thirty-one, and `cron-schedules.spec.ts` asserts it). `scheduled.ts` `switch`es on
  * `controller.cron`, so a mismatch silently stops dispatching the job — the
  * failure mode these comments have always warned about.
  *
@@ -490,6 +490,10 @@ export const ACCEPTANCE_CHAIN_CRON = '0 18 * * *';
  * write is an upsert on `(day, metric)`, and a re-pull writes Google's current
  * figure. One run is six requests, more only on a retry or a full page
  * (`lib/search-ingest.ts`), far inside Google's 1,200 a minute.
+ *
+ * Since AECI-936 the same tick also enqueues `search_console_pages`, one `sendBatch`
+ * of two messages. That job is the per-page pull and its history backfill
+ * (`lib/search-console-pages.ts`). It has no trigger of its own.
  */
 export const SEARCH_INGEST_CRON = '0 22 * * 1';
 
@@ -536,6 +540,9 @@ export const CRON_SCHEDULES: Record<AdminCronJob, string> = {
   // AECI-1870: no trigger of its own. The 12:00 `PROTEST_REMINDER_CRON` case runs it after
   // the protest reminder, so it shares that expression (`scheduled.ts`).
   'legal-first-effective-notice': PROTEST_REMINDER_CRON,
+  // AECI-936: no trigger of its own. The Sunday `SEARCH_INGEST_CRON` case enqueues it
+  // beside `search-ingest`, so it shares that expression (`scheduled.ts`).
+  'search-console-pages': SEARCH_INGEST_CRON,
 };
 
 /**
@@ -581,6 +588,7 @@ export const ADMIN_CRON_JOB: Record<ScheduledJob, AdminCronJob> = {
   acceptance_chain: 'acceptance-chain',
   legal_retention: 'legal-retention-prune',
   search_ingest: 'search-ingest',
+  search_console_pages: 'search-console-pages',
   legal_first_effective_notice: 'legal-first-effective-notice',
 };
 
@@ -624,6 +632,7 @@ export const CRON_JOBS: readonly AdminCronJob[] = [
   'acceptance-evidence-removal',
   'acceptance-chain',
   'search-ingest',
+  'search-console-pages',
   'request-reconcile',
   'sitemap-rebuild',
   'plan-snapshot',

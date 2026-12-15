@@ -2048,6 +2048,13 @@ describe('search-console tables (AECI-936)', () => {
           .prepare(`SELECT count(*) AS n FROM pragma_foreign_key_list('search_console_pulls')`)
           .get(),
       ).toEqual({ n: 0 });
+      expect(
+        t.raw
+          .prepare(
+            `SELECT count(*) AS n FROM pragma_foreign_key_list('search_console_window_pulls')`,
+          )
+          .get(),
+      ).toEqual({ n: 0 });
     } finally {
       t.dispose();
     }
@@ -2136,6 +2143,7 @@ describe('search-console tables (AECI-936)', () => {
       expect(n('search_console_pulls')).toBe(5);
       expect(n('search_console_url_status')).toBe(3);
       expect(n('search_console_query_windows')).toBe(2);
+      expect(n('search_console_window_pulls')).toBe(2);
     } finally {
       t.dispose();
     }

@@ -415,7 +415,7 @@ Exempt (derived, log-class, ledger and service-log writes):
 
 `acceptance_chain_exports` · `acceptance_chain_rows` · `asn_registry` · `claim_thread_reads` · `feedback` · `job_runs` · `legal_notice_deliveries` · `legal_notice_reader_deliveries` · `mailing_list` · `metrics_daily` · `notification_delivery_events` ·
 `notification_sends` · `outbound_link_checks` · `ownership_sync_deliveries` · `page_view_classification_days` · `page_view_classifications` · `page_view_product_daily` · `page_view_product_daily_builds` · `page_views` · `page_views_archive_days` · `plan_change_snapshots` ·
-`recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `search_console_daily` · `search_console_pulls` · `search_console_query_windows` · `search_console_url_status` · `stats_cache` ·
+`recrawl_queue_causes` · `recrawl_submission_causes` · `recrawl_submissions` · `search_console_daily` · `search_console_pulls` · `search_console_query_windows` · `search_console_url_status` · `search_console_window_pulls` · `stats_cache` ·
 `stripe_events` · `user_activity_daily` · `vendor_activity_daily` · `vendor_logo_uploads` · the `recompute-counts` job's
 count columns · the stored taxonomy term counts (`product_count`, `integration_count` on the four
 `taxonomy_*` facet tables, AECI-2257) · the Algolia sync watermark · the `sitemap:*` KV keys.
@@ -842,3 +842,25 @@ through the app, or a delete path, also fails a leg and audits in the same `db.b
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables. `CODE_REVIEW_EXEMPTIONS.md`
 EX-002 names the writer when AECI-936b builds one. The consolidated list in the 2026-10-29
 amendment carries them.
+
+**As built (AECI-936 PR 2).** The Google writer is `apps/api/src/lib/search-console-pages.ts`. It
+writes `search_console_daily`, `search_console_query_windows`, `search_console_pulls` and
+`search_console_window_pulls`. EX-002 lists it. Two things changed in review, recorded below.
+
+**A fifth table, the window ledger.** `search_console_window_pulls` (`DATABASE_SCHEMA.md` §9.24,
+migration `0159`) is to `search_console_query_windows` what `search_console_pulls` is to
+`search_console_daily`: one row per window whose pull completed. It is run bookkeeping like
+`search_console_pulls` and joins the consolidated list on the same reasoning.
+
+**A re-pull replaces, so leg (4) is narrowed.** Leg (4) above said nothing deletes from these
+tables. The writer now deletes a day's or a window's rows, and its ledger row, in the first batch of
+the pull that writes them again. Without it, a URL Google stopped reporting for a day would keep its
+old row, and a day re-pulled after Google moved impressions between two forms of a URL would count
+them twice. This is the `page_view_product_daily` rebuild's delete, not a retention delete, so it
+writes no `retention.pruned` row. Two differences from that rebuild, and why they do not end the
+exemption. (a) The delete and the re-insert can span batches. A crash between them leaves the day
+with no ledger row, which every reader treats as unavailable, and the next run pulls it again. (b) The
+source is the engine, not D1. The writer only re-pulls a day or window inside Google's history
+(`SCP_GOOGLE_HISTORY_DAYS`), so whatever a crash removes, the engine still holds and the next run
+restores. No path deletes a row that cannot be pulled back. A delete outside a re-pull, or a re-pull
+of a day past Google's history, would fail leg (4) and must audit.

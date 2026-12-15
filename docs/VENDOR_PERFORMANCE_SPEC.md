@@ -265,7 +265,7 @@ Not re-parented. What this spec needs from it: a `bot_purpose` value beside `bot
 
 `search_console_daily` (`DATABASE_SCHEMA.md` §9, new subsection): `day`, `engine` (`google` | `bing`), `host`, `url`, `product_id` / `vendor_id` / pair columns resolved from the URL at write time (nullable, existence-checked), `impressions`, `clicks`, `ctr`, `position`, `fetched_at`. Primary key `(day, engine, host, url)`. Every row carries its host filter (the AECI-820 rule). Index-status reads (§6.2) land in `search_console_url_status`: `url`, `engine`, `verdict`, `last_crawled_at`, `canonical_url`, `checked_at`. Neither table joins `metrics_daily`, which stays platform-wide.
 
-**As built, the schema and resolver (AECI-936 PR 1, migration `0158`, 2026-12-15).** Four tables, not two (`DATABASE_SCHEMA.md` §9.20 to §9.23). No production code writes them yet. The pull is AECI-936b.
+**As built, the schema and resolver (AECI-936 PR 1, migration `0158`, 2026-12-15).** Four tables, not two (`DATABASE_SCHEMA.md` §9.20 to §9.23). AECI-936 PR 2 added a fifth, the window ledger `search_console_window_pulls` (§9.24, migration `0159`). The Google pull writes four of the five (§6.1). `search_console_url_status` waits for AECI-937 and AECI-938.
 
 - `search_console_daily` is as above, plus `period_days`. Bing's per-page figure may cover a week, and its shape is not verified (§6.3). A Bing row can state the span it covers. NULL means one day.
 - `search_console_url_status` adds `host`, `coverage_state`, `discovered_at`, `http_status` and the four entity columns. It keeps the latest state only, an unruled default.
@@ -451,6 +451,17 @@ The vendor overview carried a **Views** tile in its glance band (`STAGE_2_VENDOR
 ### 6.1 Google per-URL pull — AECI-936
 
 Extends AECI-820's weekly pull. Same service account, same host-filter rule. Search Analytics with `page` dimension for every catalogue URL (`/vendors/:slug`, `/products/:slug`, pair pages), writing `search_console_daily` (§3.6). The `query` dimension is pulled **per page in aggregate** and stored only as counts of distinct queries plus the top ten query strings per page, which is what Google already exposes and never joins a visitor. `searchAppearance` per page is stored where present. Fail-open, `discardResponseBody` on every unread body, no unbounded fan-out (AECI-666).
+
+**As built (AECI-936 PR 2, 2026-12-15).** A new job, `search-console-pages` (`apps/api/src/lib/search-console-pages.ts`), not an extension of the `search-ingest` code. The Sunday 22:00 UTC `search-ingest` tick enqueues both jobs in one `sendBatch` on the reconcile queue. No new cron.
+
+- **One call per Pacific day**, `dimensions: ['page']`, the `www.` filter, `dataState: 'final'`, `rowLimit` 25,000, paged by `startRow` only when a page comes back full. Rows are kept for every `www.` URL Google reports, with NULL entity columns where none applies. The resolver runs once per day.
+- **Weekly:** the newest 14 complete days, ending three Pacific days back, `source = 'weekly'`. A pull replaces the day: its old rows and ledger row are deleted in the first batch, so a late final replaces the earlier figure and a URL Google dropped is gone. A `date` call first tells which days are final. An empty answer for a day after the newest final day writes nothing.
+- **Backfill:** every day since **2026-07-05** with no ledger row, oldest first, 28 days per chained Queue message, `source = 'backfill'`. 2026-07-05 is the launch day (ADR 0019). A day older than 470 days is never asked for, so a day Google no longer holds is never recorded as zero. The ledger is the state: a message needs no cursor to resume. The cursor only moves past days that failed earlier in the same run.
+- **Query windows:** 28 days, ending every 7 days, one `page` + `query` call each, into `search_console_query_windows`. The weekly run re-pulls the two that end in its range. The backfill pulls up to four windows with no window-ledger row (`search_console_window_pulls`) per message. A window is replaced whole, and its ledger row comes last, so a window whose write stopped part-way is pulled again. An answer with no named query ledgers `rows = 0`.
+- **Not pulled: `searchAppearance`.** Google cannot group it with `page`, so it needs its own calls per appearance type. A follow-up.
+- **Rule 7 (§2.3).** A failed call writes no ledger row, so the day stays a gap. A day's ledger row is the last statement of its last batch, so a ledger row means every row of the day is in.
+- **§4.4 notes.** `readSearchConsoleFreshness(db, engine)` returns the newest ledger `fetched_at` and the note: `search_console_not_connected` with no ledger row, `search_console_stale` when the newest pull is more than 7 days old. The reader is AECI-940's.
+- **Limits.** Three Google calls in flight, one token exchange per message, at most 73 Google requests and about 250 D1 calls per message. A message stops starting days at 200,000 Google rows, and stops starting days and windows after 5 minutes (`SCP_TIME_BUDGET_MS`), so a slow Google cannot hold the shared reconcile queue past the 15-minute consumer cap. The rest goes to the next chained message. A 429 or a refused key ends the chain until the next Sunday.
 
 ### 6.2 URL Inspection — AECI-937
 

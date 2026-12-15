@@ -289,6 +289,12 @@ describe('copy — full clone, replace/mirror', () => {
            VALUES ('google', ?, 'www.aecintegrations.com', '2026-10-02T00:00:00.000Z')`,
         )
         .run(url);
+      raw
+        .prepare(
+          `INSERT INTO search_console_window_pulls (engine, host, window_end, window_start, rows, fetched_at, source)
+           VALUES ('google', ?, '2026-10-01', '2026-09-04', 1, '2026-10-02T00:00:00.000Z', 'weekly')`,
+        )
+        .run(tag);
     }
 
     it('skips the log tables by default: listed and marked, excluded from the estimate', async () => {

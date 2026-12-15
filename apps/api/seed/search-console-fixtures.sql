@@ -1,9 +1,9 @@
 -- =============================================================================
 -- Search-console per-URL fixtures (AECI-936, VENDOR_PERFORMANCE_SPEC.md §3.6,
--- DATABASE_SCHEMA.md §9.20 to §9.23).
+-- DATABASE_SCHEMA.md §9.20 to §9.24).
 --
 -- WHY
---   The four search_console_* tables are filled only by the weekly Google pull and
+--   The five search_console_* tables are filled only by the weekly Google pull and
 --   the Bing lane, and neither runs locally (no credentials). These rows give the
 --   Performance page work (AECI-940, AECI-941) and its later preview fixtures a few
 --   realistic shapes to read.
@@ -22,6 +22,8 @@
 --   * The pull ledger has a day with zero rows (2026-11-04), which is the
 --     "zero impressions, but pulled" state, and nothing for 2026-11-05, which is
 --     "never pulled".
+--   * The window ledger has the 2026-11-03 window with its two URL rows, and a
+--     2026-10-27 window with zero rows: pulled, and Google named no query.
 --
 -- Idempotent: INSERT OR REPLACE on each table's primary key.
 -- =============================================================================
@@ -95,3 +97,9 @@ VALUES
    4, 2, 51,
    '[{"query":"procore partners","clicks":2,"impressions":30,"position":10.4},{"query":"procore app marketplace alternatives","clicks":0,"impressions":21,"position":18.9}]',
    0, NULL, (SELECT "id" FROM "vendors" WHERE "slug" = 'procore'), NULL, NULL, '2026-11-08T22:05:00.000Z');
+
+INSERT OR REPLACE INTO "search_console_window_pulls"
+  ("engine", "host", "window_end", "window_start", "rows", "truncated", "fetched_at", "source")
+VALUES
+  ('google', 'www.aecintegrations.com', '2026-11-03', '2026-10-07', 2, 0, '2026-11-08T22:05:00.000Z', 'weekly'),
+  ('google', 'www.aecintegrations.com', '2026-10-27', '2026-09-30', 0, 0, '2026-11-08T22:05:00.000Z', 'weekly');
