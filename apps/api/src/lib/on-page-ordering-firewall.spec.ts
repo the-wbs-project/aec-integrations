@@ -395,6 +395,36 @@ const DISPLAY_COUNT_SITES: readonly CountSite[] = [
   },
 ];
 
+/**
+ * AECI-941: the Performance page's sample data, not a ranking. The fixtures build one
+ * vendor's own referrer-source and country cells and order and cut them by that
+ * vendor's counts, the way the reader orders a breakdown. They feed only the admin
+ * Insights tab (sample data) and `/preview/performance`, never a public page, and read
+ * no plan input. The scan reads the file because `performance/` is shared by the admin
+ * and vendor mounts and so sits outside `PRIVATE_AREAS`. The keys repeat because the
+ * sources and the countries run the same code.
+ */
+const PERFORMANCE_FIXTURE_COUNT_SITES: readonly CountSite[] = [
+  ...Array.from({ length: 2 }, () => ({
+    file: 'performance/performance-fixtures.ts',
+    kind: 'count-compare' as const,
+    facet: '*' as const,
+    detail: 'b.count - a.count',
+  })),
+  ...Array.from({ length: 3 }, () => ({
+    file: 'performance/performance-fixtures.ts',
+    kind: 'count-cut' as const,
+    facet: '*' as const,
+    detail: 'c.count > 0',
+  })),
+  ...Array.from({ length: 2 }, () => ({
+    file: 'performance/performance-fixtures.ts',
+    kind: 'count-sort' as const,
+    facet: '*' as const,
+    detail: 'b.count, a.count',
+  })),
+];
+
 const surfaceTags = (file: string): string[] =>
   [...readFileSync(file, 'utf8').matchAll(/\[surface:([a-z0-9-]+)\]/g)].map((m) => m[1]!);
 const webTags = () => WEB_SPECS.flatMap(surfaceTags);
@@ -1840,6 +1870,7 @@ describe('on-page ordering firewall: the taxonomy term-count exception', () => {
       ...FREE_COUNT_SITES,
       ...CONNECTOR_KIND_COUNT_SITES,
       ...DISPLAY_COUNT_SITES,
+      ...PERFORMANCE_FIXTURE_COUNT_SITES,
     ]
       .map(siteKey)
       .sort();
@@ -2159,6 +2190,15 @@ const ORDER_SITES: readonly OrderSite[] = [
     file: 'apps/web/src/app/docs/docs-content.ts',
     count: 2,
     allowed: 'help center pages and sections in authored order; static content',
+  },
+  {
+    // AECI-941: sample data for the admin Insights tab and `/preview/performance`. It
+    // orders one vendor's own rows: largest-remainder rounding, a seeded shuffle of
+    // crawler names, breakdown cells by count, products A to Z, and the fake table
+    // source's sort. No public page renders it.
+    file: 'apps/web/src/app/performance/performance-fixtures.ts',
+    count: 6,
+    allowed: `Performance sample data, one vendor's own rows only, never a public page; ${NEVER_PLAN}`,
   },
   {
     file: 'apps/web/src/app/products/connector-lane-grouping.ts',

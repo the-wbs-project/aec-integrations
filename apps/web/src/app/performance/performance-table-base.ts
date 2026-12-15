@@ -108,7 +108,7 @@ export abstract class PerformanceTableBase<K extends PerformanceTableKind> {
 
   /** The direction a header shows: the live one when active, else its natural one. */
   protected dirFor(key: PerformanceTableSorts[K]): 'ascending' | 'descending' {
-    const dir = this.state.sort() === key ? this.state.dir() : defaultTableDir(key);
+    const dir = this.state.sortKey() === key ? this.state.dir() : defaultTableDir(key);
     return dir === 'asc' ? 'ascending' : 'descending';
   }
 

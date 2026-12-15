@@ -87,7 +87,7 @@ import { PerformanceTableBase } from './performance-table-base';
                   [class]="t.head"
                   sortKey="name"
                   [label]="labels.name"
-                  [activeSort]="s.sort()"
+                  [activeSort]="s.sortKey()"
                   [direction]="dirFor('name')"
                   (sortChange)="onSort($event)"
                 ></th>
@@ -97,7 +97,7 @@ import { PerformanceTableBase } from './performance-table-base';
                   [class]="t.headNum"
                   sortKey="views"
                   [label]="labels.views"
-                  [activeSort]="s.sort()"
+                  [activeSort]="s.sortKey()"
                   [direction]="dirFor('views')"
                   (sortChange)="onSort($event)"
                 ></th>
@@ -107,7 +107,7 @@ import { PerformanceTableBase } from './performance-table-base';
                   [class]="t.headNum"
                   sortKey="pair_views"
                   [label]="labels.pairViews"
-                  [activeSort]="s.sort()"
+                  [activeSort]="s.sortKey()"
                   [direction]="dirFor('pair_views')"
                   (sortChange)="onSort($event)"
                 ></th>
@@ -118,7 +118,7 @@ import { PerformanceTableBase } from './performance-table-base';
                     [class]="t.headNum"
                     sortKey="outbound_clicks"
                     [label]="labels.clicks"
-                    [activeSort]="s.sort()"
+                    [activeSort]="s.sortKey()"
                     [direction]="dirFor('outbound_clicks')"
                     (sortChange)="onSort($event)"
                   ></th>
@@ -129,7 +129,7 @@ import { PerformanceTableBase } from './performance-table-base';
                   [class]="t.head"
                   sortKey="change"
                   [label]="labels.change"
-                  [activeSort]="s.sort()"
+                  [activeSort]="s.sortKey()"
                   [direction]="dirFor('change')"
                   (sortChange)="onSort($event)"
                 ></th>

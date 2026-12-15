@@ -130,7 +130,7 @@ describe('PerformanceTableState', () => {
     calls[0].resolve(page(100, 10));
     await flush();
     expect(state.rows()[0].product.id).toBe('p-200');
-    expect(state.sort()).toBe('pair_views');
+    expect(state.sortKey()).toBe('pair_views');
   });
 
   it('drops a "Show more" answer that lands after a new summary', async () => {

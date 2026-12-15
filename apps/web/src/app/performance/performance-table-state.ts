@@ -49,7 +49,10 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
   readonly zeroActivity = signal(0);
   /** Every row the table has before any search, so the search box does not vanish while a search narrows it. */
   readonly size = signal(0);
-  readonly sort = signal<PerformanceTableSorts[K]>(DEFAULT_TABLE_SORT as PerformanceTableSorts[K]);
+  /** The active sort key. Named `sortKey`, not `sort`, so a read is not an array sort. */
+  readonly sortKey = signal<PerformanceTableSorts[K]>(
+    DEFAULT_TABLE_SORT as PerformanceTableSorts[K],
+  );
   readonly dir = signal<'asc' | 'desc'>('desc');
   readonly search = signal('');
   readonly phase = signal<'idle' | 'reloading' | 'more'>('idle');
@@ -89,7 +92,7 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
     this.total.set(page.total);
     this.zeroActivity.set(page.zero_activity);
     this.size.set(page.total + page.zero_activity);
-    this.sort.set(DEFAULT_TABLE_SORT as PerformanceTableSorts[K]);
+    this.sortKey.set(DEFAULT_TABLE_SORT as PerformanceTableSorts[K]);
     this.dir.set(defaultTableDir(DEFAULT_TABLE_SORT));
     this.search.set('');
     this.phase.set('idle');
@@ -99,7 +102,7 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
   }
 
   setSort(sort: PerformanceTableSorts[K], dir: 'asc' | 'desc'): void {
-    this.sort.set(sort);
+    this.sortKey.set(sort);
     this.dir.set(dir);
     void this.reload();
   }
@@ -217,7 +220,7 @@ export class PerformanceTableState<K extends PerformanceTableKind> {
     const q = this.search().trim();
     return this.source().table(this.kind(), {
       ...this.query,
-      sort: this.sort(),
+      sort: this.sortKey(),
       dir: this.dir(),
       offset,
       limit,
