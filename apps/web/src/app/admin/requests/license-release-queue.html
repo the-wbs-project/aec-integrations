@@ -164,18 +164,12 @@
                     {{ outcomeLine(r) }}
                   </p>
                   } @else {
+                  <!-- AECI-2483: each opener opens the section's dialog below. -->
                   <aec-request-decision
                     [idBase]="'license-release-' + r.id"
                     [describedBy]="'license-release-' + r.id"
                     [options]="decisionOptions().get(r.id) ?? []"
-                    [reasonHint]="reasonHint"
-                    [reasonMaxLength]="reasonMaxLength"
-                    [busy]="pendingId() === r.id"
-                    [error]="errorFor(r.id)"
-                    [held]="openId() === null || openId() === r.id"
-                    (opened)="onOpened(r.id)"
-                    (cancelled)="onClosed()"
-                    (confirmed)="decide(r, $event)"
+                    (opened)="openDecision(r.id, $event)"
                   />
                   }
                 </div>
@@ -188,4 +182,30 @@
     </table>
   </div>
   }
+
+  <!-- AECI-2483: the section's one decision dialog, outside the rows, so the decided
+       row's re-render or a reload cannot destroy it mid-write. -->
+  <aec-admin-form-dialog
+    #dlg
+    [dialogTitle]="dialogOption()?.formLabel ?? ''"
+    [description]="dialogOption()?.summary ?? null"
+    [busy]="pendingId() !== null"
+    testId="request-decision-dialog"
+    (closed)="onDialogClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (dialogRow(); as r) { @if (dialogOption(); as option) {
+      <aec-request-decision-panel
+        [idBase]="'license-release-' + r.id"
+        [option]="option"
+        [reasonHint]="reasonHint"
+        [reasonMaxLength]="reasonMaxLength"
+        [busy]="pendingId() === r.id"
+        [error]="formError()"
+        (cancelled)="dlg.close()"
+        (confirmed)="decide(r, $event)"
+      />
+      } }
+    </ng-template>
+  </aec-admin-form-dialog>
 </section>
