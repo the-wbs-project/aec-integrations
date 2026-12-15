@@ -3,7 +3,8 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import type { StackItem } from '@aeci/shared';
 
 import { AuthService } from '../../auth/auth.service';
-import { MyStackStore } from './my-stack-store';
+import { MyStackStore, type StackSaveOutcome } from './my-stack-store';
+import type { StackFailure } from './stack-failure';
 import { recordStackSaveIntent, takeStackSaveIntent } from './stack-save-intent';
 
 /**
@@ -17,7 +18,12 @@ import { recordStackSaveIntent, takeStackSaveIntent } from './stack-save-intent'
  */
 export type StackSaveView = 'neutral' | 'anon' | 'reader' | 'hidden';
 
-/** What the status row says. One line at a time. */
+/**
+ * What the status row says. One line at a time. A `*-failed` line's sentence comes
+ * from {@link StackSaveState.failure}, in the wording every My stack surface shares
+ * (`stack-failure.ts`, AECI-2551). `undo-failed` keeps Undo, and `move-failed` keeps
+ * the group select, so the reader can try again (AECI-2551).
+ */
 export type StackSaveLine =
   | 'saving'
   | 'removing'
@@ -26,10 +32,10 @@ export type StackSaveLine =
   | 'moved'
   | 'removed'
   | 'restored'
-  | 'limit'
   | 'save-failed'
   | 'remove-failed'
-  | 'move-failed';
+  | 'move-failed'
+  | 'undo-failed';
 
 /**
  * `StackSaveState`: the product hero's My stack state (AECI-2508, `MY_STACK_SPEC.md` §6,
@@ -49,6 +55,8 @@ export class StackSaveState {
   readonly view = signal<StackSaveView>('neutral');
   readonly busy = signal(false);
   readonly status = signal<StackSaveLine | null>(null);
+  /** Why the last `*-failed` line failed. `session` shows the sign-in step. */
+  readonly failure = signal<StackFailure | null>(null);
 
   /** The item this visit saved, which "Add to a group" moves. */
   private readonly savedItemId = signal<string | null>(null);
@@ -127,25 +135,43 @@ export class StackSaveState {
     else await this.save();
   }
 
-  /** Undo the last removal: save each item again, in the group it was in. */
+  /**
+   * Undo the last removal: save each item again, in the group it was in. The items
+   * that did not save stay for the next Undo, and the line keeps its Undo button
+   * (`undo-failed`, AECI-2551). A save the API answers "already there" counts as done.
+   */
   async undo(): Promise<void> {
     if (this.busy() || this.removedItems.length === 0) return;
     const items = this.removedItems;
     this.busy.set(true);
     this.status.set('saving');
-    let ok = true;
+    const left: StackItem[] = [];
+    let failed: StackSaveOutcome = 'added';
     for (const item of items) {
       let outcome = await this.store.save(item.product.id, 'product_page', item.group_id);
-      // The group went away meanwhile: keep the product, in no group.
-      if (outcome === 'error' && item.group_id !== null) {
+      // The group went away meanwhile (`404`, the store has re-read): keep the product,
+      // in no group.
+      if (outcome === 'stale' && item.group_id !== null) {
         outcome = await this.store.save(item.product.id, 'product_page', null);
       }
-      if (outcome !== 'added') ok = false;
+      if (outcome !== 'added') {
+        left.push(item);
+        failed = outcome;
+      }
     }
-    this.removedItems = [];
-    this.savedItemId.set(this.noGroupItemId());
-    this.status.set(ok ? 'restored' : 'save-failed');
+    this.removedItems = left;
     this.busy.set(false);
+    if (failed === 'off') {
+      this.view.set('hidden');
+      return;
+    }
+    if (left.length > 0) {
+      this.fail('undo-failed', failed);
+      return;
+    }
+    this.savedItemId.set(this.noGroupItemId());
+    this.failure.set(null);
+    this.status.set('restored');
   }
 
   /** "Add to a group": move the item this visit saved. */
@@ -158,9 +184,14 @@ export class StackSaveState {
       // A move onto a group that already held the product merges into that row.
       this.savedItemId.set(this.itemIdIn(groupId));
       // Back to no group: "Saved to your stack.", never "Saved to ." (AECI-2476).
+      this.failure.set(null);
       this.status.set(groupId === null ? 'added' : 'moved');
-    } catch {
-      this.status.set('move-failed');
+    } catch (err) {
+      if (this.store.availability() === 'off') {
+        this.view.set('hidden');
+        return;
+      }
+      this.fail('move-failed', this.store.failureOf(err));
     } finally {
       this.busy.set(false);
     }
@@ -179,10 +210,25 @@ export class StackSaveState {
     }
     if (outcome === 'added') {
       this.savedItemId.set(this.noGroupItemId());
+      this.failure.set(null);
       this.status.set('added');
     } else {
-      this.status.set(outcome === 'limit' ? 'limit' : 'save-failed');
+      this.fail('save-failed', outcome);
     }
+  }
+
+  /**
+   * Show a failure. When the session ended, the press is kept as the signed-out button
+   * keeps it (`stack-save-intent.ts`), so the save completes after sign-in (AECI-2551).
+   */
+  private fail(line: StackSaveLine, kind: StackSaveOutcome): void {
+    const failure: StackFailure = kind === 'added' || kind === 'off' ? 'error' : kind;
+    const id = this.productId();
+    if (failure === 'session' && id !== null && line !== 'remove-failed') {
+      recordStackSaveIntent(id);
+    }
+    this.failure.set(failure);
+    this.status.set(line);
   }
 
   private async remove(): Promise<void> {
@@ -193,13 +239,15 @@ export class StackSaveState {
     try {
       this.removedItems = await this.store.removeProduct(id);
       this.savedItemId.set(null);
+      this.failure.set(null);
       this.status.set('removed');
-    } catch {
+    } catch (err) {
       if (this.store.availability() === 'off') this.view.set('hidden');
       // The list shown is the API's answer: a product still held in a group still
-      // reads "In my stack", and a second press removes the rest.
+      // reads "In my stack", and a second press removes the rest. A removal another tab
+      // already made is not a failure (`MyStackStore.removeItem`, AECI-2551).
       this.removedItems = [];
-      this.status.set('remove-failed');
+      this.fail('remove-failed', this.store.failureOf(err));
     } finally {
       this.busy.set(false);
     }

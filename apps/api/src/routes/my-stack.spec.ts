@@ -237,11 +237,51 @@ describe('items', () => {
     expect(await t.db.select().from(stackItems)).toEqual([]);
   });
 
-  it("refuses a group that is another account's", async () => {
+  it("answers 404 for a group that is another account's, or deleted (AECI-2551)", async () => {
     const theirs = await addGroup('Theirs', OTHER);
     const res = await addItem(P1, theirs);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: { code: string; field?: string } };
+    expect(body.error).toMatchObject({ code: 'NOT_FOUND', field: 'group_id' });
     expect(await t.db.select().from(stackItems).where(eq(stackItems.profileId, ME))).toEqual([]);
+
+    // A group another tab deleted gives the same answer as one never ours.
+    const mine = await addGroup('Mine');
+    expect((await call('DELETE', `/api/account/stack/groups/${mine}`)).status).toBe(200);
+    expect((await addItem(P1, mine)).status).toBe(404);
+  });
+
+  it('answers 404 NOT_FOUND for a move into a group another tab deleted (AECI-2551)', async () => {
+    const a = await addGroup('A');
+    const b = await addGroup('B');
+    const inA = (await stackOf(await addItem(P1, a))).items[0]!.id;
+    expect((await call('DELETE', `/api/account/stack/groups/${b}`)).status).toBe(200);
+    const auditBefore = (await t.db.select().from(auditLog)).length;
+    const res = await call('PATCH', `/api/account/stack/items/${inA}`, { group_id: b });
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: { code: string; field?: string } };
+    expect(body.error).toMatchObject({ code: 'NOT_FOUND', field: 'group_id' });
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    // Nothing moved, nothing audited.
+    expect((await t.db.select().from(stackItems)).map((i) => i.groupId)).toEqual([a]);
+    expect(await t.db.select().from(auditLog)).toHaveLength(auditBefore);
+  });
+
+  it('treats a product that is not promoted but still on its public page as listed (AECI-2551)', async () => {
+    // The public product page shows any row that is not hidden. Promote resets
+    // `promotion_status`, so the stack follows the page, not that column.
+    const RETRACTED = u(4);
+    await t.db
+      .insert(products)
+      .values({ id: RETRACTED, slug: 'odd', name: 'Odd Tool', promotionStatus: 'retracted' });
+    expect((await addItem(RETRACTED)).status).toBe(201);
+    const stack = await stackOf(await call('GET', '/api/account/stack'));
+    const item = stack.items.find((i) => i.product.id === RETRACTED)!;
+    expect(item.product).toMatchObject({ listed: true, slug: 'odd' });
+    // A hidden product is still "No longer listed".
+    await t.db.insert(stackItems).values({ id: u(52), profileId: ME, productId: HIDDEN });
+    const again = await stackOf(await call('GET', '/api/account/stack'));
+    expect(again.items.find((i) => i.product.id === HIDDEN)!.product.listed).toBe(false);
   });
 
   it('holds one product in several groups and once in no group', async () => {
@@ -318,6 +358,26 @@ describe('items', () => {
 });
 
 describe('groups', () => {
+  it('refuses a label with no visible character, on create and rename (AECI-2551)', async () => {
+    const a = await addGroup('A');
+    for (const label of ['\u200b', ' \u200b\u200d ', '\ufeff', '\u2060\u00ad', '\u3164']) {
+      const created = await call('POST', '/api/account/stack/groups', { label });
+      expect(created.status).toBe(400);
+      const body = (await created.json()) as { error: { code: string } };
+      expect(body.error.code).toBe('VALIDATION_FAILED');
+      expect((await call('PATCH', `/api/account/stack/groups/${a}`, { label })).status).toBe(400);
+    }
+    expect((await t.db.select().from(stackGroups)).map((g) => g.label)).toEqual(['A']);
+  });
+
+  it('stores a label in NFC, so the decomposed spelling is the same name (AECI-2551)', async () => {
+    const res = await call('POST', '/api/account/stack/groups', { label: 'Re\u0301sume\u0301' });
+    expect(res.status).toBe(201);
+    expect((await stackOf(res)).groups.map((g) => g.label)).toEqual(['R\u00e9sum\u00e9']);
+    const dup = await call('POST', '/api/account/stack/groups', { label: 'R\u00e9sum\u00e9' });
+    expect(dup.status).toBe(409);
+  });
+
   it('trims a label and refuses an empty, long or control-character one', async () => {
     const res = await call('POST', '/api/account/stack/groups', { label: '  Field tools  ' });
     expect(res.status).toBe(201);
@@ -528,9 +588,24 @@ describe('Download my stack (§4.7)', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('Content-Type')).toBe('text/csv; charset=utf-8');
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');
-    const [header, row] = (await res.text()).split('\r\n');
+    // A UTF-8 byte-order mark first (AECI-2551), so Excel on Windows reads it as UTF-8.
+    // `Response.text()` strips a leading BOM, so read the bytes.
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+    expect(text.startsWith('\uFEFFproduct_name,')).toBe(true);
+    const [header, row] = text.slice(1).split('\r\n');
     expect(header).toBe('product_name,product_slug,listed,group,added_at');
     expect(row).toContain(`bluebeam Revu,bluebeam,true,"'=HYPERLINK(""x"")"`);
+  });
+
+  it('keeps a non-Latin name intact in the CSV (AECI-2551)', async () => {
+    const g = await addGroup('現場ツール');
+    await addItem(P1, g);
+    const res = await call('GET', '/api/account/stack/export?format=csv');
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await res.arrayBuffer());
+    expect(text.charCodeAt(0)).toBe(0xfeff);
+    expect(text).toContain('現場ツール');
   });
 
   it('refuses an unknown format', async () => {

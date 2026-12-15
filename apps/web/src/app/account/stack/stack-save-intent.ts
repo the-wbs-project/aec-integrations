@@ -20,7 +20,9 @@
  *  - It is taken once. The first signed-in product page that reads it removes it,
  *    whichever product that page shows, so it can never fire on a later visit.
  *  - It is written only while signed out, and read only once signed in, so it saves to
- *    the account that signed in after the press.
+ *    the account that signed in after the press. A press whose session had ended counts
+ *    as signed out: the hero writes the intent when the API answers `401` and the
+ *    browser cannot repair the session (AECI-2551), so the save completes after sign-in.
  *
  * The value holds the public catalog product id and the time of the press. It is not an
  * identifier and is never sent to us.

@@ -20,6 +20,7 @@ import type { MyStackResponse, StackGroup } from '@aeci/shared';
 
 import { Analytics } from '../../analytics/analytics';
 import { AuthService } from '../../auth/auth.service';
+import { SessionStatus } from '../../auth/session-status';
 import { AccountApi } from '../account-api';
 import { MY_STACK_ON } from './my-stack-flag';
 import { StackSaveButton } from './stack-save-button';
@@ -78,6 +79,7 @@ function setup(opts: {
     removeStackItem: vi.fn(opts.removeStackItem ?? (async () => stack())),
     moveStackItem: vi.fn(opts.moveStackItem ?? (async () => stack())),
   };
+  const sessionStatus = { markSignedOut: vi.fn() };
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),
@@ -90,8 +92,11 @@ function setup(opts: {
         useValue: {
           isConfigured: () => true,
           isSignedIn: vi.fn(async () => opts.signedIn ?? true),
+          // The AECI-954 probe after a 401: no session survives.
+          sessionSnapshot: vi.fn(async () => ({ signedIn: false })),
         },
       },
+      { provide: SessionStatus, useValue: sessionStatus },
       { provide: AccountApi, useValue: api },
       { provide: Analytics, useValue: { stackItemAdded: vi.fn(), stackEdited: vi.fn() } },
     ],
@@ -99,7 +104,11 @@ function setup(opts: {
   const fixture = TestBed.createComponent(TestHero);
   // In the document, so focus can be read.
   document.body.appendChild(fixture.nativeElement as HTMLElement);
-  return { fixture, api, el: fixture.nativeElement as HTMLElement };
+  return { fixture, api, sessionStatus, el: fixture.nativeElement as HTMLElement };
+}
+
+function httpError(status: number, code: string): HttpErrorResponse {
+  return new HttpErrorResponse({ status, error: { error: { code, message: code } } });
 }
 
 async function hydrate(fixture: ReturnType<typeof setup>['fixture']): Promise<void> {
@@ -288,7 +297,112 @@ describe('StackSaveButton and StackSaveStatus (AECI-2508)', () => {
     q(el, 'stack-save-button')!.click();
     await hydrate(fixture);
 
-    expect(statusText(el)).toContain('Your stack is full. Remove a product from it first.');
+    expect(statusText(el)).toContain('Your stack is full. Remove a product to add another.');
+    expect(q(el, 'stack-save-button')?.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  // AECI-2551 (defect 2): an expired session. The line says so and offers sign-in back
+  // to this product, the header flips to signed out, and the press is kept so the
+  // save completes on return, as the signed-out flow does.
+  it('a save whose session ended offers sign-in and keeps the press', async () => {
+    const { fixture, el, sessionStatus } = setup({
+      addStackItem: async () => {
+        throw httpError(401, 'UNAUTHENTICATED');
+      },
+    });
+    await hydrate(fixture);
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+
+    expect(q(el, 'stack-session-ended')?.getAttribute('role')).toBe('alert');
+    expect(rowText(el)).toContain('Your session has ended. Sign in again');
+    expect(rowText(el)).not.toContain('Try again');
+    expect(q(el, 'stack-session-sign-in')?.getAttribute('href')).toBe('/auth/login');
+    expect(sessionStatus.markSignedOut).toHaveBeenCalled();
+    const intent = JSON.parse(localStorage.getItem(STACK_SAVE_INTENT_KEY) ?? 'null') as {
+      productId: string;
+    } | null;
+    expect(intent?.productId).toBe(PRODUCT_ID);
+  });
+
+  // AECI-2551 (defect 11): a 429 says to wait a minute.
+  it('says to wait a minute when the limiter answers 429', async () => {
+    const { fixture, el } = setup({
+      addStackItem: async () => {
+        throw httpError(429, 'RATE_LIMITED');
+      },
+    });
+    await hydrate(fixture);
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+    expect(statusText(el)).toBe('Too many changes in a short time. Wait a minute, then try again.');
+    expect(localStorage.getItem(STACK_SAVE_INTENT_KEY)).toBeNull();
+  });
+
+  // AECI-2551 (defect 6): a failed Undo keeps Undo, and a second Undo puts it back.
+  it('keeps Undo when Undo fails, so the reader can press it again', async () => {
+    let failNext = true;
+    const { fixture, el, api } = setup({
+      getStack: async () => stack([{ productId: PRODUCT_ID, id: 'a' }]),
+      removeStackItem: async () => stack(),
+      addStackItem: async () => {
+        if (failNext) {
+          failNext = false;
+          throw httpError(500, 'INTERNAL');
+        }
+        return stack([{ productId: PRODUCT_ID, id: 'back' }]);
+      },
+    });
+    await hydrate(fixture);
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+    q(el, 'stack-save-undo')!.click();
+    await hydrate(fixture);
+
+    expect(statusText(el)).toBe('Could not save that change. Try again.');
+    expect(q(el, 'stack-save-undo')).not.toBeNull();
+
+    q(el, 'stack-save-undo')!.click();
+    await hydrate(fixture);
+    expect(api.addStackItem).toHaveBeenCalledTimes(2);
+    expect(rowText(el)).toBe('Back in your stack. View my stack');
+  });
+
+  // AECI-2551 (defect 6): a failed move keeps the group select.
+  it('keeps "Add to a group" when a move fails', async () => {
+    const { fixture, el } = setup({
+      getStack: async () => stack([], [GROUP]),
+      addStackItem: async () => stack([{ productId: PRODUCT_ID, id: 'new' }], [GROUP]),
+      moveStackItem: async () => {
+        throw httpError(500, 'INTERNAL');
+      },
+    });
+    await hydrate(fixture);
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+    await fixture.debugElement.injector.get(StackSaveState).moveTo(GROUP.id);
+    await hydrate(fixture);
+
+    expect(statusText(el)).toBe('Could not save that change. Try again.');
+    expect(q(el, 'stack-save-group')).not.toBeNull();
+  });
+
+  // AECI-2551 (defect 7): another tab already removed it. The removal is done, not failed.
+  it('treats a removal another tab already made as removed', async () => {
+    const { fixture, el, api } = setup({
+      getStack: async () => stack([{ productId: PRODUCT_ID, id: 'a' }]),
+      removeStackItem: async () => {
+        throw httpError(404, 'NOT_FOUND');
+      },
+    });
+    await hydrate(fixture);
+    // The other tab's removal: the re-read after the 404 holds nothing.
+    api.getStack.mockImplementation(async () => stack());
+    q(el, 'stack-save-button')!.click();
+    await hydrate(fixture);
+
+    expect(api.getStack).toHaveBeenCalledTimes(2);
+    expect(rowText(el)).toBe('Removed from your stack. Undo');
     expect(q(el, 'stack-save-button')?.getAttribute('aria-pressed')).toBe('false');
   });
 

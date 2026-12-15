@@ -1821,8 +1821,8 @@ create index stack_items_profile_group_idx on stack_items(profile_id, group_id);
   (`lib/ranking-firewall.spec.ts`).
 - **A product can sit in several groups, and once in "no group".** The vendor total (step C)
   counts an account once per product.
-- **A hidden product keeps its row.** It reads as "No longer listed" (`stackListedOn`: hidden, or
-  not promoted). A retracted product is deleted outright, and its item rows cascade away with it
+- **A hidden product keeps its row.** It reads as "No longer listed" (`stackListedOn`: hidden,
+  the public product page's own rule, AECI-2551). A retracted product is deleted outright, and its item rows cascade away with it
   (`lib/retract-product.ts`, `MY_STACK_SPEC.md` §3).
 - **Reads by account use `stack_items_profile_group_idx`.** The list read, the item cap, the match
   subquery, the employer script's count and the erasure delete all filter on `profile_id`. Before

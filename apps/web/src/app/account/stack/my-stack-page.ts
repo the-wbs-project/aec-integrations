@@ -1,5 +1,5 @@
 import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, type HttpResponse } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -23,9 +23,9 @@ import {
 } from '@spartan-ng/brain/dialog';
 
 import {
-  ApiErrorCode,
   STACK_MAX_GROUPS,
   STACK_MAX_ITEMS,
+  sameStackGroupLabel,
   type MyStackResponse,
   type StackGroup,
   type StackItem,
@@ -49,11 +49,19 @@ import {
 } from '../../shared/product-combobox/product-combobox';
 import { RowActionsMenu, type RowAction } from '../../shared/row-actions-menu/row-actions-menu';
 import { AccountApi } from '../account-api';
-import { MyStackStore, isStackLimit } from './my-stack-store';
+import { MyStackStore, type StackSaveOutcome } from './my-stack-store';
+import {
+  stackFailureText,
+  stackFullText,
+  stackGroupsFullText,
+  stackLimitKind,
+  type StackFailure,
+} from './stack-failure';
 import { StackGroupForm } from './stack-group-form';
 import { StackItemRow, stackRowId } from './stack-item-row';
 import { STACK_PRIVACY_FRAGMENT, StackNotice } from './stack-notice';
 import { StackPageMatches } from './stack-page-matches';
+import { StackSessionEnded } from './stack-session-ended';
 import { StackTotalsControl } from './stack-totals-control';
 
 /** The list shows the "Filter your list" box from this many products (§6, phase 2). */
@@ -118,6 +126,14 @@ const GROUP_ACTION = {
  * first (mock-up 3g). A move says "Moved to Field tools." on the moved row, and focus
  * follows the row (ruling R4).
  *
+ * ── WHEN A SAVE FAILS (AECI-2551) ───────────────────────────────────────────
+ * One sentence per kind of failure, shared with the product page and the totals
+ * control (`stack-failure.ts`). A failure that means this page was out of date has
+ * already re-read the list (`MyStackStore.write`), so the counts, groups and add box
+ * show the server's list, and the line says so. A session that ended shows one
+ * "Sign in again" step at the top of the page, and in a dialog that was open. A full
+ * stack and a full set of groups each show a sentence tied to their control.
+ *
  * ── WORDS AND PRIVACY ───────────────────────────────────────────────────────
  * Group wording never suggests an office, a location or a deal (§5). Analytics get the
  * change kind and counts only (§4.4): no product id, no label, no match set.
@@ -152,6 +168,7 @@ const GROUP_ACTION = {
     StackGroupForm,
     StackItemRow,
     StackNotice,
+    StackSessionEnded,
     StackTotalsControl,
   ],
   providers: [StackPageMatches],
@@ -181,8 +198,9 @@ export class MyStackPage {
     { label: $localize`:@@myStack.crumb.stack:My stack` },
   ];
 
-  protected readonly csvUrl = this.api.stackExportUrl('csv');
-  protected readonly jsonUrl = this.api.stackExportUrl('json');
+  /** The full stack's and the full groups' sentences, tied to their controls. */
+  protected readonly fullText = stackFullText();
+  protected readonly groupsFullText = stackGroupsFullText();
 
   private readonly combobox = viewChild(ProductCombobox);
   private readonly groupDeleteDialog = viewChild<BrnDialog>('groupDeleteDialog');
@@ -272,9 +290,16 @@ export class MyStackPage {
 
   // ─── Delete the whole list ───────────────────────────────────────────────
   protected readonly deleting = signal(false);
-  protected readonly deleteFailed = signal(false);
+  /** Why "Delete my stack" failed, or `null`. */
+  protected readonly deleteFailure = signal<StackFailure | null>(null);
   protected readonly groupDeleting = signal(false);
-  protected readonly groupDeleteFailed = signal(false);
+  /** Why deleting a group that holds products failed, or `null`. */
+  protected readonly groupDeleteFailure = signal<StackFailure | null>(null);
+
+  // ─── Download (AECI-2551) ────────────────────────────────────────────────
+  /** The download in flight, so a second press waits. */
+  protected readonly downloading = signal<'json' | 'csv' | null>(null);
+  protected readonly downloadError = signal('');
 
   protected readonly ungroupedLabel = $localize`:@@myStack.group.ungrouped:Ungrouped`;
 
@@ -376,28 +401,17 @@ export class MyStackPage {
     const groupId = this.addGroupId();
     const outcome = await this.store.save(product.id, 'stack_page', groupId);
     this.adding.set(false);
-    switch (outcome) {
-      case 'added': {
-        const text =
-          groupId === null
-            ? $localize`:@@myStack.add.done:Added ${product.name}:NAME: to your stack.`
-            : $localize`:@@myStack.add.doneGroup:Added ${product.name}:NAME: to ${this.groupLabel(groupId)}:GROUP:.`;
-        this.addStatus.set(text);
-        this.announce(text);
-        break;
-      }
-      case 'limit':
-        this.addStatus.set('');
-        this.addError.set(
-          $localize`:@@myStack.add.limit:Your stack holds ${STACK_MAX_ITEMS}:MAX: products, the most it can. Remove one to add another.`,
-        );
-        break;
-      case 'off':
-        this.addStatus.set('');
-        break;
-      default:
-        this.addStatus.set('');
-        this.addError.set($localize`:@@myStack.add.failed:Could not add that product. Try again.`);
+    if (outcome === 'added') {
+      const text =
+        groupId === null
+          ? $localize`:@@myStack.add.done:Added ${product.name}:NAME: to your stack.`
+          : $localize`:@@myStack.add.doneGroup:Added ${product.name}:NAME: to ${this.groupLabel(groupId)}:GROUP:.`;
+      this.addStatus.set(text);
+      this.announce(text);
+    } else {
+      this.addStatus.set('');
+      // A full stack disables the box, and the hint under it says why (AECI-2551).
+      if (outcome !== 'limit') this.addError.set(this.outcomeText(outcome));
     }
     // Focus stays in the box, so the reader adds the next one (mock-up 3h).
     this.combobox()?.focus();
@@ -472,7 +486,7 @@ export class MyStackPage {
     this.busy.set(false);
     if (outcome !== 'added') {
       this.listStatus.set('');
-      if (outcome !== 'off') this.editError.set(this.saveFailedText());
+      this.editError.set(this.outcomeText(outcome));
       return;
     }
     this.undo.set(null);
@@ -508,6 +522,8 @@ export class MyStackPage {
   // ─── Groups ──────────────────────────────────────────────────────────────
 
   protected toggleNewGroup(): void {
+    // At 20 groups the button stays focusable (`aria-disabled`) and says why (AECI-2551).
+    if (this.groupsFull() && !this.newGroupOpen()) return;
     if (this.newGroupOpen()) {
       this.closeNewGroup();
       return;
@@ -540,12 +556,9 @@ export class MyStackPage {
       this.focusAfterRender(created ? this.groupActionsId(created.id) : 'stack-new-group-button');
     } catch (err) {
       this.listStatus.set('');
+      const kind = this.store.failureOf(err);
       this.newGroupError.set(
-        isDuplicate(err)
-          ? this.duplicateText(label)
-          : isStackLimit(err)
-            ? $localize`:@@myStack.group.limit:You can have up to ${STACK_MAX_GROUPS}:MAX: groups.`
-            : $localize`:@@myStack.group.createFailed:Could not add the group. Try again.`,
+        kind === 'duplicate' ? this.duplicateText(label) : (this.failureText(kind, err) ?? ''),
       );
       this.newGroupForm()?.focus();
     } finally {
@@ -632,7 +645,17 @@ export class MyStackPage {
       this.focusAfterRender(this.groupActionsId(group.id));
     } catch (err) {
       this.listStatus.set('');
-      this.renameError.set(isDuplicate(err) ? this.duplicateText(label) : this.saveFailedText());
+      const kind = this.store.failureOf(err);
+      this.renameError.set(
+        kind === 'duplicate' ? this.duplicateText(label) : (this.failureText(kind, err) ?? ''),
+      );
+      // A group another tab deleted is gone from the re-read list: close its form.
+      if (!this.store.groups().some((g) => g.id === group.id)) {
+        this.renamingId.set(null);
+        this.editError.set(this.failureText(kind, err) ?? '');
+        this.focusListHeading();
+        return;
+      }
       this.renameForm()?.focus();
     } finally {
       this.busy.set(false);
@@ -662,7 +685,7 @@ export class MyStackPage {
       return;
     }
     this.clearTransient();
-    this.groupDeleteFailed.set(false);
+    this.groupDeleteFailure.set(null);
     this.pendingGroupDelete.set(group);
     this.groupDeleteDialog()?.open();
   }
@@ -684,13 +707,21 @@ export class MyStackPage {
     const group = this.pendingGroupDelete();
     if (!group || this.groupDeleting()) return;
     this.groupDeleting.set(true);
-    this.groupDeleteFailed.set(false);
+    this.groupDeleteFailure.set(null);
     const count = this.groupItemCount(group.id);
     const ok = await this.edit('group_deleted', () => this.api.deleteStackGroup(group.id));
     this.groupDeleting.set(false);
     if (!ok) {
+      // Another tab already deleted it (`404`, the list is re-read): it is gone, as
+      // asked. Close the dialog and say the page now shows the latest list.
+      if (!this.store.groups().some((g) => g.id === group.id)) {
+        dialog.close();
+        this.pendingGroupDelete.set(null);
+        this.focusListHeading();
+        return;
+      }
+      this.groupDeleteFailure.set(this.lastFailure);
       this.editError.set('');
-      this.groupDeleteFailed.set(true);
       return;
     }
     dialog.close();
@@ -706,19 +737,49 @@ export class MyStackPage {
 
   // ─── Download and delete ─────────────────────────────────────────────────
 
-  protected onDownload(format: 'json' | 'csv'): void {
-    this.analytics.stackDownloaded({ format, ...this.store.counts() });
+  /**
+   * "Download CSV" and "Download JSON" (§4.7, AECI-2551). Fetched in script, not a plain
+   * link: with the session gone a link saved the API's error body as the file, and the
+   * page said nothing. A `401` goes through the store's session rule, so the reader
+   * sees "Sign in again". Any other failure shows a line under the buttons. The file is
+   * the API's own body, saved under the API's own file name. The API still answers
+   * `private, no-store`, so neither the browser nor the edge keeps a copy.
+   */
+  protected async onDownload(format: 'json' | 'csv'): Promise<void> {
+    if (this.downloading() !== null || this.itemCount() === 0) return;
+    this.downloading.set(format);
+    this.downloadError.set('');
+    try {
+      const res = await this.store.withSession(() => this.api.downloadStack(format));
+      if (!res.body) throw new Error('empty download');
+      saveFile(this.doc, res.body, exportFileName(res, format));
+      this.analytics.stackDownloaded({ format, ...this.store.counts() });
+    } catch (err) {
+      if (this.store.failureOf(err) === 'session') return;
+      if (isStatus(err, 404)) {
+        // The switch went off between the page and the press: the page hides.
+        await this.store.load(true);
+        if (this.store.availability() === 'off') return;
+      }
+      this.downloadError.set(
+        isStatus(err, 429)
+          ? (stackFailureText('rate') ?? '')
+          : $localize`:@@myStack.download.failed:Could not download your stack. Try again.`,
+      );
+    } finally {
+      this.downloading.set(null);
+    }
   }
 
   protected onOpenDeleteStack(): void {
     this.clearTransient();
-    this.deleteFailed.set(false);
+    this.deleteFailure.set(null);
   }
 
   protected async onConfirmDelete(dialog: BrnDialog): Promise<void> {
     if (this.deleting()) return;
     this.deleting.set(true);
-    this.deleteFailed.set(false);
+    this.deleteFailure.set(null);
     const deleted = this.store.counts();
     try {
       await this.store.write(() => this.api.deleteStack());
@@ -728,11 +789,16 @@ export class MyStackPage {
       this.listStatus.set('');
       this.announce($localize`:@@myStack.delete.done:Your stack is deleted.`);
       this.focusAfterRender('stack-add-product');
-    } catch {
-      this.deleteFailed.set(true);
+    } catch (err) {
+      if (this.store.availability() !== 'off') this.deleteFailure.set(this.store.failureOf(err));
     } finally {
       this.deleting.set(false);
     }
+  }
+
+  /** A dialog's failure line. `null` for a session that ended: the step shows instead. */
+  protected dialogFailureText(kind: StackFailure): string | null {
+    return stackFailureText(kind);
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────
@@ -767,7 +833,11 @@ export class MyStackPage {
     this.editError.set('');
     this.addError.set('');
     this.addStatus.set('');
+    this.downloadError.set('');
   }
+
+  /** Why the last {@link edit} failed. */
+  private lastFailure: StackFailure = 'error';
 
   /** Run one list edit. Analytics get the change kind and the counts after it. */
   private async edit(
@@ -782,22 +852,39 @@ export class MyStackPage {
       await this.store.write(call);
       this.analytics.stackEdited({ change, ...this.store.counts() });
       return true;
-    } catch {
+    } catch (err) {
       this.listStatus.set('');
-      if (this.store.availability() !== 'off') this.editError.set(this.saveFailedText());
+      this.lastFailure = this.store.failureOf(err);
+      if (this.store.availability() !== 'off') {
+        this.editError.set(this.failureText(this.lastFailure, err) ?? '');
+      }
       return false;
     } finally {
       this.busy.set(false);
     }
   }
 
-  private saveFailedText(): string {
-    return $localize`:@@myStack.edit.failed:Could not save that change. Try again.`;
+  /** The shared sentence for a failed write (`stack-failure.ts`). */
+  private failureText(kind: StackFailure, err: unknown): string | null {
+    return stackFailureText(kind, kind === 'limit' ? stackLimitKind(err) : 'items');
   }
 
+  /** The sentence for a save that did not add. Empty when nothing should show. */
+  private outcomeText(outcome: Exclude<StackSaveOutcome, 'added'>): string {
+    return outcome === 'off' ? '' : (stackFailureText(outcome) ?? '');
+  }
+
+  /**
+   * "You already have a group called Field tools.", naming the group as stored
+   * (AECI-2551). The store re-read the list on the `409`, so a group another tab just
+   * made is here. If it is not, the sentence names no group, so it never repeats the
+   * reader's own typing back as if it were the stored name.
+   */
   private duplicateText(label: string): string {
-    const taken = this.store.groups().find((g) => compareText(g.label, label.trim()) === 0);
-    return $localize`:@@myStack.group.duplicate:You already have a group called ${taken?.label ?? label}:LABEL:.`;
+    const taken = this.store.groups().find((g) => sameStackGroupLabel(g.label, label));
+    return taken
+      ? $localize`:@@myStack.group.duplicate:You already have a group called ${taken.label}:LABEL:.`
+      : $localize`:@@myStack.group.duplicateUnnamed:You already have a group with that name.`;
   }
 
   private announce(text: string): void {
@@ -814,9 +901,27 @@ export class MyStackPage {
   }
 }
 
-/** The API's `409 STACK_GROUP_DUPLICATE` (`API_CONTRACTS.md` §4). */
-function isDuplicate(err: unknown): boolean {
-  if (!(err instanceof HttpErrorResponse) || err.status !== 409) return false;
-  const body = err.error as { error?: { code?: unknown } } | null;
-  return body?.error?.code === ApiErrorCode.STACK_GROUP_DUPLICATE;
+function isStatus(err: unknown, status: number): boolean {
+  return err instanceof HttpErrorResponse && err.status === status;
+}
+
+/** The file name the API sent (`Content-Disposition`), or a dated fallback. */
+function exportFileName(res: HttpResponse<Blob>, format: 'json' | 'csv'): string {
+  const header = res.headers.get('Content-Disposition') ?? '';
+  const match = /filename="([^"]+)"/.exec(header);
+  return match?.[1] ?? `my-stack.${format}`;
+}
+
+/** Hand a fetched file to the browser as a download. Browser only: a click handler. */
+function saveFile(doc: Document, body: Blob, name: string): void {
+  const url = URL.createObjectURL(body);
+  const link = doc.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.hidden = true;
+  doc.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Some browsers read the URL after the click returns.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

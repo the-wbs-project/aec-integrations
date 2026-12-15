@@ -9,7 +9,12 @@
  * group name, from the page and from the API; an empty group deletes at once with undo,
  * a full one asks first; the payoff and the filter box; analytics get counts only (§4.4).
  */
-import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import {
+  HttpErrorResponse,
+  HttpHeaders,
+  HttpResponse,
+  provideHttpClient,
+} from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -17,9 +22,17 @@ import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiErrorCode, type MyStackResponse, type StackItem } from '@aeci/shared';
+import {
+  ApiErrorCode,
+  STACK_MAX_GROUPS,
+  STACK_MAX_ITEMS,
+  type MyStackResponse,
+  type StackItem,
+} from '@aeci/shared';
 
 import { Analytics } from '../../analytics/analytics';
+import { AuthService } from '../../auth/auth.service';
+import { SessionStatus } from '../../auth/session-status';
 import { ProductCombobox } from '../../shared/product-combobox/product-combobox';
 import { RowActionsMenu } from '../../shared/row-actions-menu/row-actions-menu';
 import { AccountApi } from '../account-api';
@@ -74,7 +87,11 @@ function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve));
 }
 
-function setup(api: Partial<Record<keyof AccountApi, unknown>>) {
+function setup(
+  api: Partial<Record<keyof AccountApi, unknown>>,
+  opts: { liveSession?: boolean } = {},
+) {
+  const sessionStatus = { markSignedOut: vi.fn() };
   const analytics = {
     stackItemAdded: vi.fn(),
     stackEdited: vi.fn(),
@@ -90,10 +107,18 @@ function setup(api: Partial<Record<keyof AccountApi, unknown>>) {
       provideRouter([]),
       provideHttpClient(),
       provideHttpClientTesting(),
+      // The AECI-954 probe a 401 runs: by default no session survives.
+      {
+        provide: AuthService,
+        useValue: {
+          isConfigured: () => true,
+          sessionSnapshot: vi.fn(async () => ({ signedIn: opts.liveSession ?? false })),
+        },
+      },
+      { provide: SessionStatus, useValue: sessionStatus },
       {
         provide: AccountApi,
         useValue: {
-          stackExportUrl: (f: string) => `/api/account/stack/export?format=${f}`,
           searchProducts: vi.fn(async () => ({ data: [] })),
           getStackMatches: vi.fn(async () => ({ data: [] })),
           ...api,
@@ -103,8 +128,27 @@ function setup(api: Partial<Record<keyof AccountApi, unknown>>) {
     ],
   });
   const fixture = TestBed.createComponent(MyStackPage);
-  return { fixture, analytics, el: fixture.nativeElement as HTMLElement };
+  return { fixture, analytics, sessionStatus, el: fixture.nativeElement as HTMLElement };
 }
+
+function httpError(status: number, code: string, details?: unknown): HttpErrorResponse {
+  return new HttpErrorResponse({ status, error: { error: { code, message: code, details } } });
+}
+
+/** A list of `n` products in no group. */
+function stackOf(n: number, groups = 0): MyStackResponse {
+  return stack({
+    items: Array.from({ length: n }, (_, i) => item(`item-${i}`, `Product ${i}`, null)),
+    groups: Array.from({ length: groups }, (_, i) => ({
+      id: `g-${i}`,
+      label: `Group ${i}`,
+      position: i,
+    })),
+  });
+}
+
+const text = (el: HTMLElement, id: string) =>
+  (el.querySelector(`[data-testid="${id}"]`)?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
 async function render(fixture: ReturnType<typeof setup>['fixture']): Promise<void> {
   for (let i = 0; i < 3; i++) {
@@ -200,7 +244,7 @@ describe('MyStackPage (AECI-2507)', () => {
     expect(el.querySelector('[data-testid="stack-list"]')).toBeNull();
     const csv = el.querySelector('[data-testid="stack-download-csv"]');
     expect(csv?.getAttribute('aria-disabled')).toBe('true');
-    expect(csv?.hasAttribute('href')).toBe(false);
+    expect(csv?.tagName).toBe('BUTTON');
     expect(el.querySelector('[data-testid="stack-delete-trigger"]')).toBeNull();
   });
 
@@ -335,7 +379,14 @@ describe('MyStackPage (AECI-2507)', () => {
         error: { error: { code: ApiErrorCode.STACK_GROUP_DUPLICATE } },
       });
     });
-    const { fixture, el } = setup({ getStack: vi.fn(async () => stack()), createStackGroup });
+    // Another tab made "estimating" after this page loaded. The 409 re-reads the list
+    // (AECI-2551), so the message names the group as stored, not the reader's typing.
+    const withTheirs = stack({
+      groups: [...stack().groups, { id: 'g-other-tab', label: 'estimating', position: 9 }],
+    });
+    const getStack = vi.fn(async () => stack());
+    getStack.mockResolvedValueOnce(stack()).mockResolvedValue(withTheirs);
+    const { fixture, el } = setup({ getStack, createStackGroup });
     await render(fixture);
 
     el.querySelector<HTMLButtonElement>('[data-testid="stack-new-group"]')!.click();
@@ -347,8 +398,30 @@ describe('MyStackPage (AECI-2507)', () => {
     await render(fixture);
 
     expect(createStackGroup).toHaveBeenCalledWith('Estimating');
+    expect(getStack).toHaveBeenCalledTimes(2);
     expect(el.querySelector('[data-testid="stack-group-error"]')?.textContent).toContain(
-      'You already have a group called Estimating.',
+      'You already have a group called estimating.',
+    );
+  });
+
+  it('names no group when the re-read does not find the taken name (AECI-2551)', async () => {
+    const createStackGroup = vi.fn(async () => {
+      throw new HttpErrorResponse({
+        status: 409,
+        error: { error: { code: ApiErrorCode.STACK_GROUP_DUPLICATE } },
+      });
+    });
+    const { fixture, el } = setup({ getStack: vi.fn(async () => stack()), createStackGroup });
+    await render(fixture);
+    el.querySelector<HTMLButtonElement>('[data-testid="stack-new-group"]')!.click();
+    await render(fixture);
+    const input = el.querySelector<HTMLInputElement>('#stack-new-group')!;
+    input.value = 'Estimating';
+    input.dispatchEvent(new Event('input'));
+    input.form!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await render(fixture);
+    expect(el.querySelector('[data-testid="stack-group-error"]')?.textContent?.trim()).toBe(
+      'You already have a group with that name.',
     );
   });
 
@@ -545,5 +618,241 @@ describe('MyStackPage (AECI-2507)', () => {
     for (const word of ['office', 'location', 'branch']) {
       expect(text).not.toContain(word);
     }
+  });
+  // ─── AECI-2551: edge cases from the pre-launch test ─────────────────────────
+
+  it('at 200 products, says the stack is full and ties it to the add box', async () => {
+    const { fixture, el } = setup({ getStack: vi.fn(async () => stackOf(STACK_MAX_ITEMS)) });
+    await render(fixture);
+
+    const hint = el.querySelector('#stack-add-hint')!;
+    expect(hint.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Your stack is full. Remove a product to add another.',
+    );
+    expect(hint.textContent).not.toContain('Keep typing');
+    const input = el.querySelector<HTMLInputElement>('#stack-add-product')!;
+    // Angular Aria's combobox marks itself disabled with `aria-disabled`.
+    expect(input.disabled || input.getAttribute('aria-disabled') === 'true').toBe(true);
+    expect(input.getAttribute('aria-describedby')).toContain('stack-add-hint');
+  });
+
+  it('at 20 groups, says so and ties it to "New group", which stays focusable', async () => {
+    const { fixture, el } = setup({
+      getStack: vi.fn(async () => stackOf(3, STACK_MAX_GROUPS)),
+    });
+    await render(fixture);
+
+    const button = el.querySelector<HTMLButtonElement>('[data-testid="stack-new-group"]')!;
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.getAttribute('aria-describedby')).toBe('stack-groups-full');
+    expect(text(el, 'stack-groups-full')).toBe('You can have up to 20 groups.');
+    button.click();
+    await render(fixture);
+    expect(el.querySelector('[data-testid="stack-new-group-form"]')).toBeNull();
+  });
+
+  it('a move into a group another tab deleted re-reads the list and says so', async () => {
+    const withoutField = stack({ groups: stack().groups.filter((g) => g.id !== FIELD) });
+    const getStack = vi.fn(async () => stack());
+    getStack.mockResolvedValueOnce(stack()).mockResolvedValue(withoutField);
+    const moveStackItem = vi.fn(async () => {
+      throw httpError(404, 'NOT_FOUND');
+    });
+    const { fixture, el } = setup({ getStack, moveStackItem });
+    await render(fixture);
+
+    row(fixture, 'Revit').move.emit(FIELD);
+    await render(fixture);
+
+    expect(getStack).toHaveBeenCalledTimes(2);
+    expect(headings(el)).toEqual(['Preconstruction', 'Ungrouped']);
+    expect(text(el, 'stack-edit-error')).toBe(
+      'Your stack changed in another tab. This page now shows the latest version.',
+    );
+  });
+
+  it('a 422 from another tab filling the stack re-reads it, and the box says why', async () => {
+    const getStack = vi.fn(async () => stack());
+    getStack
+      .mockResolvedValueOnce(stackOf(STACK_MAX_ITEMS - 1))
+      .mockResolvedValue(stackOf(STACK_MAX_ITEMS));
+    const addStackItem = vi.fn(async () => {
+      throw httpError(422, 'STACK_LIMIT', { limit: 'items', max: STACK_MAX_ITEMS });
+    });
+    const { fixture, el } = setup({ getStack, addStackItem });
+    await render(fixture);
+    fixture.debugElement
+      .query(By.directive(ProductCombobox))
+      .componentInstance.picked.emit({ id: 'p-new', name: 'New One', slug: 'new-one' });
+    await render(fixture);
+
+    expect(getStack).toHaveBeenCalledTimes(2);
+    expect(text(el, 'stack-count')).toBe('200 of 200 products');
+    expect(text(el, 'stack-add-hint')).toBe('Your stack is full. Remove a product to add another.');
+  });
+
+  it('a 429 says to wait a minute', async () => {
+    const removeStackItem = vi.fn(async () => {
+      throw httpError(429, 'RATE_LIMITED');
+    });
+    const { fixture, el } = setup({ getStack: vi.fn(async () => stack()), removeStackItem });
+    await render(fixture);
+    row(fixture, 'Revit').remove.emit();
+    await render(fixture);
+    expect(text(el, 'stack-edit-error')).toBe(
+      'Too many changes in a short time. Wait a minute, then try again.',
+    );
+  });
+
+  it('a write whose session ended shows one sign-in step, not "Try again"', async () => {
+    const removeStackItem = vi.fn(async () => {
+      throw httpError(401, 'UNAUTHENTICATED');
+    });
+    const { fixture, el, sessionStatus } = setup({
+      getStack: vi.fn(async () => stack()),
+      removeStackItem,
+    });
+    await render(fixture);
+    row(fixture, 'Revit').remove.emit();
+    await render(fixture);
+
+    expect(removeStackItem).toHaveBeenCalledTimes(1);
+    expect(el.querySelectorAll('[data-testid="stack-session-ended"]')).toHaveLength(1);
+    expect(text(el, 'stack-session-ended')).toBe('Your session has ended. Sign in again');
+    expect(el.querySelector('[data-testid="stack-edit-error"]')).toBeNull();
+    expect(sessionStatus.markSignedOut).toHaveBeenCalled();
+  });
+
+  it('a 401 the browser can repair retries once and saves', async () => {
+    const removeStackItem = vi.fn(async () => stack());
+    removeStackItem.mockRejectedValueOnce(httpError(401, 'UNAUTHENTICATED'));
+    const { fixture, el, sessionStatus } = setup(
+      { getStack: vi.fn(async () => stack()), removeStackItem },
+      { liveSession: true },
+    );
+    await render(fixture);
+    row(fixture, 'Revit').remove.emit();
+    await render(fixture);
+
+    expect(removeStackItem).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('[data-testid="stack-session-ended"]')).toBeNull();
+    expect(el.querySelector('[data-testid="stack-undo-line"]')).not.toBeNull();
+    expect(sessionStatus.markSignedOut).not.toHaveBeenCalled();
+  });
+
+  it('downloads the file the API sent, under its own name', async () => {
+    const blob = new Blob(['\uFEFFproduct_name\r\n'], { type: 'text/csv' });
+    const downloadStack = vi.fn(
+      async () =>
+        new HttpResponse({
+          body: blob,
+          headers: new HttpHeaders({
+            'Content-Disposition': 'attachment; filename="my-stack-2026-12-15.csv"',
+          }),
+        }),
+    );
+    const createObjectURL = vi.fn(() => 'blob:stack');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    const clicked: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(this.download);
+    });
+    const { fixture, el, analytics } = setup({
+      getStack: vi.fn(async () => stack()),
+      downloadStack,
+    });
+    await render(fixture);
+
+    el.querySelector<HTMLButtonElement>('[data-testid="stack-download-csv"]')!.click();
+    await render(fixture);
+
+    expect(downloadStack).toHaveBeenCalledWith('csv');
+    expect(createObjectURL).toHaveBeenCalledWith(blob);
+    expect(clicked).toEqual(['my-stack-2026-12-15.csv']);
+    expect(analytics.stackDownloaded).toHaveBeenCalledWith({
+      format: 'csv',
+      item_count: 3,
+      group_count: 2,
+    });
+    click.mockRestore();
+  });
+
+  it('a download whose session ended saves no file and offers sign-in', async () => {
+    const downloadStack = vi.fn(async () => {
+      throw httpError(401, 'UNAUTHENTICATED');
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+    const { fixture, el } = setup({ getStack: vi.fn(async () => stack()), downloadStack });
+    await render(fixture);
+    el.querySelector<HTMLButtonElement>('[data-testid="stack-download-json"]')!.click();
+    await render(fixture);
+
+    expect(click).not.toHaveBeenCalled();
+    expect(text(el, 'stack-session-ended')).toBe('Your session has ended. Sign in again');
+    expect(el.querySelector('[data-testid="stack-download-error"]')).toBeNull();
+    click.mockRestore();
+  });
+
+  it('a download that fails another way says so under the buttons', async () => {
+    const downloadStack = vi.fn(async () => {
+      throw httpError(500, 'INTERNAL');
+    });
+    const { fixture, el } = setup({ getStack: vi.fn(async () => stack()), downloadStack });
+    await render(fixture);
+    el.querySelector<HTMLButtonElement>('[data-testid="stack-download-csv"]')!.click();
+    await render(fixture);
+    expect(text(el, 'stack-download-error')).toBe('Could not download your stack. Try again.');
+    expect(
+      el.querySelector('[data-testid="stack-download-csv"]')?.getAttribute('aria-describedby'),
+    ).toBe('stack-download-error');
+  });
+
+  it('the group form counts code points, says when a name is too long, and never cuts it', async () => {
+    const createStackGroup = vi.fn(async () => stack());
+    const { fixture, el } = setup({ getStack: vi.fn(async () => stack()), createStackGroup });
+    await render(fixture);
+    el.querySelector<HTMLButtonElement>('[data-testid="stack-new-group"]')!.click();
+    await render(fixture);
+    const input = el.querySelector<HTMLInputElement>('#stack-new-group')!;
+    expect(input.hasAttribute('maxlength')).toBe(false);
+
+    // 40 emoji are 80 UTF-16 units and 40 characters: fine.
+    input.value = '🧰'.repeat(40);
+    input.dispatchEvent(new Event('input'));
+    await render(fixture);
+    expect(el.querySelector('[data-testid="stack-group-error"]')).toBeNull();
+
+    input.value = '🧰'.repeat(41);
+    input.dispatchEvent(new Event('input'));
+    await render(fixture);
+    expect(text(el, 'stack-group-error')).toBe(
+      'Group names can be up to 40 characters. This one has 41.',
+    );
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.value).toBe('🧰'.repeat(41));
+    input.form!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await render(fixture);
+    expect(createStackGroup).not.toHaveBeenCalled();
+  });
+
+  it('the group form refuses a name with no visible character', async () => {
+    const createStackGroup = vi.fn(async () => stack());
+    const { fixture, el } = setup({ getStack: vi.fn(async () => stack()), createStackGroup });
+    await render(fixture);
+    el.querySelector<HTMLButtonElement>('[data-testid="stack-new-group"]')!.click();
+    await render(fixture);
+    const input = el.querySelector<HTMLInputElement>('#stack-new-group')!;
+    input.value = '\u200b\u200b';
+    input.dispatchEvent(new Event('input'));
+    input.form!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await render(fixture);
+    expect(text(el, 'stack-group-error')).toBe(
+      'Enter a group name with at least one letter, number or symbol.',
+    );
+    expect(createStackGroup).not.toHaveBeenCalled();
   });
 });

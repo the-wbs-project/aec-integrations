@@ -28,7 +28,7 @@ import {
   sameStackGroupLabel,
 } from '@aeci/shared';
 import type { AuditLogEntry } from '@aeci/shared/audit-log';
-import { and, asc, eq, isNull, sql, type Column, type SQL } from 'drizzle-orm';
+import { asc, eq, sql, type Column, type SQL } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
 import { ZodError } from 'zod';
 
@@ -38,6 +38,7 @@ import type { Env } from '../env';
 import { ApiError } from '../errors';
 import type { BatchStmt } from './audit';
 import { auditActorType, type AuthzVariables } from './authz';
+import { visibleProductOn } from './listing-visibility';
 import { ONE_ROW } from './integration-claims';
 
 // ─── The release switch ────────────────────────────────────────────────────────
@@ -71,15 +72,18 @@ export function requireMyStackEnabled(): MiddlewareHandler<{
 // ─── Listed ────────────────────────────────────────────────────────────────────
 
 /**
- * A saved product is LISTED while it is a public catalog product: promoted and not
- * hidden (`lib/listing-visibility.ts`). One that is not reads as "No longer listed" and
- * counts toward no match or total (§3). Column-based, so it works over an `alias()`.
+ * A saved product is LISTED while its public product page shows it: the one rule every
+ * public product read uses, `visibleProductOn` (`hidden_at IS NULL`,
+ * `lib/listing-visibility.ts`, ADR 0052). One that is not reads as "No longer listed"
+ * and counts toward no match or total (§3). Column-based, so it works over an `alias()`.
+ *
+ * It does not test `promotion_status` (AECI-2551). No public read does: promote resets
+ * that column, and retraction deletes the row (`retract-product.ts`), so a D1 row
+ * that is not `promoted` is still shown on its public page. Testing it here made the
+ * stack say "No longer listed" for a product whose page said "In my stack".
  */
-export function stackListedOn(t: {
-  readonly hiddenAt: Column;
-  readonly promotionStatus: Column;
-}): SQL {
-  return and(isNull(t.hiddenAt), eq(t.promotionStatus, 'promoted'))!;
+export function stackListedOn(t: { readonly hiddenAt: Column }): SQL {
+  return visibleProductOn(t);
 }
 
 // ─── The read ──────────────────────────────────────────────────────────────────
