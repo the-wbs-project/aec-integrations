@@ -118,9 +118,30 @@ describe('PerformancePage', () => {
 
     it('shows exact floored counts with a text marker and a total to the operator', async () => {
       const { el } = await mount('default', 'operator');
-      const sources = el.querySelector('[data-perf-breakdown="sources"]');
-      expect(text(sources)).toContain('Vendor sees fewer than 5');
+      const sources = el.querySelector('[data-perf-breakdown="sources"]')!;
+      // The marker says what the vendor sees, then why: a count under the floor, or a
+      // cell hidden to protect one (PENDING RULING 2026-12-15).
+      const markers = [...sources.querySelectorAll('[data-floor-marker]')].map(text);
+      expect(markers.length).toBeGreaterThan(0);
+      expect(new Set(markers)).toEqual(new Set(['Vendor sees: Hidden for privacy']));
+      const reasons = new Set([...sources.querySelectorAll('[data-floor-reason]')].map(text));
+      expect(reasons).toEqual(new Set(['Under 5', 'Protects a cell under 5']));
+      expect(text(sources)).not.toContain('Vendor sees fewer than 5');
+      // Every marked cell still shows its exact count.
+      for (const m of sources.querySelectorAll('[data-floor-marker]')) {
+        expect(text(m.closest('tr')!.querySelector('td:last-child'))).toMatch(/^\d+$/);
+      }
       expect(text(sources)).toMatch(/Total/i);
+      const legend = text(el.querySelector('[data-perf-operator-only="floor"]'));
+      expect(legend).toContain('Vendor sees: Hidden for privacy');
+      expect(legend).not.toContain('Vendor sees fewer than 5');
+    });
+
+    it('defines small groups as "Hidden for privacy", never as "fewer than 5"', async () => {
+      const { el } = await mount('default', 'vendor');
+      const def = text(el.querySelector('[data-def="floor"]'));
+      expect(def).toContain('"Hidden for privacy"');
+      expect(def).not.toContain('"fewer than');
     });
 
     it('shows hidden cells as "Hidden for privacy", last, with no count, flag or total', async () => {
@@ -166,6 +187,9 @@ describe('PerformancePage', () => {
       expect(vendorList?.querySelectorAll('a').length).toBeGreaterThan(0);
       expect(operatorList?.querySelectorAll('a')).toHaveLength(0);
       expect(text(operatorList)).toContain('Vendor action');
+      // The "How teams use it" link opens the Audiences tab, not the product profile.
+      expect(text(vendorList)).toContain('Fill in "How teams use it"');
+      expect(text(vendorList)).not.toContain('Edit the product profile');
     });
   });
 
@@ -199,6 +223,19 @@ describe('PerformancePage', () => {
       const { el } = await mount('partial', 'vendor');
       expect(el.querySelector('[data-perf-failed="crawls"]')).not.toBeNull();
       expect(el.querySelector('aec-perf-products-table')).not.toBeNull();
+    });
+
+    it('failed: says the report did not load, and names the session only on a refusal', async () => {
+      for (const mode of ['vendor', 'operator'] as const) {
+        const plain = await mount('failed', mode);
+        const box = plain.el.querySelector('[data-perf-failed="report"]');
+        expect(text(box?.querySelector('p') ?? null)).toBe('The report did not load.');
+        expect(text(box?.querySelector('button') ?? null)).toBe('Try again');
+        const session = await mount('failed-session', mode);
+        expect(text(session.el.querySelector('[data-perf-failed="report"] p'))).toBe(
+          'The report did not load. Your session may have expired.',
+        );
+      }
     });
 
     it('loading: the report is busy and draws skeletons', async () => {

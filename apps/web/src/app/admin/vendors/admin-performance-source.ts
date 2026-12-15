@@ -15,17 +15,18 @@
  * Browser-only, like every admin read: the calls run from `afterNextRender`, and the
  * same-origin request carries the session cookie that `requireAdmin()` checks.
  */
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
 import type { VendorPerformanceResponse } from '@aeci/shared/api/vendor-performance';
 
-import type {
-  PerformanceQuery,
-  PerformanceSource,
-  PerformanceTableKind,
-  PerformanceTablePages,
-  PerformanceTableQuery,
+import {
+  PerformanceSessionError,
+  type PerformanceQuery,
+  type PerformanceSource,
+  type PerformanceTableKind,
+  type PerformanceTablePages,
+  type PerformanceTableQuery,
 } from '../../performance/performance-source';
 
 export function queryString(query: object): string {
@@ -48,10 +49,19 @@ export class HttpPerformanceSource implements PerformanceSource {
     return `/api/admin/vendors/${encodeURIComponent(this.vendorId)}/performance`;
   }
 
-  summary(query: PerformanceQuery): Promise<VendorPerformanceResponse> {
-    return firstValueFrom(
-      this.http.get<VendorPerformanceResponse>(`${this.base()}${queryString(query)}`),
-    );
+  /** A 401 or 403 rejects with `PerformanceSessionError`, so only then does the page
+   *  mention the session. */
+  async summary(query: PerformanceQuery): Promise<VendorPerformanceResponse> {
+    try {
+      return await firstValueFrom(
+        this.http.get<VendorPerformanceResponse>(`${this.base()}${queryString(query)}`),
+      );
+    } catch (err) {
+      if (err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403)) {
+        throw new PerformanceSessionError();
+      }
+      throw err;
+    }
   }
 
   table<K extends PerformanceTableKind>(

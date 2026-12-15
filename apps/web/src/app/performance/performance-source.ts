@@ -81,6 +81,18 @@ export class PerformanceNoEntitlementError extends Error {
 }
 
 /**
+ * The read was refused for the caller's session (HTTP 401 or 403). A source rejects with
+ * this so the page can say the session may have expired. Any other failure is a plain
+ * "did not load", as on the admin console's other screens (`email-activity.ts`).
+ */
+export class PerformanceSessionError extends Error {
+  constructor() {
+    super('The session was refused');
+    this.name = 'PerformanceSessionError';
+  }
+}
+
+/**
  * Today's UTC day, `YYYY-MM-DD`. The period presets end yesterday (§5.2 item 1). A
  * token so the preview and the specs can pin the date their fixtures were made for.
  */

@@ -320,8 +320,10 @@ const NOTE_PROSE: Record<AdminNoteCode, (params: NoteParams) => string> = {
   // ── AECI-940 — the vendor Performance report (VENDOR_PERFORMANCE_SPEC.md §4.4) ──
   // The Performance page renders its own vendor-safe prose for these. These strings
   // keep this map total, so an admin surface that receives one never falls back.
+  // AECI-941: a share of the days with counted views, never of the calendar days. The
+  // Performance summary counts both periods, the composition the current one.
   days_unclassified: (p) =>
-    $localize`:@@admin.notes.daysUnclassified:${num(p, 'days')}:DAYS: days in this period have no traffic classes yet, so their views are not filtered for automation.`,
+    $localize`:@@admin.notes.daysUnclassifiedOfViewed:${num(p, 'days')}:DAYS: of the ${num(p, 'days_with_views')}:WITH_VIEWS: days with counted views behind these figures have no traffic classes yet, so their views are not filtered for automation.`,
   search_console_not_connected: (p) =>
     $localize`:@@admin.notes.searchConsoleNotConnected:Search engine data for ${str(p, 'engine')}:ENGINE: is not connected for these pages yet.`,
   search_console_stale: (p) =>
@@ -329,7 +331,7 @@ const NOTE_PROSE: Record<AdminNoteCode, (params: NoteParams) => string> = {
   pair_attribution_starts_at: (p) =>
     $localize`:@@admin.notes.pairAttributionStartsAt:Integration page views are attributed to their two products from ${str(p, 'since')}:SINCE:. Days before that have no integration page figures. That is missing data, not zero.`,
   small_group_suppressed: () =>
-    $localize`:@@admin.notes.smallGroupSuppressed:A vendor does not see the marked source and country cells. Some count fewer than 5 visits, and others are hidden beside them so the small ones cannot be worked out.`,
+    $localize`:@@admin.notes.smallGroupSuppressedSees:A vendor sees the marked source and country cells as "Hidden for privacy". Some count fewer than 5 visits, and others are hidden beside them so the small ones cannot be worked out.`,
   partial_failure: (p) =>
     $localize`:@@admin.notes.partialFailure:The ${str(p, 'section')}:SECTION: section did not load. The rest of the figures are current.`,
   window_partly_measured: (p) =>

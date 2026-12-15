@@ -4,6 +4,7 @@ import type { VendorNote } from '@aeci/shared/api/vendor-performance';
 import { SMALL_GROUP_FLOOR } from '@aeci/shared/api/vendor-performance-rules';
 
 import { Chip } from '../shared/chip/chip';
+import { performanceFloorWording } from './performance-floor-wording';
 import { formatDay, formatInstant } from './performance-format';
 
 type Params = Readonly<Record<string, string | number>>;
@@ -42,10 +43,13 @@ export function performanceNoteText(
     case 'classification_is_heuristic':
       return $localize`:@@performance.note.heuristic:Views leave out visits we judged to be automated. That judgement is a heuristic, so a few automated visits may remain and a few people may be left out.`;
     case 'days_unclassified': {
+      // A share of the days with views in both periods (the reader counts both), never
+      // of the calendar days.
       const days = num(p, 'days');
+      const withViews = num(p, 'days_with_views');
       return days === 1
-        ? $localize`:@@performance.note.unclassified.one:1 day in this period has not been checked for automated visits yet, so its views are not filtered.`
-        : $localize`:@@performance.note.unclassified.many:${days}:DAYS: days in this period have not been checked for automated visits yet, so their views are not filtered.`;
+        ? $localize`:@@performance.note.unclassifiedOf.one:1 of the ${withViews}:WITH_VIEWS: days with views in this period and the one before has not been checked for automated visits yet, so its views are not filtered.`
+        : $localize`:@@performance.note.unclassifiedOf.many:${days}:DAYS: of the ${withViews}:WITH_VIEWS: days with views in this period and the one before have not been checked for automated visits yet, so their views are not filtered.`;
     }
     case 'classification_version_seam': {
       const on = str(p, 'changed_on');
@@ -53,10 +57,13 @@ export function performanceNoteText(
       return $localize`:@@performance.note.seam:How we filter automation changed on ${date}:DATE:. Counts on either side of that date are not compared.`;
     }
     case 'series_spans_degraded_days': {
+      // The reader counts both periods, and keeps those days in the totals: they are
+      // gaps in the chart only (`vendor-performance.ts`, `totalsOf`).
       const days = num(p, 'degraded_days');
+      const requested = num(p, 'requested');
       return days === 1
-        ? $localize`:@@performance.note.degraded.one:1 day in this period was measured with part of our recording down. It is marked in the chart and left out of the counts.`
-        : $localize`:@@performance.note.degraded.many:${days}:DAYS: days in this period were measured with part of our recording down. They are marked in the chart and left out of the counts.`;
+        ? $localize`:@@performance.note.degradedOf.one:1 of the ${requested}:REQUESTED: days in this period and the one before was measured with part of our recording down. It is a gap in the chart, but its views are still in the totals, which may be too high.`
+        : $localize`:@@performance.note.degradedOf.many:${days}:DAYS: of the ${requested}:REQUESTED: days in this period and the one before were measured with part of our recording down. They are gaps in the chart, but their views are still in the totals, which may be too high.`;
     }
     case 'pair_attribution_starts_at': {
       const since = str(p, 'since');
@@ -67,7 +74,7 @@ export function performanceNoteText(
       // The wording differs by mode, like the reader's own message: a vendor is told why
       // cells are hidden, the operator which cells a vendor does not see.
       return mode === 'operator'
-        ? $localize`:@@performance.note.floorOperator:A vendor does not see the marked source and country cells. Some count fewer than ${SMALL_GROUP_FLOOR}:FLOOR: visits, and others are hidden beside them so the small ones cannot be worked out.`
+        ? performanceFloorWording().operatorNote
         : $localize`:@@performance.note.floor:Some source and country cells are hidden for privacy. Some count fewer than ${SMALL_GROUP_FLOOR}:FLOOR: visits, and others are hidden beside them so a small one cannot be worked out.`;
     case 'window_partly_measured': {
       const from = str(p, 'measured_from');

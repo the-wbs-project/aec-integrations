@@ -20,6 +20,7 @@ import { PerformanceHeading } from '../../performance/performance-heading';
 import type { PerformanceQuery } from '../../performance/performance-source';
 import { AecButton } from '../../shared/button/button';
 import { AecIcon } from '../../shared/icon/icon';
+import { AdminNotes } from '../admin-notes';
 import { queryString } from './admin-performance-source';
 
 type Composition = VendorPerformanceCompositionResponse;
@@ -46,7 +47,7 @@ const CLASS_KEYS: readonly ClassKey[] = [
  */
 @Component({
   selector: 'aec-admin-vendor-composition',
-  imports: [AecButton, AecIcon, PerformanceHeading],
+  imports: [AdminNotes, AecButton, AecIcon, PerformanceHeading],
   host: { class: 'block' },
   template: `
     <section [class]="card" [attr.aria-labelledby]="idPrefix + '-h'" data-composition>
@@ -190,9 +191,7 @@ const CLASS_KEYS: readonly ClassKey[] = [
               </div>
             </div>
             <p [class]="foot" data-composition-days>{{ daysText(c) }}</p>
-            @for (n of c.notes; track n.code) {
-              <p [class]="foot" [attr.data-composition-note]="n.code">{{ n.message }}</p>
-            }
+            <aec-admin-notes class="mt-4" [notes]="c.notes" />
           } @else {
             <span class="sr-only" i18n="@@admin.composition.loading">Loading the composition</span>
             <span [class]="skeleton" class="h-40 w-full" aria-hidden="true"></span>

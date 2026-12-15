@@ -17,8 +17,9 @@
 
 /**
  * The small-group floor (§2.4). A referrer-source or country cell counting fewer
- * than this many rows shows as "fewer than 5" in the vendor view and the vendor CSV.
- * The operator view shows the exact count and marks the cell.
+ * than this many rows shows as "Hidden for privacy" in the vendor view and as a blank
+ * `hidden` cell in the vendor CSV. The operator view shows the exact count and marks
+ * the cell.
  */
 export const SMALL_GROUP_FLOOR = 5;
 
@@ -188,6 +189,24 @@ export const SUGGESTION_KIND_ORDER = [
 ] as const;
 export type SuggestionKind = (typeof SUGGESTION_KIND_ORDER)[number];
 
+/**
+ * The vendor-portal pages a suggestion links to (`/vendor/:vendorSlug/...`). The API
+ * builds every suggestion `href` here, and the web spec
+ * `vendor-suggestion-hrefs.component.spec.ts` resolves each one against the portal's
+ * route table, so a renamed route cannot leave a link that lands nowhere.
+ *
+ * "How teams use it" has no page of its own: its points are edited on the Audiences and
+ * Phases tabs (AECI-994, `STAGE_2_5_SPEC.md` §12). The link opens Audiences.
+ */
+export const SUGGESTION_HREFS = {
+  integrations: (vendorSlug: string, productSlug: string) =>
+    `/vendor/${vendorSlug}/products/${productSlug}/integrations`,
+  integration: (vendorSlug: string, productSlug: string, integrationId: string) =>
+    `/vendor/${vendorSlug}/products/${productSlug}/integrations/${integrationId}`,
+  usefulness: (vendorSlug: string, productSlug: string) =>
+    `/vendor/${vendorSlug}/products/${productSlug}/audiences`,
+} as const;
+
 // ─── Composition (operator only) ─────────────────────────────────────────────
 
 /**
@@ -281,7 +300,7 @@ export function pairDisplayNames(
   return compare(a, b) <= 0 ? [a, b] : [b, a];
 }
 
-/** True when a cell's count would show as "fewer than 5" to a vendor (§2.4). */
+/** True when a cell counts under the floor, so a vendor sees it hidden (§2.4). */
 export function isBelowFloor(count: number): boolean {
   return count < SMALL_GROUP_FLOOR;
 }

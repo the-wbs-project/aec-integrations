@@ -36,11 +36,13 @@ import { PerformanceLive } from './performance-live';
 import { PerformanceNotes } from './performance-notes';
 import { PerformancePairsTable } from './performance-pairs-table';
 import { PerformanceProductsTable } from './performance-products-table';
+import { performanceFloorWording } from './performance-floor-wording';
 import { PerformanceScope } from './performance-scope';
 import {
   PERFORMANCE_SOURCE,
   PERFORMANCE_TODAY,
   PerformanceNoEntitlementError,
+  PerformanceSessionError,
   type PerformanceQuery,
 } from './performance-source';
 
@@ -146,10 +148,7 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
               >
             </p>
             <ul class="m-0 mt-2 list-disc ps-5">
-              <li i18n="@@performance.operator.diff1">
-                Where the vendor sees "Hidden for privacy", you see the exact count, marked "Vendor
-                sees fewer than 5" or "Vendor sees this hidden", and the table totals.
-              </li>
+              <li>{{ floor.operatorDiff }}</li>
               <li i18n="@@performance.operator.diff2">
                 You see what is inside the "Other" crawler line. The vendor sees only its count.
               </li>
@@ -256,11 +255,11 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
             role="alert"
             data-perf-failed="report"
           >
-            <p
-              class="m-0 text-t-16 font-semibold text-(--text-primary)"
-              i18n="@@performance.failedAll"
-            >
-              The report did not load. Your session may have expired.
+            <p class="m-0 text-t-16 font-semibold text-(--text-primary)">
+              <span i18n="@@performance.failedReport">The report did not load.</span>
+              @if (failedSession()) {
+                &ngsp;<span i18n="@@performance.failedSession">Your session may have expired.</span>
+              }
             </p>
             <button
               aecButton
@@ -461,6 +460,8 @@ export class PerformancePage {
 
   protected readonly idPrefix = `perf-${nextPageId++}`;
   protected readonly card = PERF_CARD;
+  /** The operator's words for hidden cells, one PENDING RULING block. */
+  protected readonly floor = performanceFloorWording();
   protected readonly skeletonTables = [0, 1];
   protected readonly skeletonRows = [0, 1, 2, 3];
 
@@ -471,6 +472,8 @@ export class PerformancePage {
   protected readonly report = signal<VendorPerformanceResponse | null>(null);
   protected readonly phase = signal<Phase>('loading');
   protected readonly noentConnector = signal(false);
+  /** The failed read was refused for the session (401 or 403), not a server failure. */
+  protected readonly failedSession = signal(false);
   protected readonly keptCrawls = signal<{ groups: readonly CrawlGroup[]; at: string } | null>(
     null,
   );
@@ -590,6 +593,7 @@ export class PerformancePage {
         this.phase.set('noent');
         return;
       }
+      this.failedSession.set(e instanceof PerformanceSessionError);
       this.phase.set('failed');
     }
   }

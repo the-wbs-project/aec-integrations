@@ -305,8 +305,12 @@ describe('classes (§2.3 rule 1)', () => {
     expect(r.totals.product_views.current).toBe(4);
     const codes = r.notes.map((n) => n.code);
     expect(codes).toContain('classification_is_heuristic');
-    // Only day C: the empty unclassified days of the window are not counted.
-    expect(r.notes.find((n) => n.code === 'days_unclassified')?.params).toEqual({ days: 1 });
+    // Only day C: the empty unclassified days of the window are not counted. The note
+    // names the days it counts against: the days with counted views (A and C), not
+    // every calendar day of the two periods (AECI-941 follow-up).
+    const unclassified = r.notes.find((n) => n.code === 'days_unclassified');
+    expect(unclassified?.params).toEqual({ days: 1, days_with_views: 2 });
+    expect(unclassified?.message).toMatch(/^1 of the 2 days with counted views /);
     expect(r.notes.find((n) => n.code === 'classification_version_seam')?.params).toEqual({
       from_version: 'tc-1',
       to_version: 'tc-2',
@@ -690,7 +694,7 @@ describe('floor modes', () => {
     // the hidden pair in vendor mode.
     expect(r.totals.product_views.current + r.totals.pair_views.current).toBe(33);
     expect(r.notes.find((n) => n.code === 'small_group_suppressed')?.message).toContain(
-      'A vendor does not see',
+      'A vendor sees the marked source and country cells as "Hidden for privacy"',
     );
   });
 

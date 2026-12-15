@@ -344,7 +344,7 @@ Do not rewrite the pair test as `NOT (hash = ? AND asn = ?)`, because that drops
 | `tables_unclassified` | The day has no classification rows, or the filter read failed. Tables show unfiltered. |
 | `collection_method_seam` | A `POST_LAUNCH_MONITORING.md` §3d row falls inside the 30-day chart window |
 | `ai_crawler_rows_absent` (data-quality, `warn`, AECI-762) | No `is_bot = 1` row with a label in `AI_CRAWLER_LABELS` in the last 3 closed UTC days, on a tier that has recorded one before. The edge has most likely started blocking AI crawlers (`waf-rate-limits.md` §3b) |
-| `days_unclassified` (`info`, AECI-940, not yet emitted) | The vendor Performance window form of `tables_unclassified`. Some of the window's days with counted views have no classification rows, so their views are not filtered by class. `params.days` is the count |
+| `days_unclassified` (`info`, AECI-940, not yet emitted) | The vendor Performance window form of `tables_unclassified`. Some of the window's days with counted views have no classification rows, so their views are not filtered by class. `params.days` is the count, and `params.days_with_views` the days with counted views it is a share of (AECI-941) |
 
 **The vendor Performance note codes (AECI-940).** The contract adds six `AdminNote` codes, with their severities in `SEVERITY` in `lib/admin-analytics.ts`. Only `days_unclassified` concerns classification. The other five are listed so the severity table and this doc agree. No reader emits any of them yet.
 
