@@ -7308,8 +7308,10 @@ ops:list-dead-links -- --env production` prints every line through the same chec
 
 What Google Search Console and Bing Webmaster Tools report for one URL on one day: impressions,
 clicks, CTR and position. `VENDOR_PERFORMANCE_SPEC.md` §3.6 is the contract. It never joins
-`metrics_daily`, which stays platform-wide (§9.3). Nothing writes it yet. The planned writers are the
-Google per-page pull (AECI-936b) and the Bing lane (AECI-938). Production only, because only
+`metrics_daily`, which stays platform-wide (§9.3). **Written by** the Google per-page pull,
+`apps/api/src/lib/search-console-pages.ts` (AECI-936, the `search-console-pages` job): one row per
+`www.` URL Google reports for a Pacific day, `engine = 'google'`, `period_days` NULL, upserted on the
+primary key. The Bing lane (AECI-938) is the planned second writer. Production only, because only
 production has the credentials (`VENDOR_PERFORMANCE_SPEC.md` §6.4).
 
 | Column | Type | Meaning |
@@ -7422,7 +7424,15 @@ no column for.
 | `fetched_at` | text | When the pull ran |
 
 Google leaves anonymized queries out of query rows, so `named_clicks` and `named_impressions` can be
-lower than the page's totals in §9.20. They are named for that reason. Four partial indexes, one per
+lower than the page's totals in §9.20. They are named for that reason.
+
+**Written by** `apps/api/src/lib/search-console-pages.ts` (AECI-936): one `page` + `query` call per
+window, windows 28 days long ending every 7 days, anchored so the first starts on 2026-07-05. The
+weekly run re-pulls the windows that end in its 14-day range. The backfill pulls a missing window
+back to 2026-07-05. A window counts as done when it has a row, or when every one of its days has a
+§9.23 row with `rows = 0`. A window whose answer was empty for another reason, such as every query
+anonymised, has no row and is asked again each week. A re-pull upserts. It does not delete a URL
+that dropped out of Google's answer. Four partial indexes, one per
 entity column on `(column, window_end)`. Same audit, erasure, retention and copy rules as §9.20.
 
 ### 9.23 `search_console_pulls` (AECI-936, migration 0158)
@@ -7430,8 +7440,18 @@ entity column on `(column, window_end)`. Same audit, erasure, retention and copy
 The pull ledger: one row per engine, host and day a pull completed. It is how a reader tells "zero
 impressions" from "never pulled", which `VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7 requires. A day with
 a ledger row and no §9.20 rows had no impressions. A day with no ledger row is a gap. The backfill
-walks back from the oldest day with a row. The planned writer puts it in the same `db.batch` as the
-day's §9.20 rows.
+pulls every day from 2026-07-05, the launch day, that has no ledger row, oldest first.
+
+**Written by** `apps/api/src/lib/search-console-pages.ts` (AECI-936), in the same commit sequence as
+the day's §9.20 rows. The rows go in multi-row upserts under the 100-parameter cap, split into
+batches of 50 statements, and **the ledger row is the last statement of the last batch**. A crash
+between batches leaves rows and no ledger row, so the day reads as a gap and is pulled again, never
+as complete with rows missing. `rows = 0` is written only for a day Google has finalised: the weekly
+run asks Google which days carry final data first, and every backfill day is at least 17 days old.
+A failed call writes no ledger row. `source` is `weekly` for the newest 14 days and `backfill`
+otherwise. `readSearchConsoleFreshness` in the same file reads the newest `fetched_at` per engine
+for the `search_console_not_connected` and `search_console_stale` notes
+(`VENDOR_PERFORMANCE_SPEC.md` §4.4).
 
 | Column | Type | Meaning |
 |---|---|---|

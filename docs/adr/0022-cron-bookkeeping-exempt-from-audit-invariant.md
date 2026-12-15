@@ -842,3 +842,7 @@ through the app, or a delete path, also fails a leg and audits in the same `db.b
 **Where it is recorded.** `STAGE_1_SPEC.md` §26.1 lists the tables. `CODE_REVIEW_EXEMPTIONS.md`
 EX-002 names the writer when AECI-936b builds one. The consolidated list in the 2026-10-29
 amendment carries them.
+
+**As built (AECI-936 PR 2).** The Google writer is `apps/api/src/lib/search-console-pages.ts`. It
+upserts `search_console_daily`, `search_console_query_windows` and `search_console_pulls`, and never
+deletes. EX-002 lists it.

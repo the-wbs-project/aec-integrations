@@ -166,6 +166,13 @@ vi.mock('./lib/search-ingest-bing', async (importActual) => {
   return { ...actual, runBingSearchIngest: vi.fn(actual.runBingSearchIngest) };
 });
 
+// AECI-936. The real per-page pull by default: with no `GSC_SA_KEY_JSON` it skips
+// before any call. Tests that need a chunk's answer stub one with `mockResolvedValueOnce`.
+vi.mock('./lib/search-console-pages', async (importActual) => {
+  const actual = await importActual<typeof import('./lib/search-console-pages')>();
+  return { ...actual, runSearchConsolePagesChunk: vi.fn(actual.runSearchConsolePagesChunk) };
+});
+
 import { fetchWafFirewallEvents } from '@aeci/shared/cloudflare-analytics';
 import { fetchD1Insights } from './lib/d1-insights';
 
@@ -203,6 +210,10 @@ import { HOME_STATS_REFRESHED_KEY, runHomeStats } from './lib/home-stats';
 import { runGscInspectChunk } from './lib/gsc-inspect-job';
 import { runGoogleSearchIngest, type GoogleSearchIngestResult } from './lib/search-ingest';
 import { runBingSearchIngest, type BingSearchIngestResult } from './lib/search-ingest-bing';
+import {
+  runSearchConsolePagesChunk,
+  type SearchConsolePagesChunkResult,
+} from './lib/search-console-pages';
 import { runReconciliationSweep } from './lib/reconciliation-sweep';
 import { normalizeJobMessage, queue, scheduled } from './scheduled';
 
@@ -2986,12 +2997,15 @@ describe('job_runs bookkeeping (§7.2)', () => {
     // AECI-1638: the 03:00 tick also starts the legal prune. With no RECONCILE_QUEUE
     // binding here it runs inline, so it writes its own row after the 400-day prune's.
     // AECI-1870: the 12:00 tick runs the day-of legal notice inline after the reminder.
+    // AECI-936: the Sunday tick runs the per-page pull inline after the search ingest.
     const expected =
       cron === RETENTION_CRON
         ? [job, 'legal-retention-prune']
         : cron === PROTEST_REMINDER_CRON
           ? [job, 'legal-first-effective-notice']
-          : [job];
+          : cron === SEARCH_INGEST_CRON
+            ? [job, 'search-console-pages']
+            : [job];
     const rows = await jobRunRows();
     expect(rows.map((r) => r.job)).toEqual(expected);
     for (const row of rows) {
@@ -3865,6 +3879,207 @@ describe('gsc_inspect: cron → queue → chained consumer (AECI-1236)', () => {
   });
 });
 
+describe('search_console_pages: weekly message → chained backfill (AECI-936)', () => {
+  const chunk = (
+    over: Partial<SearchConsolePagesChunkResult> = {},
+  ): SearchConsolePagesChunkResult => ({
+    outcome: 'ok',
+    phase: 'weekly',
+    weekly: { start: '2026-12-04', end: '2026-12-17' },
+    floor: '2026-07-05',
+    calls: 15,
+    days: { asked: 14, ledgered: 14, empty: 0, notFinal: 0, failed: 0, truncated: 0, deferred: 0 },
+    windows: { asked: 2, written: 2, empty: 0, failed: 0, truncated: 0 },
+    rows: { daily: 140, queryWindows: 20, pulls: 14 },
+    failures: [],
+    next: null,
+    ...over,
+  });
+
+  it('chains the first backfill message on the reconcile queue with a run id and cursor', async () => {
+    vi.mocked(runSearchConsolePagesChunk).mockResolvedValueOnce(
+      chunk({ next: { daysAfter: null, windowsAfter: null } }),
+    );
+    const send = vi.fn().mockResolvedValue(undefined);
+    const { batch, ack } = makeBatch('search_console_pages', 'aeci-reconcile-staging');
+
+    await queue(batch, makeEnv({ RECONCILE_QUEUE: { send } as never }), ctx);
+
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(runSearchConsolePagesChunk).toHaveBeenCalledWith(expect.anything(), {
+      phase: 'weekly',
+    });
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        job: 'search_console_pages',
+        trigger: 'cron',
+        searchConsolePages: {
+          runId: expect.any(String),
+          chunk: 1,
+          daysAfter: null,
+          windowsAfter: null,
+        },
+      }),
+    );
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-console-pages', outcome: 'ok' });
+    expect(row?.detail).toMatchObject({
+      job: 'search-console-pages',
+      chunk: 0,
+      next: { daysAfter: null, windowsAfter: null },
+    });
+    expect(batchedPoints()).toContainEqual(
+      expect.objectContaining({
+        metric: 'aeci.search_console_pages.run',
+        tags: ['trigger:cron', 'engine:google', 'phase:weekly', 'outcome:ok'],
+      }),
+    );
+    expect(batchedPoints()).toContainEqual(
+      expect.objectContaining({
+        metric: 'aeci.search_console_pages.rows',
+        value: 140,
+        tags: ['table:search_console_daily'],
+      }),
+    );
+  });
+
+  it('runs a chained message as a backfill chunk from its cursor', async () => {
+    vi.mocked(runSearchConsolePagesChunk).mockResolvedValueOnce(
+      chunk({ phase: 'backfill', next: null }),
+    );
+    const { batch } = makeBatchFromBody(
+      {
+        job: 'search_console_pages',
+        trigger: 'cron',
+        enqueuedAt: 'x',
+        searchConsolePages: {
+          runId: 'run-1',
+          chunk: 3,
+          daysAfter: '2026-08-01',
+          windowsAfter: '2026-08-22',
+        },
+      },
+      'aeci-reconcile-staging',
+    );
+    const send = vi.fn();
+    await queue(batch, makeEnv({ RECONCILE_QUEUE: { send } as never }), ctx);
+
+    expect(runSearchConsolePagesChunk).toHaveBeenCalledWith(expect.anything(), {
+      phase: 'backfill',
+      cursor: { daysAfter: '2026-08-01', windowsAfter: '2026-08-22' },
+    });
+    expect(send).not.toHaveBeenCalled();
+    const [row] = await jobRunRows();
+    expect(row?.detail).toMatchObject({ runId: 'run-1', chunk: 3, next: null });
+  });
+
+  it('records failed and logs chain_enqueue_failed when the next chunk cannot be enqueued', async () => {
+    vi.mocked(runSearchConsolePagesChunk).mockResolvedValueOnce(
+      chunk({ next: { daysAfter: null, windowsAfter: null } }),
+    );
+    const send = vi.fn().mockRejectedValue(new Error('queue down'));
+    const { batch, ack } = makeBatch('search_console_pages', 'aeci-reconcile-staging');
+
+    await queue(batch, makeEnv({ RECONCILE_QUEUE: { send } as never }), ctx);
+
+    expect(ack).toHaveBeenCalledTimes(1);
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-console-pages', outcome: 'failed' });
+    expect(row?.detail).toMatchObject({
+      reason: 'chain_enqueue_failed',
+      chainEnqueueFailed: true,
+      next: null,
+    });
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        level: 'error',
+        message: 'aeci.search_console_pages.chain_enqueue_failed',
+      }),
+    );
+    expect(batchedPoints()).toContainEqual(
+      expect.objectContaining({
+        metric: 'aeci.search_console_pages.run',
+        tags: ['trigger:cron', 'engine:google', 'phase:weekly', 'outcome:failed'],
+      }),
+    );
+  });
+
+  it('runs chunks inline with no queue bound, up to the inline cap', async () => {
+    vi.mocked(runSearchConsolePagesChunk).mockResolvedValue(
+      chunk({ next: { daysAfter: '2026-08-01', windowsAfter: null } }),
+    );
+    await scheduled(cronController(SEARCH_INGEST_CRON), makeEnv(), ctx);
+
+    expect(runSearchConsolePagesChunk).toHaveBeenCalledTimes(3);
+    const rows = await jobRunRows();
+    const pages = rows.find((r) => r.job === 'search-console-pages');
+    expect(pages).toMatchObject({ outcome: 'ok' });
+    expect((pages?.detail as { results: unknown[]; next: unknown }).results).toHaveLength(3);
+    expect((pages?.detail as { next: unknown }).next).toBeNull();
+    vi.mocked(runSearchConsolePagesChunk).mockReset();
+  });
+
+  it('records a partial chunk as ok with a partial heartbeat', async () => {
+    vi.mocked(runSearchConsolePagesChunk).mockResolvedValueOnce(
+      chunk({
+        outcome: 'partial',
+        failures: [{ kind: 'day', key: '2026-12-08', outcome: 'transient', message: 'http_503' }],
+      }),
+    );
+    const { batch } = makeBatch('search_console_pages', 'aeci-reconcile-staging');
+    await queue(batch, makeEnv({ RECONCILE_QUEUE: { send: vi.fn() } as never }), ctx);
+
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ outcome: 'ok' });
+    expect(logToPosthog).toHaveBeenCalledWith(
+      ctx,
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        level: 'warn',
+        message: 'aeci.search_console_pages.partial',
+        reason: 'day:2026-12-08=transient',
+      }),
+    );
+  });
+
+  it('skips with no key and records the reason', async () => {
+    const { batch } = makeBatch('search_console_pages', 'aeci-reconcile-staging');
+    await queue(batch, makeEnv({ RECONCILE_QUEUE: { send: vi.fn() } as never }), ctx);
+
+    const [row] = await jobRunRows();
+    expect(row).toMatchObject({ job: 'search-console-pages', outcome: 'skipped' });
+    expect(row?.detail).toMatchObject({ reason: 'no_creds' });
+  });
+
+  it('heartbeats failed and rethrows a D1 error so the queue retries', async () => {
+    vi.mocked(runSearchConsolePagesChunk).mockRejectedValueOnce(new Error('D1_ERROR'));
+    const { batch, retry } = makeBatch('search_console_pages', 'aeci-reconcile-staging');
+    await queue(batch, makeEnv({ RECONCILE_QUEUE: { send: vi.fn() } as never }), ctx);
+
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(batchedPoints()).toContainEqual(
+      expect.objectContaining({
+        metric: 'aeci.search_console_pages.run',
+        tags: ['trigger:cron', 'engine:google', 'phase:weekly', 'outcome:failed'],
+      }),
+    );
+  });
+
+  it('keeps the cursor through normalizeJobMessage', () => {
+    const cursor = { runId: 'r', chunk: 2, daysAfter: '2026-08-01', windowsAfter: null };
+    expect(
+      normalizeJobMessage(
+        { job: 'search_console_pages', searchConsolePages: cursor },
+        '2026-06-12T07:00:00.000Z',
+      ),
+    ).toMatchObject({ searchConsolePages: cursor });
+  });
+});
+
 describe('search_ingest: cron → reconcile queue → consumer (AECI-820)', () => {
   const googleResult = (
     over: Partial<GoogleSearchIngestResult> = {},
@@ -3884,17 +4099,38 @@ describe('search_ingest: cron → reconcile queue → consumer (AECI-820)', () =
     ...over,
   });
 
-  it('enqueues onto RECONCILE_QUEUE and does not run inline', async () => {
+  it('enqueues onto RECONCILE_QUEUE beside the per-page pull, in one sendBatch, and does not run inline', async () => {
     const send = vi.fn().mockResolvedValue(undefined);
+    const sendBatch = vi.fn().mockResolvedValue(undefined);
     await scheduled(
       cronController(SEARCH_INGEST_CRON),
-      makeEnv({ RECONCILE_QUEUE: { send } as never }),
+      makeEnv({ RECONCILE_QUEUE: { send, sendBatch } as never }),
       ctx,
     );
-    expect(send).toHaveBeenCalledWith(
-      expect.objectContaining({ job: 'search_ingest', trigger: 'cron' }),
-    );
+    expect(sendBatch).toHaveBeenCalledTimes(1);
+    expect(sendBatch.mock.calls[0]![0]).toEqual([
+      { body: expect.objectContaining({ job: 'search_ingest', trigger: 'cron' }) },
+      { body: expect.objectContaining({ job: 'search_console_pages', trigger: 'cron' }) },
+    ]);
+    expect(send).not.toHaveBeenCalled();
     expect(runGoogleSearchIngest).not.toHaveBeenCalled();
+    expect(runSearchConsolePagesChunk).not.toHaveBeenCalled();
+  });
+
+  it('logs both enqueue failures and runs both jobs inline when the sendBatch fails', async () => {
+    const sendBatch = vi.fn().mockRejectedValue(new Error('queue down'));
+    await scheduled(
+      cronController(SEARCH_INGEST_CRON),
+      makeEnv({ RECONCILE_QUEUE: { send: vi.fn(), sendBatch } as never }),
+      ctx,
+    );
+    const messages = vi.mocked(logToPosthog).mock.calls.map((c) => c[3].message);
+    expect(messages).toContain('aeci.search_ingest.enqueue_failed');
+    expect(messages).toContain('aeci.search_console_pages.enqueue_failed');
+    expect((await jobRunRows()).map((r) => r.job)).toEqual([
+      'search-ingest',
+      'search-console-pages',
+    ]);
   });
 
   it('records the Google lane in one job_runs row and emits the heartbeat', async () => {

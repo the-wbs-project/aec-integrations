@@ -2656,6 +2656,51 @@ the Google figures. The Bing clicks and impressions include every vertical, Chat
 `network_error`, never the runtime's text. If you ever see `apikey=` in either, or in a Cloudflare
 trace, treat the key as leaked: delete it in BWT and rotate it (`docs/environments.md`).
 
+## Search console pages partial or failed
+
+**Signal:** `aeci.search_console_pages.run{outcome:partial}` or `{outcome:failed}` for the
+`search-console-pages` job (AECI-936). It has no trigger of its own. The Sunday 22:00 UTC
+`search-ingest` tick enqueues it beside that job, in one `sendBatch`. `outcome:failed` also sends
+the `cron-job-failed-alert` email. Each point is tagged `phase:weekly` or `phase:backfill`.
+
+**What the job does.** It reads Google's Search Analytics per page, one call per day, with the same
+service account as `search-ingest`. It writes `search_console_daily`, the ledger
+`search_console_pulls` and `search_console_query_windows` (`DATABASE_SCHEMA.md` §9.20 to §9.23).
+The weekly message re-pulls the newest 14 complete days. If any older day since 2026-07-05 has no
+ledger row, it chains backfill messages on the reconcile queue, 28 days each. Every message writes
+its own `job_runs` row. A run's rows share `detail.runId`, and `detail.chunk` counts the messages.
+
+**`outcome:partial`: usually do nothing.** A call failed and the day or window it asked for was not
+written. A day that was not written has no ledger row, so it reads as a gap and the next Sunday's
+run pulls it again. Read `detail.results[].failures`:
+
+| Failure | What it means | What to do |
+|---|---|---|
+| `quota` (`reason: quota`) | Google answered 429. The message stopped starting calls and the chain ended | Nothing. The next Sunday resumes from the ledger |
+| `transient` | A 5xx, a dropped connection or a timeout, after the retries | Nothing, unless it repeats on two Sundays running |
+| `rejected` | Another 4xx. The request shape is wrong | File an issue with the `job_runs` row. Google may have changed the API |
+| `token` `transient` (`reason: token_transient`) | Google's token endpoint failed after the retries. Nothing was written and the chain did not start | Nothing, unless it repeats |
+| `final_days` | The call that tells which weekly days are final failed. Empty weekly days were not written, so they stay gaps | Nothing. They are pulled again next week, and by the backfill after that |
+
+**`outcome:failed`: check the cause in `detail.reason`.**
+
+- `token_http_4xx` or `google_refused_credential`: Google refused the key. `search-ingest` and
+  `gsc-inspect` use the same key and fail the same way. Follow steps 1 to 3 of "gsc-inspect halted
+  on quota or failed" above.
+- `chain_enqueue_failed`: the next backfill message could not be sent
+  (`aeci.search_console_pages.chain_enqueue_failed`). Nothing is lost. The ledger holds the place,
+  and the next Sunday's run resumes from it. If it repeats, check the reconcile queue in the
+  Cloudflare dashboard.
+- A D1 error (`aeci.search_console_pages.crashed`). The queue retries the message. Every write is an
+  upsert, and a day's ledger row commits after all its rows, so a retry is safe.
+
+**`aeci.search_console_pages.chain_capped`** (warn). A run sent 30 backfill messages and stopped.
+Sixteen months of history is 18 messages, so this means the chain is not converging. Read the
+run's `job_runs` rows for a day that fails in every chunk, and file an issue.
+
+**`outcome:skipped` is the correct state outside production.** It needs `GSC_SA_KEY_JSON`,
+`INDEXNOW_KEY` and `PUBLIC_SITE_URL`, the same signal as `search-ingest`.
+
 ## Backfill traffic classifications
 
 Not an alert. Use this to classify past `page_views` days at the current classifier version

@@ -5141,8 +5141,9 @@ export const searchConsoleQueryWindows = sqliteTable(
  * The pull ledger: one row per engine, host and day that a pull completed. It is how
  * a reader tells "zero impressions" (a ledger row, no daily rows) from "never pulled"
  * (no ledger row), as `VENDOR_PERFORMANCE_SPEC.md` §2.3 rule 7 requires. The backfill
- * walks back from the oldest day with a row. Written in the same batch as the day's
- * {@link searchConsoleDaily} rows.
+ * pulls every day since launch that has no row. Written after the day's
+ * {@link searchConsoleDaily} rows, as the last statement of the day's last batch
+ * (`lib/search-console-pages.ts`).
  */
 export const searchConsolePulls = sqliteTable(
   'search_console_pulls',
