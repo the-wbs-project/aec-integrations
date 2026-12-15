@@ -11,10 +11,11 @@ One file. The URL picks what it shows:
   &strip=0             hides the wireframe control strip (the screenshots use it)
 
 The page body is built ONCE per state by body(). JavaScript moves that one body into the
-chosen host's slot, so the two hosts cannot differ in anything but their frame. The one
-ruled difference (Chris, 2026-12-10) is the small-group cells: the admin host shows the
-exact count with a marker, the vendor host shows "fewer than 5". Both spellings are in
-the body; CSS shows the one for the host.
+chosen host's slot, so the two hosts cannot differ in anything but their frame. The ruled
+differences (Chris, 2026-12-10 and 2026-12-15): the admin host shows exact counts in the
+small-group cells with a marker, totals on the source and country tables, the "What is in
+Other" crawler table, and suggestions as plain text. Both versions are in the body; CSS
+shows the one for the host (.v-only, .a-only, .a-only-b, .a-only-r, .oponly).
 
 The vendor is the portal's preview fixture, Summit BIM (apps/web/src/app/vendor/
 vendor-fixtures.ts). The counterpart products are real catalog products (Procore,
@@ -154,7 +155,14 @@ ADMIN_FRAME = f"""<div class="host host-admin">
     <nav class="vtabs" aria-label="Vendor sections"><ul>{tab_lis(ADMIN_TABS, "Insights")}</ul></nav>
     <section class="opnote" aria-label="About this tab">
       {ico("eye")}
-      <p><strong>This is the Performance page {COMPANY} will see</strong> at /vendor/{SLUG}/performance, built from the same data. One difference: where the vendor sees "fewer than 5", you see the exact count, marked "Vendor sees fewer than 5".</p>
+      <div>
+        <p><strong>This is the Performance page {COMPANY} will see</strong> at /vendor/{SLUG}/performance, built from the same data. Three things differ here:</p>
+        <ul class="opdiff">
+          <li>Where the vendor sees "fewer than 5", you see the exact count, marked "Vendor sees fewer than 5".</li>
+          <li>You see what is inside the "Other" crawler line. The vendor sees only its count.</li>
+          <li>Suggestions under "Worth a look" are plain text here. The vendor gets them as links.</li>
+        </ul>
+      </div>
     </section>
     <div class="slot" data-slot="admin"></div>
   </div>
@@ -221,17 +229,44 @@ PAIRS = [
     ("Summit Field Issues", "Autodesk Construction Cloud", "Native integration", 0, 1, 14, 1, 0, 0, 0),
 ]
 
+ASSIST_NOTE = "Each one means a person asked an AI assistant a question and the assistant opened your page to answer it."
+OTHER_WHO = "Every crawler we do not name"
+
+# The crawler lists are deliberate (Chris, 2026-12-15). Search indexing names Google and Bing
+# only. The three AI groups are PROPOSED, not ruled. There is no preview or social group:
+# LinkedInBot, Slackbot and the like fold into Other, with AhrefsBot and SemrushBot.
+# In production, Other is about four fifths of all automated requests over 30 days.
 CRAWLS = [
-    # purpose, count, crawlers, note
-    ("Search indexing", 268, "Googlebot 141, Bingbot 97, others 30", ""),
-    ("AI training", 96, "GPTBot 51, ClaudeBot 28, CCBot 17", ""),
-    ("On-demand assistant fetch", 7, "ChatGPT-User 4, Claude-User 2, Perplexity-User 1",
-     "Each one means a person asked an AI assistant a question and the assistant opened your page to answer it."),
-    ("Preview and social", 23, "LinkedInBot 14, Slackbot 9", ""),
-    ("Other", 18, "11 crawlers, none above 5", ""),
+    # purpose, count, crawlers, note.  The last row is always Other.
+    ("Search indexing", 59, "Googlebot 38, Bingbot 21", ""),
+    ("AI search indexing", 11, "OAI-SearchBot 6, Claude-SearchBot 3, PerplexityBot 2", ""),
+    ("AI training", 14, "GPTBot (OpenAI) 9, ClaudeBot (Anthropic) 5", ""),
+    ("On-demand assistant fetch", 7, "ChatGPT-User 4, Claude-User 2, Perplexity-User 1", ASSIST_NOTE),
+    ("Other", 321, OTHER_WHO, ""),
 ]
-CRAWLS_BY_NAME = [("Googlebot", 141), ("Bingbot", 97), ("GPTBot", 51), ("ClaudeBot", 28), ("CCBot", 17),
-                  ("LinkedInBot", 14), ("Slackbot", 9), ("Claude-User (Anthropic)", 2), ("Others, purpose not recorded", 53)]
+CRAWLS_BY_NAME = [("Googlebot", 38), ("Bingbot", 21), ("GPTBot (OpenAI)", 9), ("OAI-SearchBot", 6), ("ClaudeBot (Anthropic)", 5),
+                  ("ChatGPT-User", 4), ("Claude-SearchBot", 3), ("Claude-User", 2), ("PerplexityBot", 2), ("Perplexity-User", 1),
+                  ("Other", 321)]
+
+# Admin only: what is inside Other. Vendors never see this table.
+OTHER_PARTS = [
+    # name, what it is, count
+    ("Unnamed bots", "Automated clients that send no recognisable name", 112),
+    ("Datacenter traffic, Amazon Web Services", "No crawler name. Judged automated by its network", 41),
+    ("Datacenter traffic, Google Cloud", "No crawler name. Judged automated by its network", 22),
+    ("Datacenter traffic, Microsoft Azure", "No crawler name. Judged automated by its network", 14),
+    ("Datacenter traffic, other networks", "No crawler name. Judged automated by its network", 19),
+    ("PetalBot", "Huawei Petal search", 24),
+    ("Amazonbot", "Amazon", 19),
+    ("SEO tools", "AhrefsBot, SemrushBot and others", 15),
+    ("YandexBot", "Yandex search", 13),
+    ("Meta", "meta-externalagent, facebookexternalhit", 12),
+    ("Baiduspider", "Baidu search", 9),
+    ("Bytespider", "ByteDance", 8),
+    ("Link previews", "LinkedInBot, Slackbot and others", 7),
+    ("CCBot", "Common Crawl", 6),
+]
+assert sum(c for _, _, c in OTHER_PARTS) == CRAWLS[-1][1]
 
 SOURCES = [("Google", 27), ("Direct or not recorded", 18), ("Bing", 7), ("linkedin.com", 4), ("chatgpt.com", 3), ("procore.com", 2)]
 COUNTRIES = [("United States", 38), ("Canada", 9), ("United Kingdom", 6), ("Australia", 4), ("Germany", 2), ("Not recorded", 2)]
@@ -263,7 +298,7 @@ def change_text(cur, prev, compare=True):
         return "Same as before"
     word = "more" if diff > 0 else "fewer"
     glyph = "up" if diff > 0 else "dn"
-    return f'{ico(glyph, "xs")}<span>{abs(diff)} {word}</span>'
+    return f'{ico(glyph, "xs")}<span>{n(abs(diff))} {word}</span>'
 
 
 def frm(pv, compare=True):
@@ -307,7 +342,46 @@ def skel(h=16, w="100%", cls=""):
     return f'<span class="sk {cls}" style="height:{h}px;width:{w}" aria-hidden="true"></span>'
 
 
+# The small-numbers threshold is not ruled yet. 20 is a placeholder, marked as one.
+PH20 = '<span class="wfph">20<span class="wfph-t">placeholder, not ruled</span></span>'
+
 # ------------------------------------------------------------------ section 1: period and scope
+
+
+ACT = ' class="act"'
+
+
+def picker(p, o, product):
+    """The product filter. Ten products or fewer: a plain select. More: a searchable
+    picker (combobox), ruled 2026-12-15. The open variant lists matches for what was typed."""
+    mode = o.get("picker")
+    if not mode:
+        return f"""<div class="tgroup">
+      <label class="lbl" for="{p}-prod">Product</label>
+      <button class="field select" id="{p}-prod" type="button" aria-haspopup="listbox" aria-expanded="false"><span>{e(product)}</span>{ico("chev", "s")}</button>
+    </div>"""
+    count = o.get("product_count", 100)
+    is_open = mode == "open"
+    typed = "fie" if is_open else ""
+    pop = ""
+    if is_open:
+        opts = [("All products", "")] + [(nm, f"{v:,} views") for nm, v in o.get("picker_matches", [])]
+        lis = "".join(
+            f'<li role="option" id="{p}-po{i}" aria-selected="{"true" if i == 0 else "false"}"{ACT if i == 1 else ""}><span>{e(nm)}</span><span class="pv">{e(meta)}</span></li>'
+            for i, (nm, meta) in enumerate(opts))
+        pop = f"""<div class="pop" role="presentation">
+        <ul role="listbox" id="{p}-plist" aria-label="Products">{lis}</ul>
+        <p class="pop-foot">{len(opts) - 1} of {count} products match "{typed}"</p>
+      </div>"""
+    return f"""<div class="tgroup pick">
+      <label class="lbl" for="{p}-prod">Product</label>
+      <div class="combo">
+        {ico("search", "s sg")}
+        <input class="field" id="{p}-prod" type="text" role="combobox" aria-autocomplete="list" aria-expanded="{"true" if is_open else "false"}" aria-controls="{p}-plist"{f' aria-activedescendant="{p}-po1"' if is_open else ""} placeholder="All {count} products. Type to search" value="{typed}">
+        {ico("chev", "s cv")}
+        {pop}
+      </div>
+    </div>"""
 
 
 def s1(p, o):
@@ -343,7 +417,7 @@ def s1(p, o):
         dl = "".join(f"<div><dt>{e(k)}</dt><dd>{e(v)}</dd></div>" for k, v in facts)
     narrowed = ""
     if product != "All products":
-        narrowed = f'<p class="narrowed">{ico("check", "s")}<span>The whole page now shows <strong>{e(product)}</strong> only.</span> <button class="link" type="button">Show all products</button></p>'
+        narrowed = f'<p class="narrowed">{ico("check", "s")}<span>The page now shows <strong>{e(product)}</strong> only. Company profile views belong to no product, so they show as not applicable.</span> <button class="link" type="button">Show all products</button></p>'
     return f"""<section class="s1" aria-labelledby="{p}-s1-h">
   {H(3, "Period and products", "sr", f"{p}-s1-h")}
   <div class="toolbar">
@@ -352,10 +426,7 @@ def s1(p, o):
       <div class="seg" role="group">{segs}</div>
     </fieldset>
     {custom}
-    <div class="tgroup">
-      <label class="lbl" for="{p}-prod">Product</label>
-      <button class="field select" id="{p}-prod" type="button" aria-haspopup="listbox" aria-expanded="false"><span>{e(product)}</span>{ico("chev", "s")}</button>
-    </div>
+    {picker(p, o, product)}
   </div>
   {narrowed}
   <dl class="facts">{dl}</dl>
@@ -378,6 +449,11 @@ def metric(label, cur, prev, unit_note="", compare=True, small=False, zero_words
     return f'<div class="metric" {mid}><p class="mlabel">{label}</p>{fig}{sup}{note}</div>'
 
 
+def na_metric(label):
+    return (f'<div class="metric na"><p class="mlabel">{label}</p><p class="fig zero">Not applicable</p>'
+            f'<p class="mnote">Your company profile is not a product page. Show all products to see this count.</p></div>')
+
+
 def s2(p, o):
     t = o.get("totals", TOTALS)
     cmp_ = o.get("compare", True)
@@ -396,7 +472,7 @@ def s2(p, o):
   <section class="card pcard grp g-views" aria-labelledby="{p}-g1">
     {H(4, "People viewing your pages", "gh", f"{p}-g1")}
     <div class="mrow3">
-      {metric("Company profile views", *t["profile"], compare=cmp_, zero_words=zw, nc=nc)}
+      {na_metric("Company profile views") if o.get("product") else metric("Company profile views", *t["profile"], compare=cmp_, zero_words=zw, nc=nc)}
       {metric("Product page views", *t["product"], compare=cmp_, zero_words=zw, nc=nc)}
       {metric("Integration page views", *t["pair"], compare=cmp_, zero_words=zw, nc=nc)}
     </div>
@@ -482,9 +558,14 @@ def chart(p, cur, prev, labels, o):
 def s3(p, o):
     metrics = ["Company profile views", "Product page views", "Integration page views", "Outbound clicks to you"]
     sel = o.get("metric", "Product page views")
-    segs = "".join(
-        f'<button type="button" aria-pressed="{"true" if x == sel else "false"}">{ico("check", "s tick")}{e(x)}</button>'
-        for x in metrics)
+
+    def seg_b(x):
+        if o.get("product") and x == "Company profile views":
+            return f'<button type="button" aria-pressed="false" aria-disabled="true" aria-describedby="{p}-na-d">{e(x)}</button>'
+        return f'<button type="button" aria-pressed="{"true" if x == sel else "false"}">{ico("check", "s tick")}{e(x)}</button>'
+    segs = "".join(seg_b(x) for x in metrics)
+    if o.get("product"):
+        segs += f'<span class="sr" id="{p}-na-d">Not applicable while one product is picked.</span>'
     if o.get("loading"):
         body = f'<div class="chart-sk">{skel(240, "100%")}</div>'
         return f"""<section class="sec" aria-labelledby="{p}-s3-h">{H(3, "Activity over time", "sh", f"{p}-s3-h")}
@@ -556,7 +637,10 @@ def s4(p, o):
     sel = o.get("product")
     cmp_ = o.get("compare", True)
     rows = []
-    for name, v, pv, pr, ppr, c, pc in o.get("products", PRODUCTS):
+    allp = o.get("products", PRODUCTS)
+    big = len(allp) > LIST_CAP
+    shown_rows, tail = paged(allp, o.get("shown", LIST_CAP), lambda r: r[1], 5, "product", "products", "no views")
+    for name, v, pv, pr, ppr, c, pc in shown_rows:
         selected = name == sel
         rows.append(f"""<tr{' class="sel"' if selected else ""}>
   <th scope="row"><button class="rowpick" type="button" aria-pressed="{"true" if selected else "false"}">{e(name)}</button>{'<span class="sub">Showing only this product</span>' if selected else ""}</th>
@@ -567,13 +651,50 @@ def s4(p, o):
 <table class="ct stk" style="min-width:44rem">
   <caption id="{p}-pt-cap" class="sr">Products, with views, integration page views and outbound clicks in this period</caption>
   <thead><tr>{sort_th("Product", num=False)}{sort_th("Views", True)}{sort_th("Integration page views")}{sort_th("Outbound clicks to you")}<th scope="col">Change in views</th></tr></thead>
-  <tbody>{"".join(rows)}</tbody>
+  <tbody>{"".join(rows)}{tail}</tbody>
 </table></div>
-<p class="tfoot">Select a product to narrow the whole page to it. An integration page counts once for each of your products on it, so this column adds up to more than your total.</p>"""
+<p class="tfoot">Select a product to narrow the whole page to it. An integration page counts once for each of your products on it, so this column adds up to more than your total.{f" Totals, the chart and the CSV always cover all {len(allp)} products." if big else ""}</p>"""
+    tools = tbl_search(p, "ps", f"Search {len(allp)} products") if big else ""
     return f"""<section class="sec" aria-labelledby="{p}-s4-h">
-  {H(3, "Products", "sh", f"{p}-s4-h")}
-  {panel(table)}
+  {H(3, "Products" + count_tag(len(shown_rows), len(allp)) if big else "Products", "sh", f"{p}-s4-h")}
+  {panel(tools + table)}
 </section>"""
+
+
+LIST_CAP = 10
+MORE_STEP = 25
+
+
+def count_tag(shown, total):
+    return f'<span class="sr">,</span> <span class="hcount">{min(shown, total)} of {total:,}</span>'
+
+
+def tbl_search(p, key, placeholder):
+    return f"""<div class="tsearch" role="search">
+  <label class="sr" for="{p}-{key}">{e(placeholder)}</label>
+  {ico("search", "s")}
+  <input class="field" id="{p}-{key}" type="search" placeholder="{e(placeholder)}">
+</div>"""
+
+
+def paged(rows, shown, views, cols, one, many, none_words):
+    """Ruled 2026-12-15. Ten rows or fewer: every row, no controls. More: the top rows by
+    the active sort, then "Show 25 more", then one folded line for the rows with no views."""
+    if len(rows) <= LIST_CAP:
+        return rows, ""
+    active = [r for r in rows if views(r) > 0]
+    idle = len(rows) - len(active)
+    out = active[:shown]
+    left = len(active) - len(out)
+    tail = ""
+    if left:
+        step = min(MORE_STEP, left)
+        tail += (f'<tr class="tmore"><td colspan="{cols}"><button class="btn btn-secondary btn-compact" type="button">Show {step} more</button>'
+                 f'<span class="muted">{left:,} more {many if left != 1 else one} with views</span></td></tr>')
+    if idle:
+        tail += (f'<tr class="tfold"><td colspan="{cols}"><span><span class="num">{idle:,}</span> {many if idle != 1 else one} had {none_words} in this period.</span>'
+                 f'<button class="link" type="button" aria-expanded="false">Show them</button></td></tr>')
+    return out, tail
 
 
 # ------------------------------------------------------------------ section 5: integrations
@@ -589,8 +710,12 @@ def s5(p, o):
     sel = o.get("product")
     if sel:
         pairs = [x for x in pairs if sel in (x[0], x[1])]
+    big = len(pairs) > LIST_CAP
+    shown_rows, tail = paged(pairs, o.get("shown", LIST_CAP), lambda r: r[3], 7, "integration", "integrations", "no views by people")
+    if tail and "tfold" in tail:
+        tail = tail.replace(" in this period.</span>", " in this period. Their crawls still count in the totals.</span>")
     rows = []
-    for i, (a, b, kind, v, pv, cr, af, to_you, shared, elsewhere) in enumerate(pairs):
+    for i, (a, b, kind, v, pv, cr, af, to_you, shared, elsewhere) in enumerate(shown_rows):
         is_open = opened == i
         rid = f"{p}-pr{i}"
         clicks = to_you + elsewhere + shared
@@ -626,14 +751,15 @@ def s5(p, o):
 <table class="ct stk" style="min-width:54rem">
   <caption id="{p}-it-cap" class="sr">Integration pages that name one of your products, with views, crawls, assistant fetches and outbound clicks</caption>
   <thead><tr><th scope="col" class="disc"><span class="sr">Details</span></th>{sort_th("Integration", num=False)}{sort_th("Views", True)}{sort_th("Crawls")}{sort_th("Assistant fetches")}{sort_th("Outbound clicks")}<th scope="col">Change in views</th></tr></thead>
-  <tbody>{"".join(rows)}</tbody>
+  <tbody>{"".join(rows)}{tail}</tbody>
 </table></div>
 {empty_note}
-<p class="tfoot">Both page orientations count as one integration. Open a row to see where its outbound clicks went.</p>"""
+<p class="tfoot">Both page orientations count as one integration. Open a row to see where its outbound clicks went.{f" Totals, the chart and the CSV always cover all {len(pairs):,} integrations." if big else ""}</p>"""
+    tools = tbl_search(p, "is", f"Search {len(pairs):,} integrations") if big else ""
     return f"""<section class="sec" aria-labelledby="{p}-s5-h">
-  {H(3, "Integrations", "sh", f"{p}-s5-h")}
+  {H(3, "Integrations" + count_tag(len(shown_rows), len(pairs)) if big else "Integrations", "sh", f"{p}-s5-h")}
   <p class="sdesc">Every integration page that names one of your products. Buyers often meet you here first, so it carries the same weight as your product pages.</p>
-  {panel(table)}
+  {panel(tools + table)}
 </section>"""
 
 
@@ -654,39 +780,94 @@ def crawl_block(p, o):
 <tbody>{"".join(f'<tr><th scope="row">{e(pu)}</th><td class="num">{n(c - 6 if c > 10 else c)}</td></tr>' for pu, c, _, _ in CRAWLS)}</tbody></table></div></div>
 </div>"""
     if o.get("no_purpose"):
-        mx = max(c for _, c in CRAWLS_BY_NAME)
-        rows = "".join(f'<tr><th scope="row">{e(nm)}</th><td class="barc">{meter(c, mx)}</td><td class="num">{n(c)}</td></tr>' for nm, c in CRAWLS_BY_NAME)
+        named = CRAWLS_BY_NAME[:-1]
+        other = CRAWLS_BY_NAME[-1][1]
+        mx = max(c for _, c in named)
+        rows = "".join(f'<tr><th scope="row">{e(nm)}</th><td class="barc">{meter(c, mx)}</td><td class="num">{n(c)}</td></tr>' for nm, c in named)
+        rows += other_row(other, sum(c for _, c in CRAWLS_BY_NAME), 3, with_who=False)
         return f"""<div class="sub-block">{H(4, "Crawls by crawler", "bh", f"{p}-cr-h")}
 <p class="disc-box">{CRAWL_DISCLAIMER}</p>
-<p class="inline-note">{ico("alert", "s")}<span><strong>Purpose not available yet.</strong> We cannot yet tell search indexing from AI training or assistant fetches for most crawlers, so this lists them by name. Only Claude-User is recorded as an assistant fetch today.</span></p>
+<p class="inline-note">{ico("alert", "s")}<span><strong>Purpose not available yet.</strong> We cannot yet tell search indexing from AI training or assistant fetches, so this lists the crawlers we name, one by one. Everything else is one "Other" line.</span></p>
+{share_strip(p, sum(c for _, c in named), other)}
 <div class="tw" role="region" aria-labelledby="{p}-cr-cap" tabindex="0"><table class="ct" style="min-width:30rem"><caption id="{p}-cr-cap" class="sr">Crawls by crawler name</caption>
-<thead><tr><th scope="col">Crawler</th><th scope="col"><span class="sr">Share</span></th><th scope="col" class="num">Crawls</th></tr></thead><tbody>{rows}</tbody></table></div>
+<thead><tr><th scope="col">Crawler</th><th scope="col" class="barc"><span class="sr">Share</span></th><th scope="col" class="num">Crawls</th></tr></thead><tbody>{rows}</tbody></table></div>
+{other_parts(p, other)}
 </div>"""
     crawls = o.get("crawls", CRAWLS)
-    mx = max([c for _, c, _, _ in crawls] + [1])
+    named, other = crawls[:-1], crawls[-1][1]
+    mx = max([c for _, c, _, _ in named] + [1])
+    total = sum(c for _, c, _, _ in crawls)
     rows = []
-    for pu, c, who, note in crawls:
+    for pu, c, who, note in named:
         extra = f'<span class="sub">{e(note)}</span>' if note else ""
         cls = ' class="hl"' if note else ""
         rows.append(f'<tr{cls}><th scope="row">{e(pu)}{extra}<span class="sub who-n">{e(who)}</span></th><td class="who">{e(who)}</td><td class="barc">{meter(c, mx)}</td><td class="num">{n(c)}</td></tr>')
+    rows.append(other_row(other, total, 4))
     return f"""<div class="sub-block">{H(4, "Crawls by purpose", "bh", f"{p}-cr-h")}
 <p class="disc-box">{CRAWL_DISCLAIMER}</p>
+{share_strip(p, total - other, other)}
 <div class="tw" role="region" aria-labelledby="{p}-cr-cap" tabindex="0"><table class="ct crt"><caption id="{p}-cr-cap" class="sr">Crawls by purpose</caption>
 <thead><tr><th scope="col">Purpose</th><th scope="col" class="who">Crawlers</th><th scope="col" class="barc"><span class="sr">Share</span></th><th scope="col" class="num">Crawls</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>
-<p class="tfoot">AI crawler history starts Sep 9, 2026.</p>
+<p class="tfoot">The bars compare the named groups with each other. Other is left out of the bars so it does not flatten them. Its count is exact. AI crawler history starts Sep 9, 2026.</p>
+{other_parts(p, other)}
+</div>"""
+
+
+def share_strip(p, named, other):
+    """Named crawlers against Other, as one honest part-to-whole bar. Other is the larger
+    part in production, so it is shown at its true size here, once, and never hidden."""
+    total = named + other
+    if total == 0:
+        return ""
+    pn = 100 * named / total
+    po = 100 - pn
+    share = round(po / 10) * 10
+    words = {80: "about four in five", 70: "about seven in ten", 90: "about nine in ten", 60: "about three in five", 50: "about half"}.get(share, f"about {share}%")
+    return f"""<div class="share">
+  <p class="share-t"><span class="num">{n(named)}</span> of <span class="num">{n(total)}</span> crawls came from crawlers we name. The rest, {words}, came from the many we do not, and sit in "Other".</p>
+  <div class="share-bar" aria-hidden="true"><span class="sn" style="width:{pn:.1f}%"></span><span class="so" style="width:{po:.1f}%"></span></div>
+  <ul class="share-leg" aria-hidden="true"><li><span class="sw col"></span>Named crawlers {n(named)}</li><li><span class="sw oth"></span>Other {n(other)}</li></ul>
+</div>"""
+
+
+def other_row(other, total, cols, with_who=True):
+    pct = 0 if total == 0 else round(100 * other / total)
+    who = f'<td class="who">{e(OTHER_WHO)}</td>' if with_who else ""
+    return (f'<tr class="oth"><th scope="row">Other<span class="sub">{"" if with_who else OTHER_WHO + ". "}{pct}% of all crawls. Too large to share the bars.</span></th>'
+            f'{who}<td class="barc"><span class="nobar">Not on this scale</span></td><td class="num">{n(other)}</td></tr>')
+
+
+def other_parts(p, other):
+    """Admin only. Vendors never see this table, here or in the CSV."""
+    parts = OTHER_PARTS
+    if other != sum(c for _, _, c in parts):
+        # Rescale to the state's Other count, keeping the order.
+        tot = sum(c for _, _, c in parts) or 1
+        parts = [(a, b, round(c * other / tot)) for a, b, c in parts]
+        parts[0] = (parts[0][0], parts[0][1], parts[0][2] + other - sum(c for _, _, c in parts))
+    mx = max([c for _, _, c in parts] + [1])
+    rows = "".join(f'<tr><th scope="row">{e(a)}<span class="sub">{e(b)}</span></th><td class="barc">{meter(c, mx) if c else ""}</td><td class="num">{n(c)}</td></tr>' for a, b, c in parts)
+    return f"""<div class="oponly a-only-b">
+  <p class="optag">{ico("eye", "s")}<span><strong>Operator only.</strong> What is inside "Other". The vendor sees only the Other count, here and in the CSV.</span></p>
+  <div class="tw" role="region" aria-labelledby="{p}-oth-cap" tabindex="0"><table class="ct otht"><caption id="{p}-oth-cap">What is in Other</caption>
+  <thead><tr><th scope="col">Crawler or source</th><th scope="col" class="barc"><span class="sr">Share</span></th><th scope="col" class="num">Crawls</th></tr></thead>
+  <tbody>{rows}<tr class="tot"><th scope="row">Other, total</th><td class="barc"></td><td class="num">{n(other)}</td></tr></tbody></table></div>
 </div>"""
 
 
 def breakdown(p, key, title, col, rows_, o):
     if o.get("withhold"):
         return f"""<div class="bd">{H(5, title, "bh2", f"{p}-{key}-h")}
-<p class="withheld">Too few visits in this period to break down. Breakdowns show once a period has 20 or more arrivals. This one has {o.get("arrivals", 11)}.</p></div>"""
+<p class="withheld">Too few visits in this period to break down. Breakdowns show once a period has {PH20} or more arrivals. This one has {o.get("arrivals", 11)}.</p></div>"""
     if o.get("zero_people"):
         return f"""<div class="bd">{H(5, title, "bh2", f"{p}-{key}-h")}<p class="withheld">No visits by people in this period.</p></div>"""
     mx = max(v for _, v in rows_)
     trs = "".join(
         f'<tr><th scope="row">{e(k)}</th><td class="barc">{meter(v, mx) if v >= 5 else ""}</td><td class="num fl">{floor_cell(v)}</td></tr>'
         for k, v in rows_)
+    # Ruled 2026-12-15: no total in the vendor host. A total would let a vendor subtract
+    # the shown rows and recover a "fewer than 5" cell. The admin host may show one.
+    trs += f'<tr class="tot a-only-r"><th scope="row">Total</th><td class="barc"></td><td class="num">{n(sum(v for _, v in rows_))}</td></tr>'
     return f"""<div class="bd">{H(5, title, "bh2", f"{p}-{key}-h")}
 <div class="tw" role="region" aria-labelledby="{p}-{key}-cap" tabindex="0"><table class="ct bdt"><caption id="{p}-{key}-cap" class="sr">{e(title)}</caption>
 <thead><tr><th scope="col">{e(col)}</th><th scope="col" class="barc"><span class="sr">Share</span></th><th scope="col" class="num">Arrivals</th></tr></thead><tbody>{trs}</tbody></table></div></div>"""
@@ -696,10 +877,10 @@ def sources_block(p, o):
     return f"""<div class="sub-block">{H(4, "Where visitors came from", "bh", f"{p}-src-h")}
 <p class="bdesc">Arrivals by people, by the site their browser said they came from and by country. A source is what the browser reported, so it can be wrong. "Direct or not recorded" mixes typed addresses, bookmarks and browsers that send nothing.</p>
 <div class="bdgrid">
-{breakdown(p, "src", "Claimed source", "Source", SOURCES, o)}
-{breakdown(p, "cty", "Country", "Country", COUNTRIES, o)}
+{breakdown(p, "src", "Claimed source", "Source", o.get("sources", SOURCES), o)}
+{breakdown(p, "cty", "Country", "Country", o.get("countries", COUNTRIES), o)}
 </div>
-<p class="tfoot a-only-b"><span class="mark">Vendor sees fewer than 5</span> marks a count under 5. The vendor page and its CSV show those cells as "fewer than 5". You see the exact count here.</p>
+<p class="tfoot a-only-b"><span class="mark">Vendor sees fewer than 5</span> marks a count under 5. The vendor page and its CSV show those cells as "fewer than 5". You see the exact count here, and a total row. The vendor gets no total, because it would reveal those cells.</p>
 </div>"""
 
 
@@ -755,7 +936,12 @@ def suggest_block(p, o):
     items = o.get("suggestions", SUGGESTIONS)
     if not items:
         return ""
-    lis = "".join(f'<li>{ico("pen", "s")}<div><p>{e(t)}</p><a class="link" href="#" target="_blank" rel="noopener">{e(a)}{NEW_TAB}</a></div></li>' for t, a in items)
+    # Ruled 2026-12-15: the vendor host links each action. The admin host shows it as plain
+    # text: an operator reading the vendor's page should not land in the vendor's editor.
+    lis = "".join(
+        f'<li>{ico("pen", "s")}<div><p>{e(t)}</p>'
+        f'<a class="link v-only-b" href="#" target="_blank" rel="noopener">{e(a)}{NEW_TAB}</a>'
+        f'<p class="a-only-b plain">Vendor action: {e(a)}</p></div></li>' for t, a in items)
     return f"""<div class="sub-block">{H(4, "Worth a look", "bh", f"{p}-sg-h")}
 <ol class="sugg">{lis}</ol>
 <p class="tfoot">Each one comes from the figures above. None of them changes where your listings rank, and we cannot promise they bring more visitors.</p>
@@ -782,13 +968,13 @@ DEFS = [
     ("Your own visits", "We leave out visits by your team only while they are signed in. We cannot recognise your team when they are signed out, so those visits count."),
     ("Integration page view", "A view of a page about an integration that names one of your products. It counts once for each of your products on it, and once in your total."),
     ("Outbound click", "A click from one of our pages to another site, recorded only for visitors who accepted analytics. To you: your own site or docs. Shared: a link we show that leads to someone else. Elsewhere: everything else."),
-    ("Crawl", "One request by an automated client, grouped by what it is for: search indexing, AI training, on-demand assistant fetch, preview and social, or other. A crawl is not indexing, not inclusion in a model, and not a citation."),
+    ("Crawl", "One request by an automated client. We name a few crawlers and group them by what they are for: search indexing (Google and Bing), AI search indexing, AI training and on-demand assistant fetch. Every other crawler is counted in Other. A crawl is not indexing, not inclusion in a model, and not a citation."),
     ("Assistant fetch", "A request an AI assistant made while answering someone's question. It is the closest thing we can see to an AI answer sending you a reader."),
     ("Previous period", "The same number of days just before the period shown. Changes are counts, never a percentage when the previous period is zero."),
     ("Unknown is not zero", "A day we could not measure is a gap in the chart. Zero means we measured and found nothing."),
     ("Before you claimed", 'Days before you claimed a listing are labelled "Before you claimed this listing". Growth after a claim is not caused by the claim.'),
     ("Automation filter", "We judge each visit with a set of checks. The checks are a heuristic. When they change, we date the change here and do not compare across it. Version 3 has applied since Oct 21, 2026."),
-    ("Small groups", 'A source or country with fewer than 5 arrivals shows as "fewer than 5", here and in the CSV.'),
+    ("Small groups", 'A source or country with fewer than 5 arrivals shows as "fewer than 5", here and in the CSV. These tables have no total row, because a total would reveal those cells.'),
     ("Dates and history", "Days are UTC days. This page keeps 400 days."),
 ]
 
@@ -880,7 +1066,7 @@ def first_state():
   {H(3, "Your first full report is ready on Jan 3, 2027", "zt", "first-h")}
   <p>We started measuring your listings on {d(FIRST_SINCE, True)}. Until there are 30 complete days, this page shows the days so far, with no comparison.</p>
 </section>"""
-    t = {"profile": (2, 0), "product": (7, 0), "pair": (3, 0), "clicks": (0, 0), "crawls": (58, 0), "assist": (1, 0)}
+    t = {"profile": (2, 0), "product": (7, 0), "pair": (3, 0), "clicks": (0, 0), "crawls": (57, 0), "assist": (1, 0)}
     return dict(top=top, cur=cur, prev=[None] * 30, show_prev=False, facts=facts, totals=t, compare=False,
                 total_line='<p class="ctotal"><span class="num">7</span> product page views in 6 days.</p>',
                 legend_cur="Dec 4 to Dec 9, per day", seams=[(24, "Measurement started Dec 4")], arrivals=9,
@@ -894,18 +1080,19 @@ def zero_state():
     t = {"profile": (0, 0), "product": (0, 0), "pair": (0, 0), "clicks": (0, 0), "crawls": (183, 141), "assist": (0, 0)}
     return dict(zero=True, totals=t, zero_words="None recorded", zero_people=True, zero_pairs=True,
                 pairs=[(a, b, k, 0, 0, c // 2, 0, 0, 0, 0) for a, b, k, v, pv, c, af, ty, sh, el in PAIRS],
-                crawls=[("Search indexing", 131, "Googlebot 77, Bingbot 54", ""), ("AI training", 39, "GPTBot 24, ClaudeBot 15", ""),
-                        ("On-demand assistant fetch", 0, "None recorded", "Each one means a person asked an AI assistant a question and the assistant opened your page to answer it."),
-                        ("Preview and social", 4, "LinkedInBot 4", ""), ("Other", 9, "5 crawlers", "")],
+                crawls=[("Search indexing", 24, "Googlebot 15, Bingbot 9", ""), ("AI search indexing", 3, "OAI-SearchBot 2, Claude-SearchBot 1", ""),
+                        ("AI training", 8, "GPTBot (OpenAI) 5, ClaudeBot (Anthropic) 3", ""),
+                        ("On-demand assistant fetch", 0, "None recorded", ASSIST_NOTE),
+                        ("Other", 148, OTHER_WHO, "")],
                 suggestions=[])
 
 
 def small_state():
-    t = {"profile": (3, 2), "product": (9, 6), "pair": (4, 4), "clicks": (1, 0), "crawls": (164, 150), "assist": (1, 0)}
+    t = {"profile": (3, 2), "product": (9, 6), "pair": (4, 4), "clicks": (1, 0), "crawls": (162, 150), "assist": (2, 0)}
     cur = fit(series(3, 30, 0, 1, False), 9)
     prev = fit(series(4, 30, 0, 1, False, start=P_FROM), 6)
     return dict(totals=t, cur=cur, prev=prev, withhold=True,
-                notes=[BASE_NOTES[0], ("neutral", "Note", "Small numbers. With fewer than 20 views in a period, this page shows counts only: no percentages and no breakdowns by source or country.")],
+                notes=[BASE_NOTES[0], ("neutral", "Note", f"Small numbers. With fewer than {PH20} views in a period, this page shows counts only: no percentages and no breakdowns by source or country.")],
                 total_line='<p class="ctotal"><span class="num">9</span> product page views in this period. <span class="num">6</span> in the previous period.</p>',
                 products=[("Summit Model Coordination", 6, 4, 3, 3, 1, 0), ("Summit Field Issues", 3, 2, 1, 1, 0, 0), ("Summit Coordinate", 0, 0, 0, 0, 0, 0)],
                 pairs=[(a, b, k, [2, 1, 0, 1, 0, 0, 0][i], [1, 1, 1, 1, 0, 0, 0][i], c // 3, [1, 0, 0, 0, 0, 0, 0][i], [1, 0, 0, 0, 0, 0, 0][i], 0, 0) for i, (a, b, k, v, pv, c, af, ty, sh, el) in enumerate(PAIRS)],
@@ -941,7 +1128,7 @@ def long_state():
               ("neutral", "Note", "Days before Aug 6, 2026 are no longer kept on this page.")]
     leg = ('<li><span class="sw pre" aria-hidden="true"></span>Before you claimed this listing</li>'
            '<li><span class="sw seam" aria-hidden="true"></span>How we filter automation changed</li>')
-    t = {"profile": (512, 0), "product": (1906, 0), "pair": (1240, 0), "clicks": (231, 0), "crawls": (11402, 0), "assist": (318, 0)}
+    t = {"profile": (512, 0), "product": (1906, 0), "pair": (1240, 0), "clicks": (231, 0), "crawls": (11536, 0), "assist": (196, 0)}
     return dict(period="Custom", **{"from": "Aug 6, 2026", "to": "Sep 9, 2027", "earliest": "Aug 6, 2026"},
                 facts=facts, notes=notes_, cur=cur, prev=[None] * weeks, show_prev=False, start=start, step=7,
                 label_every=8, xfmt=lambda x: x.strftime("%b %Y"), bands=[(0, 10, "pre")],
@@ -957,7 +1144,100 @@ def drill_state():
     sel = "Summit Model Coordination"
     return dict(product=sel, open_pair=0, table=True, facts=None,
                 total_line='<p class="ctotal"><span class="num">48</span> product page views of Summit Model Coordination in this period. <span class="num">37</span> in the previous period.</p>',
-                totals={"profile": (19, 14), "product": (48, 37), "pair": (38, 26), "clicks": (6, 4), "crawls": (312, 290), "assist": (4, 2)})
+                totals={"profile": (19, 14), "product": (48, 37), "pair": (38, 26), "clicks": (6, 4), "crawls": (312, 290), "assist": (4, 2)},
+                crawls=narrow_crawls([45, 8, 11, 4, 244]), suggestions=SUGGESTIONS[:1])
+
+
+def narrow_crawls(counts):
+    """The crawl groups for one product: same names, the state's counts."""
+    whos = ["Googlebot, Bingbot", "OAI-SearchBot, Claude-SearchBot, PerplexityBot", "GPTBot (OpenAI), ClaudeBot (Anthropic)",
+            "ChatGPT-User, Claude-User, Perplexity-User", OTHER_WHO]
+    return [(pu, c, w, nt) for (pu, _, _, nt), c, w in zip(CRAWLS, counts, whos)]
+
+
+def product_state():
+    sel = "Summit Field Issues"
+    cur = fit(series(21, 30, 0, 2), 21)
+    prev = fit(series(22, 30, 0, 2, start=P_FROM), 19)
+    return dict(product=sel, cur=cur, prev=prev,
+                total_line=f'<p class="ctotal"><span class="num">21</span> product page views of {sel} in this period. <span class="num">19</span> in the previous period.</p>',
+                totals={"profile": (19, 14), "product": (21, 19), "pair": (15, 9), "clicks": (3, 2), "crawls": (100, 98), "assist": (2, 1)},
+                crawls=narrow_crawls([14, 3, 3, 2, 78]),
+                sources=[("Google", 12), ("Direct or not recorded", 8), ("Bing", 4), ("procore.com", 3), ("linkedin.com", 2)],
+                countries=[("United States", 17), ("Canada", 5), ("United Kingdom", 4), ("Australia", 2), ("Not recorded", 1)],
+                suggestions=SUGGESTIONS[1:2])
+
+
+# A large vendor, ruled 2026-12-15. Production today: the largest vendor has 24 products.
+# This one has 100 products and 400 integrations, so every large-list control shows.
+LG_A = ["Model", "Field", "Site", "Cost", "Bid", "Plan", "Clash", "Punch", "Survey", "Quantity",
+        "Schedule", "Submittal", "Safety", "Asset", "Drawing", "Point Cloud", "Energy", "Structural", "MEP", "Takeoff"]
+LG_B = ["Coordination", "Issues", "Review", "Tracker", "Viewer"]
+LG_OTHER = ["Procore", "Autodesk Revit", "Bluebeam Revu", "Autodesk Construction Cloud", "Acumatica", "Navisworks",
+            "Oracle Primavera P6", "Microsoft Teams", "Trimble Connect", "Egnyte", "Sage Intacct", "SharePoint",
+            "Autodesk Civil 3D", "Tekla Structures", "Microsoft Project", "Smartsheet", "Box", "Dropbox", "Zapier", "Power BI"]
+LG_KIND = ["Native integration", "Reachable through Zapier", "Native integration, an add-in", "Buildable with the API"]
+
+
+def large_data():
+    rnd = random.Random(77)
+    names = [f"Summit {a} {b}" for b in LG_B for a in LG_A]
+    rnd.shuffle(names)
+    prods = []
+    for i, nm in enumerate(names):
+        if i < 47:
+            v = max(1, int(1400 * (0.86 ** i)) + rnd.randint(0, 6))
+            pv = max(0, v + rnd.randint(-v // 4 - 1, v // 4 + 1))
+            pr = int(v * rnd.uniform(0.4, 0.9))
+            prods.append((nm, v, pv, pr, max(0, pr + rnd.randint(-5, 5)), int(v * rnd.uniform(0.03, 0.09)), 0))
+        else:
+            prods.append((nm, 0, rnd.choice([0, 0, 0, 1, 2]), 0, 0, 0, 0))
+    prods = [(a, b, c, d_, e_, f, max(0, f + rnd.randint(-3, 3))) for a, b, c, d_, e_, f, _ in prods]
+    prods.sort(key=lambda r: -r[1])
+    pairs = []
+    k = 0
+    for i in range(400):
+        a = names[i % 100]
+        b = LG_OTHER[(i * 7 + i // 100) % len(LG_OTHER)]
+        if i < 188:
+            v = max(1, int(300 * (0.965 ** i)) + rnd.randint(0, 4))
+            pv = max(0, v + rnd.randint(-v // 3 - 1, v // 3 + 1))
+            ty = int(v * rnd.uniform(0.02, 0.06)); sh = rnd.randint(0, 2); el = int(v * rnd.uniform(0.01, 0.05))
+        else:
+            v = 0; pv = rnd.choice([0, 0, 1]); ty = sh = el = 0
+        cr = rnd.randint(40, 260) if v else rnd.randint(3, 60)
+        af = int(v * rnd.uniform(0, 0.02))
+        pairs.append((a, b, LG_KIND[i % 4], v, pv, cr, af, ty, sh, el))
+    pairs.sort(key=lambda r: -r[3])
+    return prods, pairs
+
+
+LG_PRODS, LG_PAIRS = large_data()
+
+
+def large_state(shown=LIST_CAP, open_picker=False):
+    cur = fit(series(31, 30, 160, 300), sum(r[1] for r in LG_PRODS))
+    prev = fit(series(32, 30, 140, 280, start=P_FROM), sum(r[2] for r in LG_PRODS))
+    pv_now = sum(r[3] for r in LG_PAIRS)
+    pv_prev = sum(r[4] for r in LG_PAIRS)
+    t = {"profile": (1240, 1104), "product": (sum(cur), sum(prev)), "pair": (pv_now, pv_prev),
+         "clicks": (sum(r[5] for r in LG_PRODS), sum(r[6] for r in LG_PRODS)), "crawls": (48911, 46230), "assist": (214, 171)}
+    crawls = [("Search indexing", 6120, "Googlebot 3,980, Bingbot 2,140", ""),
+              ("AI search indexing", 1338, "OAI-SearchBot 702, Claude-SearchBot 391, PerplexityBot 245", ""),
+              ("AI training", 1982, "GPTBot (OpenAI) 1,240, ClaudeBot (Anthropic) 742", ""),
+              ("On-demand assistant fetch", 214, "ChatGPT-User 131, Claude-User 52, Perplexity-User 31", ASSIST_NOTE),
+              ("Other", 39257, OTHER_WHO, "")]
+    matches = [r for r in LG_PRODS if "Fie" in r[0] or "fie" in r[0]][:5]
+    return dict(products=LG_PRODS, pairs=LG_PAIRS, shown=shown, totals=t, cur=cur, prev=prev, crawls=crawls,
+                picker="open" if open_picker else "closed", product_count=len(LG_PRODS),
+                picker_matches=[(r[0], r[1]) for r in matches],
+                sources=[("Google", 1904), ("Direct or not recorded", 1210), ("Bing", 388), ("linkedin.com", 141), ("chatgpt.com", 96),
+                         ("procore.com", 52), ("autodesk.com", 31), ("perplexity.ai", 4)],
+                countries=[("United States", 2369), ("Canada", 402), ("United Kingdom", 371), ("Australia", 288), ("Germany", 166),
+                           ("India", 104), ("Not recorded", 82), ("Netherlands", 41), ("Iceland", 3)],
+                suggestions=[(f"{LG_PAIRS[0][0]} and {LG_PAIRS[0][1]} had {LG_PAIRS[0][3]:,} views. You have not confirmed its 3 data flows.", "Review the data flows"),
+                             ('53 of your products had no views in this period. 41 of them have an empty "How teams use it" field.', "Open the product list"),
+                             (f"{LG_PAIRS[3][0]} and {LG_PAIRS[3][1]} had {LG_PAIRS[3][3]:,} views, and your side of it has no docs link.", "Add a docs link")])
 
 
 PARTIAL = dict(fail_crawls=True,
@@ -976,6 +1256,9 @@ STATES = [
     ("no-purpose", "Crawl purpose unavailable", dict(no_purpose=True)),
     ("long", "Long history (400 days, custom range)", long_state()),
     ("drill", "A product selected, a pair opened, the chart as a table", drill_state()),
+    ("product", "One product selected: everything narrows except company profile views", product_state()),
+    ("large", "Large vendor: 100 products, 400 integrations, product picker open", large_state(open_picker=True)),
+    ("large-more", 'Large vendor, "Show 25 more" pressed once on both tables', large_state(shown=LIST_CAP + MORE_STEP)),
     ("noent", "No entitlement (low priority)", dict(noent=True)),
     ("noent-connector", "No entitlement, connector-only vendor (low priority)", dict(noent=True, connector=True)),
 ]

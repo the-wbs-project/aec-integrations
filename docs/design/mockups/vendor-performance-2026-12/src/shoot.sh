@@ -16,6 +16,7 @@ SHOTS=(
   "01|vendor|default" "02|admin|default" "03|vendor|zero" "04|vendor|first" "05|vendor|small"
   "06|vendor|loading" "07|vendor|partial" "08|vendor|degraded" "09|vendor|search-on" "10|vendor|search-stale"
   "11|vendor|no-purpose" "12|vendor|long" "13|vendor|drill" "14|admin|drill" "15|vendor|noent" "16|vendor|noent-connector"
+  "17|vendor|large" "18|admin|large" "19|vendor|large-more" "20|admin|large-more" "21|vendor|product"
 )
 
 shoot() {
