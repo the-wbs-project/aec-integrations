@@ -45,6 +45,14 @@ const AUTOMATIC_EVENTS = ['$$heatmap', '$autocapture', '$rageclick', '$dead_clic
 
 test.describe.configure({ mode: 'serial' });
 
+// posthog-js drops every capture from a user agent it lists as a bot, and
+// "HeadlessChrome" is on that list. Playwright's headless Chromium sends it, so
+// without this the SDK sends nothing and the check would run against nothing.
+test.use({
+  userAgent:
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+});
+
 let productSeeded = false;
 let sessionCookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
 
