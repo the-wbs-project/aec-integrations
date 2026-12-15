@@ -10,9 +10,10 @@
  *   GET /api/admin/vendors/:id/performance/export       CSV (a plain link)
  *   GET /api/admin/vendors/:id/performance/composition  operator only
  *
- * **It is not the default yet.** The endpoints land in AECI-940's second PR. Until then
- * `ADMIN_PERFORMANCE_USES_SAMPLE_DATA` keeps the tab on the fixture source, and the tab
- * says so in a line above the page. Flipping the flag is the whole switch.
+ * The summary, products and pairs reads are live (AECI-940). The CSV export and the
+ * suggestions are not built yet, so `exportHref` returns null and
+ * `suggestionsAvailable` is false: the page says each is not available yet. When the
+ * export ships, return its link from `exportHref`.
  *
  * Browser-only, like every admin read: the calls run from `afterNextRender`, and the
  * same-origin request carries the session cookie that `requireAdmin()` checks.
@@ -32,12 +33,6 @@ import type {
   PerformanceTablePages,
   PerformanceTableQuery,
 } from '../../performance/performance-source';
-
-/**
- * SAMPLE DATA SWITCH. `true` until the admin performance endpoints merge (AECI-940).
- * While it is `true` the Insights tab renders fixtures, never a real vendor's numbers.
- */
-export const ADMIN_PERFORMANCE_USES_SAMPLE_DATA = true;
 
 function queryString(query: object): string {
   let params = new HttpParams();
@@ -75,8 +70,12 @@ export class HttpPerformanceSource implements PerformanceSource {
     );
   }
 
-  exportHref(query: PerformanceQuery): string {
-    return `${this.base()}/export${queryString(query)}`;
+  /** The reader returns no suggestions yet: the page says they are not available yet. */
+  readonly suggestionsAvailable = false;
+
+  /** The export endpoint has not shipped yet: the page says the CSV is not available. */
+  exportHref(_query: PerformanceQuery): string | null {
+    return null;
   }
 
   composition(query: PerformanceQuery): Promise<VendorPerformanceCompositionResponse> {

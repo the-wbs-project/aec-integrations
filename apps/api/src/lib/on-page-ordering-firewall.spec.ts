@@ -2194,10 +2194,11 @@ const ORDER_SITES: readonly OrderSite[] = [
   {
     // AECI-941: sample data for the admin Insights tab and `/preview/performance`. It
     // orders one vendor's own rows: largest-remainder rounding, a seeded shuffle of
-    // crawler names, breakdown cells by count, products A to Z, and the fake table
-    // source's sort. No public page renders it.
+    // crawler names, breakdown cells by count, a vendor's hidden cells by key (the
+    // reader's `planSuppression` order), products A to Z, and the fake table source's
+    // sort. No public page renders it.
     file: 'apps/web/src/app/performance/performance-fixtures.ts',
-    count: 6,
+    count: 7,
     allowed: `Performance sample data, one vendor's own rows only, never a public page; ${NEVER_PLAN}`,
   },
   {

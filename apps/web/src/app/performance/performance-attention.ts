@@ -184,13 +184,17 @@ export class PerformanceAttention {
         noCompare: this.seam()
           ? $localize`:@@performance.metric.noCompareSeam:Not compared: how we filter automation changed in this period.`
           : value.previous === null
-            ? $localize`:@@performance.metric.noPrevious:No previous period yet.`
+            ? $localize`:@@performance.metric.noPrevious:Not compared: the previous period is not fully measured.`
             : null,
         note,
       };
     };
     const profile = t ? countOf(t.profile_views) : null;
     const clicks = t ? countOf(t.outbound_clicks) : null;
+    const crawlsFailed =
+      t && 'unavailable' in t.crawls
+        ? $localize`:@@performance.metric.crawlsFailed:Did not load`
+        : null;
     return [
       {
         key: 'views',
@@ -241,12 +245,17 @@ export class PerformanceAttention {
         title: $localize`:@@performance.card.automated:Automated requests`,
         cols: 'sm:grid-cols-2',
         metrics: [
-          metric('crawls', $localize`:@@performance.metric.crawls:Crawls`, t?.crawls ?? null, null),
+          metric(
+            'crawls',
+            $localize`:@@performance.metric.crawls:Crawls`,
+            t ? countOf(t.crawls) : null,
+            crawlsFailed,
+          ),
           metric(
             'assistant_fetches',
             $localize`:@@performance.metric.assistant:Assistant fetches`,
-            t?.assistant_fetches ?? null,
-            null,
+            t ? countOf(t.assistant_fetches) : null,
+            crawlsFailed,
           ),
         ],
       },

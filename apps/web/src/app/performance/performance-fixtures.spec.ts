@@ -54,9 +54,16 @@ describe('performance fixtures', () => {
         if (!('cells' in b)) continue;
         expect(b.total).toBeUndefined();
         for (const c of b.cells) {
-          if (c.below_floor || c.complementary) expect(c.count).toBeNull();
+          // A hidden cell is its key alone; a shown cell carries no flag.
+          if (c.count === null) expect(Object.keys(c).sort()).toEqual(['count', 'key']);
+          else expect(c.below_floor || c.complementary).toBe(false);
+        }
+        const firstHidden = b.cells.findIndex((c) => c.count === null);
+        if (firstHidden !== -1) {
+          expect(b.cells.slice(firstHidden).every((c) => c.count === null)).toBe(true);
         }
       }
+      expect(r.notes.map((n) => n.code)).not.toContain('views_exclude_in_app_navigation');
     }
   });
 
@@ -66,8 +73,17 @@ describe('performance fixtures', () => {
     const sources = r.sources;
     expect('cells' in sources && sources.total).toBeTruthy();
     if ('cells' in sources) {
-      expect(sources.cells.some((c) => c.below_floor && c.count !== null)).toBe(true);
+      expect(sources.cells.some((c) => c.count !== null && c.below_floor)).toBe(true);
     }
+    expect(r.notes.map((n) => n.code)).toContain('views_exclude_in_app_navigation');
+  });
+
+  it('notes a window that starts before the records, with its measured days', () => {
+    const note = performanceFixtureResponse('first', 'vendor').notes.find(
+      (n) => n.code === 'window_partly_measured',
+    );
+    expect(note?.params).toMatchObject({ days: 30 });
+    expect(Number(note?.params?.['measured_days'])).toBeLessThan(30);
   });
 
   it('the zero state is valid zero, and the default state is not', () => {

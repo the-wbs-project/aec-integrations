@@ -14,8 +14,13 @@
  *    ~34 writers across the life of the schema, in a table nothing prunes — so a
  *    scalar, an added key and a removed key all have to render rather than throw.
  */
-import { HttpErrorResponse } from '@angular/common/http';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import {
+  type EnvironmentProviders,
+  type Provider,
+  provideZonelessChangeDetection,
+} from '@angular/core';
 import { DeferBlockState, TestBed } from '@angular/core/testing';
 import {
   ActivatedRoute,
@@ -231,10 +236,13 @@ async function setup(
   tab: AdminVendorTab = 'vendor',
   /** AECI-2131: emit on this to move the reused instance to another vendor. */
   paramMap$ = new BehaviorSubject<ParamMap>(convertToParamMap({ id: VENDOR_ID })),
+  /** AECI-941: extra providers, e.g. HttpClient for the Insights tab's own reads. */
+  extra: (Provider | EnvironmentProviders)[] = [],
 ) {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     providers: [
+      ...extra,
       provideZonelessChangeDetection(),
       provideRouter([]),
       { provide: AdminVendorsApi, useValue: api },
@@ -631,6 +639,9 @@ describe('VendorDetail', () => {
         makeApiMock(makeVendor()),
         { provisionSeat: vi.fn() },
         'insights',
+        undefined,
+        // The Insights tab reads its report over HttpClient. Nothing answers here.
+        [provideHttpClient(), provideHttpClientTesting()],
       );
       // The tab is a `@defer` block: its code loads on first open.
       for (const block of await fixture.getDeferBlocks()) {
@@ -642,7 +653,7 @@ describe('VendorDetail', () => {
       );
       expect(current.map(tabName)).toEqual(['Insights']);
       expect(el.querySelector('aec-admin-vendor-insights')).not.toBeNull();
-      expect(el.querySelector('[data-insights-sample]')).not.toBeNull();
+      expect(el.querySelector('[data-performance-page][data-mode="operator"]')).not.toBeNull();
       // The vendor page keeps its one live region: the report does not add another.
       expect(el.querySelectorAll('[role="status"]')).toHaveLength(1);
     });

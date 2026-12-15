@@ -37,10 +37,20 @@ import { PerformanceHeading } from './performance-heading';
             top, so it reads on its own.
           </p>
           <div class="flex flex-wrap gap-3">
-            <a aecButton variant="secondary" [href]="exportHref()" download data-perf-csv>
-              <aec-icon name="download" decorative [size]="4" />
-              <span i18n="@@performance.defs.csv">Download CSV</span>
-            </a>
+            @if (exportHref(); as href) {
+              <a aecButton variant="secondary" [href]="href" download data-perf-csv>
+                <aec-icon name="download" decorative [size]="4" />
+                <span i18n="@@performance.defs.csv">Download CSV</span>
+              </a>
+            } @else {
+              <p
+                class="m-0 self-center text-t-14 text-(--text-secondary)"
+                data-perf-csv-unavailable
+                i18n="@@performance.defs.csvUnavailable"
+              >
+                CSV download is not available yet.
+              </p>
+            }
             <button aecButton variant="secondary" type="button" (click)="print()" data-perf-print>
               <span i18n="@@performance.defs.print">Print report</span>
             </button>
@@ -70,7 +80,8 @@ export class PerformanceDefinitions {
 
   readonly level = input.required<number>();
   readonly idPrefix = input.required<string>();
-  readonly exportHref = input.required<string>();
+  /** Null while the source has no export: the page says so instead of a broken link. */
+  readonly exportHref = input.required<string | null>();
   /** The classifier version in force for the window, or null when no day is classified. */
   readonly classifierVersion = input<string | null>(null);
 

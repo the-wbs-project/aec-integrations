@@ -28,8 +28,15 @@ const SHOWN_IN_SECTION = new Set<VendorNote['code']>([
   'search_console_stale',
 ]);
 
+/** Codes only the operator reads (`OperatorOnlyNoteCodeSchema` in the contract). */
+const OPERATOR_ONLY = new Set<VendorNote['code']>(['views_exclude_in_app_navigation']);
+
 /** Prose for one note, in the reader's words (§4.4). `message` is the untranslated fallback. */
-export function performanceNoteText(note: VendorNote, locale: string): string {
+export function performanceNoteText(
+  note: VendorNote,
+  locale: string,
+  mode: 'operator' | 'vendor' = 'vendor',
+): string {
   const p = note.params ?? {};
   switch (note.code) {
     case 'classification_is_heuristic':
@@ -57,7 +64,21 @@ export function performanceNoteText(note: VendorNote, locale: string): string {
       return $localize`:@@performance.note.pairSince:Integration page views are counted for your products from ${date}:DATE:. Before that date they are missing, not zero.`;
     }
     case 'small_group_suppressed':
-      return $localize`:@@performance.note.floor:Sources and countries with fewer than ${SMALL_GROUP_FLOOR}:FLOOR: arrivals show as "fewer than ${SMALL_GROUP_FLOOR}:FLOOR:".`;
+      // The wording differs by mode, like the reader's own message: a vendor is told why
+      // cells are hidden, the operator which cells a vendor does not see.
+      return mode === 'operator'
+        ? $localize`:@@performance.note.floorOperator:A vendor does not see the marked source and country cells. Some count fewer than ${SMALL_GROUP_FLOOR}:FLOOR: visits, and others are hidden beside them so the small ones cannot be worked out.`
+        : $localize`:@@performance.note.floor:Some source and country cells are hidden for privacy. Some count fewer than ${SMALL_GROUP_FLOOR}:FLOOR: visits, and others are hidden beside them so a small one cannot be worked out.`;
+    case 'window_partly_measured': {
+      const from = str(p, 'measured_from');
+      const date = from ? formatDay(from, locale, true) : '';
+      const measured = num(p, 'measured_days');
+      const days = num(p, 'days');
+      return $localize`:@@performance.note.partlyMeasured:Our records start on ${date}:DATE:, so these totals cover ${measured}:MEASURED: of the ${days}:DAYS: days in this period. Days before that are missing, not zero.`;
+    }
+    case 'views_exclude_in_app_navigation':
+      // Operator only: the vendor payload never carries it, and vendor mode drops it below.
+      return $localize`:@@performance.note.inApp:Product and profile views count arrivals only. A click to one of those pages from inside the site is not counted. Integration page views count both.`;
     case 'referrer_source_is_unverified':
       return $localize`:@@performance.note.referrer:A visitor's browser reports where it came from. We cannot check that report, so a source shown here is the one the browser claimed.`;
     case 'partial_failure':
@@ -112,15 +133,18 @@ export function performanceNoteText(note: VendorNote, locale: string): string {
 export class PerformanceNotes {
   private readonly locale = inject(LOCALE_ID);
   readonly notes = input.required<readonly VendorNote[]>();
+  readonly mode = input<'operator' | 'vendor'>('vendor');
 
   protected readonly rendered = computed(() =>
     this.notes()
       .filter((n) => !SHOWN_IN_SECTION.has(n.code))
+      // An operator-only code never renders in vendor mode, whatever the payload holds.
+      .filter((n) => this.mode() === 'operator' || !OPERATOR_ONLY.has(n.code))
       .map((n, i) => ({
         key: `${n.code}-${i}`,
         code: n.code,
         warn: n.severity === 'warn',
-        text: performanceNoteText(n, this.locale),
+        text: performanceNoteText(n, this.locale, this.mode()),
       })),
   );
 }

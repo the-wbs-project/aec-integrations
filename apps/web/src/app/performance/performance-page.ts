@@ -147,8 +147,8 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
             </p>
             <ul class="m-0 mt-2 list-disc ps-5">
               <li i18n="@@performance.operator.diff1">
-                Where the vendor sees "fewer than 5", you see the exact count, marked "Vendor sees
-                fewer than 5", and the table totals.
+                Where the vendor sees "Hidden for privacy", you see the exact count, marked "Vendor
+                sees fewer than 5" or "Vendor sees this hidden", and the table totals.
               </li>
               <li i18n="@@performance.operator.diff2">
                 You see what is inside the "Other" crawler line. The vendor sees only its count.
@@ -288,7 +288,7 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
           @if (loading()) {
             <p class="sr-only" i18n="@@performance.loading">Loading the report.</p>
           } @else if (report(); as r) {
-            <aec-perf-notes [notes]="r.notes" />
+            <aec-perf-notes [notes]="r.notes" [mode]="mode()" />
           }
 
           @if (!loading() && firstUseDay(); as day) {
@@ -406,7 +406,6 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
               [query]="currentQuery()"
               [clicksCollected]="clicksCollected()"
               [seam]="seam()"
-              [ownIds]="ownIds()"
             />
           }
 
@@ -417,6 +416,7 @@ type Phase = 'loading' | 'ready' | 'failed' | 'noent';
             [report]="report()"
             [loading]="loading()"
             [keptCrawls]="keptCrawls()"
+            [suggestionsAvailable]="suggestionsAvailable"
             (retry)="reload(true)"
           />
 
@@ -492,7 +492,7 @@ export class PerformancePage {
   protected readonly clicksCollected = computed(
     () => this.report()?.measurement.outbound_clicks === 'available',
   );
-  protected readonly ownIds = computed(() => this.report()?.scope.products.map((p) => p.id) ?? []);
+  protected readonly suggestionsAvailable = this.source.suggestionsAvailable !== false;
   protected readonly exportHref = computed(() => this.source.exportHref(this.currentQuery()));
 
   protected readonly firstUseDay = computed(() => {

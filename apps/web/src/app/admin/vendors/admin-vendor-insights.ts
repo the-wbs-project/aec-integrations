@@ -11,29 +11,18 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, type ParamMap, Router } from '@angular/router';
 
-import {
-  FixturePerformanceSource,
-  performanceFixture,
-} from '../../performance/performance-fixtures';
 import { PerformancePage } from '../../performance/performance-page';
 import {
   PERFORMANCE_SOURCE,
-  PERFORMANCE_TODAY,
   type PerformanceQuery,
   type PerformanceSource,
   type PerformanceTableKind,
   type PerformanceTableQuery,
 } from '../../performance/performance-source';
-import {
-  ADMIN_PERFORMANCE_USES_SAMPLE_DATA,
-  HttpPerformanceSource,
-} from './admin-performance-source';
+import { HttpPerformanceSource } from './admin-performance-source';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** The sample world the tab shows until the endpoints merge. */
-const SAMPLE_FIXTURE = performanceFixture('default');
 
 /**
  * Reads the page's filters out of the URL. A malformed value is dropped rather than
@@ -51,9 +40,9 @@ export function performanceQueryFromParams(get: (key: string) => string | null):
  * The admin vendor page's **Insights** tab (AECI-941, `ADMIN_PANEL_SPEC.md` §5.7):
  * the shared Performance page in operator mode, for this vendor.
  *
- * It is the page's own data source (`useExisting` below), so it can pick the source
- * per vendor: fixtures while `ADMIN_PERFORMANCE_USES_SAMPLE_DATA` is on, the HTTP
- * source after. The filters live in the URL (`?tab=insights&from=&to=&product=`), so a
+ * It is the page's own data source (`useExisting` below), so the HTTP source over
+ * `GET /api/admin/vendors/:id/performance...` follows the vendor in the route. The
+ * preview route keeps the fixtures. The filters live in the URL (`?tab=insights&from=&to=&product=`), so a
  * link to a period is shareable and the page reloads from it.
  *
  * The vendor page owns the one live region, so this mount turns the Performance
@@ -62,28 +51,9 @@ export function performanceQueryFromParams(get: (key: string) => string | null):
 @Component({
   selector: 'aec-admin-vendor-insights',
   imports: [PerformancePage],
-  providers: [
-    { provide: PERFORMANCE_SOURCE, useExisting: forwardRef(() => AdminVendorInsights) },
-    {
-      provide: PERFORMANCE_TODAY,
-      useFactory: () =>
-        ADMIN_PERFORMANCE_USES_SAMPLE_DATA
-          ? () => SAMPLE_FIXTURE.today
-          : () => new Date().toISOString().slice(0, 10),
-    },
-  ],
+  providers: [{ provide: PERFORMANCE_SOURCE, useExisting: forwardRef(() => AdminVendorInsights) }],
   host: { class: 'block' },
   template: `
-    @if (sample) {
-      <p
-        class="mb-6 rounded-control border border-dashed border-(--border-strong) bg-(--surface-sunken) px-4 py-3 text-t-14 text-(--text-primary)"
-        data-insights-sample
-        i18n="@@admin.vendors.insights.sample"
-      >
-        Sample data. This tab shows a made-up vendor until the performance reader ships. None of
-        these numbers are this vendor's.
-      </p>
-    }
     <!-- Keyed on the vendor, so a move to another vendor's page mounts a fresh report. -->
     @for (id of [vendorId()]; track id) {
       <aec-performance-page
@@ -110,8 +80,6 @@ export class AdminVendorInsights implements PerformanceSource {
   readonly active = input(true);
   readonly announce = output<string>();
 
-  protected readonly sample = ADMIN_PERFORMANCE_USES_SAMPLE_DATA;
-
   private readonly params = toSignal(this.route.queryParamMap, {
     initialValue: this.route.snapshot.queryParamMap,
   });
@@ -123,11 +91,12 @@ export class AdminVendorInsights implements PerformanceSource {
       params ? performanceQueryFromParams((k) => params.get(k)) : (previous?.value ?? {}),
   });
 
-  private readonly source = computed<PerformanceSource>(() =>
-    this.sample
-      ? new FixturePerformanceSource(SAMPLE_FIXTURE, 'operator')
-      : new HttpPerformanceSource(this.http, this.vendorId()),
-  );
+  private readonly source = computed(() => new HttpPerformanceSource(this.http, this.vendorId()));
+
+  /** The reader returns no suggestions yet (AECI-940 follow-up). */
+  get suggestionsAvailable(): boolean {
+    return this.source().suggestionsAvailable !== false;
+  }
 
   /** Writes the filters into the URL, keeping `?tab=` and dropping a cleared filter. */
   protected mirror(q: PerformanceQuery): void {
@@ -147,7 +116,7 @@ export class AdminVendorInsights implements PerformanceSource {
     return this.source().table(kind, q);
   }
 
-  exportHref(q: PerformanceQuery): string {
+  exportHref(q: PerformanceQuery): string | null {
     return this.source().exportHref(q);
   }
 }

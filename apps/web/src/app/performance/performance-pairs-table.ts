@@ -1,10 +1,13 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { Component, computed, input, signal } from '@angular/core';
+import { Component, computed, signal } from '@angular/core';
 
 import type {
   PerformancePairRow,
   PerformanceProductRef,
 } from '@aeci/shared/api/vendor-performance';
+
+import { pairDisplayNames } from '@aeci/shared/api/vendor-performance-rules';
+import { compareText } from '@aeci/shared/text-sort';
 
 import { AecButton } from '../shared/button/button';
 import { AecIcon } from '../shared/icon/icon';
@@ -364,8 +367,8 @@ import { PerformanceTableBase } from './performance-table-base';
           <span [class]="t.sub">{{ relationText(row) }}</span>
         </th>
         <td [class]="t.num">{{ fmt(row.views) }}</td>
-        <td [class]="t.num">{{ fmt(row.crawls) }}</td>
-        <td [class]="t.num">{{ fmt(row.assistant_fetches) }}</td>
+        <td [class]="t.num">{{ crawlFigure(row.crawls) }}</td>
+        <td [class]="t.num">{{ crawlFigure(row.assistant_fetches) }}</td>
         @if (clicksCollected()) {
           <td [class]="t.num">{{ fmt(clickTotal(row)) }}</td>
         }
@@ -461,9 +464,6 @@ import { PerformanceTableBase } from './performance-table-base';
   `,
 })
 export class PerformancePairsTable extends PerformanceTableBase<'pairs'> {
-  /** The vendor's own product ids, so its product is named first in a row. */
-  readonly ownIds = input<readonly string[]>([]);
-
   protected readonly card = PERF_CARD;
   protected readonly desc = PERF_DESC;
   private readonly opened = signal<ReadonlySet<string>>(new Set());
@@ -522,13 +522,21 @@ export class PerformancePairsTable extends PerformanceTableBase<'pairs'> {
     return c ? c.to_you + c.shared + c.elsewhere : 0;
   }
 
-  /** The vendor's product first, as the wireframe names a pair. */
+  /**
+   * The pair's two products A to Z (`pairDisplayNames`), the order the `name` sort uses,
+   * so a sorted table reads in the order it was sorted.
+   */
   protected ordered(
     row: PerformancePairRow,
   ): readonly [PerformanceProductRef, PerformanceProductRef] {
     const [a, b] = row.products;
-    const own = this.ownIds();
-    return own.includes(b.id) && !own.includes(a.id) ? [b, a] : [a, b];
+    const [first] = pairDisplayNames(a.name, b.name, compareText);
+    return first === a.name ? [a, b] : [b, a];
+  }
+
+  /** A crawl figure, or a dash when the crawl read failed (a `partial_failure` note says so). */
+  protected crawlFigure(n: number | null): string {
+    return n === null ? '–' : this.fmt(n);
   }
 
   protected relationText(row: PerformancePairRow): string {

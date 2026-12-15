@@ -123,11 +123,32 @@ describe('PerformancePage', () => {
       expect(text(sources)).toMatch(/Total/i);
     });
 
-    it('shows "fewer than 5" and no total to the vendor', async () => {
+    it('shows hidden cells as "Hidden for privacy", last, with no count, flag or total', async () => {
       const { el } = await mount('default', 'vendor');
-      const sources = el.querySelector('[data-perf-breakdown="sources"]');
-      expect(text(sources)).toContain('fewer than 5');
+      const sources = el.querySelector('[data-perf-breakdown="sources"]')!;
+      const rows = [...sources.querySelectorAll('tbody tr[data-cell]')];
+      const hidden = rows.map((r) => r.querySelector('[data-floor]') !== null);
+      expect(hidden).toContain(true);
+      // Hidden rows come after every shown row.
+      expect(hidden.slice(hidden.indexOf(true)).every(Boolean)).toBe(true);
+      expect(text(sources)).toContain('Hidden for privacy');
+      expect(text(sources)).not.toContain('fewer than 5');
       expect(text(sources)).not.toMatch(/Total/i);
+      expect(sources.querySelector('[data-floor-marker]')).toBeNull();
+      expect(el.querySelector('[data-perf-hidden-foot]')).not.toBeNull();
+    });
+
+    it('renders the operator-only note in operator mode only, and the partly-measured note', async () => {
+      const operator = await mount('default', 'operator');
+      expect(
+        operator.el.querySelector('[data-note="views_exclude_in_app_navigation"]'),
+      ).not.toBeNull();
+      const vendor = await mount('default', 'vendor');
+      expect(vendor.el.querySelector('[data-note="views_exclude_in_app_navigation"]')).toBeNull();
+      const first = await mount('first', 'vendor');
+      expect(text(first.el.querySelector('[data-note="window_partly_measured"]'))).toMatch(
+        /cover \d+ of the 30 days/,
+      );
     });
 
     it('opens the Other breakdown for the operator only', async () => {

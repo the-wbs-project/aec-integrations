@@ -1,8 +1,9 @@
 import type {
   CrawlGroup,
   FloorMode,
+  CountedCell,
   FlooredBreakdown,
-  FlooredCell,
+  HiddenCell,
   OtherCrawler,
   PerformancePairRow,
   PerformanceProductRef,
@@ -19,11 +20,11 @@ import {
   type CrawlDisplayGroup,
   DEFAULT_WINDOW_DAYS,
   MAX_WINDOW_DAYS,
-  SECONDARY_SUPPRESSION,
   SMALL_SAMPLE_VIEWS,
   TABLE_FIRST_ROWS,
   defaultTableDir,
-  isBelowFloor,
+  pairDisplayNames,
+  planSuppression,
 } from '@aeci/shared/api/vendor-performance-rules';
 import { compareText } from '@aeci/shared/text-sort';
 
@@ -529,7 +530,10 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
     s.reduce((a, d) => a + ('unavailable' in d ? 0 : d[key]), 0);
   const sumNullable = (s: PerformanceSeriesEntry[], key: 'profile_views' | 'outbound_clicks') =>
     s.reduce((a, d) => a + ('unavailable' in d ? 0 : (d[key] ?? 0)), 0);
-  const prevMeasured = previous.some((d) => !('unavailable' in d));
+  // The previous period is compared only when all of it is measured (§4.1, AECI-940).
+  const beforeMeasurement = (d: PerformanceSeriesEntry) =>
+    'unavailable' in d && d.reason === 'before_measurement';
+  const prevMeasured = !previous.some(beforeMeasurement);
   const count = (cur: number, prev: number) => ({
     current: cur,
     previous: prevMeasured ? prev : null,
@@ -606,14 +610,14 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       owns_both: p.ownsBoth,
       relation: p.relation,
       views: v,
-      crawls: pairCrawls[i]!,
-      assistant_fetches: pairAssist[i]!,
+      crawls: world.failCrawls ? null : pairCrawls[i]!,
+      assistant_fetches: world.failCrawls ? null : pairAssist[i]!,
       outbound_clicks: clicks(v),
       previous: prevMeasured
         ? {
             views: pv,
-            crawls: pairCrawlsPrev[i]!,
-            assistant_fetches: pairAssistPrev[i]!,
+            crawls: world.failCrawls ? null : pairCrawlsPrev[i]!,
+            assistant_fetches: world.failCrawls ? null : pairAssistPrev[i]!,
             outbound_clicks: clicks(pv),
           }
         : null,
@@ -686,28 +690,30 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       arrivals,
       weights.map(([, w]) => w),
     );
-    const cells: FlooredCell[] = weights
+    const counted = weights
       .map(([key], i) => ({ key, count: counts[i]! }))
       .filter((c) => c.count > 0)
-      .sort((a, b) => b.count - a.count)
-      .map((c) => ({
-        key: c.key,
-        count: c.count,
-        below_floor: isBelowFloor(c.count),
-        complementary: false,
-      }));
-    const below = cells.filter((c) => c.below_floor);
-    if (SECONDARY_SUPPRESSION && below.length === 1) {
-      const protect = [...cells].reverse().find((c) => !c.below_floor);
-      if (protect) protect.complementary = true;
-    }
-    const total = cells.reduce((a, c) => a + (c.count ?? 0), 0);
+      .sort((a, b) => b.count - a.count || compareText(a.key, b.key));
+    // The reader's rule, in one place (`planSuppression`, §2.4).
+    const plan = planSuppression(counted.map((c) => c.count));
+    const cells: CountedCell[] = counted.map((c, i) => ({
+      key: c.key,
+      count: c.count,
+      below_floor: plan.belowFloor.includes(i),
+      complementary: plan.complementary.includes(i),
+    }));
+    const total = cells.reduce((a, c) => a + c.count, 0);
     if (mode === 'vendor') {
-      return {
-        cells: cells.map((c) => (c.below_floor || c.complementary ? { ...c, count: null } : c)),
-      };
+      if (plan.withhold) return { unavailable: 'small_sample', rows: arrivals };
+      // The cells it sees, then the hidden ones by key, with no flag and no count.
+      const shown = cells.filter((c) => !c.below_floor && !c.complementary);
+      const hidden: HiddenCell[] = cells
+        .filter((c) => c.below_floor || c.complementary)
+        .map((c) => ({ key: c.key, count: null }))
+        .sort((a, b) => compareText(a.key, b.key));
+      return { cells: [...shown, ...hidden] };
     }
-    return { cells, total };
+    return plan.withhold ? { cells, total, small_sample: true } : { cells, total };
   };
   const sources = breakdown(world.sources);
   const countries = breakdown(world.countries);
@@ -720,6 +726,26 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       message: 'Views exclude rows classed as automation; the classes are a heuristic.',
     },
   ];
+  const unmeasured = current.filter(beforeMeasurement).length;
+  if (unmeasured > 0) {
+    notes.push({
+      code: 'window_partly_measured',
+      severity: 'warn',
+      message: 'The window starts before the traffic records.',
+      params: {
+        measured_from: world.startedAt,
+        measured_days: win.days - unmeasured,
+        days: win.days,
+      },
+    });
+  }
+  if (mode === 'operator') {
+    notes.push({
+      code: 'views_exclude_in_app_navigation',
+      severity: 'info',
+      message: 'Product and profile views count arrivals only.',
+    });
+  }
   const degradedDays = current.filter((d) => 'unavailable' in d && d.reason === 'degraded').length;
   if (degradedDays > 0) {
     notes.push({
@@ -749,12 +775,16 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       params: { since: world.pairAttributionSince },
     });
   }
-  const hasBelow = (b: FlooredBreakdown) => 'cells' in b && b.cells.some((c) => c.below_floor);
-  if (hasBelow(sources) || hasBelow(countries)) {
+  const hidesCells = (b: FlooredBreakdown) =>
+    'cells' in b && b.cells.some((c) => c.count === null || c.below_floor || c.complementary);
+  if (hidesCells(sources) || hidesCells(countries)) {
     notes.push({
       code: 'small_group_suppressed',
       severity: 'info',
-      message: 'Cells below the floor of 5 show as fewer than 5.',
+      message:
+        mode === 'operator'
+          ? 'A vendor does not see the marked source and country cells.'
+          : 'Some source and country cells are hidden for privacy.',
     });
   }
   if ('cells' in sources) {
@@ -828,8 +858,10 @@ function build(world: FixtureWorld, query: PerformanceQuery, mode: FloorMode): B
       outbound_clicks: collected
         ? count(clicksNow, sumNullable(previous, 'outbound_clicks'))
         : { unavailable: 'not_collected' },
-      crawls: count(crawlsNow, crawlsPrev),
-      assistant_fetches: count(assistNow, assistPrev),
+      crawls: world.failCrawls ? { unavailable: 'failed' } : count(crawlsNow, crawlsPrev),
+      assistant_fetches: world.failCrawls
+        ? { unavailable: 'failed' }
+        : count(assistNow, assistPrev),
     },
     series: current,
     previous_series: previous,
@@ -957,7 +989,9 @@ function isIdle(row: PerformanceProductRow | PerformancePairRow): boolean {
 }
 
 function rowName(row: PerformanceProductRow | PerformancePairRow): string {
-  return 'product' in row ? row.product.name : `${row.products[0].name} ${row.products[1].name}`;
+  if ('product' in row) return row.product.name;
+  // The displayed pair name, A to Z, as the reader's `name` sort orders it.
+  return pairDisplayNames(row.products[0].name, row.products[1].name, compareText).join(' ');
 }
 
 function rowId(row: PerformanceProductRow | PerformancePairRow): string {
@@ -982,6 +1016,10 @@ function sortRows<T extends PerformanceProductRow | PerformancePairRow>(
 ): T[] {
   const sign = dir === 'asc' ? 1 : -1;
   return [...rows].sort((a, b) => {
+    // The `change` sort puts rows with no previous figure last, in either direction.
+    if (sort === 'change' && (a.previous === null) !== (b.previous === null)) {
+      return a.previous === null ? 1 : -1;
+    }
     const primary =
       sort === 'name'
         ? compareText(rowName(a), rowName(b)) * sign

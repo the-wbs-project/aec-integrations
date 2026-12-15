@@ -43,7 +43,7 @@ interface ShownCell {
   readonly label: string;
   /** The formatted count, or null when the cell is hidden from this reader. */
   readonly count: string | null;
-  /** Hidden text for a vendor: "fewer than 5", or "hidden" for a protecting cell. */
+  /** Vendor only: "Hidden for privacy", the same for a floored and a protecting cell. */
   readonly hiddenText: string | null;
   /** Operator only: the text marker for what a vendor sees instead. */
   readonly marker: string | null;
@@ -56,8 +56,9 @@ interface ShownCell {
  * floor), the search engines block, and at most three suggestions.
  *
  * The three ruled operator differences live here, driven by `mode` and the data:
- * - **Floored cells.** The vendor sees "fewer than 5" and no total. The operator sees the
- *   exact count with a text marker, "Vendor sees fewer than 5", and the total.
+ * - **Hidden cells.** The vendor sees "Hidden for privacy", listed last by key, with no
+ *   total and nothing that says which hidden cell was small (`planSuppression`). The
+ *   operator sees the exact count with a text marker and the total.
  * - **What is in Other.** Operator only, inside a dashed "Operator only" box. In vendor
  *   mode it is never rendered, even if a payload carried it.
  * - **Suggestions.** Links in vendor mode, plain text in operator mode.
@@ -429,19 +430,37 @@ interface ShownCell {
                         </tbody>
                       </table>
                     </div>
+                    @if (b.withheldFromVendor) {
+                      <p [class]="foot" data-perf-operator-only="withheld">
+                        <span [class]="mark" class="ms-0 me-1">{{ markerWithheldText }}</span
+                        >&ngsp;
+                        <span i18n="@@performance.floor.withheldFoot"
+                          >Too few cells could be hidden safely, so the vendor sees this table
+                          withheld.</span
+                        >
+                      </p>
+                    }
                   }
                 }
               </div>
             }
           </div>
+          @if (mode() === 'vendor' && anyHidden()) {
+            <p [class]="foot" data-perf-hidden-foot i18n="@@performance.floor.vendorFoot">
+              A cell marked "Hidden for privacy" is hidden to protect small counts. Some count fewer
+              than 5 visits. Others are hidden beside them, so a small one cannot be worked out. The
+              tables carry no total for the same reason.
+            </p>
+          }
           @if (mode() === 'operator') {
             <p [class]="foot" data-perf-operator-only="floor">
               <span [class]="mark" class="ms-0 me-1">{{ markerText }}</span
               >&ngsp;
               <span i18n="@@performance.floor.operatorFoot"
-                >marks a count under 5. The vendor page and its CSV show those cells as "fewer than
-                5". You see the exact count here, and a total row. The vendor gets no total, because
-                it would reveal those cells.</span
+                >marks a count under 5. "Vendor sees this hidden" marks a cell hidden beside them.
+                The vendor page and its CSV show both as "Hidden for privacy", last, with no count.
+                You see the exact count here, and a total row. The vendor gets no total, because it
+                would reveal those cells.</span
               >
             </p>
           }
@@ -641,6 +660,18 @@ interface ShownCell {
               and we cannot promise they bring more visitors.
             </p>
           </div>
+        } @else if (!suggestionsAvailable()) {
+          <div [class]="card" class="mt-4" data-perf-block="suggestions-unavailable">
+            <aec-perf-heading [level]="level() + 1" look="group" [headingId]="idPrefix() + '-sg-h'"
+              ><span i18n="@@performance.suggest.heading">Worth a look</span></aec-perf-heading
+            >
+            <p
+              class="m-0 mt-2 text-t-14 text-(--text-secondary)"
+              i18n="@@performance.suggest.unavailable"
+            >
+              Suggestions are not available yet.
+            </p>
+          </div>
         }
       }
     </section>
@@ -659,6 +690,8 @@ export class PerformanceDiscovery {
    * that section failed (§5.3 "Partial failure": available sections stay, a stale one
    * shows its time and an inline retry).
    */
+  /** False while the source cannot produce suggestions yet. */
+  readonly suggestionsAvailable = input(true);
   readonly keptCrawls = input<{ groups: readonly CrawlGroup[]; at: string } | null>(null);
   readonly retry = output<void>();
 
@@ -675,6 +708,7 @@ export class PerformanceDiscovery {
 
   protected readonly markerText = $localize`:@@performance.floor.marker:Vendor sees fewer than ${SMALL_GROUP_FLOOR}:FLOOR:`;
   private readonly markerHiddenText = $localize`:@@performance.floor.markerHidden:Vendor sees this hidden`;
+  protected readonly markerWithheldText = $localize`:@@performance.floor.markerWithheld:Vendor sees this withheld`;
   protected readonly unnamedBot = $localize`:@@performance.other.unnamed:No crawler name`;
   protected readonly notConnectedText = $localize`:@@performance.search.engineOff:Not connected yet.`;
   protected readonly crawlsLabel = $localize`:@@performance.crawls.label:Crawl counts`;
@@ -810,33 +844,35 @@ export class PerformanceDiscovery {
 
   private shownCells(kind: 'sources' | 'countries', cells: readonly FlooredCell[]): ShownCell[] {
     const operator = this.mode() === 'operator';
-    const visibleMax = Math.max(
-      1,
-      ...cells
-        .filter((c) => c.count !== null && (operator || (!c.below_floor && !c.complementary)))
-        .map((c) => c.count ?? 0),
-    );
-    const fewer = $localize`:@@performance.floor.fewer:fewer than ${SMALL_GROUP_FLOOR}:FLOOR:`;
-    const hidden = $localize`:@@performance.floor.hidden:hidden`;
+    const flagged = (c: FlooredCell) => c.count !== null && (c.below_floor || c.complementary);
+    // Vendor mode never shows a flagged cell's number, even if a payload carried one.
+    const seen = (c: FlooredCell): number | null =>
+      c.count === null || (!operator && flagged(c)) ? null : c.count;
+    const visibleMax = Math.max(1, ...cells.filter((c) => !flagged(c)).map((c) => seen(c) ?? 0));
+    const hidden = $localize`:@@performance.floor.hiddenCell:Hidden for privacy`;
     return cells.map((c) => {
-      const hiddenFromVendor = c.below_floor || c.complementary;
-      // Vendor mode never shows a hidden cell's number, even if a payload carried one.
-      const count = !operator && hiddenFromVendor ? null : c.count;
+      const count = seen(c);
+      const marker =
+        operator && c.count !== null && flagged(c)
+          ? c.complementary
+            ? this.markerHiddenText
+            : this.markerText
+          : null;
       return {
         key: c.key,
         label: this.cellLabel(kind, c.key),
         count: count === null ? null : this.fmt(count),
-        hiddenText: count === null ? (c.complementary ? hidden : fewer) : null,
-        marker:
-          operator && hiddenFromVendor
-            ? c.complementary
-              ? this.markerHiddenText
-              : this.markerText
-            : null,
-        bar: count !== null && !hiddenFromVendor ? (100 * count) / visibleMax : null,
+        hiddenText: count === null ? hidden : null,
+        marker,
+        bar: count !== null && !flagged(c) ? (100 * count) / visibleMax : null,
       };
     });
   }
+
+  /** Vendor mode: whether any table hides a cell, for the one footnote that explains it. */
+  protected readonly anyHidden = computed(() =>
+    this.breakdowns().some((b) => b.cells.some((c) => c.hiddenText !== null)),
+  );
 
   protected readonly breakdowns = computed(() => {
     const r = this.report();
@@ -853,6 +889,7 @@ export class PerformanceDiscovery {
         cells: [] as ShownCell[],
         total: null as string | null,
         rows: 0,
+        withheldFromVendor: false,
       };
       if (!b) return { ...base, state: 'none' as const };
       if ('unavailable' in b) {
@@ -870,6 +907,8 @@ export class PerformanceDiscovery {
         cells: this.shownCells(key, b.cells),
         // No total beside floored cells in the vendor view (§2.4), whatever the payload holds.
         total: this.mode() === 'operator' && b.total !== undefined ? this.fmt(b.total) : null,
+        // Operator only: the vendor sees this table withheld (`planSuppression`).
+        withheldFromVendor: this.mode() === 'operator' && b.small_sample === true,
       };
     };
     return [
