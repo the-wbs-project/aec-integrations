@@ -111,7 +111,9 @@ export class StackBrowseFilterControl {
   protected readonly scopeName = `aec-stack-filter-scope-${nextScopeName++}`;
 
   protected readonly hostClass = computed(() =>
-    !this.filter.available() && this.filter.emptyPrompt() ? 'hidden md:block' : 'empty:hidden',
+    !this.filter.available() && this.filter.emptyPrompt()
+      ? 'ph-no-capture hidden md:block'
+      : 'ph-no-capture empty:hidden',
   );
 
   protected onToggle(event: Event): void {

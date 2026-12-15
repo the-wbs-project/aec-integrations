@@ -75,6 +75,28 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     expect(lastInitConfig()['disable_session_recording']).toBe(true);
   });
 
+  // AECI-2550: a heatmap or dead click is the click position on an address. Left to the
+  // project setting, a click on "Add to my stack" on a product page would reach PostHog.
+  it('pins heatmaps and dead-click capture OFF where My stack is on', async () => {
+    const g = globalThis as { __AECI_MY_STACK__?: unknown };
+    g.__AECI_MY_STACK__ = { enabled: true };
+    try {
+      await createPostHogClient();
+      const cfg = lastInitConfig();
+      expect(cfg['capture_heatmaps']).toBe(false);
+      expect(cfg['capture_dead_clicks']).toBe(false);
+    } finally {
+      delete g.__AECI_MY_STACK__;
+    }
+  });
+
+  it('leaves heatmaps to the project setting where My stack is off', async () => {
+    await createPostHogClient();
+    const cfg = lastInitConfig();
+    expect(cfg).not.toHaveProperty('capture_heatmaps');
+    expect(cfg).not.toHaveProperty('capture_dead_clicks');
+  });
+
   it('enables the two operational signals: exceptions + web vitals', async () => {
     await createPostHogClient();
     const cfg = lastInitConfig();

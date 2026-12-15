@@ -11,7 +11,8 @@
  *
  * Every write commits its `audit_log` row in the same `db.batch` (§4.3). The row's
  * entity is the owner's profile and it holds no product id, no group id and no label
- * (`stackAuditEntry`). The forward to PostHog Logs runs post-commit. A write that
+ * (`stackAuditEntry`). The forward to PostHog Logs runs post-commit, except for the
+ * item writes and the notice stamp (`STACK_UNFORWARDED_ACTIONS`, AECI-2550). A write that
  * changes nothing writes nothing and audits nothing. Where the row a write touches can
  * vanish between the read and the batch, the audit row is guarded on it
  * (`auditInsertWhere`) and only a landed row is forwarded.
@@ -91,6 +92,23 @@ type Handler = (c: StackContext) => Promise<Response>;
 /** `metadata.source` of the forward, the account routes' own. */
 const FORWARD_SOURCE = 'account';
 
+/**
+ * Audit actions that stay in D1 and are never forwarded to PostHog Logs (AECI-2550,
+ * `docs/MY_STACK_SPEC.md` §4.4). Each can come from the product hero. The forwarded
+ * record carries the reader's id and the time, and the same reader's page view of
+ * `/products/<slug>` sits a second earlier in PostHog, so the pair would say which
+ * product was saved, removed or moved. The notice stamp follows the first save. The
+ * D1 `audit_log` row is written as before. Group, delete-all and settings writes happen
+ * only on `/account/stack` or `/account` and still forward: `docs/runbooks/legal.md`
+ * reads the `stack.deleted` copy after a restore.
+ */
+export const STACK_UNFORWARDED_ACTIONS: ReadonlySet<string> = new Set([
+  STACK_AUDIT_ACTIONS.itemAdded,
+  STACK_AUDIT_ACTIONS.itemRemoved,
+  STACK_AUDIT_ACTIONS.itemMoved,
+  STACK_AUDIT_ACTIONS.noticeSeen,
+]);
+
 async function parseJsonBody<T>(c: StackContext, schema: ZodType<T>): Promise<T> {
   let raw: unknown;
   try {
@@ -119,14 +137,16 @@ async function commit(db: Db, stmts: BatchStmt[], limit?: 'items' | 'groups'): P
   }
 }
 
-/** Forwards the audit rows that landed, then answers with the list. */
+/** Forwards the audit rows that landed, less {@link STACK_UNFORWARDED_ACTIONS}, then
+ *  answers with the list. */
 async function respond(
   c: StackContext,
   db: Db,
   audits: readonly AuditLogEntry[],
   status: 200 | 201 = 200,
 ): Promise<Response> {
-  if (audits.length > 0) forwardAuditBatch(c, audits, [], FORWARD_SOURCE);
+  const forwarded = audits.filter((entry) => !STACK_UNFORWARDED_ACTIONS.has(entry.action));
+  if (forwarded.length > 0) forwardAuditBatch(c, forwarded, [], FORWARD_SOURCE);
   return json(await readMyStack(db, c.get('auth').userId), { status });
 }
 

@@ -27,6 +27,7 @@ import type { Env } from '../env';
 import { errorHandler } from '../errors';
 import type { AuthzVariables } from '../lib/authz';
 import { isStackLimitAbort, stackGroupDuplicateSentinel } from '../lib/my-stack';
+import { logBatchToPosthog } from '../posthog';
 import { makeTestDb, type TestDb } from '../test/d1';
 import { fakeExecutionContext, TEST_ENV } from '../test/helpers';
 import {
@@ -42,6 +43,7 @@ import {
   createRenameStackGroupHandler,
   createReorderStackGroupsHandler,
   createUpdateStackSettingsHandler,
+  STACK_UNFORWARDED_ACTIONS,
 } from './my-stack';
 
 vi.mock('../posthog', async (importOriginal) => ({
@@ -618,6 +620,60 @@ describe('§16 A: no audit row holds a product id, a group id or a label', () =>
       expect(row.entityType).toBe('profile');
       expect(row.entityId).toBe(ME);
       expect(row.actorId).toBe(ME);
+    }
+  });
+});
+
+// AECI-2550 (`MY_STACK_SPEC.md` §4.4): an item write can come from the product hero, and
+// the same reader's page view of that product sits beside it in PostHog. So no item
+// write and no notice stamp is forwarded to PostHog Logs. The D1 row is still written
+// (the §16 A test above). Every forwarded record still holds no product, group or label.
+describe('AECI-2550: the PostHog Logs forward of a stack write', () => {
+  const forwarded = () =>
+    vi
+      .mocked(logBatchToPosthog)
+      .mock.calls.flatMap((call) => call[3] as { action?: string }[])
+      .map((event) => event as Record<string, unknown>);
+
+  beforeEach(() => vi.mocked(logBatchToPosthog).mockClear());
+
+  it('forwards no item write and no notice stamp, and the rest hold no contents', async () => {
+    const g = await addGroup(LABEL);
+    const g2 = await addGroup('Second label');
+    const added = await stackOf(await addItem(P1, g));
+    const itemId = added.items[0]!.id;
+    await call('PATCH', `/api/account/stack/items/${itemId}`, { group_id: g2 });
+    await call('PATCH', `/api/account/stack/groups/${g}`, { label: 'Renamed label' });
+    await call('PUT', '/api/account/stack/groups/order', { group_ids: [g2, g] });
+    await call('POST', '/api/account/stack/notice-seen');
+    await call('PATCH', '/api/account/stack/settings', { excluded_from_totals: true });
+    await addItem(P2, null);
+    await call('DELETE', `/api/account/stack/items/${itemId}`);
+    await call('DELETE', `/api/account/stack/groups/${g}`);
+    await call('DELETE', '/api/account/stack');
+
+    const actions = forwarded().map((event) => event['action']);
+    expect([...actions].sort()).toEqual(
+      [
+        'stack.deleted',
+        'stack.group_created',
+        'stack.group_created',
+        'stack.group_deleted',
+        'stack.group_renamed',
+        'stack.groups_reordered',
+        'stack.totals_switch_changed',
+      ].sort(),
+    );
+    for (const action of STACK_UNFORWARDED_ACTIONS) expect(actions).not.toContain(action);
+
+    const text = JSON.stringify(vi.mocked(logBatchToPosthog).mock.calls.map((c) => c[3]));
+    for (const secret of [P1, P2, g, g2, itemId, LABEL, 'Second label', 'Renamed label']) {
+      expect(text, secret).not.toContain(secret);
+    }
+    // The D1 audit row is still complete for the writes that are not forwarded.
+    const rows = await t.db.select().from(auditLog);
+    for (const action of STACK_UNFORWARDED_ACTIONS) {
+      expect(rows.map((r) => r.action)).toContain(action);
     }
   });
 });

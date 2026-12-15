@@ -154,3 +154,43 @@ export function recordTypedValues(binding: string): void {
   window.addEventListener('input', report, true);
   window.addEventListener('change', report, true);
 }
+
+/** One event as posthog-js sends it. */
+export interface PostHogEvent {
+  readonly event: string;
+  readonly properties?: Record<string, unknown>;
+  readonly $set?: Record<string, unknown>;
+  readonly $set_once?: Record<string, unknown>;
+}
+
+function isEvent(value: unknown): value is PostHogEvent {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { event?: unknown }).event === 'string'
+  );
+}
+
+/**
+ * AECI-2550: the events inside one request's decoded text (`postHogRequestText`). The
+ * client sends a JSON array, a `{ batch: [...] }` object or one event, raw, gzipped or
+ * base64. Each line of the text is tried, and a line that is not JSON is skipped.
+ */
+export function postHogEvents(text: string): PostHogEvent[] {
+  const events: PostHogEvent[] = [];
+  for (const line of text.split('\n')) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray((parsed as { batch?: unknown } | null)?.batch)
+        ? (parsed as { batch: unknown[] }).batch
+        : [parsed];
+    events.push(...list.filter(isEvent));
+  }
+  return events;
+}

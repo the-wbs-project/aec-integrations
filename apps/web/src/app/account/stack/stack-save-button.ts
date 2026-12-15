@@ -47,7 +47,7 @@ import { StackSaveState } from './stack-save-state';
   selector: 'aec-stack-save-button',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [AecButton, AecIcon, RouterLink],
-  host: { class: 'inline-flex empty:hidden' },
+  host: { class: 'ph-no-capture inline-flex empty:hidden' },
   template: `
     @if (state.view() === 'reader') {
       <button

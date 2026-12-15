@@ -32,6 +32,8 @@ import { StackBrowseFilter } from './stack-browse-filter';
 @Component({
   selector: 'aec-stack-zero-results',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  // AECI-2550: private to analytics (`ph-no-capture`): it can name a group.
+  host: { class: 'ph-no-capture' },
   imports: [AecButton, EmptyState],
   template: `
     <aec-empty-state data-testid="stack-zero">
