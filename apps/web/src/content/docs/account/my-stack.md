@@ -16,7 +16,7 @@ Choose **My stack** in the account menu at the top right of any page. On a phone
 
 There are two ways to add a product.
 
-- **On a product's page.** Choose **Add to my stack**. The button changes to **In my stack**, and the line under it says the product is saved, with a **View my stack** link. If you have groups, an "Add to a group" menu appears beside it, so you can put the product in one.
+- **On a product's page.** Choose **Add to my stack**. The button changes to **In my stack**, and the line under it says the product is saved, with a **View my stack** link. If you have groups, an "Add to a group" menu appears on that line, so you can put the product in one.
 - **On your list.** Under **Add a product**, start typing a product's name and choose it from the results. It is added straight away, and the box is ready for the next one. A product already on your list shows as **In your stack** and cannot be added twice. If you have groups, the **Group** menu next to the box says which group new products go into. If nothing matches, choose **Ask us to list it** to suggest the product.
 
 Your list holds up to 200 products. It shows how many you have, such as "12 of 200 products".
@@ -62,7 +62,7 @@ On the [products list](/products), and on every category, audience, phase and tr
 
 The filter changes which products you see, never their order. See [How ranking works](/docs/trust/how-ranking-works). It is not part of the page address. It stays on as you move between these pages and go back, but a reload or a shared link starts without it. Search does not have this filter.
 
-The filter shows only while you are signed in and your list holds at least one product that is still listed. If your list is empty, the same place shows a link instead: "Save the software you use to see what works with it."
+The filter shows only while you are signed in and your list holds at least one product that is still listed. If your list is empty, you see a link instead, at the top of the filters or, on a phone, above the results: "Save the software you use to see what works with it."
 
 ## Who sees your list, and vendor totals
 
