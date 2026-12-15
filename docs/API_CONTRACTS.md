@@ -92,7 +92,9 @@ export const paginatedResponseSchema = <T extends z.ZodType>(itemSchema: T) =>
 
 > **Note:** later endpoint sections (§6.6 Reviews, §6.10 Admin) still describe the older `PaginationQuerySchema` (offset/limit) pending phase-specific realignment. New work uses `PageQuerySchema`.
 
-> **The one exception is `GET /api/admin/audit` (§6.10).** It pages by keyset cursor over `(created_at, id)`, takes no `page`, and returns `next_cursor` / `prev_cursor` with a nullable `total` instead of `paginatedResponseSchema`. ADR 0046 records why. Every other list stays on `PageQuerySchema`.
+> **The one exception is `GET /api/admin/audit` (§6.10).** It pages by keyset cursor over `(created_at, id)`, takes no `page`, and returns `next_cursor` / `prev_cursor` with a nullable `total` instead of `paginatedResponseSchema`. ADR 0046 records why. Every other list stays on `PageQuerySchema`, with one more exception below.
+
+> **The second exception is the Performance tables (AECI-940, ruled 2026-12-15).** `GET /api/admin/vendors/:id/performance/products` and `/pairs` (§6.10) take `offset` and `limit`. The page shows 10 rows, then 25 more per step, and those boundaries are not fixed pages. The §6.10 entry records why.
 
 ### 3.2 Sorting
 
@@ -4155,6 +4157,114 @@ and "Not recorded" for the rest. The vendor schema carries neither the evidence 
 Errors: `404 NOT_FOUND` on an unknown vendor id. An empty 200 would read as "this vendor
 accepted nothing". Plus the shared 401/403. Handler:
 `apps/api/src/routes/admin-vendor-acceptances.ts`.
+
+#### `GET /api/admin/vendors/:id/performance` and its four siblings (AECI-940, contract only)
+
+**Not built yet.** The shared contract is in `packages/shared/src/api/vendor-performance.ts`,
+and its zod-free constants are in `vendor-performance-rules.ts`. The reader and the routes are
+later AECI-940 sub-issues. Semantics: `VENDOR_PERFORMANCE_SPEC.md` §2 and §4, with the §1.1
+rulings of 2026-12-10 and 2026-12-15. The vendor twins under `/api/vendor/performance` wait for
+the handoff (AECI-2499). They take the same queries and return the same payloads with
+`floor_mode: 'vendor'`.
+
+| Endpoint | Query | Response |
+|---|---|---|
+| `GET /api/admin/vendors/:id/performance` | `VendorPerformanceQuerySchema` | `VendorPerformanceResponseSchema` |
+| `GET .../performance/products` | `VendorPerformanceProductsQuerySchema` | `PerformanceProductsPageSchema` |
+| `GET .../performance/pairs` | `VendorPerformancePairsQuerySchema` | `PerformancePairsPageSchema` |
+| `GET .../performance/export` | `VendorPerformanceExportQuerySchema` | `text/csv` (§4.2 of the spec) |
+| `GET .../performance/composition` | `VendorPerformanceQuerySchema` | `VendorPerformanceCompositionResponseSchema`, operator only |
+
+All five sit behind `requireAdmin()`. Each is a read: no audit row, never rate-limited,
+`Cache-Control: private, no-store`. An unknown vendor id is `404 NOT_FOUND`. A `product` the
+vendor does not own is `404 NOT_FOUND` too (the AECI-520 rule).
+
+**Query.** `from` and `to` are UTC days, `YYYY-MM-DD`, both inclusive, sent together or not at
+all. Neither means the last 30 complete days (`DEFAULT_WINDOW_DAYS`). The span is at most
+`MAX_WINDOW_DAYS` (400). The reader also refuses a `to` that is not a complete day and a `from`
+before the `page_views` retention, with `400 VALIDATION_FAILED`, because both need today's date.
+
+**Floor mode.** One reader serves both mounts and takes a floor mode. It is the response's
+`floor_mode` field.
+
+| | `vendor` | `operator` |
+|---|---|---|
+| A source or country cell below 5 | `count: null`, `below_floor: true` | exact `count`, `below_floor: true` |
+| A cell hidden to protect another | `count: null`, `complementary: true` | exact `count`, `complementary: true` |
+| `sources.total`, `countries.total` | absent | present |
+| `other_crawlers` | absent | present |
+
+A floored cell is `{ key, count, below_floor, complementary }`. `below_floor` means the count is
+under `SMALL_GROUP_FLOOR` (5). `complementary` is secondary suppression: when a table has exactly
+one cell below the floor, the reader hides its smallest other cell too. Without that, a headline
+figure equal to the table's sum would give the hidden cell back by subtraction. A vendor sees a
+complementary cell as hidden, never as "fewer than 5", which would be false. The two flags never
+both hold. The schema's checks refuse a response that half-applies a mode, or that hides exactly
+one cell. Secondary suppression is a default pending Chris's ruling (`SECONDARY_SUPPRESSION`).
+
+**Unknown is not zero.** A day with no figures is `{ day, unavailable: true, reason }`, where
+`reason` is `before_measurement` or `degraded`. Outbound clicks have no D1 source yet. Until one
+exists, `measurement.outbound_clicks` is `not_collected`, `totals.outbound_clicks` is
+`{ unavailable: 'not_collected' }`, and every other click figure is `null`. While a product is
+picked, `totals.profile_views` is `{ not_applicable: true }` and each day's `profile_views` is
+`null`. A section whose source failed is `{ unavailable: 'failed' }`, beside a `partial_failure`
+note. A breakdown with fewer than `SMALL_SAMPLE_VIEWS` (20) rows is
+`{ unavailable: 'small_sample', rows }`. Each search engine is its figures or
+`{ unavailable: 'not_connected' | 'failed' }`. Stale figures carry `stale: true`.
+
+**The two tables.** The summary returns the first `TABLE_FIRST_ROWS` (10) rows of each table by
+views. Each "Show 25 more" asks the table endpoint for `offset` = rows held and `limit` = 25.
+
+| Param | Values |
+|---|---|
+| `sort` | Products: `views`, `pair_views`, `outbound_clicks`, `change`, `name`. Pairs: `views`, `crawls`, `assistant_fetches`, `outbound_clicks`, `change`, `name`. Default `views` |
+| `dir` | `asc` or `desc`. Optional. Counts default to `desc`, `name` to `asc` |
+| `offset` | 0 or more. Default 0 |
+| `limit` | 1 to 100. Default 25 |
+| `q` | A name search, 1 to 100 characters after trimming. A pair matches when either product does |
+| `zero` | `exclude` (default) lists rows with activity. `only` lists rows without |
+
+A page is `{ rows, total, zero_activity, offset, limit }`. `total` counts rows with activity that
+match `q`, for the heading's "10 of 100". `zero_activity` counts rows without activity that match
+`q`, for the folded line. A row has no activity when its view and click counts are all zero.
+Crawls do not count as activity. A name sort uses `textAsc` / `textDesc`. Every sort ends on
+`name`, then on the row's key in `BINARY` order (the product id, or the `pair_key`), so a step
+never repeats or skips a row.
+
+**Why offset and limit, not `PageQuerySchema`.** This is the second ruled exception to §3.1. The
+page shows rows 1 to 10, then 11 to 35, then 36 to 60. Those boundaries are not pages of one fixed
+size. `page` and `perPage` would either fetch rows the page already holds or make the page trim
+each response. Offset and limit ask for exactly the rows a step adds. A keyset cursor (the ADR
+0046 exception) was not needed: the lists are short (the largest vendor has 24 products today)
+and sorted on computed counts, which a cursor cannot key on cheaply.
+
+**Crawls.** `crawls.groups` holds every display group in `CRAWL_DISPLAY_GROUPS` order, each with
+its count and its named crawlers. The read-time allow-list `apps/api/src/lib/crawl-display-groups.ts`
+maps a stored `bot_name` to a group. Every unlisted label counts as `other`, and `other` never
+names its crawlers. The operator payload adds `other_crawlers`, each crawler inside Other with
+its count.
+
+**Notes.** `notes` is `VendorNote[]`: the `AdminNote` shape with the code narrowed to
+`VendorNoteCodeSchema`, the vendor-safe subset of `AdminNoteCodeSchema`. A spec pins the subset.
+
+| Code | Severity | When |
+|---|---|---|
+| `classification_is_heuristic` | `info` | Unconditional |
+| `days_unclassified` | `info` | Gated. `params.days` days with counted views have no stored classes |
+| `classification_version_seam` | `info` | Gated. Params as on the admin code |
+| `series_spans_degraded_days` | `warn` | Gated. `params.degraded_days` |
+| `search_console_not_connected` | `info` | Gated. `params.engine` |
+| `search_console_stale` | `warn` | Gated. `params.engine`, `params.last_pulled_at` |
+| `pair_attribution_starts_at` | `info` | Gated. `params.since`, the AECI-929 boundary |
+| `small_group_suppressed` | `info` | Gated. Some source or country cell is below the floor |
+| `partial_failure` | `warn` | Gated. `params.section` |
+| `referrer_source_is_unverified` | `info` | Unconditional with a source breakdown. In the vendor subset by default, pending Chris's ruling |
+
+**Composition (operator only).** The counted views of each day, split by class on that day's
+latest classifier version: `browser_with_human_evidence`, `unresolved`, and `unclassified` for
+counted views with no class. The response lists every version the window's days were counted on.
+It carries class counts, which a vendor never sees (`ADMIN_PANEL_SPEC.md` §13 D19(g)), so it has
+no vendor twin. Its notes are `AdminNote[]`.
 
 #### `GET /api/admin/vendors/:id/billing` (AECI-1372, E4.3)
 

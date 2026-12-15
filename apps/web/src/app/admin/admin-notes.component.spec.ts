@@ -57,6 +57,12 @@ const PARAMS_BY_CODE: Partial<Record<AdminNoteCode, AdminNote['params']>> = {
   // AECI-818 — the search console.
   crawler_label_unverified: { since: '2026-10-14T00:00:00.000Z' },
   crawl_window_clamped: { from: '2026-08-18T03:49:00.000Z' },
+  // AECI-940 — the vendor Performance report.
+  days_unclassified: { days: 2 },
+  search_console_not_connected: { engine: 'bing' },
+  search_console_stale: { engine: 'google', last_pulled_at: '2026-11-28T06:00:00.000Z' },
+  pair_attribution_starts_at: { since: '2026-10-09' },
+  partial_failure: { section: 'crawls' },
 };
 
 const ALL_CODES: ReadonlyArray<{ code: AdminNoteCode; params?: AdminNote['params'] }> =

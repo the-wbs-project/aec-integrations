@@ -1,0 +1,767 @@
+import { z } from 'zod';
+
+import { AdminNoteCodeSchema, AdminNoteSchema } from './admin-panel';
+import { LinkRefSchema } from './common';
+import {
+  CRAWL_DISPLAY_GROUPS,
+  DEFAULT_TABLE_SORT,
+  isBelowFloor,
+  MAX_SUGGESTIONS,
+  MAX_WINDOW_DAYS,
+  PAIR_TABLE_SORTS,
+  PRODUCT_TABLE_SORTS,
+  SECONDARY_SUPPRESSION,
+  TABLE_MAX_LIMIT,
+  TABLE_STEP_ROWS,
+} from './vendor-performance-rules';
+
+/**
+ * The vendor Performance report's wire contract (AECI-940).
+ * Source of truth: `docs/VENDOR_PERFORMANCE_SPEC.md` §4 (semantics, with the §1.1
+ * rulings of 2026-12-10 and 2026-12-15), `docs/API_CONTRACTS.md` §6.10 (shapes).
+ *
+ *   GET /api/admin/vendors/:id/performance              summary, first rows of each table
+ *   GET /api/admin/vendors/:id/performance/products     one page of the Products table
+ *   GET /api/admin/vendors/:id/performance/pairs        one page of the Integrations table
+ *   GET /api/admin/vendors/:id/performance/export       CSV, same query as the summary
+ *   GET /api/admin/vendors/:id/performance/composition  operator only, views by class
+ *
+ * The vendor twins (`GET /api/vendor/performance...`) wait for the handoff (§1.2) and
+ * take the same query and the same payload with `floor_mode: 'vendor'`.
+ *
+ * **One reader, one branch.** The reader takes a floor mode. `vendor` applies the
+ * §2.4 floor (a floored cell's `count` is null), leaves out the source and country
+ * totals and leaves out `other_crawlers`. `operator` returns exact counts, marks the
+ * cells a vendor would not see, and adds both. Nothing else differs (§4.3).
+ *
+ * **Unknown is a state, not zero (§2.3 rule 7).** A day the report cannot measure is
+ * `{ day, unavailable: true, reason }`, never a zero day. Outbound clicks have no D1
+ * source yet, so every click figure is null and `measurement.outbound_clicks` reads
+ * `not_collected` until one exists. A section whose source failed is
+ * `{ unavailable: 'failed' }` beside a `partial_failure` note.
+ *
+ * **Every number is a count of rows** after the §2.3 rules. No distinct-visitor figure
+ * exists on this contract. Classes are a filter only: the vendor payload never carries
+ * a class count, a per-row class or a reason code (`ADMIN_PANEL_SPEC.md` §13 D19(g)).
+ * The class split lives only in the operator-only composition response.
+ *
+ * The Angular page imports values from `./vendor-performance-rules` and only types from
+ * here, so the lazy route never loads zod.
+ */
+
+// ─── Shared pieces ──────────────────────────────────────────────────────────
+
+/** A `YYYY-MM-DD` UTC day. */
+const UtcDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
+
+const CountSchema = z.number().int().nonnegative();
+
+/** Whole UTC days from `from` to `to`, both inclusive. */
+function spanDays(from: string, to: string): number {
+  return (
+    Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1
+  );
+}
+
+/**
+ * The report's caveat codes: the vendor-safe subset of `AdminNoteCodeSchema`
+ * (§4.4). Built with `extract`, so a code missing from the admin enum fails to
+ * compile, and `vendor-performance.spec.ts` asserts the subset at runtime too.
+ */
+export const VendorNoteCodeSchema = AdminNoteCodeSchema.extract([
+  'classification_is_heuristic',
+  'days_unclassified',
+  'classification_version_seam',
+  'series_spans_degraded_days',
+  'search_console_not_connected',
+  'search_console_stale',
+  'pair_attribution_starts_at',
+  'small_group_suppressed',
+  'partial_failure',
+  // PENDING RULING 2026-12-15: §4.4 proposes it for the vendor subset; not ruled.
+  // Delete this line if Chris rules it operator-only.
+  'referrer_source_is_unverified',
+]);
+export type VendorNoteCode = z.infer<typeof VendorNoteCodeSchema>;
+
+/**
+ * One caveat. The `AdminNote` shape with the code narrowed, so the operator console
+ * and the vendor page describe a bias in the same words. `message` is an untranslated
+ * fallback; the page renders prose from `code` and `params`.
+ */
+export const VendorNoteSchema = AdminNoteSchema.extend({ code: VendorNoteCodeSchema });
+export type VendorNote = z.infer<typeof VendorNoteSchema>;
+
+/** A product as the report names it. */
+export const PerformanceProductRefSchema = LinkRefSchema;
+export type PerformanceProductRef = z.infer<typeof PerformanceProductRefSchema>;
+
+// ─── Query ──────────────────────────────────────────────────────────────────
+
+/**
+ * The summary, export and composition query (§4.1). `from` and `to` are UTC days,
+ * **both inclusive**, sent together or not at all. Neither means the last
+ * `DEFAULT_WINDOW_DAYS` complete days. The span is at most `MAX_WINDOW_DAYS`.
+ *
+ * Two checks need today's date, so the reader makes them, not this schema: `to` must
+ * be a complete day (before today, UTC), and `from` must be inside the `page_views`
+ * retention. Both fail with 400 `VALIDATION_FAILED`.
+ *
+ * `product` is an owned product id. A product the vendor does not own is 404 (the
+ * AECI-520 rule), so the response never confirms another vendor's product exists.
+ */
+const windowQueryShape = {
+  from: UtcDaySchema.optional(),
+  to: UtcDaySchema.optional(),
+  product: z.string().uuid().optional(),
+};
+
+function checkWindowQuery(
+  q: { from?: string | undefined; to?: string | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  if ((q.from === undefined) !== (q.to === undefined)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: [q.from === undefined ? 'from' : 'to'],
+      message: 'Send from and to together, or neither',
+    });
+    return;
+  }
+  if (q.from === undefined || q.to === undefined) return;
+  const days = spanDays(q.from, q.to);
+  if (!Number.isFinite(days) || days < 1) {
+    ctx.addIssue({ code: 'custom', path: ['to'], message: 'to must not be before from' });
+  } else if (days > MAX_WINDOW_DAYS) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['from'],
+      message: `The window is at most ${MAX_WINDOW_DAYS} days`,
+    });
+  }
+}
+
+export const VendorPerformanceQuerySchema = z
+  .object(windowQueryShape)
+  .superRefine(checkWindowQuery);
+export type VendorPerformanceQuery = z.infer<typeof VendorPerformanceQuerySchema>;
+
+/** The CSV export takes the summary query unchanged (§4.2). */
+export const VendorPerformanceExportQuerySchema = VendorPerformanceQuerySchema;
+
+/** Whether the table lists rows with activity (`exclude`, the default) or only rows without. */
+export const PerformanceZeroModeSchema = z.enum(['exclude', 'only']);
+export type PerformanceZeroMode = z.infer<typeof PerformanceZeroModeSchema>;
+
+/**
+ * The paging half of a table query (§1.1 amendment point 1).
+ *
+ * **Offset and limit, not `PageQuerySchema` (ruled departure, `API_CONTRACTS.md` §3.1).**
+ * The page shows 10 rows, then 25 more per step: rows 1-10, 11-35, 36-60. Those
+ * boundaries are not pages of any one fixed size, so `page`/`perPage` would either
+ * re-fetch rows the page already holds or make the page trim. The summary returns the
+ * first 10; each "Show 25 more" asks for `offset` = rows held, `limit` = 25.
+ *
+ * `dir` is optional: counts default to high-to-low and `name` to A-to-Z
+ * (`defaultTableDir`). Every sort ends on a stable tiebreaker (`name` under `textAsc`,
+ * then the product id or `pair_key`), so a step never repeats or skips a row. `q` narrows by name, on the
+ * server. A pair matches when either product's name does.
+ */
+const tablePageQuery = {
+  dir: z.enum(['asc', 'desc']).optional(),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(TABLE_MAX_LIMIT).default(TABLE_STEP_ROWS),
+  q: z.string().trim().min(1).max(100).optional(),
+  zero: PerformanceZeroModeSchema.default('exclude'),
+};
+
+/** `GET .../performance/products`. With `product`, the table holds that product only. */
+export const VendorPerformanceProductsQuerySchema = z
+  .object({
+    ...windowQueryShape,
+    sort: z.enum(PRODUCT_TABLE_SORTS).default(DEFAULT_TABLE_SORT),
+    ...tablePageQuery,
+  })
+  .superRefine(checkWindowQuery);
+export type VendorPerformanceProductsQuery = z.infer<typeof VendorPerformanceProductsQuerySchema>;
+
+/** `GET .../performance/pairs`. With `product`, the pairs that include that product. */
+export const VendorPerformancePairsQuerySchema = z
+  .object({
+    ...windowQueryShape,
+    sort: z.enum(PAIR_TABLE_SORTS).default(DEFAULT_TABLE_SORT),
+    ...tablePageQuery,
+  })
+  .superRefine(checkWindowQuery);
+export type VendorPerformancePairsQuery = z.infer<typeof VendorPerformancePairsQuerySchema>;
+
+// ─── Window and measurement ─────────────────────────────────────────────────
+
+/**
+ * The window. Days are **inclusive** at both ends, unlike `AdminWindow`'s half-open
+ * datetimes, because the page labels whole days ("Nov 10 to Dec 9"). `previous` is
+ * the same-length window immediately before (§2.3 rule 8).
+ */
+export const PerformanceWindowSchema = z.object({
+  from: UtcDaySchema,
+  to: UtcDaySchema,
+  days: z.number().int().min(1).max(MAX_WINDOW_DAYS),
+  timezone: z.literal('UTC'),
+  previous: z.object({ from: UtcDaySchema, to: UtcDaySchema }),
+});
+export type PerformanceWindow = z.infer<typeof PerformanceWindowSchema>;
+
+/**
+ * Where outbound click counts stand. `not_collected`: no click source exists in D1
+ * yet (clicks live in PostHog, which a Worker cannot read, ADR 0024). Every click
+ * figure in the response is then null, and the page says "not available yet", never 0.
+ */
+export const OutboundClicksStateSchema = z.enum(['available', 'not_collected']);
+export type OutboundClicksState = z.infer<typeof OutboundClicksStateSchema>;
+
+/** §5.2 item 1's facts line. */
+export const PerformanceMeasurementSchema = z.object({
+  /** The first day this vendor's listings have counted rows. "Measured since". */
+  started_at: UtcDaySchema,
+  /** The earliest day a window may start today: the later of `started_at` and the
+   *  retention floor (§5.3 "Long history"). */
+  earliest_available_day: UtcDaySchema,
+  /** The latest classifier version in the window; null when no day in it is classified. */
+  classifier_version: z.string().min(1).nullable(),
+  /** The claim's approval day; null for an unclaimed vendor. Labels pre-claim history (§2.3 rule 9). */
+  claimed_at: UtcDaySchema.nullable(),
+  /** When the newest row the report read was written. */
+  last_refreshed_at: z.string().datetime(),
+  outbound_clicks: OutboundClicksStateSchema,
+});
+export type PerformanceMeasurement = z.infer<typeof PerformanceMeasurementSchema>;
+
+/**
+ * The product picker's options and the current pick (§1.1 amendment point 2).
+ * `products` is every product the vendor owns, whatever its activity, in name order.
+ */
+export const PerformanceScopeSchema = z.object({
+  product: PerformanceProductRefSchema.nullable(),
+  products: z.array(PerformanceProductRefSchema),
+});
+export type PerformanceScope = z.infer<typeof PerformanceScopeSchema>;
+
+// ─── Totals and series ──────────────────────────────────────────────────────
+
+/**
+ * A headline figure. `previous` is null when no day of the previous window was
+ * measured (first use): the page shows no comparison then. A zero `previous` shows
+ * counts only, never a percentage (§2.3 rule 8).
+ */
+export const PerformanceCountSchema = z.object({
+  current: CountSchema,
+  previous: CountSchema.nullable(),
+});
+export type PerformanceCount = z.infer<typeof PerformanceCountSchema>;
+
+/** Company profile views while a product is picked (§1.1 amendment point 2). */
+export const NotApplicableSchema = z.object({ not_applicable: z.literal(true) });
+
+/** Outbound clicks before a click source exists. */
+export const ClicksNotCollectedSchema = z.object({ unavailable: z.literal('not_collected') });
+
+export const PerformanceTotalsSchema = z.object({
+  profile_views: z.union([PerformanceCountSchema, NotApplicableSchema]),
+  product_views: PerformanceCountSchema,
+  /** Each integration-page view once, even when the vendor owns both products (§2.3 rule 5). */
+  pair_views: PerformanceCountSchema,
+  /** Clicks delivered to this vendor's own sites (§3.2 "Delivered"). */
+  outbound_clicks: z.union([PerformanceCountSchema, ClicksNotCollectedSchema]),
+  crawls: PerformanceCountSchema,
+  /** The `assistant_fetch` display group's count (§2.3 rule 3). */
+  assistant_fetches: PerformanceCountSchema,
+});
+export type PerformanceTotals = z.infer<typeof PerformanceTotalsSchema>;
+
+/**
+ * One measured day. `profile_views` is null while a product is picked (not
+ * applicable). `outbound_clicks` is null while clicks are not collected.
+ */
+export const PerformanceSeriesDaySchema = z.object({
+  day: UtcDaySchema,
+  profile_views: CountSchema.nullable(),
+  product_views: CountSchema,
+  pair_views: CountSchema,
+  outbound_clicks: CountSchema.nullable(),
+});
+
+/**
+ * Why a day has no figures. The chart draws a gap, never a zero (§2.3 rule 7).
+ *
+ * - `before_measurement`: the day is before `measurement.started_at`.
+ * - `degraded`: the day fails the arrival-telemetry coverage bar (§2.2, AECI-868).
+ */
+export const UnavailableDayReasonSchema = z.enum(['before_measurement', 'degraded']);
+export type UnavailableDayReason = z.infer<typeof UnavailableDayReasonSchema>;
+
+export const PerformanceUnavailableDaySchema = z.object({
+  day: UtcDaySchema,
+  unavailable: z.literal(true),
+  reason: UnavailableDayReasonSchema,
+});
+
+export const PerformanceSeriesEntrySchema = z.union([
+  PerformanceSeriesDaySchema,
+  PerformanceUnavailableDaySchema,
+]);
+export type PerformanceSeriesEntry = z.infer<typeof PerformanceSeriesEntrySchema>;
+
+// ─── Tables ─────────────────────────────────────────────────────────────────
+
+/** A Products table row (§5.2 item 4). `previous` is null when the previous window was not measured. */
+export const PerformanceProductRowSchema = z.object({
+  product: PerformanceProductRefSchema,
+  views: CountSchema,
+  /** Views of integration pages naming this product, once per endpoint (§2.3 rule 5). */
+  pair_views: CountSchema,
+  /** Delivered clicks from this product's page; null while not collected. */
+  outbound_clicks: CountSchema.nullable(),
+  previous: z
+    .object({
+      views: CountSchema,
+      pair_views: CountSchema,
+      outbound_clicks: CountSchema.nullable(),
+    })
+    .nullable(),
+});
+export type PerformanceProductRow = z.infer<typeof PerformanceProductRowSchema>;
+
+/**
+ * Outbound clicks on a pair page, in the three §3.2 buckets. `shared` is shown beside
+ * `to_you`, never added to it.
+ */
+export const PairOutboundClicksSchema = z.object({
+  to_you: CountSchema,
+  shared: CountSchema,
+  elsewhere: CountSchema,
+});
+
+/**
+ * How the pair connects, in the catalog's delivered / reachable / buildable vocabulary
+ * (§5.2 item 5). `via` is the connector for `reachable`. `tier: null` is a pair page
+ * with no edge, which still renders (§3.1).
+ */
+export const PairRelationSchema = z.object({
+  tier: z.enum(['delivered', 'reachable', 'buildable']).nullable(),
+  via: PerformanceProductRefSchema.nullable(),
+});
+
+/** An Integrations table row (§5.2 item 5). Both URL orientations are one row. */
+export const PerformancePairRowSchema = z.object({
+  /** `canonicalPairIds(a, b).join(':')`, the AECI-929 / AECI-933 key. */
+  pair_key: z.string().regex(/^[^:]+:[^:]+$/),
+  /** Canonical order, lower id first. */
+  products: z.tuple([PerformanceProductRefSchema, PerformanceProductRefSchema]),
+  /** True when the vendor owns both products. The row then counts once in the totals. */
+  owns_both: z.boolean(),
+  relation: PairRelationSchema,
+  views: CountSchema,
+  crawls: CountSchema,
+  assistant_fetches: CountSchema,
+  /** Null while clicks are not collected. */
+  outbound_clicks: PairOutboundClicksSchema.nullable(),
+  previous: z
+    .object({
+      views: CountSchema,
+      crawls: CountSchema,
+      assistant_fetches: CountSchema,
+      outbound_clicks: PairOutboundClicksSchema.nullable(),
+    })
+    .nullable(),
+});
+export type PerformancePairRow = z.infer<typeof PerformancePairRowSchema>;
+
+/**
+ * One page of a table, and the summary's first rows of it.
+ *
+ * - `total`: rows with activity that match `q`. The heading's "10 of 100".
+ * - `zero_activity`: rows with no activity that match `q`. The folded line's count.
+ * - `rows`: the slice `[offset, offset + limit)` of whichever set `zero` picked.
+ *
+ * A row has no activity when its view and click counts are all zero in the window
+ * (crawls do not count as activity). The summary always lists `zero: 'exclude'`.
+ */
+function tablePageSchema<T extends z.ZodType>(row: T) {
+  return z.object({
+    rows: z.array(row),
+    total: CountSchema,
+    zero_activity: CountSchema,
+    offset: CountSchema,
+    limit: z.number().int().min(1).max(TABLE_MAX_LIMIT),
+  });
+}
+
+export const PerformanceProductsPageSchema = tablePageSchema(PerformanceProductRowSchema);
+export type PerformanceProductsPage = z.infer<typeof PerformanceProductsPageSchema>;
+
+export const PerformancePairsPageSchema = tablePageSchema(PerformancePairRowSchema);
+export type PerformancePairsPage = z.infer<typeof PerformancePairsPageSchema>;
+
+// ─── Floored breakdowns ─────────────────────────────────────────────────────
+
+/** The two floor modes of the one reader (§4.3). */
+export const FloorModeSchema = z.enum(['vendor', 'operator']);
+export type FloorMode = z.infer<typeof FloorModeSchema>;
+
+/**
+ * One referrer-source or country cell under the §2.4 floor.
+ *
+ * - `below_floor`: the cell counts fewer than `SMALL_GROUP_FLOOR` rows. A vendor sees
+ *   "fewer than 5".
+ * - `complementary`: the cell counts 5 or more, and is hidden from a vendor only to
+ *   protect a lone below-floor cell in the same table (`SECONDARY_SUPPRESSION`). A
+ *   vendor sees it as hidden, never as "fewer than 5", which would be false.
+ * - `count`: null in vendor mode when either flag is set, else the exact count. The
+ *   operator always gets the exact count, with the flags telling it what a vendor sees.
+ *
+ * The two flags never both hold.
+ */
+export const FlooredCellSchema = z
+  .object({
+    key: z.string().min(1),
+    count: z.number().int().positive().nullable(),
+    below_floor: z.boolean(),
+    complementary: z.boolean(),
+  })
+  .superRefine((cell, ctx) => {
+    if (cell.below_floor && cell.complementary) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'A cell is below the floor or complementary, not both',
+      });
+    }
+    if (cell.count !== null && cell.below_floor !== isBelowFloor(cell.count)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['below_floor'],
+        message: 'below_floor disagrees with count',
+      });
+    }
+    if (cell.count === null && !cell.below_floor && !cell.complementary) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['count'],
+        message: 'Only a hidden cell has a null count',
+      });
+    }
+  });
+export type FlooredCell = z.infer<typeof FlooredCellSchema>;
+
+/**
+ * Why a section has no figures.
+ *
+ * - `failed`: its source failed. A `partial_failure` note names the section. The page
+ *   keeps the figures it already held, with their time, and offers a retry (§5.3).
+ * - `small_sample`: fewer than `SMALL_SAMPLE_VIEWS` counted rows. `rows` carries the count.
+ */
+export const BreakdownWithheldSchema = z.union([
+  z.object({ unavailable: z.literal('failed') }),
+  z.object({ unavailable: z.literal('small_sample'), rows: CountSchema }),
+]);
+
+/**
+ * A floored breakdown, largest cell first. `total` exists in operator mode only: in
+ * the vendor view a total beside a "fewer than 5" cell would let a vendor recover it
+ * by subtraction (§2.4, amended 2026-12-15).
+ */
+export const FlooredBreakdownSchema = z.union([
+  z.object({
+    cells: z.array(FlooredCellSchema),
+    total: CountSchema.optional(),
+  }),
+  BreakdownWithheldSchema,
+]);
+export type FlooredBreakdown = z.infer<typeof FlooredBreakdownSchema>;
+
+// ─── Crawls ─────────────────────────────────────────────────────────────────
+
+/** One named crawler inside a group, by its stored `bot_name` label. */
+export const CrawlerCountSchema = z.object({
+  bot_name: z.string().min(1),
+  count: z.number().int().positive(),
+});
+export type CrawlerCount = z.infer<typeof CrawlerCountSchema>;
+
+/**
+ * A crawl display group (§1.1 amendment point 5). `crawlers` lists the allow-listed
+ * labels that counted rows, largest first. It is always empty for `other`: the vendor
+ * payload never names a crawler inside Other.
+ */
+export const CrawlGroupSchema = z
+  .object({
+    group: z.enum(CRAWL_DISPLAY_GROUPS),
+    count: CountSchema,
+    crawlers: z.array(CrawlerCountSchema),
+  })
+  .refine((g) => g.group !== 'other' || g.crawlers.length === 0, {
+    message: 'Other never names its crawlers here; the operator reads other_crawlers',
+    path: ['crawlers'],
+  });
+export type CrawlGroup = z.infer<typeof CrawlGroupSchema>;
+
+/** Every display group, in `CRAWL_DISPLAY_GROUPS` order, including empty ones. */
+export const PerformanceCrawlsSchema = z.union([
+  z.object({ groups: z.array(CrawlGroupSchema) }),
+  z.object({ unavailable: z.literal('failed') }),
+]);
+export type PerformanceCrawls = z.infer<typeof PerformanceCrawlsSchema>;
+
+/**
+ * Operator only (§1.1 amendment point 7): each crawler counted under Other, largest
+ * first. `bot_name` null is an `is_bot = 1` row with no stored label.
+ */
+export const OtherCrawlerSchema = z.object({
+  bot_name: z.string().min(1).nullable(),
+  count: z.number().int().positive(),
+});
+export type OtherCrawler = z.infer<typeof OtherCrawlerSchema>;
+
+// ─── Search ─────────────────────────────────────────────────────────────────
+
+/** One of the vendor's pages in one engine's results (§6, wireframe state 09). */
+export const SearchPageRowSchema = z.object({
+  url: z.string().url(),
+  /** What the page is about: a product, the vendor profile, or a pair. */
+  entity: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('product'), product: PerformanceProductRefSchema }),
+    z.object({ type: z.literal('vendor') }),
+    z.object({
+      type: z.literal('pair'),
+      products: z.tuple([PerformanceProductRefSchema, PerformanceProductRefSchema]),
+    }),
+  ]),
+  impressions: CountSchema,
+  clicks: CountSchema,
+  /** Null when the engine reported no position for the page. */
+  position: z.number().nonnegative().nullable(),
+  /** The engine's index verdict; `unknown` when not inspected. */
+  index_verdict: z.enum(['indexed', 'not_indexed', 'unknown']),
+  /** The engine's own coverage text, untranslated, for a not-indexed page. */
+  coverage_state: z.string().nullable(),
+  /** The engine's already-aggregated top queries for this page (§2.4). */
+  top_queries: z.array(
+    z.object({ query: z.string().min(1), impressions: CountSchema, clicks: CountSchema }),
+  ),
+});
+export type SearchPageRow = z.infer<typeof SearchPageRowSchema>;
+
+/** One engine's figures. `stale` when the last pull is older than 7 days (§5.3). */
+export const SearchEngineDataSchema = z.object({
+  impressions: CountSchema,
+  clicks: CountSchema,
+  average_position: z.number().nonnegative().nullable(),
+  pages_indexed: CountSchema,
+  pages_total: CountSchema,
+  last_pulled_at: z.string().datetime(),
+  /** The last day the figures cover. Google runs 2 to 3 days behind. */
+  data_through: UtcDaySchema,
+  stale: z.boolean(),
+  pages: z.array(SearchPageRowSchema),
+});
+export type SearchEngineData = z.infer<typeof SearchEngineDataSchema>;
+
+/** An engine with no figures: never connected, or its read failed. */
+export const SearchEngineUnavailableSchema = z.object({
+  unavailable: z.enum(['not_connected', 'failed']),
+});
+
+const SearchEngineSchema = z.union([SearchEngineDataSchema, SearchEngineUnavailableSchema]);
+
+/** Google and Bing, each on its own, never added together (§2.1). */
+export const PerformanceSearchSchema = z.object({
+  google: SearchEngineSchema,
+  bing: SearchEngineSchema,
+});
+export type PerformanceSearch = z.infer<typeof PerformanceSearchSchema>;
+
+// ─── Suggestions ────────────────────────────────────────────────────────────
+
+/**
+ * One evidence-attached gap (§5.2 item 6). The page writes the sentence from `kind`
+ * and the evidence, so the text is localized.
+ *
+ * - `unconfirmed_flows`: a viewed pair whose data flows the vendor has not confirmed.
+ * - `missing_docs_link`: a clicked mechanism with no docs link on the vendor's side.
+ * - `empty_usefulness`: a viewed product whose "How teams use it" field is empty.
+ *
+ * `href` leads to the vendor's editor. Both mounts get it. The admin mount shows the
+ * suggestion as plain text (§1.1 amendment point 8).
+ */
+export const PerformanceSuggestionSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('unconfirmed_flows'),
+    pair_key: z.string().min(1),
+    products: z.tuple([PerformanceProductRefSchema, PerformanceProductRefSchema]),
+    views: CountSchema,
+    unconfirmed: z.number().int().positive(),
+    href: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal('missing_docs_link'),
+    pair_key: z.string().min(1),
+    products: z.tuple([PerformanceProductRefSchema, PerformanceProductRefSchema]),
+    via: PerformanceProductRefSchema.nullable(),
+    outbound_clicks: CountSchema.nullable(),
+    href: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal('empty_usefulness'),
+    product: PerformanceProductRefSchema,
+    views: CountSchema,
+    href: z.string().min(1),
+  }),
+]);
+export type PerformanceSuggestion = z.infer<typeof PerformanceSuggestionSchema>;
+
+// ─── The summary response ───────────────────────────────────────────────────
+
+function hiddenCellIssues(cells: readonly FlooredCell[], mode: FloorMode): string | null {
+  const hidden = cells.filter((c) => c.below_floor || c.complementary);
+  if (mode === 'vendor' && hidden.some((c) => c.count !== null)) {
+    return 'Vendor mode never sends a floored count';
+  }
+  if (mode === 'operator' && cells.some((c) => c.count === null)) {
+    return 'Operator mode always sends the exact count';
+  }
+  if (cells.some((c) => c.complementary) && !cells.some((c) => c.below_floor)) {
+    return 'A complementary cell protects a below-floor cell; there is none';
+  }
+  if (SECONDARY_SUPPRESSION && hidden.length === 1) {
+    return 'A floored table never hides exactly one cell';
+  }
+  return null;
+}
+
+/**
+ * `GET /api/admin/vendors/:id/performance` (and the vendor twin at the handoff).
+ * The checks below pin the floor-mode branch and the not-applicable and
+ * not-collected states to each other, so a reader cannot half-apply one.
+ */
+export const VendorPerformanceResponseSchema = z
+  .object({
+    floor_mode: FloorModeSchema,
+    window: PerformanceWindowSchema,
+    measurement: PerformanceMeasurementSchema,
+    scope: PerformanceScopeSchema,
+    totals: PerformanceTotalsSchema,
+    /** One entry per window day, in order. */
+    series: z.array(PerformanceSeriesEntrySchema),
+    /** One entry per previous-window day, in order. Same length as `series`. */
+    previous_series: z.array(PerformanceSeriesEntrySchema),
+    /** The first `TABLE_FIRST_ROWS` rows by views, high to low. */
+    products: PerformanceProductsPageSchema,
+    pairs: PerformancePairsPageSchema,
+    crawls: PerformanceCrawlsSchema,
+    /** Operator mode only. Absent from the vendor payload and the vendor CSV. */
+    other_crawlers: z
+      .union([z.array(OtherCrawlerSchema), z.object({ unavailable: z.literal('failed') })])
+      .optional(),
+    /** Claimed referrer sources of arrivals by people. */
+    sources: FlooredBreakdownSchema,
+    /** Countries of views by people. */
+    countries: FlooredBreakdownSchema,
+    search: PerformanceSearchSchema,
+    suggestions: z.array(PerformanceSuggestionSchema).max(MAX_SUGGESTIONS),
+    notes: z.array(VendorNoteSchema),
+  })
+  .superRefine((r, ctx) => {
+    const issue = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: 'custom', path, message });
+
+    if (r.series.length !== r.window.days) issue(['series'], 'One series entry per window day');
+    if (r.previous_series.length !== r.window.days) {
+      issue(['previous_series'], 'One previous entry per window day');
+    }
+
+    if (r.floor_mode === 'vendor' && r.other_crawlers !== undefined) {
+      issue(['other_crawlers'], 'The vendor payload never carries other_crawlers');
+    }
+    if (r.floor_mode === 'operator' && r.other_crawlers === undefined) {
+      issue(['other_crawlers'], 'The operator payload carries other_crawlers');
+    }
+    for (const key of ['sources', 'countries'] as const) {
+      const b = r[key];
+      if (!('cells' in b)) continue;
+      if (r.floor_mode === 'vendor' && b.total !== undefined) {
+        issue([key, 'total'], 'No total beside floored cells in the vendor payload');
+      }
+      if (r.floor_mode === 'operator' && b.total === undefined) {
+        issue([key, 'total'], 'The operator payload carries the total');
+      }
+      const why = hiddenCellIssues(b.cells, r.floor_mode);
+      if (why) issue([key, 'cells'], why);
+    }
+
+    const picked = r.scope.product !== null;
+    if (picked !== 'not_applicable' in r.totals.profile_views) {
+      issue(
+        ['totals', 'profile_views'],
+        'Profile views are not applicable exactly while a product is picked',
+      );
+    }
+    const notCollected = r.measurement.outbound_clicks === 'not_collected';
+    if (notCollected !== 'unavailable' in r.totals.outbound_clicks) {
+      issue(['totals', 'outbound_clicks'], 'Clicks are unavailable exactly while not collected');
+    }
+    for (const key of ['series', 'previous_series'] as const) {
+      r[key].forEach((d, i) => {
+        if ('unavailable' in d) return;
+        if ((d.profile_views === null) !== picked) {
+          issue([key, i, 'profile_views'], 'Null exactly while a product is picked');
+        }
+        if ((d.outbound_clicks === null) !== notCollected) {
+          issue([key, i, 'outbound_clicks'], 'Null exactly while clicks are not collected');
+        }
+      });
+    }
+  });
+export type VendorPerformanceResponse = z.infer<typeof VendorPerformanceResponseSchema>;
+
+// ─── Operator-only composition ──────────────────────────────────────────────
+
+/** Counted views by class. The two automation classes are never counted, so they never appear. */
+const CompositionCountsSchema = z.object({
+  browser_with_human_evidence: CountSchema,
+  unresolved: CountSchema,
+  /** Counted views with no class on the day's latest version, or on an unclassified day. */
+  unclassified: CountSchema,
+});
+
+/**
+ * `GET /api/admin/vendors/:id/performance/composition`. Operator only: it carries
+ * class counts, which a vendor never sees (D19(g)). The summary query; `product`
+ * narrows it the same way. Each day is split on its own latest classifier version,
+ * so the three counts of a day sum to that day's counted views.
+ */
+export const VendorPerformanceCompositionResponseSchema = z.object({
+  window: PerformanceWindowSchema,
+  days: z.array(
+    z.union([
+      CompositionCountsSchema.extend({
+        day: UtcDaySchema,
+        /** Null on a day with no classification. */
+        version: z.string().min(1).nullable(),
+      }),
+      PerformanceUnavailableDaySchema,
+    ]),
+  ),
+  totals: CompositionCountsSchema,
+  /** Every classifier version the window's days were counted on, oldest first. */
+  versions: z.array(
+    z.object({
+      version: z.string().min(1),
+      first_day: UtcDaySchema,
+      last_day: UtcDaySchema,
+      days: z.number().int().positive(),
+    }),
+  ),
+  notes: z.array(AdminNoteSchema),
+});
+export type VendorPerformanceCompositionResponse = z.infer<
+  typeof VendorPerformanceCompositionResponseSchema
+>;
