@@ -54,6 +54,7 @@ import { ProvisionSeatControl } from './provision-seat-control';
 import { ReturnRecordsControl } from './return-records-control';
 import { ClaimOffersPanel } from './claim-offers-panel';
 import { VendorIntegrationsPanel } from './vendor-integrations-panel';
+import { AdminVendorInsights } from './admin-vendor-insights';
 import { VendorListingVisibility } from './vendor-listing-visibility';
 import { VendorProductsTable } from './vendor-products-table';
 import { VendorSuspensionSection } from './vendor-suspension-section';
@@ -100,16 +101,23 @@ import {
 const AUDIT_PAGE_SIZE = 25;
 const PRODUCTS_PAGE_SIZE = 25;
 
-/** The five tabs, and the `?tab=` values that address them. `vendor` is the
+/** The six tabs, and the `?tab=` values that address them. `vendor` is the
  *  default and is written as the ABSENT value, so `/admin/vendors/:id` and
  *  `/admin/vendors/:id?tab=vendor` are the same page with one canonical URL. */
-export type AdminVendorTab = 'vendor' | 'billing' | 'products' | 'integrations' | 'audit';
+export type AdminVendorTab =
+  | 'vendor'
+  | 'billing'
+  | 'products'
+  | 'integrations'
+  | 'insights'
+  | 'audit';
 
 const ADMIN_VENDOR_TABS: readonly AdminVendorTab[] = [
   'vendor',
   'billing',
   'products',
   'integrations',
+  'insights',
   'audit',
 ];
 
@@ -117,10 +125,12 @@ const ADMIN_VENDOR_TABS: readonly AdminVendorTab[] = [
  * `/admin/vendors/:id` — the operator's vendor page (AECI-652 /
  * `STAGE_2_PAID_TIERS_SPEC.md` §5.6), rendered in the `AdminShell` layout outlet.
  *
- * ── FIVE TABS, ONE COMPONENT, ONE ROUTE ─────────────────────────────────────
+ * ── SIX TABS, ONE COMPONENT, ONE ROUTE ──────────────────────────────────────
  * The screen is a horizontal tab row — **Vendor** (basics, field corrections,
  * seats), **Billing** (AECI-1372: the account, its licenses, the grant),
- * **Products**, **Integrations**, **Audit trail** — over one panel. Licenses are
+ * **Products**, **Integrations**, **Insights** (AECI-941: the vendor's Performance
+ * page in operator mode, `AdminVendorInsights`, lazy-loaded with `@defer`),
+ * **Audit trail** — over one panel. Licenses are
  * the plan (AECI-1375 retired the entitlement set/renew/clear screen and the
  * plan price override), so the Vendor tab carries one line pointing at Billing.
  * Products and the trail are the two blocks that are long, separately paginated,
@@ -199,6 +209,7 @@ const ADMIN_VENDOR_TABS: readonly AdminVendorTab[] = [
     ClaimOffersPanel,
     VendorProductsTable,
     VendorIntegrationsPanel,
+    AdminVendorInsights,
     VendorListingVisibility,
     VendorSuspensionSection,
     NewTabIcon,
@@ -322,6 +333,7 @@ export class VendorDetail {
     { key: 'products', label: $localize`:@@admin.vendors.tab.products:Products` },
     // AECI-1046: the vendor-held integrations it owns, and the admin retire/restore.
     { key: 'integrations', label: $localize`:@@admin.vendors.tab.integrations:Integrations` },
+    { key: 'insights', label: $localize`:@@admin.vendors.tab.insights:Insights` },
     { key: 'audit', label: $localize`:@@admin.vendors.tab.audit:Audit trail` },
   ];
 
@@ -379,6 +391,11 @@ export class VendorDetail {
   protected readonly billingFailed = signal(false);
   /** Whether the Billing tab has ever fetched. The same lazy guard as Products. */
   private billingRequested = false;
+
+  // ── Insights (AECI-941) ────────────────────────────────────────────────────
+  /** Whether the Insights tab has ever opened. Once it has, the report stays mounted
+   *  (hidden on other tabs), so a tab switch does not refetch it. */
+  protected readonly insightsOpened = signal(false);
 
   // ── Audit ──────────────────────────────────────────────────────────────────
   protected readonly auditRows = signal<readonly AdminAuditRow[]>([]);
@@ -460,6 +477,9 @@ export class VendorDetail {
       if (this.hydrated() && this.tab() === 'billing' && !this.billingRequested) {
         void this.loadBilling();
       }
+    });
+    effect(() => {
+      if (this.tab() === 'insights') this.insightsOpened.set(true);
     });
 
     // AECI-1948: `/admin/requests` links a correction here at

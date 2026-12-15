@@ -109,6 +109,19 @@ let nextChartId = 0;
              dashed vertical rule drawn before the column. Border colours are
              inline because, until AECI-2088, the unlayered global border-color
              rule in styles.css beat every Tailwind border-colour utility. -->
+        <!-- AECI-941. Only when a comparison is drawn. The swatch repeats the tick:
+             a short grey rule, a different shape from the bars, so the two never
+             rest on colour alone. -->
+        @if (comparisonTicks().length > 0 && comparisonLabel()) {
+          <li class="flex items-center gap-1.5 text-xs text-(--text-secondary)">
+            <span
+              class="inline-block h-0 w-3 shrink-0 border-t-2"
+              style="border-color: var(--text-secondary)"
+              aria-hidden="true"
+            ></span>
+            {{ comparisonLabel() }}
+          </li>
+        }
         @for (b of boundaryLegend(); track b) {
           <li class="flex items-center gap-1.5 text-xs text-(--text-secondary)">
             <span
@@ -136,7 +149,7 @@ let nextChartId = 0;
         preserveAspectRatio="none"
         role="img"
         [attr.aria-label]="label()"
-        class="h-32 w-full border-t border-dashed border-(--border-default)"
+        [class]="heightClass() + ' w-full border-t border-dashed border-(--border-default)'"
       >
         @if (anyDegraded()) {
           <defs>
@@ -211,6 +224,31 @@ let nextChartId = 0;
             aria-hidden="true"
           />
         }
+        <!-- AECI-941. The previous period's value for the same day, on the same axis:
+             a short rule across the slot with a light halo, so it reads over a bar. -->
+        @for (t of comparisonTicks(); track t.pointIndex) {
+          <line
+            [attr.x1]="t.x1"
+            [attr.x2]="t.x2"
+            [attr.y1]="t.y"
+            [attr.y2]="t.y"
+            stroke="var(--surface-base)"
+            stroke-width="5"
+            vector-effect="non-scaling-stroke"
+            aria-hidden="true"
+          />
+          <line
+            data-comparison
+            [attr.x1]="t.x1"
+            [attr.x2]="t.x2"
+            [attr.y1]="t.y"
+            [attr.y2]="t.y"
+            stroke="var(--text-secondary)"
+            stroke-width="2"
+            vector-effect="non-scaling-stroke"
+            aria-hidden="true"
+          />
+        }
       </svg>
 
       <!-- Endpoints only: 30 in-SVG day labels would be unreadable, and the
@@ -248,6 +286,9 @@ let nextChartId = 0;
               @if (anyNotMeasured() && notMeasuredLabel()) {
                 <th scope="col">{{ notMeasuredLabel() }}</th>
               }
+              @if (hasComparison() && comparisonLabel()) {
+                <th scope="col">{{ comparisonLabel() }}</th>
+              }
               @if (boundaryLegend().length > 0) {
                 @if (versionLabel()) {
                   <th scope="col">{{ versionLabel() }}</th>
@@ -270,6 +311,9 @@ let nextChartId = 0;
                 }
                 @if (anyNotMeasured() && notMeasuredLabel()) {
                   <td>{{ p.notMeasured ? degradedYes : degradedNo }}</td>
+                }
+                @if (hasComparison() && comparisonLabel()) {
+                  <td>{{ comparisonCell($index) }}</td>
                 }
                 @if (boundaryLegend().length > 0) {
                   @if (versionLabel()) {
@@ -319,6 +363,16 @@ export class StackedBarChart {
    * `StackedBarPoint.version`.
    */
   readonly versionLabel = input<string>('');
+  /**
+   * AECI-941. One comparison value per column, drawn as a short tick at that height on
+   * the same axis (the Performance page's previous period). `null` = no tick for that
+   * column, never a zero. Absent = nothing drawn, so earlier callers are unchanged.
+   */
+  readonly comparison = input<readonly (number | null)[] | null>(null);
+  /** Localized name of the comparison, for the legend and the hidden table. */
+  readonly comparisonLabel = input<string>('');
+  /** The plot's height utility. Defaults to the Overview's 128px. */
+  readonly heightClass = input<string>('h-32');
 
   protected readonly hatchId = `aec-stacked-bar-hatch-${nextChartId++}`;
   protected readonly degradedYes = $localize`:@@admin.chart.degraded.yes:Yes`;
@@ -327,8 +381,35 @@ export class StackedBarChart {
   protected readonly viewBox = `0 0 ${BOX.width} ${BOX.height}`;
   protected readonly boxHeight = BOX.height;
   protected readonly geometry = computed(() =>
-    stackedBarGeometry(this.points(), BOX, { gap: 0.2 }),
+    stackedBarGeometry(this.points(), BOX, { gap: 0.2, alsoFit: this.comparison() ?? [] }),
   );
+
+  protected readonly hasComparison = computed(() => (this.comparison() ?? []).length > 0);
+
+  /** One tick per column with a comparison value, across most of the column's slot. */
+  protected readonly comparisonTicks = computed(() => {
+    const values = this.comparison() ?? [];
+    const n = this.points().length;
+    if (n === 0) return [];
+    const slot = BOX.width / n;
+    const max = this.geometry().max;
+    const ticks: { pointIndex: number; x1: number; x2: number; y: number }[] = [];
+    values.slice(0, n).forEach((v, i) => {
+      if (v === null || !Number.isFinite(v) || v < 0) return;
+      ticks.push({
+        pointIndex: i,
+        x1: i * slot + slot * 0.05,
+        x2: (i + 1) * slot - slot * 0.05,
+        y: BOX.height - (v / max) * BOX.height,
+      });
+    });
+    return ticks;
+  });
+
+  protected comparisonCell(index: number): string | number {
+    const v = (this.comparison() ?? [])[index];
+    return v === null || v === undefined ? this.notMeasuredLabel() : v;
+  }
   /** Outlines for unmeasured columns and rules for boundaries (AECI-1346). */
   protected readonly marks = computed(() => stackedBarMarks(this.points(), BOX, { gap: 0.2 }));
 

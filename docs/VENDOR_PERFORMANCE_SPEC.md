@@ -409,7 +409,8 @@ At most three, picked by `SUGGESTION_KIND_ORDER`: one of each kind, then a secon
 
 - **Candidates** are every `HUMAN` row of the vendor's pages in the window. Each takes one **reason**, the first §2.3 rule 1 test it fails, in `COMPOSITION_REASONS` order: internal, owner visit, identified automation, suspected automation, else counted. The reasons sum to the candidates, and `counted` equals the summary's profile, product and pair views.
 - Each reason splits into arrivals and in-app hops. The counted rows split by class on their day's latest classifier version: human evidence, unresolved, no class on a classified day, and kept on an unclassified day. The days carry their versions, and the response counts classified and unclassified days.
-- The schema keeps it from a vendor: its `floor_mode` is the literal `operator`, and `VendorPerformanceResponseSchema` refuses a `composition` key in either mode. The route, the module, the schema and `COMPOSITION_REASONS` come out together if Chris declines it.
+- The schema keeps it from a vendor: its `floor_mode` is the literal `operator`, and `VendorPerformanceResponseSchema` refuses a `composition` key in either mode. The route, the module, the schema, `COMPOSITION_REASONS` and the admin panel come out together if Chris declines it.
+- The admin Insights tab shows it in `apps/web/src/app/admin/vendors/admin-vendor-composition.ts` (AECI-941): an operator-only panel below the report, fetched only when opened, following the page's filters. The shared Performance page does not know it exists.
 
 ---
 
@@ -422,6 +423,7 @@ At most three, picked by `SUGGESTION_KIND_ORDER`: one of each kind, then a secon
 - **Admin mount, first.** An **Insights** tab on `/admin/vendors/:id` (`ADMIN_PANEL_SPEC.md` §5.7), at `?tab=insights`. It reads `GET /api/admin/vendors/:id/performance` (§4.3). It renders the same sections and states as the vendor page, with one difference: the §2.4 marker cells. *Amended 2026-12-15:* three differences, all ruled. The §2.4 marker cells, the "What is in Other" table (§5.2 item 6) and plain-text suggestions (§5.2 item 6). The tab label **Insights** is provisional (§1.1 amendment point 12). It never renders "No entitlement", because the admin read has no capability gate.
 - **Vendor mount, at the handoff.** Route `performance` under `VENDOR_SECTION_ROUTES`, one entry in `VENDOR_NAV_ITEMS` labelled **Performance** (the two-file rule). It is vendor-level, not product-level; the product filter lives on the page. *Amended 2026-12-15, provisional:* the nav entry sits after Products, and the page heading is **Performance** on both mounts (§1.1 amendment point 12).
 - `/preview/vendor-dashboard/performance` renders the same component against fixtures, and the fixture set includes the zero-activity, no-entitlement, degraded, and search-not-connected states on day one.
+  *As built (AECI-941):* the preview is `/preview/performance?mode=operator|vendor&state=…`, a standalone route, because the vendor mount does not exist yet. Its states are listed in `apps/web/src/app/performance/performance-fixtures.ts`. When the vendor route lands at the handoff, it can also render under `/preview/vendor-dashboard/performance`.
 - Data loads on demand from §4.1 (or its admin twin), never through `VendorPortalStore`.
 
 ### 5.2 Sections, in order

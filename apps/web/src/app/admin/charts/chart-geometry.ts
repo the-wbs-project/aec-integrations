@@ -177,7 +177,7 @@ export interface StackedBarGeometry {
 export function stackedBarGeometry(
   points: readonly StackedBarPoint[],
   box: ChartBox,
-  opts: { gap?: number } = {},
+  opts: { gap?: number; alsoFit?: readonly (number | null)[] } = {},
 ): StackedBarGeometry {
   if (points.length === 0) return { rects: [], max: 1, barWidth: 0 };
 
@@ -187,7 +187,9 @@ export function stackedBarGeometry(
   const totals = points.map((p) =>
     p.notMeasured ? 0 : p.segments.reduce((sum, v) => sum + sanitize(v), 0),
   );
-  const max = niceMax(totals);
+  // `alsoFit` (AECI-941): values drawn on the same axis that are not bars, such as a
+  // previous-period tick. They widen the scale so a tick never sits above the box.
+  const max = niceMax([...totals, ...(opts.alsoFit ?? []).map((v) => v ?? 0)]);
 
   const rects: StackedBarRect[] = [];
   points.forEach((point, pointIndex) => {

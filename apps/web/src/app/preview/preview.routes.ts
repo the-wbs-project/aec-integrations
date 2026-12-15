@@ -244,6 +244,14 @@ export const previewRoutes: Routes = [
         (m) => m.AdminBrandAssetRemovalsPreview,
       ),
   },
+  // AECI-941: the shared vendor Performance page over fixtures, in either mode and
+  // every §5.3 state: `?mode=operator|vendor&state=<state>`. The states are listed
+  // in `performance/performance-fixtures.ts`.
+  {
+    path: 'performance',
+    loadComponent: () =>
+      import('./performance/performance-preview').then((m) => m.PerformancePreview),
+  },
   // AECI-286 — search relevance lab: compare candidate `customRanking` levers
   // (SEARCH_RANKING.md §7) over curated fixtures while real query data is still
   // too thin to tune against (the real-data run is AECI-283). No Algolia.
