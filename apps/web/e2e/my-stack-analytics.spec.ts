@@ -45,9 +45,11 @@ const AUTOMATIC_EVENTS = ['$$heatmap', '$autocapture', '$rageclick', '$dead_clic
 
 test.describe.configure({ mode: 'serial' });
 
-// posthog-js drops every capture from a user agent it lists as a bot, and
-// "HeadlessChrome" is on that list. Playwright's headless Chromium sends it, so
-// without this the SDK sends nothing and the check would run against nothing.
+// posthog-js drops every capture from a browser it takes for a bot: a user agent or a
+// `userAgentData` brand on its list ("HeadlessChrome" is), or `navigator.webdriver`.
+// Playwright's headless Chromium shows all three, so without this the SDK sends nothing
+// and the check would run against nothing. The init script in `beforeEach` hides the
+// other two.
 test.use({
   userAgent:
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
@@ -108,6 +110,10 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
       ([key]) => localStorage.setItem(key, 'granted'),
       [CONSENT_STORAGE_KEY],
     );
+    await context.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });
+      Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined });
+    });
   });
 
   test.afterEach(async ({ page }) => {
