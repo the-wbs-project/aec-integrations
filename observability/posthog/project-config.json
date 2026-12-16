@@ -206,7 +206,7 @@
       "the Sunday 22:00 search-ingest tick enqueues it beside that job. It pulls Google's per-page",
       "Search Analytics and backfills the history in chained messages. Its heartbeat",
       "aeci.search_console_pages.run fires on EVERY message, outcome ok, partial, skipped or failed,",
-      "tagged phase:weekly or phase:backfill. maxAgeMinutes is 20520, the search-ingest value. It",
+      "tagged phase:weekly, phase:backfill or phase:repull. maxAgeMinutes is 20520, the search-ingest value. It",
       "carries activeFrom until its first production heartbeat.",
       "",
       "AECI-1476 added indexnow-send, the first entry that is NOT a Cloudflare cron. It is the",
@@ -258,7 +258,7 @@
         "activeFrom": "2026-12-15T00:00:00Z",
         "datadogMonitor": null,
         "datadogNoDataTimeframeMinutes": null,
-        "_note": "AECI-2264. WEEKLY, Mondays 02:30 UTC (Cloudflare day-of-week 2 = Monday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, outcome ok, failed (Cloudflare refused the token or the query) or skipped_no_creds (no CF_ANALYTICS_API_TOKEN, CF_ACCOUNT_ID or D1_INSIGHTS_DATABASE_ID), so its absence means the job stopped running. trigger:cron, so an operator re-run cannot stand in for a missed week. activeFrom is a placeholder past the expected production promote; move it to the day after the first Monday run in production, and delete it once the first production heartbeat is in."
+        "_note": "AECI-2264. WEEKLY, Mondays 02:30 UTC (Cloudflare day-of-week 2 = Monday), so 20520 (14.25 days), the asn-registry value. The heartbeat fires on every run, outcome ok, failed (Cloudflare refused the token or the query) or skipped_no_creds (no CF_ANALYTICS_API_TOKEN, CF_ACCOUNT_ID or D1_INSIGHTS_DATABASE_ID), so its absence means the job stopped running. trigger:cron, so an operator re-run cannot stand in for a missed week. An operator re-pull (ops:search-console-repull, AECI-936) is trigger:manual and phase:repull. The sweep catches a stop at 14.25 days; the error data-quality check search_console_pull_missed catches one missed Sunday on the Monday 04:00 UTC run. activeFrom is a placeholder past the expected production promote; move it to the day after the first Monday run in production, and delete it once the first production heartbeat is in."
       },
       {
         "job": "link-check",

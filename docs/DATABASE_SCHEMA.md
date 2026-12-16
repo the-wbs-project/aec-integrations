@@ -7471,10 +7471,19 @@ through the backfill once older, because the backfill takes every day with no le
 `readSearchConsoleFreshness` reads the newest `fetched_at` over all days, so one lost row does not
 make the engine read stale.
 
+**The gap is never silent (AECI-936, Chris's ruling of 2026-12-16).** The daily data-quality check
+`search_console_gaps` names any day from the floor to the newest pulled day with no ledger row, and
+any window ending there with no §9.24 row. `GET /api/admin/seo/search-console-pulls` lists every day
+and window with its ledger state. `ops:search-console-repull` pulls a range again, `source = repull`.
+
+**An empty answer never replaces rows.** When Google answers a final day with no rows but the day
+holds §9.20 rows, the pull keeps them, writes nothing and reports `emptied`. The run then records
+`failed` and sends the alert. Windows follow the same rule.
+
 `rows = 0` is written only for a day Google has finalised: the weekly
 run asks Google which days carry final data first, and every backfill day is at least 17 days old.
-A failed call writes no ledger row. `source` is `weekly` for the newest 14 days and `backfill`
-otherwise. `readSearchConsoleFreshness` in the same file reads the newest `fetched_at` per engine
+A failed call writes no ledger row. `source` is `weekly` for the newest 14 days, `backfill` for an
+older day the chain filled, and `repull` for an operator re-pull. `readSearchConsoleFreshness` in the same file reads the newest `fetched_at` per engine
 for the `search_console_not_connected` and `search_console_stale` notes
 (`VENDOR_PERFORMANCE_SPEC.md` §4.4).
 
@@ -7486,7 +7495,7 @@ for the `search_console_not_connected` and `search_console_stale` notes
 | `rows` | integer | §9.20 rows the pull returned for the day. 0 is a real answer |
 | `truncated` | integer (boolean) | 1 when the engine's row limit cut the answer short |
 | `fetched_at` | text | When the pull ran |
-| `source` | text | `weekly` or `backfill`. No CHECK |
+| `source` | text | `weekly`, `backfill` or `repull` (an operator re-pull, `ops:search-console-repull`). No CHECK, so `repull` needed no migration |
 
 No foreign keys and no secondary index: the PK serves both the reader and the backfill cursor. Same
 audit, retention and copy rules as §9.20. The ledger travels with §9.20 in the datatool copy.
@@ -7516,7 +7525,7 @@ run only once Google's final-days answer is in. A failed call writes no row.
 | `rows` | integer | §9.22 rows the pull wrote. 0 is a real answer |
 | `truncated` | integer (boolean) | 1 when the engine's row limit cut the answer short |
 | `fetched_at` | text | When the pull ran |
-| `source` | text | `weekly` or `backfill`. No CHECK |
+| `source` | text | `weekly`, `backfill` or `repull` (an operator re-pull, `ops:search-console-repull`). No CHECK, so `repull` needed no migration |
 
 No foreign keys and no secondary index: the PK serves the backfill's read. **No personal data**: a
 row names a window, never a URL, visitor or account, so account erasure has no step for it

@@ -180,6 +180,10 @@ import {
   type SearchConsolePagesRequest,
 } from './lib/search-console-pages';
 import {
+  searchConsolePagesAlertReason,
+  searchConsolePullEnabled,
+} from './lib/search-console-health';
+import {
   runLicenseUnassignedReminderSweep,
   type UnassignedReminderResult,
 } from './lib/license-unassigned-reminder';
@@ -2174,6 +2178,7 @@ async function runDataQualityJob(env: Env, ctx: ExecutionContext): Promise<JobRu
         enqueueOwnershipSync({ env, ctx, request: req }, vendorIds, 'backfill'),
       ),
       browserEvidenceEnabled: browserEvidenceCaptureEnabled(env),
+      searchConsolePullEnabled: searchConsolePullEnabled(env),
       // AECI-2259: the API-cache drift sample, through the `CachedReads` loopback.
       ...(cachedReadsLoopback(ctx)
         ? { apiCacheDrift: apiCacheDriftDepsFrom(cachedReadsLoopback(ctx)!) }
@@ -4167,11 +4172,17 @@ async function enqueueSearchIngestTick(env: Env, ctx: ExecutionContext): Promise
  * messages have run. With no queue bound (local) the chunks run inline, at most
  * {@link SCP_INLINE_MAX_CHUNKS}, and the rest waits for the next run.
  *
+ * A message with `searchConsolePages.repull` is an operator re-pull
+ * (`ops:search-console-repull`): phase `repull`, chained like the backfill, every
+ * chained message carrying the same ranges.
+ *
  * Heartbeat `aeci.search_console_pages.run`, one point per chunk, tagged `trigger`,
- * `engine:google`, `phase` and `outcome`: `ok`, `partial` (a call failed),
+ * `engine:google`, `phase` and `outcome`: `ok`, `partial` (a call failed, Google
+ * emptied a day that holds rows, or the weekly budget left a day behind),
  * `skipped` (no key, or not a public env) or `failed` (the key was refused, the
  * next chunk could not be enqueued, or D1 threw). A D1 error rethrows, so the queue
- * retries the message.
+ * retries the message. The `job_runs` row is stricter than the heartbeat: anything
+ * short of clean records `failed` and sends `cron-job-failed-alert` (AECI-936).
  */
 async function runSearchConsolePagesJob(
   env: Env,
@@ -4199,10 +4210,14 @@ async function runSearchConsolePagesJob(
       `outcome:${outcome}`,
     ]);
 
+  // A message with `repull` is an operator re-pull (`ops:search-console-repull`):
+  // its first message and every chained one carry the ranges.
+  const repull = state?.repull;
   let request: SearchConsolePagesRequest = state
     ? {
-        phase: 'backfill',
+        phase: repull ? 'repull' : 'backfill',
         cursor: { daysAfter: state.daysAfter, windowsAfter: state.windowsAfter },
+        ...(repull ? { repull } : {}),
       }
     : { phase: 'weekly' };
   let chunk = firstChunk;
@@ -4227,13 +4242,17 @@ async function runSearchConsolePagesJob(
     if (result.next === null || queue || chunk >= SCP_MAX_CHAIN) break;
     if (results.length >= SCP_INLINE_MAX_CHUNKS) break;
     chunk++;
-    request = { phase: 'backfill', cursor: result.next };
+    request = repull
+      ? { phase: 'repull', cursor: result.next, repull }
+      : { phase: 'backfill', cursor: result.next };
   }
   const last = results[results.length - 1]!;
 
   let enqueueFailed = false;
+  let chainCapped = false;
   let next = last.next;
   if (next !== null && chunk >= SCP_MAX_CHAIN) {
+    chainCapped = true;
     logToPosthog(ctx, env, req, {
       level: 'warn',
       message: 'aeci.search_console_pages.chain_capped',
@@ -4247,7 +4266,7 @@ async function runSearchConsolePagesJob(
         job: 'search_console_pages',
         trigger,
         enqueuedAt: new Date().toISOString(),
-        searchConsolePages: { runId, chunk: chunk + 1, ...next },
+        searchConsolePages: { runId, chunk: chunk + 1, ...next, ...(repull ? { repull } : {}) },
       });
     } catch (error) {
       enqueueFailed = true;
@@ -4291,30 +4310,34 @@ async function runSearchConsolePagesJob(
   }
   flush();
 
-  const failed = results.find((r) => r.outcome === 'failed');
+  // Chris, 2026-12-16: a failure is never silent. A partial chunk (a call failed,
+  // or Google emptied a day that holds rows), a capped chain and a refused enqueue
+  // all record `failed`, so `withJobRun` sends `cron-job-failed-alert` the same day.
+  // The reason names the days and windows and the command that pulls them again.
+  const alertReason = searchConsolePagesAlertReason(results, {
+    chainCapped,
+    chainEnqueueFailed: enqueueFailed,
+  });
   const outcome =
-    failed || enqueueFailed
+    alertReason !== null
       ? 'failed'
       : results.every((r) => r.outcome === 'skipped')
         ? 'skipped'
         : 'ok';
-  const reason = failed
-    ? (failed.reason ?? 'failed')
-    : enqueueFailed
-      ? 'chain_enqueue_failed'
-      : outcome === 'skipped'
-        ? last.reason
-        : undefined;
+  const reason = alertReason ?? (outcome === 'skipped' ? last.reason : undefined);
   return {
     outcome,
     detail: {
       job: 'search-console-pages',
       runId,
       chunk: firstChunk,
+      trigger,
+      ...(repull ? { repull } : {}),
       ...(reason !== undefined ? { reason } : {}),
       results,
       next,
       ...(enqueueFailed ? { chainEnqueueFailed: true } : {}),
+      ...(chainCapped ? { chainCapped: true } : {}),
     },
   };
 }

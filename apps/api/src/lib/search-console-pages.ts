@@ -264,7 +264,25 @@ const WWW_FILTER: NonNullable<SearchAnalyticsQuery['dimensionFilterGroups']> = [
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export type SearchConsolePagesPhase = 'weekly' | 'backfill';
+export type SearchConsolePagesPhase = 'weekly' | 'backfill' | 'repull';
+
+/** An inclusive range of `YYYY-MM-DD` dates. A null bound means "from the floor" or
+ *  "to the newest day the weekly run would pull". */
+export interface SearchConsoleRepullRange {
+  from: string | null;
+  through: string | null;
+}
+
+/**
+ * What an operator re-pull asks for (`ops:search-console-repull`, AECI-936). `days`
+ * re-pulls every day in its range, ledgered or not. `windows` re-pulls every window
+ * whose END falls in its range. Either may be null. Both null bounds on both is
+ * "everything since the floor".
+ */
+export interface SearchConsoleRepull {
+  days: SearchConsoleRepullRange | null;
+  windows: SearchConsoleRepullRange | null;
+}
 
 /** Where a chained backfill message resumes. Both fields are hints past which the
  *  next chunk looks; the ledger decides what is missing. */
@@ -279,7 +297,11 @@ export interface SearchConsolePagesFailure {
   kind: 'token' | 'final_days' | 'day' | 'window';
   /** The day or window end, when there is one. */
   key?: string;
-  outcome: SearchConsoleErrorKind | 'refused' | 'transient';
+  /** `emptied`: Google answered with no rows for a day or window that holds rows.
+   *  The old rows are kept, nothing is written, and the run reports it.
+   *  `deferred`: the weekly phase ran out of budget before it reached the day or
+   *  window. The weekly range never chains, so nothing else would pull it. */
+  outcome: SearchConsoleErrorKind | 'refused' | 'transient' | 'emptied' | 'deferred';
   message: string;
 }
 
@@ -306,6 +328,8 @@ export interface SearchConsolePagesChunkResult {
     truncated: number;
     /** Left for the next message by the row budget or a halt. */
     deferred: number;
+    /** Empty answers for a day that holds rows: kept, not written (`emptied`). */
+    emptied: number;
   };
   windows: {
     asked: number;
@@ -318,6 +342,8 @@ export interface SearchConsolePagesChunkResult {
     truncated: number;
     /** Left for the next message by the time budget. */
     deferred: number;
+    /** Empty answers for a window that holds rows: kept, not written. */
+    emptied: number;
   };
   /** Rows written, per table. */
   rows: { daily: number; queryWindows: number; pulls: number; windowPulls: number };
@@ -347,6 +373,8 @@ export interface SearchConsolePagesRequest {
   phase: SearchConsolePagesPhase;
   /** A chained backfill message's cursor. Absent: start at the oldest missing day. */
   cursor?: SearchConsolePagesCursor;
+  /** Required with `phase: 'repull'`, ignored otherwise. */
+  repull?: SearchConsoleRepull;
 }
 
 function emptyResult(
@@ -359,8 +387,17 @@ function emptyResult(
     ...(reason !== undefined ? { reason } : {}),
     phase,
     calls: 0,
-    days: { asked: 0, ledgered: 0, empty: 0, notFinal: 0, failed: 0, truncated: 0, deferred: 0 },
-    windows: { asked: 0, written: 0, empty: 0, failed: 0, truncated: 0, deferred: 0 },
+    days: {
+      asked: 0,
+      ledgered: 0,
+      empty: 0,
+      notFinal: 0,
+      failed: 0,
+      truncated: 0,
+      deferred: 0,
+      emptied: 0,
+    },
+    windows: { asked: 0, written: 0, empty: 0, failed: 0, truncated: 0, deferred: 0, emptied: 0 },
     rows: { daily: 0, queryWindows: 0, pulls: 0, windowPulls: 0 },
     failures: [],
     next: null,
@@ -787,6 +824,38 @@ async function doneWindows(db: Db, ends: readonly string[]): Promise<Set<string>
   return new Set(rows.map((r) => r.windowEnd));
 }
 
+/** True when the day has any `search_console_daily` row, ledgered or not. */
+async function dayHoldsRows(db: Db, day: string): Promise<boolean> {
+  const [row] = await db
+    .select({ day: searchConsoleDaily.day })
+    .from(searchConsoleDaily)
+    .where(
+      and(
+        eq(searchConsoleDaily.day, day),
+        eq(searchConsoleDaily.engine, ENGINE),
+        eq(searchConsoleDaily.host, HOST),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/** True when the window has any `search_console_query_windows` row. */
+async function windowHoldsRows(db: Db, windowEnd: string): Promise<boolean> {
+  const [row] = await db
+    .select({ windowEnd: searchConsoleQueryWindows.windowEnd })
+    .from(searchConsoleQueryWindows)
+    .where(
+      and(
+        eq(searchConsoleQueryWindows.engine, ENGINE),
+        eq(searchConsoleQueryWindows.host, HOST),
+        eq(searchConsoleQueryWindows.windowEnd, windowEnd),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 /** One token per message, with `search-ingest`'s in-process retry of a transient
  *  failure. */
 async function exchangeToken(
@@ -844,13 +913,49 @@ export async function runSearchConsolePagesChunk(
   const doneEnds = await doneWindows(db, backfillEnds);
   const backfillWindows = backfillEnds.filter((e) => !doneEnds.has(e));
 
+  // An operator re-pull: every day and window in its ranges, ledgered or not,
+  // clamped to [floor, weekly.end]. The same chunk size, budgets and chain as the
+  // backfill.
+  const repull = phase === 'repull' ? (request.repull ?? { days: null, windows: null }) : null;
+  const clamp = (r: SearchConsoleRepullRange): { from: string; through: string } => ({
+    from: r.from !== null && r.from > floor ? r.from : floor,
+    through: r.through !== null && r.through < weekly.end ? r.through : weekly.end,
+  });
+  const repullDays = repull?.days
+    ? (({ from, through }) => (from <= through ? daysBetween(from, through) : []))(
+        clamp(repull.days),
+      )
+    : [];
+  const repullWindows = repull?.windows
+    ? (({ from, through }) =>
+        windowEndsThrough(floor, weekly.end).filter((e) => e >= from && e <= through))(
+        clamp(repull.windows),
+      )
+    : [];
+
   let days: string[];
   let windows: string[];
   let source: SearchConsolePullSource;
+  // The cursor for the chain: what this message picks from.
+  let pickDays: string[] = backfillDays;
+  let pickWindows: string[] = backfillWindows;
   if (phase === 'weekly') {
     days = daysBetween(weekly.start, weekly.end);
     windows = []; // Decided after the final-days call below.
     source = 'weekly';
+  } else if (phase === 'repull') {
+    pickDays = repullDays;
+    pickWindows = repullWindows;
+    const daysAfter = request.cursor?.daysAfter ?? null;
+    const windowsAfter = request.cursor?.windowsAfter ?? null;
+    days = repullDays
+      .filter((d) => daysAfter === null || d > daysAfter)
+      .slice(0, SCP_BACKFILL_CHUNK_DAYS);
+    windows = repullWindows
+      .filter((e) => windowsAfter === null || e > windowsAfter)
+      .slice(0, SCP_WINDOWS_PER_MESSAGE);
+    source = 'repull';
+    if (days.length === 0 && windows.length === 0) return result;
   } else {
     const daysAfter = request.cursor?.daysAfter ?? null;
     const windowsAfter = request.cursor?.windowsAfter ?? null;
@@ -880,6 +985,8 @@ export async function runSearchConsolePagesChunk(
     ...(callTimeoutMs !== undefined ? { timeoutMs: callTimeoutMs } : {}),
   };
   const outcomes: SearchConsoleErrorKind[] = [];
+  /** Set by an `emptied` answer: no call failed, but the run must report it. */
+  let degraded = false;
   let halted: 'quota' | 'auth' | null = null;
   const noteFailure = (kind: SearchConsoleErrorKind) => {
     outcomes.push(kind);
@@ -891,7 +998,13 @@ export async function runSearchConsolePagesChunk(
   // day after the newest final day is "not yet", never zero.
   let newestFinal: string | null = null;
   let finalKnown = false;
-  if (phase === 'weekly') {
+  // Days and windows inside the weekly range may not be final yet. The weekly
+  // phase always asks; a re-pull asks when it reaches into that range.
+  const reachesWeekly =
+    phase === 'weekly' ||
+    (phase === 'repull' &&
+      (days.some((d) => d >= weekly.start) || windows.some((e) => e >= weekly.start)));
+  if (reachesWeekly) {
     const res = await querySearchAnalytics(
       fetchImpl,
       token.token,
@@ -921,11 +1034,25 @@ export async function runSearchConsolePagesChunk(
     // The windows that end inside the weekly range, on a day Google has finalised.
     // Without the final-days answer, the lagged end stands, as in `search-ingest`.
     const lastEnd = finalKnown ? newestFinal : weekly.end;
-    windows =
-      lastEnd === null
-        ? []
-        : windowEndsThrough(floor, lastEnd).filter((e) => e >= weekly.start && e <= weekly.end);
+    if (phase === 'weekly') {
+      windows =
+        lastEnd === null
+          ? []
+          : windowEndsThrough(floor, lastEnd).filter((e) => e >= weekly.start && e <= weekly.end);
+    } else {
+      // A re-pull drops a window that ends after Google's newest final day.
+      windows = windows.filter((e) => e < weekly.start || (lastEnd !== null && e <= lastEnd));
+    }
   }
+
+  // The backfill and a re-pull chain past a deferral. The weekly phase does not: its
+  // range is outside the backfill, so a deferred weekly day would wait a week, unseen.
+  // Report it, so the run alerts and names the day. A halt is reported already.
+  const deferredWeekly = (h: typeof halted, kind: 'day' | 'window', key: string) => {
+    if (phase !== 'weekly' || h !== null) return;
+    degraded = true;
+    fail({ kind, key, outcome: 'deferred', message: 'budget_spent_before_weekly_pull' });
+  };
 
   // ── Days ────────────────────────────────────────────────────────────────────
   let rowsSeen = 0;
@@ -938,6 +1065,7 @@ export async function runSearchConsolePagesChunk(
       // grow, so the days left behind are always the newest of the chunk.
       if (halted !== null || rowsSeen >= rowBudget || outOfTime()) {
         result.days.deferred++;
+        deferredWeekly(halted, 'day', day);
         return;
       }
       attempted.push(day);
@@ -967,11 +1095,24 @@ export async function runSearchConsolePagesChunk(
       const rows = dailyRowsOf(res.rows);
       if (
         rows.length === 0 &&
-        phase === 'weekly' &&
+        day >= weekly.start &&
         (!finalKnown || newestFinal === null || day > newestFinal)
       ) {
         // Not final yet, or finality unknown: a gap, not a zero.
         result.days.notFinal++;
+        return;
+      }
+      if (rows.length === 0 && (await dayHoldsRows(db, day))) {
+        // A final day that held rows came back empty. Replacing it would delete
+        // real figures on Google's word alone, so keep them and report it.
+        result.days.emptied++;
+        degraded = true;
+        fail({
+          kind: 'day',
+          key: day,
+          outcome: 'emptied',
+          message: 'empty_answer_for_day_with_rows',
+        });
         return;
       }
       const entities = await resolveSearchConsoleUrlEntities(
@@ -1006,6 +1147,7 @@ export async function runSearchConsolePagesChunk(
       if (halted !== null) return;
       if (outOfTime()) {
         result.windows.deferred++;
+        deferredWeekly(halted, 'window', windowEnd);
         return;
       }
       windowsAttempted.push(windowEnd);
@@ -1034,9 +1176,20 @@ export async function runSearchConsolePagesChunk(
       const aggregates = aggregateQueryWindow(res.rows);
       if (aggregates.length === 0) {
         result.windows.empty++;
-        // Weekly without the final-days answer: the window's last days may not be
-        // final, so an empty answer is "not yet", never a ledgered zero.
-        if (phase === 'weekly' && !finalKnown) return;
+        // Inside the weekly range without the final-days answer: the window's last
+        // days may not be final, so an empty answer is "not yet", never a zero.
+        if (windowEnd >= weekly.start && !finalKnown) return;
+        if (await windowHoldsRows(db, windowEnd)) {
+          result.windows.emptied++;
+          degraded = true;
+          fail({
+            kind: 'window',
+            key: windowEnd,
+            outcome: 'emptied',
+            message: 'empty_answer_for_window_with_rows',
+          });
+          return;
+        }
       }
       const entities =
         aggregates.length === 0
@@ -1067,7 +1220,7 @@ export async function runSearchConsolePagesChunk(
   if (refused) {
     return { ...result, outcome: 'failed', reason: 'google_refused_credential', next: null };
   }
-  if (outcomes.length > 0) {
+  if (outcomes.length > 0 || degraded) {
     result.outcome = 'partial';
     if (halted === 'quota') result.reason = 'quota';
   }
@@ -1086,8 +1239,8 @@ export async function runSearchConsolePagesChunk(
     windowsAttempted.length > 0 ? windowsAttempted.reduce((a, b) => (b > a ? b : a)) : null;
   const daysAfter = lastDay ?? request.cursor?.daysAfter ?? null;
   const windowsAfter = lastWindow ?? request.cursor?.windowsAfter ?? null;
-  const moreDays = backfillDays.some((d) => daysAfter === null || d > daysAfter);
-  const moreWindows = backfillWindows.some((e) => windowsAfter === null || e > windowsAfter);
+  const moreDays = pickDays.some((d) => daysAfter === null || d > daysAfter);
+  const moreWindows = pickWindows.some((e) => windowsAfter === null || e > windowsAfter);
   result.next = moreDays || moreWindows ? { daysAfter, windowsAfter } : null;
   return result;
 }
