@@ -141,6 +141,11 @@ jobs:
     # If that line ever shows `fromList: 0` the projection has regressed and the run reverts to
     # ~300 rate-limited calls at concurrency 3 — which is what this ceiling is sized for.
     timeout-minutes: 20
+    # AECI-2514: CLOUDFLARE_API_TOKEN here is the `ops-readonly` environment's
+    # D1-read token, not the deploy token. The environment allows `main` only, so
+    # a pushed branch cannot read it. Scheduled runs are on `main` by definition.
+    environment:
+      name: ops-readonly
     permissions:
       contents: read
     steps:
@@ -170,7 +175,7 @@ jobs:
             exit 2
           fi
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::CLOUDFLARE_API_TOKEN secret is empty, so the production D1 half cannot be read. Account → D1 → Read is sufficient. Configure it under Settings → Secrets and variables → Actions."
+            echo "::error::CLOUDFLARE_API_TOKEN secret is empty, so the production D1 half cannot be read. Account → D1 → Read is sufficient. Configure it in the ops-readonly environment (Settings → Environments, AECI-2514)."
             exit 2
           fi
           # Every writable path goes to RUNNER_TEMP. All three outputs hold production catalog

@@ -62,6 +62,11 @@ jobs:
     name: Reconcile ${{ matrix.target }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    # AECI-2514: CLOUDFLARE_API_TOKEN here is the `ops-readonly` environment's
+    # D1-read token, not the deploy token. The environment allows `main` only, so
+    # a pushed branch cannot read it. Scheduled runs are on `main` by definition.
+    environment:
+      name: ops-readonly
     permissions:
       contents: read
     strategy:
@@ -92,7 +97,7 @@ jobs:
           TELEMETRY_ENV: ${{ matrix.target }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::CLOUDFLARE_API_TOKEN secret is empty. Configure it under repo Settings → Secrets and variables → Actions."
+            echo "::error::CLOUDFLARE_API_TOKEN secret is empty. Configure it in the ops-readonly environment (Settings → Environments, AECI-2514)."
             exit 1
           fi
           pnpm --filter @aeci/api exec tsx scripts/reconcile-product-counts.ts
