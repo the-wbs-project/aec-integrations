@@ -298,10 +298,34 @@ function expectNamedTables(root: HTMLElement, atLeast: number): void {
 }
 
 const REVOKE_REASON = 'Left the company.';
-function typeRevokeReason(root: HTMLElement, value = REVOKE_REASON): void {
-  const area = root.querySelector('textarea[id^="seat-revoke-reason-"]') as HTMLTextAreaElement;
+
+/** AECI-2549: Remove seat opens the console's form dialog, rendered into the CDK
+ *  overlay on `document.body`, with the shared danger form inside it. */
+function seatDialog(): HTMLElement | null {
+  return document.querySelector('[data-testid="seat-revoke-dialog"]');
+}
+function revokeReasonBox(): HTMLTextAreaElement {
+  return seatDialog()!.querySelectorAll('textarea')[0] as HTMLTextAreaElement;
+}
+function revokeNoteBox(): HTMLTextAreaElement {
+  return seatDialog()!.querySelectorAll('textarea')[1] as HTMLTextAreaElement;
+}
+function typeRevokeReason(value = REVOKE_REASON): void {
+  const area = revokeReasonBox();
   area.value = value;
   area.dispatchEvent(new Event('input'));
+}
+/** BrnDialog closes after its 100ms close delay. */
+const dialogCloseDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+async function rerenderSeats(fixture: { detectChanges(): void }): Promise<void> {
+  fixture.detectChanges();
+  await settle();
+  fixture.detectChanges();
+  await settle();
+  fixture.detectChanges();
+}
+function clearOverlays(): void {
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
 }
 
 function buttonByText(root: HTMLElement, text: string): HTMLButtonElement | undefined {
@@ -923,6 +947,7 @@ describe('VendorDetail', () => {
   });
 
   describe('seats', () => {
+    afterEach(clearOverlays);
     it('lists each seat with role, ban state and work-email verification', async () => {
       const { el } = await setup(
         makeApiMock(
@@ -1030,41 +1055,51 @@ describe('VendorDetail', () => {
       expect(userLink?.getAttribute('href')).toBe(`/admin/users/${SEAT_ID}`);
     });
 
-    it('confirms before revoking, and says the removal has no undo here', async () => {
+    it('confirms in a dialog before revoking, and says the removal has no undo here (AECI-2549)', async () => {
       const { el, fixture, api } = await setup(makeApiMock(makeVendor()));
-
-      buttonByText(el, 'Remove seat')!.click();
-      fixture.detectChanges();
-      expect(el.textContent).toContain('There is no undo on this screen');
+      const opener = buttonByText(el, 'Remove seat')!;
+      expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+      expect(opener.hasAttribute('aria-expanded')).toBe(false);
+      opener.focus();
+      opener.click();
+      await rerenderSeats(fixture);
+      const d = seatDialog()!;
+      expect(d.querySelector('h2')!.textContent!.trim()).toBe('Remove this seat');
+      expect(document.activeElement).toBe(d.querySelector('h2'));
+      expect(d.textContent).toContain('Ada Lovelace');
+      expect(d.textContent).toContain('There is no undo on this screen');
+      // Nothing opens under the row.
+      expect(el.querySelector('textarea')).toBeNull();
       expect(api.revokeSeat).not.toHaveBeenCalled();
 
-      typeRevokeReason(el);
-      fixture.detectChanges();
-      buttonByText(el, 'Confirm removal')!.click();
-      await settle();
-      fixture.detectChanges();
+      typeRevokeReason();
+      await rerenderSeats(fixture);
+      buttonByText(d, 'Confirm removal')!.click();
+      await rerenderSeats(fixture);
 
       expect(api.revokeSeat).toHaveBeenCalledWith(VENDOR_ID, SEAT_ID, REVOKE_REASON, '');
       expect(el.textContent).toContain('No one has portal access');
+      await dialogCloseDelay();
+      await rerenderSeats(fixture);
+      expect(seatDialog()).toBeNull();
     });
 
     it('offers an optional internal note, labelled as never shown, and sends it (AECI-1159)', async () => {
       const { el, fixture, api } = await setup(makeApiMock(makeVendor()));
       buttonByText(el, 'Remove seat')!.click();
-      fixture.detectChanges();
-      await settle();
+      await rerenderSeats(fixture);
 
-      const note = el.querySelector('textarea[id^="seat-revoke-note-"]') as HTMLTextAreaElement;
-      const label = el.querySelector(`label[for="${note.id}"]`) as HTMLLabelElement;
+      const note = revokeNoteBox();
+      const label = seatDialog()!.querySelector(`label[for="${note.id}"]`) as HTMLLabelElement;
       expect(label.textContent).toContain('Internal note (optional, never shown to the vendor)');
       expect(note.required).toBe(false);
 
-      typeRevokeReason(el);
+      typeRevokeReason();
       note.value = 'HR ticket 5.';
       note.dispatchEvent(new Event('input'));
-      fixture.detectChanges();
-      buttonByText(el, 'Confirm removal')!.click();
-      await settle();
+      await rerenderSeats(fixture);
+      buttonByText(seatDialog()!, 'Confirm removal')!.click();
+      await rerenderSeats(fixture);
       expect(api.revokeSeat).toHaveBeenCalledWith(
         VENDOR_ID,
         SEAT_ID,
@@ -1076,56 +1111,56 @@ describe('VendorDetail', () => {
     it('labels the required reason and refuses an empty one without a request (AECI-1191)', async () => {
       const { el, fixture, api } = await setup(makeApiMock(makeVendor()));
       buttonByText(el, 'Remove seat')!.click();
-      fixture.detectChanges();
-      await settle();
+      await rerenderSeats(fixture);
 
-      const area = el.querySelector('textarea[id^="seat-revoke-reason-"]') as HTMLTextAreaElement;
-      const label = el.querySelector(`label[for="${area.id}"]`) as HTMLLabelElement;
+      const area = revokeReasonBox();
+      const label = seatDialog()!.querySelector(`label[for="${area.id}"]`) as HTMLLabelElement;
       expect(label.textContent).toContain('Reason shown to the vendor (required)');
       expect(area.required).toBe(true);
-      expect(document.activeElement).toBe(area);
 
-      typeRevokeReason(el, '   ');
-      fixture.detectChanges();
-      buttonByText(el, 'Confirm removal')!.click();
-      await settle();
-      fixture.detectChanges();
+      typeRevokeReason('   ');
+      await rerenderSeats(fixture);
+      buttonByText(seatDialog()!, 'Confirm removal')!.click();
+      await rerenderSeats(fixture);
 
       expect(api.revokeSeat).not.toHaveBeenCalled();
       expect(area.getAttribute('aria-invalid')).toBe('true');
-      expect(el.textContent).toContain('Enter a reason');
+      expect(seatDialog()!.textContent).toContain('Enter a reason');
       expect(el.textContent).toContain('Ada Lovelace');
     });
 
-    it("announces that the revoke left the vendor's licenses alone", async () => {
+    it("announces, once the dialog has closed, that the revoke left the vendor's licenses alone", async () => {
       const { el, fixture } = await setup(makeApiMock(makeVendor()));
       buttonByText(el, 'Remove seat')!.click();
-      fixture.detectChanges();
-      typeRevokeReason(el);
-      fixture.detectChanges();
-      buttonByText(el, 'Confirm removal')!.click();
-      await settle();
-      fixture.detectChanges();
+      await rerenderSeats(fixture);
+      typeRevokeReason();
+      await rerenderSeats(fixture);
+      buttonByText(seatDialog()!, 'Confirm removal')!.click();
+      await rerenderSeats(fixture);
+      const region = () => el.querySelector('[role="status"]')?.textContent ?? '';
+      expect(region()).not.toContain('Ada Lovelace');
+      await dialogCloseDelay();
+      await rerenderSeats(fixture);
 
-      const live = el.querySelector('[role="status"]')?.textContent ?? '';
-      expect(live).toContain('Ada Lovelace');
-      expect(live).toContain("The vendor's subscriptions are unchanged.");
+      expect(region()).toContain('Ada Lovelace');
+      expect(region()).toContain("The vendor's subscriptions are unchanged.");
     });
 
-    it('keeps the seat and explains a 404 rather than dropping the row', async () => {
+    it('keeps the seat and explains a 404 in the open dialog rather than dropping the row', async () => {
       const api = makeApiMock(makeVendor());
       api.revokeSeat.mockRejectedValueOnce({ status: 404 });
       const { el, fixture } = await setup(api);
 
       buttonByText(el, 'Remove seat')!.click();
-      fixture.detectChanges();
-      typeRevokeReason(el);
-      fixture.detectChanges();
-      buttonByText(el, 'Confirm removal')!.click();
-      await settle();
-      fixture.detectChanges();
+      await rerenderSeats(fixture);
+      typeRevokeReason();
+      await rerenderSeats(fixture);
+      buttonByText(seatDialog()!, 'Confirm removal')!.click();
+      await rerenderSeats(fixture);
+      await dialogCloseDelay();
 
-      expect(el.textContent).toContain('already gone');
+      expect(seatDialog()).not.toBeNull();
+      expect(seatDialog()!.textContent).toContain('already gone');
       expect(el.textContent).toContain('Ada Lovelace');
     });
 
@@ -1740,44 +1775,52 @@ describe('VendorDetail — provisioning a seat (AECI-740)', () => {
   });
 });
 
-describe('VendorDetail seat revoke focus (AECI-2112)', () => {
+describe('VendorDetail seat revoke focus (AECI-2112, AECI-2549)', () => {
   const OTHER_SEAT = '00000000-0000-4000-8000-000000000021';
+  afterEach(clearOverlays);
   const escape = (target: EventTarget) =>
-    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  async function rerender(fixture: { detectChanges(): void }) {
-    fixture.detectChanges();
-    await settle();
-    fixture.detectChanges();
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  async function closed(fixture: { detectChanges(): void }) {
+    await dialogCloseDelay();
+    await rerenderSeats(fixture);
+    await rerenderSeats(fixture);
   }
-  const reasonBox = (el: HTMLElement) =>
-    el.querySelector('textarea[id^="seat-revoke-reason-"]') as HTMLTextAreaElement;
+  async function openFor(fixture: { detectChanges(): void }, el: HTMLElement, seatId: string) {
+    const opener = el.querySelector<HTMLButtonElement>(`#seat-revoke-open-${seatId}`)!;
+    opener.focus();
+    opener.click();
+    await rerenderSeats(fixture);
+  }
 
-  it('Escape closes the confirm and returns focus to Remove seat', async () => {
+  it('Escape closes the dialog and returns focus to Remove seat', async () => {
     const { el, fixture } = await setup(makeApiMock(makeVendor()));
-    buttonByText(el, 'Remove seat')!.click();
-    await rerender(fixture);
-    escape(reasonBox(el));
-    await rerender(fixture);
-    expect(reasonBox(el)).toBeNull();
+    await openFor(fixture, el, SEAT_ID);
+    escape(revokeReasonBox());
+    await closed(fixture);
+    expect(seatDialog()).toBeNull();
     expect(document.activeElement?.id).toBe(`seat-revoke-open-${SEAT_ID}`);
   });
 
-  it('Escape does nothing while the revoke is in flight', async () => {
+  it('cannot be dismissed while the revoke is in flight', async () => {
     let resolve!: () => void;
     const api = makeApiMock(makeVendor());
     api.revokeSeat.mockReturnValue(new Promise<void>((r) => (resolve = r)));
     const { el, fixture } = await setup(api);
-    buttonByText(el, 'Remove seat')!.click();
-    await rerender(fixture);
-    typeRevokeReason(el);
-    fixture.detectChanges();
-    buttonByText(el, 'Confirm removal')!.click();
-    await rerender(fixture);
-    escape(reasonBox(el));
-    await rerender(fixture);
-    expect(reasonBox(el)).not.toBeNull();
+    await openFor(fixture, el, SEAT_ID);
+    typeRevokeReason();
+    await rerenderSeats(fixture);
+    buttonByText(seatDialog()!, 'Confirm removal')!.click();
+    await rerenderSeats(fixture);
+    expect(seatDialog()!.getAttribute('aria-busy')).toBe('true');
+    escape(revokeReasonBox());
+    await closed(fixture);
+    expect(seatDialog()).not.toBeNull();
     resolve();
-    await rerender(fixture);
+    await rerenderSeats(fixture);
+    await closed(fixture);
+    expect(seatDialog()).toBeNull();
   });
 
   it('after a removal, focus goes to the next seat, then to the Seats heading', async () => {
@@ -1788,34 +1831,36 @@ describe('VendorDetail seat revoke focus (AECI-2112)', () => {
         }),
       ),
     );
-    el.querySelector<HTMLButtonElement>(`#seat-revoke-open-${SEAT_ID}`)!.click();
-    await rerender(fixture);
-    typeRevokeReason(el);
-    fixture.detectChanges();
-    buttonByText(el, 'Confirm removal')!.click();
-    await rerender(fixture);
+    await openFor(fixture, el, SEAT_ID);
+    typeRevokeReason();
+    await rerenderSeats(fixture);
+    buttonByText(seatDialog()!, 'Confirm removal')!.click();
+    await rerenderSeats(fixture);
+    await closed(fixture);
     expect(document.activeElement?.id).toBe(`seat-revoke-open-${OTHER_SEAT}`);
 
-    el.querySelector<HTMLButtonElement>(`#seat-revoke-open-${OTHER_SEAT}`)!.click();
-    await rerender(fixture);
-    typeRevokeReason(el);
-    fixture.detectChanges();
-    buttonByText(el, 'Confirm removal')!.click();
-    await rerender(fixture);
+    await openFor(fixture, el, OTHER_SEAT);
+    typeRevokeReason();
+    await rerenderSeats(fixture);
+    buttonByText(seatDialog()!, 'Confirm removal')!.click();
+    await rerenderSeats(fixture);
+    await closed(fixture);
     expect(document.activeElement?.id).toBe('admin-vendor-seats');
   });
 
-  it('a refused revoke moves focus to its message', async () => {
+  it('a refused revoke stays open and moves focus to its message', async () => {
     const api = makeApiMock(makeVendor());
     api.revokeSeat.mockRejectedValueOnce({ status: 500 });
     const { el, fixture } = await setup(api);
-    buttonByText(el, 'Remove seat')!.click();
-    await rerender(fixture);
-    typeRevokeReason(el);
-    fixture.detectChanges();
-    buttonByText(el, 'Confirm removal')!.click();
-    await rerender(fixture);
-    expect(document.activeElement?.id).toBe(`seat-revoke-failed-${SEAT_ID}`);
+    await openFor(fixture, el, SEAT_ID);
+    typeRevokeReason();
+    await rerenderSeats(fixture);
+    buttonByText(seatDialog()!, 'Confirm removal')!.click();
+    await rerenderSeats(fixture);
+    await rerenderSeats(fixture);
+    expect(seatDialog()).not.toBeNull();
+    expect(document.activeElement?.getAttribute('role')).toBe('alert');
+    expect(document.activeElement?.textContent).toContain('Something went wrong');
   });
 });
 
