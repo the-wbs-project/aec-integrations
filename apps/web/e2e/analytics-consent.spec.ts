@@ -29,7 +29,7 @@ const CONSENT_STORAGE_KEY = 'aeci_analytics_consent';
  * Events allowed before consent. `$exception` and `$web_vitals` are the policy's error
  * reports and performance measurements. `app_started` is the Tier 2 liveness beacon
  * (`docs/ANALYTICS.md` §4). Whether it fits the policy's two kinds is a separate
- * question, tracked in its own issue, and it is what proves the client ran here.
+ * question, tracked in AECI-2568, and it is what proves the client ran here.
  */
 const OPERATIONAL_EVENTS = new Set(['$exception', '$web_vitals', 'app_started']);
 
