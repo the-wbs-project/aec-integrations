@@ -8,7 +8,7 @@
  * target would cover the next. Kept in behaviour on every portal list (ruled 2026-11-24).
  *
  * Built by AECI-1811 in `integration-detail/integration-detail-styles.ts`, moved here by
- * AECI-1812 so the integrations list, the detail page, Conversations and Changes read
+ * AECI-1812 so the integrations list, the detail page, Discussions and Changes read
  * one copy. Whole class names, so Tailwind's scanner sees each one. Light only.
  */
 export const SEGMENTED_CLASS =

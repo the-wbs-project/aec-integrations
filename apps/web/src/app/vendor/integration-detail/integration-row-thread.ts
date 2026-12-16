@@ -147,12 +147,12 @@ type ThreadView = Omit<VendorThread, 'claim_id'> & {
         <!-- By id: no summary row. The panel below is always open (AECI-1548). -->
       } @else if (summaryStatus() === 'loading' && !fetched()) {
         <p class="mt-1 text-(--text-secondary)" i18n="@@vendor.im.thread.loading">
-          Loading the conversation.
+          Loading the discussion.
         </p>
       } @else if (summaryStatus() === 'failed' && !fetched()) {
         <div class="mt-1 flex flex-wrap items-center gap-3">
           <p class="text-(--text-primary)" i18n="@@vendor.im.thread.failed">
-            Could not load the conversation.
+            Could not load the discussion.
           </p>
           <button
             aecButton
@@ -214,7 +214,7 @@ type ThreadView = Omit<VendorThread, 'claim_id'> & {
         @if (open()) {
           @if (status() === 'loading') {
             <p class="mt-1 text-(--text-secondary)" i18n="@@vendor.im.thread.loading">
-              Loading the conversation.
+              Loading the discussion.
             </p>
           } @else if (status() === 'missing') {
             <p
@@ -222,13 +222,13 @@ type ThreadView = Omit<VendorThread, 'claim_id'> & {
               data-testid="thread-missing"
               i18n="@@vendor.im.thread.missing"
             >
-              This conversation was not found. It may have been deleted, or your company is not one
-              of the two companies on it.
+              This discussion was not found. It may have been deleted, or your company is not one of
+              the two companies on it.
             </p>
           } @else if (status() === 'failed') {
             <div class="mt-1 flex flex-wrap items-center gap-3">
               <p class="text-(--text-primary)" i18n="@@vendor.im.thread.failed">
-                Could not load the conversation.
+                Could not load the discussion.
               </p>
               <button
                 aecButton
@@ -511,12 +511,12 @@ export class IntegrationRowThread {
 
   protected readonly heading = computed(() => {
     const who = this.other();
-    return $localize`:@@vendor.im.thread.heading:Conversation with ${who}:company:`;
+    return $localize`:@@vendor.im.thread.heading:Discussion with ${who}:company:`;
   });
   /** Counsel Q9 (AECI-1616): on every thread render, open or closed. */
   protected readonly warning = computed(() => {
     const who = this.other();
-    return $localize`:@@vendor.im.thread.warning:Only ${who}:company: and AEC Integrations can read this conversation. It is not confidential from either of them.`;
+    return $localize`:@@vendor.im.thread.warning:Only ${who}:company: and AEC Integrations can read this discussion. It is not confidential from either of them.`;
   });
   /** The first-use acknowledgment, text version `THREAD_ACK_TEXT_VERSION` (§15.17). */
   protected readonly ackText = computed(() => {
@@ -529,7 +529,7 @@ export class IntegrationRowThread {
     const who = this.other();
     return $localize`:@@vendor.im.thread.composerLabel:Message to ${who}:company:`;
   });
-  protected readonly unavailableSentence = $localize`:@@vendor.im.thread.error.notAttestable.v2:This row cannot have a conversation. It needs two different companies, on an integration that does not run through a connector product.`;
+  protected readonly unavailableSentence = $localize`:@@vendor.im.thread.error.notAttestable.v2:This row cannot have a discussion. It needs two different companies, on an integration that does not run through a connector product.`;
   protected readonly countLabel = computed(() => {
     const n = this.draft().length;
     const max = THREAD_MESSAGE_BODY_MAX;
@@ -556,10 +556,10 @@ export class IntegrationRowThread {
 
   protected readonly toggleLabel = computed(() => {
     if (this.open()) {
-      return $localize`:@@vendor.im.thread.toggle.hide:Hide the conversation`;
+      return $localize`:@@vendor.im.thread.toggle.hide:Hide the discussion`;
     }
     return this.summary()
-      ? $localize`:@@vendor.im.thread.toggle.show:Show the conversation`
+      ? $localize`:@@vendor.im.thread.toggle.show:Show the discussion`
       : $localize`:@@vendor.im.thread.toggle.write:Write a message`;
   });
 
@@ -632,24 +632,24 @@ export class IntegrationRowThread {
 
   protected helpAskedLine(at: string): string {
     const date = formatDay(at);
-    return $localize`:@@vendor.im.thread.helpAsked:AEC Integrations was asked to look at this conversation on ${date}:date:.`;
+    return $localize`:@@vendor.im.thread.helpAsked:AEC Integrations was asked to look at this discussion on ${date}:date:.`;
   }
 
   /** One sentence on why the thread closed (§15.10). */
   protected closedSentence(reason: ThreadClosedReason, cause: ThreadCloseCause | null): string {
     // AECI-2452 (§4.9.9, ruling 6): the row stayed, but one company left it.
     if (cause === 'integration_moved') {
-      return $localize`:@@vendor.im.thread.closed.moved:This conversation closed when AEC Integrations moved the integration to another product and one of your two companies left it. It is read-only.`;
+      return $localize`:@@vendor.im.thread.closed.moved:This discussion closed when AEC Integrations moved the integration to another product and one of your two companies left it. It is read-only.`;
     }
     switch (reason) {
       case 'retired':
-        return $localize`:@@vendor.im.thread.closed.retired:This conversation closed when the integration was retired. It is read-only.`;
+        return $localize`:@@vendor.im.thread.closed.retired:This discussion closed when the integration was retired. It is read-only.`;
       case 'withdrawn':
-        return $localize`:@@vendor.im.thread.closed.withdrawn:This conversation closed when the company that added this row withdrew it. It is read-only.`;
+        return $localize`:@@vendor.im.thread.closed.withdrawn:This discussion closed when the company that added this row withdrew it. It is read-only.`;
       case 'claim_removed':
-        return $localize`:@@vendor.im.thread.closed.removed:This conversation closed when this row was removed from the directory. It is read-only.`;
+        return $localize`:@@vendor.im.thread.closed.removed:This discussion closed when this row was removed from the directory. It is read-only.`;
       case 'not_attestable':
-        return $localize`:@@vendor.im.thread.closed.notAttestable.v3:This conversation closed when the integration moved to a connector product, so neither product vendor can answer its data. It is read-only.`;
+        return $localize`:@@vendor.im.thread.closed.notAttestable.v3:This discussion closed when the integration moved to a connector product, so neither product vendor can answer its data. It is read-only.`;
     }
   }
 
@@ -756,7 +756,7 @@ export class IntegrationRowThread {
       if (this.byId()) void this.load({ quiet: true });
       this.changed.emit();
       this.announcer.announce(
-        $localize`:@@vendor.im.thread.live.help:AEC Integrations was asked to look at this conversation.`,
+        $localize`:@@vendor.im.thread.live.help:AEC Integrations was asked to look at this discussion.`,
       );
       // The button is gone. Focus the line that replaced it (AECI-1551).
       this.focusId(`${this.baseId()}-help-asked`);
@@ -790,6 +790,8 @@ export class IntegrationRowThread {
         this.fetched.set(true);
         this.status.set('loaded');
         this.threadLoaded.emit(thread);
+        // AECI-1952: this read wrote the seat's read marker, so the unread count drops.
+        void this.store.refreshNeeds();
         return;
       }
       const { thread, counterparty, acknowledged } = await this.api.getThread(this.writeClaimId());
@@ -799,6 +801,8 @@ export class IntegrationRowThread {
       this.acknowledged.set(acknowledged);
       this.fetched.set(true);
       this.status.set('loaded');
+      // AECI-1952: a thread shown is a thread read (the claim GET wrote the marker).
+      if (thread) void this.store.refreshNeeds();
     } catch (err) {
       if (seq !== this.loadSeq) return;
       // By id, a 404 is a thread that is gone or not the caller's: no retry offered.
@@ -851,7 +855,7 @@ export class IntegrationRowThread {
     let message: string;
     switch (info?.code) {
       case 'THREAD_CLOSED':
-        message = $localize`:@@vendor.im.thread.error.closed:This conversation closed. It is read-only now.`;
+        message = $localize`:@@vendor.im.thread.error.closed:This discussion closed. It is read-only now.`;
         await this.load({ quiet: true });
         break;
       case 'THREAD_ACK_REQUIRED':
@@ -862,7 +866,7 @@ export class IntegrationRowThread {
         await this.load({ quiet: true });
         break;
       case 'THREAD_NOT_ATTESTABLE':
-        message = $localize`:@@vendor.im.thread.error.notAttestable.v2:This row cannot have a conversation. It needs two different companies, on an integration that does not run through a connector product.`;
+        message = $localize`:@@vendor.im.thread.error.notAttestable.v2:This row cannot have a discussion. It needs two different companies, on an integration that does not run through a connector product.`;
         break;
       case 'INTEGRATION_RETIRED':
         message = $localize`:@@vendor.im.thread.error.retired:This integration was retired, so it takes no new messages.`;

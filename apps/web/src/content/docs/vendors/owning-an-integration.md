@@ -95,7 +95,7 @@ Open the integration's **Settings** section and choose **Change product**, above
 The dialog has four steps:
 
 1. Pick. Choose which of the two products to change, then find the new product by name. You can change your own product only to another product your company makes. You can change the other product to any product listed on the site.
-2. Status check. A list of what we found: who holds the integration, how many data flows it has, what the company that makes the other product has confirmed, open change requests and conversations, links, any removal, and any integration already on record for the new pair of products.
+2. Status check. A list of what we found: who holds the integration, how many data flows it has, what the company that makes the other product has confirmed, open change requests and discussions, links, any removal, and any integration already on record for the new pair of products.
 3. Outcome. What the move does, in three lists: "Stays", "Is cleared" and "Moves to the new product".
 4. Confirm. The integration before and after, and its name. Choose **Move it**, or **Claim and move**, to send.
 
@@ -106,7 +106,7 @@ If something changes while you are on the last step, for example the other compa
 What stays:
 
 - The integration's details, its owner, its data flows and your company's own answers on them.
-- Open change requests and conversations.
+- Open change requests and discussions.
 - Your links, and the other side's links, on the product that does not change.
 - A detail AEC Integrations has locked, or is checking.
 
@@ -127,7 +127,7 @@ Some moves cannot go ahead. The dialog says which, and why:
 - A retired integration cannot be moved. Restore it first.
 - If an integration is already on record for the new pair of products, the move stops and links to it. A move never makes a second copy.
 - An integration a vendor has removed from its product cannot be moved while the removal stands. See [For connector vendors](/docs/vendors/connector-vendors#a-sync-service-moves-an-integration-it-delivers).
-- Some moves need AEC Integrations. That is the case for an integration delivered through an integration platform, or through a connector we have not classified yet. It is also the case when the new product belongs to another company and the company leaving has answered a data flow, has a change request open, or has an open conversation on the integration. The dialog then says why, and ends in a request to us instead of the move. See [Ask AEC Integrations to move it](/docs/vendors/owning-an-integration#ask-aec-integrations-to-move-it).
+- Some moves need AEC Integrations. That is the case for an integration delivered through an integration platform, or through a connector we have not classified yet. It is also the case when the new product belongs to another company and the company leaving has answered a data flow, has a change request open, or has an open discussion on the integration. The dialog then says why, and ends in a request to us instead of the move. See [Ask AEC Integrations to move it](/docs/vendors/owning-an-integration#ask-aec-integrations-to-move-it).
 
 ### Ask AEC Integrations to move it
 
@@ -158,7 +158,7 @@ AEC Integrations can change a record your company holds. When it does, you are t
 - **A seat.** If AEC Integrations removes a seat, the seats that remain are told why. If no seat remains, nobody can be told in the portal.
 - **One detail under review.** AEC Integrations can hide one detail on your company, a product or an integration you hold while it checks a source that says the detail is wrong. The public page shows "Under review" in its place. You are told why, and you can still edit the field. Saving a change ends the hide. [If AEC Integrations hides one detail](/docs/vendors/requesting-changes-and-appeals#if-aec-integrations-hides-one-detail) explains what that means.
 - **A whole listing.** AEC Integrations can hide your company or a product from the public site while it reviews a complaint or follows an order. [If AEC Integrations hides your listing](/docs/vendors/requesting-changes-and-appeals#if-aec-integrations-hides-your-listing) explains what that means.
-- **A product an integration connects.** AEC Integrations can move an integration your company maintains to another product. It does this when a company on the integration asks and cannot make the move itself, or when it finds the integration on the wrong product. You are told in **Messages**, with the reason. The integration keeps its owner, its data flows and your company's answers, and its old page sends readers to the new one. Yes and No answers from other companies are cleared, unless the old and the new product belong to one platform. A company whose product is no longer on the integration loses its open change requests on it. It keeps its answers only when the two products belong to one platform. Links on the product being replaced are deleted, unless the same companies make the new product. Your private conversations with that company about the integration are closed. You can still read them, but nobody can add to them. The other companies on the integration are told it moved, without the reason.
+- **A product an integration connects.** AEC Integrations can move an integration your company maintains to another product. It does this when a company on the integration asks and cannot make the move itself, or when it finds the integration on the wrong product. You are told in **Messages**, with the reason. The integration keeps its owner, its data flows and your company's answers, and its old page sends readers to the new one. Yes and No answers from other companies are cleared, unless the old and the new product belong to one platform. A company whose product is no longer on the integration loses its open change requests on it. It keeps its answers only when the two products belong to one platform. Links on the product being replaced are deleted, unless the same companies make the new product. Your private discussions with that company about the integration are closed. You can still read them, but nobody can add to them. The other companies on the integration are told it moved, without the reason.
 
 If you disagree, email [support@aecintegrations.com](mailto:support@aecintegrations.com) and quote the notice. We can restore a retired integration, set a logo again, grant a seat again, lift a lock, or put a hidden detail back.
 

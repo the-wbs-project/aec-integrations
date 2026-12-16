@@ -38,7 +38,7 @@ import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { VendorMeResponse } from '@aeci/shared';
+import type { VendorMeResponse, VendorNeedsResponse } from '@aeci/shared';
 
 import { VendorPortalAnnouncer } from './vendor-announcer';
 import { VendorApi } from './vendor-api';
@@ -70,7 +70,7 @@ const NAV_LABELS = [
   'Products',
   'Messages',
   // AECI-1551: every private row thread the company is on.
-  'Conversations',
+  'Discussions',
   'Changes',
   'Seats',
   'Billing',
@@ -218,7 +218,7 @@ const tabLabel = (el: Element) => el.querySelector('[data-tab-label]')?.textCont
 const navLabels = (harness: RouterTestingHarness) => [...navItems(harness)].map(tabLabel);
 
 describe('VendorDashboardTabbed — the routed section nav', () => {
-  it('lists the nine sections, with Messages, Conversations and Changes between Products and Seats', async () => {
+  it('lists the nine sections, with Messages, Discussions and Changes between Products and Seats', async () => {
     // AECI-666: Integrations left this row for the product row; Messages took
     // its slot.
     expect(navLabels(await open())).toEqual(NAV_LABELS);
@@ -250,10 +250,10 @@ describe('VendorDashboardTabbed — the routed section nav', () => {
     );
   });
 
-  it('drops Conversations while the threads release switch is off (AECI-1553)', async () => {
+  it('drops Discussions while the threads release switch is off (AECI-1553)', async () => {
     const harness = await open('overview', { ...VENDOR_ME_FIXTURE, threads_enabled: false });
 
-    expect(navLabels(harness)).toEqual(NAV_LABELS.filter((label) => label !== 'Conversations'));
+    expect(navLabels(harness)).toEqual(NAV_LABELS.filter((label) => label !== 'Discussions'));
   });
 
   it('does not render the Integrations section until its route is active', async () => {
@@ -1267,5 +1267,84 @@ describe('VendorDashboardTabbed — the product-ended banner (AECI-1408)', () =>
     );
     expect(root(harness).querySelector('[data-testid="plan-ended-banner"]')).not.toBeNull();
     expect(banner(harness)).toBeNull();
+  });
+});
+
+describe('VendorDashboardTabbed — tab counts (AECI-1952)', () => {
+  const NEEDS: VendorNeedsResponse = {
+    unread_threads: 3,
+    reports_to_answer: 1,
+    removals_to_object: 2,
+    seat_claims: 1,
+    license_grants: 1,
+    proposals: 2,
+    replies_not_published: [],
+  };
+
+  /** The count drawn on each tab of the vendor row, by its plain label. */
+  const tabCounts = (harness: RouterTestingHarness) =>
+    Object.fromEntries(
+      [...navItems(harness)].map((el) => [
+        el.querySelector('[data-tab-label]')?.firstChild?.textContent?.trim(),
+        el.querySelector('[data-tab-label] [data-tab-count]')?.textContent?.trim() ?? null,
+      ]),
+    );
+
+  /** The "Needs you now" rows, as the tab each one links to. */
+  const nowTabs = (harness: RouterTestingHarness) =>
+    [
+      ...root(harness).querySelectorAll('[data-testid="needs-card"] > div:first-child [data-item]'),
+    ].map((a) => new URL(a.getAttribute('href')!, 'https://x.test').pathname.split('/')[3]);
+
+  beforeEach(() => {
+    (TestBed.inject(VendorApi) as unknown as Record<string, unknown>)['getNeeds'] = vi
+      .fn()
+      .mockResolvedValue(NEEDS);
+    (TestBed.inject(VendorApi) as unknown as Record<string, unknown>)['getContests'] = vi
+      .fn()
+      .mockResolvedValue({ submitted: [], received: [] });
+  });
+
+  it('counts each tab from the "Needs you now" list, on every page', async () => {
+    const harness = await open('overview');
+
+    expect(tabCounts(harness)).toEqual({
+      'Vendor Overview': null,
+      Profile: null,
+      Products: null,
+      // Reports only: removals are "Worth doing" and add no count.
+      Messages: '1',
+      Discussions: '3',
+      Changes: null,
+      Seats: '1',
+      Billing: '1',
+      'Proposed products': '2',
+    });
+    // The list behind the counts links to the same tabs.
+    expect(nowTabs(harness).sort()).toEqual(
+      ['billing', 'messages', 'proposals', 'seats', 'threads'].sort(),
+    );
+
+    // The counts stay on a page that is not the Overview.
+    await go(harness, 'profile');
+    expect(tabCounts(harness)['Discussions']).toBe('3');
+  });
+
+  it('never counts owner-only work on a member seat', async () => {
+    const harness = await open('overview', { ...VENDOR_ME_FIXTURE, seat_owner: false });
+    const counts = tabCounts(harness);
+
+    expect(counts['Messages']).toBe('1');
+    expect(counts['Discussions']).toBe('3');
+    expect(counts['Seats'] ?? null).toBeNull();
+    expect(counts['Billing'] ?? null).toBeNull();
+    expect(counts['Proposed products'] ?? null).toBeNull();
+  });
+
+  it('drops the Discussions count while the threads release switch is off', async () => {
+    const harness = await open('overview', { ...VENDOR_ME_FIXTURE, threads_enabled: false });
+
+    expect(tabCounts(harness)['Discussions']).toBeUndefined();
+    expect(nowTabs(harness)).not.toContain('threads');
   });
 });

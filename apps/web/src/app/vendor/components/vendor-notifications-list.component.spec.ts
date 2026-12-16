@@ -1030,7 +1030,7 @@ describe('VendorNotificationsList', () => {
     // AECI-1551: the thread's one permanent page, not the integration page.
     expect(row.querySelector('[data-testid="notification-page-link"]')).toBeNull();
     const link = row.querySelector('[data-testid="notification-thread-link"]');
-    expect(link?.textContent).toContain('Read the conversation');
+    expect(link?.textContent).toContain('Read the discussion');
     expect(link?.getAttribute('href')).toContain('/threads/00000000-0000-4000-8000-00000000e1a2');
     // Not an attestation row: it is counted and never filtered out.
     expect(el(fixture).querySelector('summary')?.textContent).toContain('(1)');
@@ -1065,13 +1065,13 @@ describe('VendorNotificationsList', () => {
     fixture.detectChanges();
     const [removed, retired] = Array.from(el(fixture).querySelectorAll('li'));
     expect(removed!.textContent).toContain(
-      'Your conversation with Procore Technologies about Drawings closed',
+      'Your discussion with Procore Technologies about Drawings closed',
     );
     expect(removed!.textContent).toContain('The row was removed from the directory.');
     const link = removed!.querySelector('[data-testid="notification-thread-link"]');
-    expect(link?.textContent).toContain('Read the conversation');
+    expect(link?.textContent).toContain('Read the discussion');
     expect(link?.getAttribute('href')).toContain(`/threads/${threadId}`);
-    expect(retired!.textContent).toContain('A conversation about a data row closed');
+    expect(retired!.textContent).toContain('A discussion about a data row closed');
     expect(retired!.textContent).toContain('The integration was retired.');
     expect(el(fixture).querySelector('summary')?.textContent).toContain('(2)');
   });

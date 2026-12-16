@@ -71,9 +71,16 @@ import { E2E_BASE_URL as BASE_URL } from './base-url';
  * "Products settings" would start resolving two elements.
  */
 function section(page: Page, name: string) {
+  // AECI-1952: a tab with work waiting reads "Messages, 4 need you", so the count is
+  // allowed after the exact label.
   return page
     .getByRole('navigation', { name: 'Portal sections' })
-    .getByRole('link', { name, exact: true });
+    .getByRole('link', { name: tabName(name) });
+}
+
+/** A portal tab's accessible name: the exact label, then an optional need count. */
+function tabName(label: string): RegExp {
+  return new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(, \\d+ need you)?$`);
 }
 
 /**
