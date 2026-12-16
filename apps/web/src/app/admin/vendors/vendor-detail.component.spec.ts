@@ -752,12 +752,19 @@ describe('VendorDetail', () => {
         .querySelector<HTMLButtonElement>('button[aria-label="Change billing email"]')!
         .click();
       fixture.detectChanges();
-      const input = control.querySelector('input') as HTMLInputElement;
+      await settle();
+      fixture.detectChanges();
+      // AECI-2549: the form opens in the shared dialog, in the CDK overlay.
+      const dialog = document.querySelector<HTMLElement>('[data-testid="billing-email-dialog"]')!;
+      const input = dialog.querySelector('input') as HTMLInputElement;
       input.value = 'AP@Acme.example';
       input.dispatchEvent(new Event('input'));
       fixture.detectChanges();
-      control.querySelector('form')!.dispatchEvent(new Event('submit'));
+      dialog.querySelector('form')!.dispatchEvent(new Event('submit'));
       await settle();
+      fixture.detectChanges();
+      // The dialog closes after its 100ms delay, then the page patches and announces.
+      await new Promise((resolve) => setTimeout(resolve, 150));
       fixture.detectChanges();
       await fixture.whenStable();
 
@@ -1827,6 +1834,11 @@ describe('VendorDetail success focus (AECI-2001)', () => {
     field.value = value;
     field.dispatchEvent(new Event('input'));
   }
+  /** AECI-2549: BrnDialog closes after its 100ms delay, then the page reacts. */
+  async function closeDialog(fixture: { detectChanges(): void }) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await rerender(fixture);
+  }
   function makeLicense(live = true) {
     return {
       id: LICENSE_ID,
@@ -2018,12 +2030,19 @@ describe('VendorDetail success focus (AECI-2001)', () => {
     api.getBilling.mockResolvedValue(makeBilling({ licenses: [makeLicense(false)] }));
 
     const row = el.querySelector<HTMLElement>('aec-license-row-actions')!;
+    buttonByText(row, 'Revoke')!.focus();
     buttonByText(row, 'Revoke')!.click();
     await rerender(fixture);
-    type(el.querySelector<HTMLTextAreaElement>(`#license-${LICENSE_ID}-license-reason`)!, 'Unpaid');
+    // AECI-2549: the revoke form opens in the shared dialog, in the CDK overlay.
+    const dialog = document.querySelector<HTMLElement>('[data-testid="license-action-dialog"]')!;
+    type(
+      dialog.querySelector<HTMLTextAreaElement>(`#license-${LICENSE_ID}-license-reason`)!,
+      'Unpaid',
+    );
     fixture.detectChanges();
-    buttonByText(el, 'Confirm revoke')!.click();
+    buttonByText(dialog, 'Confirm revoke')!.click();
     await rerender(fixture);
+    await closeDialog(fixture);
 
     expect(buttonByText(el, 'Revoke')).toBeUndefined();
     expect(document.activeElement?.id).toBe('admin-vendor-billing-licenses');
@@ -2059,12 +2078,19 @@ describe('VendorDetail success focus (AECI-2001)', () => {
     }));
     api.getBilling.mockResolvedValue(makeBilling({ grants: [makeGrant('withdrawn')] }));
 
+    buttonByText(el, 'Withdraw')!.focus();
     buttonByText(el, 'Withdraw')!.click();
     await rerender(fixture);
-    type(el.querySelector<HTMLTextAreaElement>('[data-testid="grant-withdraw-reason"]')!, 'Typo');
+    // AECI-2549: the withdraw form opens in the shared dialog, in the CDK overlay.
+    const dialog = document.querySelector<HTMLElement>('[data-testid="grant-withdraw-dialog"]')!;
+    type(
+      dialog.querySelector<HTMLTextAreaElement>('[data-testid="grant-withdraw-reason"]')!,
+      'Typo',
+    );
     fixture.detectChanges();
-    buttonByText(el, 'Confirm withdraw')!.click();
+    buttonByText(dialog, 'Confirm withdraw')!.click();
     await rerender(fixture);
+    await closeDialog(fixture);
 
     expect(buttonByText(el, 'Withdraw')).toBeUndefined();
     expect(document.activeElement?.id).toBe('admin-vendor-billing-grants');

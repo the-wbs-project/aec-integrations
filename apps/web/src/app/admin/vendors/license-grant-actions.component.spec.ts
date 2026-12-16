@@ -1,13 +1,14 @@
 /**
  * AECI-1615: the Withdraw action on a pending grant row of the admin Billing tab,
  * mounted through `BillingLicensesTable`'s `grantActions` seam as `VendorDetail` mounts
- * it. Pinned here: only a pending grant offers it, the confirm is inline, a reason is
- * required, and a withdraw tells the host to refetch.
+ * it. Pinned here: only a pending grant offers it, the confirm opens in the shared
+ * `AdminFormDialog` (AECI-2549), a reason is required, and a withdraw tells the host to
+ * refetch once the dialog has closed.
  */
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, TemplateRef, provideZonelessChangeDetection, viewChild } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminLicenseGrant, AdminVendorBillingResponse } from '@aeci/shared';
 
@@ -66,6 +67,13 @@ function makeBilling(grants: AdminLicenseGrant[]): AdminVendorBillingResponse {
 }
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve));
+/** BrnDialog closes after its 100ms close delay. */
+const closeDelay = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="grant-withdraw-dialog"]');
+
+afterEach(() => {
+  document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+});
 
 async function mount(grants: AdminLicenseGrant[], withdraw = vi.fn()) {
   @Component({
@@ -105,12 +113,17 @@ async function mount(grants: AdminLicenseGrant[], withdraw = vi.fn()) {
   await fixture.whenStable();
   const el = fixture.nativeElement as HTMLElement;
   const refresh = async () => {
-    fixture.detectChanges();
-    await fixture.whenStable();
-    await settle();
-    fixture.detectChanges();
+    for (let i = 0; i < 3; i++) {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await settle();
+    }
   };
-  return { fixture, el, host: fixture.componentInstance, refresh, withdraw };
+  const afterClose = async () => {
+    await closeDelay();
+    await refresh();
+  };
+  return { fixture, el, host: fixture.componentInstance, refresh, afterClose, withdraw };
 }
 
 const q = <T extends Element>(el: HTMLElement, id: string) =>
@@ -150,57 +163,84 @@ describe('LicenseGrantActions (AECI-1615)', () => {
     expect(rows[1]!.querySelector('[data-testid="grant-withdraw-open"]')).toBeNull();
   });
 
-  it('confirms inline and needs a reason before it withdraws', async () => {
+  it('opens the confirm in a dialog, on its title, naming the grant (AECI-2549)', async () => {
+    const { el, refresh } = await mount([makeGrant({ reference: 'PO-9' })]);
+    const open = q<HTMLButtonElement>(el, 'grant-withdraw-open')!;
+    expect(open.getAttribute('aria-haspopup')).toBe('dialog');
+    open.focus();
+    open.click();
+    await refresh();
+    const d = dialog()!;
+    expect(d).not.toBeNull();
+    const title = d.querySelector('h2')!;
+    expect(title.textContent?.trim()).toBe('Withdraw this grant');
+    expect(document.activeElement).toBe(title);
+    expect(d.textContent).toContain('2 subscriptions, ending Jun 30, 2027');
+    expect(d.textContent).toContain('PO-9');
+    // Never a form in the cell.
+    expect(q(el, 'grant-withdraw-form')).toBeNull();
+    expect(q(d, 'grant-withdraw-form')).not.toBeNull();
+  });
+
+  it('confirms in the dialog and needs a reason before it withdraws', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm');
     const withdraw = vi.fn().mockResolvedValue({ vendor_id: 'v1', grant: makeGrant() });
-    const { el, host, refresh } = await mount([makeGrant()], withdraw);
+    const { el, host, refresh, afterClose } = await mount([makeGrant()], withdraw);
 
     q<HTMLButtonElement>(el, 'grant-withdraw-open')!.click();
     await refresh();
-    const reason = q<HTMLTextAreaElement>(el, 'grant-withdraw-reason')!;
+    const d = dialog()!;
+    const reason = q<HTMLTextAreaElement>(d, 'grant-withdraw-reason')!;
     expect(reason).not.toBeNull();
     expect(reason.required).toBe(true);
-    expect(document.activeElement === reason || el.contains(document.activeElement)).toBe(true);
 
     // No reason: refused on the form, nothing sent.
-    q<HTMLButtonElement>(el, 'grant-withdraw-confirm')!.click();
+    q<HTMLButtonElement>(d, 'grant-withdraw-confirm')!.click();
     await refresh();
     expect(withdraw).not.toHaveBeenCalled();
-    expect(q(el, 'grant-withdraw-reason-error')?.textContent).toContain('Enter a reason');
+    expect(q(d, 'grant-withdraw-reason-error')?.textContent).toContain('Enter a reason');
     expect(reason.getAttribute('aria-invalid')).toBe('true');
     expect(reason.getAttribute('aria-describedby')).toContain('grant-reason-error');
+    expect(document.activeElement).toBe(reason);
 
     // Whitespace only is still no reason.
     reason.value = '   ';
     reason.dispatchEvent(new Event('input'));
-    q<HTMLButtonElement>(el, 'grant-withdraw-confirm')!.click();
+    q<HTMLButtonElement>(d, 'grant-withdraw-confirm')!.click();
     await refresh();
     expect(withdraw).not.toHaveBeenCalled();
 
     reason.value = '  Deal fell through  ';
     reason.dispatchEvent(new Event('input'));
     await refresh();
-    expect(q(el, 'grant-withdraw-reason-error')).toBeNull();
-    q<HTMLButtonElement>(el, 'grant-withdraw-confirm')!.click();
+    expect(q(d, 'grant-withdraw-reason-error')).toBeNull();
+    q<HTMLButtonElement>(d, 'grant-withdraw-confirm')!.click();
     await refresh();
     expect(withdraw).toHaveBeenCalledWith(makeGrant().id, 'Deal fell through');
+    // The host hears of it only once the dialog has closed (AECI-2126).
+    expect(host.changed).toBe(0);
+    await afterClose();
+    expect(dialog()).toBeNull();
     expect(host.changed).toBe(1);
     expect(host.announced).toBe('Grant withdrawn. The owner can no longer accept it.');
     expect(confirmSpy).not.toHaveBeenCalled();
   });
 
-  it('says to reload when the grant is no longer pending (422)', async () => {
+  it('says to reload when the grant is no longer pending (422), and stays open', async () => {
     const withdraw = vi.fn().mockRejectedValue(new HttpErrorResponse({ status: 422 }));
-    const { el, host, refresh } = await mount([makeGrant()], withdraw);
+    const { el, host, refresh, afterClose } = await mount([makeGrant()], withdraw);
     q<HTMLButtonElement>(el, 'grant-withdraw-open')!.click();
     await refresh();
-    const reason = q<HTMLTextAreaElement>(el, 'grant-withdraw-reason')!;
+    const d = dialog()!;
+    const reason = q<HTMLTextAreaElement>(d, 'grant-withdraw-reason')!;
     reason.value = 'Duplicate';
     reason.dispatchEvent(new Event('input'));
-    q<HTMLButtonElement>(el, 'grant-withdraw-confirm')!.click();
+    q<HTMLButtonElement>(d, 'grant-withdraw-confirm')!.click();
     await refresh();
-    expect(el.textContent).toContain('This grant is no longer waiting.');
-    expect(el.textContent).toContain('Reload the page.');
+    await afterClose();
+    expect(dialog()).not.toBeNull();
+    expect(d.textContent).toContain('This grant is no longer waiting.');
+    expect(d.textContent).toContain('Reload the page.');
     expect(host.changed).toBe(0);
     // AECI-1994: the disabled confirm dropped focus, so the refusal takes it.
     expect(document.activeElement?.getAttribute('role')).toBe('alert');
@@ -212,44 +252,47 @@ describe('LicenseGrantActions on the console recipe (AECI-2124)', () => {
   const escape = (target: Element) =>
     target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
-  it('Withdraw is a secondary opener; the confirm is danger and the form has no box', async () => {
+  it('Withdraw is a secondary opener; the confirm is danger', async () => {
     const { el, refresh } = await mount([makeGrant()]);
     const open = q<HTMLButtonElement>(el, 'grant-withdraw-open')!;
     expect(open.className).toContain('aec-btn-secondary');
     open.click();
     await refresh();
-    expect(q(el, 'grant-withdraw-confirm')!.className).toContain('bg-(--status-error)');
-    const form = q(el, 'grant-withdraw-form')!;
-    expect(form.className).not.toContain('bg-(--surface-sunken)');
-    expect(form.className).not.toContain('rounded');
+    expect(q(dialog()!, 'grant-withdraw-confirm')!.className).toContain('bg-(--status-error)');
   });
 
-  it('Escape closes the form and returns focus to Withdraw, but not while it runs', async () => {
+  it('Escape closes the dialog and returns focus to Withdraw, but not while it runs', async () => {
     let resolve!: (r: unknown) => void;
     const withdraw = vi.fn(() => new Promise((done) => (resolve = done)));
-    const { el, refresh } = await mount([makeGrant()], withdraw);
-    q<HTMLButtonElement>(el, 'grant-withdraw-open')!.click();
+    const { el, host, refresh, afterClose } = await mount([makeGrant()], withdraw);
+    const open = q<HTMLButtonElement>(el, 'grant-withdraw-open')!;
+    open.focus();
+    open.click();
     await refresh();
-    escape(q(el, 'grant-withdraw-reason')!);
-    await refresh();
-    expect(q(el, 'grant-withdraw-form')).toBeNull();
+    escape(q(dialog()!, 'grant-withdraw-reason')!);
+    await afterClose();
+    expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(q(el, 'grant-withdraw-open'));
 
     q<HTMLButtonElement>(el, 'grant-withdraw-open')!.click();
     await refresh();
-    const reason = q<HTMLTextAreaElement>(el, 'grant-withdraw-reason')!;
+    const d = dialog()!;
+    const reason = q<HTMLTextAreaElement>(d, 'grant-withdraw-reason')!;
     reason.value = 'Wrong date';
     reason.dispatchEvent(new Event('input'));
     await refresh();
-    q<HTMLButtonElement>(el, 'grant-withdraw-confirm')!.click();
+    q<HTMLButtonElement>(d, 'grant-withdraw-confirm')!.click();
     await refresh();
     expect(withdraw).toHaveBeenCalled();
+    expect(d.getAttribute('aria-busy')).toBe('true');
     escape(reason);
-    await refresh();
-    expect(q(el, 'grant-withdraw-form')).not.toBeNull();
+    await afterClose();
+    expect(dialog()).not.toBeNull();
     resolve({ vendor_id: 'v', grant: makeGrant({ status: 'withdrawn' }) });
     await refresh();
-    expect(q(el, 'grant-withdraw-form')).toBeNull();
+    await afterClose();
+    expect(dialog()).toBeNull();
+    expect(host.changed).toBe(1);
   });
 
   it('shows the grant status as a dense chip on the shared tone', async () => {

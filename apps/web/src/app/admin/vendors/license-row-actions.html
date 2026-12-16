@@ -1,20 +1,23 @@
 <!-- AECI-2124: in the Actions cell of the console table. The openers are compact secondary
-     buttons. A form opens in their place, in the cell, with no box of its own: Extend and
-     Change reference save with primary, Revoke confirms with danger (it ends the
-     subscription now, drops its product to Free and emails every seat). -->
+     buttons. AECI-2549: each opens the dialog at the end of this file, never a form in the
+     cell (DESIGN.md "The Detached-Form Rule"). Extend and Change reference save with
+     primary, Revoke confirms with danger (it ends the subscription now, drops its product
+     to Free and emails every seat). -->
 @if (!anyAction()) {
 <span class="text-(--text-tertiary)" aria-hidden="true">&ndash;</span>
 <span class="sr-only" i18n="@@admin.vendors.licenseActions.none"
   >No actions on an ended subscription</span
 >
-} @else if (mode() === null) {
-<div #triggers class="flex flex-wrap justify-end gap-2">
+} @else {
+<div class="flex flex-wrap justify-end gap-2">
   @if (actions().extend) {
   <button
     aecButton
     variant="secondary"
     compact
     type="button"
+    aria-haspopup="dialog"
+    [id]="openerId('extend')"
     data-mode="extend"
     (click)="open('extend')"
   >
@@ -30,6 +33,8 @@
     variant="secondary"
     compact
     type="button"
+    aria-haspopup="dialog"
+    [id]="openerId('reference')"
     data-mode="reference"
     (click)="open('reference')"
     i18n="@@admin.vendors.licenseActions.reference"
@@ -42,6 +47,8 @@
     variant="secondary"
     compact
     type="button"
+    aria-haspopup="dialog"
+    [id]="openerId('revoke')"
     data-mode="revoke"
     (click)="open('revoke')"
     i18n="@@admin.vendors.licenseActions.revoke"
@@ -50,234 +57,222 @@
   </button>
   }
 </div>
-} @else {
-<div
-  class="ms-auto grid w-80 max-w-full gap-3 whitespace-normal text-start"
-  [attr.aria-busy]="pending() ? 'true' : null"
+}
+
+<aec-admin-form-dialog
+  #dlg
+  [dialogTitle]="dialogTitle()"
+  [subtitle]="dialogSubtitle()"
+  [subtitleDetail]="dialogDetail()"
+  [busy]="pending()"
+  testId="license-action-dialog"
+  (closed)="onDialogClosed($event)"
 >
-  @switch (mode()) { @case ('extend') {
-  <form
-    method="dialog"
-    novalidate
-    class="grid gap-2"
-    (aecSubmit)="submitExtend()"
-    (keydown.escape)="onEscape($event)"
-  >
-    <label [attr.for]="idPrefix() + '-license-end'" [class]="labelClass">
-      @if (openEnded()) {
-      <span i18n="@@admin.vendors.licenseActions.end.labelSet">End date</span>
-      } @else {
-      <span i18n="@@admin.vendors.licenseActions.end.label">New end date</span>
-      }
-    </label>
-    <p
-      [id]="idPrefix() + '-license-end-help'"
-      [class]="hintClass"
-      i18n="@@admin.vendors.licenseActions.end.help"
-    >
-      Must be after the current end date, or after today when there is none. Nothing else on the
-      subscription changes, and the vendor is not emailed.
-    </p>
-    <input
-      #firstField
-      type="date"
-      [id]="idPrefix() + '-license-end'"
-      [attr.min]="minEnd()"
-      [disabled]="pending()"
-      [attr.aria-describedby]="idPrefix() + '-license-end-help'"
-      [attr.aria-invalid]="endTooEarly() ? 'true' : null"
-      [value]="endsAt()"
-      (input)="onEndInput($event)"
-      [class]="inputClass"
-    />
-    @if (endTooEarly()) {
-    <p [class]="errorClass" role="alert" i18n="@@admin.vendors.licenseActions.end.tooEarly">
-      Pick a date after the current end date.
-    </p>
-    }
-    <div [class]="actionsClass" class="mt-2">
-      <button aecButton compact type="submit" [disabled]="pending() || !canExtend()">
-        @if (pending()) {
-        <span i18n="@@admin.vendors.licenseActions.working">Working…</span>
-        } @else {
-        <span i18n="@@admin.vendors.licenseActions.end.save">Save end date</span>
+  <ng-template aecAdminDialogBody>
+    <div class="grid gap-3">
+      @switch (mode()) { @case ('extend') {
+      <form method="dialog" novalidate class="grid gap-2" (aecSubmit)="submitExtend()">
+        <label [attr.for]="idPrefix() + '-license-end'" [class]="labelClass">
+          @if (openEnded()) {
+          <span i18n="@@admin.vendors.licenseActions.end.labelSet">End date</span>
+          } @else {
+          <span i18n="@@admin.vendors.licenseActions.end.label">New end date</span>
+          }
+        </label>
+        <p
+          [id]="idPrefix() + '-license-end-help'"
+          [class]="hintClass"
+          i18n="@@admin.vendors.licenseActions.end.help"
+        >
+          Must be after the current end date, or after today when there is none. Nothing else on the
+          subscription changes, and the vendor is not emailed.
+        </p>
+        <input
+          type="date"
+          [id]="idPrefix() + '-license-end'"
+          [attr.min]="minEnd()"
+          [disabled]="pending()"
+          [attr.aria-describedby]="idPrefix() + '-license-end-help'"
+          [attr.aria-invalid]="endTooEarly() ? 'true' : null"
+          [value]="endsAt()"
+          (input)="onEndInput($event)"
+          [class]="inputClass"
+        />
+        @if (endTooEarly()) {
+        <p [class]="errorClass" role="alert" i18n="@@admin.vendors.licenseActions.end.tooEarly">
+          Pick a date after the current end date.
+        </p>
         }
-      </button>
-      <button
-        aecButton
-        variant="ghost"
-        type="button"
-        (click)="close()"
-        [disabled]="pending()"
-        i18n="@@admin.vendors.licenseActions.cancel"
-      >
-        Cancel
-      </button>
-    </div>
-  </form>
-  } @case ('reference') {
-  <form
-    method="dialog"
-    novalidate
-    class="grid gap-2"
-    (aecSubmit)="submitReference()"
-    (keydown.escape)="onEscape($event)"
-  >
-    <label
-      [attr.for]="idPrefix() + '-license-reference'"
-      [class]="labelClass"
-      i18n="@@admin.vendors.licenseActions.referenceField.label"
-    >
-      Invoice or PO reference
-    </label>
-    <input
-      #firstField
-      type="text"
-      [id]="idPrefix() + '-license-reference'"
-      [attr.maxlength]="referenceMax"
-      required
-      [disabled]="pending()"
-      [value]="reference()"
-      (input)="onReferenceInput($event)"
-      [class]="inputClass"
-    />
-    <div [class]="actionsClass" class="mt-2">
-      <button aecButton compact type="submit" [disabled]="pending() || !canReference()">
-        @if (pending()) {
-        <span i18n="@@admin.vendors.licenseActions.working">Working…</span>
-        } @else {
-        <span i18n="@@admin.vendors.licenseActions.referenceField.save">Save reference</span>
-        }
-      </button>
-      <button
-        aecButton
-        variant="ghost"
-        type="button"
-        (click)="close()"
-        [disabled]="pending()"
-        i18n="@@admin.vendors.licenseActions.cancel"
-      >
-        Cancel
-      </button>
-    </div>
-  </form>
-  } @case ('revoke') {
-  <form
-    method="dialog"
-    novalidate
-    class="grid gap-4"
-    (aecSubmit)="submitRevoke()"
-    (keydown.escape)="onEscape($event)"
-  >
-    <div [class]="noticeClass" class="grid gap-2">
-      @if (productName(); as product) {
-      <p i18n="@@admin.vendors.licenseActions.revoke.confirmProduct">
-        Revoke this subscription? It ends now and {{ product }} drops to the Free plan. Its text
-        stays live, the vendor loses the edit right on its Managed fields, and every seat is
-        emailed. Nothing is refunded or deleted, and there is no undo on this screen.
-      </p>
-      } @else {
-      <p i18n="@@admin.vendors.licenseActions.revoke.confirm">
-        Revoke this subscription? It ends now. It is not on a product, so no product changes plan
-        and no email is sent. Nothing is refunded, and there is no undo on this screen.
-      </p>
-      }
-      <!-- Paid Tiers spec section 5.2: a license revoke, a seat revoke and a ban are
+        <div [class]="actionsClass" class="mt-2">
+          <button aecButton compact type="submit" [disabled]="pending() || !canExtend()">
+            @if (pending()) {
+            <span i18n="@@admin.vendors.licenseActions.working">Working…</span>
+            } @else {
+            <span i18n="@@admin.vendors.licenseActions.end.save">Save end date</span>
+            }
+          </button>
+          <button
+            aecButton
+            variant="ghost"
+            type="button"
+            (click)="dlg.close()"
+            [disabled]="pending()"
+            i18n="@@admin.vendors.licenseActions.cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+      } @case ('reference') {
+      <form method="dialog" novalidate class="grid gap-2" (aecSubmit)="submitReference()">
+        <label
+          [attr.for]="idPrefix() + '-license-reference'"
+          [class]="labelClass"
+          i18n="@@admin.vendors.licenseActions.referenceField.label"
+        >
+          Invoice or PO reference
+        </label>
+        <input
+          type="text"
+          [id]="idPrefix() + '-license-reference'"
+          [attr.maxlength]="referenceMax"
+          required
+          [disabled]="pending()"
+          [value]="reference()"
+          (input)="onReferenceInput($event)"
+          [class]="inputClass"
+        />
+        <div [class]="actionsClass" class="mt-2">
+          <button aecButton compact type="submit" [disabled]="pending() || !canReference()">
+            @if (pending()) {
+            <span i18n="@@admin.vendors.licenseActions.working">Working…</span>
+            } @else {
+            <span i18n="@@admin.vendors.licenseActions.referenceField.save">Save reference</span>
+            }
+          </button>
+          <button
+            aecButton
+            variant="ghost"
+            type="button"
+            (click)="dlg.close()"
+            [disabled]="pending()"
+            i18n="@@admin.vendors.licenseActions.cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+      } @case ('revoke') {
+      <form method="dialog" novalidate class="grid gap-4" (aecSubmit)="submitRevoke()">
+        <div [class]="noticeClass" class="grid gap-2">
+          @if (productName(); as product) {
+          <p i18n="@@admin.vendors.licenseActions.revoke.confirmProduct">
+            Revoke this subscription? It ends now and {{ product }} drops to the Free plan. Its text
+            stays live, the vendor loses the edit right on its Managed fields, and every seat is
+            emailed. Nothing is refunded or deleted, and there is no undo on this screen.
+          </p>
+          } @else {
+          <p i18n="@@admin.vendors.licenseActions.revoke.confirm">
+            Revoke this subscription? It ends now. It is not on a product, so no product changes
+            plan and no email is sent. Nothing is refunded, and there is no undo on this screen.
+          </p>
+          }
+          <!-- Paid Tiers spec section 5.2: a license revoke, a seat revoke and a ban are
            three separate actions. -->
-      <p
-        data-testid="license-revoke-not-seat"
-        i18n="@@admin.vendors.licenseActions.revoke.notSeatRevoke"
-      >
-        Seats and logins stay. This is not a seat revoke or a ban.
-      </p>
-    </div>
-    <div [class]="fieldClass">
-      <label
-        [attr.for]="idPrefix() + '-license-reason'"
-        [class]="labelClass"
-        i18n="@@admin.vendors.licenseActions.revoke.reasonLabel"
-      >
-        Reason shown to the vendor (required)
-      </label>
-      <p
-        [id]="idPrefix() + '-license-reason-help'"
-        [class]="hintClass"
-        i18n="@@admin.vendors.licenseActions.revoke.reasonHelp"
-      >
-        The vendor's seats read this in their portal messages. It is recorded in the audit trail
-        with your name.
-      </p>
-      <textarea
-        #reasonInput
-        #firstField
-        [id]="idPrefix() + '-license-reason'"
-        rows="2"
-        [attr.maxlength]="reasonMax"
-        required
-        [disabled]="pending()"
-        [attr.aria-describedby]="
+          <p
+            data-testid="license-revoke-not-seat"
+            i18n="@@admin.vendors.licenseActions.revoke.notSeatRevoke"
+          >
+            Seats and logins stay. This is not a seat revoke or a ban.
+          </p>
+        </div>
+        <div [class]="fieldClass">
+          <label
+            [attr.for]="idPrefix() + '-license-reason'"
+            [class]="labelClass"
+            i18n="@@admin.vendors.licenseActions.revoke.reasonLabel"
+          >
+            Reason shown to the vendor (required)
+          </label>
+          <p
+            [id]="idPrefix() + '-license-reason-help'"
+            [class]="hintClass"
+            i18n="@@admin.vendors.licenseActions.revoke.reasonHelp"
+          >
+            The vendor's seats read this in their portal messages. It is recorded in the audit trail
+            with your name.
+          </p>
+          <textarea
+            #reasonInput
+            [id]="idPrefix() + '-license-reason'"
+            rows="2"
+            [attr.maxlength]="reasonMax"
+            required
+            [disabled]="pending()"
+            [attr.aria-describedby]="
           reasonError()
             ? idPrefix() + '-license-reason-help ' + idPrefix() + '-license-reason-error'
             : idPrefix() + '-license-reason-help'
         "
-        [attr.aria-invalid]="reasonError() ? 'true' : null"
-        [value]="reason()"
-        (input)="onReasonInput($event)"
-        [class]="inputClass"
-        class="min-h-20 resize-y"
-      ></textarea>
-      @if (reasonError()) {
-      <p
-        [id]="idPrefix() + '-license-reason-error'"
-        role="alert"
-        [class]="errorClass"
-        i18n="@@admin.vendors.licenseActions.revoke.reasonRequired"
-      >
-        Enter a reason for the vendor. Its seats read it in their portal messages.
-      </p>
+            [attr.aria-invalid]="reasonError() ? 'true' : null"
+            [value]="reason()"
+            (input)="onReasonInput($event)"
+            [class]="inputClass"
+            class="min-h-20 resize-y"
+          ></textarea>
+          @if (reasonError()) {
+          <p
+            [id]="idPrefix() + '-license-reason-error'"
+            role="alert"
+            [class]="errorClass"
+            i18n="@@admin.vendors.licenseActions.revoke.reasonRequired"
+          >
+            Enter a reason for the vendor. Its seats read it in their portal messages.
+          </p>
+          }
+        </div>
+        <div [class]="fieldClass">
+          <label
+            [attr.for]="idPrefix() + '-license-note'"
+            [class]="labelClass"
+            i18n="@@admin.vendors.licenseActions.revoke.noteLabel"
+          >
+            Internal note (optional, never shown to the vendor)
+          </label>
+          <textarea
+            [id]="idPrefix() + '-license-note'"
+            rows="2"
+            [attr.maxlength]="reasonMax"
+            [disabled]="pending()"
+            [value]="internalNote()"
+            (input)="onNoteInput($event)"
+            [class]="inputClass"
+            class="min-h-20 resize-y"
+          ></textarea>
+        </div>
+        <div [class]="actionsClass">
+          <button aecButton variant="danger" compact type="submit" [disabled]="pending()">
+            @if (pending()) {
+            <span i18n="@@admin.vendors.licenseActions.working">Working…</span>
+            } @else {
+            <span i18n="@@admin.vendors.licenseActions.revoke.confirmButton">Confirm revoke</span>
+            }
+          </button>
+          <button
+            aecButton
+            variant="ghost"
+            type="button"
+            (click)="dlg.close()"
+            [disabled]="pending()"
+            i18n="@@admin.vendors.licenseActions.cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+      } } @if (failedMessage()) {
+      <p #failedAlert tabindex="-1" [class]="failedClass" role="alert">{{ failedMessage() }}</p>
       }
     </div>
-    <div [class]="fieldClass">
-      <label
-        [attr.for]="idPrefix() + '-license-note'"
-        [class]="labelClass"
-        i18n="@@admin.vendors.licenseActions.revoke.noteLabel"
-      >
-        Internal note (optional, never shown to the vendor)
-      </label>
-      <textarea
-        [id]="idPrefix() + '-license-note'"
-        rows="2"
-        [attr.maxlength]="reasonMax"
-        [disabled]="pending()"
-        [value]="internalNote()"
-        (input)="onNoteInput($event)"
-        [class]="inputClass"
-        class="min-h-20 resize-y"
-      ></textarea>
-    </div>
-    <div [class]="actionsClass">
-      <button aecButton variant="danger" compact type="submit" [disabled]="pending()">
-        @if (pending()) {
-        <span i18n="@@admin.vendors.licenseActions.working">Working…</span>
-        } @else {
-        <span i18n="@@admin.vendors.licenseActions.revoke.confirmButton">Confirm revoke</span>
-        }
-      </button>
-      <button
-        aecButton
-        variant="ghost"
-        type="button"
-        (click)="close()"
-        [disabled]="pending()"
-        i18n="@@admin.vendors.licenseActions.cancel"
-      >
-        Cancel
-      </button>
-    </div>
-  </form>
-  } } @if (failedMessage()) {
-  <p #failedAlert tabindex="-1" [class]="failedClass" role="alert">{{ failedMessage() }}</p>
-  }
-</div>
-}
+  </ng-template>
+</aec-admin-form-dialog>
