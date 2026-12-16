@@ -515,7 +515,7 @@ Live check, 2026-08-24. None of these block the code; each gates a capability.
 | `POSTHOG_KEY_STAGING` / `POSTHOG_KEY_PRODUCTION` GH secrets | **Now unused** — delete. |
 | Web vitals (`capturePerformance.web_vitals`) | ✅ **Enabled on both, 2026-08-26.** Was: on in prod, off in non-prod. Enable on 525793 or `$web_vitals` is untestable on every tier you would test on (§8.8). |
 | Session replay at the **project** level | **Enabled on prod**, off on non-prod. D5 says replay is off; today only the client's `disable_session_recording` enforces that on production. Turn it off at the project level too. |
-| Heatmaps at the **project** level | **Enabled on prod.** Same class as replay — a collection surface D5's privacy review never covered. |
+| Heatmaps at the **project** level | **Enabled on prod.** Same class as replay — a collection surface D5's privacy review never covered. Since AECI-2563 the client pins heatmaps and dead clicks off before consent and hands them back to this setting on consent (`docs/ANALYTICS.md` §5). Before that, production sent heatmap points for visitors who had not consented. |
 
 ### §8.8 PostHog's remote config is a server-side gate the client cannot override
 
