@@ -90,9 +90,11 @@ function resolveRange(argv: string[], today: string): { from: string; to: string
   const yesterday = shiftUtcDay(today, -1);
   const to = toArg || yesterday;
   const from = fromArg || shiftUtcDay(to, -(TRAILING_DAYS - 1));
-  if (!isUtcDay(from) || !isUtcDay(to)) throw new UsageError(`Not a YYYY-MM-DD day: ${from} / ${to}`);
+  if (!isUtcDay(from) || !isUtcDay(to))
+    throw new UsageError(`Not a YYYY-MM-DD day: ${from} / ${to}`);
   if (from > to) throw new UsageError(`--from ${from} is after --to ${to}`);
-  if (to > yesterday) throw new UsageError(`--to ${to} is not a complete UTC day (latest ${yesterday})`);
+  if (to > yesterday)
+    throw new UsageError(`--to ${to} is not a complete UTC day (latest ${yesterday})`);
   if (from < OUTBOUND_CLICKS_FIRST_DAY) {
     throw new UsageError(
       `--from ${from} is before ${OUTBOUND_CLICKS_FIRST_DAY}, when clicks first carried their owner (AECI-933)`,
@@ -113,7 +115,8 @@ async function askPosthog(target: PosthogTarget, body: object): Promise<HogqlRes
     headers: {
       authorization: `Bearer ${target.key}`,
       'content-type': 'application/json',
-      'user-agent': 'aeci-outbound-clicks-export (+https://github.com/the-wbs-project/aec-integrations)',
+      'user-agent':
+        'aeci-outbound-clicks-export (+https://github.com/the-wbs-project/aec-integrations)',
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(POSTHOG_TIMEOUT_MS),
@@ -134,12 +137,17 @@ async function queryRange(
   const parsed = parseClickTotals(await ask(clickTotalsQuery(from, to)), from, to);
   if (parsed.resultRows < HOGQL_ROW_LIMIT) return [parsed];
   if (from === to) {
-    throw new Error(`${from} alone returned ${HOGQL_ROW_LIMIT} groups; the day cannot be stored whole`);
+    throw new Error(
+      `${from} alone returned ${HOGQL_ROW_LIMIT} groups; the day cannot be stored whole`,
+    );
   }
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
   const mid = shiftUtcDay(from, Math.floor(days / 2) - 1);
   console.log(`  ${from}..${to} hit the row limit; asking in two halves`);
-  return [...(await queryRange(ask, from, mid)), ...(await queryRange(ask, shiftUtcDay(mid, 1), to))];
+  return [
+    ...(await queryRange(ask, from, mid)),
+    ...(await queryRange(ask, shiftUtcDay(mid, 1), to)),
+  ];
 }
 
 async function postDay(
@@ -156,7 +164,8 @@ async function postDay(
           authorization: `Bearer ${token}`,
           'content-type': 'application/json',
           accept: 'application/json',
-          'user-agent': 'aeci-outbound-clicks-export (+https://github.com/the-wbs-project/aec-integrations)',
+          'user-agent':
+            'aeci-outbound-clicks-export (+https://github.com/the-wbs-project/aec-integrations)',
         },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(API_TIMEOUT_MS),
@@ -166,7 +175,9 @@ async function postDay(
     } catch (error) {
       last = { status: 0, text: error instanceof Error ? error.message : String(error) };
     }
-    console.error(`  ${payload.day}: attempt ${attempt} failed (${last.status}): ${last.text.slice(0, 200)}`);
+    console.error(
+      `  ${payload.day}: attempt ${attempt} failed (${last.status}): ${last.text.slice(0, 200)}`,
+    );
     if (attempt < POST_ATTEMPTS) await sleep(POST_BACKOFF_MS[attempt - 1] ?? 0);
   }
   return last;
@@ -243,11 +254,14 @@ async function main(): Promise<number> {
     const days = parts.flatMap((p) => p.days);
     const kept = parts.reduce((a, p) => a + totalOf(p), 0);
     const outOfRange = parts.reduce((a, p) => a + p.outOfRange, 0);
-    if (outOfRange > 0) console.log(`::warning::${outOfRange} result row(s) fell outside ${from}..${to}`);
+    if (outOfRange > 0)
+      console.log(`::warning::${outOfRange} result row(s) fell outside ${from}..${to}`);
 
     if (!fixture) {
       const raw = parseRawCount(await ask(rawClickCountQuery(from, to)));
-      console.log(`Chunk ${from}..${to}: ${kept} clicks kept by the filters, ${raw} in PostHog before them`);
+      console.log(
+        `Chunk ${from}..${to}: ${kept} clicks kept by the filters, ${raw} in PostHog before them`,
+      );
       if (raw >= RAW_GUARD_MIN_CLICKS && kept === 0) {
         console.error(
           `::error::PostHog holds ${raw} external_link_clicked events for ${from}..${to}, and the ` +
@@ -277,7 +291,9 @@ async function main(): Promise<number> {
         console.log(`${line} -> stored`);
       } else {
         failed += 1;
-        console.error(`::error::${d.day} was not stored (${res.status}): ${res.text.slice(0, 300)}`);
+        console.error(
+          `::error::${d.day} was not stored (${res.status}): ${res.text.slice(0, 300)}`,
+        );
         // A refused token will refuse every day: stop instead of hammering the route.
         if (res.status === 401) return 1;
       }

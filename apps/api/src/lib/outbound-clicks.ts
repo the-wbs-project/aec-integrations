@@ -123,7 +123,11 @@ export async function writeOutboundClickDay(
   const [liveProducts, liveVendors, before] = await Promise.all([
     existingIds(db, products, productIds),
     existingIds(db, vendors, vendorIds),
-    db.select({ day: outboundClickPulls.day }).from(outboundClickPulls).where(eq(outboundClickPulls.day, day)).get(),
+    db
+      .select({ day: outboundClickPulls.day })
+      .from(outboundClickPulls)
+      .where(eq(outboundClickPulls.day, day))
+      .get(),
   ]);
   const p = (id: string | null) => (id !== null && liveProducts.has(id) ? id : null);
   const v = (id: string) => (id !== '' && liveVendors.has(id) ? id : null);
@@ -233,14 +237,14 @@ export async function readOutboundClicks(
   toDay: string,
 ): Promise<{ rows: OutboundClickGroup[]; coverage: OutboundClickCoverage }> {
   const ids = JSON.stringify(scope.productIds);
-  const inIds = (col: SQLiteColumn) =>
-    sql`${col} in (select value from json_each(${ids}))`;
+  const inIds = (col: SQLiteColumn) => sql`${col} in (select value from json_each(${ids}))`;
   const arms = [
     inIds(outboundClickDaily.productId),
     inIds(outboundClickDaily.pairProductAId),
     inIds(outboundClickDaily.pairProductBId),
   ];
-  if (scope.vendorId !== null) arms.unshift(sql`${outboundClickDaily.vendorId} = ${scope.vendorId}`);
+  if (scope.vendorId !== null)
+    arms.unshift(sql`${outboundClickDaily.vendorId} = ${scope.vendorId}`);
   const [rows, ledger, first] = await Promise.all([
     db
       .select({

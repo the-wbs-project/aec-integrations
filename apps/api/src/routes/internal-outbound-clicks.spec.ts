@@ -167,7 +167,12 @@ describe('replace and ledger', () => {
             link_purpose: 'listing',
             clicks: 2,
           }),
-          row({ source_entity_type: 'vendor', source_entity_id: V, link_purpose: 'docs', clicks: 1 }),
+          row({
+            source_entity_type: 'vendor',
+            source_entity_id: V,
+            link_purpose: 'docs',
+            clicks: 1,
+          }),
         ],
         4,
       ),

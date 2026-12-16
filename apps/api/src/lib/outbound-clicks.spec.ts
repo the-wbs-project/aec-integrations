@@ -88,7 +88,7 @@ describe('writeOutboundClickDay: the ledger invariant', () => {
       calls += 1;
       if (calls === 2) return Promise.reject(new Error('D1 went away'));
       return real(stmts);
-    }) as typeof t.db.batch);
+    }) as unknown as typeof t.db.batch);
 
     await expect(write('2026-12-15', manyRows(400))).rejects.toThrow('D1 went away');
     // The first batch committed: the old rows and the old ledger row are gone, some new
@@ -102,9 +102,21 @@ describe('writeOutboundClickDay: the ledger invariant', () => {
     );
     expect(coverage.pulled.has('2026-12-15')).toBe(false);
     const fold = foldOutboundClicks(
-      (await readOutboundClicks(t.db, { vendorId: V, productIds: [P1] }, '2026-12-15', '2026-12-15'))
-        .rows,
-      { vendorId: V, scopeIds: [P1], picked: false, currentFrom: '2026-12-15', pulled: coverage.pulled },
+      (
+        await readOutboundClicks(
+          t.db,
+          { vendorId: V, productIds: [P1] },
+          '2026-12-15',
+          '2026-12-15',
+        )
+      ).rows,
+      {
+        vendorId: V,
+        scopeIds: [P1],
+        picked: false,
+        currentFrom: '2026-12-15',
+        pulled: coverage.pulled,
+      },
     );
     expect(fold.deliveredPerDay.size).toBe(0);
 
@@ -226,7 +238,13 @@ describe('foldOutboundClicks', () => {
     ...over,
   });
   const pulled = new Set(['2026-12-01', '2026-12-15']);
-  const base = { vendorId: V, scopeIds: [P1, P2], picked: false, currentFrom: '2026-12-10', pulled };
+  const base = {
+    vendorId: V,
+    scopeIds: [P1, P2],
+    picked: false,
+    currentFrom: '2026-12-10',
+    pulled,
+  };
 
   it('counts delivered clicks from the scope pages, per day and per product', () => {
     const fold = foldOutboundClicks(

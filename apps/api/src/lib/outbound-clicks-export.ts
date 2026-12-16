@@ -35,11 +35,7 @@
  * and include every visitor, so clicks are never divided by views.
  */
 
-import {
-  OutboundClickRowSchema,
-  outboundClickRowKey,
-  type OutboundClickRow,
-} from '@aeci/shared';
+import { OutboundClickRowSchema, outboundClickRowKey, type OutboundClickRow } from '@aeci/shared';
 
 /** The production host the export counts. */
 export const OUTBOUND_CLICKS_HOST = 'www.aecintegrations.com';
@@ -207,7 +203,8 @@ export function parseClickTotals(body: HogqlResponse, from: string, to: string):
     if (!Array.isArray(raw)) throw new Error('PostHog answered with a result that is not a row');
     const day = str(raw[idx.day]);
     const clicks = Number(raw[idx.clicks]);
-    if (!Number.isInteger(clicks) || clicks < 0) throw new Error(`Not a count: ${String(raw[idx.clicks])}`);
+    if (!Number.isInteger(clicks) || clicks < 0)
+      throw new Error(`Not a count: ${String(raw[idx.clicks])}`);
     const bucket = day === null ? undefined : byDay.get(day);
     if (!bucket) {
       outOfRange += 1;
@@ -246,7 +243,8 @@ export function parseClickTotals(body: HogqlResponse, from: string, to: string):
 export function parseRawCount(body: HogqlResponse): number {
   const row = Array.isArray(body.results) ? (body.results[0] as unknown) : undefined;
   const n = Array.isArray(row) ? Number(row[0]) : Number.NaN;
-  if (!Number.isInteger(n) || n < 0) throw new Error('PostHog answered the raw count without a count');
+  if (!Number.isInteger(n) || n < 0)
+    throw new Error('PostHog answered the raw count without a count');
   return n;
 }
 

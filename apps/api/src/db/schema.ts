@@ -5234,9 +5234,7 @@ export const outboundClickDaily = sqliteTable(
   {
     day: text('day').notNull(),
     /** `product`, `vendor` or `pair`: the kind of page the click came from. */
-    sourceEntityType: text('source_entity_type')
-      .notNull()
-      .$type<OutboundClickSourceType>(),
+    sourceEntityType: text('source_entity_type').notNull().$type<OutboundClickSourceType>(),
     /** The event's `source_entity_id`, lowercased: a uuid, or a canonical pair key `a:b`. */
     sourceKey: text('source_key').notNull(),
     /** The event's `owner_vendor_id`, lowercased, or '' when the owner was unknown. */

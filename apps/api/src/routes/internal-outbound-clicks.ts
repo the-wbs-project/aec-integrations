@@ -92,7 +92,10 @@ async function readBody(c: IngestContext): Promise<unknown> {
 }
 
 /** `POST /api/internal/outbound-clicks/day`. `now` is injectable for tests. */
-export function createOutboundClickDayHandler(dbFor?: DbFactory, now: () => Date = () => new Date()) {
+export function createOutboundClickDayHandler(
+  dbFor?: DbFactory,
+  now: () => Date = () => new Date(),
+) {
   return async (c: IngestContext): Promise<Response> => {
     const input = OutboundClickDayRequestSchema.parse(await readBody(c));
     const at = now();
@@ -105,12 +108,9 @@ export function createOutboundClickDayHandler(dbFor?: DbFactory, now: () => Date
       });
     }
     if (input.day < earliest) {
-      throw new ApiError(
-        400,
-        ApiErrorCode.VALIDATION_FAILED,
-        `day must be ${earliest} or later`,
-        { field: 'day' },
-      );
+      throw new ApiError(400, ApiErrorCode.VALIDATION_FAILED, `day must be ${earliest} or later`, {
+        field: 'day',
+      });
     }
 
     const { db } = writeDb(c, dbFor);

@@ -147,11 +147,7 @@ import { automationClassFilterForWindow, daysInWindow } from './admin-classifica
 import { crawlDisplayGroupOf } from './crawl-display-groups';
 import { visibleProductWhere } from './listing-visibility';
 import { liveEvidencedPairOn, liveIntegrationOn } from './live-integration';
-import {
-  foldOutboundClicks,
-  readOutboundClicks,
-  type OutboundClicksFold,
-} from './outbound-clicks';
+import { foldOutboundClicks, readOutboundClicks, type OutboundClicksFold } from './outbound-clicks';
 import { readSuggestions } from './vendor-performance-suggestions';
 import { HUMAN, NOT_INTERNAL, NOT_OWNER_VISIT } from './page-view-predicates';
 
