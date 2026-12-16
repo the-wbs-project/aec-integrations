@@ -59,7 +59,7 @@ eventually it will be.
 | Request / correction description text | `request_id`, `target_type`, `slug` | Same as review bodies. The description frequently names individuals at a vendor. |
 | Vendor contact names, phone numbers | `vendor_id` | Direct identifiers with no analytical use. |
 | Anything from a form the user typed | the outcome of the submission | If you find yourself wanting the input, what you actually want is a funnel step. |
-| A raw URL containing a token | the route pattern | Unsubscribe, digest-mute and magic-link URLs carry credentials. The SDK's own URL properties are scrubbed for you: a `before_send` hook (`apps/web/src/app/analytics/posthog-url-sanitizer.ts`) strips the `token` query parameter from `$current_url`, `$referrer`, `$pathname`, their `$initial_*` copies and the `$session_entry_*` copies the SDK puts on every event of a session. It also removes a `token` held inside the path of a `return` or `next` parameter, which is how the claim offer sign-in round trip carries it (AECI-2428). It also strips every `ng.form*` parameter, the name Signal Forms gives a field, so a form answer that reached the address never reaches PostHog (AECI-1919). It does not scrub a URL you put in a property of your own. |
+| A raw URL containing a token | the route pattern | Unsubscribe, digest-mute and magic-link URLs carry credentials. The SDK's own URL properties are scrubbed for you: a `before_send` hook (`apps/web/src/app/analytics/posthog-url-sanitizer.ts`) strips the `token` query parameter from `$current_url`, `$referrer`, `$pathname`, their `$initial_*` copies and the `$session_entry_*` copies the SDK puts on every event of a session. It also removes a `token` held inside the path of a `return` or `next` parameter, which is how the claim offer sign-in round trip carries it (AECI-2428). It also strips every `ng.form*` parameter, the name Signal Forms gives a field, so a form answer that reached the address never reaches PostHog (AECI-1919). A `return` or `next` value that is a bare product page becomes `/products/:slug`, because only the signed-out "Add to my stack" button sends one (AECI-2550, §4 "My stack events and the page address"). It does not scrub a URL you put in a property of your own. |
 
 **The "How did you find us?" follow-up is form input (AECI-1063).** The channel
 enum may ride an event as `found_via`. The free-text answer (`found_via_detail`)
@@ -149,8 +149,8 @@ summed with it.
 | `external_link_clicked` | the `[aecTrackExternalLink]` directive on outbound detail-page anchors | `destination`, `source`, `owner_vendor_id`, `link_origin`, `source_entity_type`, `source_entity_id`, `link_purpose` | **The one that matters most.** The outbound click to a vendor is what the product actually sells; see §6. `source` is `product_detail`, `vendor_detail`, `vendor_detail_social` or `pair_detail`. The five ownership properties arrived in AECI-933 and are always present: an unknown owner is `null`, never omitted. A pair's `source_entity_id` is its canonical `a:b` key. The values and the owner rule per surface are `VENDOR_PERFORMANCE_SPEC.md` §3.2. Events before AECI-933 shipped carry only `destination` and `source`. |
 | `review_submitted` | `reviews/review-form.ts` on submit success | `product_id` | Body text deliberately absent (§2). |
 | `review_update_submitted` | the "Add an update" form on `/account`, on submit success (AECI-1613) | `product_id`, `rerated` | `rerated` is `true` when the update carries new ratings. Body text deliberately absent (§2), as for `review_submitted`. A consented-slice count: `review_updates` is the full count. |
-| `stack_item_added` | `account/stack/my-stack-store.ts`, when a My stack save succeeds: "Add to my stack" in the product hero, or "Add a product" on `/account/stack` (AECI-2218). Since AECI-2508 also the hero's save after sign-in and each item its Undo saves again | `surface`, `first_save`, `item_count`, `group_count` | `surface` is `product_page` or `stack_page`. `first_save` is `true` when the first-save notice showed with this save (`MY_STACK_SPEC.md` §6). The counts are the list's size after the save. **Counts only:** never the product id, a group id or a group label (`MY_STACK_SPEC.md` §4.4, §5). `Analytics` copies each key by name, so a wider object cannot leak one. A consented-slice count: `stack_items` is the full count, read as counts only (§4.2). |
-| `stack_edited` | `account/stack/my-stack-page.ts`, when an edit on `/account/stack` succeeds (AECI-2218), and `account/stack/my-stack-store.ts` when the product hero's toggle removes a product or its "Add to a group" moves one (`item_removed`, `item_moved`, AECI-2508) | `change`, `item_count`, `group_count` | `change` is `item_removed`, `item_moved`, `group_created`, `group_renamed`, `group_deleted` or `groups_reordered`. The counts are the list's size after the edit. Counts only, as `stack_item_added`. Never the label typed or the group moved. |
+| `stack_item_added` | `account/stack/my-stack-store.ts`, when a My stack save succeeds: "Add a product" on `/account/stack` (AECI-2218), and each item its Undo saves again. **Since AECI-2550 (2026-12-15) a save from the product hero sends nothing**, nor does the hero's save after sign-in: see "My stack events and the page address" below | `surface`, `first_save`, `item_count`, `group_count` | `surface` is `stack_page`. `product_page` events before 2026-12-15 came from staging only, and none reached PostHog (My stack was off on demo and production). `first_save` is `true` when the first-save notice showed with this save (`MY_STACK_SPEC.md` §6). The counts are the list's size after the save. **Counts only:** never the product id, a group id or a group label (`MY_STACK_SPEC.md` §4.4, §5). `Analytics` copies each key by name, so a wider object cannot leak one. A consented-slice count: `stack_items` is the full count, read as counts only (§4.2). |
+| `stack_edited` | `account/stack/my-stack-page.ts`, when an edit on `/account/stack` succeeds (AECI-2218). The product hero's removal and "Add to a group" move (`item_removed`, `item_moved`, AECI-2508) call it too, but send nothing since AECI-2550 | `change`, `item_count`, `group_count` | `change` is `item_removed`, `item_moved`, `group_created`, `group_renamed`, `group_deleted` or `groups_reordered`. The counts are the list's size after the edit. Counts only, as `stack_item_added`. Never the label typed or the group moved. |
 | `stack_deleted` | `account/stack/my-stack-page.ts`, when "Delete my stack" is confirmed and succeeds (AECI-2218) | `item_count`, `group_count` | The counts are what was deleted. Counts only. |
 | `stack_downloaded` | `account/stack/my-stack-page.ts`, on a click of "Download CSV" or "Download JSON" (AECI-2218) | `format`, `item_count`, `group_count` | `format` is `csv` or `json`. It counts clicks, not completed downloads. Counts only. |
 | `stack_totals_switch_changed` | `account/stack/stack-totals-control.ts`, when the vendor-totals control ("Leave me out" / "Count me in") saves (AECI-2218, AECI-2501) | `excluded` | `excluded` is the new value. The name predates the control, which replaced a switch. `profiles.stack_excluded_from_totals` is the full state. |
@@ -173,6 +173,78 @@ holds only `(target_type, slug)` by design and the submit response returns only
 `request_id` — the client never sees the UUID. So the events record the honest
 client-available identifier. The slug is 1:1 with the entity and joins back
 fine; resolving the UUID would cost a round-trip for no analytical gain.
+
+### My stack events and the page address (AECI-2550)
+
+The Privacy Policy says "neither your list nor your group names are sent to our search
+provider or our analytics provider". The `stack_*` properties are counts, but posthog-js
+adds the page address to every event (`$current_url`, `$pathname`, `$referrer`, the
+`$session_entry_*` and `$initial_*` copies). Until AECI-2550 a save on `/products/<slug>`
+therefore told PostHog which product the reader saved. These rules keep the sentence true.
+
+1. **A `stack_*` event is sent only from a page that shows no single product.** The
+   allowlist is `/account/stack`, `/account`, `/products` and the four taxonomy browse
+   pages (`/categories/:slug`, `/audiences/:slug`, `/phases/:slug`, `/trades/:slug`).
+   Anywhere else the `before_send` step `scrubStackEvent`
+   (`apps/web/src/app/analytics/posthog-stack-scrubber.ts`) drops it. Scrubbing the
+   address on a product page is not enough. The `$pageview` and `product_viewed` a second
+   earlier name the product, and `$pageview_id`, `$session_id` and the time join them.
+2. **An allowed stack event reports a route template.** `$current_url` and `$pathname`
+   become the template with no query string (`/categories/:slug`). The referrer,
+   session-entry, previous-page and first-touch URLs are removed from it.
+3. **Every stack event goes through `Analytics.captureStack`, and its name starts with
+   `stack_`.** The scrubber keys on the name. `posthog-stack-scrubber.spec.ts` reads the
+   source and fails when a `stack*` method, or My stack code, skips that path.
+4. **A return path to a product page is a template.** A signed-out "Add to my stack"
+   opens the sign-in dialog over the product page (AECI-2477). The dialog sends no event
+   and does not change the address. Its methods come back through
+   `/auth/callback?return=/products/<slug>`. With no script the button is a link to
+   `/auth/login?return=/products/<slug>`, and so is the product page's "Sign in again"
+   after a session ended (AECI-2551). The header "Sign in" on a product page sends the
+   same `return`. The URL sanitizer reports every `return` (or `next`) value that is a
+   bare product page as `/products/:slug`, on whichever page carries it. The dialog
+   opened from "Add to my stack" names the product, so its panel carries `ph-no-capture`.
+5. **No automatic capture can see a stack control.** Heatmaps and dead clicks are off
+   before consent. They record where a visitor clicked, which is usage data, and the
+   Privacy Policy says that depends on consent. Until AECI-2550 nothing held them back,
+   so the production project's setting sent them for every visitor. `TIER_2_OPERATIONAL_CONFIG`
+   sets both to `false`, and `TIER_3_PRODUCT_ANALYTICS_CONFIG` sets both to `null`, which
+   hands them back to the project setting (posthog-js's `set_config` skips `undefined`,
+   so `null` it must be). After consent they follow the project setting (production
+   has heatmaps on), except on a product page
+   (`/products/:slug`) and `/account/stack`. There the `before_send` step
+   `scrubPrivatePageCapture` (`posthog-heatmap-scrubber.ts`) drops them. A heatmap
+   ignores `ph-no-capture`, so the page is the test. This rests on `posthog-js@1.393.0`
+   (`src/heatmaps.ts`): each point is buffered under the page address it was taken on,
+   and the buffer leaves only as one `$$heatmap` event through `capture()`, so
+   `before_send` sees it. The step removes each private-page entry from
+   `$heatmap_data`, drops the event when none is left, and scrubs each kept address as
+   the URL sanitizer scrubs `$current_url`. It drops a `$dead_click`, `$rageclick` or
+   `$autocapture` whose `$pathname` is a private page. The SDK's own dead-click check
+   also skips anything inside `ph-no-capture`. A posthog-js upgrade that changes how
+   heatmaps are sent must re-check this, and `my-stack-analytics.spec.ts` fails if a
+   private page's point gets through. Autocapture and replay were already pinned off.
+   Every My stack control and the whole `/account/stack` page carry `ph-no-capture`.
+   A web-vitals target inside that class is left out of `$web_vitals`. One gap is known.
+   A mouse-move point is taken 500 ms after the mouse stops, under the address at that
+   moment. A reader who leaves a product page within that time leaves one mouse-move
+   point under the next page. It is a position, not a click, and names no control.
+6. **The server forwards no item write.** `stack.item_added`, `stack.item_removed`,
+   `stack.item_moved` and `stack.notice_seen` stay in D1 and are not forwarded to PostHog
+   Logs (`STACK_UNFORWARDED_ACTIONS` in `apps/api/src/routes/my-stack.ts`). The forward
+   carries the reader's id and the time, which would pair with the product page view.
+
+**What is still sent, on purpose.** A signed-in reader's page view of `/products/<slug>`
+and its `product_viewed` are ordinary browsing, which the policy covers under "Usage and
+analytics data". They say the reader looked at the product, not that it is on a list.
+
+**Residual inference, open for a ruling (AECI-2550).** Two navigation sequences still
+hint at a list. First, a signed-out save goes through sign-in and comes back to the
+product page. The callback page view no longer names the product, but the next page view
+does. The header "Sign in" on a product page makes the same sequence, so the sequence
+alone does not say the reader pressed "Add to my stack". Second, a click on a product from `/account/stack` is a page
+view of that product right after the stack page. Rows there link to products on the list
+and to products that work with it. Neither sequence carries a list action or a count.
 
 ## 5. Consent shapes every number
 

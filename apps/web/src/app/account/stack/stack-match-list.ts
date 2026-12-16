@@ -58,7 +58,7 @@ const SHOWN = 2;
   selector: 'aec-stack-match-list',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [AgreementBadge],
-  host: { class: 'block empty:hidden' },
+  host: { class: 'ph-no-capture block empty:hidden' },
   template: `
     @let count = matches().length;
     @if (count > 0) {

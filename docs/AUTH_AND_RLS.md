@@ -334,7 +334,9 @@ Every in-page sign-in prompt opens a dialog over the page the reader is on. `/au
 2. **What stays on the page.** Direct visits, emailed links and their `/auth/callback` errors,
    the silent resume (AECI-954), the SSR anon gate, the guard and resolver redirects
    (`login-redirect.ts`), `/account` "Sign in again", the review form's expired-session prompt,
-   the claim offer, the seat invite and the `/auth/terms` 401 path.
+   My stack's "Your session has ended. Sign in again" (`stack-session-ended.ts`, AECI-2551),
+   the claim offer, the seat invite and the `/auth/terms` 401 path. An expired session is one
+   pattern, and every prompt for it goes to the page.
 3. **The same sign-in.** The dialog renders `SignInForm`, the page's form, with the trigger's
    `?return=` narrowed by `safeReturnPath`. Every method still ends at `/auth/callback`, so the
    profile ensure, the Terms acceptance and box (§3.1b) and `/welcome` run unchanged.

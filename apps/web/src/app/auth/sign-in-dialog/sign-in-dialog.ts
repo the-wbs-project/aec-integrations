@@ -64,8 +64,12 @@ import { AecButton } from '../../shared/button/button';
   template: `
     <brn-dialog [autoFocus]="'first-heading'" (closed)="onClosed()">
       <ng-template brnDialogContent>
+        <!-- Opened from "Add to my stack", the panel names the product the reader is
+             saving, so it is private to analytics (ph-no-capture), as every My stack
+             control is (AECI-2550): no dead click, autocapture or web-vitals target. -->
         <div
           class="aec-dialog max-h-[90dvh] w-[min(92vw,28rem)] overflow-y-auto p-6 sm:p-8"
+          [class.ph-no-capture]="dialog.opening()?.prompt === 'stack'"
           data-testid="sign-in-dialog"
         >
           @if (dialog.opening(); as opening) {

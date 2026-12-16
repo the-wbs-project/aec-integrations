@@ -75,6 +75,42 @@ describe('createPostHogClient — Tier 2 operational init (§3.3)', () => {
     expect(lastInitConfig()['disable_session_recording']).toBe(true);
   });
 
+  // AECI-2550: a heatmap or dead click is the click position on an address. Pinning
+  // both off site-wide ended them everywhere. Now they are off before consent (usage data,
+  // which the Privacy Policy says depends on consent), follow the project setting at
+  // Tier 3, and `before_send` drops them on a product page and `/account/stack`
+  // (`posthog-heatmap-scrubber.ts`), where a click on a My stack control could pair the
+  // reader with a product.
+  it('pins heatmaps and dead clicks off before consent where My stack is on, and drops a product page heatmap', async () => {
+    const g = globalThis as { __AECI_MY_STACK__?: unknown };
+    g.__AECI_MY_STACK__ = { enabled: true };
+    try {
+      await createPostHogClient();
+      const cfg = lastInitConfig();
+      expect(cfg['capture_heatmaps']).toBe(false);
+      expect(cfg['capture_dead_clicks']).toBe(false);
+      const beforeSend = cfg['before_send'] as (e: unknown) => unknown;
+      const heatmap = {
+        event: '$$heatmap',
+        properties: {
+          $heatmap_data: {
+            'https://www.aecintegrations.com/products/revit': [{ x: 1, y: 2, type: 'click' }],
+          },
+        },
+      };
+      expect(beforeSend(heatmap)).toBeNull();
+    } finally {
+      delete g.__AECI_MY_STACK__;
+    }
+  });
+
+  it('pins heatmaps off before consent where My stack is off too: the rule is consent, not My stack', async () => {
+    await createPostHogClient();
+    const cfg = lastInitConfig();
+    expect(cfg['capture_heatmaps']).toBe(false);
+    expect(cfg['capture_dead_clicks']).toBe(false);
+  });
+
   it('enables the two operational signals: exceptions + web vitals', async () => {
     await createPostHogClient();
     const cfg = lastInitConfig();
@@ -225,6 +261,15 @@ describe('TIER_3_PRODUCT_ANALYTICS_CONFIG — the upgrade delta (§3.3)', () => 
       persistence: 'localStorage+cookie',
       capture_pageview: 'history_change',
       capture_pageleave: 'if_capture_pageview',
+      capture_heatmaps: null,
+      capture_dead_clicks: null,
     });
+  });
+
+  // AECI-2550: `null`, never `undefined`. posthog-js's `set_config` skips an `undefined`
+  // value, so Tier 2's `false` would stay and consent would never restore heatmaps.
+  it('hands heatmaps and dead clicks back to the project with null, which set_config copies', () => {
+    expect(TIER_3_PRODUCT_ANALYTICS_CONFIG.capture_heatmaps).toBeNull();
+    expect(TIER_3_PRODUCT_ANALYTICS_CONFIG.capture_dead_clicks).toBeNull();
   });
 });

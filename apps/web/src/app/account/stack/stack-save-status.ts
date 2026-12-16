@@ -3,7 +3,9 @@ import { RouterLink } from '@angular/router';
 
 import { AecSelect, type AecSelectOption } from '../../shared/aec-select/aec-select';
 import { AecIcon } from '../../shared/icon/icon';
+import { stackFailureText } from './stack-failure';
 import { StackSaveState, type StackSaveLine } from './stack-save-state';
+import { StackSessionEnded } from './stack-session-ended';
 
 /** The statuses that confirm the product is on the list, with a check and the link. */
 const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'moved', 'restored']);
@@ -19,7 +21,10 @@ const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'move
  *  - "Saved to your stack. View my stack", and an "Add to a group" select when the reader
  *    has groups. Picking a group moves the item this visit saved;
  *  - "Removed from your stack. Undo". Undo saves it again, in each group it was in;
- *  - saving, the 200-product limit and each failure.
+ *  - saving, the 200-product limit and each failure, in the wording every My stack
+ *    surface shares (`stack-failure.ts`, AECI-2551). A failed Undo keeps Undo, and a
+ *    failed move keeps the group select, so the reader can try again. A session that
+ *    ended shows "Your session has ended. Sign in again" (`aec-stack-session-ended`).
  *
  * The sentence is a polite live region, in the DOM before the first press, so every
  * change is announced. The controls (Undo, "View my stack", the group select) sit beside
@@ -33,8 +38,8 @@ const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'move
 @Component({
   selector: 'aec-stack-save-status',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AecIcon, AecSelect, RouterLink],
-  host: { class: 'block' },
+  imports: [AecIcon, AecSelect, RouterLink, StackSessionEnded],
+  host: { class: 'ph-no-capture block' },
   template: `
     @if (state.view() === 'reader') {
       <div
@@ -75,23 +80,19 @@ const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'move
               @case ('removed') {
                 <span i18n="@@myStack.save.removed">Removed from your stack.</span>
               }
-              @case ('limit') {
-                <span i18n="@@myStack.save.limit"
-                  >Your stack is full. Remove a product from it first.</span
-                >
-              }
-              @case ('save-failed') {
-                <span i18n="@@myStack.save.failed">Could not save. Try again.</span>
-              }
-              @case ('remove-failed') {
-                <span i18n="@@myStack.save.removeFailed">Could not remove it. Try again.</span>
-              }
-              @case ('move-failed') {
-                <span i18n="@@myStack.save.moveFailed">Could not move it. Try again.</span>
+              @default {
+                @if (failureText(); as text) {
+                  <span>{{ text }}</span>
+                }
               }
             }
           </p>
-          @if (state.status() === 'removed') {
+          @if (sessionEnded()) {
+            <!-- The session ended (AECI-2551). The press is kept, so the save completes
+                 after sign-in, as the signed-out button does. -->
+            <aec-stack-session-ended tone="on-brand" />
+          }
+          @if (state.status() === 'removed' || state.status() === 'undo-failed') {
             <button
               type="button"
               [class]="linkClass"
@@ -102,7 +103,7 @@ const CONFIRMED: ReadonlySet<StackSaveLine> = new Set(['added', 'already', 'move
               Undo
             </button>
           }
-          @if (confirmed() || state.status() === 'limit') {
+          @if (confirmed() || (state.status() === 'save-failed' && state.failure() === 'limit')) {
             <a
               routerLink="/account/stack"
               [class]="linkClass"
@@ -147,6 +148,18 @@ export class StackSaveStatus {
     void this.state.undo();
   }
 
+  /** A failed line's sentence. Empty for a session that ended: the step says it. */
+  protected readonly failureText = computed(() => {
+    const failure = this.state.failure();
+    return failure === null || !this.state.status()?.endsWith('-failed')
+      ? null
+      : stackFailureText(failure);
+  });
+
+  protected readonly sessionEnded = computed(
+    () => this.state.failure() === 'session' && !!this.state.status()?.endsWith('-failed'),
+  );
+
   protected readonly confirmed = computed(() => {
     const status = this.state.status();
     return status !== null && CONFIRMED.has(status);
@@ -167,9 +180,9 @@ export class StackSaveStatus {
     const item = this.state.savedItem();
     const groups = this.state.groups();
     const status = this.state.status();
-    if (item === null || groups.length === 0 || status === null || !CONFIRMED.has(status)) {
-      return null;
-    }
+    // A failed move keeps the select, so the reader can pick again (AECI-2551).
+    const shows = status !== null && (CONFIRMED.has(status) || status === 'move-failed');
+    if (item === null || groups.length === 0 || !shows) return null;
     const options: AecSelectOption[] = groups.map((g) => ({ value: g.id, label: g.label }));
     if (item.group_id !== null) {
       options.unshift({

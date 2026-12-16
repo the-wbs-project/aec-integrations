@@ -250,6 +250,12 @@ export const TIER_2_OPERATIONAL_CONFIG = {
   // Nothing persistent pre-consent: no localStorage entry, no cookie.
   persistence: 'memory',
   disable_external_dependency_loading: true,
+  // Heatmaps and dead clicks record where a visitor clicked: usage data, which the
+  // Privacy Policy says "depends on your consent". The production project turns both on,
+  // and nothing else stops them before consent (AECI-2550, `docs/ANALYTICS.md` §4 rule 5).
+  // Tier 3 hands them back to the project setting with `null`.
+  capture_heatmaps: false,
+  capture_dead_clicks: false,
 } as const;
 
 /**
@@ -272,6 +278,15 @@ export const TIER_3_PRODUCT_ANALYTICS_CONFIG = {
   persistence: 'localStorage+cookie',
   capture_pageview: 'history_change',
   capture_pageleave: 'if_capture_pageview',
+  // AECI-2550: heatmaps and dead clicks follow the project setting once consent is
+  // given. `null`, not `undefined`: `set_config` merges with posthog-js's `extend`, which
+  // skips an `undefined` value, so `false` from Tier 2 would stay. Read from
+  // `posthog-js@1.393.0`: `Heatmaps.isEnabled` and `isDeadClicksEnabledForAutocapture`
+  // both treat `null` as unset and fall back to the project setting, and `set_config`
+  // calls `heatmaps.startIfEnabled()` and `deadClicksAutocapture.startIfEnabledOrStop()`.
+  // `before_send` still drops them on a product page and `/account/stack`.
+  capture_heatmaps: null,
+  capture_dead_clicks: null,
 } as const;
 
 /**
@@ -290,6 +305,8 @@ export async function createPostHogClient(): Promise<PostHogClient | null> {
     posthog.init(cfg.key, {
       api_host: cfg.host,
       ...TIER_2_OPERATIONAL_CONFIG,
+      // AECI-2550: heatmaps and dead clicks stay with the project setting. `beforeSend`
+      // drops them on a product page and `/account/stack` (`posthog-heatmap-scrubber.ts`).
       // Exception filters, URL secret stripping and the web-vitals attribution
       // allowlist (AECI-2502). See `beforeSend` in `posthog-sdk.ts`.
       before_send: beforeSend,

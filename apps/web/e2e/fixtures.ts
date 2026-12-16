@@ -50,6 +50,8 @@ import {
 interface Sink {
   readonly typed: Map<string, string>;
   readonly analytics: { line: string; text: string }[];
+  /** The PostHog project config the fake answers with (`postHogRemoteConfig`). */
+  readonly remoteConfig: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -98,15 +100,31 @@ async function guardContext(context: BrowserContext, baseURL: string | undefined
       line: `${request.method()} ${url.origin}${url.pathname}`,
       text: postHogRequestText(request.url(), request.postDataBuffer()),
     });
-    const answer = postHogAnswer(url);
+    const answer = postHogAnswer(url, current?.remoteConfig);
     return route.fulfill({ status: 200, contentType: answer.contentType, body: answer.body });
   });
 }
 
+/** One PostHog request a test's pages sent: its method and path, and its decoded text. */
+export interface PostHogRequest {
+  readonly line: string;
+  readonly text: string;
+}
+
 export const test = base.extend<
-  { _outsideHosts: void; _axeCapture: void },
+  {
+    _outsideHosts: void;
+    _axeCapture: void;
+    postHogRequests: readonly PostHogRequest[];
+    postHogRemoteConfig: Readonly<Record<string, unknown>>;
+  },
   { _guardedBrowser: void }
 >({
+  // AECI-2550: the PostHog project config the fake answers with. Empty, as the non-prod
+  // project is close to. A spec sets it with `test.use()`, for example `{ heatmaps: true }`
+  // to run heatmaps as production's project does.
+  postHogRemoteConfig: [{}, { option: true }],
+
   // Every context in the worker, the default one included, comes from
   // `browser.newContext()`; `browser.newPage()` calls it too. Wrapping it here is
   // what reaches the contexts a spec makes for itself.
@@ -126,10 +144,8 @@ export const test = base.extend<
   ],
 
   _outsideHosts: [
-    // Playwright reads a fixture's dependencies from this pattern; this one has none.
-    // eslint-disable-next-line no-empty-pattern
-    async ({}, use) => {
-      const sink: Sink = { typed: new Map(), analytics: [] };
+    async ({ postHogRemoteConfig }, use) => {
+      const sink: Sink = { typed: new Map(), analytics: [], remoteConfig: postHogRemoteConfig };
       current = sink;
       await use();
       current = null;
@@ -140,6 +156,13 @@ export const test = base.extend<
     },
     { auto: true },
   ],
+
+  // AECI-2550: the PostHog requests the running test's pages sent so far, for a spec that
+  // checks what reached the analytics provider. A live view: it grows as the test runs.
+  postHogRequests: async ({ _outsideHosts }, use) => {
+    void _outsideHosts;
+    await use(current?.analytics ?? []);
+  },
 
   // AECI-1682: attach the test's axe scans for `axe-summary-reporter.ts`, and the
   // documents its pages committed for the nightly `summary-reporter.ts`. A test that

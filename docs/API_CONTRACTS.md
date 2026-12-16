@@ -2272,8 +2272,8 @@ and the filter (AECI-2217) are in `apps/api/src/lib/my-stack-matches.ts`.
 - **The owner is the session.** With the switch on, `requireAuth()` runs first, and the owner is
   `c.get('auth').userId`. No path, query or body names a profile. Every body schema is
   strict, so a stray `profile_id` key is `400 VALIDATION_FAILED` (§4.1 of the spec). A query
-  param no route reads, `profile_id` included, is ignored. A path or query id that is not the
-  caller's item or group is `404 NOT_FOUND`.
+  param no route reads, `profile_id` included, is ignored. A path, query or body id that is not
+  the caller's item or group is `404 NOT_FOUND` (body ids since AECI-2551).
 - **Reads are never rate-limited.** Writes carry `rateLimit('write')` after the switch.
 - **Every response is `Cache-Control: private, no-store`,** errors and the download included.
 - **Audit.** Every write that changes something emits one `audit_log` row in the same
@@ -2284,7 +2284,8 @@ and the filter (AECI-2217) are in `apps/api/src/lib/my-stack-matches.ts`.
   `stack.groups_reordered`, `stack.deleted` (with `metadata.counts`), `stack.notice_seen`,
   `stack.totals_switch_changed` (with the switch's before and after value).
 - **Every write answers with the whole list after the write** (`MyStackResponse`), so the page
-  never re-reads.
+  never re-reads after a success. After a failure that means its copy is stale (`404`, `409`,
+  `422`) it re-reads with `GET /api/account/stack` (AECI-2551, `MY_STACK_SPEC.md` §6).
 
 ```typescript
 export const StackProductSchema = z.object({
@@ -2293,7 +2294,7 @@ export const StackProductSchema = z.object({
   slug: z.string().nullable(),     // null when not listed: no link
   logo_url: z.string().nullable(), // null when not listed or unclaimed (AECI-2510)
   vendor_name: z.string().nullable().optional(), // AECI-2501: the primary vendor's company name
-  listed: z.boolean(),             // false: "No longer listed" (hidden or not promoted)
+  listed: z.boolean(),             // false: "No longer listed" (hidden, AECI-2551)
 });
 export const StackItemSchema = z.object({
   id: z.string(),
@@ -2310,8 +2311,13 @@ export const MyStackResponseSchema = z.object({
 });
 ```
 
-A group label is trimmed, then 1 to 40 characters counted in code points, with no control
-characters (`StackGroupLabelSchema`). Two groups of one account may not share a label,
+A group label is trimmed, then put in Unicode NFC, then 1 to 40 characters counted in code
+points, with at least one visible character and no control character (`StackGroupLabelSchema`,
+`stackGroupLabelProblem`, AECI-2551). A visible character is any code point outside `\p{Z}`
+(separators), `\p{C}` (controls, format characters such as the zero-width space U+200B,
+surrogates, private use, unassigned), `\p{M}` (combining marks) and the four Hangul fillers. A
+label that fails any rule is `400 VALIDATION_FAILED`, on create and on rename. The stored label is
+the normalised one. Labels stored before AECI-2551 are read and exported as they are. Two groups of one account may not share a label,
 compared trimmed and ignoring case (`sameStackGroupLabel`, which is `compareText`): a create or
 rename that would do so is `409 STACK_GROUP_DUPLICATE` (AECI-2501). The route checks its own read
 first, with that full rule. A sentinel in the write's batch then counts the account's groups with
@@ -2326,16 +2332,24 @@ subquery in the read's own batch statement, so it adds no round trip. `null` for
 is not listed, has no vendor on record, or whose company is hidden. Optional, so a page reading an
 older API shows no vendor line. The download does not carry it.
 
+`logo_url` follows the public list card's logo rule (AECI-2510): it is the stored logo only while
+the product is claimed, the claimed test every public product link uses (`claimedProductExtra`,
+then `toProductLink`). An unclaimed product, a product whose claim ended and a product whose logo
+was removed all read `null`, as does a product that is not listed. The read never sends a logo the
+public card would hide. The match lists (`GET /api/account/stack/matches`) carry no logo. The add
+box and the filtered browse read `ProductListItem`, which applies the same rule. The download does
+not carry a logo.
+
 | Route | Body | Success | Notes |
 | --- | --- | --- | --- |
 | `GET /api/account/stack` | none | 200 `MyStackResponse` | A read. |
-| `GET /api/account/stack/export?format=json\|csv` | none | 200, `Content-Disposition: attachment; filename="my-stack-YYYY-MM-DD.{json,csv}"` | "Download my stack" (`MY_STACK_SPEC.md` §4.7). A read. JSON is `StackExport` (`exported_at`, `items`, `groups`, `settings`). CSV columns: `product_name,product_slug,listed,group,added_at`, through `@aeci/shared/csv` (formula guard). The group label is included, because it goes to its owner. `format` absent is JSON. Any other value is `400 VALIDATION_FAILED`. |
+| `GET /api/account/stack/export?format=json\|csv` | none | 200, `Content-Disposition: attachment; filename="my-stack-YYYY-MM-DD.{json,csv}"` | "Download my stack" (`MY_STACK_SPEC.md` §4.7). A read. JSON is `StackExport` (`exported_at`, `items`, `groups`, `settings`). CSV columns: `product_name,product_slug,listed,group,added_at`, through `@aeci/shared/csv` (formula guard). The CSV body starts with a UTF-8 byte-order mark (`EF BB BF`, AECI-2551), so Excel on Windows reads non-Latin names as UTF-8. The group label is included, because it goes to its owner. `format` absent is JSON. Any other value is `400 VALIDATION_FAILED`. |
 | `GET /api/account/stack/matches?product_ids=` | none | 200 `StackMatchesResponse` | The match count (`MY_STACK_SPEC.md` §13). A read. See "Matches and the filter" below. |
 | `GET /api/account/stack/products?<GET /api/products params>[&group_id=]` | none | 200 `ProductsListResponse` | The "Works with my stack" filter (§13). A read. See "Matches and the filter" below. |
 | `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_id=]` | none | 200 `ProductFacetsResponse` | The sidebar's counts while the filter is on (AECI-2219). A read. See "Matches and the filter" below. |
 | `DELETE /api/account/stack` | none | 200 | Deletes every item and group of the account (§11.1). Audited `stack.deleted` with `metadata.counts`, which carries the account id a Time Travel replay needs (§11.2). An empty list writes nothing. |
-| `POST /api/account/stack/items` | `{ product_id, group_id? }` | 201, or 200 when already saved there | The product must be listed, else `400 VALIDATION_FAILED` (`field: 'product_id'`). A `group_id` that is not the caller's is `400 VALIDATION_FAILED` (`field: 'group_id'`). A product may sit in several groups and once in "no group". Past 200 items: `422 STACK_LIMIT`. |
-| `PATCH /api/account/stack/items/:itemId` | `{ group_id }` (`null` is "no group") | 200 | Moves the item. When the target already holds the product, the moved row is dropped. A move to the item's own group writes nothing. |
+| `POST /api/account/stack/items` | `{ product_id, group_id? }` | 201, or 200 when already saved there | The product must be listed (not hidden), else `400 VALIDATION_FAILED` (`field: 'product_id'`). A `group_id` that is not one of the caller's groups, or was deleted, is `404 NOT_FOUND` (`field: 'group_id'`, AECI-2551). A product may sit in several groups and once in "no group". Past 200 items: `422 STACK_LIMIT`. |
+| `PATCH /api/account/stack/items/:itemId` | `{ group_id }` (`null` is "no group") | 200 | Moves the item. When the target already holds the product, the moved row is dropped. A move to the item's own group writes nothing. A `group_id` that is not one of the caller's groups, or was deleted, is `404 NOT_FOUND` (`field: 'group_id'`, AECI-2551). It was `400` before AECI-2551. |
 | `DELETE /api/account/stack/items/:itemId` | none | 200 | Deletes the row at once. |
 | `POST /api/account/stack/groups` | `{ label }` | 201 | Adds a group at the end. A label the account already uses, ignoring case: `409 STACK_GROUP_DUPLICATE`. Past 20 groups: `422 STACK_LIMIT`. |
 | `PUT /api/account/stack/groups/order` | `{ group_ids }` | 200 | Every group id the account holds, once each, in the new order. Anything else is `400 VALIDATION_FAILED` (`field: 'group_ids'`). Positions become 0, 1, 2 and so on. |
@@ -2345,11 +2359,11 @@ older API shows no vendor line. The download does not carry it.
 | `PATCH /api/account/stack/settings` | `{ excluded_from_totals }` | 200 | The vendor-totals control, "Leave me out" and "Count me in" (§6, AECI-2501). It takes effect at the next monthly snapshot. |
 
 Errors on every route: `UNAUTHENTICATED` (401), `FORBIDDEN` (403, a banned account),
-`NOT_FOUND` (404, the switch is off, the path id is not the caller's, or a group the write named was deleted while it ran). An unexpected failure is a 500 whose logged message keeps no query params, so no log line holds a product id or a label (`MY_STACK_SPEC.md` §4.6). On the export, the
+`NOT_FOUND` (404, the switch is off, the path id is not the caller's, a body `group_id` is not one of the caller's groups, or a group the write named was deleted while it ran). A page treats a write's `404` as "my copy is stale" and re-reads the list. An unexpected failure is a 500 whose logged message keeps no query params, so no log line holds a product id or a label (`MY_STACK_SPEC.md` §4.6). On the export, the
 matches and the filter also `VALIDATION_FAILED` (400) for a bad query. On writes also
 `MALFORMED_REQUEST` (400), `VALIDATION_FAILED` (400), `STACK_GROUP_DUPLICATE` (409) and
 `STACK_LIMIT` (422) where noted, and
-`RATE_LIMITED` (429, the `write` burst bucket).
+`RATE_LIMITED` (429, the `write` burst bucket, 30 a minute, no `Retry-After`).
 
 **Matches and the filter (AECI-2217).** Both read the caller's stack on an uncached,
 authenticated request, so the cached browse HTML never changes (§13). A product MATCHES a stack
@@ -2357,7 +2371,7 @@ product when a live edge joins them: an `integrations` row or a `connector_evide
 with one endpoint on each side, in either orientation ("Every integration counts toward a match",
 §2). Live is `liveIntegrationWhere` / `liveEvidencedPairWhere`: not retired, not vetoed, and no
 hidden endpoint or connector. A self-edge never matches. A connector that only powers an edge is
-not an endpoint of it. Only listed stack products count (promoted and not hidden, §3). Id lists
+not an endpoint of it. Only listed stack products count (not hidden, the public page's rule, §3, AECI-2551). Id lists
 are bound as one JSON parameter through `json_each(?)`, under D1's 100-parameter cap.
 
 - `GET /api/account/stack/matches?product_ids=a,b,c` takes the ids on the loaded page,

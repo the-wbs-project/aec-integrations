@@ -1,0 +1,301 @@
+/**
+ * AECI-2550 — what reaches PostHog when a reader uses My stack (`docs/MY_STACK_SPEC.md`
+ * §4.4). The Privacy Policy says "neither your list nor your group names are sent to our
+ * search provider or our analytics provider".
+ *
+ * A signed-in reader who accepted analytics saves, moves, removes and undoes on a product
+ * page, creates and renames a group on `/account/stack`, presses "Leave me out", and turns
+ * the browse filter on. The shared fixture answers every PostHog request and keeps its
+ * decoded text (`fixtures.ts`). The test then reads every event:
+ *
+ *  - no `stack_*` event comes from a product page, and none carries a product address;
+ *  - no `stack_*` event carries the product's id, slug or name;
+ *  - no request at all carries a group name or a group id;
+ *  - no heatmap point, dead click, rage click or autocapture comes from a product page or
+ *    `/account/stack`. The fake project config turns heatmaps and dead clicks on, as
+ *    production's project has them, and heatmaps still reach PostHog from other pages;
+ *  - no autocapture or replay event is sent at all;
+ *  - no web-vitals target on a product page points at a stack control.
+ *
+ * The ordinary page view of the product page is allowed. It is browsing, which the policy
+ * covers under "Usage and analytics data", not the list.
+ *
+ * Skips without a minted session or the seeded `fixture-procore`, like `my-stack.spec.ts`.
+ * It fails, not skips, when no stack event reached the fake PostHog at all: that would
+ * mean the check ran against nothing.
+ */
+import { request as playwrightRequest, type Page } from '@playwright/test';
+
+import { mintSessionCookies } from './auth-session';
+import { E2E_BASE_URL as BASE_URL } from './base-url';
+import { expect, test } from './fixtures';
+import { untilHydrated } from './hydration';
+import { postHogEvents, type PostHogEvent } from './outside-hosts';
+
+const PRODUCT_SLUG = 'fixture-procore';
+const PRODUCT_PATH = `/products/${PRODUCT_SLUG}`;
+const PRODUCT_NAME = 'Fixture Procore';
+/** `fixture-procore`'s id in `apps/api/seed/phase2-fixtures.sql`. */
+const PRODUCT_ID = '00000000-0000-4000-8000-000000000062';
+const GROUP_LABEL = 'Quantity takeoff kit';
+const NEW_GROUP_LABEL = 'Estimating shelf';
+const RENAMED_LABEL = 'Estimating shelf two';
+const WRITE_HEADERS = { origin: BASE_URL };
+const CONSENT_STORAGE_KEY = 'aeci_analytics_consent';
+
+/** Events PostHog's own capture would send if it were on. Autocapture and replay are off. */
+const AUTOMATIC_EVENTS = ['$autocapture', '$snapshot'];
+/** Click events that name their page. None may come from a private page. */
+const CLICK_EVENTS = ['$rageclick', '$dead_click'];
+/** The pages with a My stack control that could pair a reader with a product. */
+const PRIVATE_PAGE = /\/products\/fixture-procore\/?(?:[?#]|$)|\/account\/stack\/?(?:[?#]|$)/;
+
+test.describe.configure({ mode: 'serial' });
+
+// posthog-js drops every capture from a browser it takes for a bot: a user agent or a
+// `userAgentData` brand on its list ("HeadlessChrome" is), or `navigator.webdriver`.
+// Playwright's headless Chromium shows all three, so without this the SDK sends nothing
+// and the check would run against nothing. The init script in `beforeEach` hides the
+// other two.
+//
+// AECI-2550: the fake project config turns heatmaps and dead clicks on, as production's
+// PostHog project has them. The client no longer pins them off, so this is what a reader
+// on production gets, and `before_send` must keep them off the two private pages.
+test.use({
+  postHogRemoteConfig: { heatmaps: true, captureDeadClicks: true },
+  userAgent:
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+});
+
+let productSeeded = false;
+let sessionCookies: Awaited<ReturnType<typeof mintSessionCookies>> = null;
+
+test.beforeAll(async () => {
+  const ctx = await playwrightRequest.newContext({ baseURL: BASE_URL });
+  try {
+    const res = await ctx.get(`/api/products/${PRODUCT_SLUG}`, { maxRedirects: 0 });
+    productSeeded = res.ok();
+  } finally {
+    await ctx.dispose();
+  }
+  sessionCookies = await mintSessionCookies(BASE_URL, 'admin');
+});
+
+/** Empty the reader's stack and add one group, so the hero's group picker shows. */
+async function resetStack(page: Page): Promise<string[]> {
+  const del = await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+  expect(del.ok()).toBe(true);
+  const res = await page.request.post('/api/account/stack/groups', {
+    headers: WRITE_HEADERS,
+    data: { label: GROUP_LABEL },
+  });
+  expect(res.ok()).toBe(true);
+  const body = (await res.json()) as { groups: { id: string }[] };
+  return body.groups.map((g) => g.id);
+}
+
+/** The group ids the reader holds now. */
+async function groupIds(page: Page): Promise<string[]> {
+  const res = await page.request.get('/api/account/stack');
+  if (!res.ok()) return [];
+  return ((await res.json()) as { groups: { id: string }[] }).groups.map((g) => g.id);
+}
+
+/** posthog-js's heatmap flush interval (`DEFAULT_FLUSH_INTERVAL`), plus a margin. */
+const HEATMAP_FLUSH_MS = 6_000;
+
+/** posthog-js sends its queue every few seconds and on leaving a page. */
+async function flushAnalytics(page: Page): Promise<void> {
+  await page.waitForTimeout(3_500);
+}
+
+function pathOf(event: PostHogEvent): string {
+  const props = event.properties ?? {};
+  const path = props['$pathname'] ?? props['$current_url'] ?? '';
+  return String(path);
+}
+
+test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)', () => {
+  test.beforeEach(async ({ context }) => {
+    test.skip(!sessionCookies, 'No minted Supabase session — see docs/environments.md.');
+    test.skip(!productSeeded, 'fixture-procore not seeded');
+    await context.addCookies(sessionCookies!);
+    // The reader accepted analytics, so the client runs at Tier 3 with an identity.
+    await context.addInitScript(
+      ([key]) => localStorage.setItem(key, 'granted'),
+      [CONSENT_STORAGE_KEY],
+    );
+    await context.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });
+      Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined });
+    });
+  });
+
+  test.afterEach(async ({ page }) => {
+    if (!sessionCookies) return;
+    await page.request.patch('/api/account/stack/settings', {
+      headers: WRITE_HEADERS,
+      data: { excluded_from_totals: false },
+    });
+    await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+  });
+
+  test('save, move, remove, undo, group create and rename, Leave me out, filter on', async ({
+    page,
+    postHogRequests,
+  }) => {
+    test.setTimeout(120_000);
+    const groups = new Set(await resetStack(page));
+
+    // ── The product page: save, move to a group, remove, undo ──────────────────
+    await page.goto(PRODUCT_PATH);
+    const toggle = page.getByTestId('stack-save-button');
+    await expect(toggle).toBeVisible();
+    await untilHydrated(toggle);
+    await toggle.click();
+    await expect(page.getByTestId('stack-save-status')).toContainText('Saved to your stack.');
+
+    await page.getByTestId('stack-save-group').getByRole('combobox').click();
+    await page.getByRole('option', { name: GROUP_LABEL }).click();
+    await expect(page.getByTestId('stack-save-status')).toContainText(`Saved to ${GROUP_LABEL}.`);
+
+    await toggle.click();
+    await expect(page.getByTestId('stack-save-status')).toContainText('Removed from your stack.');
+    await page.getByTestId('stack-save-undo').click();
+    await expect(page.getByTestId('stack-save-status')).toContainText('Back in your stack.');
+    // Past one heatmap flush, so the product page's points reach `before_send` while
+    // the reader is still on it, and the check below has something to drop.
+    await page.waitForTimeout(HEATMAP_FLUSH_MS);
+    await flushAnalytics(page);
+
+    // ── The stack page: a new group, a rename, and "Leave me out" ───────────────
+    await page.goto('/account/stack');
+    await expect(page.getByTestId('stack-live')).toContainText('Your stack has loaded.');
+    await page.getByTestId('stack-new-group').click();
+    await page.locator('#stack-new-group').fill(NEW_GROUP_LABEL);
+    await page.locator('#stack-new-group').press('Enter');
+    await expect(page.getByTestId('stack-status')).toContainText(
+      `Added the group ${NEW_GROUP_LABEL}.`,
+    );
+
+    await page.getByRole('button', { name: `Actions for the ${NEW_GROUP_LABEL} group` }).click();
+    await page.getByTestId('stack-group-actions-rename').click();
+    const rename = page.locator('[id^="stack-rename-"]');
+    await expect(rename).toBeFocused();
+    await rename.fill(RENAMED_LABEL);
+    await rename.press('Enter');
+    await expect(page.getByTestId('stack-status')).toContainText(
+      `Renamed the group to ${RENAMED_LABEL}.`,
+    );
+    for (const id of await groupIds(page)) groups.add(id);
+
+    await page.getByTestId('stack-totals-button').click();
+    await expect(page.getByTestId('stack-totals-button')).toHaveText('Count me in');
+    await flushAnalytics(page);
+
+    // ── A browse page: "Works with my stack" on ─────────────────────────────────
+    await page.goto('/products');
+    const filter = page.getByTestId('stack-filter-toggle');
+    await expect(filter).toBeVisible();
+    await untilHydrated(filter);
+    await filter.check();
+    await expect(page.getByTestId('stack-result-count')).toBeVisible();
+    // posthog-js sends heatmap points every 5 seconds (`src/heatmaps.ts`), then its
+    // queue sends them. Wait past both, so the browse page's points arrive and prove
+    // heatmaps ran.
+    await page.waitForTimeout(HEATMAP_FLUSH_MS);
+    await flushAnalytics(page);
+    // Leaving the page sends what is still queued.
+    await page.goto('/about');
+    await flushAnalytics(page);
+
+    // ── What reached the fake PostHog ──────────────────────────────────────────
+    const events = postHogRequests.flatMap((r) => postHogEvents(r.text));
+    const stackEvents = events.filter((e) => e.event.startsWith('stack_'));
+    const names = stackEvents.map((e) => `${e.event}:${String(e.properties?.['change'] ?? '')}`);
+    // The check ran against real events: the stack page and the browse page still send.
+    const seen = `requests: ${postHogRequests.map((r) => `${r.line} (${r.text.length})`).join(', ')}; events: ${events.map((e) => e.event).join(', ')}; first body: ${postHogRequests.find((r) => r.line.startsWith('POST'))?.text.slice(0, 300) ?? ''}`;
+    expect(names, `stack events that reached PostHog. ${seen}`).toEqual(
+      expect.arrayContaining([
+        'stack_edited:group_created',
+        'stack_edited:group_renamed',
+        'stack_totals_switch_changed:',
+        'stack_filter_changed:',
+      ]),
+    );
+
+    // Nothing from the product page: not the save, the move, the removal or the undo.
+    for (const event of stackEvents) {
+      expect(event.properties?.['surface'], event.event).not.toBe('product_page');
+      expect(JSON.stringify(event), event.event).not.toContain('/products/');
+      for (const secret of [PRODUCT_ID, PRODUCT_SLUG, PRODUCT_NAME]) {
+        expect(JSON.stringify(event), `${event.event} holds ${secret}`).not.toContain(secret);
+      }
+    }
+
+    // No group name or group id in any request at all.
+    const everything = postHogRequests.map((r) => r.text).join('\n');
+    for (const secret of [GROUP_LABEL, NEW_GROUP_LABEL, RENAMED_LABEL, ...groups]) {
+      expect(everything, `a PostHog request holds ${secret}`).not.toContain(secret);
+    }
+
+    // No autocapture of element text, and no replay.
+    expect(events.filter((e) => AUTOMATIC_EVENTS.includes(e.event)).map((e) => e.event)).toEqual(
+      [],
+    );
+
+    // Heatmaps ran, so the check below ran against real points: the browse page and the
+    // stack page were clicked, and only the browse page's points may arrive.
+    const heatmaps = events.filter((e) => e.event === '$$heatmap');
+    const heatmapPages = heatmaps.flatMap((e) =>
+      Object.keys((e.properties?.['$heatmap_data'] as Record<string, unknown> | undefined) ?? {}),
+    );
+    expect(heatmapPages, `heatmap pages. ${seen}`).toEqual(
+      expect.arrayContaining([expect.stringMatching(/\/products\/?$/)]),
+    );
+    // No heatmap point, dead click or rage click from a product page or the stack page.
+    for (const page of heatmapPages) expect(page).not.toMatch(PRIVATE_PAGE);
+    for (const event of events.filter((e) => CLICK_EVENTS.includes(e.event))) {
+      expect(pathOf(event), event.event).not.toMatch(PRIVATE_PAGE);
+    }
+
+    // On the product page, the only events are ordinary browsing ones, and a web-vitals
+    // target never points at a stack control.
+    for (const event of events.filter((e) => pathOf(e).includes(PRODUCT_PATH))) {
+      expect(event.event.startsWith('stack_'), event.event).toBe(false);
+      const text = JSON.stringify(event);
+      expect(text, event.event).not.toContain('aec-stack-');
+      expect(text, event.event).not.toContain('ph-no-capture');
+    }
+  });
+});
+
+// AECI-2550: heatmaps and dead clicks are usage data, which the Privacy Policy says
+// depends on consent. The fake project config turns both on, as production's does. Before
+// any consent choice the client runs at Tier 2 and must send neither, on any page.
+test.describe('Heatmaps and dead clicks wait for consent (AECI-2550)', () => {
+  test('a visitor who has not accepted analytics sends no heatmap or dead click', async ({
+    page,
+    context,
+    postHogRequests,
+  }) => {
+    test.setTimeout(60_000);
+    await context.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });
+      Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined });
+    });
+    await page.goto('/about');
+    // The client boots after hydration and reads the project config.
+    await page.waitForTimeout(3_000);
+    await page.mouse.click(400, 500);
+    await page.mouse.move(420, 520);
+    await page.waitForTimeout(HEATMAP_FLUSH_MS);
+    await flushAnalytics(page);
+    const events = postHogRequests.flatMap((r) => postHogEvents(r.text)).map((e) => e.event);
+    // The client ran: the operational slice still sends.
+    expect(events, 'events that reached PostHog').toContain('app_started');
+    expect(events.filter((e) => ['$$heatmap', '$dead_click', '$rageclick'].includes(e))).toEqual(
+      [],
+    );
+  });
+});

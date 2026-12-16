@@ -1,7 +1,12 @@
 import type { CaptureResult } from 'posthog-js';
 import { describe, expect, it } from 'vitest';
 
-import { sanitizeSelector, sanitizeWebVitalsEvent } from './posthog-web-vitals-sanitizer';
+import {
+  isPrivateSelector,
+  sanitizeSelector,
+  sanitizeWebVitalsEvent,
+  type SelectorRoot,
+} from './posthog-web-vitals-sanitizer';
 
 const USER_ID = '9ce19c73-6d54-4b97-b6bf-c724ab8e9bad';
 
@@ -117,5 +122,53 @@ describe('sanitizeWebVitalsEvent (AECI-2502)', () => {
       properties: { a: { b: 1 } },
     });
     expect(sanitizeWebVitalsEvent(null)).toBeNull();
+  });
+});
+
+// AECI-2550 (`MY_STACK_SPEC.md` §4.4): the INP target of a press on "Add to my stack" on
+// `/products/<slug>` would pair the reader with that product. A target inside a private
+// region (`ph-no-capture`) is left out.
+describe('private selectors (AECI-2550)', () => {
+  /** A page where every element the selector matches is, or is not, private. */
+  function root(privateMatch: boolean, seen: string[] = []): SelectorRoot {
+    return {
+      querySelectorAll: (selector: string) => {
+        seen.push(selector);
+        return [{ closest: () => (privateMatch ? {} : null) }];
+      },
+    };
+  }
+
+  it('treats the private class or a stack element in the path as private', () => {
+    expect(isPrivateSelector('aec-stack-save-button>button.grow', root(false))).toBe(true);
+    expect(isPrivateSelector('div.ph-no-capture>span', root(false))).toBe(true);
+  });
+
+  it('asks the page when the text does not say, escaping Tailwind classes', () => {
+    const seen: string[] = [];
+    expect(isPrivateSelector('button.aria-pressed:bg-(--x)>span', root(true, seen))).toBe(true);
+    expect(isPrivateSelector('a.text-t-14', root(false))).toBe(false);
+    expect(seen[0]).not.toBe('button.aria-pressed:bg-(--x)>span');
+  });
+
+  it('drops a private INP target from the event, and keeps the timings', () => {
+    const event = vitals({
+      $current_url: 'https://www.aecintegrations.com/products/revit',
+      $web_vitals_INP_event: {
+        name: 'INP',
+        value: 180,
+        attribution: {
+          interactionTarget: 'aec-stack-save-button.ph-no-capture>button.grow>span',
+          interactionType: 'pointer',
+          inputDelay: 4,
+        },
+      },
+    });
+    sanitizeWebVitalsEvent(event);
+    expect(event.properties['$web_vitals_INP_event']).toEqual({
+      name: 'INP',
+      value: 180,
+      attribution: { interactionType: 'pointer', inputDelay: 4 },
+    });
   });
 });

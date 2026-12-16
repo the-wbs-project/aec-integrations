@@ -26,6 +26,7 @@ import {
   connectorEvidencedPairs,
   integrations,
   productCategories,
+  productVendors,
   products,
   profiles,
   stackGroups,
@@ -58,8 +59,9 @@ const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}
 const ME = u(900);
 const OTHER = u(901);
 
-// The stack: S1 in group G1, S2 in group G2. SH is hidden and SU is not promoted, so
-// neither is listed and neither may match anything.
+// The stack: S1 in group G1, S2 in group G2. SH is hidden, so it is not listed and may
+// match nothing. SU is not promoted but not hidden, so its public page still shows it
+// (AECI-2551). It joins the stack only in the test that saves it.
 const S1 = u(1);
 const S2 = u(2);
 const SH = u(3);
@@ -73,7 +75,7 @@ const E = u(15); // E → SH, the stack side is hidden
 const F = u(16); // no edges
 const G = u(17); // S1 → G and S2 – G, both live
 const H = u(18); // H → OTHER's saved product only
-const J = u(19); // J → SU, the stack side is not promoted
+const J = u(19); // J → SU, the stack side is not promoted (saved in one test only)
 const CONNECTOR = u(20);
 const OTHERS = u(21);
 
@@ -169,7 +171,6 @@ beforeEach(async () => {
     { profileId: ME, productId: S1, groupId: G1 },
     { profileId: ME, productId: S2, groupId: G2 },
     { profileId: ME, productId: SH, groupId: null },
-    { profileId: ME, productId: SU, groupId: null },
     { profileId: OTHER, productId: OTHERS, groupId: G_OTHER },
   ]);
 });
@@ -218,7 +219,7 @@ const ids = (body: ProductsListResponse) => body.data.map((row) => row.id);
 describe('GET /api/account/stack/products', () => {
   it('keeps only the products a live edge joins to a listed stack product', async () => {
     const body = await page('/api/account/stack/products?sort=name&perPage=100');
-    // C (retired), D (vetoed), E (hidden stack side), J (unpromoted stack side), F (no
+    // C (retired), D (vetoed), E (hidden stack side), J (SU is not saved), F (no
     // edge) and H (another account's stack) are out. So are S1 and S2: no edge joins
     // either to the rest of the stack.
     expect(ids(body)).toEqual([A, B, G]);
@@ -353,8 +354,17 @@ describe('GET /api/account/stack/matches', () => {
     ]);
     // Both arms count, in name order (case-blind).
     expect(byId.get(G)!.map((m) => m.product.id)).toEqual([S1, S2]);
-    // Retired, vetoed, unlisted stack side, no edge, unknown id: nothing.
+    // Retired, vetoed, hidden stack side, a product not on the list, no edge, unknown id:
+    // nothing.
     for (const id of [C, D, E, F, J, unknown]) expect(byId.get(id)).toEqual([]);
+  });
+
+  it('counts a saved product that is not promoted but not hidden (AECI-2551)', async () => {
+    // The public page shows it, so the stack lists it and it matches like any other.
+    await t.db.insert(stackItems).values({ profileId: ME, productId: SU, groupId: null });
+    const body = await matches([J]);
+    expect(body.data[0]!.matches.map((m) => m.product.id)).toEqual([SU]);
+    expect(ids(await page('/api/account/stack/products?sort=name&perPage=100'))).toContain(J);
   });
 
   it('matches a stack product against the rest of the stack', async () => {
@@ -526,6 +536,51 @@ describe('GET /api/account/stack/matches', () => {
     const body = await matches(hundred);
     expect(body.data).toHaveLength(100);
     expect(body.data[0]!.matches.map((m) => m.product.id)).toEqual([S1]);
+  });
+});
+
+describe('logos follow the public card rule (AECI-2510)', () => {
+  const CLAIMED_LOGO = 'https://logo.example/claimed.png';
+  const UNCLAIMED_LOGO = 'https://logo.example/unclaimed.png';
+  const STACK_LOGO = 'https://logo.example/stack-one.png';
+
+  beforeEach(async () => {
+    // V1 holds a live claim. V2 never claimed.
+    await t.db
+      .update(vendors)
+      .set({ ownedAt: '2026-11-01T00:00:00.000Z' })
+      .where(eq(vendors.id, V1));
+    await t.db.insert(productVendors).values([
+      { productId: A, vendorId: V1, isPrimary: true },
+      { productId: G, vendorId: V2, isPrimary: true },
+      { productId: S1, vendorId: V1, isPrimary: true },
+    ]);
+    await t.db.update(products).set({ logoUrl: CLAIMED_LOGO }).where(eq(products.id, A));
+    await t.db.update(products).set({ logoUrl: UNCLAIMED_LOGO }).where(eq(products.id, G));
+    await t.db.update(products).set({ logoUrl: STACK_LOGO }).where(eq(products.id, S1));
+  });
+
+  const logos = (body: ProductsListResponse) =>
+    Object.fromEntries(body.data.map((row) => [row.id, row.logo_url]));
+
+  it('the filtered browse shows a claimed logo and hides an unclaimed one', async () => {
+    const byId = logos(await page('/api/account/stack/products?sort=name&perPage=100'));
+    expect(byId[A]).toBe(CLAIMED_LOGO);
+    expect(byId[G]).toBeNull();
+  });
+
+  it('the add box results (sort=name_prefix) do the same', async () => {
+    const byId = logos(await page('/api/products?search=a&sort=name_prefix&perPage=100'));
+    expect(byId[A]).toBe(CLAIMED_LOGO);
+    const golf = logos(await page('/api/products?search=golf&sort=name_prefix'));
+    expect(golf[G]).toBeNull();
+  });
+
+  it('the matches carry no logo at all, claimed or not', async () => {
+    const res = await get(`/api/account/stack/matches?product_ids=${[A, G].join(',')}`);
+    const text = await res.text();
+    for (const logo of [CLAIMED_LOGO, UNCLAIMED_LOGO, STACK_LOGO]) expect(text).not.toContain(logo);
+    expect(text).not.toContain('logo_url');
   });
 });
 
