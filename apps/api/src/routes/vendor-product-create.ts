@@ -34,10 +34,10 @@
  * ── AFTER COMMIT ────────────────────────────────────────────────────────────
  * The promote purge set for a created product (`cacheTagsForPromote`), a by-id Algolia
  * sync of the product and the vendor behind promote's watchdog, and the audit forward.
- * No re-crawl buffer: a new product holds no license (AECI-1186), as on an accept. No
- * ownership message to the review app (ruled 2026-10-22): the product has no review-app
- * record until the mirror (AECI-1413), and the next whole-record sync from any other
- * trigger lists it anyway.
+ * No re-crawl buffer: a new product holds no license (AECI-1186), as on an accept. The
+ * shared tail (`afterVendorWrite`) re-sends the company's ownership record to the review
+ * app on tiers running mirror schema version 2 (AECI-1413), so the review app's copy
+ * lists the new product.
  *
  * ── LIVE REVALIDATION ───────────────────────────────────────────────────────
  * No new scope. The product joins the caller's vendor, so the `products` cursor moves

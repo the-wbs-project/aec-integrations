@@ -30,11 +30,12 @@
  * or seat change between the gate and the commit trips `pairRightTargetSentinel` and
  * answers `409 VETO_PAIR_CHANGED` with nothing written.
  *
- * After commit, the retire's tail (`afterRetireCommit`): by-id Algolia sync of every row
- * on the key, the three products and every vendor of them; purge `pair:`, both endpoint
- * `product:` tags, the connector's `product:` tag, `vendor:{owner}` of every row's
- * owner, `index:products`, `taxonomy`
- * and `sitemap`; queue the pair re-crawl.
+ * After commit, the retire's tail (`afterRetireCommit`): forward the audit rows to
+ * PostHog; by-id Algolia sync of every row on the key, the three products and every
+ * vendor of them; purge `pair:`, both endpoint `product:` tags, the connector's
+ * `product:` tag, `vendor:{owner}` of every row's owner, `index:products`, `taxonomy`
+ * and `sitemap`; queue the pair re-crawl. A withdraw with no row left on the key runs
+ * none of that tail. It forwards its one audit row itself (AECI-2548).
  */
 
 import {
@@ -62,6 +63,7 @@ import { auditActorType } from '../lib/authz';
 import { sendVetoObjectionSubmittedNotification } from '../lib/email';
 import { validateResponseInDev, writeDb, type DbFactory } from '../lib/handler-utils';
 import { ONE_ROW } from '../lib/integration-claims';
+import { forwardAuditBatch } from '../lib/moderation-forward';
 import {
   closeOpenObjectionStmt,
   objectionWire,
@@ -253,6 +255,9 @@ export function createWithdrawVetoHandler(
           }
           throw error;
         });
+      // §26.5: `commitVetoChange` forwards on the other branch. This one forwards its
+      // own row (AECI-2548). It changes no public page, so there is nothing to purge.
+      forwardAuditBatch(c, [audit], [], AUDIT_SOURCE);
     } else {
       await commitVetoChange(c, db, {
         key: vetoKeyOf(row),
@@ -316,7 +321,8 @@ function objectionDuplicateError(): ApiError {
  * It always routes to AECi. The batch writes the objection and its audit row and tells
  * no vendor: like an AECi-routed contest (§11b.8), the removing vendor learns of an
  * objection only when AECi accepts it. After commit the AECi alert email goes to
- * `SUPPORT_EMAIL`. Filing hides and shows nothing, so nothing is purged.
+ * `SUPPORT_EMAIL`, and the audit row is forwarded to PostHog. Filing hides and shows
+ * nothing, so nothing is purged.
  */
 export function createFileVetoObjectionHandler(
   dbFor: DbFactory = getDb,
@@ -400,6 +406,10 @@ export function createFileVetoObjectionHandler(
       }
       throw error;
     }
+
+    // §26.5: the forward copy of the committed row (AECI-2548). `vendorAuditEntry`
+    // stamped `audit` in place, so it carries the session vendor.
+    forwardAuditBatch(c, [audit], [], AUDIT_SOURCE);
 
     // The AECi alert, after commit. A failed send never changes the 201.
     const key = vetoKeyOf(veto);
