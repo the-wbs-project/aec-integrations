@@ -30,6 +30,7 @@ import { request as playwrightRequest, type APIRequestContext, type Page } from 
 import { mintSessionCookies } from './auth-session';
 import { E2E_BASE_URL as BASE_URL } from './base-url';
 import { expect, test } from './fixtures';
+import { setupWrite } from './stack-setup-write';
 
 const GROUP_LABEL = 'Field tools';
 /** AECI-2564: a second group, so "any" and "all" of two can differ. */
@@ -61,7 +62,7 @@ async function seedStack(api: APIRequestContext): Promise<boolean> {
   const headers = { cookie: cookieHeader(sessionCookies!), origin: BASE_URL };
   const read = await api.get('/api/account/stack', { headers });
   if (!read.ok()) return false; // the switch is off on this tier, or no profile
-  await api.delete('/api/account/stack', { headers });
+  await setupWrite(() => api.delete('/api/account/stack', { headers }));
 
   const list = await api.get('/api/products?perPage=100&sort=name');
   if (!list.ok()) return false;
@@ -71,10 +72,12 @@ async function seedStack(api: APIRequestContext): Promise<boolean> {
     .sort((a, b) => b.integration_count - a.integration_count);
   if (rows.length < 2) return false;
 
-  const group = await api.post('/api/account/stack/groups', {
-    headers,
-    data: { label: GROUP_LABEL },
-  });
+  const group = await setupWrite(() =>
+    api.post('/api/account/stack/groups', {
+      headers,
+      data: { label: GROUP_LABEL },
+    }),
+  );
   if (!group.ok()) return false;
   const groupId = ((await group.json()) as StackBody).groups.find(
     (g) => g.label === GROUP_LABEL,
@@ -85,10 +88,12 @@ async function seedStack(api: APIRequestContext): Promise<boolean> {
   // `integration_count` can include edges the match never counts (a hidden partner).
   let grouped: string | null = null;
   for (const row of rows.slice(0, 10)) {
-    const added = await api.post('/api/account/stack/items', {
-      headers,
-      data: { product_id: row.id, group_id: groupId },
-    });
+    const added = await setupWrite(() =>
+      api.post('/api/account/stack/items', {
+        headers,
+        data: { product_id: row.id, group_id: groupId },
+      }),
+    );
     const item = ((await added.json()) as StackBody).items.find(
       (i) => i.product.id === row.id && i.group_id === groupId,
     );
@@ -99,15 +104,18 @@ async function seedStack(api: APIRequestContext): Promise<boolean> {
       grouped = row.id;
       break;
     }
-    if (item) await api.delete(`/api/account/stack/items/${item.id}`, { headers });
+    if (item)
+      await setupWrite(() => api.delete(`/api/account/stack/items/${item.id}`, { headers }));
   }
   if (grouped === null) return false;
 
   // AECI-2564: a second group whose product makes "all" of the two narrower than "any".
-  const group2 = await api.post('/api/account/stack/groups', {
-    headers,
-    data: { label: GROUP_2_LABEL },
-  });
+  const group2 = await setupWrite(() =>
+    api.post('/api/account/stack/groups', {
+      headers,
+      data: { label: GROUP_2_LABEL },
+    }),
+  );
   if (!group2.ok()) return false;
   const group2Id = ((await group2.json()) as StackBody).groups.find(
     (g) => g.label === GROUP_2_LABEL,
@@ -119,10 +127,12 @@ async function seedStack(api: APIRequestContext): Promise<boolean> {
   };
   let second: string | null = null;
   for (const row of rows.filter((r) => r.id !== grouped).slice(0, 15)) {
-    const added = await api.post('/api/account/stack/items', {
-      headers,
-      data: { product_id: row.id, group_id: group2Id },
-    });
+    const added = await setupWrite(() =>
+      api.post('/api/account/stack/items', {
+        headers,
+        data: { product_id: row.id, group_id: group2Id },
+      }),
+    );
     const item = ((await added.json()) as StackBody).items.find(
       (i) => i.product.id === row.id && i.group_id === group2Id,
     );
@@ -134,13 +144,16 @@ async function seedStack(api: APIRequestContext): Promise<boolean> {
       twoGroups = { any, all };
       break;
     }
-    if (item) await api.delete(`/api/account/stack/items/${item.id}`, { headers });
+    if (item)
+      await setupWrite(() => api.delete(`/api/account/stack/items/${item.id}`, { headers }));
   }
   if (second === null) return false;
 
   // And one product in no group, so the whole stack is wider than the groups.
   const other = rows.find((r) => r.id !== grouped && r.id !== second)!;
-  await api.post('/api/account/stack/items', { headers, data: { product_id: other.id } });
+  await setupWrite(() =>
+    api.post('/api/account/stack/items', { headers, data: { product_id: other.id } }),
+  );
   return true;
 }
 
@@ -463,7 +476,7 @@ test.describe('My stack browse — the phone chip and the empty-stack prompt (AE
     const api = await playwrightRequest.newContext({ baseURL: BASE_URL });
     const headers = { cookie: cookieHeader(sessionCookies!), origin: BASE_URL };
     try {
-      await api.delete('/api/account/stack', { headers });
+      await setupWrite(() => api.delete('/api/account/stack', { headers }));
       await page.setViewportSize({ width: 1280, height: 1000 });
       await page.goto('/products');
       const panelPrompt = page.getByTestId('stack-browse-prompt');

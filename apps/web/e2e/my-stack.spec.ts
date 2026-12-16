@@ -25,6 +25,7 @@ import { mintSessionCookies } from './auth-session';
 import { E2E_BASE_URL as BASE_URL } from './base-url';
 import { expect, test } from './fixtures';
 import { untilHydrated } from './hydration';
+import { setupWrite } from './stack-setup-write';
 
 const PRODUCT_SLUG = 'fixture-procore';
 const PRODUCT_PATH = `/products/${PRODUCT_SLUG}`;
@@ -63,12 +64,16 @@ const WRITE_HEADERS = { origin: BASE_URL };
 
 /** Empty the signed-in reader's stack, then save `fixture-procore` into Ungrouped. */
 async function resetStack(page: import('@playwright/test').Page): Promise<void> {
-  const del = await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+  const del = await setupWrite(() =>
+    page.request.delete('/api/account/stack', { headers: WRITE_HEADERS }),
+  );
   expect(del.ok()).toBe(true);
-  const add = await page.request.post('/api/account/stack/items', {
-    headers: WRITE_HEADERS,
-    data: { product_id: PRODUCT_ID, group_id: null },
-  });
+  const add = await setupWrite(() =>
+    page.request.post('/api/account/stack/items', {
+      headers: WRITE_HEADERS,
+      data: { product_id: PRODUCT_ID, group_id: null },
+    }),
+  );
   expect(add.ok()).toBe(true);
 }
 
@@ -215,7 +220,7 @@ test.describe('My stack — the stack page flows (AECI-2507, mock-ups 3b to 3i)'
 
   test.afterEach(async ({ page }) => {
     if (sessionCookies) {
-      await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+      await setupWrite(() => page.request.delete('/api/account/stack', { headers: WRITE_HEADERS }));
     }
   });
 
@@ -290,7 +295,7 @@ test.describe('My stack — edge cases from the pre-launch test (AECI-2551)', ()
   test.afterEach(async ({ context, page }) => {
     // Some tests end the session: put it back so the cleanup can run.
     await context.addCookies(sessionCookies!);
-    await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+    await setupWrite(() => page.request.delete('/api/account/stack', { headers: WRITE_HEADERS }));
   });
 
   test('stack page: an expired session says so and offers sign-in back here', async ({
@@ -331,7 +336,7 @@ test.describe('My stack — edge cases from the pre-launch test (AECI-2551)', ()
     context,
     page,
   }) => {
-    await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+    await setupWrite(() => page.request.delete('/api/account/stack', { headers: WRITE_HEADERS }));
     await page.goto(PRODUCT_PATH);
     const toggle = page.getByTestId('stack-save-button');
     await expect(toggle).toHaveText('Add to my stack');
@@ -418,20 +423,6 @@ test.describe('My stack — edge cases from the pre-launch test (AECI-2551)', ()
   });
 });
 
-/**
- * A setup write that waits out the write limiter (30 a minute per user, no Retry-After).
- * Every spec here writes as the one admin user, so a run of them can reach the limit.
- */
-async function setupWrite(
-  send: () => Promise<import('@playwright/test').APIResponse>,
-): Promise<import('@playwright/test').APIResponse> {
-  for (let attempt = 0; ; attempt++) {
-    const res = await send();
-    if (res.status() !== 429 || attempt >= 6) return res;
-    await new Promise((resolve) => setTimeout(resolve, 10_000));
-  }
-}
-
 /** Empty the reader's stack and give it these groups. Returns their ids by label. */
 async function stackWithGroups(
   page: import('@playwright/test').Page,
@@ -483,7 +474,7 @@ test.describe('My stack — the product hero button and its menus (AECI-2565)', 
 
   test.afterEach(async ({ page }) => {
     if (sessionCookies) {
-      await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+      await setupWrite(() => page.request.delete('/api/account/stack', { headers: WRITE_HEADERS }));
     }
   });
 

@@ -37,6 +37,7 @@ import { E2E_BASE_URL as BASE_URL } from './base-url';
 import { expect, test } from './fixtures';
 import { untilHydrated } from './hydration';
 import { postHogEvents, type PostHogEvent } from './outside-hosts';
+import { setupWrite } from './stack-setup-write';
 
 const PRODUCT_SLUG = 'fixture-procore';
 const PRODUCT_PATH = `/products/${PRODUCT_SLUG}`;
@@ -89,12 +90,16 @@ test.beforeAll(async () => {
 
 /** Empty the reader's stack and add one group, so the hero's group menus show. */
 async function resetStack(page: Page): Promise<string[]> {
-  const del = await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+  const del = await setupWrite(() =>
+    page.request.delete('/api/account/stack', { headers: WRITE_HEADERS }),
+  );
   expect(del.ok()).toBe(true);
-  const res = await page.request.post('/api/account/stack/groups', {
-    headers: WRITE_HEADERS,
-    data: { label: GROUP_LABEL },
-  });
+  const res = await setupWrite(() =>
+    page.request.post('/api/account/stack/groups', {
+      headers: WRITE_HEADERS,
+      data: { label: GROUP_LABEL },
+    }),
+  );
   expect(res.ok()).toBe(true);
   const body = (await res.json()) as { groups: { id: string }[] };
   return body.groups.map((g) => g.id);
@@ -163,11 +168,13 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
 
   test.afterEach(async ({ page }) => {
     if (!sessionCookies) return;
-    await page.request.patch('/api/account/stack/settings', {
-      headers: WRITE_HEADERS,
-      data: { excluded_from_totals: false },
-    });
-    await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+    await setupWrite(() =>
+      page.request.patch('/api/account/stack/settings', {
+        headers: WRITE_HEADERS,
+        data: { excluded_from_totals: false },
+      }),
+    );
+    await setupWrite(() => page.request.delete('/api/account/stack', { headers: WRITE_HEADERS }));
   });
 
   test('save, move, remove, undo, group create and rename, Leave me out, filter on', async ({
@@ -241,10 +248,12 @@ test.describe('My stack — nothing about the list reaches PostHog (AECI-2550)',
     const renamedId = await groupIdByLabel(page, RENAMED_LABEL);
     const second = await secondProduct(page);
     expect(renamedId && second, 'a second product and the renamed group').toBeTruthy();
-    const added = await page.request.post('/api/account/stack/items', {
-      headers: WRITE_HEADERS,
-      data: { product_id: second!.id, group_id: renamedId },
-    });
+    const added = await setupWrite(() =>
+      page.request.post('/api/account/stack/items', {
+        headers: WRITE_HEADERS,
+        data: { product_id: second!.id, group_id: renamedId },
+      }),
+    );
     expect(added.ok()).toBe(true);
 
     await page.getByTestId('stack-totals-button').click();
