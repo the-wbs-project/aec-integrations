@@ -82,7 +82,13 @@ import {
   stackListedOn,
   withScrubbedErrors,
 } from '../lib/my-stack';
-import { readStackMatches, stackPartnerWhere } from '../lib/my-stack-matches';
+import {
+  readStackMatches,
+  readStackProductsByMatches,
+  readStackScopeGroups,
+  stackScopeWhere,
+  type StackScope,
+} from '../lib/my-stack-matches';
 import { readProductFacets } from './product-facets';
 import { readProductsPage } from './products';
 
@@ -288,12 +294,37 @@ export function createStackMatchesHandler(dbFor: DbFactory = getDb): Handler {
 }
 
 /**
- * `GET /api/account/stack/products?<GET /api/products params>[&group_id=]`: the
- * "Works with my stack" filter (§13). The same params, paging, sort and shape as
- * `GET /api/products`, through the same builder (`readProductsPage`), narrowed to the
- * products a live edge joins to the stack or to one of the caller's groups. It changes
- * which products appear, never their order. A `group_id` that is not the caller's is
- * `404 NOT_FOUND`, the same answer as an unknown one.
+ * The scope of a browse read (AECI-2564): the whole stack, or the caller's ticked
+ * groups and how they combine. Every ticked id must be one of the caller's groups,
+ * else `404 NOT_FOUND` with `field: 'group_ids'`: another account's id and a missing
+ * one answer alike, and a page whose copy is stale (a group deleted in another tab)
+ * re-reads the list and drops it. One extra batch, read before the list, as the single
+ * `group_id` check read before AECI-2564.
+ */
+async function resolveScope(
+  db: Db,
+  userId: string,
+  scope: StackScope,
+): Promise<{ scope: StackScope; withListed: readonly string[] }> {
+  if (scope.groupIds === undefined) return { scope, withListed: [] };
+  const { found, withListed } = await readStackScopeGroups(db, userId, scope.groupIds);
+  if (found !== scope.groupIds.length) {
+    throw new ApiError(404, ApiErrorCode.NOT_FOUND, 'Stack group not found', {
+      field: 'group_ids',
+    });
+  }
+  return { scope, withListed };
+}
+
+/**
+ * `GET /api/account/stack/products?<GET /api/products params>[&group_ids=][&group_match=]
+ * [&stack_sort=matches]`: the "Works with my stack" filter (§13). The same params,
+ * paging, sort and shape as `GET /api/products`, through the same builder
+ * (`readProductsPage`), narrowed to the products a live edge joins to the stack, or to
+ * the ticked groups (`any` or `all`, {@link stackScopeWhere}). The filter changes which
+ * products appear, never their order. `stack_sort=matches` is the reader's own "Most
+ * matches with my stack" order (AECI-2564, `readStackProductsByMatches`): it replaces
+ * `sort`, counts within the same scope, and returns the same shape, filters and total.
  *
  * It does not call `reportMissingVendors`: that sends product ids to PostHog, and here
  * they would be the match set, which analytics never carries (§4.4). A read: never
@@ -301,11 +332,20 @@ export function createStackMatchesHandler(dbFor: DbFactory = getDb): Handler {
  */
 export function createStackProductsHandler(dbFor: DbFactory = getDb): Handler {
   return withScrubbedErrors(async (c) => {
-    const { group_id: groupId, ...query } = StackProductsQuerySchema.parse(queryOf(c));
+    const {
+      group_ids: groupIds,
+      group_match: match,
+      stack_sort: stackSort,
+      ...query
+    } = StackProductsQuerySchema.parse(queryOf(c));
     const { db } = dbFor(c.env);
     const userId = c.get('auth').userId;
-    if (groupId !== undefined && !(await ownGroup(db, userId, groupId))) throw notFound('group');
-    const body = await readProductsPage(db, query, stackPartnerWhere(db, userId, groupId));
+    const { scope, withListed } = await resolveScope(db, userId, { groupIds, match });
+    const narrow = stackScopeWhere(db, userId, scope, withListed);
+    const body =
+      stackSort === 'matches'
+        ? await readStackProductsByMatches(db, userId, query, scope, narrow)
+        : await readProductsPage(db, query, narrow);
     validateResponseInDev(c.env, () => {
       ProductsListResponseSchema.parse(body);
     });
@@ -314,20 +354,24 @@ export function createStackProductsHandler(dbFor: DbFactory = getDb): Handler {
 }
 
 /**
- * `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_id=]`:
- * the sidebar's counts while "Works with my stack" is on (AECI-2219). The same
- * builder as `GET /api/products/facets` (`readProductFacets`), narrowed by the same
- * stack condition as {@link createStackProductsHandler}, so each count is the number
- * of products the filtered list would show under that term. A `group_id` that is not
- * the caller's is `404 NOT_FOUND`. A read: never rate-limited.
+ * `GET /api/account/stack/products/facets?<GET /api/products/facets params>[&group_ids=]
+ * [&group_match=]`: the sidebar's counts while "Works with my stack" is on (AECI-2219).
+ * The same builder as `GET /api/products/facets` (`readProductFacets`), narrowed by the
+ * same stack condition as {@link createStackProductsHandler}, so each count is the
+ * number of products the filtered list would show under that term, in the same scope
+ * and mode. The ticked ids follow the list's rule. A read: never rate-limited.
  */
 export function createStackProductFacetsHandler(dbFor: DbFactory = getDb): Handler {
   return withScrubbedErrors(async (c) => {
-    const { group_id: groupId, ...query } = StackProductFacetsQuerySchema.parse(queryOf(c));
+    const {
+      group_ids: groupIds,
+      group_match: match,
+      ...query
+    } = StackProductFacetsQuerySchema.parse(queryOf(c));
     const { db } = dbFor(c.env);
     const userId = c.get('auth').userId;
-    if (groupId !== undefined && !(await ownGroup(db, userId, groupId))) throw notFound('group');
-    const body = await readProductFacets(db, query, stackPartnerWhere(db, userId, groupId));
+    const { scope, withListed } = await resolveScope(db, userId, { groupIds, match });
+    const body = await readProductFacets(db, query, stackScopeWhere(db, userId, scope, withListed));
     validateResponseInDev(c.env, () => {
       ProductFacetsResponseSchema.parse(body);
     });
