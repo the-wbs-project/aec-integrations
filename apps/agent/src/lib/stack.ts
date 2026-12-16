@@ -23,6 +23,7 @@ import * as v from 'valibot';
 
 import { compareText } from '@aeci/shared/text-sort';
 
+import { CHAT_MODEL_KEYS, MODEL_EFFORTS } from '../model';
 import { MAX_ROWS, runFindProducts, type ProductRow } from '../tools/find-products';
 import type { AlgoliaCaller } from './algolia';
 
@@ -55,6 +56,13 @@ export type StackProduct = v.InferOutput<typeof StackProductSchema>;
  * The agent's `initialData` schema. Exported so the eval suite sends the same
  * shape the test page does.
  *
+ * `model` and `effort` (AECI-2557) pick what the conversation runs on, from an
+ * allow-list each: `sonnet` or `opus`, and `low`, `medium` or `high`. Flue
+ * records `initialData` once, on the creating send, so both are fixed for the
+ * conversation's life. Absent means Sonnet and the `MODEL_EFFORT` var
+ * (`conversationModel()` in `src/model.ts`). Anything else rejects the
+ * creating send with a 400. The eval suite sends neither, so it scores Sonnet.
+ *
  * `v.optional` at the top level is load-bearing. Flue validates `initialData`
  * at the conversation's first contact and rejects the creating send on a
  * mismatch, absence included, unless the schema accepts `undefined`. A `curl`
@@ -63,6 +71,8 @@ export type StackProduct = v.InferOutput<typeof StackProductSchema>;
 export const CatalogInitialDataSchema = v.optional(
   v.object({
     stack: v.optional(v.pipe(v.array(StackProductSchema), v.maxLength(MAX_STACK))),
+    model: v.optional(v.picklist(CHAT_MODEL_KEYS)),
+    effort: v.optional(v.picklist(MODEL_EFFORTS)),
   }),
 );
 export type CatalogInitialData = v.InferOutput<typeof CatalogInitialDataSchema>;

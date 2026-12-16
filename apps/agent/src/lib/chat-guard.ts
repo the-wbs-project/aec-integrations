@@ -29,6 +29,9 @@
  *
  * Each message that reaches step 1 leaves one `chat_message_gated` record: scores, decision,
  * caps and the `submissionId` Flue admitted it under. Never its text.
+ *
+ * The same gate result rides back to the sender in the `X-Chat-Gate-Usage` header, on the 202 and
+ * on a refusal, so the test page adds the gate's cost to the answer (AECI-2556). Numbers only.
  */
 
 import type { Context, Hono, MiddlewareHandler } from 'hono';
@@ -45,7 +48,13 @@ import {
 } from './chat-config';
 import { gateAllows, runGate, type GateAiBinding, type GateResult } from './gate';
 import { capturePosthogEvent, type PosthogCaptureEnv } from './posthog-capture';
-import { CHAT_GATE_EVENT, gateEventProperties, type GateRecord } from './usage-record';
+import {
+  CHAT_GATE_EVENT,
+  GATE_USAGE_HEADER,
+  gateEventProperties,
+  gateUsageOf,
+  type GateRecord,
+} from './usage-record';
 
 /** The bindings the guard reads. The app's `Env` satisfies it. */
 export type ChatGuardEnv = PosthogCaptureEnv & { AI: unknown };
@@ -178,7 +187,9 @@ export function chatGuard(
         httpStatus: 422,
         ...context,
       });
-      return c.json(refusalBody(reason, limits), 422);
+      return c.json(refusalBody(reason, limits), 422, {
+        [GATE_USAGE_HEADER]: JSON.stringify(gateUsageOf(context.gate)),
+      });
     };
 
     const text = typeof message.body === 'string' ? message.body : '';
@@ -208,6 +219,10 @@ export function chatGuard(
     }
 
     await next();
+    // A copy, because a response from a Durable Object stub has immutable headers.
+    const res = new Response(c.res.body, c.res);
+    res.headers.set(GATE_USAGE_HEADER, JSON.stringify(gateUsageOf(gate)));
+    c.res = res;
     const submissionId = await submissionIdOf(c.res);
     record({
       submissionId,

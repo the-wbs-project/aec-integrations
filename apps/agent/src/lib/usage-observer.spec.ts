@@ -1,7 +1,8 @@
 import type { FlueEvent } from '@flue/runtime';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createUsageSubscriber } from './usage-observer';
+import { createUsageSubscriber, currentAnswerUsage } from './usage-observer';
+import { createUsageCollector } from './usage-record';
 
 function ev(type: string, extra: Record<string, unknown> = {}): FlueEvent {
   return {
@@ -38,5 +39,56 @@ describe('createUsageSubscriber', () => {
     const subscriber = createUsageSubscriber(send);
     subscriber(ev('turn_start', { turnId: 't', purpose: 'agent' }), { env: {} });
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('currentAnswerUsage (AECI-2556)', () => {
+  it('reads the answer in progress from the collector the PostHog sender folds into', async () => {
+    const collector = createUsageCollector();
+    const send = vi.fn(() => Promise.resolve());
+    const subscriber = createUsageSubscriber(send, collector);
+    const turn = ev('turn', {
+      turnId: 't1',
+      purpose: 'agent',
+      durationMs: 10,
+      isError: false,
+      request: {
+        providerId: 'cloudflare',
+        providerName: 'cloudflare',
+        requestedModel: 'anthropic/claude-opus-5.5',
+        api: 'x',
+        reasoningLevel: 'high',
+      },
+      response: {
+        usage: {
+          input: 100,
+          output: 50,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 150,
+          cost: { input: 0.0004, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.0014 },
+        },
+      },
+    });
+    subscriber(ev('submission_queued', { kind: 'direct' }), { env: {} });
+    subscriber(turn, { env: {} });
+
+    const page = currentAnswerUsage('web-1', collector);
+    expect(page).toMatchObject({
+      submissionId: 'sub_01',
+      model: 'anthropic/claude-opus-5.5',
+      effort: 'high',
+      tokens: { input: 100, output: 50 },
+      costUsd: { total: 0.0014 },
+    });
+
+    await subscriber(ev('submission_settled', { outcome: 'completed' }), { env: {} });
+    const [, record] = send.mock.calls[0] as unknown as [unknown, { costUsd: unknown }];
+    expect(record.costUsd).toEqual(page!.costUsd);
+    expect(currentAnswerUsage('web-1', collector)).toBeUndefined();
+  });
+
+  it('is undefined for a conversation the isolate has seen nothing of', () => {
+    expect(currentAnswerUsage('never-seen', createUsageCollector())).toBeUndefined();
   });
 });

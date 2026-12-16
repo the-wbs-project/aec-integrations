@@ -5,9 +5,15 @@ import { describe, expect, it } from 'vitest';
 import {
   BINDING_MODEL_ID,
   CATALOG_MODEL_ID,
+  CHAT_MODEL_KEYS,
+  CHAT_MODELS,
+  DEFAULT_CHAT_MODEL,
   DEFAULT_MODEL_EFFORT,
   MODEL_SPECIFIER,
+  OPUS_BINDING_MODEL_ID,
+  OPUS_CATALOG_MODEL_ID,
   catalogModelProvider,
+  conversationModel,
   modelEffort,
 } from './model';
 
@@ -54,9 +60,12 @@ function resolve(models: ReturnType<typeof registry>['models'], specifier: strin
 }
 
 /** Drive one turn and return the single recorded `run()` call. */
-async function oneTurn(effort: 'low' | 'medium' | 'high' = 'low'): Promise<RunCall> {
+async function oneTurn(
+  effort: 'low' | 'medium' | 'high' = 'low',
+  specifier: string = MODEL_SPECIFIER,
+): Promise<RunCall> {
   const { models, calls } = registry();
-  const model = resolve(models, MODEL_SPECIFIER);
+  const model = resolve(models, specifier);
   if (!model) throw new Error('model did not resolve');
   const stream = models.streamSimple(
     model,
@@ -164,5 +173,65 @@ describe('modelEffort', () => {
 
   it.each(['', 'off', 'xhigh', 'LOW', 'max'])('falls back to low for %j', (value) => {
     expect(modelEffort(value)).toBe('low');
+  });
+});
+
+describe('Opus 5.5, the comparison model (AECI-2557)', () => {
+  it('is in the allow-list with exactly Sonnet, and Sonnet is the default', () => {
+    expect(Object.keys(CHAT_MODELS).sort()).toEqual(['opus', 'sonnet']);
+    expect([...CHAT_MODEL_KEYS]).toEqual(['sonnet', 'opus']);
+    expect(DEFAULT_CHAT_MODEL).toBe('sonnet');
+    expect(CHAT_MODELS.sonnet.specifier).toBe(MODEL_SPECIFIER);
+  });
+
+  it("names Cloudflare's binding id with dots and pi-ai's catalog id with dashes", () => {
+    // Cloudflare's model page, developers.cloudflare.com/ai/models/anthropic/claude-opus-5.5/.
+    expect(OPUS_BINDING_MODEL_ID).toBe('anthropic/claude-opus-5.5');
+    expect(OPUS_CATALOG_MODEL_ID).toBe('anthropic/claude-opus-5-5');
+    expect(CHAT_MODELS.opus.specifier).toBe('cloudflare/anthropic/claude-opus-5.5');
+  });
+
+  it('has a catalog entry, so it resolves with real cost and context window', () => {
+    const { models } = registry();
+    const catalogEntry = resolve(models, `cloudflare/${OPUS_CATALOG_MODEL_ID}`);
+    expect(catalogEntry?.id).toBe(OPUS_CATALOG_MODEL_ID);
+    const model = resolve(models, CHAT_MODELS.opus.specifier);
+    expect(model?.id).toBe(OPUS_BINDING_MODEL_ID);
+    expect(model!.cost).toEqual({ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 });
+    expect(model!.contextWindow).toBe(1_000_000);
+    expect(model!.reasoning).toBe(true);
+    expect({ ...model!, id: catalogEntry!.id }).toEqual(catalogEntry);
+  });
+
+  it("resolves through Flue's own registry", () => {
+    const { binding } = recordingBinding();
+    fluePrivate.setProvider(catalogModelProvider({ binding, gateway: { id: 'aeci-agent-spike' } }));
+    expect(fluePrivate.resolveModel(CHAT_MODELS.opus.specifier).id).toBe(OPUS_BINDING_MODEL_ID);
+  });
+
+  it('sends the dotted Opus id, the gateway and the effort to env.AI.run()', async () => {
+    const call = await oneTurn('medium', CHAT_MODELS.opus.specifier);
+    expect(call.id).toBe('anthropic/claude-opus-5.5');
+    expect(call.options['gateway']).toEqual({ id: 'aeci-agent-spike' });
+    expect(call.body['output_config']).toEqual({ effort: 'medium' });
+  });
+});
+
+describe('conversationModel (AECI-2557)', () => {
+  it('is Sonnet at the MODEL_EFFORT var when the conversation names nothing', () => {
+    expect(conversationModel(undefined, 'medium')).toEqual({
+      key: 'sonnet',
+      model: CHAT_MODELS.sonnet,
+      effort: 'medium',
+    });
+    expect(conversationModel({}, undefined).effort).toBe('low');
+  });
+
+  it('takes the model and effort the conversation was created with', () => {
+    expect(conversationModel({ model: 'opus', effort: 'high' }, 'low')).toEqual({
+      key: 'opus',
+      model: CHAT_MODELS.opus,
+      effort: 'high',
+    });
   });
 });

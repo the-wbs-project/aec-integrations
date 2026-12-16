@@ -85,6 +85,19 @@ describe('the app gate', () => {
     expect(html).toContain('view=updates');
   });
 
+  it('inlines the Markdown renderer and cost helpers into the page (AECI-2556)', async () => {
+    const res = await app.request('/', { headers: { Authorization: 'Bearer secret' } }, ENV);
+    const html = await res.text();
+    expect(html).not.toContain('<!-- CHAT_RENDER -->');
+    expect(html).toContain('root.ChatRender = {');
+    // The helpers come before the page script that uses them.
+    expect(html.indexOf('root.ChatRender = {')).toBeLessThan(
+      html.indexOf("var MOUNT = '/agents/catalog'"),
+    );
+    // No external script: the page works offline from the Worker alone.
+    expect(html).not.toMatch(/<script[^>]+src=/i);
+  });
+
   it('reaches the Flue router WITH the token', async () => {
     // Guards: the same control for the mounted agents. Anything other than 403
     // proves the request got PAST the gate and into Flue's router; what Flue
