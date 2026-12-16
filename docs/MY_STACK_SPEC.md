@@ -249,7 +249,7 @@ It is not a switch: a switch that was off but meant "counted" read as opt-in.
   - **The cached page (AECI-2508).** While the switch is on, the server renders one neutral control for
     every visitor, as `ReviewCta` does: "Add to my stack", a link to `/auth/login?return=/products/<slug>`.
     It reads nothing about the visitor, so the HTML is the same signed in or out. After hydration it
-    becomes the toggle for a signed-in reader, stays the link for a signed-out one, and goes for a
+    becomes the signed-in button (below) for a signed-in reader, stays the link for a signed-out one, and goes for a
     signed-in reader whose list is off or failed. For a signed-out reader a press opens the sign-in
     dialog (AECI-2477), titled "Sign in to save your stack", with the same return path. A modified click
     still follows the link to `/auth/login`.
@@ -269,22 +269,61 @@ It is not a switch: a switch that was off but meant "counted" read as opt-in.
     similar technologies", `docs/LEGAL_IMPACT_REVIEW.md` §3). These two keys join the step A text gate
     in §12.
 
-**The product page (mock-ups 1c to 1e).** One toggle button. "Add to my stack" becomes "In my stack" with
-a check mark, and pressing it again removes the product. The row keeps a fixed height. One status line
-sits under it: "Saved to your stack. View my stack". When the reader has groups, the status line adds an
-"Add to a group" select.
+**The product page (Chris's ruling of 2026-12-16, AECI-2565).** This supersedes mock-ups 1c and 1d. A
+press on "In my stack" removed the product at once, so a stray click lost it, and a group could only be
+picked after the save. The mock-up folder is unchanged and still draws the old toggle. One status line
+sits under the button: "Saved to your stack. View my stack". It holds no group control.
 
-- Built by AECI-2508 (`account/stack/stack-save-button.ts`, `stack-save-status.ts`, `stack-save-state.ts`).
-  The toggle carries `aria-pressed`. For a signed-in reader the status row reserves one 44px line from
-  the moment the list loads, so saving and removing move nothing under it. On a phone, when the "Add to a
-  group" select shows, the row may grow to two lines, as mock-up 1d draws it (AECI-2476).
-- Pressing "In my stack" removes the product from every group it is in. The line reads "Removed from
-  your stack. Undo", and Undo saves it again in each group it was in.
-- "Add to a group" moves the item this visit saved, and the line reads "Saved to Field tools.". Focus
-  stays on the select. Undo goes away as it acts, so focus moves to the toggle (AECI-2476).
+- Built by AECI-2508 and rebuilt by AECI-2565 (`account/stack/stack-save-button.ts`,
+  `stack-save-menu.ts`, `stack-save-status.ts`, `stack-save-state.ts`). `DESIGN.md` "My stack split
+  button" is the pattern. For a signed-in reader the status row reserves one 44px line from the moment
+  the list loads, so saving and removing move nothing under it.
+- **Not saved: "Add to my stack".** A press saves at once, in no group, with or without groups. A reader
+  with groups also gets an attached arrow button, "Choose a group" (`aria-haspopup="menu"`). It opens a
+  list: "Add to Field tools" for each group, in the reader's order, then "Ungrouped". Choosing one saves
+  the product there, and the line reads "Saved to Field tools.".
+  - The arrow opens the list by click, tap, Enter, Space or the down arrow, and moves focus to its first
+    item. The up arrow opens it on the last item.
+  - With a mouse (`(hover: hover) and (pointer: fine)`), resting on the button or the arrow for 200ms
+    opens the same list without moving focus. It stays while the pointer is over the button or the list,
+    and closes 260ms after the pointer leaves both. Focus alone never opens it. Escape anywhere closes it
+    and leaves focus where it is (WCAG 1.4.13). The list opens below the button, or above it when there
+    is no room, never over it, so a quick click still saves in no group.
+  - The arrow is not in the server HTML, so the cached page stays the same for every visitor
+    (`CACHE_STRATEGY.md` §6.1). It appears once the list has loaded and shows at least one group, and it
+    moves nothing beside or under the row. Below `md` the button fills its share of the row, so the arrow
+    takes its 44px from the main button, whose label then never wraps. From `md` to `lg` it extends the
+    button into the empty end of the row. From `lg` it sits out of flow just past the button, in the
+    column gap, because 44px more could wrap the row there. `e2e/my-stack.spec.ts` checks the hero lays
+    out the same with and without groups at eight widths from 320 to 1440. Signed-out visitors and readers
+    without groups never see it.
+- **Saved: "In my stack".** A menu button with a check mark and a down chevron (`aria-haspopup="menu"`,
+  `aria-expanded`). A press opens the menu and never removes. The menu holds, in order:
+  1. when the reader has groups, a "Group" set: each group, then "Ungrouped", one choice each
+     (`menuitemradio`), the product's current place ticked. Choosing another moves the product, and the
+     line reads "Moved to Field tools." or "Moved to Ungrouped.";
+  2. "Remove from my stack". It removes the product from every group it is in. The line reads "Removed
+     from your stack. Undo", and Undo saves it again in each group it was in;
+  3. "View my stack", a link to `/account/stack`.
+
+  With no groups the menu is "Remove from my stack" and "View my stack" only.
+- **A product in more than one group.** `stack_items` is unique on (account, product, group), so a
+  product can sit in two groups, or in a group and in no group. The stack page's add box can do this. The
+  menu then ticks no choice, and the set is named "In 2 groups" in place of "Group". Choosing one leaves
+  the product in that group only: one placement moves there, or stays when it is already there, and the
+  others are removed. The line reads "Moved to Field tools.". The page reads the placements from the
+  list, so the menu is right after a change in another tab.
+- **The menu keys** are the WAI-ARIA menu button pattern's. The down and up arrows move and wrap, Home
+  and End jump, Enter and Space choose. Escape closes the menu and returns focus to the button that
+  opened it. Tab closes it and moves on from that button. A choice closes the menu and puts focus on the
+  main button, which stays the same element as it changes between "Add to my stack" and "In my stack".
+- **Save after sign-in** lands in no group. The reader chose no group before signing in.
 - The line's sentence is a polite live region. It also says "Saving…", that the stack is full, or that a
-  save, removal or move failed. Undo, "View my stack" and the select sit beside the region, not in it,
-  so their labels are not read as part of the line.
+  save, removal or move failed. Undo and "View my stack" sit beside the region, not in it, so their labels
+  are not read as part of the line. Undo goes away as it acts, so focus moves to the main button
+  (AECI-2476).
+- Every part carries `ph-no-capture`, the menus too. The overlay draws them at the end of the page,
+  outside the button's host, so the menu carries the class itself (§4 rule 4).
 
 **The stack page (mock-ups 3a to 3i, 4).**
 
@@ -354,8 +393,8 @@ plain failure, because signing in again would not fix it.
 
 Some failures are not failures. Removing a product another tab already removed (`404`, and the fresh read
 no longer holds it) reads as removed. Undo of a product already saved is a `200` that writes nothing. On
-the product page a failed Undo keeps its Undo button, and a failed "Add to a group" keeps the select, so the
-reader can try again.
+the product page a failed Undo keeps its Undo button, so the reader can try again. A failed move leaves the
+product where the API holds it, and the "In my stack" menu offers the move again (AECI-2565).
 
 **Download (AECI-2551).** "Download CSV" and "Download JSON" fetch the file in script, then hand it to
 the browser under the API's own file name. A plain link saved the API's error body as the file when the

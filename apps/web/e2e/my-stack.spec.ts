@@ -2,8 +2,8 @@
  * AECI-2218 — My stack on the web (`docs/MY_STACK_SPEC.md` §4.5, §6, §16 A).
  *
  * 1. **The cached product page does not change.** The server renders one neutral "Add
- *    to my stack" sign-in link for every visitor (AECI-2508); the toggle, its status row
- *    and the notice mount after hydration only. These read the raw SSR HTML
+ *    to my stack" sign-in link for every visitor (AECI-2508); the signed-in button, its
+ *    menus, its status row and the notice mount after hydration only. These read the raw SSR HTML
  *    (`request.get`, no JS), which is what the edge caches, and compare the hero
  *    for a signed-out reader, a session-shaped cookie and, when one can be minted, a real
  *    session.
@@ -11,6 +11,9 @@
  *    answer is `private, no-store`.
  * 3. **axe** on `/account/stack` and on the product hero with the button, for a real
  *    signed-in reader. Skips when no session can be minted (`auth-session.ts`).
+ * 4. **The product hero's menus (AECI-2565).** "In my stack" opens a menu and never
+ *    removes. With groups, the arrow and a resting mouse open "Add to <group>", and the
+ *    arrow appearing moves nothing in the hero. axe on each open menu.
  *
  * Fixture-gated like `product-reviews.spec.ts`: self-skips when the dev DB has not
  * seeded `fixture-procore`.
@@ -101,6 +104,9 @@ test.describe('My stack — the cached product page is the same for every reader
       expect(html).not.toContain('aec-stack-save-status');
       expect(html).not.toContain('aec-stack-notice');
       expect(html).not.toContain('In my stack');
+      // AECI-2565: the group arrow and its menus are never in the server HTML.
+      expect(html).not.toContain('stack-save-choose-group');
+      expect(html).not.toContain('Choose a group');
     }
     const region = heroActionsRegion(anonymous);
     for (const html of renders.slice(1)) expect(heroActionsRegion(html)).toBe(region);
@@ -328,7 +334,8 @@ test.describe('My stack — edge cases from the pre-launch test (AECI-2551)', ()
     await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
     await page.goto(PRODUCT_PATH);
     const toggle = page.getByTestId('stack-save-button');
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(toggle).toHaveText('Add to my stack');
+    await untilHydrated(toggle);
 
     await context.clearCookies();
     await toggle.click();
@@ -408,5 +415,246 @@ test.describe('My stack — edge cases from the pre-launch test (AECI-2551)', ()
     await expect(newGroup).toHaveAttribute('aria-describedby', 'stack-groups-full');
     await expect(page.getByTestId('stack-groups-full')).toHaveText('You can have up to 20 groups.');
     await expectNoBlockingAxe(page);
+  });
+});
+
+/**
+ * A setup write that waits out the write limiter (30 a minute per user, no Retry-After).
+ * Every spec here writes as the one admin user, so a run of them can reach the limit.
+ */
+async function setupWrite(
+  send: () => Promise<import('@playwright/test').APIResponse>,
+): Promise<import('@playwright/test').APIResponse> {
+  for (let attempt = 0; ; attempt++) {
+    const res = await send();
+    if (res.status() !== 429 || attempt >= 6) return res;
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+  }
+}
+
+/** Empty the reader's stack and give it these groups. Returns their ids by label. */
+async function stackWithGroups(
+  page: import('@playwright/test').Page,
+  labels: string[],
+): Promise<Record<string, string>> {
+  const del = await setupWrite(() =>
+    page.request.delete('/api/account/stack', { headers: WRITE_HEADERS }),
+  );
+  expect(del.ok()).toBe(true);
+  const ids: Record<string, string> = {};
+  for (const label of labels) {
+    const res = await setupWrite(() =>
+      page.request.post('/api/account/stack/groups', {
+        headers: WRITE_HEADERS,
+        data: { label },
+      }),
+    );
+    expect(res.ok(), `create the group ${label}`).toBe(true);
+    for (const g of ((await res.json()) as { groups: { id: string; label: string }[] }).groups) {
+      ids[g.label] = g.id;
+    }
+  }
+  return ids;
+}
+
+/** axe on the hero and the open menu, which the overlay draws at the end of the page. */
+async function expectNoBlockingAxeOnHero(page: import('@playwright/test').Page): Promise<void> {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .include('aec-product-hero')
+    .include('.cdk-overlay-container')
+    .analyze();
+  const blocking = results.violations.filter(
+    (v) => v.impact === 'serious' || v.impact === 'critical',
+  );
+  expect(blocking.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+}
+
+test.describe('My stack — the product hero button and its menus (AECI-2565)', () => {
+  // Room for setupWrite to wait out the write limiter.
+  test.describe.configure({ mode: 'serial', timeout: 180_000 });
+
+  test.beforeEach(async ({ context, page }) => {
+    test.skip(!sessionCookies, 'No minted Supabase session — see docs/environments.md.');
+    test.skip(!productSeeded, 'fixture-procore not seeded');
+    await context.addCookies(sessionCookies!);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+  });
+
+  test.afterEach(async ({ page }) => {
+    if (sessionCookies) {
+      await page.request.delete('/api/account/stack', { headers: WRITE_HEADERS });
+    }
+  });
+
+  test('no groups: a press saves, and "In my stack" opens a menu that never removes on a press', async ({
+    page,
+  }) => {
+    await stackWithGroups(page, []);
+    await page.goto(PRODUCT_PATH);
+    const button = page.getByTestId('stack-save-button');
+    await expect(button).toHaveText('Add to my stack');
+    await untilHydrated(button);
+    await expect(page.getByTestId('stack-save-choose-group')).toHaveCount(0);
+
+    await button.click();
+    await expect(page.getByTestId('stack-save-status')).toHaveText('Saved to your stack.');
+    await expect(button).toHaveText('In my stack');
+    await expect(button).toHaveAttribute('aria-haspopup', 'menu');
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+
+    await button.click();
+    const menu = page.getByRole('menu', { name: 'In my stack' });
+    await expect(menu).toBeVisible();
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+    await expect(menu.getByRole('menuitem')).toHaveText(['Remove from my stack', 'View my stack']);
+    await expect(menu.getByRole('menuitemradio')).toHaveCount(0);
+    await expect(menu.getByRole('menuitem', { name: 'Remove from my stack' })).toBeFocused();
+    // Nothing was removed by the press.
+    await expect(page.getByTestId('stack-save-status')).toHaveText('Saved to your stack.');
+    await expectNoBlockingAxeOnHero(page);
+
+    // Escape closes it and returns focus to the button.
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(button).toBeFocused();
+
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'Remove from my stack' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('stack-save-status')).toHaveText('Removed from your stack.');
+    await expect(button).toHaveText('Add to my stack');
+    await expect(button).toBeFocused();
+    await page.getByTestId('stack-save-undo').click();
+    await expect(page.getByTestId('stack-save-status')).toHaveText('Back in your stack.');
+    await expect(button).toHaveText('In my stack');
+  });
+
+  test('with groups: hover and the arrow open "Add to <group>", and the menu moves it', async ({
+    page,
+  }) => {
+    await stackWithGroups(page, ['Field tools', 'Preconstruction']);
+    await page.goto(PRODUCT_PATH);
+    const button = page.getByTestId('stack-save-button');
+    await untilHydrated(button);
+    const arrow = page.getByTestId('stack-save-choose-group');
+    await expect(arrow).toBeVisible();
+    await expect(arrow).toHaveAttribute('aria-haspopup', 'menu');
+    await expect(arrow).toHaveAccessibleName('Choose a group');
+    const list = page.getByRole('menu', { name: 'Choose a group' });
+
+    // Hover with a mouse opens the list after a short rest, and moves no focus.
+    await button.hover();
+    await expect(list).toBeVisible();
+    await expect(list.getByRole('menuitem')).toHaveText([
+      'Add to Field tools',
+      'Add to Preconstruction',
+      'Ungrouped',
+    ]);
+    await expect(button).not.toBeFocused();
+    // It never covers the button.
+    const b = (await button.boundingBox())!;
+    const l = (await list.boundingBox())!;
+    expect(l.y >= b.y + b.height || l.y + l.height <= b.y).toBe(true);
+    // The pointer crosses into the list: it stays.
+    await list.getByRole('menuitem', { name: 'Ungrouped' }).hover();
+    await page.waitForTimeout(400);
+    await expect(list).toBeVisible();
+    await expectNoBlockingAxeOnHero(page);
+    // Escape closes it without a pointer move.
+    await page.keyboard.press('Escape');
+    await expect(list).toHaveCount(0);
+    await page.mouse.move(1, 1);
+
+    // The keyboard: the arrow opens it on its first item.
+    await arrow.focus();
+    await page.keyboard.press('Enter');
+    await expect(list.getByRole('menuitem', { name: 'Add to Field tools' })).toBeFocused();
+    await expectNoBlockingAxeOnHero(page);
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('stack-save-status')).toHaveText('Saved to Field tools.');
+    await expect(button).toBeFocused();
+    await expect(arrow).toHaveCount(0);
+
+    // "In my stack": the Group set ticks Field tools. Choosing another moves it.
+    await button.click();
+    const menu = page.getByRole('menu', { name: 'In my stack' });
+    const set = menu.getByRole('group', { name: 'Group' });
+    await expect(set.getByRole('menuitemradio')).toHaveText([
+      'Field tools',
+      'Preconstruction',
+      'Ungrouped',
+    ]);
+    await expect(set.getByRole('menuitemradio', { name: 'Field tools' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await expectNoBlockingAxeOnHero(page);
+    await set.getByRole('menuitemradio', { name: 'Preconstruction' }).click();
+    await expect(page.getByTestId('stack-save-status')).toHaveText('Moved to Preconstruction.');
+    const res = await page.request.get('/api/account/stack');
+    const body = (await res.json()) as { items: { group_id: string | null }[] };
+    expect(body.items).toHaveLength(1);
+  });
+
+  test('a quick click with groups still saves in no group', async ({ page }) => {
+    await stackWithGroups(page, ['Field tools']);
+    await page.goto(PRODUCT_PATH);
+    const button = page.getByTestId('stack-save-button');
+    await untilHydrated(button);
+    await expect(page.getByTestId('stack-save-choose-group')).toBeVisible();
+    await button.click();
+    await expect(page.getByTestId('stack-save-status')).toHaveText('Saved to your stack.');
+    const body = (await (await page.request.get('/api/account/stack')).json()) as {
+      items: { group_id: string | null }[];
+    };
+    expect(body.items.map((i) => i.group_id)).toEqual([null]);
+  });
+
+  // The arrow appears after the list loads. It must move nothing in the hero: the hero
+  // with groups lays out exactly as the hero without (CACHE_STRATEGY.md §6.1, CLS). Two
+  // writes in all, so the run stays under the 30-a-minute write limiter.
+  test('the arrow appearing moves nothing in the hero, at every width', async ({ page }) => {
+    test.setTimeout(240_000);
+    const widths = [320, 390, 480, 616, 640, 768, 1024, 1120, 1440];
+    const layout = async () => {
+      const out: Record<number, unknown> = {};
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(PRODUCT_PATH);
+        const button = page.getByTestId('stack-save-button');
+        await untilHydrated(button);
+        await expect(page.getByTestId('stack-save-status-row')).toBeVisible();
+        out[width] = await page.evaluate(() => {
+          const rect = (id: string) => {
+            const r = document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
+            return [r.x, r.y, r.height].map(Math.round);
+          };
+          return {
+            actions: rect('hero-band-actions'),
+            control: rect('stack-save-control'),
+            button: [rect('stack-save-button')[2]],
+            status: rect('stack-save-status-row'),
+            grid: rect('hero-band-grid'),
+          };
+        });
+      }
+      return out;
+    };
+    await stackWithGroups(page, []);
+    const without = await layout();
+    await stackWithGroups(page, ['Field tools']);
+    const withGroups = await layout();
+    await expect(page.getByTestId('stack-save-choose-group')).toBeVisible();
+    expect(withGroups).toEqual(without);
+
+    // The narrowest share of the row (176px at 616): "In my stack" stays one 44px line.
+    await page.setViewportSize({ width: 616, height: 900 });
+    await page.goto(PRODUCT_PATH);
+    const button = page.getByTestId('stack-save-button');
+    await untilHydrated(button);
+    await button.click();
+    await expect(button).toHaveText('In my stack');
+    expect((await button.boundingBox())!.height).toBe(44);
   });
 });
