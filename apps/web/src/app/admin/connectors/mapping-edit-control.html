@@ -1,19 +1,12 @@
-<!-- AECI-2125: the console language. A compact secondary opener, the field recipe,
-     and a primary "Save mapping": a saved mapping can be edited again, so it is not
-     a danger action. -->
-@if (!open()) {
-<button aecButton variant="secondary" compact (click)="openForm()">
-  <span i18n="@@admin.connectors.mapping.edit">Edit</span>
-  <span class="sr-only" i18n="@@admin.connectors.mapping.editFor">
-    mapping for {{ listing() }}</span
-  >
-</button>
-} @else {
+<!-- AECI-2125: the console language. The field recipe and a primary "Save mapping":
+     a saved mapping can be edited again, so it is not a danger action. AECI-2549: the
+     body of the host's dialog; the host renders the Edit opener. -->
 <form
   method="dialog"
   novalidate
-  class="mt-2 grid max-w-[32rem] gap-4 border-t border-(--border-default) pt-4"
+  class="grid gap-4"
   (aecSubmit)="submit()"
+  (keydown.escape)="onEscape($event)"
 >
   <aec-select
     i18n-label="@@admin.connectors.mapping.status.label"
@@ -108,13 +101,13 @@
       aecButton
       variant="ghost"
       [disabled]="pending()"
-      (click)="closeForm()"
+      (click)="cancel()"
       i18n="@@admin.connectors.mapping.cancel"
     >
       Cancel
     </button>
   </div>
+  @if (failedMessage()) {
+  <p class="text-t-14 font-semibold text-(--text-primary)" role="alert">{{ failedMessage() }}</p>
+  }
 </form>
-} @if (failedMessage()) {
-<p class="mt-2 text-t-14 font-semibold text-(--text-primary)" role="alert">{{ failedMessage() }}</p>
-}

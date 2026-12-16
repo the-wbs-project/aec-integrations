@@ -5,7 +5,9 @@
  * review in full, the reply, the vendor and author, the two warnings), which
  * buttons each status carries, the required reason on reject and remove, the
  * final confirm before a remove sends anything, the pessimistic decision calls
- * with their badge decrement, and the 409 reload.
+ * with their badge decrement, and the 409 reload. Since AECI-2549 Reject and
+ * Remove open the queue's one `AdminFormDialog`, which renders into the CDK
+ * overlay on `document.body`, so the form helpers take the dialog as root.
  * Harness mirrors `contest-queue.component.spec.ts`.
  */
 import { HttpErrorResponse } from '@angular/common/http';
@@ -105,10 +107,44 @@ async function setup(api: ApiMock, seed: number | null = 3, url = '/') {
 }
 
 async function flush(fixture: { detectChanges(): void; whenStable(): Promise<unknown> }) {
+  for (let i = 0; i < 3; i++) {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await settle();
+  }
   fixture.detectChanges();
-  await fixture.whenStable();
-  await settle();
-  fixture.detectChanges();
+}
+
+/** The queue's one decision dialog, in the CDK overlay (AECI-2549). */
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="reply-decision-dialog"]');
+
+/** Click a row's opener (focused first, as a pointer does) and return the dialog. */
+async function openDialog(
+  fixture: { detectChanges(): void; whenStable(): Promise<unknown> },
+  root: HTMLElement,
+  text: string,
+): Promise<HTMLElement> {
+  const opener = buttonByText(root, text);
+  opener.focus();
+  opener.click();
+  await flush(fixture);
+  return dialog()!;
+}
+
+/** BrnDialog closes after its 100ms close delay. */
+async function afterClose(fixture: {
+  detectChanges(): void;
+  whenStable(): Promise<unknown>;
+}): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 150));
+  await flush(fixture);
+}
+
+/** A decide call that waits until the test settles it. */
+function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
 }
 
 function buttonByText(root: HTMLElement, text: string): HTMLButtonElement {
@@ -140,7 +176,10 @@ function submitForm(root: HTMLElement): void {
 
 describe('ReviewResponseQueue', () => {
   beforeEach(() => TestBed.resetTestingModule());
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+  });
 
   it('loads the pending tab by default and renders a card in full', async () => {
     const { el, api } = await setup(makeApiMock([makeReply({ id: 'r1' })]));
@@ -271,64 +310,76 @@ describe('ReviewResponseQueue', () => {
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Reply approved');
   });
 
+  it('Reject opens the dialog on its title, naming the reply; the row holds no form (AECI-2549)', async () => {
+    const { fixture, el } = await setup(makeApiMock([makeReply({ id: 'r1' })]));
+    const d = await openDialog(fixture, el, 'Reject');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Reject this reply');
+    expect(document.activeElement).toBe(d.querySelector('h2'));
+    expect(d.textContent).toContain('Reply from Autodesk on');
+    expect(el.querySelector('form')).toBeNull();
+    expect(buttonByText(el, 'Reject').hasAttribute('aria-expanded')).toBe(false);
+  });
+
   it('requires a reason before it rejects, then sends the trimmed reason', async () => {
     const { fixture, el, api, store } = await setup(makeApiMock([makeReply({ id: 'r1' })]));
-    buttonByText(el, 'Reject').click();
-    fixture.detectChanges();
+    const d = await openDialog(fixture, el, 'Reject');
 
-    const textarea = el.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
-    const label = el.querySelector(`label[for="${textarea.id}"]`);
+    const textarea = d.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
+    const label = d.querySelector(`label[for="${textarea.id}"]`);
     expect(label?.textContent).toContain('(required)');
     expect(textarea.required).toBe(true);
 
-    submitForm(el);
+    submitForm(d);
     await flush(fixture);
     expect(api.decide).not.toHaveBeenCalled();
-    const error = el.querySelector('[role="alert"]');
+    const error = d.querySelector('[role="alert"]');
     expect(error?.textContent).toContain('Write a reason');
     expect(textarea.getAttribute('aria-invalid')).toBe('true');
     expect(textarea.getAttribute('aria-describedby')).toContain(error!.id);
 
-    typeReason(fixture, el, '  It names the reviewer.  ');
-    expect(el.querySelector('[role="alert"]')).toBeNull();
-    submitForm(el);
+    typeReason(fixture, d, '  It names the reviewer.  ');
+    expect(d.querySelector('[role="alert"]')).toBeNull();
+    submitForm(d);
     await flush(fixture);
     expect(api.decide).toHaveBeenCalledWith('r1', {
       decision: 'reject',
       reason: 'It names the reviewer.',
       expected_updated_at: '2026-09-01T00:00:00.000Z',
     });
-    expect(el.querySelector('[data-testid="reply-detail"]')).toBeNull();
     expect(store.pendingReviewResponses()).toBe(2);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+    expect(el.querySelector('[data-testid="reply-detail"]')).toBeNull();
+    expect(el.querySelector('[role="status"]')?.textContent).toContain('Reply rejected');
   });
 
   it('removes a published reply only after the final confirm, without touching the pending badge', async () => {
     const api = makeApiMock([makeReply({ id: 'r1', status: 'published' })]);
     const { fixture, el, store } = await setup(api);
-    buttonByText(el, 'Remove from the page').click();
-    fixture.detectChanges();
-    typeReason(fixture, el, '  A sales pitch.  ');
-    submitForm(el);
+    const d = await openDialog(fixture, el, 'Remove from the page');
+    expect(d.querySelector('h2')?.textContent?.trim()).toBe('Remove this reply from the page');
+    typeReason(fixture, d, '  A sales pitch.  ');
+    submitForm(d);
     await flush(fixture);
 
     // The first submit sends nothing. It shows the confirm and locks the reason.
     expect(api.decide).not.toHaveBeenCalled();
-    const confirm = el.querySelector('form:not([hidden]) [role="group"]') as HTMLElement;
+    const confirm = d.querySelector('form:not([hidden]) [role="group"]') as HTMLElement;
     expect(confirm).not.toBeNull();
     expect(confirm.getAttribute('role')).toBe('group');
-    const title = el.querySelector(`#${confirm.getAttribute('aria-labelledby')}`);
-    const body = el.querySelector(`#${confirm.getAttribute('aria-describedby')}`);
+    const title = d.querySelector(`#${confirm.getAttribute('aria-labelledby')}`);
+    const body = d.querySelector(`#${confirm.getAttribute('aria-describedby')}`);
     expect(title?.textContent).toContain('Remove this reply permanently?');
     expect(body?.textContent).toContain('Removal is final.');
     expect(body?.textContent).toContain('comes off the product page');
     expect(body?.textContent).toContain('Autodesk can never reply to this review again');
     expect(document.activeElement).toBe(confirm);
-    expect((el.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement).readOnly).toBe(
+    expect((d.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement).readOnly).toBe(
       true,
     );
-    expect(hasButton(el, 'Continue to removal')).toBe(false);
+    expect(hasButton(d, 'Continue to removal')).toBe(false);
 
-    buttonByText(el, 'Remove permanently').click();
+    buttonByText(d, 'Remove permanently').click();
     await flush(fixture);
     expect(api.decide).toHaveBeenCalledTimes(1);
     expect(api.decide).toHaveBeenCalledWith('r1', {
@@ -336,6 +387,8 @@ describe('ReviewResponseQueue', () => {
       reason: 'A sales pitch.',
       expected_updated_at: '2026-09-01T00:00:00.000Z',
     });
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(el.querySelector('[data-testid="reply-detail"]')).toBeNull();
     expect(store.pendingReviewResponses()).toBe(3);
     expect(el.querySelector('[role="status"]')?.textContent).toContain('Reply removed');
@@ -344,58 +397,52 @@ describe('ReviewResponseQueue', () => {
   it('asks for a reason before it shows the remove confirm', async () => {
     const api = makeApiMock([makeReply({ id: 'r1', status: 'published' })]);
     const { fixture, el } = await setup(api);
-    buttonByText(el, 'Remove from the page').click();
-    fixture.detectChanges();
-    submitForm(el);
+    const d = await openDialog(fixture, el, 'Remove from the page');
+    submitForm(d);
     await flush(fixture);
-    expect(el.querySelector('[role="alert"]')?.textContent).toContain('Write a reason');
-    expect(el.querySelector('form:not([hidden]) [role="group"]')).toBeNull();
+    expect(d.querySelector('[role="alert"]')?.textContent).toContain('Write a reason');
+    expect(d.querySelector('form:not([hidden]) [role="group"]')).toBeNull();
     expect(api.decide).not.toHaveBeenCalled();
   });
 
-  it('cancels the remove confirm without a call', async () => {
+  it('cancels the remove confirm without a call, and reopens at the reason step', async () => {
     const api = makeApiMock([makeReply({ id: 'r1', status: 'published' })]);
     const { fixture, el } = await setup(api);
-    buttonByText(el, 'Remove from the page').click();
-    fixture.detectChanges();
-    typeReason(fixture, el, 'A sales pitch.');
-    submitForm(el);
+    let d = await openDialog(fixture, el, 'Remove from the page');
+    typeReason(fixture, d, 'A sales pitch.');
+    submitForm(d);
     await flush(fixture);
-    buttonByText(el, 'Cancel').click();
-    await flush(fixture);
-    expect(el.querySelector('form:not([hidden])')).toBeNull();
-    // No confirm step is left anywhere in the row, open form or not.
-    const row = el.querySelector('[data-testid="reply-record"]') as HTMLElement;
-    expect(row.querySelector('[role="group"]')).toBeNull();
+    buttonByText(d, 'Cancel').click();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(api.decide).not.toHaveBeenCalled();
-    // Reopening starts at the reason step again, not at the confirm.
-    buttonByText(el, 'Remove from the page').click();
-    fixture.detectChanges();
-    expect(el.querySelector('form:not([hidden]) [role="group"]')).toBeNull();
-    expect(hasButton(el, 'Continue to removal')).toBe(true);
+    // Reopening starts at the reason step again, with an empty reason.
+    d = await openDialog(fixture, el, 'Remove from the page');
+    expect(d.querySelector('form:not([hidden]) [role="group"]')).toBeNull();
+    expect(hasButton(d, 'Continue to removal')).toBe(true);
+    expect((d.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
   });
 
   it('goes back from the remove confirm to an editable reason without a call', async () => {
     const api = makeApiMock([makeReply({ id: 'r1', status: 'published' })]);
     const { fixture, el } = await setup(api);
-    buttonByText(el, 'Remove from the page').click();
-    fixture.detectChanges();
-    typeReason(fixture, el, 'A sales pitch.');
-    submitForm(el);
+    const d = await openDialog(fixture, el, 'Remove from the page');
+    typeReason(fixture, d, 'A sales pitch.');
+    submitForm(d);
     await flush(fixture);
-    buttonByText(el, 'Edit the reason').click();
+    buttonByText(d, 'Edit the reason').click();
     await flush(fixture);
-    const textarea = el.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
-    expect(el.querySelector('form:not([hidden]) [role="group"]')).toBeNull();
+    const textarea = d.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
+    expect(d.querySelector('form:not([hidden]) [role="group"]')).toBeNull();
     expect(textarea.readOnly).toBe(false);
     expect(document.activeElement).toBe(textarea);
     expect(api.decide).not.toHaveBeenCalled();
 
-    typeReason(fixture, el, 'It is a sales pitch.');
-    submitForm(el);
+    typeReason(fixture, d, 'It is a sales pitch.');
+    submitForm(d);
     await flush(fixture);
     expect(api.decide).not.toHaveBeenCalled();
-    buttonByText(el, 'Remove permanently').click();
+    buttonByText(d, 'Remove permanently').click();
     await flush(fixture);
     expect(api.decide).toHaveBeenCalledTimes(1);
     expect(api.decide).toHaveBeenCalledWith('r1', {
@@ -407,12 +454,54 @@ describe('ReviewResponseQueue', () => {
 
   it('cancels the reason form without a call', async () => {
     const { fixture, el, api } = await setup(makeApiMock([makeReply({ id: 'r1' })]));
-    buttonByText(el, 'Reject').click();
-    fixture.detectChanges();
-    buttonByText(el, 'Cancel').click();
-    fixture.detectChanges();
-    expect(el.querySelector('form:not([hidden])')).toBeNull();
+    const d = await openDialog(fixture, el, 'Reject');
+    buttonByText(d, 'Cancel').click();
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
     expect(api.decide).not.toHaveBeenCalled();
+  });
+
+  it('cannot be closed while the decision runs (AECI-2549)', async () => {
+    const api = makeApiMock([makeReply({ id: 'r1' })]);
+    const pending = deferred<AdminReviewResponse>();
+    api.decide.mockReturnValueOnce(pending.promise);
+    const { fixture, el } = await setup(api);
+    const d = await openDialog(fixture, el, 'Reject');
+    typeReason(fixture, d, 'It names the reviewer.');
+    submitForm(d);
+    await flush(fixture);
+
+    expect(d.getAttribute('aria-busy')).toBe('true');
+    expect(d.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.disabled).toBe(true);
+    d.querySelector('textarea')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    buttonByText(d, 'Cancel').click();
+    await afterClose(fixture);
+    expect(dialog()).not.toBeNull();
+    expect(d.textContent).toContain('Saving…');
+
+    pending.resolve(makeReply({ id: 'r1', status: 'rejected' }));
+    await flush(fixture);
+    await afterClose(fixture);
+    expect(dialog()).toBeNull();
+  });
+
+  it('keeps the dialog open with a focused alert when the write fails (AECI-2549)', async () => {
+    const api = makeApiMock([makeReply({ id: 'r1' })]);
+    api.decide.mockRejectedValueOnce(apiError(500, 'INTERNAL'));
+    const { fixture, el, store } = await setup(api);
+    const d = await openDialog(fixture, el, 'Reject');
+    typeReason(fixture, d, 'It names the reviewer.');
+    submitForm(d);
+    await afterClose(fixture);
+
+    expect(dialog()).not.toBeNull();
+    const alert = d.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain('Nothing was changed');
+    expect(document.activeElement).toBe(alert);
+    expect(el.querySelector('[data-testid="reply-detail"]')).not.toBeNull();
+    expect(store.pendingReviewResponses()).toBe(3);
   });
 
   it('on 409 REVIEW_RESPONSE_WRONG_STATE says "Already changed" and reloads, without decrementing', async () => {
@@ -454,12 +543,12 @@ describe('ReviewResponseQueue', () => {
       perPage: 100,
       total: 1,
     });
-    buttonByText(el, 'Reject').click();
-    fixture.detectChanges();
-    typeReason(fixture, el, 'It names the reviewer.');
-    submitForm(el);
-    await flush(fixture);
+    const d = await openDialog(fixture, el, 'Reject');
+    typeReason(fixture, d, 'It names the reviewer.');
+    submitForm(d);
+    await afterClose(fixture);
 
+    expect(dialog()).toBeNull();
     expect(el.querySelector('[role="status"]')?.textContent).toContain(
       'The vendor changed this reply. Read the new version before deciding.',
     );
@@ -534,17 +623,25 @@ describe('ReviewResponseQueue', () => {
       expect(document.activeElement).toBe(alert);
     });
 
-    it('opening Reject focuses the reason; Escape closes it and returns focus to Reject', async () => {
+    it('moves focus to the next row after a dialog decision', async () => {
+      const { fixture, el } = await setup(
+        makeApiMock([makeReply({ id: 'r1' }), makeReply({ id: 'r2' })]),
+      );
+      const d = await openDialog(fixture, detail(el, 'r1'), 'Reject');
+      typeReason(fixture, d, 'It names the reviewer.');
+      submitForm(d);
+      await afterClose(fixture);
+      expect(document.activeElement).toBe(disclosure(el, 'r2'));
+    });
+
+    it('Escape in the reason form closes the dialog and returns focus to Reject', async () => {
       const { fixture, el, api } = await setup(makeApiMock([makeReply({ id: 'r1' })]));
-      buttonByText(detail(el, 'r1'), 'Reject').click();
-      await flush(fixture);
-      const textarea = detail(el, 'r1').querySelector(
-        'form:not([hidden]) textarea',
-      ) as HTMLTextAreaElement;
-      expect(document.activeElement).toBe(textarea);
+      const d = await openDialog(fixture, detail(el, 'r1'), 'Reject');
+      const textarea = d.querySelector('form:not([hidden]) textarea') as HTMLTextAreaElement;
+      textarea.focus();
       textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await flush(fixture);
-      expect(detail(el, 'r1').querySelector('form:not([hidden])')).toBeNull();
+      await afterClose(fixture);
+      expect(dialog()).toBeNull();
       expect(document.activeElement).toBe(buttonByText(detail(el, 'r1'), 'Reject'));
       expect(api.decide).not.toHaveBeenCalled();
     });
@@ -553,17 +650,14 @@ describe('ReviewResponseQueue', () => {
       const { fixture, el } = await setup(
         makeApiMock([makeReply({ id: 'r1', status: 'published' })]),
       );
-      buttonByText(detail(el, 'r1'), 'Remove from the page').click();
+      const d = await openDialog(fixture, detail(el, 'r1'), 'Remove from the page');
+      typeReason(fixture, d, 'A sales pitch.');
+      submitForm(d);
       await flush(fixture);
-      typeReason(fixture, detail(el, 'r1'), 'A sales pitch.');
-      submitForm(detail(el, 'r1'));
-      await flush(fixture);
-      const confirm = detail(el, 'r1').querySelector(
-        'form:not([hidden]) [role="group"]',
-      ) as HTMLElement;
+      const confirm = d.querySelector('form:not([hidden]) [role="group"]') as HTMLElement;
       confirm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await flush(fixture);
-      expect(detail(el, 'r1').querySelector('form:not([hidden])')).toBeNull();
+      await afterClose(fixture);
+      expect(dialog()).toBeNull();
       expect(document.activeElement).toBe(buttonByText(detail(el, 'r1'), 'Remove from the page'));
     });
   });

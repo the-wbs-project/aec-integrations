@@ -335,8 +335,8 @@
                 <!-- Decisions, from the shared state machine -->
                 <div class="grid min-w-0 content-start gap-4">
                   @if (decisionsFor(u).length > 0) {
-                  <!-- AECI-2104: Reject and Remove are the shared danger form. Each opens
-                       under its opener. The help line describes Approve or Remove. -->
+                  <!-- AECI-2549: Reject and Remove open the queue's one dialog below.
+                       The help line describes Approve or Remove. -->
                   <p [id]="'update-' + u.id + '-help'" [class]="helpClass">
                     @if (canApprove(u)) {
                     <span i18n="@@admin.reviewUpdates.approve.help"
@@ -366,48 +366,37 @@
                       [disabled]="pendingActionId() === u.id"
                       [attr.aria-describedby]="'update-' + u.id + '-help' + (wontRender(u) ? ' update-' + u.id + '-warning' : '')"
                     >
-                      @if (pendingActionId() === u.id && formOpenId() !== u.id) {
+                      @if (busyWith(u.id, 'approve')) {
                       <span i18n="@@admin.reviewUpdates.approving">Approving…</span>
                       } @else {
                       <span i18n="@@admin.reviewUpdates.approve">Approve</span>
                       }
                     </button>
                     } @if (canReject(u)) {
-                    <aec-admin-danger-action
-                      class="min-w-0 flex-1"
-                      [openerLabel]="copy.reject"
-                      [confirmLabel]="copy.rejectConfirm"
-                      [busyLabel]="copy.saving"
-                      [reasonLabel]="copy.rejectLabel"
-                      [reasonHelp]="copy.reasonHelp"
-                      [reasonRequired]="copy.missing"
-                      [maxLength]="reasonMax"
-                      [cancelLabel]="copy.cancel"
-                      [openerDisabled]="pendingActionId() === u.id && formOpenId() !== u.id"
-                      [busy]="busyWith(u.id, 'reject')"
-                      [open]="formOpenId() === u.id && formMode() === 'reject'"
-                      (openChange)="onFormOpen(u.id, 'reject', $event)"
-                      (confirmed)="decide(u.id, 'reject', $event)"
-                    />
+                    <button
+                      aecButton
+                      variant="secondary"
+                      compact
+                      type="button"
+                      [id]="'update-' + u.id + '-reject'"
+                      [disabled]="pendingActionId() === u.id"
+                      (click)="openForm(u.id, 'reject')"
+                    >
+                      {{ copy.reject }}
+                    </button>
                     } @if (canRemove(u)) {
-                    <aec-admin-danger-action
-                      class="min-w-0 flex-1"
-                      [openerLabel]="copy.remove"
-                      [confirmLabel]="copy.removeConfirm"
-                      [busyLabel]="copy.removing"
-                      [reasonLabel]="copy.removeLabel"
-                      [reasonHelp]="copy.reasonHelp"
-                      [reasonRequired]="copy.missing"
-                      [maxLength]="reasonMax"
-                      [confirmStep]="removeStep"
-                      [cancelLabel]="copy.cancel"
-                      [openerDescribedBy]="'update-' + u.id + '-help'"
-                      [openerDisabled]="pendingActionId() === u.id && formOpenId() !== u.id"
-                      [busy]="busyWith(u.id, 'remove')"
-                      [open]="formOpenId() === u.id && formMode() === 'remove'"
-                      (openChange)="onFormOpen(u.id, 'remove', $event)"
-                      (confirmed)="decide(u.id, 'remove', $event)"
-                    />
+                    <button
+                      aecButton
+                      variant="secondary"
+                      compact
+                      type="button"
+                      [id]="'update-' + u.id + '-remove'"
+                      [attr.aria-describedby]="'update-' + u.id + '-help'"
+                      [disabled]="pendingActionId() === u.id"
+                      (click)="openForm(u.id, 'remove')"
+                    >
+                      {{ copy.remove }}
+                    </button>
                     }
                   </div>
                   } @if (failedActionId() === u.id) {
@@ -430,4 +419,54 @@
     </table>
   </div>
   }
+
+  <!-- AECI-2549: the queue's one decision dialog, outside the rows, so the decided
+       row's removal or a reload cannot destroy it mid-write. -->
+  <aec-admin-form-dialog
+    #dlg
+    [dialogTitle]="dialogTitle()"
+    [subtitle]="dialogRow() ? rowLabel(dialogRow()!) : null"
+    [busy]="dialogBusy()"
+    testId="review-update-decision-dialog"
+    (closed)="onDialogClosed($event)"
+  >
+    <ng-template aecAdminDialogBody>
+      @if (dialogRow(); as u) { @if (dialogMode() === 'reject') {
+      <aec-admin-danger-action
+        embedded
+        [open]="true"
+        [openerLabel]="copy.reject"
+        [confirmLabel]="copy.rejectConfirm"
+        [busyLabel]="copy.saving"
+        [reasonLabel]="copy.rejectLabel"
+        [reasonHelp]="copy.reasonHelp"
+        [reasonRequired]="copy.missing"
+        [maxLength]="reasonMax"
+        [cancelLabel]="copy.cancel"
+        [error]="formError()"
+        [busy]="busyWith(u.id, 'reject')"
+        (confirmed)="decide('reject', $event)"
+        (cancelled)="dlg.close()"
+      />
+      } @else if (dialogMode() === 'remove') {
+      <aec-admin-danger-action
+        embedded
+        [open]="true"
+        [openerLabel]="copy.remove"
+        [confirmLabel]="copy.removeConfirm"
+        [busyLabel]="copy.removing"
+        [reasonLabel]="copy.removeLabel"
+        [reasonHelp]="copy.reasonHelp"
+        [reasonRequired]="copy.missing"
+        [maxLength]="reasonMax"
+        [confirmStep]="removeStep"
+        [cancelLabel]="copy.cancel"
+        [error]="formError()"
+        [busy]="busyWith(u.id, 'remove')"
+        (confirmed)="decide('remove', $event)"
+        (cancelled)="dlg.close()"
+      />
+      } }
+    </ng-template>
+  </aec-admin-form-dialog>
 </section>

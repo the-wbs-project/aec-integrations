@@ -132,17 +132,27 @@ test.describe('/admin/review-updates — approve as an admin (AECI-1613)', () =>
     await approvedRecord.getByRole('button', { name: /^Update to a review of / }).click();
     const approved = approvedRecord.locator('[data-testid="review-update-card"]');
     await expect(approved).toBeVisible();
-    await approved.getByRole('button', { name: 'Remove from the page' }).click();
-    await approved.getByRole('textbox').fill('Checking the confirm step.');
-    await approved.getByRole('button', { name: 'Continue to removal' }).click();
-    const confirm = approved.getByRole('group', { name: 'Remove this update permanently?' });
+    // AECI-2549: Remove opens the queue's dialog on its title.
+    const opener = approved.getByRole('button', { name: 'Remove from the page' });
+    await opener.click();
+    const dialog = page.getByTestId('review-update-decision-dialog');
+    await expect(
+      dialog.getByRole('heading', { name: 'Remove this update from the page' }),
+    ).toBeFocused();
+    await dialog.getByRole('textbox').fill('Checking the confirm step.');
+    await dialog.getByRole('button', { name: 'Continue to removal' }).click();
+    const confirm = dialog.getByRole('group', { name: 'Remove this update permanently?' });
     await expect(confirm).toBeFocused();
     await expect(confirm).toContainText('Removal is final.');
-    const confirmAxe = await new AxeBuilder({ page }).include('main').analyze();
+    const confirmAxe = await new AxeBuilder({ page })
+      .include('[data-testid="review-update-decision-dialog"]')
+      .analyze();
     expect(
       confirmAxe.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious'),
     ).toEqual([]);
     await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
     await expect(approved).toBeVisible();
   });
 });

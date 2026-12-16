@@ -125,7 +125,7 @@ Delete the opt-out only if the person asks for it. Tell them they may then be em
 To erase for an address:
 
 1. Open any company on `/admin/vendors/:id`, to the Claim offers section.
-2. Under "Delete an address's invitation data", enter the address and confirm.
+2. Press "Delete an address's invitation data". In the dialog, enter the address and confirm.
 3. Copy the counts it shows onto the ticket. The audit row holds the counts and not the address.
 
 The steps, with the reasons, are in `docs/runbooks/claim-offers.md` "Erase a person's invitation data".

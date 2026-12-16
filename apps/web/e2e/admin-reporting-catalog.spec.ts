@@ -184,7 +184,7 @@ test.describe('reporting and catalog pages — console recipe as an admin (AECI-
         await expect(
           page.locator('nav[aria-label="Admin sections"] button[aria-expanded="true"]'),
         ).toHaveCount(0);
-        // The named inline forms (Managed by, mapping edit) and the re-index Done dialog.
+        // The Managed by inline form, then the mapping edit and re-index Done dialogs.
         await openA3aForms(page, path);
 
         const results = await new AxeBuilder({ page })

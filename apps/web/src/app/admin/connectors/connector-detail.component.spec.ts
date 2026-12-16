@@ -22,7 +22,7 @@
  *     claimed triage was outstanding where there is none — and it would have done
  *     so with a green build, because nothing here is an exhaustive switch.
  */
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, type Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +35,7 @@ import type {
 
 import { AdminConnectorsApi } from './admin-connectors-api';
 import { ConnectorDetail } from './connector-detail';
+import { MappingEditApi } from './mapping-edit-api';
 
 const CATALOG = 'cat-mindcloud';
 const PRODUCT = {
@@ -144,10 +145,11 @@ function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve));
 }
 
-async function setup(api: ApiMock) {
+async function setup(api: ApiMock, extra: Provider[] = []) {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     providers: [
+      ...extra,
       provideZonelessChangeDetection(),
       provideRouter([]),
       { provide: AdminConnectorsApi, useValue: api },
@@ -480,9 +482,87 @@ describe('ConnectorDetail', () => {
         })),
       });
 
-    it('renders an edit control per mapping on a vendor-managed catalogue', async () => {
+    it('renders an Edit opener per mapping on a vendor-managed catalogue', async () => {
       const { el } = await setup(withMapping('vendor'));
-      expect(el.querySelectorAll('aec-mapping-edit-control')).toHaveLength(1);
+      const edit = el.querySelector<HTMLButtonElement>('#map-map-1-edit');
+      expect(edit?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Edit mapping for Procore');
+      // AECI-2549: the form is the page's dialog, never inline under the row.
+      expect(el.querySelector('aec-mapping-edit-control')).toBeNull();
+    });
+
+    describe('the mapping dialog (AECI-2549)', () => {
+      const dialog = () =>
+        document.querySelector<HTMLElement>('[data-testid="mapping-edit-dialog"]');
+      const flush = async (fixture: { detectChanges(): void }) => {
+        for (let i = 0; i < 3; i++) {
+          fixture.detectChanges();
+          await new Promise((resolve) => setTimeout(resolve));
+        }
+      };
+      /** BrnDialog closes after its 100ms close delay. */
+      const afterClose = async (fixture: { detectChanges(): void }) => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await flush(fixture);
+      };
+      const byText = (root: HTMLElement, text: string) =>
+        [...root.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!;
+
+      afterEach(() => {
+        document.querySelectorAll('.cdk-overlay-container').forEach((n) => (n.innerHTML = ''));
+      });
+
+      async function open(api: ReturnType<typeof withMapping>, extra: Provider[] = []) {
+        const ctx = await setup(api, extra);
+        const edit = ctx.el.querySelector<HTMLButtonElement>('#map-map-1-edit')!;
+        edit.focus();
+        edit.click();
+        await flush(ctx.fixture);
+        return { ...ctx, edit, d: dialog()! };
+      }
+
+      it('opens on its title, names the listing, and Cancel returns focus to Edit', async () => {
+        const { fixture, edit, d } = await open(withMapping('vendor'));
+        expect(d.querySelector('h2')?.textContent?.trim()).toBe('Edit mapping');
+        expect(document.activeElement).toBe(d.querySelector('h2'));
+        expect(d.textContent).toContain('Procore');
+        expect(d.querySelector('aec-mapping-edit-control form')).not.toBeNull();
+        byText(d, 'Cancel').click();
+        await afterClose(fixture);
+        expect(dialog()).toBeNull();
+        expect(document.activeElement).toBe(edit);
+      });
+
+      it('stays open while saving, then closes, swaps the row and announces', async () => {
+        const api = withMapping('vendor');
+        let resolve!: (value: unknown) => void;
+        const updateMapping = vi.fn(() => new Promise((r) => (resolve = r)));
+        const { el, fixture, d } = await open(api, [
+          {
+            provide: MappingEditApi,
+            useValue: { updateMapping, searchProducts: vi.fn(async () => ({ data: [] })) },
+          },
+        ]);
+        d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+        await flush(fixture);
+        expect(d.getAttribute('aria-busy')).toBe('true');
+        d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await afterClose(fixture);
+        expect(dialog()).not.toBeNull();
+
+        resolve({
+          catalog_id: 'c',
+          stub_id: makeStub().id,
+          mapping: { ...mapped, status: 'ruled_out', decided_by: 'aeci-operator' },
+          changed: true,
+        });
+        await flush(fixture);
+        await afterClose(fixture);
+        expect(dialog()).toBeNull();
+        expect(el.querySelector('tbody li [data-tone]')?.textContent?.trim()).not.toBe('Matched');
+        expect(el.querySelector('[role="status"]')?.textContent).toContain(
+          'Mapping for Procore saved.',
+        );
+      });
     });
 
     it('shows the mapping status as a console chip in its ruled tone (AECI-2125)', async () => {
