@@ -2332,6 +2332,14 @@ subquery in the read's own batch statement, so it adds no round trip. `null` for
 is not listed, has no vendor on record, or whose company is hidden. Optional, so a page reading an
 older API shows no vendor line. The download does not carry it.
 
+`logo_url` follows the public list card's logo rule (AECI-2510): it is the stored logo only while
+the product is claimed, the claimed test every public product link uses (`claimedProductExtra`,
+then `toProductLink`). An unclaimed product, a product whose claim ended and a product whose logo
+was removed all read `null`, as does a product that is not listed. The read never sends a logo the
+public card would hide. The match lists (`GET /api/account/stack/matches`) carry no logo. The add
+box and the filtered browse read `ProductListItem`, which applies the same rule. The download does
+not carry a logo.
+
 | Route | Body | Success | Notes |
 | --- | --- | --- | --- |
 | `GET /api/account/stack` | none | 200 `MyStackResponse` | A read. |

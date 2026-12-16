@@ -162,9 +162,9 @@ export type StackExportFormat = z.infer<typeof StackExportFormatSchema>;
  * it as "No longer listed", gives it no link (`slug` and `logo_url` are `null`), and it
  * counts toward no match or total (§3).
  *
- * `logo_url` (AECI-2510) is set only while the product is claimed and listed, as on every
- * public row read (ADR 0059 floor 3). An unclaimed product gets `null`, so the page
- * draws its initial tile.
+ * `logo_url` (AECI-2510) follows the public list card's rule: the stored logo only while
+ * the product is claimed and listed, as on every public row read (ADR 0059 floor 3), else
+ * `null`, so the page draws its initial tile. The page may show it as sent.
  *
  * `vendor_name` (AECI-2501) is the company name of the product's primary vendor, picked
  * as the product list card picks it (`is_primary` first). `null` for an unlisted
