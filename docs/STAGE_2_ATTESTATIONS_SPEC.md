@@ -2916,6 +2916,7 @@ What the builder puts in the batch, each write with its own audit row
 | each LIVE owned evidenced pair (`connector_evidenced_pairs`, AECI-1089) | `claimed_at` → NULL | `integration.updated` on entity type `connector_evidenced_pair`, `metadata.connectorPowered = true`, `metadata.anchor = 'evidenced_pair'`, `reason = 'owner-seat-revoked'` |
 | the same pair | `maintained_by` → `'aeci'`, only when no live vendor attestation survives on a claim anchored on it (§13.4) | as above, `reason = 'maintenance-marker'`, `cause = 'owner-seat-revoked'` |
 | each open contest routed to this owner | `routed_to` → `'aeci'`, for good (unstamped) | `integration.contest.rerouted`, plus an `open → open` transition |
+| each open Sync Service data flow report routed to this owner (AECI-2558) | `routed_to` → `'aeci'`, for good; `owner_vendor_id` kept | `integration.pair_contest.rerouted`, `metadata.reason = 'records-returned-to-aeci'`, plus an `open → open` transition (`STAGE_2_VENDOR_PORTAL_SPEC.md` §11e.4) |
 
 The rules behind the table:
 

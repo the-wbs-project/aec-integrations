@@ -44,7 +44,9 @@ import {
   type PairContestKind,
   type PairFlowDirection,
 } from '@aeci/shared';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import type { AuditLogEntry } from '@aeci/shared/audit-log';
+import type { WorkflowTransitionEntry } from '@aeci/shared/workflow-transition';
+import { and, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
 
 import type { Db } from '../db/client';
 import {
@@ -268,6 +270,159 @@ export function pairWorkflowStepStmts(
       metadata: entry.metadata,
     }),
   ];
+}
+
+// ─── When a pair's ownership ends (AECI-2558) ────────────────────────────────
+
+/** `audit_log.action` of a report moved from its former owner to AECi (AECI-2558). */
+export const PAIR_CONTEST_REROUTED_ACTION = 'integration.pair_contest.rerouted';
+
+/** The open reports on one row that still wait on its owner. */
+export async function openOwnerPairReportsOn(
+  db: Db,
+  anchor: { kind: 'integration' | 'evidenced_pair'; id: string },
+): Promise<PairContestRow[]> {
+  const t = syncServicePairContests;
+  return db
+    .select()
+    .from(t)
+    .where(
+      and(
+        anchor.kind === 'evidenced_pair'
+          ? eq(t.evidencedPairId, anchor.id)
+          : eq(t.integrationId, anchor.id),
+        eq(t.routedTo, 'owner'),
+        eq(t.status, 'open'),
+      ),
+    );
+}
+
+/** The open reports that wait on one vendor as owner, on any row. */
+export async function openOwnerPairReportsFor(db: Db, vendorId: string): Promise<PairContestRow[]> {
+  const t = syncServicePairContests;
+  return db
+    .select()
+    .from(t)
+    .where(and(eq(t.ownerVendorId, vendorId), eq(t.routedTo, 'owner'), eq(t.status, 'open')));
+}
+
+/**
+ * Move open owner-routed reports to AECi's queue when the pair's ownership ends
+ * (AECI-2558, ruled 2026-12-16 on AECI-2514: a former owner may not decide). Per
+ * report: a guarded UPDATE, an `open → open` transition on its workflow (the state
+ * holds, the decider changes) and an `integration.pair_contest.rerouted` audit row.
+ * The caller puts all three in the batch that ends the ownership, and stamps the audit
+ * rows with the former owner (`sealed()` in `vendor-handback.ts`, the stamp in
+ * `admin-contests.ts` and `admin-integration-owner.ts`).
+ *
+ * `owner_vendor_id` stays as it was: it records who the report first waited on. The
+ * report leaves that vendor's "received" list, because the list reads
+ * `routed_to = 'owner'`. Nothing is sent to anyone: the field contests' re-route
+ * (`rerouteToAeciStatements`) tells nobody either. `updated_at` moves, so the
+ * submitter's list sees it.
+ */
+export function reroutePairReportsToAeciStatements(
+  db: Db,
+  reports: readonly PairContestRow[],
+  actor: { actorId: string | null; actorType: AuditLogEntry['actorType'] },
+  now: string,
+  move: {
+    source: string;
+    reason: string;
+    transitionReason: string;
+    extra?: Record<string, unknown>;
+  },
+): { stmts: BatchStmt[]; audits: AuditLogEntry[]; transitions: WorkflowTransitionEntry[] } {
+  const stmts: BatchStmt[] = [];
+  const audits: AuditLogEntry[] = [];
+  const transitions: WorkflowTransitionEntry[] = [];
+  const t = syncServicePairContests;
+  for (const report of reports) {
+    const metadata = {
+      source: move.source,
+      reportId: report.id,
+      ...(report.evidencedPairId
+        ? { evidencedPairId: report.evidencedPairId }
+        : { integrationId: report.integrationId }),
+      reason: move.reason,
+      ...move.extra,
+    };
+    stmts.push(
+      db
+        .update(t)
+        .set({ routedTo: 'aeci', updatedAt: now })
+        .where(and(eq(t.id, report.id), eq(t.status, 'open'), eq(t.routedTo, 'owner'))),
+    );
+    // AECI-1913's rule: an instance the retention prune deleted is re-created.
+    const instance = pairContestWorkflowStmts(db, report, 'report', now);
+    const transition: WorkflowTransitionEntry = {
+      workflowId: instance.workflowId,
+      fromState: 'open',
+      toState: 'open',
+      actorId: actor.actorId,
+      reason: move.transitionReason,
+      metadata,
+    };
+    stmts.push(...instance.stmts, workflowTransitionInsert(db, transition));
+    transitions.push(transition);
+    audits.push({
+      ...actor,
+      action: PAIR_CONTEST_REROUTED_ACTION,
+      entityType: PAIR_CONTEST_ENTITY_TYPE,
+      entityId: report.id,
+      beforeState: { routed_to: 'owner', owner_vendor_id: report.ownerVendorId },
+      afterState: { routed_to: 'aeci', owner_vendor_id: report.ownerVendorId },
+      metadata,
+    });
+  }
+  return { stmts, audits, transitions };
+}
+
+/**
+ * True while `vendorId` still owns the report's row and holds its claim: the owner
+ * that may decide an owner-routed data flow report (AECI-2558). Put in the decision's
+ * guarded UPDATE, so an ownership that ends between the handler's read and its batch
+ * matches nothing, and the report sentinel aborts the batch.
+ */
+export function reportOwnerStillHoldsSql(
+  row: Pick<PairContestRow, 'integrationId' | 'evidencedPairId'>,
+  vendorId: string,
+): SQL {
+  if (row.evidencedPairId) {
+    const p = connectorEvidencedPairs;
+    return sql`EXISTS (SELECT 1 FROM ${p} WHERE ${p.id} = ${row.evidencedPairId} AND ${p.builtByVendorId} = ${vendorId} AND ${p.claimedAt} IS NOT NULL)`;
+  }
+  const i = integrations;
+  return sql`EXISTS (SELECT 1 FROM ${i} WHERE ${i.id} = ${row.integrationId} AND ${i.builtByVendorId} = ${vendorId} AND ${i.claimedAt} IS NOT NULL)`;
+}
+
+/** The handler-time read of {@link reportOwnerStillHoldsSql}. */
+export async function reportOwnerStillHolds(
+  db: Db,
+  row: Pick<PairContestRow, 'integrationId' | 'evidencedPairId'>,
+  vendorId: string,
+): Promise<boolean> {
+  if (row.evidencedPairId) {
+    const p = connectorEvidencedPairs;
+    const [hit] = await db
+      .select({ id: p.id })
+      .from(p)
+      .where(
+        and(eq(p.id, row.evidencedPairId), eq(p.builtByVendorId, vendorId), isNotNull(p.claimedAt)),
+      )
+      .limit(1);
+    return hit !== undefined;
+  }
+  if (!row.integrationId) return false;
+  const i = integrations;
+  const [hit] = await db
+    .select({ id: i.id })
+    .from(i)
+    .where(
+      and(eq(i.id, row.integrationId), eq(i.builtByVendorId, vendorId), isNotNull(i.claimedAt)),
+    )
+    .limit(1);
+  return hit !== undefined;
 }
 
 // ─── Protest evidence, reply and cooldown (AECI-2110, §11b.12 applied) ──────
