@@ -59,13 +59,28 @@ const row = (over: Partial<OutboundClickRow> = {}): OutboundClickRow => ({
 });
 
 const write = (day: string, rows: OutboundClickRow[], pulledAt = PULLED_AT) =>
-  writeOutboundClickDay(t.db, { day, rows, unattributed: 0, source: 'daily', pulledAt });
+  writeOutboundClickDay(t.db, {
+    day,
+    rows,
+    unattributed: 0,
+    truncated: false,
+    source: 'daily',
+    pulledAt,
+  });
 
-/** `n` distinct rows: the purposes times a run of owners never in the catalog. */
-function manyRows(n: number): OutboundClickRow[] {
-  return Array.from({ length: n }, (_, i) =>
-    row({ owner_vendor_id: `d0000000-0000-4000-8000-${String(i).padStart(12, '0')}` }),
-  );
+const ownerId = (i: number) => `d0000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+
+/** `n` distinct rows, one per owner. The owners are put in the catalog so every row resolves. */
+async function manyRows(n: number): Promise<OutboundClickRow[]> {
+  const owners = Array.from({ length: n }, (_, i) => ({
+    id: ownerId(i),
+    slug: `owner-${i}`,
+    companyName: `Owner ${i}`,
+  }));
+  for (let i = 0; i < owners.length; i += 7) {
+    await t.db.insert(vendors).values(owners.slice(i, i + 7)).onConflictDoNothing();
+  }
+  return owners.map((o) => row({ owner_vendor_id: o.id }));
 }
 
 const count = async (table: typeof outboundClickDaily | typeof outboundClickPulls) =>
@@ -73,7 +88,7 @@ const count = async (table: typeof outboundClickDaily | typeof outboundClickPull
 
 describe('writeOutboundClickDay: the ledger invariant', () => {
   it('splits a big day into batches with the ledger row last', async () => {
-    const result = await write('2026-12-15', manyRows(400));
+    const result = await write('2026-12-15', await manyRows(400));
     // 2 prune + 2 day deletes + ceil(400 / 7) inserts + 1 ledger = 63 statements.
     expect(result).toMatchObject({ rows: 400, clicks: 400, statements: 63, batches: 2 });
     expect(await count(outboundClickDaily)).toBe(400);
@@ -90,7 +105,8 @@ describe('writeOutboundClickDay: the ledger invariant', () => {
       return real(stmts);
     }) as unknown as typeof t.db.batch);
 
-    await expect(write('2026-12-15', manyRows(400))).rejects.toThrow('D1 went away');
+    const big = await manyRows(400);
+    await expect(write('2026-12-15', big)).rejects.toThrow('D1 went away');
     // The first batch committed: the old rows and the old ledger row are gone, some new
     // rows are in. With no ledger row the reader treats the day as unavailable.
     expect(await ledger()).toEqual([]);
@@ -135,6 +151,43 @@ describe('writeOutboundClickDay: the ledger invariant', () => {
     expect((await ledger()).map((l) => l.day)).toEqual(['2024-12-16', '2026-12-15']);
     const days = (await t.db.select().from(outboundClickDaily)).map((r) => r.day).sort();
     expect(days).toEqual(['2024-12-16', '2026-12-15']);
+  });
+
+  it('drops a row naming an id the catalog does not hold, and counts its clicks as unresolved', async () => {
+    const ghost = 'e0000000-0000-4000-8000-000000000009';
+    const result = await write('2026-12-15', [
+      row({ clicks: 3 }),
+      row({ source_entity_id: ghost, clicks: 50 }), // forged product page
+      row({ owner_vendor_id: ghost, clicks: 40 }), // forged owner
+      row({ source_entity_type: 'vendor', source_entity_id: ghost, clicks: 30 }),
+      row({ source_entity_type: 'pair', source_entity_id: `${P1}:${ghost}`, clicks: 20 }),
+      row({ link_purpose: 'docs', owner_vendor_id: null, clicks: 2 }), // no owner: kept
+    ]);
+    expect(result).toMatchObject({ rows: 2, clicks: 5, unresolved: 140, truncated: false });
+    expect(await count(outboundClickDaily)).toBe(2);
+    expect(await ledger()).toMatchObject([
+      { day: '2026-12-15', rows: 2, clicks: 5, unresolved: 140, truncated: false },
+    ]);
+  });
+
+  it('records a truncated day on the ledger and the read coverage', async () => {
+    const result = await writeOutboundClickDay(t.db, {
+      day: '2026-12-15',
+      rows: [row()],
+      unattributed: 900,
+      truncated: true,
+      source: 'daily',
+      pulledAt: PULLED_AT,
+    });
+    expect(result.truncated).toBe(true);
+    expect(await ledger()).toMatchObject([{ truncated: true, unattributed: 900 }]);
+    const { coverage } = await readOutboundClicks(
+      t.db,
+      { vendorId: V, productIds: [P1] },
+      '2026-12-14',
+      '2026-12-15',
+    );
+    expect([...coverage.truncated]).toEqual(['2026-12-15']);
   });
 
   it('keeps the row and its raw key when the catalog row is deleted (SET NULL)', async () => {
@@ -187,11 +240,21 @@ describe('readOutboundClickLedgerState and the data-quality checks', () => {
     ]);
   });
 
-  it('is stale only past the allowance, and when nothing was ever stored', async () => {
+  it('skips a stored day that is not a real calendar day, and one in the future', async () => {
+    await ledgerDays('2026-11-31', '2026-11-99', '2026-02-30', '2026-12-14', '2027-01-01');
+    expect(await readOutboundClickLedgerState(t.db, '2026-12-16')).toEqual({
+      newest: '2026-12-14',
+      oldest: '2026-12-14',
+      missing: [],
+    });
+  });
+
+  it('is stale only past the allowance, and an empty ledger is a note, not a finding', async () => {
     expect(OUTBOUND_CLICKS_STALE_DAYS).toBe(2);
-    expect((await checkOutboundClicksStale(t.db, NOW, true)).lines).toEqual([
-      expect.stringContaining('No outbound click day has been stored'),
-    ]);
+    expect(await checkOutboundClicksStale(t.db, NOW, true)).toEqual({
+      lines: [],
+      note: 'No day stored yet',
+    });
     await ledgerDays('2026-12-14');
     expect((await checkOutboundClicksStale(t.db, NOW, true)).lines).toEqual([]);
     const later = new Date('2026-12-17T04:00:00.000Z');

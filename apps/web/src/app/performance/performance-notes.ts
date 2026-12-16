@@ -93,6 +93,10 @@ export function performanceNoteText(
       const days = num(p, 'days');
       return $localize`:@@performance.note.clicksPartial:Outbound clicks are collected from ${date}:DATE:, so the click figures cover ${collected}:COLLECTED: of the ${days}:DAYS: days in this period. Days without them are missing, not zero.`;
     }
+    case 'outbound_clicks_truncated': {
+      const days = num(p, 'days');
+      return $localize`:@@performance.note.clicksTruncated:On ${days}:DAYS: days of this period we kept only the largest click groups, so click figures on those days are a floor.`;
+    }
     case 'referrer_source_is_unverified':
       return $localize`:@@performance.note.referrer:A visitor's browser reports where it came from. We cannot check that report, so a source shown here is the one the browser claimed.`;
     case 'partial_failure':

@@ -1250,9 +1250,8 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
       if (!keys.has(key)) keys.set(key, { a: v.a, b: v.b, via: null, edge: false });
     }
   }
-  for (const [key, v] of inp.clicks.fold.pairBuckets) {
-    if (!keys.has(key)) keys.set(key, { a: v.a, b: v.b, via: null, edge: false });
-  }
+  // Clicks add to a row the rules above create. They never create one: a click is
+  // browser-reported and its ids are client-set (§3.8).
   const inScope = new Set(scope.scopeIds);
   const rows: PerformancePairRow[] = [];
   for (const [key, k] of keys) {
@@ -1260,8 +1259,6 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
     if (!inScope.has(k.a) && !inScope.has(k.b)) continue;
     const v = inp.views.pairViews.get(key) ?? { cur: 0, prev: 0 };
     const k2 = inp.clicks.fold.pairBuckets.get(key);
-    // A click is a person's too (ruling Z): clicks in the window count as activity.
-    const curClicks = k2 ? k2.cur.to_you + k2.cur.shared + k2.cur.elsewhere : 0;
     let mark: UnlistedMark | undefined;
     if (!k.edge) {
       // No live edge. Off the public site when an edge failed the live test or a side
@@ -1277,8 +1274,9 @@ function buildPairRows(scope: PerformanceScopeRead, inp: PairInputs): Performanc
       if (causes === null) continue;
       if (causes.length > 0) {
         const m = unlistedMark(inp.mode, causes);
-        // Not for this mode, or no activity by people: never listed (ruling Z).
-        if (m === null || (v.cur === 0 && curClicks === 0)) continue;
+        // Not for this mode, or no views by people: never listed (ruling Z). Clicks do
+        // not list an unlisted pair: they never create a row.
+        if (m === null || v.cur === 0) continue;
         mark = m;
       }
     }
@@ -1398,6 +1396,8 @@ export interface ClickFacts {
   pulled: ReadonlySet<string>;
   /** Stored days in the current window. */
   currentDays: number;
+  /** Stored days in the current window the runner cut at the row cap. */
+  truncatedDays: number;
   previousCovered: boolean;
   fold: OutboundClicksFold;
 }
@@ -1407,6 +1407,7 @@ const NO_CLICKS: ClickFacts = {
   since: null,
   pulled: new Set(),
   currentDays: 0,
+  truncatedDays: 0,
   previousCovered: false,
   fold: { deliveredPerDay: new Map(), productDelivered: new Map(), pairBuckets: new Map() },
 };
@@ -1424,12 +1425,19 @@ async function readClickFacts(
   );
   const currentDays = daysInWindow(w.from, w.to).filter((d) => coverage.pulled.has(d)).length;
   if (currentDays === 0) return { ...NO_CLICKS, since: coverage.since };
+  const current = daysInWindow(w.from, w.to);
   return {
     available: true,
     since: coverage.since,
     pulled: coverage.pulled,
     currentDays,
-    previousCovered: daysInWindow(w.prevFrom, w.prevTo).every((d) => coverage.pulled.has(d)),
+    truncatedDays: current.filter((d) => coverage.truncated.has(d)).length,
+    // Compared only when BOTH periods are fully stored: a partly stored current window
+    // against a whole previous one would read as a fall (§3.8). The
+    // `outbound_clicks_partial` note explains the missing comparison.
+    previousCovered:
+      currentDays === current.length &&
+      daysInWindow(w.prevFrom, w.prevTo).every((d) => coverage.pulled.has(d)),
     fold: foldOutboundClicks(rows, {
       vendorId: scope.vendorId,
       scopeIds: scope.scopeIds,
@@ -1462,12 +1470,7 @@ function pairViewsWithoutClicks(
 }
 
 /** Every product id a pair row may name, delisted edges and their connectors included. */
-function pairProductIds(
-  catalog: Catalog,
-  views: ViewsFold,
-  crawls: CrawlsFold | null,
-  clicks: ClickFacts,
-): string[] {
+function pairProductIds(catalog: Catalog, views: ViewsFold, crawls: CrawlsFold | null): string[] {
   const ids = new Set<string>();
   for (const e of catalog.live) [e.a, e.b, e.via].forEach((id) => id && ids.add(id));
   for (const list of catalog.delisted.values()) {
@@ -1475,7 +1478,6 @@ function pairProductIds(
   }
   for (const v of views.pairViews.values()) [v.a, v.b].forEach((id) => ids.add(id));
   for (const v of crawls?.pairs.values() ?? []) [v.a, v.b].forEach((id) => ids.add(id));
-  for (const v of clicks.fold.pairBuckets.values()) [v.a, v.b].forEach((id) => ids.add(id));
   return [...ids];
 }
 
@@ -1666,7 +1668,7 @@ export async function readPerformanceReport(
   };
 
   // Tables: the first rows of each, by views, listed rows with activity only.
-  const refs = await productRefs(db, pairProductIds(catalog, views, crawls, clicks));
+  const refs = await productRefs(db, pairProductIds(catalog, views, crawls));
   const first = {
     offset: 0,
     limit: TABLE_FIRST_ROWS,
@@ -1914,6 +1916,15 @@ function buildNotes(f: NoteFacts): VendorNote[] {
       ),
     );
   }
+  if (f.clicks.available && f.clicks.truncatedDays > 0) {
+    notes.push(
+      vnote(
+        'outbound_clicks_truncated',
+        `On ${f.clicks.truncatedDays} days of this period the click export kept only the largest rows and counted the rest as unattributed, so click figures on those days are a floor.`,
+        { days: f.clicks.truncatedDays },
+      ),
+    );
+  }
   if ([f.sources, f.countries].some(hasHiddenCells)) {
     notes.push(
       vnote(
@@ -2005,7 +2016,7 @@ export async function readVendorPerformancePairs(
   ]);
   const clicks = clicksRead ?? NO_CLICKS;
   const views = foldViews(viewsRead.rows, scope, w);
-  const refs = await productRefs(db, pairProductIds(catalog, views, crawls, clicks));
+  const refs = await productRefs(db, pairProductIds(catalog, views, crawls));
   const rows = buildPairRows(scope, {
     views,
     crawls,

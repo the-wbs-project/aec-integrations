@@ -29,6 +29,8 @@ CREATE TABLE `outbound_click_pulls` (
 	`rows` integer NOT NULL,
 	`clicks` integer NOT NULL,
 	`unattributed` integer NOT NULL,
+	`unresolved` integer DEFAULT 0 NOT NULL,
+	`truncated` integer DEFAULT false NOT NULL,
 	`pulled_at` text NOT NULL,
 	`source` text NOT NULL
 );

@@ -51,6 +51,7 @@
 import {
   OUTBOUND_CLICKS_RETENTION_DAYS,
   canonicalPairIds,
+  isUtcDay,
   outboundClickSourceKey,
   type OutboundClickDayRequest,
   type OutboundClickDayResponse,
@@ -95,6 +96,7 @@ export async function writeOutboundClickDay(
   input: OutboundClickDayRequest & { pulledAt: string },
 ): Promise<OutboundClickDayResponse & { statements: number; batches: number }> {
   const { day, unattributed, source, pulledAt } = input;
+  const truncated = input.truncated ?? false;
 
   // The stored keys, and the catalog ids each row may name.
   const rows = input.rows.map((r) => {
@@ -132,9 +134,12 @@ export async function writeOutboundClickDay(
   const p = (id: string | null) => (id !== null && liveProducts.has(id) ? id : null);
   const v = (id: string) => (id !== '' && liveVendors.has(id) ? id : null);
 
+  // A row is stored only when every id it names exists now. The PostHog project key is
+  // public, so an id the catalog does not hold is forged or stale: its clicks are
+  // counted on the ledger (`unresolved`) and never stored as a real click.
   let unresolved = 0;
   let clicks = 0;
-  const values = rows.map((r) => {
+  const values = rows.flatMap((r) => {
     const productId = r.source_entity_type === 'product' ? p(r.sourceKey) : null;
     const vendorId = r.source_entity_type === 'vendor' ? v(r.sourceKey) : null;
     const pairProductAId = p(r.pairA);
@@ -146,23 +151,28 @@ export async function writeOutboundClickDay(
         : r.source_entity_type === 'vendor'
           ? vendorId !== null
           : pairProductAId !== null && pairProductBId !== null;
-    if (!sourceResolved || (r.ownerKey !== '' && ownerVendorId === null)) unresolved++;
+    if (!sourceResolved || (r.ownerKey !== '' && ownerVendorId === null)) {
+      unresolved += r.clicks;
+      return [];
+    }
     clicks += r.clicks;
-    return {
-      day,
-      sourceEntityType: r.source_entity_type,
-      sourceKey: r.sourceKey,
-      ownerKey: r.ownerKey,
-      linkOrigin: r.link_origin,
-      linkPurpose: r.link_purpose,
-      productId,
-      vendorId,
-      pairProductAId,
-      pairProductBId,
-      ownerVendorId,
-      clicks: r.clicks,
-      pulledAt,
-    };
+    return [
+      {
+        day,
+        sourceEntityType: r.source_entity_type,
+        sourceKey: r.sourceKey,
+        ownerKey: r.ownerKey,
+        linkOrigin: r.link_origin,
+        linkPurpose: r.link_purpose,
+        productId,
+        vendorId,
+        pairProductAId,
+        pairProductBId,
+        ownerVendorId,
+        clicks: r.clicks,
+        pulledAt,
+      },
+    ];
   });
 
   // FIRST, in the first batch: the retention prune (ledger first), then the day's old
@@ -184,6 +194,8 @@ export async function writeOutboundClickDay(
       rows: values.length,
       clicks,
       unattributed,
+      unresolved,
+      truncated,
       pulledAt,
       source,
     }),
@@ -197,6 +209,7 @@ export async function writeOutboundClickDay(
     clicks,
     unattributed,
     unresolved,
+    truncated,
     replaced: before !== undefined,
     statements: stmts.length,
     batches: Math.ceil(stmts.length / STATEMENTS_PER_BATCH),
@@ -221,6 +234,8 @@ export interface OutboundClickGroup {
 export interface OutboundClickCoverage {
   /** Days in the read range with a ledger row. */
   pulled: Set<string>;
+  /** Days in the read range the runner cut at the row cap (`truncated`). */
+  truncated: Set<string>;
   /** The oldest ledger day overall: "clicks collected from". Null with no ledger row. */
   since: string | null;
 }
@@ -266,7 +281,7 @@ export async function readOutboundClicks(
         ),
       ),
     db
-      .select({ day: outboundClickPulls.day })
+      .select({ day: outboundClickPulls.day, truncated: outboundClickPulls.truncated })
       .from(outboundClickPulls)
       .where(and(gte(outboundClickPulls.day, fromDay), lte(outboundClickPulls.day, toDay))),
     db
@@ -278,7 +293,11 @@ export async function readOutboundClicks(
   ]);
   return {
     rows: rows.map((r) => ({ ...r, clicks: Number(r.clicks) })),
-    coverage: { pulled: new Set(ledger.map((r) => r.day)), since: first?.day ?? null },
+    coverage: {
+      pulled: new Set(ledger.map((r) => r.day)),
+      truncated: new Set(ledger.filter((r) => r.truncated).map((r) => r.day)),
+      since: first?.day ?? null,
+    },
   };
 }
 
@@ -393,10 +412,13 @@ export async function readOutboundClickLedgerState(
     .from(outboundClickPulls)
     .where(gte(outboundClickPulls.day, floor))
     .orderBy(desc(outboundClickPulls.day));
-  if (rows.length === 0) return { newest: null, oldest: null, missing: [] };
-  const days = new Set(rows.map((r) => r.day));
-  const newest = rows[0]!.day;
-  const oldest = rows[rows.length - 1]!.day;
+  // A stored day that is not a real calendar day (written by hand, or before the
+  // contract refused one) is skipped, so the walk below always terminates.
+  const valid = rows.filter((r) => isUtcDay(r.day) && r.day <= today);
+  if (valid.length === 0) return { newest: null, oldest: null, missing: [] };
+  const days = new Set(valid.map((r) => r.day));
+  const newest = valid[0]!.day;
+  const oldest = valid[valid.length - 1]!.day;
   const missing: string[] = [];
   for (let d = oldest; d < newest; d = shiftDay(d, 1)) if (!days.has(d)) missing.push(d);
   return { newest, oldest, missing };
@@ -425,7 +447,8 @@ interface ClickFinding {
 
 /**
  * `outbound_clicks_stale` (AECI-940): the newest stored day is more than
- * {@link OUTBOUND_CLICKS_STALE_DAYS} days old, or the tier never received one. Skipped
+ * {@link OUTBOUND_CLICKS_STALE_DAYS} days old. A tier that never received a day is not
+ * stale: the liveness sweep's `activeFrom` covers a job that never ran. Skipped
  * on a tier that holds no ingest token (`enabled` false): only production runs the
  * export, so a seeded or copied database never raises it.
  */
@@ -438,12 +461,9 @@ export async function checkOutboundClicksStale(
   const today = now.toISOString().slice(0, 10);
   const state = await readOutboundClickLedgerState(db, today);
   const limit = shiftDay(today, -OUTBOUND_CLICKS_STALE_DAYS);
-  if (state.newest === null) {
-    return {
-      lines: [`No outbound click day has been stored on this tier. ${RUNBOOK}`],
-      note: 'No ledger row',
-    };
-  }
+  // Never stored a day: a fresh install, not a stopped export. The liveness entry's
+  // `activeFrom` covers "never ran", as it does for `indexnow-send`.
+  if (state.newest === null) return { lines: [], note: 'No day stored yet' };
   if (state.newest >= limit) return { lines: [], note: `Newest stored day ${state.newest}` };
   return {
     lines: [

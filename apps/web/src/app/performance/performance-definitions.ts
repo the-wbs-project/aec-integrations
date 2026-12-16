@@ -73,6 +73,9 @@ export class PerformanceDefinitions {
   readonly exportHref = input.required<string>();
   /** The classifier version in force for the window, or null when no day is classified. */
   readonly classifierVersion = input<string | null>(null);
+  /** The operator sees one more sentence on clicks. The vendor wording is an AECI-2499
+   *  handoff item (`VENDOR_PERFORMANCE_SPEC.md` §3.8). */
+  readonly mode = input<'operator' | 'vendor'>('vendor');
 
   protected readonly card = PERF_CARD;
 
@@ -106,7 +109,12 @@ export class PerformanceDefinitions {
       {
         key: 'click',
         term: $localize`:@@performance.def.click.term:Outbound click`,
-        text: $localize`:@@performance.def.click:A click from one of our pages to another site. Outbound clicks are counted only for visitors who accepted analytics, so the real number is higher. To you: your own site or docs. Shared: a link we show that leads to another listing. Elsewhere: everything else. A click is not a lead.`,
+        text:
+          $localize`:@@performance.def.click:A click from one of our pages to another site. Outbound clicks are counted only for visitors who accepted analytics, so the real number is higher. To you: your own site or docs. Shared: a link we show that leads to another listing. Elsewhere: everything else. A click is not a lead.` +
+          (this.mode() === 'operator'
+            ? ' ' +
+              $localize`:@@performance.def.clickOperator:Click totals come from analytics the browser reports, so a third party can inflate them. Views are counted by our servers and cannot be inflated that way.`
+            : ''),
       },
       {
         key: 'crawl',

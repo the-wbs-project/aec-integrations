@@ -197,6 +197,7 @@ describe('VendorNoteCodeSchema', () => {
         'days_unclassified',
         'in_app_navigation_counted_from',
         'outbound_clicks_partial',
+        'outbound_clicks_truncated',
         'pair_attribution_starts_at',
         'partial_failure',
         'referrer_source_is_unverified',

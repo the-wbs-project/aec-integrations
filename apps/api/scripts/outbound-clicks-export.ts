@@ -48,19 +48,16 @@ import {
 
 import {
   EXPORT_CHUNK_DAYS,
-  HOGQL_ROW_LIMIT,
   RAW_GUARD_MIN_CLICKS,
   TRAILING_DAYS,
   chunkDays,
-  clickTotalsQuery,
+  queryClickRange,
   isUtcDay,
-  parseClickTotals,
   parseRawCount,
   rawClickCountQuery,
   shiftUtcDay,
   totalOf,
   type HogqlResponse,
-  type ParsedClickTotals,
 } from '../src/lib/outbound-clicks-export';
 
 const DEFAULT_SITE = 'https://www.aecintegrations.com';
@@ -126,28 +123,6 @@ async function askPosthog(target: PosthogTarget, body: object): Promise<HogqlRes
     throw new Error(`PostHog query returned HTTP ${res.status}: ${text.slice(0, 500)}`);
   }
   return JSON.parse(text) as HogqlResponse;
-}
-
-/** Query one range, splitting it while an answer hits the row limit. */
-async function queryRange(
-  ask: (body: object) => Promise<HogqlResponse>,
-  from: string,
-  to: string,
-): Promise<ParsedClickTotals[]> {
-  const parsed = parseClickTotals(await ask(clickTotalsQuery(from, to)), from, to);
-  if (parsed.resultRows < HOGQL_ROW_LIMIT) return [parsed];
-  if (from === to) {
-    throw new Error(
-      `${from} alone returned ${HOGQL_ROW_LIMIT} groups; the day cannot be stored whole`,
-    );
-  }
-  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
-  const mid = shiftUtcDay(from, Math.floor(days / 2) - 1);
-  console.log(`  ${from}..${to} hit the row limit; asking in two halves`);
-  return [
-    ...(await queryRange(ask, from, mid)),
-    ...(await queryRange(ask, shiftUtcDay(mid, 1), to)),
-  ];
 }
 
 async function postDay(
@@ -250,7 +225,7 @@ async function main(): Promise<number> {
   let posted = 0;
   let failed = 0;
   for (const [from, to] of chunkDays(range.from, range.to, EXPORT_CHUNK_DAYS)) {
-    const parts = await queryRange(ask, from, to);
+    const parts = await queryClickRange(ask, from, to, (m) => console.log(m));
     const days = parts.flatMap((p) => p.days);
     const kept = parts.reduce((a, p) => a + totalOf(p), 0);
     const outOfRange = parts.reduce((a, p) => a + p.outOfRange, 0);
@@ -274,7 +249,15 @@ async function main(): Promise<number> {
 
     for (const d of days) {
       const clicks = d.rows.reduce((a, r) => a + r.clicks, 0);
-      const line = `  ${d.day}: ${d.rows.length} rows, ${clicks} clicks, ${d.unattributed} unattributed`;
+      const line =
+        `  ${d.day}: ${d.rows.length} rows, ${clicks} clicks, ${d.unattributed} unattributed` +
+        (d.truncated ? ', TRUNCATED' : '');
+      if (d.truncated) {
+        console.log(
+          `::warning::${d.day} was cut at the row cap; the rest of its clicks are unattributed. ` +
+            'Forged analytics events are the likely cause. The day is still posted.',
+        );
+      }
       if (dryRun) {
         console.log(line);
         continue;
@@ -283,6 +266,7 @@ async function main(): Promise<number> {
         day: d.day,
         rows: d.rows,
         unattributed: d.unattributed,
+        truncated: d.truncated,
         source,
       });
       const ok = res.status === 200 && storedBody(res.text);

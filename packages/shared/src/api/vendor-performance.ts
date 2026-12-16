@@ -96,6 +96,7 @@ export const VendorNoteCodeSchema = AdminNoteCodeSchema.extract([
   // and profile views. It replaced the operator-only `views_exclude_in_app_navigation`.
   'in_app_navigation_counted_from',
   'outbound_clicks_partial',
+  'outbound_clicks_truncated',
 ]);
 export type VendorNoteCode = z.infer<typeof VendorNoteCodeSchema>;
 

@@ -4,15 +4,17 @@
  *
  *   - **Auth.** A missing or wrong token is a 401 and never reaches D1. An unset
  *     `OUTBOUND_CLICKS_INGEST_TOKEN` fails closed.
- *   - **Bounds.** Bad JSON 400, a body over the cap 413, an invalid row 400, today or a
- *     day before the first click day 400.
+ *   - **Bounds.** Bad JSON 400, a body over the byte cap 413, an invalid row 400, more
+ *     rows than the row cap 400, an impossible date 400, today or a day before the first
+ *     click day 400.
  *   - **Replace and ledger.** A post stores the rows and the ledger row; a second post
- *     of the day replaces both; an empty day is a ledgered zero; an id the catalog does
- *     not hold is stored with NULL entity columns and counted `unresolved`.
+ *     of the day replaces both; an empty day is a ledgered zero; a row naming an id the
+ *     catalog does not hold is dropped and its clicks counted `unresolved`; a truncated
+ *     day is stored and ledgered `truncated`.
  *   - **Heartbeat.** `aeci.outbound_clicks.ingest{outcome:ok}` on every stored day.
  */
 
-import type { OutboundClickRow } from '@aeci/shared';
+import { OUTBOUND_CLICKS_MAX_ROWS_PER_DAY, type OutboundClickRow } from '@aeci/shared';
 import { asc } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -143,6 +145,22 @@ describe('bounds', () => {
     expect(await ledger()).toEqual([]);
   });
 
+  it('refuses an impossible calendar date', async () => {
+    for (const d of ['2026-11-31', '2026-11-99', '2026-02-30', '2026-13-01']) {
+      const res = await post(day(d, []));
+      expect(res.status, d).toBe(400);
+    }
+    expect(await ledger()).toEqual([]);
+  });
+
+  it('refuses more rows than the row cap with 400', async () => {
+    const rows = Array.from({ length: OUTBOUND_CLICKS_MAX_ROWS_PER_DAY + 1 }, (_, i) =>
+      row({ owner_vendor_id: `d0000000-0000-4000-8000-${String(i).padStart(12, '0')}` }),
+    );
+    expect((await post(day('2026-12-15', rows))).status).toBe(400);
+    expect(await ledger()).toEqual([]);
+  });
+
   it('refuses today, a future day and a day before clicks carried their owner', async () => {
     for (const d of ['2026-12-16', '2026-12-17', '2026-10-09']) {
       const res = await post(day(d, []));
@@ -184,6 +202,7 @@ describe('replace and ledger', () => {
       clicks: 6,
       unattributed: 4,
       unresolved: 0,
+      truncated: false,
       replaced: false,
     });
     const rows = await stored();
@@ -205,6 +224,8 @@ describe('replace and ledger', () => {
         rows: 3,
         clicks: 6,
         unattributed: 4,
+        unresolved: 0,
+        truncated: false,
         pulledAt: NOW.toISOString(),
         source: 'daily',
       },
@@ -234,28 +255,29 @@ describe('replace and ledger', () => {
     expect(await ledger()).toMatchObject([{ day: '2026-12-15', rows: 0, clicks: 0 }]);
   });
 
-  it('stores an id the catalog does not hold with NULL entity columns, counted unresolved', async () => {
+  it('drops a row naming an id the catalog does not hold, and counts its clicks unresolved', async () => {
     const res = await post(
       day('2026-12-15', [
-        row({ source_entity_id: GONE }),
-        row({ source_entity_type: 'pair', source_entity_id: `${P1}:${GONE}` }),
-        row({ owner_vendor_id: GONE, link_purpose: 'docs' }),
-        row({ owner_vendor_id: null, link_origin: 'aeci', link_purpose: 'source' }),
+        row({ source_entity_id: GONE, clicks: 5 }),
+        row({ source_entity_type: 'pair', source_entity_id: `${P1}:${GONE}`, clicks: 7 }),
+        row({ owner_vendor_id: GONE, link_purpose: 'docs', clicks: 11 }),
+        row({ owner_vendor_id: null, link_origin: 'aeci', link_purpose: 'source', clicks: 2 }),
       ]),
     );
-    expect(((await res.json()) as { unresolved: number }).unresolved).toBe(3);
-    const rows = await stored();
-    expect(rows.find((r) => r.sourceKey === GONE)).toMatchObject({ productId: null });
-    expect(rows.find((r) => r.sourceEntityType === 'pair')).toMatchObject({
-      pairProductAId: P1,
-      pairProductBId: null,
-    });
-    expect(rows.find((r) => r.ownerKey === GONE)).toMatchObject({ ownerVendorId: null });
-    // An owner the event called unknown is not unresolved: '' in the key, NULL column.
-    expect(rows.find((r) => r.linkPurpose === 'source')).toMatchObject({
-      ownerKey: '',
-      ownerVendorId: null,
-    });
+    expect(await res.json()).toMatchObject({ rows: 1, clicks: 2, unresolved: 23 });
+    // Only the row whose every id resolves is stored. An owner the event called unknown
+    // is not unresolved: '' in the key, NULL column.
+    expect(await stored()).toMatchObject([
+      { linkPurpose: 'source', ownerKey: '', ownerVendorId: null, clicks: 2 },
+    ]);
+    expect(await ledger()).toMatchObject([{ rows: 1, clicks: 2, unresolved: 23 }]);
+  });
+
+  it('stores a truncated day and records it on the ledger', async () => {
+    const res = await post({ ...day('2026-12-15', [row()], 40_000), truncated: true });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ truncated: true, unattributed: 40_000 });
+    expect(await ledger()).toMatchObject([{ day: '2026-12-15', truncated: true }]);
   });
 
   it('emits the heartbeat on every stored day', async () => {

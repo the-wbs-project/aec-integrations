@@ -39,10 +39,19 @@ export const OUTBOUND_CLICKS_FIRST_DAY = '2026-10-10';
  */
 export const OUTBOUND_CLICKS_RETENTION_DAYS = 730;
 
-/** Rows one day may carry. A day holds one row per clicked source page, owner, origin
- *  and purpose, so a few hundred is a busy day. A day over the cap is refused (413),
- *  never truncated, so a stored day is always whole. */
+/**
+ * Rows one day may carry. A day holds one row per clicked source page, owner, origin
+ * and purpose, so a few hundred is a busy day. The PostHog project key is public, so a
+ * third party can send `external_link_clicked` with made-up ids and push a day past
+ * this. The runner keeps the day's largest rows up to the cap, folds the rest into
+ * `unattributed` and sends `truncated: true`, which the ledger records. A post over the
+ * cap is refused with 400 (zod), so a runner bug is loud.
+ */
 export const OUTBOUND_CLICKS_MAX_ROWS_PER_DAY = 5_000;
+
+/** The largest unattributed count one day may carry: a bound well above any real day,
+ *  so a flood of forged events folds in rather than failing the post. */
+export const OUTBOUND_CLICKS_MAX_DAY_CLICKS = 1_000_000_000;
 
 /** The largest count one row may carry. A bound, not a forecast. */
 export const OUTBOUND_CLICKS_MAX_ROW_CLICKS = 1_000_000;
@@ -71,7 +80,14 @@ export type OutboundClickPurpose = z.infer<typeof OutboundClickPurposeSchema>;
 export const OutboundClickPullSourceSchema = z.enum(['daily', 'manual']);
 export type OutboundClickPullSource = z.infer<typeof OutboundClickPullSourceSchema>;
 
-const UtcDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
+/** A `YYYY-MM-DD` that is a real calendar day: `2026-11-31` and `2026-02-30` are not. */
+export function isUtcDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const t = Date.parse(`${value}T00:00:00.000Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === value;
+}
+
+const UtcDaySchema = z.string().refine(isUtcDay, 'Expected a real YYYY-MM-DD day');
 const UuidSchema = z.string().uuid();
 const PairKeySchema = z
   .string()
@@ -142,12 +158,16 @@ export function outboundClickSourceKey(type: OutboundClickSourceType, id: string
  *   usable ownership properties (sent before AECI-933, or malformed). They are counted,
  *   never guessed into a row.
  * - Rows are unique on {@link outboundClickRowKey}. The runner sums duplicates first.
+ * - `truncated` is true when the runner cut the day at
+ *   {@link OUTBOUND_CLICKS_MAX_ROWS_PER_DAY} rows or PostHog's row limit, folding the
+ *   rest into `unattributed`. The ledger records it and the report notes it.
  */
 export const OutboundClickDayRequestSchema = z
   .object({
     day: UtcDaySchema,
     rows: z.array(OutboundClickRowSchema).max(OUTBOUND_CLICKS_MAX_ROWS_PER_DAY),
-    unattributed: z.number().int().min(0).max(OUTBOUND_CLICKS_MAX_ROW_CLICKS),
+    unattributed: z.number().int().min(0).max(OUTBOUND_CLICKS_MAX_DAY_CLICKS),
+    truncated: z.boolean().default(false),
     source: OutboundClickPullSourceSchema,
   })
   .superRefine((r, ctx) => {
@@ -163,9 +183,11 @@ export const OutboundClickDayRequestSchema = z
 export type OutboundClickDayRequest = z.infer<typeof OutboundClickDayRequestSchema>;
 
 /**
- * `200`: the day is stored and ledgered. `clicks` sums the rows. `unresolved` counts
- * rows whose source page or owner no longer exists in the catalog: they are kept with
- * that entity column null, so a reader never credits a deleted entity.
+ * `200`: the day is stored and ledgered. `rows` and `clicks` are what was stored.
+ * `unresolved` counts the clicks of rows dropped at write time because a source page
+ * id or a link owner id does not exist in the catalog: a forged or stale id is never
+ * stored as a real click. The ledger keeps the count. A row that resolved when written
+ * and loses its entity later keeps its row, with that column NULLed by the FK.
  */
 export const OutboundClickDayResponseSchema = z.object({
   day: UtcDaySchema,
@@ -173,6 +195,7 @@ export const OutboundClickDayResponseSchema = z.object({
   clicks: z.number().int().nonnegative(),
   unattributed: z.number().int().nonnegative(),
   unresolved: z.number().int().nonnegative(),
+  truncated: z.boolean(),
   /** True when the day had a ledger row before this post. */
   replaced: z.boolean(),
 });

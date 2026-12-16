@@ -23,10 +23,21 @@
  *
  * ─── Bounds ──────────────────────────────────────────────────────────────────
  *
- * The body is at most {@link MAX_BODY_BYTES} (413 before parsing), at most
- * `OUTBOUND_CLICKS_MAX_ROWS_PER_DAY` rows (zod, 400). The day must be a complete UTC day
- * (before today), on or after `OUTBOUND_CLICKS_FIRST_DAY`, and inside the 730-day
- * retention, so the prune never deletes a day the moment it lands.
+ * A body over {@link MAX_BODY_BYTES} is refused with 413 before parsing. A day over
+ * `OUTBOUND_CLICKS_MAX_ROWS_PER_DAY` rows, a malformed row or an impossible date is
+ * refused with 400 by zod (the runner cuts a day at the cap first, so a 400 here is a
+ * runner bug). The day must be a complete UTC day (before today), on or after
+ * `OUTBOUND_CLICKS_FIRST_DAY`, and inside the 730-day retention, so the prune never
+ * deletes a day the moment it lands.
+ *
+ * ─── Two posts of one day ────────────────────────────────────────────────────
+ *
+ * A day with more than 50 statements spans several `db.batch` calls, and D1 has no
+ * transaction across them. Two posts of the same day at once can interleave: one
+ * post's rows can land after the other's delete, and the day then holds a mix. The
+ * workflow's concurrency group (`outbound-clicks-export`, never cancelled) runs one
+ * export at a time, which prevents it. A manual `curl` to this route must never race
+ * the job: dispatch the workflow instead.
  *
  * ─── Telemetry ───────────────────────────────────────────────────────────────
  *
@@ -136,6 +147,7 @@ export function createOutboundClickDayHandler(
       clicks: result.clicks,
       unattributed: result.unattributed,
       unresolved: result.unresolved,
+      truncated: result.truncated,
       replaced: result.replaced,
     };
     validateResponseInDev(c.env, () => OutboundClickDayResponseSchema.parse(body));

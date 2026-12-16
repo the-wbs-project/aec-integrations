@@ -5294,6 +5294,12 @@ export const outboundClickPulls = sqliteTable('outbound_click_pulls', {
   clicks: integer('clicks').notNull(),
   /** The day's events with no usable ownership properties: counted, never attributed. */
   unattributed: integer('unattributed').notNull(),
+  /** Clicks in rows dropped at write time: a source page or owner id the catalog does
+   *  not hold (a forged or stale id). Never stored as rows. */
+  unresolved: integer('unresolved').notNull().default(0),
+  /** True when the runner cut the day at the row cap or PostHog's row limit, folding the
+   *  rest into `unattributed` (a flood of forged ids, most likely). */
+  truncated: integer('truncated', { mode: 'boolean' }).notNull().default(false),
   pulledAt: text('pulled_at').notNull(),
   source: text('source').notNull().$type<OutboundClickPullSource>(),
 });

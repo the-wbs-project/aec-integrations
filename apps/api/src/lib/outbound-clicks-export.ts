@@ -35,7 +35,15 @@
  * and include every visitor, so clicks are never divided by views.
  */
 
-import { OutboundClickRowSchema, outboundClickRowKey, type OutboundClickRow } from '@aeci/shared';
+import {
+  OUTBOUND_CLICKS_MAX_ROWS_PER_DAY,
+  OutboundClickRowSchema,
+  isUtcDay,
+  outboundClickRowKey,
+  type OutboundClickRow,
+} from '@aeci/shared';
+
+export { isUtcDay };
 
 /** The production host the export counts. */
 export const OUTBOUND_CLICKS_HOST = 'www.aecintegrations.com';
@@ -79,19 +87,47 @@ export function chunkDays(from: string, to: string, size: number): Array<[string
   return out;
 }
 
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
-/** A `YYYY-MM-DD` that is a real calendar day. */
-export function isUtcDay(value: string): boolean {
-  if (!DAY_RE.test(value)) return false;
-  const t = Date.parse(`${value}T00:00:00.000Z`);
-  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === value;
+/**
+ * The event's properties are set by the browser, and the PostHog project key is public,
+ * so anyone can send `external_link_clicked` with any values. The query normalises
+ * inside PostHog: a group whose type, id, owner, origin or purpose is not one of the
+ * known shapes collapses into ONE null bucket per day, which the parse counts as
+ * unattributed. Only well-formed groups stay distinct. A flood of well-formed made-up
+ * ids can still make many groups: the parse cuts each day at the row cap
+ * ({@link capDay}) and the Worker drops ids the catalog does not hold.
+ */
+const SRC_TYPE = 'toString(properties.source_entity_type)';
+const SRC_ID = 'lower(toString(properties.source_entity_id))';
+const OWNER = "lower(ifNull(toString(properties.owner_vendor_id), ''))";
+const ORIGIN = 'toString(properties.link_origin)';
+const PURPOSE = 'toString(properties.link_purpose)';
+const WELL_FORMED = [
+  `${SRC_TYPE} IN ('product', 'vendor', 'pair')`,
+  `match(${SRC_ID}, '^${UUID_RE}(:${UUID_RE})?$')`,
+  `(${OWNER} IN ('', 'null') OR match(${OWNER}, '^${UUID_RE}$'))`,
+  `${ORIGIN} IN ('vendor', 'aeci')`,
+  `${PURPOSE} IN ('website', 'docs', 'listing', 'social', 'pricing', 'connector', 'source')`,
+].join(' AND ');
+const ok = (expr: string) => `if(${WELL_FORMED}, ${expr}, NULL)`;
+
+/** The WHERE terms both the grouped and the per-day query use. */
+function whereTerms(from: string, to: string): string[] {
+  const start = `${from}T00:00:00.000Z`;
+  const end = `${shiftUtcDay(to, 1)}T00:00:00.000Z`;
+  return [
+    "WHERE event = 'external_link_clicked'",
+    `    AND timestamp >= toDateTime('${start}')`,
+    `    AND timestamp < toDateTime('${end}')`,
+    `    AND properties.$host = '${OUTBOUND_CLICKS_HOST}'`,
+    "    AND properties.$virt_traffic_type = 'Regular'",
+    '    AND {filters}',
+  ];
 }
 
 /** The HogQL request body for `[from, to]`, both inclusive UTC days. */
 export function clickTotalsQuery(from: string, to: string): object {
-  const start = `${from}T00:00:00.000Z`;
-  const end = `${shiftUtcDay(to, 1)}T00:00:00.000Z`;
   return {
     name: 'aeci-outbound-clicks-export',
     query: {
@@ -99,22 +135,41 @@ export function clickTotalsQuery(from: string, to: string): object {
       query: [
         'SELECT',
         "    toString(toDate(toTimeZone(timestamp, 'UTC'))) AS day,",
-        '    properties.source_entity_type AS source_entity_type,',
-        '    properties.source_entity_id AS source_entity_id,',
-        '    properties.owner_vendor_id AS owner_vendor_id,',
-        '    properties.link_origin AS link_origin,',
-        '    properties.link_purpose AS link_purpose,',
+        `    ${ok(SRC_TYPE)} AS source_entity_type,`,
+        `    ${ok(SRC_ID)} AS source_entity_id,`,
+        `    if((${WELL_FORMED}) AND ${OWNER} NOT IN ('', 'null'), ${OWNER}, NULL) AS owner_vendor_id,`,
+        `    ${ok(ORIGIN)} AS link_origin,`,
+        `    ${ok(PURPOSE)} AS link_purpose,`,
         '    count() AS clicks',
         'FROM events',
-        "WHERE event = 'external_link_clicked'",
-        `    AND timestamp >= toDateTime('${start}')`,
-        `    AND timestamp < toDateTime('${end}')`,
-        `    AND properties.$host = '${OUTBOUND_CLICKS_HOST}'`,
-        "    AND properties.$virt_traffic_type = 'Regular'",
-        '    AND {filters}',
+        ...whereTerms(from, to),
         'GROUP BY day, source_entity_type, source_entity_id, owner_vendor_id, link_origin, link_purpose',
         'ORDER BY day ASC, clicks DESC',
         `LIMIT ${HOGQL_ROW_LIMIT}`,
+      ].join('\n'),
+      filters: { filterTestAccounts: true },
+    },
+  };
+}
+
+/**
+ * Every kept click per day, ungrouped by properties: at most one row per day, so it
+ * never meets the row limit. A day cut at the row limit takes its unattributed count
+ * from here ({@link cutAtLimit}).
+ */
+export function dayTotalsQuery(from: string, to: string): object {
+  return {
+    name: 'aeci-outbound-clicks-export-days',
+    query: {
+      kind: 'HogQLQuery',
+      query: [
+        'SELECT',
+        "    toString(toDate(toTimeZone(timestamp, 'UTC'))) AS day,",
+        '    count() AS clicks',
+        'FROM events',
+        ...whereTerms(from, to),
+        'GROUP BY day',
+        'ORDER BY day ASC',
       ].join('\n'),
       filters: { filterTestAccounts: true },
     },
@@ -152,6 +207,49 @@ export interface DayTotals {
   day: string;
   rows: OutboundClickRow[];
   unattributed: number;
+  /** True when the day was cut at the row cap or PostHog's row limit. */
+  truncated: boolean;
+}
+
+/**
+ * Cut a day at {@link OUTBOUND_CLICKS_MAX_ROWS_PER_DAY} rows: keep the largest, fold the
+ * rest into `unattributed`, and mark it truncated. A day under the cap is unchanged.
+ */
+export function capDay(d: DayTotals, cap = OUTBOUND_CLICKS_MAX_ROWS_PER_DAY): DayTotals {
+  if (d.rows.length <= cap) return d;
+  const sorted = [...d.rows].sort((a, b) => b.clicks - a.clicks);
+  const kept = sorted.slice(0, cap);
+  const folded = sorted.slice(cap).reduce((a, r) => a + r.clicks, 0);
+  return { day: d.day, rows: kept, unattributed: d.unattributed + folded, truncated: true };
+}
+
+/**
+ * A day whose grouped answer hit PostHog's row limit: its rows are the largest groups
+ * only. Mark it truncated and take the clicks no kept row holds from the per-day total
+ * ({@link dayTotalsQuery}), so no click is lost from the day's count.
+ */
+export function cutAtLimit(d: DayTotals, dayTotal: number): DayTotals {
+  const kept = d.rows.reduce((a, r) => a + r.clicks, 0);
+  return { ...d, unattributed: Math.max(d.unattributed, dayTotal - kept), truncated: true };
+}
+
+/** A {@link dayTotalsQuery} answer as day → clicks. */
+export function parseDayTotals(body: HogqlResponse): Map<string, number> {
+  if (!Array.isArray(body.results) || !Array.isArray(body.columns)) {
+    throw new Error('PostHog answered without a results and columns array');
+  }
+  const columns = body.columns.map(String);
+  const di = columns.indexOf('day');
+  const ci = columns.indexOf('clicks');
+  if (di === -1 || ci === -1) throw new Error('PostHog day totals lack a day or clicks column');
+  const out = new Map<string, number>();
+  for (const raw of body.results as unknown[]) {
+    if (!Array.isArray(raw)) throw new Error('PostHog answered with a result that is not a row');
+    const n = Number(raw[ci]);
+    if (!Number.isInteger(n) || n < 0) throw new Error(`Not a count: ${String(raw[ci])}`);
+    out.set(String(raw[di]), n);
+  }
+  return out;
 }
 
 export interface ParsedClickTotals {
@@ -159,6 +257,8 @@ export interface ParsedClickTotals {
   days: DayTotals[];
   /** Result rows the query returned. Equal to `HOGQL_ROW_LIMIT` means it was cut. */
   resultRows: number;
+  /** True when the answer hit {@link HOGQL_ROW_LIMIT}: its last day may be cut. */
+  limitHit: boolean;
   /** Rows whose day fell outside the range. Never expected; reported. */
   outOfRange: number;
 }
@@ -171,7 +271,8 @@ function str(value: unknown): string | null {
 }
 
 /**
- * Turn a {@link clickTotalsQuery} answer into one payload per day. A group with
+ * Turn a {@link clickTotalsQuery} answer into one payload per day, each cut at the row
+ * cap ({@link capDay}). A group with
  * usable ownership properties becomes a row; any other group (an event from before
  * AECI-933, or a malformed one) is counted in `unattributed`, never guessed. Groups
  * that collapse onto one row key (letter case, a reversed pair key) are summed.
@@ -229,12 +330,11 @@ export function parseClickTotals(body: HogqlResponse, from: string, to: string):
     else bucket.rows.set(key, { ...parsed.data });
   }
   return {
-    days: [...byDay].map(([day, b]) => ({
-      day,
-      rows: [...b.rows.values()],
-      unattributed: b.unattributed,
-    })),
+    days: [...byDay].map(([day, b]) =>
+      capDay({ day, rows: [...b.rows.values()], unattributed: b.unattributed, truncated: false }),
+    ),
     resultRows: (body.results as unknown[]).length,
+    limitHit: (body.results as unknown[]).length >= HOGQL_ROW_LIMIT,
     outOfRange,
   };
 }
@@ -254,4 +354,37 @@ export function totalOf(parsed: ParsedClickTotals): number {
     (a, d) => a + d.unattributed + d.rows.reduce((s, r) => s + r.clicks, 0),
     0,
   );
+}
+
+/**
+ * Query `[from, to]`, splitting the range while an answer hits PostHog's row limit. A
+ * single day that still hits it (most likely a flood of forged events with made-up
+ * ids) is not an error: its largest groups are kept, the rest of its clicks come from
+ * the per-day total as unattributed, and it is returned marked truncated, with a
+ * warning through `log`. Every other day of the range comes back as normal, so one
+ * flooded day never stops the others from posting.
+ */
+export async function queryClickRange(
+  ask: (body: object) => Promise<HogqlResponse>,
+  from: string,
+  to: string,
+  log: (line: string) => void = () => undefined,
+): Promise<ParsedClickTotals[]> {
+  const parsed = parseClickTotals(await ask(clickTotalsQuery(from, to)), from, to);
+  if (!parsed.limitHit) return [parsed];
+  if (from === to) {
+    const total = parseDayTotals(await ask(dayTotalsQuery(from, to))).get(from) ?? 0;
+    log(
+      `::warning::${from} returned ${HOGQL_ROW_LIMIT} groups, PostHog's row limit. Keeping the ` +
+        'largest groups and counting the rest as unattributed. Check PostHog for forged events.',
+    );
+    return [{ ...parsed, days: parsed.days.map((d) => cutAtLimit(d, total)) }];
+  }
+  const days = utcDaysBetween(from, to).length;
+  const mid = shiftUtcDay(from, Math.floor(days / 2) - 1);
+  log(`  ${from}..${to} hit the row limit; asking in two halves`);
+  return [
+    ...(await queryClickRange(ask, from, mid, log)),
+    ...(await queryClickRange(ask, shiftUtcDay(mid, 1), to, log)),
+  ];
 }

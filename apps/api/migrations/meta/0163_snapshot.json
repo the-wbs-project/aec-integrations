@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8c1e4442-6613-4ac9-8d66-575f9616feef",
+  "id": "4712d3ff-9917-4f20-acbe-d5e37871a386",
   "prevId": "b7308653-dd9e-4d93-90e4-52bc928d688b",
   "tables": {
     "acceptance_chain_exports": {
@@ -7161,6 +7161,22 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "unresolved": {
+          "name": "unresolved",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "truncated": {
+          "name": "truncated",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         },
         "pulled_at": {
           "name": "pulled_at",
