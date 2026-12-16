@@ -264,11 +264,12 @@ export class ProductsIndex {
    */
   protected readonly stackSort = createStackSort(this.idx, this.sortOptions);
 
-
   /** Featured lead only when truthful: the buffer starts at page 1 at the newest sort. */
   protected readonly showFeatured = computed(
-    () => !this.stackFilter.sortByMatches() &&
-      this.idx.sort() === 'created' && this.idx.firstPage() === 1,
+    () =>
+      !this.stackFilter.sortByMatches() &&
+      this.idx.sort() === 'created' &&
+      this.idx.firstPage() === 1,
   );
 
   /** Absolute `?page=N+1` URL (current params merged) for the footer's real anchor / no-JS path. */

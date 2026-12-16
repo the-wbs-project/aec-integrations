@@ -856,7 +856,10 @@ describe('Works with my stack: several groups', () => {
 describe('Works with my stack: "Most matches with my stack"', () => {
   const toolbar = (s: Setup) =>
     s.fixture.debugElement.query(By.directive(ListingToolbar)).componentInstance as ListingToolbar;
-  const sortValues = (s: Setup) => toolbar(s).sortOptions().map((o) => o.value);
+  const sortValues = (s: Setup) =>
+    toolbar(s)
+      .sortOptions()
+      .map((o) => o.value);
 
   async function turnOn(s: Setup): Promise<void> {
     toggle(s.root)!.click();

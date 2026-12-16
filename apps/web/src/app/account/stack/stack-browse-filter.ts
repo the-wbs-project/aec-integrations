@@ -232,8 +232,7 @@ export class StackBrowseFilter {
       this.store
         .items()
         .filter(
-          (item) =>
-            item.product.listed && item.group_id !== null && groupIds.has(item.group_id),
+          (item) => item.product.listed && item.group_id !== null && groupIds.has(item.group_id),
         )
         .map((item) => item.product.id),
     );
@@ -325,7 +324,7 @@ export class StackBrowseFilter {
     const next = ticked ? [...now, groupId] : now.filter((id) => id !== groupId);
     // Crossing two, either way, starts the choice over at "any". A group deleted
     // elsewhere can leave one ticked without passing here, so the way back up resets too.
-    if ((now.length >= 2) !== (next.length >= 2)) this.wantedMatch.set('any');
+    if (now.length >= 2 !== next.length >= 2) this.wantedMatch.set('any');
     this.wantedGroups.set(next);
     this.track();
   }

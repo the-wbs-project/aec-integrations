@@ -361,8 +361,10 @@ export class TaxonomyBrowsePage {
    * the eyebrow's claim stays true under a filter or a re-sort.
    */
   protected readonly showFeatured = computed(
-    () => !this.stackFilter.sortByMatches() &&
-      this.idx.sort() === PRODUCT_DEFAULT_SORT && this.idx.firstPage() === 1,
+    () =>
+      !this.stackFilter.sortByMatches() &&
+      this.idx.sort() === PRODUCT_DEFAULT_SORT &&
+      this.idx.firstPage() === 1,
   );
 
   /** Absolute `?page=N+1` URL (current params merged) for the footer's real anchor / no-JS path. */
